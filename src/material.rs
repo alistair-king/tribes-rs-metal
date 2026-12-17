@@ -1,0 +1,94 @@
+use super::{invalid, Inventory};
+use std::io::{self, Cursor, Read};
+
+extern "C" {
+    fn decode_tile(bytes: *const u8, size: usize, rgba: *mut u8, edge: usize) -> i32;
+}
+
+pub struct Materials {
+    pub names: Vec<String>,
+    pub weights: Vec<[u8; 4]>,
+    pub detail: String,
+}
+
+impl Materials {
+    pub(super) fn parse(data: &[u8], detail: &str) -> io::Result<Self> {
+        let mut reader = Cursor::new(data);
+        reader.set_position(196609);
+        let mut names = Vec::new();
+        for _ in 0..8 {
+            let mut len = [0];
+            reader.read_exact(&mut len)?;
+            let mut name = vec![0; len[0] as usize];
+            reader.read_exact(&mut name)?;
+            if !name.is_empty() {
+                names.push(String::from_utf8(name).map_err(|_| invalid("invalid material name"))?);
+            }
+        }
+        if !(1..=4).contains(&names.len()) {
+            return Err(invalid("expected one to four terrain layers"));
+        }
+        let mut weights = vec![[0; 4]; 65536];
+        let mut plane = vec![0; 65536];
+        for layer in 0..names.len() {
+            reader.read_exact(&mut plane)?;
+            for (pixel, &weight) in weights.iter_mut().zip(&plane) {
+                pixel[layer] = weight;
+            }
+        }
+        Ok(Self {
+            names,
+            weights,
+            detail: detail.to_owned(),
+        })
+    }
+}
+
+impl Inventory {
+    // Four RGBA8 terrain layers followed by one detail layer.
+    pub fn tiles(&self, materials: &Materials) -> io::Result<Vec<u8>> {
+        const TILE: usize = 256 * 256 * 4;
+        let mut pixels = vec![0; 5 * TILE];
+        if materials.names.len() != 4 {
+            return Err(invalid("viewer requires four terrain layers"));
+        }
+        let paths = materials
+            .names
+            .iter()
+            .map(|name| format!("textures/terrain/{name}.png"))
+            .chain(std::iter::once(format!(
+                "textures/{}.png",
+                materials.detail
+            )));
+        for (path, tile) in paths.zip(pixels.as_chunks_mut::<TILE>().0) {
+            self.decode_texture(&path, tile)?;
+        }
+        Ok(pixels)
+    }
+    pub(super) fn decode_texture(&self, path: &str, tile: &mut [u8]) -> io::Result<()> {
+        let edge = match tile.len() {
+            262144 => 256,
+            1048576 => 512,
+            _ => return Err(invalid("unexpected tile size")),
+        };
+        let png = self
+            .resources
+            .get(&path.to_ascii_lowercase())
+            .ok_or_else(|| invalid(&format!("missing {path}")))?;
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+            || png.len() < 24
+            || png[16..24]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|n| !(1..=1024).contains(&u32::from_be_bytes(*n)))
+        {
+            return Err(invalid(&format!("unsupported PNG: {path}")));
+        }
+        // Synchronous ImageIO decode into exactly one size-checked RGBA tile.
+        if unsafe { decode_tile(png.as_ptr(), png.len(), tile.as_mut_ptr(), edge) } != 1 {
+            return Err(invalid(&format!("failed to decode {path}")));
+        }
+        Ok(())
+    }
+}

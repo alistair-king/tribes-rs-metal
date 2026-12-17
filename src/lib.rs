@@ -1,0 +1,336 @@
+mod archive;
+pub mod audio;
+mod collision;
+pub mod combat;
+mod environment;
+mod interior;
+mod material;
+pub mod movement;
+pub use environment::{Environment, Sky};
+mod shape;
+use archive::{checksum, inflate};
+pub use interior::{Instance, Mesh};
+pub use material::Materials;
+pub use shape::{Arsenal, Shape};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read},
+    path::Path,
+};
+
+pub const INSTALLER: &str = "original/tribes2gsi.exe";
+const OFFSET: usize = 15017;
+const MIB: usize = 1024 * 1024;
+const STREAM_LIMIT: usize = 160 * MIB;
+const ENTRY_LIMIT: usize = 32 * MIB;
+
+fn invalid(reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+// Decompress directly from a slice so a decoder cannot consume the next CRC.
+fn stream(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
+    let (bytes, end) = inflate(input, limit)?;
+    let crc = checksum(&bytes).to_le_bytes();
+    let tail = &input[end..];
+    if tail.starts_with(&crc) {
+        return Ok((bytes, end + 4));
+    }
+    if tail.first() == Some(&0) && tail[1..].starts_with(&crc) {
+        return Ok((bytes, end + 5));
+    }
+    Err(invalid("missing or incorrect stream CRC"))
+}
+
+#[derive(Default)]
+pub struct Inventory {
+    pub streams: usize,
+    pub archives: usize,
+    pub entries: usize,
+    pub counts: BTreeMap<String, usize>,
+    resources: BTreeMap<String, Vec<u8>>,
+}
+
+impl Inventory {
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take((640 * MIB + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() <= OFFSET || bytes.len() > 640 * MIB {
+            return Err(invalid("invalid installer size"));
+        }
+        let mut result = Self::default();
+        let mut budget = 4096usize * MIB;
+        let mut pos = OFFSET;
+        while pos < bytes.len() {
+            let (data, consumed) = stream(&bytes[pos..], budget.min(STREAM_LIMIT))
+                .map_err(|err| invalid(&format!("stream {} at {pos}: {err}", result.streams)))?;
+            budget -= data.len();
+            pos += consumed;
+            result.streams += 1;
+            if data.starts_with(b"PK\x03\x04") {
+                result.archive(&data, &mut budget)?;
+            }
+        }
+        if result.streams != 215 || result.archives != 19 {
+            return Err(invalid("incomplete or unsupported base installer"));
+        }
+        Ok(result)
+    }
+
+    fn archive(&mut self, data: &[u8], budget: &mut usize) -> io::Result<()> {
+        self.archives += 1;
+        archive::visit(data, budget, |name, bytes| {
+            self.entries += 1;
+            if let Some(ext) = Path::new(&name).extension().and_then(|e| e.to_str()) {
+                *self.counts.entry(ext.to_owned()).or_default() += 1;
+                if ext == "dml"
+                    || PLAYER_PATHS.contains(&name.as_str())
+                    || (ext == "png"
+                        && (name.contains("/skies/") || name.starts_with("textures/liquidtiles/")))
+                    || ext == "dts"
+                    || (ext == "png" && name.starts_with("textures/skins/"))
+                    || ext == "dif"
+                    || (ext == "png"
+                        && (name.starts_with("textures/lava/")
+                            || name.starts_with("textures/lush/")))
+                {
+                    self.resources.entry(name).or_insert(bytes);
+                    return Ok(());
+                }
+                let texture = ext == "png"
+                    && (name.starts_with("textures/terrain/")
+                        || name.starts_with("textures/details/"));
+                if (texture || matches!(ext, "mis" | "ter"))
+                    && self.resources.get(&name).is_some_and(|old| old != &bytes)
+                {
+                    return Err(invalid(&format!("ambiguous override for {name}")));
+                }
+                if texture || matches!(ext, "mis" | "ter") {
+                    self.resources.insert(name, bytes);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn mission(&self, map: &str) -> io::Result<&[u8]> {
+        let map = match map.to_ascii_lowercase().as_str() {
+            "raindance" | "raindance_nef" => "raindance_nef",
+            "titan" => "titan",
+            _ => return Err(invalid("expected raindance or titan")),
+        };
+        self.resources
+            .get(&format!("missions/{map}.mis"))
+            .map(Vec::as_slice)
+            .ok_or_else(|| invalid("missing mission"))
+    }
+    pub fn terrain(&self, map: &str) -> io::Result<Terrain> {
+        let mission = self.mission(map)?;
+        let text = String::from_utf8_lossy(mission);
+        let block = text
+            .split_once("new TerrainBlock(")
+            .and_then(|(_, s)| s.split_once('}'))
+            .ok_or_else(|| invalid("missing TerrainBlock"))?
+            .0;
+        let field = |key: &str| {
+            block
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once('=')?;
+                    (k.trim() == key).then(|| v.trim().trim_end_matches(';').trim_matches('"'))
+                })
+                .ok_or_else(|| invalid(&format!("missing {key}")))
+        };
+        let file = field("terrainFile")?.to_ascii_lowercase();
+        let data = self
+            .resources
+            .get(&format!("terrains/{file}"))
+            .ok_or_else(|| invalid("missing terrain dependency"))?;
+        let number = |s: &str| {
+            s.parse::<f32>()
+                .ok()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| invalid("bad terrain coordinate"))
+        };
+        let spacing = number(field("squareSize")?)?;
+        let origin = field("position")?
+            .split_whitespace()
+            .map(number)
+            .collect::<io::Result<Vec<_>>>()?
+            .try_into()
+            .map_err(|_| invalid("invalid position"))?;
+        if spacing <= 0.0 || field("scale")? != "1 1 1" || field("rotation")? != "1 0 0 0" {
+            return Err(invalid("unsupported terrain transform"));
+        }
+        if data.first() != Some(&3) || data.len() < 1 + 65536 * 3 {
+            return Err(invalid("unsupported or truncated terrain"));
+        }
+        let heights = data[1..131073]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b) as f32 / 32.0)
+            .collect();
+        let materials = Materials::parse(data, field("detailTexture")?)?;
+        let holes = empty_squares(field("emptySquares").unwrap_or(""))?;
+        let shapes = Shape::parse(&text)?;
+        let instances = Instance::parse(&text)?;
+        let mut landmarks: Vec<_> = instances.iter().filter_map(Instance::landmark).collect();
+        for pad in shapes.iter().filter(|s| s.file == "vehicle_pad.dts") {
+            let [x, y, z] = pad.position;
+            landmarks.push([x, y, z, 4.]);
+        }
+        Ok(Terrain {
+            origin,
+            spacing,
+            heights,
+            materials,
+            landmarks,
+            instances,
+            shapes,
+            holes,
+        })
+    }
+}
+
+pub struct Terrain {
+    pub origin: [f32; 3],
+    pub spacing: f32,
+    pub heights: Vec<f32>,
+    pub materials: Materials,
+    // XYZ in mission coordinates, then the label index used by the native overlay.
+    pub holes: Vec<u8>,
+    pub shapes: Vec<Shape>,
+    pub instances: Vec<Instance>,
+    pub landmarks: Vec<[f32; 4]>,
+}
+
+fn empty_squares(runs: &str) -> io::Result<Vec<u8>> {
+    let mut mask = vec![0; 65536];
+    for run in runs.split_whitespace() {
+        let packed = run
+            .parse::<u32>()
+            .map_err(|_| invalid("bad emptySquares run"))?;
+        let start = (packed & 65535) as usize;
+        let len = (packed >> 16) as usize;
+        mask.get_mut(start..start + len)
+            .ok_or_else(|| invalid("emptySquares exceeds map"))?
+            .fill(1);
+    }
+    Ok(mask)
+}
+
+const PLAYER_PATHS: [&str; 33] = [
+    "textures/gui/ret_disc.png",
+    "textures/gui/hud_armbar.png",
+    "textures/gui/hud_ergbar.png",
+    "textures/gui/hud_armbaricon.png",
+    "textures/gui/hud_ergbaricon.png",
+    "textures/gui/hud_disc.png",
+    "textures/gui/hud_chaingun.png",
+    "textures/gui/hud_grenlaunch.png",
+    "textures/gui/ret_chaingun.png",
+    "textures/gui/ret_grenade.png",
+    "audio/fx/weapons/spinfusor_fire.wav",
+    "audio/fx/weapons/spinfusor_reload.wav",
+    "audio/fx/weapons/spinfusor_impact.wav",
+    "audio/fx/weapons/spinfusor_dryfire.wav",
+    "audio/voice/male1/avo.deathcry_01.wav",
+    "audio/fx/armor/light_land_soft.wav",
+    "audio/fx/armor/thrust.wav",
+    "audio/fx/armor/ski_soft.wav",
+    "audio/fx/armor/light_lf_soft.wav",
+    "audio/fx/armor/light_rf_soft.wav",
+    "audio/fx/weapons/spinfusor_impact_uw.wav",
+    "audio/fx/weapons/chaingun_activate.wav",
+    "audio/fx/weapons/chaingun_spinup.wav",
+    "audio/fx/weapons/chaingun_fire.wav",
+    "audio/fx/weapons/chaingun_spindown.wav",
+    "audio/fx/weapons/chaingun_dryfire.wav",
+    "audio/fx/weapons/chaingun_impact.wav",
+    "audio/fx/weapons/grenadelauncher_activate.wav",
+    "audio/fx/weapons/grenadelauncher_fire.wav",
+    "audio/fx/weapons/grenadelauncher_reload.wav",
+    "audio/fx/weapons/grenadelauncher_dryfire.wav",
+    "audio/fx/weapons/grenade_explode.wav",
+    "audio/fx/weapons/grenade_explode_uw.wav",
+];
+// Ordered to match PlayerOverlay in native/player.h. Slices stay borrowed from
+// the inventory until the native view has copied their contents.
+pub fn player_assets(inv: &Inventory) -> io::Result<[&[u8]; 33]> {
+    let mut assets = [&[][..]; 33];
+    for (out, path) in assets.iter_mut().zip(PLAYER_PATHS) {
+        *out = inv.asset(path)?;
+    }
+    Ok(assets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_empty_square_runs() {
+        let mask = empty_squares("196610").unwrap();
+        assert_eq!(&mask[..6], &[0, 0, 1, 1, 1, 0]);
+        assert!(empty_squares("196607").is_err());
+    }
+
+    fn fixture(bytes: &[u8], pad: bool) -> Vec<u8> {
+        // Final uncompressed DEFLATE block with LEN and NLEN.
+        let n = u16::try_from(bytes.len()).unwrap();
+        let mut data = vec![1];
+        data.extend(n.to_le_bytes());
+        data.extend((!n).to_le_bytes());
+        data.extend(bytes);
+        if pad {
+            data.push(0);
+        }
+        data.extend(checksum(bytes).to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn consumes_exactly_one_stream() {
+        for pad in [false, true] {
+            let mut data = fixture(b"first", pad);
+            let end = data.len();
+            data.extend(fixture(b"second", false));
+            assert_eq!(stream(&data, 5).unwrap(), (b"first".to_vec(), end));
+            assert_eq!(stream(&data[end..], 6).unwrap().0, b"second");
+        }
+        let zero = fixture(b"", false);
+        assert_eq!(stream(&zero, 0).unwrap().1, zero.len());
+    }
+
+    #[test]
+    fn rejects_corruption_and_overflow() {
+        let mut data = fixture(b"test", false);
+        for n in 0..data.len() {
+            assert!(stream(&data[..n], 4).is_err());
+        }
+        assert!(stream(&data, 3).is_err());
+        *data.last_mut().unwrap() ^= 1;
+        assert!(stream(&data, 4).is_err());
+    }
+
+    #[test]
+    fn follows_mission_reference() {
+        let mut inv = Inventory::default();
+        inv.resources.insert("missions/titan.mis".into(), b"new TerrainBlock(Terrain) {\ndetailTexture = \"details/test\";\nterrainFile = \"Other.ter\";\nposition = \"1 2 3\";\nsquareSize = \"4\";\nrotation = \"1 0 0 0\";\nscale = \"1 1 1\";\n}".to_vec());
+        let mut data = vec![0; 1 + 65536 * 3];
+        data.extend_from_slice(b"\x0eGMD.GrassMixed");
+        data.extend([0; 7]);
+        data.extend(vec![255; 65536]);
+        data[..3].copy_from_slice(&[3, 16, 1]);
+        inv.resources.insert("terrains/other.ter".into(), data);
+        let t = inv.terrain("titan").unwrap();
+        assert_eq!(t.origin, [1., 2., 3.]);
+        assert_eq!(t.spacing, 4.);
+        assert_eq!(t.heights[0], 8.5);
+        assert_eq!(t.materials.weights[0], [255, 0, 0, 0]);
+        inv.resources.get_mut("terrains/other.ter").unwrap().pop();
+        assert!(inv.terrain("titan").is_err());
+    }
+}

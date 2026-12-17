@@ -1,0 +1,156 @@
+use crate::{invalid, Inventory};
+use std::io;
+
+// Each row maps to one float4 in the Metal frame. Alpha channels unused
+// by the mission colours carry scalar settings for the same effect.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Environment {
+    pub fog: [f32; 4],       // RGB and onset
+    pub direction: [f32; 4], // direction of incident sunlight and visible distance
+    pub sun: [f32; 4],
+    pub ambient: [f32; 4],
+    pub cloud_height: [f32; 4],
+    pub cloud_speed: [f32; 4],
+    pub wind: [f32; 4],   // XYZ and number of cloud layers
+    pub water: [f32; 4],  // lower XY, surface Z, opacity
+    pub extent: [f32; 4], // width, length, reflection intensity, wave magnitude
+    pub tile: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<Environment>() == 160);
+
+pub struct Sky {
+    pub settings: Environment,
+    pub paths: Vec<String>,
+    pub pixels: Vec<u8>,
+}
+
+struct Block<'a>(&'a str);
+impl<'a> Block<'a> {
+    fn read(text: &'a str, tag: &str) -> io::Result<Self> {
+        text.split_once(tag)
+            .and_then(|(_, s)| s.split_once('}'))
+            .map(|(s, _)| Self(s))
+            .ok_or_else(|| invalid(&format!("missing or incomplete {tag}")))
+    }
+    fn field(&self, key: &str) -> io::Result<&str> {
+        self.0
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once('=')?;
+                (name.trim() == key).then(|| value.trim().trim_end_matches(';').trim_matches('"'))
+            })
+            .ok_or_else(|| invalid(&format!("missing environment field {key}")))
+    }
+    fn vector<const N: usize>(&self, key: &str) -> io::Result<[f32; N]> {
+        crate::interior::vector(self.field(key)?)
+            .map_err(|_| invalid(&format!("invalid environment field {key}")))
+    }
+    fn number(&self, key: &str) -> io::Result<f32> {
+        Ok(self.vector::<1>(key)?[0])
+    }
+}
+
+fn texture(name: &str) -> String {
+    let name = name.trim().to_ascii_lowercase();
+    format!(
+        "textures/{}.png",
+        name.strip_suffix(".png").unwrap_or(&name)
+    )
+}
+
+impl Inventory {
+    pub fn sky(&self, map: &str) -> io::Result<Sky> {
+        let mission = String::from_utf8_lossy(self.mission(map)?);
+        let sky = Block::read(&mission, "new Sky(")?;
+        let sun = Block::read(&mission, "new Sun(")?;
+        let list = format!(
+            "textures/{}",
+            sky.field("materialList")?.to_ascii_lowercase()
+        );
+        let data = self
+            .resources
+            .get(&list)
+            .ok_or_else(|| invalid(&format!("missing {list}")))?;
+        // Front, right, back, left, top, bottom, environment map and up to three clouds.
+        let mut paths: Vec<_> = std::str::from_utf8(data)
+            .map_err(|_| invalid("bad sky list"))?
+            .lines()
+            .filter(|s| !s.trim().is_empty())
+            .map(texture)
+            .collect();
+        if !(7..=10).contains(&paths.len()) {
+            return Err(invalid("unexpected sky layers"));
+        }
+        let [x, y, z] = sun.vector("direction")?;
+        let [wx, wy, wz] = sky.vector("windVelocity")?;
+        let mut settings = Environment {
+            fog: sky.vector("fogColor")?,
+            direction: [x, y, z, sky.number("visibleDistance")?],
+            sun: sun.vector("color")?,
+            ambient: sun.vector("ambient")?,
+            wind: [wx, wy, wz, (paths.len() - 7) as f32],
+            ..Default::default()
+        };
+        settings.fog[3] = sky.number("fogDistance")?;
+        if settings.fog[3] < 0.
+            || settings.direction[3] <= settings.fog[3]
+            || x * x + y * y + z * z == 0.
+        {
+            return Err(invalid("invalid fog or sun direction"));
+        }
+        for i in 0..paths.len() - 7 {
+            settings.cloud_height[i] = sky.number(&format!("cloudHeightPer[{i}]"))?;
+            settings.cloud_speed[i] = sky.number(&format!("cloudSpeed{}", i + 1))?;
+        }
+        if mission.contains("new WaterBlock(") {
+            let water = Block::read(&mission, "new WaterBlock(")?;
+            let [x, y, z] = water.vector("position")?;
+            let [w, h, depth] = water.vector("scale")?;
+            let [u, v] = water.vector("textureSize")?;
+            if [w, h, depth, u, v].iter().any(|&value| value <= 0.) {
+                return Err(invalid("bad water dimensions"));
+            }
+            settings.water = [x, y, z + depth, water.number("surfaceOpacity")?];
+            settings.extent = [
+                w,
+                h,
+                water.number("envMapIntensity")?,
+                water.number("waveMagnitude")?,
+            ];
+            settings.tile = [u, v, 0., 0.];
+            paths.push(texture(water.field("surfaceTexture")?));
+        }
+        const SIZE: usize = 512 * 512 * 4;
+        let mut pixels = vec![0; SIZE * paths.len()];
+        for (path, tile) in paths.iter().zip(pixels.as_chunks_mut::<SIZE>().0) {
+            self.decode_texture(path, tile)?;
+        }
+        Ok(Sky {
+            settings,
+            paths,
+            pixels,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn normalizes_mixed_sky_paths() {
+        assert_eq!(texture("nef/Blue.PNG\r"), "textures/nef/blue.png");
+        assert_eq!(texture("desert/DF2"), "textures/desert/df2.png");
+    }
+    #[test]
+    fn ignores_high_distance_when_reading_base_setting() {
+        let b = Block::read(
+            "new Sky(Sky) {\nhigh_fogDistance = \"450\";\nfogDistance = \"350\";\n}",
+            "new Sky(",
+        )
+        .unwrap();
+        assert_eq!(b.number("fogDistance").unwrap(), 350.);
+        assert!(b.number("visibleDistance").is_err());
+    }
+}
