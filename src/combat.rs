@@ -571,8 +571,8 @@ impl Combat {
                 self.range.fired(i, weapon, shot.origin, angle);
                 // Combine simultaneous reports of the same weapon, keeping the nearest.
                 let volume = &mut self.range.shot_volume[weapon as usize];
-                let slot = self.settings.graphs[weapon as usize].sound(g.image);
-                if let Some(profile) = slot
+                let sound_slot = self.settings.graphs[weapon as usize].sound(g.image);
+                if let Some(profile) = sound_slot
                     .checked_sub(1)
                     .and_then(|idx| self.settings.sounds.get(idx as usize))
                 {
