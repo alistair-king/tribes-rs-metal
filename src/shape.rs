@@ -1,6 +1,10 @@
-// Static first-detail geometry for the rigid DTS 19/22/23 shapes used by the viewer.
-// Animation tracks, decals and collision details are not part of this pass.
+// First-detail rigid geometry for DTS 19/22/23 shapes.
+pub(crate) mod armour;
+mod grenade;
+pub(crate) mod launcher;
 use crate::{invalid, Inventory, Mesh};
+pub use armour::Armour;
+pub use grenade::GrenadeModel;
 use std::{collections::BTreeMap, io};
 
 type V = [f32; 3];
@@ -34,7 +38,8 @@ pub struct Shape {
 }
 
 impl Shape {
-    pub(super) fn parse(text: &str) -> io::Result<Vec<Self>> {
+    pub(super) fn parse(text: &str, inv: &Inventory) -> io::Result<Vec<Self>> {
+        let mut default_station = None;
         let mut result = Vec::new();
         for (class, pad) in [("new TSStatic(", false), ("new StaticShape(", true)] {
             for section in text.split(class).skip(1) {
@@ -82,13 +87,52 @@ impl Shape {
                     "rotation",
                     crate::interior::vector(field("scale")?)?,
                 )?;
-                if pad {
+                if !pad {
+                    continue;
+                }
+                if ["stationRot", "stationPos"]
+                    .iter()
+                    .all(|k| field(k).is_ok_and(|v| !v.is_empty()))
+                {
                     add(
                         "vehicle_pad_station.dts",
                         "stationPos",
                         "stationRot",
                         [1.; 3],
                     )?;
+                } else {
+                    // StationVehiclePad::createStationVehicle falls back to
+                    // getSlotTransform(0) when either override is missing.
+                    let mount = match default_station {
+                        Some(m) => m,
+                        None => {
+                            let bytes = inv.asset("shapes/vehicle_pad.dts")?;
+                            let m =
+                                armour::attachment(bytes, &Model::read(bytes)?.nodes, "Mount0")?;
+                            default_station = Some(m);
+                            m
+                        }
+                    };
+                    let pad = result
+                        .last()
+                        .ok_or_else(|| invalid("missing vehicle pad"))?;
+                    let world = armour::compose(
+                        Node {
+                            q: pad.rotation,
+                            offset: pad.position,
+                            ..mount
+                        },
+                        Node {
+                            offset: std::array::from_fn(|i| mount.offset[i] * pad.scale[i]),
+                            ..mount
+                        },
+                    )?;
+                    result.push(Self {
+                        file: "vehicle_pad_station.dts".into(),
+                        position: world.offset,
+                        rotation: world.q,
+                        scale: [1.; 3],
+                    });
                 }
             }
         }
@@ -128,6 +172,38 @@ impl<'a> Stream<'a> {
     }
 }
 
+// Both explosion billboards have one 28-frame sequence.
+pub(crate) fn mortar_clip_duration(bytes: &[u8]) -> io::Result<f32> {
+    let mut src = Stream(bytes);
+    match src.u32()? & 255 {
+        22 => {
+            let words = src.u32()?;
+            src.skip(2 + words)?;
+            if src.u32()? != 1 {
+                return Err(invalid("expected one mortar explosion sequence"));
+            }
+            src.skip(2)?; // name and flags
+        }
+        18 => {
+            // Legacy disc_explosion.dts has no packed stream offsets.
+            // Validate its sequence count and name at byte 5196.
+            src.take(5196 - 4)?;
+            if src.u32()? != 1 || src.u32()? != 17 {
+                return Err(invalid("unexpected disc explosion sequence"));
+            }
+        }
+        _ => return Err(invalid("unsupported explosion version")),
+    }
+    if src.u32()? != 28 {
+        return Err(invalid("unexpected mortar explosion frame count"));
+    }
+    let [duration] = src.floats()?;
+    if !(0.01..=10.).contains(&duration) {
+        return Err(invalid("invalid mortar explosion duration"));
+    }
+    Ok(duration)
+}
+
 // Sequences precede the versioned material list. Verify the candidate against
 // its exact end offset, including flags, auxiliary maps and reflection fields.
 fn materials(tail: &[u8], version: usize) -> io::Result<Vec<String>> {
@@ -164,25 +240,59 @@ fn materials(tail: &[u8], version: usize) -> io::Result<Vec<String>> {
     Err(invalid("missing DTS materials"))
 }
 
+#[derive(Clone, Copy)]
 struct Node {
+    name_index: usize,
     parent: usize,
     q: [f32; 4],
     offset: V,
 }
 struct Vertex {
+    loader_base: usize,
     position: V,
     normal: V,
     uv: [f32; 2],
     layer: usize,
     node: usize,
 }
+// Armour and opaque weapon surfaces use the PNG alpha as auxiliary data.
+// Preserve colour even at zero alpha. Sprites still use premultiplied tiles.
+fn opaque_skin(png: &[u8], pixels: &mut [u8]) -> io::Result<()> {
+    extern "C" {
+        fn decode_skin(bytes: *const u8, size: usize, rgba: *mut u8) -> i32;
+    }
+    // The native decoder checks dimensions and writes exactly one RGBA tile.
+    if pixels.len() != 256 * 256 * 4
+        || unsafe { decode_skin(png.as_ptr(), png.len(), pixels.as_mut_ptr()) } != 1
+    {
+        return Err(invalid("unsupported opaque skin"));
+    }
+    Ok(())
+}
+
 struct Model {
+    loader: Vec<[f32; 8]>,
+    animation: Option<launcher::Animation>,
+    spin: Option<launcher::Spin>,
+    disc: Option<launcher::Disc>,
+    nodes: Vec<Node>,
     vertices: Vec<Vertex>,
     names: Vec<String>,
 }
 
 impl Model {
     fn read(bytes: &[u8]) -> io::Result<Self> {
+        Self::decode(bytes, false)
+    }
+    // Request node-local geometry when the renderer will apply bone transforms.
+    fn decode(bytes: &[u8], local: bool) -> io::Result<Self> {
+        Self::decode_mesh(bytes, local, None)
+    }
+    fn decode_mesh(
+        bytes: &[u8],
+        local: bool,
+        weapon: Option<crate::combat::Weapon>,
+    ) -> io::Result<Self> {
         let mut src = Stream(bytes);
         let version = src.u32()? & 255;
         if !matches!(version, 19 | 22 | 23) {
@@ -231,7 +341,7 @@ impl Model {
         let mut nodes = Vec::new();
         h.take(16)?;
         for i in 0..n {
-            w.skip(1)?;
+            let name_index = w.u32()?;
             let parent = w.u32()?;
             w.skip(3)?;
             if parent != u32::MAX as usize && parent >= i {
@@ -242,6 +352,7 @@ impl Model {
                 *x = h.u16()? as i16 as f32 / 32767.;
             }
             nodes.push(Node {
+                name_index,
                 parent,
                 q,
                 offset: [0.; 3],
@@ -263,17 +374,79 @@ impl Model {
         for node in &mut nodes {
             node.offset = w.floats()?;
         }
+        let recoil = if weapon == Some(crate::combat::Weapon::Mortar) {
+            launcher::mortar_recoil(
+                bytes,
+                &nodes,
+                Stream(Stream(w.0).take(12 * translations)?),
+                Stream(Stream(h.0).take(8 * rotations)?),
+                Stream(src.0),
+            )?
+        } else {
+            Vec::new()
+        };
+        let animation = if weapon == Some(crate::combat::Weapon::Grenade) {
+            Some(launcher::Animation::read(
+                bytes,
+                &nodes,
+                Stream(Stream(w.0).take(12 * translations)?),
+                Stream(Stream(h.0).take(8 * rotations)?),
+                Stream(src.0),
+            )?)
+        } else {
+            None
+        };
         w.skip(3 * translations + 1 + usize::from(version >= 22))?;
+        let disc = if weapon == Some(crate::combat::Weapon::Disc) {
+            let mut keys = Stream(w.0);
+            keys.skip(objects * 3)?;
+            Some(launcher::Disc::read(
+                bytes,
+                &nodes,
+                &parts,
+                Stream(Stream(h.0).take(8 * rotations)?),
+                Stream(keys.take(12 * (states - objects))?),
+                Stream(src.0),
+            )?)
+        } else {
+            None
+        };
         let mut visible = BTreeMap::new();
         for (first, node) in parts {
-            if w.floats::<1>()?[0] > 0. || (version == 23 && node == 7) {
+            if w.floats::<1>()?[0] > 0. || disc.as_ref().is_some_and(|d| d.joint == node) {
                 visible.insert(first, node);
             }
             w.skip(2)?;
         }
+        if let Some(anim) = &animation {
+            if states - objects != anim.frame_count() - 1 {
+                return Err(invalid("launcher object state count"));
+            }
+            let mut keys = Stream(w.0);
+            for frame in 1..anim.frame_count() {
+                if keys.floats::<1>()? != [1.] || keys.u32()? != frame || keys.u32()? != 0 {
+                    return Err(invalid("invalid loader frame channel"));
+                }
+            }
+        }
         w.skip(3 * (states - objects) + decal_states + triggers * 3 + details * 7 + 4)?;
-        h.take(8 * rotations + if version >= 22 { 12 } else { 10 })?;
+        let h_keys = h.take(8 * rotations)?;
+        h.take(if version >= 22 { 12 } else { 10 })?;
         let mut model = Self {
+            spin: if weapon == Some(crate::combat::Weapon::Chain) {
+                Some(launcher::Spin::read(
+                    bytes,
+                    &nodes,
+                    Stream(h_keys),
+                    Stream(src.0),
+                )?)
+            } else {
+                None
+            },
+            disc,
+            loader: recoil,
+            animation,
+            nodes: Vec::new(),
             vertices: Vec::new(),
             names,
         };
@@ -345,6 +518,13 @@ impl Model {
             if shared {
                 return Err(invalid("shared first detail"));
             }
+            let mut loader_stride = 0;
+            if let Some(anim) = &model.animation {
+                if anim.group(node) == 3 {
+                    model.loader = anim.loader(&nodes, node, positions, normals, nt)?;
+                    loader_stride = anim.frame_count();
+                }
+            }
             for draw in active {
                 let start = ranges.u16()?;
                 let count = ranges.u16()?;
@@ -382,7 +562,7 @@ impl Model {
                             Stream(item(positions.as_chunks::<12>().0, k)?).floats()?;
                         let mut normal = Stream(item(normals.as_chunks::<12>().0, k)?).floats()?;
                         let uv = Stream(item(uv.as_chunks::<8>().0, k)?).floats()?;
-                        let mut parent = node;
+                        let mut parent = if local { u32::MAX as usize } else { node };
                         while parent != u32::MAX as usize {
                             let transform = item(&nodes, parent)?;
                             let p = rotate(transform.q, position);
@@ -390,7 +570,11 @@ impl Model {
                             normal = rotate(transform.q, normal);
                             parent = transform.parent;
                         }
+                        if loader_stride > 0 && k >= nt {
+                            return Err(invalid("bad loader index"));
+                        }
                         model.vertices.push(Vertex {
+                            loader_base: k * loader_stride,
                             position,
                             normal,
                             uv,
@@ -404,6 +588,7 @@ impl Model {
         if model.vertices.is_empty() || !visible.is_empty() {
             return Err(invalid("missing DTS geometry"));
         }
+        model.nodes = nodes;
         Ok(model)
     }
 }
@@ -487,24 +672,88 @@ impl Inventory {
 // Sequential vertex ranges share one texture array. Layers 0..36 are
 // reserved for the spinfusor and the effect sprites in terrain.metal.
 pub struct Arsenal {
+    pub loader: Vec<[f32; 8]>,
+    pub(crate) animation: launcher::Tracks,
     pub mesh: Mesh,
-    pub starts: [usize; 4],
+    pub starts: [usize; 5],
+    mounts: [Node; 4],
+    muzzles: [V; 4],
 }
 
 impl Inventory {
+    pub(crate) fn casing_model(&self, file: &str, weapon: &str) -> io::Result<(Mesh, f32, V)> {
+        let shape = Shape {
+            file: file.to_ascii_lowercase(),
+            position: [0.; 3],
+            scale: [1.; 3],
+            rotation: [0., 0., 0., 1.],
+        };
+        let mut mesh = Mesh::default();
+        self.append_shapes(&mut mesh, [&shape])?;
+        if mesh.vertices.is_empty() || mesh.names.len() != 1 {
+            return Err(invalid("unsupported casing mesh"));
+        }
+        // The long axis is Y. Rotate around the bounding centre, with the
+        // larger transverse half extent supporting a casing lying on its side.
+        let mut radius = 0_f32;
+        for i in 0..3 {
+            let (lo, hi) = mesh
+                .vertices
+                .iter()
+                .map(|v| v[i])
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| {
+                    (lo.min(x), hi.max(x))
+                });
+            for v in &mut mesh.vertices {
+                v[i] -= (hi + lo) * 0.5;
+            }
+            if i != 1 {
+                radius = radius.max((hi - lo) * 0.5);
+            }
+        }
+        let bytes = self.asset(&format!("shapes/{}", weapon.to_ascii_lowercase()))?;
+        let gun = Model::read(bytes)?;
+        let muzzle = armour::attachment(bytes, &gun.nodes, "Muzzlepoint")?.offset;
+        Ok((mesh, radius, muzzle))
+    }
     pub fn arsenal(&self) -> io::Result<Arsenal> {
         let mut mesh = Mesh::default();
         mesh.names.push("weapon_disc".into());
-        mesh.names.extend((0..6).map(|i| format!("dcase{i:02}")));
+        let lights =
+            launcher::Lights::read(self.asset("textures/skins/dcase00.ifl")?, &mut mesh.names)?;
+        let mut disc = None;
         mesh.names.extend((0..28).map(|i| format!("disc{i:02}")));
         mesh.names.push("discshield2".into());
         mesh.names.push("disc_muzzle".into());
-        let mut starts = [0; 4];
-        for (slot, name) in ["weapon_disc", "weapon_chaingun", "weapon_grenade_launcher"]
-            .iter()
-            .enumerate()
+        let mut starts = [0; 5];
+        let mut mounts = Vec::new();
+        let mut launcher_animation = None;
+        let mut spin = None;
+        let mut loader = Vec::new();
+        let mut muzzles = [[0.; 3]; 4];
+        for (slot, name) in [
+            "weapon_disc",
+            "weapon_chaingun",
+            "weapon_grenade_launcher",
+            "weapon_mortar",
+        ]
+        .iter()
+        .enumerate()
         {
-            let model = Model::read(self.asset(&format!("shapes/{name}.dts"))?)?;
+            let bytes = self.asset(&format!("shapes/{name}.dts"))?;
+            let model = Model::decode_mesh(
+                bytes,
+                false,
+                match slot {
+                    0 => Some(crate::combat::Weapon::Disc),
+                    1 => Some(crate::combat::Weapon::Chain),
+                    2 => Some(crate::combat::Weapon::Grenade),
+                    3 => Some(crate::combat::Weapon::Mortar),
+                    _ => None,
+                },
+            )?;
+            mounts.push(armour::attachment(bytes, &model.nodes, "Mountpoint")?);
+            muzzles[slot] = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?.offset;
             if slot != 0 {
                 mesh.names.push(name.to_string());
             }
@@ -534,24 +783,71 @@ impl Inventory {
                     v.uv[0],
                     v.uv[1],
                     v.node as f32,
-                    0.,
+                    model
+                        .animation
+                        .as_ref()
+                        .map(|a| a.group(v.node))
+                        .or_else(|| model.spin.as_ref().map(|a| a.groups[v.node]))
+                        .or_else(|| model.disc.as_ref().map(|d| usize::from(d.joint == v.node)))
+                        .unwrap_or(0) as f32,
                     nx,
                     ny,
                     nz,
-                    0.,
+                    if slot == crate::combat::Weapon::Mortar as usize {
+                        (loader.len() + v.node * 34) as f32
+                    } else {
+                        v.loader_base as f32
+                    },
                 ]);
             }
             starts[slot + 1] = mesh.vertices.len();
+            if model.disc.is_some() {
+                disc = model.disc;
+            }
+            if model.spin.is_some() {
+                spin = model.spin;
+            }
+            if model.animation.is_some() {
+                launcher_animation = model.animation;
+                loader = model.loader;
+            } else if slot == crate::combat::Weapon::Mortar as usize {
+                if loader.is_empty() {
+                    return Err(invalid("missing grenade loader"));
+                }
+                loader.extend(model.loader);
+            }
         }
+        // The chaingun's front flash is hidden in the default model pose.
+        // Append it after the rigid weapon materials to preserve their indices.
+        mesh.names.push("chg_fmzl".into());
+        mesh.names.extend((0..28).map(|i| format!("mort{i:03}")));
         for name in &mesh.names {
             let start = mesh.tiles.len();
             mesh.tiles.resize(start + 256 * 256 * 4, 0);
-            self.decode_texture(
-                &format!("textures/skins/{name}.png"),
-                &mut mesh.tiles[start..],
-            )?;
+            let path = format!("textures/skins/{name}.png");
+            let tile = &mut mesh.tiles[start..];
+            if name.starts_with("weapon_") {
+                opaque_skin(self.asset(&path)?, tile)?;
+            } else {
+                self.decode_texture(&path, tile)?;
+            }
         }
-        Ok(Arsenal { mesh, starts })
+        if loader.is_empty() {
+            return Err(invalid("missing launcher loader"));
+        }
+        Ok(Arsenal {
+            loader,
+            animation: launcher::Tracks {
+                lights,
+                disc: disc.ok_or_else(|| invalid("missing disc animation"))?,
+                grenade: launcher_animation.ok_or_else(|| invalid("missing launcher animation"))?,
+                chain: spin.ok_or_else(|| invalid("missing chaingun animation"))?,
+            },
+            mesh,
+            starts,
+            muzzles,
+            mounts: mounts.try_into().map_err(|_| invalid("weapon count"))?,
+        })
     }
     pub fn asset(&self, path: &str) -> io::Result<&[u8]> {
         self.resources
@@ -584,6 +880,7 @@ mod tests {
             stationPos = "10 20 30";
             stationRot = "0 0 -1 90";
         };"#,
+            &Inventory::default(),
         )
         .unwrap();
         assert_eq!(shapes.len(), 2);

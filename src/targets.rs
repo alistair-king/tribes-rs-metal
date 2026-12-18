@@ -1,0 +1,812 @@
+//! Offline practice targets. Armour animation is visual only.
+use crate::{
+    collision::{World, UP, V},
+    combat::Weapon,
+    script::{self, Definitions, Value},
+    settings::Blast,
+};
+use std::collections::BTreeMap;
+
+pub(crate) const LIMIT: usize = 12;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Profile {
+    pub size: V,
+    pub ammo: u32,
+    pub health: f32,
+    pub scale: [f32; 4],
+}
+
+#[derive(Debug)]
+pub(crate) struct Damage {
+    pub profiles: [Profile; 3],
+    pub bullet: f32,
+    formula: Vec<String>,
+}
+
+impl Damage {
+    pub fn read(defs: &Definitions, profiles: [Profile; 3], bullet: f32) -> Result<Self, String> {
+        // Interpret only the amount assignment. The native range supplies
+        // object search, distance and visibility for the target boxes.
+        let body = defs
+            .functions
+            .get("radiusexplosion")
+            .ok_or("missing RadiusExplosion")?;
+        let mut assignments = body
+            .windows(2)
+            .enumerate()
+            .filter(|(_, w)| w[0].eq_ignore_ascii_case("%amount") && w[1] == "=");
+        let (start, _) = assignments
+            .next()
+            .ok_or("missing blast damage expression")?;
+        if assignments.next().is_some() {
+            return Err("ambiguous blast damage expression".into());
+        }
+        let expr = &body[start + 2..];
+        let end = expr
+            .iter()
+            .position(|s| s == ";")
+            .ok_or("unterminated blast damage expression")?;
+        let damage = Self {
+            profiles,
+            bullet,
+            formula: expr[..end].to_vec(),
+        };
+        for d in [0., 0.5, 1.] {
+            damage
+                .amount(d, 1., 1.)
+                .ok_or("unsupported blast damage expression")?;
+        }
+        Ok(damage)
+    }
+    fn amount(&self, dist: f32, radius: f32, damage: f32) -> Option<f32> {
+        let mut vars = BTreeMap::new();
+        for (key, value) in [
+            ("%dist", dist),
+            ("%radius", radius),
+            ("%coverage", 1.),
+            ("%damage", damage),
+        ] {
+            vars.insert(key.into(), Value::Number(value as f64));
+        }
+        let tokens = self.formula.iter().map(String::as_str).collect::<Vec<_>>();
+        match script::evaluate(&tokens, &vars) {
+            Value::Number(n) if (0. ..=f32::MAX as f64).contains(&n) => Some(n as f32),
+            _ => None,
+        }
+    }
+    pub fn blast_amount(
+        &self,
+        world: &World,
+        point: V,
+        center: V,
+        half: V,
+        blast: Blast,
+    ) -> Option<f32> {
+        let a = center - half;
+        let b = center + half;
+        let closest = V(
+            point.0.clamp(a.0, b.0),
+            point.1.clamp(a.1, b.1),
+            point.2.clamp(a.2, b.2),
+        );
+        let distance = (closest - point).length();
+        if distance > blast.radius || world.cast(point, (center - point) * 0.999).is_some() {
+            return None;
+        }
+        self.amount(distance, blast.radius, blast.damage)
+    }
+
+    #[cfg(test)]
+    pub fn fixture() -> Self {
+        Self {
+            profiles: [Profile {
+                ammo: 10,
+                size: V(1., 1., 2.),
+                health: 1.,
+                scale: [1.; 4],
+            }; 3],
+            bullet: 0.25,
+            formula: vec!["%damage".into()],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Turn {
+    hips: f32,
+    yaw: f32,
+    pitch: f32,
+    weight: f32,
+}
+
+fn angle_delta(from: f32, to: f32) -> f32 {
+    let delta = to - from;
+    delta.sin().atan2(delta.cos())
+}
+
+impl Turn {
+    fn start([c, s]: [f32; 2]) -> Self {
+        let hips = s.atan2(c);
+        Self {
+            hips,
+            yaw: hips,
+            pitch: 0.,
+            weight: 0.,
+        }
+    }
+    fn follow(self, yaw: f32, pitch: f32, velocity: V, dt: f32) -> Self {
+        use std::f32::consts::PI;
+        // Keep the feet along the lane. At a reversal use the backpedal
+        // clip instead of spinning the pelvis through half a turn.
+        let mut feet = self.hips;
+        if velocity.0.hypot(velocity.1) > 0.001 {
+            feet = (-velocity.0).atan2(velocity.1);
+            if angle_delta(self.hips, feet).abs() > PI * 0.5 {
+                feet += PI;
+            }
+        }
+        // Offline limits. Hips only have to turn as far as needed to put
+        // the desired heading inside the upper body's range of motion.
+        let limit = 70f32.to_radians();
+        let goal = yaw - angle_delta(feet, yaw).clamp(-limit, limit);
+        let hip_step = 220f32.to_radians() * dt;
+        let aim_step = 320f32.to_radians() * dt;
+        let hips = self.hips + angle_delta(self.hips, goal).clamp(-hip_step, hip_step);
+        let desired = self.yaw + angle_delta(self.yaw, yaw).clamp(-aim_step, aim_step);
+        Self {
+            hips,
+            yaw: hips + angle_delta(hips, desired).clamp(-limit, limit),
+            pitch: self.pitch + (pitch - self.pitch).clamp(-aim_step, aim_step),
+            weight: (self.weight + dt / 0.20).min(1.),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct FireFlash {
+    weapon: Weapon,
+    angle: f32,
+    elapsed: f32,
+}
+#[derive(Debug)]
+struct Target {
+    center: V,
+    half: V,
+    armour: usize,
+    fraction: f32,
+    flash: f32,
+    muzzle: V,
+    fire_flash: Option<FireFlash>,
+    facing: [f32; 2],
+    turn: Option<Turn>,
+    pose: crate::TargetPose,
+    velocity: V,
+    home: V,
+    lane: V,
+    direction: f32,
+    distance: f32,
+    pause: f32,
+    moving: bool,
+}
+impl Target {
+    fn sample(&mut self, rig: &crate::shape::armour::AimRig, turn: Turn, seconds: f32) -> V {
+        let (s, c) = turn.hips.sin_cos();
+        let v = self.velocity;
+        let local = [c * v.0 + s * v.1, -s * v.0 + c * v.1];
+        let travel = if self.moving { self.distance } else { seconds };
+        let phase = (self.home.0 * 0.317 + self.home.1 * 0.593).rem_euclid(1.);
+        let [x, y, z] = rig.sample(
+            travel,
+            local,
+            phase,
+            [turn.pitch, angle_delta(turn.hips, turn.yaw), turn.weight],
+            &mut self.pose,
+        );
+        self.muzzle = self.center + V(c * x - s * y, s * x + c * y, z - self.half.2);
+        self.muzzle
+    }
+    fn rewind(&mut self) {
+        self.turn = None;
+        self.fire_flash = None;
+        self.direction = 1.;
+        self.center = self.home;
+        self.distance = 0.;
+        self.pause = 0.;
+        self.velocity = V::default();
+        self.pose.count = 0;
+        self.moving = false;
+        self.facing = [self.lane.0, self.lane.1];
+    }
+    fn step(&mut self, world: &World, dt: f32, speed: f32) {
+        self.flash = (self.flash - dt * 6.).max(0.);
+        if let Some(flash) = &mut self.fire_flash {
+            flash.elapsed += dt;
+            if flash.weapon.muzzle_flash(flash.elapsed) == 0. {
+                self.fire_flash = None;
+            }
+        }
+        self.velocity = V::default();
+        self.pose.count = 0;
+        self.moving = false;
+        if self.fraction <= 0. || speed == 0. {
+            return;
+        }
+        if self.pause > 0. {
+            self.pause = (self.pause - dt).max(0.);
+            return;
+        }
+        let forward = self.lane * self.direction;
+        let delta = forward * (speed * dt);
+        let step = self.center + delta;
+        // Follow a short lane across the sight line. Test ahead at shin,
+        // torso and head height, then find walkable support at the new foot.
+        let from = step - UP * (self.half.2 - 0.18);
+        let ground = world.cast_normal(from, UP * -0.36);
+        let clear = (step - self.home).dot(forward) <= 8.
+            && [0., self.half.2 - 0.10, 0.25 - self.half.2]
+                .iter()
+                .all(|&z| {
+                    world
+                        .cast(self.center + UP * z, delta + forward * self.half.0)
+                        .is_none()
+                });
+        if let Some((foot, _)) = ground.filter(|(_, n)| clear && n.2 >= 0.75) {
+            let next = foot + UP * self.half.2;
+            self.velocity = (next - self.center) * (1. / dt);
+            self.center = next;
+            self.facing = [forward.1, -forward.0];
+            self.distance += speed * dt;
+            self.moving = true;
+        } else {
+            self.direction = -self.direction;
+            self.pause = 0.3;
+        }
+    }
+}
+// Clip the entire movement segment against the three axis slabs.
+fn intersect(center: V, half: V, origin: V, delta: V) -> Option<(f32, V)> {
+    let p = origin - center;
+    let mut enter = 0f32;
+    let mut leave = 1f32;
+    let mut normal = UP;
+    for (x, v, h, axis) in [
+        (p.0, delta.0, half.0, V(1., 0., 0.)),
+        (p.1, delta.1, half.1, V(0., 1., 0.)),
+        (p.2, delta.2, half.2, UP),
+    ] {
+        if v.abs() < 1e-8 {
+            if x.abs() > h {
+                return None;
+            }
+            continue;
+        }
+        let a = (-h - x) / v;
+        let b = (h - x) / v;
+        if a.min(b) > enter {
+            enter = a.min(b);
+            normal = axis * -v.signum();
+        }
+        leave = leave.min(a.max(b));
+        if enter > leave {
+            return None;
+        }
+    }
+    Some((enter, normal))
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TargetFrame {
+    // xyz center and health fraction, xyz half extents and armour, flash.
+    pub instances: [[f32; 12]; LIMIT],
+    pub count: u32,
+    pub placed: u32,
+    pub last_class: u32,
+    pub last_damage: f32,
+    pub last_health: f32,
+    pub mode: u32,
+    pub return_fire: u32,
+    pub shot_volume: [f32; 3],
+    pub travel: [f32; LIMIT],
+    pub poses: [crate::TargetPose; LIMIT],
+    pub muzzles: [crate::combat::Effect; LIMIT],
+}
+
+#[derive(Default)]
+pub(crate) struct Range {
+    targets: Vec<Target>,
+    last: Option<(usize, f32)>,
+    mode: u32,
+    pub armed: bool,
+    pub rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
+    pub shot_volume: [f32; 3],
+}
+
+pub(crate) struct Contact {
+    pub point: V,
+    pub normal: V,
+    pub target: Option<usize>,
+    pub player: bool,
+}
+
+impl Range {
+    pub fn place(&mut self, world: &World, damage: &Damage, eye: V, aim: V, armour: usize) -> bool {
+        let Some(profile) = damage.profiles.get(armour) else {
+            return false;
+        };
+        let Some((feet, n)) = world.cast_normal(eye, aim * 180.) else {
+            return false;
+        };
+        let half = profile.size * 0.5;
+        let center = feet + UP * half.2;
+        if n.2 < 0.75
+            || (center - eye).length() < 3.
+            || self.targets.len() >= LIMIT
+            || world.cast(feet + UP * 0.02, UP * profile.size.2).is_some()
+            || self.targets.iter().any(|t| {
+                let d = t.center - center;
+                let h = t.half + half;
+                d.0.abs() < h.0 && d.1.abs() < h.1 && d.2.abs() < h.2
+            })
+        {
+            return false;
+        }
+        // DTS characters look along local +Y. Turn toward the placement eye.
+        let yaw = aim.0.atan2(-aim.1);
+        self.targets.push(Target {
+            facing: [yaw.cos(), yaw.sin()],
+            turn: None,
+            pose: Default::default(),
+            velocity: V::default(),
+            home: center,
+            lane: V(yaw.cos(), yaw.sin(), 0.),
+            direction: 1.,
+            distance: 0.,
+            pause: 0.,
+            moving: false,
+            center,
+            half,
+            armour,
+            fraction: 1.,
+            flash: 0.,
+            muzzle: V::default(),
+            fire_flash: None,
+        });
+        self.last = None;
+        true
+    }
+    pub fn reset(&mut self) {
+        self.shot_volume = [0.; 3];
+        for t in &mut self.targets {
+            t.rewind();
+            t.fraction = 1.;
+            t.flash = 0.;
+        }
+        self.last = None;
+    }
+    pub fn frame(&self) -> TargetFrame {
+        let mut frame = TargetFrame {
+            placed: self.targets.len() as u32,
+            mode: self.mode,
+            return_fire: self.armed as u32,
+            shot_volume: self.shot_volume,
+            travel: [-1.; LIMIT],
+            ..Default::default()
+        };
+        for t in self.targets.iter().filter(|t| t.fraction > 0.) {
+            let V(x, y, z) = t.center;
+            let V(w, d, h) = t.half;
+            let facing = if let Some(turn) = t.turn.filter(|_| t.pose.count > 0) {
+                [turn.hips.cos(), turn.hips.sin()]
+            } else {
+                t.facing
+            };
+            frame.instances[frame.count as usize] = [
+                x,
+                y,
+                z,
+                t.fraction,
+                w,
+                d,
+                h,
+                t.armour as f32,
+                t.flash,
+                facing[0],
+                facing[1],
+                // Keep the per-target phase constant as the target moves.
+                (t.home.0 * 0.317 + t.home.1 * 0.593).rem_euclid(1.),
+            ];
+            frame.poses[frame.count as usize] = t.pose;
+            if let Some(flash) = &t.fire_flash {
+                let V(x, y, z) = t.muzzle;
+                frame.muzzles[frame.count as usize] = [
+                    x,
+                    y,
+                    z,
+                    flash.weapon.muzzle_flash(flash.elapsed),
+                    flash.weapon as u32 as f32,
+                    flash.angle,
+                    0.,
+                    4.,
+                ];
+            }
+            if t.moving {
+                frame.travel[frame.count as usize] = t.distance;
+            }
+            frame.count += 1;
+        }
+        if let Some((i, damage)) = self.last {
+            let t = &self.targets[i];
+            frame.last_class = t.armour as u32 + 1;
+            frame.last_damage = damage;
+            frame.last_health = t.fraction;
+        }
+        frame
+    }
+    pub fn cycle_motion(&mut self) {
+        self.mode = (self.mode + 1) % 3;
+        if self.mode == 0 {
+            for t in &mut self.targets {
+                t.moving = false;
+                t.facing = [t.lane.0, t.lane.1];
+            }
+        }
+    }
+    pub fn tick(&mut self, world: &World, dt: f32) {
+        let speed = [0., 2.5, 7.][self.mode as usize];
+        for t in &mut self.targets {
+            if self.armed && self.rigs.is_some() && t.turn.is_none() {
+                t.turn = Some(Turn::start(t.facing));
+            }
+            t.step(world, dt, speed);
+        }
+    }
+    // The first pass estimates the muzzle without advancing the turn.
+    // Only commit the refined pose once per simulation tick.
+    pub fn track(
+        &mut self,
+        i: usize,
+        offset: V,
+        seconds: f32,
+        dt: f32,
+        commit: bool,
+    ) -> Option<(V, bool)> {
+        let t = &mut self.targets[i];
+        let len = offset.0.hypot(offset.1);
+        if len < 0.001 {
+            return None;
+        }
+        let rig = &self.rigs.as_ref()?[t.armour];
+        let yaw = (-offset.0).atan2(offset.1);
+        let pitch = offset.2.atan2(len);
+        let turn = t
+            .turn
+            .unwrap_or_else(|| Turn::start(t.facing))
+            .follow(yaw, pitch, t.velocity, dt);
+        let tip = t.sample(rig, turn, seconds);
+        if commit {
+            t.turn = Some(turn);
+        } else {
+            t.pose.count = 0;
+        }
+        let aligned = turn.weight >= 1.
+            && angle_delta(turn.yaw, yaw).abs() < 0.04
+            && (turn.pitch - pitch).abs() < 0.04;
+        Some((tip, aligned))
+    }
+    // Lost sight or exhausted ammunition. Relax the previous pose without
+    // tracking the player through cover or snapping back to the lane.
+    pub fn finish_tracking(&mut self, dt: f32, seconds: f32) {
+        let Some(rigs) = &self.rigs else { return };
+        for t in &mut self.targets {
+            let Some(mut turn) = t.turn else { continue };
+            if t.pose.count > 0 || t.fraction <= 0. {
+                continue;
+            }
+            let desired = t.facing[1].atan2(t.facing[0]);
+            let step = 220f32.to_radians() * dt;
+            let delta = angle_delta(turn.hips, desired);
+            turn.hips += delta.clamp(-step, step);
+            turn.weight = (turn.weight - dt / 0.20).max(0.);
+            if turn.weight == 0. && delta.abs() <= step {
+                t.turn = None;
+                continue;
+            }
+            t.turn = Some(turn);
+            t.sample(&rigs[t.armour], turn, seconds);
+        }
+    }
+    pub fn fired(&mut self, i: usize, weapon: Weapon, origin: V, angle: f32) {
+        let t = &mut self.targets[i];
+        t.muzzle = origin;
+        t.fire_flash = (weapon.muzzle_flash(0.) > 0.).then_some(FireFlash {
+            weapon,
+            angle,
+            elapsed: 0.,
+        });
+    }
+    pub fn clear_flashes(&mut self) {
+        for t in &mut self.targets {
+            t.fire_flash = None;
+        }
+    }
+    pub fn live_ids(&self) -> impl Iterator<Item = usize> + '_ {
+        self.targets
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| (t.fraction > 0.).then_some(i))
+    }
+    pub fn shooter(&self, i: usize) -> Option<(usize, V, V)> {
+        let t = self.targets.get(i)?;
+        (t.fraction > 0.).then_some((t.armour, t.center + UP * (0.35 * t.half.2), t.velocity))
+    }
+    #[cfg(test)]
+    fn cast(&self, world: &World, origin: V, delta: V) -> Option<Contact> {
+        self.sweep(world, origin, delta, None, None)
+    }
+    pub fn sweep(
+        &self,
+        world: &World,
+        origin: V,
+        delta: V,
+        owner: Option<usize>,
+        player: Option<(V, V)>,
+    ) -> Option<Contact> {
+        let mut hit = world
+            .cast_normal(origin, delta)
+            .map(|(point, normal)| Contact {
+                point,
+                normal,
+                target: None,
+                player: false,
+            });
+        let mut nearest = hit
+            .as_ref()
+            .map_or(f32::INFINITY, |h| (h.point - origin).length());
+        for (i, t) in self.targets.iter().enumerate() {
+            if t.fraction <= 0. || owner == Some(i) {
+                continue;
+            }
+            if let Some((time, normal)) = intersect(t.center, t.half, origin, delta) {
+                let distance = time * delta.length();
+                if distance < nearest {
+                    nearest = distance;
+                    hit = Some(Contact {
+                        point: origin + delta * time,
+                        normal,
+                        target: Some(i),
+                        player: false,
+                    });
+                }
+            }
+        }
+        if let Some((center, half)) = player {
+            if let Some((time, normal)) = intersect(center, half, origin, delta) {
+                if time * delta.length() < nearest {
+                    return Some(Contact {
+                        point: origin + delta * time,
+                        normal,
+                        target: None,
+                        player: true,
+                    });
+                }
+            }
+        }
+        hit
+    }
+    fn apply(&mut self, damage: &Damage, i: usize, weapon: Weapon, base: f32) {
+        let t = &mut self.targets[i];
+        let profile = damage.profiles[t.armour];
+        let amount = base * profile.scale[weapon as usize];
+        if amount <= 0. {
+            return;
+        }
+        t.fraction = (t.fraction - amount / profile.health).max(0.);
+        t.flash = 1.;
+        self.last = Some((i, amount));
+    }
+    pub fn bullet(&mut self, damage: &Damage, i: usize) {
+        self.apply(damage, i, Weapon::Chain, damage.bullet);
+    }
+    pub fn blast(
+        &mut self,
+        world: &World,
+        damage: &Damage,
+        weapon: Weapon,
+        point: V,
+        blast: Blast,
+    ) {
+        for i in 0..self.targets.len() {
+            let t = &self.targets[i];
+            if t.fraction <= 0. {
+                continue;
+            }
+            if let Some(base) = damage.blast_amount(world, point, t.center, t.half, blast) {
+                self.apply(damage, i, weapon, base);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn twist_leads_hips_and_reversing_does_not_flip_the_body() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let mut turn = Turn::start([1., 0.]);
+        for _ in 0..60 {
+            let next = turn.follow(FRAC_PI_2, 0., V(0., 7., 0.), 0.008);
+            assert!((next.hips - turn.hips).abs() <= 0.031);
+            assert!((next.yaw - turn.yaw).abs() <= 0.045);
+            turn = next;
+        }
+        assert!((turn.yaw - FRAC_PI_2).abs() < 0.001);
+        assert!((turn.hips.to_degrees() - 20.).abs() < 0.001);
+        let reverse = turn.follow(FRAC_PI_2, 0., V(0., -7., 0.), 0.008);
+        assert!((reverse.hips - turn.hips).abs() < 0.001);
+        let wrapped = Turn::start([-1., 0.]).follow(-PI + 0.02, 0., V::default(), 0.008);
+        assert!((wrapped.yaw - PI - 0.02).abs() < 0.001);
+    }
+
+    fn floor() -> World {
+        let mut w = World::empty();
+        w.insert(V(-40., -10., 0.), V(40., -10., 0.), V(0., 50., 0.));
+        w
+    }
+    fn place(range: &mut Range, w: &World, d: &Damage, y: f32, kind: usize) -> bool {
+        range.place(w, d, V(0., y, 8.), UP * -1., kind)
+    }
+
+    #[test]
+    fn movement_updates_shot_contacts_and_resets_to_home() {
+        let w = floor();
+        let mut r = Range::default();
+        assert!(place(&mut r, &w, &Damage::fixture(), 5., 0));
+        let home = r.targets[0].center;
+        let phase = r.frame().instances[0][11];
+        r.tick(&w, 0.008);
+        assert_eq!(r.frame().travel[0], -1.);
+        for distance in [1., 3.8] {
+            r.cycle_motion();
+            for _ in 0..50 {
+                r.tick(&w, 0.008);
+            }
+            assert_eq!(r.frame().instances[0][11], phase);
+            assert!((r.frame().travel[0] - distance).abs() < 0.001);
+            assert!((r.targets[0].center.0.abs() - distance).abs() < 0.001);
+        }
+        let x = r.targets[0].center.0;
+        let ray = V(0., 10., 0.);
+        assert!(r.cast(&w, UP, ray).is_none());
+        assert_eq!(r.cast(&w, V(x, 0., 1.), ray).unwrap().target, Some(0));
+        r.cycle_motion();
+        r.tick(&w, 0.008);
+        assert_eq!(r.frame().travel[0], -1.);
+        assert_eq!(r.targets[0].center.0, x);
+        r.reset();
+        assert_eq!(r.targets[0].center, home);
+    }
+
+    #[test]
+    fn runners_pause_and_reverse_at_lane_ends_walls_and_gaps() {
+        for (y, limit, wall) in [(5., 8., false), (5., 1.5, true), (47., 2., false)] {
+            let mut w = floor();
+            let mut r = Range::default();
+            assert!(place(&mut r, &w, &Damage::fixture(), y, 0));
+            if wall {
+                let x = r.targets[0].lane.0 * 2.;
+                w.insert(V(x, 0., 0.), V(x, 10., 0.), V(x, 5., 5.));
+            }
+            r.cycle_motion();
+            r.cycle_motion();
+            for _ in 0..150 {
+                r.tick(&w, 0.008);
+                if r.targets[0].pause > 0. {
+                    break;
+                }
+            }
+            let edge = r.targets[0].center.0.abs();
+            assert!((edge - limit).abs() < 0.06);
+            assert_eq!(r.frame().travel[0], -1.);
+            for _ in 0..50 {
+                r.tick(&w, 0.008);
+            }
+            assert!(r.targets[0].center.0.abs() < edge);
+            assert!(r.frame().travel[0] > edge);
+        }
+    }
+
+    #[test]
+    fn nearest_alive_box_blocks_a_swept_shot() {
+        let w = floor();
+        let d = Damage::fixture();
+        let mut r = Range::default();
+        assert!(place(&mut r, &w, &d, 10., 0));
+        assert!(place(&mut r, &w, &d, 5., 1));
+        assert!(!place(&mut r, &w, &d, 5., 2));
+        assert!(r.cast(&w, V(1., 0., 1.), V(0., 20., 0.)).is_none());
+        let ray = V(0., 20., 0.);
+        let hit = r.cast(&w, UP, ray).unwrap();
+        assert_eq!(hit.target, Some(1));
+        assert_eq!(hit.normal, V(0., -1., 0.));
+        assert!((hit.point.1 - 4.5).abs() < 0.001);
+        for _ in 0..4 {
+            r.bullet(&d, 1);
+        }
+        assert_eq!(r.frame().count, 1);
+        assert_eq!(r.cast(&w, UP, ray).unwrap().target, Some(0));
+        r.reset();
+        assert_eq!(r.frame().count, 2);
+        assert_eq!(r.frame().last_class, 0);
+    }
+
+    #[test]
+    fn wall_blocks_bullet_and_blast_and_radius_excludes_far_target() {
+        let mut w = floor();
+        let d = Damage::fixture();
+        let mut r = Range::default();
+        for y in [4., 8., 24.] {
+            assert!(place(&mut r, &w, &d, y, 0));
+        }
+        w.insert(V(-4., 6., 0.), V(4., 6., 0.), V(0., 6., 5.));
+        assert!(r
+            .cast(&w, V(0., 5., 1.), V(0., 5., 0.))
+            .unwrap()
+            .target
+            .is_none());
+        r.blast(
+            &w,
+            &d,
+            Weapon::Disc,
+            UP,
+            Blast {
+                radius: 10.,
+                damage: 0.25,
+                kick: 0.,
+            },
+        );
+        assert_eq!(
+            r.frame().instances[..3]
+                .iter()
+                .map(|b| b[3])
+                .collect::<Vec<_>>(),
+            [0.75, 1., 1.]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn armour_and_blast_expression() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let d = &settings.damage;
+        assert_eq!(d.bullet, 0.0825);
+        assert_eq!(d.profiles.map(|p| p.health), [0.66, 1.1, 1.32]);
+        assert_eq!(
+            d.profiles.map(|p| p.scale),
+            [[1., 1.2, 1.2, 1.3], [0.8, 1., 1., 1.], [0.6, 0.6, 0.8, 0.7]]
+        );
+        assert_eq!(d.profiles[2].size, V(1.63, 1.63, 2.6));
+        let w = floor();
+        for kind in 0..3 {
+            let mut r = Range::default();
+            assert!(place(&mut r, &w, d, 10., kind));
+            r.bullet(d, 0);
+            assert_eq!(r.frame().last_damage, 0.0825 * d.profiles[kind].scale[1]);
+            for (weapon, blast) in [
+                (Weapon::Disc, settings.tuning.disc),
+                (Weapon::Grenade, settings.tuning.grenade),
+                (Weapon::Mortar, settings.tuning.mortar),
+            ] {
+                r.reset();
+                let offset = d.profiles[kind].size.1 * 0.5 + blast.radius * 0.5;
+                r.blast(&w, d, weapon, V(0., 10. - offset, 1.), blast);
+                let expected = 0.56 * blast.damage * d.profiles[kind].scale[weapon as usize];
+                assert!((r.frame().last_damage - expected).abs() < 1e-5);
+            }
+        }
+    }
+}

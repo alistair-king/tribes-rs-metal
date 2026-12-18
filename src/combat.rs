@@ -1,7 +1,9 @@
 // Offline weapons. Native integration, spread and blast falloff are provisional.
-use crate::collision::{World, UP, V};
+use crate::{
+    collision::{World, UP, V},
+    settings::{Blast, Settings},
+};
 
-const MAX_HEALTH: f32 = 0.66;
 pub const FIRE: u32 = 1;
 pub const RELOAD: u32 = 2;
 pub const IMPACT: u32 = 4;
@@ -34,6 +36,9 @@ impl Water {
             && (self.x..=self.x + self.width).contains(&p.0)
             && (self.y..=self.y + self.height).contains(&p.1)
     }
+    pub(crate) fn submerged(self, p: V) -> bool {
+        self.covers(p) && p.2 < self.z
+    }
     fn crossing(self, p: V, delta: V) -> Option<V> {
         if self.width <= 0. || delta.2.abs() < 1e-6 {
             return None;
@@ -51,24 +56,45 @@ pub enum Weapon {
     Disc,
     Chain,
     Grenade,
+    Mortar,
 }
+const MORTAR_HIT: u32 = 4096;
+const WET_MORTAR: u32 = 8192;
 impl Weapon {
-    pub fn cycle(self) -> f32 {
-        match self {
-            Self::Disc => 1.75,
-            Self::Chain => 0.15,
-            Self::Grenade => 0.9,
-        }
+    pub(crate) fn ballistic(self) -> bool {
+        matches!(self, Self::Grenade | Self::Mortar)
+    }
+    /// Provisional sprite fades shared by first-person and practice weapons.
+    /// The launcher Fire track moves the barrel and has no flash material.
+    pub fn muzzle_flash(self, elapsed: f32) -> f32 {
+        let duration = match self {
+            Self::Disc => 0.10,
+            Self::Chain => 0.06,
+            Self::Grenade | Self::Mortar => return 0.,
+        };
+        (1. - elapsed / duration).clamp(0., 1.)
     }
 }
+pub const TARGET_WEAPONS: [Weapon; 3] = [Weapon::Disc, Weapon::Chain, Weapon::Grenade];
+
+#[derive(Clone, Copy)]
+struct Gunner {
+    image: crate::image_state::Cursor,
+    ammo: u32,
+    seed: u32,
+    last_shot: Option<usize>,
+    light_start: f32,
+}
+
 pub const SPIN_UP: u32 = 128;
 pub const SPIN_DOWN: u32 = 256;
 pub const BULLET_HIT: u32 = 512;
 pub const GRENADE_HIT: u32 = 1024;
 pub const WET_GRENADE: u32 = 2048;
-const GRENADE_LIFE: f32 = 10.; // safety timeout for shots outside the map
+pub const GRENADE_LIFE: f32 = 10.; // safety timeout for shots outside the map
 #[derive(Clone, Copy, Debug)]
 struct Shot {
+    owner: Option<usize>,
     weapon: Weapon,
     position: V,
     velocity: V,
@@ -76,91 +102,216 @@ struct Shot {
 }
 
 // xyz + signed seconds remaining (negative for impacts), velocity + weapon ID.
+// On impact the velocity slots hold duration, deep-water flag and a spare.
 pub type Effect = [f32; 8];
+
+/// Head XYZ and intensity, tail XYZ and unused padding. Keep the final
+/// segment briefly so even hits within a single tick can be presented.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TracerSegment(pub [f32; 8]);
+impl TracerSegment {
+    fn advance(&mut self, from: V, head: V, length: f32) {
+        let tail = if self.0[3] > 0. {
+            V(self.0[4], self.0[5], self.0[6])
+        } else {
+            from
+        };
+        // Bullet speed changes at the surface. Measure the actual path
+        // instead of inferring its length from age and current speed.
+        let tail = head + (tail - head).limited(length);
+        self.0 = [head.0, head.1, head.2, 1., tail.0, tail.1, tail.2, 0.];
+    }
+    fn fade(&mut self, dt: f32) {
+        self.0[3] = (self.0[3] - dt / 0.032).max(0.);
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Status {
     pub health: f32,
     pub weapon: Weapon,
     pub ammo: u32,
     pub cooldown: f32,
-    pub angle: f32,
     pub respawn: f32,
     pub events: u32,
     pub effects: [Effect; 40],
 }
 
 pub(crate) struct Combat {
+    pub casings: crate::casing::Casings,
+    pub tracers: [TracerSegment; 32],
+    pub range: crate::targets::Range,
+    pub bullet_hits: [crate::trail::BulletHits; 2],
+    pub land_grenade: crate::trail::LandBlast,
+    pub submerged_grenade: [crate::trail::Smoke; 4],
+    pub mortar_bursts: [crate::trail::Smoke; 4],
+    pub splash: [crate::trail::Splash; 4],
+    pub mortar_smoke: crate::trail::Smoke,
+    pub smoke: crate::trail::Smoke,
+    pub settings: Settings,
     pub status: Status,
     pub water: Water,
+    impact_gain: [f32; 7],
     shots: [Option<Shot>; 32],
-    ammo: [u32; 3],
-    timers: [f32; 3],
-    equip: f32,
-    winding: bool,
-    spin: f32,
+    gunners: [Option<Gunner>; crate::targets::LIMIT],
+    ammo: [u32; 4],
+    image: crate::image_state::Cursor,
+    pending: Option<Weapon>,
     seed: u32,
+    time_ms: u32,
+    last_shot: Option<usize>,
+    light_start: [f32; 4],
+    callback_error: bool,
     trigger: bool,
-    dry: bool,
 }
+#[cfg(test)]
 impl Default for Combat {
     fn default() -> Self {
-        let ammo = [15, 100, 10];
+        Self::new(Water::default(), crate::settings::baseline())
+    }
+}
+impl Combat {
+    pub fn new(water: Water, settings: Settings) -> Self {
+        let ammo = settings.tuning.guns.map(|gun| gun.ammo);
         Self {
-            water: Water::default(),
+            water,
+            range: Default::default(),
+            casings: Default::default(),
+            tracers: Default::default(),
+            smoke: Default::default(),
+            bullet_hits: Default::default(),
+            land_grenade: Default::default(),
+            submerged_grenade: Default::default(),
+            mortar_bursts: Default::default(),
+            splash: Default::default(),
+            mortar_smoke: Default::default(),
             status: Status {
-                health: MAX_HEALTH,
+                health: settings.tuning.armour.health,
                 weapon: Weapon::Disc,
                 ammo: ammo[0],
                 cooldown: 0.,
-                angle: 0.,
                 respawn: 0.,
                 events: 0,
                 effects: [[0.; 8]; 40],
             },
+            image: settings.graphs[Weapon::Disc as usize].start(true),
+            settings,
+            impact_gain: [0.; 7],
             shots: [None; 32],
+            gunners: [None; crate::targets::LIMIT],
             ammo,
-            timers: [0.; 3],
-            equip: 0.,
-            winding: false,
-            spin: 0.,
+            pending: None,
             seed: 12345,
+            time_ms: 0,
+            last_shot: None,
+            light_start: [0.; 4],
+            callback_error: false,
             trigger: false,
-            dry: false,
         }
     }
-}
-impl Combat {
-    pub fn new(water: Water) -> Self {
-        Self {
-            water,
-            ..Self::default()
+    pub fn mortar_phases(&self) -> [f32; 2] {
+        use crate::image_state::Sequence;
+        if self.status.weapon != Weapon::Mortar {
+            return [0.; 2];
         }
+        match self.settings.graphs[Weapon::Mortar as usize].sequence(self.image) {
+            (Sequence::Recoil, progress) => [progress, 0.],
+            (Sequence::Reload, progress) => [0., progress],
+            _ => [0.; 2],
+        }
+    }
+    // Flight is continuous. Impacts last one display update, including
+    // all physics ticks since input(), even when a shot has been removed.
+    pub fn projectile_audio(&self, eye: V) -> [f32; 11] {
+        let mut gains = [0f32; 11];
+        if let Some(bank) = &self.settings.projectile_sounds {
+            for shot in self.shots.iter().flatten() {
+                let i = shot.weapon as usize;
+                let gain = bank.flight[i].gain((shot.position - eye).length());
+                gains[i] = gains[i].max(gain);
+            }
+        }
+        gains[4..].copy_from_slice(&self.impact_gain);
+        gains
+    }
+
+    fn impact_sound(&mut self, weapon: Weapon, wet: bool, distance: f32) {
+        if let Some(bank) = &self.settings.projectile_sounds {
+            let i = crate::settings::ProjectileSounds::impact_index(weapon, wet);
+            self.impact_gain[i] = self.impact_gain[i].max(bank.impacts[i].gain(distance));
+        }
+    }
+    pub fn state_sound(&self) -> u32 {
+        if self.status.health <= 0. {
+            return 0;
+        }
+        self.settings.graphs[self.status.weapon as usize].sound(self.image)
+    }
+    pub fn launcher_poses(
+        &self,
+        animation: &crate::shape::launcher::Tracks,
+    ) -> [crate::shape::launcher::Pose; 13] {
+        let mut out = [crate::shape::launcher::REST; 13];
+        let graph = &self.settings.graphs[Weapon::Grenade as usize];
+        let pose = |weapon, image: crate::image_state::Cursor, mounted| match weapon {
+            Weapon::Disc => {
+                let state = self.settings.graphs[Weapon::Disc as usize].sequence(image);
+                let mut disc = animation.disc.sample(state, image.loop_time, mounted);
+                disc[1][7] = animation.lights.layer(self.time_ms);
+                disc
+            }
+            Weapon::Grenade => animation.grenade.sample(graph.sequence(image), mounted),
+            Weapon::Chain => animation.chain.sample(image.spin_time, mounted),
+            _ => crate::shape::launcher::REST,
+        };
+        out[0] = pose(self.status.weapon, self.image, false);
+        for (dst, id) in out[1..].iter_mut().zip(self.range.live_ids()) {
+            let Some((kind, _, _)) = self.range.shooter(id) else {
+                continue;
+            };
+            let weapon = TARGET_WEAPONS[kind];
+            if let Some(g) = self.gunners[id].filter(|_| self.range.armed) {
+                *dst = pose(weapon, g.image, true);
+            } else if weapon == Weapon::Disc {
+                // Practice targets still carry a loaded weapon when return fire is off.
+                let mut idle = self.settings.graphs[weapon as usize].start(true);
+                idle.loop_time = f64::from(self.time_ms) * 0.001;
+                *dst = pose(weapon, idle, true);
+            }
+        }
+        out
     }
     pub fn input(&mut self, fire: bool) {
         self.status.events = 0;
+        self.impact_gain.fill(0.);
+        self.range.shot_volume = [0.; 3];
         self.hold(fire);
-        if !fire {
-            self.dry = false;
-        }
     }
     pub fn hold(&mut self, fire: bool) {
         self.trigger |= fire;
     }
     pub fn select(&mut self, weapon: Weapon) {
-        let s = &mut self.status;
-        if weapon == s.weapon || s.health <= 0. {
+        if self.status.health <= 0. {
             return;
         }
-        if self.winding {
-            s.events |= SPIN_DOWN;
+        self.pending = (weapon != self.status.weapon).then_some(weapon);
+        self.try_switch();
+    }
+    fn try_switch(&mut self) {
+        let Some(weapon) = self.pending else {
+            return;
+        };
+        if !self.settings.graphs[self.status.weapon as usize].can_change(self.image) {
+            return;
         }
-        self.winding = false;
-        self.spin = 0.;
-        self.dry = false;
-        self.equip = 0.5;
-        s.weapon = weapon;
-        s.ammo = self.ammo[weapon as usize];
-        s.cooldown = self.timers[weapon as usize];
+        self.pending = None;
+        if self.image.spin > 0. {
+            self.status.events |= SPIN_DOWN
+        }
+        self.status.weapon = weapon;
+        self.status.ammo = self.ammo[weapon as usize];
+        self.status.cooldown = 0.;
+        self.image = self.settings.graphs[weapon as usize].start(false);
     }
     pub fn damage(&mut self, amount: f32) {
         let s = &mut self.status;
@@ -173,123 +324,391 @@ impl Combat {
             s.events |= DEATH;
         }
     }
-    fn spread(&mut self, aim: V) -> V {
-        // Deterministic cone for reproducible offline traces.
-        let mut sample = || {
-            self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            self.seed as f32 / u32::MAX as f32
-        };
-        let (a, b) = (sample() * std::f32::consts::TAU).sin_cos();
-        let radius = sample().sqrt() * 0.008;
-        let right = if aim.2.abs() > 0.999 {
-            V(1., 0., 0.)
-        } else {
-            aim.cross(UP)
-        };
-        let right = right * (1. / right.length());
-        let dir = aim + (right * a + aim.cross(right) * b) * radius;
-        dir * (1. / dir.length())
-    }
     fn fire(&mut self, dt: f32, eye: V, velocity: V, aim: V) {
+        let trigger = std::mem::take(&mut self.trigger);
+        if self.status.health <= 0. {
+            return;
+        }
         let weapon = self.status.weapon;
         let i = weapon as usize;
-        let trigger = std::mem::take(&mut self.trigger) && self.status.health > 0.;
-        self.equip = (self.equip - dt).max(0.);
-        for t in &mut self.timers {
-            *t = (*t - dt).max(0.);
-        }
-        let s = &mut self.status;
-        if weapon != Weapon::Chain && s.cooldown > 0.5 && self.timers[i] <= 0.5 && s.ammo > 0 {
-            s.events |= RELOAD;
-        }
-        s.cooldown = self.timers[i];
-        if self.equip > 0. {
+        let graph = &self.settings.graphs[i];
+        let mut next = self.image;
+        // A queued weapon change releases the old trigger, including when
+        // an automatic weapon would otherwise loop back into Fire.
+        let events = graph.advance(
+            &mut next,
+            dt,
+            self.ammo[i] > 0,
+            trigger && self.pending.is_none(),
+            self.pending.is_some(),
+        );
+        if events & FIRE != 0 && !self.spawn(eye, velocity, aim) {
             return;
         }
+        self.image = next;
+        self.status.events |= events;
+        self.status.cooldown = self.settings.graphs[i].cooldown(self.image);
+        self.try_switch();
+    }
+    fn spawn(&mut self, eye: V, velocity: V, aim: V) -> bool {
+        let weapon = self.status.weapon;
+        let i = weapon as usize;
+        let input = crate::fire::Input {
+            origin: eye,
+            aim,
+            ammo: self.ammo[i],
+            seed: self.seed,
+            time_ms: self.time_ms,
+            previous: self.previous(self.last_shot, None),
+        };
+        let Some((slot, shot)) = self.launch(None, weapon, velocity, input) else {
+            return false;
+        };
+        self.last_shot = Some(slot);
+        self.light_start[i] = shot.light_start;
+        self.seed = shot.seed;
+        self.ammo[i] = shot.ammo;
+        self.status.ammo = shot.ammo;
+        true
+    }
+
+    fn previous(&self, slot: Option<usize>, owner: Option<usize>) -> bool {
+        slot.is_some_and(|i| self.shots[i].is_some_and(|s| s.owner == owner))
+    }
+
+    fn launch(
+        &mut self,
+        owner: Option<usize>,
+        weapon: Weapon,
+        velocity: V,
+        input: crate::fire::Input,
+    ) -> Option<(usize, crate::fire::Fired)> {
+        let i = weapon as usize;
+        let gun = self.settings.tuning.guns[i];
+        // Reserve the last available slot for the player.
+        if owner.is_some() && self.shots.iter().filter(|s| s.is_none()).take(2).count() < 2 {
+            return None;
+        }
+        let slot = self.shots.iter().position(Option::is_none)?;
+        let aim = input.aim;
+        let result = self.settings.callbacks[i].invoke(input);
+        let shot = match result {
+            Ok(Some(shot)) => shot,
+            Ok(None) => return None,
+            Err(err) => {
+                if !self.callback_error {
+                    eprintln!("{weapon:?} onFire: {err}");
+                    self.callback_error = true;
+                }
+                return None;
+            }
+        };
         if weapon == Weapon::Chain {
-            let winding = trigger && s.ammo > 0;
-            if winding != self.winding {
-                s.events |= if winding { SPIN_UP } else { SPIN_DOWN };
-                self.winding = winding;
-                if winding {
-                    self.spin = 0.;
+            if let Some(c) = &self.settings.casing {
+                self.casings
+                    .eject(c, shot.origin, aim, velocity, owner.is_none());
+            }
+        }
+        let wet = self.water.covers(shot.origin) && shot.origin.2 < self.water.z;
+        self.tracers[slot] = TracerSegment::default();
+        self.shots[slot] = Some(Shot {
+            owner,
+            weapon,
+            position: shot.origin,
+            velocity: shot.direction * if wet { gun.wet } else { gun.dry } + velocity * gun.inherit,
+            life: gun.life,
+        });
+        if weapon == Weapon::Grenade {
+            if let Some(t) = &self.settings.trail {
+                self.smoke.start(slot, t);
+            }
+        }
+        if weapon == Weapon::Mortar {
+            if let Some(t) = &self.settings.mortar_trail {
+                self.mortar_smoke.start(slot, t);
+            }
+        }
+        if wet || shot.origin.2 == self.water.z {
+            if let Some(entries) = &self.settings.water_entry {
+                self.splash[weapon as usize].start(&entries[weapon as usize], slot);
+            }
+        }
+        Some((slot, shot))
+    }
+
+    pub fn toggle_return_fire(&mut self) {
+        self.range.armed = !self.range.armed;
+        if !self.range.armed {
+            self.range.shot_volume = [0.; 3];
+            self.range.clear_flashes();
+            self.smoke.clear_incoming();
+            for splash in &mut self.splash {
+                splash.bubbles.clear_incoming();
+            }
+            for (i, s) in self.shots.iter_mut().enumerate() {
+                if s.is_some_and(|s| s.owner.is_some()) {
+                    *s = None;
+                    self.status.effects[i] = [0.; 8];
+                    self.tracers[i] = TracerSegment::default();
                 }
             }
-            self.spin = (self.spin + if winding { dt * 2. } else { -dt }).clamp(0., 1.);
-            s.angle = (s.angle + dt * 32. * self.spin) % std::f32::consts::TAU;
-            if winding && self.spin < 1. {
-                return;
-            }
         }
-        if !trigger || s.cooldown > 0. {
+    }
+    pub fn clear_targets(&mut self) {
+        if self.range.armed {
+            self.toggle_return_fire();
+        }
+        let rigs = self.range.rigs.take();
+        self.range = Default::default();
+        self.range.rigs = rigs;
+        self.gunners.fill(None);
+    }
+
+    fn return_fire(&mut self, dt: f32, world: &World, center: V, eye: V) {
+        if !self.range.armed || self.status.health <= 0. {
             return;
         }
-        if s.ammo == 0 {
-            if !self.dry {
-                s.events |= EMPTY;
-                self.dry = true;
-            }
-            return;
-        }
-        let wet = self.water.covers(eye) && eye.2 < self.water.z;
-        let (velocity, life) = match weapon {
-            Weapon::Disc => (aim * if wet { 50. } else { 90. } + velocity * 0.5, 5.),
-            Weapon::Chain => (
-                self.spread(aim) * if wet { 100. } else { 425. } + velocity,
-                3.,
-            ),
-            Weapon::Grenade => (aim * 47. + velocity * 0.5, GRENADE_LIFE),
-        };
-        if let Some(slot) = self.shots.iter_mut().find(|p| p.is_none()) {
-            *slot = Some(Shot {
-                weapon,
-                position: eye,
-                velocity,
-                life,
+        for i in 0..self.gunners.len() {
+            let Some((kind, origin, velocity)) = self.range.shooter(i) else {
+                continue;
+            };
+            let weapon = TARGET_WEAPONS[kind];
+            let graph = &self.settings.graphs[weapon as usize];
+            let mut g = *self.gunners[i].get_or_insert_with(|| Gunner {
+                image: graph.start(false),
+                ammo: self.settings.damage.profiles[kind].ammo,
+                seed: 12345 + 7919 * (i as u32 + 1),
+                last_shot: None,
+                light_start: 0.,
             });
-            self.ammo[i] -= 1;
-            self.timers[i] = weapon.cycle();
-            self.status.ammo = self.ammo[i];
-            self.status.cooldown = self.timers[i];
-            self.status.events |= FIRE;
+            if g.ammo == 0 {
+                graph.advance(&mut g.image, dt, false, false, false);
+                self.gunners[i] = Some(g);
+                continue;
+            }
+            let anchor = origin;
+            let offset = center - anchor;
+            let distance = offset.length();
+            let mut visible = distance > 0.01
+                && distance <= 180.
+                && self
+                    .range
+                    .sweep(world, anchor, offset, Some(i), None)
+                    .is_none();
+            let gun = self.settings.tuning.guns[weapon as usize];
+            let launch_vector = |delta: V| -> Option<V> {
+                if weapon != Weapon::Grenade {
+                    return Some(delta);
+                }
+                let gravity = self.settings.tuning.gravity;
+                let v2 = gun.dry * gun.dry;
+                let disc = v2 * v2
+                    - gravity
+                        * (gravity * (delta.0 * delta.0 + delta.1 * delta.1) + 2. * delta.2 * v2);
+                if disc < 0. {
+                    return None;
+                }
+                let time2 = 2. * delta.dot(delta) / (v2 - gravity * delta.2 + disc.sqrt());
+                Some(delta + UP * (0.5 * gravity * time2))
+            };
+            let mut origin = anchor;
+            let mut aim = offset;
+            if visible {
+                // The muzzle moves with pitch and yaw. Refine the pose from
+                // the first estimate, then solve flight from the rendered tip.
+                for pass in 0..2 {
+                    let Some(vector) = launch_vector(center - origin) else {
+                        visible = false;
+                        break;
+                    };
+                    let Some((tip, aligned)) =
+                        self.range
+                            .track(i, vector, self.time_ms as f32 * 0.001, dt, pass == 1)
+                    else {
+                        break;
+                    };
+                    origin = tip;
+                    if pass == 1 {
+                        visible &= aligned;
+                    }
+                }
+                if origin != anchor {
+                    // Do not fire through a wall or past a point-blank player.
+                    visible &= (center - origin).dot(offset) > 0.
+                        && self
+                            .range
+                            .sweep(world, anchor, origin - anchor, Some(i), None)
+                            .is_none()
+                        && self
+                            .range
+                            .sweep(world, origin, center - origin, Some(i), None)
+                            .is_none();
+                }
+                match launch_vector(center - origin) {
+                    Some(v) => aim = v,
+                    None => visible = false,
+                }
+            }
+            let events = graph.advance(&mut g.image, dt, true, visible, false);
+            if visible && events & FIRE != 0 {
+                let input = crate::fire::Input {
+                    origin,
+                    aim: aim * (1. / aim.length().max(1e-6)),
+                    ammo: g.ammo,
+                    seed: g.seed,
+                    time_ms: self.time_ms,
+                    previous: self.previous(g.last_shot, Some(i)),
+                };
+                let Some((slot, shot)) = self.launch(Some(i), weapon, velocity, input) else {
+                    continue;
+                };
+                // Reuse the callback result without advancing the spread RNG.
+                let angle = if self.settings.graphs[weapon as usize].random_flash {
+                    (shot.seed as f32 / u32::MAX as f32) * std::f32::consts::TAU
+                } else {
+                    0.
+                };
+                self.range.fired(i, weapon, shot.origin, angle);
+                // Combine simultaneous reports of the same weapon, keeping the nearest.
+                let volume = &mut self.range.shot_volume[weapon as usize];
+                let slot = self.settings.graphs[weapon as usize].sound(g.image);
+                if let Some(profile) = slot
+                    .checked_sub(1)
+                    .and_then(|idx| self.settings.sounds.get(idx as usize))
+                {
+                    *volume = volume.max(0.42 * profile.gain((shot.origin - eye).length()));
+                }
+                g.last_shot = Some(slot);
+                g.seed = shot.seed;
+                g.ammo = shot.ammo;
+                g.light_start = shot.light_start;
+            }
+            self.gunners[i] = Some(g);
+        }
+    }
+
+    fn shell_segment(
+        &mut self,
+        weapon: Weapon,
+        slot: usize,
+        from: V,
+        to: V,
+        dt: f32,
+        incoming: bool,
+    ) {
+        if dt <= 0. {
+            return;
+        }
+        if self.water.submerged((from + to) * 0.5) {
+            if let Some(entries) = &self.settings.water_entry {
+                self.splash[weapon as usize].submerged(
+                    &entries[weapon as usize],
+                    slot,
+                    from,
+                    to,
+                    dt,
+                    incoming,
+                );
+            }
+        } else {
+            let (trail, smoke) = if weapon == Weapon::Mortar {
+                (&self.settings.mortar_trail, &mut self.mortar_smoke)
+            } else {
+                (&self.settings.trail, &mut self.smoke)
+            };
+            if let Some(t) = trail {
+                smoke.emit(t, slot, from, to, dt, incoming);
+            }
         }
     }
 
     pub fn tick(&mut self, dt: f32, world: &World, eye: V, velocity: &mut V, aim: V) {
+        self.time_ms = self.time_ms.wrapping_add((dt * 1000.).round() as u32);
+        if let Some(c) = &self.settings.casing {
+            self.casings
+                .tick(c, world, self.settings.tuning.gravity, dt);
+        }
+        self.smoke.age(dt);
+        self.mortar_smoke.age(dt);
+        for hits in &mut self.bullet_hits {
+            hits.age(dt);
+        }
+        if let Some(config) = &self.settings.land_grenade {
+            self.land_grenade
+                .tick(config, world, self.settings.tuning.gravity, dt);
+        }
+        if let Some(entry) = &self.settings.water_entry {
+            for (splash, config) in self.splash.iter_mut().zip(entry.iter()) {
+                splash.age(dt, config);
+            }
+        }
+        for burst in self
+            .mortar_bursts
+            .iter_mut()
+            .chain(&mut self.submerged_grenade)
+        {
+            burst.age(dt);
+        }
+        self.range.tick(world, dt);
         self.fire(dt, eye, *velocity, aim);
+        let half = self.settings.damage.profiles[0].size * 0.5;
+        let center = eye + UP * (half.2 - crate::movement::EYE);
+        self.return_fire(dt, world, center, eye);
+        self.range.finish_tracking(dt, self.time_ms as f32 * 0.001);
         for effect in &mut self.status.effects[32..] {
             effect[3] = (effect[3] + dt).min(0.);
         }
         for i in 0..self.shots.len() {
-            let Some(mut d) = self.shots[i] else { continue };
+            let Some(mut d) = self.shots[i] else {
+                self.tracers[i].fade(dt);
+                continue;
+            };
+            let from = d.position;
             let mut impact = false;
+            let mut impact_normal = UP;
+            let mut cover_offset = V::default();
             let mut wet = false;
-            if d.weapon == Weapon::Grenade {
-                d.velocity.2 -= 20. * dt;
+            if d.weapon.ballistic() {
+                d.velocity.2 -= self.settings.tuning.gravity * dt;
             }
             let mut delta = d.velocity * dt.min(d.life);
-            let mut solid = world.cast_normal(d.position, delta);
+            let player = d.owner.map(|_| (center, half));
+            let mut solid = self.range.sweep(world, d.position, delta, d.owner, player);
             let water = self.water.crossing(d.position, delta).filter(|q| {
-                solid.is_none_or(|(p, _)| (*q - d.position).length() < (p - d.position).length())
+                solid.as_ref().is_none_or(|hit| {
+                    (*q - d.position).length() < (hit.point - d.position).length()
+                })
             });
+            // Downward contact includes a disc skip. Ignore the departing tick
+            // when a previous sweep ended exactly on the surface.
+            if let (Some(q), Some(entries)) = (
+                water.filter(|_| from.2 > self.water.z && delta.2 < 0.),
+                &self.settings.water_entry,
+            ) {
+                let index = d.weapon as usize;
+                self.splash[index].enter(&entries[index], q, i);
+            }
             // Split the sweep at the surface so the underwater portion travels
             // at the new speed, including when a tick ends exactly on the plane.
             if let Some(q) = water.filter(|_| d.weapon == Weapon::Chain) {
+                let bullet = self.settings.tuning.guns[Weapon::Chain as usize];
                 let ratio = if delta.2 < 0. {
-                    100. / 425.
+                    bullet.wet / bullet.dry
                 } else {
-                    425. / 100.
+                    bullet.dry / bullet.wet
                 };
                 if (d.position.2 - self.water.z) * delta.2 < 0. {
                     delta = (d.position + delta - q) * ratio;
                     d.velocity = d.velocity * ratio;
                     d.position = q;
-                    solid = world.cast_normal(q, delta);
+                    solid = self.range.sweep(world, q, delta, d.owner, player);
                 }
             }
             d.life -= dt;
             if let Some(q) = water.filter(|_| d.weapon == Weapon::Disc) {
-                if delta.2 < 0. && -delta.2 < delta.length() * 15f32.to_radians().sin() {
+                if delta.2 < 0.
+                    && -delta.2 < delta.length() * self.settings.tuning.reflect.to_radians().sin()
+                {
                     d.velocity.2 = -d.velocity.2;
                     d.position = q + UP * 0.001;
                 } else {
@@ -297,9 +716,36 @@ impl Combat {
                     impact = true;
                     d.position = q;
                 }
-            } else if let Some((point, n)) = solid {
-                if d.weapon == Weapon::Grenade && d.life > GRENADE_LIFE - 1. {
-                    d.velocity = d.velocity.planar(n) * 0.8 - n * (d.velocity.dot(n) * 0.35);
+            } else if let Some(hit) = solid {
+                let (point, n) = (hit.point, hit.normal);
+                impact_normal = n;
+                // Start the coverage ray on the incoming side of a wall.
+                if hit.target.is_none() && !hit.player {
+                    cover_offset = n * 0.01;
+                }
+                if d.weapon == Weapon::Chain {
+                    if let Some(config) = &self.settings.bullet_impact {
+                        let medium = usize::from(self.water.submerged(point));
+                        self.bullet_hits[medium].impact(
+                            config,
+                            point,
+                            n,
+                            hit.target.is_none() && !hit.player,
+                        );
+                    }
+                    if let Some(index) = hit.target {
+                        self.range.bullet(&self.settings.damage, index);
+                    } else if hit.player {
+                        let damage = &self.settings.damage;
+                        self.damage(
+                            damage.bullet * damage.profiles[0].scale[Weapon::Chain as usize],
+                        );
+                    }
+                }
+                let bounce = self.settings.tuning.bounce[usize::from(d.weapon == Weapon::Mortar)];
+                if d.weapon.ballistic() && d.life > GRENADE_LIFE - bounce.arming {
+                    d.velocity = d.velocity.planar(n) * (1. - bounce.friction)
+                        - n * (d.velocity.dot(n) * bounce.elasticity);
                     d.position = point + n * 0.002;
                 } else {
                     impact = true;
@@ -307,6 +753,23 @@ impl Combat {
                 }
             } else {
                 d.position = d.position + delta;
+            }
+            if d.weapon == Weapon::Chain {
+                self.tracers[i].advance(from, d.position, self.settings.tracer.length);
+            }
+            let incoming = d.owner.is_some();
+            if d.weapon.ballistic() {
+                // Split at the swept intersection even if the shell hits the bed this tick.
+                // An endpoint on the plane belongs to the arriving segment only.
+                let mut start = from;
+                let mut remaining = dt;
+                if let Some(q) = water.filter(|_| from.2 != self.water.z) {
+                    let elapsed = dt * ((self.water.z - from.2) / delta.2).clamp(0., 1.);
+                    self.shell_segment(d.weapon, i, from, q, elapsed, incoming);
+                    start = q;
+                    remaining -= elapsed;
+                }
+                self.shell_segment(d.weapon, i, start, d.position, remaining, incoming);
             }
             let V(x, y, z) = d.position;
             let V(a, b, c) = d.velocity;
@@ -320,48 +783,112 @@ impl Combat {
             if !impact && d.weapon != Weapon::Disc {
                 continue;
             }
+            let deep = d.weapon == Weapon::Mortar
+                && self.water.covers(d.position)
+                && z < self.water.z - self.settings.tuning.mortar_depth;
+            let wet_grenade = d.weapon == Weapon::Grenade && self.water.submerged(d.position);
+            self.impact_sound(
+                d.weapon,
+                wet || wet_grenade || deep,
+                (d.position - eye).length(),
+            );
+            // Bullet emitters and marks have independent lifetimes. Keep the
+            // eight explosion slots available even during sustained gunfire.
+            if d.weapon == Weapon::Chain {
+                self.status.events |= BULLET_HIT;
+                continue;
+            }
             let slot = self.status.effects[32..]
                 .iter_mut()
                 .max_by(|a, b| a[3].total_cmp(&b[3]))
                 .unwrap();
+            // Carry the medium on the impact itself so simultaneous shots
+            // and weapon changes cannot change an existing explosion.
+            let medium = usize::from(deep || wet_grenade);
+            let duration = match d.weapon {
+                Weapon::Chain => unreachable!(),
+                Weapon::Mortar => self.settings.mortar_blast_duration[medium],
+                Weapon::Disc | Weapon::Grenade => 0.56,
+            };
             *slot = [
                 x,
                 y,
                 z,
-                if d.weapon == Weapon::Chain {
-                    -0.1
-                } else {
-                    -0.56
-                },
-                0.,
-                0.,
+                -duration,
+                duration,
+                medium as f32,
                 0.,
                 d.weapon as u32 as f32,
             ];
-            let (radius, damage, kick) = match d.weapon {
-                Weapon::Chain => {
-                    self.status.events |= BULLET_HIT;
-                    continue;
-                }
+            let blast = match d.weapon {
+                Weapon::Chain => unreachable!(),
                 Weapon::Disc => {
                     self.status.events |= if wet { WET_IMPACT } else { IMPACT };
-                    (7.5, 0.5, 1750.)
+                    self.settings.tuning.disc
+                }
+                Weapon::Mortar => {
+                    self.status.events |= if deep { WET_MORTAR } else { MORTAR_HIT };
+                    if let Some(bursts) = &self.settings.mortar_bursts {
+                        for index in [2 * medium, 2 * medium + 1] {
+                            self.mortar_bursts[index].burst(
+                                &bursts[index],
+                                d.position,
+                                impact_normal,
+                            );
+                        }
+                    }
+                    self.settings.tuning.mortar
                 }
                 Weapon::Grenade => {
-                    self.status.events |= if self.water.covers(d.position) && z < self.water.z {
-                        WET_GRENADE
+                    if wet_grenade {
+                        self.status.events |= WET_GRENADE;
+                        if let Some(bursts) = &self.settings.submerged_grenade {
+                            for (cloud, config) in
+                                self.submerged_grenade.iter_mut().zip(bursts.iter())
+                            {
+                                cloud.burst(config, d.position, impact_normal);
+                            }
+                        }
                     } else {
-                        GRENADE_HIT
-                    };
-                    (15., 0.4, 1500.)
+                        self.status.events |= GRENADE_HIT;
+                        if let Some(config) = &self.settings.land_grenade {
+                            self.land_grenade.spawn(config, d.position, impact_normal);
+                        }
+                    }
+                    self.settings.tuning.grenade
                 }
             };
+            self.range.blast(
+                world,
+                &self.settings.damage,
+                d.weapon,
+                d.position + cover_offset,
+                blast,
+            );
+            let Blast {
+                radius,
+                damage,
+                kick,
+            } = blast;
             let away = eye - UP * 0.8 - d.position;
             let distance = away.length();
             let strength = (1. - distance / radius).clamp(0., 1.);
-            if strength > 0. && world.cast(d.position + away * 0.01, away * 0.98).is_none() {
-                self.damage(damage * strength);
-                *velocity = *velocity + away * (strength * kick / 90. / distance.max(0.01));
+            // Incoming explosives share target coverage and script falloff.
+            // Preserve the existing self-damage and disc-jump response.
+            let amount = if d.owner.is_some() {
+                let rules = &self.settings.damage;
+                rules
+                    .blast_amount(world, d.position + cover_offset, center, half, blast)
+                    .map(|base| base * rules.profiles[0].scale[d.weapon as usize])
+            } else {
+                (strength > 0. && world.cast(d.position + away * 0.01, away * 0.98).is_none())
+                    .then_some(damage * strength)
+            };
+            if let Some(amount) = amount {
+                self.damage(amount);
+                *velocity = *velocity
+                    + away
+                        * (strength * kick / self.settings.tuning.armour.mass / distance.max(0.01));
             }
         }
     }
@@ -371,6 +898,29 @@ impl Combat {
 mod tests {
     use super::*;
     const DT: f32 = 0.008;
+    #[test]
+    fn full_projectile_pool_preserves_ammo_and_cooldown() {
+        let mut c = Combat::default();
+        c.shots.fill(Some(Shot {
+            owner: None,
+            weapon: Weapon::Disc,
+            position: UP,
+            velocity: UP,
+            life: 1.,
+        }));
+        let ammo = c.status.ammo;
+        c.input(true);
+        c.fire(DT, UP, V::default(), UP);
+        assert_eq!(c.status.ammo, ammo);
+        assert_eq!(c.status.events, 0);
+        assert_eq!(c.status.cooldown, 0.);
+        c.shots[0] = None;
+        c.input(true);
+        c.fire(DT, UP, V::default(), UP);
+        assert_eq!(c.status.ammo, ammo - 1);
+        assert_eq!(c.status.events, FIRE);
+    }
+
     #[test]
     fn inherited_velocity_and_fire_cycle() {
         let world = World::empty();
@@ -398,16 +948,17 @@ mod tests {
     fn stops_at_empty_and_expires_old_discs() {
         let world = World::empty();
         let mut c = Combat::default();
-        let mut empty = 0;
-        for _ in 0..4000 {
+        let mut empty = Vec::new();
+        for tick in 0..4000 {
             c.input(true);
             c.tick(DT, &world, UP, &mut V::default(), UP);
             if c.status.events & EMPTY != 0 {
-                empty += 1;
+                empty.push(tick);
             }
         }
         assert_eq!(c.status.ammo, 0);
-        assert_eq!(empty, 1);
+        assert_eq!(empty.len(), 6);
+        assert!(empty.windows(2).all(|w| w[1] - w[0] == 125));
         assert!(c.shots.iter().all(Option::is_none));
     }
     #[test]
@@ -420,17 +971,17 @@ mod tests {
             height: 20.,
             z: 0.,
         };
-        let mut c = Combat::new(water);
+        let mut c = Combat::new(water, crate::settings::baseline());
         c.input(true);
         c.tick(DT, &world, UP * 0.02, &mut V::default(), V(0.995, 0., -0.1));
         assert!(c.shots[0].unwrap().velocity.2 > 0.);
         assert_eq!(c.status.events, FIRE);
-        let mut c = Combat::new(water);
+        let mut c = Combat::new(water, crate::settings::baseline());
         c.input(true);
         c.tick(DT, &world, UP * 0.5, &mut V::default(), UP * (-1.));
         assert_eq!(c.status.events, FIRE | WET_IMPACT);
         assert!(c.shots[0].is_none());
-        let mut c = Combat::new(water);
+        let mut c = Combat::new(water, crate::settings::baseline());
         c.input(true);
         c.tick(DT, &world, UP * (-1.), &mut V::default(), UP);
         assert_eq!(c.shots[0].unwrap().velocity.2, 50.);
@@ -446,12 +997,22 @@ mod tests {
         assert!(w.cast(UP, V(-8., 0., 0.)).is_none());
     }
     #[test]
-    fn switch_preserves_rounds_timers_and_flying_shots() {
+    fn switch_waits_for_reload_and_preserves_rounds_and_flying_shots() {
+        check_switch(Combat::default());
+    }
+    fn check_switch(mut c: Combat) {
         let w = World::empty();
-        let mut c = Combat::default();
         c.input(true);
         c.tick(DT, &w, UP, &mut V::default(), UP);
         c.select(Weapon::Grenade);
+        for tick in 1..=219 {
+            assert_eq!(c.status.weapon, Weapon::Disc);
+            assert_eq!(c.status.ammo, 14);
+            c.input(true);
+            c.tick(DT, &w, UP, &mut V::default(), UP);
+            assert_eq!(c.status.events & RELOAD != 0, tick == 157);
+        }
+        assert_eq!(c.status.weapon, Weapon::Grenade);
         assert_eq!(c.status.ammo, 10);
         for _ in 0..62 {
             c.input(true);
@@ -464,25 +1025,50 @@ mod tests {
         assert_eq!(c.shots[0].unwrap().weapon, Weapon::Disc);
         assert_eq!(c.shots[1].unwrap().weapon, Weapon::Grenade);
         c.select(Weapon::Disc);
-        assert_eq!(c.status.ammo, 14);
-        assert!((1.24..1.25).contains(&c.status.cooldown));
-        c.select(Weapon::Grenade);
         assert_eq!(c.status.ammo, 9);
         assert_eq!(c.status.cooldown, 0.9);
+        for _ in 0..113 {
+            assert_eq!(c.status.weapon, Weapon::Grenade);
+            c.input(false);
+            c.tick(DT, &w, UP, &mut V::default(), UP);
+        }
+        assert_eq!(c.status.weapon, Weapon::Disc);
+        assert_eq!(c.status.ammo, 14);
+        assert_eq!(c.status.cooldown, 0.);
+    }
+
+    #[test]
+    fn tracer_grows_from_launch_then_caps_at_the_configured_distance() {
+        let mut t = TracerSegment::default();
+        t.advance(UP * 20., UP * 18., 5.);
+        assert_eq!(t.0[6], 20.);
+        t.advance(UP * 18., UP * 11., 5.);
+        assert_eq!(t.0[6], 16.);
+        t.advance(UP * 11., UP * 10.5, 5.);
+        assert_eq!(t.0[6], 15.5);
+        t.fade(0.04);
+        assert_eq!(t.0[3], 0.);
+        t.advance(UP * 30., UP * 29., 5.);
+        assert_eq!(t.0[6], 30.);
     }
 
     #[test]
     fn bullet_crosses_water_once_then_stops_at_thin_wall() {
         let mut w = World::empty();
         w.insert(V(-3., -3., -1.), V(3., -3., -1.), V(0., 3., -1.));
-        let mut c = Combat::new(Water {
-            x: -5.,
-            y: -5.,
-            width: 10.,
-            height: 10.,
-            z: 0.,
-        });
+        let mut c = Combat::new(
+            Water {
+                x: -5.,
+                y: -5.,
+                width: 10.,
+                height: 10.,
+                z: 0.,
+            },
+            crate::settings::baseline(),
+        );
+        c.settings.tracer.length = 15.;
         c.shots[0] = Some(Shot {
+            owner: None,
             weapon: Weapon::Chain,
             position: UP * (425. * DT),
             velocity: UP * -425.,
@@ -495,7 +1081,77 @@ mod tests {
         c.tick(DT, &w, UP, &mut V::default(), UP);
         assert!(c.shots[0].is_none());
         assert_eq!(c.status.events, BULLET_HIT);
-        assert_eq!(c.status.health, MAX_HEALTH);
+        let segment = c.tracers[0].0;
+        assert!((segment[2] + 1.).abs() < 0.001);
+        assert!((segment[6] - 425. * DT).abs() < 0.001);
+        assert_eq!(segment[3], 1.);
+        for _ in 0..4 {
+            c.tick(DT, &w, UP, &mut V::default(), UP);
+        }
+        assert_eq!(c.tracers[0].0[3], 0.);
+        assert_eq!(c.status.health, crate::settings::BASELINE.armour.health);
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn bullet_marks_only_attach_to_static_surfaces() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let config = settings.bullet_impact.as_ref().unwrap();
+        assert_eq!(config.decals.len(), 6);
+        for (i, d) in config.decals.iter().enumerate() {
+            assert_eq!(d.texture, format!("special/bullethole{}", i + 1));
+            assert_eq!(d.size, [0.05; 2]);
+        }
+        let mut world = World::empty();
+        world.insert(V(-10., -10., 0.), V(10., -10., 0.), V(0., 15., 0.));
+        for (wet, target) in [(false, false), (true, false), (false, true)] {
+            let water = if wet {
+                Water {
+                    x: -10.,
+                    y: -10.,
+                    z: 4.,
+                    width: 20.,
+                    height: 20.,
+                }
+            } else {
+                Water::default()
+            };
+            let mut c = Combat::new(water, settings.clone());
+            if target {
+                assert!(c
+                    .range
+                    .place(&world, &c.settings.damage, V(0., 5., 7.), UP * -1., 0));
+            }
+            c.shots[0] = Some(Shot {
+                owner: None,
+                weapon: Weapon::Chain,
+                position: V(0., 5., 3.),
+                velocity: UP * if wet { -100. } else { -425. },
+                life: 2.,
+            });
+            let tick = |c: &mut Combat| c.tick(DT, &world, UP * 10., &mut V::default(), UP);
+            for _ in 0..5 {
+                tick(&mut c);
+                if c.shots[0].is_none() {
+                    break;
+                }
+            }
+            assert_eq!(c.status.events, BULLET_HIT);
+            assert!(c.status.effects[32..].iter().all(|e| e[3] == 0.));
+            assert_eq!(c.range.frame().last_damage > 0., target);
+            for _ in 0..13 {
+                tick(&mut c);
+            }
+            let [marks, smoke, sparks] = c.bullet_hits[wet as usize].frame(config, water, wet);
+            assert_eq!(marks.len(), usize::from(!target));
+            assert!((5..=7).contains(&smoke.len()));
+            assert_eq!(sparks.len(), 25);
+            assert!(c.bullet_hits[(!wet) as usize]
+                .frame(config, water, !wet)
+                .iter()
+                .all(|batch| batch.is_empty()));
+        }
     }
 
     #[test]
@@ -514,15 +1170,375 @@ mod tests {
         assert!((relative.length() - 425.).abs() < 0.001);
         assert!(relative.2 > 424.98);
         assert_eq!(c.status.ammo, 98);
-        c.input(false);
-        c.tick(DT, &w, UP, &mut v, UP);
-        assert_eq!(c.status.events, SPIN_DOWN);
-        assert!(c.spin > 0. && c.spin < 1.);
+        for tick in 1..=19 {
+            c.input(false);
+            c.tick(DT, &w, UP, &mut v, UP);
+            assert_eq!(c.status.events, if tick == 19 { SPIN_DOWN } else { 0 });
+        }
+        assert!(c.image.spin > 0. && c.image.spin < 1.);
         for _ in 0..126 {
             c.tick(DT, &w, UP, &mut v, UP);
         }
-        assert_eq!(c.spin, 0.);
+        assert_eq!(c.image.spin, 0.);
+        // Half a second accelerating, two rounds at speed (including 2 ms tick rounding) and a second coasting.
+        assert!(
+            (c.image.spin_time - 1.052).abs() < 0.00001,
+            "{}",
+            c.image.spin_time
+        );
+        let stopped = c.image.spin_time;
+        c.tick(DT, &w, UP, &mut v, UP);
+        assert_eq!(stopped, c.image.spin_time);
         assert_eq!(c.status.ammo, 98);
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn original_tables_switch_spin_and_empty() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        check_switch(Combat::new(Water::default(), settings.clone()));
+        let mut c = Combat::new(Water::default(), settings);
+        c.select(Weapon::Chain);
+        let step = |c: &mut Combat, down| {
+            c.input(down);
+            c.fire(DT, UP, V::default(), UP);
+            c.status.events
+        };
+        for i in 1..=80 {
+            assert_eq!(step(&mut c, true), if i == 63 { SPIN_UP } else { 0 });
+        }
+        assert_eq!(step(&mut c, false), SPIN_DOWN);
+        // TriggerUp interrupts spinup, but WaitForTimeout locks spindown.
+        for _ in 0..123 {
+            assert_eq!(step(&mut c, true), 0);
+        }
+        assert_eq!(step(&mut c, true), SPIN_UP);
+        c.ammo[1] = 1;
+        c.status.ammo = 1;
+        for _ in 0..62 {
+            assert_eq!(step(&mut c, true), 0);
+        }
+        assert_eq!(step(&mut c, true), FIRE);
+        assert_eq!(c.status.ammo, 0);
+        for _ in 0..18 {
+            assert_eq!(step(&mut c, true), 0);
+        }
+        assert_eq!(step(&mut c, true), SPIN_DOWN);
+        for _ in 0..62 {
+            assert_eq!(step(&mut c, true), 0);
+        }
+        assert_eq!(step(&mut c, true), EMPTY);
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn simultaneous_weapon_entries_keep_their_own_emitters() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let entries = settings.water_entry.clone().unwrap();
+        let water = Water {
+            x: -100.,
+            y: -100.,
+            z: 0.,
+            width: 200.,
+            height: 200.,
+        };
+        let mut c = Combat::new(water, settings);
+        let mut world = World::empty();
+        let tick =
+            |c: &mut Combat, world: &World| c.tick(DT, world, UP * 30., &mut V::default(), UP);
+        // All three arrive on the first tick. The bullet lands exactly on the plane.
+        for (i, (weapon, v)) in [
+            (Weapon::Disc, V(80., 0., -10.)),
+            (Weapon::Chain, UP * -425.),
+            (Weapon::Grenade, UP * -20.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            c.shots[i] = Some(Shot {
+                weapon,
+                owner: None,
+                position: UP * (-v.2 * DT),
+                velocity: v,
+                life: 3.,
+            });
+        }
+        for _ in 0..37 {
+            tick(&mut c, &world);
+        }
+        assert!(c.shots[0].unwrap().velocity.2 > 0.);
+        assert_eq!(c.shots[1].unwrap().velocity.2, -100.);
+        let [b, d, r, m] = c.splash[0].frame(&entries[0], water);
+        assert_eq!((b.len(), d.len(), r.len(), m.len()), (0, 100, 1, 50));
+        assert_eq!(r[0][10], 15.);
+        let [b, d, r, m] = c.splash[1].frame(&entries[1], water);
+        assert_eq!((b.len(), d.len(), r.len(), m.len()), (0, 25, 3, 0));
+        assert_eq!(r[0][10], 10.);
+        let [b, d, r, m] = c.splash[2].frame(&entries[2], water);
+        assert_eq!((d.len(), r.len(), m.len()), (25, 5, 0));
+        assert!(b.len() > 50 && b.iter().all(|p| p[2] < 0. && p[3] == 0.5));
+        assert_eq!(r[0][10], 15.);
+        // After one submerged second the shell continues without new bubbles.
+        for _ in 37..160 {
+            tick(&mut c, &world);
+        }
+        let [b, _, _, _] = c.splash[2].frame(&entries[2], water);
+        assert!(!b.is_empty() && b.iter().all(|p| p[2] > -31.));
+        assert!(c.shots[2].unwrap().position.2 < -40.);
+        for _ in 160..410 {
+            tick(&mut c, &world);
+        }
+        for (cloud, entry) in c.splash.iter_mut().zip(entries.iter()) {
+            assert!(cloud.frame(entry, water).iter().all(|p| p.is_empty()));
+        }
+        // A solid hit in front of the water must suppress the splash.
+        world.insert(V(-3., -3., 1.), V(3., -3., 1.), V(0., 3., 1.));
+        c.shots[1] = Some(Shot {
+            weapon: Weapon::Chain,
+            owner: None,
+            position: UP * 2.,
+            velocity: UP * -425.,
+            life: 3.,
+        });
+        tick(&mut c, &world);
+        assert!(c.shots[1].is_none());
+        assert!(c.splash[1].frame(&entries[1], water)[2].is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn grenade_impact_uses_surface_and_clips_each_submerged_emitter() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let config = settings.submerged_grenade.as_ref().unwrap();
+        let land = settings.land_grenade.as_ref().unwrap();
+        assert_eq!(land.debris.count, 8);
+        assert_eq!(land.bursts[2].particles.texture, "special/bigspark");
+        assert_eq!(config[1].particles.texture, "special/smoke/smoke_001");
+        assert_eq!(config[2].particles.texture, "special/underwaterspark");
+        assert!(config[2].oriented);
+        let mut world = World::empty();
+        world.insert(V(-20., -20., 0.), V(20., -20., 0.), V(0., 20., 0.));
+        for depth in [-1., 0.5, 20.] {
+            let water = Water {
+                x: -20.,
+                y: -20.,
+                width: 40.,
+                height: 40.,
+                z: depth,
+            };
+            let mut c = Combat::new(water, settings.clone());
+            c.shots[0] = Some(Shot {
+                owner: None,
+                weapon: Weapon::Grenade,
+                position: UP * 0.04,
+                velocity: UP * -10.,
+                life: 2.,
+            });
+            let tick = |c: &mut Combat| c.tick(DT, &world, UP * 30., &mut V::default(), UP);
+            tick(&mut c);
+            assert_eq!(
+                c.status.events,
+                if depth > 0. { WET_GRENADE } else { GRENADE_HIT }
+            );
+            let impact = c.status.effects[32..].iter().find(|e| e[3] < 0.).unwrap();
+            assert_eq!(impact[5], if depth > 0. { 1. } else { 0. });
+            // At 104 ms all sparks have spawned and even the shortest still lives.
+            for _ in 0..13 {
+                tick(&mut c);
+            }
+            let [dust, smoke, trails, sparks] = c.land_grenade.frame(land);
+            if depth < 0. {
+                assert_eq!((dust.len(), smoke.len(), sparks.len()), (20, 20, 50));
+                // Eight trails with periods from 6 to 8 ms.
+                assert!((96..=136).contains(&trails.len()));
+            } else {
+                assert!([dust, smoke, trails, sparks].iter().all(|p| p.is_empty()));
+            }
+            for (i, cloud) in c.submerged_grenade.iter_mut().enumerate() {
+                let particles = cloud.wet_frame(&config[i], water);
+                assert!(particles.iter().all(|p| p[2] < depth));
+                if depth > 10. {
+                    assert_eq!(particles.len(), [6, 6, 50, 20][i]);
+                } else if depth > 0. && i == 3 {
+                    // The three-unit bubble offset is already above this water.
+                    assert!(particles.is_empty());
+                }
+                if depth < 0. {
+                    assert!(cloud.burst_frame(&config[i]).is_empty());
+                }
+            }
+            for _ in 0..280 {
+                tick(&mut c);
+            }
+            assert!(c.land_grenade.frame(land).iter().all(|p| p.is_empty()));
+            for (cloud, burst) in c.submerged_grenade.iter_mut().zip(config.iter()) {
+                assert!(cloud.burst_frame(burst).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn mortar_impact_selects_land_or_deep_water_particles() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let config = settings.mortar_bursts.as_ref().unwrap();
+        assert_eq!(config[0].particles.sizes, [5., 6., 10., 12.]);
+        assert_eq!(config[1].particles.texture, "special/crescent3");
+        let mut w = World::empty();
+        w.insert(V(-20., -20., 0.), V(0., 20., 0.), V(20., -20., 0.));
+        for deep in [false, true] {
+            let water = if deep {
+                Water {
+                    x: -20.,
+                    y: -20.,
+                    width: 40.,
+                    height: 40.,
+                    z: 15.,
+                }
+            } else {
+                Water::default()
+            };
+            let mut c = Combat::new(water, settings.clone());
+            c.shots[0] = Some(Shot {
+                owner: None,
+                weapon: Weapon::Mortar,
+                position: UP * 0.04,
+                velocity: UP * -10.,
+                life: 2.,
+            });
+            let tick = |c: &mut Combat| {
+                c.input(false);
+                c.tick(DT, &w, UP * 30., &mut V::default(), UP);
+            };
+            tick(&mut c);
+            assert_eq!(c.status.events, if deep { WET_MORTAR } else { MORTAR_HIT });
+            for i in 1..=380 {
+                tick(&mut c);
+                assert_eq!(c.status.events, 0);
+                let [smoke, arcs, bubbles, sparks] = &mut c.mortar_bursts;
+                let smoke = smoke.burst_frame(&config[0]);
+                let arcs = arcs.burst_frame(&config[1]);
+                let bubbles = bubbles.burst_frame(&config[2]);
+                let sparks = sparks.burst_frame(&config[3]);
+                if !deep {
+                    assert!(bubbles.is_empty() && sparks.is_empty());
+                }
+                if deep && i == 14 {
+                    assert_eq!((bubbles.len(), sparks.len()), (22, 50));
+                }
+                if deep && i == 113 {
+                    assert!(bubbles.len() > 170 && sparks.len() < 5);
+                }
+                if i == 380 {
+                    assert!(bubbles.is_empty() && sparks.is_empty());
+                }
+                if deep || i >= 290 {
+                    assert!(smoke.is_empty() && arcs.is_empty());
+                } else if i == 64 {
+                    assert_eq!((smoke.len(), arcs.len()), (50, 8));
+                    assert!(smoke.iter().all(|p| p[2] >= 0. && p[7] > 0. && p[7] <= 0.5));
+                    assert!(arcs.iter().all(|p| p[2] > 0. && p[11] == 1.));
+                } else if i == 125 {
+                    assert!(arcs.is_empty() && !smoke.is_empty());
+                    assert!(c.status.effects[32..].iter().all(|e| e[3] == 0.));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mortar_bounces_until_armed_then_hits_on_contact() {
+        let mut w = World::empty();
+        w.insert(V(-10., -10., 0.), V(0., 10., 0.), V(10., -10., 0.));
+        let mut c = Combat::default();
+        c.select(Weapon::Mortar);
+        for _ in 0..65 {
+            c.input(true);
+            c.tick(DT, &w, UP, &mut V::default(), UP * -1.);
+        }
+        let shot = c.shots[0].unwrap();
+        assert!((9.2..9.7).contains(&shot.velocity.2));
+        assert_eq!(c.status.ammo, 9);
+        for tick in 0..260 {
+            c.input(false);
+            c.tick(DT, &w, UP * 30., &mut V::default(), UP);
+            if c.status.events & MORTAR_HIT != 0 {
+                assert!((246..=250).contains(&tick));
+                assert!(c.shots[0].is_none());
+                assert_eq!(
+                    c.status.effects[32..]
+                        .iter()
+                        .filter(|e| e[3] < 0. && e[7] == 3.)
+                        .count(),
+                    1
+                );
+                let index = c.status.effects[32..]
+                    .iter()
+                    .position(|e| e[3] < 0.)
+                    .unwrap()
+                    + 32;
+                assert_eq!(&c.status.effects[index][3..5], &[-0.9, 0.9]);
+                for elapsed in 1..=113 {
+                    c.input(false);
+                    c.tick(DT, &w, UP * 30., &mut V::default(), UP);
+                    assert_eq!(c.status.effects[index][3] < 0., elapsed <= 112);
+                    assert_eq!(c.status.events & MORTAR_HIT, 0);
+                }
+                return;
+            }
+        }
+        panic!("mortar failed to detonate");
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn mortar_script_repeats_and_keeps_flying_after_switch() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let mut c = Combat::new(Water::default(), settings);
+        let w = World::empty();
+        c.select(Weapon::Mortar);
+        let mut fires = Vec::new();
+        let mut reloads = Vec::new();
+        for tick in 1..=414 {
+            c.input(true);
+            c.tick(DT, &w, UP, &mut V(10., 0., 0.), V(0., 1., 0.));
+            if tick == 288 {
+                let [recoil, reload] = c.mortar_phases();
+                assert_eq!(recoil, 0.);
+                assert!((reload - 0.5).abs() < 0.01);
+            }
+            if c.status.events & FIRE != 0 {
+                fires.push(tick);
+            }
+            if c.status.events & RELOAD != 0 {
+                reloads.push(tick);
+            }
+        }
+        assert!((0.009..0.012).contains(&c.mortar_phases()[0]));
+        assert_eq!(fires, [63, 413]);
+        assert_eq!(reloads, [163]);
+        let shot = c.shots[1].unwrap();
+        assert_eq!(shot.weapon, Weapon::Mortar);
+        assert!((shot.velocity - V(5., 63.7, -0.32)).length() < 1e-5);
+        assert_eq!(c.status.ammo, 8);
+        let t = c.settings.mortar_trail.as_ref().unwrap();
+        assert!(c.mortar_smoke.frame(t).len() > 80);
+        assert!(c.smoke.frame(c.settings.trail.as_ref().unwrap()).is_empty());
+        c.select(Weapon::Disc);
+        for _ in 0..350 {
+            c.input(false);
+            c.tick(DT, &w, UP, &mut V::default(), UP);
+        }
+        assert_eq!(c.status.weapon, Weapon::Disc);
+        assert_eq!(c.status.ammo, 15);
+        assert!(c.shots[1].is_some());
+        c.select(Weapon::Mortar);
+        assert_eq!(c.status.ammo, 8);
     }
 
     #[test]
@@ -553,7 +1569,513 @@ mod tests {
         }
         assert_eq!(c.status.events, GRENADE_HIT);
         assert!(c.shots[0].is_none());
-        assert!(c.status.health < MAX_HEALTH && v.2 > 0.);
+        assert!(c.status.health < crate::settings::BASELINE.armour.health && v.2 > 0.);
         assert_eq!(c.status.ammo, 100);
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+    fn practice(settings: Settings, kinds: &[usize], distance: f32) -> (Combat, World) {
+        let mut w = World::empty();
+        w.insert(V(-120., -20., 0.), V(120., -20., 0.), V(0., 160., 0.));
+        let mut c = Combat::new(Water::default(), settings);
+        for (i, &kind) in kinds.iter().enumerate() {
+            let x = (i as f32 - (kinds.len() - 1) as f32 * 0.5) * 10.;
+            assert!(c
+                .range
+                .place(&w, &c.settings.damage, V(x, distance, 8.), UP * -1., kind));
+        }
+        (c, w)
+    }
+
+    fn advance(c: &mut Combat, w: &World, ticks: usize) {
+        for _ in 0..ticks {
+            c.tick(0.008, w, UP * crate::movement::EYE, &mut V::default(), UP);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn casings_follow_successful_chaingun_shots_without_altering_spread() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let config = settings.casing.clone().unwrap();
+        assert_eq!(config.mesh.names, ["skins/weapon_chaingun_ammocasing"]);
+        assert_eq!(config.mesh.vertices.len(), 48);
+        assert_eq!((config.speed, config.bounces, config.life), (3., 3, 3.));
+        let mut disabled = settings.clone();
+        disabled.casing = None;
+        let (mut a, w) = practice(settings, &[], 0.);
+        let mut b = Combat::new(Water::default(), disabled);
+        for c in [&mut a, &mut b] {
+            c.ammo[Weapon::Chain as usize] = 3;
+            c.select(Weapon::Chain);
+        }
+        let mut fired = 0;
+        let mut empty = false;
+        for _ in 0..300 {
+            for c in [&mut a, &mut b] {
+                c.input(true);
+                c.tick(
+                    0.008,
+                    &w,
+                    UP * crate::movement::EYE,
+                    &mut V::default(),
+                    V(0., 1., 0.),
+                );
+            }
+            fired += usize::from(a.status.events & FIRE != 0);
+            empty |= a.status.events & EMPTY != 0;
+            assert_eq!(a.casings.frame(&config).len(), fired);
+            assert_eq!(a.status.effects, b.status.effects);
+            assert_eq!(a.status.ammo, b.status.ammo);
+            assert_eq!(a.seed, b.seed);
+        }
+        assert_eq!(fired, 3);
+        assert!(empty);
+        assert!(b.casings.frame(&config).is_empty());
+        advance(&mut a, &w, 150);
+        let landed = a.casings.frame(&config);
+        assert_eq!(landed.len(), 3);
+        for pose in landed {
+            assert!((pose[2] - config.radius).abs() < 0.001);
+            assert!(pose[10].abs() < 0.001);
+        }
+        assert!(landed[0][3] < 1.);
+        advance(&mut a, &w, 100);
+        assert!(a.casings.frame(&config).is_empty());
+    }
+
+    #[test]
+    fn muzzle_flash_starts_only_on_a_shot_and_expires_between_rounds() {
+        for (i, ticks) in [13, 8].into_iter().enumerate() {
+            let (mut c, w) = practice(crate::settings::baseline(), &[i], 60.);
+            c.toggle_return_fire();
+            for _ in 0..160 {
+                advance(&mut c, &w, 1);
+                if c.shots.iter().any(Option::is_some) {
+                    break;
+                }
+                assert_eq!(c.range.frame().muzzles[0], [0.; 8]);
+            }
+            let flash = c.range.frame().muzzles[0];
+            assert_eq!(flash[3], 1.);
+            assert_eq!(flash[4], i as f32);
+            assert_eq!(flash[7], 4.);
+            advance(&mut c, &w, ticks - 1);
+            let strength = c.range.frame().muzzles[0][3];
+            assert!(strength > 0. && strength < 0.15);
+            advance(&mut c, &w, 1);
+            assert_eq!(c.range.frame().muzzles[0], [0.; 8]);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn grenade_smoke_preserves_trajectory_and_expires_after_impact() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let mut no_smoke = settings.clone();
+        no_smoke.trail = None;
+        let (mut a, w) = practice(settings, &[], 0.);
+        let mut b = Combat::new(Water::default(), no_smoke);
+        for c in [&mut a, &mut b] {
+            c.select(Weapon::Grenade);
+            advance(c, &w, 70);
+            c.input(true);
+        }
+        let mut impact = false;
+        for tick in 0..600 {
+            for c in [&mut a, &mut b] {
+                c.tick(
+                    0.008,
+                    &w,
+                    UP * crate::movement::EYE,
+                    &mut V::default(),
+                    V(0., 1., 0.),
+                );
+            }
+            assert_eq!(a.status.effects, b.status.effects);
+            assert_eq!(a.seed, b.seed);
+            if tick == 50 {
+                assert!(
+                    (18..=42).contains(&a.smoke.frame(a.settings.trail.as_ref().unwrap()).len())
+                );
+            }
+            if a.status.events & GRENADE_HIT != 0 {
+                impact = true;
+                break;
+            }
+        }
+        assert!(impact);
+        advance(&mut a, &w, 120);
+        assert!(a.smoke.frame(a.settings.trail.as_ref().unwrap()).is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires the local installer"]
+    fn weapon_audio_follows_ready_fire_reload_switch_and_death() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let sounds = settings.sounds.clone();
+        let (mut c, w) = practice(settings, &[], 0.);
+        let check = |c: &Combat, file: &str, looping: bool| {
+            let sound = &sounds[c.state_sound() as usize - 1];
+            assert_eq!(sound.path, format!("audio/fx/weapons/{file}.wav"));
+            assert_eq!(sound.looping, looping);
+            assert_eq!(sound.volume, 1.);
+        };
+        check(&c, "spinfusor_idle", true);
+        c.input(true);
+        advance(&mut c, &w, 1);
+        check(&c, "spinfusor_fire", false);
+        advance(&mut c, &w, 157);
+        check(&c, "spinfusor_reload", false);
+        advance(&mut c, &w, 63);
+        check(&c, "spinfusor_idle", true);
+        c.select(Weapon::Chain);
+        check(&c, "chaingun_activate", false);
+        advance(&mut c, &w, 65);
+        assert_eq!(c.state_sound(), 0);
+        for _ in 0..85 {
+            c.input(true);
+            advance(&mut c, &w, 1);
+        }
+        check(&c, "chaingun_fire", true);
+        advance(&mut c, &w, 21);
+        check(&c, "chaingun_spindown", false);
+        c.select(Weapon::Disc);
+        advance(&mut c, &w, 1);
+        check(&c, "blaster_activate", false);
+        advance(&mut c, &w, 64);
+        check(&c, "spinfusor_idle", true);
+        c.damage(100.);
+        assert_eq!(c.state_sound(), 0);
+    }
+
+    #[test]
+    #[ignore = "requires the local installer"]
+    fn launcher_pose_follows_shooter_state_and_live_target_order() {
+        use crate::shape::launcher::REST;
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let anim = inv.arsenal().unwrap().animation;
+        let (mut disc, world) = practice(settings.clone(), &[], 0.);
+        advance(&mut disc, &world, 8);
+        let ready = disc.launcher_poses(&anim)[0];
+        assert!(ready[0][2].abs() > 0.3);
+        disc.input(true);
+        advance(&mut disc, &world, 1);
+        assert_eq!(disc.launcher_poses(&anim)[0][0][7], -1.);
+        advance(&mut disc, &world, 187);
+        let reload = disc.launcher_poses(&anim)[0];
+        assert_eq!(reload[0][7], 0.);
+        assert!((reload[0][2].abs() - 0.707).abs() < 0.02);
+        advance(&mut disc, &world, 32);
+        assert!(disc.launcher_poses(&anim)[0][0][2].abs() < 0.1);
+        disc.ammo[0] = 1;
+        disc.status.ammo = 1;
+        disc.input(true);
+        advance(&mut disc, &world, 240);
+        assert_eq!(disc.status.ammo, 0);
+        assert_eq!(disc.launcher_poses(&anim)[0][0][7], -1.);
+        let (mut chain, world) = practice(settings.clone(), &[1], 60.);
+        chain.select(Weapon::Chain);
+        chain.toggle_return_fire();
+        for _ in 0..101 {
+            chain.input(true);
+            advance(&mut chain, &world, 1);
+        }
+        let turning = chain.launcher_poses(&anim);
+        assert!(turning[0][0][1].abs() > 0.01);
+        assert!(turning[1][0][1].abs() > 0.01);
+        assert_eq!(turning[2], REST);
+        let (mut c, w) = practice(settings, &[0, 2], 60.);
+        c.select(Weapon::Grenade);
+        advance(&mut c, &w, 70);
+        let idle = c.launcher_poses(&anim);
+        assert_eq!(idle[0], REST);
+        assert_ne!(idle[1], REST);
+        assert_eq!(idle[2], REST);
+        c.input(true);
+        advance(&mut c, &w, 6);
+        let fire = c.launcher_poses(&anim);
+        assert!(fire[0][1][5] < -0.09);
+        assert_eq!(fire[2], REST);
+        assert_eq!(c.status.ammo, 9);
+        advance(&mut c, &w, 75);
+        let reload = c.launcher_poses(&anim);
+        assert!((reload[0][2][7] - 7.).abs() < 0.3);
+        assert_eq!(c.status.ammo, 9);
+        advance(&mut c, &w, 40);
+        assert_eq!(c.launcher_poses(&anim)[0], REST);
+        c.toggle_return_fire();
+        advance(&mut c, &w, 68);
+        let poses = c.launcher_poses(&anim);
+        assert_eq!(poses[1][0][7], -1.);
+        assert!(poses[2][1][5] < -0.08);
+        for _ in 0..12 {
+            c.range.bullet(&c.settings.damage, 0);
+        }
+        assert_eq!(c.launcher_poses(&anim)[1], poses[2]);
+        c.toggle_return_fire();
+        assert_eq!(c.launcher_poses(&anim)[1], REST);
+    }
+
+    #[test]
+    fn grenade_launch_has_no_muzzle_flash() {
+        let (mut c, w) = practice(crate::settings::baseline(), &[2], 60.);
+        c.toggle_return_fire();
+        for tick in 0..90 {
+            advance(&mut c, &w, 1);
+            assert_eq!(Weapon::Grenade.muzzle_flash(tick as f32 * 0.008), 0.);
+            assert_eq!(c.range.frame().muzzles[0], [0.; 8]);
+        }
+        assert!(c
+            .shots
+            .iter()
+            .flatten()
+            .any(|s| s.weapon == Weapon::Grenade));
+    }
+
+    #[test]
+    fn return_fire_is_optional_and_cancels_only_incoming_shots() {
+        let (mut c, w) = practice(crate::settings::baseline(), &[0, 0], 90.);
+        advance(&mut c, &w, 250);
+        assert!(c.shots.iter().all(Option::is_none));
+        c.toggle_return_fire();
+        advance(&mut c, &w, 80);
+        for i in 0..2 {
+            assert!(c.shots.iter().flatten().any(|s| s.owner == Some(i)));
+            assert_eq!(c.gunners[i].unwrap().ammo, 9);
+        }
+        assert_eq!(c.status.events & FIRE, 0);
+        assert_eq!(c.status.ammo, 15);
+        c.input(true);
+        advance(&mut c, &w, 1);
+        c.toggle_return_fire();
+        assert_eq!(c.shots.iter().flatten().count(), 1);
+        assert_eq!(c.status.ammo, 14);
+        assert_eq!(
+            c.status.effects[..32].iter().filter(|s| s[3] > 0.).count(),
+            1
+        );
+        advance(&mut c, &w, 200);
+        assert_eq!(c.status.health, 0.66);
+        c.clear_targets();
+        assert!(c.gunners.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn moving_shooter_keeps_its_ammo_and_inherits_velocity() {
+        let (mut c, w) = practice(crate::settings::baseline(), &[0], 90.);
+        c.range.cycle_motion();
+        c.toggle_return_fire();
+        advance(&mut c, &w, 80);
+        let shot = c.shots.iter().flatten().next().unwrap();
+        let (_, origin, v) = c.range.shooter(0).unwrap();
+        assert!((v.length() - 2.5).abs() < 0.001);
+        // At 90 units the lead from the lane offset is approximately
+        // 1.25 units/s opposite the shooter's inherited half velocity.
+        assert!(origin.0.abs() > 1.);
+        assert!(shot.velocity.0.abs() < 0.05);
+        c.toggle_return_fire();
+        c.toggle_return_fire();
+        advance(&mut c, &w, 20);
+        assert_eq!(c.gunners[0].unwrap().ammo, 9);
+        assert!(c.shots.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn cover_and_dead_targets_prevent_return_fire() {
+        let (mut c, mut w) = practice(crate::settings::baseline(), &[1], 15.);
+        c.toggle_return_fire();
+        w.insert(V(-10., 5., 0.), V(10., 5., 0.), V(0., 5., 10.));
+        advance(&mut c, &w, 300);
+        assert_eq!(c.gunners[0].unwrap().ammo, 10);
+        for _ in 0..4 {
+            c.range.bullet(&c.settings.damage, 0);
+        }
+        assert_eq!(c.range.frame().count, 0);
+        advance(&mut c, &World::empty(), 300);
+        assert_eq!(c.gunners[0].unwrap().ammo, 10);
+    }
+
+    #[test]
+    fn target_shots_hit_cover_before_the_player() {
+        let (mut c, mut w) = practice(crate::settings::baseline(), &[0], 60.);
+        c.toggle_return_fire();
+        advance(&mut c, &w, 80);
+        assert!(c.shots.iter().flatten().any(|s| s.owner == Some(0)));
+        w.insert(V(-10., 2., 0.), V(10., 2., 0.), V(0., 2., 10.));
+        advance(&mut c, &w, 100);
+        assert_eq!(c.status.health, 0.66);
+        assert_ne!(c.status.events & IMPACT, 0);
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn all_three_scripted_target_weapons_damage_the_player() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        for (i, distance) in [30., 20., 60.].into_iter().enumerate() {
+            let (mut c, w) = practice(settings.clone(), &[i], distance);
+            let initial = c.status;
+            c.toggle_return_fire();
+            for _ in 0..350 {
+                advance(&mut c, &w, 1);
+                if c.status.health < initial.health {
+                    break;
+                }
+            }
+            assert!(c.status.health < initial.health, "weapon {i}");
+            if i == 0 {
+                assert!((initial.health - c.status.health - 0.5).abs() < 0.001);
+            }
+            let gun = c.gunners[0].unwrap();
+            assert!(gun.ammo < settings.damage.profiles[i].ammo);
+            assert_eq!(c.status.ammo, initial.ammo);
+            assert_eq!(c.status.events & FIRE, 0);
+            assert_eq!(c.range.frame().instances[0][3], 1.);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn moving_shots_leave_the_rendered_muzzle_and_respect_partial_cover() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let arsenal = inv.arsenal().unwrap();
+        let mut models = inv.armour(&settings).unwrap();
+        for (a, gun) in models.iter_mut().zip(TARGET_WEAPONS) {
+            a.equip(&arsenal, gun);
+        }
+        let rigs = std::sync::Arc::new(models.map(|model| model.aim));
+        for i in 0..3 {
+            let (mut c, w) = practice(settings.clone(), &[i], 50.);
+            c.range.rigs = Some(rigs.clone());
+            c.range.cycle_motion();
+            c.toggle_return_fire();
+            let mut fired = false;
+            for _ in 0..180 {
+                advance(&mut c, &w, 1);
+                if let Some(shot) = c.shots.iter().flatten().next() {
+                    let frame = c.range.frame();
+                    let [x, y, z, _, _, _, h, _, _, cos, sin, _] = frame.instances[0];
+                    assert!(frame.travel[0] > 0.);
+                    assert!(sin.abs() > 0.85, "feet should face along the lane");
+                    let [a, b, d] = rigs[i].muzzle_point(&frame.poses[0]);
+                    let rendered = V(x + cos * a - sin * b, y + sin * a + cos * b, z - h + d);
+                    let launch = shot.position - shot.velocity * 0.008;
+                    let cases = c.casings.frame(settings.casing.as_ref().unwrap());
+                    assert_eq!(cases.len(), usize::from(i == Weapon::Chain as usize));
+                    if let [case] = cases {
+                        let offset = V(case[0], case[1], case[2]) - launch;
+                        let [x, y, z] = settings.casing.as_ref().unwrap().offset;
+                        assert!((offset.length() - V(x, y, z).length()).abs() < 0.001);
+                    }
+                    assert!((rendered - launch).length() < 0.0001);
+                    if shot.weapon == Weapon::Grenade {
+                        assert_eq!(frame.muzzles[0], [0.; 8]);
+                    } else {
+                        let [fx, fy, fz, strength, _, angle, ..] = frame.muzzles[0];
+                        assert!((rendered - V(fx, fy, fz)).length() < 0.0001);
+                        assert_eq!(strength, 1.);
+                        assert_eq!(angle != 0., i == Weapon::Chain as usize);
+                    }
+                    fired = true;
+                    break;
+                }
+            }
+            assert!(fired, "target {i}");
+            let mut cover = World::empty();
+            cover.insert(V(-20., 20., 0.), V(20., 20., 0.), V(0., 20., 10.));
+            let before = c.range.frame().instances[0];
+            advance(&mut c, &cover, 1);
+            let after = c.range.frame();
+            assert_ne!(after.poses[0].count, 0);
+            assert!((after.instances[0][9] - before[9]).abs() < 0.032);
+            if TARGET_WEAPONS[i] == Weapon::Grenade {
+                assert_eq!(after.muzzles[0], [0.; 8]);
+            } else {
+                let [x, y, z, _, _, _, h, _, _, cos, sin, _] = after.instances[0];
+                let [a, b, d] = rigs[i].muzzle_point(&after.poses[0]);
+                let tip = V(x + cos * a - sin * b, y + sin * a + cos * b, z - h + d);
+                let [fx, fy, fz, strength, ..] = after.muzzles[0];
+                assert!((tip - V(fx, fy, fz)).length() < 0.0001);
+                assert!(strength > 0. && strength < 1.);
+            }
+            c.toggle_return_fire();
+            assert_eq!(c.range.frame().muzzles[0], [0.; 8]);
+            advance(&mut c, &w, 1);
+            assert_ne!(c.range.frame().poses[0].count, 0);
+            advance(&mut c, &w, 110);
+            assert_eq!(c.range.frame().poses[0].count, 0);
+        }
+        let (mut c, mut w) = practice(settings.clone(), &[0], 30.);
+        c.range.rigs = Some(rigs);
+        c.toggle_return_fire();
+        // A sliver of wall beside the chest ray cuts through the weapon.
+        w.insert(V(-0.8, 29., 0.), V(-0.03, 29., 0.), V(-0.03, 29., 5.));
+        advance(&mut c, &w, 160);
+        assert_ne!(c.range.frame().poses[0].count, 0);
+        assert_eq!(c.gunners[0].unwrap().ammo, settings.damage.profiles[0].ammo);
+    }
+
+    #[test]
+    fn blast_on_a_wall_does_not_leak_through_it() {
+        let mut w = World::empty();
+        w.insert(V(-10., -10., 0.), V(10., -10., 0.), V(0., 15., 0.));
+        w.insert(V(-5., 4., 0.), V(5., 4., 0.), V(0., 4., 6.));
+        let mut c = Combat::default();
+        for y in [3., 5.] {
+            assert!(c
+                .range
+                .place(&w, &c.settings.damage, V(0., y, 7.), UP * -1., 0));
+        }
+        c.shots[0] = Some(Shot {
+            owner: None,
+            weapon: Weapon::Disc,
+            life: 3.,
+            position: V(0., 3.6, 1.),
+            velocity: V(0., 90., 0.),
+        });
+        c.tick(0.008, &w, UP, &mut V::default(), UP);
+        let frame = c.range.frame();
+        assert_eq!(frame.instances[0][3], 0.5);
+        assert_eq!(frame.instances[1][3], 1.);
+    }
+
+    #[test]
+    fn bullets_discs_and_grenades_hit_the_same_volume() {
+        let mut w = World::empty();
+        w.insert(V(-10., -10., 0.), V(10., -10., 0.), V(0., 15., 0.));
+        for (weapon, life, damage) in [
+            (Weapon::Chain, 2., 0.25),
+            (Weapon::Disc, 4., 0.5),
+            (Weapon::Grenade, 8., 0.4),
+            (Weapon::Grenade, 10., 0.),
+        ] {
+            let mut c = Combat::default();
+            assert!(c
+                .range
+                .place(&w, &c.settings.damage, V(0., 5., 7.), UP * -1., 0));
+            c.shots[0] = Some(Shot {
+                owner: None,
+                weapon,
+                life,
+                position: V(0., 4.4, 1.),
+                velocity: V(0., if weapon == Weapon::Chain { 425. } else { 47. }, 0.),
+            });
+            c.tick(0.008, &w, UP, &mut V::default(), UP);
+            assert_eq!(c.range.frame().last_damage, damage);
+            if damage == 0. {
+                assert!(c.shots[0].unwrap().velocity.1 < 0.)
+            } else {
+                assert!(c.shots[0].is_none());
+            }
+        }
     }
 }

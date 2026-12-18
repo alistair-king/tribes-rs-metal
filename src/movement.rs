@@ -2,6 +2,7 @@
 // scripts/player.cs. Native force integration and network prediction are unknown.
 use crate::{
     collision::{World, UP, V},
+    settings::Settings,
     Mesh, Terrain,
 };
 
@@ -10,9 +11,7 @@ use crate::{
 const STEP: f64 = 0.008;
 const DT: f32 = STEP as f32;
 const ENERGY_INTERVAL: f32 = 0.032;
-const GRAVITY: f32 = 20.;
-const CAPACITY: f32 = 60.;
-const EYE: f32 = 1.95;
+pub(crate) const EYE: f32 = 1.95;
 
 #[derive(Default, Clone, Copy)]
 pub struct Input {
@@ -36,6 +35,7 @@ pub struct State {
 }
 
 pub struct Simulation {
+    launcher: Option<crate::shape::launcher::Tracks>,
     world: World,
     combat: crate::combat::Combat,
     spawn: V,
@@ -53,25 +53,125 @@ pub struct Simulation {
 
 impl Simulation {
     /// Build before appending non-solid foliage to the render mesh.
-    pub fn new(terrain: &Terrain, structures: &Mesh) -> Self {
-        Self::from_world(World::new(terrain, structures))
+    pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
+        Self::from_world(World::new(terrain, structures), settings)
     }
-    fn from_world(world: World) -> Self {
+    fn from_world(world: World, settings: Settings) -> Self {
+        let energy = settings.tuning.armour.capacity;
         Self {
             world,
-            combat: Default::default(),
+            launcher: None,
+            combat: crate::combat::Combat::new(Default::default(), settings),
             spawn: V::default(),
             pos: V::default(),
             last: V::default(),
             velocity: V::default(),
             support: None,
-            energy: CAPACITY,
+            energy,
             accumulator: 0.,
             jump_down: false,
             pending_jump: false,
             jetting: false,
             exhausted: false,
         }
+    }
+    pub fn set_launcher_animation(&mut self, arsenal: &crate::Arsenal) {
+        self.launcher = Some(arsenal.animation.clone());
+    }
+    /// Player first, then the visible targets in draw order.
+    pub fn launcher_poses(&self) -> [[[f32; 8]; 3]; 13] {
+        self.launcher
+            .as_ref()
+            .map_or([crate::shape::launcher::REST; 13], |a| {
+                self.combat.launcher_poses(a)
+            })
+    }
+    pub fn casings(&mut self) -> &[[f32; 12]] {
+        self.combat
+            .settings
+            .casing
+            .as_ref()
+            .map_or(&[], |c| self.combat.casings.frame(c))
+    }
+    pub fn tracers(&self) -> [[f32; 8]; 32] {
+        self.combat.tracers.map(|t| t.0)
+    }
+    /// Static marks, smoke and sparks for the selected rendering pass.
+    pub fn bullet_hits(&mut self, wet: bool) -> [&[[f32; 12]]; 3] {
+        let Some(c) = &self.combat.settings.bullet_impact else {
+            return [&[]; 3];
+        };
+        self.combat.bullet_hits[usize::from(wet)].frame(c, self.combat.water, wet)
+    }
+    /// Ground dust, smoke, debris trails and sparks, in draw order.
+    pub fn land_grenade(&mut self) -> [&[[f32; 12]]; 4] {
+        let Some(config) = &self.combat.settings.land_grenade else {
+            return [&[]; 4];
+        };
+        self.combat.land_grenade.frame(config)
+    }
+    /// Dust, smoke, sparks and bubbles in the script's emitter order.
+    pub fn submerged_grenade(&mut self) -> [&[[f32; 12]]; 4] {
+        let Some(config) = &self.combat.settings.submerged_grenade else {
+            return [&[]; 4];
+        };
+        let water = self.combat.water;
+        let [dust, smoke, sparks, bubbles] = &mut self.combat.submerged_grenade;
+        [
+            dust.wet_frame(&config[0], water),
+            smoke.wet_frame(&config[1], water),
+            sparks.wet_frame(&config[2], water),
+            bubbles.wet_frame(&config[3], water),
+        ]
+    }
+    pub fn mortar_bursts(&mut self) -> [&[[f32; 12]]; 4] {
+        let Some(config) = &self.combat.settings.mortar_bursts else {
+            return [&[]; 4];
+        };
+        let [smoke, crescents, bubbles, sparks] = &mut self.combat.mortar_bursts;
+        [
+            smoke.burst_frame(&config[0]),
+            crescents.burst_frame(&config[1]),
+            bubbles.wet_frame(&config[2], self.combat.water),
+            sparks.wet_frame(&config[3], self.combat.water),
+        ]
+    }
+    /// Trail bubbles, droplets, surface rings and mist, grouped by weapon.
+    pub fn splash(&mut self, weapon: crate::combat::Weapon) -> [&[[f32; 12]]; 4] {
+        let Some(entries) = &self.combat.settings.water_entry else {
+            return [&[]; 4];
+        };
+        self.combat.splash[weapon as usize].frame(&entries[weapon as usize], self.combat.water)
+    }
+    pub fn mortar_smoke(&mut self) -> &[[f32; 12]] {
+        match &self.combat.settings.mortar_trail {
+            Some(t) => self.combat.mortar_smoke.frame(t),
+            None => &[],
+        }
+    }
+    pub fn grenade_smoke(&mut self) -> &[[f32; 12]] {
+        match &self.combat.settings.trail {
+            Some(config) => self.combat.smoke.frame(config),
+            None => &[],
+        }
+    }
+    pub fn max_energy(&self) -> f32 {
+        self.combat.settings.tuning.armour.capacity
+    }
+    pub fn max_health(&self) -> f32 {
+        self.combat.settings.tuning.armour.health
+    }
+    pub fn mortar_phases(&self) -> [f32; 2] {
+        self.combat.mortar_phases()
+    }
+    pub fn projectile_audio(&self, [x, y, z]: [f32; 3]) -> [f32; 11] {
+        self.combat.projectile_audio(V(x, y, z))
+    }
+    pub fn state_sound(&self) -> u32 {
+        self.combat.state_sound()
+    }
+    pub fn weapon_cycle(&self) -> f32 {
+        self.combat.settings.graphs[self.combat.status.weapon as usize].cycle
     }
     pub fn set_water(&mut self, env: crate::Environment) {
         self.combat.water = crate::combat::Water::from_environment(env);
@@ -85,17 +185,53 @@ impl Simulation {
         let Some(height) = self.world.floor(V(x, y, z)) else {
             return false;
         };
+        self.clear_targets();
         self.spawn = V(x, y, height);
         self.reset();
         true
     }
+    pub fn place_target(&mut self, yaw: f32, pitch: f32, armour: usize) -> bool {
+        if self.combat.status.health <= 0. {
+            return false;
+        }
+        let (s, c) = yaw.sin_cos();
+        let (z, h) = pitch.sin_cos();
+        self.combat.range.place(
+            &self.world,
+            &self.combat.settings.damage,
+            self.pos + UP * EYE,
+            V(s * h, c * h, z),
+            armour,
+        )
+    }
+    pub fn cycle_target_motion(&mut self) {
+        self.combat.range.cycle_motion();
+    }
+    /// Share only animation tracks with the offline range. No textures or GPU buffers.
+    pub fn set_target_armour(&mut self, armour: &[crate::Armour; 3]) {
+        self.combat.range.rigs = Some(std::sync::Arc::new(
+            armour.each_ref().map(|a| a.aim.clone()),
+        ));
+    }
+    pub fn toggle_return_fire(&mut self) {
+        self.combat.toggle_return_fire();
+    }
+    pub fn clear_targets(&mut self) {
+        self.combat.clear_targets();
+    }
+    pub fn targets(&self) -> crate::TargetFrame {
+        self.combat.range.frame()
+    }
     pub fn reset(&mut self) {
-        self.combat = crate::combat::Combat::new(self.combat.water);
+        let mut range = std::mem::take(&mut self.combat.range);
+        range.reset();
+        self.combat = crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
+        self.combat.range = range;
         self.pos = self.spawn - UP * 0.001;
         self.velocity = V::default();
         self.support = self.world.resolve(&mut self.pos, &mut self.velocity);
         self.last = self.pos;
-        self.energy = CAPACITY;
+        self.energy = self.combat.settings.tuning.armour.capacity;
         self.accumulator = 0.;
         self.jump_down = false;
         self.pending_jump = false;
@@ -143,50 +279,55 @@ impl Simulation {
             self.jetting = false;
             self.combat.status.respawn -= DT;
             if self.combat.status.respawn <= 0. {
+                // Leave time to reposition after a lethal volley.
+                self.combat.range.armed = false;
                 self.reset();
             }
             return;
         }
+        let a = self.combat.settings.tuning.armour;
+        let gravity = self.combat.settings.tuning.gravity;
         let axes = V(input.forward, input.right, 0.).limited(1.);
         let wish = forward * axes.0 + right * axes.1;
         let mut v = self.velocity;
         let jump = std::mem::take(&mut self.pending_jump);
         if let Some(n) = self.support {
-            if jump && n.2 >= 80f32.to_radians().cos() {
-                v = v + UP * 8.3;
-            } else if !input.jump && n.2 >= 70f32.to_radians().cos() {
-                let speed = if axes.0 >= 0. { 15. } else { 13. };
-                let target = forward * (speed * axes.0) + right * (13. * axes.1);
+            if jump && n.2 >= a.jump_angle.to_radians().cos() {
+                v = v + UP * a.jump;
+            } else if !input.jump && n.2 >= a.run_angle.to_radians().cos() {
+                let speed = if axes.0 >= 0. { a.forward } else { a.backward };
+                let target = forward * (speed * axes.0) + right * (a.side * axes.1);
                 let tangent = target.planar(n);
                 let goal = tangent * (target.length() / tangent.length().max(0.001));
-                v = v + (goal - v).limited(55.2 * DT);
+                v = v + (goal - v).limited(a.run * DT);
                 // Ground traction cancels gravity along a walkable face.
-                v = v + UP.planar(n) * (GRAVITY * DT);
+                v = v + UP.planar(n) * (gravity * DT);
             }
         }
-        v = v - UP * (GRAVITY * DT);
+        v = v - UP * (gravity * DT);
         if !input.jet {
             self.exhausted = false;
         }
-        self.jetting = input.jet && !self.exhausted && self.energy >= 1.;
+        self.jetting = input.jet && !self.exhausted && self.energy >= a.min_jet;
         if self.jetting {
             // Reserve lift when taking off. At 80% horizontal thrust from
             // rest the remaining vertical component cannot overcome gravity.
-            let tilt = if v.2 < 2. { 0.5 } else { 0.8 };
-            let lateral = wish * (tilt * (1. - v.dot(wish) / 30.).clamp(0., 1.));
+            let tilt = if v.2 < 2. { a.tilt.min(0.5) } else { a.tilt };
+            let lateral = wish * (tilt * (1. - v.dot(wish) / a.jet_speed).clamp(0., 1.));
             let thrust = lateral + UP * (1. - lateral.dot(lateral)).sqrt();
-            v = v + thrust * (26.21 * DT);
-            self.energy = (self.energy - 0.8 * DT / ENERGY_INTERVAL).max(0.);
-            if self.energy < 1. {
+            v = v + thrust * (a.jet * DT);
+            self.energy = (self.energy - a.drain * DT / ENERGY_INTERVAL).max(0.);
+            if self.energy < a.min_jet {
                 self.exhausted = true;
             }
         } else {
-            self.energy = (self.energy + 0.256 * DT / ENERGY_INTERVAL).min(CAPACITY);
+            self.energy = (self.energy + a.recharge * DT / ENERGY_INTERVAL).min(a.capacity);
         }
         let horizontal = V(v.0, v.1, 0.);
         let speed = horizontal.length();
-        let max = (speed - (speed - 33.).max(0.) * 0.35 * DT).min(68.);
-        v = horizontal.limited(max) + UP * (v.2 - (v.2 - 25.).max(0.) * 0.3 * DT).clamp(-100., 80.);
+        let max = (speed - (speed - a.horiz_resist).max(0.) * a.horiz_factor * DT).min(a.horiz_max);
+        v = horizontal.limited(max)
+            + UP * (v.2 - (v.2 - a.up_resist).max(0.) * a.up_factor * DT).clamp(-100., a.up_max);
         // Bound travel between contacts even during high-speed dives.
         let steps = (v.length() * DT / 0.2).ceil().max(1.) as usize;
         let airborne = self.support.is_none();
@@ -199,8 +340,8 @@ impl Simulation {
             if airborne && self.support.is_some() && impact > 5. {
                 self.combat.status.events |= crate::combat::LAND;
             }
-            if impact > 45. {
-                self.combat.damage((impact - 45.) * 0.004);
+            if impact > a.impact {
+                self.combat.damage((impact - a.impact) * a.damage_scale);
             }
         }
         self.velocity = v;
@@ -222,7 +363,7 @@ mod tests {
         let d = V(100., 100., -100. * slope);
         world.insert(a, b, c);
         world.insert(b, c, d);
-        let mut s = Simulation::from_world(world);
+        let mut s = Simulation::from_world(world, crate::settings::baseline());
         assert!(s.place([0., 0., 10.]));
         s
     }
@@ -230,6 +371,22 @@ mod tests {
         for _ in 0..steps {
             s.advance(STEP, input);
         }
+    }
+
+    #[test]
+    fn manual_reset_rearms_but_respawn_stops_return_fire() {
+        let mut s = ramp(0.);
+        assert!(s.place_target(0., -0.12, 1));
+        s.toggle_return_fire();
+        run(&mut s, 135, Input::default());
+        assert!(s.combat.status.health < s.max_health());
+        s.reset();
+        assert_eq!(s.targets().return_fire, 1);
+        assert_eq!(s.combat.status.health, s.max_health());
+        run(&mut s, 550, Input::default());
+        assert_eq!(s.targets().return_fire, 0);
+        assert_eq!(s.targets().count, 1);
+        assert_eq!(s.combat.status.health, s.max_health());
     }
 
     #[test]
@@ -308,7 +465,7 @@ mod tests {
         run(&mut s, 180, jet);
         assert!(s.exhausted && !s.jetting);
         run(&mut s, 1000, Input::default());
-        assert_eq!(s.energy, CAPACITY);
+        assert_eq!(s.energy, s.max_energy());
         assert!(s.support.is_some());
     }
 

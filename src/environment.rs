@@ -16,9 +16,10 @@ pub struct Environment {
     pub water: [f32; 4],  // lower XY, surface Z, opacity
     pub extent: [f32; 4], // width, length, reflection intensity, wave magnitude
     pub tile: [f32; 4],
+    pub ocean_fog: [f32; 4], // RGB and submerged visibility distance
 }
 
-const _: () = assert!(std::mem::size_of::<Environment>() == 160);
+const _: () = assert!(std::mem::size_of::<Environment>() == 176);
 
 pub struct Sky {
     pub settings: Environment,
@@ -34,13 +35,14 @@ impl<'a> Block<'a> {
             .map(|(s, _)| Self(s))
             .ok_or_else(|| invalid(&format!("missing or incomplete {tag}")))
     }
+    fn optional(&self, key: &str) -> Option<&str> {
+        self.0.lines().find_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            (name.trim() == key).then(|| value.trim().trim_end_matches(';').trim_matches('"'))
+        })
+    }
     fn field(&self, key: &str) -> io::Result<&str> {
-        self.0
-            .lines()
-            .find_map(|line| {
-                let (name, value) = line.split_once('=')?;
-                (name.trim() == key).then(|| value.trim().trim_end_matches(';').trim_matches('"'))
-            })
+        self.optional(key)
             .ok_or_else(|| invalid(&format!("missing environment field {key}")))
     }
     fn vector<const N: usize>(&self, key: &str) -> io::Result<[f32; N]> {
@@ -108,7 +110,17 @@ impl Inventory {
             let water = Block::read(&mission, "new WaterBlock(")?;
             let [x, y, z] = water.vector("position")?;
             let [w, h, depth] = water.vector("scale")?;
-            let [u, v] = water.vector("textureSize")?;
+            // Archipelago omits textureSize. Raindance, Lakefront and
+            // Starfallen all specify a 32-unit repeat for BlueWater.
+            let [u, v] = match water.optional("textureSize") {
+                None if water
+                    .field("surfaceTexture")?
+                    .eq_ignore_ascii_case("liquidtiles/bluewater") =>
+                {
+                    [32., 32.]
+                }
+                _ => water.vector("textureSize")?,
+            };
             if [w, h, depth, u, v].iter().any(|&value| value <= 0.) {
                 return Err(invalid("bad water dimensions"));
             }
@@ -120,6 +132,14 @@ impl Inventory {
                 water.number("waveMagnitude")?,
             ];
             settings.tile = [u, v, 0., 0.];
+            if water.optional("liquidType") == Some("OceanWater") {
+                let [distance, low, high] = sky.vector("fogVolume1")?;
+                if distance <= 0. || low >= high || (high - settings.water[2]).abs() > 1. {
+                    return Err(invalid("unsupported ocean fog volume"));
+                }
+                let [r, g, b, _] = sky.vector("fogVolumeColor1")?;
+                settings.ocean_fog = [r, g, b, distance];
+            }
             paths.push(texture(water.field("surfaceTexture")?));
         }
         const SIZE: usize = 512 * 512 * 4;

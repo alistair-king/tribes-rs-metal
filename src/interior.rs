@@ -65,11 +65,11 @@ impl Instance {
 
     pub(super) fn landmark(&self) -> Option<[f32; 4]> {
         let f = &self.file;
-        let kind = if f.contains("base") {
+        let kind = if f.contains("base") || f == "dbunk_nefdcbunk.dif" {
             0.
         } else if f.contains("towr") || f.contains("tower") {
             1.
-        } else if f.contains("bridge") {
+        } else if f.contains("bridge") || f.ends_with("brdga.dif") || f == "dbrdg3.dif" {
             2.
         } else if f.contains("tunl") {
             3.
@@ -260,7 +260,7 @@ impl<'a> Model<'a> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct Mesh {
     pub vertices: Vec<[f32; 12]>,
     pub names: Vec<String>,

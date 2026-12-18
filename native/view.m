@@ -3,7 +3,7 @@
 #import <simd/simd.h>
 
 typedef struct {
-    simd_float4 fog, direction, sun, ambient, cloudHeight, cloudSpeed, wind, water, extent, tile;
+    simd_float4 fog, direction, sun, ambient, cloudHeight, cloudSpeed, wind, water, extent, tile, oceanFog;
 } Environment;
 
 typedef struct {
@@ -18,6 +18,42 @@ enum { Jump = 1, Jet = 2, Place = 4, Respawn = 8 };
 
 typedef struct {
     const float *vertices;
+    size_t count;
+    const float *poses;
+    size_t nodes, frames;
+    const unsigned char *pixels;
+    float duration, stride;
+    size_t rootFrames;
+} ArmourBuffers;
+
+typedef struct {
+    float color[4], length, width, minPixels, crossSize, crossCos;
+    uint32_t renderCross, alpha;
+    float viewportHeight;
+} Tracer;
+_Static_assert(sizeof(Tracer)==48,"Tracer layout");
+
+typedef struct {
+    uint32_t segments, rows;
+    float life, middle, velocity, acceleration, width, height, wrap, curve;
+    uint32_t underwater;
+    float padding;
+    float colors[3][4];
+} Wave;
+_Static_assert(sizeof(Wave)==96, "Wave layout");
+
+typedef struct {
+    const float *grenade;
+    size_t grenadeCount;
+    const float *rotation;
+    size_t keyCount;
+    const unsigned char *grenadePixels;
+    size_t layerCount;
+    float spinDuration;
+} ShellBuffers;
+
+typedef struct {
+    const float *vertices;
     size_t count, structures;
     const unsigned char *pixels;
     size_t layers;
@@ -25,10 +61,23 @@ typedef struct {
     const float *environment;
     const unsigned char *sky;
     size_t skyLayers;
+    ArmourBuffers armour[3];
     const float *weapon;
-    size_t weaponStarts[4];
+    size_t weaponStarts[5];
     const unsigned char *weaponPixels;
+    const float *loader;
+    size_t loaderCount;
+    ShellBuffers shells[2];
+    float grenadeLife;
+    const float *casingVertices;
+    size_t casingVertexCount;
+    const unsigned char *casingPixels;
+    Tracer tracer;
+    const unsigned char *tracerPixels;
+    Wave wavesByMedium[2];
+    float startEye[3], startYaw;
     const Asset *assets;
+    size_t assetCount;
     void *simulation;
     PlayerUpdate update;
 } Buildings;
@@ -42,7 +91,12 @@ typedef struct {
 
 @interface Landscape : MTKView <NSWindowDelegate> {
     id<MTLCommandQueue> queue;
-    id<MTLRenderPipelineState> pipeline, buildingPipeline;
+    id<MTLRenderPipelineState> pipeline, buildingPipeline, practicePipeline, armourPipeline;
+    id<MTLBuffer> armourVertices[3], armourPoses[3];
+    id<MTLTexture> armourTextures[3];
+    NSUInteger armourCounts[3];
+    simd_float4 armourClips[3], runClips[3];
+    BOOL showHitboxes;
     id<MTLBuffer> buildings, holes;
     id<MTLTexture> buildingTiles, skyTiles;
     id<MTLRenderPipelineState> skyPipeline, waterPipeline;
@@ -58,16 +112,26 @@ typedef struct {
     NSMutableArray<MapLabel *> *labels;
     BOOL showLabels;
     Frame frame;
-    simd_float3 eye;
-    float yaw, pitch;
+    simd_float3 eye, startEye;
+    float yaw, pitch, startYaw;
     double previous;
     MapLabel *fpsLabel, *playerLabel;
     PlayerOverlay *overlay;
     PlayerFrame player;
     BOOL firing, queuedFire;
-    id<MTLBuffer> launcher;
-    size_t weaponStarts[4];
-    id<MTLTexture> weaponTiles;
+    id<MTLBuffer> launcher, loader, grenadeMesh[2], grenadeSpin[2];
+    id<MTLTexture> grenadeTiles[2];
+    id<MTLRenderPipelineState> grenadePipeline, smokePipeline, wavePipeline, crescentPipeline, bubblePipeline, dropletPipeline, splashPipeline, grenadeBurstPipeline, decalPipeline;
+    Wave wavesByMedium[2];
+    unsigned grenadeCount[2], spinKeys[2];
+    float spinDuration[2], grenadeLife;
+    size_t weaponStarts[5];
+    Tracer tracer;
+    id<MTLBuffer> casingMesh;
+    id<MTLTexture> casingTiles;
+    size_t casingVertexCount;
+    id<MTLRenderPipelineState> tracerPipeline, casingPipeline;
+    id<MTLTexture> weaponTiles, tracerTiles;
     id<MTLRenderPipelineState> launcherPipeline, effectPipeline;
     id<MTLDepthStencilState> effectDepth;
     void *simulation;
@@ -104,9 +168,8 @@ typedef struct {
     return array;
 }
 - (void)resetCamera {
-    // Start within sight of the river or the west base under mission fog.
-    eye = frame.environment.water.w > 0 ? (simd_float3){-155,-380,155} : (simd_float3){-343,-55,227};
-    yaw = 0;
+    eye = startEye;
+    yaw = startYaw;
     pitch = -0.38;
 }
 - (BOOL)prepare:(const float *)heights weights:(const unsigned char *)blend
@@ -118,11 +181,13 @@ typedef struct {
     overlay.wantsLayer = YES;
     overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     overlay.hidden = YES;
-    [overlay loadAssets:mesh->assets];
+    [overlay loadAssets:mesh->assets count:mesh->assetCount];
     [self addSubview:overlay];
     simulation = mesh->simulation;
     updatePlayer = mesh->update;
     startTime = CACurrentMediaTime();
+    startYaw=mesh->startYaw;
+    startEye=(simd_float3){mesh->startEye[0],mesh->startEye[1],mesh->startEye[2]};
     [self resetCamera];
     keys = [NSMutableSet set];
     self.depthStencilPixelFormat = MTLPixelFormatDepth32Float;
@@ -139,16 +204,50 @@ typedef struct {
                                         options:MTLResourceStorageModeShared];
     holes = [self.device newBufferWithBytes:mesh->holes length:65536 options:MTLResourceStorageModeShared];
     memcpy(weaponStarts, mesh->weaponStarts, sizeof(weaponStarts));
-    launcher = [self.device newBufferWithBytes:mesh->weapon length:weaponStarts[3]*12*sizeof(float) options:MTLResourceStorageModeShared];
-    weaponTiles = [self textureArray:mesh->weaponPixels layers:39 edge:256];
-    if (!launcher || !weaponTiles) return NO;
+    launcher = [self.device newBufferWithBytes:mesh->weapon length:weaponStarts[4]*12*sizeof(float) options:MTLResourceStorageModeShared];
+    loader=[self.device newBufferWithBytes:mesh->loader length:mesh->loaderCount*8*sizeof(float) options:MTLResourceStorageModeShared];
+    casingVertexCount=mesh->casingVertexCount;
+    casingMesh=[self.device newBufferWithBytes:mesh->casingVertices length:casingVertexCount*12*sizeof(float) options:MTLResourceStorageModeShared];
+    casingTiles=[self textureArray:mesh->casingPixels layers:1 edge:256];
+    if (!casingMesh || !casingTiles) return NO;
+    tracer=mesh->tracer;
+    tracerTiles=[self textureArray:mesh->tracerPixels layers:2 edge:256];
+    if (!tracerTiles) return NO;
+    weaponTiles = [self textureArray:mesh->weaponPixels layers:69 edge:256];
+    if (!launcher || !loader || !weaponTiles) return NO;
+    grenadeLife=mesh->grenadeLife;
+    memcpy(wavesByMedium,mesh->wavesByMedium,sizeof(wavesByMedium));
+    for (int k=0;k<2;k++) {
+        const ShellBuffers *shell=&mesh->shells[k];
+        grenadeCount[k]=(unsigned)shell->grenadeCount;
+        spinKeys[k]=(unsigned)shell->keyCount;
+        spinDuration[k]=shell->spinDuration;
+        grenadeMesh[k]=[self.device newBufferWithBytes:shell->grenade length:grenadeCount[k]*8*sizeof(float) options:MTLResourceStorageModeShared];
+        grenadeSpin[k]=[self.device newBufferWithBytes:shell->rotation length:spinKeys[k]*4*sizeof(float) options:MTLResourceStorageModeShared];
+        grenadeTiles[k]=[self textureArray:shell->grenadePixels layers:shell->layerCount edge:256];
+        if (!grenadeMesh[k] || !grenadeSpin[k] || !grenadeTiles[k]) return NO;
+    }
     tiles = [self textureArray:pixels layers:5 edge:256];
     buildingTiles = [self textureArray:mesh->pixels layers:mesh->layers edge:256];
     skyTiles = [self textureArray:mesh->sky layers:mesh->skyLayers edge:512];
     if (!skyTiles || !tiles || !buildingTiles || !buildings || !holes || !queue) return NO;
     id<MTLCommandBuffer> upload = [queue commandBuffer];
     id<MTLBlitCommandEncoder> blit = [upload blitCommandEncoder];
+    for (unsigned i=0; i<3; ++i) {
+        ArmourBuffers a = mesh->armour[i];
+        armourVertices[i] = [self.device newBufferWithBytes:a.vertices length:a.count*12*sizeof(float) options:MTLResourceStorageModeShared];
+        armourPoses[i] = [self.device newBufferWithBytes:a.poses length:a.nodes*a.frames*8*sizeof(float) options:MTLResourceStorageModeShared];
+        armourTextures[i] = [self textureArray:a.pixels layers:1 edge:256];
+        if (!armourVertices[i] || !armourPoses[i] || !armourTextures[i]) return NO;
+        armourCounts[i] = a.count;
+        armourClips[i] = (simd_float4){(float)a.nodes,(float)a.rootFrames,a.duration,-1};
+        runClips[i] = (simd_float4){(float)a.nodes,(float)(a.frames-a.rootFrames),a.stride,0};
+        [blit generateMipmapsForTexture:armourTextures[i]];
+    }
+    [blit generateMipmapsForTexture:casingTiles];
+    [blit generateMipmapsForTexture:tracerTiles];
     [blit generateMipmapsForTexture:weaponTiles];
+    for (int k=0;k<2;k++) [blit generateMipmapsForTexture:grenadeTiles[k]];
     [blit generateMipmapsForTexture:skyTiles];
     [blit generateMipmapsForTexture:tiles];
     [blit generateMipmapsForTexture:buildingTiles];
@@ -173,6 +272,17 @@ typedef struct {
     p.fragmentFunction = [lib newFunctionWithName:@"buildingFragment"];
     buildingPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
     if (!buildingPipeline) { NSLog(@"Building pipeline failed %@", error); return NO; }
+    p.vertexFunction = [lib newFunctionWithName:@"grenadeVertex"];
+    grenadePipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!grenadePipeline) { NSLog(@"Grenade pipeline failed %@",error); return NO; }
+    p.vertexFunction = [lib newFunctionWithName:@"practiceVertex"];
+    p.fragmentFunction = [lib newFunctionWithName:@"practiceFragment"];
+    practicePipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!practicePipeline) { NSLog(@"Practice pipeline failed %@", error); return NO; }
+    p.vertexFunction = [lib newFunctionWithName:@"armourVertex"];
+    p.fragmentFunction = [lib newFunctionWithName:@"armourFragment"];
+    armourPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!armourPipeline) { NSLog(@"Armour pipeline failed %@", error); return NO; }
     p.vertexFunction = [lib newFunctionWithName:@"skyVertex"];
     p.fragmentFunction = [lib newFunctionWithName:@"skyFragment"];
     skyPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
@@ -201,6 +311,47 @@ typedef struct {
     p.fragmentFunction = [lib newFunctionWithName:@"effectFragment"];
     effectPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
     if (!effectPipeline) { NSLog(@"Effect pipeline failed %@",error); return NO; }
+    p.vertexFunction=[lib newFunctionWithName:@"tracerVertex"];
+    p.fragmentFunction=[lib newFunctionWithName:@"tracerFragment"];
+    p.colorAttachments[0].destinationRGBBlendFactor=tracer.alpha ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorOne;
+    tracerPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!tracerPipeline) { NSLog(@"Tracer pipeline failed %@",error); return NO; }
+    p.colorAttachments[0].destinationRGBBlendFactor=MTLBlendFactorOne;
+    p.vertexFunction=[lib newFunctionWithName:@"waveVertex"];
+    p.fragmentFunction=[lib newFunctionWithName:@"waveFragment"];
+    wavePipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!wavePipeline) { NSLog(@"Shockwave pipeline failed %@",error); return NO; }
+    p.vertexFunction=[lib newFunctionWithName:@"smokeVertex"];
+    p.fragmentFunction=[lib newFunctionWithName:@"crescentFragment"];
+    crescentPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!crescentPipeline) { NSLog(@"Crescent pipeline failed %@",error); return NO; }
+    p.fragmentFunction=[lib newFunctionWithName:@"grenadeBurstFragment"];
+    grenadeBurstPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!grenadeBurstPipeline) { NSLog(@"Grenade burst pipeline failed %@",error); return NO; }
+    p.fragmentFunction=[lib newFunctionWithName:@"bubbleFragment"];
+    bubblePipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!bubblePipeline) { NSLog(@"Bubble pipeline failed %@",error); return NO; }
+    p.fragmentFunction=[lib newFunctionWithName:@"dropletFragment"];
+    dropletPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!dropletPipeline) { NSLog(@"Droplet pipeline failed %@",error); return NO; }
+    p.vertexFunction=[lib newFunctionWithName:@"splashVertex"];
+    p.fragmentFunction=[lib newFunctionWithName:@"splashFragment"];
+    splashPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!splashPipeline) { NSLog(@"Splash pipeline failed %@",error); return NO; }
+    p.colorAttachments[0].sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
+    p.colorAttachments[0].destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+    p.vertexFunction=[lib newFunctionWithName:@"smokeVertex"];
+    p.fragmentFunction=[lib newFunctionWithName:@"smokeFragment"];
+    smokePipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!smokePipeline) { NSLog(@"Smoke pipeline failed %@",error); return NO; }
+    p.vertexFunction=[lib newFunctionWithName:@"casingVertex"];
+    p.fragmentFunction=[lib newFunctionWithName:@"casingFragment"];
+    casingPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!casingPipeline) { NSLog(@"Casing pipeline failed %@",error); return NO; }
+    p.vertexFunction=[lib newFunctionWithName:@"decalVertex"];
+    p.fragmentFunction=[lib newFunctionWithName:@"decalFragment"];
+    decalPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!decalPipeline) { NSLog(@"Bullet decal pipeline failed %@",error); return NO; }
     MTLDepthStencilDescriptor *d = [MTLDepthStencilDescriptor new];
     d.depthCompareFunction = MTLCompareFunctionLess;
     d.depthWriteEnabled = YES;
@@ -313,6 +464,12 @@ typedef struct {
     if (fast || mouseJet) buttons |= Jet;
     queuedJump = NO;
     if (!updatePlayer(simulation, &state, seconds, yaw, forward, right, buttons)) {
+        if (buttons & (3u<<7)) {
+            playerLabel.stringValue = player.placed>=12 ? @"  Target limit reached    X clear  " :
+                @"  Aim at clear, level ground 3–180 m away  ";
+            lastHUD = CACurrentMediaTime()+1.2;
+            return;
+        }
         NSBeep();
         return;
     }
@@ -330,12 +487,23 @@ typedef struct {
         equippedAt = CACurrentMediaTime();
     }
     double now = CACurrentMediaTime();
-    if (now-lastHUD >= 0.08) {
+    if (now-lastHUD >= 0.08 || (buttons & (31u<<7))) {
         NSString *mode = state.jetting ? @"JET" : !state.grounded ? @"AIR" :
                          (buttons & Jump) ? @"SKI" : @"GROUND";
+        NSString *detail = @"1–4 weapons    T/Y/U light/medium/heavy targets    P fly";
+        if (state.placed || state.targetMode || state.returnFire) {
+            NSString *hit = @"";
+            if (state.lastClass) {
+                NSString *kind = @[@"Light",@"Medium",@"Heavy"][state.lastClass-1];
+                NSString *health = state.lastHealth>0 ? [NSString stringWithFormat:@"%.0f%% left",100*state.lastHealth] : @"destroyed";
+                hit = [NSString stringWithFormat:@"%@  −%.3f  %@    ", kind, state.lastDamage, health];
+            }
+            NSString *motion = @[@"Still",@"Walk",@"Run"][state.targetMode];
+            detail = [NSString stringWithFormat:@"%@%u/%u    M %@    J fire %@    H boxes    R reset    X clear",hit,state.targetCount,state.placed,motion,state.returnFire ? @"ON" : @"off"];
+        }
         playerLabel.stringValue = [NSString stringWithFormat:
-            @"  %@    %.1f m/s    Energy %.0f%%    ·    1–3 weapons    LMB fire    Space ski    RMB jet    P fly  ",
-            mode, state.speed, state.energy * (100.0 / 60.0)];
+            @"  %@    %.1f m/s    Energy %.0f%%    ·    %@  ",
+            mode, state.speed, state.energy * 100.0,detail];
         lastHUD = now;
     }
 }
@@ -356,8 +524,23 @@ typedef struct {
             [self advancePlayer:0 action:Place];
         }
     }
-    else if (playing && [@[@"1",@"2",@"3"] containsObject:key]) {
-        if (!event.isARepeat) [self advancePlayer:0 action:(unsigned)key.intValue<<5];
+    else if (playing && [@[@"1",@"2",@"3",@"4"] containsObject:key]) {
+        if (!event.isARepeat) [self advancePlayer:0 action:(key.intValue==4 ? 4096 : (unsigned)key.intValue<<5)];
+    }
+    else if (playing && [@[@"t",@"y",@"u",@"x"] containsObject:key]) {
+        if (!event.isARepeat) {
+            unsigned command = (unsigned)[@[@"t",@"y",@"u",@"x"] indexOfObject:key]+1;
+            [self advancePlayer:0 action:command<<7];
+        }
+    }
+    else if (playing && [key isEqualToString:@"j"]) {
+        if (!event.isARepeat) [self advancePlayer:0 action:2048];
+    }
+    else if (playing && [key isEqualToString:@"m"]) {
+        if (!event.isARepeat) [self advancePlayer:0 action:1024];
+    }
+    else if (playing && [key isEqualToString:@"h"]) {
+        if (!event.isARepeat) showHitboxes = !showHitboxes;
     }
     else if ([key isEqualToString:@"r"]) {
         if (playing) [self advancePlayer:0 action:Respawn];
@@ -484,6 +667,38 @@ typedef struct {
         NSUInteger end = hidePlants ? structureCount : vertexCount;
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:end-start];
     }
+    if (playing && player.targetCount && !showHitboxes) {
+        [enc setRenderPipelineState:armourPipeline];
+        [enc setFragmentTexture:weaponTiles atIndex:1];
+        for (unsigned i=0; i<player.targetCount; ++i) {
+            unsigned k = (unsigned)player.targets[i][7];
+            [enc setVertexBuffer:armourVertices[k] offset:0 atIndex:0];
+            [enc setVertexBytes:player.targets[i] length:sizeof(player.targets[i]) atIndex:2];
+            simd_float4 clip=armourClips[k];
+            NSUInteger offset=0;
+            if (player.travel[i]>=0) {
+                offset=(NSUInteger)(clip.x*clip.y)*8*sizeof(float);
+                clip=runClips[k];
+                clip.w=player.travel[i];
+            }
+            if (player.poses[i].count==(unsigned)clip.x) {
+                // The simulation sampled these bones to place the projectile.
+                clip=(simd_float4){clip.x,1,1,0};
+                [enc setVertexBytes:player.poses[i].bones length:player.poses[i].count*8*sizeof(float) atIndex:3];
+            } else {
+                [enc setVertexBuffer:armourPoses[k] offset:offset atIndex:3];
+            }
+            [enc setVertexBytes:&clip length:sizeof(clip) atIndex:4];
+            [enc setVertexBytes:player.launcherPoses[i+1] length:sizeof(player.launcherPoses[0]) atIndex:5];
+            [enc setVertexBuffer:loader offset:0 atIndex:6];
+            [enc setFragmentTexture:armourTextures[k] atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:armourCounts[k]+6];
+        }
+    } else if (playing && player.targetCount) {
+        [enc setRenderPipelineState:practicePipeline];
+        [enc setVertexBytes:player.targets length:sizeof(player.targets) atIndex:2];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:36 instanceCount:player.targetCount];
+    }
 }
 
 // Reject the river only when its entire rectangle lies outside a view plane.
@@ -538,34 +753,142 @@ typedef struct {
     return YES;
 }
 
-- (void)drawPlayer:(id<MTLRenderCommandEncoder>)enc {
+- (void)drawPlayer:(id<MTLRenderCommandEncoder>)enc underwater:(BOOL)underwater {
+    Wave wave=wavesByMedium[underwater ? 1 : 0];
+    float effects[40+12][8];
+    simd_float4 live[2][32], waves[8];
+    float segments[32][8];
+    unsigned segmentCount=0;
+    unsigned waveCount=0;
+    unsigned count=0, shells[2]={0};
+    for (int i=0;i<40;i++) {
+        const float *shot=player.effects[i];
+        if (i<32 && player.tracers[i][3]>0)
+            memcpy(segments[segmentCount++],player.tracers[i],sizeof(segments[0]));
+        if (i<32 && shot[7]==1) continue;
+        // Both grenade explosions consist entirely of particle emitters.
+        if (i>=32 && shot[7]==2) continue;
+        BOOL wetImpact=i>=32 && shot[7]==3 && shot[3]<0 && shot[5]>0;
+        simd_float4 water=frame.environment.water;
+        // Mortar impacts use the script depth tolerance. Other effects use the surface.
+        BOOL submerged=(i<32 || shot[7]!=3) && waterPipeline && shot[2]<water.z &&
+            shot[0]>=water.x && shot[0]<=water.x+frame.environment.extent.x &&
+            shot[1]>=water.y && shot[1]<=water.y+frame.environment.extent.y;
+        if ((wetImpact || submerged)!=underwater) continue;
+        if (i<32 && shot[3]>0 && (shot[7]==2 || shot[7]==3)) {
+            unsigned k=(unsigned)shot[7]-2;
+            live[k][shells[k]++]=(simd_float4){shot[0],shot[1],shot[2],(grenadeLife-shot[3])/spinDuration[k]};
+        } else if (shot[3]!=0) {
+            if (i>=32 && shot[7]==3 && shot[3]<0) {
+                float age=shot[4]+shot[3];
+                if (age>=0 && age<wave.life)
+                    waves[waveCount++]=(simd_float4){shot[0],shot[1],shot[2],age};
+            }
+            memcpy(effects[count++],shot,sizeof(effects[0]));
+        }
+    }
+    [enc setDepthStencilState:depth];
+    for (int k=0;k<2;k++) {
+        if (!shells[k]) continue;
+        [enc setFragmentTexture:grenadeTiles[k] atIndex:0];
+        [enc setRenderPipelineState:grenadePipeline];
+        [enc setVertexBuffer:grenadeMesh[k] offset:0 atIndex:0];
+        [enc setVertexBytes:live[k] length:shells[k]*sizeof(simd_float4) atIndex:2];
+        [enc setVertexBuffer:grenadeSpin[k] offset:0 atIndex:3];
+        [enc setVertexBytes:&spinKeys[k] length:sizeof(unsigned) atIndex:4];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:grenadeCount[k] instanceCount:shells[k]];
+    }
+    if (player.casingCount) {
+        unsigned wet=underwater ? 1 : 0;
+        [enc setRenderPipelineState:casingPipeline];
+        [enc setVertexBuffer:casingMesh offset:0 atIndex:0];
+        [enc setFragmentTexture:casingTiles atIndex:0];
+        [enc setFragmentBytes:&wet length:sizeof(wet) atIndex:2];
+        for (size_t i=0;i<player.casingCount;i+=64) {
+            size_t n=MIN(64,player.casingCount-i);
+            [enc setVertexBytes:player.casingInstances+i*12 length:n*12*sizeof(float) atIndex:2];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:casingVertexCount instanceCount:n];
+        }
+    }
+    [enc setDepthStencilState:effectDepth];
+    if (segmentCount) {
+        tracer.viewportHeight=(float)self.drawableSize.height;
+        unsigned wet=underwater ? 1 : 0;
+        [enc setRenderPipelineState:tracerPipeline];
+        [enc setVertexBytes:segments length:segmentCount*sizeof(segments[0]) atIndex:2];
+        [enc setVertexBytes:&tracer length:sizeof(tracer) atIndex:3];
+        [enc setFragmentBytes:&wet length:sizeof(wet) atIndex:2];
+        [enc setFragmentTexture:tracerTiles atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:12 instanceCount:segmentCount];
+    }
+    if (waveCount) {
+        [enc setRenderPipelineState:wavePipeline];
+        [enc setVertexBuffer:samples offset:0 atIndex:0];
+        [enc setVertexBytes:waves length:waveCount*sizeof(simd_float4) atIndex:2];
+        [enc setVertexBytes:&wave length:sizeof(wave) atIndex:3];
+        [enc setVertexBuffer:holes offset:0 atIndex:4];
+        [enc setFragmentBuffer:holes offset:0 atIndex:0];
+        [enc setFragmentTexture:grenadeTiles[1] atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6*wave.segments*wave.rows instanceCount:waveCount];
+    }
+    // Batch order matches updatePlayer. Layers are local to each shell's texture array.
+    const struct Batch {
+        __unsafe_unretained id<MTLRenderPipelineState> pipeline;
+        unsigned shell, layer;
+        BOOL submerged;
+    } batches[]={
+        {smokePipeline,0,1,NO}, {smokePipeline,1,1,NO}, // flight
+        {smokePipeline,1,1,NO}, {crescentPipeline,1,4,NO}, // mortar
+        {bubblePipeline,1,5,YES}, {crescentPipeline,1,4,YES},
+        {grenadeBurstPipeline,0,1,YES}, {grenadeBurstPipeline,0,2,YES}, // submerged grenade
+        {grenadeBurstPipeline,0,3,YES}, {grenadeBurstPipeline,0,4,YES},
+        {smokePipeline,0,1,NO}, {smokePipeline,0,2,NO}, // land grenade
+        {smokePipeline,0,1,NO}, {grenadeBurstPipeline,0,5,NO},
+        {decalPipeline,0,7,NO}, {smokePipeline,0,1,NO}, {grenadeBurstPipeline,0,6,NO}, // bullet
+        {decalPipeline,0,7,YES}, {smokePipeline,0,1,YES}, {grenadeBurstPipeline,0,6,YES},
+        {bubblePipeline,1,5,YES}, {dropletPipeline,1,6,NO}, // water entry per weapon
+        {splashPipeline,1,7,NO}, {smokePipeline,0,1,NO}
+    };
+    for (unsigned k=0;k<sizeof(player.smoke)/sizeof(player.smoke[0]);k++) {
+        if (!player.smokeCount[k]) continue;
+        const struct Batch *batch=&batches[k<20 ? k : 20+(k-20)%4];
+        if (batch->submerged!=underwater) continue;
+        [enc setFragmentTexture:grenadeTiles[batch->shell] atIndex:0];
+        [enc setRenderPipelineState:batch->pipeline];
+        [enc setFragmentBytes:&batch->layer length:sizeof(batch->layer) atIndex:2];
+        NSUInteger vertices=batch->pipeline==splashPipeline ? 6*(NSUInteger)player.smoke[k][10] : 6;
+        // Copy in batches smaller than Metal's 4K inline data limit.
+        for (size_t i=0;i<player.smokeCount[k];i+=64) {
+            size_t n=MIN(64,player.smokeCount[k]-i);
+            [enc setVertexBytes:player.smoke[k]+12*i length:n*12*sizeof(float) atIndex:2];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices instanceCount:n];
+        }
+    }
     [enc setFragmentTexture:weaponTiles atIndex:0];
     [enc setRenderPipelineState:effectPipeline];
-    [enc setDepthStencilState:effectDepth];
-    float effects[40][8];
-    unsigned count=0;
-    for (int i=0;i<40;i++) {
-        if (player.effects[i][3]!=0)
-            memcpy(effects[count++],player.effects[i],sizeof(effects[0]));
+    for (unsigned i=0;!underwater && i<player.targetCount;i++) {
+        if (player.muzzles[i][3]>0)
+            memcpy(effects[count++],player.muzzles[i],sizeof(effects[0]));
     }
     if (count) {
         [enc setVertexBytes:effects length:count*sizeof(effects[0]) atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count];
     }
-    if (player.health<=0) return;
+    if (underwater || player.health<=0) return;
     unsigned slot=player.weapon;
     simd_float4 gun = {player.cooldown,player.ammo,player.grounded ? player.speed : 0,
                        fmax(0,1-4*(CACurrentMediaTime()-equippedAt))};
+    if (slot==3) gun.xy=(simd_float2){player.mortarPhases[0],player.mortarPhases[1]};
     [enc setDepthStencilState:depth];
     [enc setRenderPipelineState:launcherPipeline];
     [enc setVertexBuffer:launcher offset:0 atIndex:0];
     [enc setVertexBytes:&gun length:sizeof(gun) atIndex:2];
-    [enc setVertexBytes:&player.angle length:sizeof(float) atIndex:3];
+    [enc setVertexBytes:player.launcherPoses[0] length:sizeof(player.launcherPoses[0]) atIndex:4];
+    [enc setVertexBuffer:loader offset:0 atIndex:5];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:weaponStarts[slot]
            vertexCount:weaponStarts[slot+1]-weaponStarts[slot]];
-    float flashStrength = 1-(player.cycle-player.cooldown)/(slot==1 ? 0.06f : 0.1f);
-    if (flashStrength>0) {
-        float flash[8] = {gun.x,gun.z,gun.w,flashStrength,0,0,0,3};
+    if (player.flashStrength>0) {
+        float flash[8] = {gun.x,gun.z,gun.w,player.flashStrength,0,0,0,5};
         [enc setDepthStencilState:effectDepth];
         [enc setRenderPipelineState:effectPipeline];
         [enc setVertexBytes:&flash length:sizeof(flash) atIndex:2];
@@ -599,12 +922,17 @@ typedef struct {
     BOOL reflectWater = waterPipeline && [self waterInView] && [self drawReflection:cmd];
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
     [self drawScene:enc camera:frame];
+    // Blend the river over submerged effects before it writes depth.
+    if (playing && waterPipeline) [self drawPlayer:enc underwater:YES];
     if (reflectWater) {
+        [enc setDepthStencilState:depth];
         [enc setRenderPipelineState:waterPipeline];
+        // Armour draws can replace the sky array at slot 1.
+        [enc setFragmentTexture:skyTiles atIndex:1];
         [enc setFragmentTexture:mirrorPass.colorAttachments[0].texture atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
     }
-    if (playing) [self drawPlayer:enc];
+    if (playing) [self drawPlayer:enc underwater:NO];
     [enc endEncoding];
     id<CAMetalDrawable> drawable = self.currentDrawable;
     __weak Landscape *weakView = self;

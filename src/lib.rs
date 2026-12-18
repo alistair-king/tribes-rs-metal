@@ -1,22 +1,31 @@
 mod archive;
 pub mod audio;
+mod casing;
 mod collision;
 pub mod combat;
 mod environment;
+mod fire;
+mod image_state;
 mod interior;
 mod material;
 pub mod movement;
 pub use environment::{Environment, Sky};
+pub mod script;
+pub mod settings;
 mod shape;
+mod targets;
+mod trail;
 use archive::{checksum, inflate};
 pub use interior::{Instance, Mesh};
 pub use material::Materials;
-pub use shape::{Arsenal, Shape};
+pub use shape::armour::TargetPose;
+pub use shape::{Armour, Arsenal, GrenadeModel, Shape};
 use std::{
     collections::BTreeMap,
     io::{self, Read},
     path::Path,
 };
+pub use targets::TargetFrame;
 
 pub const INSTALLER: &str = "original/tribes2gsi.exe";
 const OFFSET: usize = 15017;
@@ -53,6 +62,15 @@ pub struct Inventory {
 
 impl Inventory {
     pub fn load(path: &Path) -> io::Result<Self> {
+        Self::scan(path, &mut |_, _| {})
+    }
+
+    /// Visit scripts in archive order, including duplicate paths. No script is executed.
+    pub fn visit_scripts(path: &Path, mut visit: impl FnMut(&str, &[u8])) -> io::Result<()> {
+        Self::scan(path, &mut visit).map(drop)
+    }
+
+    fn scan(path: &Path, visit: &mut impl FnMut(&str, &[u8])) -> io::Result<Self> {
         let mut bytes = Vec::new();
         std::fs::File::open(path)?
             .take((640 * MIB + 1) as u64)
@@ -70,7 +88,7 @@ impl Inventory {
             pos += consumed;
             result.streams += 1;
             if data.starts_with(b"PK\x03\x04") {
-                result.archive(&data, &mut budget)?;
+                result.archive(&data, &mut budget, visit)?;
             }
         }
         if result.streams != 215 || result.archives != 19 {
@@ -79,17 +97,47 @@ impl Inventory {
         Ok(result)
     }
 
-    fn archive(&mut self, data: &[u8], budget: &mut usize) -> io::Result<()> {
+    fn archive(
+        &mut self,
+        data: &[u8],
+        budget: &mut usize,
+        visit: &mut impl FnMut(&str, &[u8]),
+    ) -> io::Result<()> {
         self.archives += 1;
         archive::visit(data, budget, |name, bytes| {
             self.entries += 1;
             if let Some(ext) = Path::new(&name).extension().and_then(|e| e.to_str()) {
                 *self.counts.entry(ext.to_owned()).or_default() += 1;
+                if ext == "cs" {
+                    visit(&name, &bytes);
+                }
                 if ext == "dml"
                     || PLAYER_PATHS.contains(&name.as_str())
+                    || (ext == "wav" && name.starts_with("audio/fx/weapons/"))
                     || (ext == "png"
                         && (name.contains("/skies/") || name.starts_with("textures/liquidtiles/")))
+                    || name == "textures/particletest.png"
+                    || name == "textures/special/smoke/bigsmoke.png"
+                    || name == "textures/special/shockwave4.png"
+                    || name == "textures/special/gradient.png"
+                    || name == "textures/special/crescent3.png"
+                    || name == "textures/special/bubbles.png"
+                    || name == "textures/special/smoke/smoke_001.png"
+                    || name == "textures/special/underwaterspark.png"
+                    || name == "textures/special/bigspark.png"
+                    || name == "textures/special/spark00.png"
+                    || name == "textures/special/tracer00.png"
+                    || name == "textures/special/tracercross.png"
+                    || (ext == "png" && name.starts_with("textures/special/bullethole"))
+                    || name == "textures/special/droplet.png"
+                    || name == "textures/special/water2.png"
+                    || name == "textures/skins/dcase00.ifl"
                     || ext == "dts"
+                    || name.ends_with("_male_root.dsq")
+                    || name.ends_with("_male_forward.dsq")
+                    || name.ends_with("_male_side.dsq")
+                    || name.ends_with("_male_back.dsq")
+                    || name.ends_with("_male_lookde.dsq")
                     || (ext == "png" && name.starts_with("textures/skins/"))
                     || ext == "dif"
                     || (ext == "png"
@@ -119,7 +167,15 @@ impl Inventory {
         let map = match map.to_ascii_lowercase().as_str() {
             "raindance" | "raindance_nef" => "raindance_nef",
             "titan" => "titan",
-            _ => return Err(invalid("expected raindance or titan")),
+            "archipelago" => "archipelago",
+            "dangerouscrossing" | "dangerouscrossing_nef" | "dangerous crossing" => {
+                "dangerouscrossing_nef"
+            }
+            _ => {
+                return Err(invalid(
+                    "expected raindance, titan, archipelago or dangerouscrossing",
+                ))
+            }
         };
         self.resources
             .get(&format!("missions/{map}.mis"))
@@ -164,7 +220,8 @@ impl Inventory {
         if spacing <= 0.0 || field("scale")? != "1 1 1" || field("rotation")? != "1 0 0 0" {
             return Err(invalid("unsupported terrain transform"));
         }
-        if data.first() != Some(&3) || data.len() < 1 + 65536 * 3 {
+        // Archipelago (v2) shares the v3 height, name and weight layout.
+        if !matches!(data.first(), Some(2 | 3)) || data.len() < 1 + 65536 * 3 {
             return Err(invalid("unsupported or truncated terrain"));
         }
         let heights = data[1..131073]
@@ -175,14 +232,24 @@ impl Inventory {
             .collect();
         let materials = Materials::parse(data, field("detailTexture")?)?;
         let holes = empty_squares(field("emptySquares").unwrap_or(""))?;
-        let shapes = Shape::parse(&text)?;
+        let shapes = Shape::parse(&text, self)?;
         let instances = Instance::parse(&text)?;
         let mut landmarks: Vec<_> = instances.iter().filter_map(Instance::landmark).collect();
         for pad in shapes.iter().filter(|s| s.file == "vehicle_pad.dts") {
             let [x, y, z] = pad.position;
             landmarks.push([x, y, z, 4.]);
         }
+        // Map-specific overlooks also give P a dry surface for placement.
+        let (start_eye, start_yaw) = match file.as_str() {
+            // Look along the southeast bridge towards the central ridge.
+            "dangerouscrossing_nef.ter" => ([246., -261., 131.], -57.135_f32.to_radians()),
+            "archipelago.ter" => ([0., -288., 250.], 0.),
+            "raindance_nef.ter" => ([-155., -380., 155.], 0.),
+            _ => ([-343., -55., 227.], 0.),
+        };
         Ok(Terrain {
+            start_eye,
+            start_yaw,
             origin,
             spacing,
             heights,
@@ -196,6 +263,8 @@ impl Inventory {
 }
 
 pub struct Terrain {
+    pub start_eye: [f32; 3],
+    pub start_yaw: f32,
     pub origin: [f32; 3],
     pub spacing: f32,
     pub heights: Vec<f32>,
@@ -222,7 +291,8 @@ fn empty_squares(runs: &str) -> io::Result<Vec<u8>> {
     Ok(mask)
 }
 
-const PLAYER_PATHS: [&str; 33] = [
+// HUD images followed by death and movement audio.
+const PLAYER_PATHS: [&str; 18] = [
     "textures/gui/ret_disc.png",
     "textures/gui/hud_armbar.png",
     "textures/gui/hud_ergbar.png",
@@ -233,38 +303,34 @@ const PLAYER_PATHS: [&str; 33] = [
     "textures/gui/hud_grenlaunch.png",
     "textures/gui/ret_chaingun.png",
     "textures/gui/ret_grenade.png",
-    "audio/fx/weapons/spinfusor_fire.wav",
-    "audio/fx/weapons/spinfusor_reload.wav",
-    "audio/fx/weapons/spinfusor_impact.wav",
-    "audio/fx/weapons/spinfusor_dryfire.wav",
+    "textures/gui/hud_new_mortar.png",
+    "textures/gui/ret_mortor.png",
     "audio/voice/male1/avo.deathcry_01.wav",
     "audio/fx/armor/light_land_soft.wav",
     "audio/fx/armor/thrust.wav",
     "audio/fx/armor/ski_soft.wav",
     "audio/fx/armor/light_lf_soft.wav",
     "audio/fx/armor/light_rf_soft.wav",
-    "audio/fx/weapons/spinfusor_impact_uw.wav",
-    "audio/fx/weapons/chaingun_activate.wav",
-    "audio/fx/weapons/chaingun_spinup.wav",
-    "audio/fx/weapons/chaingun_fire.wav",
-    "audio/fx/weapons/chaingun_spindown.wav",
-    "audio/fx/weapons/chaingun_dryfire.wav",
-    "audio/fx/weapons/chaingun_impact.wav",
-    "audio/fx/weapons/grenadelauncher_activate.wav",
-    "audio/fx/weapons/grenadelauncher_fire.wav",
-    "audio/fx/weapons/grenadelauncher_reload.wav",
-    "audio/fx/weapons/grenadelauncher_dryfire.wav",
-    "audio/fx/weapons/grenade_explode.wav",
-    "audio/fx/weapons/grenade_explode_uw.wav",
 ];
-// Ordered to match PlayerOverlay in native/player.h. Slices stay borrowed from
-// the inventory until the native view has copied their contents.
-pub fn player_assets(inv: &Inventory) -> io::Result<[&[u8]; 33]> {
-    let mut assets = [&[][..]; 33];
-    for (out, path) in assets.iter_mut().zip(PLAYER_PATHS) {
-        *out = inv.asset(path)?;
-    }
-    Ok(assets)
+pub fn player_assets<'a>(
+    inv: &'a Inventory,
+    settings: &settings::Settings,
+) -> io::Result<Vec<&'a [u8]>> {
+    let bank = settings
+        .projectile_sounds
+        .as_ref()
+        .ok_or_else(|| invalid("missing projectile sounds"))?;
+    PLAYER_PATHS
+        .into_iter()
+        .chain(
+            bank.flight
+                .iter()
+                .chain(&bank.impacts)
+                .map(|s| s.path.as_str()),
+        )
+        .chain(settings.sounds.iter().map(|s| s.path.as_str()))
+        .map(|path| inv.asset(path))
+        .collect()
 }
 
 #[cfg(test)]

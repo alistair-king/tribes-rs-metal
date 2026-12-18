@@ -1,47 +1,90 @@
 #import <AVFoundation/AVFoundation.h>
 
-typedef struct { const unsigned char *bytes; size_t len; } Asset;
+typedef struct { const unsigned char *bytes; size_t len; float volume; unsigned looping, event, weapon; } Asset;
 typedef struct {
     float eye[3], speed, energy;
     int grounded, jetting;
     float pitch, health, cooldown, respawn;
     unsigned ammo, events;
     unsigned weapon;
-    float angle, cycle, effects[40][8];
+    float cycle, flashStrength, effects[40][8];
+    const float *casingInstances;
+    size_t casingCount;
+    float tracers[32][8];
+    float targets[12][12];
+    unsigned targetCount, placed, lastClass;
+    float lastDamage, lastHealth;
+    unsigned targetMode, returnFire;
+    float shotVolume[3], travel[12];
+    struct { float bones[36][8]; unsigned count; } poses[12];
+    float muzzles[12][8];
+    const float *smoke[20+4*4];
+    size_t smokeCount[20+4*4];
+    float launcherPoses[13][3][8];
+    float mortarPhases[2];
+    unsigned stateSound;
+    float projectileAudio[11];
 } PlayerFrame;
 
+// PLAYER_PATHS followed by four flight loops, seven impacts, then image states.
+enum { DeathCry, Landing, JetLoop, SkiLoop, FootLeft, FootRight,
+       FlightStart, ImpactStart=FlightStart+4, FixedSounds=ImpactStart+7 };
+enum { MaxStateSounds = 4*32 };
+
 @interface PlayerOverlay : NSView {
-    NSImage *images[10];
-    AVAudioPlayer *sounds[23];
+    NSImage *images[12];
+    AVAudioPlayer *sounds[FixedSounds], *targetSounds[3];
+    AVAudioPlayer *voices[MaxStateSounds+1], *spinDown;
+    unsigned voiceEvents[MaxStateSounds+1];
     PlayerFrame status;
     double nextStep;
     int foot;
 }
-- (void)loadAssets:(const Asset *)assets;
+- (void)loadAssets:(const Asset *)assets count:(size_t)count;
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
 - (void)silence;
 @end
 
 @implementation PlayerOverlay
 - (NSView *)hitTest:(NSPoint)point { return nil; }
-- (void)loadAssets:(const Asset *)assets {
-    for (int i=0;i<33;i++) {
+- (void)loadAssets:(const Asset *)assets count:(size_t)count {
+    if (count<12+FixedSounds || count>12+FixedSounds+MaxStateSounds) return;
+    for (int i=0;i<(int)count;i++) {
         NSData *data = [NSData dataWithBytes:assets[i].bytes length:assets[i].len];
-        if (i<10) {
+        if (i<12) {
             images[i] = [[NSImage alloc] initWithData:data];
             continue;
         }
         NSError *error = nil;
         AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithData:data error:&error];
-        if (!player) { NSLog(@"Player audio %d: %@", i-10, error); continue; }
-        player.volume = i>=16 && i<20 ? 0.24 : 0.55;
-        if (i==16 || i==17) player.numberOfLoops = -1;
+        int sound=i-12;
+        if (!player) { NSLog(@"Player audio %d: %@", sound, error); continue; }
+        if (sound<FixedSounds) {
+            player.volume = sound>=JetLoop && sound<=FootRight ? 0.24 : 0.55;
+            if (sound==JetLoop || sound==SkiLoop || (sound>=FlightStart && sound<ImpactStart)) player.numberOfLoops=-1;
+            sounds[sound]=player;
+        } else {
+            // Slot zero is silent. Each image state owns its voice, even for shared WAVs.
+            unsigned slot=sound-FixedSounds+1;
+            voices[slot]=player;
+            voiceEvents[slot]=assets[i].event;
+            if (assets[i].looping) player.numberOfLoops=-1;
+            player.volume=assets[i].volume*(assets[i].looping && !assets[i].event ? 0.24 : 0.55);
+            if (assets[i].event==256 && !spinDown) spinDown=player;
+            if (assets[i].event==1 && assets[i].weapon<3) {
+                // Remote shots remain independent one-shots with distance gain.
+                unsigned weapon=assets[i].weapon;
+                targetSounds[weapon]=[[AVAudioPlayer alloc] initWithData:data error:NULL];
+                [targetSounds[weapon] prepareToPlay];
+            }
+        }
         [player prepareToPlay];
-        sounds[i-10] = player;
     }
 }
 - (void)silence {
-    for (int i=0;i<23;i++) [sounds[i] stop];
+    for (int i=0;i<FixedSounds;i++) [sounds[i] stop];
+    for (int i=1;i<=MaxStateSounds;i++) [voices[i] stop];
+    for (int i=0;i<3;i++) [targetSounds[i] stop];
 }
 - (void)play:(int)i {
     sounds[i].currentTime = 0;
@@ -49,34 +92,57 @@ typedef struct {
 }
 - (void)update:(PlayerFrame)s skiing:(BOOL)ski {
     BOOL alive = s.health>0;
-    // Fire and reload follow the equipped weapon. Impacts can arrive
-    // after a switch and carry their own sound events.
-    if (s.weapon!=status.weapon && s.weapon) [self play:s.weapon==1 ? 11 : 17];
-    if (s.events & 128) { [sounds[14] stop]; [self play:12]; }
-    if (s.events & 256) { [sounds[12] stop]; [self play:14]; }
-    if (s.events & 1) [self play:s.weapon==0 ? 0 : s.weapon==1 ? 13 : 18];
-    if (s.events & 2) [self play:s.weapon==0 ? 1 : 19];
-    if (s.events & 4) [self play:2];
-    if (s.events & 8) [self play:s.weapon==0 ? 3 : s.weapon==1 ? 15 : 20];
-    if (s.events & 16) [self play:4];
-    if (s.events & 32) [self play:5];
-    if (s.events & 512) [self play:16];
-    if (s.events & 1024) [self play:21];
-    if (s.events & 2048) [self play:22];
-    if (s.events & 64) [self play:10];
+    for (int i=0;i<3;i++) {
+        if (!s.returnFire && status.returnFire) [targetSounds[i] stop];
+        if (s.shotVolume[i]>0) {
+            targetSounds[i].volume = s.shotVolume[i];
+            targetSounds[i].currentTime = 0;
+            [targetSounds[i] play];
+        }
+    }
+    unsigned slot=alive && s.stateSound<=MaxStateSounds ? s.stateSound : 0;
+    AVAudioPlayer *voice=voices[slot];
+    AVAudioPlayer *previous=voices[status.stateSound];
+    if (slot!=status.stateSound && (previous.numberOfLoops<0 || (voiceEvents[status.stateSound] & (128|256))))
+        [previous stop];
+    if (s.events & 128) [spinDown stop];
+    // Switching during spin-up leaves the old state before its wind-down can play.
+    if ((s.events & 256) && s.weapon!=status.weapon) {
+        spinDown.currentTime=0;
+        [spinDown play];
+    }
+    if (voice && (voice.numberOfLoops<0 ? !voice.playing :
+            slot!=status.stateSound || (s.events & voiceEvents[slot]))) {
+        voice.currentTime=0;
+        [voice play];
+    }
+    s.stateSound=slot;
+    if (s.events & 16) [self play:DeathCry];
+    if (s.events & 32) [self play:Landing];
+    // Rust has already combined simultaneous sources by the loudest gain.
+    for (int i=FlightStart;i<FixedSounds;i++) {
+        float gain=s.projectileAudio[i-FlightStart];
+        BOOL loop=i<ImpactStart;
+        if (gain>0) {
+            sounds[i].volume=gain*(loop ? 0.46f : 0.55f);
+            if (!loop || !sounds[i].playing) [self play:i];
+        } else if (loop && sounds[i].playing) {
+            [sounds[i] stop];
+        }
+    }
     BOOL sliding = ski && s.grounded && s.speed>3;
-    for (int i=6;i<=7;i++) {
-        BOOL active = alive && (i==6 ? s.jetting : sliding);
+    for (int i=JetLoop;i<=SkiLoop;i++) {
+        BOOL active = alive && (i==JetLoop ? s.jetting : sliding);
         if (active && !sounds[i].playing) [sounds[i] play];
         if (!active && sounds[i].playing) [sounds[i] stop];
     }
     double now = CACurrentMediaTime();
     if (alive && !sliding && s.grounded && s.speed>1 && now>=nextStep) {
-        [self play:8+foot];
+        [self play:FootLeft+foot];
         foot ^= 1;
         nextStep = now + fmax(0.19, fmin(0.5, 3.2/s.speed));
     }
-    if (s.weapon!=status.weapon || s.ammo!=status.ammo || s.health!=status.health || (int)s.energy!=(int)status.energy ||
+    if (s.weapon!=status.weapon || s.ammo!=status.ammo || s.health!=status.health || (int)(s.energy*100)!=(int)(status.energy*100) ||
         (int)(s.cooldown*20)!=(int)(status.cooldown*20) || s.respawn!=status.respawn)
         self.needsDisplay = YES;
     status=s;
@@ -92,7 +158,7 @@ typedef struct {
         [msg drawAtPoint:NSMakePoint(cx-[msg sizeWithAttributes:style].width/2,cy) withAttributes:style];
         return;
     }
-    NSImage *reticle=images[status.weapon ? 7+status.weapon : 0];
+    NSImage *reticle=images[status.weapon==3 ? 11 : status.weapon ? 7+status.weapon : 0];
     NSSize size=reticle.size;
     CGFloat scale=96/fmax(1,fmax(size.width,size.height));
     [reticle drawInRect:NSMakeRect(cx-size.width*scale/2,cy-size.height*scale/2,
@@ -103,7 +169,7 @@ typedef struct {
     NSRectFill(NSMakeRect(cx-1,cy-1,2,2));
     for (int i=0;i<2;i++) {
         CGFloat x=24+i*35, y=61;
-        float fraction=i ? status.energy/60 : status.health;
+        float fraction=i ? status.energy : status.health;
         [[NSColor colorWithWhite:0.04 alpha:0.77] setFill];
         NSRectFill(NSMakeRect(x,y,20,110));
         [(i ? NSColor.systemCyanColor : fraction<0.3 ? NSColor.systemRedColor : NSColor.systemGreenColor) setFill];
@@ -114,7 +180,7 @@ typedef struct {
     CGFloat x=NSWidth(self.bounds)-126;
     [[NSColor colorWithWhite:0.05 alpha:0.78] setFill];
     NSRectFill(NSMakeRect(x,55,106,52));
-    [images[5+status.weapon] drawInRect:NSMakeRect(x+8,65,36,36)];
+    [images[status.weapon==3 ? 10 : 5+status.weapon] drawInRect:NSMakeRect(x+8,65,36,36)];
     [[NSString stringWithFormat:@"%02u",status.ammo] drawAtPoint:NSMakePoint(x+61,74) withAttributes:style];
     [NSColor.systemCyanColor setFill];
     NSRectFill(NSMakeRect(x,55,status.ammo ? 106*(1-status.cooldown/status.cycle) : 0,3));
