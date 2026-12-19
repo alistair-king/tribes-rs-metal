@@ -3,13 +3,16 @@ pub mod audio;
 mod casing;
 mod collision;
 pub mod combat;
+mod debris;
 mod environment;
 mod fire;
+mod generator;
 mod image_state;
 mod interior;
 mod material;
 pub mod movement;
-pub use environment::{Environment, Sky};
+pub use environment::rain::Rain;
+pub use environment::{emitter::EmitterFrame, Environment, Sky};
 pub mod script;
 pub mod settings;
 mod shape;
@@ -113,12 +116,25 @@ impl Inventory {
                 }
                 if ext == "dml"
                     || PLAYER_PATHS.contains(&name.as_str())
-                    || (ext == "wav" && name.starts_with("audio/fx/weapons/"))
+                    || (ext == "wav"
+                        && (name.starts_with("audio/fx/weapons/")
+                            || name.starts_with("audio/fx/powered/")
+                            || name.starts_with("audio/fx/packs/")
+                            || name.starts_with("audio/fx/explosions/")
+                            || name.starts_with("audio/fx/armor/")
+                            || name.starts_with("audio/fx/environment/rain_")
+                            || name.starts_with("audio/fx/environment/frog")
+                            || name.starts_with("audio/fx/environment/bird_echo")
+                            || name.starts_with("audio/fx/environment/base_")))
+                    || (name.starts_with("scripts/") && name.ends_with("propmap.cs"))
                     || (ext == "png"
                         && (name.contains("/skies/") || name.starts_with("textures/liquidtiles/")))
+                    || name.starts_with("textures/precipitation/")
                     || name == "textures/particletest.png"
                     || name == "textures/special/smoke/bigsmoke.png"
                     || name == "textures/special/shockwave4.png"
+                    || name == "textures/special/redflare.png"
+                    || name == "textures/special/redbump2.png"
                     || name == "textures/special/gradient.png"
                     || name == "textures/special/crescent3.png"
                     || name == "textures/special/bubbles.png"
@@ -232,8 +248,17 @@ impl Inventory {
             .collect();
         let materials = Materials::parse(data, field("detailTexture")?)?;
         let holes = empty_squares(field("emptySquares").unwrap_or(""))?;
-        let shapes = Shape::parse(&text, self)?;
-        let instances = Instance::parse(&text)?;
+        let (shapes, generator_shapes) = Shape::parse(&text, self)?;
+        let mut instances = Instance::parse(&text)?;
+        let generators = interior::power::read(&text, &mut instances)?;
+        if generator_shapes.len() != generators.len()
+            || generator_shapes
+                .iter()
+                .zip(&generators)
+                .any(|(s, g)| s.position != g[..3])
+        {
+            return Err(invalid("inconsistent generator transforms"));
+        }
         let mut landmarks: Vec<_> = instances.iter().filter_map(Instance::landmark).collect();
         for pad in shapes.iter().filter(|s| s.file == "vehicle_pad.dts") {
             let [x, y, z] = pad.position;
@@ -248,6 +273,8 @@ impl Inventory {
             _ => ([-343., -55., 227.], 0.),
         };
         Ok(Terrain {
+            rain: environment::rain::MissionRain::read(&text)?,
+            emitters: environment::emitter::read(&text, self)?,
             start_eye,
             start_yaw,
             origin,
@@ -255,6 +282,8 @@ impl Inventory {
             heights,
             materials,
             landmarks,
+            generator_shapes,
+            generators,
             instances,
             shapes,
             holes,
@@ -263,6 +292,8 @@ impl Inventory {
 }
 
 pub struct Terrain {
+    pub(crate) rain: Option<environment::rain::MissionRain>,
+    emitters: Vec<environment::emitter::Emitter>,
     pub start_eye: [f32; 3],
     pub start_yaw: f32,
     pub origin: [f32; 3],
@@ -272,6 +303,9 @@ pub struct Terrain {
     // XYZ in mission coordinates, then the label index used by the native overlay.
     pub holes: Vec<u8>,
     pub shapes: Vec<Shape>,
+    /// XYZ and the bit mask of generators in the same mission group.
+    pub generators: Vec<[f32; 4]>,
+    generator_shapes: Vec<Shape>,
     pub instances: Vec<Instance>,
     pub landmarks: Vec<[f32; 4]>,
 }
@@ -291,8 +325,8 @@ fn empty_squares(runs: &str) -> io::Result<Vec<u8>> {
     Ok(mask)
 }
 
-// HUD images followed by death and movement audio.
-const PLAYER_PATHS: [&str; 18] = [
+// HUD images and death cry, followed at load time by scripted sounds.
+const PLAYER_PATHS: [&str; 14] = [
     "textures/gui/ret_disc.png",
     "textures/gui/hud_armbar.png",
     "textures/gui/hud_ergbar.png",
@@ -305,12 +339,8 @@ const PLAYER_PATHS: [&str; 18] = [
     "textures/gui/ret_grenade.png",
     "textures/gui/hud_new_mortar.png",
     "textures/gui/ret_mortor.png",
+    "textures/gui/hud_new_packrepair_armed.png",
     "audio/voice/male1/avo.deathcry_01.wav",
-    "audio/fx/armor/light_land_soft.wav",
-    "audio/fx/armor/thrust.wav",
-    "audio/fx/armor/ski_soft.wav",
-    "audio/fx/armor/light_lf_soft.wav",
-    "audio/fx/armor/light_rf_soft.wav",
 ];
 pub fn player_assets<'a>(
     inv: &'a Inventory,
@@ -322,12 +352,21 @@ pub fn player_assets<'a>(
         .ok_or_else(|| invalid("missing projectile sounds"))?;
     PLAYER_PATHS
         .into_iter()
+        .chain(settings.ground.paths.iter().map(String::as_str))
         .chain(
             bank.flight
                 .iter()
                 .chain(&bank.impacts)
                 .map(|s| s.path.as_str()),
         )
+        .chain(settings.generator.iter().map(|g| g.sound.path.as_str()))
+        .chain(
+            settings
+                .repair
+                .iter()
+                .flat_map(|r| r.sounds.iter().map(String::as_str)),
+        )
+        .chain(settings.generator.iter().map(|g| g.hum.path.as_str()))
         .chain(settings.sounds.iter().map(|s| s.path.as_str()))
         .map(|path| inv.asset(path))
         .collect()

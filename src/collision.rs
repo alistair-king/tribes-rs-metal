@@ -1,6 +1,9 @@
 // Offline collision against the same triangles used for drawing. Vegetation
 // and animated collision details are deliberately excluded from this index.
-use crate::{Mesh, Terrain};
+use crate::{
+    settings::ground::{Ground, Surface},
+    Mesh, Terrain,
+};
 use std::ops::{Add, Mul, Sub};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -52,6 +55,9 @@ const WIDTH: usize = 256;
 
 #[derive(Clone, Copy)]
 struct Triangle {
+    wreck: bool,
+    generator: u8,
+    surface: Surface,
     a: V,
     b: V,
     c: V,
@@ -84,11 +90,41 @@ impl Triangle {
 }
 
 pub(crate) struct World {
+    pub destroyed: u8,
+    pub generators: Vec<(u8, V, V)>,
     faces: Vec<Triangle>,
     cells: Vec<Vec<u32>>,
 }
 impl World {
-    pub fn new(t: &Terrain, mesh: &Mesh) -> Self {
+    pub fn new(t: &Terrain, mesh: &Mesh, ground: &Ground) -> Self {
+        let layers: Vec<_> = t
+            .materials
+            .names
+            .iter()
+            .map(|name| ground.material(&format!("terrain/{name}"), Surface::Soft))
+            .collect();
+        let structures: Vec<_> = mesh
+            .names
+            .iter()
+            .map(|name| ground.material(name, Surface::Metal))
+            .collect();
+        // The terrain shader interpolates weights on each triangle. Use the
+        // strongest layer at its centroid for a stable contact sound.
+        let surface = |corners: [usize; 3]| {
+            let mut best = Surface::Soft;
+            let mut weight = 0u16;
+            for (i, &layer) in layers.iter().enumerate() {
+                let total = corners
+                    .iter()
+                    .map(|&j| u16::from(t.materials.weights[j][i]))
+                    .sum::<u16>();
+                if total > weight {
+                    weight = total;
+                    best = layer;
+                }
+            }
+            best
+        };
         let mut world = Self::empty();
         let point = |x: usize, y: usize| {
             V(
@@ -104,18 +140,58 @@ impl World {
                 }
                 let b = point(x + 1, y);
                 let c = point(x, y + 1);
-                world.insert(point(x, y), b, c);
-                world.insert(b, point(x + 1, y + 1), c);
+                let next = (x + 1) & 255;
+                let row = 256 * ((y + 1) & 255);
+                let left = x + row;
+                let right = next + 256 * y;
+                world.insert_surface(point(x, y), b, c, surface([x + 256 * y, right, left]));
+                world.insert_surface(
+                    b,
+                    point(x + 1, y + 1),
+                    c,
+                    surface([right, next + row, left]),
+                );
             }
         }
+        let mut bounds = [None::<(V, V)>; 8];
         for tri in mesh.vertices.as_chunks::<3>().0 {
             let [a, b, c] = tri.map(|v| V(v[0], v[1], v[2]));
-            world.insert(a, b, c);
+            let layer = tri[0][3] as usize;
+            // DTS generators use the otherwise unused lightmap U slot.
+            let tag = if tri[0][11] == 0. {
+                tri[0][6] as i16
+            } else {
+                0
+            };
+            let bit = tag as u8;
+            if tag > 0 && bit.is_power_of_two() {
+                let (lo, hi) = bounds[bit.trailing_zeros() as usize].get_or_insert((a, a));
+                for p in [a, b, c] {
+                    *lo = V(lo.0.min(p.0), lo.1.min(p.1), lo.2.min(p.2));
+                    *hi = V(hi.0.max(p.0), hi.1.max(p.1), hi.2.max(p.2));
+                }
+            }
+            world.insert_tagged(
+                a,
+                b,
+                c,
+                structures.get(layer).copied().unwrap_or(Surface::Metal),
+                tag,
+            );
+        }
+        for (i, b) in bounds.into_iter().enumerate() {
+            if let Some((lo, hi)) = b {
+                world
+                    .generators
+                    .push((1 << i, (lo + hi) * 0.5, (hi - lo) * 0.5));
+            }
         }
         world
     }
     pub fn empty() -> Self {
         Self {
+            destroyed: 0,
+            generators: Vec::new(),
             faces: Vec::new(),
             cells: vec![Vec::new(); WIDTH * WIDTH],
         }
@@ -123,7 +199,14 @@ impl World {
     fn index(x: f32) -> usize {
         (((x + 1024.) / CELL).floor() as usize).min(WIDTH - 1)
     }
+    #[cfg(test)]
     pub fn insert(&mut self, a: V, b: V, c: V) {
+        self.insert_surface(a, b, c, Surface::Soft);
+    }
+    pub fn insert_surface(&mut self, a: V, b: V, c: V, surface: Surface) {
+        self.insert_tagged(a, b, c, surface, 0)
+    }
+    fn insert_tagged(&mut self, a: V, b: V, c: V, surface: Surface, tag: i16) {
         let n = (b - a).cross(c - a);
         let length = n.length();
         if length < 1e-6 {
@@ -131,6 +214,9 @@ impl World {
         }
         let index = self.faces.len() as u32;
         self.faces.push(Triangle {
+            generator: tag.unsigned_abs() as u8,
+            wreck: tag < 0,
+            surface,
             a,
             b,
             c,
@@ -150,12 +236,20 @@ impl World {
         self.cells[Self::index(p.0) + WIDTH * Self::index(p.1)]
             .iter()
             .map(|&i| self.faces[i as usize])
+            .filter(|face| face.wreck == (self.destroyed & face.generator != 0))
     }
     // Trace the entire segment so a fast disc cannot pass through a thin wall.
     pub fn cast(&self, origin: V, delta: V) -> Option<V> {
         self.cast_normal(origin, delta).map(|(point, _)| point)
     }
     pub fn cast_normal(&self, origin: V, delta: V) -> Option<(V, V)> {
+        self.cast_tagged(origin, delta).map(|(p, n, _)| (p, n))
+    }
+    pub fn cast_tagged(&self, origin: V, delta: V) -> Option<(V, V, u8)> {
+        self.cast_except(origin, delta, 0)
+    }
+    pub fn cast_except(&self, origin: V, delta: V, ignore: u8) -> Option<(V, V, u8)> {
+        let mut generator = 0;
         let mut normal = UP;
         let end = origin + delta;
         let range = |a: f32, b: f32| Self::index(a.min(b))..=Self::index(a.max(b));
@@ -164,6 +258,11 @@ impl World {
             for x in range(origin.0, end.0) {
                 for &index in &self.cells[x + WIDTH * y] {
                     let face = self.faces[index as usize];
+                    if face.generator & ignore != 0
+                        || face.wreck != (self.destroyed & face.generator != 0)
+                    {
+                        continue;
+                    }
                     let denom = delta.dot(face.n);
                     if denom.abs() < 1e-7 {
                         continue;
@@ -174,13 +273,14 @@ impl World {
                     }
                     let point = origin + delta * t;
                     if (face.nearest(point) - point).length() < 0.0005 {
+                        generator = face.generator;
                         nearest = t;
                         normal = if denom < 0. { face.n } else { face.n * -1. };
                     }
                 }
             }
         }
-        (nearest <= 1.).then_some((origin + delta * nearest, normal))
+        (nearest <= 1.).then_some((origin + delta * nearest, normal, generator))
     }
     pub fn floor(&self, p: V) -> Option<f32> {
         self.nearby(p)
@@ -195,11 +295,12 @@ impl World {
             .max_by(f32::total_cmp)
     }
     // Approximate the 1.2 x 1.2 x 2.3 armour volume with overlapping spheres.
-    pub fn resolve(&self, feet: &mut V, velocity: &mut V) -> Option<V> {
-        let mut support: Option<V> = None;
+    pub fn resolve(&self, feet: &mut V, velocity: &mut V) -> Option<(V, Surface)> {
+        let mut support: Option<(V, Surface)> = None;
         for _ in 0..6 {
             let mut depth = 0.;
             let mut normal = UP;
+            let mut surface = Surface::Soft;
             for face in self.nearby(*feet) {
                 for offset in [RADIUS, 1.15, 1.7] {
                     let center = *feet + UP * offset;
@@ -210,6 +311,7 @@ impl World {
                     let distance = delta.length();
                     if RADIUS - distance > depth && distance > 1e-6 {
                         normal = delta * (1. / distance);
+                        surface = face.surface;
                         depth = RADIUS - distance;
                     }
                 }
@@ -222,8 +324,8 @@ impl World {
             if into < 0. {
                 *velocity = *velocity - normal * into;
             }
-            if normal.2 > 0. && support.is_none_or(|old| normal.2 > old.2) {
-                support = Some(normal);
+            if normal.2 > 0. && support.is_none_or(|(old, _)| normal.2 > old.2) {
+                support = Some((normal, surface));
             }
         }
         support
@@ -233,6 +335,27 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wreck_replaces_intact_collision_and_blast_can_ignore_its_source() {
+        let mut w = World::empty();
+        for (height, tag) in [(3., 1), (1., -1), (0., 0)] {
+            w.insert_tagged(
+                V(-2., -2., height),
+                V(2., -2., height),
+                V(0., 2., height),
+                Surface::Metal,
+                tag,
+            );
+        }
+        let eye = UP * 4.;
+        assert_eq!(w.floor(eye), Some(3.));
+        assert_eq!(w.cast(eye, UP * -5.), Some(UP * 3.));
+        assert_eq!(w.cast_except(eye, UP * -5., 1).unwrap().0, V::default());
+        w.destroyed = 1;
+        assert_eq!(w.floor(eye), Some(1.));
+        assert_eq!(w.cast(eye, UP * -5.), Some(UP));
+    }
+
     #[test]
     fn floor_respects_triangle_edges_and_height() {
         let mut world = World::empty();

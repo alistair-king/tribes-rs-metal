@@ -18,14 +18,14 @@ pub(crate) struct Animation {
     reload: Vec<[Pose; 2]>,
 }
 
-fn inverse(mut n: Node) -> Node {
+pub(super) fn inverse(mut n: Node) -> Node {
     for v in &mut n.q[..3] {
         *v = -*v;
     }
     n.offset = rotate(n.q, n.offset.map(|v| -v));
     n
 }
-fn world(nodes: &[Node], id: usize) -> io::Result<Node> {
+pub(super) fn world(nodes: &[Node], id: usize) -> io::Result<Node> {
     let mut node = nodes[id];
     let mut parent = node.parent;
     while parent != u32::MAX as usize {
@@ -40,7 +40,7 @@ fn pack(n: Node) -> [f32; 8] {
     [a, b, c, d, x, y, z, 0.]
 }
 
-fn mask(s: &mut Stream) -> io::Result<usize> {
+pub(super) fn mask(s: &mut Stream) -> io::Result<usize> {
     if s.u32()? != 0 {
         return Err(invalid("launcher channel mask"));
     }
@@ -49,6 +49,86 @@ fn mask(s: &mut Stream) -> io::Result<usize> {
         1 => s.u32(),
         _ => Err(invalid("oversized launcher mask")),
     }
+}
+
+// The repair gun opens the emitter panels below the spinning cowling.
+// Bake each track relative to bind pose, then apply spin after opening.
+pub(super) fn repair_keys(
+    bytes: &[u8],
+    nodes: &[Node],
+    mut translations: Stream,
+    mut rotations: Stream,
+    mut tail: Stream,
+) -> io::Result<Vec<[f32; 8]>> {
+    const N: usize = 30;
+    let names = bone_names(bytes, nodes, b"Shape\0Start\0")?;
+    if nodes.len() != N || tail.u32()? != 2 {
+        return Err(invalid("unexpected repair skeleton"));
+    }
+    let mut keys = vec![[0.; 8]; N * 34];
+    let first = bytes
+        .windows(12)
+        .position(|w| w == b"Shape\0Start\0")
+        .ok_or_else(|| invalid("missing repair names"))?;
+    for (label, frames, start, rotation_base, translation_base) in
+        [("Activate", 16, 0, 0, 0), ("Spin", 18, 16, 64, 96)]
+    {
+        let id = tail
+            .u32()?
+            .checked_sub(nodes[0].name_index)
+            .ok_or_else(|| invalid("repair track name"))?;
+        let flags = tail.u32()?;
+        let length = tail.u32()?;
+        let [duration] = tail.floats()?;
+        tail.skip(3)?;
+        if bytes[first..].split(|&b| b == 0).nth(id) != Some(label.as_bytes())
+            || length != frames
+            || !(0.01..10.).contains(&duration)
+            || tail.u32()? != rotation_base
+            || tail.u32()? != translation_base
+            || (flags & 16 != 0) != (label == "Spin")
+        {
+            return Err(invalid("unsupported repair track"));
+        }
+        tail.skip(6)?;
+        let r = mask(&mut tail)?;
+        let t = mask(&mut tail)?;
+        if label == "Spin"
+            && (r.count_ones() != 1
+                || names.get(r.trailing_zeros() as usize) != Some(&"dumSpin")
+                || t != 0)
+        {
+            return Err(invalid("unsupported repair pivot"));
+        }
+        for _ in 0..6 {
+            if mask(&mut tail)? != 0 {
+                return Err(invalid("unsupported repair channels"));
+            }
+        }
+        let mut local = nodes.repeat(frames);
+        for i in 0..N {
+            for pose in local.as_chunks_mut::<N>().0 {
+                if r & (1 << i) != 0 {
+                    for v in &mut pose[i].q {
+                        *v = rotations.u16()? as i16 as f32 / 32767.;
+                    }
+                }
+                if t & (1 << i) != 0 {
+                    pose[i].offset = translations.floats()?;
+                }
+            }
+            let bind = inverse(world(nodes, i)?);
+            for (j, pose) in local.as_chunks::<N>().0.iter().enumerate() {
+                let mut key = pack(compose(world(pose, i)?, bind)?);
+                key[7] = duration;
+                keys[i * 34 + start + j] = key;
+            }
+        }
+    }
+    if !translations.0.is_empty() || !rotations.0.is_empty() {
+        return Err(invalid("unused repair keys"));
+    }
+    Ok(keys)
 }
 
 // First-person mortar. Bake each joint's change from bind pose, including
@@ -514,7 +594,7 @@ mod tests {
         let mut bad = inv.asset("shapes/weapon_chaingun.dts").unwrap().to_vec();
         let tail = 16 + 4 * u32::from_le_bytes(bad[4..8].try_into().unwrap()) as usize;
         bad[tail + 4 + 128 + 12..tail + 4 + 128 + 16].copy_from_slice(&0f32.to_le_bytes());
-        assert!(Model::decode_mesh(&bad, false, Some(Weapon::Chain)).is_err());
+        assert!(Model::decode_mesh(&bad, false, Some(Weapon::Chain), false).is_err());
         let anim = &guns.animation.grenade;
         assert_eq!((anim.fire.len(), anim.reload.len()), (11, 13));
         let (loader, recoil) = guns.loader.split_at(122 * 14);
@@ -566,6 +646,6 @@ mod tests {
             .to_vec();
         let tail = 16 + 4 * u32::from_le_bytes(bad[4..8].try_into().unwrap()) as usize;
         bad[tail + 12..tail + 16].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(Model::decode_mesh(&bad, false, Some(Weapon::Grenade)).is_err());
+        assert!(Model::decode_mesh(&bad, false, Some(Weapon::Grenade), false).is_err());
     }
 }

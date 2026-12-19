@@ -1,10 +1,16 @@
 use super::{invalid, Inventory};
 use std::io;
 
+mod lightmap;
+pub(crate) mod power;
+
 type Point = [f32; 3];
 
 pub struct Instance {
     pub file: String,
+    pub power_sources: u8,
+    pub audio_environment: Option<String>,
+    pub audio_profile: Option<String>,
     pub position: Point,
     scale: Point,
     angle: f32,
@@ -40,7 +46,7 @@ impl Instance {
                         .lines()
                         .find_map(|line| {
                             let (k, v) = line.split_once('=')?;
-                            (k.trim() == key)
+                            (k.trim().eq_ignore_ascii_case(key))
                                 .then(|| v.trim().trim_end_matches(';').trim_matches('"'))
                         })
                         .ok_or_else(|| invalid(&format!("missing interior {key}")))
@@ -54,7 +60,10 @@ impl Instance {
                     return Err(invalid("invalid scale"));
                 }
                 Ok(Self {
+                    power_sources: 0,
                     file: field("interiorFile")?.to_ascii_lowercase(),
+                    audio_profile: field("audioProfile").ok().map(str::to_ascii_lowercase),
+                    audio_environment: field("audioEnvironment").ok().map(str::to_ascii_lowercase),
                     position: vector(field("position")?)?,
                     scale,
                     angle: -z * degrees.to_radians(),
@@ -132,6 +141,9 @@ fn floats<const N: usize>(b: &[u8]) -> io::Result<[f32; N]> {
 }
 
 struct Model<'a> {
+    lights: lightmap::Maps<'a>,
+    nodes: &'a [[u8; 6]],
+    zone_count: usize,
     normals: &'a [[u8; 12]],
     planes: &'a [[u8; 6]],
     points: &'a [[u8; 12]],
@@ -155,7 +167,7 @@ impl<'a> Model<'a> {
         let points = r.records()?;
         r.records::<1>()?; // visibility
         let texgen = r.records()?;
-        r.records::<6>()?; // BSP nodes
+        let nodes = r.records::<6>()?;
         r.records::<6>()?; // solid leaves
         if r.take(1)? != [1] {
             return Err(invalid("unsupported DIF material list"));
@@ -175,12 +187,16 @@ impl<'a> Model<'a> {
         }
         let indices = r.records()?;
         r.records::<8>()?; // winding ranges
-        r.records::<12>()?; // zones
+        let zone_count = r.records::<12>()?.len();
         r.records::<2>()?; // zone surfaces
         r.records::<2>()?; // zone portals
         r.records::<12>()?; // portals
         let surfaces = r.records()?;
+        let lights = lightmap::Maps::read(&mut r, surfaces.len())?;
         Ok(Self {
+            lights,
+            nodes,
+            zone_count,
             normals,
             planes,
             points,
@@ -192,7 +208,11 @@ impl<'a> Model<'a> {
     }
 
     fn append(&self, instance: &Instance, mesh: &mut Mesh) -> io::Result<()> {
-        for face in self.surfaces {
+        if instance.audio_environment.is_some() || instance.audio_profile.is_some() {
+            mesh.rooms.push(Room::read(self, instance)?);
+        }
+        for (index, face) in self.surfaces.iter().enumerate() {
+            let chart = self.lights.chart(face, index, instance.power_sources)?;
             let start = word(face);
             let count = face[4] as usize;
             let plane_id = short(&face[5..]);
@@ -230,6 +250,7 @@ impl<'a> Model<'a> {
             let mut prev = [[0.; 12]; 2];
             for (i, index) in strip.iter().enumerate() {
                 let p: Point = floats(at(self.points, word(index))?)?;
+                let [lu, lv] = chart.project(p)?;
                 let [x, y, z] = instance.world(p);
                 let project =
                     |k: usize| uv[k] * p[0] + uv[k + 1] * p[1] + uv[k + 2] * p[2] + uv[k + 3];
@@ -240,12 +261,12 @@ impl<'a> Model<'a> {
                     layer as f32,
                     project(0),
                     project(4),
-                    0.,
-                    0.,
+                    lu,
+                    lv,
                     nx,
                     ny,
                     nz,
-                    0.,
+                    chart.signed_layer,
                 ];
                 if !vertex.iter().all(|v| v.is_finite()) {
                     return Err(invalid("invalid transformed vertex"));
@@ -260,24 +281,112 @@ impl<'a> Model<'a> {
     }
 }
 
+#[derive(Debug)]
+struct Split {
+    normal: Point,
+    distance: f32,
+    children: [u16; 2],
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Room {
+    pub environment: Option<String>,
+    pub profile: Option<String>,
+    origin: Point,
+    nodes: std::sync::Arc<[Split]>,
+    zones: usize,
+}
+
+impl Room {
+    fn read(model: &Model, instance: &Instance) -> io::Result<Self> {
+        if model.nodes.is_empty() || model.nodes.len() > 0x8000 || model.zone_count > 0xfff {
+            return Err(invalid("invalid room BSP dimensions"));
+        }
+        let mut nodes = Vec::with_capacity(model.nodes.len());
+        for record in model.nodes {
+            let id = short(record);
+            let plane = at(model.planes, id & 0x7fff)?;
+            let n: Point = floats(at(model.normals, short(plane))?)?;
+            let [distance] = floats(&plane[2..])?;
+            // Transform the plane once, relative to the instance origin.
+            let normal = instance.rotate(std::array::from_fn(|i| n[i] / instance.scale[i]));
+            let mut children = [short(&record[2..]) as u16, short(&record[4..]) as u16];
+            for &child in &children {
+                if child < 0x8000 && child as usize >= model.nodes.len() {
+                    return Err(invalid("invalid room BSP child"));
+                }
+            }
+            if id & 0x8000 != 0 {
+                children.swap(0, 1);
+            }
+            nodes.push(Split {
+                normal,
+                distance,
+                children,
+            });
+        }
+        Ok(Self {
+            environment: instance.audio_environment.clone(),
+            profile: instance.audio_profile.clone(),
+            origin: instance.position,
+            nodes: nodes.into(),
+            zones: model.zone_count,
+        })
+    }
+
+    pub fn contains(&self, eye: Point) -> bool {
+        let [x, y, z]: Point = std::array::from_fn(|i| eye[i] - self.origin[i]);
+        let mut index = 0;
+        // Bound traversal even if a malformed child points back to an ancestor.
+        for _ in 0..self.nodes.len() {
+            let split = &self.nodes[index];
+            let [a, b, c] = split.normal;
+            let child = split.children[usize::from(a * x + b * y + c * z + split.distance < 0.)];
+            if child & 0x8000 != 0 {
+                // Zone zero is exterior. Solid leaves and 0x8fff aren't rooms.
+                return child > 0x8000 && usize::from(child - 0x8000) < self.zones;
+            }
+            index = usize::from(child);
+        }
+        false
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Mesh {
+    pub(crate) rooms: Vec<Room>,
     pub vertices: Vec<[f32; 12]>,
     pub names: Vec<String>,
     pub tiles: Vec<u8>,
+    pub lightmaps: Vec<u8>,
+    pub power_keys: Vec<[f32; 8]>,
+    pub power_duration: f32,
+    pub generator_marks: Vec<[f32; 12]>,
+    pub power_lights: Vec<[f32; 12]>,
 }
 
 impl Inventory {
     pub fn interiors(&self, instances: &[Instance]) -> io::Result<Mesh> {
         let mut mesh = Mesh::default();
+        let mut models = std::collections::BTreeMap::new();
         for instance in instances {
             let path = format!("interiors/{}", instance.file);
             let bytes = self
                 .resources
                 .get(&path)
                 .ok_or_else(|| invalid(&format!("missing {path}")))?;
-            Model::read(bytes)
-                .and_then(|m| m.append(instance, &mut mesh))
+            let model = match models.entry(instance.file.as_str()) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let model = Model::read(bytes).map_err(|e| invalid(&format!("{path}: {e}")))?;
+                    e.insert(model)
+                }
+            };
+            model
+                .lights
+                .decode(&mut mesh.lightmaps, instance.power_sources != 0)?;
+            model
+                .append(instance, &mut mesh)
                 .map_err(|e| invalid(&format!("{path}: {e}")))?;
         }
         for name in &mesh.names {
@@ -298,12 +407,59 @@ mod tests {
     fn applies_scale_then_clockwise_rotation_then_translation() {
         let instance = Instance {
             file: "wall.dif".into(),
+            power_sources: 0,
+            audio_environment: None,
+            audio_profile: None,
             position: [2., 3., 4.],
             scale: [1., 1.5, 2.],
             angle: -std::f32::consts::FRAC_PI_2,
         };
         let [x, y, z] = instance.world([1., 2., 3.]);
         assert!((x - 5.).abs() < 1e-5 && (y - 2.).abs() < 1e-5 && z == 10.);
+    }
+
+    #[test]
+    fn room_bsp_obeys_flipped_planes_scale_and_rotation() {
+        let mut instance = Instance {
+            file: String::new(),
+            position: [10., 20., 30.],
+            scale: [2., 3., 1.],
+            angle: std::f32::consts::FRAC_PI_2,
+            power_sources: 0,
+            audio_environment: None,
+            audio_profile: None,
+        };
+        let mut normals = [[0; 12]];
+        normals[0][..4].copy_from_slice(&1f32.to_le_bytes());
+        let mut planes = [[0; 6]];
+        planes[0][2..].copy_from_slice(&(-1f32).to_le_bytes());
+        // Flipped X=1. The front child is interior zone 1.
+        let read = |instance: &Instance, node: [u8; 6]| {
+            let model = Model {
+                lights: Default::default(),
+                normals: &normals,
+                planes: &planes,
+                nodes: &[node],
+                zone_count: 2,
+                points: &[],
+                texgen: &[],
+                materials: vec![],
+                indices: &[],
+                surfaces: &[],
+            };
+            Room::read(&model, instance)
+        };
+        let room = read(&instance, [0, 128, 1, 128, 0, 128]).unwrap();
+        assert!(room.contains([10., 21., 30.]));
+        assert!(!room.contains([10., 23., 30.]));
+        instance.angle = 0.;
+        for child in [0xc000u16, 0x8fff, 0x8002, 0] {
+            let [lo, hi] = child.to_le_bytes();
+            assert!(!read(&instance, [0, 0, lo, hi, 0, 128])
+                .unwrap()
+                .contains([20., 20., 30.]));
+        }
+        assert!(read(&instance, [0, 0, 1, 0, 0, 128]).is_err());
     }
 
     #[test]

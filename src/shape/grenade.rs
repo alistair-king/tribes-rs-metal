@@ -75,7 +75,20 @@ impl Inventory {
             .ok_or_else(|| invalid("missing mortar splash"))?;
         // Share the same texture layers across weapon-specific emitters.
         let entry = &entries[crate::combat::Weapon::Mortar as usize];
-        for config in entries.iter() {
+        let player = settings
+            .player_water
+            .as_deref()
+            .ok_or_else(|| invalid("missing player splash"))?;
+        if player.wake[0].particles.texture != entry.droplets.particles.texture
+            || settings
+                .trail
+                .as_ref()
+                .is_none_or(|t| t.texture != player.wake[1].particles.texture)
+            || player.wake[2].particles.texture != bursts[2].particles.texture
+        {
+            return Err(invalid("incompatible player wake textures"));
+        }
+        for config in entries.iter().chain([&player.entry]) {
             if config.texture != entry.texture
                 || config.droplets.particles.texture != entry.droplets.particles.texture
                 || config

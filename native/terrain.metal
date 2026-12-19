@@ -93,25 +93,100 @@ struct BuildingVertex {
     float3 delta;
     uint layer [[flat]];
     float cutout [[flat]];
+    float2 lightUV;
+    float lightLayer [[flat]];
 };
 
+float3 boneRotate(float4 q, float3 p);
+
 vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
+                                    device const float4 *keys [[buffer(4)]],
+                                    constant float4 *origins [[buffer(5)]],
+                                    constant uint4 &power [[buffer(3)]],
                                     device const float4 *mesh [[buffer(0)]],
                                     constant Frame &f [[buffer(1)]]) {
     float4 point = mesh[3*id];
     float4 material = mesh[3*id+1];
     float3 d = point.xyz - f.eyeAspect.xyz;
-    return {projectWorld(d, f), material.xy, lighting(mesh[3*id+2].xyz, f), d, uint(point.w), material.w};
+    float4 normal = mesh[3*id+2];
+    uint layers = uint(abs(normal.w));
+    uint sources = layers >> 16;
+    uint active = popcount(sources & ~power.x);
+    bool alarm = sources != 0 && ((power.y >> active) & 1u);
+    float layer = float((layers >> (alarm ? 8 : 0)) & 255u);
+    float3 illumination = lighting(normal.xyz, f);
+    if (layers == 0 && material.z != 0) {
+        uint bit = uint(abs(material.z));
+        bool wreck = (bit & power.z) != 0;
+        // Decals encode the first visible frame in the fractional part
+        // of the unused lightmap slot. Cull after panel motion below.
+        uint stage = (power.w >> (4*ctz(bit))) & 15u;
+        bool hidden = wreck != (material.z < 0) || (!wreck && stage < uint(normal.w*16));
+        // Power controls lamps and motion. The casing always receives normal scene lighting.
+        bool powered = (bit & power.x)==0;
+        if (material.w<0 && !powered) d=float3(0);
+        if (!wreck && powered && material.w!=0) {
+            // Each channel has 59 pairs of float4s, indexed from one.
+            float4 origin=origins[ctz(bit)];
+            float frame=fract(origin.w)*59.0;
+            uint i=uint(frame), base=uint(abs(material.w))-1;
+            uint a=2*(base+i), b=2*(base+(i+1)%59);
+            float4 shift=mix(keys[a+1],keys[b+1],fract(frame));
+            if (material.w<0) {
+                illumination=float3(shift.w);
+            } else {
+                float4 qa=keys[a], qb=keys[b];
+                if (dot(qa,qb)<0) qb=-qb;
+                float4 q=normalize(mix(qa,qb,fract(frame)));
+                d=origin.xyz+boneRotate(q,point.xyz-origin.xyz)+shift.xyz-f.eyeAspect.xyz;
+                illumination=lighting(boneRotate(q,normal.xyz),f);
+            }
+        }
+        if (hidden) d = float3(0);
+    }
+    return {projectWorld(d, f), material.xy, illumination, d, uint(point.w),
+            normal.w == 0 && material.z == 0 ? material.w : 0.0, material.zw, copysign(layer, normal.w)};
+}
+
+fragment float4 markFragment(BuildingVertex v [[stage_in]],
+                            texture2d_array<float> tiles [[texture(0)]],
+                            constant Frame &f [[buffer(1)]]) {
+    if (f.options.z > 0.5 && v.delta.z + f.eyeAspect.z < f.water.z) discard_fragment();
+    constexpr sampler projected(address::clamp_to_zero, filter::linear, mip_filter::linear);
+    float4 ink = tiles.sample(projected, v.uv, v.layer);
+    if (ink.a <= 0) discard_fragment();
+    float3 color = ink.rgb * v.light / ink.a;
+    return float4(haze(oceanHaze(color, v.delta, f),length(v.delta),f)*ink.a, ink.a);
+}
+
+// Generator lamps use additive material flags. Fade only their contribution.
+fragment float4 powerFragment(BuildingVertex v [[stage_in]],
+                              texture2d_array<float> tiles [[texture(0)]],
+                              constant Frame &f [[buffer(1)]]) {
+    if (f.options.z > 0.5 && v.delta.z + f.eyeAspect.z < f.water.z) discard_fragment();
+    constexpr sampler tiled(address::repeat,filter::linear,mip_filter::linear);
+    float3 rgb=tiles.sample(tiled,v.uv,v.layer).rgb*v.light;
+    float distance=length(v.delta);
+    return float4(haze(oceanHaze(rgb,v.delta,f),distance,f)-
+                  haze(oceanHaze(float3(0),v.delta,f),distance,f),0);
 }
 
 fragment float4 buildingFragment(BuildingVertex v [[stage_in]],
+                                 texture2d_array<float> lightmaps [[texture(2)]],
+                                 constant uint &baked [[buffer(2)]],
                                  texture2d_array<float> tiles [[texture(0)]],
                                  constant Frame &f [[buffer(1)]]) {
     if (f.options.z > 0.5 && v.delta.z + f.eyeAspect.z < f.water.z) discard_fragment();
     constexpr sampler tiled(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
     float4 texel = tiles.sample(tiled, v.uv, v.layer);
     if (v.cutout > 0.5 && texel.a < 0.4) discard_fragment();
-    float3 color = texel.rgb * v.light;
+    float3 light = v.light;
+    if (baked && v.lightLayer != 0) {
+        constexpr sampler chart(coord::normalized, address::clamp_to_edge, filter::linear);
+        float3 irradiance = lightmaps.sample(chart, v.lightUV, uint(abs(v.lightLayer))-1, level(0)).rgb;
+        light = v.lightLayer < 0 ? light + irradiance : irradiance;
+    }
+    float3 color = texel.rgb * light;
     return float4(haze(oceanHaze(color, v.delta, f), length(v.delta), f), 1);
 }
 
@@ -123,19 +198,21 @@ bool inWater(float3 world, constant Frame &f) {
 vertex BuildingVertex casingVertex(uint id [[vertex_id]], uint instance [[instance_id]],
         device const float4 *mesh [[buffer(0)]], constant Frame &f [[buffer(1)]],
         constant float4 *poses [[buffer(2)]]) {
+    // Casings select a pose per instance. Debris selects one per rigid part.
+    instance += uint(mesh[3*id+1].w);
     float4 center=poses[3*instance];
     float3 x=poses[3*instance+1].xyz, y=poses[3*instance+2].xyz;
     float3x3 rotation=float3x3(x,y,cross(x,y));
     float3 d=center.xyz-f.eyeAspect.xyz+rotation*mesh[3*id].xyz;
     float3 normal=rotation*mesh[3*id+2].xyz;
-    return {projectWorld(d,f),mesh[3*id+1].xy,lighting(normal,f),d,0u,center.w};
+    return {projectWorld(d,f),mesh[3*id+1].xy,lighting(normal,f),d,uint(mesh[3*id].w),center.w,float2(0),0};
 }
 
 fragment float4 casingFragment(BuildingVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
         constant uint &wet [[buffer(2)]], texture2d_array<float> tiles [[texture(0)]]) {
     if (inWater(v.delta+f.eyeAspect.xyz,f)!=(wet!=0)) discard_fragment();
     constexpr sampler s(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
-    float3 rgb=tiles.sample(s,v.uv,0u).rgb*v.light;
+    float3 rgb=tiles.sample(s,v.uv,v.layer).rgb*v.light;
     return float4(haze(oceanHaze(rgb,v.delta,f),length(v.delta),f),v.cutout);
 }
 
@@ -250,6 +327,7 @@ float4 launcherProject(float3 point, float3 motion, float reloadPhase, constant 
     float3 p = launcherRotate(point,f.options.w) + float3(0.155,0.90-recoil*0.10,
                                               -0.31+bob+0.038*recoil-0.10*reload-0.40*motion.z);
     // Leave room above the longer barrels for the reticle.
+    if (f.options.w==4.0) p += float3(0.17,0.04,-0.14);
     if (f.options.w==1.0) p += float3(0.075,0.04,-0.045);
     if (f.options.w==3.0) p += float3(0.24,-0.17,-0.14);
     if (f.options.w==2.0) p += float3(0.09,0.08,-0.165);
@@ -287,7 +365,22 @@ vertex WeaponVertex launcherVertex(uint id [[vertex_id]], device const float4 *m
     float3 n = mesh[3*id+2].xyz;
     float3 p = point.xyz;
     // Mortar joint keys follow the grenade loader in the animation buffer.
-    if (f.options.w==3.0 && gun.x>0.0) {
+    if (f.options.w==4.0) {
+        uint base=uint(mesh[3*id+2].w);
+        for (uint track=0;track<2;track++) {
+            float duration=loader[2*base+1].w;
+            float key=track==0 ? 15.0*saturate(gun.x/duration) : 18.0*fract(gun.y/duration);
+            uint i=uint(key);
+            uint next=track==0 ? min(i+1,15u) : (i+1)%18;
+            uint a=2*(base+i), b=2*(base+next);
+            float4 qa=loader[a], qb=loader[b];
+            if (dot(qa,qb)<0.0) qb=-qb;
+            float4 q=normalize(mix(qa,qb,fract(key)));
+            p=boneRotate(q,p)+mix(loader[a+1].xyz,loader[b+1].xyz,fract(key));
+            n=boneRotate(q,n);
+            base+=16;
+        }
+    } else if (f.options.w==3.0 && gun.x>0.0) {
         float frame=saturate(gun.x)*33.0;
         uint a=2*(uint(mesh[3*id+2].w)+min(32u,uint(frame)));
         float t=frame-min(32.0,floor(frame));
@@ -431,13 +524,53 @@ vertex EffectVertex effectVertex(uint id [[vertex_id]], uint instance [[instance
         size*=2.0;
     }
     clip.xy += p*scale*1.45*size;
-    clip.z -= 0.00005*clip.w;
+    if (blast && motion.z>0 && clip.w>0.15) {
+        float front=max(0.15,clip.w*(1.0-motion.z/max(length(d),0.15)));
+        clip.z=(front-0.15)*4000.0/3999.85*(clip.w/front);
+    } else {
+        clip.z -= 0.00005*clip.w;
+    }
     return {clip,uv,intensity,layer,kind};
+}
+
+// Join the first-person muzzle to the centre ray. The two extra quads
+// use the beam's flare texture at the emitter and the contact.
+vertex EffectVertex repairVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                constant Frame &f [[buffer(1)]], constant float4 &gun [[buffer(2)]],
+                                constant float4 *params [[buffer(3)]]) {
+    const float2 corners[] = {float2(-1,-1),float2(1,-1),float2(-1,1),
+                              float2(1,-1),float2(1,1),float2(-1,1)};
+    float2 p=corners[id], uv=0.5+0.5*p;
+    float4 tip=launcherProject(params[0].xyz,gun.xzw,0,f);
+    float2 aspect=float2(1.0/f.eyeAspect.w,1);
+    float2 start=tip.xy/tip.w/aspect;
+    float4 settings=params[1];
+    float t=(float(instance)+uv.x)/settings.y;
+    bool flare=instance>=uint(settings.y);
+    if (flare) t=instance==uint(settings.y) ? 0.0 : 1.0;
+    float dist=max(0.3,gun.y);
+    float depth=mix(tip.w,dist,t);
+    float2 center=start*(1.0-t)*tip.w/depth;
+    float width=settings.x*1.45/depth;
+    float2 side=normalize(float2(-start.y,start.x));
+    float phase=f.options.x*settings.w;
+    float2 offset=p*width*1.15;
+    if (!flare) {
+        float ripple=sin(t*28.0-phase)*sin(t*3.14159);
+        offset=side*width*(p.y*0.52+ripple*0.22);
+        uv.x=t*dist*settings.z-phase*0.1;
+    }
+    return {float4((center+offset)*aspect,0.035,1),uv,flare ? 0.95 : 1.1,flare ? 71u : 70u,6u};
 }
 
 fragment float4 effectFragment(EffectVertex v [[stage_in]], texture2d_array<float> images [[texture(0)]]) {
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
     float2 q=v.uv-0.5;
+    if (v.kind==6u) {
+        constexpr sampler beam(coord::normalized,address::repeat,filter::linear);
+        float3 red=images.sample(beam,v.uv,v.layer).rgb;
+        return float4(red*v.intensity,0);
+    }
     float3 color=images.sample(s,v.uv,v.layer).rgb;
     if (v.kind!=0u && v.kind!=3u) {
         float3 tint=v.kind==1u ? float3(1.0,0.95,0.36) : float3(1.0,0.42,0.07);
@@ -580,7 +713,7 @@ vertex BuildingVertex grenadeVertex(uint id [[vertex_id]], uint instance [[insta
     float4 q=normalize(mix(a,b,fract(frame)));
     float4 p=mesh[2*id], n=mesh[2*id+1];
     float3 d=shot.xyz-f.eyeAspect.xyz+boneRotate(q,p.xyz);
-    return {projectWorld(d,f),float2(p.w,n.w),lighting(boneRotate(q,n.xyz),f),d,0u,0.0};
+    return {projectWorld(d,f),float2(p.w,n.w),lighting(boneRotate(q,n.xyz),f),d,0u,0.0,float2(0),0};
 }
 
 struct DecalVertex {
@@ -613,13 +746,15 @@ fragment float4 decalFragment(DecalVertex v [[stage_in]], texture2d_array<float>
 }
 
 struct SmokeVertex {
+    float surfaceFade;
     float4 position [[position]];
     float2 uv;
     float4 color;
 };
 
 vertex SmokeVertex smokeVertex(uint id [[vertex_id]], uint instance [[instance_id]],
-        constant Frame &f [[buffer(1)]],constant float4 *particles [[buffer(2)]]) {
+        constant Frame &f [[buffer(1)]],constant float4 *particles [[buffer(2)]],
+        constant float &fadeScale [[buffer(3)]]) {
     const float2 corners[]={float2(-1,-1),float2(1,-1),float2(-1,1),
                             float2(1,-1),float2(1,1),float2(-1,1)};
     float4 puff=particles[instance*3];
@@ -635,9 +770,12 @@ vertex SmokeVertex smokeVertex(uint id [[vertex_id]], uint instance [[instance_i
     float2 offset=float2x2(cs,float2(-cs.y,cs.x))*p*(0.5*puff.w);
     float3 d=puff.xyz-f.eyeAspect.xyz;
     float4 clip=projectWorld(d+offset.x*f.right.xyz+offset.y*f.up.xyz,f);
-    color.a*=smoothstep(1.5,5.0,clip.w);
+    color.a*=smoothstep(1.5*fadeScale,5.0*fadeScale,clip.w);
     color.rgb=haze(pow(color.rgb,float3(2.2)),length(d),f);
-    return {clip,0.5+p*float2(0.5,-0.5),color};
+    // Feather player mist where the camera-facing quad intersects the water.
+    float height=puff.z+offset.y*f.up.z-f.water.z;
+    float surfaceFade=fadeScale<1.0 ? height/max(0.01,0.2*puff.w) : 1.0;
+    return {surfaceFade,clip,0.5+p*float2(0.5,-0.5),color};
 }
 
 fragment float4 crescentFragment(SmokeVertex v [[stage_in]], texture2d_array<float> tiles [[texture(0)]]) {
@@ -675,7 +813,7 @@ vertex SmokeVertex splashVertex(uint id [[vertex_id]], uint instance [[instance_
     float2 radial=float2(cos(angle),sin(angle))*ring.w*mix(0.5,1.0,corner.y);
     float3 d=ring.xyz-f.eyeAspect.xyz+float3(radial,shape.x*corner.y);
     color.rgb=haze(pow(color.rgb,float3(2.2)),length(d),f);
-    return {projectWorld(d,f),float2(u*shape.y,1.0-corner.y),color};
+    return {1.0,projectWorld(d,f),float2(u*shape.y,1.0-corner.y),color};
 }
 
 fragment float4 splashFragment(SmokeVertex v [[stage_in]], texture2d_array<float> tiles [[texture(0)]]) {
@@ -686,7 +824,7 @@ fragment float4 splashFragment(SmokeVertex v [[stage_in]], texture2d_array<float
 fragment float4 smokeFragment(SmokeVertex v [[stage_in]], texture2d_array<float> tiles [[texture(0)]],
                               constant uint &layer [[buffer(2)]]) {
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
-    float alpha=tiles.sample(s,v.uv,layer).a*v.color.a;
+    float alpha=tiles.sample(s,v.uv,layer).a*v.color.a*smoothstep(0.0,1.0,v.surfaceFade);
     return float4(v.color.rgb,alpha);
 }
 
@@ -758,4 +896,162 @@ fragment float4 waveFragment(WaveVertex v [[stage_in]],
     float4 ramp=tiles.sample(s,float2(0.5,uv.y),3u);
     float fade=smoothstep(0.0,0.2,v.uv.y)*(1.0-smoothstep(0.85,1.0,v.uv.y));
     return float4((ripple.rgb+ramp.rgb*0.5)*v.color.rgb*(v.color.a*fade),0);
+}
+
+struct RainVertex {
+    float4 position [[position]];
+    float2 uv;
+    float4 color;
+};
+
+float rainRandom(uint seed) {
+    seed ^= seed >> 16;
+    seed *= 0x7feb352du;
+    seed ^= seed >> 15;
+    seed *= 0x846ca68bu;
+    seed ^= seed >> 16;
+    return float(seed)*(1.0/4294967296.0);
+}
+
+struct RainDrop {
+    float3 delta, velocity;
+    float fade;
+};
+
+RainDrop rainDrop(uint index, constant Frame &f, constant float4 *params) {
+    float4 shape=params[1], speeds=params[2], boxes=params[3];
+    uint seed=5*index+1;
+    bool nearBox=rainRandom(seed)<1.0-boxes.z;
+    float radius=shape.z*(nearBox ? boxes.x : 1.0);
+    float3 span=2.0*float3(radius,radius,radius/boxes.y);
+    float3 phase=float3(rainRandom(seed+1),rainRandom(seed+2),rainRandom(seed+3));
+    float speed=mix(speeds.x,speeds.y,rainRandom(seed+4))*(nearBox ? speeds.w : speeds.z)/speeds.y;
+    float3 velocity=float3(f.wind.xy*shape.w,-speed);
+    // Wrap world-space trajectories around the eye without rotating them with the view.
+    float3 d=(fract(phase+(velocity*f.options.x-f.eyeAspect.xyz)/span)-0.5)*span;
+    float dist=length(d);
+    float fade=smoothstep(0.8,3.0,dist)*(1.0-smoothstep(radius*0.7,radius,dist));
+    fade*=1.0-smoothstep(0.42,0.5,abs(d.z/span.z));
+    return {d,velocity,fade};
+}
+
+struct RainSurface {
+    float height;
+    bool water;
+};
+
+RainSurface rainSurface(float2 xy, constant Frame &f, device const float *roofs,
+                        device const float *heights, device const uchar *holes) {
+    float2 grid=(xy-f.originSpacing.xy)/f.originSpacing.w;
+    if (any(grid<0.0) || any(grid>=256.0)) return {-INFINITY,false};
+    uint2 cell=uint2(grid);
+    float land=holes[cell.y*256+cell.x] ? -INFINITY : waveGround(heights,grid)+f.originSpacing.z;
+    int2 roof=int2(floor(xy+1024.0));
+    if (all(roof>=0) && all(roof<2048)) land=max(land,roofs[roof.y*2048+roof.x]);
+    float2 river=xy-f.water.xy;
+    if (all(river>=0.0) && all(river<f.extent.xy) && f.water.z>land) return {f.water.z,true};
+    return {land,false};
+}
+
+vertex RainVertex rainVertex(uint id [[vertex_id]], uint index [[instance_id]],
+        constant Frame &f [[buffer(1)]], constant float4 *params [[buffer(2)]],
+        device const float *roofs [[buffer(3)]], device const float *heights [[buffer(0)]],
+        device const uchar *holes [[buffer(4)]]) {
+    const float2 corners[]={float2(-1,-1),float2(1,-1),float2(-1,1),
+                            float2(1,-1),float2(1,1),float2(-1,1)};
+    RainDrop drop=rainDrop(index,f,params);
+    float3 d=drop.delta, velocity=drop.velocity;
+    float4 shape=params[1];
+    float3 world=d+f.eyeAspect.xyz;
+    float fade=world.z>rainSurface(world.xy,f,roofs,heights,holes).height ? drop.fade : 0.0;
+    float3 down=normalize(velocity);
+    float3 side=cross(down,d);
+    side=dot(side,side)>1e-6 ? normalize(side) : f.right.xyz;
+    float2 p=corners[id];
+    float3 point=d+0.5*(p.x*shape.x*side+p.y*shape.y*down);
+    // The supplied Raindrops sheet has four rows of four streaks.
+    float2 tile=float2(index&3u,(index>>2)&3u);
+    float2 uv=(tile+0.5+0.48*p)*0.25;
+    return {projectWorld(point,f),uv,float4(pow(params[0].rgb,float3(2.2)),params[0].a*fade)};
+}
+
+fragment float4 rainFragment(RainVertex v [[stage_in]], texture2d_array<float> drops [[texture(0)]]) {
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+    float alpha=drops.sample(s,v.uv,0u).a*v.color.a;
+    return float4(v.color.rgb,alpha);
+}
+
+struct RainHit {
+    float4 position [[position]];
+    float2 uv;
+    float4 color;
+    float age [[flat]];
+    uint water [[flat]];
+    float2 river;
+};
+
+vertex RainHit rainHitVertex(uint id [[vertex_id]], uint index [[instance_id]],
+        device const float *heights [[buffer(0)]], constant Frame &f [[buffer(1)]],
+        constant float4 *params [[buffer(2)]], device const float *roofs [[buffer(3)]],
+        device const uchar *holes [[buffer(4)]]) {
+    const float2 corners[]={float2(-1,-1),float2(1,-1),float2(-1,1),
+                            float2(1,-1),float2(1,1),float2(-1,1)};
+    const RainHit hidden={float4(0,0,-1,1),float2(0),float4(0),0,0,float2(0)};
+    RainDrop drop=rainDrop(index,f,params);
+    float3 world=f.eyeAspect.xyz+drop.delta;
+    // Trace the same falling streak backwards, correcting for wind on slopes.
+    // No history buffer is needed. The contact stays fixed as the eye moves.
+    RainSurface surface=rainSurface(world.xy,f,roofs,heights,holes);
+    float age=(world.z-surface.height)/drop.velocity.z;
+    if (age < -0.05 || age>0.8) return hidden;
+    float2 xy=world.xy-drop.velocity.xy*age;
+    RainSurface hit=rainSurface(xy,f,roofs,heights,holes);
+    float life=hit.water ? 0.72 : 0.18;
+    age=(world.z-hit.height)/drop.velocity.z;
+    if (age<0 || age>=life || (hit.water && f.eyeAspect.z<hit.height)) return hidden;
+    float3 center=float3(world.xy-drop.velocity.xy*age,hit.height)-f.eyeAspect.xyz;
+    float dist=length(center);
+    float t=age/life;
+    float range=hit.water ? 24.0 : 14.0;
+    float fade=smoothstep(0.3,1.0,dist)*(1.0-smoothstep(0.6*range,range,dist));
+    if (fade<=0) return hidden;
+    float2 p=corners[id];
+    float3 offset;
+    if (hit.water) {
+        float radius=params[1].x*(0.16+1.65*t*(2.0-t));
+        offset=float3(p*radius,0.004);
+    } else {
+        // A short fan of droplets above a dry impact.
+        offset=params[1].x*(p.x*f.right.xyz+float3(0,0,(p.y+1.0)*0.43));
+    }
+    float opacity=fade*params[0].a*(1.0-t);
+    float2 river=center.xy+offset.xy+f.eyeAspect.xy-f.water.xy;
+    return {projectWorld(center+offset,f),p,float4(params[0].rgb,opacity),t,uint(hit.water),river};
+}
+
+fragment float4 rainHitFragment(RainHit v [[stage_in]], constant Frame &f [[buffer(1)]]) {
+    float alpha;
+    float3 color=v.color.rgb;
+    if (v.water) {
+        float r=length(v.uv);
+        float width=max(0.055,fwidth(r));
+        if (any(v.river<0.0) || any(v.river>=f.extent.xy)) discard_fragment();
+        // Pair a bright crest with a darker trough. The secondary crest
+        // follows after the initial impact and fades into the river.
+        float crest=1.0-smoothstep(0.0,width,abs(r-0.84));
+        float trough=1.0-smoothstep(0.0,width,abs(r-0.75));
+        float inner=1.0-smoothstep(0.0,width,abs(r-0.56));
+        float wave=crest-0.7*trough+0.45*inner*smoothstep(0.1,0.35,v.age);
+        color*=wave<0.0 ? 0.04 : 0.85;
+        alpha=abs(wave)*min(0.42,0.029/width);
+    } else {
+        float t=v.age;
+        float h=4.0*t*(1.0-t);
+        float2 p=v.uv+float2(0,1);
+        float d=min(length(p-float2(-0.83*t,1.15*h)),length(p-float2(0.7*t,0.85*h)));
+        d=min(d,length(p-float2(0.18*t,1.7*h)));
+        float width=max(0.17,0.75*fwidth(v.uv.x));
+        alpha=0.45*(1.0-smoothstep(0.03,width,d))*0.17/width;
+    }
+    return float4(color,v.color.a*alpha);
 }

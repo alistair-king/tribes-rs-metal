@@ -1,3 +1,5 @@
+pub(crate) mod emitter;
+pub(crate) mod rain;
 use crate::{invalid, Inventory};
 use std::io;
 
@@ -12,16 +14,17 @@ pub struct Environment {
     pub ambient: [f32; 4],
     pub cloud_height: [f32; 4],
     pub cloud_speed: [f32; 4],
-    pub wind: [f32; 4],   // XYZ and number of cloud layers
-    pub water: [f32; 4],  // lower XY, surface Z, opacity
-    pub extent: [f32; 4], // width, length, reflection intensity, wave magnitude
-    pub tile: [f32; 4],
+    pub wind: [f32; 4],      // XYZ and number of cloud layers
+    pub water: [f32; 4],     // lower XY, surface Z, opacity
+    pub extent: [f32; 4],    // width, length, reflection intensity, wave magnitude
+    pub tile: [f32; 4],      // texture repeat XY, liquid density and viscosity
     pub ocean_fog: [f32; 4], // RGB and submerged visibility distance
 }
 
 const _: () = assert!(std::mem::size_of::<Environment>() == 176);
 
 pub struct Sky {
+    pub water_audio: Option<String>,
     pub settings: Environment,
     pub paths: Vec<String>,
     pub pixels: Vec<u8>,
@@ -106,8 +109,10 @@ impl Inventory {
             settings.cloud_height[i] = sky.number(&format!("cloudHeightPer[{i}]"))?;
             settings.cloud_speed[i] = sky.number(&format!("cloudSpeed{}", i + 1))?;
         }
+        let mut water_audio = None;
         if mission.contains("new WaterBlock(") {
             let water = Block::read(&mission, "new WaterBlock(")?;
+            water_audio = water.optional("audioEnvironment").map(str::to_owned);
             let [x, y, z] = water.vector("position")?;
             let [w, h, depth] = water.vector("scale")?;
             // Archipelago omits textureSize. Raindance, Lakefront and
@@ -131,7 +136,12 @@ impl Inventory {
                 water.number("envMapIntensity")?,
                 water.number("waveMagnitude")?,
             ];
-            settings.tile = [u, v, 0., 0.];
+            let density = water.number("density")?;
+            let viscosity = water.number("viscosity")?;
+            if density <= 0. || viscosity < 0. {
+                return Err(invalid("bad water density or viscosity"));
+            }
+            settings.tile = [u, v, density, viscosity];
             if water.optional("liquidType") == Some("OceanWater") {
                 let [distance, low, high] = sky.vector("fogVolume1")?;
                 if distance <= 0. || low >= high || (high - settings.water[2]).abs() > 1. {
@@ -148,6 +158,7 @@ impl Inventory {
             self.decode_texture(path, tile)?;
         }
         Ok(Sky {
+            water_audio,
             settings,
             paths,
             pixels,

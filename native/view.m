@@ -57,18 +57,35 @@ typedef struct {
     size_t count, structures;
     const unsigned char *pixels;
     size_t layers;
+    const unsigned char *lightmaps;
+    size_t lightmapCount;
+    const float (*generators)[4];
+    size_t generatorCount;
+    const float *powerKeys;
+    size_t powerKeyCount;
+    const float *powerLights;
+    size_t powerLightCount;
+    const float *marks;
+    size_t markCount;
+    float powerDuration;
+    uint32_t alarmModes;
     const unsigned char *holes;
     const float *environment;
     const unsigned char *sky;
     size_t skyLayers;
     ArmourBuffers armour[3];
     const float *weapon;
-    size_t weaponStarts[5];
+    size_t weaponStarts[6];
+    float repairParams[8];
     const unsigned char *weaponPixels;
     const float *loader;
     size_t loaderCount;
     ShellBuffers shells[2];
     float grenadeLife;
+    const float *debrisVertices;
+    size_t debrisVertexCount;
+    const unsigned char *debrisPixels;
+    size_t debrisLayers, debrisPieces;
     const float *casingVertices;
     size_t casingVertexCount;
     const unsigned char *casingPixels;
@@ -77,7 +94,12 @@ typedef struct {
     Wave wavesByMedium[2];
     float startEye[3], startYaw;
     const Asset *assets;
-    size_t assetCount;
+    size_t assetCount, ambientCount, emitterCount;
+    float waterEffect;
+    unsigned indoorAudio, rainCount;
+    float rainParams[4][4];
+    const unsigned char *rainPixels;
+    const float *roofs;
     void *simulation;
     PlayerUpdate update;
 } Buildings;
@@ -97,14 +119,24 @@ typedef struct {
     NSUInteger armourCounts[3];
     simd_float4 armourClips[3], runClips[3];
     BOOL showHitboxes;
-    id<MTLBuffer> buildings, holes;
-    id<MTLTexture> buildingTiles, skyTiles;
+    id<MTLBuffer> buildings, holes, powerKeys, powerLights, marks;
+    id<MTLRenderPipelineState> powerPipeline, markPipeline;
+    NSUInteger powerLightCount, markCount;
+    float powerDuration, powerStart[8];
+    id<MTLTexture> buildingTiles, lightmaps, skyTiles, rainTexture;
+    id<MTLBuffer> roofs;
+    id<MTLRenderPipelineState> rainPipeline, rainHitPipeline;
+    simd_float4 rainParams[4];
+    unsigned rainCount;
     id<MTLRenderPipelineState> skyPipeline, waterPipeline;
     MTLRenderPassDescriptor *mirrorPass;
     BOOL overview;
     double startTime;
     NSUInteger vertexCount, structureCount;
-    BOOL hideBuildings, hidePlants;
+    simd_float4 generators[8];
+    NSUInteger generatorCount;
+    simd_uint2 power; // disabled generator bits, scripted alarm modes by active count
+    BOOL hideBuildings, hideLightmaps, hidePlants;
     id<MTLDepthStencilState> depth;
     id<MTLBuffer> samples, weights;
     id<MTLTexture> tiles;
@@ -119,20 +151,27 @@ typedef struct {
     PlayerOverlay *overlay;
     PlayerFrame player;
     BOOL firing, queuedFire;
+    CGPoint cursorBeforeCapture;
+    NSTimeInterval captureStarted;
+    BOOL waitingForRelativeMotion;
     id<MTLBuffer> launcher, loader, grenadeMesh[2], grenadeSpin[2];
     id<MTLTexture> grenadeTiles[2];
     id<MTLRenderPipelineState> grenadePipeline, smokePipeline, wavePipeline, crescentPipeline, bubblePipeline, dropletPipeline, splashPipeline, grenadeBurstPipeline, decalPipeline;
     Wave wavesByMedium[2];
     unsigned grenadeCount[2], spinKeys[2];
     float spinDuration[2], grenadeLife;
-    size_t weaponStarts[5];
+    size_t weaponStarts[6];
+    float repairParams[8];
     Tracer tracer;
+    id<MTLBuffer> debrisMesh;
+    id<MTLTexture> debrisTiles;
+    size_t debrisVertexCount, debrisPieces;
     id<MTLBuffer> casingMesh;
     id<MTLTexture> casingTiles;
     size_t casingVertexCount;
     id<MTLRenderPipelineState> tracerPipeline, casingPipeline;
     id<MTLTexture> weaponTiles, tracerTiles;
-    id<MTLRenderPipelineState> launcherPipeline, effectPipeline;
+    id<MTLRenderPipelineState> launcherPipeline, effectPipeline, repairPipeline;
     id<MTLDepthStencilState> effectDepth;
     void *simulation;
     PlayerUpdate updatePlayer;
@@ -152,9 +191,13 @@ typedef struct {
 
 @implementation Landscape
 - (id<MTLTexture>)textureArray:(const unsigned char *)pixels layers:(NSUInteger)layers edge:(NSUInteger)edge {
+    return [self textureArray:pixels layers:layers edge:edge lightmap:NO];
+}
+- (id<MTLTexture>)textureArray:(const unsigned char *)pixels layers:(NSUInteger)layers
+                          edge:(NSUInteger)edge lightmap:(BOOL)lightmap {
     MTLTextureDescriptor *desc = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB
-        width:edge height:edge mipmapped:YES];
+        texture2DDescriptorWithPixelFormat:(lightmap ? MTLPixelFormatRGBA8Unorm : MTLPixelFormatRGBA8Unorm_sRGB)
+        width:edge height:edge mipmapped:!lightmap];
     desc.textureType = MTLTextureType2DArray;
     desc.arrayLength = layers;
     desc.storageMode = MTLStorageModeShared;
@@ -181,7 +224,7 @@ typedef struct {
     overlay.wantsLayer = YES;
     overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     overlay.hidden = YES;
-    [overlay loadAssets:mesh->assets count:mesh->assetCount];
+    [overlay loadAssets:mesh->assets count:mesh->assetCount ambience:mesh->ambientCount sources:mesh->emitterCount generators:mesh->generatorCount effect:mesh->waterEffect indoors:mesh->indoorAudio];
     [self addSubview:overlay];
     simulation = mesh->simulation;
     updatePlayer = mesh->update;
@@ -200,12 +243,34 @@ typedef struct {
                                      options:MTLResourceStorageModeShared];
     vertexCount = mesh->count;
     structureCount = mesh->structures;
+    if (mesh->generatorCount > 8) return NO;
+    generatorCount = mesh->generatorCount;
+    if (generatorCount) {
+        powerDuration = mesh->powerDuration;
+        powerLightCount = mesh->powerLightCount;
+        if (!powerLightCount || !mesh->powerKeyCount || !(powerDuration>0)) return NO;
+        powerKeys = [self.device newBufferWithBytes:mesh->powerKeys length:mesh->powerKeyCount*8*sizeof(float) options:MTLResourceStorageModeShared];
+        powerLights = [self.device newBufferWithBytes:mesh->powerLights length:powerLightCount*12*sizeof(float) options:MTLResourceStorageModeShared];
+        markCount = mesh->markCount;
+        if (!markCount) return NO;
+        marks = [self.device newBufferWithBytes:mesh->marks length:markCount*12*sizeof(float) options:MTLResourceStorageModeShared];
+        if (!powerKeys || !powerLights || !marks) return NO;
+    }
+    if (generatorCount) memcpy(generators, mesh->generators, generatorCount*sizeof(simd_float4));
+    power = (simd_uint2){0,mesh->alarmModes};
     buildings = [self.device newBufferWithBytes:mesh->vertices length:vertexCount*12*sizeof(float)
                                         options:MTLResourceStorageModeShared];
     holes = [self.device newBufferWithBytes:mesh->holes length:65536 options:MTLResourceStorageModeShared];
+    memcpy(repairParams,mesh->repairParams,sizeof(repairParams));
     memcpy(weaponStarts, mesh->weaponStarts, sizeof(weaponStarts));
-    launcher = [self.device newBufferWithBytes:mesh->weapon length:weaponStarts[4]*12*sizeof(float) options:MTLResourceStorageModeShared];
+    launcher = [self.device newBufferWithBytes:mesh->weapon length:weaponStarts[5]*12*sizeof(float) options:MTLResourceStorageModeShared];
     loader=[self.device newBufferWithBytes:mesh->loader length:mesh->loaderCount*8*sizeof(float) options:MTLResourceStorageModeShared];
+    debrisVertexCount=mesh->debrisVertexCount;
+    debrisPieces=mesh->debrisPieces;
+    if (!debrisPieces || debrisPieces>32) return NO;
+    debrisMesh=[self.device newBufferWithBytes:mesh->debrisVertices length:debrisVertexCount*12*sizeof(float) options:MTLResourceStorageModeShared];
+    debrisTiles=[self textureArray:mesh->debrisPixels layers:mesh->debrisLayers edge:256];
+    if (!debrisMesh || !debrisTiles) return NO;
     casingVertexCount=mesh->casingVertexCount;
     casingMesh=[self.device newBufferWithBytes:mesh->casingVertices length:casingVertexCount*12*sizeof(float) options:MTLResourceStorageModeShared];
     casingTiles=[self textureArray:mesh->casingPixels layers:1 edge:256];
@@ -213,7 +278,7 @@ typedef struct {
     tracer=mesh->tracer;
     tracerTiles=[self textureArray:mesh->tracerPixels layers:2 edge:256];
     if (!tracerTiles) return NO;
-    weaponTiles = [self textureArray:mesh->weaponPixels layers:69 edge:256];
+    weaponTiles = [self textureArray:mesh->weaponPixels layers:72 edge:256];
     if (!launcher || !loader || !weaponTiles) return NO;
     grenadeLife=mesh->grenadeLife;
     memcpy(wavesByMedium,mesh->wavesByMedium,sizeof(wavesByMedium));
@@ -229,6 +294,9 @@ typedef struct {
     }
     tiles = [self textureArray:pixels layers:5 edge:256];
     buildingTiles = [self textureArray:mesh->pixels layers:mesh->layers edge:256];
+    lightmaps = mesh->lightmapCount ?
+        [self textureArray:mesh->lightmaps layers:mesh->lightmapCount edge:256 lightmap:YES] : buildingTiles;
+    if (!lightmaps) return NO;
     skyTiles = [self textureArray:mesh->sky layers:mesh->skyLayers edge:512];
     if (!skyTiles || !tiles || !buildingTiles || !buildings || !holes || !queue) return NO;
     id<MTLCommandBuffer> upload = [queue commandBuffer];
@@ -244,11 +312,20 @@ typedef struct {
         runClips[i] = (simd_float4){(float)a.nodes,(float)(a.frames-a.rootFrames),a.stride,0};
         [blit generateMipmapsForTexture:armourTextures[i]];
     }
+    [blit generateMipmapsForTexture:debrisTiles];
     [blit generateMipmapsForTexture:casingTiles];
     [blit generateMipmapsForTexture:tracerTiles];
     [blit generateMipmapsForTexture:weaponTiles];
     for (int k=0;k<2;k++) [blit generateMipmapsForTexture:grenadeTiles[k]];
     [blit generateMipmapsForTexture:skyTiles];
+    rainCount=mesh->rainCount;
+    if (rainCount) {
+        memcpy(rainParams,mesh->rainParams,sizeof(rainParams));
+        rainTexture=[self textureArray:mesh->rainPixels layers:1 edge:256];
+        roofs=[self.device newBufferWithBytes:mesh->roofs length:2048*2048*sizeof(float) options:MTLResourceStorageModeShared];
+        if (!rainTexture || !roofs) { [blit endEncoding]; return NO; }
+        [blit generateMipmapsForTexture:rainTexture];
+    }
     [blit generateMipmapsForTexture:tiles];
     [blit generateMipmapsForTexture:buildingTiles];
     [blit endEncoding];
@@ -307,10 +384,22 @@ typedef struct {
     p.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOne;
     p.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorZero;
     p.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOne;
+    p.vertexFunction = [lib newFunctionWithName:@"buildingVertex"];
+    p.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    p.fragmentFunction = [lib newFunctionWithName:@"markFragment"];
+    markPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!markPipeline) { NSLog(@"Generator decal pipeline failed %@",error); return NO; }
+    p.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOne;
+    p.fragmentFunction = [lib newFunctionWithName:@"powerFragment"];
+    powerPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!powerPipeline) { NSLog(@"Generator pipeline failed %@",error); return NO; }
     p.vertexFunction = [lib newFunctionWithName:@"effectVertex"];
     p.fragmentFunction = [lib newFunctionWithName:@"effectFragment"];
     effectPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
     if (!effectPipeline) { NSLog(@"Effect pipeline failed %@",error); return NO; }
+    p.vertexFunction=[lib newFunctionWithName:@"repairVertex"];
+    repairPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!repairPipeline) { NSLog(@"Repair pipeline failed %@",error); return NO; }
     p.vertexFunction=[lib newFunctionWithName:@"tracerVertex"];
     p.fragmentFunction=[lib newFunctionWithName:@"tracerFragment"];
     p.colorAttachments[0].destinationRGBBlendFactor=tracer.alpha ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorOne;
@@ -344,6 +433,16 @@ typedef struct {
     p.fragmentFunction=[lib newFunctionWithName:@"smokeFragment"];
     smokePipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
     if (!smokePipeline) { NSLog(@"Smoke pipeline failed %@",error); return NO; }
+    if (rainCount) {
+        p.vertexFunction=[lib newFunctionWithName:@"rainVertex"];
+        p.fragmentFunction=[lib newFunctionWithName:@"rainFragment"];
+        rainPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+        if (!rainPipeline) { NSLog(@"Rain pipeline failed %@",error); return NO; }
+        p.vertexFunction=[lib newFunctionWithName:@"rainHitVertex"];
+        p.fragmentFunction=[lib newFunctionWithName:@"rainHitFragment"];
+        rainHitPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+        if (!rainHitPipeline) { NSLog(@"Rain impact pipeline failed %@",error); return NO; }
+    }
     p.vertexFunction=[lib newFunctionWithName:@"casingVertex"];
     p.fragmentFunction=[lib newFunctionWithName:@"casingFragment"];
     casingPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
@@ -403,11 +502,29 @@ typedef struct {
     }
 }
 - (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)capturesButtons { return playing && captured; }
 - (void)captureMouse:(BOOL)enabled {
     if (enabled == captured) return;
+    if (enabled && !self.window.isKeyWindow) return;
     if (CGAssociateMouseAndMouseCursorPosition(!enabled) != kCGErrorSuccess) return;
     captured = enabled;
-    if (enabled) [NSCursor hide]; else [NSCursor unhide];
+    waitingForRelativeMotion = NO;
+    if (enabled) {
+        // Decoupling preserves the old pointer location, even over another
+        // window. Keep clicks inside the play area during relative look.
+        NSPoint old = NSEvent.mouseLocation;
+        CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+        cursorBeforeCapture = CGPointMake(old.x,top-old.y);
+        NSPoint center = NSMakePoint(NSMidX(self.bounds),NSMidY(self.bounds));
+        NSPoint absolute = [self.window convertPointToScreen:[self convertPoint:center toView:nil]];
+        [NSCursor hide];
+        waitingForRelativeMotion =
+            CGWarpMouseCursorPosition(CGPointMake(absolute.x,top-absolute.y)) == kCGErrorSuccess;
+        captureStarted = NSProcessInfo.processInfo.systemUptime;
+    } else {
+        if (self.window.isKeyWindow) CGWarpMouseCursorPosition(cursorBeforeCapture);
+        [NSCursor unhide];
+    }
 }
 - (void)windowDidBecomeKey:(NSNotification *)note {
     if (playing) [self captureMouse:YES];
@@ -474,6 +591,8 @@ typedef struct {
         return;
     }
     if (player.weapon != state.weapon) equippedAt = CACurrentMediaTime();
+    for (NSUInteger i=0;i<generatorCount;i++)
+        if (power.x & (1u<<i)) state.generatorHum[i][0]=0;
     player = state;
     [overlay update:state skiing:(buttons & Jump)!=0];
     eye = (simd_float3){state.eye[0], state.eye[1], state.eye[2]};
@@ -490,7 +609,7 @@ typedef struct {
     if (now-lastHUD >= 0.08 || (buttons & (31u<<7))) {
         NSString *mode = state.jetting ? @"JET" : !state.grounded ? @"AIR" :
                          (buttons & Jump) ? @"SKI" : @"GROUND";
-        NSString *detail = @"1–4 weapons    T/Y/U light/medium/heavy targets    P fly";
+        NSString *detail = @"1–4 weapons    5 repair    T/Y/U light/medium/heavy targets    P fly";
         if (state.placed || state.targetMode || state.returnFire) {
             NSString *hit = @"";
             if (state.lastClass) {
@@ -501,11 +620,38 @@ typedef struct {
             NSString *motion = @[@"Still",@"Walk",@"Run"][state.targetMode];
             detail = [NSString stringWithFormat:@"%@%u/%u    M %@    J fire %@    H boxes    R reset    X clear",hit,state.targetCount,state.placed,motion,state.returnFire ? @"ON" : @"off"];
         }
+        if (state.generator[0]>0) {
+            unsigned bit=1u<<((unsigned)state.generator[0]-1);
+            detail = (state.destroyedGenerators & bit) ?
+                [NSString stringWithFormat:@"Generator %.0f destroyed    R restore",state.generator[0]] :
+                state.generator[2]>0 ?
+                [NSString stringWithFormat:@"Generator %.0f    Shield %.0f%%    Integrity %.0f%%",state.generator[0],100*state.generator[1],100*state.generator[2]] :
+                [NSString stringWithFormat:@"Generator %.0f disabled    R restore",state.generator[0]];
+        }
+        if (state.weapon==4) {
+            detail = state.repairTarget>0 ?
+                [NSString stringWithFormat:@"Repairing generator %d    %.0f%%    %.1f m",
+                    state.repairTarget,100*state.repairFraction,state.repairDistance] :
+                state.repairTarget<0 ? @"Repairing armour" :
+                [NSString stringWithFormat:@"Repair gun    Hold fire within %.0f m    1–4 weapons",repairParams[3]];
+        }
         playerLabel.stringValue = [NSString stringWithFormat:
             @"  %@    %.1f m/s    Energy %.0f%%    ·    %@  ",
             mode, state.speed, state.energy * 100.0,detail];
         lastHUD = now;
     }
+}
+- (void)togglePower {
+    float nearest = INFINITY;
+    unsigned bank = 0;
+    for (NSUInteger i=0; i<generatorCount; i++) {
+        float distance = simd_distance(eye, generators[i].xyz);
+        if (distance < nearest) {
+            nearest = distance;
+            bank = (unsigned)generators[i].w;
+        }
+    }
+    power.x ^= bank;
 }
 - (void)keyDown:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
@@ -523,6 +669,9 @@ typedef struct {
         } else {
             [self advancePlayer:0 action:Place];
         }
+    }
+    else if (playing && [key isEqualToString:@"5"]) {
+        if (!event.isARepeat) [self advancePlayer:0 action:8192];
     }
     else if (playing && [@[@"1",@"2",@"3",@"4"] containsObject:key]) {
         if (!event.isARepeat) [self advancePlayer:0 action:(key.intValue==4 ? 4096 : (unsigned)key.intValue<<5)];
@@ -552,6 +701,12 @@ typedef struct {
     }
     else if ([key isEqualToString:@"l"]) {
         if (!event.isARepeat) showLabels = !showLabels;
+    }
+    else if ([key isEqualToString:@"o"]) {
+        if (!event.isARepeat) [self togglePower];
+    }
+    else if ([key isEqualToString:@"i"]) {
+        if (!event.isARepeat) hideLightmaps = !hideLightmaps;
     }
     else if ([key isEqualToString:@"b"]) {
         if (!event.isARepeat) hideBuildings = !hideBuildings;
@@ -587,8 +742,17 @@ typedef struct {
     if (playing) [self mouseDragged:event];
 }
 - (void)mouseDragged:(NSEvent *)event {
-    yaw += event.deltaX * 0.005;
-    pitch = fminf(1.54,fmaxf(-1.54,pitch-event.deltaY*0.005));
+    if (playing && (!captured || event.timestamp < captureStarted)) return;
+    CGFloat dx = event.deltaX, dy = event.deltaY;
+    if (!isfinite(dx) || !isfinite(dy) || (dx == 0 && dy == 0)) return;
+    // The first relative delta can include the cursor warp, even if the
+    // mouse was stationary for several seconds after entering player mode.
+    if (waitingForRelativeMotion) {
+        waitingForRelativeMotion = NO;
+        return;
+    }
+    yaw += dx * 0.005;
+    pitch = fminf(1.54,fmaxf(-1.54,pitch-dy*0.005));
 }
 - (void)installFPSCounter {
     fpsLabel = [[MapLabel alloc] initWithFrame:NSZeroRect];
@@ -663,9 +827,37 @@ typedef struct {
         [enc setRenderPipelineState:buildingPipeline];
         [enc setVertexBuffer:buildings offset:0 atIndex:0];
         [enc setFragmentTexture:buildingTiles atIndex:0];
+        [enc setFragmentTexture:lightmaps atIndex:2];
+        simd_uint4 supply = {power.x,power.y,player.destroyedGenerators,player.generatorDamageFrames};
+        supply.x |= player.disabledGenerators;
+        [enc setVertexBytes:&supply length:sizeof(supply) atIndex:3];
+        simd_float4 origins[8]={0};
+        for (NSUInteger i=0;i<generatorCount;i++) {
+            if (supply.x & (1u<<i)) powerStart[i]=camera.options.x;
+            float elapsed=camera.options.x-powerStart[i];
+            origins[i]=simd_make_float4(generators[i].xyz,elapsed/powerDuration);
+        }
+        [enc setVertexBuffer:powerKeys ?: buildings offset:0 atIndex:4];
+        [enc setVertexBytes:origins length:sizeof(origins) atIndex:5];
+        unsigned baked = !hideLightmaps;
+        [enc setFragmentBytes:&baked length:sizeof(baked) atIndex:2];
         NSUInteger start = hideBuildings ? structureCount : 0;
         NSUInteger end = hidePlants ? structureCount : vertexCount;
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:end-start];
+        if (!hideBuildings && powerLightCount) {
+            [enc setDepthStencilState:effectDepth];
+            if (supply.w || supply.z) {
+                [enc setRenderPipelineState:markPipeline];
+                [enc setVertexBuffer:marks offset:0 atIndex:0];
+                [enc setDepthBias:-1 slopeScale:-1 clamp:0];
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:markCount];
+                [enc setDepthBias:0 slopeScale:0 clamp:0];
+            }
+            [enc setRenderPipelineState:powerPipeline];
+            [enc setVertexBuffer:powerLights offset:0 atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:powerLightCount];
+            [enc setDepthStencilState:depth];
+        }
     }
     if (playing && player.targetCount && !showHitboxes) {
         [enc setRenderPipelineState:armourPipeline];
@@ -798,6 +990,17 @@ typedef struct {
         [enc setVertexBytes:&spinKeys[k] length:sizeof(unsigned) atIndex:4];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:grenadeCount[k] instanceCount:shells[k]];
     }
+    if (player.fragmentCount && !hideBuildings) {
+        unsigned wet=underwater ? 1 : 0;
+        [enc setRenderPipelineState:casingPipeline];
+        [enc setVertexBuffer:debrisMesh offset:0 atIndex:0];
+        [enc setFragmentTexture:debrisTiles atIndex:0];
+        [enc setFragmentBytes:&wet length:sizeof(wet) atIndex:2];
+        for (size_t i=0;i+debrisPieces<=player.fragmentCount;i+=debrisPieces) {
+            [enc setVertexBytes:player.fragments+i*12 length:debrisPieces*12*sizeof(float) atIndex:2];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:debrisVertexCount];
+        }
+    }
     if (player.casingCount) {
         unsigned wet=underwater ? 1 : 0;
         [enc setRenderPipelineState:casingPipeline];
@@ -856,6 +1059,9 @@ typedef struct {
         [enc setFragmentTexture:grenadeTiles[batch->shell] atIndex:0];
         [enc setRenderPipelineState:batch->pipeline];
         [enc setFragmentBytes:&batch->layer length:sizeof(batch->layer) atIndex:2];
+        // Player spray originates at our feet and needs a closer fade than weapon smoke.
+        float fadeScale=k>=36 ? 0.25f : 1.f;
+        [enc setVertexBytes:&fadeScale length:sizeof(fadeScale) atIndex:3];
         NSUInteger vertices=batch->pipeline==splashPipeline ? 6*(NSUInteger)player.smoke[k][10] : 6;
         // Copy in batches smaller than Metal's 4K inline data limit.
         for (size_t i=0;i<player.smokeCount[k];i+=64) {
@@ -878,6 +1084,7 @@ typedef struct {
     unsigned slot=player.weapon;
     simd_float4 gun = {player.cooldown,player.ammo,player.grounded ? player.speed : 0,
                        fmax(0,1-4*(CACurrentMediaTime()-equippedAt))};
+    if (slot==4) gun.xy=(simd_float2){player.repairMotion[0],player.repairMotion[1]};
     if (slot==3) gun.xy=(simd_float2){player.mortarPhases[0],player.mortarPhases[1]};
     [enc setDepthStencilState:depth];
     [enc setRenderPipelineState:launcherPipeline];
@@ -887,6 +1094,14 @@ typedef struct {
     [enc setVertexBuffer:loader offset:0 atIndex:5];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:weaponStarts[slot]
            vertexCount:weaponStarts[slot+1]-weaponStarts[slot]];
+    if (slot==4 && player.repairTarget>0) {
+        [enc setDepthStencilState:effectDepth];
+        [enc setRenderPipelineState:repairPipeline];
+        gun.y=player.repairDistance;
+        [enc setVertexBytes:&gun length:sizeof(gun) atIndex:2];
+        [enc setVertexBytes:repairParams length:sizeof(repairParams) atIndex:3];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:(NSUInteger)repairParams[5]+2];
+    }
     if (player.flashStrength>0) {
         float flash[8] = {gun.x,gun.z,gun.w,player.flashStrength,0,0,0,5};
         [enc setDepthStencilState:effectDepth];
@@ -932,6 +1147,20 @@ typedef struct {
         [enc setFragmentTexture:mirrorPass.colorAttachments[0].texture atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
     }
+    if (rainCount) {
+        [enc setDepthStencilState:effectDepth];
+        [enc setRenderPipelineState:rainHitPipeline];
+        [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+        [enc setVertexBuffer:samples offset:0 atIndex:0];
+        [enc setVertexBuffer:holes offset:0 atIndex:4];
+        [enc setVertexBytes:&frame length:sizeof(frame) atIndex:1];
+        [enc setVertexBytes:rainParams length:sizeof(rainParams) atIndex:2];
+        [enc setVertexBuffer:roofs offset:0 atIndex:3];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:rainCount];
+        [enc setRenderPipelineState:rainPipeline];
+        [enc setFragmentTexture:rainTexture atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:rainCount];
+    }
     if (playing) [self drawPlayer:enc underwater:NO];
     [enc endEncoding];
     id<CAMetalDrawable> drawable = self.currentDrawable;
@@ -960,6 +1189,26 @@ typedef struct {
 }
 @end
 
+// During relative look the cursor is hidden. Route button edges to the
+// game regardless of which subview AppKit would normally hit-test.
+@interface GameWindow : NSWindow
+@end
+@implementation GameWindow
+- (void)sendEvent:(NSEvent *)event {
+    Landscape *game = (Landscape *)self.contentView;
+    if (self.isKeyWindow && [game isKindOfClass:Landscape.class] && game.capturesButtons) {
+        switch (event.type) {
+            case NSEventTypeLeftMouseDown: [game mouseDown:event]; return;
+            case NSEventTypeLeftMouseUp: [game mouseUp:event]; return;
+            case NSEventTypeRightMouseDown: [game rightMouseDown:event]; return;
+            case NSEventTypeRightMouseUp: [game rightMouseUp:event]; return;
+            default: break;
+        }
+    }
+    [super sendEvent:event];
+}
+@end
+
 int show_terrain(const Buildings *mesh, const float *heights, const unsigned char *blend, const unsigned char *pixels,
                  const float *xyz, size_t count, const float *origin, float spacing,
                  const char *shader, const char *title) {
@@ -973,7 +1222,7 @@ int show_terrain(const Buildings *mesh, const float *heights, const unsigned cha
         if (![view prepare:heights weights:blend tiles:pixels origin:origin spacing:spacing mesh:mesh source:@(shader)]) return 2;
         [view setLandmarks:xyz count:count];
         [view installFPSCounter];
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:rect
+        NSWindow *window = [[GameWindow alloc] initWithContentRect:rect
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                       NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];

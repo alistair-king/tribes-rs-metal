@@ -22,16 +22,27 @@ struct PlayerFrame {
     cycle: f32,
     flash_strength: f32,
     effects: [tribes::combat::Effect; 40],
+    fragments: *const f32,
+    fragment_count: usize,
     casing_instances: *const f32,
     casing_count: usize,
     tracers: [[f32; 8]; 32],
     targets: tribes::TargetFrame,
-    smoke: [*const f32; 20 + 4 * 4],
-    smoke_count: [usize; 20 + 4 * 4],
+    smoke: [*const f32; 20 + 5 * 4],
+    smoke_count: [usize; 20 + 5 * 4],
     launcher_poses: [[[f32; 8]; 3]; 13],
     mortar_phases: [f32; 2],
     state_sound: u32,
-    projectile_audio: [f32; 11],
+    audio: tribes::combat::SpatialAudio,
+    ground_audio: tribes::movement::GroundAudio,
+    emitters: *const tribes::EmitterFrame,
+    disabled_generators: u32,
+    destroyed_generators: u32,
+    generator: [f32; 3],
+    repair: tribes::movement::RepairFrame,
+    repair_motion: [f32; 2],
+    generator_damage_frames: u32,
+    generator_hum: [[f32; 2]; 8],
 }
 
 // The AppKit view calls this synchronously on its main thread. The simulation
@@ -51,7 +62,11 @@ unsafe extern "C" fn move_player(
         return 0;
     }
     if buttons & 8 != 0 {
+        sim.restore_generators();
         sim.reset();
+    }
+    if buttons & 8192 != 0 {
+        sim.equip_repair();
     }
     let target = (buttons >> 7) & 3;
     if buttons & 2048 != 0 {
@@ -85,15 +100,24 @@ unsafe extern "C" fn move_player(
             jet: buttons & 2 != 0,
         },
     );
+    let fragments = sim.generator_fragments();
+    out.fragments = fragments.as_ptr().cast();
+    out.fragment_count = fragments.len();
     let casings = sim.casings();
     out.casing_instances = casings.as_ptr().cast();
     out.casing_count = casings.len();
     out.tracers = sim.tracers();
     out.targets = sim.targets();
+    out.destroyed_generators = sim.destroyed_generators();
+    (out.disabled_generators, out.generator) = sim.generator_status();
     out.launcher_poses = sim.launcher_poses();
     out.mortar_phases = sim.mortar_phases();
     out.state_sound = sim.state_sound();
-    out.projectile_audio = sim.projectile_audio(state.eye);
+    out.audio = sim.spatial_audio(state.eye, yaw);
+    out.generator_damage_frames = sim.generator_damage_frames();
+    out.generator_hum = sim.generator_hum(state.eye, yaw);
+    out.ground_audio = sim.ground_audio();
+    out.emitters = sim.emitter_frames().as_ptr();
     // AppKit copies the instances to Metal before the next synchronous update.
     let smoke = sim.grenade_smoke();
     out.smoke[0] = smoke.as_ptr().cast();
@@ -127,6 +151,10 @@ unsafe extern "C" fn move_player(
             out.smoke_count[index] = cloud.len();
         }
     }
+    for (i, cloud) in sim.player_splash().into_iter().enumerate() {
+        out.smoke[36 + i] = cloud.as_ptr().cast();
+        out.smoke_count[36 + i] = cloud.len();
+    }
     let combat = state.combat;
     out.health = combat.health / sim.max_health();
     out.ammo = combat.ammo;
@@ -136,6 +164,13 @@ unsafe extern "C" fn move_player(
     out.weapon = combat.weapon as u32;
     out.cycle = sim.weapon_cycle();
     out.flash_strength = combat.weapon.muzzle_flash(out.cycle - out.cooldown);
+    out.repair_motion = sim.repair_motion();
+    out.repair = sim.repair_frame().unwrap_or_default();
+    if sim.repair_frame().is_some() {
+        out.weapon = 4;
+        out.flash_strength = 0.;
+        out.state_sound = 0;
+    }
     out.effects = combat.effects;
     out.eye = state.eye;
     out.speed = state.velocity[0].hypot(state.velocity[1]);
@@ -185,18 +220,36 @@ struct Buildings {
     structures: usize,
     pixels: *const u8,
     layers: usize,
+    lightmaps: *const u8,
+    lightmap_count: usize,
+    generators: *const [f32; 4],
+    generator_count: usize,
+    power_keys: *const f32,
+    power_key_count: usize,
+    power_lights: *const f32,
+    power_light_count: usize,
+    marks: *const f32,
+    mark_count: usize,
+    power_duration: f32,
+    alarm_modes: u32,
     holes: *const u8,
     environment: *const tribes::Environment,
     sky: *const u8,
     sky_layers: usize,
     armour: [ArmourBuffers; 3],
     weapon: *const f32,
-    weapon_starts: [usize; 5],
+    weapon_starts: [usize; 6],
+    repair_params: [f32; 8],
     weapon_pixels: *const u8,
     loader: *const f32,
     loader_count: usize,
     shells: [ShellBuffers; 2],
     grenade_life: f32,
+    debris_vertices: *const f32,
+    debris_vertex_count: usize,
+    debris_pixels: *const u8,
+    debris_layers: usize,
+    debris_pieces: usize,
     casing_vertices: *const f32,
     casing_vertex_count: usize,
     casing_pixels: *const u8,
@@ -207,6 +260,14 @@ struct Buildings {
     start_yaw: f32,
     assets: *const Asset,
     asset_count: usize,
+    ambient_count: usize,
+    emitter_count: usize,
+    water_effect: f32,
+    indoor_audio: u32,
+    rain_count: u32,
+    rain_params: [[f32; 4]; 4],
+    rain_pixels: *const u8,
+    roofs: *const f32,
     simulation: *mut std::ffi::c_void,
     update: unsafe extern "C" fn(
         *mut std::ffi::c_void,
@@ -291,16 +352,23 @@ fn main() -> io::Result<()> {
             .iter()
             .partition(|s| s.file.starts_with("vehicle_pad"));
         inv.append_shapes(&mut mesh, pads)?;
+        inv.append_generators(&mut mesh, &t, &settings)?;
         let structures = mesh.vertices.len();
+        let rain = inv.rain(&t, &settings, &mesh)?;
         let grenade = inv.grenade_model(&settings)?;
         let mortar = inv.mortar_model(&settings)?;
+        let (debris, debris_pieces) = settings.debris_mesh()?;
         let casing = settings.casing_mesh()?;
         let tracer = settings.tracer;
         let tracer_pixels = inv.tracer_tiles(&settings)?;
         let wave = settings.mortar_wave;
         let mut armour = inv.armour(&settings)?;
-        let clips = tribes::player_assets(&inv, &settings)?;
+        let mut clips = tribes::player_assets(&inv, &settings)?;
         let sounds = settings.sounds.clone();
+        let water_effect = settings.water_effect(&sky);
+        let alarm_modes = settings.alarm_modes;
+        let mut arsenal = inv.arsenal()?;
+        let repair_params = inv.append_repair(&mut arsenal, &settings)?;
         let mut simulation = Simulation::new(&t, &mesh, settings);
         inv.append_shapes(&mut mesh, plants)?;
         println!(
@@ -310,14 +378,24 @@ fn main() -> io::Result<()> {
             mesh.vertices.len() / 3,
             mesh.names.len()
         );
-        let arsenal = inv.arsenal()?;
         for (target, gun) in armour.iter_mut().zip(tribes::combat::TARGET_WEAPONS) {
             target.equip(&arsenal, gun);
         }
         simulation.set_target_armour(&armour);
         simulation.set_launcher_animation(&arsenal);
         let weapon = arsenal.mesh;
+        let mut weapon_starts = [0; 6];
+        weapon_starts[..5].copy_from_slice(&arsenal.starts);
+        weapon_starts[5] = weapon.vertices.len();
         simulation.set_water(sky.settings);
+        // Keep image-state sound indices independent of mission ambience.
+        let asset_count = clips.len();
+        for path in simulation.ambient_paths() {
+            clips.push(inv.asset(path)?);
+        }
+        for path in simulation.emitter_paths() {
+            clips.push(inv.asset(path)?);
+        }
         let media = clips
             .into_iter()
             .map(tribes::audio::playable)
@@ -327,7 +405,7 @@ fn main() -> io::Result<()> {
             .enumerate()
             .map(|(i, data)| {
                 let sound = i
-                    .checked_sub(media.len() - sounds.len())
+                    .checked_sub(asset_count - sounds.len())
                     .and_then(|idx| sounds.get(idx));
                 Asset {
                     bytes: data.as_ptr(),
@@ -352,7 +430,8 @@ fn main() -> io::Result<()> {
                 root_frames: a.root_frames,
             }),
             weapon: weapon.vertices.as_ptr().cast(),
-            weapon_starts: arsenal.starts,
+            weapon_starts,
+            repair_params,
             weapon_pixels: weapon.tiles.as_ptr(),
             loader: arsenal.loader.as_ptr().cast(),
             loader_count: arsenal.loader.len(),
@@ -366,6 +445,11 @@ fn main() -> io::Result<()> {
                 spin_duration: grenade.duration,
             }),
             grenade_life: tribes::combat::GRENADE_LIFE,
+            debris_vertices: debris.vertices.as_ptr().cast(),
+            debris_vertex_count: debris.vertices.len(),
+            debris_pixels: debris.tiles.as_ptr(),
+            debris_layers: debris.names.len(),
+            debris_pieces,
             casing_vertices: casing.vertices.as_ptr().cast(),
             casing_vertex_count: casing.vertices.len(),
             casing_pixels: casing.tiles.as_ptr(),
@@ -375,12 +459,34 @@ fn main() -> io::Result<()> {
             start_eye: t.start_eye,
             start_yaw: t.start_yaw,
             assets: assets.as_ptr(),
-            asset_count: assets.len(),
+            asset_count,
+            ambient_count: simulation.ambient_paths().len(),
+            emitter_count: simulation.emitter_frames().len(),
+            water_effect,
+            indoor_audio: simulation.has_rooms().into(),
+            rain_count: rain.as_ref().map_or(0, |r| r.count),
+            rain_params: rain.as_ref().map_or_default(|r| r.params),
+            rain_pixels: rain
+                .as_ref()
+                .map_or(std::ptr::null(), |r| r.pixels.as_ptr()),
+            roofs: rain.as_ref().map_or(std::ptr::null(), |r| r.roofs.as_ptr()),
             vertices: mesh.vertices.as_ptr().cast(),
             count: mesh.vertices.len(),
             structures,
             pixels: mesh.tiles.as_ptr(),
             layers: mesh.names.len(),
+            generators: t.generators.as_ptr(),
+            generator_count: t.generators.len(),
+            power_keys: mesh.power_keys.as_ptr().cast(),
+            power_key_count: mesh.power_keys.len(),
+            power_lights: mesh.power_lights.as_ptr().cast(),
+            power_light_count: mesh.power_lights.len(),
+            marks: mesh.generator_marks.as_ptr().cast(),
+            mark_count: mesh.generator_marks.len(),
+            power_duration: mesh.power_duration,
+            alarm_modes,
+            lightmaps: mesh.lightmaps.as_ptr(),
+            lightmap_count: mesh.lightmaps.len() / (256 * 256 * 4),
             holes: t.holes.as_ptr(),
             environment: &sky.settings,
             sky: sky.pixels.as_ptr(),
@@ -390,7 +496,7 @@ fn main() -> io::Result<()> {
         };
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
         let title = CString::new(format!(
-            "Tribes  •  {map}    |    P player · WASD · Q/E · drag to look · L labels · B buildings · V plants · G fog · F uncap · R reset · Esc exit"
+            "Tribes  •  {map}    |    P player · WASD · Q/E · drag to look · L labels · B buildings · I lighting · O power · V plants · G fog · F uncap · R reset · Esc exit"
         ))
         .unwrap();
         // The native view copies all 256² samples and the origin on the main thread.

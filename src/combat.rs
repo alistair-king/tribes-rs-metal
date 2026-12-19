@@ -36,10 +36,17 @@ impl Water {
             && (self.x..=self.x + self.width).contains(&p.0)
             && (self.y..=self.y + self.height).contains(&p.1)
     }
+    pub(crate) fn depth(self, p: V) -> f32 {
+        if self.submerged(p) {
+            self.z - p.2
+        } else {
+            0.
+        }
+    }
     pub(crate) fn submerged(self, p: V) -> bool {
         self.covers(p) && p.2 < self.z
     }
-    fn crossing(self, p: V, delta: V) -> Option<V> {
+    pub(crate) fn crossing(self, p: V, delta: V) -> Option<V> {
         if self.width <= 0. || delta.2.abs() < 1e-6 {
             return None;
         }
@@ -102,7 +109,7 @@ struct Shot {
 }
 
 // xyz + signed seconds remaining (negative for impacts), velocity + weapon ID.
-// On impact the velocity slots hold duration, deep-water flag and a spare.
+// On impact the velocity slots hold duration, deep-water flag and billboard depth bias.
 pub type Effect = [f32; 8];
 
 /// Head XYZ and intensity, tail XYZ and unused padding. Keep the final
@@ -137,7 +144,27 @@ pub struct Status {
     pub effects: [Effect; 40],
 }
 
+/// The first four slots follow projectiles. The remaining seven are impact
+/// triggers, whose pan continues to follow the original hit after triggering.
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct SpatialAudio {
+    pub gain: [f32; 11],
+    pub pan: [f32; 11],
+    pub report_pan: [f32; 3],
+    pub generator_gain: f32,
+    pub generator_pan: f32,
+}
+
+pub(crate) fn stereo_pan(offset: V, right: V) -> f32 {
+    // Direction cosine on the camera's horizontal right axis. Soften the
+    // centre within one unit to avoid a hard flip on a point-blank pass.
+    (offset.dot(right) / offset.length().max(1.)).clamp(-1., 1.)
+}
+
 pub(crate) struct Combat {
+    pub generators: crate::generator::Bank,
+    pub fragments: crate::debris::Fragments,
     pub casings: crate::casing::Casings,
     pub tracers: [TracerSegment; 32],
     pub range: crate::targets::Range,
@@ -152,6 +179,8 @@ pub(crate) struct Combat {
     pub status: Status,
     pub water: Water,
     impact_gain: [f32; 7],
+    impact_positions: [Option<V>; 7],
+    report_positions: [Option<V>; 3],
     shots: [Option<Shot>; 32],
     gunners: [Option<Gunner>; crate::targets::LIMIT],
     ammo: [u32; 4],
@@ -175,7 +204,9 @@ impl Combat {
         let ammo = settings.tuning.guns.map(|gun| gun.ammo);
         Self {
             water,
+            generators: Default::default(),
             range: Default::default(),
+            fragments: Default::default(),
             casings: Default::default(),
             tracers: Default::default(),
             smoke: Default::default(),
@@ -197,6 +228,8 @@ impl Combat {
             image: settings.graphs[Weapon::Disc as usize].start(true),
             settings,
             impact_gain: [0.; 7],
+            impact_positions: [None; 7],
+            report_positions: [None; 3],
             shots: [None; 32],
             gunners: [None; crate::targets::LIMIT],
             ammo,
@@ -220,25 +253,42 @@ impl Combat {
             _ => [0.; 2],
         }
     }
-    // Flight is continuous. Impacts last one display update, including
-    // all physics ticks since input(), even when a shot has been removed.
-    pub fn projectile_audio(&self, eye: V) -> [f32; 11] {
-        let mut gains = [0f32; 11];
+    pub fn spatial_audio(&self, eye: V, yaw: f32) -> SpatialAudio {
+        let (sin, cos) = yaw.sin_cos();
+        let right = V(cos, -sin, 0.);
+        let mut audio = SpatialAudio::default();
         if let Some(bank) = &self.settings.projectile_sounds {
+            let mut nearest = [f32::INFINITY; 4];
             for shot in self.shots.iter().flatten() {
                 let i = shot.weapon as usize;
-                let gain = bank.flight[i].gain((shot.position - eye).length());
-                gains[i] = gains[i].max(gain);
+                let offset = shot.position - eye;
+                let distance = offset.length();
+                if distance < nearest[i] {
+                    nearest[i] = distance;
+                    audio.gain[i] = bank.flight[i].gain(distance);
+                    audio.pan[i] = stereo_pan(offset, right);
+                }
             }
         }
-        gains[4..].copy_from_slice(&self.impact_gain);
-        gains
+        // Only gains are cleared on input. One-shot tails keep their source
+        // position until a new audible hit or report takes over that voice.
+        audio.gain[4..].copy_from_slice(&self.impact_gain);
+        let pan = |p: Option<V>| p.map_or(0., |p| stereo_pan(p - eye, right));
+        audio.pan[4..].copy_from_slice(&self.impact_positions.map(pan));
+        audio.report_pan = self.report_positions.map(pan);
+        audio.generator_gain = self.generators.gain;
+        audio.generator_pan = pan(self.generators.origin);
+        audio
     }
 
-    fn impact_sound(&mut self, weapon: Weapon, wet: bool, distance: f32) {
+    fn impact_sound(&mut self, weapon: Weapon, wet: bool, point: V, eye: V) {
         if let Some(bank) = &self.settings.projectile_sounds {
             let i = crate::settings::ProjectileSounds::impact_index(weapon, wet);
-            self.impact_gain[i] = self.impact_gain[i].max(bank.impacts[i].gain(distance));
+            let gain = bank.impacts[i].gain((point - eye).length());
+            if gain > self.impact_gain[i] {
+                self.impact_gain[i] = gain;
+                self.impact_positions[i] = Some(point);
+            }
         }
     }
     pub fn state_sound(&self) -> u32 {
@@ -284,6 +334,7 @@ impl Combat {
     pub fn input(&mut self, fire: bool) {
         self.status.events = 0;
         self.impact_gain.fill(0.);
+        self.generators.gain = 0.;
         self.range.shot_volume = [0.; 3];
         self.hold(fire);
     }
@@ -576,7 +627,11 @@ impl Combat {
                     .checked_sub(1)
                     .and_then(|idx| self.settings.sounds.get(idx as usize))
                 {
-                    *volume = volume.max(0.42 * profile.gain((shot.origin - eye).length()));
+                    let gain = 0.42 * profile.gain((shot.origin - eye).length());
+                    if gain > *volume {
+                        *volume = gain;
+                        self.report_positions[weapon as usize] = Some(shot.origin);
+                    }
                 }
                 g.last_shot = Some(slot);
                 g.seed = shot.seed;
@@ -628,6 +683,10 @@ impl Combat {
             self.casings
                 .tick(c, world, self.settings.tuning.gravity, dt);
         }
+        if let Some(c) = &self.settings.debris {
+            self.fragments
+                .tick(c, world, self.settings.tuning.gravity, dt);
+        }
         self.smoke.age(dt);
         self.mortar_smoke.age(dt);
         for hits in &mut self.bullet_hits {
@@ -649,6 +708,8 @@ impl Combat {
         {
             burst.age(dt);
         }
+        let previous_wrecks = self.generators.destroyed;
+        self.generators.tick(self.settings.generator.as_ref(), dt);
         self.range.tick(world, dt);
         self.fire(dt, eye, *velocity, aim);
         let half = self.settings.damage.profiles[0].size * 0.5;
@@ -733,6 +794,14 @@ impl Combat {
                             hit.target.is_none() && !hit.player,
                         );
                     }
+                    if hit.generator != 0 {
+                        self.generators.hit(
+                            &self.settings,
+                            hit.generator,
+                            d.weapon,
+                            self.settings.damage.bullet,
+                        );
+                    }
                     if let Some(index) = hit.target {
                         self.range.bullet(&self.settings.damage, index);
                     } else if hit.player {
@@ -787,11 +856,7 @@ impl Combat {
                 && self.water.covers(d.position)
                 && z < self.water.z - self.settings.tuning.mortar_depth;
             let wet_grenade = d.weapon == Weapon::Grenade && self.water.submerged(d.position);
-            self.impact_sound(
-                d.weapon,
-                wet || wet_grenade || deep,
-                (d.position - eye).length(),
-            );
+            self.impact_sound(d.weapon, wet || wet_grenade || deep, d.position, eye);
             // Bullet emitters and marks have independent lifetimes. Keep the
             // eight explosion slots available even during sustained gunfire.
             if d.weapon == Weapon::Chain {
@@ -858,6 +923,13 @@ impl Combat {
                     self.settings.tuning.grenade
                 }
             };
+            self.generators.blast(
+                world,
+                &self.settings,
+                d.weapon,
+                d.position + cover_offset,
+                blast,
+            );
             self.range.blast(
                 world,
                 &self.settings.damage,
@@ -891,6 +963,65 @@ impl Combat {
                         * (strength * kick / self.settings.tuning.armour.mass / distance.max(0.01));
             }
         }
+        let destroyed = self.generators.destroyed & !previous_wrecks;
+        if destroyed != 0 {
+            for &(bit, point, _) in &world.generators {
+                if destroyed & bit != 0 {
+                    self.generator_explosion(world, bit, point, eye, velocity);
+                }
+            }
+        }
+    }
+
+    fn generator_explosion(&mut self, world: &World, bit: u8, point: V, eye: V, velocity: &mut V) {
+        let Some(g) = &self.settings.generator else {
+            return;
+        };
+        if let Some(c) = &self.settings.debris {
+            self.fragments.explode(c, bit, point);
+        }
+        let blast = g.blast;
+        let gain = g.sound.gain((point - eye).length());
+        if gain > self.generators.gain {
+            self.generators.gain = gain;
+            self.generators.origin = Some(point);
+        }
+        // Keep sound and damage at the world-box centre. Bias the billboard
+        // depth to the visible casing so the wreck cannot hide the flash.
+        let front = world
+            .cast_tagged(eye, point - eye)
+            .filter(|h| h.2 == bit)
+            .map_or(0., |(hit, _, _)| (point - hit).length() + 0.1);
+        let slot = self.status.effects[32..]
+            .iter_mut()
+            .max_by(|a, b| a[3].total_cmp(&b[3]))
+            .unwrap();
+        *slot = [
+            point.0,
+            point.1,
+            point.2,
+            -0.56,
+            0.56,
+            0.,
+            front,
+            Weapon::Disc as u32 as f32,
+        ];
+        let rules = &self.settings.damage;
+        self.range.generator_blast(world, rules, point, blast, bit);
+        let profile = &rules.profiles[0];
+        let half = profile.size * 0.5;
+        let center = eye + UP * (half.2 - crate::movement::EYE);
+        if let Some(base) = rules.blast_except(world, point, (center, half), blast, bit) {
+            let away = center - point;
+            let distance = away.length();
+            let strength = (1. - distance / blast.radius).max(0.);
+            *velocity = *velocity
+                + away
+                    * (strength * blast.kick
+                        / self.settings.tuning.armour.mass
+                        / distance.max(0.01));
+            self.damage(base * profile.explosion);
+        }
     }
 }
 
@@ -898,6 +1029,78 @@ impl Combat {
 mod tests {
     use super::*;
     const DT: f32 = 0.008;
+    #[test]
+    fn pan_tracks_the_camera_right_axis_and_softens_near_the_listener() {
+        let right = V(1., 0., 0.);
+        assert_eq!(stereo_pan(V::default(), right), 0.);
+        assert_eq!(stereo_pan(UP * 8., right), 0.);
+        assert_eq!(stereo_pan(V(0., -5., 0.), right), 0.);
+        assert_eq!(stereo_pan(V(-0.25, 0., 0.), right), -0.25);
+        assert_eq!(stereo_pan(V(3., 0., 4.), right), 0.6);
+        let mut c = Combat::default();
+        c.report_positions[0] = Some(V(0., 8., 0.));
+        let eye = V::default();
+        assert_eq!(c.spatial_audio(eye, 0.).report_pan[0], 0.);
+        let turn = std::f32::consts::FRAC_PI_2;
+        assert_eq!(c.spatial_audio(eye, turn).report_pan[0], -1.);
+        assert_eq!(c.spatial_audio(eye, -turn).report_pan[0], 1.);
+    }
+
+    #[test]
+    fn simultaneous_projectiles_share_a_voice_and_impacts_expire_on_input() {
+        use crate::settings::{ProjectileSounds, StateSound};
+        let profile = |looping| StateSound {
+            path: String::new(),
+            weapon: Weapon::Disc,
+            event: 0,
+            looping,
+            volume: 0.8,
+            near: 2.,
+            far: 10.,
+        };
+        let mut c = Combat::default();
+        c.settings.projectile_sounds = Some(std::sync::Arc::new(ProjectileSounds {
+            flight: std::array::from_fn(|_| profile(true)),
+            impacts: std::array::from_fn(|_| profile(false)),
+        }));
+        let shot = |distance| {
+            Some(Shot {
+                weapon: Weapon::Disc,
+                owner: None,
+                position: V(distance, 0., 0.),
+                velocity: V::default(),
+                life: 1.,
+            })
+        };
+        c.shots[0] = shot(6.);
+        c.shots[1] = shot(-2.);
+        let left = c.spatial_audio(V::default(), 0.);
+        let right = c.spatial_audio(V::default(), std::f32::consts::PI);
+        assert_eq!(left.gain, right.gain);
+        assert_eq!(left.gain[0], 0.8);
+        assert_eq!((left.pan[0], right.pan[0]), (-1., 1.));
+        c.shots[1] = None;
+        assert_eq!(c.spatial_audio(V::default(), 0.).gain[0], 0.4);
+        assert_eq!(c.spatial_audio(V::default(), 0.).pan[0], 1.);
+        assert_eq!(c.spatial_audio(V(-4., 0., 0.), 0.).gain[0], 0.);
+        c.impact_sound(Weapon::Disc, true, V(1., 0., 0.), V::default());
+        c.impact_sound(Weapon::Disc, true, V(-8., 0., 0.), V::default());
+        c.impact_sound(Weapon::Chain, false, V(-6., 0., 0.), V::default());
+        c.tick(DT, &World::empty(), UP, &mut V::default(), UP);
+        let mix = c.spatial_audio(V::default(), 0.);
+        assert_eq!((mix.pan[8], mix.pan[5]), (1., -1.));
+        let gains = mix.gain;
+        assert_eq!((gains[8], gains[5], gains[4]), (0.8, 0.4, 0.));
+        c.input(false);
+        assert_eq!(&c.spatial_audio(V::default(), 0.).gain[4..], &[0.; 7]);
+        // A silent hit must leave the existing tail anchored to the first hit.
+        c.impact_sound(Weapon::Disc, true, V(-20., 0., 0.), V::default());
+        assert_eq!(
+            c.spatial_audio(V::default(), std::f32::consts::PI).pan[8],
+            -1.
+        );
+    }
+
     #[test]
     fn full_projectile_pool_preserves_ammo_and_cooldown() {
         let mut c = Combat::default();
@@ -1343,6 +1546,10 @@ mod tests {
                 c.status.events,
                 if depth > 0. { WET_GRENADE } else { GRENADE_HIT }
             );
+            let gain = c.spatial_audio(UP * 30., 0.).gain;
+            let (active, silent) = if depth > 0. { (9, 6) } else { (6, 9) };
+            assert!((gain[active] - 120. / 130.).abs() < 1e-4);
+            assert_eq!(gain[silent], 0.);
             let impact = c.status.effects[32..].iter().find(|e| e[3] < 0.).unwrap();
             assert_eq!(impact[5], if depth > 0. { 1. } else { 0. });
             // At 104 ms all sparks have spawned and even the shortest still lives.
@@ -1416,6 +1623,11 @@ mod tests {
             };
             tick(&mut c);
             assert_eq!(c.status.events, if deep { WET_MORTAR } else { MORTAR_HIT });
+            let gains = c.spatial_audio(UP * 30., 0.).gain;
+            assert_eq!(
+                (gains[7], gains[10]),
+                if deep { (0., 1.) } else { (1., 0.) }
+            );
             for i in 1..=380 {
                 tick(&mut c);
                 assert_eq!(c.status.events, 0);

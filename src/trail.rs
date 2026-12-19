@@ -1,7 +1,7 @@
 //! Cosmetic trail and impact particles, independent of weapon RNG.
 use crate::{
     collision::{World, UP, V},
-    settings::{BulletImpact, Burst, LandGrenade, Trail, WaterEntry},
+    settings::{BulletImpact, Burst, LandGrenade, PlayerWater, Trail, WaterEntry},
 };
 
 const LIMIT: usize = 2048;
@@ -193,6 +193,86 @@ impl LandBlast {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct PlayerWake {
+    splash: Splash,
+    moving: [Smoke; 3],
+}
+
+impl PlayerWake {
+    pub fn age(&mut self, c: &PlayerWater, dt: f32) {
+        self.splash.age(dt, &c.entry);
+        for particles in &mut self.moving {
+            particles.age(dt);
+        }
+    }
+
+    pub fn travel(
+        &mut self,
+        c: &PlayerWater,
+        water: crate::combat::Water,
+        from: V,
+        to: V,
+        dt: f32,
+    ) {
+        let depth = water.depth(to);
+        if depth <= 0. {
+            return;
+        }
+        let delta = to - from;
+        let speed = delta.length() / dt;
+        if !water.submerged(from) && speed >= c.minimum && -delta.2 >= delta.length() * c.min_cosine
+        {
+            if let Some(hit) = water.crossing(from, delta) {
+                self.splash.enter(&c.entry, hit, 0);
+            }
+        }
+        if speed <= c.epsilon {
+            return;
+        }
+        // Interpret splashFreqMod as milliseconds of emission per unit of
+        // travel, capped at the authored rate so fast skiing stays bounded.
+        let rate = (speed * c.frequency).min(1.);
+        if depth >= crate::movement::EYE {
+            let start = from + UP * (crate::movement::EYE * 0.5);
+            self.moving[2].stream(
+                &c.wake[2].particles,
+                0,
+                [start, start + delta],
+                dt,
+                false,
+                Some(rate),
+            );
+        } else {
+            let z = to.2 + depth;
+            let path = [V(from.0, from.1, z), V(to.0, to.1, z)];
+            for (particles, config) in self.moving[..2].iter_mut().zip(&c.wake) {
+                particles.stream(&config.particles, 0, path, dt, false, Some(rate));
+            }
+        }
+    }
+
+    pub fn frame(&mut self, c: &PlayerWater, water: crate::combat::Water) -> [&[[f32; 12]]; 4] {
+        let [drops, foam, bubbles] = &mut self.moving;
+        self.splash.frame(&c.entry, water);
+        // Entry and movement share texture layers and draw calls.
+        self.splash
+            .droplets
+            .render
+            .extend_from_slice(drops.burst_frame(&c.wake[0]));
+        self.splash
+            .mist
+            .render
+            .extend_from_slice(foam.burst_frame(&c.wake[1]));
+        [
+            bubbles.wet_frame(&c.wake[2], water),
+            &self.splash.droplets.render,
+            &self.splash.render,
+            &self.splash.mist.render,
+        ]
+    }
+}
+
 impl Splash {
     pub fn age(&mut self, dt: f32, config: &WaterEntry) {
         self.bubbles.age(dt);
@@ -289,7 +369,10 @@ impl Splash {
             &self.render,
             match &c.mist {
                 Some(b) => self.mist.burst_frame(b),
-                None => &[],
+                None => {
+                    self.mist.render.clear();
+                    &[]
+                }
             },
         ]
     }
@@ -316,25 +399,39 @@ impl Smoke {
         });
     }
     pub fn emit(&mut self, t: &Trail, slot: usize, from: V, to: V, dt: f32, incoming: bool) {
+        self.stream(t, slot, [from, to], dt, incoming, None);
+    }
+    // Trails follow the opposite of motion. Surface spray uses an upward
+    // cone and advances the emitter clock in proportion to travel speed.
+    fn stream(
+        &mut self,
+        t: &Trail,
+        slot: usize,
+        [from, to]: [V; 2],
+        dt: f32,
+        incoming: bool,
+        up_rate: Option<f32>,
+    ) {
+        let rate = up_rate.unwrap_or(1.);
         let velocity = (to - from) * (1. / dt);
-        let axis = if velocity.length() > 0.001 {
+        let axis = if up_rate.is_none() && velocity.length() > 0.001 {
             velocity * (-1. / velocity.length())
         } else {
             UP
         };
         let side = Self::side(axis);
         let mut next = self.remaining[slot];
-        while next <= dt {
+        while next <= dt * rate {
             if self.particles.len() >= LIMIT {
-                next = dt + self.period(t);
+                next = dt * rate + self.period(t);
                 break;
             }
             let v = self.direction(t.theta, axis, side);
             let puff = Puff {
-                position: from + velocity * next + v * t.offset,
+                position: from + velocity * (next / rate) + v * t.offset,
                 velocity: v * self.random(t.speed - t.spread, t.speed + t.spread)
                     + velocity * t.inherited,
-                age: dt - next,
+                age: dt - next / rate,
                 life: self.random(t.life - t.variance, t.life + t.variance),
                 spin: self.random(t.spin[0], t.spin[1]),
                 incoming,
@@ -342,7 +439,7 @@ impl Smoke {
             self.particles.push(puff);
             next += self.period(t);
         }
-        self.remaining[slot] = next - dt;
+        self.remaining[slot] = next - dt * rate;
     }
     fn side(axis: V) -> V {
         let side = axis.cross(if axis.2.abs() > 0.95 {
@@ -469,6 +566,35 @@ mod tests {
             colors: vec![[1.; 4], [0.5; 4], [0.; 4]],
             sizes: vec![0., 1., 2.],
             times: vec![0., 0.5, 1.],
+        }
+    }
+
+    #[test]
+    fn wake_rate_spaces_particles_along_the_path_without_slowing_velocity() {
+        let mut t = config();
+        t.speed = 2.;
+        t.inherited = 0.5;
+        for (rate, count) in [(1., 4), (0.5, 2)] {
+            let mut smoke = Smoke::default();
+            for i in 0..2 {
+                let x = i as f32 * 0.2;
+                smoke.age(0.02);
+                smoke.stream(
+                    &t,
+                    0,
+                    [V(x, 0., 0.), V(x + 0.2, 0., 0.)],
+                    0.02,
+                    false,
+                    Some(rate),
+                );
+            }
+            assert_eq!(smoke.particles.len(), count);
+            for (i, p) in smoke.particles.iter().enumerate() {
+                let time = i as f32 * t.period / rate;
+                assert!((p.position.0 - time * 10.).abs() < 1e-5);
+                assert!((p.age - (0.04 - time)).abs() < 1e-5);
+                assert!((p.velocity - V(5., 0., 2.)).length() < 1e-5);
+            }
         }
     }
 

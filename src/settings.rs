@@ -1,4 +1,5 @@
 //! Convert script values once at startup. Invalid required fields stop loading.
+pub(crate) mod ground;
 use crate::{
     combat::Weapon,
     invalid,
@@ -27,7 +28,20 @@ pub(crate) struct Bounce {
     pub(crate) arming: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Underwater {
+    pub density: f32,
+    pub drag: f32,
+    pub forward: f32,
+    pub backward: f32,
+    pub side: f32,
+    pub jet: f32,
+    pub vertical: f32,
+    pub drain: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Armour {
+    pub underwater: Underwater,
     pub mass: f32,
     pub health: f32,
     pub capacity: f32,
@@ -90,9 +104,13 @@ impl StateSound {
         let profile = Data(defs, name);
         let description = Data(defs, profile.symbol("description")?);
         let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
-        if !path.starts_with("audio/fx/weapons/") || !path.ends_with(".wav") || path.contains("..")
+        if (!path.starts_with("audio/fx/weapons/")
+            && !path.starts_with("audio/fx/explosions/")
+            && !path.starts_with("audio/fx/powered/"))
+            || !path.ends_with(".wav")
+            || path.contains("..")
         {
-            return Err(format!("unsupported weapon sound {path}"));
+            return Err(format!("unsupported spatial sound {path}"));
         }
         let near = description.positive("minDistance")?;
         let far = description.positive("maxDistance")?;
@@ -164,19 +182,35 @@ impl ProjectileSounds {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Acoustic {
+    Water(f32),
+    Stone(f32),
+    Hall(f32),
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
+    pub(crate) generator: Option<Generator>,
+    pub(crate) repair: Option<Repair>,
+    pub alarm_modes: u32,
+    pub(crate) rain: Option<RainData>,
+    audio_rooms: BTreeMap<String, Acoustic>,
+    pub(crate) base_loops: BTreeMap<String, (String, f32)>,
+    pub(crate) ground: std::sync::Arc<ground::Ground>,
     pub(crate) projectile_sounds: Option<std::sync::Arc<ProjectileSounds>>,
     pub sounds: std::sync::Arc<Vec<StateSound>>,
     pub tracer: Tracer,
     tracer_textures: [String; 2],
     pub mortar_wave: [Wave; 2],
     pub(crate) wave_textures: [String; 2],
+    pub(crate) debris: Option<std::sync::Arc<ShapeDebris>>,
     pub(crate) casing: Option<std::sync::Arc<Casing>>,
     pub(crate) bullet_impact: Option<std::sync::Arc<BulletImpact>>,
     pub(crate) land_grenade: Option<std::sync::Arc<LandGrenade>>,
     pub(crate) submerged_grenade: Option<std::sync::Arc<[Burst; 4]>>,
     pub(crate) mortar_bursts: Option<std::sync::Arc<[Burst; 4]>>,
+    pub(crate) player_water: Option<std::sync::Arc<PlayerWater>>,
     pub(crate) water_entry: Option<std::sync::Arc<[WaterEntry; 4]>>,
     pub(crate) mortar_blast_duration: [f32; 2],
     pub(crate) mortar_trail: Option<std::sync::Arc<Trail>>,
@@ -334,6 +368,35 @@ pub(crate) struct WaterEntry {
     pub times: [f32; 4],
     pub colors: [[f32; 4]; 4],
 }
+#[derive(Debug)]
+pub(crate) struct PlayerWater {
+    pub entry: WaterEntry,
+    pub wake: [Burst; 3],
+    pub minimum: f32,
+    pub min_cosine: f32,
+    pub epsilon: f32,
+    pub frequency: f32,
+}
+impl PlayerWater {
+    fn read(a: &Data, gravity: f32) -> Result<Self, String> {
+        let wake = |index| {
+            let emitter = Data(a.0, a.symbol(&format!("splashEmitter[{index}]"))?);
+            // Movement supplies the duration for these continuous emitters.
+            Burst::emitter(emitter, gravity, Some(0.))
+        };
+        Ok(Self {
+            entry: WaterEntry::read(a, gravity)?,
+            wake: [wake(0)?, wake(1)?, wake(2)?],
+            minimum: a.positive("splashVelocity")?,
+            min_cosine: (a.number("splashAngle", 0., 90.)? as f32)
+                .to_radians()
+                .cos(),
+            epsilon: a.positive("splashVelEpsilon")?,
+            frequency: a.positive("splashFreqMod")? * 0.001,
+        })
+    }
+}
+
 impl WaterEntry {
     fn read(m: &Data, gravity: f32) -> Result<Self, String> {
         let splash = Data(m.0, m.symbol("splash")?);
@@ -392,6 +455,52 @@ impl WaterEntry {
                 splash.color(2)?,
                 splash.color(3)?,
             ],
+        })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ShapeDebris {
+    pub mesh: std::sync::Arc<crate::Mesh>,
+    pub speed: f32,
+    pub variance: f32,
+    pub life: f32,
+    pub spin: [f32; 2],
+    pub bounces: u8,
+    pub elasticity: f32,
+    pub friction: f32,
+    pub radius: f32,
+    pub pieces: Vec<std::ops::Range<usize>>,
+}
+impl ShapeDebris {
+    fn read(inv: &Inventory, shape: &Data) -> Result<Self, String> {
+        let d = Data(shape.0, shape.symbol("debris")?);
+        let speed = d.positive("velocity")?;
+        let min = d.number("minSpinSpeed", 0., 3600.)?;
+        let count = d.number("numBounces", 1., 32.)?;
+        if count.fract() != 0.
+            || d.flag("staticOnMaxBounce")? == 0
+            || d.flag("explodeOnMaxBounce")? != 0
+            || d.flag("useRadiusMass")? == 0
+        {
+            return Err("unsupported debris response".into());
+        }
+        d.number("bounceVariance", 0., 0.)?;
+        d.number("lifetimeVariance", 0., 0.)?;
+        let (mesh, pieces) = inv
+            .debris_model(shape.text("debrisShapeName")?)
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            mesh: std::sync::Arc::new(mesh),
+            pieces,
+            speed,
+            variance: d.number("velocityVariance", 0., speed as f64)? as f32,
+            life: d.positive("lifetime")?,
+            spin: [min as f32, d.number("maxSpinSpeed", min, 3600.)? as f32].map(f32::to_radians),
+            bounces: count as u8,
+            elasticity: d.fraction("elasticity")?,
+            friction: d.fraction("friction")?,
+            radius: d.positive("baseRadius")?,
         })
     }
 }
@@ -554,6 +663,9 @@ impl Burst {
         fallback: Option<f32>,
     ) -> Result<Self, String> {
         let e = Data(explosion.0, explosion.symbol(&format!("emitter[{index}]"))?);
+        Self::emitter(e, gravity, fallback)
+    }
+    fn emitter(e: Data, gravity: f32, fallback: Option<f32>) -> Result<Self, String> {
         let p = Data(e.0, e.text("particles")?);
         let oriented = matches!(e.0.survey.field(e.1,"orientParticles"),Ok(Value::Symbol(v)) if v.eq_ignore_ascii_case("true"))
             || matches!(
@@ -720,7 +832,73 @@ impl Wave {
         })
     }
 }
+#[derive(Clone, Debug)]
+pub(crate) struct RainData {
+    pub list: String,
+    pub path: String,
+    pub volume: f32,
+    pub size: [f32; 2],
+    pub front_radius: f32,
+    pub height_divisor: f32,
+    pub speed: [f32; 2],
+    pub top_fraction: f32,
+}
+impl RainData {
+    fn read(defs: &Definitions) -> Result<Self, String> {
+        let rain = Data(defs, "Rain");
+        let profile = Data(defs, rain.text("soundProfile")?);
+        let description = Data(defs, profile.symbol("description")?);
+        let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
+        if !path.starts_with("audio/fx/environment/")
+            || path.contains("..")
+            || !path.ends_with(".wav")
+            || description.flag("isLooping")? == 0
+            || description.flag("is3D")? != 0
+            || rain.flag("type")? != 0
+        {
+            return Err("unsupported rain profile".into());
+        }
+        Ok(Self {
+            list: rain.text("materialList")?.to_ascii_lowercase(),
+            path,
+            volume: description.fraction("volume")?,
+            size: [rain.positive("sizeX")?, rain.positive("sizeY")?],
+            front_radius: rain.number("frontRadiusPer", 0.01, 1.)? as f32,
+            height_divisor: rain.positive("divHeightVal")?,
+            speed: [
+                rain.positive("topBoxSpeed")?,
+                rain.positive("frontBoxSpeed")?,
+            ],
+            top_fraction: rain.fraction("topBoxDrawPer")?,
+        })
+    }
+}
 impl Settings {
+    pub fn water_effect(&self, sky: &crate::Sky) -> f32 {
+        match sky
+            .water_audio
+            .as_ref()
+            .and_then(|name| self.audio_rooms.get(&name.to_ascii_lowercase()))
+        {
+            Some(Acoustic::Water(level)) => *level,
+            _ => 0.,
+        }
+    }
+
+    pub(crate) fn indoor_effect(&self, name: &str) -> Option<[f32; 2]> {
+        match self.audio_rooms.get(name)? {
+            Acoustic::Stone(level) => Some([*level, 0.]),
+            Acoustic::Hall(level) => Some([0., *level]),
+            Acoustic::Water(_) => None,
+        }
+    }
+
+    pub fn debris_mesh(&self) -> io::Result<(std::sync::Arc<crate::Mesh>, usize)> {
+        self.debris
+            .as_ref()
+            .map(|d| (d.mesh.clone(), d.pieces.len()))
+            .ok_or_else(|| invalid("missing debris definition"))
+    }
     pub fn casing_mesh(&self) -> io::Result<std::sync::Arc<crate::Mesh>> {
         self.casing
             .as_ref()
@@ -728,10 +906,56 @@ impl Settings {
             .ok_or_else(|| invalid("missing casing definition"))
     }
     pub fn read(defs: &Definitions, inv: &Inventory) -> Result<Self, String> {
+        let mut audio_rooms = BTreeMap::new();
+        let mut base_loops = BTreeMap::new();
+        for (name, blocks) in &defs.survey.blocks {
+            if blocks.iter().any(|b| {
+                b.file == "scripts/environmentals.cs"
+                    && b.class.eq_ignore_ascii_case("AudioProfile")
+            }) {
+                let profile = Data(defs, name);
+                let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
+                if path.starts_with("audio/fx/environment/base_")
+                    && path.ends_with(".wav")
+                    && !path.contains("..")
+                {
+                    let description = Data(defs, profile.symbol("description")?);
+                    if description.flag("isLooping")? != 0 && description.flag("is3D")? == 0 {
+                        base_loops.insert(name.clone(), (path, description.fraction("volume")?));
+                    }
+                }
+            }
+            if blocks
+                .iter()
+                .any(|b| b.class.eq_ignore_ascii_case("AudioEnvironment"))
+            {
+                let room = Data(defs, name);
+                if room.flag("useRoom")? == 0 {
+                    continue;
+                }
+                let preset = match room.symbol("room")?.to_ascii_uppercase().as_str() {
+                    "UNDERWATER" => Acoustic::Water,
+                    "STONEROOM" => Acoustic::Stone,
+                    "AUDITORIUM" => Acoustic::Hall,
+                    _ => continue,
+                };
+                audio_rooms.insert(name.clone(), preset(room.fraction("effectVolume")?));
+            }
+        }
         let a = Data(defs, "LightMaleHumanArmor");
         let mass = a.number("mass", 1., 10000.)?;
         let acceleration = |key| Ok::<_, String>((a.number(key, 0., 1e6)? / mass) as f32);
         let armour = Armour {
+            underwater: Underwater {
+                density: a.positive("density")?,
+                drag: a.positive("drag")?,
+                forward: a.positive("maxUnderwaterForwardSpeed")?,
+                backward: a.positive("maxUnderwaterBackwardSpeed")?,
+                side: a.positive("maxUnderwaterSideSpeed")?,
+                jet: acceleration("underwaterJetForce")?,
+                vertical: a.positive("underwaterVertJetFactor")?,
+                drain: a.positive("underwaterJetEnergyDrain")?,
+            },
             mass: mass as f32,
             health: a.positive("maxDamage")?,
             capacity: a.positive("maxEnergy")?,
@@ -838,6 +1062,9 @@ impl Settings {
             g.number("radiusDamageType", 0., 65535.)?,
             m.number("radiusDamageType", 0., 65535.)?,
         ];
+        let Some(Value::Number(explosion_id)) = defs.globals.get("$damagetype::explosion") else {
+            return Err("missing explosion damage type".into());
+        };
         let profile = |name: &str, image: &Data| -> Result<crate::targets::Profile, String> {
             let data = Data(defs, name);
             let Value::Text(bounds) = defs.survey.field(name, "boundingBox")? else {
@@ -862,6 +1089,7 @@ impl Settings {
                 ammo: capacity(&data, image)?,
                 size: crate::collision::V(x, y, z),
                 health: data.positive("maxDamage")?,
+                explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
                 scale,
             })
         };
@@ -983,6 +1211,10 @@ impl Settings {
                 wave.text("texture[0]")?.to_ascii_lowercase(),
                 wave.text("texture[1]")?.to_ascii_lowercase(),
             ],
+            debris: Some(std::sync::Arc::new(ShapeDebris::read(
+                inv,
+                &Data(defs, "GeneratorLarge"),
+            )?)),
             casing: Some(std::sync::Arc::new(Casing::read(
                 inv,
                 &chain,
@@ -1000,6 +1232,7 @@ impl Settings {
                 Burst::read(&underwater, 0, tuning.gravity, Some(mortar_wave[1].life))?,
                 Burst::read(&underwater, 1, tuning.gravity, None)?,
             ])),
+            player_water: Some(std::sync::Arc::new(PlayerWater::read(&a, gravity)?)),
             water_entry: Some(std::sync::Arc::new([
                 WaterEntry::read(&d, gravity)?,
                 WaterEntry::read(&bullet, gravity)?,
@@ -1016,6 +1249,13 @@ impl Settings {
             ]),
             damage,
             tuning,
+            repair: Some(Repair::read(defs)?),
+            generator: Some(Generator::read(defs, types)?),
+            alarm_modes: crate::interior::power::alarm_modes(defs)?,
+            rain: Some(RainData::read(defs)?),
+            audio_rooms,
+            base_loops,
+            ground: std::sync::Arc::new(ground::Ground::read(&a, inv)?),
             projectile_sounds: Some(std::sync::Arc::new(ProjectileSounds::read(
                 [&d, &bullet, &g, &m],
                 inv,
@@ -1036,17 +1276,26 @@ pub(crate) fn baseline() -> Settings {
         tracer_textures: Default::default(),
         mortar_wave: [Wave::default(); 2],
         wave_textures: Default::default(),
+        debris: None,
         casing: None,
         bullet_impact: None,
         land_grenade: None,
         submerged_grenade: None,
         mortar_bursts: None,
+        player_water: None,
         water_entry: None,
         mortar_blast_duration: [0.9, 1.2],
         mortar_trail: None,
         tuning: BASELINE,
         armour_assets: Default::default(),
         damage: std::sync::Arc::new(crate::targets::Damage::fixture()),
+        repair: None,
+        generator: None,
+        alarm_modes: 1,
+        rain: None,
+        audio_rooms: Default::default(),
+        base_loops: Default::default(),
+        ground: Default::default(),
         projectile_sounds: None,
         sounds: Default::default(),
         graphs: std::sync::Arc::new(crate::image_state::fixtures()),
@@ -1057,6 +1306,16 @@ pub(crate) fn baseline() -> Settings {
 pub(crate) const BASELINE: Tuning = Tuning {
     gravity: 20.,
     armour: Armour {
+        underwater: Underwater {
+            density: 10.,
+            drag: 0.275,
+            forward: 11.,
+            backward: 10.,
+            side: 10.,
+            jet: 39.315,
+            vertical: 1.5,
+            drain: 0.6,
+        },
         mass: 90.,
         health: 0.66,
         capacity: 60.,
@@ -1149,10 +1408,157 @@ pub(crate) const BASELINE: Tuning = Tuning {
 fn original_settings_match_previous_gameplay() {
     let (_, settings) = Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
     assert_eq!(settings.tuning, BASELINE);
+    let bank = settings.projectile_sounds.as_ref().unwrap();
+    for (i, s) in bank.flight.iter().enumerate() {
+        assert!(s.looping);
+        assert_eq!(s.weapon as usize, i);
+        assert_eq!((s.near, s.far), (5., 20.));
+    }
+    for (i, s) in bank.impacts.iter().enumerate() {
+        assert!(!s.looping);
+        assert_eq!(ProjectileSounds::impact_index(s.weapon, i >= 4), i);
+        assert_eq!(s.path.ends_with("_uw.wav"), i >= 4);
+        assert_eq!(
+            (s.near, s.far),
+            match s.weapon {
+                Weapon::Chain => (5., 30.),
+                Weapon::Mortar => (50., 250.),
+                _ => (20., 150.),
+            }
+        );
+    }
     assert!((settings.mortar_blast_duration[0] - 0.9).abs() < 1e-5);
     assert!((settings.mortar_blast_duration[1] - 1.2).abs() < 1e-5);
     assert_eq!(
         settings.graphs.each_ref().map(|g| g.cycle),
         [1.75, 0.15, 0.9, 2.8]
     );
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Generator {
+    pub file: String,
+    pub energy: f32,
+    pub cost: f32,
+    pub recharge: f32,
+    pub disabled: f32,
+    pub destroyed: f32,
+    pub blast: Blast,
+    pub sound: StateSound,
+    pub hum: StateSound,
+    pub shield: [f32; 4],
+    pub hull: [f32; 4],
+}
+impl Generator {
+    fn read(defs: &Definitions, types: [f64; 4]) -> Result<Self, String> {
+        let data = Data(defs, "GeneratorLarge");
+        if data.flag("isShielded")? != 1
+            || !data.symbol("className")?.eq_ignore_ascii_case("generator")
+        {
+            return Err("unsupported generator profile".into());
+        }
+        let mut shield = [0.; 4];
+        let mut hull = [0.; 4];
+        for (i, id) in types.into_iter().enumerate() {
+            shield[i] = data.positive(&format!("shieldDamageScale[{id}]"))?;
+            hull[i] = data.number(&format!("damageScale[{id}]"), 0., 100.)? as f32;
+        }
+        let effect = Data(defs, data.symbol("explosion")?);
+        if effect.text("explosionShape")? != "disc_explosion.dts" {
+            return Err("unsupported generator explosion".into());
+        }
+        let destroyed = data.positive("destroyedLevel")?;
+        if destroyed <= data.positive("disabledLevel")? || destroyed > data.positive("maxDamage")? {
+            return Err("invalid generator damage levels".into());
+        }
+        let hum = StateSound::read(defs, data.symbol("humSound")?, 0, Weapon::Disc)?;
+        if !hum.looping {
+            return Err("expected looping generator hum".into());
+        }
+        Ok(Self {
+            hum,
+            destroyed,
+            blast: Blast {
+                radius: data.positive("expDmgRadius")?,
+                damage: data.positive("expDamage")?,
+                kick: data.positive("expImpulse")?,
+            },
+            sound: StateSound::read(defs, effect.symbol("soundProfile")?, 0, Weapon::Disc)?,
+            file: data.text("shapeFile")?.to_ascii_lowercase(),
+            energy: data.positive("maxEnergy")?,
+            cost: data.positive("energyPerDamagePoint")?,
+            recharge: data.positive("rechargeRate")?,
+            disabled: data.positive("disabledLevel")?,
+            shield,
+            hull,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Repair {
+    pub file: String,
+    pub textures: [String; 2],
+    pub sounds: [String; 2],
+    pub beam: [f32; 4],
+    pub range: f32,
+    pub object: f32,
+    pub player: f32,
+    pub cutoff: f32,
+    pub activate: f32,
+    pub drain: f32,
+    pub scan: f32,
+    pub release: f32,
+}
+impl Repair {
+    fn read(defs: &Definitions) -> Result<Self, String> {
+        let pack = Data(defs, "RepairPackImage");
+        let gun = Data(defs, pack.symbol("gun")?);
+        let beam = Data(defs, "DefaultRepairBeam");
+        let state = |name: &str, field: &str| -> Result<f32, String> {
+            let n = (0..32)
+                .find(|i| {
+                    gun.text(&format!("stateName[{i}]"))
+                        .is_ok_and(|v| v.eq_ignore_ascii_case(name))
+                })
+                .ok_or_else(|| format!("missing repair state {name}"))?;
+            gun.positive(&format!("state{field}[{n}]"))
+        };
+        let sound = |name: &str| -> Result<String, String> {
+            let path = Data(defs, name).text("filename")?.to_ascii_lowercase();
+            if !path.starts_with("fx/packs/") || path.contains("..") || !path.ends_with(".wav") {
+                return Err("unsupported repair sound".into());
+            }
+            Ok(format!("audio/{path}"))
+        };
+        let segments = beam.number("numSegments", 1., 64.)? as f32;
+        if segments.fract() != 0. {
+            return Err("invalid repair segments".into());
+        }
+        Ok(Self {
+            file: gun.text("shapeFile")?.to_ascii_lowercase(),
+            textures: [
+                beam.text("textures[0]")?.to_ascii_lowercase(),
+                beam.text("textures[1]")?.to_ascii_lowercase(),
+            ],
+            sounds: [
+                sound(pack.symbol("stateSound[1]")?)?,
+                sound(beam.symbol("sound")?)?,
+            ],
+            beam: [
+                beam.positive("beamWidth")?,
+                segments,
+                beam.positive("texRepeat")?,
+                beam.positive("blurFreq")?,
+            ],
+            range: beam.positive("beamRange")?,
+            object: gun.positive("repairFactorObject")?,
+            player: gun.positive("repairFactorPlayer")?,
+            cutoff: gun.positive("cutOffEnergy")?,
+            activate: state("Activate", "TimeoutValue")?,
+            drain: state("Repair", "EnergyDrain")?,
+            scan: state("Validate", "EnergyDrain")?,
+            release: state("Deactivate", "TimeoutValue")?,
+        })
+    }
 }

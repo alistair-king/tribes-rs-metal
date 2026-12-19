@@ -15,6 +15,7 @@ pub(crate) struct Profile {
     pub ammo: u32,
     pub health: f32,
     pub scale: [f32; 4],
+    pub explosion: f32,
 }
 
 #[derive(Debug)]
@@ -59,7 +60,7 @@ impl Damage {
         }
         Ok(damage)
     }
-    fn amount(&self, dist: f32, radius: f32, damage: f32) -> Option<f32> {
+    pub(crate) fn amount(&self, dist: f32, radius: f32, damage: f32) -> Option<f32> {
         let mut vars = BTreeMap::new();
         for (key, value) in [
             ("%dist", dist),
@@ -83,6 +84,16 @@ impl Damage {
         half: V,
         blast: Blast,
     ) -> Option<f32> {
+        self.blast_except(world, point, (center, half), blast, 0)
+    }
+    pub fn blast_except(
+        &self,
+        world: &World,
+        point: V,
+        (center, half): (V, V),
+        blast: Blast,
+        source: u8,
+    ) -> Option<f32> {
         let a = center - half;
         let b = center + half;
         let closest = V(
@@ -91,7 +102,11 @@ impl Damage {
             point.2.clamp(a.2, b.2),
         );
         let distance = (closest - point).length();
-        if distance > blast.radius || world.cast(point, (center - point) * 0.999).is_some() {
+        if distance > blast.radius
+            || world
+                .cast_except(point, (center - point) * 0.999, source)
+                .is_some()
+        {
             return None;
         }
         self.amount(distance, blast.radius, blast.damage)
@@ -105,6 +120,7 @@ impl Damage {
                 size: V(1., 1., 2.),
                 health: 1.,
                 scale: [1.; 4],
+                explosion: 1.,
             }; 3],
             bullet: 0.25,
             formula: vec!["%damage".into()],
@@ -324,6 +340,7 @@ pub(crate) struct Range {
 }
 
 pub(crate) struct Contact {
+    pub generator: u8,
     pub point: V,
     pub normal: V,
     pub target: Option<usize>,
@@ -554,8 +571,9 @@ impl Range {
         player: Option<(V, V)>,
     ) -> Option<Contact> {
         let mut hit = world
-            .cast_normal(origin, delta)
-            .map(|(point, normal)| Contact {
+            .cast_tagged(origin, delta)
+            .map(|(point, normal, generator)| Contact {
+                generator,
                 point,
                 normal,
                 target: None,
@@ -573,6 +591,7 @@ impl Range {
                 if distance < nearest {
                     nearest = distance;
                     hit = Some(Contact {
+                        generator: 0,
                         point: origin + delta * time,
                         normal,
                         target: Some(i),
@@ -585,6 +604,7 @@ impl Range {
             if let Some((time, normal)) = intersect(center, half, origin, delta) {
                 if time * delta.length() < nearest {
                     return Some(Contact {
+                        generator: 0,
                         point: origin + delta * time,
                         normal,
                         target: None,
@@ -599,12 +619,36 @@ impl Range {
         let t = &mut self.targets[i];
         let profile = damage.profiles[t.armour];
         let amount = base * profile.scale[weapon as usize];
+        self.apply_amount(i, amount, profile.health);
+    }
+    fn apply_amount(&mut self, i: usize, amount: f32, health: f32) {
+        let t = &mut self.targets[i];
         if amount <= 0. {
             return;
         }
-        t.fraction = (t.fraction - amount / profile.health).max(0.);
+        t.fraction = (t.fraction - amount / health).max(0.);
         t.flash = 1.;
         self.last = Some((i, amount));
+    }
+    pub fn generator_blast(
+        &mut self,
+        world: &World,
+        damage: &Damage,
+        point: V,
+        blast: Blast,
+        source: u8,
+    ) {
+        for i in 0..self.targets.len() {
+            let t = &self.targets[i];
+            if t.fraction <= 0. {
+                continue;
+            }
+            if let Some(base) = damage.blast_except(world, point, (t.center, t.half), blast, source)
+            {
+                let profile = &damage.profiles[t.armour];
+                self.apply_amount(i, base * profile.explosion, profile.health);
+            }
+        }
     }
     pub fn bullet(&mut self, damage: &Damage, i: usize) {
         self.apply(damage, i, Weapon::Chain, damage.bullet);

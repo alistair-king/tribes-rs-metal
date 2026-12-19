@@ -4,7 +4,7 @@ use super::{block, evaluate, lex, Survey, Value};
 use std::collections::BTreeMap;
 
 const SERVER: &str = "scripts/server.cs";
-const FILES: [&str; 14] = [
+const FILES: [&str; 20] = [
     SERVER,
     "scripts/damagetypes.cs",
     "scripts/player.cs",
@@ -19,6 +19,12 @@ const FILES: [&str; 14] = [
     "scripts/weapons/mortar.cs",
     "scripts/weapons/blaster.cs",
     "scripts/serveraudio.cs",
+    "scripts/environmentals.cs",
+    "scripts/weather.cs",
+    "scripts/power.cs",
+    "scripts/staticshape.cs",
+    "scripts/pack.cs",
+    "scripts/packs/repairpack.cs",
 ];
 
 #[derive(Default)]
@@ -112,7 +118,10 @@ impl Definitions {
                 let after = end + body_end(&t[end..])? + 1;
                 if !exec_only && t[0].eq_ignore_ascii_case("function") && end >= 3 {
                     let name = t[1].to_ascii_lowercase();
-                    if name.ends_with("::onfire") || name == "radiusexplosion" {
+                    if name.ends_with("::onfire")
+                        || name == "radiusexplosion"
+                        || name == "interiorinstance::powercheck"
+                    {
                         let tokens = t[2..after].iter().map(|s| s.to_string()).collect();
                         if self.functions.insert(name.clone(), tokens).is_some() {
                             return Err(format!("duplicate callback {name}"));
@@ -155,6 +164,11 @@ mod tests {
             function CreateServer() {
                 if (false) {exec("scripts/player.cs");}
                 exec("scripts/serverAudio.cs");
+                exec("scripts/environmentals.cs");
+                exec("scripts/weather.cs");
+                exec("scripts/power.cs");
+                exec("scripts/staticShape.cs");
+                exec("scripts/pack.cs");
                 exec("scripts/damageTypes.cs");
                 exec("scripts/projectiles.cs");
                 exec("scripts/player.cs");
@@ -196,6 +210,10 @@ mod tests {
         "#
             .to_vec(),
         );
+        files.insert(
+            FILES[18].into(),
+            br#"exec("scripts/packs/repairpack.cs");"#.to_vec(),
+        );
         files
     }
     #[test]
@@ -204,8 +222,9 @@ mod tests {
         assert_eq!(
             d.order,
             [
-                SERVER, FILES[13], FILES[1], FILES[7], FILES[2], FILES[8], FILES[9], FILES[10],
-                FILES[3], FILES[5], FILES[4], FILES[6], FILES[11], FILES[12]
+                SERVER, FILES[13], FILES[14], FILES[15], FILES[16], FILES[17], FILES[18],
+                FILES[19], FILES[1], FILES[7], FILES[2], FILES[8], FILES[9], FILES[10], FILES[3],
+                FILES[5], FILES[4], FILES[6], FILES[11], FILES[12]
             ]
         );
         assert_eq!(

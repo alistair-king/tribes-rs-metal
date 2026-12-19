@@ -1,7 +1,9 @@
 // First-detail rigid geometry for DTS 19/22/23 shapes.
 pub(crate) mod armour;
+mod damage;
 mod grenade;
 pub(crate) mod launcher;
+mod power;
 use crate::{invalid, Inventory, Mesh};
 pub use armour::Armour;
 pub use grenade::GrenadeModel;
@@ -30,6 +32,7 @@ fn item<T>(slice: &[T], index: usize) -> io::Result<&T> {
         .ok_or_else(|| invalid("DTS index out of bounds"))
 }
 
+#[derive(Clone)]
 pub struct Shape {
     pub file: String,
     pub position: V,
@@ -38,7 +41,8 @@ pub struct Shape {
 }
 
 impl Shape {
-    pub(super) fn parse(text: &str, inv: &Inventory) -> io::Result<Vec<Self>> {
+    pub(super) fn parse(text: &str, inv: &Inventory) -> io::Result<(Vec<Self>, Vec<Self>)> {
+        let mut generators = Vec::new();
         let mut default_station = None;
         let mut result = Vec::new();
         for (class, pad) in [("new TSStatic(", false), ("new StaticShape(", true)] {
@@ -57,9 +61,18 @@ impl Shape {
                         })
                         .ok_or_else(|| invalid(&format!("missing shape {key}")))
                 };
-                if pad && field("dataBlock")? != "StationVehiclePad" {
+                let generator = pad && field("dataBlock")?.eq_ignore_ascii_case("GeneratorLarge");
+                if pad
+                    && !generator
+                    && !field("dataBlock")?.eq_ignore_ascii_case("StationVehiclePad")
+                {
                     continue;
                 }
+                let output = if generator {
+                    &mut generators
+                } else {
+                    &mut result
+                };
                 let mut add = |file: &str, pos: &str, rot: &str, scale: V| -> io::Result<()> {
                     let [x, y, z, degrees] = crate::interior::vector(field(rot)?)?;
                     let axis = if degrees == 0. {
@@ -68,7 +81,7 @@ impl Shape {
                         unit([x, y, z])?
                     };
                     let (s, c) = (degrees.to_radians() * 0.5).sin_cos();
-                    result.push(Self {
+                    output.push(Self {
                         file: file.to_ascii_lowercase(),
                         position: crate::interior::vector(field(pos)?)?,
                         scale,
@@ -76,7 +89,9 @@ impl Shape {
                     });
                     Ok(())
                 };
-                let file = if pad {
+                let file = if generator {
+                    field("dataBlock")?
+                } else if pad {
                     "vehicle_pad.dts"
                 } else {
                     field("shapeName")?
@@ -87,7 +102,7 @@ impl Shape {
                     "rotation",
                     crate::interior::vector(field("scale")?)?,
                 )?;
-                if !pad {
+                if !pad || generator {
                     continue;
                 }
                 if ["stationRot", "stationPos"]
@@ -136,7 +151,7 @@ impl Shape {
                 }
             }
         }
-        Ok(result)
+        Ok((result, generators))
     }
 }
 
@@ -247,7 +262,9 @@ struct Node {
     q: [f32; 4],
     offset: V,
 }
+#[derive(Clone, Copy)]
 struct Vertex {
+    stage: usize,
     loader_base: usize,
     position: V,
     normal: V,
@@ -271,6 +288,7 @@ fn opaque_skin(png: &[u8], pixels: &mut [u8]) -> io::Result<()> {
 }
 
 struct Model {
+    power: Option<power::Power>,
     loader: Vec<[f32; 8]>,
     animation: Option<launcher::Animation>,
     spin: Option<launcher::Spin>,
@@ -286,12 +304,13 @@ impl Model {
     }
     // Request node-local geometry when the renderer will apply bone transforms.
     fn decode(bytes: &[u8], local: bool) -> io::Result<Self> {
-        Self::decode_mesh(bytes, local, None)
+        Self::decode_mesh(bytes, local, None, false)
     }
     fn decode_mesh(
         bytes: &[u8],
         local: bool,
         weapon: Option<crate::combat::Weapon>,
+        wreck: bool,
     ) -> io::Result<Self> {
         let mut src = Stream(bytes);
         let version = src.u32()? & 255;
@@ -306,7 +325,7 @@ impl Model {
         }
         let mut w = Stream(src.take(halves * 4)?);
         let mut h = Stream(src.take((chars - halves) * 4)?);
-        src.skip(total - chars)?;
+        let strings = src.take((total - chars) * 4)?;
         let names = materials(src.0, version)?;
         let n = w.u32()?;
         let objects = w.u32()?;
@@ -370,11 +389,20 @@ impl Model {
             }
             parts.push((first, node));
         }
+        let records = w.0;
         w.skip(11 + 5 * decals + 5 * ifls)?;
         for node in &mut nodes {
             node.offset = w.floats()?;
         }
-        let recoil = if weapon == Some(crate::combat::Weapon::Mortar) {
+        let recoil = if version == 23 && names == ["skins/weapon_repair"] {
+            launcher::repair_keys(
+                bytes,
+                &nodes,
+                Stream(Stream(w.0).take(12 * translations)?),
+                Stream(Stream(h.0).take(8 * rotations)?),
+                Stream(src.0),
+            )?
+        } else if weapon == Some(crate::combat::Weapon::Mortar) {
             launcher::mortar_recoil(
                 bytes,
                 &nodes,
@@ -396,7 +424,22 @@ impl Model {
         } else {
             None
         };
+        let translation_keys = Stream(w.0).take(12 * translations)?;
         w.skip(3 * translations + 1 + usize::from(version >= 22))?;
+        let power =
+            if !wreck && version == 22 && names.first().is_some_and(|n| n == "skins/generator") {
+                Some(power::Power::read(
+                    strings,
+                    &nodes,
+                    &parts,
+                    Stream(translation_keys),
+                    Stream(Stream(h.0).take(8 * rotations)?),
+                    Stream(Stream(w.0).take(states * 12)?),
+                    Stream(src.0),
+                )?)
+            } else {
+                None
+            };
         let disc = if weapon == Some(crate::combat::Weapon::Disc) {
             let mut keys = Stream(w.0);
             keys.skip(objects * 3)?;
@@ -411,9 +454,46 @@ impl Model {
         } else {
             None
         };
+        let mut damage = if power.is_some() || wreck {
+            if version != 22 || objects > 32 || decals != 76 || meshes != damage::MESHES {
+                return Err(invalid("unsupported generator details"));
+            }
+            let mut records = Stream(records);
+            records.skip(1)?;
+            let mut keys = Stream(w.0);
+            keys.skip(states * 3 + 1)?;
+            let (wreck_objects, stages) = damage::sequences(
+                strings,
+                Stream(src.0),
+                Stream(w.0),
+                objects,
+                states,
+                Stream(keys.take(decal_states * 4)?),
+                wreck,
+            )?;
+            Some(damage::Damage {
+                records,
+                stages,
+                wreck_objects,
+                receivers: Default::default(),
+            })
+        } else {
+            None
+        };
+        let wreck_objects = damage.as_ref().map_or(0, |d| d.wreck_objects);
         let mut visible = BTreeMap::new();
-        for (first, node) in parts {
-            if w.floats::<1>()?[0] > 0. || disc.as_ref().is_some_and(|d| d.joint == node) {
+        for (i, (first, node)) in parts.iter().copied().enumerate() {
+            let initial = w.floats::<1>()?[0] > 0.;
+            let shown = if wreck {
+                wreck_objects & (1 << i) != 0
+            } else {
+                initial || disc.as_ref().is_some_and(|d| d.joint == node)
+            };
+            if shown
+                || power
+                    .as_ref()
+                    .is_some_and(|p| p.channels.get(node).is_some_and(|&c| c < 0))
+            {
                 visible.insert(first, node);
             }
             w.skip(2)?;
@@ -433,6 +513,7 @@ impl Model {
         let h_keys = h.take(8 * rotations)?;
         h.take(if version >= 22 { 12 } else { 10 })?;
         let mut model = Self {
+            power,
             spin: if weapon == Some(crate::combat::Weapon::Chain) {
                 Some(launcher::Spin::read(
                     bytes,
@@ -450,8 +531,13 @@ impl Model {
             vertices: Vec::new(),
             names,
         };
-        for i in 0..meshes {
-            if visible.is_empty() {
+        let rigid_meshes = if damage.is_some() {
+            damage::RIGID_MESHES
+        } else {
+            meshes
+        };
+        for i in 0..rigid_meshes {
+            if damage.is_none() && visible.is_empty() {
                 break;
             }
             let node = visible.remove(&i);
@@ -562,6 +648,7 @@ impl Model {
                             Stream(item(positions.as_chunks::<12>().0, k)?).floats()?;
                         let mut normal = Stream(item(normals.as_chunks::<12>().0, k)?).floats()?;
                         let uv = Stream(item(uv.as_chunks::<8>().0, k)?).floats()?;
+                        let local_position = position;
                         let mut parent = if local { u32::MAX as usize } else { node };
                         while parent != u32::MAX as usize {
                             let transform = item(&nodes, parent)?;
@@ -573,17 +660,25 @@ impl Model {
                         if loader_stride > 0 && k >= nt {
                             return Err(invalid("bad loader index"));
                         }
-                        model.vertices.push(Vertex {
+                        let vertex = Vertex {
+                            stage: 0,
                             loader_base: k * loader_stride,
                             position,
                             normal,
                             uv,
                             layer,
                             node,
-                        });
+                        };
+                        if let Some(d) = &mut damage {
+                            d.receivers.record(i, k, local_position, vertex);
+                        }
+                        model.vertices.push(vertex);
                     }
                 }
             }
+        }
+        if let Some(d) = damage {
+            d.append(&mut model, &parts, &mut w, &mut h)?;
         }
         if model.vertices.is_empty() || !visible.is_empty() {
             return Err(invalid("missing DTS geometry"));
@@ -599,6 +694,14 @@ impl Inventory {
         mesh: &mut Mesh,
         shapes: impl IntoIterator<Item = &'a Shape>,
     ) -> io::Result<()> {
+        self.append_variant(mesh, shapes, false)
+    }
+    fn append_variant<'a>(
+        &self,
+        mesh: &mut Mesh,
+        shapes: impl IntoIterator<Item = &'a Shape>,
+        wreck: bool,
+    ) -> io::Result<()> {
         let mut models = BTreeMap::new();
         let first = mesh.names.len();
         for shape in shapes {
@@ -608,13 +711,20 @@ impl Inventory {
                     .resources
                     .get(&path)
                     .ok_or_else(|| invalid(&format!("missing {path}")))?;
-                let model = Model::read(data).map_err(|e| invalid(&format!("{path}: {e}")))?;
+                let model = Model::decode_mesh(data, false, None, wreck)
+                    .map_err(|e| invalid(&format!("{path}: {e}")))?;
                 models.insert(path.clone(), model);
             }
             let model = &models[&path];
             if mesh.vertices.len() + model.vertices.len() > 3_000_000 {
                 return Err(invalid("scene geometry limit"));
             }
+            let base = model
+                .power
+                .as_ref()
+                .map(|p| p.append(mesh, shape))
+                .transpose()?
+                .unwrap_or(0);
             let mut layers = vec![None; model.names.len()];
             for v in &model.vertices {
                 let layer = *layers[v.layer].get_or_insert_with(|| {
@@ -637,7 +747,19 @@ impl Inventory {
                 );
 
                 let [a, b, c] = shape.position;
-                mesh.vertices.push([
+                let channel = if let Some(power) = &model.power {
+                    *item(&power.channels, v.node)?
+                } else {
+                    0
+                };
+                let dest = if v.stage != 0 {
+                    &mut mesh.generator_marks
+                } else if channel < 0 {
+                    &mut mesh.power_lights
+                } else {
+                    &mut mesh.vertices
+                };
+                dest.push([
                     a + x,
                     b + y,
                     c + z,
@@ -645,7 +767,10 @@ impl Inventory {
                     v.uv[0],
                     v.uv[1],
                     0.,
-                    if shape.file.starts_with("borg") {
+                    if channel != 0 {
+                        let key = base + (channel.unsigned_abs() as usize - 1) * power::FRAMES;
+                        (key + 1) as f32 * channel.signum() as f32
+                    } else if shape.file.starts_with("borg") {
                         1.
                     } else {
                         0.
@@ -653,7 +778,7 @@ impl Inventory {
                     n[0],
                     n[1],
                     n[2],
-                    0.,
+                    v.stage as f32 / 16.,
                 ]);
             }
         }
@@ -681,6 +806,64 @@ pub struct Arsenal {
 }
 
 impl Inventory {
+    pub(crate) fn debris_model(
+        &self,
+        file: &str,
+    ) -> io::Result<(Mesh, Vec<std::ops::Range<usize>>)> {
+        let model = Model::read(self.asset(&format!("shapes/{}", file.to_ascii_lowercase()))?)?;
+        let mut mesh = Mesh {
+            names: model.names,
+            ..Default::default()
+        };
+        let mut pieces = Vec::new();
+        // Each rigid object is an independent fragment, rotating around its own centre.
+        for group in model.vertices.chunk_by(|a, b| a.node == b.node) {
+            let start = mesh.vertices.len();
+            let center: V = std::array::from_fn(|i| {
+                let (lo, hi) = group
+                    .iter()
+                    .map(|v| v.position[i])
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), x| {
+                        (a.min(x), b.max(x))
+                    });
+                (lo + hi) * 0.5
+            });
+            for v in group {
+                let [x, y, z] = std::array::from_fn(|i| v.position[i] - center[i]);
+                let [a, b, c] = v.normal;
+                mesh.vertices.push([
+                    x,
+                    y,
+                    z,
+                    v.layer as f32,
+                    v.uv[0],
+                    v.uv[1],
+                    0.,
+                    pieces.len() as f32,
+                    a,
+                    b,
+                    c,
+                    0.,
+                ]);
+            }
+            pieces.push(start..mesh.vertices.len());
+        }
+        if pieces.is_empty() || pieces.len() > 32 {
+            return Err(invalid("unsupported debris count"));
+        }
+        for name in &mesh.names {
+            let start = mesh.tiles.len();
+            mesh.tiles.resize(start + 256 * 256 * 4, 0);
+            let path = format!("textures/{name}.png");
+            let tile = &mut mesh.tiles[start..];
+            // The generator material is RGB. Other skins use auxiliary alpha.
+            if opaque_skin(self.asset(&path)?, tile).is_err() {
+                self.decode_texture(&path, tile)?;
+            }
+        }
+        Ok((mesh, pieces))
+    }
+
     pub(crate) fn casing_model(&self, file: &str, weapon: &str) -> io::Result<(Mesh, f32, V)> {
         let shape = Shape {
             file: file.to_ascii_lowercase(),
@@ -751,6 +934,7 @@ impl Inventory {
                     3 => Some(crate::combat::Weapon::Mortar),
                     _ => None,
                 },
+                false,
             )?;
             mounts.push(armour::attachment(bytes, &model.nodes, "Mountpoint")?);
             muzzles[slot] = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?.offset;
@@ -857,6 +1041,95 @@ impl Inventory {
     }
 }
 
+impl Inventory {
+    /// Append the repair tool after the four firing weapons and their effect layers.
+    pub fn append_repair(
+        &self,
+        arsenal: &mut Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<[f32; 8]> {
+        let mesh = &mut arsenal.mesh;
+        let r = settings
+            .repair
+            .as_ref()
+            .ok_or_else(|| invalid("missing repair pack"))?;
+        let bytes = self.asset(&format!("shapes/{}", r.file))?;
+        let model = Model::read(bytes)?;
+        let muzzle = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?.offset;
+        if mesh.names.len() != 69
+            || model.names.len() != 1
+            || model.loader.len() != model.nodes.len() * 34
+            || model.loader.is_empty()
+        {
+            return Err(invalid("unexpected repair materials"));
+        }
+        let base = arsenal.loader.len();
+        arsenal.loader.extend(model.loader);
+        for v in model.vertices {
+            let [x, y, z] = v.position;
+            let [a, b, c] = v.normal;
+            mesh.vertices.push([
+                x,
+                y,
+                z,
+                69.,
+                v.uv[0],
+                v.uv[1],
+                0.,
+                0.,
+                a,
+                b,
+                c,
+                (base + 34 * v.node) as f32,
+            ]);
+        }
+        for name in [&model.names[0], &r.textures[0], &r.textures[1]] {
+            let start = mesh.tiles.len();
+            mesh.names.push(name.clone());
+            mesh.tiles.resize(start + 256 * 256 * 4, 0);
+            let path = format!("textures/{name}.png");
+            if name.starts_with("skins/") {
+                opaque_skin(self.asset(&path)?, &mut mesh.tiles[start..])?;
+            } else {
+                self.decode_texture(&path, &mut mesh.tiles[start..])?;
+            }
+        }
+        let [x, y, z] = muzzle;
+        let [width, count, repeat, freq] = r.beam;
+        Ok([x, y, z, r.range, width, count, repeat, freq])
+    }
+    pub fn append_generators(
+        &self,
+        mesh: &mut Mesh,
+        t: &crate::Terrain,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<()> {
+        let config = settings
+            .generator
+            .as_ref()
+            .ok_or_else(|| invalid("missing generator settings"))?;
+        for (i, shape) in t.generator_shapes.iter().enumerate() {
+            let mut shape = shape.clone();
+            shape.file.clone_from(&config.file);
+            for wreck in [false, true] {
+                let marks = mesh.generator_marks.len();
+                let lights = mesh.power_lights.len();
+                let start = mesh.vertices.len();
+                self.append_variant(mesh, [&shape], wreck)?;
+                let bit = (1u32 << i) as f32;
+                for v in mesh.vertices[start..]
+                    .iter_mut()
+                    .chain(&mut mesh.power_lights[lights..])
+                    .chain(&mut mesh.generator_marks[marks..])
+                {
+                    v[6] = if wreck { -bit } else { bit };
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -871,7 +1144,7 @@ mod tests {
 
     #[test]
     fn pad_and_station_have_independent_transforms() {
-        let shapes = Shape::parse(
+        let (shapes, _) = Shape::parse(
             r#"new StaticShape() {
             dataBlock = "StationVehiclePad";
             position = "1 2 3";
