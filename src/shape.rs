@@ -4,6 +4,8 @@ mod damage;
 mod grenade;
 pub(crate) mod launcher;
 mod power;
+pub(crate) mod sensor;
+pub(crate) mod station;
 use crate::{invalid, Inventory, Mesh};
 pub use armour::Armour;
 pub use grenade::GrenadeModel;
@@ -20,7 +22,7 @@ fn unit(v: V) -> io::Result<V> {
     }
     Ok(v.map(|x| x / length))
 }
-fn rotate(q: [f32; 4], v: V) -> V {
+pub(crate) fn rotate(q: [f32; 4], v: V) -> V {
     let [x, y, z, w] = q;
     let u = cross([x, y, z], v);
     let t = cross([x, y, z], u);
@@ -37,12 +39,12 @@ pub struct Shape {
     pub file: String,
     pub position: V,
     scale: V,
-    rotation: [f32; 4],
+    pub(crate) rotation: [f32; 4],
 }
 
 impl Shape {
     pub(super) fn parse(text: &str, inv: &Inventory) -> io::Result<(Vec<Self>, Vec<Self>)> {
-        let mut generators = Vec::new();
+        let mut powered = Vec::new();
         let mut default_station = None;
         let mut result = Vec::new();
         for (class, pad) in [("new TSStatic(", false), ("new StaticShape(", true)] {
@@ -61,18 +63,15 @@ impl Shape {
                         })
                         .ok_or_else(|| invalid(&format!("missing shape {key}")))
                 };
-                let generator = pad && field("dataBlock")?.eq_ignore_ascii_case("GeneratorLarge");
-                if pad
-                    && !generator
-                    && !field("dataBlock")?.eq_ignore_ascii_case("StationVehiclePad")
+                let device = pad
+                    && ["GeneratorLarge", "StationInventory"]
+                        .iter()
+                        .any(|n| field("dataBlock").is_ok_and(|x| x.eq_ignore_ascii_case(n)));
+                if pad && !device && !field("dataBlock")?.eq_ignore_ascii_case("StationVehiclePad")
                 {
                     continue;
                 }
-                let output = if generator {
-                    &mut generators
-                } else {
-                    &mut result
-                };
+                let output = if device { &mut powered } else { &mut result };
                 let mut add = |file: &str, pos: &str, rot: &str, scale: V| -> io::Result<()> {
                     let [x, y, z, degrees] = crate::interior::vector(field(rot)?)?;
                     let axis = if degrees == 0. {
@@ -89,7 +88,7 @@ impl Shape {
                     });
                     Ok(())
                 };
-                let file = if generator {
+                let file = if device {
                     field("dataBlock")?
                 } else if pad {
                     "vehicle_pad.dts"
@@ -102,7 +101,7 @@ impl Shape {
                     "rotation",
                     crate::interior::vector(field("scale")?)?,
                 )?;
-                if !pad || generator {
+                if !pad || device {
                     continue;
                 }
                 if ["stationRot", "stationPos"]
@@ -151,7 +150,7 @@ impl Shape {
                 }
             }
         }
-        Ok((result, generators))
+        Ok((result, powered))
     }
 }
 
@@ -287,7 +286,54 @@ fn opaque_skin(png: &[u8], pixels: &mut [u8]) -> io::Result<()> {
     Ok(())
 }
 
+// Read the Activate sequence duration used by Station::onEndSequence.
+pub(crate) fn station_duration(bytes: &[u8], sequence: &[u8]) -> io::Result<f32> {
+    let mut src = Stream(bytes);
+    if src.u32()? & 255 != 22 {
+        return Err(invalid("unsupported station DTS"));
+    }
+    let total = src.u32()?;
+    src.skip(2)?;
+    let data = src.take(total * 4)?;
+    let names = data
+        .windows(10)
+        .position(|s| s.eq_ignore_ascii_case(b"detail128\0") || s == b"Detail_75\0")
+        .ok_or_else(|| invalid("station names"))?;
+    let count = src.u32()?;
+    if count > 32 {
+        return Err(invalid("station sequence count"));
+    }
+    for _ in 0..count {
+        let id = src.u32()?;
+        src.skip(2)?;
+        let [duration] = src.floats()?;
+        if data[names..].split(|&x| x == 0).nth(id) == Some(sequence)
+            && duration > 0.
+            && duration.is_finite()
+        {
+            return Ok(duration);
+        }
+        src.skip(11)?;
+        for _ in 0..8 {
+            src.skip(1)?;
+            let words = src.u32()?;
+            src.skip(words)?;
+        }
+    }
+    Err(invalid("missing station sequence"))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Variant {
+    Standard,
+    GeneratorWreck,
+    InventoryStation,
+    Sensor,
+}
+
 struct Model {
+    sensor: Option<sensor::Clip>,
+    station: Option<station::Track>,
     power: Option<power::Power>,
     loader: Vec<[f32; 8]>,
     animation: Option<launcher::Animation>,
@@ -304,14 +350,15 @@ impl Model {
     }
     // Request node-local geometry when the renderer will apply bone transforms.
     fn decode(bytes: &[u8], local: bool) -> io::Result<Self> {
-        Self::decode_mesh(bytes, local, None, false)
+        Self::decode_mesh(bytes, local, None, Variant::Standard)
     }
     fn decode_mesh(
         bytes: &[u8],
         local: bool,
         weapon: Option<crate::combat::Weapon>,
-        wreck: bool,
+        variant: Variant,
     ) -> io::Result<Self> {
+        let wreck = variant == Variant::GeneratorWreck;
         let mut src = Stream(bytes);
         let version = src.u32()? & 255;
         if !matches!(version, 19 | 22 | 23) {
@@ -440,6 +487,18 @@ impl Model {
             } else {
                 None
             };
+        let station = if variant == Variant::InventoryStation {
+            Some(station::Track::read(
+                strings,
+                &nodes,
+                &parts,
+                Stream(Stream(h.0).take(8 * rotations)?),
+                Stream(Stream(w.0).take(12 * states)?),
+                Stream(src.0),
+            )?)
+        } else {
+            None
+        };
         let disc = if weapon == Some(crate::combat::Weapon::Disc) {
             let mut keys = Stream(w.0);
             keys.skip(objects * 3)?;
@@ -480,6 +539,20 @@ impl Model {
         } else {
             None
         };
+        let (sensor, recoil) = if variant == Variant::Sensor {
+            let (clip, keys) = sensor::read(
+                strings,
+                &nodes,
+                &parts,
+                Stream(Stream(h.0).take(8 * rotations)?),
+                Stream(translation_keys),
+                Stream(Stream(w.0).take(12 * states)?),
+                Stream(src.0),
+            )?;
+            (Some(clip), keys)
+        } else {
+            (None, recoil)
+        };
         let wreck_objects = damage.as_ref().map_or(0, |d| d.wreck_objects);
         let mut visible = BTreeMap::new();
         for (i, (first, node)) in parts.iter().copied().enumerate() {
@@ -490,6 +563,10 @@ impl Model {
                 initial || disc.as_ref().is_some_and(|d| d.joint == node)
             };
             if shown
+                || sensor.as_ref().is_some_and(|s| s.visible & (1 << i) != 0)
+                || station
+                    .as_ref()
+                    .is_some_and(|s| s.groups.get(node).is_some_and(|&g| g >= 4))
                 || power
                     .as_ref()
                     .is_some_and(|p| p.channels.get(node).is_some_and(|&c| c < 0))
@@ -513,6 +590,8 @@ impl Model {
         let h_keys = h.take(8 * rotations)?;
         h.take(if version >= 22 { 12 } else { 10 })?;
         let mut model = Self {
+            sensor,
+            station,
             power,
             spin: if weapon == Some(crate::combat::Weapon::Chain) {
                 Some(launcher::Spin::read(
@@ -694,24 +773,24 @@ impl Inventory {
         mesh: &mut Mesh,
         shapes: impl IntoIterator<Item = &'a Shape>,
     ) -> io::Result<()> {
-        self.append_variant(mesh, shapes, false)
+        self.append_variant(mesh, shapes, Variant::Standard)
     }
     fn append_variant<'a>(
         &self,
         mesh: &mut Mesh,
         shapes: impl IntoIterator<Item = &'a Shape>,
-        wreck: bool,
+        variant: Variant,
     ) -> io::Result<()> {
         let mut models = BTreeMap::new();
         let first = mesh.names.len();
-        for shape in shapes {
+        for (instance, shape) in shapes.into_iter().enumerate() {
             let path = format!("shapes/{}", shape.file);
             if !models.contains_key(&path) {
                 let data = self
                     .resources
                     .get(&path)
                     .ok_or_else(|| invalid(&format!("missing {path}")))?;
-                let model = Model::decode_mesh(data, false, None, wreck)
+                let model = Model::decode_mesh(data, false, None, variant)
                     .map_err(|e| invalid(&format!("{path}: {e}")))?;
                 models.insert(path.clone(), model);
             }
@@ -725,6 +804,9 @@ impl Inventory {
                 .map(|p| p.append(mesh, shape))
                 .transpose()?
                 .unwrap_or(0);
+            if instance == 0 && model.station.is_some() {
+                mesh.station_track = model.station.clone();
+            }
             let mut layers = vec![None; model.names.len()];
             for v in &model.vertices {
                 let layer = *layers[v.layer].get_or_insert_with(|| {
@@ -737,6 +819,25 @@ impl Inventory {
                             mesh.names.len() - 1
                         })
                 });
+                let group = match &model.station {
+                    Some(track) => *item(&track.groups, v.node)?,
+                    None => 0,
+                };
+                if group >= 4 {
+                    if instance == 0 {
+                        let [x, y, z] = v.position;
+                        mesh.station_track.as_mut().unwrap().overlay.push([
+                            x,
+                            y,
+                            z,
+                            layer as f32,
+                            v.uv[0],
+                            v.uv[1],
+                            group as f32,
+                        ]);
+                    }
+                    continue;
+                }
                 let [x, y, z] = rotate(
                     shape.rotation,
                     std::array::from_fn(|i| v.position[i] * shape.scale[i]),
@@ -767,7 +868,11 @@ impl Inventory {
                     v.uv[0],
                     v.uv[1],
                     0.,
-                    if channel != 0 {
+                    if group != 0 {
+                        // Negative material.w packs the one-based station ID,
+                        // three part bits and eight power-source bits.
+                        -((((instance + 1) << 11) | ((group as usize) << 8)) as f32)
+                    } else if channel != 0 {
                         let key = base + (channel.unsigned_abs() as usize - 1) * power::FRAMES;
                         (key + 1) as f32 * channel.signum() as f32
                     } else if shape.file.starts_with("borg") {
@@ -788,7 +893,12 @@ impl Inventory {
         for name in &mesh.names[first..] {
             let start = mesh.tiles.len();
             mesh.tiles.resize(start + 256 * 256 * 4, 0);
-            self.decode_texture(&format!("textures/{name}.png"), &mut mesh.tiles[start..])?;
+            let path = format!("textures/{name}.png");
+            if name == "skins/station_inventory" {
+                opaque_skin(self.asset(&path)?, &mut mesh.tiles[start..])?;
+            } else {
+                self.decode_texture(&path, &mut mesh.tiles[start..])?;
+            }
         }
         Ok(())
     }
@@ -802,6 +912,7 @@ pub struct Arsenal {
     pub mesh: Mesh,
     pub starts: [usize; 5],
     mounts: [Node; 4],
+    repair_mount: Option<(Node, V)>,
     muzzles: [V; 4],
 }
 
@@ -934,7 +1045,7 @@ impl Inventory {
                     3 => Some(crate::combat::Weapon::Mortar),
                     _ => None,
                 },
-                false,
+                Variant::Standard,
             )?;
             mounts.push(armour::attachment(bytes, &model.nodes, "Mountpoint")?);
             muzzles[slot] = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?.offset;
@@ -1030,6 +1141,7 @@ impl Inventory {
             mesh,
             starts,
             muzzles,
+            repair_mount: None,
             mounts: mounts.try_into().map_err(|_| invalid("weapon count"))?,
         })
     }
@@ -1055,7 +1167,9 @@ impl Inventory {
             .ok_or_else(|| invalid("missing repair pack"))?;
         let bytes = self.asset(&format!("shapes/{}", r.file))?;
         let model = Model::read(bytes)?;
+        let grip = armour::attachment(bytes, &model.nodes, "Mountpoint")?;
         let muzzle = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?.offset;
+        arsenal.repair_mount = Some((grip, muzzle));
         if mesh.names.len() != 69
             || model.names.len() != 1
             || model.loader.len() != model.nodes.len() * 34
@@ -1098,6 +1212,113 @@ impl Inventory {
         let [width, count, repeat, freq] = r.beam;
         Ok([x, y, z, r.range, width, count, repeat, freq])
     }
+    pub fn append_stations(
+        &self,
+        mesh: &mut Mesh,
+        t: &crate::Terrain,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<()> {
+        let file = &settings
+            .station
+            .as_ref()
+            .ok_or_else(|| invalid("missing inventory station"))?
+            .file;
+        let mut stations = t.stations.clone();
+        if stations.len() > 8191 {
+            return Err(invalid("station index limit"));
+        }
+        for s in &mut stations {
+            if s.scale != [1.; 3] {
+                return Err(invalid("unsupported station scale"));
+            }
+            s.file.clone_from(file);
+        }
+        let start = mesh.vertices.len();
+        self.append_variant(mesh, &stations, Variant::InventoryStation)?;
+        if stations.is_empty() {
+            return Ok(());
+        }
+        let list = std::str::from_utf8(self.asset("textures/skins/blue_blink0.ifl")?)
+            .map_err(|_| invalid("station indicator list"))?;
+        for line in list.lines().filter(|s| !s.trim().is_empty()) {
+            let mut fields = line.split_whitespace();
+            let file = fields.next().unwrap().to_ascii_lowercase();
+            let duration = fields
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or_else(|| invalid("station light duration"))?;
+            if fields.next().is_some()
+                || !(1..=255).contains(&duration)
+                || mesh.station_lights.len() + duration > 4096
+                || !file.starts_with("blue_blink")
+                || file.contains('/')
+                || !file.ends_with(".png")
+            {
+                return Err(invalid("invalid station indicator frame"));
+            }
+            let name = format!("skins/{}", file.trim_end_matches(".png"));
+            let slot = if let Some(i) = mesh.names.iter().position(|s| s == &name) {
+                i
+            } else {
+                let start = mesh.tiles.len();
+                mesh.tiles.resize(start + 256 * 256 * 4, 0);
+                self.decode_texture(&format!("textures/{name}.png"), &mut mesh.tiles[start..])?;
+                mesh.names.push(name);
+                mesh.names.len() - 1
+            };
+            let layer = u8::try_from(slot).map_err(|_| invalid("station texture limit"))?;
+            mesh.station_lights
+                .extend(std::iter::repeat_n(layer, duration));
+        }
+        if mesh.station_lights.is_empty() {
+            return Err(invalid("missing station indicator frames"));
+        }
+        let fx = settings
+            .station
+            .as_ref()
+            .and_then(|s| s.effect.as_ref())
+            .ok_or_else(|| invalid("missing station effect"))?;
+        let track = mesh
+            .station_track
+            .as_mut()
+            .ok_or_else(|| invalid("missing station motion"))?;
+        for (node, slot) in fx.nodes.iter().zip(&mut track.fx) {
+            *slot = track
+                .attachments
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(node))
+                .ok_or_else(|| invalid("missing station FX node"))?
+                .1;
+        }
+        if mesh.names.len() >= 256 {
+            return Err(invalid("station FX texture limit"));
+        }
+        track.light_layer = mesh.names.len() as f32;
+        mesh.names.push(fx.texture.clone());
+        let offset = mesh.tiles.len();
+        mesh.tiles.resize(offset + 256 * 256 * 4, 0);
+        self.decode_texture(
+            &format!("textures/{}.png", fx.texture),
+            &mut mesh.tiles[offset..],
+        )?;
+        // Every instance uses the same first detail. Encode the power bank
+        // on the two blue indicators in the unused cutout slot.
+        let stride = (mesh.vertices.len() - start) / stations.len();
+        if stride == 0 {
+            return Err(invalid("empty inventory station"));
+        }
+        for (vertices, &sources) in mesh.vertices[start..]
+            .chunks_exact_mut(stride)
+            .zip(&t.station_sources)
+        {
+            for v in vertices {
+                if mesh.names[v[3] as usize] == "skins/blue_blink0" {
+                    v[7] -= 1024. + sources as f32;
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn append_generators(
         &self,
         mesh: &mut Mesh,
@@ -1115,7 +1336,15 @@ impl Inventory {
                 let marks = mesh.generator_marks.len();
                 let lights = mesh.power_lights.len();
                 let start = mesh.vertices.len();
-                self.append_variant(mesh, [&shape], wreck)?;
+                self.append_variant(
+                    mesh,
+                    [&shape],
+                    if wreck {
+                        Variant::GeneratorWreck
+                    } else {
+                        Variant::Standard
+                    },
+                )?;
                 let bit = (1u32 << i) as f32;
                 for v in mesh.vertices[start..]
                     .iter_mut()

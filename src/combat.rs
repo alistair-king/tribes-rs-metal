@@ -1,8 +1,15 @@
 // Offline weapons. Native integration, spread and blast falloff are provisional.
+pub(crate) mod sensors;
 use crate::{
     collision::{World, UP, V},
-    settings::{Blast, Settings},
+    settings::{Blast, SensorKind, Settings},
 };
+
+#[derive(Default)]
+pub(crate) struct Detection {
+    pub detected: bool,
+    pub ping: bool,
+}
 
 pub const FIRE: u32 = 1;
 pub const RELOAD: u32 = 2;
@@ -154,6 +161,8 @@ pub struct SpatialAudio {
     pub report_pan: [f32; 3],
     pub generator_gain: f32,
     pub generator_pan: f32,
+    pub sensor_gain: f32,
+    pub sensor_pan: f32,
 }
 
 pub(crate) fn stereo_pan(offset: V, right: V) -> f32 {
@@ -163,6 +172,25 @@ pub(crate) fn stereo_pan(offset: V, right: V) -> f32 {
 }
 
 pub(crate) struct Combat {
+    // Station orders survive dropping the physical pack or picking up another.
+    pub energy: f32,
+    // None is off. Zero means concealed. A positive timer temporarily reveals the player.
+    pub cloak: Option<u32>,
+    pub jamming: bool,
+    pub sensor_charges: u32,
+    pub sensors: [Vec<sensors::Sensor>; 2],
+    pub deployed_network: bool,
+    sensor_gain: f32,
+    sensor_origin: Option<V>,
+    pub shield_active: bool,
+    pub shield_flash: f32,
+    pub active_repair: bool,
+    pub queued_repair: bool,
+    pub worn_pack: Option<crate::settings::Pack>,
+    pub active_loadout: usize,
+    pub field_order: bool,
+    pub queued_loadout: usize,
+    pub(crate) player_profile: usize,
     pub generators: crate::generator::Bank,
     pub fragments: crate::debris::Fragments,
     pub casings: crate::casing::Casings,
@@ -183,7 +211,7 @@ pub(crate) struct Combat {
     report_positions: [Option<V>; 3],
     shots: [Option<Shot>; 32],
     gunners: [Option<Gunner>; crate::targets::LIMIT],
-    ammo: [u32; 4],
+    pub(crate) ammo: [u32; 4],
     image: crate::image_state::Cursor,
     pending: Option<Weapon>,
     seed: u32,
@@ -202,8 +230,26 @@ impl Default for Combat {
 impl Combat {
     pub fn new(water: Water, settings: Settings) -> Self {
         let ammo = settings.tuning.guns.map(|gun| gun.ammo);
+        let practice_repair = settings.repair.is_some();
         Self {
             water,
+            energy: settings.tuning.armour.capacity,
+            cloak: None,
+            jamming: false,
+            sensor_charges: 0,
+            sensors: Default::default(),
+            deployed_network: false,
+            sensor_gain: 0.,
+            sensor_origin: None,
+            shield_active: false,
+            shield_flash: 0.,
+            active_repair: practice_repair,
+            queued_repair: practice_repair,
+            worn_pack: practice_repair.then_some(crate::settings::Pack::Repair),
+            active_loadout: 0,
+            field_order: false,
+            queued_loadout: 0,
+            player_profile: 0,
             generators: Default::default(),
             range: Default::default(),
             fragments: Default::default(),
@@ -278,6 +324,8 @@ impl Combat {
         audio.report_pan = self.report_positions.map(pan);
         audio.generator_gain = self.generators.gain;
         audio.generator_pan = pan(self.generators.origin);
+        audio.sensor_gain = self.sensor_gain;
+        audio.sensor_pan = pan(self.sensor_origin);
         audio
     }
 
@@ -300,6 +348,7 @@ impl Combat {
     pub fn launcher_poses(
         &self,
         animation: &crate::shape::launcher::Tracks,
+        player_mounted: bool,
     ) -> [crate::shape::launcher::Pose; 13] {
         let mut out = [crate::shape::launcher::REST; 13];
         let graph = &self.settings.graphs[Weapon::Grenade as usize];
@@ -314,7 +363,7 @@ impl Combat {
             Weapon::Chain => animation.chain.sample(image.spin_time, mounted),
             _ => crate::shape::launcher::REST,
         };
-        out[0] = pose(self.status.weapon, self.image, false);
+        out[0] = pose(self.status.weapon, self.image, player_mounted);
         for (dst, id) in out[1..].iter_mut().zip(self.range.live_ids()) {
             let Some((kind, _, _)) = self.range.shooter(id) else {
                 continue;
@@ -331,18 +380,90 @@ impl Combat {
         }
         out
     }
+    pub fn carries(&self, weapon: Weapon) -> bool {
+        self.active_orders()
+            .get(self.active_loadout)
+            .is_none_or(|kit| kit.ammo[weapon as usize] != 0)
+    }
+    pub fn active_orders(&self) -> &[crate::settings::Loadout] {
+        if self.field_order {
+            &self.settings.field_orders[self.player_profile]
+        } else {
+            &self.settings.loadouts
+        }
+    }
+    pub fn resupply(&mut self) {
+        self.supply(false)
+    }
+    pub fn supply(&mut self, field: bool) {
+        let orders: &[_] = if field {
+            &self.settings.field_orders[self.player_profile]
+        } else {
+            &self.settings.loadouts
+        };
+        if let Some(kit) = orders.get(self.queued_loadout) {
+            self.field_order = field;
+            self.active_repair = self.queued_repair && kit.allows_repair;
+            self.worn_pack = if self.active_repair {
+                Some(crate::settings::Pack::Repair)
+            } else {
+                kit.pack.filter(|p| {
+                    !field || *p != crate::settings::Pack::Inventory || self.worn_pack == Some(*p)
+                })
+            };
+            self.shield_active = false;
+            self.jamming = false;
+            self.cloak = None;
+            self.sensor_charges = self
+                .worn_pack
+                .and_then(|p| p.sensor())
+                .and_then(|kind| self.settings.sensor_packs[kind as usize].as_ref())
+                .map_or(0, |p| p.charges);
+            self.ammo = if self.active_repair {
+                kit.base_ammo
+            } else {
+                kit.ammo
+            };
+            if self.active_loadout != self.queued_loadout
+                || self.player_profile != kit.profile
+                || self.ammo[self.status.weapon as usize] == 0
+            {
+                let fraction = self.status.health / self.settings.tuning.armour.health;
+                self.settings.tuning.armour = kit.armour;
+                self.status.health = kit.armour.health * fraction;
+                self.player_profile = kit.profile;
+                self.active_loadout = self.queued_loadout;
+                self.pending = None;
+                if self.ammo[self.status.weapon as usize] == 0 {
+                    if self.image.spin > 0. {
+                        self.status.events |= SPIN_DOWN;
+                    }
+                    self.status.weapon = kit.first;
+                    self.status.cooldown = 0.;
+                    self.image = self.settings.graphs[kit.first as usize].start(false);
+                }
+            }
+        } else {
+            self.ammo = self.settings.tuning.guns.map(|gun| gun.ammo);
+        }
+        self.status.ammo = self.ammo[self.status.weapon as usize];
+    }
     pub fn input(&mut self, fire: bool) {
         self.status.events = 0;
         self.impact_gain.fill(0.);
         self.generators.gain = 0.;
+        self.sensor_gain = 0.;
         self.range.shot_volume = [0.; 3];
         self.hold(fire);
+    }
+    pub fn release_trigger(&mut self) {
+        self.trigger = false;
     }
     pub fn hold(&mut self, fire: bool) {
         self.trigger |= fire;
     }
     pub fn select(&mut self, weapon: Weapon) {
-        if self.status.health <= 0. {
+        if !self.carries(weapon) || self.status.health <= 0. {
             return;
         }
         self.pending = (weapon != self.status.weapon).then_some(weapon);
@@ -364,15 +485,70 @@ impl Combat {
         self.status.cooldown = 0.;
         self.image = self.settings.graphs[weapon as usize].start(false);
     }
+    pub fn drain_pack(&mut self, dt: f32) {
+        if self.jamming {
+            if let Some(config) = &self.settings.jammer {
+                self.energy = (self.energy - config.active.drain * dt).max(0.);
+                self.jamming = self.energy >= config.active.minimum;
+            }
+        }
+        if self.cloak.is_some() {
+            if let Some(config) = &self.settings.cloak {
+                self.energy = (self.energy - config.active.drain * dt).max(0.);
+                if self.energy < config.active.minimum {
+                    self.cloak = None;
+                }
+            }
+        }
+        if self.shield_active {
+            if let Some(config) = &self.settings.shield {
+                self.energy = (self.energy - config.drain * dt).max(0.);
+                self.shield_active = self.energy >= config.minimum;
+            }
+        }
+    }
+    fn scaled_damage(&mut self, amount: f32, scale: f32, source: usize) {
+        if self.status.health <= 0. || amount <= 0. {
+            return;
+        }
+        let mut remaining = amount;
+        if self.shield_active {
+            if let Some(config) = &self.settings.shield {
+                if let Some((energy, damage, flash)) =
+                    config.hit(self.player_profile, source, self.energy, amount)
+                {
+                    self.energy = energy;
+                    remaining = damage;
+                    self.shield_active = energy >= config.minimum;
+                    if flash {
+                        self.shield_flash = 1.;
+                    }
+                }
+            }
+        }
+        self.apply_damage(remaining * scale);
+    }
     pub fn damage(&mut self, amount: f32) {
+        self.scaled_damage(amount, 1., crate::settings::shield::IMPACT)
+    }
+    fn apply_damage(&mut self, amount: f32) {
         let s = &mut self.status;
         if s.health <= 0. {
             return;
         }
         s.health = (s.health - amount).max(0.);
         if s.health == 0. {
+            self.shield_active = false;
+            self.jamming = false;
+            self.cloak = None;
             s.respawn = 2.5;
             s.events |= DEATH;
+        } else if self.cloak == Some(0) {
+            if let Some(config) = &self.settings.cloak {
+                if amount > config.damage_threshold {
+                    self.cloak = Some(config.reveal_ms);
+                }
+            }
         }
     }
     fn fire(&mut self, dt: f32, eye: V, velocity: V, aim: V) {
@@ -411,10 +587,15 @@ impl Combat {
             seed: self.seed,
             time_ms: self.time_ms,
             previous: self.previous(self.last_shot, None),
+            cloaked: self.cloak == Some(0),
+            energy: self.energy,
         };
         let Some((slot, shot)) = self.launch(None, weapon, velocity, input) else {
             return false;
         };
+        if let Some(delay) = shot.reveal_ms {
+            self.cloak = Some(delay);
+        }
         self.last_shot = Some(slot);
         self.light_start[i] = shot.light_start;
         self.seed = shot.seed;
@@ -515,10 +696,59 @@ impl Combat {
         self.gunners.fill(None);
     }
 
-    fn return_fire(&mut self, dt: f32, world: &World, center: V, eye: V) {
+    // Field range is measured from the carrier to a friendly recipient,
+    // never to the enemy sensor. The wearer always has line of sight to self.
+    fn jams(&self, world: &World, carrier: V, recipient: V, same_group: bool) -> bool {
+        if !self.jamming || !same_group {
+            return false;
+        }
+        let delta = recipient - carrier;
+        let distance = delta.length();
+        self.settings.jammer.as_ref().is_some_and(|cfg| {
+            distance <= cfg.radius && (distance == 0. || world.cast(carrier, delta).is_none())
+        })
+    }
+
+    pub(crate) fn sensor_contact(
+        &self,
+        world: &World,
+        point: V,
+        speed: f32,
+        cloaked: bool,
+        jammed: bool,
+    ) -> Detection {
+        let mut result = Detection::default();
+        for (positions, pack) in self.sensors.iter().zip(&self.settings.sensor_packs) {
+            let Some(pack) = pack else { continue };
+            if positions.iter().any(|s| {
+                if !s.enabled() {
+                    return false;
+                }
+                // Lift the ray off the mounting face to avoid self-intersection.
+                let origin = s.point + s.normal * 0.1;
+                let delta = point - origin;
+                pack.detector
+                    .detects(delta.length(), speed, cloaked, jammed)
+                    && world.cast(origin, delta).is_none()
+            }) {
+                result.detected = true;
+                result.ping |= pack.detector.pings;
+            }
+        }
+        result
+    }
+
+    fn return_fire(&mut self, dt: f32, world: &World, center: V, eye: V, speed: f32) {
         if !self.range.armed || self.status.health <= 0. {
             return;
         }
+        let jammed = self.jams(world, center, center, true);
+        // Ctrl-J temporarily assigns the deployed network to the practice
+        // gunners. Without deployments keep the original per-gunner test.
+        let remote = (self.range.motion_sensors && self.deployed_network).then(|| {
+            self.sensor_contact(world, center, speed, self.cloak == Some(0), jammed)
+                .detected
+        });
         for i in 0..self.gunners.len() {
             let Some((kind, origin, velocity)) = self.range.shooter(i) else {
                 continue;
@@ -540,7 +770,22 @@ impl Combat {
             let anchor = origin;
             let offset = center - anchor;
             let distance = offset.length();
-            let mut visible = distance > 0.01
+            // A practice gunner uses PlayerSensor unless explicitly given a
+            // motion sensor. Both still require a clear shot below.
+            let detected = remote.unwrap_or_else(|| {
+                let detector = if self.range.motion_sensors {
+                    self.settings.sensor_packs[SensorKind::Motion as usize]
+                        .as_ref()
+                        .map(|p| &p.detector)
+                } else {
+                    self.settings.jammer.as_ref().map(|cfg| &cfg.player)
+                };
+                detector.map_or(self.cloak != Some(0), |sensor| {
+                    sensor.detects(distance, speed, self.cloak == Some(0), jammed)
+                })
+            });
+            let mut visible = detected
+                && distance > 0.01
                 && distance <= 180.
                 && self
                     .range
@@ -609,6 +854,8 @@ impl Combat {
                     seed: g.seed,
                     time_ms: self.time_ms,
                     previous: self.previous(g.last_shot, Some(i)),
+                    cloaked: false,
+                    energy: 0.,
                 };
                 let Some((slot, shot)) = self.launch(Some(i), weapon, velocity, input) else {
                     continue;
@@ -678,7 +925,12 @@ impl Combat {
     }
 
     pub fn tick(&mut self, dt: f32, world: &World, eye: V, velocity: &mut V, aim: V) {
-        self.time_ms = self.time_ms.wrapping_add((dt * 1000.).round() as u32);
+        let elapsed = (dt * 1000.).round() as u32;
+        self.time_ms = self.time_ms.wrapping_add(elapsed);
+        self.advance_sensors(elapsed);
+        if let Some(ms) = &mut self.cloak {
+            *ms = ms.saturating_sub(elapsed);
+        }
         if let Some(c) = &self.settings.casing {
             self.casings
                 .tick(c, world, self.settings.tuning.gravity, dt);
@@ -712,9 +964,9 @@ impl Combat {
         self.generators.tick(self.settings.generator.as_ref(), dt);
         self.range.tick(world, dt);
         self.fire(dt, eye, *velocity, aim);
-        let half = self.settings.damage.profiles[0].size * 0.5;
+        let half = self.settings.damage.profiles[self.player_profile].size * 0.5;
         let center = eye + UP * (half.2 - crate::movement::EYE);
-        self.return_fire(dt, world, center, eye);
+        self.return_fire(dt, world, center, eye, velocity.length());
         self.range.finish_tracking(dt, self.time_ms as f32 * 0.001);
         for effect in &mut self.status.effects[32..] {
             effect[3] = (effect[3] + dt).min(0.);
@@ -734,7 +986,7 @@ impl Combat {
             }
             let mut delta = d.velocity * dt.min(d.life);
             let player = d.owner.map(|_| (center, half));
-            let mut solid = self.range.sweep(world, d.position, delta, d.owner, player);
+            let mut solid = self.sweep(world, d.position, delta, d.owner, player);
             let water = self.water.crossing(d.position, delta).filter(|q| {
                 solid.as_ref().is_none_or(|hit| {
                     (*q - d.position).length() < (hit.point - d.position).length()
@@ -762,7 +1014,7 @@ impl Combat {
                     delta = (d.position + delta - q) * ratio;
                     d.velocity = d.velocity * ratio;
                     d.position = q;
-                    solid = self.range.sweep(world, q, delta, d.owner, player);
+                    solid = self.sweep(world, q, delta, d.owner, player);
                 }
             }
             d.life -= dt;
@@ -781,7 +1033,7 @@ impl Combat {
                 let (point, n) = (hit.point, hit.normal);
                 impact_normal = n;
                 // Start the coverage ray on the incoming side of a wall.
-                if hit.target.is_none() && !hit.player {
+                if hit.target.is_none() && hit.sensor.is_none() && !hit.player {
                     cover_offset = n * 0.01;
                 }
                 if d.weapon == Weapon::Chain {
@@ -791,8 +1043,11 @@ impl Combat {
                             config,
                             point,
                             n,
-                            hit.target.is_none() && !hit.player,
+                            hit.target.is_none() && hit.sensor.is_none() && !hit.player,
                         );
+                    }
+                    if let Some((k, i)) = hit.sensor {
+                        self.sensors[k][i].hit(d.weapon as usize, self.settings.damage.bullet);
                     }
                     if hit.generator != 0 {
                         self.generators.hit(
@@ -806,8 +1061,11 @@ impl Combat {
                         self.range.bullet(&self.settings.damage, index);
                     } else if hit.player {
                         let damage = &self.settings.damage;
-                        self.damage(
-                            damage.bullet * damage.profiles[0].scale[Weapon::Chain as usize],
+                        let i = Weapon::Chain as usize;
+                        self.scaled_damage(
+                            damage.bullet,
+                            damage.profiles[self.player_profile].scale[i],
+                            i,
                         );
                     }
                 }
@@ -923,6 +1181,13 @@ impl Combat {
                     self.settings.tuning.grenade
                 }
             };
+            self.blast_sensors(
+                world,
+                d.position + cover_offset,
+                blast,
+                d.weapon as usize,
+                0,
+            );
             self.generators.blast(
                 world,
                 &self.settings,
@@ -949,15 +1214,19 @@ impl Combat {
             // Preserve the existing self-damage and disc-jump response.
             let amount = if d.owner.is_some() {
                 let rules = &self.settings.damage;
-                rules
-                    .blast_amount(world, d.position + cover_offset, center, half, blast)
-                    .map(|base| base * rules.profiles[0].scale[d.weapon as usize])
+                rules.blast_amount(world, d.position + cover_offset, center, half, blast)
             } else {
                 (strength > 0. && world.cast(d.position + away * 0.01, away * 0.98).is_none())
                     .then_some(damage * strength)
             };
             if let Some(amount) = amount {
-                self.damage(amount);
+                let i = d.weapon as usize;
+                let scale = if d.owner.is_some() {
+                    self.settings.damage.profiles[self.player_profile].scale[i]
+                } else {
+                    1.
+                };
+                self.scaled_damage(amount, scale, i);
                 *velocity = *velocity
                     + away
                         * (strength * kick / self.settings.tuning.armour.mass / distance.max(0.01));
@@ -971,9 +1240,13 @@ impl Combat {
                 }
             }
         }
+        self.sensor_explosions(eye);
     }
 
     fn generator_explosion(&mut self, world: &World, bit: u8, point: V, eye: V, velocity: &mut V) {
+        if let Some(g) = &self.settings.generator {
+            self.blast_sensors(world, point, g.blast, 4, bit);
+        }
         let Some(g) = &self.settings.generator else {
             return;
         };
@@ -1008,7 +1281,7 @@ impl Combat {
         ];
         let rules = &self.settings.damage;
         self.range.generator_blast(world, rules, point, blast, bit);
-        let profile = &rules.profiles[0];
+        let profile = &rules.profiles[self.player_profile];
         let half = profile.size * 0.5;
         let center = eye + UP * (half.2 - crate::movement::EYE);
         if let Some(base) = rules.blast_except(world, point, (center, half), blast, bit) {
@@ -1020,7 +1293,7 @@ impl Combat {
                     * (strength * blast.kick
                         / self.settings.tuning.armour.mass
                         / distance.max(0.01));
-            self.damage(base * profile.explosion);
+            self.scaled_damage(base, profile.explosion, crate::settings::shield::EXPLOSION);
         }
     }
 }
@@ -1029,6 +1302,35 @@ impl Combat {
 mod tests {
     use super::*;
     const DT: f32 = 0.008;
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn scripted_shield_absorbs_before_armour_scaling() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let mut c = Combat::new(Water::default(), settings);
+        c.queued_loadout = 3;
+        c.queued_repair = false;
+        c.resupply();
+        for profile in 0..3 {
+            c.player_profile = profile;
+            for source in 0..6 {
+                c.energy = 45.;
+                c.shield_active = true;
+                c.status.health = 1.;
+                c.scaled_damage(0.4, 0.5, source);
+                assert_eq!(c.status.health, 1.);
+                assert!((c.energy - 15.).abs() < 0.001);
+                assert!(c.shield_active);
+                c.scaled_damage(0.4, 0.5, source);
+                assert_eq!(c.energy, 0.);
+                assert!(!c.shield_active);
+                assert!((c.status.health - 0.9).abs() < 0.001);
+                c.scaled_damage(0.4, 0.5, source);
+                assert!((c.status.health - 0.7).abs() < 0.001);
+            }
+        }
+    }
+
     #[test]
     fn pan_tracks_the_camera_right_axis_and_softens_near_the_listener() {
         let right = V(1., 0., 0.);
@@ -1976,23 +2278,34 @@ mod target_tests {
         let anim = inv.arsenal().unwrap().animation;
         let (mut disc, world) = practice(settings.clone(), &[], 0.);
         advance(&mut disc, &world, 8);
-        let ready = disc.launcher_poses(&anim)[0];
+        let ready = disc.launcher_poses(&anim, false)[0];
         assert!(ready[0][2].abs() > 0.3);
+        let mounted = disc.launcher_poses(&anim, true)[0];
+        let state = disc.settings.graphs[Weapon::Disc as usize].sequence(disc.image);
+        assert_eq!(
+            mounted[0],
+            anim.disc.sample(state, disc.image.loop_time, true)[0]
+        );
+        assert_ne!(mounted[0], ready[0]);
+        assert_eq!(mounted[1], ready[1]);
         disc.input(true);
         advance(&mut disc, &world, 1);
-        assert_eq!(disc.launcher_poses(&anim)[0][0][7], -1.);
+        assert_eq!(disc.launcher_poses(&anim, false)[0][0][7], -1.);
         advance(&mut disc, &world, 187);
-        let reload = disc.launcher_poses(&anim)[0];
+        let reload = disc.launcher_poses(&anim, false)[0];
         assert_eq!(reload[0][7], 0.);
+        let mounted_reload = disc.launcher_poses(&anim, true)[0];
+        assert_ne!(mounted_reload[0], reload[0]);
+        assert_eq!(mounted_reload[0][7], 0.);
         assert!((reload[0][2].abs() - 0.707).abs() < 0.02);
         advance(&mut disc, &world, 32);
-        assert!(disc.launcher_poses(&anim)[0][0][2].abs() < 0.1);
+        assert!(disc.launcher_poses(&anim, false)[0][0][2].abs() < 0.1);
         disc.ammo[0] = 1;
         disc.status.ammo = 1;
         disc.input(true);
         advance(&mut disc, &world, 240);
         assert_eq!(disc.status.ammo, 0);
-        assert_eq!(disc.launcher_poses(&anim)[0][0][7], -1.);
+        assert_eq!(disc.launcher_poses(&anim, false)[0][0][7], -1.);
         let (mut chain, world) = practice(settings.clone(), &[1], 60.);
         chain.select(Weapon::Chain);
         chain.toggle_return_fire();
@@ -2000,40 +2313,40 @@ mod target_tests {
             chain.input(true);
             advance(&mut chain, &world, 1);
         }
-        let turning = chain.launcher_poses(&anim);
+        let turning = chain.launcher_poses(&anim, false);
         assert!(turning[0][0][1].abs() > 0.01);
         assert!(turning[1][0][1].abs() > 0.01);
         assert_eq!(turning[2], REST);
         let (mut c, w) = practice(settings, &[0, 2], 60.);
         c.select(Weapon::Grenade);
         advance(&mut c, &w, 70);
-        let idle = c.launcher_poses(&anim);
+        let idle = c.launcher_poses(&anim, false);
         assert_eq!(idle[0], REST);
         assert_ne!(idle[1], REST);
         assert_eq!(idle[2], REST);
         c.input(true);
         advance(&mut c, &w, 6);
-        let fire = c.launcher_poses(&anim);
+        let fire = c.launcher_poses(&anim, false);
         assert!(fire[0][1][5] < -0.09);
         assert_eq!(fire[2], REST);
         assert_eq!(c.status.ammo, 9);
         advance(&mut c, &w, 75);
-        let reload = c.launcher_poses(&anim);
+        let reload = c.launcher_poses(&anim, false);
         assert!((reload[0][2][7] - 7.).abs() < 0.3);
         assert_eq!(c.status.ammo, 9);
         advance(&mut c, &w, 40);
-        assert_eq!(c.launcher_poses(&anim)[0], REST);
+        assert_eq!(c.launcher_poses(&anim, false)[0], REST);
         c.toggle_return_fire();
         advance(&mut c, &w, 68);
-        let poses = c.launcher_poses(&anim);
+        let poses = c.launcher_poses(&anim, false);
         assert_eq!(poses[1][0][7], -1.);
         assert!(poses[2][1][5] < -0.08);
         for _ in 0..12 {
             c.range.bullet(&c.settings.damage, 0);
         }
-        assert_eq!(c.launcher_poses(&anim)[1], poses[2]);
+        assert_eq!(c.launcher_poses(&anim, false)[1], poses[2]);
         c.toggle_return_fire();
-        assert_eq!(c.launcher_poses(&anim)[1], REST);
+        assert_eq!(c.launcher_poses(&anim, false)[1], REST);
     }
 
     #[test]
@@ -2050,6 +2363,135 @@ mod target_tests {
             .iter()
             .flatten()
             .any(|s| s.weapon == Weapon::Grenade));
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn deployed_sensors_use_their_own_sightline_and_range() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let cfg = settings.sensor_packs[SensorKind::Motion as usize]
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (cfg.charges, cfg.limit, cfg.reach, cfg.clearance),
+            (2, 15, 5., 0.5)
+        );
+        let hull = cfg.hull;
+        let (mut c, mut w) = practice(settings, &[0], 75.);
+        c.deployed_network = true;
+        c.sensors[SensorKind::Motion as usize].push(sensors::Sensor::new(V(10., 0., 0.), UP, hull));
+        assert!(c.sensor_contact(&w, UP, 3., true, false).detected);
+        assert!(!c.sensor_contact(&w, UP, 3., false, true).detected);
+        assert!(!c.sensor_contact(&w, UP, 0., false, false).detected);
+        assert!(
+            !c.sensor_contact(&w, V(0., 75., 1.), 3., false, false)
+                .detected
+        );
+        w.insert(V(5., -3., 0.), V(5., 3., 0.), V(5., 0., 5.));
+        assert!(!c.sensor_contact(&w, UP, 3., false, false).detected);
+        c.range.motion_sensors = true;
+        c.toggle_return_fire();
+        let ammo = c.settings.damage.profiles[0].ammo;
+        for _ in 0..200 {
+            c.tick(0.008, &w, UP * crate::movement::EYE, &mut V(3., 0., 0.), UP);
+        }
+        assert_eq!(c.gunners[0].unwrap().ammo, ammo);
+        c.sensors[SensorKind::Motion as usize].push(sensors::Sensor::new(
+            V(-10., 0., 0.),
+            UP,
+            hull,
+        ));
+        for _ in 0..200 {
+            c.tick(0.008, &w, UP * crate::movement::EYE, &mut V(3., 0., 0.), UP);
+        }
+        assert!(c.gunners[0].unwrap().ammo < ammo);
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn jammer_blocks_tracking_and_motion_detects_moving_cloaked_players() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let (mut c, mut w) = practice(settings, &[0], 45.);
+        let cfg = &c.settings.sensor_packs[SensorKind::Motion as usize]
+            .as_ref()
+            .unwrap()
+            .detector;
+        assert!(cfg.detects(60., 2., true, false));
+        assert!(!cfg.detects(60.01, 3., false, false));
+        assert!(!cfg.detects(40., 1.99, false, false));
+        assert!(!cfg.detects(40., 3., false, true));
+        let ammo = c.settings.damage.profiles[0].ammo;
+        c.toggle_return_fire();
+        c.jamming = true;
+        advance(&mut c, &w, 300);
+        assert_eq!(c.gunners[0].unwrap().ammo, ammo);
+        c.jamming = false;
+        c.cloak = Some(0);
+        c.range.motion_sensors = true;
+        advance(&mut c, &w, 200);
+        assert_eq!(c.gunners[0].unwrap().ammo, ammo);
+        for _ in 0..150 {
+            c.tick(0.008, &w, UP * crate::movement::EYE, &mut V(3., 0., 0.), UP);
+            if c.gunners[0].unwrap().ammo < ammo {
+                break;
+            }
+        }
+        assert_eq!(c.gunners[0].unwrap().ammo, ammo - 1);
+        c.cloak = None;
+        c.jamming = true;
+        advance(&mut c, &w, 100);
+        assert!(c.status.health < 0.66);
+        let from = UP;
+        let to = V(30., 0., 1.);
+        assert!(c.jams(&w, from, to, true));
+        assert!(!c.jams(&w, from, to, false));
+        assert!(!c.jams(&w, from, V(30.01, 0., 1.), true));
+        w.insert(V(10., -5., 0.), V(10., 5., 0.), V(10., 0., 4.));
+        assert!(!c.jams(&w, from, to, true));
+    }
+
+    #[test]
+    fn cloak_breaks_target_lock_but_does_not_remove_incoming_shots() {
+        let (mut c, w) = practice(crate::settings::baseline(), &[0], 60.);
+        c.toggle_return_fire();
+        c.cloak = Some(0);
+        advance(&mut c, &w, 300);
+        assert_eq!(c.gunners[0].unwrap().ammo, 10);
+        assert!(c.shots.iter().all(Option::is_none));
+        c.cloak = Some(500);
+        for _ in 0..62 {
+            advance(&mut c, &w, 1);
+            if c.shots.iter().any(Option::is_some) {
+                break;
+            }
+        }
+        assert!(c.shots.iter().flatten().any(|s| s.owner == Some(0)));
+        c.cloak = Some(0);
+        advance(&mut c, &w, 100);
+        assert!(c.status.health < 0.66);
+        assert_eq!(c.gunners[0].unwrap().ammo, 9);
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn damage_reveal_only_on_surviving_hits_above_the_script_threshold() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let (mut c, w) = practice(settings, &[], 0.);
+        c.cloak = Some(0);
+        c.damage(0.1);
+        assert_eq!(c.cloak, Some(0));
+        c.damage(0.11);
+        assert_eq!(c.cloak, Some(500));
+        advance(&mut c, &w, 62);
+        assert_eq!(c.cloak, Some(4));
+        c.damage(0.11);
+        advance(&mut c, &w, 1);
+        assert_eq!(c.cloak, Some(0));
+        c.damage(1.);
+        assert_eq!(c.cloak, None);
     }
 
     #[test]

@@ -93,6 +93,13 @@ impl<'a> Parser<'a> {
                     name.push('.');
                     name.push_str(&self.name()?);
                 }
+                // Preserve a single symbolic subscript for the host binding.
+                if self.eat("[") {
+                    name.push('[');
+                    name.push_str(&self.name()?);
+                    self.expect("]")?;
+                    name.push(']');
+                }
                 if self.eat("(") {
                     let mut args = Vec::new();
                     if !self.eat(")") {
@@ -117,6 +124,8 @@ impl<'a> Parser<'a> {
                 ["&", "&", ..] => ("&&", 1, 2),
                 ["!", "$", "=", ..] => ("!$=", 2, 3),
                 ["$", "=", ..] => ("$=", 2, 2),
+                ["<", "=", ..] => ("<=", 3, 2),
+                ["-", "=", ..] => break,
                 ["<", ..] => ("<", 3, 1),
                 [">", ..] => (">", 3, 1),
                 ["@", ..] => ("@", 4, 1),
@@ -169,7 +178,17 @@ impl<'a> Parser<'a> {
                 }
             } else {
                 let e = self.expr(0, 0)?;
-                let stmt = if self.eat("=") {
+                let stmt = if self.eat("-") {
+                    self.expect("=")?;
+                    let Expr::Name(key) = e else {
+                        return Err("invalid subtraction target".into());
+                    };
+                    let rhs = self.expr(0, 0)?;
+                    Statement::Assign(
+                        key.clone(),
+                        Expr::Binary("-", Box::new(Expr::Name(key)), Box::new(rhs)),
+                    )
+                } else if self.eat("=") {
                     let Expr::Name(key) = e else {
                         return Err("invalid assignment target".into());
                     };

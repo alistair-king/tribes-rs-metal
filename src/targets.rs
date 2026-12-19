@@ -281,7 +281,7 @@ impl Target {
     }
 }
 // Clip the entire movement segment against the three axis slabs.
-fn intersect(center: V, half: V, origin: V, delta: V) -> Option<(f32, V)> {
+pub(crate) fn intersect(center: V, half: V, origin: V, delta: V) -> Option<(f32, V)> {
     let p = origin - center;
     let mut enter = 0f32;
     let mut leave = 1f32;
@@ -323,6 +323,7 @@ pub struct TargetFrame {
     pub last_health: f32,
     pub mode: u32,
     pub return_fire: u32,
+    pub motion_sensors: u32,
     pub shot_volume: [f32; 3],
     pub travel: [f32; LIMIT],
     pub poses: [crate::TargetPose; LIMIT],
@@ -335,11 +336,13 @@ pub(crate) struct Range {
     last: Option<(usize, f32)>,
     mode: u32,
     pub armed: bool,
+    pub motion_sensors: bool,
     pub rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
     pub shot_volume: [f32; 3],
 }
 
 pub(crate) struct Contact {
+    pub sensor: Option<(usize, usize)>,
     pub generator: u8,
     pub point: V,
     pub normal: V,
@@ -407,6 +410,7 @@ impl Range {
             placed: self.targets.len() as u32,
             mode: self.mode,
             return_fire: self.armed as u32,
+            motion_sensors: self.motion_sensors.into(),
             shot_volume: self.shot_volume,
             travel: [-1.; LIMIT],
             ..Default::default()
@@ -573,6 +577,7 @@ impl Range {
         let mut hit = world
             .cast_tagged(origin, delta)
             .map(|(point, normal, generator)| Contact {
+                sensor: None,
                 generator,
                 point,
                 normal,
@@ -591,6 +596,7 @@ impl Range {
                 if distance < nearest {
                     nearest = distance;
                     hit = Some(Contact {
+                        sensor: None,
                         generator: 0,
                         point: origin + delta * time,
                         normal,
@@ -604,6 +610,7 @@ impl Range {
             if let Some((time, normal)) = intersect(center, half, origin, delta) {
                 if time * delta.length() < nearest {
                     return Some(Contact {
+                        sensor: None,
                         generator: 0,
                         point: origin + delta * time,
                         normal,

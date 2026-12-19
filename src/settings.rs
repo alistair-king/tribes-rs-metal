@@ -1,11 +1,21 @@
 //! Convert script values once at startup. Invalid required fields stop loading.
+mod ammo;
+pub(crate) mod field;
+pub(crate) mod pack;
+pub(crate) mod sensor;
+pub use pack::{Pack, SensorKind};
+mod energy;
+mod favourites;
 pub(crate) mod ground;
+mod jet;
+pub(crate) mod shield;
 use crate::{
     combat::Weapon,
     invalid,
     script::{Definitions, Value},
     Inventory,
 };
+pub use favourites::Loadout;
 use std::{collections::BTreeMap, io, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,6 +52,7 @@ pub(crate) struct Underwater {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Armour {
     pub underwater: Underwater,
+    pub camera_distance: f32,
     pub mass: f32,
     pub health: f32,
     pub capacity: f32,
@@ -67,6 +78,50 @@ pub(crate) struct Armour {
     pub impact: f32,
     pub damage_scale: f32,
 }
+impl Armour {
+    fn read(a: &Data) -> Result<Self, String> {
+        let mass = a.number("mass", 1., 10000.)?;
+        let acceleration = |key| Ok::<_, String>((a.number(key, 0., 1e6)? / mass) as f32);
+        Ok(Armour {
+            underwater: Underwater {
+                density: a.positive("density")?,
+                drag: a.positive("drag")?,
+                forward: a.positive("maxUnderwaterForwardSpeed")?,
+                backward: a.positive("maxUnderwaterBackwardSpeed")?,
+                side: a.positive("maxUnderwaterSideSpeed")?,
+                jet: acceleration("underwaterJetForce")?,
+                vertical: a.positive("underwaterVertJetFactor")?,
+                drain: a.positive("underwaterJetEnergyDrain")?,
+            },
+            camera_distance: a.number("cameraMaxDist", 0.1, 32.)? as f32,
+            mass: mass as f32,
+            health: a.positive("maxDamage")?,
+            capacity: a.positive("maxEnergy")?,
+            recharge: a.positive("rechargeRate")?,
+            drain: a.positive("jetEnergyDrain")?,
+            min_jet: a.positive("minJetEnergy")?,
+            forward: a.positive("maxForwardSpeed")?,
+            backward: a.positive("maxBackwardSpeed")?,
+            side: a.positive("maxSideSpeed")?,
+            run: acceleration("runForce")?,
+            jump: acceleration("jumpForce")?,
+            jet: acceleration("jetForce")?,
+            tilt: a.fraction("maxJetHorizontalPercentage")?,
+            jet_speed: a.positive("maxJetForwardSpeed")?,
+            run_angle: a.number("runSurfaceAngle", 0., 90.)? as f32,
+            jump_angle: a.number("jumpSurfaceAngle", 0., 90.)? as f32,
+            horiz_max: a.positive("horizMaxSpeed")?,
+            horiz_resist: a.positive("horizResistSpeed")?,
+            horiz_factor: a.fraction("horizResistFactor")?,
+            up_max: a.positive("upMaxSpeed")?,
+            up_resist: a.positive("upResistSpeed")?,
+            up_factor: a.fraction("upResistFactor")?,
+            impact: a.positive("minImpactSpeed")?,
+            damage_scale: a.positive("speedDamageScale")?,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Gun {
     pub ammo: u32,
@@ -100,7 +155,12 @@ impl StateSound {
         self.volume * ((self.far - distance) / (self.far - self.near)).clamp(0., 1.)
     }
 
-    fn read(defs: &Definitions, name: &str, event: u32, weapon: Weapon) -> Result<Self, String> {
+    pub(crate) fn read(
+        defs: &Definitions,
+        name: &str,
+        event: u32,
+        weapon: Weapon,
+    ) -> Result<Self, String> {
         let profile = Data(defs, name);
         let description = Data(defs, profile.symbol("description")?);
         let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
@@ -191,6 +251,16 @@ enum Acoustic {
 
 #[derive(Clone, Debug)]
 pub struct Settings {
+    pub(crate) jets: Option<std::sync::Arc<[jet::Jet; 3]>>,
+    pub(crate) sensor_fx: Option<sensor::Explosion>,
+    pub(crate) sensor_packs: [Option<pack::SensorPack>; 2],
+    pub(crate) jammer: Option<pack::Jammer>,
+    pub(crate) cloak: Option<pack::Cloak>,
+    pub(crate) shield: Option<std::sync::Arc<shield::Shield>>,
+    pub(crate) toss: Option<pack::Toss>,
+    pub(crate) loadouts: std::sync::Arc<Vec<Loadout>>,
+    pub(crate) field_orders: std::sync::Arc<[Vec<Loadout>; 3]>,
+    pub(crate) station: Option<crate::station::Config>,
     pub(crate) generator: Option<Generator>,
     pub(crate) repair: Option<Repair>,
     pub alarm_modes: u32,
@@ -215,7 +285,7 @@ pub struct Settings {
     pub(crate) mortar_blast_duration: [f32; 2],
     pub(crate) mortar_trail: Option<std::sync::Arc<Trail>>,
     pub(crate) trail: Option<std::sync::Arc<Trail>>,
-    pub(crate) armour_assets: std::sync::Arc<[[String; 6]; 3]>,
+    pub(crate) armour_assets: std::sync::Arc<[[String; 12]; 3]>,
     pub(crate) damage: std::sync::Arc<crate::targets::Damage>,
     pub(crate) tuning: Tuning,
     pub(crate) graphs: std::sync::Arc<[crate::image_state::Graph; 4]>,
@@ -226,7 +296,9 @@ impl Inventory {
         let mut files = BTreeMap::new();
         let mut duplicate = None;
         let inv = Self::scan(path, &mut |name, bytes| {
-            if Definitions::selected(name)
+            if (Definitions::selected(name)
+                || favourites::CLIENT.contains(&name)
+                || pack::FILES.contains(&name))
                 && files.insert(name.to_owned(), bytes.to_vec()).is_some()
             {
                 duplicate = Some(name.to_owned());
@@ -236,9 +308,57 @@ impl Inventory {
             return Err(invalid(&format!("ambiguous script {name}")));
         }
         let settings = Definitions::load(&files)
-            .and_then(|defs| Settings::read(&defs, &inv))
+            .and_then(|defs| {
+                let mut settings = Settings::read(&defs, &inv)?;
+                settings.sensor_fx = Some(sensor::Explosion::read(&inv, &files)?);
+                settings.toss = Some(pack::Toss::read(&defs, &files)?);
+                settings.loadouts = favourites::read(&defs, &files, &settings.tuning)?.into();
+                settings.field_orders =
+                    favourites::field_orders(&defs, &files, &settings.loadouts)?.into();
+                Ok(settings)
+            })
             .map_err(|e| invalid(&e))?;
         Ok((inv, settings))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct StationFx {
+    pub nodes: [String; 2],
+    pub texture: String,
+    pub delay: f32,
+    pub fade: f32,
+    pub life: f32,
+    pub trail: f32,
+    pub radius: [f32; 2],
+    pub angle: f32,
+    pub segments: usize,
+    pub height: f32,
+}
+impl StationFx {
+    pub fn read(defs: &Definitions, name: &str) -> Result<Self, String> {
+        let d = Data(defs, name);
+        let segments = d.number("numArcSegments", 1., 64.)?;
+        let life = d.positive("lifetime")?;
+        let fade = d.number("fadeDelay", 0., life as f64)? as f32;
+        if segments.fract() != 0. || fade >= life {
+            return Err("invalid station effect".into());
+        }
+        Ok(Self {
+            nodes: [
+                d.text("leftNodeName")?.into(),
+                d.text("rightNodeName")?.into(),
+            ],
+            texture: d.text("texture[0]")?.to_ascii_lowercase(),
+            delay: d.number("delay", 0., 10.)? as f32,
+            life,
+            fade,
+            trail: d.positive("trailFadeTime")?,
+            radius: [d.positive("leftRadius")?, d.positive("rightRadius")?],
+            angle: (d.number("numDegrees", 0., 360.)? as f32).to_radians(),
+            segments: segments as usize,
+            height: d.positive("height")?,
+        })
     }
 }
 
@@ -893,6 +1013,9 @@ impl Settings {
         }
     }
 
+    pub fn loadouts(&self) -> &[Loadout] {
+        &self.loadouts
+    }
     pub fn debris_mesh(&self) -> io::Result<(std::sync::Arc<crate::Mesh>, usize)> {
         self.debris
             .as_ref()
@@ -943,44 +1066,7 @@ impl Settings {
             }
         }
         let a = Data(defs, "LightMaleHumanArmor");
-        let mass = a.number("mass", 1., 10000.)?;
-        let acceleration = |key| Ok::<_, String>((a.number(key, 0., 1e6)? / mass) as f32);
-        let armour = Armour {
-            underwater: Underwater {
-                density: a.positive("density")?,
-                drag: a.positive("drag")?,
-                forward: a.positive("maxUnderwaterForwardSpeed")?,
-                backward: a.positive("maxUnderwaterBackwardSpeed")?,
-                side: a.positive("maxUnderwaterSideSpeed")?,
-                jet: acceleration("underwaterJetForce")?,
-                vertical: a.positive("underwaterVertJetFactor")?,
-                drain: a.positive("underwaterJetEnergyDrain")?,
-            },
-            mass: mass as f32,
-            health: a.positive("maxDamage")?,
-            capacity: a.positive("maxEnergy")?,
-            recharge: a.positive("rechargeRate")?,
-            drain: a.positive("jetEnergyDrain")?,
-            min_jet: a.positive("minJetEnergy")?,
-            forward: a.positive("maxForwardSpeed")?,
-            backward: a.positive("maxBackwardSpeed")?,
-            side: a.positive("maxSideSpeed")?,
-            run: acceleration("runForce")?,
-            jump: acceleration("jumpForce")?,
-            jet: acceleration("jetForce")?,
-            tilt: a.fraction("maxJetHorizontalPercentage")?,
-            jet_speed: a.positive("maxJetForwardSpeed")?,
-            run_angle: a.number("runSurfaceAngle", 0., 90.)? as f32,
-            jump_angle: a.number("jumpSurfaceAngle", 0., 90.)? as f32,
-            horiz_max: a.positive("horizMaxSpeed")?,
-            horiz_resist: a.positive("horizResistSpeed")?,
-            horiz_factor: a.fraction("horizResistFactor")?,
-            up_max: a.positive("upMaxSpeed")?,
-            up_resist: a.positive("upResistSpeed")?,
-            up_factor: a.fraction("upResistFactor")?,
-            impact: a.positive("minImpactSpeed")?,
-            damage_scale: a.positive("speedDamageScale")?,
-        };
+        let armour = Armour::read(&a)?;
         let gravity = match defs.globals.get("$defaultgravity") {
             Some(Value::Number(v)) if (-1000. ..0.).contains(v) => -*v as f32,
             _ => return Err("missing or invalid $DefaultGravity".into()),
@@ -1065,6 +1151,7 @@ impl Settings {
         let Some(Value::Number(explosion_id)) = defs.globals.get("$damagetype::explosion") else {
             return Err("missing explosion damage type".into());
         };
+        let sensor_types = [types[0], types[1], types[2], types[3], *explosion_id];
         let profile = |name: &str, image: &Data| -> Result<crate::targets::Profile, String> {
             let data = Data(defs, name);
             let Value::Text(bounds) = defs.survey.field(name, "boundingBox")? else {
@@ -1155,7 +1242,7 @@ impl Settings {
             disc: d.blast()?,
             grenade: g.blast()?,
         };
-        let assets = |name: &str| -> Result<[String; 6], String> {
+        let assets = |name: &str| -> Result<[String; 12], String> {
             let Value::Text(dts) = defs.survey.field(name, "shapeFile")? else {
                 return Err(format!("missing {name} shape"));
             };
@@ -1188,6 +1275,12 @@ impl Settings {
                 sequence_path("side")?,
                 sequence_path("back")?,
                 sequence_path("look")?,
+                sequence_path("ski")?,
+                sequence_path("jump")?,
+                sequence_path("standjump")?,
+                sequence_path("jet")?,
+                sequence_path("fall")?,
+                sequence_path("land")?,
             ])
         };
         Ok(Self {
@@ -1242,6 +1335,11 @@ impl Settings {
             mortar_blast_duration,
             mortar_trail: Some(std::sync::Arc::new(Trail::read(&m, tuning.gravity)?)),
             trail: Some(std::sync::Arc::new(Trail::read(&g, tuning.gravity)?)),
+            jets: Some(std::sync::Arc::new([
+                jet::Jet::read(defs, "LightMaleHumanArmor")?,
+                jet::Jet::read(defs, "MediumMaleHumanArmor")?,
+                jet::Jet::read(defs, "HeavyMaleHumanArmor")?,
+            ])),
             armour_assets: std::sync::Arc::new([
                 assets("LightMaleHumanArmor")?,
                 assets("MediumMaleHumanArmor")?,
@@ -1250,6 +1348,37 @@ impl Settings {
             damage,
             tuning,
             repair: Some(Repair::read(defs)?),
+            sensor_fx: None,
+            sensor_packs: [
+                Some(pack::SensorPack::read(
+                    defs,
+                    "MotionSensorDeployable",
+                    inv,
+                    sensor_types,
+                )?),
+                Some(pack::SensorPack::read(
+                    defs,
+                    "PulseSensorDeployable",
+                    inv,
+                    sensor_types,
+                )?),
+            ],
+            jammer: Some(pack::Jammer::read(defs)?),
+            cloak: Some(pack::Cloak::read(defs)?),
+            shield: Some(std::sync::Arc::new(shield::Shield::read(
+                defs,
+                types,
+                *explosion_id,
+            )?)),
+            toss: None,
+            loadouts: Default::default(),
+            field_orders: Default::default(),
+            station: Some(crate::station::Config::read(
+                defs,
+                inv,
+                Data(defs, "StationInventory").text("shapeFile")?,
+                Data(defs, "StationInventory").flag("doesRepair")? != 0,
+            )?),
             generator: Some(Generator::read(defs, types)?),
             alarm_modes: crate::interior::power::alarm_modes(defs)?,
             rain: Some(RainData::read(defs)?),
@@ -1287,9 +1416,19 @@ pub(crate) fn baseline() -> Settings {
         mortar_blast_duration: [0.9, 1.2],
         mortar_trail: None,
         tuning: BASELINE,
+        jets: None,
         armour_assets: Default::default(),
         damage: std::sync::Arc::new(crate::targets::Damage::fixture()),
         repair: None,
+        sensor_fx: None,
+        sensor_packs: [None, None],
+        jammer: None,
+        cloak: None,
+        shield: None,
+        toss: None,
+        loadouts: Default::default(),
+        field_orders: Default::default(),
+        station: None,
         generator: None,
         alarm_modes: 1,
         rain: None,
@@ -1306,6 +1445,7 @@ pub(crate) fn baseline() -> Settings {
 pub(crate) const BASELINE: Tuning = Tuning {
     gravity: 20.,
     armour: Armour {
+        camera_distance: 3.,
         underwater: Underwater {
             density: 10.,
             drag: 0.275,
@@ -1497,6 +1637,7 @@ impl Generator {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Repair {
+    pub pack_file: String,
     pub file: String,
     pub textures: [String; 2],
     pub sounds: [String; 2],
@@ -1536,6 +1677,7 @@ impl Repair {
             return Err("invalid repair segments".into());
         }
         Ok(Self {
+            pack_file: favourites::pack_shape(defs, "RepairPack")?,
             file: gun.text("shapeFile")?.to_ascii_lowercase(),
             textures: [
                 beam.text("textures[0]")?.to_ascii_lowercase(),

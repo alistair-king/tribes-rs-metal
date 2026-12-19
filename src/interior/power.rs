@@ -65,9 +65,14 @@ struct Group {
 
 // Mission objects are line-oriented in the supported exports. Resolve parent
 // power after collecting all siblings, including generators listed last.
-pub(crate) fn read(text: &str, instances: &mut [Instance]) -> io::Result<Vec<[f32; 4]>> {
+pub(crate) fn read(
+    text: &str,
+    instances: &mut [Instance],
+    station_sources: &mut Vec<u8>,
+) -> io::Result<Vec<[f32; 4]>> {
     let mut groups = vec![Group::default()];
     let mut stack = vec![0];
+    let mut station_groups = Vec::new();
     let mut owners = Vec::new();
     let mut generators = Vec::new();
     let mut shape = None;
@@ -115,6 +120,9 @@ pub(crate) fn read(text: &str, instances: &mut [Instance]) -> io::Result<Vec<[f3
                     *pos = Some(value)
                 }
                 if key.trim().eq_ignore_ascii_case("dataBlock") {
+                    if value.eq_ignore_ascii_case("StationInventory") {
+                        station_groups.push(parent);
+                    }
                     *generator = value.eq_ignore_ascii_case("GeneratorLarge")
                 }
             }
@@ -137,6 +145,13 @@ pub(crate) fn read(text: &str, instances: &mut [Instance]) -> io::Result<Vec<[f3
             instance.power_sources = groups[id].sources
         }
     }
+    station_sources.extend(station_groups.into_iter().map(|id| {
+        if groups[id].permanent {
+            0
+        } else {
+            groups[id].sources
+        }
+    }));
     Ok(banks)
 }
 
@@ -191,7 +206,7 @@ mod tests {
             power_sources: 0,
         });
         assert_eq!(
-            read(text, &mut instances).unwrap(),
+            read(text, &mut instances, &mut Vec::new()).unwrap(),
             [[1., 2., 3., 1.], [4., 5., 6., 2.]]
         );
         assert_eq!(instances.map(|i| i.power_sources), [3, 0]);

@@ -1,10 +1,14 @@
 // Local prototype only. Script values are from LightMaleHumanArmor in
 // scripts/player.cs. Native force integration and network prediction are unknown.
+mod packs;
 use crate::{
     collision::{World, UP, V},
     settings::{ground::Surface, Settings},
+    shape::armour::{blend, Motion, Playback},
+    station::Service,
     Mesh, Terrain,
 };
+pub use packs::DeployError;
 
 // Four solver steps per provisional 32 ms energy interval. Neither value
 // establishes a server tick. Keep display time out of the dynamics.
@@ -66,15 +70,37 @@ struct RepairTool {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RepairFrame {
-    // Positive IDs are one-based generators, -1 is the player, 0 is idle.
+    // 1..8 generators, 9 motion sensor, 10 pulse sensor, -1 player, 0 idle.
     pub target: i32,
     pub distance: f32,
     pub fraction: f32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct ChaseView {
+    pub camera: [f32; 3],
+    pub reticle_drop: f32,
+    pub tilt: f32,
+    pub beam: [[f32; 4]; 2],
+    pub body: [f32; 12],
+    pub pose: crate::TargetPose,
+    /// Two animated nozzle frames. Layout matches JetDraw in terrain.metal.
+    pub jets: [[[f32; 4]; 11]; 2],
+}
+
 pub struct Simulation {
+    playback: Playback,
+    previous_pose: Playback,
+    aim_weight: f32,
+    unsupported_time: f32,
+    stations: crate::station::Stations,
+    dropped: Vec<packs::Drop>,
+    picked_up_pack: bool,
     repair: RepairTool,
+    wait_for_release: bool,
     launcher: Option<crate::shape::launcher::Tracks>,
+    sensor_clips: Option<[crate::shape::sensor::Clip; 3]>,
     world: World,
     rooms: Vec<ListenerRoom>,
     ambient_paths: Vec<String>,
@@ -92,11 +118,12 @@ pub struct Simulation {
     wake: crate::trail::PlayerWake,
     liquid_density: f32,
     viscosity: f32,
-    energy: f32,
     accumulator: f64,
     jump_down: bool,
     pending_jump: bool,
     jetting: bool,
+    jet_time: f32,
+    jet_release: f32,
     exhausted: bool,
 }
 
@@ -104,6 +131,7 @@ impl Simulation {
     /// Build before appending non-solid foliage to the render mesh.
     pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
+        sim.stations = crate::station::Stations::new(terrain, structures);
         sim.emitters = terrain.emitters.clone();
         sim.emitter_frames
             .resize(sim.emitters.len(), Default::default());
@@ -157,7 +185,6 @@ impl Simulation {
         !self.rooms.is_empty()
     }
     fn from_world(world: World, settings: Settings) -> Self {
-        let energy = settings.tuning.armour.capacity;
         Self {
             world,
             rooms: Vec::new(),
@@ -167,22 +194,32 @@ impl Simulation {
             emitter_frames: Vec::new(),
             outside_gain: 0.,
             launcher: None,
+            sensor_clips: None,
+            stations: Default::default(),
+            dropped: Vec::new(),
+            picked_up_pack: false,
             repair: Default::default(),
+            wait_for_release: false,
             combat: crate::combat::Combat::new(Default::default(), settings),
             spawn: V::default(),
             pos: V::default(),
             last: V::default(),
             velocity: V::default(),
             support: None,
+            playback: Default::default(),
+            previous_pose: Default::default(),
+            aim_weight: 0.,
+            unsupported_time: 0.,
             ground_audio: Default::default(),
             wake: Default::default(),
             liquid_density: 0.,
             viscosity: 0.,
-            energy,
             accumulator: 0.,
             jump_down: false,
             pending_jump: false,
             jetting: false,
+            jet_time: 0.,
+            jet_release: 0.,
             exhausted: false,
         }
     }
@@ -190,11 +227,12 @@ impl Simulation {
         self.launcher = Some(arsenal.animation.clone());
     }
     /// Player first, then the visible targets in draw order.
-    pub fn launcher_poses(&self) -> [[[f32; 8]; 3]; 13] {
+    pub fn launcher_poses(&self, view: &ChaseView) -> [[[f32; 8]; 3]; 13] {
         self.launcher
             .as_ref()
             .map_or([crate::shape::launcher::REST; 13], |a| {
-                self.combat.launcher_poses(a)
+                // A wall can force first person while Tab remains toggled.
+                self.combat.launcher_poses(a, view.pose.count != 0)
             })
     }
     pub fn generator_fragments(&mut self) -> &[[f32; 12]] {
@@ -372,11 +410,202 @@ impl Simulation {
     }
     pub fn clear_targets(&mut self) {
         self.combat.clear_targets();
+        self.stations.clear_placed();
+        self.combat.sensors.iter_mut().for_each(Vec::clear);
+        self.combat.deployed_network = false;
     }
+    /// Presentation only. Fire, collision and the listener stay at the player.
+    pub fn chase_view(&self, state: &State, yaw: f32, pitch: f32) -> ChaseView {
+        let [x, y, z] = state.eye;
+        let eye = V(x, y, z);
+        let (s, c) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
+        let forward = V(s * cp, c * cp, sp);
+        let up = V(-s * sp, -c * sp, cp);
+        let right = V(c, -s, 0.);
+        let max = self.combat.settings.tuning.armour.camera_distance;
+        // Offset above the sight line so the helmet clears the reticle.
+        let arm = up * 0.28 - forward * 0.96;
+        let mut distance = max;
+        // Probe the camera centre and corners, leaving near-plane clearance.
+        for (a, b) in [(0., 0.), (-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
+            let origin = eye + right * (a * 0.2) + up * (b * 0.14);
+            if let Some(hit) = self.world.cast(origin, arm * max) {
+                distance = distance.min((hit - origin).length() - 0.2);
+            }
+        }
+        if distance < 0.85 || state.combat.health <= 0. {
+            return ChaseView::default();
+        }
+        let offset = arm * distance;
+        let V(cx, cy, cz) = eye + offset;
+        let profile = self.combat.player_profile;
+        let mut pose = crate::TargetPose::default();
+        let mut beam = [[0.; 4]; 2];
+        let mut jets = [[[0.; 4]; 11]; 2];
+        if let Some(rigs) = &self.combat.range.rigs {
+            let rig = &rigs[profile];
+            pose = rig.player_pose(self.playback, pitch, self.aim_weight);
+            let t = (self.playback.seconds / 0.1).min(1.);
+            if t < 1. && self.previous_pose.motion != self.playback.motion {
+                let from = rig.player_pose(self.previous_pose, pitch, self.aim_weight);
+                for (i, bone) in pose.bones[..pose.count as usize].iter_mut().enumerate() {
+                    *bone = blend(from.bones[i], *bone, t * t * (3. - 2. * t));
+                }
+            }
+            if let Some(config) = self
+                .combat
+                .settings
+                .jets
+                .as_ref()
+                .filter(|_| self.jet_time > 0.)
+            {
+                let j = &config[profile];
+                let [vx, vy, vz] = state.velocity;
+                for (i, slot) in rig.nozzles.iter().enumerate() {
+                    let Some(slot) = slot else { continue };
+                    let bone = pose.bones[*slot];
+                    let [a, b, d] =
+                        crate::shape::rotate(bone[..4].try_into().unwrap(), [0., 1., 0.]);
+                    let origin = V(
+                        x + c * bone[4] + s * bone[5],
+                        y - s * bone[4] + c * bone[5],
+                        z - EYE + bone[6],
+                    );
+                    let axis = V(c * a + s * b, -s * a + c * b, d);
+                    let jet = &mut jets[i];
+                    jet[0] = [origin.0, origin.1, origin.2, (j.life / j.period).ceil()];
+                    jet[1] = [axis.0, axis.1, axis.2, self.jet_time + self.jet_release];
+                    jet[2] = [vx, vy, vz, self.jet_release];
+                    jet[3] = [j.period, j.life, j.sizes[0], j.sizes[1]];
+                    jet[4] = j.spray;
+                    jet[5..7].copy_from_slice(&j.colors);
+                    if let Some(effect) = &j.plume {
+                        let heat = ((self.jet_time / effect.rise).min(1.)
+                            - self.jet_release / effect.fall)
+                            .max(0.);
+                        jet[7] = effect.shape;
+                        jet[8..10].copy_from_slice(&effect.colors);
+                        // Apply the authored rearward clearance in player space.
+                        jet[10] = [heat, -s * effect.offset, -c * effect.offset, 0.];
+                    }
+                    jet[10][3] = i as f32;
+                }
+            }
+            let slot = if self.repair.equipped {
+                4
+            } else {
+                state.combat.weapon as usize
+            };
+            let [tx, ty, tz] = rigs[profile].player_tip(&pose, slot);
+            let V(ex, ey, ez) = eye + forward * self.repair.frame.distance;
+            beam = [
+                [x + c * tx + s * ty, y - s * tx + c * ty, z - EYE + tz, 1.],
+                [ex, ey, ez, 1.],
+            ];
+        }
+        // Project the eye ray's first hit into the offset camera. Never steer
+        // the camera as the sight crosses a foreground edge.
+        let depth = self
+            .combat
+            .range
+            .sweep(&self.world, eye, forward * 100., None, None)
+            .map_or(100., |hit| (hit.point - eye).length());
+        // Look slightly down from the raised camera to keep the legs in frame.
+        let tilt = 0.24_f32.min((pitch + std::f32::consts::FRAC_PI_2).max(0.));
+        let drop = offset.dot(up).atan2(depth - offset.dot(forward));
+        ChaseView {
+            tilt,
+            jets,
+            beam,
+            camera: [cx, cy, cz],
+            reticle_drop: (drop - tilt).tan(),
+            body: [
+                x,
+                y,
+                z - EYE,
+                1.,
+                0.,
+                0.,
+                0.,
+                profile as f32,
+                -self.combat.shield_flash,
+                c,
+                -s,
+                0.,
+            ],
+            pose,
+        }
+    }
+
     pub fn targets(&self) -> crate::TargetFrame {
         self.combat.range.frame()
     }
+    fn stow_repair(&mut self) {
+        if self.repair.equipped {
+            self.repair = Default::default();
+            // A repair beam must never turn into a live shot on unmount.
+            self.wait_for_release = true;
+        }
+    }
+    pub fn shield_status(&self) -> (bool, f32) {
+        (self.combat.shield_active, self.combat.shield_flash)
+    }
+    pub fn cloak_status(&self) -> (bool, bool) {
+        (self.combat.cloak.is_some(), self.combat.cloak == Some(0))
+    }
+    pub fn jamming(&self) -> bool {
+        self.combat.jamming
+    }
+    pub fn toggle_motion_sensors(&mut self) {
+        self.combat.range.motion_sensors ^= self.combat.settings.jammer.is_some();
+    }
+    pub fn toggle_pack(&mut self) {
+        if self.worn_pack() == Some(crate::settings::Pack::Jammer) {
+            let c = &mut self.combat;
+            c.jamming = !c.jamming
+                && c.status.health > 0.
+                && !self.stations.occupied()
+                && c.active_orders()[c.active_loadout].allows_jammer
+                && c.settings
+                    .jammer
+                    .as_ref()
+                    .is_some_and(|cfg| c.energy >= cfg.active.minimum);
+        } else if self.worn_pack() == Some(crate::settings::Pack::Cloak) {
+            let c = &mut self.combat;
+            c.cloak = (c.cloak.is_none()
+                && c.status.health > 0.
+                && !self.stations.occupied()
+                && c.active_orders()[c.active_loadout].allows_cloak
+                && c.settings
+                    .cloak
+                    .as_ref()
+                    .is_some_and(|cfg| c.energy >= cfg.active.minimum))
+            .then_some(0);
+        } else if self.worn_pack() == Some(crate::settings::Pack::Shield) {
+            let c = &mut self.combat;
+            c.shield_active = !c.shield_active
+                && c.status.health > 0.
+                && !self.stations.occupied()
+                && c.settings
+                    .shield
+                    .as_ref()
+                    .is_some_and(|config| c.energy >= config.minimum);
+        } else {
+            self.toggle_repair();
+        }
+    }
+    pub fn toggle_repair(&mut self) {
+        if self.repair.equipped {
+            self.stow_repair()
+        } else {
+            self.equip_repair()
+        }
+    }
     pub fn equip_repair(&mut self) {
+        if self.worn_pack() != Some(crate::settings::Pack::Repair) {
+            return;
+        }
         if self.combat.status.health <= 0. || self.repair.equipped {
             return;
         }
@@ -386,6 +615,7 @@ impl Simulation {
                 delay: r.activate,
                 ..Default::default()
             };
+            self.combat.release_trigger();
         }
     }
     pub fn repair_frame(&self) -> Option<RepairFrame> {
@@ -416,7 +646,7 @@ impl Simulation {
             return;
         };
         tool.delay = (tool.delay - DT).max(0.);
-        if !fire || self.energy <= r.cutoff {
+        if !fire || self.combat.energy <= r.cutoff {
             if tool.held {
                 tool.delay = r.release;
             }
@@ -430,9 +660,19 @@ impl Simulation {
         let eye = self.pos + UP * EYE;
         let hit = self
             .combat
-            .range
             .sweep(&self.world, eye, aim * r.range, None, None);
-        if let Some(h) = hit.as_ref().filter(|h| h.generator != 0) {
+        if let Some((point, (kind, id))) = hit.as_ref().and_then(|h| h.sensor.map(|s| (h.point, s)))
+        {
+            if let Some(fraction) =
+                self.combat.sensors[kind][id].repair(r.object * DT / ENERGY_INTERVAL)
+            {
+                tool.frame = RepairFrame {
+                    target: 9 + kind as i32,
+                    distance: (point - eye).length(),
+                    fraction,
+                };
+            }
+        } else if let Some(h) = hit.as_ref().filter(|h| h.generator != 0) {
             if let Some(g) = &self.combat.settings.generator {
                 if let Some(fraction) =
                     self.combat
@@ -463,7 +703,7 @@ impl Simulation {
         } else {
             r.scan
         };
-        self.energy = (self.energy - drain * DT).max(0.);
+        self.combat.energy = (self.combat.energy - drain * DT).max(0.);
     }
     pub fn restore_generators(&mut self) {
         self.world.destroyed = 0;
@@ -483,36 +723,98 @@ impl Simulation {
             .generators
             .status(self.combat.settings.generator.as_ref())
     }
+    pub fn queue_loadout(&mut self, index: usize) -> bool {
+        self.order_loadout(index, index == 0)
+    }
+    pub fn order_loadout(&mut self, index: usize, repair: bool) -> bool {
+        let Some(kit) = self.combat.settings.loadouts.get(index) else {
+            return false;
+        };
+        if repair && (!kit.allows_repair || self.combat.settings.repair.is_none()) {
+            return false;
+        }
+        self.combat.queued_repair = repair;
+        self.combat.queued_loadout = index;
+        true
+    }
+    pub fn repair_orders(&self) -> (bool, bool) {
+        (self.combat.active_repair, self.combat.queued_repair)
+    }
+    pub fn armour_order(&self) -> usize {
+        let c = &self.combat;
+        if c.field_order {
+            c.settings
+                .loadouts
+                .iter()
+                .position(|kit| kit.profile == c.player_profile)
+                .unwrap_or(c.active_loadout)
+        } else {
+            c.active_loadout
+        }
+    }
+    pub fn loadout_indices(&self) -> (usize, usize) {
+        (self.combat.active_loadout, self.combat.queued_loadout)
+    }
+    pub fn set_station_outage(&mut self, mask: u8) {
+        self.stations.outage = mask;
+    }
+    pub fn station_frame(&mut self) -> (crate::station::Pose, &[[f32; 8]]) {
+        self.stations.frame(self.combat.settings.station.as_ref())
+    }
+    pub fn station_status(&self) -> (u32, bool) {
+        (self.stations.status, self.stations.activated)
+    }
     pub fn reset(&mut self) {
+        self.dropped.clear();
+        self.stations.clear_placed();
+        self.stations.clear();
         self.repair = Default::default();
         let fragments = std::mem::take(&mut self.combat.fragments);
         let generators = self.combat.generators;
         let mut range = std::mem::take(&mut self.combat.range);
         range.reset();
+        self.wait_for_release = false;
+        let (active, queued) = self.loadout_indices();
+        let (active_repair, queued_repair) = self.repair_orders();
         self.combat = crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
+        self.combat.queued_repair = active_repair;
+        self.combat.queued_loadout = active;
+        self.combat.resupply();
+        self.combat.queued_repair = queued_repair;
+        self.combat.queued_loadout = queued;
         self.combat.fragments = fragments;
         self.combat.generators = generators;
         self.combat.range = range;
+        self.playback = Playback::default();
+        self.previous_pose = Playback::default();
+        self.aim_weight = 0.;
+        self.unsupported_time = 0.;
         self.ground_audio = Default::default();
         self.wake = Default::default();
         self.pos = self.spawn - UP * 0.001;
         self.velocity = V::default();
         self.support = self.world.resolve(&mut self.pos, &mut self.velocity);
         self.last = self.pos;
-        self.energy = self.combat.settings.tuning.armour.capacity;
+        self.combat.energy = self.combat.settings.tuning.armour.capacity;
         self.accumulator = 0.;
         self.jump_down = false;
         self.pending_jump = false;
         self.jetting = false;
+        self.jet_time = 0.;
+        self.jet_release = 0.;
         self.exhausted = false;
     }
     pub fn advance(&mut self, seconds: f64, input: Input) -> State {
+        self.picked_up_pack = false;
+        self.stations.activated = false;
         self.ground_audio.landing = 0;
         self.ground_audio.splash = 0;
-        if input.select.is_some() {
+        if input.select.is_some_and(|w| self.combat.carries(w)) {
             self.repair = Default::default();
         }
-        self.combat.input(input.fire && !self.repair.equipped);
+        self.wait_for_release &= input.fire;
+        self.combat
+            .input(input.fire && !self.repair.equipped && !self.wait_for_release);
         if let Some(weapon) = input.select {
             self.combat.select(weapon);
         }
@@ -523,7 +825,10 @@ impl Simulation {
         while self.accumulator + 1e-12 >= STEP {
             self.accumulator -= STEP;
             self.last = self.pos;
+            let takeoff = self.pending_jump && self.support.is_some();
+            let landing = self.support.is_none() && self.velocity.2 < -5.;
             self.step(input);
+            self.animate_player(input, takeoff, landing);
             self.update_listener();
         }
         let eye = self.last + (self.pos - self.last) * (self.accumulator / STEP) as f32 + UP * EYE;
@@ -536,11 +841,94 @@ impl Simulation {
             eye: [eye.0, eye.1, eye.2],
             combat: self.combat.status,
             velocity: [x, y, z],
-            energy: self.energy,
+            energy: self.combat.energy,
             grounded: self.support.is_some(),
             jetting: self.jetting,
         }
     }
+    // Tick presentation independently of Tab so switching views never
+    // restarts a jump or interrupts a stride.
+    fn animate_player(&mut self, input: Input, takeoff: bool, landing: bool) {
+        let v = self.velocity;
+        let speed = v.0.hypot(v.1);
+        let active = self.playback.motion;
+        if self.jetting {
+            if self.jet_release > 0. {
+                self.jet_time = 0.;
+            }
+            self.jet_time += DT;
+            self.jet_release = 0.;
+        } else if self.jet_time > 0. {
+            self.jet_release += DT;
+            if let Some(jets) = &self.combat.settings.jets {
+                let j = &jets[self.combat.player_profile];
+                if self.jet_release >= j.life.max(j.plume.as_ref().map_or(0., |p| p.fall)) {
+                    self.jet_time = 0.;
+                }
+            }
+        }
+        // Small terrain changes briefly break contact at running speed.
+        // Keep the stride clock going without changing physical support.
+        self.unsupported_time = if self.support.is_none() {
+            self.unsupported_time + DT
+        } else {
+            0.
+        };
+        let motion = if self.stations.occupied() && speed == 0. && self.support.is_some() {
+            Motion::Idle
+        } else if self.jetting {
+            Motion::Jet
+        } else if self.support.is_none() {
+            if takeoff && v.2 > 0. {
+                if speed > 0.3 {
+                    Motion::Jump
+                } else {
+                    Motion::StandJump
+                }
+            } else if (matches!(active, Motion::Jump | Motion::StandJump) && v.2 > 0.)
+                || (matches!(active, Motion::Run | Motion::Ski) && self.unsupported_time < 0.1)
+            {
+                active
+            } else {
+                Motion::Fall
+            }
+        } else if input.jump && speed > 0.3 {
+            Motion::Ski
+        } else if landing
+            || (active == Motion::Land
+                && self.combat.range.rigs.as_ref().is_some_and(|r| {
+                    self.playback.seconds < r[self.combat.player_profile].landing_duration()
+                }))
+        {
+            Motion::Land
+        } else if speed > 0.3 {
+            Motion::Run
+        } else {
+            Motion::Idle
+        };
+        if motion != active {
+            self.previous_pose = self.playback;
+            self.playback = Playback {
+                motion,
+                ..Default::default()
+            };
+        }
+        self.playback.seconds += DT;
+        if motion == Motion::Run {
+            let (s, c) = input.yaw.sin_cos();
+            self.playback.velocity = [c * v.0 - s * v.1, s * v.0 + c * v.1];
+            if let Some(rigs) = &self.combat.range.rigs {
+                rigs[self.combat.player_profile].advance_stride(&mut self.playback, DT);
+            }
+        }
+        let target = if input.fire || self.repair.held {
+            1.
+        } else {
+            0.
+        };
+        self.aim_weight += (target - self.aim_weight).clamp(-DT * 5., DT * 12.);
+    }
+
     fn update_listener(&mut self) {
         // Keep the loop phase through brief surface crossings. Only the
         // listener's head matters, even if the feet are already wading.
@@ -598,6 +986,10 @@ impl Simulation {
         }
     }
     fn step(&mut self, input: Input) {
+        for station in &mut self.stations.placed {
+            station.age_ms += (DT * 1000.).round() as u64;
+        }
+        self.combat.shield_flash = (self.combat.shield_flash - DT / 0.22).max(0.);
         if let Some(config) = &self.combat.settings.player_water {
             self.wake.age(config, DT);
         }
@@ -605,7 +997,8 @@ impl Simulation {
         let forward = V(sin, cos, 0.);
         let right = V(cos, -sin, 0.);
         let (elevation, flat) = input.pitch.sin_cos();
-        self.combat.hold(input.fire && !self.repair.equipped);
+        self.combat
+            .hold(input.fire && !self.repair.equipped && !self.wait_for_release);
         self.combat.tick(
             DT,
             &self.world,
@@ -621,15 +1014,61 @@ impl Simulation {
         self.world.destroyed = self.combat.generators.destroyed;
         if self.combat.status.health <= 0. {
             self.jetting = false;
+            self.stations.clear();
             self.combat.status.respawn -= DT;
             if self.combat.status.respawn <= 0. {
                 // Leave time to reposition after a lethal volley.
                 self.combat.range.armed = false;
+                let deployed = self.combat.deployed_network;
+                let sensors = std::mem::take(&mut self.combat.sensors);
+                let placed = std::mem::take(&mut self.stations.placed);
                 self.reset();
+                self.stations.placed = placed;
+                self.combat.sensors = sensors;
+                self.combat.deployed_network = deployed;
             }
             return;
         }
+        self.step_packs();
+        let previous = self.combat.player_profile;
+        let capacity = self.max_energy();
+        let service = self
+            .stations
+            .tick(self.pos, self.velocity, &mut self.combat, DT);
+        if self.repair.equipped && self.worn_pack() != Some(crate::settings::Pack::Repair) {
+            self.stow_repair();
+        }
+        if service != Service::Free {
+            self.velocity = V::default();
+            if matches!(service, Service::Enter { .. } | Service::EnterField) {
+                self.stow_repair();
+                self.combat.shield_active = false;
+                self.combat.cloak = None;
+                self.combat.jamming = false;
+            }
+            if let Service::Enter { origin, lift } = service {
+                // The script centres above the pad. Settle on its collision
+                // surface before locking movement, even for airborne entries.
+                let center = origin + UP * lift;
+                let mut feet =
+                    self.world.cast(center, origin - center).unwrap_or(origin) - UP * 0.001;
+                self.support = self.world.resolve(&mut feet, &mut self.velocity);
+                // Keep the exact scripted XY even on the bevelled centre cap.
+                self.pos = V(origin.0, origin.1, feet.2);
+                self.playback = Playback::default();
+                self.previous_pose = Playback::default();
+            }
+            if previous != self.combat.player_profile {
+                self.combat.energy = (self.combat.energy / capacity * self.max_energy()).floor();
+            }
+            self.jetting = false;
+            self.pending_jump = false;
+            return;
+        }
         let mut a = self.combat.settings.tuning.armour;
+        if self.combat.worn_pack == Some(crate::settings::Pack::Energy) {
+            a.recharge = self.combat.active_orders()[self.combat.active_loadout].energy_rate;
+        }
         let mut gravity = self.combat.settings.tuning.gravity;
         let mut v = self.velocity;
         let mut vertical = 1.;
@@ -668,7 +1107,7 @@ impl Simulation {
         if !input.jet {
             self.exhausted = false;
         }
-        self.jetting = input.jet && !self.exhausted && self.energy >= a.min_jet;
+        self.jetting = input.jet && !self.exhausted && self.combat.energy >= a.min_jet;
         if self.jetting {
             // Reserve lift when taking off. At 80% horizontal thrust from
             // rest the remaining vertical component cannot overcome gravity.
@@ -676,13 +1115,15 @@ impl Simulation {
             let lateral = wish * (tilt * (1. - v.dot(wish) / a.jet_speed).clamp(0., 1.));
             let thrust = lateral + UP * (vertical * (1. - lateral.dot(lateral)).sqrt());
             v = v + thrust * (a.jet * DT);
-            self.energy = (self.energy - a.drain * DT / ENERGY_INTERVAL).max(0.);
-            if self.energy < a.min_jet {
+            self.combat.energy = (self.combat.energy - a.drain * DT / ENERGY_INTERVAL).max(0.);
+            if self.combat.energy < a.min_jet {
                 self.exhausted = true;
             }
         } else {
-            self.energy = (self.energy + a.recharge * DT / ENERGY_INTERVAL).min(a.capacity);
+            self.combat.energy =
+                (self.combat.energy + a.recharge * DT / ENERGY_INTERVAL).min(a.capacity);
         }
+        self.combat.drain_pack(DT);
         let horizontal = V(v.0, v.1, 0.);
         let speed = horizontal.length();
         let max = (speed - (speed - a.horiz_resist).max(0.) * a.horiz_factor * DT).min(a.horiz_max);
@@ -761,6 +1202,7 @@ mod tests {
     fn repair_requires_energy_and_release_stops_healing() {
         let mut s = ramp(0.);
         s.combat.settings.repair = Some(crate::settings::Repair {
+            pack_file: String::new(),
             file: String::new(),
             textures: Default::default(),
             sounds: Default::default(),
@@ -777,6 +1219,7 @@ mod tests {
         s.combat.damage(0.25);
         let before = s.combat.status.health;
         let ammo = s.combat.status.ammo;
+        s.combat.worn_pack = Some(crate::settings::Pack::Repair);
         s.equip_repair();
         let fire = Input {
             fire: true,
@@ -784,13 +1227,13 @@ mod tests {
         };
         run(&mut s, 30, fire);
         assert_eq!(s.combat.status.health, before);
-        s.energy = 0.;
+        s.combat.energy = 0.;
         run(&mut s, 10, fire);
         assert_eq!(s.combat.status.health, before);
-        s.energy = 30.;
+        s.combat.energy = 30.;
         run(&mut s, 10, fire);
         let after = s.combat.status.health;
-        assert!(after > before && s.energy < 30.);
+        assert!(after > before && s.combat.energy < 30.);
         assert_eq!(s.repair_frame().unwrap().target, -1);
         run(&mut s, 1, Input::default());
         assert_eq!(s.repair_frame().unwrap().target, 0);
@@ -867,13 +1310,13 @@ mod tests {
             ..Default::default()
         };
         run(&mut s, 4, jet);
-        assert!((s.energy - 59.4).abs() < 0.001);
+        assert!((s.combat.energy - 59.4).abs() < 0.001);
         assert!(s.velocity.2 > 1.2);
         run(&mut s, 100, jet);
         assert!(s.pos.2 > 5.);
-        let energy = s.energy;
+        let energy = s.combat.energy;
         run(&mut s, 4, jet);
-        assert!((energy - s.energy - 0.8).abs() < 0.001);
+        assert!((energy - s.combat.energy - 0.8).abs() < 0.001);
     }
 
     #[test]
@@ -1003,11 +1446,11 @@ mod tests {
             ..Input::default()
         };
         run(&mut s, 125, jet);
-        assert!(s.pos.2 > 3. && (s.energy - 35.).abs() < 0.01);
+        assert!(s.pos.2 > 3. && (s.combat.energy - 35.).abs() < 0.01);
         run(&mut s, 180, jet);
         assert!(s.exhausted && !s.jetting);
         run(&mut s, 1000, Input::default());
-        assert_eq!(s.energy, s.max_energy());
+        assert_eq!(s.combat.energy, s.max_energy());
         assert!(s.support.is_some());
     }
 
@@ -1058,9 +1501,115 @@ mod tests {
                     },
                 );
             }
-            (s.pos, s.velocity, s.energy)
+            (s.pos, s.velocity, s.combat.energy)
         };
         assert_eq!(trace(60), trace(200));
+    }
+
+    #[test]
+    fn brief_contact_loss_preserves_stride_but_a_drop_enters_fall() {
+        let mut s = ramp(0.);
+        run(
+            &mut s,
+            40,
+            Input {
+                forward: 1.,
+                ..Default::default()
+            },
+        );
+        let elapsed = s.playback.seconds;
+        s.support = None;
+        for _ in 0..8 {
+            s.animate_player(Input::default(), false, false);
+        }
+        assert_eq!(s.playback.motion, Motion::Run);
+        assert!(s.playback.seconds > elapsed);
+        for _ in 0..8 {
+            s.animate_player(Input::default(), false, false);
+        }
+        assert_eq!(s.playback.motion, Motion::Fall);
+    }
+
+    #[test]
+    fn player_animation_tracks_takeoff_fall_ski_jet_and_landing() {
+        let mut s = ramp(0.);
+        let jump = Input {
+            jump: true,
+            ..Default::default()
+        };
+        run(&mut s, 2, jump);
+        assert_eq!(s.playback.motion, Motion::StandJump);
+        run(&mut s, 60, Input::default());
+        assert_eq!(s.playback.motion, Motion::Fall);
+        for _ in 0..60 {
+            run(&mut s, 1, Input::default());
+            if s.support.is_some() {
+                break;
+            }
+        }
+        assert_eq!(s.playback.motion, Motion::Land);
+        run(
+            &mut s,
+            40,
+            Input {
+                forward: 1.,
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.playback.motion, Motion::Run);
+        run(&mut s, 2, jump);
+        assert_eq!(s.playback.motion, Motion::Jump);
+        run(&mut s, 115, jump);
+        assert_eq!(s.playback.motion, Motion::Ski);
+        run(
+            &mut s,
+            20,
+            Input {
+                jet: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.playback.motion, Motion::Jet);
+        s.reset();
+        assert_eq!(s.playback.motion, Motion::Idle);
+    }
+
+    #[test]
+    fn chase_camera_retracts_at_walls_and_returns_to_the_script_limit() {
+        let mut sim = ramp(0.);
+        let state = sim.advance(0., Input::default());
+        let [x, y, z] = state.eye;
+        let distance = |view: &ChaseView| {
+            let [a, b, c] = view.camera;
+            V(x - a, y - b, z - c).length()
+        };
+        assert!((distance(&sim.chase_view(&state, 0., 0.)) - 3.).abs() < 0.001);
+        sim.world
+            .insert(V(-10., -2., -2.), V(10., -2., -2.), V(0., -2., 10.));
+        let view = sim.chase_view(&state, 0., 0.);
+        assert!(view.camera[1] > -1.85 && view.camera[1] < -1.);
+        let reverse = sim.chase_view(&state, std::f32::consts::PI, 0.);
+        assert!((distance(&reverse) - 3.).abs() < 0.001);
+        // A close wall in front shifts the reticle to the actual impact.
+        assert!(reverse.reticle_drop > view.reticle_drop);
+        sim.world
+            .insert(V(-10., -0.7, -2.), V(10., -0.7, -2.), V(0., -0.7, 10.));
+        assert_eq!(sim.chase_view(&state, 0., 0.).camera, [0.; 3]);
+        assert_eq!(sim.advance(0., Input::default()).eye, state.eye);
+    }
+
+    #[test]
+    fn chase_camera_respects_ceiling_and_custom_armour_distance() {
+        let mut sim = ramp(0.);
+        sim.combat.settings.tuning.armour.camera_distance = 2.;
+        let state = sim.advance(0., Input::default());
+        let view = sim.chase_view(&state, 0., 0.);
+        assert!((view.camera[1] + 1.92).abs() < 0.001);
+        sim.world
+            .insert(V(-10., -10., 3.5), V(10., -10., 3.5), V(0., 10., 3.5));
+        let above = sim.chase_view(&state, 0., -1.2);
+        assert!(above.camera[2] > 2.9 && above.camera[2] < 3.4);
+        assert!(above.reticle_drop.is_finite());
     }
 
     #[test]

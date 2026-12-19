@@ -11,6 +11,7 @@ mod image_state;
 mod interior;
 mod material;
 pub mod movement;
+mod station;
 pub use environment::rain::Rain;
 pub use environment::{emitter::EmitterFrame, Environment, Sky};
 pub mod script;
@@ -136,6 +137,7 @@ impl Inventory {
                     || name == "textures/special/redflare.png"
                     || name == "textures/special/redbump2.png"
                     || name == "textures/special/gradient.png"
+                    || name == "textures/special/stationlight.png"
                     || name == "textures/special/crescent3.png"
                     || name == "textures/special/bubbles.png"
                     || name == "textures/special/smoke/smoke_001.png"
@@ -148,12 +150,21 @@ impl Inventory {
                     || name == "textures/special/droplet.png"
                     || name == "textures/special/water2.png"
                     || name == "textures/skins/dcase00.ifl"
+                    || name == "textures/special/cloaktexture.png"
+                    || name == "textures/special/jetexhaust02.png"
+                    || (ext == "ifl" && name.starts_with("textures/skins/"))
                     || ext == "dts"
                     || name.ends_with("_male_root.dsq")
                     || name.ends_with("_male_forward.dsq")
                     || name.ends_with("_male_side.dsq")
                     || name.ends_with("_male_back.dsq")
                     || name.ends_with("_male_lookde.dsq")
+                    || name.ends_with("_male_ski.dsq")
+                    || name.ends_with("_male_jump.dsq")
+                    || name.ends_with("_male_standjump.dsq")
+                    || name.ends_with("_male_jet.dsq")
+                    || name.ends_with("_male_fall.dsq")
+                    || name.ends_with("_male_land.dsq")
                     || (ext == "png" && name.starts_with("textures/skins/"))
                     || ext == "dif"
                     || (ext == "png"
@@ -248,9 +259,16 @@ impl Inventory {
             .collect();
         let materials = Materials::parse(data, field("detailTexture")?)?;
         let holes = empty_squares(field("emptySquares").unwrap_or(""))?;
-        let (shapes, generator_shapes) = Shape::parse(&text, self)?;
+        let (shapes, powered) = Shape::parse(&text, self)?;
+        let (generator_shapes, stations): (Vec<_>, Vec<_>) = powered
+            .into_iter()
+            .partition(|s| s.file == "generatorlarge");
+        let mut station_sources = Vec::new();
         let mut instances = Instance::parse(&text)?;
-        let generators = interior::power::read(&text, &mut instances)?;
+        let generators = interior::power::read(&text, &mut instances, &mut station_sources)?;
+        if stations.len() != station_sources.len() {
+            return Err(invalid("inconsistent station groups"));
+        }
         if generator_shapes.len() != generators.len()
             || generator_shapes
                 .iter()
@@ -282,6 +300,8 @@ impl Inventory {
             heights,
             materials,
             landmarks,
+            stations,
+            station_sources,
             generator_shapes,
             generators,
             instances,
@@ -305,6 +325,8 @@ pub struct Terrain {
     pub shapes: Vec<Shape>,
     /// XYZ and the bit mask of generators in the same mission group.
     pub generators: Vec<[f32; 4]>,
+    pub stations: Vec<Shape>,
+    pub station_sources: Vec<u8>,
     generator_shapes: Vec<Shape>,
     pub instances: Vec<Instance>,
     pub landmarks: Vec<[f32; 4]>,
@@ -326,7 +348,7 @@ fn empty_squares(runs: &str) -> io::Result<Vec<u8>> {
 }
 
 // HUD images and death cry, followed at load time by scripted sounds.
-const PLAYER_PATHS: [&str; 14] = [
+const PLAYER_PATHS: [&str; 20] = [
     "textures/gui/ret_disc.png",
     "textures/gui/hud_armbar.png",
     "textures/gui/hud_ergbar.png",
@@ -340,6 +362,12 @@ const PLAYER_PATHS: [&str; 14] = [
     "textures/gui/hud_new_mortar.png",
     "textures/gui/ret_mortor.png",
     "textures/gui/hud_new_packrepair_armed.png",
+    "textures/gui/hud_new_packshield.png",
+    "textures/gui/hud_new_packshield_armed.png",
+    "textures/gui/hud_new_packcloak.png",
+    "textures/gui/hud_new_packcloak_armed.png",
+    "textures/gui/hud_new_packsensjam.png",
+    "textures/gui/hud_new_packsensjam_armed.png",
     "audio/voice/male1/avo.deathcry_01.wav",
 ];
 pub fn player_assets<'a>(
@@ -367,6 +395,31 @@ pub fn player_assets<'a>(
                 .flat_map(|r| r.sounds.iter().map(String::as_str)),
         )
         .chain(settings.generator.iter().map(|g| g.hum.path.as_str()))
+        .chain(settings.station.iter().map(|s| s.sound.as_str()))
+        .chain(
+            settings
+                .toss
+                .iter()
+                .flat_map(|t| [t.sound.as_str(), t.pickup_sound.as_str()]),
+        )
+        .chain(settings.cloak.iter().map(|c| c.active.sound.as_str()))
+        .chain(
+            settings
+                .sensor_packs
+                .iter()
+                .flatten()
+                .map(|p| p.sound.as_str()),
+        )
+        .chain(settings.sensor_fx.iter().map(|fx| fx.sound.path.as_str()))
+        .chain(settings.jammer.iter().map(|j| j.active.sound.as_str()))
+        .chain(settings.shield.iter().map(|s| s.sound.as_str()))
+        .chain(
+            settings
+                .station
+                .iter()
+                .filter_map(|s| s.field.as_ref())
+                .flat_map(|f| [f.deploy_sound.as_str(), f.sound.as_str()]),
+        )
         .chain(settings.sounds.iter().map(|s| s.path.as_str()))
         .map(|path| inv.asset(path))
         .collect()

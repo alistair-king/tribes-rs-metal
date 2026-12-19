@@ -360,6 +360,8 @@ pub struct Mesh {
     pub tiles: Vec<u8>,
     pub lightmaps: Vec<u8>,
     pub power_keys: Vec<[f32; 8]>,
+    pub(crate) station_track: Option<crate::shape::station::Track>,
+    pub station_lights: Vec<u8>,
     pub power_duration: f32,
     pub generator_marks: Vec<[f32; 12]>,
     pub power_lights: Vec<[f32; 12]>,

@@ -4,7 +4,7 @@ use super::{block, evaluate, lex, Survey, Value};
 use std::collections::BTreeMap;
 
 const SERVER: &str = "scripts/server.cs";
-const FILES: [&str; 20] = [
+const FILES: [&str; 28] = [
     SERVER,
     "scripts/damagetypes.cs",
     "scripts/player.cs",
@@ -25,6 +25,14 @@ const FILES: [&str; 20] = [
     "scripts/staticshape.cs",
     "scripts/pack.cs",
     "scripts/packs/repairpack.cs",
+    "scripts/station.cs",
+    "scripts/packs/energypack.cs",
+    "scripts/packs/ammopack.cs",
+    "scripts/packs/cloakingpack.cs",
+    "scripts/packs/shieldpack.cs",
+    "scripts/packs/satchelcharge.cs",
+    "scripts/packs/sensorjammerpack.cs",
+    "scripts/deployables.cs",
 ];
 
 #[derive(Default)]
@@ -119,8 +127,31 @@ impl Definitions {
                 if !exec_only && t[0].eq_ignore_ascii_case("function") && end >= 3 {
                     let name = t[1].to_ascii_lowercase();
                     if name.ends_with("::onfire")
+                        || matches!(
+                            name.as_str(),
+                            "energypackimage::onmount" | "energypackimage::onunmount"
+                        )
+                        || name == "staticshapedata::ongainpowerenabled"
+                        || name == "deployedmotionsensor::ondestroyed"
+                        || name == "deployedpulsesensor::ondestroyed"
+                        || name == "armor::damageobject"
+                        || name == "sensorjammerpackimage::onactivate"
+                        || name == "shapebasedata::checkshields"
+                        || name == "player::maxinventory"
                         || name == "radiusexplosion"
                         || name == "interiorinstance::powercheck"
+                        || matches!(
+                            name.as_str(),
+                            "deployedstationinventory::onendsequence"
+                                | "deployedstationinventory::setplayersposition"
+                                | "deployedstationinventory::getsound"
+                                | "stationinventory::stationready"
+                                | "stationinventory::beginpersonalinveffect"
+                                | "stationinventory::getsound"
+                                | "stationinventory::onadd"
+                                | "stationinventory::setplayersposition"
+                                | "station::onendsequence"
+                        )
                     {
                         let tokens = t[2..after].iter().map(|s| s.to_string()).collect();
                         if self.functions.insert(name.clone(), tokens).is_some() {
@@ -139,6 +170,16 @@ impl Definitions {
                     if Self::selected(&target) {
                         self.visit(&target, files)?;
                     }
+                }
+                [key, "[", index, "]", "=", expr @ ..]
+                    if !exec_only
+                        && key.starts_with('$')
+                        && (index.parse::<u32>().is_ok()
+                            || key.eq_ignore_ascii_case("$TeamDeployableMax")) =>
+                {
+                    let value = evaluate(expr, &self.globals);
+                    self.globals
+                        .insert(format!("{key}[{index}]").to_ascii_lowercase(), value);
                 }
                 [key, "=", expr @ ..] if !exec_only && key.starts_with('$') && key.len() > 1 => {
                     let value = evaluate(expr, &self.globals);
@@ -168,7 +209,9 @@ mod tests {
                 exec("scripts/weather.cs");
                 exec("scripts/power.cs");
                 exec("scripts/staticShape.cs");
+                exec("scripts/station.cs");
                 exec("scripts/pack.cs");
+                exec("scripts/deployables.cs");
                 exec("scripts/damageTypes.cs");
                 exec("scripts/projectiles.cs");
                 exec("scripts/player.cs");
@@ -212,7 +255,11 @@ mod tests {
         );
         files.insert(
             FILES[18].into(),
-            br#"exec("scripts/packs/repairpack.cs");"#.to_vec(),
+            br#"exec("scripts/packs/ammopack.cs"); exec("scripts/packs/cloakingpack.cs");
+                exec("scripts/packs/energypack.cs"); exec("scripts/packs/repairpack.cs");
+                exec("scripts/packs/shieldpack.cs"); exec("scripts/packs/satchelcharge.cs");
+                exec("scripts/packs/sensorjammerpack.cs");"#
+                .to_vec(),
         );
         files
     }
@@ -222,9 +269,10 @@ mod tests {
         assert_eq!(
             d.order,
             [
-                SERVER, FILES[13], FILES[14], FILES[15], FILES[16], FILES[17], FILES[18],
-                FILES[19], FILES[1], FILES[7], FILES[2], FILES[8], FILES[9], FILES[10], FILES[3],
-                FILES[5], FILES[4], FILES[6], FILES[11], FILES[12]
+                SERVER, FILES[13], FILES[14], FILES[15], FILES[16], FILES[17], FILES[20],
+                FILES[18], FILES[22], FILES[23], FILES[21], FILES[19], FILES[24], FILES[25],
+                FILES[26], FILES[27], FILES[1], FILES[7], FILES[2], FILES[8], FILES[9], FILES[10],
+                FILES[3], FILES[5], FILES[4], FILES[6], FILES[11], FILES[12]
             ]
         );
         assert_eq!(

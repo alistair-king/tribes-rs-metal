@@ -1,13 +1,14 @@
 //! Spinfusor rotation and visibility. The case lights use an image file list.
 use super::{
-    attachment, blend, bone_names, compose, invalid, inverse, io, mask, pack, world, Node, Pose,
-    Sequence, Stream, REST,
+    attachment, blend, bone_names, compose, invalid, inverse, io, mask, pack, rotate, world, Node,
+    Pose, Sequence, Stream, REST,
 };
 
 #[derive(Clone)]
 pub(crate) struct Disc {
     pub(crate) joint: usize,
     duration: f64,
+    pivots: [[f32; 3]; 2],
     spin: Vec<[[f32; 8]; 2]>,
     reload: Vec<[[f32; 8]; 2]>,
 }
@@ -34,7 +35,9 @@ impl Disc {
             return Err(invalid("unexpected disc layout"));
         }
         let grip = attachment(bytes, nodes, "Mountpoint")?;
-        let bind = inverse(world(nodes, joint)?);
+        let rest = world(nodes, joint)?;
+        let pivots = [rest.offset, compose(inverse(grip), rest)?.offset];
+        let bind = inverse(rest);
         let first = bytes
             .windows(12)
             .position(|s| s == b"Shape\0Start\0")
@@ -113,6 +116,7 @@ impl Disc {
         }
         Ok(Self {
             joint,
+            pivots,
             duration,
             spin,
             reload,
@@ -146,6 +150,13 @@ impl Disc {
         let j = (i + 1) % keys.len();
         let space = usize::from(mounted);
         pose[0] = blend(keys[i][space], keys[j][space], phase.fract() as f32);
+        // Disc110 has rotation keys only. Interpolating the baked offsets
+        // linearly would pull the disc off its axle between keys.
+        let pivot = self.pivots[space];
+        let turned = rotate(pose[0][..4].try_into().unwrap(), pivot);
+        for axis in 0..3 {
+            pose[0][axis + 4] = pivot[axis] - turned[axis];
+        }
         pose
     }
 }
@@ -196,6 +207,50 @@ impl Lights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires the local installer"]
+    fn disc_stays_on_axle_in_both_views_between_keys() {
+        let (inv, _) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let guns = inv.arsenal().unwrap();
+        let disc = &guns.animation.disc;
+        let grip = guns.mounts[0];
+        let to_hand = |p: [f32; 3]| {
+            rotate(
+                inverse(grip).q,
+                std::array::from_fn(|i| p[i] - grip.offset[i]),
+            )
+        };
+        let transform = |key: [f32; 8], p| {
+            let r = rotate(key[..4].try_into().unwrap(), p);
+            std::array::from_fn::<_, 3, _>(|i| r[i] + key[i + 4])
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| {
+            for i in 0..3 {
+                assert!((a[i] - b[i]).abs() < 0.00001, "{a:?} != {b:?}");
+            }
+        };
+        let tip = guns.mesh.vertices[..guns.starts[1]]
+            .iter()
+            .find(|v| v[7] == 1.)
+            .unwrap();
+        let point = tip[..3].try_into().unwrap();
+        for step in 0..=120 {
+            let t = step as f64 / 120.;
+            for sequence in [Sequence::DiscSpin, Sequence::Reload] {
+                let sample =
+                    |mounted| disc.sample((sequence, t as f32), t * disc.duration, mounted)[0];
+                let model = sample(false);
+                let hand = sample(true);
+                near(transform(model, disc.pivots[0]), disc.pivots[0]);
+                near(transform(hand, disc.pivots[1]), disc.pivots[1]);
+                near(
+                    to_hand(transform(model, point)),
+                    transform(hand, to_hand(point)),
+                );
+            }
+        }
+    }
+
     #[test]
     fn case_light_holds_wrap_and_reject_invalid_lists() {
         let list = (0..6)

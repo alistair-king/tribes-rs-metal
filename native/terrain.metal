@@ -6,7 +6,7 @@ struct Frame {
     float4 eyeAspect;
     float4 right;
     float4 up;
-    float4 forward;
+    float4 forward; // xyz direction, w vertical projection scale
     float4 fog, direction, sun, ambient, cloudHeight, cloudSpeed, wind, water, extent, tile, oceanFog;
     float4 options; // elapsed seconds, overview, reflection pass, equipped weapon
 };
@@ -45,8 +45,8 @@ struct Vertex {
 
 float4 projectWorld(float3 d, constant Frame &f) {
     float z = dot(d,f.forward.xyz);
-    return float4(dot(d,f.right.xyz)*1.45/f.eyeAspect.w,
-                         dot(d,f.up.xyz)*1.45, (z-0.15)*4000.0/3999.85, z);
+    return float4(dot(d,f.right.xyz)*f.forward.w/f.eyeAspect.w,
+                         dot(d,f.up.xyz)*f.forward.w, (z-0.15)*4000.0/3999.85, z);
 }
 
 float heightAt(device const float *h, uint2 p) {
@@ -100,6 +100,8 @@ struct BuildingVertex {
 float3 boneRotate(float4 q, float3 p);
 
 vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
+                                    constant uint &blink [[buffer(6)]],
+                                    constant float4 *station [[buffer(7)]],
                                     device const float4 *keys [[buffer(4)]],
                                     constant float4 *origins [[buffer(5)]],
                                     constant uint4 &power [[buffer(3)]],
@@ -115,6 +117,26 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
     bool alarm = sources != 0 && ((power.y >> active) & 1u);
     float layer = float((layers >> (alarm ? 8 : 0)) & 255u);
     float3 illumination = lighting(normal.xyz, f);
+    if (layers == 0 && material.z == 0 && material.w < 0) {
+        uint tag = uint(-material.w);
+        uint group = (tag >> 8) & 7u;
+        uint joint = group & 3u;
+        if ((tag >> 11) == uint(station[0].w)) {
+            if (joint == 1 || joint == 2) {
+                float4 q=station[2*joint-1];
+                float3 origin=station[0].xyz;
+                d=origin+boneRotate(q,point.xyz-origin)+station[2*joint].xyz-f.eyeAspect.xyz;
+                illumination=lighting(boneRotate(q,normal.xyz),f);
+            } else if (joint == 3) {
+                illumination *= station[2].w;
+            }
+        }
+        if (group & 4u) {
+            uint bank = tag & 255u;
+            point.w = float(blink);
+            illumination = float3(bank == 0 || (bank & ~power.x) != 0 ? 1.0 : 0.0);
+        }
+    }
     if (layers == 0 && material.z != 0) {
         uint bit = uint(abs(material.z));
         bool wreck = (bit & power.z) != 0;
@@ -157,6 +179,14 @@ fragment float4 markFragment(BuildingVertex v [[stage_in]],
     if (ink.a <= 0) discard_fragment();
     float3 color = ink.rgb * v.light / ink.a;
     return float4(haze(oceanHaze(color, v.delta, f),length(v.delta),f)*ink.a, ink.a);
+}
+
+vertex BuildingVertex stationVertex(uint id [[vertex_id]],
+                                     device const float4 *vertices [[buffer(0)]],
+                                     constant Frame &f [[buffer(1)]]) {
+    float4 p=vertices[2*id], uv=vertices[2*id+1];
+    float3 d=p.xyz-f.eyeAspect.xyz;
+    return {projectWorld(d,f),uv.xy,float3(uv.z),d,uint(p.w),0,float2(0),0};
 }
 
 // Generator lamps use additive material flags. Fade only their contribution.
@@ -223,7 +253,7 @@ struct SkyVertex {
 
 vertex SkyVertex skyVertex(uint id [[vertex_id]], constant Frame &f [[buffer(1)]]) {
     float2 xy = float2(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0);
-    float3 ray = f.forward.xyz + (xy.x*f.eyeAspect.w*f.right.xyz + xy.y*f.up.xyz)/1.45;
+    float3 ray = f.forward.xyz + (xy.x*f.eyeAspect.w*f.right.xyz + xy.y*f.up.xyz)/f.forward.w;
     return {float4(xy, 0.999999, 1.0), ray};
 }
 
@@ -510,7 +540,7 @@ vertex EffectVertex effectVertex(uint id [[vertex_id]], uint instance [[instance
         float4 clip=projectWorld(d,f);
         float2 size=weapon==0u ? float2(0.65,0.38) : float2(0.44);
         float c=cos(motion.y), s=sin(motion.y);
-        clip.xy+=float2x2(c,s,-s,c)*(p*size)*scale*1.45;
+        clip.xy+=float2x2(c,s,-s,c)*(p*size)*scale*f.forward.w;
         return {clip,uv,effect.w*2.2,weapon==1u ? 40u : 36u,weapon};
     }
     bool blast = effect.w<0.0;
@@ -519,12 +549,16 @@ vertex EffectVertex effectVertex(uint id [[vertex_id]], uint instance [[instance
     float size = blast ? 1.5+4.0*smoothstep(0.0,0.5,progress) : 0.43;
     float intensity = blast ? 1.6*(1.0-smoothstep(0.65,1.0,progress)) : smoothstep(1.2,4.0,clip.w);
     uint layer = blast ? 7u+min(27u,uint(progress*28.0)) : 35u;
+    if (kind==7u && blast) {
+        size=mix(motion.y,motion.z,progress);
+        layer=min(33u,uint(progress*34.0));
+    }
     if (kind==3u && blast) {
         if (motion.y<0.5) layer=41u+min(27u,uint(progress*28.0));
         size*=2.0;
     }
-    clip.xy += p*scale*1.45*size;
-    if (blast && motion.z>0 && clip.w>0.15) {
+    clip.xy += p*scale*f.forward.w*size;
+    if (blast && kind!=7u && motion.z>0 && clip.w>0.15) {
         float front=max(0.15,clip.w*(1.0-motion.z/max(length(d),0.15)));
         clip.z=(front-0.15)*4000.0/3999.85*(clip.w/front);
     } else {
@@ -537,11 +571,15 @@ vertex EffectVertex effectVertex(uint id [[vertex_id]], uint instance [[instance
 // use the beam's flare texture at the emitter and the contact.
 vertex EffectVertex repairVertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                 constant Frame &f [[buffer(1)]], constant float4 &gun [[buffer(2)]],
-                                constant float4 *params [[buffer(3)]]) {
+                                constant float4 *params [[buffer(3)]], constant float4 *beamPoints [[buffer(4)]]) {
     const float2 corners[] = {float2(-1,-1),float2(1,-1),float2(-1,1),
                               float2(1,-1),float2(1,1),float2(-1,1)};
     float2 p=corners[id], uv=0.5+0.5*p;
-    float4 tip=launcherProject(params[0].xyz,gun.xzw,0,f);
+    bool world=beamPoints[0].w>0;
+    float4 tip=world ? projectWorld(beamPoints[0].xyz-f.eyeAspect.xyz,f) :
+                       launcherProject(params[0].xyz,gun.xzw,0,f);
+    float4 contact=world ? projectWorld(beamPoints[1].xyz-f.eyeAspect.xyz,f) :
+                           float4(0,0,0,max(0.3,gun.y));
     float2 aspect=float2(1.0/f.eyeAspect.w,1);
     float2 start=tip.xy/tip.w/aspect;
     float4 settings=params[1];
@@ -549,10 +587,11 @@ vertex EffectVertex repairVertex(uint id [[vertex_id]], uint instance [[instance
     bool flare=instance>=uint(settings.y);
     if (flare) t=instance==uint(settings.y) ? 0.0 : 1.0;
     float dist=max(0.3,gun.y);
-    float depth=mix(tip.w,dist,t);
-    float2 center=start*(1.0-t)*tip.w/depth;
-    float width=settings.x*1.45/depth;
-    float2 side=normalize(float2(-start.y,start.x));
+    float depth=mix(tip.w,contact.w,t);
+    float2 center=mix(tip.xy,contact.xy,t)/aspect/depth;
+    float width=settings.x*f.forward.w/depth;
+    float2 axis=start-contact.xy/contact.w/aspect;
+    float2 side=float2(-axis.y,axis.x)/max(length(axis),0.00001);
     float phase=f.options.x*settings.w;
     float2 offset=p*width*1.15;
     if (!flare) {
@@ -560,12 +599,16 @@ vertex EffectVertex repairVertex(uint id [[vertex_id]], uint instance [[instance
         offset=side*width*(p.y*0.52+ripple*0.22);
         uv.x=t*dist*settings.z-phase*0.1;
     }
-    return {float4((center+offset)*aspect,0.035,1),uv,flare ? 0.95 : 1.1,flare ? 71u : 70u,6u};
+    return {float4((center+offset)*aspect,world ? mix(tip.z,contact.z,t)/depth : 0.035,1),uv,flare ? 0.95 : 1.1,flare ? 71u : 70u,6u};
 }
 
 fragment float4 effectFragment(EffectVertex v [[stage_in]], texture2d_array<float> images [[texture(0)]]) {
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
     float2 q=v.uv-0.5;
+    if (v.kind==7u) {
+        uint layer=images.get_array_size()-37u+v.layer;
+        return float4(images.sample(s,v.uv,layer).rgb*v.intensity,0);
+    }
     if (v.kind==6u) {
         constexpr sampler beam(coord::normalized,address::repeat,filter::linear);
         float3 red=images.sample(beam,v.uv,v.layer).rgb;
@@ -638,6 +681,46 @@ struct ArmourVertex {
     float4 status;
 };
 
+vertex ArmourVertex dropVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+        device const ArmourPart *parts [[buffer(0)]], constant Frame &f [[buffer(1)]],
+        constant float4 *drops [[buffer(2)]], constant float4 &pivot [[buffer(3)]],
+        device const ArmourBone *poses [[buffer(4)]]) {
+    ArmourPart part=parts[id];
+    bool mounted=pivot.w>0;
+    float4 drop=drops[mounted ? 3*instance : instance];
+    float layer=part.uv.z, state=-1, flash=0;
+    float3 p=part.positionBone.xyz-pivot.xyz, normal=part.normal.xyz;
+    if (mounted) {
+        float4 key=drops[3*instance+2];
+        uint base=uint(part.normal.w);
+        ArmourBone a=poses[base+uint(key.x)], b=poses[base+uint(key.y)];
+        if (dot(a.rotation,b.rotation)<0) b.rotation=-b.rotation;
+        float4 q=normalize(mix(a.rotation,b.rotation,key.z));
+        float4 offset=mix(a.offset,b.offset,key.z);
+        p=boneRotate(q,p)+offset.xyz;
+        normal=boneRotate(q,normal);
+        drop.w*=offset.w;
+        flash=drops[3*instance+1].w;
+        if (key.w<0) state=-2;
+        if (part.uv.w>0 && key.w>0) layer=key.w;
+        // Rotate the sensor's local Z onto its mounting surface.
+        float3 n=drops[3*instance+1].xyz;
+        if (pivot.w==2) {
+            float2x2 yaw=float2x2(float2(n.y,-n.x),n.xy);
+            p.xy=yaw*p.xy;
+            normal.xy=yaw*normal.xy;
+        } else {
+        float3 axis=float3(-n.y,n.x,0);
+        float sine=length(axis);
+        axis=sine>0.00001 ? axis/sine : float3(1,0,0);
+        p=p*n.z+cross(axis,p)*sine+axis*dot(axis,p)*(1-n.z);
+        normal=normal*n.z+cross(axis,normal)*sine+axis*dot(axis,normal)*(1-n.z);
+        }
+    }
+    float3 d=drop.xyz-f.eyeAspect.xyz+p;
+    return {projectWorld(d,f),d,normal,part.uv.xy,float4(drop.w,state,flash,-layer)};
+}
+
 vertex ArmourVertex armourVertex(uint id [[vertex_id]],
         device const ArmourPart *parts [[buffer(0)]], constant Frame &f [[buffer(1)]],
         constant PracticeBox &box [[buffer(2)]], device const ArmourBone *poses [[buffer(3)]],
@@ -679,9 +762,38 @@ vertex ArmourVertex armourVertex(uint id [[vertex_id]],
     return {clipPosition,d,float3(turn*n.xy,n.z),part.uv.xy,status};
 }
 
+// Local feedback only. Sample the supplied cloak pattern twice in opposing
+// directions, leaving the world visible through the moving silhouette.
+float4 cloakSurface(float2 pixel, float t, float edge, texture2d_array<float> tiles) {
+    constexpr sampler s(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+    uint layer=tiles.get_array_size()-3;
+    float2 uv=pixel/190.0;
+    float4 a=tiles.sample(s,uv+float2(0.11,-0.24)*t,layer);
+    float4 b=tiles.sample(s,uv.yx*0.73+float2(-0.17,0.08)*t,layer);
+    float shimmer=saturate(dot(a.rgb+b.rgb,float3(0.22))+0.25*abs(a.a-b.a));
+    float intensity=0.04+0.14*shimmer+0.24*edge*edge;
+    return float4(mix(float3(0.10,0.22,0.31),float3(0.49,0.85,0.94),shimmer),intensity);
+}
+
+fragment float4 cloakArmourFragment(ArmourVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
+                                   texture2d_array<float> tiles [[texture(1)]]) {
+    if (f.options.z>0.5 && v.delta.z+f.eyeAspect.z<f.water.z) discard_fragment();
+    float edge=1.0-abs(dot(normalize(v.normal),normalize(v.delta)));
+    return cloakSurface(v.position.xy,f.options.x,edge,tiles);
+}
+
+fragment float4 cloakWeaponFragment(WeaponVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
+                                   texture2d_array<float> tiles [[texture(0)]]) {
+    return cloakSurface(v.position.xy,f.options.x,saturate(abs(v.light-0.65)),tiles);
+}
+
 fragment float4 armourFragment(ArmourVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
         texture2d_array<float> skin [[texture(0)]],texture2d_array<float> weapons [[texture(1)]]) {
     if (f.options.z>0.5 && v.delta.z+f.eyeAspect.z<f.water.z) discard_fragment();
+    // Dither the last second of a loose item's life in the opaque pass.
+    if (v.status.y<0 && v.status.x<1 &&
+        fract(52.982*fmod(dot(floor(v.position.xy),float2(0.06711,0.00584)),1.0))>v.status.x)
+        discard_fragment();
     float3 accent=v.status.y<0.5 ? float3(0.02,0.85,1.0) :
                   v.status.y<1.5 ? float3(1.0,0.52,0.02) : float3(1.0,0.09,0.16);
     float3 rgb;
@@ -696,7 +808,12 @@ fragment float4 armourFragment(ArmourVertex v [[stage_in]], constant Frame &f [[
             skin.sample(tiled,v.uv,0).rgb;
         rgb=albedo*lighting(n,f)+accent*(0.14*rim);
     }
-    rgb=mix(rgb,float3(1),0.83*v.status.z);
+    if (v.status.y < -1.5) rgb*=0.38;
+    // Negative flash denotes local shield absorption, positive a target hit.
+    if (v.status.z<0) {
+        float edge=1.0-abs(dot(normalize(v.normal),normalize(v.delta)));
+        rgb+=float3(0.12,0.75,1.0)*(-v.status.z)*(0.3+edge*edge);
+    } else rgb=mix(rgb,float3(1),0.83*v.status.z);
     return float4(haze(rgb,length(v.delta),f),1);
 }
 
@@ -1054,4 +1171,61 @@ fragment float4 rainHitFragment(RainHit v [[stage_in]], constant Frame &f [[buff
         alpha=0.45*(1.0-smoothstep(0.03,width,d))*0.17/width;
     }
     return float4(color,v.color.a*alpha);
+}
+
+// Each nozzle emits a scrolling plume (if defined) and short-lived particles.
+// Reconstruct recent particle positions using the player's current velocity.
+struct JetDraw {
+    float4 originCount, axisTime, velocityRelease, timingSizes, spray;
+    float4 initialColor, finalColor, shape, cool, hot, power;
+};
+struct JetVertex {
+    float4 position [[position]];
+    float3 world;
+    float2 uv;
+    float4 color;
+    uint particle [[flat]];
+};
+
+vertex JetVertex jetVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                           constant Frame &f [[buffer(1)]], constant JetDraw &j [[buffer(2)]]) {
+    const float2 corners[]={float2(-1,-1),float2(1,-1),float2(-1,1),
+                            float2(-1,1),float2(1,-1),float2(1,1)};
+    float2 p=corners[id], uv=p*0.5+0.5;
+    float3 pos=j.originCount.xyz, axis=j.axisTime.xyz;
+    float3 side=cross(axis,f.forward.xyz);
+    side=length_squared(side)>0.001 ? normalize(side) : f.right.xyz;
+    float4 color;
+    if (instance==0) {
+        float t=uv.y, heat=j.power.x;
+        pos.xy+=j.power.yz;
+        pos+=axis*(j.shape.x*t*heat)+side*(p.x*j.shape.y*(1.0-0.65*t));
+        uv=float2(t*j.shape.w+j.axisTime.w*j.shape.z,uv.x);
+        color=mix(j.hot,j.cool,t)*heat;
+        color.a*=1.0-t;
+    } else {
+        float period=j.timingSizes.x;
+        float tick=j.axisTime.w/period;
+        float age=(fract(tick)+float(instance-1))*period;
+        float t=saturate(age/j.timingSizes.y);
+        float seed=floor(tick)-float(instance)+j.power.w*103.0;
+        float3 r=fract(sin(seed*float3(36.12,71.31,17.21))*4375.23);
+        float phi=r.x*6.2831853;
+        float angle=r.y*j.spray.z;
+        float3 d=axis*cos(angle)+(side*cos(phi)+cross(axis,side)*sin(phi))*sin(angle);
+        pos+=age*(d*(j.spray.x+j.spray.y*(r.z*2.0-1.0))-j.velocityRelease.xyz*(1.0-j.spray.w));
+        pos+=(p.x*f.right.xyz+p.y*f.up.xyz)*mix(j.timingSizes.z,j.timingSizes.w,t)*0.5;
+        color=mix(j.initialColor,j.finalColor,t);
+        if (age>j.axisTime.w || age<j.velocityRelease.w) color.a=0;
+    }
+    return {projectWorld(pos-f.eyeAspect.xyz,f),pos,uv,color,uint(instance!=0)};
+}
+
+fragment float4 jetFragment(JetVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
+        texture2d_array<float> tiles [[texture(0)]],constant uint &wet [[buffer(2)]]) {
+    if(inWater(v.world,f)!=(wet!=0)) discard_fragment();
+    constexpr sampler s(coord::normalized,s_address::repeat,t_address::clamp_to_edge,filter::linear);
+    float4 tex=tiles.sample(s,v.uv,tiles.get_array_size()-2+v.particle);
+    float amount=v.particle!=0 ? tex.a*0.095 : tex.r*4.5;
+    return float4(v.color.rgb*v.color.a*amount,0);
 }

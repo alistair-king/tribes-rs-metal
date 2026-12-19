@@ -51,6 +51,8 @@ pub(crate) struct Input {
     pub seed: u32,
     pub time_ms: u32,
     pub previous: bool,
+    pub cloaked: bool,
+    pub energy: f32,
 }
 #[derive(Debug)]
 pub(crate) struct Fired {
@@ -59,6 +61,7 @@ pub(crate) struct Fired {
     pub ammo: u32,
     pub seed: u32,
     pub light_start: f32,
+    pub reveal_ms: Option<u32>,
 }
 
 // In the offline range the AI notification has no listener. Only inline
@@ -149,6 +152,8 @@ impl Binding {
                 seed: 1,
                 time_ms: 0,
                 previous: false,
+                cloaked: false,
+                energy: 0.,
             })
             .map_err(|e| format!("{image} {name}: {e}"))?;
         Ok(binding)
@@ -173,6 +178,7 @@ impl Binding {
         for (k, v) in [
             ("client", Val::Num(0.)),
             ("station", Val::Empty),
+            ("respawncloakthread", Val::Empty),
             ("deletelastprojectile", Val::Num(0.)),
             (
                 "lastprojectile",
@@ -191,6 +197,7 @@ impl Binding {
             input,
             spawn: None,
             registered: false,
+            reveal_ms: None,
         };
         match frame.run(&self.code.body)? {
             Some(Val::Empty) => Ok(None),
@@ -206,6 +213,7 @@ impl Binding {
                     ammo: frame.input.ammo,
                     seed: frame.input.seed,
                     light_start,
+                    reveal_ms: frame.reveal_ms,
                 }))
             }
             _ => Err("expected a registered projectile or early return".into()),
@@ -219,6 +227,7 @@ struct Frame<'a> {
     input: Input,
     spawn: Option<(V, V)>,
     registered: bool,
+    reveal_ms: Option<u32>,
 }
 impl Frame<'_> {
     fn run(&mut self, body: &[Statement]) -> Result<Option<Val>, String> {
@@ -290,6 +299,7 @@ impl Frame<'_> {
                     "*" => a * b,
                     "/" => a / b,
                     "<" => return boolean(a < b),
+                    "<=" => return boolean(a <= b),
                     ">" => return boolean(a > b),
                     _ => return Err(format!("unsupported operator {op}")),
                 };
@@ -340,7 +350,22 @@ impl Frame<'_> {
         };
         let value = match (method, name, args) {
             (None, "getsimtime", []) => Val::Num(self.input.time_ms as f32),
-            (Some("iscloaked"), _, []) => Val::Num(0.),
+            (Some("iscloaked"), _, []) => Val::Num(u8::from(self.input.cloaked) as f32),
+            (Some("getenergylevel"), _, []) => Val::Num(self.input.energy),
+            (Some("setcloaked"), _, [Val::Num(0.)]) => {
+                self.input.cloaked = false;
+                Val::Empty
+            }
+            (Some("schedule"), _, [Val::Num(delay), Val::Text(method), Val::Num(1.)])
+                if method.eq_ignore_ascii_case("setCloaked")
+                    && !self.input.cloaked
+                    && (1.0..=60000.).contains(delay)
+                    && delay.fract() == 0. =>
+            {
+                // Commit the timer only if the shot is registered successfully.
+                self.reveal_ms = Some(*delay as u32);
+                Val::Num(1.)
+            }
             (Some("getmuzzlevector"), _, [Val::Num(0.)]) => Val::Vector(self.input.aim),
             (Some("getmuzzlepoint"), _, [Val::Num(0.)]) => Val::Vector(self.input.origin),
             (None, "isobject", [v]) => Val::Num(u8::from(matches!(
@@ -438,6 +463,8 @@ mod tests {
             seed: 77,
             time_ms: 16,
             previous: false,
+            cloaked: false,
+            energy: 0.,
         }
     }
     fn script(source: &str) -> Binding {
@@ -493,6 +520,18 @@ mod tests {
         let (_, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
         for (i, callback) in settings.callbacks.iter().enumerate() {
+            for (energy, expected) in [(20., None), (20.01, Some(500))] {
+                let shot = callback
+                    .invoke(Input {
+                        cloaked: true,
+                        energy,
+                        ..input()
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(shot.reveal_ms, expected, "weapon {i}");
+                assert_eq!(shot.ammo, 3);
+            }
             let shot = callback.invoke(input()).unwrap().unwrap();
             assert_eq!(shot.ammo, 3);
             assert_eq!(shot.origin, input().origin);

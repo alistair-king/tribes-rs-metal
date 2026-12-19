@@ -40,10 +40,10 @@ fn base_game() {
         assert!(tile[(128 * 256 + 128) * 4] > tile[0]);
     }
     let assets = tribes::player_assets(&inv, &settings).unwrap();
-    for image in &assets[..13] {
+    for image in &assets[..19] {
         assert!(image.starts_with(b"\x89PNG"));
     }
-    for wav in &assets[13..] {
+    for wav in &assets[19..] {
         let decoded = tribes::audio::playable(wav).unwrap();
         assert!(decoded.starts_with(b"RIFF"));
         assert_eq!(&decoded[20..22], &[1, 0]);
@@ -1156,6 +1156,27 @@ fn archipelago_generator_pair() {
     assert_eq!(sim.repair_frame().unwrap().target, 0);
     sim.advance(0.016, fire);
     assert!(sim.repair_frame().unwrap().fraction > damage);
+    // Losing a mounted Repair Pack stops the beam even when fire is held.
+    let partial = sim.repair_frame().unwrap().fraction;
+    let ammo = sim.advance(0., fire).combat.ammo;
+    assert!(sim.throw_pack(0., -1.55));
+    assert!(sim.repair_frame().is_none());
+    sim.toggle_repair();
+    assert!(sim.repair_frame().is_none());
+    for _ in 0..45 {
+        let state = sim.advance(0.016, fire);
+        assert_eq!(state.combat.ammo, ammo);
+        assert!(sim.repair_frame().is_none());
+    }
+    assert_eq!(sim.worn_pack(), Some(tribes::settings::Pack::Repair));
+    sim.advance(0.016, Input::default());
+    sim.toggle_repair();
+    for _ in 0..25 {
+        sim.advance(0.016, fire);
+    }
+    let resumed = sim.repair_frame().unwrap();
+    assert_eq!(resumed.target, 1);
+    assert!(resumed.fraction >= partial && resumed.fraction < partial + 0.05);
     for _ in 0..340 {
         sim.advance(0.016, fire);
     }
@@ -1180,4 +1201,691 @@ fn archipelago_generator_pair() {
     assert!(sim.generator_fragments().is_empty());
     assert_eq!(sim.destroyed_generators(), 0);
     assert_eq!(sim.generator_status(), (0, [0.; 3]));
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn walk_on_inventory_stations() {
+    use tribes::movement::{Input, Simulation};
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    for (map, banks) in [
+        ("raindance", vec![1, 1, 2, 2]),
+        ("titan", vec![1, 1, 1, 1, 2, 2, 2, 2]),
+        ("archipelago", vec![3, 3, 3, 3, 0, 0, 0, 0, 12, 12, 12, 12]),
+        ("dangerouscrossing", vec![0; 6]),
+    ] {
+        let t = inv.terrain(map).unwrap();
+        assert_eq!(t.station_sources, banks);
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_generators(&mut mesh, &t, &settings).unwrap();
+        let before = mesh.vertices.len();
+        inv.append_stations(&mut mesh, &t, &settings).unwrap();
+        assert_eq!(mesh.vertices.len() - before, banks.len() * 906);
+        assert_eq!(mesh.station_lights.len(), 252);
+        let mut sim = Simulation::new(&t, &mesh, settings.clone());
+        let [x, y, z] = t.stations[0].position;
+        assert!(sim.place([x, y - 3., z + 1.8]));
+        let mut input = Input::default();
+        // Spend one round without a blast impulse near the indoor pad.
+        let full = sim
+            .advance(
+                0.016,
+                Input {
+                    select: Some(tribes::combat::Weapon::Chain),
+                    ..input
+                },
+            )
+            .combat
+            .ammo;
+        let mut ammo = full;
+        for _ in 0..90 {
+            ammo = sim
+                .advance(
+                    0.016,
+                    Input {
+                        fire: true,
+                        pitch: 1.45,
+                        ..input
+                    },
+                )
+                .combat
+                .ammo;
+            if ammo < full {
+                break;
+            }
+        }
+        assert_eq!(ammo, full - 1);
+        input.forward = 1.;
+        let mut started = false;
+        for _ in 0..60 {
+            sim.advance(0.008, input);
+            if sim.station_status().1 {
+                started = true;
+                break;
+            }
+        }
+        assert!(started, "{map}");
+        input.forward = 0.;
+        for _ in 0..10 {
+            sim.advance(0.008, input);
+        }
+        let state = sim.advance(0.008, input);
+        assert_eq!(state.combat.ammo, full, "{map}");
+        assert_eq!(state.velocity, [0.; 3]);
+        assert_eq!(sim.station_status().0, 4);
+        assert_eq!(&state.eye[..2], &[x, y]);
+        assert!(state.grounded, "{map}");
+        let standing = state.eye[2];
+        // The service callback precedes the scheduled Activate1 sweep.
+        assert!(sim.station_frame().1.is_empty());
+        for _ in 0..105 {
+            sim.advance(0.008, input);
+        }
+        let (pose, fx) = sim.station_frame();
+        assert_eq!(pose[0], [x, y, z, 1.]);
+        assert!(pose[1][2].abs() > 0.8 && (pose[1][2] + pose[3][2]).abs() < 0.001);
+        assert!(pose[2][3] < 0.01 && pose[4][3] > 0.99);
+        assert!(fx.len() > 252 && fx.len() <= 372 && fx.len().is_multiple_of(3));
+        assert!(fx.iter().flatten().all(|f| f.is_finite()));
+        let trail = mesh
+            .names
+            .iter()
+            .position(|s| s == "special/stationlight")
+            .unwrap();
+        assert!(fx.iter().any(|v| v[3] as usize == trail && v[6] > 0.));
+        sim.set_station_outage(255);
+        sim.advance(0.008, input);
+        assert_eq!(sim.station_status().0, if banks[0] == 0 { 4 } else { 1 });
+        assert_eq!(sim.station_frame().1.is_empty(), banks[0] != 0);
+        sim.set_station_outage(0);
+        sim.advance(0.008, input);
+        assert_eq!(sim.station_status().1, banks[0] != 0);
+        for _ in 0..225 {
+            let frame = sim.advance(0.008, input);
+            assert!(frame.grounded, "{map}");
+            assert!(
+                (frame.eye[2] - standing).abs() < 0.01,
+                "{map} {} -> {}",
+                standing,
+                frame.eye[2]
+            );
+            assert_eq!(frame.combat.events & tribes::combat::LAND, 0, "{map}");
+        }
+        let (rest, fx) = sim.station_frame();
+        assert_eq!(rest[0][3], 0.);
+        assert!(fx.is_empty());
+        assert!(!sim.station_status().1);
+    }
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn station_favourites() {
+    use tribes::{
+        combat::Weapon,
+        movement::{Input, Simulation},
+    };
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    assert_eq!(settings.loadouts().len(), 22);
+    assert_eq!(settings.loadouts()[7].ammo, [0, 300, 27, 0]);
+    assert_eq!(settings.loadouts()[8].ammo, [30, 0, 30, 20]);
+    for map in ["raindance", "titan", "archipelago", "dangerouscrossing"] {
+        let t = inv.terrain(map).unwrap();
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_stations(&mut mesh, &t, &settings).unwrap();
+        let mut sim = Simulation::new(&t, &mesh, settings.clone());
+        let [x, y, z] = t.stations[0].position;
+        assert!(sim.place([x, y, z + 1.8]));
+        assert!(sim.queue_loadout(8));
+        assert!(!sim.queue_loadout(22));
+        if t.station_sources[0] != 0 {
+            sim.set_station_outage(255);
+            sim.advance(0.08, Input::default());
+            assert_eq!(sim.loadout_indices(), (0, 8));
+            sim.set_station_outage(0);
+        }
+        sim.advance(0.08, Input::default());
+        assert_eq!(sim.loadout_indices(), (8, 8), "{map}");
+        assert_eq!(sim.max_health(), 1.32);
+        let mortar = Input {
+            select: Some(Weapon::Mortar),
+            ..Default::default()
+        };
+        let state = sim.advance(0., mortar);
+        assert_eq!(
+            (state.combat.weapon, state.combat.ammo),
+            (Weapon::Mortar, 20)
+        );
+        // Leave the pad with the active kit, spend one shell and walk back.
+        assert!(sim.place([x, y - 3., z + 1.8]));
+        sim.advance(0.016, mortar);
+        let mut spent = false;
+        for _ in 0..90 {
+            let frame = sim.advance(
+                0.016,
+                Input {
+                    fire: true,
+                    pitch: 1.45,
+                    ..Default::default()
+                },
+            );
+            if frame.combat.ammo == 19 {
+                spent = true;
+                break;
+            }
+        }
+        assert!(spent, "{map}");
+        // Aim down so the pack remains within pickup range after the bounce.
+        assert!(sim.throw_pack(0., -1.55));
+        assert!(!sim.throw_pack(0., 0.));
+        assert_eq!(sim.advance(0., Input::default()).combat.ammo, 10);
+        assert_eq!(sim.dropped_packs().count(), 1);
+        for _ in 0..4 {
+            sim.advance(0.096, Input::default());
+        }
+        assert!(!sim.wearing_ammo_pack());
+        for _ in 0..3 {
+            sim.advance(0.096, Input::default());
+        }
+        assert!(sim.wearing_ammo_pack(), "{map}");
+        assert_eq!(sim.dropped_packs().count(), 0);
+        assert_eq!(sim.advance(0., Input::default()).combat.ammo, 19);
+        for _ in 0..100 {
+            sim.advance(
+                0.008,
+                Input {
+                    forward: 1.,
+                    ..Default::default()
+                },
+            );
+            if sim.station_status().1 {
+                break;
+            }
+        }
+        assert!(sim.station_status().1, "{map}");
+        let refill = sim.advance(0.08, Input::default());
+        assert_eq!(
+            (refill.combat.weapon, refill.combat.ammo),
+            (Weapon::Mortar, 20),
+            "{map}"
+        );
+        assert!(sim.place([x, y, z + 1.8]));
+        sim.advance(0.08, Input::default());
+        assert!(sim.queue_loadout(2));
+        sim.advance(0.08, Input::default());
+        assert_eq!(sim.loadout_indices(), (8, 2));
+        sim.reset();
+        assert_eq!(sim.loadout_indices(), (8, 2));
+        sim.advance(0.08, Input::default());
+        assert_eq!(sim.max_health(), 0.66);
+        let state = sim.advance(0., mortar);
+        assert_eq!(
+            (state.combat.weapon, state.combat.ammo),
+            (Weapon::Chain, 100)
+        );
+        for index in (0..settings.loadouts().len()).rev() {
+            assert!(sim.queue_loadout(index));
+            sim.reset();
+            let state = sim.advance(0.08, Input::default());
+            assert_eq!(sim.loadout_indices(), (index, index));
+            assert_eq!(
+                state.combat.ammo,
+                settings.loadouts()[index].ammo[state.combat.weapon as usize]
+            );
+            assert!(state.combat.ammo > 0);
+            if index == 4 {
+                assert_eq!(sim.max_health(), 1.1);
+            }
+        }
+        assert_eq!(sim.advance(0., mortar).combat.weapon, Weapon::Mortar);
+    }
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn repair_pack_orders_and_swaps() {
+    use tribes::{
+        combat::Weapon,
+        movement::{Input, Simulation},
+        settings::Pack,
+    };
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    let t = inv.terrain("raindance").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_stations(&mut mesh, &t, &settings).unwrap();
+    let [x, y, z] = t.stations[0].position;
+    let mut sim = Simulation::new(&t, &mesh, settings);
+    let mortar = Input {
+        select: Some(Weapon::Mortar),
+        ..Default::default()
+    };
+    for (kit, repair, pack) in [
+        (8, false, Some(Pack::Ammo)),
+        (8, true, Some(Pack::Repair)),
+        (8, false, Some(Pack::Ammo)),
+        (1, true, Some(Pack::Repair)),
+        (1, false, Some(Pack::Energy)),
+        (4, true, Some(Pack::Repair)),
+        (4, false, Some(Pack::Shield)),
+    ] {
+        let previous = sim.worn_pack();
+        assert!(sim.order_loadout(kit, repair));
+        assert_eq!(sim.worn_pack(), previous);
+        assert!(sim.place([x, y, z + 1.8]));
+        sim.advance(0.08, Input::default());
+        assert_eq!(sim.repair_orders(), (repair, repair));
+        assert_eq!(sim.worn_pack(), pack);
+        assert!(sim.place([x, y - 3., z + 1.8]));
+        assert_eq!(sim.worn_pack(), pack);
+        if kit == 8 {
+            assert_eq!(
+                sim.advance(0., mortar).combat.ammo,
+                if repair { 10 } else { 20 }
+            );
+        }
+        sim.toggle_repair();
+        assert_eq!(sim.repair_frame().is_some(), repair);
+        if repair {
+            sim.toggle_repair();
+            assert_eq!(sim.worn_pack(), Some(Pack::Repair));
+            assert!(sim.repair_frame().is_none());
+            assert!(sim.throw_pack(0., -1.55));
+            for _ in 0..7 {
+                sim.advance(0.096, Input::default());
+            }
+            assert_eq!(sim.worn_pack(), Some(Pack::Repair), "kit {kit}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn energy_pack_exchange() {
+    use tribes::movement::{Input, Simulation};
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    let packs: Vec<_> = settings
+        .loadouts()
+        .iter()
+        .filter(|kit| kit.pack == Some(tribes::settings::Pack::Energy))
+        .map(|kit| {
+            assert!(!kit.omitted.contains("Energy Pack"));
+            kit.name.as_str()
+        })
+        .collect();
+    assert_eq!(
+        packs,
+        ["SCOUT SNIPER", "SCOUT FLAG CHASER", "FORWARD ASSAULT"]
+    );
+    let t = inv.terrain("raindance").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_stations(&mut mesh, &t, &settings).unwrap();
+    let mut sim = Simulation::new(&t, &mesh, settings);
+    let [x, y, z] = t.stations[0].position;
+    // Repeat service, change armour, then remove the pack without changing armour.
+    for (index, rate) in [
+        (0, 0.256),
+        (1, 0.406),
+        (1, 0.406),
+        (11, 0.406),
+        (15, 0.406),
+        (4, 0.256),
+        (0, 0.256),
+    ] {
+        assert!(sim.queue_loadout(index));
+        assert!(sim.place([x, y, z + 1.8]));
+        sim.advance(0.08, Input::default());
+        assert_eq!(sim.loadout_indices(), (index, index));
+        // Reposition off the pad to jet. This also exercises respawn with the kit.
+        assert!(sim.place([x, y - 3., z + 1.8]));
+        let capacity = sim.max_energy();
+        let spent = sim
+            .advance(
+                0.096,
+                Input {
+                    jet: true,
+                    ..Default::default()
+                },
+            )
+            .energy;
+        if sim.max_health() == 0.66 {
+            assert!((capacity - spent - 2.4).abs() < 0.001);
+        }
+        let recovered = sim.advance(0.096, Input::default()).energy - spent;
+        assert!(
+            (recovered - 3. * rate).abs() < 0.001,
+            "kit {index}: {recovered}"
+        );
+        for _ in 0..10 {
+            sim.advance(0.096, Input::default());
+        }
+        assert_eq!(sim.advance(0., Input::default()).energy, capacity);
+        if rate > 0.3 {
+            use tribes::settings::Pack;
+            for _ in 0..2 {
+                let jet = Input {
+                    jet: true,
+                    ..Default::default()
+                };
+                let before = sim.advance(0.096, jet);
+                assert_eq!(sim.worn_pack(), Some(Pack::Energy));
+                assert!(sim.throw_pack(0., -1.55));
+                assert_eq!(sim.worn_pack(), None);
+                assert_eq!(sim.dropped_packs().next().unwrap().0, Pack::Energy);
+                let off = sim.advance(0.096, Input::default());
+                assert!((off.energy - before.energy - 3. * 0.256).abs() < 0.001);
+                assert_eq!(off.combat.ammo, before.combat.ammo);
+                let mut picked = 0;
+                for _ in 0..7 {
+                    sim.advance(0.096, Input::default());
+                    picked += usize::from(sim.picked_up_pack());
+                }
+                assert_eq!(picked, 1, "kit {index}");
+                assert_eq!(sim.worn_pack(), Some(Pack::Energy));
+                let spent = sim.advance(0.096, jet).energy;
+                let delta = sim.advance(0.096, Input::default()).energy - spent;
+                assert!((delta - 3. * rate).abs() < 0.001);
+                assert_eq!(sim.loadout_indices(), (index, index));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn backpacks_and_animated_jet_nozzles() {
+    use tribes::movement::{Input, Simulation};
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    let mut armour = inv.armour(&settings).unwrap();
+    let mut arsenal = inv.arsenal().unwrap();
+    inv.append_repair(&mut arsenal, &settings).unwrap();
+    for (rig, gun) in armour.iter_mut().zip(tribes::combat::TARGET_WEAPONS) {
+        rig.equip(&arsenal, gun);
+        rig.append_player_weapons(&arsenal);
+    }
+    let before = armour.each_ref().map(|a| a.vertices.len());
+    let packs = inv
+        .append_packs(&mut armour, &mut arsenal, &settings)
+        .unwrap();
+    assert_eq!(packs.kits[0], [0, 0]);
+    assert_eq!(packs.kits.len(), 22);
+    assert_eq!(packs.kits[1], packs.kits[15]);
+    assert_eq!(packs.kits[1], packs.kits[11]);
+    let mut unique = std::collections::BTreeSet::new();
+    for &[first, count] in packs.kits[1..]
+        .iter()
+        .chain([&packs.repair])
+        .chain(&packs.sensors)
+    {
+        assert!(count > 0 && count % 3 == 0 && (first + count) as usize <= packs.vertex_count);
+        unique.insert((first, count));
+    }
+    assert_eq!(unique.len(), 14);
+    let layers = arsenal.mesh.tiles.len() / (256 * 256 * 4);
+    for (rig, start) in armour.iter().zip(before) {
+        let vertices = &rig.vertices[start..];
+        assert_eq!(vertices.len(), packs.vertex_count);
+        let mount = vertices[0][3];
+        assert!(mount < rig.nodes as f32);
+        assert!(vertices.iter().all(|v| v[3] == mount
+            && v[10] > 72.
+            && v[10] <= (layers - 3) as f32
+            && v.iter().all(|n| n.is_finite())));
+    }
+    let t = inv.terrain("raindance").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_stations(&mut mesh, &t, &settings).unwrap();
+    let mut sim = Simulation::new(&t, &mesh, settings);
+    sim.set_target_armour(&armour);
+    let [x, y, z] = t.stations[0].position;
+    let thrust = Input {
+        jet: true,
+        ..Default::default()
+    };
+    for kit in [1, 15, 8] {
+        assert!(sim.queue_loadout(kit));
+        assert!(sim.place([x, y, z + 1.8]));
+        sim.advance(0.08, Input::default());
+        assert_eq!(sim.loadout_indices(), (kit, kit));
+        assert!(sim.place([-155., -380., 150.]));
+        let state = sim.advance(0.08, thrust);
+        let early = sim.chase_view(&state, 0., 0.);
+        assert!(state.jetting);
+        assert_eq!(early.jets[0][0][3], 34.);
+        assert_eq!(early.jets[1][0][3] > 0., kit == 8);
+        if kit != 8 {
+            assert!((early.jets[0][10][0] - 0.4).abs() < 0.001);
+        }
+        sim.advance(0.08, thrust);
+        let state = sim.advance(0.08, thrust);
+        let full = sim.chase_view(&state, 0., 0.);
+        assert_eq!(full.jets[0][10][0], if kit == 8 { 0. } else { 1. });
+        for nozzle in full.jets.iter().filter(|j| j[0][3] > 0.) {
+            assert!(nozzle.iter().flatten().all(|v| v.is_finite()));
+            assert!(nozzle[1][2] < 0.);
+            assert!(nozzle[0][2] < state.eye[2]);
+        }
+        if kit == 8 {
+            assert!((full.jets[0][0][0] - full.jets[1][0][0]).abs() > 0.1);
+        }
+        let state = sim.advance(0.064, Input::default());
+        let cooling = sim.chase_view(&state, 0., 0.);
+        assert_eq!(cooling.jets[0][10][0], 0.);
+        assert!(cooling.jets[0][0][3] > 0.);
+        let state = sim.advance(0.064, Input::default());
+        assert_eq!(sim.chase_view(&state, 0., 0.).jets, [[[0.; 4]; 11]; 2]);
+    }
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn shield_pack_energy_jetting_and_disc_jump() {
+    use tribes::{
+        movement::{Input, Simulation},
+        settings::Pack,
+    };
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    let kits: Vec<_> = settings
+        .loadouts()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, k)| (k.pack == Some(Pack::Shield)).then_some(i))
+        .collect();
+    assert_eq!(kits, [3, 4, 6, 10, 12, 18, 19]);
+    let t = inv.terrain("raindance").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_stations(&mut mesh, &t, &settings).unwrap();
+    let mut sim = Simulation::new(&t, &mesh, settings);
+    let [x, y, z] = t.stations[0].position;
+    for kit in kits {
+        assert!(sim.queue_loadout(kit));
+        assert!(sim.place([x, y, z + 1.8]));
+        sim.advance(0.08, Input::default());
+        assert!(sim.place([x, y - 3., z + 1.8]));
+        assert_eq!(sim.worn_pack(), Some(Pack::Shield));
+        assert!(!sim.shield_status().0);
+        sim.toggle_pack();
+        assert!(sim.shield_status().0);
+        let after = sim.advance(0.096, Input::default()).energy;
+        assert!(after < sim.max_energy());
+        sim.toggle_pack();
+        assert!(!sim.shield_status().0);
+        assert!(sim.advance(0.096, Input::default()).energy > after);
+        sim.toggle_pack();
+        assert!(sim.throw_pack(0., -1.55));
+        assert!(!sim.shield_status().0);
+        for _ in 0..7 {
+            sim.advance(0.096, Input::default());
+        }
+        assert_eq!(sim.worn_pack(), Some(Pack::Shield));
+        assert!(!sim.shield_status().0);
+    }
+    sim.queue_loadout(3);
+    assert!(sim.place([x, y, z + 1.8]));
+    sim.advance(0.08, Input::default());
+    assert!(sim.place([x, y - 3., z + 1.8]));
+    let jet = Input {
+        jet: true,
+        ..Default::default()
+    };
+    sim.toggle_pack();
+    let first = sim.advance(0.096, jet);
+    assert!((sim.max_energy() - first.energy - 2.4 - 0.096 * 9.).abs() < 0.001);
+    for _ in 0..30 {
+        let frame = sim.advance(0.096, jet);
+        if !sim.shield_status().0 {
+            assert!(frame.energy < 3.);
+            break;
+        }
+    }
+    assert!(!sim.shield_status().0);
+    sim.toggle_pack();
+    assert!(!sim.shield_status().0);
+    sim.reset();
+    sim.toggle_pack();
+    for _ in 0..80 {
+        let frame = sim.advance(
+            0.016,
+            Input {
+                fire: true,
+                pitch: -1.55,
+                ..Default::default()
+            },
+        );
+        if sim.shield_status().1 > 0. {
+            assert_eq!(frame.combat.health, sim.max_health());
+            assert!(frame.velocity[2] > 1.);
+            assert!(frame.energy < sim.max_energy() - 10.);
+            return;
+        }
+    }
+    panic!("disc blast did not reach shield");
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn scout_cloak_reveals_on_fire_and_cancels_pending_recloak() {
+    use tribes::{
+        movement::{Input, Simulation},
+        settings::Pack,
+    };
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    let kit = settings
+        .loadouts()
+        .iter()
+        .position(|k| k.pack == Some(Pack::Cloak))
+        .unwrap();
+    assert_eq!(settings.loadouts()[kit].name, "SCOUT ASSASSIN");
+    let t = inv.terrain("raindance").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_stations(&mut mesh, &t, &settings).unwrap();
+    let mut sim = Simulation::new(&t, &mesh, settings);
+    let [x, y, z] = t.stations[0].position;
+    assert!(sim.queue_loadout(kit));
+    assert!(sim.place([x, y, z + 1.8]));
+    sim.advance(0.08, Input::default());
+    assert!(sim.place([x, y - 3., z + 1.8]));
+    assert_eq!(sim.worn_pack(), Some(Pack::Cloak));
+    sim.toggle_pack();
+    assert_eq!(sim.cloak_status(), (true, true));
+    let first = sim.advance(0.096, Input::default());
+    assert!((sim.max_energy() - first.energy - 0.448).abs() < 0.001);
+    let fire = Input {
+        fire: true,
+        pitch: 1.4,
+        ..Default::default()
+    };
+    for _ in 0..180 {
+        let frame = sim.advance(0.008, fire);
+        if frame.combat.ammo < 100 {
+            break;
+        }
+        assert_eq!(sim.cloak_status(), (true, true));
+    }
+    assert_eq!(sim.cloak_status(), (true, false));
+    for _ in 0..62 {
+        sim.advance(0.008, Input::default());
+    }
+    assert_eq!(sim.cloak_status(), (true, false));
+    sim.advance(0.008, Input::default());
+    assert_eq!(sim.cloak_status(), (true, true));
+    for _ in 0..180 {
+        sim.advance(0.008, fire);
+        if !sim.cloak_status().1 {
+            break;
+        }
+    }
+    assert_eq!(sim.cloak_status(), (true, false));
+    sim.toggle_pack();
+    for _ in 0..7 {
+        sim.advance(0.096, Input::default());
+    }
+    assert_eq!(sim.cloak_status(), (false, false));
+    sim.toggle_pack();
+    for _ in 0..30 {
+        let frame = sim.advance(
+            0.096,
+            Input {
+                jet: true,
+                ..Default::default()
+            },
+        );
+        if !sim.cloak_status().0 {
+            assert!(frame.energy < 3.);
+            break;
+        }
+    }
+    assert_eq!(sim.cloak_status(), (false, false));
+    sim.toggle_pack();
+    assert_eq!(sim.cloak_status(), (false, false));
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn decoy_jammer_drains_shared_energy_and_stops_on_drop() {
+    use tribes::{
+        movement::{Input, Simulation},
+        settings::Pack,
+    };
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    let kit = settings
+        .loadouts()
+        .iter()
+        .position(|k| k.pack == Some(Pack::Jammer))
+        .unwrap();
+    assert_eq!(settings.loadouts()[kit].name, "DECOY");
+    let t = inv.terrain("raindance").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_stations(&mut mesh, &t, &settings).unwrap();
+    let mut sim = Simulation::new(&t, &mesh, settings);
+    let [x, y, z] = t.stations[0].position;
+    assert!(sim.queue_loadout(kit));
+    assert!(sim.place([x, y, z + 1.8]));
+    sim.advance(0.08, Input::default());
+    assert!(sim.place([x, y - 3., z + 1.8]));
+    assert_eq!(sim.worn_pack(), Some(Pack::Jammer));
+    assert!(!sim.jamming());
+    sim.toggle_pack();
+    assert!(sim.jamming());
+    assert_eq!(sim.cloak_status(), (false, false));
+    let frame = sim.advance(0.096, Input::default());
+    assert!((sim.max_energy() - frame.energy - 0.304).abs() < 0.001);
+    for _ in 0..400 {
+        sim.advance(
+            0.008,
+            Input {
+                jet: true,
+                ..Default::default()
+            },
+        );
+        if !sim.jamming() {
+            break;
+        }
+    }
+    assert!(!sim.jamming());
+    sim.reset();
+    sim.toggle_pack();
+    assert!(sim.jamming());
+    assert!(sim.throw_pack(0., 0.));
+    assert!(!sim.jamming());
+    assert_eq!(sim.dropped_packs().next().unwrap().0, Pack::Jammer);
 }

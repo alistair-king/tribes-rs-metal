@@ -345,6 +345,11 @@ impl Survey {
     }
 
     pub fn field(&self, name: &str, key: &str) -> Result<&Value, String> {
+        self.optional_field(name, key)?
+            .ok_or_else(|| format!("missing {name}.{}", key.to_ascii_lowercase()))
+    }
+
+    pub(crate) fn optional_field(&self, name: &str, key: &str) -> Result<Option<&Value>, String> {
         let mut current = name.to_ascii_lowercase();
         let key = key.to_ascii_lowercase();
         let mut seen = BTreeSet::new();
@@ -356,12 +361,12 @@ impl Survey {
                 return Err(format!("missing or ambiguous datablock {current}"));
             };
             if let Some(value) = b.fields.get(&key) {
-                return Ok(value);
+                return Ok(Some(value));
             }
-            current = b
-                .parent
-                .clone()
-                .ok_or_else(|| format!("missing {name}.{key}"))?;
+            let Some(parent) = &b.parent else {
+                return Ok(None);
+            };
+            current = parent.clone();
         }
     }
 }

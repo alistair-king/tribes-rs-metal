@@ -10,6 +10,7 @@ pub struct Armour {
     pub root_frames: usize,
     pub stride: f32,
     mount: usize,
+    back_mount: usize,
     pub(crate) aim: AimRig,
     pub duration: f32,
     pub pixels: Vec<u8>,
@@ -106,7 +107,39 @@ impl Armour {
             std::array::from_fn(|i| arsenal.muzzles[slot][i] - grip.offset[i]),
         );
         self.vertices.retain(|v| v[10] == 0.);
-        for v in &arsenal.mesh.vertices[arsenal.starts[slot]..arsenal.starts[slot + 1]] {
+        self.append_gripped(
+            &arsenal.mesh.vertices[arsenal.starts[slot]..arsenal.starts[slot + 1]],
+            grip,
+        );
+    }
+
+    /// Append player weapons in first-person buffer order. Leave the target
+    /// weapon and muzzle intact so range animation can share this buffer.
+    pub fn append_player_weapons(&mut self, arsenal: &super::Arsenal) {
+        let tip = |grip: Node, point: V| {
+            let [a, b, c, w] = grip.q;
+            rotate(
+                [-a, -b, -c, w],
+                std::array::from_fn(|i| point[i] - grip.offset[i]),
+            )
+        };
+        for (slot, grip) in arsenal.mounts.iter().enumerate() {
+            self.aim.player_tips[slot] = tip(*grip, arsenal.muzzles[slot]);
+            self.append_gripped(
+                &arsenal.mesh.vertices[arsenal.starts[slot]..arsenal.starts[slot + 1]],
+                *grip,
+            );
+        }
+        if let Some((grip, muzzle)) = arsenal.repair_mount {
+            self.aim.player_tips[4] = tip(grip, muzzle);
+            self.append_gripped(&arsenal.mesh.vertices[arsenal.starts[4]..], grip);
+        }
+    }
+
+    fn append_gripped(&mut self, vertices: &[[f32; 12]], grip: Node) {
+        let [a, b, c, w] = grip.q;
+        let inverse = [-a, -b, -c, w];
+        for v in vertices {
             let [x, y, z] = rotate(inverse, std::array::from_fn(|i| v[i] - grip.offset[i]));
             let [nx, ny, nz] = rotate(inverse, [v[8], v[9], v[10]]);
             self.vertices.push([
@@ -134,6 +167,32 @@ enum Track {
     Side,
     Back,
     Look,
+    Ski,
+    Jump,
+    Jet,
+    Fall,
+    Land,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) enum Motion {
+    #[default]
+    Idle,
+    Run,
+    Ski,
+    Jump,
+    StandJump,
+    Jet,
+    Fall,
+    Land,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Playback {
+    pub motion: Motion,
+    pub seconds: f32,
+    pub stride_phase: f32,
+    pub velocity: [f32; 2],
 }
 
 #[derive(Clone)]
@@ -145,7 +204,15 @@ pub(crate) struct AimRig {
     forward: Clip,
     side: Clip,
     back: Clip,
+    ski: Clip,
+    jump: Clip,
+    stand_jump: Clip,
+    jet: Clip,
+    fall: Clip,
+    land: Clip,
     muzzle: [f32; 3],
+    player_tips: [V; 5],
+    pub(crate) nozzles: [Option<usize>; 2],
 }
 
 #[derive(Clone)]
@@ -172,7 +239,7 @@ impl Default for TargetPose {
     }
 }
 
-pub(super) fn blend(a: [f32; 8], mut b: [f32; 8], t: f32) -> [f32; 8] {
+pub(crate) fn blend(a: [f32; 8], mut b: [f32; 8], t: f32) -> [f32; 8] {
     if a[..4].iter().zip(&b).map(|(x, y)| x * y).sum::<f32>() < 0. {
         for q in &mut b[..4] {
             *q = -*q;
@@ -212,6 +279,25 @@ impl AimRig {
         (last, last, 0.)
     }
 
+    fn gait(&self, [x, y]: [f32; 2]) -> (&Clip, f32) {
+        if x.abs() > y.abs() {
+            (&self.side, -x.signum())
+        } else if y < 0. {
+            (&self.back, 1.)
+        } else {
+            (&self.forward, 1.)
+        }
+    }
+
+    // Full movement speed can cover nearly three authored strides in one
+    // clip duration. Match slow steps to travel and cap at recorded cadence.
+    pub(crate) fn advance_stride(&self, play: &mut Playback, dt: f32) {
+        let (clip, direction) = self.gait(play.velocity);
+        let [x, y] = play.velocity;
+        let rate = (x.hypot(y) / clip.stride).min(1. / clip.duration);
+        play.stride_phase = (play.stride_phase + direction * dt * rate).rem_euclid(1.);
+    }
+
     pub(crate) fn sample(
         &self,
         travel: f32,
@@ -223,17 +309,65 @@ impl AimRig {
         let [x, y] = local_velocity;
         let (clip, phase) = if x.abs().max(y.abs()) < 0.001 {
             (&self.root, travel / self.root.duration)
-        } else if x.abs() > y.abs() {
-            (&self.side, -x.signum() * travel / self.side.stride)
-        } else if y < 0. {
-            (&self.back, travel / self.back.stride)
         } else {
-            (&self.forward, travel / self.forward.stride)
+            let (clip, direction) = self.gait(local_velocity);
+            (clip, direction * travel / clip.stride)
         };
+        self.pose(
+            clip,
+            (phase + phase_offset).rem_euclid(1.),
+            true,
+            [pitch, twist, weight],
+            out,
+        )
+    }
+
+    pub(crate) fn landing_duration(&self) -> f32 {
+        self.land.duration
+    }
+
+    pub(crate) fn player_pose(&self, play: Playback, pitch: f32, aim: f32) -> TargetPose {
+        let mut out = TargetPose::default();
+        // Leave the authored torso swing visible until aiming or firing.
+        let look = [pitch, 0., aim.max((pitch.abs() * 1.5).min(1.))];
+        let clip = match play.motion {
+            Motion::Run => {
+                let (clip, _) = self.gait(play.velocity);
+                self.pose(clip, play.stride_phase, true, look, &mut out);
+                return out;
+            }
+            Motion::Idle => &self.root,
+            Motion::Ski => &self.ski,
+            Motion::Jump => &self.jump,
+            Motion::StandJump => &self.stand_jump,
+            Motion::Jet => &self.jet,
+            Motion::Fall => &self.fall,
+            Motion::Land => &self.land,
+        };
+        let cycle = matches!(play.motion, Motion::Idle | Motion::Ski);
+        let phase = play.seconds / clip.duration;
+        self.pose(
+            clip,
+            if cycle { phase.fract() } else { phase.min(1.) },
+            cycle,
+            look,
+            &mut out,
+        );
+        out
+    }
+
+    fn pose(
+        &self,
+        clip: &Clip,
+        phase: f32,
+        cycle: bool,
+        [pitch, twist, weight]: [f32; 3],
+        out: &mut TargetPose,
+    ) -> V {
         let n = self.upper.len();
         out.count = n as u32;
         let frames = clip.bones.len() / n;
-        let phase = (phase + phase_offset).rem_euclid(1.) * frames as f32;
+        let phase = phase * (if cycle { frames } else { frames - 1 }) as f32;
         let a = phase as usize % frames * n;
         let b = (a + n) % clip.bones.len();
         let (lo, hi, t) = self.look_keys(pitch);
@@ -270,8 +404,16 @@ impl AimRig {
     }
 
     pub(crate) fn muzzle_point(&self, out: &TargetPose) -> V {
+        self.tip_point(out, self.muzzle)
+    }
+
+    pub(crate) fn player_tip(&self, out: &TargetPose, slot: usize) -> V {
+        self.tip_point(out, self.player_tips[slot])
+    }
+
+    fn tip_point(&self, out: &TargetPose, tip: V) -> V {
         let mount = out.bones[self.mount];
-        let p = rotate(mount[..4].try_into().unwrap(), self.muzzle);
+        let p = rotate(mount[..4].try_into().unwrap(), tip);
         std::array::from_fn(|i| mount[i + 4] + p[i])
     }
 }
@@ -312,19 +454,33 @@ fn poses(
     let mut rotations = Stream(s.take(nr * 8)?);
     let nt = s.u32()?;
     let mut translations = Stream(s.take(nt * 12)?);
-    if s.take(12)? != [0; 12] || s.u32()? != 1 {
+    if s.take(12)? != [0; 12] {
         return Err(invalid("unsupported DSQ scales or ground frames"));
     }
-    let [dx, dy, _] = s.floats::<3>()?;
+    // Light armour Fall has no ground channel.
+    let ground = s.u32()?;
+    let [dx, dy, _] = match ground {
+        0 if track == Track::Fall => [0.; 3],
+        1 => {
+            let p = s.floats::<3>()?;
+            s.take(8)?;
+            p
+        }
+        _ => return Err(invalid("unexpected armour ground channel")),
+    };
     let moving = matches!(track, Track::Forward | Track::Side | Track::Back);
     let stride = dx.hypot(dy);
-    s.take(8)?;
     let label: &[u8] = match track {
         Track::Root => b"Root",
         Track::Forward => b"Forward",
         Track::Side => b"Side",
         Track::Back => b"Back",
         Track::Look => b"Lookde",
+        Track::Ski => b"Ski",
+        Track::Jump => b"Jump",
+        Track::Jet => b"Jet",
+        Track::Fall => b"Fall",
+        Track::Land => b"Land",
     };
     if s.u32()? != 0 || s.u32()? != 1 {
         return Err(invalid("unexpected DSQ sequence count"));
@@ -343,14 +499,17 @@ fn poses(
     let flags = s.u32()?;
     let frames = s.u32()?;
     let [duration] = s.floats()?;
-    if flags != (if track == Track::Look { 40 } else { 48 })
-        || !(2..=256).contains(&frames)
-        || !(0.01..=60.).contains(&duration)
+    let expected_flags = match track {
+        Track::Look => 40,
+        Track::Jump | Track::Jet | Track::Fall | Track::Land => ground * 32,
+        _ => 48,
+    };
+    if flags != expected_flags || !(2..=256).contains(&frames) || !(0.01..=60.).contains(&duration)
     {
         return Err(invalid("invalid DSQ metadata"));
     }
     let triggers = if moving { 2 } else { 0 };
-    for expected in [0, 0, 1, 0, 0, 0, objects, 0, 0, triggers] {
+    for expected in [0, 0, ground, 0, 0, 0, objects, 0, 0, triggers] {
         if s.u32()? != expected {
             return Err(invalid("unexpected DSQ track offsets"));
         }
@@ -363,8 +522,13 @@ fn poses(
         if s.u32()? != 0 || s.u32()? != 1 {
             return Err(invalid("unsupported DSQ track mask"));
         }
-        let m = s.u32()?;
-        if m >> count != 0 || m.count_ones() as usize * frames != values {
+        let mut m = s.u32()?;
+        // Jet, Fall and medium Ski set one extra bit immediately after
+        // the named tracks. No keys follow for that bit in either channel.
+        if matches!(track, Track::Jet | Track::Fall | Track::Ski) && count < 32 && m >> count == 1 {
+            m &= (1 << count) - 1;
+        }
+        if (count < 32 && m >> count != 0) || m.count_ones() as usize * frames != values {
             return Err(invalid("inconsistent DSQ keys"));
         }
         Ok(m)
@@ -439,7 +603,9 @@ fn poses(
 
 impl Inventory {
     pub fn armour(&self, settings: &crate::settings::Settings) -> io::Result<[Armour; 3]> {
-        let load = |[model, clip, run, side, back, look]: &[String; 6]| -> io::Result<Armour> {
+        let load = |assets: &[String; 12]| -> io::Result<Armour> {
+            let [model, clip, run, side, back, look, ski, jump, stand_jump, jet, fall, land] =
+                assets;
             let bytes = self.asset(&format!("shapes/{model}"))?;
             let m = Model::decode(bytes, true)?;
             let rig = &m.nodes;
@@ -472,14 +638,20 @@ impl Inventory {
             poses.extend_from_slice(&forward.bones);
             let mut upper = Vec::new();
             for (i, node) in rig.iter().enumerate() {
+                // The supplied rigs parent both thighs to Spine. Start the
+                // aim overlay above that fork so it cannot replace the legs.
                 upper.push(
-                    names[i].eq_ignore_ascii_case("Bip01 Spine")
+                    names[i].eq_ignore_ascii_case("Bip01 Spine1")
                         || upper.get(node.parent) == Some(&true),
                 );
             }
             if !upper[mount] || names[0] != "Bip01 Pelvis" {
                 return Err(invalid("unexpected weapon hierarchy"));
             }
+            let back_mount = names
+                .iter()
+                .position(|n| n.eq_ignore_ascii_case("Mount1"))
+                .ok_or_else(|| invalid("missing pack mount"))?;
             let aim = AimRig {
                 mount,
                 upper,
@@ -488,7 +660,25 @@ impl Inventory {
                 forward,
                 side,
                 back,
+                ski: read(ski, Track::Ski, None)?.0,
+                jump: read(jump, Track::Jump, None)?.0,
+                stand_jump: read(stand_jump, Track::Jump, None)?.0,
+                jet: read(jet, Track::Jet, None)?.0,
+                fall: read(fall, Track::Fall, None)?.0,
+                land: read(land, Track::Land, None)?.0,
                 muzzle: [0.; 3],
+                player_tips: [[0.; 3]; 5],
+                nozzles: [
+                    Some(
+                        names
+                            .iter()
+                            .position(|n| n.eq_ignore_ascii_case("Jetnozzle0"))
+                            .ok_or_else(|| invalid("missing jet nozzle"))?,
+                    ),
+                    names
+                        .iter()
+                        .position(|n| n.eq_ignore_ascii_case("Jetnozzle1")),
+                ],
             };
             let mut vertices = Vec::with_capacity(m.vertices.len());
             for v in m.vertices {
@@ -516,6 +706,7 @@ impl Inventory {
             let mut pixels = vec![0; 256 * 256 * 4];
             super::opaque_skin(png, &mut pixels)?;
             Ok(Armour {
+                back_mount,
                 aim,
                 vertices,
                 poses,
@@ -532,6 +723,220 @@ impl Inventory {
     }
 }
 
+/// Ranges relative to the end of the hand weapons. The same pack geometry
+/// uses each skeleton's own Mount1 index.
+pub struct Packs {
+    pub(crate) clips: [super::sensor::Clip; 3],
+    pub kits: Vec<[u32; 2]>,
+    pub repair: [u32; 2],
+    pub sensors: [[u32; 2]; 3],
+    pub vertex_count: usize,
+}
+
+impl Inventory {
+    pub fn append_packs(
+        &self,
+        armour: &mut [Armour; 3],
+        arsenal: &mut super::Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<Packs> {
+        let mut models = std::collections::BTreeMap::new();
+        let mut layers = std::collections::BTreeMap::new();
+        let mut count = 0;
+        let [Some(motion), Some(pulse)] = &settings.sensor_packs else {
+            return Err(invalid("missing sensor models"));
+        };
+        let field = &settings
+            .station
+            .as_ref()
+            .and_then(|s| s.field.as_ref())
+            .ok_or_else(|| invalid("missing field station"))?
+            .file;
+        let mut clips = [
+            super::sensor::Clip::default(),
+            super::sensor::Clip::default(),
+            super::sensor::Clip::default(),
+        ];
+        let mut blink_layers = std::collections::BTreeMap::new();
+        let mut append = |file: &str| -> io::Result<[u32; 2]> {
+            if file.is_empty() {
+                return Ok([0; 2]);
+            }
+            if let Some(range) = models.get(file) {
+                return Ok(*range);
+            }
+            let bytes = self.asset(&format!("shapes/{file}"))?;
+            let sensor = [&motion.shape, &pulse.shape, field]
+                .iter()
+                .position(|p| *p == file);
+            let mut model = if sensor.is_some() {
+                Model::decode_mesh(bytes, true, None, super::Variant::Sensor)?
+            } else {
+                Model::read(bytes)?
+            };
+            let mut blink_material = None;
+            let key_base = arsenal.loader.len();
+            let grip = if let Some(i) = sensor {
+                clips[i] = model
+                    .sensor
+                    .take()
+                    .ok_or_else(|| invalid("missing sensor animation"))?;
+                clips[i].delay_ms = [motion.power_delay_ms, pulse.power_delay_ms, 0][i];
+                arsenal.loader.append(&mut model.loader);
+                for (layer, name) in model.names.iter().enumerate() {
+                    if let Ok(list) = self.asset(&format!("textures/{name}.ifl")) {
+                        if blink_material.replace(layer).is_some() {
+                            return Err(invalid("multiple sensor light tracks"));
+                        }
+                        clips[i].light_layers = super::sensor::lights(
+                            self,
+                            list,
+                            &mut arsenal.mesh.tiles,
+                            &mut blink_layers,
+                        )?;
+                    }
+                }
+                if blink_material.is_none() {
+                    return Err(invalid("missing sensor light track"));
+                }
+                None
+            } else {
+                Some(super::launcher::inverse(attachment(
+                    bytes,
+                    &model.nodes,
+                    "Mountpoint",
+                )?))
+            };
+            let range = [count as u32, model.vertices.len() as u32];
+            count += model.vertices.len();
+            for v in model.vertices {
+                let name = &model.names[v.layer];
+                let layer = if let Some(&layer) = layers.get(name) {
+                    layer
+                } else {
+                    let base = format!("textures/{name}");
+                    let path = if let Ok(list) = self.asset(&format!("{base}.ifl")) {
+                        let first = std::str::from_utf8(list)
+                            .ok()
+                            .and_then(|l| l.split_whitespace().next())
+                            .ok_or_else(|| invalid("missing pack IFL frame"))?;
+                        format!("textures/skins/{}", first.to_ascii_lowercase())
+                    } else {
+                        format!("{base}.png")
+                    };
+                    let pixels = &mut arsenal.mesh.tiles;
+                    let offset = pixels.len();
+                    let layer = offset / (256 * 256 * 4);
+                    pixels.resize(offset + 256 * 256 * 4, 0);
+                    if super::opaque_skin(self.asset(&path)?, &mut pixels[offset..]).is_err() {
+                        self.decode_texture(&path, &mut pixels[offset..])?;
+                    }
+                    layers.insert(name.clone(), layer);
+                    layer
+                };
+                let key = sensor.map_or(0, |i| key_base + v.node * clips[i].stride());
+                let blink = blink_material == Some(v.layer);
+                // Deployed geometry stays node-local for the sensor animation.
+                let ([x, y, z], [a, b, c]) = if let Some(grip) = grip {
+                    let p = rotate(grip.q, v.position);
+                    (
+                        std::array::from_fn(|i| p[i] + grip.offset[i]),
+                        rotate(grip.q, v.normal),
+                    )
+                } else {
+                    (v.position, v.normal)
+                };
+                for rig in armour.iter_mut() {
+                    rig.vertices.push([
+                        x,
+                        y,
+                        z,
+                        rig.back_mount as f32,
+                        a,
+                        b,
+                        c,
+                        key as f32,
+                        v.uv[0],
+                        v.uv[1],
+                        1. + layer as f32,
+                        u8::from(blink) as f32,
+                    ]);
+                }
+            }
+            models.insert(file.to_owned(), range);
+            Ok(range)
+        };
+        let kits = settings
+            .loadouts()
+            .iter()
+            .map(|kit| append(&kit.pack_file))
+            .collect::<io::Result<_>>()?;
+        let repair = append(
+            &settings
+                .repair
+                .as_ref()
+                .ok_or_else(|| invalid("missing Repair Pack"))?
+                .pack_file,
+        )?;
+        let sensors = [
+            append(&motion.shape)?,
+            append(&pulse.shape)?,
+            append(field)?,
+        ];
+        if clips.iter().any(|c| c.stride() == 0) {
+            return Err(invalid("missing sensor clip"));
+        }
+        // The first IFL on effect_plasma_explosion.dts supplies 34 frames.
+        // Keep this strip immediately before the three shared effect layers.
+        let frames = std::str::from_utf8(self.asset("textures/skins/deb01.ifl")?)
+            .map_err(|_| invalid("sensor explosion IFL"))?;
+        let mut lines = frames.split_whitespace();
+        for i in 1..=34 {
+            let file = format!("deb{i:02}.png");
+            if !lines
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&file))
+                || lines.next() != Some(if i == 34 { "10" } else { "1" })
+            {
+                return Err(invalid("unexpected sensor explosion strip"));
+            }
+            let pixels = &mut arsenal.mesh.tiles;
+            let offset = pixels.len();
+            pixels.resize(offset + 256 * 256 * 4, 0);
+            self.decode_texture(&format!("textures/skins/{file}"), &mut pixels[offset..])?;
+        }
+        // Keep the common plume and particle textures at the end of the array.
+        let jets = settings
+            .jets
+            .as_ref()
+            .ok_or_else(|| invalid("missing jets"))?;
+        let texture = &jets[0]
+            .plume
+            .as_ref()
+            .ok_or_else(|| invalid("missing Scout jet effect"))?
+            .texture;
+        if jets.iter().any(|j| {
+            j.particle != jets[0].particle
+                || j.plume.as_ref().is_some_and(|p| p.texture != *texture)
+        }) {
+            return Err(invalid("unsupported distinct jet textures"));
+        }
+        for name in ["special/cloaktexture", texture, &jets[0].particle] {
+            let pixels = &mut arsenal.mesh.tiles;
+            let offset = pixels.len();
+            pixels.resize(offset + 256 * 256 * 4, 0);
+            self.decode_texture(&format!("textures/{name}.png"), &mut pixels[offset..])?;
+        }
+        Ok(Packs {
+            clips,
+            kits,
+            repair,
+            sensors,
+            vertex_count: count,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,7 +944,8 @@ mod tests {
     #[ignore = "requires the local installer"]
     fn clips_and_mounts_align_with_armour_and_preserve_skin_rgb() {
         let (inv, settings) = Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
-        let guns = inv.arsenal().unwrap();
+        let mut guns = inv.arsenal().unwrap();
+        inv.append_repair(&mut guns, &settings).unwrap();
         for (i, mut a) in inv.armour(&settings).unwrap().into_iter().enumerate() {
             assert_eq!(a.vertices.len() / 3, [1616, 1637, 1591][i]);
             assert_eq!(a.nodes, [32, 32, 36][i]);
@@ -614,10 +1020,91 @@ mod tests {
                     .iter()
                     .all(|v| v[3] == a.mount as f32 && (1.0..=39.).contains(&v[10])));
             }
+            let before = a.vertices.len();
+            let target_tip = a.aim.muzzle_point(&straight);
+            a.append_player_weapons(&guns);
+            assert_eq!(a.vertices.len() - before, guns.mesh.vertices.len());
+            assert_eq!(a.aim.muzzle_point(&straight), target_tip);
+            assert_eq!(a.aim.player_tip(&straight, 2), target_tip);
+            for slot in 0..5 {
+                let [x, y, z] = a.aim.player_tip(&straight, slot);
+                assert!(x.is_finite() && y > 0. && z.is_finite());
+            }
             let [model, clip, ..] = &settings.armour_assets[i];
             let bytes = inv.asset(&format!("shapes/{model}")).unwrap();
             let nodes = Model::decode(bytes, true).unwrap().nodes;
             let names = bone_names(bytes, &nodes, b"Bip01 Pelvis\0").unwrap();
+            // At full speed, half a clip duration should advance half
+            // a stride, regardless of simulation step subdivision.
+            for (velocity, clip, expected) in [
+                ([0., 15.], &a.aim.forward, 0.5),
+                ([0., -13.], &a.aim.back, 0.5),
+                ([13., 0.], &a.aim.side, 0.5),
+                ([-13., 0.], &a.aim.side, 0.5),
+                (
+                    [0., 0.5 * a.aim.forward.stride / a.aim.forward.duration],
+                    &a.aim.forward,
+                    0.25,
+                ),
+            ] {
+                let mut play = Playback {
+                    motion: Motion::Run,
+                    velocity,
+                    ..Default::default()
+                };
+                for _ in 0..50 {
+                    a.aim.advance_stride(&mut play, clip.duration / 100.);
+                }
+                assert!((play.stride_phase - expected).abs() < 0.0001);
+            }
+            // A full aim overlay previously replaced every leg channel.
+            let foot = names
+                .iter()
+                .position(|name| *name == "Bip01 L Foot")
+                .unwrap();
+            assert!(!a.aim.upper[foot]);
+            let mut low = f32::MAX;
+            let mut high = f32::MIN;
+            for frame in 0..12 {
+                let play = Playback {
+                    motion: Motion::Run,
+                    stride_phase: frame as f32 / 12.,
+                    velocity: [0., 10.],
+                    ..Default::default()
+                };
+                let pose = a.aim.player_pose(play, 0.4, 1.);
+                let z = pose.bones[foot][6];
+                low = low.min(z);
+                high = high.max(z);
+            }
+            assert!(high - low > 0.2, "armour {i}: {low}..{high}");
+            for motion in [
+                Motion::Jet,
+                Motion::Jump,
+                Motion::StandJump,
+                Motion::Fall,
+                Motion::Land,
+                Motion::Ski,
+            ] {
+                let at = |seconds| {
+                    a.aim.player_pose(
+                        Playback {
+                            motion,
+                            seconds,
+                            ..Default::default()
+                        },
+                        0.,
+                        0.,
+                    )
+                };
+                let start = at(0.);
+                let middle = at(0.16);
+                assert!(middle.bones.iter().flatten().all(|x| x.is_finite()));
+                assert_ne!(start.bones, middle.bones, "armour {i}: {motion:?}");
+                if motion != Motion::Ski {
+                    assert_eq!(at(1.).bones, at(1.5).bones);
+                }
+            }
             let dsq = inv.asset(&format!("shapes/{clip}")).unwrap();
             for len in [0, 7, 32, dsq.len() / 2, dsq.len() - 1] {
                 assert!(poses(&dsq[..len], &names, &nodes, Track::Root, None).is_err());

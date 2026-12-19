@@ -594,7 +594,13 @@ mod tests {
         let mut bad = inv.asset("shapes/weapon_chaingun.dts").unwrap().to_vec();
         let tail = 16 + 4 * u32::from_le_bytes(bad[4..8].try_into().unwrap()) as usize;
         bad[tail + 4 + 128 + 12..tail + 4 + 128 + 16].copy_from_slice(&0f32.to_le_bytes());
-        assert!(Model::decode_mesh(&bad, false, Some(Weapon::Chain), false).is_err());
+        assert!(Model::decode_mesh(
+            &bad,
+            false,
+            Some(Weapon::Chain),
+            crate::shape::Variant::Standard
+        )
+        .is_err());
         let anim = &guns.animation.grenade;
         assert_eq!((anim.fire.len(), anim.reload.len()), (11, 13));
         let (loader, recoil) = guns.loader.split_at(122 * 14);
@@ -646,6 +652,12 @@ mod tests {
             .to_vec();
         let tail = 16 + 4 * u32::from_le_bytes(bad[4..8].try_into().unwrap()) as usize;
         bad[tail + 12..tail + 16].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(Model::decode_mesh(&bad, false, Some(Weapon::Grenade), false).is_err());
+        assert!(Model::decode_mesh(
+            &bad,
+            false,
+            Some(Weapon::Grenade),
+            crate::shape::Variant::Standard
+        )
+        .is_err());
     }
 }
