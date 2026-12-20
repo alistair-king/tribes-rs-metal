@@ -101,6 +101,7 @@ struct BuildingVertex {
 float3 boneRotate(float4 q, float3 p);
 
 vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
+                                    constant float4 *deploy [[buffer(10)]],
                                     constant uint *interiorAlarms [[buffer(9)]],
                                     device const uint *stationPower [[buffer(8)]],
                                     constant uint4 &blink [[buffer(6)]],
@@ -130,6 +131,16 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
     }
     float layer = float((layers >> (alarm ? 8 : 0)) & 255u);
     float3 illumination = lighting(normal.xyz, f);
+    if (normal.w == 0 && material.z == 0 && material.w >= 2 && material.w < 122) {
+        uint joint=2*(uint(material.w)-2);
+        float4 q=deploy[joint], shift=deploy[joint+1];
+        if (shift.w<0) d=float3(0);
+        if (shift.w>0) {
+            d=boneRotate(q,point.xyz)+shift.xyz-f.eyeAspect.xyz;
+            illumination=lighting(boneRotate(q,normal.xyz),f);
+        }
+        material.w=0;
+    }
     if (layers == 0 && material.z == 0 && material.w < 0) {
         uint tag = uint(-material.w);
         uint group = (tag >> 8) & 7u;

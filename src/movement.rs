@@ -92,6 +92,7 @@ pub struct ChaseView {
 }
 
 pub struct Simulation {
+    deployment_tracks: Vec<(usize, u32, crate::shape::deploy::Track)>,
     playback: Playback,
     previous_pose: Playback,
     aim_weight: f32,
@@ -138,6 +139,57 @@ pub struct Simulation {
 }
 
 impl Simulation {
+    pub fn append_vehicle_scene(
+        &mut self,
+        inv: &crate::Inventory,
+        mesh: &mut Mesh,
+        terrain: &Terrain,
+    ) -> std::io::Result<()> {
+        let mut objects = Vec::new();
+        let mut shapes = Vec::new();
+        for (i, shape) in inv
+            .vehicle_shapes(terrain, self.settings())?
+            .into_iter()
+            .enumerate()
+        {
+            if let Some((id, mounts)) = self.combat.mounted_shapes(i) {
+                shapes.push(shape);
+                let root = objects.len();
+                objects.push((i, id, None));
+                for ((id, slot), shape) in mounts.objects.iter().copied().zip(&mounts.shapes) {
+                    shapes.push(shape.clone());
+                    objects.push((i, id, Some((root, slot))));
+                }
+            } else {
+                inv.append_shapes(mesh, [&shape])?;
+            }
+        }
+        let mut tracks = inv.append_deployments(mesh, &shapes)?;
+        for (index, (_, _, parent)) in objects.iter().enumerate() {
+            if let Some((root, slot)) = parent {
+                let node = *tracks[*root]
+                    .mounts
+                    .get(slot)
+                    .ok_or_else(|| crate::invalid("missing deployment mount"))?;
+                tracks[index].parent = Some(node);
+            }
+        }
+        self.deployment_tracks = objects
+            .into_iter()
+            .zip(tracks)
+            .map(|((i, id, _), track)| (i, id, track))
+            .collect();
+        Ok(())
+    }
+    pub fn deployment_pose(&self, out: &mut [[f32; 8]; 120]) -> usize {
+        let mut count = 0;
+        for (i, id, track) in &self.deployment_tracks {
+            let (ms, hidden) = self.combat.vehicle_motion(*i, *id);
+            track.sample(ms, hidden, out);
+            count = track.end();
+        }
+        count
+    }
     pub fn vehicle_attachments(&self) -> impl Iterator<Item = &crate::Shape> {
         self.combat.attachments()
     }
@@ -243,6 +295,7 @@ impl Simulation {
             last: V::default(),
             velocity: V::default(),
             support: None,
+            deployment_tracks: Vec::new(),
             playback: Default::default(),
             previous_pose: Default::default(),
             aim_weight: 0.,

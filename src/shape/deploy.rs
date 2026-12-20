@@ -1,0 +1,280 @@
+//! Rigid deployment sequences in DTS 22 and 23. Channel sets span multiple
+//! words on the vehicle, with a separate base key for each kind of channel.
+use super::{
+    armour::{blend, compose},
+    invalid, io,
+    launcher::{inverse, world},
+    rotate, Node, Shape, Stream,
+};
+use std::collections::BTreeMap;
+
+pub(crate) struct Clip {
+    duration: f32,
+    frames: Vec<Vec<Node>>,
+    slots: BTreeMap<usize, usize>,
+}
+pub(crate) struct Track {
+    base: usize,
+    pub mounts: BTreeMap<usize, usize>,
+    pub parent: Option<usize>,
+    duration: f32,
+    origin: [f32; 3],
+    keys: Vec<Vec<[f32; 8]>>,
+}
+fn mask(s: &mut Stream, count: usize) -> io::Result<Vec<usize>> {
+    s.skip(1)?;
+    let words = s.u32()?;
+    if words > count.div_ceil(32) {
+        return Err(invalid("deployment channel mask"));
+    }
+    let mut ids = Vec::new();
+    for i in 0..words {
+        let word = s.u32()?;
+        for bit in 0..32 {
+            if word & (1 << bit) != 0 {
+                let id = i * 32 + bit;
+                if id >= count {
+                    return Err(invalid("deployment channel index"));
+                }
+                ids.push(id);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+impl Clip {
+    pub(super) fn read(
+        strings: &[u8],
+        nodes: &[Node],
+        mut rot: Stream,
+        mut trans: Stream,
+        mut tail: Stream,
+    ) -> io::Result<Self> {
+        let start = strings
+            .windows(12)
+            .position(|s| s == b"Shape\0Start\0")
+            .ok_or_else(|| invalid("deployment names"))?;
+        let first = nodes
+            .first()
+            .ok_or_else(|| invalid("deployment nodes"))?
+            .name_index;
+        let count = tail.u32()?;
+        if count > 64 {
+            return Err(invalid("deployment sequence count"));
+        }
+        for _ in 0..count {
+            let name = tail
+                .u32()?
+                .checked_sub(first)
+                .ok_or_else(|| invalid("deployment name"))?;
+            let additive = tail.u32()? & 8 != 0;
+            let frames = tail.u32()?;
+            let [duration] = tail.floats()?;
+            tail.skip(3)?;
+            let r = tail.u32()?;
+            let t = tail.u32()?;
+            tail.skip(6)?;
+            if strings[start..].split(|b| *b == 0).nth(name) != Some(b"Deploy") {
+                for _ in 0..8 {
+                    tail.skip(1)?;
+                    let words = tail.u32()?;
+                    tail.skip(words)?;
+                }
+                continue;
+            }
+            if !(2..=512).contains(&frames) || duration <= 0. {
+                return Err(invalid("deployment duration"));
+            }
+            let mut initial = nodes.to_vec();
+            if additive {
+                // A blend sequence stores local deltas. Unkeyed components
+                // must be identity before composing with the bind transform.
+                for n in &mut initial {
+                    n.offset = [0.; 3];
+                    n.q = [0., 0., 0., 1.];
+                }
+            }
+            let mut poses = vec![initial; frames];
+            rot.skip(r * 2)?;
+            trans.skip(t * 3)?;
+            for node in mask(&mut tail, nodes.len())? {
+                for pose in &mut poses {
+                    for q in &mut pose[node].q {
+                        *q = rot.u16()? as i16 as f32 / 32767.;
+                    }
+                }
+            }
+            for node in mask(&mut tail, nodes.len())? {
+                for pose in &mut poses {
+                    pose[node].offset = trans.floats()?;
+                }
+            }
+            if additive {
+                for pose in &mut poses {
+                    for (n, &bind) in pose.iter_mut().zip(nodes) {
+                        *n = compose(bind, *n)?;
+                    }
+                }
+            }
+            let names: Vec<_> = strings[start..].split(|b| *b == 0).collect();
+            let mut slots = BTreeMap::new();
+            for (i, n) in nodes.iter().enumerate() {
+                let Some(name) = n
+                    .name_index
+                    .checked_sub(first)
+                    .and_then(|idx| names.get(idx))
+                else {
+                    continue;
+                };
+                if let Some(slot) = std::str::from_utf8(name).ok().and_then(|s| {
+                    s.to_ascii_lowercase()
+                        .strip_prefix("mount")?
+                        .parse::<usize>()
+                        .ok()
+                }) {
+                    slots.insert(slot, i);
+                }
+            }
+            return Ok(Self {
+                slots,
+                duration,
+                frames: poses,
+            });
+        }
+        Err(invalid("missing Deploy track"))
+    }
+    pub(super) fn bind(
+        &self,
+        shape: &Shape,
+        nodes: &[Node],
+        groups: &BTreeMap<usize, usize>,
+        base: usize,
+    ) -> io::Result<Track> {
+        let mut groups = groups.clone();
+        let mut mounts = BTreeMap::new();
+        for (&slot, &node) in &self.slots {
+            let i = groups.len();
+            mounts.insert(slot, base + *groups.entry(node).or_insert(i));
+        }
+        if shape.scale != [1.; 3] || base + groups.len() > 120 {
+            return Err(invalid("deployment transform limits"));
+        }
+        let root = Node {
+            q: shape.rotation,
+            offset: [0.; 3],
+            parent: u32::MAX as usize,
+            name_index: 0,
+        };
+        let mut keys = vec![Vec::new(); groups.len()];
+        for (&joint, &group) in &groups {
+            let bind = inverse(compose(root, world(nodes, joint)?)?);
+            for pose in &self.frames {
+                let n = compose(compose(root, world(pose, joint)?)?, bind)?;
+                let [a, b, c, d] = n.q;
+                let [x, y, z] = n.offset;
+                keys[group].push([a, b, c, d, x, y, z, 0.]);
+            }
+        }
+        Ok(Track {
+            mounts,
+            parent: None,
+            base,
+            keys,
+            duration: self.duration,
+            origin: shape.position,
+        })
+    }
+}
+
+impl Track {
+    pub fn end(&self) -> usize {
+        self.base + self.keys.len()
+    }
+    pub fn sample(&self, ms: u32, hidden: bool, out: &mut [[f32; 8]; 120]) {
+        let t = (ms as f32 / (self.duration * 1000.).round().max(1.)).min(1.);
+        let parent = self.parent.map(|i| out[i]);
+        for (dst, keys) in out[self.base..self.end()].iter_mut().zip(&self.keys) {
+            let frame = t * (keys.len() - 1) as f32;
+            let i = frame as usize;
+            let mut key = blend(keys[i], keys[(i + 1).min(keys.len() - 1)], frame.fract());
+            // Apply rotation about the vehicle after interpolation, avoiding
+            // world-space drift when the map origin is far from the pad.
+            let p = rotate([key[0], key[1], key[2], key[3]], self.origin);
+            for j in 0..3 {
+                key[j + 4] += self.origin[j] - p[j];
+            }
+            key[7] = if hidden { -1. } else { 1. };
+            if let Some(mount) = parent {
+                let node = |[a, b, c, d, x, y, z, _]: [f32; 8]| Node {
+                    q: [a, b, c, d],
+                    offset: [x, y, z],
+                    name_index: 0,
+                    parent: u32::MAX as usize,
+                };
+                // Both poses are normalized at load time and on interpolation.
+                let attached = compose(node(mount), node(key)).expect("validated mount pose");
+                key[..4].copy_from_slice(&attached.q);
+                key[4..7].copy_from_slice(&attached.offset);
+                if mount[7] < 0. {
+                    key[7] = -1.;
+                }
+            }
+            *dst = key;
+        }
+    }
+}
+#[test]
+fn channel_sets_cross_word_boundaries() {
+    let words = [0u32, 2, 1 << 31, 5].map(u32::to_le_bytes).concat();
+    assert_eq!(mask(&mut Stream(&words), 35).unwrap(), vec![31, 32, 34]);
+    assert!(mask(&mut Stream(&words), 34).is_err());
+    assert!(mask(&mut Stream(&words[..15]), 35).is_err());
+}
+
+#[test]
+fn blend_keys_preserve_the_resting_mount() {
+    let bind = Node {
+        q: [0., 0., 0., 1.],
+        offset: [2., -8., 3.],
+        parent: u32::MAX as usize,
+        name_index: 0,
+    };
+    // One two-frame sequence, no rotations and one translation channel.
+    let tail = [
+        1u32,
+        2,
+        8,
+        2,
+        1f32.to_bits(),
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+    ]
+    .map(u32::to_le_bytes)
+    .concat();
+    let translations = [0f32, 0., 0., 0., 1., 0.].map(f32::to_le_bytes).concat();
+    let clip = Clip::read(
+        b"Shape\0Start\0Deploy\0",
+        &[bind],
+        Stream(&[]),
+        Stream(&translations),
+        Stream(&tail),
+    )
+    .unwrap();
+    assert_eq!(clip.frames[0][0].offset, bind.offset);
+    assert_eq!(clip.frames[1][0].offset, [2., -7., 3.]);
+}

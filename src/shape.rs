@@ -1,6 +1,7 @@
 // First-detail rigid geometry for DTS 19/21/22/23 shapes.
 pub(crate) mod armour;
 mod damage;
+pub(crate) mod deploy;
 mod grenade;
 pub(crate) mod launcher;
 mod power;
@@ -113,8 +114,21 @@ impl Inventory {
         t: &crate::Terrain,
         settings: &crate::settings::Settings,
     ) -> io::Result<()> {
-        let shapes = t
-            .vehicles
+        self.append_shapes(mesh, &self.vehicle_shapes(t, settings)?)
+    }
+    pub(crate) fn append_deployments(
+        &self,
+        mesh: &mut Mesh,
+        shapes: &[Shape],
+    ) -> io::Result<Vec<deploy::Track>> {
+        self.append_variant(mesh, shapes, Variant::Deployment)
+    }
+    pub(crate) fn vehicle_shapes(
+        &self,
+        t: &crate::Terrain,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<Vec<Shape>> {
+        t.vehicles
             .iter()
             .map(|spawn| {
                 let s = &spawn.transform;
@@ -128,8 +142,7 @@ impl Inventory {
                     ..*s
                 })
             })
-            .collect::<io::Result<Vec<_>>>()?;
-        self.append_shapes(mesh, &shapes)
+            .collect()
     }
 }
 
@@ -412,12 +425,14 @@ pub(crate) fn station_duration(bytes: &[u8], sequence: &[u8]) -> io::Result<f32>
 #[derive(Clone, Copy, PartialEq)]
 enum Variant {
     Standard,
+    Deployment,
     GeneratorWreck,
     InventoryStation,
     Sensor,
 }
 
 struct Model {
+    deployment: Option<deploy::Clip>,
     sensor: Option<sensor::Clip>,
     station: Option<station::Track>,
     power: Option<power::Power>,
@@ -676,6 +691,17 @@ impl Model {
         let h_keys = h.take(8 * rotations)?;
         h.take(if version >= 22 { 12 } else { 10 })?;
         let mut model = Self {
+            deployment: if variant == Variant::Deployment {
+                Some(deploy::Clip::read(
+                    strings,
+                    &nodes,
+                    Stream(h_keys),
+                    Stream(translation_keys),
+                    Stream(src.0),
+                )?)
+            } else {
+                None
+            },
             sensor,
             station,
             power,
@@ -860,13 +886,16 @@ impl Inventory {
         shapes: impl IntoIterator<Item = &'a Shape>,
     ) -> io::Result<()> {
         self.append_variant(mesh, shapes, Variant::Standard)
+            .map(drop)
     }
     fn append_variant<'a>(
         &self,
         mesh: &mut Mesh,
         shapes: impl IntoIterator<Item = &'a Shape>,
         variant: Variant,
-    ) -> io::Result<()> {
+    ) -> io::Result<Vec<deploy::Track>> {
+        let mut tracks = Vec::new();
+        let mut next = 0;
         let mut models = BTreeMap::new();
         let first = mesh.names.len();
         for (instance, shape) in shapes.into_iter().enumerate() {
@@ -893,6 +922,7 @@ impl Inventory {
             if instance == 0 && model.station.is_some() {
                 mesh.station_track = model.station.clone();
             }
+            let mut joints = BTreeMap::new();
             let mut layers = vec![None; model.names.len()];
             for v in &model.vertices {
                 let layer = *layers[v.layer].get_or_insert_with(|| {
@@ -954,7 +984,10 @@ impl Inventory {
                     v.uv[0],
                     v.uv[1],
                     0.,
-                    if group != 0 {
+                    if model.deployment.is_some() {
+                        let index = joints.len();
+                        (2 + next + *joints.entry(v.node).or_insert(index)) as f32
+                    } else if group != 0 {
                         // Negative material.w packs the one-based station ID,
                         // three part bits and eight reserved bits.
                         -((((instance + 1) << 11) | ((group as usize) << 8)) as f32)
@@ -972,6 +1005,11 @@ impl Inventory {
                     v.stage as f32 / 16.,
                 ]);
             }
+            if let Some(clip) = &model.deployment {
+                let track = clip.bind(shape, &model.nodes, &joints, next)?;
+                next = track.end();
+                tracks.push(track);
+            }
         }
         if mesh.names.len() > 256 {
             return Err(invalid("scene texture limit"));
@@ -986,7 +1024,7 @@ impl Inventory {
                 self.decode_texture(&path, &mut mesh.tiles[start..])?;
             }
         }
-        Ok(())
+        Ok(tracks)
     }
 }
 

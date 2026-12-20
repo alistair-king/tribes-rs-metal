@@ -44,6 +44,7 @@ struct PlayerFrame {
     client_tones: u32,
     flare_audio: [f32; 4],
     flare_voice: u32,
+    deployment: [[f32; 8]; 120],
     vehicle_voices: [u32; 4],
     vehicle_mix: [[f32; 2]; 4],
     whiteout: f32,
@@ -345,6 +346,7 @@ unsafe extern "C" fn move_player(
     (out.elf_sound, out.elf_energy) = sim.elf_target();
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
+    sim.deployment_pose(&mut out.deployment);
     (out.vehicle_voices, out.vehicle_mix) = sim.vehicle_audio(state.eye, yaw);
     (out.flare_voice, out.flare_audio) = sim.flare_audio(state.eye, yaw);
     out.client_tones = sim.client_tone_mask();
@@ -738,8 +740,7 @@ fn main() -> io::Result<()> {
         let atlas = atlas.to_vec();
         let mut simulation = Simulation::new(&t, &mesh, settings);
         inv.append_shapes(&mut mesh, plants)?;
-        inv.append_vehicles(&mut mesh, &t, simulation.settings())?;
-        inv.append_shapes(&mut mesh, simulation.vehicle_attachments())?;
+        simulation.append_vehicle_scene(&inv, &mut mesh, &t)?;
         println!(
             "{} interiors, {} static shapes, {} triangles, {} textures",
             t.instances.len(),

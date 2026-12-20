@@ -43,6 +43,7 @@ typedef struct {
     float mortarPhases[2];
     unsigned stateSound, weaponKey, elfSound; float elfEnergy, targetRange; unsigned missileStatus, clientTones;
     float throwGain, throwPan, burnGain, burnPan; unsigned flareVoice;
+    float deployment[120][8];
     unsigned vehicleVoices[4]; float vehicleMix[4][2];
     float whiteout; unsigned flashVoice; float flashGain, flashPan;
     unsigned handCount; float handItems[32][8];

@@ -159,6 +159,21 @@ impl Combat {
                     .then_some((i, trigger.origin, equipment.ready))
             })
     }
+    pub(crate) fn mounted_shapes(
+        &self,
+        i: usize,
+    ) -> Option<(u32, &crate::settings::mission::deploy::Equipment)> {
+        let body = self.tracking.vehicles.get(i)?;
+        let e = body.equipment.as_ref()?;
+        Some((body.deployment.as_ref()?.body, e))
+    }
+    pub(crate) fn vehicle_motion(&self, index: usize, id: u32) -> (u32, bool) {
+        self.tracking
+            .vehicles
+            .get(index)
+            .and_then(|v| v.equipment.as_ref())
+            .map_or((0, true), |e| e.motion(id))
+    }
     pub(crate) fn attachments(&self) -> impl Iterator<Item = &crate::Shape> {
         self.tracking
             .vehicles
@@ -320,7 +335,14 @@ mod tests {
         let mut sim = crate::movement::Simulation::new(&t, &mesh, s.clone());
         sim.set_mission_water(&sky);
         let count = mesh.vertices.len();
-        inv.append_vehicles(&mut mesh, &t, &s).unwrap();
+        sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
+        let mut first = [[0.; 8]; 120];
+        let joints = sim.deployment_pose(&mut first);
+        assert!(joints > 3);
+        assert!(first[..joints].iter().any(|j| j[7] < 0.));
+        assert!(mesh.vertices[count..]
+            .iter()
+            .all(|v| v[7] < (joints + 2) as f32));
         assert!(mesh.vertices.len() > count);
         let mut water = Water::from_environment(sky.settings);
         water.kind = sky.liquid_type;
@@ -340,7 +362,7 @@ mod tests {
         assert!(mpb.immobilized && !mpb.mountable && mpb.powered);
         let equipment = c.tracking.vehicles[1].equipment.as_ref().unwrap();
         assert!(equipment.frozen);
-        inv.append_shapes(&mut mesh, c.attachments()).unwrap();
+
         assert_eq!(equipment.shapes.len(), 2);
         assert!(equipment.trigger.is_some());
         assert!(!equipment.ready);
@@ -359,7 +381,17 @@ mod tests {
         assert!(sim.place([pad.0, pad.1, pad.2 + 5.]));
         assert_eq!(sim.vehicle_attachments().count(), 2);
         assert!(sim.queue_loadout(1));
-        for _ in 0..900 {
+        for _ in 0..770 {
+            sim.advance(0.008, Default::default());
+        }
+        let mut moving = [[0.; 8]; 120];
+        assert_eq!(sim.deployment_pose(&mut moving), joints);
+        assert!(moving[..joints].iter().any(|j| j[7] < 0.));
+        assert_ne!(moving, first);
+        sim.advance(0.008, Default::default());
+        sim.deployment_pose(&mut moving);
+        assert!(moving[..joints].iter().all(|j| j[7] > 0.));
+        for _ in 771..900 {
             sim.advance(0.008, Default::default());
         }
         assert_ne!(sim.loadout_indices().0, 1);
@@ -367,6 +399,14 @@ mod tests {
             sim.advance(0.008, Default::default());
         }
         assert_eq!(sim.loadout_indices().0, 1);
+        let mut opened = [[0.; 8]; 120];
+        sim.deployment_pose(&mut opened);
+        assert!(opened.iter().flatten().all(|v| v.is_finite()));
+        assert!(first
+            .iter()
+            .zip(moving)
+            .zip(opened)
+            .any(|((a, b), c)| a[7] < 0. && b != c));
         let mut stations = crate::station::Stations::new(&t, &mesh, c.settings.station.as_ref());
         assert_eq!(
             stations.tick(pad, V::default(), &mut c, 0.008),

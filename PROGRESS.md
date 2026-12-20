@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Mobile base audio verified after 40ca452. The latest build passed 183 portable and 92 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Mobile base animation verified after 8633bdf. The latest build passed 185 portable and 92 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -15,7 +15,8 @@ Mobile base audio verified after 40ca452. The latest build passed 183 portable a
 - Completed — scripted mission start and forced MPB deployment with mounted station and turret.
 - Completed — mobile station trigger, sequence callbacks and service across player resets.
 - Completed — spatial deployment and activation audio for the mobile base.
-- Next — mobile base mesh animation, then destruction presentation and movement. Training 1 and 3 need terrain repetition.
+- Completed — mobile base deployment poses and scripted visibility.
+- Next — vehicle destruction callbacks, area damage, removal, presentation and movement. Training 1 and 3 need terrain repetition.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Next weapon work includes concussion pickups and separate TR2 variants.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

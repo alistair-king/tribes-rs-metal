@@ -1114,6 +1114,8 @@ typedef struct {
         else
             [enc setVertexBuffer:stationPower ?: buildings offset:0 atIndex:8];
         [enc setVertexBytes:player.interiorAlarms length:MAX(1u,alarmWords)*sizeof(uint32_t) atIndex:9];
+        static const float rest[120][8]={0};
+        [enc setVertexBytes:playing ? (const void *)player.deployment : (const void *)rest length:sizeof(rest) atIndex:10];
         float idle[5][4]={0};
         [enc setVertexBytes:playing ? player.stationPose : idle length:sizeof(idle) atIndex:7];
         unsigned baked = !hideLightmaps;

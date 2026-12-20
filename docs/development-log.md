@@ -1396,3 +1396,11 @@ Connected playAudio on the vehicle, mounted turret and station to one-shot spati
 The Alcatraz test checks simultaneous body and turret requests, the station at 6167 ms, entry, panning and draining. An in-memory AudioProfile edit changes the resolved WAV. The viewer reached the Metal device check after loading the map. Next drive mesh movement and visibility from playThread and startFade.
 
 Passed formatting, strict Clippy, native syntax, 183 portable and 92 installer tests, release build and diff check.
+
+### Mobile base deployment animation — 20 December 2026
+
+Loaded Deploy from the supplied body, turret and station DTS files. The body has 80 nodes. Its 186-frame blend sequence stores local deltas. Treating these as absolute keys displaced Mount2 by almost nine metres. Composing with the resting transforms keeps Mount2 still and reproduces the tilt on Mount1. The 132-frame turret and 36-frame station use absolute keys. Scripted playThread and immediate startFade requests now control pose and visibility in player mode. The free camera shows the resting pose. Only attachments created when building the scene have render geometry. Later deployments, reverse playback, service illumination and collision geometry remain open.
+
+Verified the Alcatraz scene through the sandbox Metal device check. The building shader and pipeline compiled on the M1 Pro using the Metal runtime. Desktop visual comparison is pending. Tests cover multiword channels, additive translation, hidden and visible poses across the body callback, station motion, service and reset. Next execute VehicleData::onDestroyed and radiusVehicleExplosion, then removal and presentation. The supplied script schedules deletion and, for certain vehicles, onAvoidCollisions separately. Verify marker-based respawn before linking it to raw mission spawns.
+
+Passed formatting, strict Clippy, native syntax, 185 portable and 92 installer tests, release build and diff check.

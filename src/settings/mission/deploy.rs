@@ -15,7 +15,10 @@ pub(crate) struct Equipment {
     pub sensor: String,
     pub frozen: bool,
     devices: BTreeMap<u32, Device>,
-    threads: Vec<(u32, f32, String)>,
+    pub objects: Vec<(u32, usize)>,
+    time: u32,
+    started: BTreeMap<u32, u32>,
+    hidden: BTreeMap<u32, bool>,
     pub audio: Vec<(V, String)>,
     mounts: BTreeMap<u32, [f32; 3]>,
     image: Option<String>,
@@ -40,7 +43,7 @@ pub(crate) struct Scene {
     rotation: [f32; 4],
     interiors: Vec<(String, [f32; 3])>,
     target: u32,
-    body: u32,
+    pub body: u32,
     pub command: Deploy,
 }
 impl Start {
@@ -236,6 +239,7 @@ impl Native for Host<'_> {
                     .ok_or("missing attachment shape")?
                     .clone();
                 self.result.mounts.insert(*id, shape.position);
+                self.result.objects.push((*id, slot.number()? as usize));
                 self.result.shapes.push(shape);
             }
             (Some(i), "getdatablock", []) if self.result.devices.contains_key(&i) => {
@@ -277,7 +281,9 @@ impl Native for Host<'_> {
                     let phase = usize::from(i != s.body);
                     self.result.end = Some((phase, self.config.duration[phase], i, *slot));
                 }
-                self.result.threads.push((i, *slot, name.clone()))
+                if name.eq_ignore_ascii_case("deploy") {
+                    self.result.started.insert(i, self.result.time);
+                }
             }
             (Some(i), "playaudio", [Num(_), Text(name)]) => {
                 // The base scripts also request StationHumSound without defining it.
@@ -287,9 +293,10 @@ impl Native for Host<'_> {
                     .push((V(x, y, z), name.to_ascii_lowercase()))
             }
             (Some(_), "mountimage", [Text(name), _, _]) => self.result.image = Some(name.clone()),
-            (Some(_), "setbeacontype", [Text(_)])
-            | (Some(_), "setthreaddir", [_, _])
-            | (Some(_), "startfade", [_, _, _]) => {}
+            (Some(_), "setbeacontype", [Text(_)]) | (Some(_), "setthreaddir", [_, _]) => {}
+            (Some(i), "startfade", [Num(0.), Num(0.), hidden]) => {
+                self.result.hidden.insert(i, hidden.truth());
+            }
             (Some(_), "settarget", [Num(team)]) => self.result.beacon = Some(*team),
             (Some(i), "gettarget", []) if i == s.body => return Ok(Num(s.target as f32)),
             (Some(i), "gettarget", []) if self.result.devices.contains_key(&i) => {
@@ -313,6 +320,12 @@ impl Native for Host<'_> {
 }
 
 impl Equipment {
+    pub fn motion(&self, id: u32) -> (u32, bool) {
+        (
+            self.started.get(&id).map_or(0, |t| self.time - t),
+            self.hidden.get(&id).copied().unwrap_or(false),
+        )
+    }
     pub fn advance(
         &mut self,
         config: &Start,
@@ -326,6 +339,7 @@ impl Equipment {
                 self.end = Some((phase, remaining - elapsed, obj, slot));
                 break;
             }
+            self.time = self.time.saturating_add(remaining);
             elapsed -= remaining;
             let data = if phase == 0 { 1 } else { STATION_DATA };
             let mut host = Host {
@@ -345,6 +359,7 @@ impl Equipment {
                     .station
                     .is_some_and(|id| fields.get(id, "notDeployed").is_some_and(|v| !v.truth()));
         }
+        self.time = self.time.saturating_add(elapsed);
         Ok(())
     }
 }
