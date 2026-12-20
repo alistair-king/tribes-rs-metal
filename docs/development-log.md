@@ -1810,3 +1810,9 @@ The live Archipelago regression checks carrier text, flag_taken.wav, mounted pos
 Katabatic contains AIObjective blocks. The other four live maps have no inline objectives. Inspect ai.cs, aictf.cs, aiobjectivebuilder.cs and aiobjectives.cs. The builder is an editor utility. If using it for offline practice, generate only in memory and retain authored mission objectives.
 
 Formatting, strict Clippy, Objective-C syntax, 212 portable tests, 119 installer tests, release build and diff checks passed.
+
+### CTF team objective queues
+
+Mission load now runs CTFGame::AIInit and the original AIInitObjectives, AIInit and mission initialisation callbacks. Katabatic supplies 52 and 54 objectives. On the four maps without inline objectives, the stock editor builder runs on flags in memory, producing six per team. The installer regression checks both team registrations and the four touch objectives and targets per queue. Sorting currently uses first-level weights. Nonflag targets, the AI scheduler and navigation remain incomplete.
+
+Formatting, strict Clippy, native syntax, 212 portable tests, 119 installer tests, release build and diff checks passed. Next run the original touch-object weighting and selection scripts.

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::{collections::BTreeMap, path::Path};
 use Val::*;
 mod actors;
+mod ai;
 mod hud;
 mod live;
 mod score;
@@ -49,6 +50,7 @@ const CLIENT: u32 = 6;
 const ARMOUR: u32 = 7;
 #[derive(Default, Clone)]
 struct Host {
+    ai: ai::Scene,
     actors: Vec<actors::Peer>,
     generators: BTreeMap<u32, V>,
     search: Vec<u32>,
@@ -110,6 +112,11 @@ impl Host {
                 .position(|w| *w == "{")
                 .ok_or("missing object body")?;
             let end = start + body_end(&t[start..])?;
+            let object_name = if start == 5 {
+                t[3].trim_matches('"')
+            } else {
+                ""
+            };
             let body = &t[start + 1..end];
             t = &t[end + 1..];
             if class.eq_ignore_ascii_case("SimGroup") {
@@ -133,6 +140,7 @@ impl Host {
                 _ => continue,
             };
             let id = self.alloc();
+            self.ai.name(id, object_name);
             self.parent.insert(id, parent);
             self.children.entry(parent).or_default().push(id);
             self.blocks.insert(id, data);
@@ -159,6 +167,19 @@ impl Host {
     }
 }
 impl Native for Host {
+    fn call_method(
+        &mut self,
+        id: u32,
+        name: &str,
+        args: &[Val],
+        fields: &mut Fields,
+    ) -> Result<Val, String> {
+        if id >= ai::FIRST && name == "sortbyweight" {
+            self.ai.sort(id, fields)?;
+            return Ok(Empty);
+        }
+        self.call(Some(id), name, args)
+    }
     fn method_table(&self, id: u32) -> u32 {
         if (BODY..BODY + self.actors.len() as u32).contains(&id) {
             PLAYER
@@ -168,6 +189,8 @@ impl Native for Host {
     }
     fn lookup(&self, k: &str) -> Result<Val, String> {
         match k {
+            _ if k.starts_with("$objectiveq[") => Ok(Empty),
+            _ if k.starts_with("aio") => Ok(Text(k.into())),
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
             "armor"
             | "flagimage"
@@ -207,6 +230,8 @@ impl Native for Host {
     }
     fn field(&self, o: &Val, k: &str) -> Result<Val, String> {
         match (o, k) {
+            (Object(id), _) if *id >= ai::FIRST => Ok(self.ai.field(*id, k)),
+            (Object(id), "missiontypeslist") if self.blocks.get(id) == Some(&DATA) => Ok(Empty),
             (Object(id), "position") if self.models.contains_key(id) => {
                 let transform = self.transforms.get(id).ok_or("missing flag position")?;
                 Ok(Text(
@@ -227,6 +252,17 @@ impl Native for Host {
         }
     }
     fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        let name = class.text()?;
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "aiobjective" | "aiobjectiveq"
+        ) || (name.eq_ignore_ascii_case("simset")
+            && fields
+                .get("__name")
+                .is_some_and(|v| v.text().is_ok_and(|s| s.starts_with("AI"))))
+        {
+            return self.ai.create(&name, fields);
+        }
         if matches!(
             class.text()?.to_ascii_lowercase().as_str(),
             "simset" | "simgroup"
@@ -254,6 +290,29 @@ impl Native for Host {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (Some(id @ ai::FIRST..), key, args) => return self.ai.call(id, key, args),
+            (None, "missioncleanup.add", [Object(ai::FIRST..)]) => {}
+            (None, "nametoid", [Text(path)]) if self.ai.find(path).is_some() => {
+                return Ok(Object(self.ai.find(path).unwrap()))
+            }
+            (None, "isobject", [Text(name)]) => {
+                return Ok(Num(self.ai.find(name).is_some() as u8 as f32))
+            }
+            (Some(id), "getname", []) if self.blocks.contains_key(&id) => {
+                return Ok(self.ai.label(id))
+            }
+            (Some(id), "setname", [Text(name)]) if self.blocks.contains_key(&id) => {
+                self.ai.name(id, name)
+            }
+            (Some(id), "getworldboxcenter", []) if self.blocks.contains_key(&id) => {
+                return Ok(crate::script::runtime::vector_text(
+                    crate::script::runtime::position_operand(&Text(self.transforms[&id].clone()))?,
+                ))
+            }
+            (None, "error", [_]) => {}
+            (None, "aislicerinit" | "installnavthreats" | "navdetectforcefields", []) => {
+                self.requests.push((id, name.into(), args.to_vec()))
+            }
             (None, "detag" | "gettaggedstring", [v]) => return Ok(v.clone()),
             (Some(GAME), "setupclienthuds", [Object(CLIENT)]) => {} // Loaded once by settings::equipment::weapons.
             (None, "commandtoclient", _) | (Some(CLIENT), "setcontrolobject", _) => {
@@ -608,6 +667,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
             add.run(&mut h, &mut f, &[Object(STAND_DATA), Object(id)])?;
         }
     }
+    ai::prepare(defs, &mut h, &mut f, teams)?;
     let parents = h.children.keys().copied().collect();
     h.children.insert(ROOT, parents);
     let mut objects = vec![
@@ -634,17 +694,56 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
             ".powerinit",
             ".clearpower",
             ".setuppositionmarkers",
-            ".aiinit",
+            "aislicerinit",
+            "installnavthreats",
+            "navdetectforcefields",
             ".assignclientteam",
         ],
     )?
-    .run(&mut h, &mut f, &[Object(GAME)])?;
+    .run_with_budget(&mut h, &mut f, &[Object(GAME)], 100_000)?;
     h.loading = false;
     Ok((h, f))
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
+    defs.table_assignments(
+        &String::from_utf8_lossy(files.get("scripts/ai.cs").ok_or("missing ai.cs")?),
+        "practiceWeights",
+        |k| k.to_ascii_lowercase().starts_with("$aiweight"),
+    )?;
     for (file, names) in [
+        (
+            "scripts/ai.cs",
+            vec![
+                "AIInit",
+                "AIInitObjectives",
+                "SimGroup::AIMissionInit",
+                "GameBase::AIMissionInit",
+                "SimObject::AIMissionInit",
+                "Flag::AIMissionInit",
+            ],
+        ),
+        (
+            "scripts/aictf.cs",
+            vec![
+                "CTFGame::AIInit",
+                "CTFGame::AIplayerTouchEnemyFlag",
+                "CTFGame::AIplayerTouchOwnFlag",
+                "CTFGame::AIplayerDroppedFlag",
+                "CTFGame::AIflagReset",
+            ],
+        ),
+        (
+            "scripts/aiobjectivebuilder.cs",
+            vec![
+                "LoadObjectives",
+                "Flag::AIobjectiveInit",
+                "AIflagObjectiveInit",
+                "assignName",
+                "addAIObjective",
+                "AIObjectiveExists",
+            ],
+        ),
         (
             "scripts/hud.cs",
             vec![
@@ -841,6 +940,8 @@ fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
             .get(&format!("missions/{name}.mis"))
             .ok_or_else(|| format!("missing {name}"))?;
         let (h, f) = setup(&defs, bytes).map_err(|e| format!("{name} {e}"))?;
+        #[cfg(test)]
+        ai::check_queues(name, &h, &f);
         for team in 1..=2 {
             let Some(Object(id)) = f.global_value(&format!("$TeamFlag[{team}]")) else {
                 return Err(format!("missing {name} flag {team}"));

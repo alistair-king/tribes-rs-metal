@@ -139,6 +139,8 @@ impl Inventory {
                                     | "scripts/hud.cs"
                                     | "scripts/scorescreen.cs"
                                     | "scripts/controldefaults.cs"
+                                    | "scripts/aictf.cs"
+                                    | "scripts/aiobjectivebuilder.cs"
                             )))
                     || (ext == "bmp" && name.starts_with("textures/"))
                     || (ext == "png"
