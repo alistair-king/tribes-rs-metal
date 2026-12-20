@@ -634,6 +634,7 @@ impl StateSound {
         if (!path.starts_with("audio/fx/weapons/")
             && !path.starts_with("audio/fx/explosions/")
             && !path.starts_with("audio/fx/packs/")
+            && !path.starts_with("audio/fx/vehicles/mpb_")
             && !path.starts_with("audio/fx/powered/"))
             || !path.ends_with(".wav")
             || path.contains("..")
@@ -2104,7 +2105,7 @@ impl Settings {
         };
         Ok(Self {
             flare_voice,
-            mission: Some(mission::Start::load(defs, inv)?.into()),
+            mission: Some(mission::Start::load(defs, inv, &mut sounds)?.into()),
             vehicles: VehicleModel::read_all(defs, inv, &kinds)?.into(),
             vehicle_liquid: Some(
                 crate::combat::liquid::vehicle::VehicleScripts::load(defs)?.into(),
@@ -3079,6 +3080,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     );
     change(
         "vehicles/vehicle_mpb",
+        "MPB_deploy.wav",
+        "MPB_deploy_station.wav",
+    );
+    change(
+        "vehicles/vehicle_mpb",
         "energyPerDamagePoint = 125;",
         "energyPerDamagePoint = 50;",
     );
@@ -3195,6 +3201,10 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         .run(&mut globals, 2)
         .unwrap();
     assert_eq!(ready.deployments[0].delay, 120);
+    let slot = settings.mission.as_ref().unwrap().voices["mobilebasedeploysound"];
+    assert!(settings.sounds[slot as usize - 1]
+        .path
+        .ends_with("mpb_deploy_station.wav"));
     let state = static_damage::State {
         energy: spawn.energy,
         ..Default::default()

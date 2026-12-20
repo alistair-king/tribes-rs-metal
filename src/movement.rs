@@ -451,6 +451,10 @@ impl Simulation {
             .map(move |(_, c)| pose(c.body.point, c.body.normal, c.body.age))
             .chain(grenades.camera_flights().map(move |p| pose(p, UP, 0)))
     }
+    pub fn vehicle_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> ([u32; 4], [[f32; 2]; 4]) {
+        self.combat
+            .vehicle_audio(V(x, y, z), V(yaw.cos(), -yaw.sin(), 0.))
+    }
     pub fn camera_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 2]) {
         let c = &mut self.combat;
         let Some(cfg) = c.settings.grenade.as_ref() else {

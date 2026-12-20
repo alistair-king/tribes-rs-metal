@@ -44,6 +44,8 @@ struct PlayerFrame {
     client_tones: u32,
     flare_audio: [f32; 4],
     flare_voice: u32,
+    vehicle_voices: [u32; 4],
+    vehicle_mix: [[f32; 2]; 4],
     whiteout: f32,
     flash_voice: u32,
     flash_audio: [f32; 2],
@@ -343,6 +345,7 @@ unsafe extern "C" fn move_player(
     (out.elf_sound, out.elf_energy) = sim.elf_target();
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
+    (out.vehicle_voices, out.vehicle_mix) = sim.vehicle_audio(state.eye, yaw);
     (out.flare_voice, out.flare_audio) = sim.flare_audio(state.eye, yaw);
     out.client_tones = sim.client_tone_mask();
     out.missile_status = u32::from(jets) | (u32::from(searching) << 1) | (u32::from(locked) << 2);

@@ -16,7 +16,8 @@ pub(crate) struct Equipment {
     pub frozen: bool,
     devices: BTreeMap<u32, Device>,
     threads: Vec<(u32, f32, String)>,
-    audio: Vec<(u32, f32, String)>,
+    pub audio: Vec<(V, String)>,
+    mounts: BTreeMap<u32, [f32; 3]>,
     image: Option<String>,
     pub trigger: Option<crate::station::trigger::Trigger>,
     pub ready: bool,
@@ -133,17 +134,11 @@ impl Native for Host<'_> {
             return Ok(Num(mask as f32));
         }
         match name {
-            "staticshape"
-            | "turret"
-            | "beaconobject"
-            | "forcefieldbare"
-            | "friend"
-            | "missilebarrellarge"
-            | "stationhumsound"
-            | "mobilebaseturretdeploysound"
-            | "mobilebasestationdeploysound"
-            | "mobilebasedeploysound"
-            | "mpbdeployedsensor" => Ok(Text(name.into())),
+            "staticshape" | "turret" | "beaconobject" | "forcefieldbare" | "friend"
+            | "missilebarrellarge" | "stationhumsound" | "mpbdeployedsensor" => {
+                Ok(Text(name.into()))
+            }
+            n if self.config.voices.contains_key(n) => Ok(Text(n.into())),
             _ => Err(format!("unknown deploy name {name}")),
         }
     }
@@ -240,6 +235,7 @@ impl Native for Host<'_> {
                     .get(&dev.name)
                     .ok_or("missing attachment shape")?
                     .clone();
+                self.result.mounts.insert(*id, shape.position);
                 self.result.shapes.push(shape);
             }
             (Some(i), "getdatablock", []) if self.result.devices.contains_key(&i) => {
@@ -283,8 +279,12 @@ impl Native for Host<'_> {
                 }
                 self.result.threads.push((i, *slot, name.clone()))
             }
-            (Some(i), "playaudio", [Num(slot), Text(name)]) => {
-                self.result.audio.push((i, *slot, name.clone()))
+            (Some(i), "playaudio", [Num(_), Text(name)]) => {
+                // The base scripts also request StationHumSound without defining it.
+                let [x, y, z] = self.result.mounts.get(&i).copied().unwrap_or(s.origin);
+                self.result
+                    .audio
+                    .push((V(x, y, z), name.to_ascii_lowercase()))
             }
             (Some(_), "mountimage", [Text(name), _, _]) => self.result.image = Some(name.clone()),
             (Some(_), "setbeacontype", [Text(_)])

@@ -43,6 +43,7 @@ typedef struct {
     float mortarPhases[2];
     unsigned stateSound, weaponKey, elfSound; float elfEnergy, targetRange; unsigned missileStatus, clientTones;
     float throwGain, throwPan, burnGain, burnPan; unsigned flareVoice;
+    unsigned vehicleVoices[4]; float vehicleMix[4][2];
     float whiteout; unsigned flashVoice; float flashGain, flashPan;
     unsigned handCount; float handItems[32][8];
     unsigned concussionCount; float concussionWaves[32][4];
@@ -270,6 +271,14 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
         flash.volume=0.55f*s.flashGain;
         flash.pan=s.flashPan;
         [flash play];
+    }
+    for (unsigned i=0;i<4;i++) {
+        unsigned slot=s.vehicleVoices[i];
+        if (!slot || slot>MaxStateSounds) continue;
+        GameVoice *voice=voices[slot];
+        voice.volume=0.55f*s.vehicleMix[i][0];
+        voice.pan=s.vehicleMix[i][1];
+        [voice play];
     }
     GameVoice *burn=s.flareVoice<=MaxStateSounds ? voices[s.flareVoice] : nil;
     if (burn && s.burnGain>0) {

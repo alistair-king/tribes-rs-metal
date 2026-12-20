@@ -134,6 +134,7 @@ impl Inventory {
                     || PLAYER_PATHS.contains(&name.as_str())
                     || (ext == "wav"
                         && (name.starts_with("audio/fx/weapons/")
+                            || name.starts_with("audio/fx/vehicles/mpb_")
                             || name.starts_with("audio/fx/powered/")
                             || name.starts_with("audio/fx/packs/")
                             || name.starts_with("audio/fx/explosions/")

@@ -104,6 +104,35 @@ impl Combat {
         self.tracking.vehicle_fields = fields;
         Ok(())
     }
+    pub(crate) fn vehicle_audio(&mut self, eye: V, right: V) -> ([u32; 4], [[f32; 2]; 4]) {
+        let mut voices = [0; 4];
+        let mut mix = [[0.; 2]; 4];
+        if let Some(config) = &self.settings.mission {
+            for body in &mut self.tracking.vehicles {
+                let Some(e) = body.equipment.as_mut() else {
+                    continue;
+                };
+                for (pos, name) in e.audio.drain(..) {
+                    let Some(&voice) = config.voices.get(&name) else {
+                        continue;
+                    };
+                    if body.damage.condition == Condition::Destroyed {
+                        continue;
+                    }
+                    let d = pos - eye;
+                    let gain = self.settings.sounds[voice as usize - 1].gain(d.length());
+                    // Each loaded profile has one native voice. Prefer the loudest source.
+                    if let Some(k) = voices.iter().position(|v| *v == voice || *v == 0) {
+                        if gain > mix[k][0] {
+                            voices[k] = voice;
+                            mix[k] = [gain, super::stereo_pan(d, right)];
+                        }
+                    }
+                }
+            }
+        }
+        (voices, mix)
+    }
     pub(crate) fn mobile_station_field(
         &self,
         index: usize,
@@ -240,6 +269,17 @@ impl Combat {
     }
 }
 
+impl super::seeker::Tracking {
+    pub(crate) fn mobile_sound(&mut self, index: usize, origin: V, name: String) {
+        if let Some(e) = self
+            .vehicles
+            .get_mut(index)
+            .and_then(|v| v.equipment.as_mut())
+        {
+            e.audio.push((origin, name));
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +349,13 @@ mod tests {
         assert_eq!(mpb.rate, 1.);
         assert_eq!(mpb.sequence(1), None);
         let pad = equipment.trigger.as_ref().unwrap().origin;
+        let voices = c.settings.mission.as_ref().unwrap().voices.clone();
+        let right = V(1., 0., 0.);
+        let (initial, mix) = c.vehicle_audio(pad - right * 8., right);
+        assert!(initial.contains(&voices["mobilebasedeploysound"]));
+        assert!(initial.contains(&voices["mobilebaseturretdeploysound"]));
+        assert!(mix[0][0] > 0. && mix[0][1] > 0.);
+        assert_eq!(c.vehicle_audio(pad, right).0, [0; 4]);
         assert!(sim.place([pad.0, pad.1, pad.2 + 5.]));
         assert_eq!(sim.vehicle_attachments().count(), 2);
         assert!(sim.queue_loadout(1));
@@ -325,7 +372,14 @@ mod tests {
             stations.tick(pad, V::default(), &mut c, 0.008),
             crate::station::Service::Free
         );
-        c.deploy_vehicles(&world, 7333).unwrap();
+        c.deploy_vehicles(&world, 6166).unwrap();
+        assert_eq!(c.vehicle_audio(pad, right).0, [0; 4]);
+        c.deploy_vehicles(&world, 1).unwrap();
+        assert_eq!(
+            c.vehicle_audio(pad, right).0,
+            [voices["mobilebasestationdeploysound"], 0, 0, 0]
+        );
+        c.deploy_vehicles(&world, 1166).unwrap();
         assert!(!c.tracking.vehicles[1].equipment.as_ref().unwrap().ready);
         c.deploy_vehicles(&world, 1).unwrap();
         assert!(c.tracking.vehicles[1].equipment.as_ref().unwrap().ready);
@@ -337,6 +391,12 @@ mod tests {
         else {
             panic!("no station entry")
         };
+        assert!(!stations.activated);
+        assert_eq!(
+            user.vehicle_audio(pad, right).0,
+            [voices["mobilebaseinventoryactivatesound"], 0, 0, 0]
+        );
+        assert_eq!(user.vehicle_audio(pad, right).0, [0; 4]);
         assert!((standing.2 - pad.2 - 0.8).abs() < 0.001);
         for _ in 0..12 {
             stations.tick(standing, V::default(), &mut user, 0.008);

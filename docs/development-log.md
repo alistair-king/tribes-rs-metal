@@ -1388,3 +1388,11 @@ Passed formatting, strict Clippy, native syntax, 182 portable and 92 installer t
 Executed createTrigger at Mount2 and both onEndSequence callbacks. The supplied DTS sequences take 6167 ms and 1167 ms after rounding. The station checks vehicle state before entry and runs the original activation, buyFavorites, cloak and leave scripts. An Alcatraz movement test exposed lost mission vehicles on player reset. Preserving them across resets keeps the trigger and pending callbacks alive. A queued loadout now stays unchanged through 7.2 seconds and applies after deployment. Tested tilted triggers separately.
 
 Passed formatting, strict Clippy, native syntax, 183 portable and 92 installer tests, release build and diff check. Next connect audio and mesh playback. Player collision with vehicles, desktop presentation and original runtime timing remain unverified.
+
+### Mobile base sound — 20 December 2026
+
+Connected playAudio on the vehicle, mounted turret and station to one-shot spatial voices. Station entry uses MobileInvStation::getSound. The script requests StationHumSound but no supplied .cs file defines it, so the request is silent. A single native voice per registered profile favours the loudest simultaneous source. Original attenuation and audible playback remain unverified.
+
+The Alcatraz test checks simultaneous body and turret requests, the station at 6167 ms, entry, panning and draining. An in-memory AudioProfile edit changes the resolved WAV. The viewer reached the Metal device check after loading the map. Next drive mesh movement and visibility from playThread and startFade.
+
+Passed formatting, strict Clippy, native syntax, 183 portable and 92 installer tests, release build and diff check.

@@ -4,7 +4,7 @@ The base game's `scripts/inventoryHud.cs` lists ten standard weapons in `$InvWea
 
 ## Next milestone
 
-Mobile station service now works after both scripted deployment sequences. Connect sound and mesh animation next. Alcatraz now exercises mission vehicle acquisition and water cooling. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
+Mobile station service now works after both scripted deployment sequences. Deployment and activation sounds are connected. Animate the meshes next. Alcatraz now exercises mission vehicle acquisition and water cooling. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
 
 ## Desktop review
 

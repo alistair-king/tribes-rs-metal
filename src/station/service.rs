@@ -63,7 +63,7 @@ pub(super) struct Session {
     fields: Fields,
     kind: usize,
     pub running: bool,
-    pub sound: bool,
+    pub sound: Option<String>,
     pub mounted: Option<Weapon>,
     events: Events,
     pub repair: f32,
@@ -431,8 +431,8 @@ impl Native for Host<'_> {
                 self.session.running = false;
                 Ok(Empty)
             }
-            (Some(STATION), "playaudio", [_, Text(_)]) => {
-                self.session.sound = true;
+            (Some(STATION), "playaudio", [_, Text(profile)]) => {
+                self.session.sound = Some(profile.to_ascii_lowercase());
                 Ok(Empty)
             }
             (Some(CLIENT), "isaicontrolled", []) => Ok(Num(0.)),
@@ -794,7 +794,7 @@ mod tests {
             .service
             .unwrap()
             .0;
-        assert!(session.sound && session.running);
+        assert!(session.sound.is_some() && session.running);
         session = code.activate(&mut combat, session).unwrap();
         assert_eq!(combat.active_loadout, 8);
         assert_eq!(

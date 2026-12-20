@@ -13,6 +13,7 @@ const DATA: u32 = 0x4003;
 
 #[derive(Debug)]
 pub(crate) struct Start {
+    pub voices: std::collections::BTreeMap<String, u32>,
     check: Program,
     deploy: Program,
     create: crate::station::trigger::Mobile,
@@ -39,7 +40,11 @@ pub(crate) struct Deploy {
 }
 
 impl Start {
-    pub fn load(defs: &Definitions, inv: &crate::Inventory) -> Result<Self, String> {
+    pub fn load(
+        defs: &Definitions,
+        inv: &crate::Inventory,
+        sounds: &mut Vec<super::StateSound>,
+    ) -> Result<Self, String> {
         let file = super::Data(defs, "MobileBaseVehicle")
             .text("shapeFile")?
             .to_ascii_lowercase();
@@ -71,7 +76,24 @@ impl Start {
                 * 1000.)
                 .round() as u32)
         };
+        let activation = crate::station::callback::sound(defs, "MobileInvStation")?;
+        let mut voices = std::collections::BTreeMap::new();
+        for name in [
+            "MobileBaseDeploySound",
+            "MobileBaseStationDeploySound",
+            "MobileBaseTurretDeploySound",
+            &activation,
+        ] {
+            let sound = super::StateSound::read(defs, name, 0, crate::combat::Weapon::Disc)?;
+            if sound.looping {
+                return Err(format!("expected one-shot for {name}"));
+            }
+            inv.asset(&sound.path).map_err(|e| e.to_string())?;
+            sounds.push(sound);
+            voices.insert(name.to_ascii_lowercase(), sounds.len() as u32);
+        }
         Ok(Self {
+            voices,
             duration: [duration(&file)?, duration(&models["mobileinvstation"])?],
             create: crate::station::trigger::Mobile::read(defs)?,
             end: [

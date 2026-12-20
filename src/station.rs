@@ -363,7 +363,13 @@ impl Stations {
             self.events = action.events;
             self.locked = true;
             self.elapsed = 0.;
-            self.activated = self.session.sound;
+            if let Some((index, _)) = self.mobile {
+                if let Some(profile) = &self.session.sound {
+                    combat.tracking.mobile_sound(index, origin, profile.clone());
+                }
+            } else {
+                self.activated = self.session.sound.is_some();
+            }
             let V(x, y, z) = action.position;
             self.lift = z - origin.2;
             if self.field_index.is_some() || self.mobile.is_some() {
