@@ -1,6 +1,7 @@
 //! Stage the item requests emitted by the supplied TR2 spawn and role callbacks.
 use super::V;
 use super::{BTreeMap, Definitions};
+use crate::script::events::{Action, Events};
 use crate::script::runtime::{Fields, Native, Program, Val};
 use Val::*;
 const ARMOUR: u32 = 5;
@@ -22,11 +23,22 @@ pub(super) fn link(
     defs.selected_callbacks(
         &source("scripts/tr2game.cs")?,
         &[
+            "TR2Game::createPlayer",
             "TR2Game::playerSpawned",
             "TR2Game::equip",
             "TR2Game::restockRememberedAmmo",
         ],
     )?;
+    defs.selected_callbacks(
+        &source("scripts/defaultgame.cs")?,
+        &[
+            "DefaultGame::populateTeamRankArray",
+            "DefaultGame::recalcTeamRanks",
+        ],
+    )?;
+    defs.table_assignments(&source("scripts/player.cs")?, "__tr2defaults", |k| {
+        k.eq_ignore_ascii_case("$DefaultPlayerArmor")
+    })?;
     let roles = source("scripts/tr2roles.cs")?;
     defs.selected_callbacks(
         &roles,
@@ -41,6 +53,7 @@ pub(super) fn link(
     )?;
     defs.table_assignments(&source("scripts/tr2game.cs")?, "__tr2timing", |k| {
         k.eq_ignore_ascii_case("$TR2::datablockRoleChangeDelay")
+            || k.eq_ignore_ascii_case("$InvincibleTime")
     })?;
     defs.table_assignments(&roles, "__tr2roles", |k| {
         k.to_ascii_lowercase().starts_with("$tr2::role") || k.eq_ignore_ascii_case("$tr2::numRoles")
@@ -60,9 +73,58 @@ pub(super) struct Inventory {
     damage: f32,
     energy: f32,
     invincible: bool,
+    events: Events,
+    protection: Option<(f32, f32)>,
+    registered: bool,
+    sensor_group: Option<u8>,
+    target: Option<u32>,
+}
+impl Inventory {
+    fn advance(&mut self, now: u32) -> Result<(), String> {
+        let elapsed = now.checked_sub(self.now).ok_or("TR2 time reversed")?;
+        for event in self.events.advance(elapsed) {
+            match event {
+                Action::Invincible(on) => self.invincible = on,
+                _ => return Err("unexpected TR2 event".into()),
+            }
+        }
+        self.now = now;
+        Ok(())
+    }
 }
 impl Native for Inventory {
+    fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        let name = fields
+            .get("datablock")
+            .ok_or("missing player datablock")?
+            .text()?
+            .to_ascii_lowercase();
+        if !class.text()?.eq_ignore_ascii_case("Player")
+            || !self.armour.is_empty()
+            || !self.profiles.contains_key(&name)
+        {
+            return Err(format!("invalid TR2 player {name}"));
+        }
+        self.armour = name;
+        Ok(Object(PLAYER))
+    }
+    fn call_method(
+        &mut self,
+        id: u32,
+        name: &str,
+        args: &[Val],
+        fields: &mut Fields,
+    ) -> Result<Val, String> {
+        if let (PLAYER, "setownerclient", [Object(CLIENT)]) = (id, name, args) {
+            fields.put(PLAYER, "client", Object(CLIENT));
+            return Ok(Empty);
+        }
+        self.call(Some(id), name, args)
+    }
     fn lookup(&self, key: &str) -> Result<Val, String> {
+        if key == "$tr2::rolearmor[]" || key.starts_with("$teamrank[") {
+            return Ok(Empty);
+        }
         if !key.starts_with(['$', '%']) {
             Ok(Text(key.into()))
         } else {
@@ -84,6 +146,34 @@ impl Native for Inventory {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (None, "isobject", [Empty]) => return Ok(Num(0.)),
+            (Some(PLAYER), "setinvinciblemode", [Num(seconds), Num(alpha)]) => {
+                self.protection = Some((*seconds, *alpha))
+            }
+            (Some(PLAYER), "schedule", [Num(delay), Text(method), on])
+                if method.eq_ignore_ascii_case("setInvincible") =>
+            {
+                return self.events.schedule(*delay, Action::Invincible(on.truth()))
+            }
+            (Some(PLAYER), "settransform", [Text(transform)]) => {
+                let [x, y, z, _, _, _, _] =
+                    crate::interior::vector(transform).map_err(|_| "invalid TR2 spawn")?;
+                self.position = V(x, y, z);
+            }
+            (None, "missioncleanup.add", [Object(PLAYER)]) => self.registered = true,
+            (Some(PLAYER), "settarget", [Num(id)]) => self.target = Some(*id as u32),
+            (None, "settargetdatablock", [Num(id), Object(ARMOUR)])
+                if self.target == Some(*id as u32) => {}
+            (None, "settargetsensordata", [Num(id), Text(sensor)])
+                if self.target == Some(*id as u32)
+                    && sensor.eq_ignore_ascii_case("PlayerSensor") => {}
+            (None, "settargetsensorgroup", [Num(id), Num(team)])
+                if self.target == Some(*id as u32) =>
+            {
+                self.sensor_group = Some(*team as u8)
+            }
+            (Some(CLIENT), "setsensorgroup", [Num(team)])
+                if self.sensor_group == Some(*team as u8) => {}
             (None, "clientgroup.getcount", []) => return Ok(Num(1.)),
             (None, "clientgroup.getobject", [Num(0.)]) => return Ok(Object(CLIENT)),
             (None, "isobject", [Object(PLAYER)]) => return Ok(Num(1.)),
@@ -148,23 +238,43 @@ pub(super) fn run(
     team: u8,
     now: u32,
     remembered: Option<Remembered<'_>>,
+    respawn: bool,
+    transform: Option<&str>,
 ) -> Result<(Inventory, Fields), String> {
     let mut fields = Fields::default();
     let mut host = Inventory {
         now,
         ..Default::default()
     };
-    for entry in ["__tr2roles", "__tr2inventory"] {
+    for (name, blocks) in &defs.survey.blocks {
+        if !name.starts_with("tr2") || !blocks[0].class.eq_ignore_ascii_case("PlayerData") {
+            continue;
+        }
+        let read = |key| match defs.survey.field(name, key)? {
+            crate::script::Value::Number(n) if *n > 0. && n.is_finite() => Ok(*n as f32),
+            _ => Err(format!("invalid {name}.{key}")),
+        };
+        host.profiles
+            .insert(name.clone(), (read("maxDamage")?, read("maxEnergy")?));
+    }
+    for entry in [
+        "__tr2defaults",
+        "__tr2timing",
+        "__tr2roles",
+        "__tr2inventory",
+    ] {
         Program::load(defs, entry)?.run(&mut host, &mut fields, &[])?;
     }
-    fields.put(PLAYER, "client", Object(CLIENT));
-    fields.put(PLAYER, "team", Num(team.into()));
+    fields.put(GAME, "numTeams", Num(2.));
+    fields.put(CLIENT, "race", Text("Human".into()));
+    fields.put(CLIENT, "sex", Text("Male".into()));
+    fields.put(CLIENT, "player", Empty);
     fields.put(CLIENT, "team", Num(team.into()));
-    fields.put(CLIENT, "player", Object(PLAYER));
+    fields.put(CLIENT, "target", Num(1.));
     fields.put(
         CLIENT,
-        "restockAmmo",
-        Num(remembered.is_none() as u8 as f32),
+        "knockedDown",
+        Num(remembered.is_some() as u8 as f32),
     );
     if let Some((role, items)) = remembered {
         fields.put(CLIENT, "currentRole", Text(role.into()));
@@ -174,10 +284,22 @@ pub(super) fn run(
     }
     Program::objects(
         defs,
-        "TR2Game::playerSpawned",
+        "TR2Game::createPlayer",
         &[("Game", GAME, "TR2Game DefaultGame")],
     )?
-    .run(&mut host, &mut fields, &[Object(GAME), Object(PLAYER)])?;
+    .run(
+        &mut host,
+        &mut fields,
+        &[
+            Object(GAME),
+            Object(CLIENT),
+            transform.map_or(Num(-1.), |s| Text(s.into())),
+            Num(respawn as u8 as f32),
+        ],
+    )?;
+    if !host.registered || fields.get(CLIENT, "player") != Some(&Object(PLAYER)) {
+        return Err("incomplete TR2 spawn".into());
+    }
     Ok((host, fields))
 }
 
@@ -205,32 +327,12 @@ impl Roles {
         fields: &mut Fields,
         team: u8,
     ) -> Result<Self, String> {
-        Program::load(defs, "__tr2timing")?.run(host, fields, &[])?;
         Program::objects(
             defs,
             "TR2Game::resetPlayerRoles",
             &[("Game", GAME, "TR2Game DefaultGame")],
         )?
         .run(host, fields, &[Object(GAME)])?;
-        for (name, blocks) in &defs.survey.blocks {
-            if !name.starts_with("tr2") || !blocks[0].class.eq_ignore_ascii_case("PlayerData") {
-                continue;
-            }
-            let read = |key| match defs.survey.field(name, key)? {
-                crate::script::Value::Number(n) if *n > 0. && n.is_finite() => Ok(*n as f32),
-                _ => Err(format!("invalid {name}.{key}")),
-            };
-            host.profiles
-                .insert(name.clone(), (read("maxDamage")?, read("maxEnergy")?));
-        }
-        // Single-client diagnostic starts with a light suit at full energy.
-        host.armour = "tr2lightmalehumanarmor".into();
-        host.energy = host
-            .profiles
-            .get(&host.armour)
-            .ok_or("missing TR2 starting armour")?
-            .1;
-        fields.put(CLIENT, "sex", Text("male".into()));
         fields.global(&format!("$teamGoalPosition[{team}]"), Vector(V::default()));
         Ok(Self(Program::objects(
             defs,
@@ -248,7 +350,7 @@ impl Roles {
         let mut staged = host.clone();
         let mut state = fields.clone();
         staged.position = position;
-        staged.now = now;
+        staged.advance(now)?;
         self.0.run(&mut staged, &mut state, &[Object(GAME)])?;
         *host = staged;
         *fields = state;
@@ -277,7 +379,7 @@ mod tests {
         let mut files = super::super::files(std::path::Path::new(crate::INSTALLER)).unwrap();
         let defs = super::super::load(&files).unwrap();
         for (team, laser) in [(1, "tr2goldtargetinglaser"), (2, "tr2silvertargetinglaser")] {
-            let (host, fields) = run(&defs, team, 7321, None).unwrap();
+            let (host, fields) = run(&defs, team, 7321, None, false, None).unwrap();
             assert_eq!(host.items[laser], 1);
             assert_eq!(host.items["tr2discammo"], 15);
             assert_eq!(host.mounted.as_deref(), Some("tr2disc"));
@@ -292,7 +394,8 @@ mod tests {
             ("lastGrenades", 3),
             ("lastBeacons", 1),
         ];
-        let spawn = |d: &Definitions| run(d, 1, 5000, Some(("Goalie", &remembered))).unwrap();
+        let spawn =
+            |d: &Definitions| run(d, 1, 5000, Some(("Goalie", &remembered)), true, None).unwrap();
         let (mut host, mut fields) = spawn(&defs);
         assert_eq!(host.items["tr2discammo"], 7);
         assert_eq!(host.items["tr2grenade"], 3);
@@ -313,10 +416,42 @@ mod tests {
     }
     #[test]
     #[ignore = "requires the local base game installer"]
+    fn tr2_player_creation_and_timed_respawn() {
+        let mut files = super::super::files(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let defs = super::super::load(&files).unwrap();
+        let (initial, fields) = run(&defs, 2, 1000, None, false, None).unwrap();
+        assert_eq!(initial.position, V(0., 0., 300.));
+        assert_eq!(initial.energy, 60.);
+        assert_eq!(initial.sensor_group, Some(2));
+        assert!(!initial.invincible && initial.events.next().is_none());
+        assert_eq!(fields.global_value("$teamrank[2,count]"), Some(&Num(1.)));
+        assert_eq!(fields.global_value("$teamrank[2,0]"), Some(&Object(CLIENT)));
+        let respawn = |defs: &Definitions| {
+            run(defs, 1, 2000, None, true, Some("12 9 22 0 0 1 0"))
+                .unwrap()
+                .0
+        };
+        let mut p = respawn(&defs);
+        assert_eq!(p.position, V(12., 9., 22.));
+        assert_eq!(p.protection, Some((3., 0.02)));
+        p.advance(4999).unwrap();
+        assert!(p.invincible);
+        p.advance(5000).unwrap();
+        assert!(!p.invincible);
+        let src = files.get_mut("scripts/tr2game.cs").unwrap();
+        let key = b"$InvincibleTime = 3";
+        let i = src.windows(key.len()).position(|l| l == key).unwrap();
+        src[i + key.len() - 1] = b'2';
+        let edited = respawn(&super::super::load(&files).unwrap());
+        assert_eq!(edited.protection, Some((2., 0.02)));
+        assert_eq!(edited.events.remaining(), Some(2000));
+    }
+    #[test]
+    #[ignore = "requires the local base game installer"]
     fn tr2_role_distance_delay_capacity_and_armour_ratios() {
         let mut files = super::super::files(std::path::Path::new(crate::INSTALLER)).unwrap();
         let scenario = |defs: &Definitions| {
-            let (mut h, mut f) = run(defs, 1, 5000, None).unwrap();
+            let (mut h, mut f) = run(defs, 1, 5000, None, false, None).unwrap();
             let roles = Roles::read(defs, &mut h, &mut f, 1).unwrap();
             h.energy *= 0.5;
             h.damage = h.profiles[&h.armour].0 * 0.25;

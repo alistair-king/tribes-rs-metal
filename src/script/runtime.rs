@@ -29,6 +29,20 @@ impl Val {
         !matches!(self, Self::Num(0.) | Self::Empty)
             && !matches!(self,Self::Text(s) if s.is_empty() || s=="0")
     }
+    // Torque numeric comparisons read the leading number in a transform.
+    // Keep strict scalar validation for native arguments and arithmetic.
+    fn comparison_number(&self) -> Result<f32, String> {
+        match self {
+            Self::Text(s) => s
+                .split_whitespace()
+                .next()
+                .and_then(|word| word.parse::<f32>().ok())
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| format!("expected leading number, got {s}")),
+            Self::Vector(v) if v.0.is_finite() => Ok(v.0),
+            _ => self.number(),
+        }
+    }
     pub fn number(&self) -> Result<f32, String> {
         match self {
             Self::Num(n) => Ok(*n),
@@ -735,7 +749,7 @@ impl Frame<'_, '_> {
                         let matched = if *strings {
                             selected.text()?.eq_ignore_ascii_case(&label.text()?)
                         } else {
-                            selected.number()? == label.number()?
+                            selected.comparison_number()? == label.comparison_number()?
                         };
                         if matched {
                             branch = body;
@@ -1013,7 +1027,11 @@ impl Frame<'_, '_> {
                     }
                     _ => {}
                 }
-                let (a, b) = (left.number()?, right.number()?);
+                let (a, b) = if matches!(*op, "==" | "!=" | "<" | ">" | "<=" | ">=") {
+                    (left.comparison_number()?, right.comparison_number()?)
+                } else {
+                    (left.number()?, right.number()?)
+                };
                 match *op {
                     "|" | "&" => {
                         if [a, b]
@@ -1503,6 +1521,27 @@ mod tests {
         assert!(run("(){return $missing;}").is_err());
     }
 
+    #[test]
+    fn transform_numeric_comparison_preserves_the_full_value() {
+        let p = Program::test("(%t){if(%t == -1) return 0; if(%t > 2) return %t;}");
+        let value = Val::Text("12 9 22 0 0 1 0".into());
+        assert!(value.number().is_err());
+        assert_eq!(
+            p.run(
+                &mut (),
+                &mut Fields::default(),
+                std::slice::from_ref(&value)
+            )
+            .unwrap(),
+            Some(value)
+        );
+        assert_eq!(
+            p.run(&mut (), &mut Fields::default(), &[Val::Num(-1.)])
+                .unwrap(),
+            Some(Val::Num(0.))
+        );
+        assert!(Val::Text("nan 1".into()).comparison_number().is_err());
+    }
     #[test]
     fn instruction_budget_is_shared_across_frames() {
         let code = Program::test("(%n){if(%n<=0)return 1;return test(%n-1)+test(%n-1);}");

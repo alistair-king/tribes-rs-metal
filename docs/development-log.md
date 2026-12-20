@@ -1562,3 +1562,11 @@ The role host loads male and female PlayerData from TR2Physics and executes rese
 The original callback kept the role unchanged at 400 ms after a simulated contact and allowed the switch at 401 ms. The player was a goalie at 70 m, defense at 71 and 350 m, and offense at 351 m. It preserved 25 percent damage and 50 percent energy across suit changes. A full goalie slot gave defense instead. Reducing the goalie radius in the supplied script to 60 m changed the outcome at 70 m. Next bind player creation and spawn protection.
 
 Formatting, strict Clippy, Objective-C syntax, 200 portable and 102 installer tests, release build and diff check passed.
+
+## TR2 script-created players
+
+Replaced the diagnostic starting armour and energy fixture with TR2Game::createPlayer. Bound player creation and ownership, mission cleanup, transforms, target assignment, sensor groups, timed protection and the two inherited team ranking callbacks. Input fixtures choose a male human client, team and optional remembered inventory. Respawning and being knocked down are independent. The armour, energy, inventory restock decision and protection interval now come from the scripts.
+
+The createPlayer sentinel comparison required numeric comparisons to read the leading number of a transform string. The complete string remains available to setTransform. Native scalar arguments stay strict. The installer test checks both a supplied transform and the script's fallback, sensor group, team ranking and the protection boundary at 2999 and 3000 ms. Editing the supplied duration to two seconds affected both the effect request and event deadline. No network or visual protection effect has been verified. Next connect the team drop sets and actual mission markers.
+
+Formatting, strict Clippy, Objective-C syntax, 201 portable and 103 installer tests, release build and diff check passed.

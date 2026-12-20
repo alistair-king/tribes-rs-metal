@@ -9,6 +9,7 @@ pub(crate) enum Action {
     ElfStatus,
     FireNextGun,
     ClearWaitRespawn,
+    Invincible(bool),
     ForceObserver,
     DeployCheck,
     StationEffect,

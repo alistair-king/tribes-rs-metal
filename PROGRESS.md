@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-TR2 role changes after 5f8ebf4. The latest build passed 200 portable and 102 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+TR2 player creation after ebff34b. The latest build passed 201 portable and 103 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -37,7 +37,8 @@ TR2 role changes after 5f8ebf4. The latest build passed 200 portable and 102 ins
 - Completed — TR2 ally and enemy lance contacts, early return energy, hand throw and fuse scheduling in isolation.
 - Completed — TR2Game::playerSpawned, equip, role item changes and remembered ammo.
 - Completed — automatic single-client TR2 role selection, zone boundaries, team capacity and armour changes.
-- Next — TR2Game::createPlayer, team ranking, spawn state and protection expiry.
+- Completed — TR2Game::createPlayer, single-player ranking, spawn state, sensor group, timed protection and numeric transform comparisons.
+- Next — connect mission team groups and markers to TR2Game::spawnPlayer.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, live grenade detonation and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

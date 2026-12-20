@@ -88,7 +88,7 @@ fn hand_grenade(defs: &Definitions) -> Result<ThrowReport, String> {
     let mut fields = Fields::default();
     fields.put(OWNER, "team", Val::Num(1.));
     fields.put(OWNER, "throwStrength", Val::Num(1.));
-    let (equipment, _) = spawn::run(defs, 1, 5000, None)?;
+    let (equipment, _) = spawn::run(defs, 1, 5000, None, false, None)?;
     let input = HandUse {
         center: V(0., 0., 1.),
         half: V(0.5, 0.5, 1.),
@@ -126,10 +126,10 @@ pub fn exercise_with_throw(path: &Path) -> Result<(Vec<Shot>, ThrowReport), Stri
 }
 fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
     let mut report = Vec::new();
-    let (mut gold, mut fields) = spawn::run(defs, 1, 5000, None)?;
+    let (mut gold, mut fields) = spawn::run(defs, 1, 5000, None, false, None)?;
     let roles = spawn::Roles::read(defs, &mut gold, &mut fields, 1)?;
     roles.update(&mut gold, &mut fields, V::default(), 5000)?;
-    let (silver, _) = spawn::run(defs, 2, 5000, None)?;
+    let (silver, _) = spawn::run(defs, 2, 5000, None, false, None)?;
     for (image, kind) in [
         ("TR2DiscImage", "LinearProjectile"),
         ("TR2GrenadeLauncherImage", "GrenadeProjectile"),
