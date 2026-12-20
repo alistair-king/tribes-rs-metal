@@ -469,11 +469,7 @@ impl Live {
         fields: Fields,
     ) -> Result<Self, String> {
         let defs = &source;
-        let names = [
-            "TR2LightMaleHumanArmor",
-            "TR2MediumMaleHumanArmor",
-            "TR2HeavyMaleHumanArmor",
-        ];
+        let names = crate::settings::tr2::ARMOURS;
         let mut profiles = BTreeMap::new();
         for (i, name) in names.iter().enumerate() {
             let crate::script::Value::Text(size) = defs.survey.field(name, "boundingBox")? else {
@@ -522,16 +518,29 @@ impl Live {
     ) -> Result<(), String> {
         let first = ms == 0 || self.current.is_none();
         if first {
+            c.match_state = Default::default();
             self.current = Some((*self.initial).clone());
             self.elapsed = 0;
         }
         let (h, f) = self.current.as_mut().unwrap();
         self.elapsed = self.elapsed.checked_add(ms).ok_or("match clock overflow")?;
-        if self.elapsed
-            < h.scene
-                .as_ref()
-                .and_then(|s| s.updates.remaining())
-                .ok_or("missing match update")?
+        let now = h
+            .now
+            .checked_add(self.elapsed)
+            .ok_or("TR2 clock overflow")?;
+        c.match_state.now = Some(now);
+        if let Some(delay) = c.match_state.delay.take() {
+            f.put(PLAYER, "delayRoleChangeTime", delay);
+        }
+        if !first
+            && h.events
+                .remaining()
+                .is_none_or(|deadline| self.elapsed < deadline)
+            && self.elapsed
+                < h.scene
+                    .as_ref()
+                    .and_then(|s| s.updates.remaining())
+                    .ok_or("missing match update")?
         {
             return Ok(());
         }
@@ -547,11 +556,9 @@ impl Live {
                 }
             }
         }
-        let now = h
-            .now
-            .checked_add(self.elapsed)
-            .ok_or("TR2 clock overflow")?;
         self.updates.advance(h, f, pos, now)?;
+        c.match_state.invincible = h.invincible;
+        c.match_state.goal = f.get(GAME, "goalJustScored").is_some_and(Val::truth);
         self.elapsed = 0;
         h.hud.clear();
         let &(profile, armour, size) = self

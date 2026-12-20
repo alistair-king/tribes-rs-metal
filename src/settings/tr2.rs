@@ -2,6 +2,11 @@
 use super::*;
 use std::sync::Arc;
 
+pub(crate) const ARMOURS: [&str; 3] = [
+    "TR2LightMaleHumanArmor",
+    "TR2MediumMaleHumanArmor",
+    "TR2HeavyMaleHumanArmor",
+];
 pub(crate) const IMAGES: [(Weapon, &str, &str); 7] = [
     (Weapon::Disc, "TR2DiscImage", "LinearProjectile"),
     (
@@ -96,6 +101,16 @@ impl Settings {
         let graphs = Arc::get_mut(&mut self.graphs).ok_or("shared weapon images")?;
         let callbacks = Arc::get_mut(&mut self.callbacks).ok_or("shared weapon callbacks")?;
         let damage = Arc::get_mut(&mut self.damage).ok_or("shared weapon damage")?;
+        damage.armour =
+            crate::combat::armour::Scripts::for_profiles(defs, damage.armour.kinds, ARMOURS)?;
+        for ((profile, name), image) in damage.profiles.iter_mut().zip(ARMOURS).zip([
+            "TR2DiscImage",
+            "TR2ChaingunImage",
+            "TR2GrenadeLauncherImage",
+        ]) {
+            *profile =
+                damage_profile(defs, name, &Data(defs, image), gravity, damage.armour.kinds)?;
+        }
         let sounds = Arc::make_mut(&mut self.sounds);
         for slot in slots {
             let weapon = slot.weapon;

@@ -23,10 +23,25 @@ pub(crate) struct Scripts {
     pub(super) liquid: Option<super::liquid::Scripts>,
     damage: [Program; 3],
     impact: [Program; 3],
-    pub(super) kinds: [f32; LAVA + 1],
+    pub(crate) kinds: [f32; LAVA + 1],
 }
 impl Scripts {
     pub(crate) fn load(defs: &Definitions, kinds: [f64; LAVA + 1]) -> Result<Self, String> {
+        Self::for_profiles(
+            defs,
+            kinds.map(|n| n as f32),
+            [
+                "LightMaleHumanArmor",
+                "MediumMaleHumanArmor",
+                "HeavyMaleHumanArmor",
+            ],
+        )
+    }
+    pub(crate) fn for_profiles(
+        defs: &Definitions,
+        kinds: [f32; LAVA + 1],
+        names: [&str; 3],
+    ) -> Result<Self, String> {
         let bind = |method: &str| {
             let load = |name: &str| {
                 Program::datablock_with_objects(
@@ -38,17 +53,13 @@ impl Scripts {
                     &["playpain"],
                 )
             };
-            Ok::<_, String>([
-                load("LightMaleHumanArmor")?,
-                load("MediumMaleHumanArmor")?,
-                load("HeavyMaleHumanArmor")?,
-            ])
+            Ok::<_, String>([load(names[0])?, load(names[1])?, load(names[2])?])
         };
         Ok(Self {
             liquid: Some(super::liquid::Scripts::load(defs)?),
             damage: bind("damageObject")?,
             impact: bind("onImpact")?,
-            kinds: kinds.map(|n| n as f32),
+            kinds,
         })
     }
     #[cfg(test)]
@@ -66,7 +77,15 @@ impl Scripts {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MatchState {
+    pub now: Option<u32>,
+    pub invincible: bool,
+    pub goal: bool,
+    pub delay: Option<Val>,
+}
 struct Frame<'a> {
+    match_state: MatchState,
     teams: [u8; 2],
     shield: Option<&'a Shield>,
     profile: usize,
@@ -158,6 +177,7 @@ impl Native for Frame<'_> {
 impl<'a> Frame<'a> {
     fn new(damage: &Damage, profile: usize, health: f32, hit: Hit, time: u32) -> Self {
         Self {
+            match_state: Default::default(),
             teams: [1, 2],
             shield: None,
             profile,
@@ -203,7 +223,16 @@ impl<'a> Frame<'a> {
             &format!("damageScale[{}]", self.kind),
             scale.map_or(Empty, Num),
         );
-        fields.put(TARGET, "invincible", Num(0.));
+        fields.put(
+            GAME,
+            "goalJustScored",
+            Num(u8::from(self.match_state.goal) as f32),
+        );
+        fields.put(
+            TARGET,
+            "invincible",
+            Num(u8::from(self.match_state.invincible) as f32),
+        );
         fields.put(
             TARGET,
             "isShielded",
@@ -258,6 +287,9 @@ impl<'a> Frame<'a> {
                     Empty,
                 ],
             )?;
+        }
+        if let Some(delay) = fields.get(TARGET, "delayRoleChangeTime") {
+            self.match_state.delay = Some(delay.clone());
         }
         self.pending.handle = fields.get(TARGET, "recloak").cloned();
         Ok(())
@@ -315,6 +347,8 @@ impl Combat {
             hit,
             self.time_ms,
         );
+        frame.match_state = self.match_state.clone();
+        frame.time = self.match_state.now.unwrap_or(self.time_ms);
         frame.maximum = self.settings.tuning.armour.health;
         frame.energy = self.energy;
         frame.flash = self.damage_flash;
@@ -323,9 +357,11 @@ impl Combat {
             frame.shield = self.settings.shield.as_deref();
         }
         if let Err(e) = frame.run(damage, &self.range, None, self.in_station, impact_scale) {
+            self.callback_error = true;
             eprintln!("armour hit: {e}");
             return;
         }
+        self.match_state = frame.match_state.clone();
         if frame.shield.is_some() {
             self.energy = frame.energy;
             if frame.shield_flash {
@@ -489,4 +525,61 @@ mod tests {
         assert_eq!(run(1, 0, 10., 0.5), (7.5, 0., true));
         assert_eq!(run(1, 1, 5., 0.75), (0., 0.25, false));
     }
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn tr2_damage() {
+    let (mut inv, mut settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let source = inv.resources.get_mut("scripts/tr2packages.cs").unwrap();
+    let key = b"%targetObject.delayRoleChangeTime = getSimTime();";
+    let pos = source.windows(key.len()).position(|x| x == key).unwrap();
+    source.splice(
+        pos..pos + key.len(),
+        b"%targetObject.delayRoleChangeTime = getSimTime() - 7;"
+            .iter()
+            .copied(),
+    );
+    let mut terrain = inv.terrain("treasureisland").unwrap();
+    terrain.configure_player(&inv, &mut settings).unwrap();
+    let mut c = Combat::new(Default::default(), settings);
+    let mut live = terrain.tr2.take().unwrap();
+    live.tick(&mut c, V::default(), 0).unwrap();
+    let mut floor = crate::collision::World::empty();
+    floor.insert(V(-10., -10., 0.), V(10., -10., 0.), V(0., 10., 0.));
+    assert!(c.range.place_on_team(
+        &floor,
+        &c.settings.damage,
+        V(0., 0., 10.),
+        V(0., 0., -1.),
+        0,
+        1
+    ));
+    let mut hit = Hit {
+        slot: 0,
+        amount: 0.1,
+        owner: Some(0),
+        point: V::default(),
+        momentum: V::default(),
+    };
+    let start = c.status.health;
+    c.match_state.goal = true;
+    c.armour_hit(hit, None);
+    assert!(c.match_state.delay.is_none());
+    c.match_state.goal = false;
+    c.armour_hit(hit, None);
+    assert_eq!(
+        c.match_state.delay,
+        Some(Val::Num(c.match_state.now.unwrap() as f32 - 7.))
+    );
+    assert_eq!(c.status.health, start);
+    hit.owner = None;
+    c.match_state.invincible = true;
+    c.armour_hit(hit, None);
+    assert_eq!(c.status.health, start);
+    c.match_state.invincible = false;
+    c.armour_hit(hit, None);
+    assert!(c.status.health < start);
+    assert!(!c.callback_error);
 }

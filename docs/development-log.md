@@ -1642,3 +1642,9 @@ Formatting, strict Clippy, native syntax, 204 portable tests, 106 installer test
 The initial role kit now replaces practice hand stock and mounts the TR2 energy pack. Role changes refresh the recharge rate through the image callback. The grenade key uses the inventory lookup, active hand callback and TR2 thrown item. The inherited ItemData collision script queries the contacted object and runs ShapeBase pickup on armour. The thrown datablock has no inventory capacity. The dry and submerged particle definitions share the base loader. Both audio profiles reference the same sample and description.
 
 The Treasure Island installer test checked recharge, key press and release, five grenades down to four, player and world contact, fuse and detonation. Formatting, strict Clippy, native syntax, 204 portable and 107 installer tests, release build and diff checks passed. Desktop effects, mounted contacts and native bounce accuracy remain unverified. Next connect TR2 damage and scheduled role validation.
+
+### TR2 damage and role validation
+
+TR2 armour inherits damage scales through its own datablock chain. The shared profile loader now supplies those scales, practice actor dimensions, health, mass, heat and ammo. The active Armor damage package runs before its parent. Live damage sees the match clock, goal pause and invincibility. Its delayRoleChangeTime write feeds the next scheduled validation.
+
+A Treasure Island hit just before validation delayed the goalie transition until the next check. A separate installer test changed the timestamp by seven milliseconds in memory and checked allied damage suppression, self damage, invincibility and the post-goal guard. Formatting, strict Clippy, native syntax, 204 portable and 108 installer tests, release build and diff checks passed. Offline team damage remains off. Goal scoring, kill callbacks and respawns still need live match integration. Next exercise the flag collision and possession callbacks.

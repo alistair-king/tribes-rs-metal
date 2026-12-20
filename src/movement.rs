@@ -1714,6 +1714,18 @@ mod tests {
             })
             .unwrap();
         sim.pos = goal;
+        sim.role_tick(999);
+        let before = sim.combat.status.health;
+        sim.combat.damage(0.01);
+        assert!(!sim.combat.callback_error);
+        assert!(sim.combat.status.health < before);
+        let profile = sim.combat.player_profile;
+        assert_ne!(profile, 2);
+        sim.role_tick(1);
+        assert_eq!(
+            sim.combat.player_profile, profile,
+            "recent damage should defer the role change"
+        );
         sim.role_tick(1000);
         assert_eq!(sim.combat.player_profile, 2);
         assert_eq!(sim.combat.player_size(), V(6.2, 6.2, 9.));

@@ -114,6 +114,75 @@ fn lance_tracer(shock: &Data) -> Result<Tracer, String> {
     })
 }
 
+fn capacity(armour: &Data, image: &Data) -> Result<u32, String> {
+    let Some(resource) = image.ammunition()? else {
+        return Ok(0);
+    };
+    let ammo = armour.number(&format!("max[{resource}]"), 0., 65535.)?;
+    if ammo.fract() != 0. {
+        return Err(format!("non-integral ammo for {}", image.1));
+    }
+    Ok(ammo as u32)
+}
+fn damage_profile(
+    defs: &Definitions,
+    name: &str,
+    image: &Data,
+    gravity: f32,
+    kinds: [f32; shield::LAVA + 1],
+) -> Result<crate::targets::Profile, String> {
+    use shield::{CRASH, EXPLOSION, GROUND, LAVA, MINE, SATCHEL, SHRIKE};
+    let data = Data(defs, name);
+    let mine_id = kinds[MINE];
+    let satchel_id = kinds[SATCHEL];
+    let explosion_id = kinds[EXPLOSION];
+    let Value::Text(bounds) = defs.survey.field(name, "boundingBox")? else {
+        return Err(format!("invalid {name}.boundingBox"));
+    };
+    let dims = bounds
+        .split_whitespace()
+        .map(str::parse::<f32>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| format!("invalid {name}.boundingBox"))?;
+    let [x, y, z] = dims[..] else {
+        return Err(format!("expected three dimensions in {name}.boundingBox"));
+    };
+    if !dims.iter().all(|n| (0.1..=10.).contains(n)) {
+        return Err(format!("invalid dimensions in {name}"));
+    }
+    let mut scale = [0.; shield::EXPLOSION];
+    for (out, id) in scale.iter_mut().zip(kinds) {
+        *out = data.number(&format!("damageScale[{id}]"), 0., 100.)? as f32;
+    }
+    let optional_scale = |id: f32| {
+        let key = format!("damageScale[{id}]");
+        defs.survey
+            .optional_field(name, &key)?
+            .map(|_| data.number(&key, 0., 100.).map(|n| n as f32))
+            .transpose()
+    };
+    Ok(crate::targets::Profile {
+        ammo: capacity(&data, image)?,
+        mass: data.positive("mass")?,
+        heat_up: data.positive("heatIncreasePerSec")?,
+        heat_down: data.positive("heatDecayPerSec")?,
+        braking: data.positive("runForce")? / data.positive("mass")?,
+        gravity,
+        head: data.fraction("boxNormalHeadPercentage")?,
+        capacity: data.positive("maxEnergy")?,
+        recharge: data.positive("rechargeRate")?,
+        size: crate::collision::V(x, y, z),
+        health: data.positive("maxDamage")?,
+        satchel: data.number(&format!("damageScale[{satchel_id}]"), 0., 100.)? as f32,
+        mine: data.number(&format!("damageScale[{mine_id}]"), 0., 100.)? as f32,
+        ground: optional_scale(kinds[GROUND])?,
+        crash: optional_scale(kinds[CRASH])?,
+        lava: optional_scale(kinds[LAVA])?,
+        shrike: optional_scale(kinds[SHRIKE])?,
+        explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
+        scale,
+    })
+}
 impl Settings {
     pub fn counter_font(&self) -> Option<(CounterFont, &[u8])> {
         let font = &self.equipment.as_ref()?.font;
@@ -1998,16 +2067,6 @@ impl Settings {
         let beam = Data(defs, rifle.symbol("projectile")?);
         let heavy = Data(defs, "HeavyMaleHumanArmor");
         let grenade = Data(defs, Weapon::Grenade.image());
-        let capacity = |armour: &Data, image: &Data| -> Result<u32, String> {
-            let Some(resource) = image.ammunition()? else {
-                return Ok(0);
-            };
-            let ammo = armour.number(&format!("max[{resource}]"), 0., 65535.)?;
-            if ammo.fract() != 0. {
-                return Err(format!("non-integral ammo for {}", image.1));
-            }
-            Ok(ammo as u32)
-        };
         let gun = |image: &Data, weapon: Weapon| {
             read_gun(
                 image,
@@ -2128,54 +2187,8 @@ impl Settings {
             *crash_id,
             *lava_id,
         ];
-        let profile = |name: &str, image: &Data| -> Result<crate::targets::Profile, String> {
-            let data = Data(defs, name);
-            let Value::Text(bounds) = defs.survey.field(name, "boundingBox")? else {
-                return Err(format!("invalid {name}.boundingBox"));
-            };
-            let dims = bounds
-                .split_whitespace()
-                .map(str::parse::<f32>)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| format!("invalid {name}.boundingBox"))?;
-            let [x, y, z] = dims[..] else {
-                return Err(format!("expected three dimensions in {name}.boundingBox"));
-            };
-            if !dims.iter().all(|n| (0.1..=10.).contains(n)) {
-                return Err(format!("invalid dimensions in {name}"));
-            }
-            let mut scale = [0.; shield::EXPLOSION];
-            for (out, id) in scale.iter_mut().zip(types) {
-                *out = data.number(&format!("damageScale[{id}]"), 0., 100.)? as f32;
-            }
-            let optional_scale = |id: &f64| {
-                let key = format!("damageScale[{id}]");
-                defs.survey
-                    .optional_field(name, &key)?
-                    .map(|_| data.number(&key, 0., 100.).map(|n| n as f32))
-                    .transpose()
-            };
-            Ok(crate::targets::Profile {
-                ammo: capacity(&data, image)?,
-                mass: data.positive("mass")?,
-                heat_up: data.positive("heatIncreasePerSec")?,
-                heat_down: data.positive("heatDecayPerSec")?,
-                braking: data.positive("runForce")? / data.positive("mass")?,
-                gravity,
-                head: data.fraction("boxNormalHeadPercentage")?,
-                capacity: data.positive("maxEnergy")?,
-                recharge: data.positive("rechargeRate")?,
-                size: crate::collision::V(x, y, z),
-                health: data.positive("maxDamage")?,
-                satchel: data.number(&format!("damageScale[{satchel_id}]"), 0., 100.)? as f32,
-                mine: data.number(&format!("damageScale[{mine_id}]"), 0., 100.)? as f32,
-                ground: optional_scale(ground_id)?,
-                crash: optional_scale(crash_id)?,
-                lava: optional_scale(lava_id)?,
-                shrike: optional_scale(&scout_id)?,
-                explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
-                scale,
-            })
+        let profile = |name: &str, image: &Data| {
+            damage_profile(defs, name, image, gravity, kinds.map(|n| n as f32))
         };
         let projectile = |data: &Data, weapon: Weapon| {
             crate::combat::radius::Projectile::load(
