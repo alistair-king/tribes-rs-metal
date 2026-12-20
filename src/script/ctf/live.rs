@@ -3,6 +3,11 @@ use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
 struct Scripts {
+    enter: Program,
+    leave: Program,
+    boundary: Program,
+    liquid: Program,
+    bounds: (V, V),
     contact: Program,
     begin: Program,
     show: Program,
@@ -25,6 +30,7 @@ struct Flag {
     velocity: V,
     resting: bool,
     overlap: bool,
+    wet: bool,
 }
 #[derive(Clone)]
 pub(crate) struct Live {
@@ -38,7 +44,8 @@ pub(crate) struct Live {
     fields: Fields,
 }
 impl Live {
-    pub fn new(files: &BTreeMap<String, Vec<u8>>, bytes: &[u8]) -> Result<Self, String> {
+    pub fn new(inv: &crate::Inventory, bytes: &[u8]) -> Result<Self, String> {
+        let files = &inv.resources;
         let defs = definitions(files)?;
         let (mut host, mut fields) = setup(&defs, bytes)?;
         let hud = super::hud::Hud::new(files, &defs, &mut host, &mut fields)?;
@@ -86,6 +93,7 @@ impl Live {
                 velocity: V::default(),
                 resting: true,
                 overlap: false,
+                wet: false,
             });
         }
         let link = |name| {
@@ -115,7 +123,15 @@ impl Live {
             begin: link("CTFGame::beginStalemate")?,
             show: link("CTFGame::showStalemateTargets")?,
             hide: link("CTFGame::hideStalemateTargets")?,
-            drop: Program::objects_with_deferred(
+            enter: link("CTFGame::enterMissionArea")?,
+            leave: link("CTFGame::leaveMissionArea")?,
+            boundary: link("CTFGame::boundaryLoseFlag")?,
+            liquid: link("Flag::onEnterLiquid")?,
+            bounds: crate::settings::sensor::bounds(
+                inv.asset(&format!("shapes/{}", file.to_ascii_lowercase()))
+                    .map_err(|e| e.to_string())?,
+            )?,
+            drop: Program::objects(
                 &defs,
                 "serverCmdThrowFlag",
                 &[
@@ -124,7 +140,6 @@ impl Live {
                     ("", DATA, "Flag"),
                     ("", PLAYER, "ShapeBase"),
                 ],
-                &[".boundaryloseflag"],
             )?,
             fade: link("CTFGame::flagReturnFade")?,
             restore: link("CTFGame::flagReturn")?,
@@ -187,6 +202,9 @@ impl Live {
             elapsed -= delay;
             for event in h.timers.advance(delay).collect::<Vec<_>>() {
                 match event {
+                    Action::CtfBoundary => {
+                        s.boundary.run(h, f, &[Object(GAME), Object(PLAYER)])?;
+                    }
                     Action::CtfTouch(team) => {
                         s.reset.run(h, f, &[Object(GAME), Num(team as f32)])?;
                     }
@@ -226,7 +244,7 @@ impl Live {
     pub fn throw(&mut self, pos: V, velocity: V, aim: V, size: V) -> Result<(), String> {
         let h = &mut self.host;
         let f = &mut self.fields;
-        let Some(Object(id)) = f.get(PLAYER, "holdingflag").cloned() else {
+        let Some(Object(_)) = f.get(PLAYER, "holdingflag") else {
             return Ok(());
         };
         let V(x, y, z) = pos;
@@ -241,16 +259,20 @@ impl Live {
         );
         h.velocity = velocity;
         h.aim = aim;
-        h.impulse = V::default();
+        h.center = pos + V(0., 0., height * 0.5);
         self.scripts.drop.run(h, f, &[Object(CLIENT)])?;
-        if h.image.is_none() {
+        self.apply_release()
+    }
+    fn apply_release(&mut self) -> Result<(), String> {
+        let h = &mut self.host;
+        if let Some((id, impulse)) = h.release.take() {
             let flag = self
                 .flags
                 .iter_mut()
                 .find(|flag| flag.id == id)
                 .ok_or("missing carried flag")?;
             flag.position = crate::script::runtime::as_vector(&Text(h.transforms[&id].clone()))?;
-            flag.velocity = h.impulse * (1. / self.scripts.mass);
+            flag.velocity = impulse * (1. / self.scripts.mass);
             flag.resting = false;
         }
         Ok(())
@@ -275,8 +297,31 @@ impl Live {
             self.host.team = c.range.team(None).into();
             self.fields.put(CLIENT, "team", Num(self.host.team as f32));
         }
-        self.timers(ms)?;
         self.host.dead = c.status.health <= 0.;
+        let center = pos + V(0., 0., c.player_size().2 * 0.5);
+        self.host.center = center;
+        let [x, y, w, d] = self.host.area;
+        let outside = !(x..=x + w).contains(&pos.0) || !(y..=y + d).contains(&pos.1);
+        if !self.host.dead
+            && outside
+                != self
+                    .fields
+                    .get(CLIENT, "outofbounds")
+                    .is_some_and(Val::truth)
+        {
+            let callback = if outside {
+                &self.scripts.leave
+            } else {
+                &self.scripts.enter
+            };
+            callback.run(
+                &mut self.host,
+                &mut self.fields,
+                &[Object(GAME), Object(ARMOUR), Object(PLAYER)],
+            )?;
+        }
+        self.timers(ms)?;
+        self.apply_release()?;
         if self.host.dead && self.host.image.is_some() {
             self.throw(pos, velocity, V::default(), c.player_size())?;
         }
@@ -284,7 +329,6 @@ impl Live {
         let f = &mut self.fields;
 
         h.mounted = mounted;
-        let center = pos + V(0., 0., c.player_size().2 * 0.5);
         for flag in &mut self.flags {
             let id = flag.id;
             if f.get(id, "isHome").is_some_and(Val::truth) {
@@ -315,6 +359,27 @@ impl Live {
                     crate::script::runtime::vector_text(flag.position).text()?,
                 );
             }
+            let wet = if h.hidden.get(&id) == Some(&true)
+                || f.get(id, "isHome").is_some_and(Val::truth)
+            {
+                0.
+            } else {
+                c.water
+                    .item_coverage(flag.position, 0., self.scripts.bounds)
+            };
+            if wet > 0. && !flag.wet {
+                self.scripts.liquid.run(
+                    h,
+                    f,
+                    &[
+                        Object(DATA),
+                        Object(id),
+                        Num(wet),
+                        Num(c.water.kind as u8 as f32),
+                    ],
+                )?;
+            }
+            flag.wet = wet > 0.;
             let inside = (center - flag.position).length() <= self.scripts.radius;
             if h.timeout == Some(id) && (!inside || h.dead) {
                 h.timeout = None;
@@ -405,6 +470,32 @@ fn ctf_live() {
     assert_eq!(live.fields.global_value("$teamScore[1]"), Some(&Num(101.)));
     live.tick(&c, &world, enemy, V::default(), false, 8)
         .unwrap();
+    let mut edge = live.clone();
+    let [x, y, w, d] = edge.host.area;
+    let outside = V(x + w + 5., y + d * 0.5, enemy.2 + 50.);
+    let lost = edge
+        .tick(&c, &world, outside, V::default(), false, 0)
+        .unwrap()
+        .unwrap();
+    assert!(lost.line.contains("lost the flag"), "{lost:?}");
+    assert!(edge.host.image.is_none());
+    assert!(edge.flags[1].velocity.0 < 0.);
+    assert_eq!(edge.hud.value("flagLocation[2]"), "<In the Field>");
+    edge.tick(&c, &world, outside + V(10., 0., 0.), V::default(), false, 0)
+        .unwrap();
+    edge.tick(&c, &world, outside, V::default(), false, 0)
+        .unwrap();
+    assert!(edge.host.image.is_some());
+    edge.tick(&c, &world, outside, V::default(), false, 2999)
+        .unwrap();
+    assert!(edge.host.image.is_some());
+    let mut safe = edge.clone();
+    safe.tick(&c, &world, enemy, V::default(), false, 1)
+        .unwrap();
+    assert!(safe.host.image.is_some());
+    edge.tick(&c, &world, outside, V::default(), false, 1)
+        .unwrap();
+    assert!(edge.host.image.is_none());
     let mut pass = live.clone();
     pass.throw(enemy, V(0., 2., 0.), V(0., 1., 0.), c.player_size())
         .unwrap();
@@ -434,6 +525,26 @@ fn ctf_live() {
     assert_eq!(live.hud.value("flagLocation[2]"), "<In the Field>");
     assert!(live.host.image.is_none());
     assert!(live.flags[1].velocity.length() > 0.);
+    let saved_water = c.water;
+    c.water = crate::combat::Water::from_environment(crate::Environment {
+        water: [midfield.0 - 25., midfield.1 - 25., midfield.2 + 10., 1.],
+        extent: [50., 50., 0., 0.],
+        ..Default::default()
+    });
+    for kind in [crate::LiquidType::OceanWater, crate::LiquidType::Lava] {
+        c.water.kind = kind;
+        let mut submerged = live.clone();
+        submerged
+            .tick(&c, &world, own, V::default(), false, 0)
+            .unwrap();
+        assert!(submerged.flags[1].wet);
+        submerged.timers(2999).unwrap();
+        let home = |l: &Live| l.fields.get(l.flags[1].id, "isHome").unwrap().truth();
+        assert!(!home(&submerged));
+        submerged.timers(1).unwrap();
+        assert_eq!(home(&submerged), kind == crate::LiquidType::Lava);
+    }
+    c.water = saved_water;
     let mut defender = live.clone();
     defender.host.team = 2;
     defender.fields.put(CLIENT, "team", Num(2.));

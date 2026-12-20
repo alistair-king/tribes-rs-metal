@@ -13,7 +13,7 @@ pub(crate) struct Hull {
 }
 
 // DTS 22 and 23 store the bounding box immediately after the radii and centre.
-pub(super) fn bounds(bytes: &[u8]) -> Result<(V, V), String> {
+pub(crate) fn bounds(bytes: &[u8]) -> Result<(V, V), String> {
     let start = match bytes.first() {
         Some(21) => 100,
         Some(22) => 116,

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. The scripted objective HUD follows team respawns in c41eae7. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Live mission bounds and flag liquid callbacks follow the objective HUD in b6c8dcf. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -10,7 +10,8 @@ Capture the Flag is the current priority. The scripted objective HUD follows tea
 - Live — `cargo run --release -- view dangerouscrossing` or use archipelago, titan or raindance. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.
 - Completed — CTF team spawn selection uses the original mission spheres and terrain .spn records on death. P still places the player manually. Indoor facing and vehicle occupancy are approximate.
 - Completed — the CTF objective HUD displays live team scores and flag status from original client callbacks, PlayGui controls and font assets.
-- Next — connect boundaries, liquid callbacks, full mission startup, scoreboard, stand animations and opposing actors. Verify visuals and sound on the desktop.
+- Completed — mission exits, re-entry, delayed out-of-bounds losses and flag liquid entry execute the supplied callbacks.
+- Next — connect stand animations, full mission startup, scoreboard and opposing actors. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

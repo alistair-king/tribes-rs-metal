@@ -1752,3 +1752,11 @@ Formatting, strict Clippy, native syntax, 210 portable tests, 119 installer test
 ClientMissionDropReady and resetScore supply initial team messages. ObjectiveHud.cs builds the eight GuiTextCtrl objects and handles subsequent team and flag messages. The registered function parser accepts up to 8192 tokens to accommodate setupObjHud. The native view draws the resulting PlayGui objective panel with original profile colours, separators and Univers Condensed glyphs. The offline test covers carrier, field, home and score changes. Inspected the rendered bitmap for both team rows. Desktop positioning, audio, full scoreboard and the parent mission lifecycle still need verification.
 
 Formatting, strict Clippy, Objective-C syntax, portable and separate installer tests, release build and diff checks passed.
+
+### CTF mission area and dropped flags
+
+The shared mission object reader supplies the MissionArea rectangle. The live player invokes enterMissionArea and leaveMissionArea on crossings. A carrier leaving immediately loses the flag. Picking it up outside schedules boundaryLoseFlag, which checks the current client state when it runs. Impulses from timed callbacks and throws use the same item mass and world box centre. PlayerDroppedFlag deliberately skips its usual fade timer outside the area in this installer.
+
+Flag::onEnterLiquid receives coverage from the original DTS bounds and the scene liquid type. Coverage is approximate at the item centre using the existing single water volume. The Archipelago installer regression checks pickup outside, the 2999/3000 ms transition, return inside at expiry and distinct ocean and lava outcomes in a synthetic volume. No real lava map has been visually verified.
+
+Formatting, strict Clippy, Objective-C syntax, 210 portable tests, 119 installer tests, release build and diff checks passed.

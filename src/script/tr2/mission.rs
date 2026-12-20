@@ -52,25 +52,8 @@ pub(super) struct Scene {
     pub bonuses: Option<std::sync::Arc<super::bonus::Objects>>,
     pub updates: crate::script::events::Events,
 }
-use crate::script::mission::{field, group};
-fn object_bodies<'a>(tokens: &'a [&'a str], class: &str) -> Result<Vec<&'a [&'a str]>, String> {
-    let mut bodies = Vec::new();
-    for (i, w) in tokens.windows(3).enumerate() {
-        if w[0] != "new" || !w[1].eq_ignore_ascii_case(class) || w[2] != "(" {
-            continue;
-        }
-        let t = &tokens[i + 3..];
-        let start = t
-            .iter()
-            .take(3)
-            .position(|s| *s == "{")
-            .ok_or("missing mission object body")?;
-        let t = &t[start..];
-        let t = &t[..body_end(t)?];
-        bodies.push(t);
-    }
-    Ok(bodies)
-}
+use crate::script::mission::{field, group, object_bodies};
+
 pub(super) fn fixtures(defs: &Definitions, mission: &[u8]) -> Result<Vec<crate::Shape>, String> {
     let source = String::from_utf8_lossy(mission);
     let tokens = lex(&source)?;

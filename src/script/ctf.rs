@@ -43,7 +43,9 @@ struct Host {
     aim: V,
     velocity: V,
     bounds: String,
-    impulse: V,
+    center: V,
+    release: Option<(u32, V)>,
+    area: [f32; 4],
     timeout: Option<u32>,
     seed: u32,
     dead: bool,
@@ -125,6 +127,7 @@ impl Native for Host {
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
             "armor"
             | "flagimage"
+            | "flagreturn"
             | "resetdontscoretimer"
             | "showstalematetargets"
             | "beginstalemate"
@@ -195,10 +198,14 @@ impl Native for Host {
             }
             (Some(PLAYER), "geteyevector", []) => return Ok(Vector(self.aim)),
             (Some(PLAYER), "getvelocity", []) => return Ok(Vector(self.velocity)),
+            (Some(PLAYER), "getworldboxcenter", []) => {
+                return Ok(super::runtime::vector_text(self.center))
+            }
             (Some(PLAYER), "getworldbox", []) => return Ok(Text(self.bounds.clone())),
             (None, "getrandom", []) => return Ok(super::runtime::random_unit(&mut self.seed)),
             (Some(id), "applyimpulse", [_, v]) if self.blocks.get(&id) == Some(&DATA) => {
-                self.impulse = self.impulse + super::runtime::as_vector(v)?
+                let (_, impulse) = self.release.get_or_insert((id, V::default()));
+                *impulse = *impulse + super::runtime::as_vector(v)?
             }
             (Some(id), "setcollisiontimeout", [Object(PLAYER)]) => self.timeout = Some(id),
             (None, "aithrowobject", [Object(_)]) => {}
@@ -235,6 +242,7 @@ impl Native for Host {
                     ("resetdontscoretimer", [Num(team)]) => Action::CtfTouch(*team as u32),
                     ("showstalematetargets", []) => Action::CtfShow,
                     ("hidestalematetargets", []) => Action::CtfHide,
+                    ("boundaryloseflag", [Object(PLAYER)]) => Action::CtfBoundary,
                     ("beginstalemate", []) => Action::CtfBegin,
                     ("flagreturnfade", [Object(flag)]) => Action::CtfFade(*flag),
                     ("flagreturn", [Object(flag)]) => Action::CtfReturn(*flag),
@@ -364,6 +372,13 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
     let tokens = lex(&text)?;
     let teams = group(&tokens, "Teams")?;
     let mut h = Host {
+        area: crate::interior::vector(field(
+            super::mission::object_bodies(&tokens, "MissionArea")?
+                .first()
+                .ok_or("missing MissionArea")?,
+            "area",
+        )?)
+        .map_err(|e| e.to_string())?,
         next: 10,
         ..Default::default()
     };
