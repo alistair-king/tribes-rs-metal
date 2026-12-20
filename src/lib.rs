@@ -386,10 +386,15 @@ impl Inventory {
 }
 
 impl Terrain {
-    pub fn configure_player(&self, settings: &mut settings::Settings) {
+    pub fn configure_player(
+        &self,
+        inv: &Inventory,
+        settings: &mut settings::Settings,
+    ) -> io::Result<()> {
         if let Some(live) = &self.tr2 {
-            settings.armour_assets = live.assets.clone();
+            live.configure(inv, settings).map_err(|e| invalid(&e))?;
         }
+        Ok(())
     }
 }
 pub struct Terrain {

@@ -431,6 +431,8 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct Live {
     pub assets: Arc<[[String; 12]; 3]>,
+    defs: Arc<Definitions>,
+    slots: Arc<Vec<crate::settings::tr2::Slot>>,
     initial: Arc<(Inventory, Fields)>,
     current: Option<(Inventory, Fields)>,
     updates: Arc<Updates>,
@@ -439,7 +441,20 @@ pub(crate) struct Live {
     gravity: f32,
 }
 impl Live {
-    pub(super) fn new(defs: &Definitions, host: Inventory, fields: Fields) -> Result<Self, String> {
+    pub(crate) fn configure(
+        &self,
+        inv: &crate::Inventory,
+        s: &mut crate::settings::Settings,
+    ) -> Result<(), String> {
+        s.armour_assets = self.assets.clone();
+        s.bind_tr2(inv, &self.defs, &self.slots, &self.initial.0.items)
+    }
+    pub(super) fn new(
+        source: Definitions,
+        host: Inventory,
+        fields: Fields,
+    ) -> Result<Self, String> {
+        let defs = &source;
         let names = [
             "TR2LightMaleHumanArmor",
             "TR2MediumMaleHumanArmor",
@@ -469,6 +484,8 @@ impl Live {
             assets: Arc::new([light?, medium?, heavy?]),
             profiles: Arc::new(profiles),
             updates: Arc::new(Updates::read(defs)?),
+            slots: Arc::new(crate::settings::tr2::Slot::read(defs, &host.items)?),
+            defs: Arc::new(source),
             initial: Arc::new((host, fields)),
             current: None,
             elapsed: 0,
@@ -507,6 +524,14 @@ impl Live {
         if !first {
             h.damage = (c.settings.tuning.armour.health - c.status.health).max(0.);
             h.energy = c.energy;
+            for slot in self.slots.iter() {
+                if c.status.weapon == slot.weapon {
+                    h.mounted = Some(slot.item.clone());
+                }
+                if let Some(ammo) = &slot.ammo {
+                    h.items.insert(ammo.clone(), c.ammo[slot.weapon as usize]);
+                }
+            }
         }
         let now = h
             .now
@@ -519,6 +544,25 @@ impl Live {
             .profiles
             .get(&h.armour)
             .ok_or_else(|| format!("unknown role armour {}", h.armour))?;
+        let mut ammo = c.ammo;
+        let mut weapons = Vec::new();
+        let mut mounted = None;
+        for slot in self.slots.iter() {
+            if h.items.get(&slot.item).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            if let Some(key) = &slot.ammo {
+                ammo[slot.weapon as usize] = h.items.get(key).copied().unwrap_or(0);
+            }
+            if h.mounted.as_ref() == Some(&slot.item) {
+                mounted = Some(slot.weapon);
+            }
+            weapons.push(slot.weapon);
+        }
+        let mounted = mounted.ok_or("TR2 issued no mounted image")?;
+        if first || weapons != c.weapons || ammo != c.ammo || mounted != c.status.weapon {
+            c.role_weapons(weapons, ammo, mounted);
+        }
         if first || profile != c.player_profile {
             c.player_profile = profile;
             c.role_size = Some(size);

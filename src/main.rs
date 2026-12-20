@@ -700,7 +700,7 @@ fn main() -> io::Result<()> {
     );
     if let (Some(map), Some(mut settings)) = (map, settings) {
         let t = inv.terrain(map)?;
-        t.configure_player(&mut settings);
+        t.configure_player(&inv, &mut settings)?;
         let mut sky = inv.sky(map)?;
         if preview == Some("--lava") {
             sky.liquid_type = tribes::LiquidType::Lava;

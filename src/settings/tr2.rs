@@ -1,0 +1,111 @@
+//! Bind the active team's TR2 images to the presentation slots used by Combat.
+use super::*;
+use std::sync::Arc;
+
+pub(crate) const IMAGES: [(Weapon, &str, &str); 7] = [
+    (Weapon::Disc, "TR2DiscImage", "LinearProjectile"),
+    (
+        Weapon::Grenade,
+        "TR2GrenadeLauncherImage",
+        "GrenadeProjectile",
+    ),
+    (Weapon::Chain, "TR2ChaingunImage", "TracerProjectile"),
+    (Weapon::Mortar, "TR2MortarImage", "GrenadeProjectile"),
+    (
+        Weapon::Targeter,
+        "TR2GoldTargetingLaserImage",
+        "TargetProjectile",
+    ),
+    (
+        Weapon::Targeter,
+        "TR2SilverTargetingLaserImage",
+        "TargetProjectile",
+    ),
+    (Weapon::Lance, "TR2ShockLanceImage", "ShockLanceProjectile"),
+];
+
+pub(crate) struct Slot {
+    pub weapon: Weapon,
+    pub item: String,
+    pub ammo: Option<String>,
+    image: &'static str,
+    class: &'static str,
+}
+impl Slot {
+    pub fn read(defs: &Definitions, items: &BTreeMap<String, u32>) -> Result<Vec<Self>, String> {
+        let mut slots = Vec::new();
+        for (weapon, image, class) in IMAGES {
+            let data = Data(defs, image);
+            let item = data.symbol("item")?.to_ascii_lowercase();
+            if weapon == Weapon::Targeter && !items.contains_key(&item) {
+                continue;
+            }
+            slots.push(Self {
+                weapon,
+                item,
+                ammo: data.ammunition()?.map(str::to_ascii_lowercase),
+                image,
+                class,
+            });
+        }
+        Ok(slots)
+    }
+}
+impl Settings {
+    pub(crate) fn bind_tr2(
+        &mut self,
+        inv: &Inventory,
+        defs: &Definitions,
+        slots: &[Slot],
+        items: &BTreeMap<String, u32>,
+    ) -> Result<(), String> {
+        let graphs = Arc::get_mut(&mut self.graphs).ok_or("shared weapon images")?;
+        let callbacks = Arc::get_mut(&mut self.callbacks).ok_or("shared weapon callbacks")?;
+        let damage = Arc::get_mut(&mut self.damage).ok_or("shared weapon damage")?;
+        let sounds = Arc::make_mut(&mut self.sounds);
+        for slot in slots {
+            let weapon = slot.weapon;
+            let i = weapon as usize;
+            let image = Data(defs, slot.image);
+            let graph = read_graph(inv, &image, weapon, sounds)?;
+            callbacks[i] =
+                crate::fire::Binding::load(defs, slot.image, graph.fire_slot()?, slot.class)?;
+            let data = Data(defs, image.symbol("projectile")?);
+            if weapon == Weapon::Lance {
+                self.lance_tracer = lance_tracer(&data)?;
+                self.lance_duration = data.positive("zapDuration")?;
+                self.lance_shape = image.text("shapeFile")?.to_ascii_lowercase();
+            }
+            if weapon == Weapon::Targeter {
+                self.target_tracer = target_tracer(&data)?;
+                self.target_shape = image.text("shapeFile")?.to_ascii_lowercase();
+                self.target_beacon = data.flag("beacon")? != 0;
+                self.target_end = Some(crate::fire::Deconstruct::read(defs, &graph)?.into());
+            }
+            graphs[i] = graph;
+            let Some(ammo) = &slot.ammo else { continue };
+            self.tuning.guns[i] =
+                read_gun(&image, weapon, items.get(ammo).copied().unwrap_or_default())?;
+            if weapon == Weapon::Chain {
+                damage.bullet = data.positive("directDamage")?;
+                continue;
+            }
+            damage.projectiles[i] = Some(crate::combat::radius::Projectile::load(
+                defs,
+                data.1,
+                data.flag("hasDamageRadius")? != 0,
+                data.number("radiusDamageType", 0., 65535.)? as f32,
+            )?);
+            match weapon {
+                Weapon::Disc => self.tuning.disc = data.blast()?,
+                Weapon::Grenade => self.tuning.grenade = data.blast()?,
+                Weapon::Mortar => {
+                    self.tuning.mortar = data.blast()?;
+                    self.tuning.mortar_depth = data.positive("depthTolerance")?;
+                }
+                _ => return Err(format!("unsupported TR2 projectile {}", data.1)),
+            }
+        }
+        Ok(())
+    }
+}

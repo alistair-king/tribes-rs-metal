@@ -928,6 +928,23 @@ impl Combat {
         }
         self.mount_weapon(weapon);
     }
+    pub(crate) fn role_weapons(
+        &mut self,
+        weapons: Vec<Weapon>,
+        ammo: WeaponTable<u32>,
+        mounted: Weapon,
+    ) {
+        self.weapons = weapons;
+        self.ammo = ammo;
+        if self.pending.is_some_and(|w| !self.carries(w)) {
+            self.pending = None;
+        }
+        if self.unarmed || self.status.weapon != mounted {
+            self.mount_weapon(mounted);
+        }
+        self.status.ammo = self.ammo[mounted as usize];
+        self.exchange_weapon_hud(None);
+    }
     fn mount_weapon(&mut self, weapon: Weapon) {
         self.unarmed = false;
         self.pending = None;

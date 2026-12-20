@@ -1661,7 +1661,7 @@ mod tests {
         let (inv, mut settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
         let t = inv.terrain("treasureisland").unwrap();
-        t.configure_player(&mut settings);
+        t.configure_player(&inv, &mut settings).unwrap();
         let rigs = inv.armour(&settings).unwrap();
         assert!((rigs[2].stride - 11.43275).abs() < 0.001);
         let mut mesh = inv.interiors(&t.instances).unwrap();
@@ -1670,7 +1670,37 @@ mod tests {
         sim.set_target_armour(&rigs);
         assert!(sim.place(t.start_eye));
         assert!(!sim.combat.callback_error);
+        use crate::combat::Weapon;
         assert_eq!(sim.combat.settings.tuning.gravity, 43.);
+        assert_eq!(
+            sim.combat.settings.tuning.guns[Weapon::Disc as usize].dry,
+            130.
+        );
+        assert_eq!(sim.combat.settings.tuning.mortar.radius, 50.);
+        assert_eq!(sim.combat.settings.target_tracer.color, [0.8, 0.8, 0., 1.]);
+        assert_eq!(sim.combat.status.weapon, Weapon::Disc);
+        assert_eq!(sim.combat.status.ammo, 15);
+        assert!(!sim.combat.carries(Weapon::Plasma));
+        let fire = |sim: &mut Simulation, weapon: Weapon| {
+            let before = sim.combat.ammo[weapon as usize];
+            assert!(before > 0);
+            sim.combat.select(weapon);
+            for _ in 0..500 {
+                sim.combat.input(true);
+                sim.combat
+                    .tick(DT, &sim.world, sim.pos + UP * 100., &mut V::default(), UP);
+                assert!(!sim.combat.callback_error, "{weapon:?}");
+                if sim.combat.ammo[weapon as usize] < before {
+                    break;
+                }
+            }
+            assert_eq!(sim.combat.status.weapon, weapon);
+            assert_eq!(sim.combat.ammo[weapon as usize], before - 1);
+        };
+        for w in [Weapon::Disc, Weapon::Chain, Weapon::Grenade] {
+            fire(&mut sim, w);
+        }
+        assert_eq!(sim.combat.ammo[Weapon::Disc as usize], 14);
         assert_eq!(sim.combat.energy, sim.max_energy());
         let goal = t
             .fixtures
@@ -1695,6 +1725,10 @@ mod tests {
         );
         assert_eq!(sim.max_health(), 6.);
         assert_eq!(sim.max_energy(), 120.);
+        assert_eq!(sim.combat.ammo[Weapon::Disc as usize], 14);
+        assert!(sim.combat.carries(Weapon::Mortar));
+        assert_eq!(sim.combat.ammo[Weapon::Mortar as usize], 99);
+        fire(&mut sim, Weapon::Mortar);
         sim.combat.energy = 60.;
         sim.combat.status.health = 4.5;
         sim.pos = goal + V(500., 0., 0.);
@@ -1702,6 +1736,9 @@ mod tests {
         assert_eq!(sim.combat.player_profile, 2);
         sim.role_tick(1);
         assert_eq!(sim.combat.player_profile, 0);
+        assert!(!sim.combat.carries(Weapon::Mortar));
+        assert_eq!(sim.combat.status.weapon, Weapon::Disc);
+        assert_eq!(sim.combat.status.ammo, 14);
         assert_eq!(sim.combat.player_size(), V(2.4, 2.1, 4.6));
         assert!(
             (3.0..4.6).contains(&sim.combat.eye_height()),

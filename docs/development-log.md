@@ -1628,3 +1628,11 @@ Formatting, strict Clippy, native syntax, 203 portable tests, 106 installer test
 The active role supplies its armour boundingBox. Movement uses three overlapping spheres, with radius based on the smaller horizontal extent. The terrain grid includes the largest supported role when indexing faces. A wall across a cell boundary contacts the heavy body and clears the base body. Local hit tests use the full scripted dimensions. Eye height comes from the Eye node of the resting pose, keeping the camera stable during animation. Player shots, listener, chase pose, liquid interaction and hand item queries use that height. Other modes retain the previous eye height and contact dimensions. Practice actor geometry and stock runtime comparison remain open.
 
 Formatting, strict Clippy, native syntax, 204 portable tests, 106 installer tests, release build and diff checks passed. Next bind scripted TR2 weapon images and inventory.
+
+## TR2 weapon slots and projectile bindings
+
+TR2 maps bind image state graphs and firing callbacks using the same image list as check-tr2. The team targeter is selected by the issued inventory. The lance exports its handle directly as the root. The beam, lance, projectile speeds, blasts, velocity inheritance, chaingun damage and projectile callbacks come from active definitions. The grenade and grenade launcher declare switch profiles with distinct effect references. Only fields shared by all definitions can be read. The live role host synchronizes ammo and the current mount before the next update so removing the mortar runs the script's own disc selection.
+
+The focused Treasure Island test fired the disc, chain, grenade launcher and mortar through Combat. It checked the team beam colour, mortar removal and the retained disc count. The debug viewer reached Metal setup. Team damage, projectile effects, oversized weapon presentation, inventory HUD, hand items and energy pack integration need further work.
+
+Formatting, strict Clippy, native syntax, 204 portable tests, 106 installer tests, release build and diff checks passed. Next bind energy packs and thrown grenades.

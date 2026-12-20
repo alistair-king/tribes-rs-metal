@@ -745,6 +745,7 @@ mod tests {
         let d = Definitions::load(&files).unwrap();
         assert_eq!(d.survey.blocks["switch"].len(), 1);
         assert!(d.survey.field("Other", "filename").is_err());
+        assert!(d.survey.field("Other", "description").is_ok());
     }
     #[test]
     fn literal_array_indices_load_without_evaluating_variable_names() {

@@ -83,7 +83,9 @@ pub(super) fn bone_names<'a>(
 }
 
 pub(super) fn attachment(bytes: &[u8], nodes: &[Node], label: &str) -> io::Result<Node> {
-    let names = bone_names(bytes, nodes, b"Shape\0Start\0")?;
+    // The TR2 lance exports its handle as the root without the helper nodes.
+    let names = bone_names(bytes, nodes, b"Shape\0Start\0")
+        .or_else(|_| bone_names(bytes, nodes, b"Shocklance_Handle_65\0Main_Housing_65\0"))?;
     let slot = names
         .iter()
         .position(|name| name.eq_ignore_ascii_case(label))

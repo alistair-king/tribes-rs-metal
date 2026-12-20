@@ -378,6 +378,21 @@ impl Survey {
             if !seen.insert(current.clone()) {
                 return Err(format!("cycle at {current}"));
             }
+            // TR2 grenade switch profiles disagree on effect but share the
+            // playback fields. Resolve only explicitly unanimous audio fields.
+            if let Some(blocks) = self.blocks.get(&current).filter(|v| v.len() > 1) {
+                if let Some(first) = blocks[0].fields.get(&key) {
+                    if blocks.iter().all(|b| {
+                        b.class.eq_ignore_ascii_case("AudioProfile")
+                            && b.fields.get(&key).is_some_and(|v| match (first, v) {
+                                (Value::Symbol(a), Value::Symbol(b)) => a.eq_ignore_ascii_case(b),
+                                _ => first == v,
+                            })
+                    }) {
+                        return Ok(Some(first));
+                    }
+                }
+            }
             let Some([b]) = self.blocks.get(&current).map(Vec::as_slice) else {
                 return Err(format!("missing or ambiguous datablock {current}"));
             };

@@ -89,7 +89,7 @@ pub(crate) fn preview(
             .as_ref()
             .ok_or("missing mission")?
             .home_flag(&defs, &fields)?,
-        live: Live::new(&defs, host, fields)?,
+        live: Live::new(defs, host, fields)?,
     })
 }
 fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
@@ -205,15 +205,7 @@ fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
     let roles = spawn::Roles::read(defs, &mut gold, &mut fields, 1)?;
     roles.update(&mut gold, &mut fields, V::default(), 5000)?;
     let (silver, _) = spawn::run(defs, 2, 5000, None, false, None, None)?;
-    for (image, kind) in [
-        ("TR2DiscImage", "LinearProjectile"),
-        ("TR2GrenadeLauncherImage", "GrenadeProjectile"),
-        ("TR2ChaingunImage", "TracerProjectile"),
-        ("TR2MortarImage", "GrenadeProjectile"),
-        ("TR2GoldTargetingLaserImage", "TargetProjectile"),
-        ("TR2SilverTargetingLaserImage", "TargetProjectile"),
-        ("TR2ShockLanceImage", "ShockLanceProjectile"),
-    ] {
+    for (_, image, kind) in crate::settings::tr2::IMAGES {
         let held = kind == "TargetProjectile";
         let graph = if held {
             Graph::sustained(&defs.survey, image, |_, _| Ok(0))?

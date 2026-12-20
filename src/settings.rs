@@ -3,6 +3,117 @@ mod ammo;
 pub(crate) mod equipment;
 use crate::combat::WeaponTable;
 pub use equipment::CounterFont;
+fn read_gun(image: &Data, weapon: Weapon, ammo: u32) -> Result<Gun, String> {
+    let defs = image.0;
+    let projectile = Data(defs, image.symbol("projectile")?);
+    let (dry, wet, life) = if weapon == Weapon::Missile {
+        let speed = projectile.positive("muzzleVelocity")?;
+        (speed, speed, projectile.positive("lifetimeMS")? / 1000.)
+    } else if weapon.ballistic() {
+        let speed = projectile.positive("muzzleVelocity")?;
+        (speed, speed, crate::combat::GRENADE_LIFE)
+    } else {
+        (
+            projectile.positive("dryVelocity")?,
+            if weapon == Weapon::Plasma && projectile.number("wetVelocity", -1., 10000.)? == -1. {
+                0.
+            } else {
+                projectile.positive("wetVelocity")?
+            },
+            projectile.positive("lifetimeMS")? / 1000.,
+        )
+    };
+    let linear = !weapon.ballistic();
+    Ok(Gun {
+        bounce: if weapon.ballistic() || weapon == Weapon::Blaster {
+            Some(Bounce {
+                elasticity: projectile.fraction("grenadeElasticity")?,
+                friction: projectile.fraction("grenadeFriction")?,
+                arming: projectile.number("armingDelayMS", 0., 1e6)? as f32 / 1000.,
+            })
+        } else {
+            None
+        },
+        explode_on_expiry: linear
+            && defs
+                .survey
+                .optional_field(projectile.1, "explodeOnDeath")?
+                .is_some()
+            && projectile.flag("explodeOnDeath")? != 0,
+        explode_on_water: linear && projectile.flag("explodeOnWaterImpact")? != 0,
+        reflect_angle: if linear
+            && projectile
+                .0
+                .survey
+                .optional_field(projectile.1, "reflectOnWaterImpactAngle")?
+                .is_some()
+        {
+            projectile.number("reflectOnWaterImpactAngle", 0., 90.)? as f32
+        } else {
+            0.
+        },
+        ammo,
+        dry,
+        wet,
+        life,
+        inherit: projectile.fraction("velInheritFactor")?,
+    })
+}
+fn read_graph(
+    inv: &Inventory,
+    image: &Data,
+    weapon: Weapon,
+    sounds: &mut Vec<StateSound>,
+) -> Result<crate::image_state::Graph, String> {
+    let defs = image.0;
+    let bind = |name: &str, event| {
+        // The lance callback replaces channel zero with its hit or miss audio.
+        // Avoid replaying the Fire state's dry clip on the next frame.
+        if weapon == Weapon::Lance && event == crate::combat::FIRE {
+            return Ok(0);
+        }
+        let sound = StateSound::read(defs, name, event, weapon)?;
+        inv.asset(&sound.path).map_err(|e| e.to_string())?;
+        sounds.push(sound);
+        // Weapon images with at most 32 states each. Zero means silence.
+        Ok(sounds.len() as u32)
+    };
+    if weapon == Weapon::Missile {
+        crate::image_state::Graph::seeker(&defs.survey, image.1, bind)
+    } else if matches!(weapon, Weapon::Elf | Weapon::Targeter) {
+        crate::image_state::Graph::sustained(&defs.survey, image.1, bind)
+    } else {
+        crate::image_state::Graph::read(&defs.survey, image.1, bind)
+    }
+}
+pub(crate) mod tr2;
+
+fn target_tracer(marker: &Data) -> Result<Tracer, String> {
+    let [r, g, b] =
+        crate::interior::vector::<3>(marker.text("beamColor")?).map_err(|e| e.to_string())?;
+    Ok(Tracer {
+        color: [r, g, b, 1.],
+        length: marker.positive("maxRifleRange")?,
+        width: marker.positive("startBeamWidth")?,
+        min_pixels: 1.,
+        cross_size: marker.positive("pulseSpeed")?,
+        cross_cos: marker.positive("pulseLength")?,
+        ..Default::default()
+    })
+}
+
+fn lance_tracer(shock: &Data) -> Result<Tracer, String> {
+    Ok(Tracer {
+        width: shock.positive("startWidth[0]")?,
+        length: shock.positive("boltLength")?,
+        color: [1.; 4],
+        min_pixels: 1.,
+        cross_size: shock.positive("boltSpeed[0]")?,
+        cross_cos: shock.positive("texWrap[0]")?,
+        ..Default::default()
+    })
+}
+
 impl Settings {
     pub fn counter_font(&self) -> Option<(CounterFont, &[u8])> {
         let font = &self.equipment.as_ref()?.font;
@@ -1875,57 +1986,11 @@ impl Settings {
             }
             Ok(ammo as u32)
         };
-        let gun = |image: &Data, weapon: Weapon| -> Result<Gun, String> {
-            let projectile = Data(defs, image.symbol("projectile")?);
-            let (dry, wet, life) = if weapon == Weapon::Missile {
-                let speed = projectile.positive("muzzleVelocity")?;
-                (speed, speed, projectile.positive("lifetimeMS")? / 1000.)
-            } else if weapon.ballistic() {
-                let speed = projectile.positive("muzzleVelocity")?;
-                (speed, speed, crate::combat::GRENADE_LIFE)
-            } else {
-                (
-                    projectile.positive("dryVelocity")?,
-                    if weapon == Weapon::Plasma
-                        && projectile.number("wetVelocity", -1., 10000.)? == -1.
-                    {
-                        0.
-                    } else {
-                        projectile.positive("wetVelocity")?
-                    },
-                    projectile.positive("lifetimeMS")? / 1000.,
-                )
-            };
-            let linear = !weapon.ballistic();
-            Ok(Gun {
-                bounce: if weapon.ballistic() || weapon == Weapon::Blaster {
-                    Some(Bounce {
-                        elasticity: projectile.fraction("grenadeElasticity")?,
-                        friction: projectile.fraction("grenadeFriction")?,
-                        arming: projectile.number("armingDelayMS", 0., 1e6)? as f32 / 1000.,
-                    })
-                } else {
-                    None
-                },
-                explode_on_expiry: linear
-                    && defs
-                        .survey
-                        .optional_field(projectile.1, "explodeOnDeath")?
-                        .is_some()
-                    && projectile.flag("explodeOnDeath")? != 0,
-                explode_on_water: linear && projectile.flag("explodeOnWaterImpact")? != 0,
-                reflect_angle: if linear
-                    && projectile
-                        .0
-                        .survey
-                        .optional_field(projectile.1, "reflectOnWaterImpactAngle")?
-                        .is_some()
-                {
-                    projectile.number("reflectOnWaterImpactAngle", 0., 90.)? as f32
-                } else {
-                    0.
-                },
-                ammo: capacity(
+        let gun = |image: &Data, weapon: Weapon| {
+            read_gun(
+                image,
+                weapon,
+                capacity(
                     if matches!(weapon, Weapon::Mortar | Weapon::Missile) {
                         &heavy
                     } else {
@@ -1933,11 +1998,7 @@ impl Settings {
                     },
                     image,
                 )?,
-                dry,
-                wet,
-                life,
-                inherit: projectile.fraction("velInheritFactor")?,
-            })
+            )
         };
         let d = Data(defs, disc.symbol("projectile")?);
         let m = Data(defs, mortar.symbol("projectile")?);
@@ -2125,27 +2186,7 @@ impl Settings {
             blaster: bolt.positive("directDamage")?,
         });
         let mut sounds = Vec::new();
-        let mut graph = |image: &Data, weapon| {
-            let bind = |name: &str, event| {
-                // The lance callback replaces channel zero with its hit or miss audio.
-                // Avoid replaying the Fire state's dry clip on the next frame.
-                if weapon == Weapon::Lance && event == crate::combat::FIRE {
-                    return Ok(0);
-                }
-                let sound = StateSound::read(defs, name, event, weapon)?;
-                inv.asset(&sound.path).map_err(|e| e.to_string())?;
-                sounds.push(sound);
-                // Weapon images with at most 32 states each. Zero means silence.
-                Ok(sounds.len() as u32)
-            };
-            if weapon == Weapon::Missile {
-                crate::image_state::Graph::seeker(&defs.survey, image.1, bind)
-            } else if matches!(weapon, Weapon::Elf | Weapon::Targeter) {
-                crate::image_state::Graph::sustained(&defs.survey, image.1, bind)
-            } else {
-                crate::image_state::Graph::read(&defs.survey, image.1, bind)
-            }
-        };
+        let mut graph = |image: &Data, weapon| read_graph(inv, image, weapon, &mut sounds);
         let graphs = std::sync::Arc::new([
             graph(&disc, Weapon::Disc)?,
             graph(&chain, Weapon::Chain)?,
@@ -2226,19 +2267,7 @@ impl Settings {
                 crate::fire::Deconstruct::read(defs, &graphs[Weapon::Targeter as usize])?.into(),
             ),
             target_beacon: marker.flag("beacon")? != 0,
-            target_tracer: {
-                let [r, g, b] = crate::interior::vector::<3>(marker.text("beamColor")?)
-                    .map_err(|e| e.to_string())?;
-                Tracer {
-                    color: [r, g, b, 1.],
-                    length: marker.positive("maxRifleRange")?,
-                    width: marker.positive("startBeamWidth")?,
-                    min_pixels: 1.,
-                    cross_size: marker.positive("pulseSpeed")?,
-                    cross_cos: marker.positive("pulseLength")?,
-                    ..Default::default()
-                }
-            },
+            target_tracer: target_tracer(&marker)?,
             lance_shape: lance.text("shapeFile")?.to_ascii_lowercase(),
             lance_duration: shock.positive("zapDuration")?,
             lance_sounds: {
@@ -2250,15 +2279,7 @@ impl Settings {
                 };
                 [bind("ShockLanceMissSound")?, bind("ShockLanceHitSound")?]
             },
-            lance_tracer: Tracer {
-                width: shock.positive("startWidth[0]")?,
-                length: shock.positive("boltLength")?,
-                color: [1.; 4],
-                min_pixels: 1.,
-                cross_size: shock.positive("boltSpeed[0]")?,
-                cross_cos: shock.positive("texWrap[0]")?,
-                ..Default::default()
-            },
+            lance_tracer: lance_tracer(&shock)?,
             elf_shape: elf.text("shapeFile")?.to_ascii_lowercase(),
             elf: Some(elf::Rules::read(&arc, &graphs[Weapon::Elf as usize], &mut sounds)?.into()),
             elf_tracer: Tracer {
