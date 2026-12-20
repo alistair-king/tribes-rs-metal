@@ -34,7 +34,8 @@ struct Protection {
 pub(crate) const EXPLOSION: usize = crate::combat::Weapon::Missile as usize + 1;
 pub(crate) const MINE: usize = EXPLOSION + 1;
 pub(crate) const SATCHEL: usize = MINE + 1;
-pub(crate) const GROUND: usize = SATCHEL + 1;
+pub(crate) const SHRIKE: usize = SATCHEL + 1;
+pub(crate) const GROUND: usize = SHRIKE + 1;
 pub(crate) const LAVA: usize = GROUND + 1;
 
 impl Shield {

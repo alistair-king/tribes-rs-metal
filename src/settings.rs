@@ -616,6 +616,18 @@ pub struct StateSound {
 }
 
 impl StateSound {
+    fn vehicle(
+        inv: &Inventory,
+        defs: &Definitions,
+        name: &str,
+        sounds: &mut Vec<Self>,
+    ) -> Result<u32, String> {
+        let sound = Self::read(defs, name, 0, Weapon::Disc)?;
+        inv.asset(&sound.path).map_err(|e| e.to_string())?;
+        sounds.push(sound);
+        Ok(sounds.len() as u32)
+    }
+
     // AudioDescription specifies the endpoints. The native rolloff curve
     // is unverified, so use linear amplitude between those distances.
     pub(crate) fn gain(&self, distance: f32) -> f32 {
@@ -635,6 +647,7 @@ impl StateSound {
             && !path.starts_with("audio/fx/explosions/")
             && !path.starts_with("audio/fx/packs/")
             && !path.starts_with("audio/fx/vehicles/mpb_")
+            && !path.starts_with("audio/fx/vehicles/shrike_")
             && !path.starts_with("audio/fx/powered/"))
             || !path.ends_with(".wav")
             || path.contains("..")
@@ -784,8 +797,11 @@ pub struct Settings {
     pub(crate) projectile_sounds: Option<std::sync::Arc<ProjectileSounds>>,
     pub sounds: std::sync::Arc<Vec<StateSound>>,
     pub tracer: Tracer,
+    pub shrike_tracer: Tracer,
+    pub(crate) shrike: Bolt,
+    pub(crate) shrike_burst: Option<std::sync::Arc<Burst>>,
     pub bolt_tracer: Tracer,
-    tracer_textures: [String; 13],
+    tracer_textures: [String; 15],
     pub mortar_wave: [Wave; 2],
     pub(crate) wave_textures: [String; 2],
     pub(crate) debris: Option<std::sync::Arc<ShapeDebris>>,
@@ -995,7 +1011,7 @@ impl VehicleModel {
                         kinds,
                         kinds[shield::EXPLOSION] as f32,
                     )?,
-                    lifecycle: vehicle::Lifecycle::read(Data(defs, name), inv)?,
+                    lifecycle: vehicle::Lifecycle::read(Data(defs, name), inv, sounds)?,
                     destruction: crate::combat::radius::vehicle::Scripts::read(
                         defs,
                         name,
@@ -1564,8 +1580,32 @@ pub struct Tracer {
     pub alpha: u32,
     pub viewport_height: f32,
 }
+impl Tracer {
+    fn read(bullet: &Data) -> Result<Self, String> {
+        Ok(Tracer {
+            color: bullet.rgba("tracerColor")?,
+            length: bullet.positive("tracerLength")?,
+            width: bullet.positive("tracerWidth")?,
+            min_pixels: bullet.number("tracerMinPixels", 0., 1024.)? as f32,
+            cross_size: bullet.positive("crossSize")?,
+            cross_cos: bullet.fraction("crossViewAng")?,
+            render_cross: bullet.flag("renderCross")?,
+            alpha: bullet.flag("tracerAlpha")?,
+            viewport_height: 0.,
+        })
+    }
+}
 const _: () = assert!(std::mem::size_of::<Tracer>() == 48);
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Bolt {
+    pub flight: u32,
+    pub impact: u32,
+    pub dry: f32,
+    pub wet: f32,
+    pub life: f32,
+    pub damage: f32,
+}
 impl Inventory {
     pub fn tracer_tiles(&self, settings: &Settings) -> io::Result<Vec<u8>> {
         let mut pixels = vec![0; settings.tracer_textures.len() * 256 * 256 * 4];
@@ -1881,6 +1921,8 @@ impl Settings {
             duration(&underwater, "disc_explosion.dts")?,
         ];
         let bullet = Data(defs, chain.symbol("projectile")?);
+        let scout = Data(defs, Data(defs, "ScoutChaingunImage").symbol("projectile")?);
+        let scout_id = scout.number("directDamageType", 0., 65535.)?;
         let types = [
             d.number("radiusDamageType", 0., 65535.)?,
             bullet.number("directDamageType", 0., 65535.)?,
@@ -1920,6 +1962,7 @@ impl Settings {
             *explosion_id,
             mine_id,
             *satchel_id,
+            scout_id,
         ];
         let kinds = [
             types[0],
@@ -1935,6 +1978,7 @@ impl Settings {
             *explosion_id,
             mine_id,
             *satchel_id,
+            scout_id,
             *ground_id,
             *lava_id,
         ];
@@ -1981,6 +2025,7 @@ impl Settings {
                 mine: data.number(&format!("damageScale[{mine_id}]"), 0., 100.)? as f32,
                 ground: optional_scale(ground_id)?,
                 lava: optional_scale(lava_id)?,
+                shrike: optional_scale(&scout_id)?,
                 explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
                 scale,
             })
@@ -2242,16 +2287,26 @@ impl Settings {
                     ..Default::default()
                 }
             },
-            tracer: Tracer {
-                color: bullet.rgba("tracerColor")?,
-                length: bullet.positive("tracerLength")?,
-                width: bullet.positive("tracerWidth")?,
-                min_pixels: bullet.number("tracerMinPixels", 0., 1024.)? as f32,
-                cross_size: bullet.positive("crossSize")?,
-                cross_cos: bullet.fraction("crossViewAng")?,
-                render_cross: bullet.flag("renderCross")?,
-                alpha: bullet.flag("tracerAlpha")?,
-                viewport_height: 0.,
+            tracer: Tracer::read(&bullet)?,
+            shrike_tracer: Tracer::read(&scout)?,
+            shrike_burst: Some(std::sync::Arc::new(Burst::read(
+                &Data(defs, scout.text("explosion")?),
+                0,
+                gravity,
+                None,
+            )?)),
+            shrike: Bolt {
+                flight: StateSound::vehicle(inv, defs, scout.symbol("sound")?, &mut sounds)?,
+                impact: StateSound::vehicle(
+                    inv,
+                    defs,
+                    Data(defs, scout.text("explosion")?).symbol("soundProfile")?,
+                    &mut sounds,
+                )?,
+                dry: scout.positive("dryVelocity")?,
+                wet: scout.positive("wetVelocity")?,
+                life: scout.positive("lifetimeMS")? / 1000.,
+                damage: scout.positive("directDamage")?,
             },
             tracer_textures: [
                 bullet.text("tracerTex[0]")?.to_ascii_lowercase(),
@@ -2267,6 +2322,8 @@ impl Settings {
                 marker.text("textureName[0]")?.to_ascii_lowercase(),
                 marker.text("textureName[2]")?.to_ascii_lowercase(),
                 marker.text("textureName[1]")?.to_ascii_lowercase(),
+                scout.text("tracerTex[0]")?.to_ascii_lowercase(),
+                scout.text("tracerTex[1]")?.to_ascii_lowercase(),
             ],
             mortar_wave,
             wave_textures: [
@@ -2391,6 +2448,9 @@ pub(crate) fn baseline() -> Settings {
     Settings {
         trail: None,
         tracer: Default::default(),
+        shrike: Default::default(),
+        shrike_burst: None,
+        shrike_tracer: Default::default(),
         bolt_tracer: Default::default(),
         tracer_textures: Default::default(),
         mortar_wave: [Wave::default(); 2],
@@ -3189,6 +3249,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "function DefaultGame::ShapeThrowWeapon(%game, %this) { return false;",
     );
     change(
+        "weapons/chaingun",
+        "sound = ShrikeBlasterProjectileSound;\r\n\r\n   dryVelocity       = 425.0;",
+        "sound = ShrikeBlasterProjectileSound;\r\n\r\n   dryVelocity       = 318.0;",
+    );
+    change(
         "vehicles/vehicle_shrike",
         "fireTimeout = 125;",
         "fireTimeout = 200;",
@@ -3279,6 +3344,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     let trace = settings
         .vehicle_fire_trace(&inv.terrain("training3").unwrap(), 0)
         .unwrap();
+    assert_eq!(settings.shrike.dry, 318.);
     assert_eq!(trace.remount_ms, 2050);
     let shots = trace.shots;
     assert_eq!((shots[0].slot, shots[1].slot), (3, 2));

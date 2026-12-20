@@ -32,7 +32,11 @@ pub(crate) struct Lifecycle {
 }
 
 impl Lifecycle {
-    pub(super) fn read(d: Data, inv: &crate::Inventory) -> Result<Self, String> {
+    pub(super) fn read(
+        d: Data,
+        inv: &crate::Inventory,
+        sounds: &mut Vec<super::StateSound>,
+    ) -> Result<Self, String> {
         let mut fields = Fields::default();
         let maximum = d.positive("maxEnergy")?;
         fields.put(
@@ -82,7 +86,7 @@ impl Lifecycle {
                 None
             },
             guns: if d.1.eq_ignore_ascii_case("ScoutFlyer") {
-                Some(guns::Scripts::read(Data(d.0, d.1), inv)?)
+                Some(guns::Scripts::read(Data(d.0, d.1), inv, sounds)?)
             } else {
                 None
             },

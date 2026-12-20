@@ -357,6 +357,8 @@ pub(crate) struct Combat {
     pub fragments: crate::debris::Fragments,
     pub casings: crate::casing::Casings,
     pub tracers: [TracerSegment; 32],
+    bolts: Vec<vehicles::Bolt>,
+    pub bolt_hits: [crate::trail::Smoke; 2],
     pub beam: rifle::Beam,
     pub elf: crate::settings::elf::Projector,
     pub designator: targeting::Designator,
@@ -458,6 +460,8 @@ impl Combat {
             fragments: Default::default(),
             casings: Default::default(),
             tracers: Default::default(),
+            bolts: Vec::new(),
+            bolt_hits: Default::default(),
             smoke: Default::default(),
             bullet_hits: Default::default(),
             land_grenade: Default::default(),
@@ -1627,6 +1631,7 @@ impl Combat {
             self.callback_error = true;
             eprintln!("Vehicle callback failed {e}");
         }
+        self.step_bolts(world, dt);
         self.track_missiles(world, eye, aim, dt);
         self.fire(world, dt, eye, *velocity, aim);
         let half = self.settings.damage.profiles[self.player_profile].size * 0.5;
@@ -2242,6 +2247,7 @@ mod tests {
                     crate::settings::shield::SATCHEL => p.satchel,
                     crate::settings::shield::GROUND => p.ground.unwrap_or(1.),
                     crate::settings::shield::LAVA => p.lava.unwrap_or(1.),
+                    crate::settings::shield::SHRIKE => p.shrike.unwrap_or(1.),
                     _ => p.scale[source],
                 };
                 // A lethal satchel hit removes the previous case's shield pack.

@@ -523,7 +523,7 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     float3 head=tip.xyz-f.eyeAspect.xyz;
     float3 tail=segments[instance*2+1].xyz-f.eyeAspect.xyz;
     // Offset the visible beam toward the rifle without changing the eye ray.
-    if (style>=2u && length(head-tail)>0.001) {
+    if (style>=2u && style<6u && length(head-tail)>0.001) {
         float3 aim=normalize(head-tail);
         float3 right=cross(aim,float3(0,0,1));
         right=length(right)>0.001 ? normalize(right) : float3(1,0,0);
@@ -564,9 +564,9 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     clip.xy+=offset*radius/aspect;
     float2 uv=float2(endOn ? 0.5+0.5*p.x : u,0.5-0.5*p.y);
     if (style==5u) uv.x=(u-fract(f.options.x*t.crossSize))/t.crossCos+0.5;
-    else if (style>=3u) uv.x=(u*span-f.options.x*t.crossSize)*t.crossCos;
+    else if (style>=3u && style<6u) uv.x=(u*span-f.options.x*t.crossSize)*t.crossCos;
     float opacity=t.color.a*tip.w*smoothstep(0.15,1.0,clip.w);
-    return {clip,uv,d+f.eyeAspect.xyz,float4(t.color.rgb,opacity),style*2u+uint(endOn)};
+    return {clip,uv,d+f.eyeAspect.xyz,float4(t.color.rgb,opacity),(style==6u ? 13u : style*2u)+uint(endOn)};
 }
 
 fragment float4 tracerFragment(TracerVertex v [[stage_in]], constant Frame &f [[buffer(1)]],

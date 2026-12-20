@@ -1478,3 +1478,11 @@ Passed formatting, strict Clippy, native syntax, 190 portable and 96 installer t
 The supplied seat is roughly six metres above the terrain. The live simulation test walks underneath, jets into script range, checks eye placement and vehicle energy debit with player ammunition preserved, exits and waits for the script to re-enable mounting. Contact uses approximate model bounds. The stationary cockpit hides the hull and player gun and supplies mount sounds and a temporary exit hint. Desktop presentation remains unverified. Next connect the registered shots to world tracers and damage, then investigate flight.
 
 Formatting, strict Clippy, Objective-C syntax, 190 portable and 97 installer tests, release build and diff check passed.
+
+## Training 3 Shrike projectiles
+
+The pilot trigger now launches independent world shots at the two transformed muzzles. The engine sweeps the flight path excluding the source hull, adjusts speed during water crossings and dispatches direct hits through the existing damage paths. The Shrike damage type has a separate slot in the shield, player and object damage tables. The original fire and dry-fire states supply muzzle voices. The strongest nearby bolt supplies a flight loop. Direct hits play the explosion sound and emit crescent particles. The preview supports 16 additional visible tracers. Dismount leaves rounds in flight.
+
+Installer tests cover the paired muzzles, opposite stereo pan, the projectile loop at the shot and beyond the scripted 20 m range, collision through the source hull into practice armour, shield scaling, impact feedback, expiry, texture loading and an in-memory velocity change. A portable test checks mid-step crossings in both directions. Full desktop visuals and listening remain open. Next investigate vehicle flight and inherited velocity. The impact shockwave and splash are outstanding.
+
+Passed formatting, strict Clippy, Objective-C syntax, 191 portable and 97 installer tests, release build and diff check. Offscreen Metal compiled the shader library and passed the three terrain colour probes. Tracer pixels have not been inspected directly.

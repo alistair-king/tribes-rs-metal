@@ -66,6 +66,7 @@ pub(crate) struct Graph {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Cursor {
+    pub pending_sound: u32,
     node: usize,
     pub wet: bool,
     pub locked: bool,
@@ -364,6 +365,7 @@ impl Graph {
         let node = if equipped { self.ready } else { 0 };
         Cursor {
             node,
+            pending_sound: 0,
             wet: false,
             locked: false,
             left: self.nodes[node].duration as f64,
@@ -509,6 +511,9 @@ impl Graph {
             return None;
         }
         let target = self.nodes[j];
+        if target.sound != 0 {
+            c.pending_sound = target.sound;
+        }
         c.loop_time = 0.;
         c.node = j;
         c.left = target.duration as f64;

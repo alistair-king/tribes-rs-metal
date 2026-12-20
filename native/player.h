@@ -29,7 +29,7 @@ typedef struct {
     size_t fragmentCount;
     const float *casingInstances;
     size_t casingCount;
-    float tracers[35][8];
+    float tracers[51][8];
     float targets[12][12];
     unsigned targetCount, placed, lastClass;
     float lastDamage, lastHealth;
@@ -37,14 +37,15 @@ typedef struct {
     float shotVolume[3], travel[12];
     struct { float bones[36][8]; unsigned count; } poses[12];
     float muzzles[12][8];
-    const float *smoke[20+8*4+4+7+2];
-    size_t smokeCount[20+8*4+4+7+2];
+    const float *smoke[20+8*4+4+7+2+2];
+    size_t smokeCount[20+8*4+4+7+2+2];
     float launcherPoses[13][3][8];
     float mortarPhases[2];
     unsigned stateSound, weaponKey, elfSound; float elfEnergy, targetRange; unsigned missileStatus, clientTones;
     float throwGain, throwPan, burnGain, burnPan; unsigned flareVoice;
     float deployment[120][8];
     unsigned vehicleVoices[4]; float vehicleMix[4][2];
+    unsigned boltVoice; float boltMix[2];
     float whiteout; unsigned flashVoice; float flashGain, flashPan;
     unsigned handCount; float handItems[32][8];
     unsigned concussionCount; float concussionWaves[32][4];
@@ -281,6 +282,12 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
         voice.pan=s.vehicleMix[i][1];
         [voice play];
     }
+    GameVoice *bolt=s.boltVoice<=MaxStateSounds ? voices[s.boltVoice] : nil;
+    if (bolt && s.boltMix[0]>0) {
+        bolt.volume=0.24f*s.boltMix[0];
+        bolt.pan=s.boltMix[1];
+        if (!bolt.playing) [bolt play];
+    } else if (bolt.playing) [bolt stop];
     GameVoice *burn=s.flareVoice<=MaxStateSounds ? voices[s.flareVoice] : nil;
     if (burn && s.burnGain>0) {
         burn.volume=0.24f*s.burnGain;

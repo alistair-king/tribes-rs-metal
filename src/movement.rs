@@ -368,11 +368,12 @@ impl Simulation {
             .as_ref()
             .map_or(&[], |c| self.combat.casings.frame(c))
     }
-    pub fn tracers(&self) -> [[f32; 8]; 35] {
+    pub fn tracers(&self) -> [[f32; 8]; 51] {
         std::array::from_fn(|i| match i {
             32 => self.combat.beam.segment,
             33 => self.combat.elf.segment,
             34 => self.combat.designator.segment,
+            35.. => self.combat.bolt_segment(i - 35),
             _ => self.combat.tracers[i].0,
         })
     }
@@ -419,6 +420,15 @@ impl Simulation {
             sparks.wet_frame(&config[2], water),
             bubbles.wet_frame(&config[3], water),
         ]
+    }
+    pub fn bolt_hits(&mut self) -> [&[[f32; 12]]; 2] {
+        let Some(fx) = &self.combat.settings.shrike_burst else {
+            return [&[]; 2];
+        };
+        self.combat
+            .bolt_hits
+            .each_mut()
+            .map(|cloud| cloud.burst_frame(fx))
     }
     pub fn vehicle_smoke(&mut self) -> [&[[f32; 12]]; 2] {
         self.combat.vehicle_smoke()
@@ -539,6 +549,10 @@ impl Simulation {
             .filter(move |(i, _)| Some(*i) != self.combat.remote.index)
             .map(move |(_, c)| pose(c.body.point, c.body.normal, c.body.age))
             .chain(grenades.camera_flights().map(move |p| pose(p, UP, 0)))
+    }
+    pub fn bolt_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 2]) {
+        self.combat
+            .bolt_audio(V(x, y, z), V(yaw.cos(), -yaw.sin(), 0.))
     }
     pub fn vehicle_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> ([u32; 4], [[f32; 2]; 4]) {
         self.combat

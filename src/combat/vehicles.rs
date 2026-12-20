@@ -1,11 +1,13 @@
 //! Stationary mission vehicles. Use the authored rotation and DTS bounds
 //! for projectile contacts, independently of the render mesh.
+mod bolts;
 use super::{vehicle::Vehicle, Combat, UP, V};
 use crate::{
     settings::static_damage::{Change, Condition, Rules, State},
     shape::rotate,
     Terrain,
 };
+pub(super) use bolts::Bolt;
 use std::sync::Arc;
 
 /// A registered shot in vehicle-local space at the mounted weapon muzzle.
@@ -225,7 +227,17 @@ impl Combat {
                 }
             }
         };
+        for b in &mut self.bolts {
+            if std::mem::take(&mut b.impact) {
+                play(self.settings.shrike.impact, b.position);
+            }
+        }
         for body in &mut self.tracking.vehicles {
+            if let Some(guns) = &self.settings.vehicles[&body.model].lifecycle.guns {
+                guns.drain_sounds(&mut body.instance, |voice, offset| {
+                    play(voice, body.origin + rotated(body.rotation, offset))
+                });
+            }
             if std::mem::take(&mut body.explosion_sound) {
                 play(self.settings.vehicles[&body.model].voice, body.origin);
             }
@@ -746,6 +758,33 @@ mod tests {
                 assert_eq!(mounts[&0], "scoutchaingunparam");
                 assert_eq!(mounts[&2], "scoutchaingunimage");
                 assert_eq!(mounts[&3], "scoutchaingunpairimage");
+                // Aim a registered round down through the source hull at a practice player.
+                assert!(c
+                    .range
+                    .place(&world, &settings.damage, v.origin, UP * -1., 0));
+                let V(dx, dy, dz) = v.local(UP * -1.);
+                let mut round = shots.into_iter().next().unwrap();
+                round.offset = [0.; 3];
+                round.direction = [dx, dy, dz];
+                c.tracking.vehicles[0].shots.push(round);
+                c.step_bolts(&world, 0.032);
+                let expected =
+                    settings.shrike.damage * settings.damage.profiles[0].shrike.unwrap_or(1.);
+                assert!(
+                    (c.range.frame().last_damage - expected).abs() < 1e-5,
+                    "{:?} vs {expected}",
+                    c.range.frame().last_damage
+                );
+                assert_eq!(
+                    c.vehicle_audio(ground, V(1., 0., 0.)).0[0],
+                    settings.shrike.impact
+                );
+                assert_eq!(c.vehicle_audio(ground, V(1., 0., 0.)).0, [0; 4]);
+                c.step_bolts(&world, 0.04);
+                assert!(c.bolts.is_empty());
+                assert!(!c.bolt_hits[0]
+                    .burst_frame(settings.shrike_burst.as_ref().unwrap())
+                    .is_empty());
             }
             let mut sim = crate::movement::Simulation::new(&t, &mesh, settings.clone());
             sim.set_mission_water(&sky);

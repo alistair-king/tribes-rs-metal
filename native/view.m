@@ -104,7 +104,7 @@ typedef struct {
     const float *casingVertices;
     size_t casingVertexCount;
     const unsigned char *casingPixels;
-    Tracer tracer[6];
+    Tracer tracer[7];
     const unsigned char *tracerPixels;
     Wave wavesByMedium[3];
     float startEye[3], startYaw;
@@ -192,7 +192,7 @@ typedef struct {
     float spinDuration[2], grenadeLife;
     size_t weaponStarts[13];
     float repairParams[8];
-    Tracer tracer[6];
+    Tracer tracer[7];
     id<MTLBuffer> debrisMesh;
     id<MTLTexture> debrisTiles;
     size_t debrisVertexCount, debrisPieces;
@@ -318,7 +318,7 @@ typedef struct {
     casingTiles=[self textureArray:mesh->casingPixels layers:1 edge:256];
     if (!casingMesh || !casingTiles) return NO;
     memcpy(tracer,mesh->tracer,sizeof(tracer));
-    tracerTiles=[self textureArray:mesh->tracerPixels layers:13 edge:256];
+    tracerTiles=[self textureArray:mesh->tracerPixels layers:15 edge:256];
     if (!tracerTiles) return NO;
     memcpy(sensorModel,mesh->sensorModel,sizeof(sensorModel));
     memcpy(repairPack,mesh->repairPack,sizeof(repairPack));
@@ -1309,7 +1309,7 @@ typedef struct {
     Wave wave=wavesByMedium[underwater ? 1 : 0];
     float effects[40+12+1][8];
     simd_float4 live[2][32], waves[8];
-    float segments[35][8];
+    float segments[51][8];
     unsigned segmentCount=0;
     unsigned waveCount=0;
     unsigned count=0, shells[2]={0}, missiles[3]={0};
@@ -1403,12 +1403,9 @@ typedef struct {
         [enc setFragmentBytes:&wet length:sizeof(wet) atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:particles+1];
     }
-    if (player.tracers[32][3]>0)
-        memcpy(segments[segmentCount++],player.tracers[32],sizeof(segments[0]));
-    if (player.tracers[33][3]>0)
-        memcpy(segments[segmentCount++],player.tracers[33],sizeof(segments[0]));
-    if (player.tracers[34][3]>0)
-        memcpy(segments[segmentCount++],player.tracers[34],sizeof(segments[0]));
+    for (unsigned i=32;i<sizeof(player.tracers)/sizeof(player.tracers[0]);++i)
+        if (player.tracers[i][3]>0)
+            memcpy(segments[segmentCount++],player.tracers[i],sizeof(segments[0]));
     if (segmentCount) {
         for (NSUInteger i=0;i<sizeof(tracer)/sizeof(tracer[0]);++i)
             tracer[i].viewportHeight=(float)self.drawableSize.height;
@@ -1459,7 +1456,8 @@ typedef struct {
         {smokePipeline,0,14,NO},{grenadeBurstPipeline,0,15,NO},
         {smokePipeline,0,16,YES},{grenadeBurstPipeline,0,17,YES},{bubblePipeline,0,18,YES},
         {grenadeBurstPipeline,0,19,NO},{grenadeBurstPipeline,0,20,NO},
-        {smokePipeline,0,21,NO},{smokePipeline,0,21,YES}};
+        {smokePipeline,0,21,NO},{smokePipeline,0,21,YES},
+        {grenadeBurstPipeline,0,22,NO},{grenadeBurstPipeline,0,22,YES}};
     const struct Batch rifleSpray={dropletPipeline,0,1,NO};
     for (unsigned k=0;k<sizeof(player.smoke)/sizeof(player.smoke[0]);k++) {
         if (!player.smokeCount[k]) continue;

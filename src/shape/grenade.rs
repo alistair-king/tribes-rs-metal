@@ -76,6 +76,9 @@ impl Inventory {
             }
             self.append_shell_texture(&mut model, texture)?;
         }
+        if let Some(fx) = &settings.shrike_burst {
+            self.append_shell_texture(&mut model, &fx.particles.texture)?;
+        }
         Ok(model)
     }
     pub fn mortar_model(&self, settings: &Settings) -> io::Result<GrenadeModel> {

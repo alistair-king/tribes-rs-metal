@@ -31,10 +31,10 @@ struct PlayerFrame {
     fragment_count: usize,
     casing_instances: *const f32,
     casing_count: usize,
-    tracers: [[f32; 8]; 35],
+    tracers: [[f32; 8]; 51],
     targets: tribes::TargetFrame,
-    smoke: [*const f32; 20 + 8 * 4 + 4 + 7 + 2],
-    smoke_count: [usize; 20 + 8 * 4 + 4 + 7 + 2],
+    smoke: [*const f32; 20 + 8 * 4 + 4 + 7 + 2 + 2],
+    smoke_count: [usize; 20 + 8 * 4 + 4 + 7 + 2 + 2],
     launcher_poses: [[[f32; 8]; 3]; 13],
     mortar_phases: [f32; 2],
     state_sound: u32,
@@ -49,6 +49,8 @@ struct PlayerFrame {
     deployment: [[f32; 8]; 120],
     vehicle_voices: [u32; 4],
     vehicle_mix: [[f32; 2]; 4],
+    bolt_voice: u32,
+    bolt_mix: [f32; 2],
     whiteout: f32,
     flash_voice: u32,
     flash_audio: [f32; 2],
@@ -366,6 +368,7 @@ unsafe extern "C" fn move_player(
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     sim.deployment_pose(&mut out.deployment);
+    (out.bolt_voice, out.bolt_mix) = sim.bolt_audio(state.eye, yaw);
     (out.vehicle_voices, out.vehicle_mix) = sim.vehicle_audio(state.eye, yaw);
     (out.flare_voice, out.flare_audio) = sim.flare_audio(state.eye, yaw);
     out.client_tones = sim.client_tone_mask();
@@ -389,6 +392,10 @@ unsafe extern "C" fn move_player(
     let smoke = sim.mortar_smoke();
     out.smoke[1] = smoke.as_ptr().cast();
     out.smoke_count[1] = smoke.len();
+    for (i, cloud) in sim.bolt_hits().into_iter().enumerate() {
+        out.smoke[65 + i] = cloud.as_ptr().cast();
+        out.smoke_count[65 + i] = cloud.len();
+    }
     for (i, cloud) in sim.vehicle_smoke().into_iter().enumerate() {
         out.smoke[63 + i] = cloud.as_ptr().cast();
         out.smoke_count[63 + i] = cloud.len();
@@ -573,7 +580,7 @@ struct Buildings {
     casing_vertices: *const f32,
     casing_vertex_count: usize,
     casing_pixels: *const u8,
-    tracer: [tribes::settings::Tracer; 6],
+    tracer: [tribes::settings::Tracer; 7],
     tracer_pixels: *const u8,
     wave: [tribes::settings::Wave; 3],
     start_eye: [f32; 3],
@@ -718,6 +725,7 @@ fn main() -> io::Result<()> {
             settings.elf_tracer,
             settings.lance_tracer,
             settings.target_tracer,
+            settings.shrike_tracer,
         ];
         let tracer_pixels = inv.tracer_tiles(&settings)?;
         let [dry, wet] = settings.mortar_wave;

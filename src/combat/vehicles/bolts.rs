@@ -1,0 +1,124 @@
+//! World simulation for the paired stationary ScoutFlyer guns.
+use super::{rotated, Combat, V};
+use crate::combat::{Hit, TracerSegment, Water, World};
+use crate::settings::{shield::SHRIKE, Bolt as Spec};
+
+pub(in crate::combat) struct Bolt {
+    source: usize,
+    pub(super) impact: bool,
+    pub(super) position: V,
+    direction: V,
+    life: f32,
+    segment: TracerSegment,
+}
+
+fn travel(water: Water, p: V, dir: V, dt: f32, spec: Spec) -> V {
+    let wet = water.submerged(p) || (p.2 == water.z && dir.2 < 0. && water.covers(p));
+    let (speed, next) = if wet {
+        (spec.wet, spec.dry)
+    } else {
+        (spec.dry, spec.wet)
+    };
+    let delta = dir * (dt * speed);
+    if let Some(q) = water.crossing(p, delta).filter(|_| p.2 != water.z) {
+        return (q - p) + (p + delta - q) * (next / speed);
+    }
+    delta
+}
+impl Combat {
+    pub(crate) fn bolt_audio(&self, eye: V, right: V) -> (u32, [f32; 2]) {
+        let voice = self.settings.shrike.flight;
+        let mut mix = [0.; 2];
+        for b in self.bolts.iter().filter(|b| b.life > 0.) {
+            let d = b.position - eye;
+            let gain = self.settings.sounds[voice as usize - 1].gain(d.length());
+            if gain > mix[0] {
+                mix = [gain, crate::combat::stereo_pan(d, right)];
+            }
+        }
+        (voice, mix)
+    }
+
+    pub(crate) fn bolt_segment(&self, i: usize) -> [f32; 8] {
+        self.bolts.get(i).map_or([0.; 8], |b| b.segment.0)
+    }
+    pub(in crate::combat) fn step_bolts(&mut self, world: &World, dt: f32) {
+        let spec = self.settings.shrike;
+        for smoke in &mut self.bolt_hits {
+            smoke.age(dt);
+        }
+        let mut bolts = std::mem::take(&mut self.bolts);
+        for (source, body) in self.tracking.vehicles.iter_mut().enumerate() {
+            for shot in body.shots.drain(..) {
+                let world_vector = |[x, y, z]: [f32; 3]| rotated(body.rotation, V(x, y, z));
+                bolts.push(Bolt {
+                    source,
+                    impact: false,
+                    position: body.origin + world_vector(shot.offset),
+                    direction: world_vector(shot.direction),
+                    life: spec.life,
+                    segment: Default::default(),
+                });
+            }
+        }
+        bolts.retain_mut(|b| {
+            if b.life <= 0. {
+                b.segment.fade(dt);
+                return b.segment.0[3] > 0.;
+            }
+            let from = b.position;
+            let delta = travel(self.water, from, b.direction, dt.min(b.life), spec);
+            if let Some(hit) = self.mounted_sweep(world, from, delta, b.source) {
+                b.position = hit.point;
+                b.impact = true;
+                if let Some(fx) = &self.settings.shrike_burst {
+                    self.bolt_hits[self.water.submerged(hit.point) as usize]
+                        .burst(fx, hit.point, hit.normal);
+                }
+                b.life = 0.;
+                let speed = if self.water.submerged(b.position) {
+                    spec.wet
+                } else {
+                    spec.dry
+                };
+                self.direct_hit(
+                    world,
+                    &hit,
+                    Hit {
+                        slot: SHRIKE,
+                        owner: None,
+                        point: b.position,
+                        amount: spec.damage,
+                        momentum: b.direction * speed,
+                    },
+                );
+            } else {
+                b.position = from + delta;
+                b.life -= dt;
+            }
+            b.segment
+                .advance(from, b.position, self.settings.shrike_tracer.length);
+            b.segment.0[7] = 6.;
+            true
+        });
+        self.bolts = bolts;
+    }
+}
+
+#[test]
+fn crossing_uses_only_remaining_time_in_second_medium() {
+    let w = Water {
+        width: 10.,
+        height: 10.,
+        ..Default::default()
+    };
+    let spec = Spec {
+        dry: 20.,
+        wet: 5.,
+        ..Default::default()
+    };
+    let up = crate::collision::UP;
+    assert_eq!(travel(w, up * 10., up * -1., 1., spec).2, -12.5);
+    assert_eq!(travel(w, up * (-2.5), up, 1., spec).2, 12.5);
+    assert_eq!(travel(w, V::default(), up * (-1.), 1., spec).2, -5.);
+}

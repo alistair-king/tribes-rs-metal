@@ -32,10 +32,10 @@ fn base_game() {
         (0.2, 0.99, 1, 0)
     );
     let pixels = inv.tracer_tiles(&settings).unwrap();
-    let [streak, cross, bolt, bolt_cross, laser, gradient, elf, lightning, shock, arc, target, pulse, flare] =
+    let [streak, cross, bolt, bolt_cross, laser, gradient, elf, lightning, shock, arc, target, pulse, flare, scout, scout_cross] =
         pixels.as_chunks::<{ 256 * 256 * 4 }>().0
     else {
-        panic!("expected six texture pairs and a flare")
+        panic!("expected seven texture pairs and a flare")
     };
     assert_ne!(streak, cross);
     assert_ne!(bolt, bolt_cross);
@@ -44,6 +44,7 @@ fn base_game() {
     assert_ne!(shock, arc);
     assert_ne!(target, pulse);
     assert_ne!(flare, pulse);
+    assert_ne!(scout, scout_cross);
     for image in [target, pulse, flare] {
         assert!(image
             .as_chunks::<4>()
@@ -68,7 +69,7 @@ fn base_game() {
     assert_eq!(grenade.rotation.len(), 21);
     assert!((grenade.duration - 0.7).abs() < 0.0001);
     assert_eq!(grenade.vertices.len(), 64 * 3);
-    assert_eq!(grenade.pixels.len(), 22 * 256 * 256 * 4);
+    assert_eq!(grenade.pixels.len(), 23 * 256 * 256 * 4);
     let arsenal = inv.arsenal().unwrap();
     let (missiles, [split, grenade_start], release) = inv.ordnance_models(&settings).unwrap();
     assert!(split > 0 && split < grenade_start && grenade_start < missiles.vertices.len());

@@ -1079,7 +1079,7 @@ mod tests {
             assert_eq!(s.hull.delete_ms, delay);
             assert_eq!(
                 s.hull.rules.scales(),
-                [1.15, 1., 1.2, 2., 1.25, 1., 1., 0., 1., 2., 1., 2., 4.]
+                [1.15, 1., 1.2, 2., 1.25, 1., 1., 0., 1., 2., 1., 2., 4., 2.]
             );
             let aim = s.point + UP * (s.hull.center.2 - super::super::EYE);
             let aim = aim * (1. / aim.length());

@@ -199,7 +199,7 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
     assert!(sim.take_hud_notice().1.is_some());
     let ammo = state.combat.ammo;
     let initial = sim.combat.pilot_bindings(0).unwrap().1.energy;
-    for _ in 0..18 {
+    for _ in 0..15 {
         let state = sim.advance(
             0.016,
             Input {
@@ -210,6 +210,21 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
         assert_eq!(state.combat.ammo, ammo);
     }
     assert!(sim.combat.pilot_bindings(0).unwrap().1.energy < initial);
+    let yaw = sim.pilot_view().unwrap()[0];
+    let (voices, mix) = sim.vehicle_audio(eye, yaw);
+    assert!(voices[0] > 0 && voices[1] > 0);
+    assert!(mix[0][1] * mix[1][1] < 0.);
+    assert_eq!(sim.vehicle_audio(eye, yaw).0, [0; 4]);
+    let segments = sim.tracers();
+    let head = segments[35];
+    let listener = [head[0], head[1], head[2]];
+    let (voice, flight) = sim.bolt_audio(listener, yaw);
+    assert_eq!(sim.bolt_audio(eye, yaw).1, [0.; 2]);
+    assert!(sim.combat.settings.sounds[voice as usize - 1].looping && flight[0] > 0.);
+    assert_eq!(
+        segments.iter().filter(|s| s[7] == 6. && s[3] > 0.).count(),
+        2
+    );
     let state = sim.advance(
         0.008,
         Input {
@@ -225,6 +240,7 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
         sim.advance(0.008, Input::default());
         assert!(sim.pilot_view().is_none());
     }
+    assert_eq!(sim.bolt_audio(listener, yaw).1, [0.; 2]);
     sim.pos = V(x, y, z);
     sim.advance(0.008, Input::default());
     assert!(sim.pilot_view().is_some());

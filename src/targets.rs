@@ -23,6 +23,7 @@ pub(crate) struct Profile {
     pub explosion: f32,
     pub ground: Option<f32>,
     pub lava: Option<f32>,
+    pub shrike: Option<f32>,
     pub mine: f32,
     pub satchel: f32,
 }
@@ -57,6 +58,7 @@ impl Damage {
                 explosion: 1.,
                 ground: Some(1.),
                 lava: None,
+                shrike: None,
                 mine: 1.,
                 satchel: 1.,
             }; 3],

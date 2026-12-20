@@ -28,11 +28,27 @@ struct Gun {
     other: BTreeMap<usize, Program>,
 }
 impl Scripts {
-    pub(super) fn read(data: Data, inv: &crate::Inventory) -> Result<Self, String> {
+    pub fn drain_sounds(&self, vehicle: &mut Instance, mut play: impl FnMut(u32, V)) {
+        for (&slot, c) in &mut vehicle.weapons.cursors {
+            let voice = std::mem::take(&mut c.pending_sound);
+            if voice != 0 {
+                let [x, y, z] = self.guns[&vehicle.mounted_images[&slot]].muzzle.position;
+                play(voice, V(x, y, z));
+            }
+        }
+    }
+
+    pub(super) fn read(
+        data: Data,
+        inv: &crate::Inventory,
+        sounds: &mut Vec<crate::settings::StateSound>,
+    ) -> Result<Self, String> {
         let defs = data.0;
         let mut guns = BTreeMap::new();
         for image in ["ScoutChaingunImage", "ScoutChaingunPairImage"] {
-            let graph = Graph::scripted(&defs.survey, image)?;
+            let graph = Graph::sustained(&defs.survey, image, |name, _| {
+                crate::settings::StateSound::vehicle(inv, defs, name, sounds)
+            })?;
             let fire = graph.fire_slot()?;
             let mut other = BTreeMap::new();
             for slot in graph.scripts().filter(|&i| i != fire) {

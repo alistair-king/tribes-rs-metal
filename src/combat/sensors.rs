@@ -114,7 +114,7 @@ impl Combat {
         player: Option<(V, V)>,
     ) -> Option<Contact> {
         let hit = self.range.sweep(world, origin, delta, owner, player);
-        self.sensor_sweep(origin, delta, hit, u32::MAX)
+        self.sensor_sweep(origin, delta, hit, u32::MAX, None)
     }
     pub(crate) fn ray_cast(
         &self,
@@ -126,7 +126,17 @@ impl Combat {
         let hit = self
             .range
             .sweep_masked(world, origin, delta, None, None, mask);
-        self.sensor_sweep(origin, delta, hit, mask)
+        self.sensor_sweep(origin, delta, hit, mask, None)
+    }
+    pub(super) fn mounted_sweep(
+        &self,
+        world: &World,
+        origin: V,
+        delta: V,
+        source: usize,
+    ) -> Option<Contact> {
+        let hit = self.range.sweep(world, origin, delta, None, None);
+        self.sensor_sweep(origin, delta, hit, u32::MAX, Some(source))
     }
     fn sensor_sweep(
         &self,
@@ -134,12 +144,16 @@ impl Combat {
         delta: V,
         mut hit: Option<Contact>,
         mask: u32,
+        source: Option<usize>,
     ) -> Option<Contact> {
         let mut nearest = hit
             .as_ref()
             .map_or(f32::INFINITY, |h| (h.point - origin).length());
         if mask & crate::collision::VEHICLE_MASK != 0 {
             for (i, body) in self.tracking.vehicles.iter().enumerate() {
+                if Some(i) == source {
+                    continue;
+                }
                 if let Some((t, normal)) = body.intersect(origin, delta) {
                     let distance = t * delta.length();
                     if distance < nearest {

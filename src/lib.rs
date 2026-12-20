@@ -137,6 +137,7 @@ impl Inventory {
                     || (ext == "wav"
                         && (name.starts_with("audio/fx/weapons/")
                             || name.starts_with("audio/fx/vehicles/mpb_")
+                            || name.starts_with("audio/fx/vehicles/shrike_")
                             || name.starts_with("audio/fx/powered/")
                             || name.starts_with("audio/fx/packs/")
                             || name.starts_with("audio/fx/explosions/")
@@ -175,6 +176,9 @@ impl Inventory {
                     || name == "textures/special/underwaterspark.png"
                     || name == "textures/special/bigspark.png"
                     || name == "textures/special/spark00.png"
+                    || name == "textures/special/crescent4.png"
+                    || name == "textures/special/shrikebolt.png"
+                    || name == "textures/special/shrikeboltcross.png"
                     || name == "textures/special/tracer00.png"
                     || name == "textures/special/tracercross.png"
                     || (ext == "png" && name.starts_with("textures/special/bullethole"))
