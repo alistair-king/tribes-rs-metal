@@ -339,7 +339,7 @@ impl Combat {
             None,
         );
     }
-    pub(super) fn armour_hit(&mut self, hit: Hit, impact_scale: Option<f32>) {
+    pub(crate) fn armour_hit(&mut self, hit: Hit, impact_scale: Option<f32>) {
         self.apply_hit(hit, impact_scale, None);
     }
     pub(crate) fn flag_damage(&mut self, point: V, amount: f32, kind: f32, flash: f32) {

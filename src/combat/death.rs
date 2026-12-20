@@ -22,6 +22,7 @@ pub(crate) struct Scripts {
 }
 #[derive(Default)]
 struct Host {
+    score: Option<(f32, u32)>,
     delete_charge: bool,
     now: u32,
     spawn: bool,
@@ -30,6 +31,7 @@ struct Host {
     messages: Vec<Vec<Val>>,
 }
 pub(super) struct Pending {
+    score: Option<(f32, Option<usize>)>,
     spawn: bool,
     fields: Fields,
     events: Events,
@@ -94,13 +96,16 @@ impl Native for Host {
             (Some(CLIENT | OTHER), "isaicontrolled", []) | (Some(PLAYER), "ismounted", []) => {
                 return Ok(Num(0.))
             }
-            // World drops, camera orbits, scoring and AI have no local receivers.
+            (Some(GAME), "updatekillscores", [Object(CLIENT), Object(killer), kind, _]) => {
+                self.score = Some((kind.number()?, *killer))
+            }
+            // World drops, camera orbits and AI have no local receivers.
             (Some(PLAYER), "getmountedimage", [_]) => return Ok(Num(0.)),
             (Some(PLAYER), "gettransform", []) => return Ok(Empty),
             (Some(PLAYER), "setrepairrate" | "setimagetrigger", _)
             | (Some(CAMERA), "settransform" | "setorbitmode", _)
             | (Some(CLIENT), "setcontrolobject", _)
-            | (Some(GAME), "displaydeathmessages" | "updatekillscores", _)
+            | (Some(GAME), "displaydeathmessages", _)
             | (
                 None,
                 "playdeathanimation"
@@ -214,6 +219,9 @@ impl Scripts {
         c.weapon_hud = weapons;
         c.pack_icon = icon;
         Ok(Pending {
+            score: host
+                .score
+                .map(|(kind, killer)| (kind, if killer == CLIENT { None } else { hit.owner })),
             spawn: false,
             fields,
             events: host.events,
@@ -221,6 +229,9 @@ impl Scripts {
     }
 }
 impl Combat {
+    pub(crate) fn death_score(&self) -> Option<(f32, Option<usize>)> {
+        self.death.as_ref()?.score
+    }
     pub(super) fn client_killed(&mut self, kind: f32, hit: Hit) {
         // Retain the prototype delay for isolated fixtures and failed callbacks.
         self.status.respawn = 2.5;

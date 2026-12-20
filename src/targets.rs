@@ -132,6 +132,7 @@ struct FireFlash {
 }
 #[derive(Debug)]
 struct Target {
+    death: Option<(f32, Option<usize>)>,
     team: u8,
     center: V,
     half: V,
@@ -342,6 +343,12 @@ pub(crate) struct Contact {
     pub player: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Actor {
+    pub team: u8,
+    pub center: V,
+    pub death: Option<(f32, Option<usize>)>,
+}
 impl Range {
     // None is the local player. Out-of-range sources represent a removed opponent.
     pub fn team(&self, id: Option<usize>) -> u8 {
@@ -383,6 +390,7 @@ impl Range {
         // DTS characters look along local +Y. Turn toward the placement eye.
         let yaw = aim.0.atan2(-aim.1);
         self.targets.push(Target {
+            death: None,
             team,
             facing: [yaw.cos(), yaw.sin()],
             turn: None,
@@ -417,6 +425,7 @@ impl Range {
             t.rewind();
             t.power.reset();
             t.fraction = 1.;
+            t.death = None;
             t.flash = 0.;
         }
         self.last = None;
@@ -580,6 +589,13 @@ impl Range {
             t.fire_flash = None;
         }
     }
+    pub fn roster(&self) -> impl ExactSizeIterator<Item = Actor> + '_ {
+        self.targets.iter().map(|t| Actor {
+            team: t.team,
+            center: t.center,
+            death: t.death,
+        })
+    }
     pub fn live_ids(&self) -> impl Iterator<Item = usize> + '_ {
         self.targets
             .iter()
@@ -683,6 +699,9 @@ impl Range {
     }
     pub fn hit(&mut self, damage: &Damage, i: usize, hit: crate::combat::Hit, time: u32) {
         let t = &self.targets[i];
+        if t.fraction <= 0. {
+            return;
+        }
         let health = damage.profiles[t.armour].health;
         let amount = match damage.practice_hit(self, i, t.armour, t.fraction * health, hit, time) {
             Ok(n) => n,
@@ -696,6 +715,9 @@ impl Range {
         }
         let t = &mut self.targets[i];
         t.fraction = (t.fraction - amount / health).max(0.);
+        if t.fraction == 0. {
+            t.death = Some((damage.armour.kinds[hit.slot], hit.owner));
+        }
         t.flash = 1.;
         self.last = Some((i, amount));
     }

@@ -612,6 +612,11 @@ struct Frame<'a, 'b> {
     locals: BTreeMap<String, Val>,
     ctx: &'a mut Context<'b>,
 }
+enum Destination {
+    Variable,
+    Field(u32),
+    Missing,
+}
 impl Frame<'_, '_> {
     fn method(&mut self, id: u32, method: &str, mut args: Vec<Val>) -> Result<Val, String> {
         if let Some(target) = self
@@ -670,25 +675,36 @@ impl Frame<'_, '_> {
         Ok(format!("{name}[{suffix}]"))
     }
     // Resolve receiver and subscript once, before evaluating the right side.
-    fn location(&mut self, target: &Expr) -> Result<(Option<u32>, String), String> {
+    fn location(&mut self, target: &Expr) -> Result<(Destination, String), String> {
         let (base, index) = match target {
             Expr::Name(key) => (key, None),
             Expr::Index(key, index) => (key, Some(index)),
             Expr::Member(object, key, index) => {
-                let Val::Object(id) = self.eval(object)? else {
-                    return Err("invalid update receiver".into());
+                let dest = match self.eval(object)? {
+                    Val::Object(id) => Destination::Field(id),
+                    Val::Empty => Destination::Missing,
+                    Val::Text(s) if s.is_empty() => Destination::Missing,
+                    _ => return Err("invalid update receiver".into()),
                 };
                 let field = match index {
                     Some(i) => self.indexed(key, i)?,
                     None => key.clone(),
                 };
-                return Ok((Some(id), field));
+                return Ok((dest, field));
             }
             _ => return Err("invalid update target".into()),
         };
         let (id, key) = match base.rsplit_once('.') {
-            Some((object, field)) => (Some(self.receiver(object)?), field),
-            None => (None, base.as_str()),
+            Some((object, field)) => {
+                let dest = match self.read(object)? {
+                    Val::Empty => Destination::Missing,
+                    Val::Text(s) if s.is_empty() => Destination::Missing,
+                    Val::Object(id) | Val::Ray(id, ..) => Destination::Field(id),
+                    _ => Destination::Field(self.receiver(object)?),
+                };
+                (dest, field)
+            }
+            None => (Destination::Variable, base.as_str()),
         };
         Ok((
             id,
@@ -814,14 +830,19 @@ impl Frame<'_, '_> {
                 let (id, key) = self.location(target)?;
                 let value = if let Some(op) = op {
                     let old = match id {
-                        Some(id) => self.member(&Val::Object(id), &key)?,
-                        None => self.read(&key)?,
+                        Destination::Field(id) => self.member(&Val::Object(id), &key)?,
+                        Destination::Variable => self.read(&key)?,
+                        Destination::Missing => Val::Empty,
                     };
                     arithmetic(op, old, self.eval(rhs)?)?
                 } else {
                     self.eval(rhs)?
                 };
-                if let Some(id) = id {
+                // An empty receiver has no object storage. Preserve RHS effects.
+                if matches!(id, Destination::Missing) {
+                    return Ok(value);
+                }
+                if let Destination::Field(id) = id {
                     self.ctx.fields.put(id, &key, value.clone());
                 } else if key.starts_with('$') {
                     self.ctx.fields.globals.insert(key, value.clone());
@@ -1162,7 +1183,7 @@ fn vector_operand(v: &Val) -> Result<V, String> {
     }
 }
 // VectorDist also accepts the position portion of a Torque transform.
-fn position_operand(value: &Val) -> Result<V, String> {
+pub(super) fn position_operand(value: &Val) -> Result<V, String> {
     if let Val::Text(s) = value {
         if let Ok([x, y, z, _, _, _, _]) = crate::interior::vector(s) {
             return Ok(V(x, y, z));
@@ -1706,6 +1727,13 @@ mod tests {
             .unwrap(),
             Some(Val::Num(1.))
         );
+    }
+    #[test]
+    fn unset_receiver_does_not_create_a_phantom_object() {
+        let p = Program::test("(){%v.score=(%n=4);%v.count++;return %n+%v.score;}");
+        let mut f = Fields::default();
+        assert_eq!(p.run(&mut (), &mut f, &[]).unwrap(), Some(Val::Num(4.)));
+        assert!(f.objects.is_empty());
     }
     #[test]
     fn empty_score_counts_are_zero_in_arithmetic() {

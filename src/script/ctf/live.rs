@@ -3,6 +3,7 @@ use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
 struct Scripts {
+    actors: super::actors::Rules,
     start: Program,
     clock: Program,
     camp: Program,
@@ -128,6 +129,7 @@ impl Live {
             return Err("invalid flag mass".into());
         }
         let scripts = Arc::new(Scripts {
+            actors: super::actors::Rules::new(&defs)?,
             mass,
             friction: number("friction")?,
             elasticity: number("elasticity")?,
@@ -365,6 +367,9 @@ impl Live {
                 .start
                 .run(&mut self.host, &mut self.fields, &[Object(GAME)])?;
         }
+        self.scripts
+            .actors
+            .sync(&mut self.host, &mut self.fields, c, pos)?;
         self.host.dead = c.status.health <= 0.;
         let center = pos + V(0., 0., c.player_size().2 * 0.5);
         self.host.center = center;
@@ -480,7 +485,7 @@ impl Live {
                     args.insert(0,Object(CLIENT));
                     return Some(args)
                 }
-                (name=="messageclient").then_some(args)
+                (name=="messageclient" && args.first()==Some(&Object(CLIENT))).then_some(args)
             })
             .collect();
         if !packets.is_empty() {
@@ -610,6 +615,110 @@ fn ctf_live() {
     edge.tick(&c, &world, outside, V::default(), false, 1)
         .unwrap();
     assert!(edge.host.image.is_none());
+    let mut practice = live.clone();
+    let mut range = Combat::new(Default::default(), sim.settings().clone());
+    let damage = range.settings.damage.clone();
+    assert!(range
+        .range
+        .place(&world, &damage, own + V(0., 0., 8.), V(0., 0., -1.), 0));
+    let tick = |l: &mut Live, c: &Combat| {
+        l.tick(c, &world, enemy, V::default(), false, 8).unwrap();
+    };
+    tick(&mut practice, &range);
+    assert_eq!(
+        practice.fields.global_value("$TeamRank[2,0]"),
+        Some(&Object(PEER))
+    );
+    practice.toggle_score().unwrap();
+    let mut defend = practice.clone();
+    let generator = defend
+        .host
+        .generators
+        .iter()
+        .find_map(|(id, &pos)| (defend.fields.get(*id, "team") == Some(&Num(1.))).then_some(pos))
+        .unwrap();
+    defend
+        .scripts
+        .actors
+        .score(
+            &mut defend.host,
+            &mut defend.fields,
+            PEER,
+            generator,
+            (
+                damage.armour.kinds[crate::combat::Weapon::Chain as usize],
+                None,
+            ),
+        )
+        .unwrap();
+    assert_eq!(defend.fields.get(CLIENT, "genDefends"), Some(&Num(1.)));
+    let mut fall = Combat::new(Default::default(), sim.settings().clone());
+    fall.damage(10.);
+    let mut suicide = live.clone();
+    tick(&mut suicide, &fall);
+    assert_eq!(suicide.fields.get(CLIENT, "suicides"), Some(&Num(1.)));
+    for _ in 0..100 {
+        range.range.bullet(&damage, 0);
+    }
+    assert_eq!(range.range.live_ids().count(), 0);
+    tick(&mut practice, &range);
+    tick(&mut practice, &range);
+    assert_eq!(practice.fields.get(CLIENT, "kills"), Some(&Num(1.)));
+    assert_eq!(practice.fields.get(PEER, "deaths"), Some(&Num(1.)));
+    assert_eq!(practice.fields.get(CLIENT, "flagDefends"), Some(&Num(1.)));
+    range.range.reset();
+    tick(&mut practice, &range);
+    range.armour_hit(
+        crate::combat::Hit {
+            slot: crate::combat::Weapon::Chain as usize,
+            owner: Some(0),
+            amount: 10.,
+            point: enemy,
+            momentum: V::default(),
+        },
+        None,
+    );
+    assert!(range.status.health <= 0.);
+    assert!(range.death_score().is_some());
+    tick(&mut practice, &range);
+    tick(&mut practice, &range);
+    assert_eq!(practice.fields.get(PEER, "carrierKills"), Some(&Num(1.)));
+    assert_eq!(practice.fields.get(CLIENT, "deaths"), Some(&Num(1.)));
+    assert!(practice.host.image.is_none());
+    range.clear_targets();
+    tick(&mut practice, &range);
+    assert_eq!(
+        practice.fields.global_value("$TeamRank[2,count]"),
+        Some(&Num(0.))
+    );
+    let mut allies = Combat::new(Default::default(), sim.settings().clone());
+    assert!(allies
+        .range
+        .place_on_team(&world, &damage, own + V(0., 0., 8.), V(0., 0., -1.), 0, 1));
+    let mut team = clock.clone();
+    tick(&mut team, &allies);
+    assert_eq!(
+        team.fields.global_value("$TeamRank[1,count]"),
+        Some(&Num(2.))
+    );
+    team.scripts
+        .actors
+        .score(
+            &mut team.host,
+            &mut team.fields,
+            PEER,
+            own,
+            (
+                damage.armour.kinds[crate::combat::Weapon::Chain as usize],
+                None,
+            ),
+        )
+        .unwrap();
+    assert_eq!(team.fields.get(CLIENT, "teamKills"), Some(&Num(1.)));
+    assert_eq!(
+        team.fields.global_value("$TeamRank[1,0]"),
+        Some(&Object(PEER))
+    );
     let mut pass = live.clone();
     pass.throw(enemy, V(0., 2., 0.), V(0., 1., 0.), c.player_size())
         .unwrap();

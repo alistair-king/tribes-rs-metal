@@ -1790,3 +1790,13 @@ F2 executes toggleScoreScreen, serverCmdShowHud, updateScoreHudThread and Defaul
 Verified the rendered bitmap with Blood Eagle 101, Diamond Sword 0 and Local 50 after capture. Checked the zero player count, 2999/3000 ms refresh and cancellation. Keyboard presentation still needs a desktop check.
 
 Formatting, strict Clippy, Objective-C syntax, 211 portable tests, 119 installer tests, release build and diff checks passed.
+
+### CTF practice roster and kill scoring
+
+Practice actors register via resetScore and populateTeamRankArray and leave via removeFromTeamRankArray. Fatal armour hits retain the damage type and source. The local death callback forwards its updateKillScores request. CTFGame::updateKillScores decides bonuses and penalties. Point-radius searches cover mission generators and visible flags. Generator bounds, vehicles, turrets, damage assists and network clients remain incomplete.
+
+Stock awardScoreGenDefend increments the correct field but calls recalcScore with an unset %cl. Empty receiver assignments evaluate the RHS and discard writes. The counter and message still work while the displayed bonus may wait for a later score recalculation. This compatibility assumption needs original-engine confirmation.
+
+Archipelago tests cover enemy death, defence near a flag and a generator, local carrier death, duplicate suppression, suicide, teammate penalty, rank changes and clearing the roster. Normal practice damage still obeys the existing team settings. The team kill regression invokes the score callback directly.
+
+Formatting, strict Clippy, Objective-C syntax, 212 portable tests, 119 installer tests, release build and diff checks passed.

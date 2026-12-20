@@ -12,6 +12,7 @@ use crate::collision::V;
 use std::sync::Arc;
 use std::{collections::BTreeMap, path::Path};
 use Val::*;
+mod actors;
 mod hud;
 mod live;
 mod score;
@@ -35,6 +36,8 @@ pub(crate) fn observer(bytes: &[u8]) -> Result<([f32; 3], f32), String> {
     }
     Err("missing observer camera".into())
 }
+const GENERATOR: u32 = 8;
+const PEER: u32 = 5000;
 const GAME: u32 = 1;
 const ROOT: u32 = 2;
 const DATA: u32 = 3;
@@ -44,6 +47,9 @@ const CLIENT: u32 = 6;
 const ARMOUR: u32 = 7;
 #[derive(Default, Clone)]
 struct Host {
+    actors: Vec<(u8, bool)>,
+    generators: BTreeMap<u32, V>,
+    search: Vec<u32>,
     groups: spawn::Groups,
     colors: Vec<(u8, i32, String)>,
     masks: BTreeMap<(String, u8), i32>,
@@ -111,6 +117,14 @@ impl Host {
             let Ok(block) = field(body, "dataBlock") else {
                 continue;
             };
+            if block.eq_ignore_ascii_case("GeneratorLarge") {
+                let [x, y, z] =
+                    crate::interior::vector(field(body, "position")?).map_err(|e| e.to_string())?;
+                let id = self.alloc();
+                self.generators.insert(id, V(x, y, z));
+                f.put(id, "team", Num(team as f32));
+                continue;
+            }
             let data = match block.to_ascii_lowercase().as_str() {
                 "flag" if class.eq_ignore_ascii_case("item") => DATA,
                 "exteriorflagstand" => STAND_DATA,
@@ -169,6 +183,8 @@ impl Native for Host {
             | "simgroup"
             | "$matchstarted"
             | "$typemasks::gamebaseobjecttype"
+            | "$typemasks::itemobjecttype"
+            | "$typemasks::staticshapeobjecttype"
             | "$typemasks::vehicleobjecttype" => self.groups.lookup(k),
             "$currentmissiontype" => Ok(Text("CTF".into())),
             "$missiontypedisplayname" => Ok(Text("Capture the Flag".into())),
@@ -193,6 +209,7 @@ impl Native for Host {
                 ))
             }
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
+            (Object(id), _) if (*id >= PEER && *id < PEER + self.actors.len() as u32) => Ok(Empty),
             (Object(CLIENT), _)
             | (Object(PLAYER), "holdingflag")
             | (Object(GAME), "stalemateschedule") => Ok(Empty),
@@ -245,7 +262,13 @@ impl Native for Host {
             (None, "getsimtime", []) => return Ok(Num(self.timers.now_ms() as f32)),
             (Some(GAME), "getid", []) => return Ok(Object(GAME)),
             (None, "aisystemenabled", _) => self.requests.push((id, name.into(), args.to_vec())),
-            (None, "clientgroup.getcount", []) => return Ok(Num((!self.loading) as u8 as f32)),
+            (None, "clientgroup.getcount", []) => {
+                return Ok(Num(if self.loading {
+                    0.
+                } else {
+                    1. + self.actors.len() as f32
+                }))
+            }
             (Some(10000..), _, _)
             | (None, "nametoid" | "clearvehiclecount" | "setsensorgroupcount", _)
             | (None, "missioncleanup.add", [Object(10000..)]) => {
@@ -270,11 +293,24 @@ impl Native for Host {
             {
                 return self.timers.schedule(*ms, Action::CtfCamp(*team as u32))
             }
-            // These offline CTF missions currently have no simulated vehicles.
-            (None, "initcontainerradiussearch", [_, _, Num(mask)])
-                if *mask as u32 == crate::collision::VEHICLE_MASK => {}
-            (None, "containersearchnext", []) => return Ok(Num(0.)),
-            (None, "clientgroup.getobject", [Num(0.)]) => return Ok(Object(CLIENT)),
+            (None, "initcontainerradiussearch", [point, Num(radius), Num(mask)]) => {
+                self.radius(point, *radius, *mask as u32)?
+            }
+            (None, "containersearchnext", []) => {
+                return Ok(self.search.pop().map_or(Num(0.), Object))
+            }
+            (None, "clientgroup.getobject", [Num(i)])
+                if *i >= 0. && *i <= self.actors.len() as f32 =>
+            {
+                return Ok(Object(if *i == 0. {
+                    CLIENT
+                } else {
+                    PEER + *i as u32 - 1
+                }))
+            }
+            (Some(id), "getdatablock", []) if self.generators.contains_key(&id) => {
+                return Ok(Object(GENERATOR))
+            }
             (None, "defaultgame::gameover", [Object(GAME)]) => {
                 self.requests.push((id, name.into(), args.to_vec()))
             }
@@ -492,6 +528,12 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         };
         f.global(key, Num(*n as f32));
     }
+    for k in ["$damagetype::ground", "$damagetype::suicide"] {
+        if let Some(super::Value::Number(n)) = defs.globals.get(k) {
+            f.global(k, Num(*n as f32));
+        }
+    }
+
     h.groups.index(&tokens, &mut f)?;
     f.put(GAME, "class", Text("CTFGame".into()));
     f.put(PLAYER, "client", Object(CLIENT));
@@ -505,6 +547,14 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
     );
     for team in 1..=2 {
         h.collect(group(teams, &format!("Team{team}"))?, team, &mut f, 0)?;
+    }
+    if !h.generators.is_empty() {
+        let (super::Value::Text(name) | super::Value::Symbol(name)) =
+            defs.survey.field("GeneratorLarge", "className")?
+        else {
+            return Err("missing generator class".into());
+        };
+        f.put(GENERATOR, "className", Text(name.clone()));
     }
     let add =
         Program::objects_with_deferred(defs, "ExteriorFlagStand::onAdd", &[], &["parent::onadd"])?;
@@ -586,6 +636,13 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "DefaultGame::populateTeamRankArray",
                 "DefaultGame::updateScoreHud",
                 "DefaultGame::startMatch",
+                "DefaultGame::removeFromTeamRankArray",
+                "DefaultGame::testTurretKill",
+                "DefaultGame::testTeamKill",
+                "DefaultGame::testSuicide",
+                "DefaultGame::awardScoreTeamkill",
+                "DefaultGame::awardScoreSuicide",
+                "DefaultGame::awardScoreDeath",
                 "DefaultGame::checkTimeLimit",
                 "DefaultGame::clearDeployableMaxes",
                 "DefaultGame::clearTeamRankArray",
