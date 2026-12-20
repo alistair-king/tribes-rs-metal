@@ -358,8 +358,8 @@ impl Combat {
             return;
         };
         self.grenades.throw_input = crate::settings::pack_transfer::ThrowInput {
-            feet: eye - UP * crate::movement::EYE,
-            size: self.settings.damage.profiles[self.player_profile].size,
+            feet: eye - UP * self.eye_height(),
+            size: self.player_size(),
             velocity: *velocity,
             aim,
             ..Default::default()
@@ -386,8 +386,8 @@ impl Combat {
                 let delta = g.v * step;
                 // Approximate the native owner timeout as for thrown packs.
                 let player = (g.age_ms >= 500 && combat.status.health > 0.).then(|| {
-                    let half = combat.settings.damage.profiles[combat.player_profile].size * 0.5;
-                    (eye + UP * (half.2 - crate::movement::EYE), half)
+                    let half = combat.player_size() * 0.5;
+                    (eye + UP * (half.2 - combat.eye_height()), half)
                 });
                 g.age_ms = g.age_ms.saturating_add(ms);
                 if let Some(hit) = combat.sweep(world, g.p, delta, None, player) {

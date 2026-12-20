@@ -166,8 +166,8 @@ impl Combat {
         f.global(COUNT, Num(self.grenades.mine_count));
         let mut players: Vec<_> = self.range.live_boxes().map(|(_, p, h)| (p, h)).collect();
         if self.status.health > 0. {
-            let half = self.settings.damage.profiles[self.player_profile].size * 0.5;
-            players.push((eye + UP * (half.2 - crate::movement::EYE), half));
+            let half = self.player_size() * 0.5;
+            players.push((eye + UP * (half.2 - self.eye_height()), half));
         }
         let mut host = Host {
             p: g.p,
@@ -335,8 +335,8 @@ impl Combat {
             })
     }
     pub(super) fn mine_contacts(&mut self, eye: V) {
-        let half = self.settings.damage.profiles[self.player_profile].size * 0.5;
-        let player = eye + UP * (half.2 - crate::movement::EYE);
+        let half = self.player_size() * 0.5;
+        let player = eye + UP * (half.2 - self.eye_height());
         let Some(cfg) = &self.settings.grenade else {
             return;
         };

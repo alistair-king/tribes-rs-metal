@@ -120,6 +120,8 @@ pub(crate) fn type_mask(name: &str) -> Option<u32> {
 }
 
 pub(crate) struct World {
+    pad: f32,
+    pub(crate) role_size: Option<V>,
     pub destroyed: u8,
     pub generators: Vec<(u8, V, V)>,
     terrain_faces: usize,
@@ -158,6 +160,9 @@ impl World {
             best
         };
         let mut world = Self::empty();
+        if let Some(tr2) = &t.tr2 {
+            world.pad = world.pad.max(tr2.max_radius());
+        }
         world.repeat = Some((V(t.origin[0], t.origin[1], 0.), t.spacing * 256.));
         let point = |x: usize, y: usize| {
             V(
@@ -230,6 +235,8 @@ impl World {
             terrain_faces: 0,
             repeat: None,
             faces: Vec::new(),
+            pad: RADIUS,
+            role_size: None,
             cells: vec![Vec::new(); WIDTH * WIDTH],
         }
     }
@@ -268,7 +275,7 @@ impl World {
         });
         // Pad each triangle by the body radius so a single cell lookup suffices.
         let range = |a: f32, b: f32, c: f32| {
-            Self::index(a.min(b).min(c) - RADIUS)..=Self::index(a.max(b).max(c) + RADIUS)
+            Self::index(a.min(b).min(c) - self.pad)..=Self::index(a.max(b).max(c) + self.pad)
         };
         for y in range(a.1, b.1, c.1) {
             for x in range(a.0, b.0, c.0) {
@@ -301,7 +308,7 @@ impl World {
         }))
     }
     fn nearby(&self, p: V) -> impl Iterator<Item = Triangle> + '_ {
-        self.offsets(p, p, RADIUS).flat_map(move |offset| {
+        self.offsets(p, p, self.pad).flat_map(move |offset| {
             let local = p - offset;
             self.cells[Self::index(local.0) + WIDTH * Self::index(local.1)]
                 .iter()
@@ -397,25 +404,31 @@ impl World {
             })
             .max_by(f32::total_cmp)
     }
-    // Approximate the 1.2 x 1.2 x 2.3 armour volume with overlapping spheres.
+    // Approximate the armour volume with overlapping spheres. Keep the tested base dimensions.
     pub fn resolve(&self, feet: &mut V, velocity: &mut V) -> Option<(V, Surface)> {
+        let (radius, offsets) = if let Some(V(x, y, z)) = self.role_size {
+            let r = x.min(y) * 0.5;
+            (r, [r, z * 0.5, z - r])
+        } else {
+            (RADIUS, [RADIUS, 1.15, 1.7])
+        };
         let mut support: Option<(V, Surface)> = None;
         for _ in 0..6 {
             let mut depth = 0.;
             let mut normal = UP;
             let mut surface = Surface::Soft;
             for face in self.nearby(*feet) {
-                for offset in [RADIUS, 1.15, 1.7] {
+                for offset in offsets {
                     let center = *feet + UP * offset;
-                    if (center - face.a).dot(face.n).abs() >= RADIUS {
+                    if (center - face.a).dot(face.n).abs() >= radius {
                         continue;
                     }
                     let delta = center - face.nearest(center);
                     let distance = delta.length();
-                    if RADIUS - distance > depth && distance > 1e-6 {
+                    if radius - distance > depth && distance > 1e-6 {
                         normal = delta * (1. / distance);
                         surface = face.surface;
-                        depth = RADIUS - distance;
+                        depth = radius - distance;
                     }
                 }
             }
@@ -438,6 +451,20 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn role_radius_reaches_across_cell_boundary() {
+        let mut world = World::empty();
+        world.pad = 3.1;
+        world.insert(V(1., -10., 0.), V(1., 10., 0.), V(1., 0., 20.));
+        let mut feet = V(-1., 0., 0.);
+        let mut velocity = V(1., 0., 0.);
+        world.resolve(&mut feet, &mut velocity);
+        assert_eq!(feet.0, -1.);
+        world.role_size = Some(V(6.2, 6.2, 9.));
+        world.resolve(&mut feet, &mut velocity);
+        assert!((feet.0 + 2.1).abs() < 0.001);
+        assert_eq!(velocity.0, 0.);
+    }
     #[test]
     fn periodic_floor_and_sweeps_do_not_duplicate_structures() {
         let mut world = World::empty();

@@ -1622,3 +1622,9 @@ Selecting a TR2 map now loads its three male shape constructors through TR2Physi
 DTS 24 adds a ground key count and separate translation and rotation arrays and guards. The light model uses unprefixed skin names. Its root DSQ contains only empty Jetflare and Damage channels, so the renderer uses its authored bind pose for idle. The base idle has incompatible translation scale. TR2 heavy forward ground travel is 11.433 units per stride. The local test loads all three rigs and exercises placement, scheduled movement between role zones, partial health and energy, reset and two seconds of simulation. The viewer reached Metal initialization on Treasure Island. Desktop animation and camera framing remain unverified.
 
 Formatting, strict Clippy, native syntax, 203 portable tests, 106 installer tests, release build and diff checks passed. Next use the role-specific bounds and eye position.
+
+## Role geometry
+
+The active role supplies its armour boundingBox. Movement uses three overlapping spheres, with radius based on the smaller horizontal extent. The terrain grid includes the largest supported role when indexing faces. A wall across a cell boundary contacts the heavy body and clears the base body. Local hit tests use the full scripted dimensions. Eye height comes from the Eye node of the resting pose, keeping the camera stable during animation. Player shots, listener, chase pose, liquid interaction and hand item queries use that height. Other modes retain the previous eye height and contact dimensions. Practice actor geometry and stock runtime comparison remain open.
+
+Formatting, strict Clippy, native syntax, 204 portable tests, 106 installer tests, release build and diff checks passed. Next bind scripted TR2 weapon images and inventory.

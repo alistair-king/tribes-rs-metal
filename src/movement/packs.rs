@@ -379,7 +379,7 @@ impl Simulation {
         let aimed = c
             .sweep(
                 &self.world,
-                self.pos + UP * super::EYE,
+                self.pos + UP * c.eye_height(),
                 V(s * h, co * h, z) * 180.,
                 None,
                 None,
@@ -554,7 +554,7 @@ impl Simulation {
                 let (p, n) = self
                     .world
                     .cast_normal(
-                        self.pos + UP * super::EYE,
+                        self.pos + UP * c.eye_height(),
                         V(s * h, co * h, z) * config.reach,
                     )
                     .ok_or(DeployError::OutOfReach)?;

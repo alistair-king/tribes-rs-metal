@@ -312,7 +312,7 @@ impl Combat {
                 h.aim = aim;
                 h.velocity = velocity;
                 h.seed = self.seed;
-                h.half = self.settings.damage.profiles[self.player_profile].size * 0.5;
+                h.half = self.player_size() * 0.5;
                 h.center = feet + UP * h.half.2;
                 let f = &mut c.fields;
                 f.put(PLAYER, "client", Object(CLIENT));
@@ -350,7 +350,7 @@ impl Combat {
                     c.host.events.schedule(ms as f32, Action::SatchelDetonate)?;
                     if cue {
                         self.grenades.mine_report =
-                            Some((feet + UP * crate::movement::EYE, cfg.voices[1]));
+                            Some((feet + UP * self.eye_height(), cfg.voices[1]));
                     }
                 }
                 Ok(false)

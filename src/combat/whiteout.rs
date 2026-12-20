@@ -117,12 +117,12 @@ impl Combat {
     ) -> Result<(bool, u32), String> {
         let mut viewers = Vec::new();
         if self.status.health > 0. {
-            let half = self.settings.damage.profiles[self.player_profile].size.2 * 0.5;
+            let half = self.player_size().2 * 0.5;
             viewers.push(Viewer {
                 target: None,
                 eye,
                 aim,
-                center: eye + UP * (half - crate::movement::EYE),
+                center: eye + UP * (half - self.eye_height()),
                 value: self.grenades.whiteout,
             });
         }

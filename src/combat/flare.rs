@@ -334,7 +334,7 @@ impl Combat {
             .grenade
             .as_ref()
             .ok_or("missing grenade data")?;
-        let half = self.settings.damage.profiles[self.player_profile].size * 0.5;
+        let half = self.player_size() * 0.5;
         use super::hand::Kind;
         let kind = match name {
             "grenade" => Kind::Standard,
@@ -379,7 +379,7 @@ impl Combat {
         velocity: V,
         fields: &mut Fields,
     ) -> Result<(), String> {
-        let half = self.settings.damage.profiles[self.player_profile].size * 0.5;
+        let half = self.player_size() * 0.5;
         let available = self.stock.items["flaregrenade"];
         let left =
             self.launch_flare([feet + UP * half.2, half], aim, velocity, available, fields)?;

@@ -763,7 +763,7 @@ impl Simulation {
         self.combat.range.place_on_team(
             &self.world,
             &self.combat.settings.damage,
-            self.pos + UP * EYE,
+            self.pos + UP * self.combat.eye_height(),
             V(s * h, c * h, z),
             armour,
             team,
@@ -859,7 +859,7 @@ impl Simulation {
                     let origin = V(
                         x + c * bone[4] + s * bone[5],
                         y - s * bone[4] + c * bone[5],
-                        z - EYE + bone[6],
+                        z - self.combat.eye_height() + bone[6],
                     );
                     let axis = V(c * a + s * b, -s * a + c * b, d);
                     let jet = &mut jets[i];
@@ -889,7 +889,12 @@ impl Simulation {
             let [tx, ty, tz] = rigs[profile].player_tip(&pose, slot);
             let V(ex, ey, ez) = eye + forward * self.repair.frame.distance;
             beam = [
-                [x + c * tx + s * ty, y - s * tx + c * ty, z - EYE + tz, 1.],
+                [
+                    x + c * tx + s * ty,
+                    y - s * tx + c * ty,
+                    z - self.combat.eye_height() + tz,
+                    1.,
+                ],
                 [ex, ey, ez, 1.],
             ];
         }
@@ -912,7 +917,7 @@ impl Simulation {
             body: [
                 x,
                 y,
-                z - EYE,
+                z - self.combat.eye_height(),
                 1.,
                 0.,
                 0.,
@@ -1167,10 +1172,10 @@ impl Simulation {
         self.wake = Default::default();
         self.pos = self.spawn - UP * 0.001;
         self.velocity = V::default();
-        self.support = self.world.resolve(&mut self.pos, &mut self.velocity);
-        self.last = self.pos;
         self.combat.energy = self.combat.settings.tuning.armour.capacity;
         self.role_tick(0);
+        self.support = self.world.resolve(&mut self.pos, &mut self.velocity);
+        self.last = self.pos;
         self.accumulator = 0.;
         self.jump_down = false;
         self.pending_jump = false;
@@ -1246,7 +1251,9 @@ impl Simulation {
             self.animate_player(input, takeoff, landing);
             self.update_listener();
         }
-        let eye = self.last + (self.pos - self.last) * (self.accumulator / STEP) as f32 + UP * EYE;
+        let eye = self.last
+            + (self.pos - self.last) * (self.accumulator / STEP) as f32
+            + UP * self.combat.eye_height();
         let eye = self.pilot_eye().unwrap_or(eye);
         let (sin, cos) = input.yaw.sin_cos();
         for (source, frame) in self.emitters.iter_mut().zip(&mut self.emitter_frames) {
@@ -1349,7 +1356,7 @@ impl Simulation {
         // Keep the loop phase through brief surface crossings. Only the
         // listener's head matters, even if the feet are already wading.
         let change = DT / 0.12;
-        let eye = self.pos + UP * EYE;
+        let eye = self.pos + UP * self.combat.eye_height();
         let submerged = self.combat.water.submerged(eye);
         let room = if submerged || self.combat.status.health <= 0. {
             None
@@ -1408,6 +1415,7 @@ impl Simulation {
                 self.combat.callback_error = true;
                 self.tr2 = None;
             }
+            self.world.role_size = self.combat.role_size;
         }
     }
     fn step(&mut self, input: Input) {
@@ -1453,7 +1461,7 @@ impl Simulation {
         self.combat.tick(
             DT,
             &self.world,
-            self.pos + UP * EYE,
+            self.pos + UP * self.combat.eye_height(),
             &mut self.velocity,
             forward * flat + UP * elevation,
         );
@@ -1548,7 +1556,7 @@ impl Simulation {
         let mut vertical = 1.;
         // Approximate immersion from feet to eye. Apply fluid resistance
         // before traction so a grounded player can still reach walking speed.
-        let coverage = (self.combat.water.depth(self.pos) / EYE).min(1.);
+        let coverage = (self.combat.water.depth(self.pos) / self.combat.eye_height()).min(1.);
         if coverage > 0. {
             let wet = a.underwater;
             let blend = |dry: f32, submerged: f32| dry + coverage * (submerged - dry);
@@ -1678,6 +1686,13 @@ mod tests {
         sim.pos = goal;
         sim.role_tick(1000);
         assert_eq!(sim.combat.player_profile, 2);
+        assert_eq!(sim.combat.player_size(), V(6.2, 6.2, 9.));
+        assert_eq!(sim.world.role_size, Some(sim.combat.player_size()));
+        assert!(
+            (5.0..9.).contains(&sim.combat.eye_height()),
+            "heavy eye {}",
+            sim.combat.eye_height()
+        );
         assert_eq!(sim.max_health(), 6.);
         assert_eq!(sim.max_energy(), 120.);
         sim.combat.energy = 60.;
@@ -1687,6 +1702,12 @@ mod tests {
         assert_eq!(sim.combat.player_profile, 2);
         sim.role_tick(1);
         assert_eq!(sim.combat.player_profile, 0);
+        assert_eq!(sim.combat.player_size(), V(2.4, 2.1, 4.6));
+        assert!(
+            (3.0..4.6).contains(&sim.combat.eye_height()),
+            "light eye {}",
+            sim.combat.eye_height()
+        );
         assert_eq!(sim.combat.energy, 30.);
         assert!((sim.combat.status.health / sim.max_health() - 0.75).abs() < 1e-5);
         sim.reset();

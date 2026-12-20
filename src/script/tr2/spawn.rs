@@ -434,7 +434,7 @@ pub(crate) struct Live {
     initial: Arc<(Inventory, Fields)>,
     current: Option<(Inventory, Fields)>,
     updates: Arc<Updates>,
-    profiles: Arc<BTreeMap<String, (usize, Armour)>>,
+    profiles: Arc<BTreeMap<String, (usize, Armour, V)>>,
     elapsed: u32,
     gravity: f32,
 }
@@ -447,9 +447,16 @@ impl Live {
         ];
         let mut profiles = BTreeMap::new();
         for (i, name) in names.iter().enumerate() {
+            let crate::script::Value::Text(size) = defs.survey.field(name, "boundingBox")? else {
+                return Err(format!("missing {name} bounds"));
+            };
+            let [x, y, z] = crate::interior::vector(size).map_err(|e| e.to_string())?;
+            if ![x, y, z].iter().all(|n| (0.1..=32.).contains(n)) || z < x.min(y) {
+                return Err(format!("invalid {name} bounds"));
+            }
             profiles.insert(
                 name.to_ascii_lowercase(),
-                (i, Armour::from_script(defs, name)?),
+                (i, Armour::from_script(defs, name)?, V(x, y, z)),
             );
         }
         let [light, medium, heavy] = names.map(|n| crate::settings::armour_assets(defs, n));
@@ -467,6 +474,12 @@ impl Live {
             elapsed: 0,
             gravity,
         })
+    }
+    pub(crate) fn max_radius(&self) -> f32 {
+        self.profiles
+            .values()
+            .map(|(_, _, v)| v.0.min(v.1) * 0.5)
+            .fold(0., f32::max)
     }
     // A zero interval starts a new offline life. Between script deadlines,
     // the native simulation owns position, damage and jet energy.
@@ -502,12 +515,13 @@ impl Live {
         self.updates.advance(h, f, pos, now)?;
         self.elapsed = 0;
         h.hud.clear();
-        let &(profile, armour) = self
+        let &(profile, armour, size) = self
             .profiles
             .get(&h.armour)
             .ok_or_else(|| format!("unknown role armour {}", h.armour))?;
         if first || profile != c.player_profile {
             c.player_profile = profile;
+            c.role_size = Some(size);
             c.settings.tuning.armour = armour;
             c.settings.tuning.gravity = -self.gravity;
             c.recharge = crate::settings::energy::Recharge::new(armour.recharge);

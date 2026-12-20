@@ -313,6 +313,7 @@ pub(crate) struct Playback {
 
 #[derive(Clone)]
 pub(crate) struct AimRig {
+    pub(crate) eye_height: f32,
     mount: usize,
     upper: Vec<bool>,
     look: Clip,
@@ -801,7 +802,12 @@ impl Inventory {
                 .iter()
                 .position(|n| n.eq_ignore_ascii_case("Mount1"))
                 .ok_or_else(|| invalid("missing pack mount"))?;
+            let eye = names
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case("Eye"))
+                .ok_or_else(|| invalid("missing armour eye"))?;
             let aim = AimRig {
+                eye_height: root.bones[eye][6],
                 mount,
                 upper,
                 look,

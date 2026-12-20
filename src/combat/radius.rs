@@ -461,10 +461,9 @@ impl Combat {
         for (i, center, half) in self.range.live_boxes() {
             scene.add(Target::Practice(i), center, center - point, half);
         }
-        let profile = &self.settings.damage.profiles[self.player_profile];
-        let half = profile.size * 0.5;
+        let half = self.player_size() * 0.5;
 
-        let center = eye + UP * (half.2 - crate::movement::EYE);
+        let center = eye + UP * (half.2 - self.eye_height());
         if local_shot {
             // Keep the established disc-jump reference point for the shooter.
             let anchor = eye - UP * 0.8;

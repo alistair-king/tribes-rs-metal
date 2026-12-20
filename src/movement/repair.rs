@@ -1,6 +1,6 @@
 //! RepairGunImage callbacks own selection and rates. Keep the engine's beam,
 //! image flags and object fields together until all calls for a step succeed.
-use super::{RepairFrame, Simulation, DT, ENERGY_INTERVAL, EYE};
+use super::{RepairFrame, Simulation, DT, ENERGY_INTERVAL};
 use crate::{
     collision::{self, World, INTERIOR, PLAYER_MASK, STATIC, UP, V},
     combat::Combat,
@@ -496,7 +496,7 @@ impl Simulation {
             config,
             combat: &self.combat,
             world: &self.world,
-            eye: self.pos + UP * EYE,
+            eye: self.pos + UP * self.combat.eye_height(),
             aim: UP,
             image: &mut next.image,
             contact: None,
@@ -537,7 +537,7 @@ impl Simulation {
             config,
             combat: &self.combat,
             world: &self.world,
-            eye: self.pos + UP * EYE,
+            eye: self.pos + UP * self.combat.eye_height(),
             aim,
             image: &mut next.image,
             contact: None,

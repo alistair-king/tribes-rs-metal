@@ -355,6 +355,7 @@ pub(crate) struct Combat {
     pub field_order: bool,
     pub queued_loadout: usize,
     pub(crate) player_profile: usize,
+    pub(crate) role_size: Option<V>,
     pub generators: crate::generator::Bank,
     pub fragments: crate::debris::Fragments,
     pub casings: crate::casing::Casings,
@@ -404,6 +405,18 @@ impl Default for Combat {
     }
 }
 impl Combat {
+    pub(crate) fn eye_height(&self) -> f32 {
+        if self.role_size.is_some() {
+            if let Some(rigs) = &self.range.rigs {
+                return rigs[self.player_profile].eye_height;
+            }
+        }
+        crate::movement::EYE
+    }
+    pub(crate) fn player_size(&self) -> V {
+        self.role_size
+            .unwrap_or(self.settings.damage.profiles[self.player_profile].size)
+    }
     pub fn new(water: Water, settings: Settings) -> Self {
         let ammo = settings.tuning.guns.map(|gun| gun.ammo);
         let practice_repair = settings.repair.is_some();
@@ -459,6 +472,7 @@ impl Combat {
             field_order: false,
             queued_loadout: 0,
             player_profile: 0,
+            role_size: None,
             generators: Default::default(),
             range: Default::default(),
             fragments: Default::default(),
@@ -1586,7 +1600,7 @@ impl Combat {
     pub fn tick(&mut self, dt: f32, world: &World, eye: V, velocity: &mut V, aim: V) {
         let elapsed = (dt * 1000.).round() as u32;
         self.time_ms = self.time_ms.wrapping_add(elapsed);
-        if let Err(e) = self.step_liquid(eye - UP * crate::movement::EYE, elapsed) {
+        if let Err(e) = self.step_liquid(eye - UP * self.eye_height(), elapsed) {
             self.callback_error = true;
             eprintln!("Armour liquid callback failed {e}");
         }
@@ -1655,8 +1669,8 @@ impl Combat {
         self.step_bolts(world, dt);
         self.track_missiles(world, eye, aim, dt);
         self.fire(world, dt, eye, *velocity, aim);
-        let half = self.settings.damage.profiles[self.player_profile].size * 0.5;
-        let center = eye + UP * (half.2 - crate::movement::EYE);
+        let half = self.player_size() * 0.5;
+        let center = eye + UP * (half.2 - self.eye_height());
         self.return_fire(dt, world, center, eye, velocity.length());
         self.range.finish_tracking(dt, self.time_ms as f32 * 0.001);
         for effect in &mut self.status.effects[32..] {
