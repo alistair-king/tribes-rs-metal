@@ -19,6 +19,21 @@ pub(crate) use live::Live;
 pub(crate) fn is_mission(bytes: &[u8]) -> bool {
     super::mission::supports(bytes, "CTF")
 }
+pub(crate) fn observer(bytes: &[u8]) -> Result<([f32; 3], f32), String> {
+    let text = String::from_utf8_lossy(bytes);
+    let tokens = lex(&text)?;
+    for camera in super::mission::object_bodies(&tokens, "Camera")? {
+        if field(camera, "dataBlock")?.eq_ignore_ascii_case("Observer") {
+            let eye =
+                crate::interior::vector(field(camera, "position")?).map_err(|e| e.to_string())?;
+            let rotation = crate::shape::mission_rotation(field(camera, "rotation")?)
+                .map_err(|e| e.to_string())?;
+            let [x, y, _] = crate::shape::rotate(rotation, [0., 1., 0.]);
+            return Ok((eye, x.atan2(y)));
+        }
+    }
+    Err("missing observer camera".into())
+}
 const GAME: u32 = 1;
 const ROOT: u32 = 2;
 const DATA: u32 = 3;

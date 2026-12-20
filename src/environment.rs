@@ -119,6 +119,10 @@ impl Inventory {
             .map(texture)
             .map(|path| {
                 if !self.resources.contains_key(&path) {
+                    // sky_ice_blue.dml lists the ice reflection under desert.
+                    if path == "textures/desert/skies/ice_blue_emap.png" {
+                        return "textures/ice/skies/ice_blue_emap.png".into();
+                    }
                     // The SOM TR2 lists prefix this missing face with "volcanic_".
                     // sky_volcanic_starrynight.dml pairs this bottom with the same emap.
                     if path == "textures/lava/skies/volcanic_starrynite_v5_dn.png" {

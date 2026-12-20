@@ -703,7 +703,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))

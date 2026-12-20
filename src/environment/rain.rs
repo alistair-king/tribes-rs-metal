@@ -3,6 +3,7 @@ use crate::{invalid, settings::Settings, Inventory, Mesh, Terrain};
 use std::io;
 
 pub(crate) struct MissionRain {
+    pub block: String,
     count: u32,
     pub fraction: f32,
     color: [f32; 4],
@@ -25,7 +26,8 @@ impl MissionRain {
             .map_err(|_| invalid("bad precipitation count"))?;
         let radius = p.number("maxRadius")?;
         let velocity = [p.number("minVelocity")?, p.number("maxVelocity")?];
-        if !p.field("dataBlock")?.eq_ignore_ascii_case("rain")
+        let block = p.field("dataBlock")?.to_ascii_lowercase();
+        if !matches!(block.as_str(), "rain" | "snow")
             || !(0.0..=1.).contains(&fraction)
             || count > 65536
             || radius <= 0.
@@ -40,6 +42,7 @@ impl MissionRain {
             0.
         };
         Ok(Some(Self {
+            block,
             count: (fraction * count as f32).round() as u32,
             fraction,
             color: p.vector("color1")?,
@@ -61,9 +64,9 @@ impl Inventory {
     pub fn rain(&self, t: &Terrain, settings: &Settings, mesh: &Mesh) -> io::Result<Option<Rain>> {
         let Some(m) = &t.rain else { return Ok(None) };
         let data = settings
-            .rain
-            .as_ref()
-            .ok_or_else(|| invalid("missing Rain datablock"))?;
+            .precipitation
+            .get(&m.block)
+            .ok_or_else(|| invalid("missing precipitation datablock"))?;
         let list = self.asset(&format!("textures/{}", data.list))?;
         let name = std::str::from_utf8(list).map_err(|_| invalid("bad rain material list"))?;
         let mut pixels = vec![0; 256 * 256 * 4];
@@ -76,7 +79,7 @@ impl Inventory {
                 data.front_radius,
                 data.height_divisor,
                 data.top_fraction,
-                0.,
+                data.kind as f32,
             ],
         ];
         Ok(Some(Rain {

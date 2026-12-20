@@ -1772,3 +1772,11 @@ Live scene checks demonstrate a roughly 0.361 unit descent and exact return on D
 CTFGame::missionLoadDone now runs DefaultGame::missionLoadDone. The shared host indexes mission spawn groups and invokes setUpTeams during load. Its resulting groups and fields feed pickPlayerSpawn. The objective group traversal calls GameBase::objectiveInit and Flag::objectiveInit. The callbacks also initialise sensor masks and colours, team scores and cooldowns. The live clock dispatches the two recurring checkVehicleCamping callbacks. These CTF scenes have no simulated vehicles, so their vehicle radius searches are empty. Vehicle penalties remain untested. The objective scene contains flag groups and stands only. AI, power, general position markers, pre-existing clients and unrelated waypoint objects are outside this pass.
 
 Changing the starting score in memory to seven changed both team scores. Tests checked all 96 sensor colours, the 999/1000 ms reschedule boundary and both teams across five missions. Formatting, strict Clippy, Objective-C syntax, 210 portable tests, 119 installer tests, release build and diff checks passed.
+
+### Katabatic and snow
+
+Run `cargo run --release -- view katabatic`. The initial eye and yaw come from the first Observer camera. Free camera retains its existing pitch. The supplied sky_ice_blue.dml references a missing desert/skies/ice_blue_emap. The matching PNG is in ice/skies. Startup loads ten sky layers, four terrain materials, 29 interiors and 58 static shapes.
+
+The Snow datablock selects the snowflake sheet, square sprites and no sound profile. The mission supplies 2000 flakes, radius 125 and speed range 0.25 to 1.5. Metal uses facing quads, omits rain splashes and applies the mission speeds directly for snow. Rotation and drift remain approximate. The desktop debug viewer stayed running until closed during the smoke check. The offscreen terrain pipeline passed on the Mac. Visual and audio parity remain unverified. The live scene test checks asset decoding, no rain loop, flag capture, stand movement and respawn.
+
+Formatting, strict Clippy, Objective-C syntax, 210 portable tests, 119 installer tests, release build and diff checks passed.

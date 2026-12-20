@@ -1046,7 +1046,7 @@ pub struct Settings {
     pub(crate) rifle: Option<std::sync::Arc<crate::combat::rifle::Rules>>,
     pub rifle_tracer: Tracer,
     pub alarm_modes: u32,
-    pub(crate) rain: Option<RainData>,
+    pub(crate) precipitation: BTreeMap<String, RainData>,
     audio_rooms: BTreeMap<String, Acoustic>,
     pub(crate) base_loops: BTreeMap<String, (String, f32)>,
     pub(crate) ground: std::sync::Arc<ground::Ground>,
@@ -1934,8 +1934,8 @@ impl Wave {
 #[derive(Clone, Debug)]
 pub(crate) struct RainData {
     pub list: String,
-    pub path: String,
-    pub volume: f32,
+    pub kind: u32,
+    pub audio: Option<(String, f32)>,
     pub size: [f32; 2],
     pub front_radius: f32,
     pub height_divisor: f32,
@@ -1943,24 +1943,29 @@ pub(crate) struct RainData {
     pub top_fraction: f32,
 }
 impl RainData {
-    fn read(defs: &Definitions) -> Result<Self, String> {
-        let rain = Data(defs, "Rain");
-        let profile = Data(defs, rain.text("soundProfile")?);
-        let description = Data(defs, profile.symbol("description")?);
-        let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
-        if !path.starts_with("audio/fx/environment/")
-            || path.contains("..")
-            || !path.ends_with(".wav")
-            || description.flag("isLooping")? == 0
-            || description.flag("is3D")? != 0
-            || rain.flag("type")? != 0
-        {
-            return Err("unsupported rain profile".into());
-        }
+    fn read(defs: &Definitions, name: &str) -> Result<Self, String> {
+        let rain = Data(defs, name);
+        let kind = rain.flag("type")?;
+        let audio = if defs.survey.optional_field(name, "soundProfile")?.is_some() {
+            let profile = Data(defs, rain.text("soundProfile")?);
+            let description = Data(defs, profile.symbol("description")?);
+            let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
+            if !path.starts_with("audio/fx/environment/")
+                || path.contains("..")
+                || !path.ends_with(".wav")
+                || description.flag("isLooping")? == 0
+                || description.flag("is3D")? != 0
+            {
+                return Err("unsupported rain profile".into());
+            }
+            Some((path, description.fraction("volume")?))
+        } else {
+            None
+        };
         Ok(Self {
             list: rain.text("materialList")?.to_ascii_lowercase(),
-            path,
-            volume: description.fraction("volume")?,
+            kind,
+            audio,
             size: [rain.positive("sizeX")?, rain.positive("sizeY")?],
             front_radius: rain.number("frontRadiusPer", 0.01, 1.)? as f32,
             height_divisor: rain.positive("divHeightVal")?,
@@ -2508,7 +2513,10 @@ impl Settings {
             )?),
             generator: Some(Generator::read(defs, sensor_types, *explosion_id as f32)?),
             alarm_modes: crate::interior::power::alarm_modes(defs)?,
-            rain: Some(RainData::read(defs)?),
+            precipitation: ["Rain", "Snow"]
+                .into_iter()
+                .map(|name| Ok((name.to_ascii_lowercase(), RainData::read(defs, name)?)))
+                .collect::<Result<_, String>>()?,
             audio_rooms,
             base_loops,
             ground: std::sync::Arc::new(ground::Ground::read(&a, inv)?),
@@ -2590,7 +2598,7 @@ pub(crate) fn baseline() -> Settings {
         station: None,
         generator: None,
         alarm_modes: 1,
-        rain: None,
+        precipitation: Default::default(),
         audio_rooms: Default::default(),
         base_loops: Default::default(),
         ground: Default::default(),

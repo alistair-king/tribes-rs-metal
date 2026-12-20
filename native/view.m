@@ -1606,14 +1606,16 @@ typedef struct {
     }
     if (rainCount) {
         [enc setDepthStencilState:effectDepth];
-        [enc setRenderPipelineState:rainHitPipeline];
         [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
         [enc setVertexBuffer:samples offset:0 atIndex:0];
         [enc setVertexBuffer:holes offset:0 atIndex:4];
         [enc setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [enc setVertexBytes:rainParams length:sizeof(rainParams) atIndex:2];
         [enc setVertexBuffer:roofs offset:0 atIndex:3];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:rainCount];
+        if (rainParams[3].w == 0) {
+            [enc setRenderPipelineState:rainHitPipeline];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:rainCount];
+        }
         [enc setRenderPipelineState:rainPipeline];
         [enc setFragmentTexture:rainTexture atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:rainCount];

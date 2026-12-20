@@ -245,7 +245,7 @@ impl Inventory {
         let map = match name.as_str() {
             "raindance" | "raindance_nef" => "raindance_nef",
             "titan" => "titan",
-            "archipelago" => "archipelago",
+            "archipelago" => "archipelago","katabatic"=>"katabatic",
             "alcatraz" => "alcatraz",
             "training1" => "training1",
             "training3" => "training3",
@@ -255,7 +255,7 @@ impl Inventory {
             m if self.resources.get(&format!("missions/{m}.mis")).is_some_and(|b|script::tr2::is_mission(b)) => m,
             _ => {
                 return Err(invalid(
-                    "expected a TR2 mission, raindance, titan, archipelago, alcatraz, training1, training3 or dangerouscrossing",
+                    "expected a TR2 mission, raindance, titan, archipelago, katabatic, alcatraz, training1, training3 or dangerouscrossing",
                 ))
             }
         };
@@ -367,6 +367,7 @@ impl Inventory {
             }
             // Look along the southeast bridge towards the central ridge.
             "dangerouscrossing_nef.ter" => ([246., -261., 131.], -57.135_f32.to_radians()),
+            "katabatic.ter" => script::ctf::observer(mission).map_err(|e| invalid(&e))?,
             "archipelago.ter" => ([0., -288., 250.], 0.),
             // Overlooks near the two supplied training drop points.
             "training1.ter" => ([1301.77, -832.202, 98.], -63_f32.to_radians()),

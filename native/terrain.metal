@@ -1148,7 +1148,8 @@ RainDrop rainDrop(uint index, constant Frame &f, constant float4 *params) {
     float radius=shape.z*(nearBox ? boxes.x : 1.0);
     float3 span=2.0*float3(radius,radius,radius/boxes.y);
     float3 phase=float3(rainRandom(seed+1),rainRandom(seed+2),rainRandom(seed+3));
-    float speed=mix(speeds.x,speeds.y,rainRandom(seed+4))*(nearBox ? speeds.w : speeds.z)/speeds.y;
+    float speed=mix(speeds.x,speeds.y,rainRandom(seed+4));
+    if (boxes.w==0) speed*=(nearBox ? speeds.w : speeds.z)/speeds.y;
     float3 velocity=float3(f.wind.xy*shape.w,-speed);
     // Wrap world-space trajectories around the eye without rotating them with the view.
     float3 d=(fract(phase+(velocity*f.options.x-f.eyeAspect.xyz)/span)-0.5)*span;
@@ -1191,7 +1192,13 @@ vertex RainVertex rainVertex(uint id [[vertex_id]], uint index [[instance_id]],
     side=dot(side,side)>1e-6 ? normalize(side) : f.right.xyz;
     float2 p=corners[id];
     float3 point=d+0.5*(p.x*shape.x*side+p.y*shape.y*down);
-    // The supplied Raindrops sheet has four rows of four streaks.
+    if (params[3].w==1) {
+        float angle=6.2831853*rainRandom(index+31u);
+        float2 r=float2(cos(angle),sin(angle));
+        float2 xy=p.x*r+p.y*float2(-r.y,r.x);
+        point=d+0.5*(xy.x*shape.x*f.right.xyz+xy.y*shape.y*f.up.xyz);
+    }
+    // Both precipitation sheets contain four rows of four tiles.
     float2 tile=float2(index&3u,(index>>2)&3u);
     float2 uv=(tile+0.5+0.48*p)*0.25;
     return {projectWorld(point,f),uv,float4(pow(params[0].rgb,float3(2.2)),params[0].a*fade)};

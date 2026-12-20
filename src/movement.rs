@@ -334,12 +334,15 @@ impl Simulation {
                 });
             }
         }
-        if let (Some(mission), Some(rain)) = (&terrain.rain, &settings.rain) {
-            sim.ambient_paths.push(rain.path.clone());
-            sim.rain = Some((
-                sim.ambient_paths.len() as u32,
-                rain.volume * mission.fraction,
-            ));
+        if let Some(mission) = &terrain.rain {
+            if let Some((path, volume)) = settings
+                .precipitation
+                .get(&mission.block)
+                .and_then(|data| data.audio.as_ref())
+            {
+                sim.ambient_paths.push(path.clone());
+                sim.rain = Some((sim.ambient_paths.len() as u32, volume * mission.fraction));
+            }
         }
         sim
     }
@@ -1800,7 +1803,13 @@ mod tests {
         let (inv, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
         let armour = inv.armour(&settings).unwrap();
-        for name in ["titan", "raindance", "dangerouscrossing", "archipelago"] {
+        for name in [
+            "katabatic",
+            "titan",
+            "raindance",
+            "dangerouscrossing",
+            "archipelago",
+        ] {
             let t = inv.terrain(name).unwrap();
             let mut mesh = inv.interiors(&t.instances).unwrap();
             inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
@@ -1825,6 +1834,15 @@ mod tests {
             sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
             let mut out = [[0.; 8]; 120];
             let n = sim.deployment_pose(&mut out);
+            if name == "katabatic" {
+                inv.sky(name).unwrap();
+                let snow = inv.rain(&t, &settings, &mesh).unwrap().unwrap();
+                assert_eq!(snow.count, 2000);
+                assert_eq!(snow.params[3][3], 1.);
+                assert_eq!(&snow.params[1][..3], &[0.2, 0.2, 125.]);
+                assert!(snow.pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 100));
+                assert!(sim.rain.is_none());
+            }
             let initial = out;
             for _ in 0..70 {
                 sim.ctf_tick();
@@ -1851,7 +1869,11 @@ mod tests {
                     .zip(&out[..n - 2])
                     .filter(|(a, b)| a[6] - b[6] > 0.35)
                     .count();
-                assert_eq!(lowered, usize::from(name == "dangerouscrossing"), "{name}");
+                assert_eq!(
+                    lowered,
+                    usize::from(matches!(name, "dangerouscrossing" | "katabatic")),
+                    "{name}"
+                );
             }
             let profile = sim.combat.player_profile;
             let mut view = ChaseView {

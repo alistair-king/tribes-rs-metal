@@ -2,18 +2,19 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted mission startup follows stand animation in 76e7ad2. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Live Katabatic follows mission startup in 09de1f7. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
 - Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan and Katabatic.
-- Live — `cargo run --release -- view dangerouscrossing` or use archipelago, titan or raindance. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.
+- Live — `cargo run --release -- view dangerouscrossing` or use katabatic, archipelago, titan or raindance. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.
 - Completed — CTF team spawn selection uses the original mission spheres and terrain .spn records on death. P still places the player manually. Indoor facing and vehicle occupancy are approximate.
 - Completed — the CTF objective HUD displays live team scores and flag status from original client callbacks, PlayGui controls and font assets.
 - Completed — mission exits, re-entry, delayed out-of-bounds losses and flag liquid entry execute the supplied callbacks.
 - Completed — exterior stands play the original activation sequence under script control.
 - Completed — CTFGame and DefaultGame missionLoadDone initialise teams, sensors, scores, spawn sets, flags and recurring camping checks in the offline objective scene.
-- Next — Katabatic, scoreboard and opposing actors. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
+- Completed — Katabatic uses its observer position and yaw, original terrain, ice sky and Snow precipitation.
+- Next — scoreboard and opposing actors. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue
