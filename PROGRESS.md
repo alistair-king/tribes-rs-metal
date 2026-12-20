@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Concussion drops and pickups verified after 721fe37. The latest build passed 187 portable and 94 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Concussion fallback verified after 53ead39. The latest build passed 187 portable and 94 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -20,7 +20,8 @@ Concussion drops and pickups verified after 721fe37. The latest build passed 187
 - Completed — vehicle blast clip, smoke and spatial sound.
 - Completed — scripted removal, team slot release and target cleanup.
 - Completed — concussion weapon drops, loose model rendering, collision callbacks and scripted pickup.
-- Next — run the fallback weapon throw through Game and load TR2 package overrides in isolation. Return to remaining vehicle effects and movement. Training 1 and 3 need terrain repetition.
+- Completed — fallback throws call Game.shapeThrowWeapon through the mode superclass.
+- Next — load TR2 package overrides in isolation. Return to remaining vehicle effects and movement. Training 1 and 3 need terrain repetition.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Next weapon work includes concussion pickups and separate TR2 variants.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

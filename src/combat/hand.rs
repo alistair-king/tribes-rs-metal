@@ -718,6 +718,7 @@ fn concussion_throw_and_disarm() {
 }
 #[cfg(test)]
 pub(crate) fn check_concussion(s: crate::settings::Settings, loss: bool) {
+    use super::Weapon;
     let mut c = Combat::new(Default::default(), s);
     c.queued_loadout = 6;
     c.resupply();
@@ -774,6 +775,14 @@ pub(crate) fn check_concussion(s: crate::settings::Settings, loss: bool) {
         assert!(!c.range.disarmed[0]);
     }
     assert!(c.carries(c.status.weapon));
+    // Weapons outside Armor::applyConcussion's random list take the Game-gated path.
+    c.weapons = vec![Weapon::Lance, Weapon::Missile];
+    c.status.weapon = Weapon::Lance;
+    c.grenades.loose.clear();
+    c.seed = 1;
+    c.concuss(None, 0., 1., false).unwrap();
+    assert_eq!(c.carries(Weapon::Lance), !loss);
+    assert_eq!(c.grenades.loose.len(), usize::from(loss));
 }
 
 #[test]

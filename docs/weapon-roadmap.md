@@ -4,7 +4,7 @@ The base game's `scripts/inventoryHud.cs` lists ten standard weapons in `$InvWea
 
 ## Next milestone
 
-Concussion drops now run weapon throw and pickup callbacks. Verify the fallback game-mode gate for weapons outside the random selection list. Mobile station service now works after both scripted deployment sequences. Deployment and activation sounds are connected. The body, turret and station animate in player mode. Destruction callbacks now apply area damage and schedule removal. The explosion clip, smoke and spatial audio are connected. Alcatraz now exercises mission vehicle acquisition and water cooling. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
+Concussion drops now run weapon throw and pickup callbacks. Weapons outside the random selection list use the scripted game-mode gate. Mobile station service now works after both scripted deployment sequences. Deployment and activation sounds are connected. The body, turret and station animate in player mode. Destruction callbacks now apply area damage and schedule removal. The explosion clip, smoke and spatial audio are connected. Alcatraz now exercises mission vehicle acquisition and water cooling. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
 
 ## Desktop review
 

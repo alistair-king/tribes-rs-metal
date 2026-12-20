@@ -387,6 +387,7 @@ impl Definitions {
             (
                 "scripts/defaultgame.cs",
                 &[
+                    "DefaultGame::ShapeThrowWeapon",
                     "DefaultGame::HandInvOnUse",
                     "DefaultGame::notifyMineDeployed",
                     "DefaultGame::ObserverOnTrigger",

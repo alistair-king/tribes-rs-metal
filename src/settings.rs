@@ -3183,6 +3183,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "maxDamage = 0.3;",
     );
     change("weapons/mine", "maxDamage = 0.2;", "maxDamage = 0.1;");
+    change(
+        "defaultgame",
+        "function DefaultGame::ShapeThrowWeapon(%game, %this)\r\n{\r\n   return true;",
+        "function DefaultGame::ShapeThrowWeapon(%game, %this) { return false;",
+    );
     change("player", "%itemChance = 1.0;", "%itemChance = 0.0;");
     change(
         "weapturretcode",

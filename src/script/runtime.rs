@@ -211,6 +211,8 @@ impl Program {
         }
         Self::build(defs, name, entry, Vec::new(), objects, &[])
     }
+    // Object class strings may list successive namespaces (class then superClass).
+    // A named host stub does not implicitly inherit a game mode.
     pub fn objects_with_deferred(
         defs: &Definitions,
         callback: &str,
@@ -364,10 +366,8 @@ impl Program {
             {
                 return Err(format!("duplicate script receiver {object} ({id})"));
             }
-            receivers.push(Dispatch {
-                id,
-                chain: vec![class.to_ascii_lowercase()],
-            });
+            let chain = class.split(' ').map(str::to_ascii_lowercase).collect();
+            receivers.push(Dispatch { id, chain });
         }
         let mut methods = BTreeMap::<u32, BTreeMap<String, String>>::new();
         for receiver in &receivers {

@@ -12,11 +12,10 @@ pub(super) fn link(defs: &Definitions) -> Result<Program, String> {
     Program::objects_with_deferred(
         defs,
         "Armor::applyConcussion",
-        &[("Game", 4, "DMGame"), ("", PLAYER, "ShapeBase")],
+        &[("Game", 4, "DMGame DefaultGame"), ("", PLAYER, "ShapeBase")],
         &[
             ".use",
             ".throwpack",
-            ".throwweapon",
             ".throwitem",
             ".getinventory",
             ".decinventory",
@@ -69,7 +68,14 @@ impl Native for Inventory<'_> {
                         .ok_or("invalid concussion selection")?,
                 )
             }
-            (Some(PLAYER), "getmountedimage", [Num(0.)]) => return Ok(Object(IMAGE)),
+            (Some(PLAYER), "getmountedimage", [Num(0.)]) => {
+                return Ok(if self.mounted.is_some() {
+                    Object(IMAGE)
+                } else {
+                    Empty
+                });
+            }
+            (None, "isobject", [Empty]) => return Ok(Num(0.)),
             (None, "isobject", [Object(i)]) if *i == self.item()? => return Ok(Num(1.)),
             (Some(i), "getname", []) if i == self.item()? => {
                 return Ok(Text(self.mounted.unwrap().item().into()))
@@ -86,10 +92,6 @@ impl Native for Inventory<'_> {
             (Some(CLIENT), "setweaponshuditem", [Object(i), Num(0.), Num(0.)])
                 if *i == self.item()? => {}
             (Some(PLAYER), "throwpack", []) => self.pack = true,
-            (Some(PLAYER), "throwweapon", []) => {
-                self.thrown = self.mounted;
-                self.lost = self.mounted
-            }
             _ => {
                 return Err(format!(
                     "unsupported concussion call {id:?}.{name} {args:?}"
