@@ -10,12 +10,16 @@ use std::sync::Arc;
 
 pub(super) struct Body {
     pub center: V,
+    pub model: String,
+    pub origin: V,
+    pub removal: Option<super::radius::vehicle::Removal>,
     pub state: Vehicle,
     pub half: V,
     pub class: super::vehicle::Class,
     deployment: Option<crate::settings::mission::deploy::Scene>,
-    equipment: Option<crate::settings::mission::deploy::Equipment>,
-    instance: crate::settings::vehicle::Instance,
+    pub equipment: Option<crate::settings::mission::deploy::Equipment>,
+    pub instance: crate::settings::vehicle::Instance,
+    pub previous: Condition,
     damage: State,
     rules: Arc<Rules>,
     rotation: [f32; 4],
@@ -28,6 +32,7 @@ fn rotated(q: [f32; 4], V(x, y, z): V) -> V {
 impl Body {
     pub fn hit(&mut self, hit: super::Hit, time: u32) -> Result<(), String> {
         if self.damage.condition != Condition::Destroyed && hit.amount > 0. {
+            self.previous = self.damage.condition;
             self.damage =
                 self.rules
                     .update(self.damage, self.center, None, Change::Hit(hit), time)?;
@@ -40,7 +45,13 @@ impl Body {
         let [x, y, z, w] = self.rotation;
         rotated([-x, -y, -z, w], v)
     }
+    pub fn deleted(&self) -> bool {
+        self.removal.as_ref().is_some_and(|r| r.deleted(None))
+    }
     pub fn intersect(&self, origin: V, delta: V) -> Option<(f32, V)> {
+        if self.deleted() {
+            return None;
+        }
         crate::targets::intersect(
             V::default(),
             self.half,
@@ -72,11 +83,15 @@ impl Combat {
                 let instance = model.opening.spawn(spawn, i as u32 + 1, &mut fields)?;
                 let [x, y, z] = s.position;
                 Ok(Body {
+                    model: s.file.clone(),
+                    origin: V(x, y, z),
+                    removal: None,
                     center: V(x, y, z) + rotated(s.rotation, model.center),
                     // Provisional dry spawn, matching the script's water exit.
                     state: Vehicle::new(model.class, 1.)?,
                     half: model.half,
                     class: model.class,
+                    previous: Condition::Enabled,
                     damage: State {
                         energy: instance.energy,
                         ..Default::default()
@@ -162,17 +177,22 @@ impl Combat {
     pub(crate) fn mounted_shapes(
         &self,
         i: usize,
-    ) -> Option<(u32, &crate::settings::mission::deploy::Equipment)> {
-        let body = self.tracking.vehicles.get(i)?;
-        let e = body.equipment.as_ref()?;
-        Some((body.deployment.as_ref()?.body, e))
+    ) -> Option<&crate::settings::mission::deploy::Equipment> {
+        self.tracking.vehicles.get(i)?.equipment.as_ref()
     }
-    pub(crate) fn vehicle_motion(&self, index: usize, id: u32) -> (u32, bool) {
-        self.tracking
-            .vehicles
-            .get(index)
-            .and_then(|v| v.equipment.as_ref())
-            .map_or((0, true), |e| e.motion(id))
+    pub(crate) fn vehicle_motion(&self, index: usize, id: Option<u32>) -> (u32, bool, V) {
+        let v = &self.tracking.vehicles[index];
+        let (ms, mut hidden) = v.equipment.as_ref().map_or((0, false), |e| {
+            e.motion(id.unwrap_or_else(|| v.instance.object()))
+        });
+        let mut offset = V::default();
+        if let Some(r) = &v.removal {
+            hidden |= r.deleted(id);
+            if id.is_none_or(|i| !r.detached.contains(&i)) {
+                offset = r.offset;
+            }
+        }
+        (ms, hidden, offset)
     }
     pub(crate) fn attachments(&self) -> impl Iterator<Item = &crate::Shape> {
         self.tracking
@@ -243,6 +263,36 @@ impl Combat {
             eprintln!("Vehicle damage callback failed {e}");
         }
     }
+    pub(super) fn step_removals(
+        &mut self,
+        world: &crate::collision::World,
+        eye: V,
+        velocity: &mut V,
+        elapsed: u32,
+    ) -> Result<(), String> {
+        for i in 0..self.tracking.vehicles.len() {
+            let body = &mut self.tracking.vehicles[i];
+            if body.damage.condition != Condition::Destroyed {
+                continue;
+            }
+            if let Some(r) = &mut body.removal {
+                let before = r.offset;
+                r.advance(
+                    elapsed,
+                    &self.settings.vehicles[&body.model].destruction,
+                    body.origin,
+                )?;
+                body.center = body.center + (r.offset - before);
+                if let Some(e) = body.equipment.as_mut() {
+                    e.remove(r);
+                }
+            } else {
+                let removal = self.destroyed_vehicle(i, world, eye, velocity)?;
+                self.tracking.vehicles[i].removal = Some(removal);
+            }
+        }
+        Ok(())
+    }
     pub(super) fn step_vehicles(&mut self, elapsed: u32) -> Result<(), String> {
         for body in &mut self.tracking.vehicles {
             if body.damage.condition == Condition::Destroyed {
@@ -307,6 +357,9 @@ mod tests {
     #[test]
     fn rotated_hull_respects_local_dimensions_and_world_normal() {
         let body = Body {
+            model: String::new(),
+            origin: V::default(),
+            removal: None,
             center: V(0., 10., 1.),
             half: V(3., 1., 0.5),
             rotation: crate::shape::mission_rotation("1 0 0 90").unwrap(),
@@ -316,6 +369,7 @@ mod tests {
             deployment: None,
             equipment: None,
             instance: Default::default(),
+            previous: Condition::Enabled,
             damage: State::default(),
         };
         let (t, n) = body.intersect(UP, V(0., 20., 0.)).unwrap();
@@ -529,13 +583,60 @@ mod tests {
         c.step_vehicles(8).unwrap();
         assert!(c.tracking.vehicles[1].damage.energy < prior);
         c.water = water;
+        let health = c.status.health;
+        let near = c.tracking.vehicles[1].origin + UP;
         c.hit_vehicle(1, hit);
-        c.tick(0.008, &world, eye, &mut V::default(), aim);
+        c.tick(0.008, &world, near, &mut V::default(), aim);
         assert_eq!(c.tracking.locked, None);
         assert_eq!(
             c.tracking.vehicles[1].damage.condition,
             Condition::Destroyed
         );
         assert!(!c.callback_error);
+        let removal = c.tracking.vehicles[1].removal.as_ref().unwrap();
+        assert!(removal.frozen);
+        assert_eq!(removal.avoid, Some(500));
+        assert!((health - c.status.health - 0.5).abs() < 0.001);
+        assert_eq!(removal.disabled.len(), 2);
+        assert_eq!(removal.detached.len(), 2);
+        let station = removal.detached[0];
+        let remaining = c.status.health;
+        let advance = |c: &mut Combat, ms| {
+            c.step_removals(&world, near, &mut V::default(), ms)
+                .unwrap()
+        };
+        advance(&mut c, 499);
+        assert_eq!(c.tracking.vehicles[1].center, center);
+        advance(&mut c, 1);
+        assert!((c.tracking.vehicles[1].center.2 - center.2 - 2000.).abs() < 0.01);
+        assert_eq!(c.status.health, remaining);
+        assert_eq!(c.vehicle_motion(1, Some(station)).2, V::default());
+        assert!(c.vehicle_motion(1, None).2 .2 > 1999.);
+        c.hit_vehicle(0, hit);
+        advance(&mut c, 0);
+        advance(&mut c, 499);
+        assert!(!c.tracking.vehicles[0]
+            .removal
+            .as_ref()
+            .unwrap()
+            .deleted(None));
+        advance(&mut c, 1);
+        assert!(c.tracking.vehicles[0]
+            .removal
+            .as_ref()
+            .unwrap()
+            .deleted(None));
+        assert!(c.vehicle_motion(0, None).1);
+        assert!(c.tracking.vehicles[0]
+            .intersect(c.tracking.vehicles[0].center, UP)
+            .is_none());
+        advance(&mut c, 1000);
+        assert!(c.vehicle_motion(1, Some(station)).1);
+        assert!(c.vehicle_motion(1, None).1);
+        assert!(c.tracking.vehicles[1]
+            .removal
+            .as_ref()
+            .unwrap()
+            .deleted(None));
     }
 }

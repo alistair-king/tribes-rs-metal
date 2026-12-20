@@ -27,7 +27,7 @@ pub(crate) struct Trigger {
     high: V,
 }
 impl Trigger {
-    pub(super) fn data(
+    pub(crate) fn data(
         defs: &Definitions,
         name: &str,
         id: u32,

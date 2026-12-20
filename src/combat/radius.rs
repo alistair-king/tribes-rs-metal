@@ -1,5 +1,6 @@
 //! Run projectiles.cs against a snapshot. A failed search or callback must
 //! never apply only the first few targets' damage or impulses.
+pub(crate) mod vehicle;
 use super::{vehicle::Class, Combat, Weapon};
 use crate::settings::Blast;
 use crate::{
@@ -421,6 +422,9 @@ impl Combat {
     fn populate(&self, scene: &mut Scene<'_>, eye: V, local_shot: bool) {
         let point = scene.origin;
         for (i, v) in self.tracking.vehicles.iter().enumerate() {
+            if v.deleted() {
+                continue;
+            }
             scene.add(
                 Target::Vehicle(i, v.class),
                 v.center,

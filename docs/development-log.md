@@ -1404,3 +1404,11 @@ Loaded Deploy from the supplied body, turret and station DTS files. The body has
 Verified the Alcatraz scene through the sandbox Metal device check. The building shader and pipeline compiled on the M1 Pro using the Metal runtime. Desktop visual comparison is pending. Tests cover multiword channels, additive translation, hidden and visible poses across the body callback, station motion, service and reset. Next execute VehicleData::onDestroyed and radiusVehicleExplosion, then removal and presentation. The supplied script schedules deletion and, for certain vehicles, onAvoidCollisions separately. Verify marker-based respawn before linking it to raw mission spawns.
 
 Passed formatting, strict Clippy, native syntax, 185 portable and 92 installer tests, release build and diff check.
+
+### Unoccupied vehicle destruction — 20 December 2026
+
+VehicleData::onDestroyed now executes its nested radiusVehicleExplosion in the existing blast scene. The scene stages damage before committing. MobileBaseVehicle::deleteAllMounted dispatches station and turret power loss and schedules the trigger, beacon, shield and attachments for removal. The script moves the body up 2000 units at 500 ms and deletes it at 2000 ms. The Havoc deletes at 500 ms. Render poses expose the scripted movement and deletion. Projectile sweeps and radius searches exclude deleted vehicles.
+
+Alcatraz verified 0.5 nearby damage once, separate deadlines, detached devices, hull collision and hidden state. Editing the supplied script in memory gave 0.25 damage and a 37 ms move delay. A portable test checks that deletion cancels later movement. Native tombstones preserve indices. Full onRemove bookkeeping, passengers, station occupancy during power loss, kill attribution and respawn are still open. Blast presentation is next.
+
+Passed formatting, strict Clippy, native syntax, 186 portable and 92 installer tests, release build and diff check.

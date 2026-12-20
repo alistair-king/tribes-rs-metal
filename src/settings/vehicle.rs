@@ -69,6 +69,9 @@ pub(crate) struct Instance {
     pending: Vec<(u32, u32, String)>,
 }
 impl Instance {
+    pub fn object(&self) -> u32 {
+        self.target + BODY
+    }
     pub fn advance(&mut self, elapsed: u32) {
         self.pending.retain_mut(|(delay, slot, name)| {
             *delay = delay.saturating_sub(elapsed);

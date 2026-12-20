@@ -42,7 +42,7 @@ impl Condition {
             _ => Err(format!("unknown damage state {name}")),
         }
     }
-    fn value(self) -> Val {
+    pub(crate) fn value(self) -> Val {
         Val::Text(
             match self {
                 Self::Enabled => "Enabled",

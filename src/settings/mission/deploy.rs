@@ -30,7 +30,7 @@ pub(crate) struct Equipment {
     shield: bool,
     beacon: Option<f32>,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Device {
     name: String,
     fields: BTreeMap<String, Val>,
@@ -43,7 +43,7 @@ pub(crate) struct Scene {
     rotation: [f32; 4],
     interiors: Vec<(String, [f32; 3])>,
     target: u32,
-    pub body: u32,
+    body: u32,
     pub command: Deploy,
 }
 impl Start {
@@ -319,7 +319,54 @@ impl Native for Host<'_> {
     }
 }
 
+impl Native for Device {
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        match (id, name, args) {
+            (Some(_), "getcontrollingclient", []) => return Ok(Num(0.)),
+            (Some(_), "setpoweredstate", [flag]) => self.powered = flag.truth(),
+            (Some(_), "setrechargerate" | "setenergylevel", [Num(value)]) => {
+                self.fields.insert(name[3..].into(), Num(*value));
+            }
+            (Some(_), "cleartarget", []) => {
+                self.fields.insert("target".into(), Empty);
+            }
+            (None, "settargetsensordata", [_, value]) => {
+                self.fields.insert("sensordata".into(), value.clone());
+            }
+            (Some(_), "stopthread" | "pausethread" | "stopaudio", [_]) => {}
+            _ => {
+                return Err(format!(
+                    "unsupported mobile power call {id:?}.{name} {args:?}"
+                ))
+            }
+        }
+        Ok(Empty)
+    }
+}
 impl Equipment {
+    pub fn shutdown(&mut self, config: &Start, objects: &[u32]) -> Result<(), String> {
+        let mut staged = self.devices.clone();
+        for &id in objects {
+            let dev = staged.get_mut(&id).ok_or("unknown mounted receiver")?;
+            let (code, defaults) = config
+                .shutdown
+                .get(&dev.name)
+                .ok_or("missing power script")?;
+            let mut fields = defaults.clone();
+            fields.put(id, "target", Num(id as f32));
+            fields.put(id, "triggeredBy", Empty);
+            code.run(dev, &mut fields, &[Object(STATION_DATA), Object(id)])?;
+        }
+        self.devices = staged;
+        Ok(())
+    }
+    pub fn remove(&mut self, removed: &crate::combat::radius::vehicle::Removal) {
+        self.devices.retain(|id, _| !removed.deleted(Some(*id)));
+        if self.station.is_some_and(|id| removed.deleted(Some(id))) {
+            self.trigger = None;
+        }
+    }
+
     pub fn motion(&self, id: u32) -> (u32, bool) {
         (
             self.started.get(&id).map_or(0, |t| self.time - t),

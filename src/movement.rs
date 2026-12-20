@@ -92,7 +92,7 @@ pub struct ChaseView {
 }
 
 pub struct Simulation {
-    deployment_tracks: Vec<(usize, u32, crate::shape::deploy::Track)>,
+    deployment_tracks: Vec<(usize, Option<u32>, crate::shape::deploy::Track)>,
     playback: Playback,
     previous_pose: Playback,
     aim_weight: f32,
@@ -145,6 +145,7 @@ impl Simulation {
         mesh: &mut Mesh,
         terrain: &Terrain,
     ) -> std::io::Result<()> {
+        let mut stationary = Vec::new();
         let mut objects = Vec::new();
         let mut shapes = Vec::new();
         for (i, shape) in inv
@@ -152,16 +153,16 @@ impl Simulation {
             .into_iter()
             .enumerate()
         {
-            if let Some((id, mounts)) = self.combat.mounted_shapes(i) {
+            if let Some(mounts) = self.combat.mounted_shapes(i) {
                 shapes.push(shape);
                 let root = objects.len();
-                objects.push((i, id, None));
+                objects.push((i, None, None));
                 for ((id, slot), shape) in mounts.objects.iter().copied().zip(&mounts.shapes) {
                     shapes.push(shape.clone());
-                    objects.push((i, id, Some((root, slot))));
+                    objects.push((i, Some(id), Some((root, slot))));
                 }
             } else {
-                inv.append_shapes(mesh, [&shape])?;
+                stationary.push((i, shape));
             }
         }
         let mut tracks = inv.append_deployments(mesh, &shapes)?;
@@ -174,6 +175,18 @@ impl Simulation {
                 tracks[index].parent = Some(node);
             }
         }
+        let mut next = tracks.last().map_or(0, |t| t.end());
+        for (i, shape) in stationary {
+            let start = mesh.vertices.len();
+            inv.append_shapes(mesh, [&shape])?;
+            let track = crate::shape::deploy::Track::stationary(next)?;
+            for v in &mut mesh.vertices[start..] {
+                v[7] = (2 + next) as f32;
+            }
+            next = track.end();
+            tracks.push(track);
+            objects.push((i, None, None));
+        }
         self.deployment_tracks = objects
             .into_iter()
             .zip(tracks)
@@ -184,9 +197,17 @@ impl Simulation {
     pub fn deployment_pose(&self, out: &mut [[f32; 8]; 120]) -> usize {
         let mut count = 0;
         for (i, id, track) in &self.deployment_tracks {
-            let (ms, hidden) = self.combat.vehicle_motion(*i, *id);
+            let (ms, hidden, _) = self.combat.vehicle_motion(*i, *id);
             track.sample(ms, hidden, out);
             count = track.end();
+        }
+        // Apply script teleports after resolving joints. Unmounted devices
+        // retain their last pose when the vehicle moves out of play.
+        for (i, id, track) in &self.deployment_tracks {
+            let (_, _, shift) = self.combat.vehicle_motion(*i, *id);
+            if shift != V::default() {
+                track.translate(out, shift);
+            }
         }
         count
     }

@@ -18,6 +18,7 @@ pub(crate) struct Start {
     deploy: Program,
     create: crate::station::trigger::Mobile,
     end: [Program; 2],
+    shutdown: std::collections::BTreeMap<String, (Program, Fields)>,
     duration: [u32; 2],
     slots: Vec<crate::Shape>,
     models: std::collections::BTreeMap<String, String>,
@@ -50,7 +51,27 @@ impl Start {
             .to_ascii_lowercase();
         let slots = crate::shape::vehicle_mounts(inv, &file).map_err(|e| e.to_string())?;
         let mut models = std::collections::BTreeMap::new();
+        let mut shutdown = std::collections::BTreeMap::new();
         for name in ["MobileInvStation", "MobileTurretBase"] {
+            let mut fields = Fields::default();
+            crate::station::trigger::Trigger::data(defs, name, deploy::STATION_DATA, &mut fields)?;
+            shutdown.insert(
+                name.to_ascii_lowercase(),
+                (
+                    Program::datablock_with_deferred(
+                        defs,
+                        deploy::STATION_DATA,
+                        name,
+                        "onLosePowerDisabled",
+                        &[
+                            "servercmdresetcontrolobject",
+                            ".endrepairing",
+                            ".selectweaponimage",
+                        ],
+                    )?,
+                    fields,
+                ),
+            );
             models.insert(
                 name.to_ascii_lowercase(),
                 super::Data(defs, name)
@@ -95,6 +116,7 @@ impl Start {
         Ok(Self {
             voices,
             duration: [duration(&file)?, duration(&models["mobileinvstation"])?],
+            shutdown,
             create: crate::station::trigger::Mobile::read(defs)?,
             end: [
                 Program::datablock(defs, 1, "MobileBaseVehicle", "onEndSequence")?,

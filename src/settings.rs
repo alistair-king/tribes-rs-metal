@@ -930,6 +930,7 @@ pub(crate) struct VehicleModel {
     pub class: crate::combat::vehicle::Class,
     pub rules: std::sync::Arc<static_damage::Rules>,
     pub opening: vehicle::Opening,
+    pub destruction: crate::combat::radius::vehicle::Scripts,
     pub center: crate::collision::V,
     pub half: crate::collision::V,
 }
@@ -964,6 +965,15 @@ impl VehicleModel {
                         kinds[shield::EXPLOSION] as f32,
                     )?,
                     opening: vehicle::Opening::read(Data(defs, name))?,
+                    destruction: crate::combat::radius::vehicle::Scripts::read(
+                        defs,
+                        name,
+                        [
+                            Data(defs, name).number("numMountPoints", 0., 64.)? as f32,
+                            Data(defs, name).positive("explosionRadius")?,
+                            Data(defs, name).positive("explosionDamage")?,
+                        ],
+                    )?,
                     class,
                     center,
                     half,
@@ -3090,6 +3100,16 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     );
     change(
         "vehicles/vehicle",
+        "schedule(500, 'onAvoidCollisions'",
+        "schedule(30 + 7, 'onAvoidCollisions'",
+    );
+    change(
+        "vehicles/vehicle",
+        "%coverage * %data.explosionDamage;",
+        "%coverage * %data.explosionDamage / 2;",
+    );
+    change(
+        "vehicles/vehicle",
         "%obj.setHeat(0.0);",
         "%obj.setHeat(0.9);",
     );
@@ -3201,6 +3221,21 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         .run(&mut globals, 2)
         .unwrap();
     assert_eq!(ready.deployments[0].delay, 120);
+    let terrain = inv.terrain("alcatraz").unwrap();
+    let [x, y, z] = terrain.vehicles[1].transform.position;
+    let mut blast = Combat::new(Default::default(), settings.clone());
+    blast.load_vehicles(&terrain).unwrap();
+    let health = blast.status.health;
+    let removal = blast
+        .destroyed_vehicle(
+            1,
+            &crate::collision::World::empty(),
+            V(x, y, z + 1.),
+            &mut V::default(),
+        )
+        .unwrap();
+    assert_eq!(removal.avoid, Some(37));
+    assert!((health - blast.status.health - 0.25).abs() < 0.001);
     let slot = settings.mission.as_ref().unwrap().voices["mobilebasedeploysound"];
     assert!(settings.sounds[slot as usize - 1]
         .path

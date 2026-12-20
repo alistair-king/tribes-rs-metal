@@ -188,6 +188,30 @@ impl Clip {
 }
 
 impl Track {
+    pub fn stationary(base: usize) -> io::Result<Self> {
+        if base >= 120 {
+            return Err(invalid("too many vehicle transforms"));
+        }
+        Ok(Self {
+            base,
+            mounts: Default::default(),
+            parent: None,
+            duration: 1.,
+            origin: [0.; 3],
+            keys: vec![vec![[0., 0., 0., 1., 0., 0., 0., 0.]]],
+        })
+    }
+    pub fn translate(
+        &self,
+        out: &mut [[f32; 8]; 120],
+        crate::collision::V(x, y, z): crate::collision::V,
+    ) {
+        for key in &mut out[self.base..self.end()] {
+            key[4] += x;
+            key[5] += y;
+            key[6] += z;
+        }
+    }
     pub fn end(&self) -> usize {
         self.base + self.keys.len()
     }

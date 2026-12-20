@@ -1622,6 +1622,7 @@ impl Combat {
         if let Err(e) = self
             .deploy_vehicles(world, elapsed)
             .and_then(|_| self.step_vehicles(elapsed))
+            .and_then(|_| self.step_removals(world, eye, velocity, elapsed))
         {
             self.callback_error = true;
             eprintln!("Vehicle callback failed {e}");
