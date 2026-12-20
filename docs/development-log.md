@@ -1878,3 +1878,9 @@ Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer test
 DefaultGame::setUpTeams now calls clearVehicleCount from scripts/vehicles/vehicle.cs. The original argument is the team group object ID plus one. Preserve that script result and copy only VehicleTotalCount globals to the combat vehicle host. These do not initialise the numeric team keys used by some later callbacks. Marker traversal runs on the CTF groups and objects in the host. None of the five missions declares resetPos or respawnTime. Actual marker creation and vehicle purchases remain open. An in-memory script change proves count writes and nested traversal. DefaultGame::startMatch now enables practice task selection through AISystemEnabled.
 
 Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.
+
+### CTF capture celebrations
+
+The interpreter supports multiple switch alternatives. AIflagCap and AIRespondToEvent now schedule nearby teammates' responses, using AIPlayAnimSound's sound-only path while aimAt remains unavailable. Practice voices use male1. The audio reader handles the short final IMA blocks in these clips. The Archipelago regression verifies delayed spatial playback, cancellation on removal and PCM decoding. Listening and animated gestures remain open. Proactive AI radio is temporarily disabled pending message thread delivery.
+
+Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.

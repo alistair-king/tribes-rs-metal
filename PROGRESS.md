@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. CTF vehicle setup follows mission power in cc44ad7. The latest build passed 216 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted CTF capture cheers follow vehicle setup in d52147b. Next is team radio delivery. The latest build passed 216 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 

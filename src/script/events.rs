@@ -11,6 +11,7 @@ pub(crate) enum Action {
     ClearWaitRespawn,
     Invincible(bool),
     DynamicUpdate,
+    CtfVoice(u8),
     CtfClock,
     CtfScores,
     CtfCamp(u32),

@@ -37,7 +37,7 @@ pub(crate) enum Statement {
     Switch {
         value: Expr,
         strings: bool,
-        cases: Vec<(Expr, Vec<Statement>)>,
+        cases: Vec<(Vec<Expr>, Vec<Statement>)>,
         default: Vec<Statement>,
     },
     Break,
@@ -327,7 +327,11 @@ impl<'a> Parser<'a> {
                 let mut default = Vec::new();
                 while !self.eat("}") {
                     let label = if self.eat("case") {
-                        Some(self.expr(0, 0)?)
+                        let mut labels = vec![self.expr(0, 0)?];
+                        while self.eat("or") {
+                            labels.push(self.expr(0, 0)?);
+                        }
+                        Some(labels)
                     } else {
                         self.expect("default")?;
                         None

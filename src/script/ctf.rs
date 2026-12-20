@@ -14,6 +14,7 @@ use std::{collections::BTreeMap, path::Path};
 use Val::*;
 mod actors;
 mod ai;
+mod chat;
 mod hud;
 mod live;
 mod nav;
@@ -51,6 +52,7 @@ const CLIENT: u32 = 6;
 const ARMOUR: u32 = 7;
 #[derive(Default, Clone)]
 struct Host {
+    chat: chat::Queue,
     power: Vec<crate::station::PowerStartup>,
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
@@ -187,7 +189,8 @@ impl Native for Host {
         if (PEER..PEER + self.actors.len() as u32).contains(&id) {
             match (name, args) {
                 ("getengagetarget", []) => return Ok(Num(-1.)),
-                ("isaicontrolled", []) => return Ok(Num(0.)),
+                ("isaicontrolled", []) => return Ok(Num(1.)),
+                ("aimat", [_, _]) => return Ok(Num(0.)),
                 ("getstepname", []) => {
                     return Ok(Text(
                         if self.ai.idle.contains(&id) {
@@ -214,6 +217,9 @@ impl Native for Host {
                 ("getpathdistance", [pos]) => {
                     let target = super::runtime::position_operand(pos)?;
                     let actor = self.actors[(id - PEER) as usize].state;
+                    if target == actor.center {
+                        return Ok(Num(0.));
+                    }
                     let feet = actor.center - V(0., 0., actor.half.2);
                     let path = self.ai.graph.as_ref().and_then(|g| g.route(feet, target));
                     let mut last = feet;
@@ -264,7 +270,9 @@ impl Native for Host {
             _ if k.starts_with("$objectiveq[") => Ok(Empty),
             _ if k.starts_with("aio") => Ok(Text(k.into())),
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
-            "scoutvehicle"
+            "$aidisablechatresponse" => Ok(Empty),
+            "audioclosest3d"
+            | "scoutvehicle"
             | "assaultvehicle"
             | "mobilebasevehicle"
             | "scoutflyer"
@@ -383,6 +391,20 @@ impl Native for Host {
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
             (Some(id @ ai::FIRST..), key, args) => return self.ai.call(id, key, args),
+            (Some(CLIENT), "isaicontrolled", []) => return Ok(Num(0.)),
+            (None, "addtaggedstring", [value]) => return Ok(value.clone()),
+            (None, "playtargetaudio", [Object(body), Text(clip), Text(description), _])
+                if description.eq_ignore_ascii_case("AudioClosest3d") =>
+            {
+                self.chat.audio.insert(*body, clip.to_ascii_lowercase());
+            }
+            (None, "schedule", [Num(ms), Object(client), Text(command), args @ ..])
+                if (PEER..PEER + self.actors.len() as u32).contains(client) =>
+            {
+                return self
+                    .chat
+                    .schedule(&mut self.timers, *ms, *client, command, args)
+            }
             (None, "game.aichoosegameobjective", [Object(id)])
                 if (PEER..PEER + self.actors.len() as u32).contains(id) =>
             {
@@ -613,15 +635,6 @@ impl Native for Host {
                 "messageclient" | "messageteam" | "messageteamexcept" | "messageall" | "logecho",
                 _,
             )
-            | (
-                Some(GAME),
-                "aiplayertouchenemyflag"
-                | "aiplayertouchownflag"
-                | "aiplayerdroppedflag"
-                | "aiflagcap"
-                | "aiflagreset",
-                _,
-            )
             | (Some(_), "startfade" | "setvelocity", _) => {
                 self.requests.push((id, name.into(), args.to_vec()))
             }
@@ -802,6 +815,8 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
     )?
     .run_with_budget(&mut h, &mut f, &[Object(GAME)], 100_000)?;
     h.loading = false;
+    // Offline practice accepts event responses while tactical chat threads are unavailable.
+    f.global("$AIDisableChat", Num(1.));
     Ok((h, f))
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
@@ -833,9 +848,19 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             ],
         ),
         (
+            "scripts/aichat.cs",
+            vec![
+                "AIRespondToEvent",
+                "AIMessageThreadTemplate",
+                "AIPlayAnimSound",
+                "AIPlay3DSound",
+            ],
+        ),
+        (
             "scripts/aictf.cs",
             vec![
                 "CTFGame::AIInit",
+                "CTFGame::AIflagCap",
                 "CTFGame::AIplayerTouchEnemyFlag",
                 "CTFGame::AIplayerTouchOwnFlag",
                 "CTFGame::AIplayerDroppedFlag",

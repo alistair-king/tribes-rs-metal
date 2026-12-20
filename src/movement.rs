@@ -676,6 +676,10 @@ impl Simulation {
     pub fn bolt_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 2]) {
         self.combat.bolt_audio(V(x, y, z), self.listener_right(yaw))
     }
+    pub fn ctf_voice(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> Option<(&[u8], [f32; 2])> {
+        let right = self.listener_right(yaw);
+        self.ctf.as_mut()?.voice(V(x, y, z), right)
+    }
     pub fn vehicle_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> ([u32; 4], [[f32; 2]; 4]) {
         self.combat
             .vehicle_audio(V(x, y, z), self.listener_right(yaw))

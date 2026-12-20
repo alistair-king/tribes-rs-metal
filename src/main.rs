@@ -121,6 +121,9 @@ struct PlayerFrame {
     charges: u32,
     contacts: u32,
     sensors: [[[f32; 12]; 32]; 3],
+    ctf_voice: *const u8,
+    ctf_voice_len: usize,
+    ctf_mix: [f32; 2],
     hud_sound: *const u8,
     hud_sound_len: usize,
     hud_line: [u8; 256],
@@ -257,6 +260,13 @@ unsafe extern "C" fn move_player(
     (out.remote, out.remote_view) = sim
         .remote_view(seconds, out.look, state.eye)
         .unwrap_or_default();
+    out.ctf_voice = std::ptr::null();
+    out.ctf_voice_len = 0;
+    if let Some((clip, mix)) = sim.ctf_voice(state.eye, yaw) {
+        out.ctf_voice = clip.as_ptr();
+        out.ctf_voice_len = clip.len();
+        out.ctf_mix = mix;
+    }
     let (line, sound) = sim.take_hud_notice();
     // The shared bank owns the selected clip throughout the view loop.
     if let Some(clip) = sound {

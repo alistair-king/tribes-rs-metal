@@ -90,6 +90,9 @@ typedef struct {
     unsigned satchelLinked; float satchel[12]; unsigned mineCount; float mines[32][12];
     unsigned sensorCount[3], ping, charges, contacts;
     float sensors[3][32][12];
+    const unsigned char *ctfVoice;
+    size_t ctfVoiceLen;
+    float ctfMix[2];
     const unsigned char *hudSound;
     size_t hudSoundLen;
     char hudLine[256];
@@ -108,6 +111,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     RoomMixer *room;
     NSImage *images[PlayerImages], *deploymentMarker;
     AVAudioPlayer *messageSound;
+    NSMutableArray<AVAudioPlayer *> *ctfVoices;
     NSBitmapImageRep *objectiveBitmap, *scoreBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
@@ -191,6 +195,8 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
 }
 - (void)silence {
     [messageSound stop];
+    for (AVAudioPlayer *voice in ctfVoices) [voice stop];
+    [ctfVoices removeAllObjects];
     [room setWater:0 stone:0 hall:0];
     [ambientLoop stop];
     ambientLoop=nil;
@@ -361,6 +367,16 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     if (s.sensorCount[1]>status.sensorCount[1]) [self play:PulseDeploy];
     if (s.pickedUpPack) [self play:PackPickup];
     if (s.throwSound) [self play:PackThrow];
+    if (s.ctfVoice && s.ctfVoiceLen) {
+        NSData *clip=[NSData dataWithBytes:s.ctfVoice length:s.ctfVoiceLen];
+        if (!ctfVoices) ctfVoices=[NSMutableArray array];
+        for (AVAudioPlayer *voice in [ctfVoices copy])
+            if (!voice.playing) [ctfVoices removeObject:voice];
+        AVAudioPlayer *ctfVoice=[[AVAudioPlayer alloc] initWithData:clip error:NULL];
+        ctfVoice.volume=0.55f*s.ctfMix[0];
+        ctfVoice.pan=s.ctfMix[1];
+        if ([ctfVoice play]) [ctfVoices addObject:ctfVoice];
+    }
     if (s.hudSound && s.hudSoundLen) {
         NSData *clip=[NSData dataWithBytes:s.hudSound length:s.hudSoundLen];
         messageSound=[[AVAudioPlayer alloc] initWithData:clip error:NULL];

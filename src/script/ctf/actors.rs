@@ -149,6 +149,7 @@ impl Rules {
                         .run(h, f, &[Object(GAME), Object(flag), Empty])?;
                 }
                 self.leave.run(h, f, &[Object(GAME), Object(id)])?;
+                h.chat.cancel(&mut h.timers, id, body);
                 h.timers.cancel_action(Action::CtfBoundary(body));
                 f.take_object(body);
                 h.targets.remove(&body);
@@ -168,6 +169,8 @@ impl Rules {
                 timeout: None,
                 overlap: Vec::new(),
             });
+            f.put(id, "spawnTime", Num(h.timers.now_ms() as f32));
+            f.put(id, "target", Object(BODY + i as u32));
             f.put(id, "player", Object(BODY + i as u32));
             f.put(BODY + i as u32, "client", Object(id));
             f.put(id, "team", Num(actor.team as f32));

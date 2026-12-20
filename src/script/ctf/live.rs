@@ -3,6 +3,7 @@ use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
 struct Scripts {
+    chat: chat::Scripts,
     actors: super::actors::Rules,
     start: Program,
     clock: Program,
@@ -142,6 +143,7 @@ impl Live {
             .map(|data| nav::Graph::read(data, spacing, heights).map(Arc::new))
             .transpose()?;
         let scripts = Arc::new(Scripts {
+            chat: chat::Scripts::new(&defs, files)?,
             actors: super::actors::Rules::new(&defs)?,
             mass,
             friction: number("friction")?,
@@ -210,6 +212,9 @@ impl Live {
     }
     pub(crate) fn power_startup(&self) -> &[crate::station::PowerStartup] {
         &self.initial.0.power
+    }
+    pub fn voice(&mut self, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
+        self.scripts.chat.take(&mut self.host, eye, right)
     }
     pub fn steer(
         &mut self,
@@ -316,6 +321,7 @@ impl Live {
             elapsed -= delay;
             for event in h.timers.advance(delay).collect::<Vec<_>>() {
                 match event {
+                    Action::CtfVoice(slot) => s.chat.run(h, f, slot)?,
                     Action::CtfClock => s.clock.forward(h, f, &[Object(GAME)])?,
                     Action::CtfScores => self.score.refresh(h, f)?,
                     Action::CtfCamp(team) => {
@@ -656,6 +662,42 @@ fn ctf_live() {
     assert_eq!(live.hud.value("flagLocation[2]"), "Local");
     assert_eq!(live.hud.value("teamScore[1]"), "1");
     assert!(notice.line.contains("Diamond Sword"), "{notice:?}");
+    let mut cheering = live.clone();
+    let mut team = Combat::new(Default::default(), sim.settings().clone());
+    assert!(team.range.place_on_team(
+        &world,
+        &team.settings.damage,
+        own + V(4., 0., 8.),
+        V(0., 0., -1.),
+        0,
+        1
+    ));
+    cheering
+        .tick(&team, &world, enemy, V::default(), false, 8)
+        .unwrap();
+    cheering.timers(600).unwrap();
+    cheering
+        .tick(&team, &world, own, V::default(), false, 8)
+        .unwrap();
+    assert!(cheering
+        .fields
+        .global_value("$EventTagTimeArray[EnemyFlagCaptured]")
+        .is_some());
+    let mut removed = cheering.clone();
+    removed
+        .tick(&c, &world, own, V::default(), false, 8)
+        .unwrap();
+    removed.timers(2300).unwrap();
+    assert!(removed.host.chat.audio.is_empty());
+    cheering.timers(750).unwrap();
+    assert!(cheering.host.chat.audio.is_empty());
+    cheering.timers(1500).unwrap();
+    let mut far = cheering.clone();
+    assert!(far.voice(enemy, V(1., 0., 0.)).is_none());
+    let (clip, [gain, pan]) = cheering.voice(own, V(1., 0., 0.)).unwrap();
+    assert_eq!(&clip[20..22], &[1, 0]);
+    assert!(gain > 0. && pan > 0.);
+    assert!(cheering.voice(own, V(1., 0., 0.)).is_none());
     live.toggle_score().unwrap();
     assert!(live.score.open);
     let before = live.score_pixels().unwrap().to_vec();

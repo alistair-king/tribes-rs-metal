@@ -897,7 +897,6 @@ impl StateSound {
         weapon: Weapon,
     ) -> Result<Self, String> {
         let profile = Data(defs, name);
-        let description = Data(defs, profile.symbol("description")?);
         let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
         if (!path.starts_with("audio/fx/weapons/")
             && !path.starts_with("audio/fx/explosions/")
@@ -911,6 +910,16 @@ impl StateSound {
         {
             return Err(format!("unsupported spatial sound {path}"));
         }
+        Self::from_description(defs, profile.symbol("description")?, path, event, weapon)
+    }
+    pub(crate) fn from_description(
+        defs: &Definitions,
+        name: &str,
+        path: String,
+        event: u32,
+        weapon: Weapon,
+    ) -> Result<Self, String> {
+        let description = Data(defs, name);
         let near = description.positive("minDistance")?;
         let far = description.positive("maxDistance")?;
         if near >= far || description.flag("is3D")? == 0 {

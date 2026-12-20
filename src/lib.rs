@@ -140,6 +140,7 @@ impl Inventory {
                                     | "scripts/scorescreen.cs"
                                     | "scripts/controldefaults.cs"
                                     | "scripts/aictf.cs"
+                                    | "scripts/aichat.cs"
                                     | "scripts/aiobjectivebuilder.cs"
                                     | "scripts/aiobjectives.cs"
                                     | "scripts/aiinventory.cs"
@@ -225,6 +226,7 @@ impl Inventory {
                     || (ext == "png" && name.starts_with("textures/skins/"))
                     || ext == "dif"
                     || ext == "nav"
+                    || (name.starts_with("audio/voice/male1/gbl.") && ext == "wav")
                     || (ext == "png"
                         && (name.starts_with("textures/lava/")
                             || name.starts_with("textures/badlands/")

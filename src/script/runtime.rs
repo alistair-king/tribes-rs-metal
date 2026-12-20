@@ -791,16 +791,18 @@ impl Frame<'_, '_> {
                 } => {
                     let selected = self.eval(value)?;
                     let mut branch = default;
-                    for (key, body) in cases {
-                        let label = self.eval(key)?;
-                        let matched = if *strings {
-                            selected.text()?.eq_ignore_ascii_case(&label.text()?)
-                        } else {
-                            selected.comparison_number()? == label.comparison_number()?
-                        };
-                        if matched {
-                            branch = body;
-                            break;
+                    'cases: for (keys, body) in cases {
+                        for key in keys {
+                            let label = self.eval(key)?;
+                            let matched = if *strings {
+                                selected.text()?.eq_ignore_ascii_case(&label.text()?)
+                            } else {
+                                selected.comparison_number()? == label.comparison_number()?
+                            };
+                            if matched {
+                                branch = body;
+                                break 'cases;
+                            }
                         }
                     }
                     match self.run(branch)? {
@@ -1622,8 +1624,8 @@ mod tests {
     fn switches_execute_only_the_matching_case() {
         let code = Program::test(
             r#"(%n,%name){
-            switch$(%name){case "Disc": %n+=1; case "Laser": unknown(); default: %n=0;}
-            switch(%n){case 3:return "ok";default:return "other";}
+            switch$(%name){case "Disc" or "Plasma": %n+=1; case "Laser": unknown(); default: %n=0;}
+            switch(%n){case 5 OR 3:return "ok";default:return "other";}
         }"#,
         );
         let run = |name: &str| {
@@ -1634,6 +1636,7 @@ mod tests {
             )
             .unwrap()
         };
+        assert_eq!(run("PLASMA"), Some(Val::Text("ok".into())));
         assert_eq!(run("disc"), Some(Val::Text("ok".into())));
         assert_eq!(run("x"), Some(Val::Text("other".into())));
     }

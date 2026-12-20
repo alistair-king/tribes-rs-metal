@@ -31,13 +31,20 @@ pub fn playable(data: &[u8]) -> io::Result<Cow<'_, [u8]>> {
     }
     let word = |i| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
     let bytes = word(56) as usize;
-    let samples = word(48) as usize;
-    if bytes > data.len() - 60
-        || !bytes.is_multiple_of(512)
-        || samples > bytes / 512 * 1017
-        || samples > 2_000_000
-        || word(24) != 22050
-    {
+    let declared = word(48) as usize;
+    let tail = bytes % 512;
+    if (1..4).contains(&tail) {
+        return Err(invalid("partial IMA header"));
+    }
+    let available = bytes / 512 * 1017 + (tail * 2).saturating_sub(7);
+    // The stock male1 voice files count every nibble, including block headers,
+    // in fact. Use only the samples present in complete and short final blocks.
+    let samples = if tail > 0 && matches!(declared.checked_sub(2 * bytes), Some(0 | 1)) {
+        available
+    } else {
+        declared
+    };
+    if bytes > data.len() - 60 || samples > available || samples > 2_000_000 || word(24) != 22050 {
         return Err(invalid("invalid IMA length or rate"));
     }
     let mut pcm = b"RIFF".to_vec();
@@ -50,7 +57,10 @@ pub fn playable(data: &[u8]) -> io::Result<Cow<'_, [u8]>> {
     pcm.extend([2, 0, 16, 0]);
     pcm.extend(b"data");
     pcm.extend((2 * samples as u32).to_le_bytes());
-    for block in data[60..60 + bytes].as_chunks::<512>().0 {
+    for block in data[60..60 + bytes].chunks(512) {
+        if pcm.len() >= 44 + 2 * samples {
+            break;
+        }
         let mut sample = i16::from_le_bytes([block[0], block[1]]) as i32;
         let mut index = block[2] as i32;
         if index > 88 {
@@ -99,6 +109,14 @@ mod tests {
         let pcm = playable(&wav).unwrap();
         assert_eq!(&pcm[44..], &[0, 0, 11, 0, 9, 0]);
         assert!(playable(&wav[..571]).is_err());
+        let mut short = wav[..65].to_vec();
+        short[56..60].copy_from_slice(&5u32.to_le_bytes());
+        short[48] = 11;
+        assert_eq!(playable(&short).unwrap(), pcm);
+        short[48] = 12;
+        assert!(playable(&short).is_err());
+        short[56] = 3;
+        assert!(playable(&short).is_err());
         wav[62] = 89;
         assert!(playable(&wav).is_err());
     }
