@@ -2,7 +2,13 @@
 
 ## Current checkpoint
 
-TR2 catch scoring and category timers after 287a85a. The latest build passed 208 portable and 115 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. The offline check runs the supplied CTF package on five missions after f15c0ba. The latest build passed 208 portable and 116 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+
+## Capture the Flag
+
+- Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan and Katabatic.
+- Next connect CTF mission startup, live flag objects, player contact and mounted flag rendering to the viewer. Exercise drops, manual and timed returns, touch cooldowns, stalemates and score limits using the supplied scripts. Keep death and respawn separate from match reset.
+- TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue
 
@@ -56,7 +62,7 @@ TR2 catch scoring and category timers after 287a85a. The latest build passed 208
 - Completed — mission mesh contacts, TR2 goal validation, scoring and reset callbacks. Scoring tests seed the jackpot.
 - Completed — indexed ScriptObject constructor fields, bonus table execution and scripted category registration.
 - Completed — script-driven catch bonuses, jackpot changes, history reset binding and timed client sound requests.
-- Next — present scripted bonus audio and preserve scores across respawn. Multiple liquid blocks remain open.
+- Deferred — present TR2 bonus audio and preserve scores across respawn. Multiple liquid blocks remain open.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, team damage and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

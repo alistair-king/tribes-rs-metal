@@ -2,9 +2,11 @@
 //! independently. Definitions loads a limited set in base-game script order.
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod ctf;
 pub(crate) mod events;
 pub(crate) mod function;
 mod load;
+mod mission;
 mod packages;
 pub(crate) mod runtime;
 pub mod tr2;

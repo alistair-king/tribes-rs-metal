@@ -130,7 +130,8 @@ impl Inventory {
                     return Ok(());
                 }
                 if ext == "dml"
-                    || (ext == "cs" && script::tr2::selected(&name))
+                    || (ext == "cs"
+                        && (script::tr2::selected(&name) || name == "scripts/ctfgame.cs"))
                     || (ext == "bmp" && name.starts_with("textures/"))
                     || (ext == "png"
                         && (name.starts_with("textures/nef5/")

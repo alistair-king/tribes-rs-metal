@@ -666,6 +666,10 @@ fn main() -> io::Result<()> {
             println!("Dismounted at {:?}, remount after {} ms",trace.exit,trace.remount_ms);
             return Ok(());
         }
+        [cmd] if cmd == "check-ctf" => {
+            for line in tribes::script::ctf::check(Path::new(INSTALLER)).map_err(io::Error::other)? {println!("{line}");}
+            return Ok(());
+        }
         [cmd] if cmd == "check-tr2" => {
             let tribes::script::tr2::Check{shots:results,grenade,missions} = tribes::script::tr2::check(Path::new(INSTALLER))
                 .map_err(io::Error::other)?;
@@ -689,7 +693,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))

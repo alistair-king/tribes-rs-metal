@@ -1,0 +1,518 @@
+//! Offline Capture the Flag objective callbacks, isolated from other mode packages.
+use super::{
+    lex,
+    load::body_end,
+    mission::{field, group},
+    runtime::{Fields, Native, Program, Val},
+    Definitions,
+};
+use std::{collections::BTreeMap, path::Path};
+use Val::*;
+const GAME: u32 = 1;
+const ROOT: u32 = 2;
+const DATA: u32 = 3;
+const STAND_DATA: u32 = 4;
+const PLAYER: u32 = 5;
+const CLIENT: u32 = 6;
+const ARMOUR: u32 = 7;
+#[derive(Default, Clone)]
+struct Host {
+    children: BTreeMap<u32, Vec<u32>>,
+    parent: BTreeMap<u32, u32>,
+    blocks: BTreeMap<u32, u32>,
+    transforms: BTreeMap<u32, String>,
+    targets: BTreeMap<u32, BTreeMap<String, Val>>,
+    markers: BTreeMap<u32, String>,
+    next: u32,
+    mounted: bool,
+    dead: bool,
+    image: Option<(String, Val, String)>,
+    hidden: BTreeMap<u32, bool>,
+    threads: BTreeMap<u32, (Val, bool)>,
+    requests: Vec<(Option<u32>, String, Vec<Val>)>,
+    team: u32,
+}
+impl Host {
+    fn alloc(&mut self) -> u32 {
+        self.next += 1;
+        self.next
+    }
+    // The script searches the flag's immediate group. A nearby stand in a
+    // different group is not a sibling.
+    fn collect(
+        &mut self,
+        mut t: &[&str],
+        team: u32,
+        f: &mut Fields,
+        depth: u32,
+    ) -> Result<(), String> {
+        if depth > 64 {
+            return Err("CTF mission group nesting limit".into());
+        }
+        let parent = self.alloc();
+        while let Some(i) = t.iter().position(|w| *w == "new") {
+            t = &t[i..];
+            let class = t.get(1).ok_or("missing mission class")?;
+            let start = t
+                .iter()
+                .position(|w| *w == "{")
+                .ok_or("missing object body")?;
+            let end = start + body_end(&t[start..])?;
+            let body = &t[start + 1..end];
+            t = &t[end + 1..];
+            if class.eq_ignore_ascii_case("SimGroup") {
+                self.collect(body, team, f, depth + 1)?;
+                continue;
+            }
+            let Ok(block) = field(body, "dataBlock") else {
+                continue;
+            };
+            let data = match block.to_ascii_lowercase().as_str() {
+                "flag" if class.eq_ignore_ascii_case("item") => DATA,
+                "exteriorflagstand" => STAND_DATA,
+                _ => continue,
+            };
+            let id = self.alloc();
+            self.parent.insert(id, parent);
+            self.children.entry(parent).or_default().push(id);
+            self.blocks.insert(id, data);
+            f.put(id, "team", Num(team as f32));
+            let pos = field(body, "position")?;
+            let _: [f32; 3] = crate::interior::vector(pos).map_err(|e| e.to_string())?;
+            let [x, y, z, a] =
+                crate::interior::vector(field(body, "rotation")?).map_err(|e| e.to_string())?;
+            self.transforms
+                .insert(id, format!("{pos} {x} {y} {z} {}", a.to_radians()));
+        }
+        Ok(())
+    }
+}
+impl Native for Host {
+    fn lookup(&self, k: &str) -> Result<Val, String> {
+        match k {
+            "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
+            "armor" | "flagimage" | "resetdontscoretimer" | "showstalematetargets" | "eval" => {
+                Ok(Text(k.into()))
+            }
+            "$missionrunning" => Ok(Num(1.)),
+            "$logechoenabled" => Ok(Empty),
+            _ if k.starts_with("$flagreturntimer[") => Ok(Empty),
+            "ctfgame" => Ok(Object(GAME)),
+            _ => Err(format!("unknown CTF identifier {k}")),
+        }
+    }
+    fn field(&self, o: &Val, k: &str) -> Result<Val, String> {
+        match (o, k) {
+            (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
+            (Object(CLIENT), _)
+            | (Object(PLAYER), "holdingflag")
+            | (Object(GAME), "stalemateschedule") => Ok(Empty),
+            (Object(id), "isteamskinned") if self.blocks.contains_key(id) => Ok(Empty),
+            _ => Err(format!("unknown CTF field {o:?}.{k}")),
+        }
+    }
+    fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        if !class.text()?.eq_ignore_ascii_case("MissionMarker")
+            || !fields
+                .get("datablock")
+                .ok_or("missing marker type")?
+                .text()?
+                .eq_ignore_ascii_case("FlagMarker")
+        {
+            return Err("invalid CTF marker".into());
+        }
+        let id = self.alloc();
+        self.markers.insert(
+            id,
+            fields
+                .get("position")
+                .ok_or("missing waypoint position")?
+                .text()?,
+        );
+        Ok(Object(id))
+    }
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        match (id, name, args) {
+            (Some(PLAYER), "getdatablock", []) => return Ok(Object(ARMOUR)),
+            (Some(PLAYER), "ismounted", []) => return Ok(Num(self.mounted as u8 as f32)),
+            (Some(PLAYER), "getstate", []) => {
+                return Ok(Text(if self.dead { "Dead" } else { "Move" }.into()))
+            }
+            (Some(PLAYER), "mountimage", [image, slot, _, skin]) => {
+                self.image = Some((image.text()?, slot.clone(), skin.text()?))
+            }
+            (Some(PLAYER), "unmountimage", [slot])
+                if self.image.as_ref().is_some_and(|i| &i.1 == slot) =>
+            {
+                self.image = None
+            }
+            (None, "gettargetsensorgroup", [Num(id)]) if *id == PLAYER as f32 => {
+                return Ok(Num(self.team as f32))
+            }
+            (Some(id), "setthreaddir", [thread, dir]) => {
+                self.threads.insert(id, (thread.clone(), dir.truth()));
+            }
+            (Some(id), "hide", [hidden]) => {
+                self.hidden.insert(id, hidden.truth());
+            }
+            (Some(id), "settransform", [v]) => {
+                self.transforms.insert(id, v.text()?);
+            }
+            (None, "isobject", [v]) => return Ok(Num(matches!(v, Object(_)) as u8 as f32)),
+            (None, "cancel", [v]) if v.text()?.is_empty() => {}
+            (None | Some(GAME), "schedule", _) => {
+                self.requests.push((id, name.into(), args.to_vec()));
+                return Ok(Num(self.requests.len() as f32));
+            }
+            (
+                None,
+                "messageclient" | "messageteam" | "messageteamexcept" | "messageall" | "logecho"
+                | "cancel",
+                _,
+            )
+            | (
+                Some(GAME),
+                "aiplayertouchenemyflag"
+                | "aiplayertouchownflag"
+                | "aiflagcap"
+                | "aiflagreset"
+                | "recalcteamranks",
+                _,
+            )
+            | (Some(_), "startfade" | "setvelocity", _) => {
+                self.requests.push((id, name.into(), args.to_vec()))
+            }
+            (None, "isdemo", []) => return Ok(Num(0.)),
+            (Some(id), "gettransform", []) => {
+                return Ok(Text(
+                    self.transforms.get(&id).ok_or("missing transform")?.clone(),
+                ))
+            }
+            (Some(id), "getgroup", []) => {
+                return Ok(Object(*self.parent.get(&id).ok_or("missing parent")?))
+            }
+            (Some(id), "getcount", []) => {
+                return Ok(Num(
+                    self.children.get(&id).ok_or("missing group")?.len() as f32
+                ))
+            }
+            (Some(id), "getobject", [Num(i)]) => {
+                return Ok(Object(
+                    *self
+                        .children
+                        .get(&id)
+                        .and_then(|v| v.get(*i as usize))
+                        .ok_or("missing child")?,
+                ))
+            }
+            (Some(id), "getclassname", []) => {
+                return Ok(Text(
+                    if self.blocks.get(&id) == Some(&DATA) {
+                        "Item"
+                    } else {
+                        "StaticShape"
+                    }
+                    .into(),
+                ))
+            }
+            (Some(id), "getdatablock", []) => {
+                return Ok(Object(*self.blocks.get(&id).ok_or("missing block")?))
+            }
+            (Some(DATA), "getname", []) => return Ok(Text("Flag".into())),
+            (Some(STAND_DATA), "getname", []) => return Ok(Text("ExteriorFlagStand".into())),
+            (Some(id), "gettarget", []) => return Ok(Num(id as f32)),
+            (Some(id), "scopewhensensorvisible", [v]) => {
+                self.targets
+                    .entry(id)
+                    .or_default()
+                    .insert(name.into(), v.clone());
+            }
+            (
+                None,
+                "settargetskin"
+                | "settargetname"
+                | "settargetalwaysvismask"
+                | "settargetrendermask"
+                | "settargetsensorgroup",
+                [Num(id), v],
+            ) => {
+                self.targets
+                    .entry(*id as u32)
+                    .or_default()
+                    .insert(name.into(), v.clone());
+            }
+            (None, "gettargetrendermask", [Num(id)]) => {
+                return Ok(self
+                    .targets
+                    .get(&(*id as u32))
+                    .and_then(|m| m.get("settargetrendermask"))
+                    .cloned()
+                    .unwrap_or(Num(0.)))
+            }
+            (None, "missioncleanup.add", [Object(id)]) if self.markers.contains_key(id) => {}
+            (None, "createtarget", [Object(id), label, _, _, _, team, _])
+                if self.markers.contains_key(id) =>
+            {
+                let target = self.targets.entry(*id).or_default();
+                target.insert("settargetname".into(), label.clone());
+                target.insert("settargetsensorgroup".into(), team.clone());
+                return Ok(Num(*id as f32));
+            }
+            _ => return Err(format!("unknown CTF operation {id:?}.{name} {args:?}")),
+        }
+        Ok(Empty)
+    }
+}
+fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
+    let text = String::from_utf8_lossy(bytes);
+    let tokens = lex(&text)?;
+    let teams = group(&tokens, "Teams")?;
+    let mut h = Host {
+        next: 10,
+        ..Default::default()
+    };
+    let mut f = Fields::default();
+    f.put(
+        ROOT,
+        "CTF_scoreLimit",
+        Text(field(&tokens, "CTF_scoreLimit")?.into()),
+    );
+    for key in ["$flagslot", "$activatethread"] {
+        let Some(super::Value::Number(n)) = defs.globals.get(key) else {
+            return Err(format!("missing {key}"));
+        };
+        f.global(key, Num(*n as f32));
+    }
+    f.put(PLAYER, "client", Object(CLIENT));
+    f.put(CLIENT, "player", Object(PLAYER));
+    f.put(CLIENT, "name", Text("Local".into()));
+    f.put(CLIENT, "nameBase", Text("Local".into()));
+    f.put(
+        ROOT,
+        "musicTrack",
+        Text(field(&tokens, "musicTrack")?.into()),
+    );
+    for team in 1..=2 {
+        f.global(&format!("$TeamScore[{team}]"), Num(0.));
+        f.global(&format!("$dontScoreTimer[{team}]"), Num(0.));
+        h.collect(group(teams, &format!("Team{team}"))?, team, &mut f, 0)?;
+    }
+    let objects = [
+        ("Game", GAME, "CTFGame"),
+        ("MissionGroup", ROOT, "SimGroup"),
+    ];
+    Program::objects(defs, "CTFGame::initGameVars", &objects)?.run(
+        &mut h,
+        &mut f,
+        &[Object(GAME)],
+    )?;
+    let init = Program::objects(defs, "Flag::objectiveInit", &objects)?;
+    for (id, block) in h.blocks.clone() {
+        if block == DATA {
+            init.run(&mut h, &mut f, &[Object(DATA), Object(id)])?;
+        }
+    }
+    Ok((h, f))
+}
+fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
+    let mut defs = Definitions::load(files)?;
+    for (file, names) in [
+        ("scripts/item.cs", vec!["Flag::onCollision"]),
+        (
+            "scripts/staticshape.cs",
+            vec![
+                "ExteriorFlagStand::onFlagTaken",
+                "ExteriorFlagStand::onFlagReturn",
+            ],
+        ),
+    ] {
+        let missing: Vec<_> = names
+            .into_iter()
+            .filter(|name| !defs.functions.contains_key(&name.to_ascii_lowercase()))
+            .collect();
+        if !missing.is_empty() {
+            defs.selected_callbacks(&String::from_utf8_lossy(&files[file]), &missing)?;
+        }
+    }
+    for path in ["scripts/defaultgame.cs", "scripts/ctfgame.cs"] {
+        let source =
+            String::from_utf8_lossy(files.get(path).ok_or_else(|| format!("missing {path}"))?);
+        defs.selected_callbacks(
+            &source,
+            if path == "scripts/defaultgame.cs" {
+                &["DefaultGame::activatePackages"]
+            } else {
+                &[]
+            },
+        )?;
+        defs.packages.collect(&source)?;
+    }
+    defs.select_packages("CTFGame", "DefaultGame::activatePackages")?;
+    Ok(defs)
+}
+fn collision(defs: &Definitions) -> Result<Program, String> {
+    Program::objects_with_deferred(
+        defs,
+        "Flag::onCollision",
+        &[
+            ("Game", GAME, "CTFGame"),
+            ("MissionGroup", ROOT, "SimGroup"),
+            ("", STAND_DATA, "ExteriorFlagStand"),
+        ],
+        &[".gameover", ".recalcteamranks"],
+    )
+}
+fn exercise(p: &Program, mut h: Host, mut f: Fields, team: u32) -> Result<f32, String> {
+    h.team = team;
+    f.put(CLIENT, "team", Num(team as f32));
+    let flag = |t| {
+        f.global_value(&format!("$TeamFlag[{t}]"))
+            .cloned()
+            .ok_or("missing team flag")
+    };
+    let own = flag(team)?;
+    let enemy = flag(3 - team)?;
+    let touch = |h: &mut Host, f: &mut Fields, flag: Val| {
+        p.run(h, f, &[Object(DATA), flag, Object(PLAYER)])
+    };
+    h.mounted = true;
+    touch(&mut h, &mut f, enemy.clone())?;
+    if h.image.is_some() {
+        return Err("mounted pickup".into());
+    }
+    h.mounted = false;
+    h.dead = true;
+    touch(&mut h, &mut f, enemy.clone())?;
+    if h.image.is_some() {
+        return Err("dead pickup".into());
+    }
+    h.dead = false;
+    touch(&mut h, &mut f, own.clone())?;
+    if h.image.is_some() {
+        return Err("invalid pickup".into());
+    }
+    touch(&mut h, &mut f, enemy.clone())?;
+    if h.image.is_none() || f.get(PLAYER, "holdingFlag") != Some(&enemy) {
+        return Err("missing pickup".into());
+    }
+    let Object(id) = enemy else {
+        return Err("invalid flag".into());
+    };
+    let stand = if let Some(Object(stand)) = f.get(id, "stand") {
+        Some(*stand)
+    } else {
+        None
+    };
+    if h.hidden.get(&id) != Some(&true)
+        || f.get(id, "carrier") != Some(&Object(PLAYER))
+        || stand.is_some_and(|s| h.threads.get(&s).map(|t| t.1) != Some(false))
+    {
+        return Err("incorrect flag or stand state after pickup".into());
+    }
+    touch(&mut h, &mut f, own)?;
+    if stand.is_some_and(|s| h.threads.get(&s).map(|t| t.1) != Some(true)) {
+        return Err("stand did not reset".into());
+    }
+    if h.image.is_some()
+        || !f.get(id, "isHome").is_some_and(Val::truth)
+        || h.hidden.get(&id) != Some(&false)
+        || f.get(CLIENT, "flagCaps") != Some(&Num(1.))
+    {
+        return Err("capture failed".into());
+    }
+    f.global_value(&format!("$TeamScore[{team}]"))
+        .ok_or("missing team score")?
+        .number()
+}
+pub fn check(path: &Path) -> Result<Vec<String>, String> {
+    let inv = crate::Inventory::load(path).map_err(|e| e.to_string())?;
+    verify(&inv.resources)
+}
+fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
+    let defs = definitions(files)?;
+    let contact = collision(&defs)?;
+    let mut lines = vec![];
+    for name in [
+        "archipelago",
+        "dangerouscrossing_nef",
+        "raindance_nef",
+        "titan",
+        "katabatic",
+    ] {
+        let bytes = files
+            .get(&format!("missions/{name}.mis"))
+            .ok_or_else(|| format!("missing {name}"))?;
+        let (h, f) = setup(&defs, bytes).map_err(|e| format!("{name} {e}"))?;
+        for team in 1..=2 {
+            let Some(Object(id)) = f.global_value(&format!("$TeamFlag[{team}]")) else {
+                return Err(format!("missing {name} flag {team}"));
+            };
+            let Some(Object(marker)) = f.get(*id, "waypoint") else {
+                return Err("missing marker".into());
+            };
+            if h.markers.get(marker) != h.transforms.get(id)
+                || !f.get(*id, "isHome").is_some_and(Val::truth)
+            {
+                return Err("invalid flag home".into());
+            }
+            let score = exercise(&contact, h.clone(), f.clone(), team)
+                .map_err(|e| format!("{name} team {team} {e}"))?;
+            let target = h.targets.get(id).ok_or("missing flag target")?;
+            lines.push(format!(
+                "{name} team {team} {} ({}) at {} stand {} capture score {score}",
+                target
+                    .get("settargetname")
+                    .ok_or("missing team name")?
+                    .text()?,
+                target
+                    .get("settargetskin")
+                    .ok_or("missing team skin")?
+                    .text()?,
+                h.transforms[id],
+                f.get(*id, "stand").is_some_and(Val::truth)
+            ));
+        }
+    }
+    Ok(lines)
+}
+
+#[test]
+#[ignore = "requires local base game installer"]
+fn ctf_scripted_captures() {
+    let mut files = crate::Inventory::load(Path::new(crate::INSTALLER))
+        .unwrap()
+        .resources;
+    let lines = verify(&files).unwrap();
+    assert_eq!(lines.len(), 10);
+    assert!(lines.iter().all(|l| l.ends_with("capture score 101")));
+    assert!(lines
+        .iter()
+        .any(|l| l.starts_with("katabatic team 1 Starwolf (swolf)") && l.contains("stand true")));
+    assert!(lines
+        .iter()
+        .any(|l| l.starts_with("archipelago team 1 Blood Eagle (beagle)")
+            && l.contains("stand false")));
+    let source = files.get_mut("scripts/ctfgame.cs").unwrap();
+    let key = b"SCORE_PER_TEAM_FLAG_CAP";
+    let start = source.windows(key.len()).position(|w| w == key).unwrap();
+    let index = source[start..]
+        .windows(4)
+        .position(|w| w == b"100;")
+        .unwrap();
+    // Edit both demo and retail entries independently so the selected branch matters.
+    source[start + index] = b'2';
+    let second = start + index + 4;
+    let idx = source[second..]
+        .windows(key.len())
+        .position(|w| w == key)
+        .unwrap()
+        + second;
+    let value = source[idx..].windows(4).position(|w| w == b"100;").unwrap() + idx;
+    source[value] = b'3';
+    let defs = definitions(&files).unwrap();
+    let (host, fields) = setup(&defs, &files["missions/archipelago.mis"]).unwrap();
+    assert_eq!(
+        exercise(&collision(&defs).unwrap(), host, fields, 2).unwrap(),
+        301.
+    );
+}

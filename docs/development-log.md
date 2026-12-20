@@ -1710,3 +1710,15 @@ The flag contact program now links the initialized bonus objects, transient Bonu
 The local catch regression measured zero points at rest, three at speed 90 and nine after changing the Tiger entry in memory. The fast catch reached Client.play2D through ServerPlay2D. The viewer still needs to consume these requests. Multi-client assists, precision of the terrain sample and persistence across lives remain unverified.
 
 Formatting, strict Clippy, native syntax, 208 portable tests, 115 installer tests, release build and diff checks passed.
+
+### Capture the Flag objective and capture checks
+
+The user switched priority to Capture the Flag. TR2 bonus scoring was pushed as f15c0ba. The subsequent incomplete audio work is isolated in the local stash named `Paused TR2 bonus audio wiring after f15c0ba`. The user's AGENTS.md edit stays separate.
+
+Run `cargo run -- check-ctf` with the local base installer. The diagnostic activates the supplied CTFGame package through DefaultGame::activatePackages. It runs CTFGame::initGameVars and Flag::objectiveInit for the two teams, with flag transforms and sibling stand membership from the mission hierarchy. It then executes Flag::onCollision, the CTF touch and capture callbacks, recalcScore and flagReset in separate scenarios for each team. Mounted and dead players were rejected. Archipelago and the two other lush maps without sibling stands keep their flags independent of stand animation. Dangerous Crossing and Katabatic ran both stand thread directions.
+
+All ten cases scored 101. An installer regression changed the demo and retail team capture awards independently in memory. The retail result became 301. Katabatic selected Starwolf and Blood Eagle, while the lush missions selected Blood Eagle and Diamond Sword. Katabatic is a headless fixture only.
+
+The diagnostic supplies the local client, initial score and timer state. It records schedule, messaging, AI and ranking requests without dispatching them. It does not yet run the complete mission load, render CTF objectives or dispatch live player contacts. Next connect those paths. The original playerDroppedFlag schedules flagReturnFade, which schedules flagReturn. A manual return uses vectorDist on flag positions and seven-component transforms to calculate the return award. Check that path and the touch cooldown before relying on repeat scoring.
+
+Formatting, strict Clippy, native syntax, 208 portable tests, 116 installer tests, release build and diff checks passed.
