@@ -1694,7 +1694,7 @@ impl Combat {
                 // including travel before a change of medium in this step.
                 if let Some((hit, bounce)) = solid.as_ref().zip(gun.bounce).filter(|(hit, _)| {
                     d.weapon == Weapon::Blaster
-                        && hit.target.is_none()
+                        && hit.seek_target().is_none()
                         && !hit.player
                         && hit.sensor.is_none()
                         && hit.camera.is_none()
@@ -1731,7 +1731,7 @@ impl Combat {
                 let (point, n) = (hit.point, hit.normal);
                 impact_normal = n;
                 // Start the coverage ray on the incoming side of a wall.
-                if hit.target.is_none()
+                if hit.seek_target().is_none()
                     && hit.sensor.is_none()
                     && hit.camera.is_none()
                     && hit.item.is_none()
@@ -1751,7 +1751,7 @@ impl Combat {
                             config,
                             point,
                             n,
-                            hit.target.is_none()
+                            hit.seek_target().is_none()
                                 && hit.sensor.is_none()
                                 && hit.camera.is_none()
                                 && hit.item.is_none()
@@ -1960,6 +1960,9 @@ impl Combat {
         if let Some(&(_, center, _)) = world.generators.iter().find(|g| g.0 == hit.generator) {
             self.generators
                 .receive(&self.settings, hit.generator, center, bullet, self.time_ms);
+        }
+        if let Some(index) = hit.vehicle {
+            self.hit_vehicle(index, bullet);
         }
         if let Some(index) = hit.target {
             self.range

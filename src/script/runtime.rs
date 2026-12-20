@@ -291,10 +291,19 @@ impl Program {
         if native == "turretdata" {
             chain.push("staticshapedata".into());
         }
-        if matches!(
+        let vehicle = matches!(
             native.as_str(),
-            "staticshapedata" | "playerdata" | "turretdata"
-        ) {
+            "flyingvehicledata" | "wheeledvehicledata" | "hovervehicledata"
+        );
+        if vehicle {
+            chain.push("vehicledata".into());
+        }
+        if vehicle
+            || matches!(
+                native.as_str(),
+                "staticshapedata" | "playerdata" | "turretdata"
+            )
+        {
             chain.push("shapebasedata".into());
             chain.push("gamebasedata".into());
         }
@@ -1046,6 +1055,21 @@ mod tests {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+        );
+    }
+
+    #[test]
+    fn vehicle_overrides_reach_vehicle_and_shape_base_callbacks() {
+        let mut defs = Definitions::default();
+        defs.survey
+            .add("test", b"datablock WheeledVehicleData(Truck){};")
+            .unwrap();
+        defs.callbacks("function Truck::run(%data){return Parent::run(%data)+1;} function VehicleData::run(%data){return %data.protect()*2;} function ShapeBaseData::protect(%data){return 3;}").unwrap();
+        let code = Program::datablock(&defs, 7, "Truck", "run").unwrap();
+        assert_eq!(
+            code.run(&mut (), &mut Fields::default(), &[Val::Object(7)])
+                .unwrap(),
+            Some(Val::Num(7.))
         );
     }
 

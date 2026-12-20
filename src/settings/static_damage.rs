@@ -66,6 +66,7 @@ struct Frame {
     state: State,
     center: V,
     team: Option<u32>,
+    source_team: f32,
     time: u32,
     maximum: f32,
     explosion: f32,
@@ -82,6 +83,20 @@ impl Native for Frame {
         match (id, name, args) {
             (None, "getsimtime", []) => return Ok(Num(self.time as f32)),
             (None, "isobject", [v]) => return Ok(Num(u8::from(matches!(v, Object(_))) as f32)),
+            (Some(SOURCE), "getownerclient", []) if self.source_team == 0. => return Ok(Empty),
+            (Some(SOURCE), "getownerclient", []) => return Ok(Object(CLIENT)),
+            (Some(SOURCE), "getclassname", []) if self.source_team == 0. => {
+                return Ok(Text("StaticShape".into()))
+            }
+            (Some(SOURCE), "gettarget", []) => return Ok(Num(SOURCE as f32)),
+            (None, "gettargetsensorgroup", [Num(id)]) if *id == SOURCE as f32 => {
+                return Ok(Num(self.source_team))
+            }
+            (Some(CLIENT), "getsensorgroup", []) => return Ok(Num(self.source_team)),
+            (Some(OBJECT), "getmountnodeobject", [Num(_)]) => return Ok(Num(0.)),
+            (None, "gettargetsensorgroup", [Num(_)]) => {
+                return Ok(Num(self.team.map_or(-1., |t| t as f32)))
+            }
             (Some(SOURCE), "getdatablock", []) => return Ok(Object(SOURCE_DATA)),
             (Some(OBJECT), "getdatablock", []) => return Ok(Object(DATA)),
             (Some(OBJECT), "gettarget", []) => {
@@ -230,6 +245,7 @@ impl Rules {
             state,
             center,
             team,
+            source_team: 0.,
             time,
             maximum: fields
                 .get(DATA, "maxdamage")
@@ -254,6 +270,8 @@ impl Rules {
                 } else {
                     1.
                 };
+                host.source_team = source_team;
+                fields.put(OBJECT, "respawnTime", Empty);
                 fields.put(
                     SOURCE,
                     "client",
@@ -262,13 +280,17 @@ impl Rules {
                 fields.put(SOURCE, "team", Num(source_team));
                 fields.put(CLIENT, "team", Num(source_team));
                 fields.put(SOURCE_DATA, "catagory", Empty);
-                self.damage.run(
+                self.damage.forward(
                     &mut host,
                     &mut fields,
                     &[
                         Object(DATA),
                         Object(OBJECT),
-                        Object(SOURCE),
+                        if hit.slot == super::shield::LAVA {
+                            Num(0.)
+                        } else {
+                            Object(SOURCE)
+                        },
                         Vector(hit.point),
                         Num(hit.amount),
                         Num(kind),

@@ -1,6 +1,6 @@
 //! Run projectiles.cs against a snapshot. A failed search or callback must
 //! never apply only the first few targets' damage or impulses.
-use super::{Combat, Weapon};
+use super::{vehicle::Class, Combat, Weapon};
 use crate::settings::Blast;
 use crate::{
     collision::{World, PLAYER_MASK, STATIC, UP, V},
@@ -22,8 +22,14 @@ const MINE: u32 = 0x1004;
 const CAMERA: u32 = 0x1003;
 const GENERATOR: u32 = 0x1001;
 const ABSENT_OWNER: u32 = 0x1002;
+const FLYING: u32 = 0x1006;
+const HOVER: u32 = 0x1007;
+const WHEELED: u32 = 0x1008;
 const RECEIVERS: &[(&str, u32, &str)] = &[
     ("", ARMOR, "Armor"),
+    ("", FLYING, "GameBaseData"),
+    ("", HOVER, "GameBaseData"),
+    ("", WHEELED, "GameBaseData"),
     ("", SATCHEL, "GameBaseData"),
     ("", MINE, "GameBaseData"),
     ("", CAMERA, "GameBaseData"),
@@ -107,6 +113,7 @@ pub(crate) fn load(defs: &Definitions) -> Result<Program, String> {
 enum Target {
     Player,
     Practice(usize),
+    Vehicle(usize, Class),
     Sensor(usize, usize),
     Camera(usize),
     Item(DamageableItem),
@@ -117,6 +124,9 @@ impl Target {
         match self {
             Self::Item(DamageableItem::Mine(_)) => MINE,
             Self::Item(DamageableItem::Satchel) => SATCHEL,
+            Self::Vehicle(_, Class::Flying) => FLYING,
+            Self::Vehicle(_, Class::Hover) => HOVER,
+            Self::Vehicle(_, Class::Wheeled) => WHEELED,
             Self::Camera(_) => CAMERA,
             Self::Sensor(..) => SENSOR,
             Self::Generator(..) => GENERATOR,
@@ -126,6 +136,7 @@ impl Target {
     fn mask(self) -> u32 {
         match self {
             Self::Item(_) => crate::collision::ITEM_MASK | crate::collision::DAMAGEABLE_ITEM_MASK,
+            Self::Vehicle(..) => crate::collision::VEHICLE_MASK,
             Self::Camera(_) => crate::collision::TURRET_MASK,
             Self::Sensor(..) | Self::Generator(..) => STATIC,
             _ => PLAYER_MASK,
@@ -250,6 +261,9 @@ impl Native for Scene<'_> {
             | (Val::Object(SENSOR | GENERATOR | CAMERA | MINE | SATCHEL), "shouldapplyimpulse") => {
                 Ok(Val::Empty)
             }
+            (Val::Object(FLYING | HOVER | WHEELED), "classname" | "shouldapplyimpulse") => {
+                Ok(Val::Empty)
+            }
             (Val::Object(ARMOR), "classname") => Ok(Val::Text("Armor".into())),
             (Val::Object(SATCHEL), "classname") => Ok(Val::Empty),
             (Val::Object(MINE), "classname") => Ok(Val::Text("Weapon".into())),
@@ -298,6 +312,11 @@ impl Native for Scene<'_> {
                     .cast_masked(start, delta * 0.999, self.ignore, *mask as u32)
                     .is_none();
                 return Ok(Val::Num(u8::from(visible) as f32));
+            }
+            (Some(FLYING), "getclassname", []) => return Ok(Val::Text("FlyingVehicleData".into())),
+            (Some(HOVER), "getclassname", []) => return Ok(Val::Text("HoverVehicleData".into())),
+            (Some(WHEELED), "getclassname", []) => {
+                return Ok(Val::Text("WheeledVehicleData".into()))
             }
             (Some(ARMOR), "getclassname", []) => return Ok(Val::Text("PlayerData".into())),
             (Some(MINE | SATCHEL), "getclassname", []) => return Ok(Val::Text("ItemData".into())),
@@ -401,6 +420,14 @@ impl Combat {
     }
     fn populate(&self, scene: &mut Scene<'_>, eye: V, local_shot: bool) {
         let point = scene.origin;
+        for (i, v) in self.tracking.vehicles.iter().enumerate() {
+            scene.add(
+                Target::Vehicle(i, v.class),
+                v.center,
+                v.local(v.center - point),
+                v.half,
+            );
+        }
         for (i, center, half) in self.item_boxes() {
             scene.add(Target::Item(i), center, center - point, half);
         }
@@ -626,6 +653,9 @@ impl Combat {
         };
         for effect in effects {
             match effect {
+                Effect::Damage(Target::Vehicle(i, _), amount, v) => {
+                    self.hit_vehicle(i, hit(amount, v))
+                }
                 Effect::Damage(Target::Item(i), amount, v) => self.hit_item(i, hit(amount, v)),
                 Effect::Damage(Target::Camera(i), amount, v) => self.grenades.cameras[i]
                     .body

@@ -1358,3 +1358,11 @@ The server exec subset now includes the six vehicle definitions and their common
 The mission exposed tilted interior instances and a non-spatial outdoor wind emitter. DIF geometry and room planes use the same axis-angle rotation as DTS placements. IslandWater02 uses the repeat from SolsDescent where Alcatraz omits it. The viewer decoded the mission through 93,615 triangles and 107 textures before stopping at Metal device creation in the sandbox. Rendering and sound still need desktop review.
 
 Passed formatting, strict Clippy, native syntax, 179 portable and 92 installer tests, release build and diff check. Next route damage through VehicleData and ShapeBaseData.
+
+### Vehicle damage callbacks — 20 December 2026
+
+The interpreter follows flying, hover and wheeled datablocks through VehicleData, ShapeBaseData and GameBaseData. The damage host forwards optional arguments, routes contacts, liquid damage and radius search results to vehicle scripts and executes onDamage after a hull change. The overrides query empty mount points before calling Parent. Vehicles entering the Destroyed state lose seeker eligibility.
+
+On Alcatraz the stock missile impact used 200 of the mobile base's initial 600 energy with zero hull damage. An in-memory edit of energyPerDamagePoint from 125 to 50 left 520 energy after 0.8 missile damage. All six vehicle definitions reached Destroyed on lethal damage with depleted shields. The mission test also exercises lava damage. This checkpoint covers damage state only. Shield flashes, wreck appearance, respawn, moving vehicles, passengers, mounted turrets and projectile identity across separate contacts remain open.
+
+Passed formatting, strict Clippy, native syntax, 180 portable and 92 installer tests, release build and diff check. Next execute vehicle onAdd for target registration, initial energy and recharge.

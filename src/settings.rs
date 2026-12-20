@@ -924,11 +924,17 @@ impl StationFx {
 pub(crate) struct VehicleModel {
     pub file: String,
     pub class: crate::combat::vehicle::Class,
+    pub rules: std::sync::Arc<static_damage::Rules>,
+    pub energy: f32,
     pub center: crate::collision::V,
     pub half: crate::collision::V,
 }
 impl VehicleModel {
-    fn read_all(defs: &Definitions, inv: &Inventory) -> Result<BTreeMap<String, Self>, String> {
+    fn read_all(
+        defs: &Definitions,
+        inv: &Inventory,
+        kinds: &[f64],
+    ) -> Result<BTreeMap<String, Self>, String> {
         use crate::combat::vehicle::Class;
         let mut out = BTreeMap::new();
         for (name, blocks) in &defs.survey.blocks {
@@ -948,6 +954,12 @@ impl VehicleModel {
                 name.clone(),
                 Self {
                     file,
+                    rules: static_damage::Rules::read(
+                        &Data(defs, name),
+                        kinds,
+                        kinds[shield::EXPLOSION] as f32,
+                    )?,
+                    energy: Data(defs, name).positive("maxEnergy")?,
                     class,
                     center,
                     half,
@@ -2089,7 +2101,7 @@ impl Settings {
         };
         Ok(Self {
             flare_voice,
-            vehicles: VehicleModel::read_all(defs, inv)?.into(),
+            vehicles: VehicleModel::read_all(defs, inv, &kinds)?.into(),
             vehicle_liquid: Some(
                 crate::combat::liquid::vehicle::VehicleScripts::load(defs)?.into(),
             ),
@@ -3050,6 +3062,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "terrainScanAhead              = 0;",
     );
     change(
+        "vehicles/vehicle_mpb",
+        "energyPerDamagePoint = 125;",
+        "energyPerDamagePoint = 50;",
+    );
+    change(
         "vehicles/vehicle",
         "%obj.setHeat(0.0);",
         "%obj.setHeat(0.9);",
@@ -3144,6 +3161,30 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     "#,
         );
     let settings = Settings::from_scripts(&inv, &files).unwrap();
+    let mpb = &settings.vehicles["mobilebasevehicle"];
+    let state = static_damage::State {
+        energy: mpb.energy,
+        ..Default::default()
+    };
+    let hit = crate::combat::Hit {
+        slot: Weapon::Missile as usize,
+        owner: None,
+        amount: 0.8,
+        point: V::default(),
+        momentum: V::default(),
+    };
+    let impact = mpb
+        .rules
+        .update(
+            state,
+            V::default(),
+            None,
+            static_damage::Change::Hit(hit),
+            0,
+        )
+        .unwrap();
+    assert_eq!(impact.energy, 520.);
+    assert_eq!(impact.damage, 0.);
     // Exercise the edited projectile initializer and collision callback together.
     let mut sniper = Combat::new(Default::default(), settings.clone());
     sniper.queued_loadout = 1;

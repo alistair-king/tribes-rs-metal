@@ -1,12 +1,20 @@
 //! Stationary mission vehicles. Use the authored rotation and DTS bounds
 //! for projectile contacts, independently of the render mesh.
 use super::{vehicle::Vehicle, Combat, UP, V};
-use crate::{shape::rotate, Terrain};
+use crate::{
+    settings::static_damage::{Change, Condition, Rules, State},
+    shape::rotate,
+    Terrain,
+};
+use std::sync::Arc;
 
 pub(super) struct Body {
     pub center: V,
     pub state: Vehicle,
-    half: V,
+    pub half: V,
+    pub class: super::vehicle::Class,
+    damage: State,
+    rules: Arc<Rules>,
     rotation: [f32; 4],
 }
 
@@ -15,7 +23,17 @@ fn rotated(q: [f32; 4], V(x, y, z): V) -> V {
     V(x, y, z)
 }
 impl Body {
-    fn local(&self, v: V) -> V {
+    pub fn hit(&mut self, hit: super::Hit, time: u32) -> Result<(), String> {
+        if self.damage.condition != Condition::Destroyed && hit.amount > 0. {
+            self.damage =
+                self.rules
+                    .update(self.damage, self.center, None, Change::Hit(hit), time)?;
+            self.state
+                .set_destroyed(self.damage.condition == Condition::Destroyed);
+        }
+        Ok(())
+    }
+    pub fn local(&self, v: V) -> V {
         let [x, y, z, w] = self.rotation;
         rotated([-x, -y, -z, w], v)
     }
@@ -47,10 +65,22 @@ impl Combat {
                     // Provisional dry spawn, matching the script's water exit.
                     state: Vehicle::new(model.class, 1.).ok()?,
                     half: model.half,
+                    class: model.class,
+                    damage: State {
+                        energy: model.energy,
+                        ..Default::default()
+                    },
+                    rules: model.rules.clone(),
                     rotation: s.rotation,
                 })
             })
             .collect();
+    }
+    pub(super) fn hit_vehicle(&mut self, index: usize, hit: super::Hit) {
+        if let Err(e) = self.tracking.vehicles[index].hit(hit, self.time_ms) {
+            self.callback_error = true;
+            eprintln!("Vehicle damage callback failed {e}");
+        }
     }
     pub(super) fn step_vehicles(&mut self, elapsed: u32) -> Result<(), String> {
         for body in &mut self.tracking.vehicles {
@@ -60,8 +90,26 @@ impl Combat {
             let hits = body
                 .state
                 .step(&self.settings, self.water.kind, coverage, elapsed)?;
-            if !hits.is_empty() {
-                return Err("vehicle liquid damage requires a damage receiver".into());
+            for hit in hits {
+                let slot = self
+                    .settings
+                    .damage
+                    .armour
+                    .kinds
+                    .iter()
+                    .position(|k| *k == hit.kind)
+                    .ok_or("unknown vehicle liquid damage type")?;
+                let [x, y, z] = hit.point;
+                body.hit(
+                    super::Hit {
+                        slot,
+                        point: V(x, y, z),
+                        owner: None,
+                        amount: hit.amount,
+                        momentum: V::default(),
+                    },
+                    self.time_ms,
+                )?;
             }
         }
         Ok(())
@@ -84,6 +132,9 @@ mod tests {
             half: V(3., 1., 0.5),
             rotation: crate::shape::mission_rotation("1 0 0 90").unwrap(),
             state: Vehicle::new(Class::Flying, 1.).unwrap(),
+            class: Class::Flying,
+            rules: Rules::fixture(false),
+            damage: State::default(),
         };
         let (t, n) = body.intersect(UP, V(0., 20., 0.)).unwrap();
         assert!((t - 0.475).abs() < 1e-5);
@@ -131,6 +182,7 @@ mod tests {
         assert_eq!(c.tracking.vehicles[0].state.heat(), 0.);
         assert_eq!(c.tracking.vehicles[1].state.heat(), 1.);
         assert_eq!(c.tracking.locked, Some(Lock::Object(target)));
+        let initial = c.tracking.vehicles[1].damage.energy;
         c.input(true);
         c.tick(0.008, &world, eye, &mut V::default(), aim);
         c.input(false);
@@ -139,6 +191,12 @@ mod tests {
             c.tick(0.008, &world, eye, &mut V::default(), aim);
         }
         assert!(c.shots[0].is_none());
+        println!(
+            "Initial {initial}, impact {:?}",
+            c.tracking.vehicles[1].damage
+        );
+        assert!((c.tracking.vehicles[1].damage.energy - 400.).abs() < 0.001);
+        assert_eq!(c.tracking.vehicles[1].damage.damage, 0.);
         c.water.z = center.2 + 1.;
         c.tick(0.008, &world, eye, &mut V::default(), aim);
         assert_eq!(c.tracking.vehicles[1].state.heat(), 0.);
@@ -148,6 +206,33 @@ mod tests {
             c.tick(0.008, &world, eye, &mut V::default(), aim);
         }
         assert_eq!(c.tracking.locked, Some(Lock::Object(target)));
+        let hit = super::super::Hit {
+            slot: Weapon::Missile as usize,
+            owner: None,
+            amount: 20.,
+            point: center,
+            momentum: V::default(),
+        };
+        for (name, model) in c.settings.vehicles.iter() {
+            let result = model
+                .rules
+                .update(State::default(), center, None, Change::Hit(hit), 0)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(result.condition, Condition::Destroyed, "{name}");
+        }
+        let prior = c.tracking.vehicles[1].damage.energy;
+        c.water.kind = crate::LiquidType::Lava;
+        c.water.z = center.2 + 1.;
+        c.step_vehicles(8).unwrap();
+        assert!(c.tracking.vehicles[1].damage.energy < prior);
+        c.water = water;
+        c.hit_vehicle(1, hit);
+        c.tick(0.008, &world, eye, &mut V::default(), aim);
+        assert_eq!(c.tracking.locked, None);
+        assert_eq!(
+            c.tracking.vehicles[1].damage.condition,
+            Condition::Destroyed
+        );
         assert!(!c.callback_error);
     }
 }
