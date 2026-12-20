@@ -50,7 +50,13 @@ pub(crate) struct Live {
     fields: Fields,
 }
 impl Live {
-    pub fn new(inv: &crate::Inventory, bytes: &[u8], terrain: &str) -> Result<Self, String> {
+    pub fn new(
+        inv: &crate::Inventory,
+        bytes: &[u8],
+        terrain: &str,
+        spacing: f32,
+        heights: &[f32],
+    ) -> Result<Self, String> {
         let files = &inv.resources;
         let defs = definitions(files)?;
         let (mut host, mut fields) = setup(&defs, bytes)?;
@@ -133,7 +139,7 @@ impl Live {
                 "terrains/{}.nav",
                 terrain.trim_end_matches(".ter")
             ))
-            .map(|data| nav::Graph::read(data).map(Arc::new))
+            .map(|data| nav::Graph::read(data, spacing, heights).map(Arc::new))
             .transpose()?;
         let scripts = Arc::new(Scripts {
             actors: super::actors::Rules::new(&defs)?,

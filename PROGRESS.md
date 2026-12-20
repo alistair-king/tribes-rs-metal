@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Katabatic indoor routing follows runner movement in 1fafcbc. The latest build passed 214 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Outdoor routes follow Katabatic interior routing in 779682d. The latest build passed 215 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -21,7 +21,8 @@ Capture the Flag is the current priority. Katabatic indoor routing follows runne
 - Completed — AIChooseObjective handles runner assignment, equipment checks, priority and task replacement.
 - Completed — M now includes CTF motion after Run on CTF maps. Scripted movement aims directly at the flag or waits when instructed.
 - Completed — Katabatic runners use the supplied interior navigation graph and take both flags in separate collision tests.
-- Next — outdoor route finding and transfers between terrain and buildings. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
+- Completed — outdoor A* uses the Katabatic grid and terrain slope, verified on a 96-metre detour.
+- Next — transfers between terrain and buildings. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

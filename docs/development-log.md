@@ -1844,3 +1844,11 @@ The installer regression starts runners on opposite sides at nodes 1759 and 675,
 The later grid contains 188 by 176 cells, offsets 16 and 40 and a byte of adjacency per cell. The eight bits observed in order are (-1,-1), (0,-1), (-1,0), (1,-1), (-1,1), (1,0), (0,1), (1,1). All reciprocal links matched. The subsequent 2155 quadtree records cover 32758 cells, exactly excluding the 330 with no links. The 18392 six-byte records then reference indices up to 4461, consistent with 2155 outdoor and 2307 indoor nodes. Traversal annotations are unresolved.
 
 Formatting, strict Clippy, native syntax, 214 portable tests, 120 installer tests, release build and diff checks passed.
+
+### Terrain routes on the supplied Katabatic grid
+
+The version 8 reader validates grid dimensions, edge bounds and reverse links. A* uses eight directions and the mission terrain spacing. Vertex heights come from the same terrain data as collision. Walk costs penalise vertices touching a triangle steeper than the current practice controller can traverse. Costs are an offline approximation. The first candidate test started on an unplaceable cliff and a subsequent route stopped immediately with unweighted adjacency. With the slope cost the runner travels from (-96, 0) to (-96, 96), detours in X and arrives within 0.3 metres under live terrain and building collision. The two indoor cases still run separately.
+
+A synthetic six-cell grid checks a detour, blocked cells, missing reverse edges, out-of-bounds links and truncation. A blocked endpoint can still prevent a grid route. Next connect outdoor regions and indoor nodes using the additional navigation records and actual clearance checks.
+
+Formatting, strict Clippy, native syntax, 215 portable tests, 120 installer tests, release build and diff checks passed.

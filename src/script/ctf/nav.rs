@@ -1,5 +1,6 @@
 //! Interior connectivity from the prefix of supplied version 8 terrain navigation files.
-//! The outdoor grid and traversal attributes following this section remain unparsed.
+//! Interior portals and terrain adjacency are independent until bridge traversal is available.
+mod grid;
 use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -39,9 +40,10 @@ struct Node {
 }
 pub(super) struct Graph {
     nodes: Vec<Node>,
+    grid: grid::Grid,
 }
 impl Graph {
-    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+    pub fn read(bytes: &[u8], spacing: f32, heights: &[f32]) -> Result<Self, String> {
         let mut input = Input(bytes);
         if input.word()? != 8 {
             return Err("unknown navigation version".into());
@@ -74,7 +76,10 @@ impl Graph {
             nodes[a].links.push((b, portal));
             nodes[b].links.push((a, portal));
         }
-        Ok(Self { nodes })
+        Ok(Self {
+            nodes,
+            grid: grid::Grid::read(&mut input, count, spacing, heights)?,
+        })
     }
     fn nearest(&self, p: V) -> Option<usize> {
         self.nodes
@@ -90,6 +95,10 @@ impl Graph {
     }
     // Costs are nonnegative and finite, so their IEEE bit ordering is monotonic.
     pub fn route(&self, from: V, to: V) -> Option<Vec<V>> {
+        self.interior(from, to)
+            .or_else(|| self.grid.route(from, to))
+    }
+    fn interior(&self, from: V, to: V) -> Option<Vec<V>> {
         let start = self.nearest(from)?;
         let end = self.nearest(to)?;
         let mut dist = vec![f32::INFINITY; self.nodes.len()];
@@ -169,23 +178,24 @@ mod tests {
     fn truncated_and_invalid_graphs() {
         let mut bytes = vec![0; 36];
         bytes[0] = 8;
-        assert!(Graph::read(&bytes).is_err());
+        assert!(Graph::read(&bytes, 8., &[]).is_err());
         bytes[32] = 1;
         bytes.resize(100, 0);
-        assert!(Graph::read(&bytes).is_err());
+        assert!(Graph::read(&bytes, 8., &[]).is_err());
         bytes[96] = 1;
         bytes.resize(120, 0);
         bytes[44] = 1;
-        assert!(Graph::read(&bytes).is_err());
+        assert!(Graph::read(&bytes, 8., &[]).is_err());
         bytes[44] = 0;
         bytes[108..112].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(Graph::read(&bytes).is_err());
+        assert!(Graph::read(&bytes, 8., &[]).is_err());
     }
     #[ignore = "requires local installer"]
     #[test]
     fn ctf_nav() {
         let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
-        let g = Graph::read(&inv.resources["terrains/katabatic.nav"]).unwrap();
+        let t = inv.terrain("katabatic").unwrap();
+        let g = Graph::read(&inv.resources["terrains/katabatic.nav"], 8., &t.heights).unwrap();
         assert_eq!(g.nodes.len(), 2307);
         assert_eq!(g.nodes.iter().map(|n| n.links.len()).sum::<usize>(), 5184);
         let a = V(323.373, -173.553, 96.6452);
@@ -195,10 +205,38 @@ mod tests {
         let path = g.route(start, a).unwrap();
         assert!(path.len() > 2);
         assert_eq!(path.last(), Some(&a));
-        let t = inv.terrain("katabatic").unwrap();
+
         let mut mesh = inv.interiors(&t.instances).unwrap();
         inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
         let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+        let ground = |x| world.cast(V(-96., x, 400.), V(0., 0., -500.)).unwrap();
+        let begin = ground(0.);
+        let finish = ground(96.);
+        let path = g.route(begin, finish).unwrap();
+        assert!(path.iter().any(|p| p.0 != -96.), "{path:?}");
+        let mut route = Route::default();
+        let mut range = crate::targets::Range::default();
+        assert!(range.place(
+            &world,
+            &settings.damage,
+            begin + V(0., 0., 5.),
+            V(0., 0., -1.),
+            0
+        ));
+        for _ in 0..3 {
+            range.cycle_practice(true);
+        }
+        for _ in 0..1900 {
+            let actor = range.roster().next().unwrap();
+            let point = route.steer(&g, actor, (finish, 0.25));
+            range.follow_goals(|_| Some(point));
+            range.tick(&world, 0.008);
+        }
+        let end = range.roster().next().unwrap().center;
+        assert!(
+            (end.0 - finish.0).hypot(end.1 - finish.1) < 0.3,
+            "{begin:?} to {finish:?} ended {end:?} path {path:?}"
+        );
         for (start, team, home) in [(start, 2, b), (g.nodes[675].center, 1, a)] {
             let mut live = t.ctf.clone().unwrap();
             let mut c = crate::combat::Combat::new(Default::default(), settings.clone());

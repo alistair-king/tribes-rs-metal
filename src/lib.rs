@@ -317,7 +317,7 @@ impl Inventory {
         if !matches!(data.first(), Some(2 | 3)) || data.len() < 1 + 65536 * 3 {
             return Err(invalid("unsupported or truncated terrain"));
         }
-        let heights = data[1..131073]
+        let heights: Vec<f32> = data[1..131073]
             .as_chunks::<2>()
             .0
             .iter()
@@ -356,7 +356,10 @@ impl Inventory {
         }
         // Map-specific overlooks also give P a dry surface for placement.
         let ctf = if script::ctf::is_mission(mission) {
-            Some(script::ctf::Live::new(self, mission, &file).map_err(|e| invalid(&e))?)
+            Some(
+                script::ctf::Live::new(self, mission, &file, spacing, &heights)
+                    .map_err(|e| invalid(&e))?,
+            )
         } else {
             None
         };
