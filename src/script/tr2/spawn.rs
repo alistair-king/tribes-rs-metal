@@ -4,6 +4,7 @@ use super::{BTreeMap, Definitions};
 use crate::script::events::{Action, Events};
 use crate::script::runtime::{Fields, Native, Program, Val};
 use Val::*;
+pub(super) mod flag;
 const ARMOUR: u32 = 5;
 const GAME: u32 = 1;
 const PLAYER: u32 = 2;
@@ -58,6 +59,7 @@ pub(super) fn link(
     )?;
     defs.table_assignments(&source("scripts/serverdefaults.cs")?, "__tr2server", |k| {
         k.eq_ignore_ascii_case("$Host::TournamentMode")
+            || k.eq_ignore_ascii_case("$Host::UseCustomSkins")
     })?;
     let roles = source("scripts/tr2roles.cs")?;
     defs.selected_callbacks(
@@ -82,6 +84,13 @@ pub(super) fn link(
                     | "$tr2::maximumjackpot"
                     | "$tr2::corpsetimeoutvalue"
                     | "$tr2::neutralcolor"
+                    | "$tr2::practicemode"
+                    | "$tr2::hotpotatotime"
+                    | "$tr2::timeslice"
+                    | "$tr2::pointspertimeslice"
+                    | "$damagetype::hotpotato"
+                    | "$tr2::goalieinvincibilitytime"
+                    | "$tr2::selfpasstimeout"
             )
     })?;
     defs.table_assignments(&roles, "__tr2roles", |k| {
@@ -92,6 +101,7 @@ pub(super) fn link(
 
 #[derive(Clone, Default)]
 pub(super) struct Inventory {
+    flag: flag::Binding,
     pub items: BTreeMap<String, u32>,
     pub mounted: Option<String>,
     hud: Vec<(String, Vec<Val>)>,
@@ -158,6 +168,15 @@ impl Native for Inventory {
             || key.starts_with("$tr2::audioslot[")
             || key.starts_with("$flagreturntimer[")
             || key == "$tr2::rolearmor[]"
+            || matches!(
+                key,
+                "$logechoenabled"
+                    | "$host::usecustomskins"
+                    | "$teamname[0]"
+                    | "$updateflagthread"
+                    | "$teamskin[0]"
+            )
+            || key.starts_with("$teamscorepossession[")
             || key.starts_with("$teamrank[")
         {
             return Ok(Empty);
@@ -170,6 +189,8 @@ impl Native for Inventory {
     }
     fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
         match (obj, key) {
+            (Object(PLAYER), "position") => Ok(Vector(self.position)),
+            (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
             (Object(ARMOUR), "maxdamage") => Ok(Num(self.profiles[&self.armour].0)),
             (Object(ARMOUR), "maxenergy") => Ok(Num(self.profiles[&self.armour].1)),
             (Object(CLIENT), k) if k.starts_with("rolechangeticks[") || k == "currentrole" => {
@@ -179,13 +200,18 @@ impl Native for Inventory {
             (Object(PLAYER), "delayrolechangetime") => Ok(Empty),
             (Object(IMAGE), "item") => Ok(self.mounted.clone().map_or(Empty, Text)),
             (Object(CLIENT), "respawntimer" | "extraroleitems") => Ok(Empty),
-            _ => Err(format!("unknown spawn field {obj:?}.{key}")),
+            _ => self.flag.field(obj, key),
         }
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
             (None, "observerqueue.getcount", []) => return Ok(Num(0.)),
             (None, "alxstop", _) => self.hud.push((name.into(), args.to_vec())),
+            (Some(GAME), "schedule", [_, Text(method), ..])
+                if !method.eq_ignore_ascii_case("dynamicUpdate") =>
+            {
+                return self.flag_call(id, name, args)
+            }
             (Some(GAME), "schedule", _) => {
                 return self
                     .scene
@@ -311,11 +337,7 @@ impl Native for Inventory {
                     Empty
                 })
             }
-            _ => {
-                return Err(format!(
-                    "unsupported spawn operation {id:?}.{name} {args:?}"
-                ))
-            }
+            _ => return self.flag_call(id, name, args),
         }
         Ok(Empty)
     }
@@ -357,6 +379,8 @@ pub(super) fn run(
         Program::load(defs, entry)?.run(&mut host, &mut fields, &[])?;
     }
     fields.put(GAME, "numTeams", Num(2.));
+    fields.put(CLIENT, "name", Text("Offline".into()));
+    fields.put(CLIENT, "nameBase", Text("Offline".into()));
     fields.put(CLIENT, "race", Text("Human".into()));
     fields.put(CLIENT, "sex", Text("Male".into()));
     fields.put(CLIENT, "player", Empty);
@@ -614,18 +638,30 @@ impl Live {
         Ok(())
     }
 }
-pub(super) struct Updates(Program);
+pub(super) struct Updates {
+    dynamic: Program,
+    health: Program,
+    points: Program,
+    hot: Program,
+}
 impl Updates {
     pub fn read(defs: &Definitions) -> Result<Self, String> {
-        Ok(Self(Program::objects_with_deferred(
-            defs,
-            "TR2Game::dynamicUpdate",
-            &[
-                ("Game", GAME, "TR2Game DefaultGame"),
-                ("", super::mission::FLAG, "Item ShapeBase"),
-            ],
-            &[".spawnplayer", ".assignclientteam"],
-        )?))
+        let game =
+            |method| Program::objects(defs, method, &[("Game", GAME, "TR2Game DefaultGame")]);
+        Ok(Self {
+            dynamic: Program::objects_with_deferred(
+                defs,
+                "TR2Game::dynamicUpdate",
+                &[
+                    ("Game", GAME, "TR2Game DefaultGame"),
+                    ("", super::mission::FLAG, "Item ShapeBase"),
+                ],
+                &[".spawnplayer", ".assignclientteam"],
+            )?,
+            health: game("TR2Game::UpdateCarrierHealth")?,
+            points: game("TR2Game::awardPointsPerTimeSlice")?,
+            hot: game("TR2Game::hotPotato")?,
+        })
     }
     pub fn advance(
         &self,
@@ -642,18 +678,34 @@ impl Updates {
             let scene = h.scene.as_mut().ok_or("missing TR2 scene")?;
             let delay = scene.updates.remaining().ok_or("missing dynamic update")?;
             let dt = delay.min(remaining);
-            let event = scene.updates.advance(dt).next();
+            let events: Vec<_> = scene.updates.advance(dt).collect();
             h.advance(h.now + dt)?;
-            match event {
-                Some(Action::DynamicUpdate) => {
-                    self.0.run(&mut h, &mut f, &[Object(GAME)])?;
+            if events.is_empty() {
+                *host = h;
+                *fields = f;
+                return Ok(());
+            }
+            for event in events {
+                match event {
+                    Action::DynamicUpdate => {
+                        self.dynamic.run(&mut h, &mut f, &[Object(GAME)])?;
+                    }
+                    Action::CarrierHealth => {
+                        self.health
+                            .run(&mut h, &mut f, &[Object(GAME), Object(PLAYER)])?;
+                    }
+                    Action::PossessionPoints => {
+                        self.points.run(&mut h, &mut f, &[Object(GAME)])?;
+                    }
+                    Action::HotPotato(first) => {
+                        self.hot.run(
+                            &mut h,
+                            &mut f,
+                            &[Object(GAME), Object(PLAYER), Num(u8::from(first) as f32)],
+                        )?;
+                    }
+                    _ => return Err(format!("unsupported match event {event:?}")),
                 }
-                None => {
-                    *host = h;
-                    *fields = f;
-                    return Ok(());
-                }
-                _ => return Err("invalid match event".into()),
             }
         }
         Err("too many TR2 updates".into())

@@ -9,7 +9,7 @@ use crate::script::{
 use Val::*;
 const GROUP: u32 = 10;
 pub(super) const FLAG: u32 = 12;
-const FLAG_DATA: u32 = 13;
+pub(super) const FLAG_DATA: u32 = 13;
 const WAYPOINT: u32 = 14;
 #[derive(Clone, Default)]
 struct Flag {
@@ -19,6 +19,7 @@ struct Flag {
     target: u32,
     render: i32,
     sensor: i32,
+    hidden: bool,
     scoped: bool,
     marker: Option<(String, String)>,
     cleanup: bool,
@@ -32,6 +33,7 @@ pub(super) struct Scene {
     pub peer: Option<(u8, V)>,
     seed: u32,
     pub groups_count: u32,
+    music: String,
     area: String,
     flag: Flag,
     objects: BTreeMap<u32, (String, V)>,
@@ -154,6 +156,7 @@ impl Scene {
         };
         let source = String::from_utf8_lossy(bytes);
         let tokens = lex(&source)?;
+        scene.music = field(&tokens, "musicTrack").unwrap_or("").into();
         let items = object_bodies(&tokens, "Item")?;
         let item = *items
             .iter()
@@ -243,6 +246,8 @@ impl Scene {
         game: u32,
     ) -> Result<(), String> {
         fields.global("$MatchStarted", Num(0.));
+        fields.put(GROUP, "musicTrack", Text(self.music.clone()));
+        fields.put(FLAG, "target", Num(self.flag.target as f32));
         fields.put(FLAG, "team", Num(0.));
         fields.put(FLAG, "isTeamSkinned", Empty);
         fields.put(game, "class", Text("TR2Game".into()));
@@ -335,6 +340,21 @@ impl Native for Scene {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (Some(FLAG), "getspeed", []) => return Ok(Num(0.)),
+            (Some(FLAG), "hide", [v]) => self.flag.hidden = v.truth(),
+            (Some(FLAG), "startfade", [Num(0.), Num(0.), _]) => {
+                self.pending.push((name.into(), args.to_vec()))
+            }
+            (Some(FLAG), "getposition", []) => {
+                return Ok(Text(
+                    self.flag
+                        .transform
+                        .split_whitespace()
+                        .take(3)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ))
+            }
             (Some(FLAG), "getvelocity", []) => return Ok(vector_text(V::default())),
             (Some(FLAG), "getdatablock", []) => return Ok(Object(FLAG_DATA)),
             (Some(FLAG), "getgroup", []) => return Ok(Object(GROUP)),
@@ -491,6 +511,10 @@ pub(super) fn exercise(defs: &Definitions, bytes: &[u8]) -> Result<(), String> {
             || host.items.get("tr2mortarammo").copied().unwrap_or(0) == 0
         {
             return Err(format!("missing team {team} goalie"));
+        }
+        super::spawn::flag::exercise(defs, &mut host, &mut fields)?;
+        if !host.scene.as_ref().is_some_and(|s| s.flag.hidden) {
+            return Err("home flag still visible".into());
         }
     }
     Ok(())

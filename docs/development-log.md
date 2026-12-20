@@ -1648,3 +1648,11 @@ The Treasure Island installer test checked recharge, key press and release, five
 TR2 armour inherits damage scales through its own datablock chain. The shared profile loader now supplies those scales, practice actor dimensions, health, mass, heat and ammo. The active Armor damage package runs before its parent. Live damage sees the match clock, goal pause and invincibility. Its delayRoleChangeTime write feeds the next scheduled validation.
 
 A Treasure Island hit just before validation delayed the goalie transition until the next check. A separate installer test changed the timestamp by seven milliseconds in memory and checked allied damage suppression, self damage, invincibility and the post-goal guard. Formatting, strict Clippy, native syntax, 204 portable and 108 installer tests, release build and diff checks passed. Offline team damage remains off. Goal scoring, kill callbacks and respawns still need live match integration. Next exercise the flag collision and possession callbacks.
+
+### TR2 possession callbacks in the match diagnostic
+
+The original TR2Flag collision reaches playerTouchFlag, including the package bounds check, client and game guards, mounting, home visibility, carrier targeting and goalie protection. The interpreter compares an empty string numerically as zero. Match updates dispatch all events at the same deadline. Carrier health, timed possession scoring and hot-potato callbacks run on that clock. Flag bonus evaluation, HUD delivery, smoke and damage application remain pending. The live viewer still displays a stationary flag.
+
+Both teams picked up the flag on eight maps in check-tr2. Treasure Island verified the out-of-bounds guard, health messages at 700 ms, points at 2000 ms, a changed script award and the first damage request at 17 seconds. Next connect charge, throw, loss of possession and return.
+
+Formatting, strict Clippy, native syntax, 205 portable tests, 109 installer tests, release build and diff checks passed.

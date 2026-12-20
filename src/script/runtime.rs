@@ -52,6 +52,7 @@ impl Val {
     // Keep strict scalar validation for native arguments and arithmetic.
     fn comparison_number(&self) -> Result<f32, String> {
         match self {
+            Self::Text(s) if s.trim().is_empty() => Ok(0.),
             Self::Text(s) => s
                 .split_whitespace()
                 .next()
@@ -1596,6 +1597,19 @@ mod tests {
         assert_eq!(run(2.).unwrap(), Some(Val::Text("1 -2 0".into())));
         assert!(run(-1.).is_err());
         assert!(run(0.5).is_err());
+    }
+    #[test]
+    fn empty_dropper_compares_as_zero() {
+        let p = Program::test("(%player,%dropper){ return %player != %dropper && %dropper == 0; }");
+        assert_eq!(
+            p.run(
+                &mut (),
+                &mut Fields::default(),
+                &[Val::Object(2), Val::Text(String::new())]
+            )
+            .unwrap(),
+            Some(Val::Num(1.))
+        );
     }
     #[test]
     fn transform_numeric_comparison_preserves_the_full_value() {
