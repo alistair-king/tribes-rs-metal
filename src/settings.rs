@@ -995,7 +995,7 @@ impl VehicleModel {
                         kinds,
                         kinds[shield::EXPLOSION] as f32,
                     )?,
-                    lifecycle: vehicle::Lifecycle::read(Data(defs, name))?,
+                    lifecycle: vehicle::Lifecycle::read(Data(defs, name), inv)?,
                     destruction: crate::combat::radius::vehicle::Scripts::read(
                         defs,
                         name,
@@ -3198,6 +3198,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "%obj.nextWeaponFire = 2;",
         "%obj.nextWeaponFire = 3;",
     );
+    change(
+        "player",
+        "%obj.schedule(4000, \"setMountVehicle\", true);",
+        "%obj.schedule(2000 + 50, \"setMountVehicle\", true);",
+    );
     change("player", "%itemChance = 1.0;", "%itemChance = 0.0;");
     change(
         "weapturretcode",
@@ -3271,9 +3276,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         )
         .unwrap();
     assert_eq!(launch.velocity.1, 17.);
-    let shots = settings
+    let trace = settings
         .vehicle_fire_trace(&inv.terrain("training3").unwrap(), 0)
         .unwrap();
+    assert_eq!(trace.remount_ms, 2050);
+    let shots = trace.shots;
     assert_eq!((shots[0].slot, shots[1].slot), (3, 2));
     assert_eq!(shots[1].time_ms - shots[0].time_ms, 208);
     assert!(shots.iter().all(|s| s.time_ms <= 1200));

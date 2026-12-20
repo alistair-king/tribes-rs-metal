@@ -23,11 +23,12 @@ struct Gun {
     mount: Program,
     graph: Graph,
     fire: Binding,
-    offset: V,
+    shape: crate::Shape,
+    muzzle: crate::Shape,
     other: BTreeMap<usize, Program>,
 }
 impl Scripts {
-    pub(super) fn read(data: Data) -> Result<Self, String> {
+    pub(super) fn read(data: Data, inv: &crate::Inventory) -> Result<Self, String> {
         let defs = data.0;
         let mut guns = BTreeMap::new();
         for image in ["ScoutChaingunImage", "ScoutChaingunPairImage"] {
@@ -38,12 +39,23 @@ impl Scripts {
                 let method = Data(defs, image).text(&format!("stateScript[{slot}]"))?;
                 other.insert(slot, Program::datablock(defs, DATA, image, method)?);
             }
+            let info = Data(defs, image);
+            let V(x, y, z) = as_vector(&Text(info.text("offset")?.into()))?;
+            let (shape, muzzle) = inv
+                .weapon_mount(
+                    &data.text("shapeFile")?.to_ascii_lowercase(),
+                    info.number("mountPoint", 0., 31.)? as usize,
+                    [x, y, z],
+                    &info.text("shapeFile")?.to_ascii_lowercase(),
+                )
+                .map_err(|e| format!("{image} attachment {e}"))?;
             guns.insert(
                 image.to_ascii_lowercase(),
                 Gun {
                     mount: Program::datablock(defs, DATA, image, "onMount")?,
                     fire: Binding::load(defs, image, fire, "TracerProjectile")?,
-                    offset: as_vector(&Text(Data(defs, image).text("offset")?.into()))?,
+                    shape,
+                    muzzle,
                     graph,
                     other,
                 },
@@ -94,6 +106,18 @@ impl Native for Controls {
 }
 
 impl Scripts {
+    pub fn shapes(
+        &self,
+        vehicle: &Instance,
+        body: &crate::Shape,
+    ) -> std::io::Result<Vec<crate::Shape>> {
+        vehicle
+            .mounted_images
+            .values()
+            .filter_map(|name| self.guns.get(name))
+            .map(|gun| body.mounted(&gun.shape))
+            .collect()
+    }
     pub fn mount(&self, vehicle: &mut Instance, fields: &mut Fields) -> Result<(), String> {
         for (&slot, name) in &vehicle.mounted_images {
             if let Some(gun) = self.guns.get(name) {
@@ -164,8 +188,15 @@ impl Scripts {
                         };
                         let shot = gun.fire.invoke_with(
                             Input {
-                                origin: gun.offset,
-                                aim: V(0., 1., 0.),
+                                origin: {
+                                    let [x, y, z] = gun.muzzle.position;
+                                    V(x, y, z)
+                                },
+                                aim: {
+                                    let [x, y, z] =
+                                        crate::shape::rotate(gun.muzzle.rotation, [0., 1., 0.]);
+                                    V(x, y, z)
+                                },
                                 ammo: 0,
                                 energy: vehicle.energy,
                                 seed: state.seed,

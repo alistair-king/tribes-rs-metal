@@ -8,7 +8,7 @@ use crate::{
 };
 use std::sync::Arc;
 
-/// A registered shot in vehicle-local space before applying the DTS mount node.
+/// A registered shot in vehicle-local space at the mounted weapon muzzle.
 #[derive(Debug)]
 pub struct VehicleShot {
     pub time_ms: u32,
@@ -17,13 +17,20 @@ pub struct VehicleShot {
     pub offset: [f32; 3],
     pub direction: [f32; 3],
 }
+pub struct PilotTrace {
+    pub shots: Vec<VehicleShot>,
+    pub seat: [f32; 3],
+    pub eye: [f32; 3],
+    pub exit: [f32; 3],
+    pub remount_ms: u32,
+}
 impl crate::settings::Settings {
     /// Exercise the same trigger, recharge and timer path as a mounted vehicle.
     pub fn vehicle_fire_trace(
         &self,
         terrain: &Terrain,
         index: usize,
-    ) -> Result<Vec<VehicleShot>, String> {
+    ) -> Result<PilotTrace, String> {
         let mut combat = Combat::new(Default::default(), self.clone());
         combat.load_vehicles(terrain)?;
         let body = combat
@@ -34,6 +41,27 @@ impl crate::settings::Settings {
         if self.vehicles[&body.model].lifecycle.guns.is_none() {
             return Err("no linked pilot guns".into());
         }
+        let pilot = self.vehicles[&body.model]
+            .lifecycle
+            .pilot
+            .as_ref()
+            .ok_or("missing pilot scripts")?;
+        let [x, y, z] = terrain.vehicles[index]
+            .transform
+            .mounted(&pilot.seat)
+            .map_err(|e| e.to_string())?
+            .position;
+        let entry = pilot.enter(
+            &body.instance,
+            &terrain.vehicles[index].transform,
+            crate::settings::vehicle::pilot::Contact {
+                feet: V(x, y, z),
+                ..Default::default()
+            },
+        )?;
+        if !entry.control {
+            return Err(format!("pilot not in control {:?}", entry.message));
+        }
         let mut trace = Vec::new();
         for time in (8..=2000).step_by(8) {
             combat.time_ms = time;
@@ -41,7 +69,27 @@ impl crate::settings::Settings {
             combat.step_vehicles(8)?;
             trace.append(&mut combat.tracking.vehicles[index].shots);
         }
-        Ok(trace)
+        let body = &combat.tracking.vehicles[index];
+        let mut exit = pilot.exit(
+            &body.instance,
+            &terrain.vehicles[index].transform,
+            &entry,
+            &crate::collision::World::empty(),
+            self.tuning.armour.mass,
+            false,
+        )?;
+        let remount_ms = exit.remount.ok_or("missing pilot release schedule")?;
+        if !pilot.reenable(&mut exit)? {
+            return Err("failed pilot release".into());
+        }
+        let xyz = |V(x, y, z)| [x, y, z];
+        Ok(PilotTrace {
+            shots: trace,
+            seat: xyz(entry.seat),
+            eye: xyz(entry.eye),
+            exit: xyz(exit.position.ok_or("missing exit position")?),
+            remount_ms,
+        })
     }
 }
 
@@ -218,6 +266,19 @@ impl Combat {
                 (v.damage.condition == Condition::Enabled && trigger.overlaps(feet, radius))
                     .then_some((i, trigger.origin, equipment.ready))
             })
+    }
+    pub(crate) fn mounted_guns(
+        &self,
+        i: usize,
+        shape: &crate::Shape,
+    ) -> std::io::Result<Vec<crate::Shape>> {
+        let Some(v) = self.tracking.vehicles.get(i) else {
+            return Ok(vec![]);
+        };
+        let Some(guns) = &self.settings.vehicles[&v.model].lifecycle.guns else {
+            return Ok(vec![]);
+        };
+        guns.shapes(&v.instance, shape)
     }
     pub(crate) fn mounted_shapes(
         &self,
@@ -554,12 +615,74 @@ mod tests {
                 .0;
             assert!((original.2 - ground.2).abs() < 0.002);
             if model == "scoutflyer" {
-                let shots = settings.vehicle_fire_trace(&t, 0).unwrap();
+                use crate::settings::vehicle::pilot::Contact;
+                let pilot = settings.vehicles[model].lifecycle.pilot.as_ref().unwrap();
+                let shape = &t.vehicles[0].transform;
+                let [x, y, z] = shape.mounted(&pilot.seat).unwrap().position;
+                let seat = V(x, y, z);
+                let enter = |profile, large, in_station, occupied, feet| {
+                    pilot
+                        .enter(
+                            &v.instance,
+                            shape,
+                            Contact {
+                                feet,
+                                profile,
+                                large,
+                                in_station,
+                                occupied,
+                                weapon: Weapon::Chain,
+                            },
+                        )
+                        .unwrap()
+                };
+                for profile in [0, 1] {
+                    let entry = enter(profile, false, false, false, seat);
+                    assert!(entry.control);
+                    assert_eq!((entry.node, entry.active), (Some(0), Some(2)));
+                    assert_eq!(entry.pose.to_ascii_lowercase(), "sitting");
+                    assert_eq!(entry.sound.as_deref(), Some("mountvehiclesound"));
+                    assert!((entry.eye - seat).length() < 5.);
+                    let mass = settings.tuning.armour.mass;
+                    let mut exit = pilot
+                        .exit(&v.instance, shape, &entry, &world, mass, false)
+                        .unwrap();
+                    assert!(exit.released && !exit.control);
+                    assert_eq!(exit.restored, Some(Weapon::Chain));
+                    assert_eq!(exit.sound.as_deref(), Some("unmountvehiclesound"));
+                    assert_eq!(exit.remount, Some(4000));
+                    assert!(((exit.position.unwrap() - seat).length() - 3.).abs() < 0.005);
+                    assert!((exit.impulse.length() / mass - 3.).abs() < 0.005);
+                    assert!(exit.triggers.values().all(|t| !*t));
+                    assert!(pilot.reenable(&mut exit).unwrap());
+                    assert!(entry
+                        .commands
+                        .iter()
+                        .flatten()
+                        .any(|v| v.text().is_ok_and(|s| s.eq_ignore_ascii_case("pilot"))));
+                }
+                for (profile, large) in [(2, false), (0, true)] {
+                    let denied = enter(profile, large, false, false, seat);
+                    assert!(!denied.control && denied.node.is_none());
+                    assert!(denied.message.is_some());
+                    assert_eq!(denied.reset, Some(2000));
+                }
+                for (station, occupied, feet) in [
+                    (true, false, seat),
+                    (false, true, seat),
+                    (false, false, seat + UP * 5.),
+                ] {
+                    let denied = enter(0, false, station, occupied, feet);
+                    assert!(denied.node.is_none() && !denied.control);
+                }
+                let shots = settings.vehicle_fire_trace(&t, 0).unwrap().shots;
                 assert_eq!(shots.len(), 9);
                 assert_eq!(shots[0].time_ms, 64);
                 for (i, shot) in shots.iter().enumerate() {
                     assert_eq!(shot.slot, 2 + (i as u32 % 2));
-                    assert_eq!(shot.offset[0], if i % 2 == 0 { -1.93 } else { 1.93 });
+                    let side = if i % 2 == 0 { -1.93 } else { 1.93 };
+                    assert!((shot.offset[0] - side).abs() < 0.001);
+                    assert!((shot.offset[1] - 2.15027).abs() < 0.001);
                     assert!((shot.direction[1] - 1.).abs() < 0.001);
                     assert!(shot.time_ms <= 1200);
                 }

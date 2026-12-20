@@ -1803,6 +1803,48 @@ impl Inventory {
     }
 }
 
+impl Inventory {
+    pub(crate) fn shape_node(&self, file: &str, label: &str) -> io::Result<Shape> {
+        let bytes = self.asset(&format!("shapes/{file}"))?;
+        let model = Model::read(bytes)?;
+        let mount = armour::attachment(bytes, &model.nodes, label)?;
+        Ok(Shape {
+            file: String::new(),
+            position: mount.offset,
+            rotation: mount.q,
+            scale: [1.; 3],
+        })
+    }
+    pub(crate) fn weapon_mount(
+        &self,
+        vehicle: &str,
+        slot: usize,
+        offset: V,
+        file: &str,
+    ) -> io::Result<(Shape, Shape)> {
+        let mut mount = self.shape_node(vehicle, &format!("Mount{slot}"))?;
+        let delta = rotate(mount.rotation, offset);
+        mount.position = std::array::from_fn(|i| mount.position[i] + delta[i]);
+        let bytes = self.asset(&format!("shapes/{file}"))?;
+        let model = Model::read(bytes)?;
+        let inverse = launcher::inverse(armour::attachment(bytes, &model.nodes, "Mountpoint")?);
+        let weapon = mount.mounted(&Shape {
+            file: file.into(),
+            position: inverse.offset,
+            rotation: inverse.q,
+            scale: [1.; 3],
+        })?;
+        let muzzle = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?;
+        let tip = weapon.mounted(&Shape {
+            file: String::new(),
+            position: muzzle.offset,
+            rotation: muzzle.q,
+            scale: [1.; 3],
+        })?;
+        Ok((weapon, tip))
+    }
+}
+
 pub(crate) fn vehicle_mounts(inv: &Inventory, file: &str) -> io::Result<Vec<Shape>> {
     let bytes = inv.asset(&format!("shapes/{file}"))?;
     let model = Model::read(bytes)?;

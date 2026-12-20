@@ -179,7 +179,8 @@ impl Simulation {
         let mut next = tracks.last().map_or(0, |t| t.end());
         for (i, shape) in stationary {
             let start = mesh.vertices.len();
-            inv.append_shapes(mesh, [&shape])?;
+            let guns = self.combat.mounted_guns(i, &shape)?;
+            inv.append_shapes(mesh, std::iter::once(&shape).chain(&guns))?;
             let track = crate::shape::deploy::Track::stationary(next)?;
             for v in &mut mesh.vertices[start..] {
                 v[7] = (2 + next) as f32;

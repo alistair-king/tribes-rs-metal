@@ -616,9 +616,12 @@ fn main() -> io::Result<()> {
         [cmd] if cmd == "check-shrike" => {
             let (inv, settings) = Inventory::load_game(Path::new(INSTALLER))?;
             let terrain = inv.terrain("training3")?;
-            for shot in settings.vehicle_fire_trace(&terrain, 0).map_err(io::Error::other)? {
+            let trace = settings.vehicle_fire_trace(&terrain, 0).map_err(io::Error::other)?;
+            println!("Pilot seat {:?}, eye {:?}",trace.seat,trace.eye);
+            for shot in trace.shots {
                 println!("{} ms, slot {}, energy {:.2}, local muzzle offset {:?}", shot.time_ms, shot.slot, shot.energy, shot.offset);
             }
+            println!("Dismounted at {:?}, remount after {} ms",trace.exit,trace.remount_ms);
             return Ok(());
         }
         [cmd] if cmd == "check-tr2" => {

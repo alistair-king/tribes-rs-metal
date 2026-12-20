@@ -1,5 +1,6 @@
 //! Bind mission vehicle creation and removal to persistent script fields.
 mod guns;
+pub(crate) mod pilot;
 use super::Data;
 use crate::script::{
     runtime::{Fields, Native, Program, Val},
@@ -21,6 +22,7 @@ pub(crate) fn mission_target(index: u32) -> u32 {
 #[derive(Debug)]
 pub(crate) struct Lifecycle {
     images: Arc<BTreeSet<String>>,
+    pub pilot: Option<pilot::Pilot>,
     pub guns: Option<guns::Scripts>,
     add: Program,
     remove: Program,
@@ -30,7 +32,7 @@ pub(crate) struct Lifecycle {
 }
 
 impl Lifecycle {
-    pub(super) fn read(d: Data) -> Result<Self, String> {
+    pub(super) fn read(d: Data, inv: &crate::Inventory) -> Result<Self, String> {
         let mut fields = Fields::default();
         let maximum = d.positive("maxEnergy")?;
         fields.put(
@@ -74,8 +76,13 @@ impl Lifecycle {
                     .map(|(key, _)| key.clone())
                     .collect(),
             ),
+            pilot: if d.1.eq_ignore_ascii_case("ScoutFlyer") {
+                Some(pilot::Pilot::read(Data(d.0, d.1), inv)?)
+            } else {
+                None
+            },
             guns: if d.1.eq_ignore_ascii_case("ScoutFlyer") {
-                Some(guns::Scripts::read(Data(d.0, d.1))?)
+                Some(guns::Scripts::read(Data(d.0, d.1), inv)?)
             } else {
                 None
             },

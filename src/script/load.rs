@@ -357,11 +357,15 @@ impl Definitions {
             ),
             ("scripts/dmgame.cs", &["DMGame::applyConcussion"][..]),
             ("scripts/turret.cs", &["TurretData::onDestroyed"][..]),
-            ("scripts/ai.cs", &["AIGrenadeThrown"][..]),
+            (
+                "scripts/ai.cs",
+                &["AIGrenadeThrown", "AIVehicleMounted"][..],
+            ),
             (
                 "scripts/weapturretcode.cs",
                 &[
                     "ScoutFlyer::onTrigger",
+                    "ScoutFlyer::playerDismounted",
                     "ScoutChaingunImage::onMount",
                     "ScoutChaingunPairImage::onMount",
                     "ScoutChaingunImage::onFire",

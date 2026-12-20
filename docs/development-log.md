@@ -1464,3 +1464,11 @@ The image state loader merges individual inherited state fields and rejects pare
 Use `cargo run -- check-shrike` to hold fire for 1200 ms then release for 800 ms in the Training 3 simulation. Nine registered shots alternate slots 2 and 3 starting at 64 ms. The 125 ms schedule followed by spinup gives a 136 ms interval at the current offline tick. Changing the script's first slot to 3 and timeout to 200 ms reversed the order and gave a 208 ms interval. Registration is still in local space using the authored offsets. The hull Mount10, weapon Mountpoint and Muzzlepoint still need composing. No tracer trajectory or pilot input has been connected.
 
 Passed formatting, strict Clippy, native syntax, 190 portable and 96 installer tests, release build and diff check. Next bind the authored seat and muzzle transforms.
+
+### Shrike attachment and pilot callbacks — 20 December 2026
+
+The Training 3 preview now draws both supplied weapon shapes. The mount transform composes the hull Mount10, image offset and inverse grip, then the model muzzle. This moves both launch points to about 2.15 m forward and 0.90 m below the local origin. The seat and camera use Mount0 and Eye from the Shrike.
+
+check-shrike runs Armor::onCollision, findEmptySeat, the large pack check, playerMounted and Armor::onMount before applying pilot input. After firing it runs Armor::doDismount, playerDismounted and Armor::onUnmount. A separate installer test uses the training world, checks control transfer for light and medium, rejection messages for heavy and large packs, station and occupied seats, range, pose, exit impulse, restored weapon and release of the paired triggers. The remount callback changes from 4000 ms to 2050 ms in the edited scripts. The diagnostic invokes the scheduled callback directly. Live timing, input transfer, HUD and sound delivery still need connecting.
+
+Passed formatting, strict Clippy, native syntax, 190 portable and 96 installer tests, release build and diff check. The preview reached Metal initialization with 62,467 triangles and 76 textures. Full desktop presentation remains unverified.
