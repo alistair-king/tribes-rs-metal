@@ -224,6 +224,7 @@ impl Inventory {
                     || name.ends_with("_male_land.dsq")
                     || (ext == "png" && name.starts_with("textures/skins/"))
                     || ext == "dif"
+                    || ext == "nav"
                     || (ext == "png"
                         && (name.starts_with("textures/lava/")
                             || name.starts_with("textures/badlands/")
@@ -355,7 +356,7 @@ impl Inventory {
         }
         // Map-specific overlooks also give P a dry surface for placement.
         let ctf = if script::ctf::is_mission(mission) {
-            Some(script::ctf::Live::new(self, mission).map_err(|e| invalid(&e))?)
+            Some(script::ctf::Live::new(self, mission, &file).map_err(|e| invalid(&e))?)
         } else {
             None
         };

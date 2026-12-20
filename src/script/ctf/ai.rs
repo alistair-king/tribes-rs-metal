@@ -4,6 +4,7 @@ use super::*;
 pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
+    pub graph: Option<Arc<super::nav::Graph>>,
     pub goals: BTreeMap<u32, (V, f32)>,
     pub idle: std::collections::BTreeSet<u32>,
     pub pending: Vec<u32>,

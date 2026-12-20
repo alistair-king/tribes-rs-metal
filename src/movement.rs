@@ -1550,7 +1550,7 @@ impl Simulation {
                 if let Some(notice) = notice {
                     self.pickup_notice = notice;
                 }
-                self.combat.range.follow_goals(|i| live.goal(i));
+                self.combat.range.follow_goals(|i| live.steer(i));
             }
             Err(e) => {
                 eprintln!("CTF update failed {e}");

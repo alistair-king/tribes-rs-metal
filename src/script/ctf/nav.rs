@@ -1,0 +1,239 @@
+//! Interior connectivity from the prefix of supplied version 8 terrain navigation files.
+//! The outdoor grid and traversal attributes following this section remain unparsed.
+use super::*;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+struct Input<'a>(&'a [u8]);
+impl<'a> Input<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        let (s, rest) = self.0.split_at_checked(n).ok_or("short navigation file")?;
+        self.0 = rest;
+        Ok(s)
+    }
+    fn word(&mut self) -> Result<usize, String> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()) as usize)
+    }
+    fn count(&mut self, stride: usize) -> Result<usize, String> {
+        let n = self.word()?;
+        if n > 100_000 || n > self.0.len() / stride {
+            return Err("invalid navigation count".into());
+        }
+        Ok(n)
+    }
+    fn number(&mut self) -> Result<f32, String> {
+        let n = f32::from_bits(self.word()? as u32);
+        if n.is_finite() && n.abs() < 1e6 {
+            Ok(n)
+        } else {
+            Err("invalid navigation coordinate".into())
+        }
+    }
+    fn point(&mut self) -> Result<V, String> {
+        Ok(V(self.number()?, self.number()?, self.number()?))
+    }
+}
+struct Node {
+    center: V,
+    links: Vec<(usize, V)>,
+}
+pub(super) struct Graph {
+    nodes: Vec<Node>,
+}
+impl Graph {
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        let mut input = Input(bytes);
+        if input.word()? != 8 {
+            return Err("unknown navigation version".into());
+        }
+        input.take(28)?;
+        let count = input.count(60)?;
+        let mut links = Vec::with_capacity(count);
+        for _ in 0..count {
+            input.take(8)?;
+            let a = input.word()?;
+            input.take(8)?;
+            let b = input.word()?;
+            let portal = (input.point()? + input.point()?) * 0.5;
+            input.point()?;
+            links.push((a, b, portal));
+        }
+        let count = input.count(20)?;
+        let mut nodes = Vec::with_capacity(count);
+        for _ in 0..count {
+            input.take(8)?;
+            nodes.push(Node {
+                center: input.point()?,
+                links: vec![],
+            });
+        }
+        for (a, b, portal) in links {
+            if a >= count || b >= count {
+                return Err("bad navigation link".into());
+            }
+            nodes[a].links.push((b, portal));
+            nodes[b].links.push((a, portal));
+        }
+        Ok(Self { nodes })
+    }
+    fn nearest(&self, p: V) -> Option<usize> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| {
+                let d = (p - n.center).length();
+                (d <= 10. && (p.2 - n.center.2).abs() < 3. && !n.links.is_empty())
+                    .then_some((d.to_bits(), i))
+            })
+            .min()
+            .map(|(_, i)| i)
+    }
+    // Costs are nonnegative and finite, so their IEEE bit ordering is monotonic.
+    pub fn route(&self, from: V, to: V) -> Option<Vec<V>> {
+        let start = self.nearest(from)?;
+        let end = self.nearest(to)?;
+        let mut dist = vec![f32::INFINITY; self.nodes.len()];
+        let mut prev = vec![None; self.nodes.len()];
+        let mut pending = BinaryHeap::new();
+        dist[start] = 0.;
+        pending.push(Reverse((0, start)));
+        while let Some(Reverse((bits, i))) = pending.pop() {
+            if dist[i].to_bits() != bits {
+                continue;
+            }
+            if i == end {
+                let mut path = vec![to];
+                let mut cursor = i;
+                while let Some((parent, portal)) = prev[cursor] {
+                    path.push(portal);
+                    cursor = parent;
+                }
+                path.reverse();
+                return Some(path);
+            }
+            let node = &self.nodes[i];
+            for &(j, portal) in &node.links {
+                let cost = dist[i]
+                    + (node.center - portal).length()
+                    + (portal - self.nodes[j].center).length();
+                if cost < dist[j] {
+                    dist[j] = cost;
+                    prev[j] = Some((i, portal));
+                    pending.push(Reverse((cost.to_bits(), j)));
+                }
+            }
+        }
+        None
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Route {
+    destination: Option<V>,
+    origin: V,
+    points: Vec<V>,
+}
+impl Route {
+    pub fn steer(&mut self, g: &Graph, actor: crate::targets::Actor, goal: (V, f32)) -> (V, f32) {
+        let feet = actor.center - V(0., 0., actor.half.2);
+        // Retry when entering an interior after a direct approach or a displacement.
+        if self.destination != Some(goal.0)
+            || (self.points.is_empty()
+                && (feet - self.origin).length() > 8.
+                && (feet - goal.0).length() > 10.)
+            || self
+                .points
+                .last()
+                .is_some_and(|p| (*p - feet).length() > 25.)
+        {
+            self.origin = feet;
+            self.destination = Some(goal.0);
+            self.points = g.route(feet, goal.0).unwrap_or_default();
+            self.points.pop();
+            self.points.reverse();
+        }
+        while let Some(p) = self.points.last() {
+            let delta = *p - feet;
+            if delta.0.hypot(delta.1) > 0.4 {
+                return (*p, 0.2);
+            }
+            self.points.pop();
+        }
+        goal
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn truncated_and_invalid_graphs() {
+        let mut bytes = vec![0; 36];
+        bytes[0] = 8;
+        assert!(Graph::read(&bytes).is_err());
+        bytes[32] = 1;
+        bytes.resize(100, 0);
+        assert!(Graph::read(&bytes).is_err());
+        bytes[96] = 1;
+        bytes.resize(120, 0);
+        bytes[44] = 1;
+        assert!(Graph::read(&bytes).is_err());
+        bytes[44] = 0;
+        bytes[108..112].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(Graph::read(&bytes).is_err());
+    }
+    #[ignore = "requires local installer"]
+    #[test]
+    fn ctf_nav() {
+        let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+        let g = Graph::read(&inv.resources["terrains/katabatic.nav"]).unwrap();
+        assert_eq!(g.nodes.len(), 2307);
+        assert_eq!(g.nodes.iter().map(|n| n.links.len()).sum::<usize>(), 5184);
+        let a = V(323.373, -173.553, 96.6452);
+        let b = V(-578.317, 384.576, 90.1702);
+        assert!(g.route(a, b).is_none());
+        let start = g.nodes[1759].center;
+        let path = g.route(start, a).unwrap();
+        assert!(path.len() > 2);
+        assert_eq!(path.last(), Some(&a));
+        let t = inv.terrain("katabatic").unwrap();
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+        let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+        for (start, team, home) in [(start, 2, b), (g.nodes[675].center, 1, a)] {
+            let mut live = t.ctf.clone().unwrap();
+            let mut c = crate::combat::Combat::new(Default::default(), settings.clone());
+            assert!(c.range.place_on_team(
+                &world,
+                &c.settings.damage,
+                start + V(0., 0., 4.2),
+                V(0., 0., -1.),
+                0,
+                team
+            ));
+            for _ in 0..3 {
+                c.range.cycle_practice(true);
+            }
+            let mut goals = vec![];
+            for _ in 0..1300 {
+                live.tick(&c, &world, (a + b) * 0.5, V::default(), false, 8)
+                    .unwrap();
+                let goal = live.steer(0);
+                if goals.last() != Some(&goal) {
+                    goals.push(goal);
+                }
+                if goal == Some((home, 0.25)) {
+                    break;
+                }
+                c.range.follow_goals(|_| goal);
+                c.range.tick(&world, 0.008);
+            }
+            assert!(goals.len() > 2, "{goals:?}");
+            assert_eq!(
+                goals.last(),
+                Some(&Some((home, 0.25))),
+                "{:?} {goals:?}",
+                c.range.roster().next().unwrap().center
+            );
+        }
+    }
+}

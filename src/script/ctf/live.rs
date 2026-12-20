@@ -50,7 +50,7 @@ pub(crate) struct Live {
     fields: Fields,
 }
 impl Live {
-    pub fn new(inv: &crate::Inventory, bytes: &[u8]) -> Result<Self, String> {
+    pub fn new(inv: &crate::Inventory, bytes: &[u8], terrain: &str) -> Result<Self, String> {
         let files = &inv.resources;
         let defs = definitions(files)?;
         let (mut host, mut fields) = setup(&defs, bytes)?;
@@ -128,6 +128,13 @@ impl Live {
         if mass <= 0. {
             return Err("invalid flag mass".into());
         }
+        host.ai.graph = files
+            .get(&format!(
+                "terrains/{}.nav",
+                terrain.trim_end_matches(".ter")
+            ))
+            .map(|data| nav::Graph::read(data).map(Arc::new))
+            .transpose()?;
         let scripts = Arc::new(Scripts {
             actors: super::actors::Rules::new(&defs)?,
             mass,
@@ -192,7 +199,19 @@ impl Live {
             flags,
         })
     }
-    pub fn goal(&self, index: usize) -> Option<(V, f32)> {
+    pub fn steer(&mut self, index: usize) -> Option<(V, f32)> {
+        let goal = self.goal(index);
+        let actor = self.host.actors.get_mut(index)?;
+        match (&self.host.ai.graph, goal) {
+            (Some(g), Some(goal)) => Some(actor.route.steer(g, actor.state, goal)),
+            (_, None) => {
+                actor.route = Default::default();
+                None
+            }
+            _ => goal,
+        }
+    }
+    fn goal(&self, index: usize) -> Option<(V, f32)> {
         self.host.ai.goals.get(&(PEER + index as u32)).copied()
     }
     pub fn toggle_score(&mut self) -> Result<(), String> {

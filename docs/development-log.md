@@ -1834,3 +1834,13 @@ On Archipelago the test starts four metres from the flag and walks to pickup ove
 Only Katabatic among these five maps has a supplied .nav. Its v8 prefix has 2592 links, 2307 positions and 13846 bounding planes. Treating the links as bidirectional gives disjoint 127- and 139-node components near the two flags. Check these before attempting outdoor routes.
 
 The Titan return-fire regression initially left the target running. It now checks the fourth mode before cycling back to Still. All 15 installer integrations then passed alongside 104 installer library tests, 213 portable tests, strict Clippy, formatting, native syntax, release build and diff checks.
+
+### Katabatic interior routes
+
+The navigation reader handles the version 8 link and position arrays and validates counts, references and float bounds. Offline routing treats interior connections as bidirectional and uses portal midpoints and nearest node attachment. AI path distance uses these routes where available and direct distance elsewhere. Runner steering caches the route and follows intermediate points while retaining the scripted final destination and tolerance.
+
+The installer regression starts runners on opposite sides at nodes 1759 and 675, over 30 metres from their target flags. Each crosses several waypoints under live collision, takes the flag and receives a home order within 1300 simulation ticks. This covers indoor pickups only. No full crossing or desktop test is implied.
+
+The later grid contains 188 by 176 cells, offsets 16 and 40 and a byte of adjacency per cell. The eight bits observed in order are (-1,-1), (0,-1), (-1,0), (1,-1), (-1,1), (1,0), (0,1), (1,1). All reciprocal links matched. The subsequent 2155 quadtree records cover 32758 cells, exactly excluding the 330 with no links. The 18392 six-byte records then reference indices up to 4461, consistent with 2155 outdoor and 2307 indoor nodes. Traversal annotations are unresolved.
+
+Formatting, strict Clippy, native syntax, 214 portable tests, 120 installer tests, release build and diff checks passed.

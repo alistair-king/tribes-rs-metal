@@ -523,7 +523,7 @@ impl Range {
     pub fn cycle_motion(&mut self) {
         self.cycle_practice(false);
     }
-    pub fn follow_goals(&mut self, goal: impl Fn(usize) -> Option<(V, f32)>) {
+    pub fn follow_goals(&mut self, mut goal: impl FnMut(usize) -> Option<(V, f32)>) {
         if self.mode != 3 {
             return;
         }

@@ -2,6 +2,7 @@
 use super::*;
 #[derive(Clone)]
 pub(super) struct Peer {
+    pub route: super::nav::Route,
     pub state: crate::targets::Actor,
     pub timeout: Option<u32>,
     pub overlap: Vec<u32>,
@@ -158,6 +159,7 @@ impl Rules {
         for (i, actor) in roster().enumerate().skip(h.actors.len()) {
             let id = PEER + i as u32;
             h.actors.push(Peer {
+                route: Default::default(),
                 state: crate::targets::Actor {
                     death: None,
                     ..actor
@@ -237,6 +239,7 @@ pub(super) fn check_selection(
     for i in 0..4 {
         let team = 1 + i % 2;
         h.actors.push(Peer {
+            route: Default::default(),
             state: crate::targets::Actor {
                 armour: i as usize % 3,
                 team: team as u8,

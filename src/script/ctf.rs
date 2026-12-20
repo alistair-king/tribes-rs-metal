@@ -16,6 +16,7 @@ mod actors;
 mod ai;
 mod hud;
 mod live;
+mod nav;
 mod score;
 mod spawn;
 pub(crate) use live::Live;
@@ -205,9 +206,25 @@ impl Native for Host {
                     return Ok(Empty);
                 }
                 ("getpathdistance", [pos]) => {
-                    return Ok(Num((super::runtime::position_operand(pos)?
-                        - self.actors[(id - PEER) as usize].state.center)
-                        .length()))
+                    let target = super::runtime::position_operand(pos)?;
+                    let actor = self.actors[(id - PEER) as usize].state;
+                    let feet = actor.center - V(0., 0., actor.half.2);
+                    let path = self.ai.graph.as_ref().and_then(|g| g.route(feet, target));
+                    let mut last = feet;
+                    let distance = path.map_or_else(
+                        || (target - feet).length(),
+                        |points| {
+                            points
+                                .into_iter()
+                                .map(|p| {
+                                    let length = (p - last).length();
+                                    last = p;
+                                    length
+                                })
+                                .sum()
+                        },
+                    );
+                    return Ok(Num(distance));
                 }
                 ("addtask", [Text(task)]) if task.eq_ignore_ascii_case("AITouchObject") => {
                     return Ok(Object(self.ai.task(task)?))
