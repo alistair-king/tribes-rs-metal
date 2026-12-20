@@ -943,6 +943,8 @@ impl Inventory {
                 models.insert(path.clone(), model);
             }
             let model = &models[&path];
+            mesh.shape_starts
+                .insert(mesh.vertices.len(), (shape.position, shape.file.clone()));
             if mesh.vertices.len() + model.vertices.len() > 3_000_000 {
                 return Err(invalid("scene geometry limit"));
             }

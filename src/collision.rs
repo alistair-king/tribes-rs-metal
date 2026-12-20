@@ -125,6 +125,7 @@ pub(crate) struct World {
     pub destroyed: u8,
     pub generators: Vec<(u8, V, V)>,
     terrain_faces: usize,
+    object_starts: std::collections::BTreeMap<u32, Option<u32>>,
     repeat: Option<(V, f32)>,
     faces: Vec<Triangle>,
     cells: Vec<Vec<u32>>,
@@ -193,7 +194,16 @@ impl World {
         }
         world.terrain_faces = world.faces.len();
         let mut bounds = [None::<(V, V)>; 8];
-        for tri in mesh.vertices.as_chunks::<3>().0 {
+        // Convert mesh offsets to face offsets while skipping degenerate triangles.
+        let mut shapes = mesh.shape_starts.iter().peekable();
+        for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
+            if let Some(live) = &t.tr2 {
+                if let Some((_, (pos, file))) = shapes.next_if(|(start, _)| **start == i * 3) {
+                    world
+                        .object_starts
+                        .insert(world.faces.len() as u32, live.mission_object(*pos, file));
+                }
+            }
             let [a, b, c] = tri.map(|v| V(v[0], v[1], v[2]));
             let layer = tri[0][3] as usize;
             // DTS generators use the otherwise unused lightmap U slot.
@@ -233,6 +243,7 @@ impl World {
             destroyed: 0,
             generators: Vec::new(),
             terrain_faces: 0,
+            object_starts: Default::default(),
             repeat: None,
             faces: Vec::new(),
             pad: RADIUS,
@@ -340,6 +351,20 @@ impl World {
         self.cast_masked(origin, delta, ignore, u32::MAX)
     }
     pub fn cast_masked(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8)> {
+        self.cast_face(origin, delta, ignore, mask)
+            .map(|(p, n, g, _)| (p, n, g))
+    }
+    pub(crate) fn cast_object(&self, origin: V, delta: V) -> Option<(V, V, Option<u32>)> {
+        let (p, n, _, i) = self.cast_face(origin, delta, 0, u32::MAX)?;
+        let id = self
+            .object_starts
+            .range(..=i)
+            .next_back()
+            .and_then(|(_, id)| *id);
+        Some((p, n, id))
+    }
+    fn cast_face(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8, u32)> {
+        let mut hit = 0;
         let mut generator = 0;
         let mut normal = UP;
         let range = |a: f32, b: f32| Self::index(a.min(b))..=Self::index(a.max(b));
@@ -382,6 +407,7 @@ impl World {
                         }
                         let point = origin + delta * t;
                         if (face.nearest(point) - point).length() < 0.0005 {
+                            hit = index;
                             generator = face.generator;
                             nearest = t;
                             normal = if denom < 0. { face.n } else { face.n * -1. };
@@ -390,7 +416,7 @@ impl World {
                 }
             }
         }
-        (nearest <= 1.).then_some((origin + delta * nearest, normal, generator))
+        (nearest <= 1.).then_some((origin + delta * nearest, normal, generator, hit))
     }
     pub fn floor(&self, p: V) -> Option<f32> {
         self.nearby(p)

@@ -16,6 +16,7 @@ pub(super) struct Binding {
     scoped: bool,
     damage: Vec<(V, f32, f32)>,
     flash: f32,
+    pub(super) messages: Vec<Option<Vec<Val>>>,
     pub(super) ignore_owner: bool,
     motion: Option<Motion>,
     image: Option<(String, i32)>,
@@ -114,6 +115,34 @@ impl Inventory {
                     .ok_or("missing scene")?
                     .call(id, name, args)
             }
+            (Some(CLIENT), "getcontrolobject", []) => return Ok(Object(PLAYER)),
+            (None, "schedule", [Num(ms), Num(0.), Text(method), args @ ..])
+                if method.eq_ignore_ascii_case("messageAll") =>
+            {
+                let index = self
+                    .flag
+                    .messages
+                    .iter()
+                    .position(Option::is_none)
+                    .unwrap_or(self.flag.messages.len());
+                let action = Action::GoalMessage(
+                    u8::try_from(index).map_err(|_| "too many queued messages")?,
+                );
+                let handle = self
+                    .scene
+                    .as_mut()
+                    .ok_or("missing scene")?
+                    .updates
+                    .schedule(*ms, action)?;
+                if index == self.flag.messages.len() {
+                    self.flag.messages.push(None);
+                }
+                self.flag.messages[index] = Some(args.to_vec());
+                return Ok(handle);
+            }
+            (None, "gettaggedstring", [s]) => return Ok(s.clone()),
+            (None, "flagbonushistory.getrecentrecipient", [_]) => return Ok(Empty),
+            (None, "serverplay2d", [_]) => self.hud.push((name.into(), args.to_vec())),
             (None, "isdemo", []) => return Ok(Num(0.)),
             (None, "cancel", [v]) if v.text()?.is_empty() => {}
             (None, "cancel", [handle]) => {
@@ -125,9 +154,10 @@ impl Inventory {
                     .cancel(handle)
             }
             (Some(PLAYER), "setdamageflash", [Num(n)]) => self.flag.flash = *n,
-            (Some(PLAYER), "damage", [Num(0.), Vector(p), Num(amount), Num(kind)]) => {
-                self.flag.damage.push((*p, *amount, *kind))
-            }
+            (Some(PLAYER), "damage", [Num(0.), p, Num(amount), Num(kind)]) => self
+                .flag
+                .damage
+                .push((crate::script::runtime::as_vector(p)?, *amount, *kind)),
             (
                 None,
                 "messageall"
@@ -140,6 +170,9 @@ impl Inventory {
             ) => self.hud.push((name.into(), args.to_vec())),
             (Some(GAME), "schedule", [Num(ms), Text(method), params @ ..]) => {
                 let action = match (method.to_lowercase().as_str(), params) {
+                    ("aftergoal", [team]) => Action::AfterGoal(team.number()? as u8),
+                    ("aftergoal1", [team]) => Action::GoalCrowd(team.number()? as u8),
+                    ("resetthefield", [team]) => Action::ResetField(team.number()? as u8),
                     ("flagreturnfade", [Object(FLAG)]) => Action::FlagFade,
                     ("flagreturn", [Object(FLAG)]) => Action::FlagReturn,
                     ("updateflagtransform", []) => Action::FlagTransform,
@@ -169,8 +202,17 @@ pub(in crate::script::tr2) fn touch(
     h: &mut Inventory,
     f: &mut Fields,
 ) -> Result<(), String> {
-    let mut host = h.clone();
-    let mut fields = f.clone();
+    collide(defs, h, f, PLAYER)
+}
+pub(in crate::script::tr2) fn collide(
+    defs: &Definitions,
+    h: &mut Inventory,
+    f: &mut Fields,
+    other: u32,
+) -> Result<(), String> {
+    run_collision(&collision(defs)?, h, f, other)
+}
+pub(super) fn collision(defs: &Definitions) -> Result<Program, String> {
     Program::datablock_with_objects(
         defs,
         FLAG_DATA,
@@ -182,12 +224,21 @@ pub(in crate::script::tr2) fn touch(
             ("MissionArea", 11, "MissionArea"),
             ("", FLAG, "Item ShapeBase"),
         ],
-        &[".dropflag", ".goalcollision", ".observeobject"],
-    )?
-    .run(
+        &[".dropflag", ".observeobject"],
+    )
+}
+fn run_collision(
+    program: &Program,
+    h: &mut Inventory,
+    f: &mut Fields,
+    other: u32,
+) -> Result<(), String> {
+    let mut host = h.clone();
+    let mut fields = f.clone();
+    program.run(
         &mut host,
         &mut fields,
-        &[Object(FLAG_DATA), Object(FLAG), Object(PLAYER)],
+        &[Object(FLAG_DATA), Object(FLAG), Object(other)],
     )?;
     *h = host;
     *f = fields;
@@ -395,6 +446,13 @@ fn tr2_flag_pass() {
 }
 
 impl Live {
+    pub(crate) fn mission_object(&self, position: [f32; 3], file: &str) -> Option<u32> {
+        self.initial
+            .0
+            .scene
+            .as_ref()?
+            .mission_object(&self.defs, position, file)
+    }
     pub(crate) fn flag_pose(&self) -> [f32; 8] {
         self.current
             .as_ref()
@@ -487,7 +545,7 @@ impl Live {
         }
         let home = f.get(FLAG, "isHome").is_some_and(Val::truth);
         let scene = h.scene.as_mut().ok_or("missing TR2 scene")?;
-        let overlap = scene.flag_step(
+        let (overlap, other) = scene.flag_step(
             world,
             ms as f32 * 0.001,
             self.gravity,
@@ -495,15 +553,15 @@ impl Live {
             pos,
             c.player_size(),
         );
-        if !overlap {
-            h.flag.ignore_owner = false;
-        } else if !h.flag.ignore_owner {
+        let player = overlap && !h.flag.ignore_owner;
+        h.flag.ignore_owner = overlap;
+        if let Some(id) = if player { Some(PLAYER) } else { other } {
             self.sync_flag(pos, c)?;
             let (h, f) = self.current.as_mut().unwrap();
             h.hud.clear();
-            touch(&self.defs, h, f)?;
+            run_collision(&self.contact, h, f, id)?;
             self.gauge.message(h)?;
-            h.flag.ignore_owner = true;
+            c.match_state.goal = f.get(GAME, "goalJustScored").is_some_and(Val::truth);
             c.match_state.invincible = h.invincible;
         }
         Ok(())

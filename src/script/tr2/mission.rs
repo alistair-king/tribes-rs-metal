@@ -108,6 +108,24 @@ pub(super) fn fixtures(defs: &Definitions, mission: &[u8]) -> Result<Vec<crate::
     Ok(shapes)
 }
 impl Scene {
+    pub fn mission_object(
+        &self,
+        defs: &Definitions,
+        position: [f32; 3],
+        file: &str,
+    ) -> Option<u32> {
+        let [x, y, z] = position;
+        self.objects.iter().find_map(|(&id, (name, pos))| {
+            if *pos != V(x, y, z) {
+                return None;
+            }
+            let crate::script::Value::Text(asset) = defs.survey.field(name, "shapeFile").ok()?
+            else {
+                return None;
+            };
+            asset.eq_ignore_ascii_case(file).then_some(id)
+        })
+    }
     pub fn flag_pose(&self) -> [f32; 8] {
         let V(x, y, z) = self.flag.position - self.flag.home;
         [
@@ -129,16 +147,18 @@ impl Scene {
         home: bool,
         feet: V,
         size: V,
-    ) -> bool {
+    ) -> (bool, Option<u32>) {
+        let mut other = None;
         let flag = &mut self.flag;
         if flag.hidden {
-            return false;
+            return (false, None);
         }
         let start = flag.position;
         if !home && !flag.resting {
             flag.velocity.2 += gravity * dt;
             let delta = flag.velocity * dt;
-            if let Some((point, n)) = world.cast_normal(start, delta) {
+            if let Some((point, n, object)) = world.cast_object(start, delta) {
+                other = object;
                 flag.position = point + n * 0.01;
                 flag.velocity = crate::combat::hand::item_bounce(
                     flag.velocity,
@@ -157,7 +177,10 @@ impl Scene {
             flag.transform = format!("{x} {y} {z} 0 0 1 0");
         }
         let center = feet + V(0., 0., size.2 * 0.5);
-        crate::targets::intersect(center, size * 0.5, start, flag.position - start).is_some()
+        (
+            crate::targets::intersect(center, size * 0.5, start, flag.position - start).is_some(),
+            other,
+        )
     }
     pub fn home_flag(&self, defs: &Definitions, fields: &Fields) -> Result<crate::Shape, String> {
         if fields.global_value("$TheFlag") != Some(&Object(FLAG))
@@ -332,7 +355,14 @@ impl Scene {
         fields.put(11, "area", Text(self.area.clone()));
         fields.global("$currentMissionType", Text("TR2".into()));
         fields.global("$previousMissionType", Empty);
-        for (&id, (name, _)) in &self.objects {
+        for (&id, (name, pos)) in &self.objects {
+            fields.put(id, "position", vector_text(*pos));
+            if !name.ends_with(".dif") {
+                if let Ok(crate::script::Value::Text(class)) = defs.survey.field(name, "className")
+                {
+                    fields.put(id + 10000, "className", Text(class.clone()));
+                }
+            }
             fields.put(
                 id,
                 if name.ends_with(".dif") {
@@ -423,16 +453,23 @@ impl Native for Scene {
             {
                 self.flag.waypoint_render = mask.bits()?
             }
+            (Some(id), "getdatablock", []) if self.objects.contains_key(&id) => {
+                return Ok(Object(id + 10000))
+            }
             (Some(FLAG), "setvelocity", [v]) => {
                 self.flag.velocity = crate::script::runtime::as_vector(v)?
             }
             (Some(FLAG), "settransform", [t]) => {
                 let mut text = t.text()?;
-                if text.split_whitespace().count() == 3 {
-                    text.push_str(" 0 0 1 0");
+                // goalCollision appends two trailing zeroes to a position.
+                // Treat an incomplete all-zero axis as identity.
+                match text.split_whitespace().count() {
+                    3 => text.push_str(" 0 0 1 0"),
+                    5 if text.ends_with(" 0 0") => text.push_str(" 1 0"),
+                    _ => {}
                 }
-                let [x, y, z, _, _, _, _] =
-                    crate::interior::vector(&text).map_err(|_| "invalid flag transform")?;
+                let [x, y, z, _, _, _, _] = crate::interior::vector(&text)
+                    .map_err(|_| format!("invalid flag transform {text:?}"))?;
                 self.flag.position = V(x, y, z);
                 self.flag.transform = text;
             }
@@ -783,10 +820,90 @@ fn tr2_viewer_assets_and_camera() {
                 .matches("new StaticShape(")
                 .count()
         );
+        let world = crate::collision::World::new(&t, &mesh, &crate::settings::baseline().ground);
+        let mut panels = 0;
+        for (&start, (_, file)) in &mesh.shape_starts {
+            if file != "goal_panel.dts" {
+                continue;
+            }
+            let end = mesh
+                .shape_starts
+                .range(start + 1..)
+                .next()
+                .map_or(mesh.vertices.len(), |(i, _)| *i);
+            let mut hit = false;
+            for tri in mesh.vertices[start..end].as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|p| V(p[0], p[1], p[2]));
+                let normal = (b - a).cross(c - a);
+                if normal.length() < 0.01 {
+                    continue;
+                }
+                let ray = normal * (0.02 / normal.length());
+                if let Some((_, _, Some(id))) =
+                    world.cast_object((a + b + c) * (1. / 3.) + ray, ray * (-2.))
+                {
+                    if scene.objects[&id].0.eq_ignore_ascii_case("goal") {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            assert!(hit, "missing goal panel {name} {start}");
+            panels += 1;
+        }
+        assert_eq!(panels, 2);
         assert!(t.flag.as_ref().is_some_and(|s| s.file == "tr2flag.dts"));
         inv.append_shapes(&mut mesh, t.flag.iter()).unwrap();
         inv.append_shapes(&mut mesh, &t.shapes).unwrap();
         maps += 1;
     }
     assert_eq!(maps, 8);
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn tr2_goal_collision() {
+    let files = super::files(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let defs = super::load(&files).unwrap();
+    let scene = Scene::read(&files["missions/treasureisland.mis"], 1).unwrap();
+    let id = scene.groups[&scene.names["missiongroup/teams/team2/goal2"]]
+        .iter()
+        .copied()
+        .find(|id| scene.objects[id].0.eq_ignore_ascii_case("goal"))
+        .unwrap();
+    let pos = scene.objects[&id].1;
+    let (mut h, mut f) = super::spawn::run(&defs, 1, 5000, None, false, None, Some(scene)).unwrap();
+    let updates = super::spawn::Updates::read(&defs).unwrap();
+    updates.advance(&mut h, &mut f, V::default(), 5000).unwrap();
+    super::spawn::flag::touch(&defs, &mut h, &mut f).unwrap();
+    super::spawn::flag::exercise_pass(&defs, &mut h, &mut f, &updates).unwrap();
+    assert_eq!(f.get(id, "team"), Some(&Num(2.)));
+    let hit = |h: &mut super::spawn::Inventory, f: &mut Fields| {
+        super::spawn::flag::collide(&defs, h, f, id).unwrap()
+    };
+    hit(&mut h, &mut f);
+    assert!(!f.get(FLAG, "onGoal").unwrap().truth());
+    let thrower = f.get(FLAG, "dropperPosition").cloned().unwrap();
+    f.put(1, "currentBonus", Num(55.));
+    f.put(FLAG, "dropperPosition", vector_text(pos));
+    hit(&mut h, &mut f);
+    assert!(!f.get(FLAG, "onGoal").unwrap().truth());
+    f.put(FLAG, "dropperPosition", thrower);
+    hit(&mut h, &mut f);
+    assert!(f.get(FLAG, "onGoal").unwrap().truth());
+    assert_eq!(f.global_value("$teamscore[1]"), Some(&Num(55.)));
+    let actual = h.scene.as_ref().unwrap().flag.position;
+    assert!((actual - pos - V(0., 0., 80.)).length() < 0.001);
+    for t in [6350, 7350, 9599] {
+        updates.advance(&mut h, &mut f, pos, t).unwrap();
+        assert!(f.get(1, "goalJustScored").unwrap().truth());
+    }
+    updates.advance(&mut h, &mut f, pos, 9600).unwrap();
+    assert!(!f.get(1, "goalJustScored").unwrap().truth());
+    assert!(f
+        .get(super::spawn::PLAYER, "scriptKilled")
+        .is_some_and(Val::truth));
+    assert!(f
+        .get(super::spawn::CLIENT, "forceRespawn")
+        .is_some_and(Val::truth));
 }

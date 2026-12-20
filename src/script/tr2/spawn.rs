@@ -8,7 +8,7 @@ pub(super) mod flag;
 mod gauge;
 const ARMOUR: u32 = 5;
 const GAME: u32 = 1;
-const PLAYER: u32 = 2;
+pub(super) const PLAYER: u32 = 2;
 pub(super) const CLIENT: u32 = 3;
 const PEER: u32 = 7;
 const PEER_PLAYER: u32 = 8;
@@ -112,6 +112,9 @@ pub(super) fn link(
                     | "$tr2::practicemode"
                     | "$tr2::hotpotatotime"
                     | "$tr2::timeslice"
+                    | "$tr2::goalrespawndelay"
+                    | "$damagetype::respawnafterscoring"
+                    | "$tr2::onetimergoalbonus"
                     | "$tr2::maxflagchargetime"
                     | "$tr2::flagupdatetime"
                     | "$tr2::pointspertimeslice"
@@ -203,6 +206,8 @@ impl Native for Inventory {
                     | "$updateflagthread"
                     | "$teamskin[0]"
             )
+            || key == "$tr2::neutralcolor"
+            || key.starts_with("$teamscorejackpot[")
             || key.starts_with("$teamscorepossession[")
             || key.starts_with("$teamrank[")
         {
@@ -216,6 +221,8 @@ impl Native for Inventory {
     }
     fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
         match (obj, key) {
+            (Object(CLIENT), "goals" | "assists") => Ok(Empty),
+            (Object(PLAYER), "mode") => Ok(Empty),
             (Object(PLAYER), "position") => Ok(Vector(self.position)),
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
             (Object(ARMOUR), "maxdamage") => Ok(Num(self.profiles[&self.armour].0)),
@@ -502,6 +509,7 @@ pub(crate) struct Live {
     current: Option<(Inventory, Fields)>,
     carry: flag::Carry,
     gauge: gauge::Gauge,
+    contact: Arc<Program>,
     pass: Arc<flag::Pass>,
     updates: Arc<Updates>,
     profiles: Arc<BTreeMap<String, (usize, Armour, V)>>,
@@ -555,6 +563,7 @@ impl Live {
             profiles: Arc::new(profiles),
             carry: flag::Carry::read(defs, &host, &fields)?,
             gauge: gauge::Gauge::read(defs)?,
+            contact: Arc::new(flag::collision(defs)?),
             pass: Arc::new(flag::Pass::read(defs)?),
             updates: Arc::new(Updates::read(defs)?),
             slots: Arc::new(crate::settings::tr2::Slot::read(defs, &host.items)?),
@@ -690,6 +699,9 @@ pub(super) struct Updates {
     transform: Program,
     fade: Program,
     home: Program,
+    after_goal: Program,
+    crowd: Program,
+    reset: Program,
 }
 impl Updates {
     pub fn read(defs: &Definitions) -> Result<Self, String> {
@@ -711,6 +723,17 @@ impl Updates {
             transform: game("TR2Game::updateFlagTransform")?,
             fade: game("TR2Game::flagReturnFade")?,
             home: game("TR2Game::flagReturn")?,
+            after_goal: game("TR2Game::afterGoal")?,
+            crowd: game("TR2Game::afterGoal1")?,
+            reset: Program::objects_with_deferred(
+                defs,
+                "TR2Game::resetTheField",
+                &[
+                    ("Game", GAME, "TR2Game DefaultGame"),
+                    ("", PLAYER, "Player"),
+                ],
+                &[".observerontrigger"],
+            )?,
         })
     }
     pub fn advance(
@@ -739,6 +762,25 @@ impl Updates {
                 match event {
                     Action::DynamicUpdate => {
                         self.dynamic.run(&mut h, &mut f, &[Object(GAME)])?;
+                    }
+                    Action::AfterGoal(team)
+                    | Action::GoalCrowd(team)
+                    | Action::ResetField(team) => {
+                        let program = match event {
+                            Action::AfterGoal(_) => &self.after_goal,
+                            Action::GoalCrowd(_) => &self.crowd,
+                            _ => &self.reset,
+                        };
+                        program.run(&mut h, &mut f, &[Object(GAME), Num(team.into())])?;
+                    }
+                    Action::GoalMessage(index) => {
+                        let args = h
+                            .flag
+                            .messages
+                            .get_mut(index as usize)
+                            .and_then(Option::take)
+                            .ok_or("missing delayed message")?;
+                        h.call(None, "messageall", &args)?;
                     }
                     Action::FlagFade => {
                         self.fade.run(

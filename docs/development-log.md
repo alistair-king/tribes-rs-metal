@@ -1686,3 +1686,11 @@ Formatting, strict Clippy, native syntax, 206 portable tests, 112 installer test
 The mounted image uses the flag mesh from the mission. The mounted pose cancels its baked home rotation and position, applies the TR2FlagImage offset and follows the corresponding player mount bone and yaw. Each rig resolves its own node index. The hidden world flag stays hidden in first person. Treasure Island checked the transformed origin on all three rigs at two pitches with a quarter turn. Lighting, scale, clipping and the handoff at release need visual comparison on desktop. Next trace the Goal, GoalPost and GoalCrossbar collisions.
 
 Formatting, strict Clippy, native syntax, 206 portable tests, 112 installer tests, release build and diff checks passed.
+
+### TR2 goal panel collision and scoring
+
+The collision mesh records shape boundaries. Static mission objects match by position and shape filename and swept flag contacts use the corresponding object ID. The active flag callback handles Goal, GoalPost and GoalCrossbar. goalCollision emits a position followed by two zeroes for its new transform. The binding treats this short zero rotation as identity. The post-goal schedule runs afterGoal, afterGoal1 and resetTheField through forceTeamRespawn, forceRespawn and the package and parent Player scriptKill methods.
+
+All 16 panels were found by short casts into actual mesh triangles. Treasure Island exercised the minimum jackpot rejection, crease veto, a seeded 55-point goal, placement 80 units above the goal and the four-second reset. This verifies scoring independently of earning the jackpot. Live bonus generation, assist history, feedback delivery and persistence through respawn remain open. Next extend constructors for indexed bonus data and execute initializeBonuses.
+
+Formatting, strict Clippy, native syntax, 206 portable tests, 113 installer tests, release build and diff checks passed.

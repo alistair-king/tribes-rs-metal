@@ -362,6 +362,7 @@ impl Room {
 
 #[derive(Default, Debug)]
 pub struct Mesh {
+    pub(crate) shape_starts: std::collections::BTreeMap<usize, ([f32; 3], String)>,
     pub(crate) rooms: Vec<Room>,
     pub vertices: Vec<[f32; 12]>,
     pub names: Vec<String>,
