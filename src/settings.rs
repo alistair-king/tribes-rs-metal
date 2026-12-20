@@ -62,6 +62,21 @@ pub(crate) struct ThrownItem {
     pub friction: f32,
     pub elasticity: f32,
 }
+pub(crate) fn hand_use(
+    defs: &Definitions,
+    item: &str,
+) -> Result<(crate::script::runtime::Program, f32), String> {
+    let thrown = Data(defs, Data(defs, item).symbol("thrownItem")?);
+    let program = crate::script::runtime::Program::datablock_with_objects(
+        defs,
+        1,
+        item,
+        "onUse",
+        &[("Game", 4, "DefaultGame"), ("", 7, thrown.1)],
+        &[],
+    )?;
+    Ok((program, thrown.positive("mass")?))
+}
 impl HandGrenade {
     fn read(
         defs: &Definitions,
@@ -136,19 +151,12 @@ impl HandGrenade {
             {
                 return Err("unsupported grenade type or model".into());
             }
+            let (use_item, mass) = hand_use(defs, item)?;
             Ok(ThrownItem {
                 liquid: item_liquid::Rules::read(d, inv)?,
                 collision: crate::script::runtime::Program::datablock(defs, 7, d.1, "onCollision")?,
-                use_item: crate::script::runtime::Program::datablock_with_objects(
-                    defs,
-                    1,
-                    item,
-                    "onUse",
-                    &[("Game", 4, "DefaultGame"), ("", 7, d.1)],
-                    &[],
-                )?,
-
-                mass: d.positive("mass")?,
+                use_item,
+                mass,
                 friction: d.fraction("friction")?,
                 elasticity: d.fraction("elasticity")?,
                 detonate: if sticky || d.1 == flash.1 || d.1 == mine.1 {

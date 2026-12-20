@@ -2,7 +2,7 @@ pub(crate) mod camera;
 mod concussion;
 pub(crate) mod control;
 mod elf;
-mod flare;
+pub(crate) mod flare;
 pub(crate) mod hand;
 pub(crate) mod liquid;
 pub use liquid::vehicle;

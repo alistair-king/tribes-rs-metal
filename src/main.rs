@@ -660,7 +660,7 @@ fn main() -> io::Result<()> {
             return Ok(());
         }
         [cmd] if cmd == "check-tr2" => {
-            let results = tribes::script::tr2::exercise(Path::new(INSTALLER))
+            let (results,grenade) = tribes::script::tr2::exercise_with_throw(Path::new(INSTALLER))
                 .map_err(io::Error::other)?;
             for shot in results {
                 match shot.ammo {
@@ -668,6 +668,7 @@ fn main() -> io::Result<()> {
                     None => println!("{} fired, {} of 100 energy left", shot.image, shot.energy),
                 }
             }
+            println!("TR2Grenade thrown, {} of 3 left, velocity {:.2?} m/s, fuse {} ms",grenade.ammo,grenade.velocity,grenade.fuse_ms);
             return Ok(());
         }
         [cmd] if cmd == "inventory" => (None, None),

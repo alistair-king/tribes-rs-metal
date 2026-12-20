@@ -167,6 +167,14 @@ impl Combat {
             &mut ctx,
         )?
         else {
+            // TR2 can stop a friendly hit after charging the shooter.
+            if let Some((energy, recloak)) = ctx.early_return {
+                self.energy = energy.min(self.settings.tuning.armour.capacity);
+                if let Some(delay) = recloak.events.remaining() {
+                    self.recloak = recloak;
+                    self.cloak = Some(delay);
+                }
+            }
             return Ok(false);
         };
         let sound = match ctx.sound.as_deref() {

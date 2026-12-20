@@ -128,6 +128,8 @@ impl Native for Lifetime {
 }
 #[derive(Default)]
 pub(crate) struct FireContext<'a> {
+    // Explicit script returns can commit player state before creating a projectile.
+    pub early_return: Option<(f32, Recloak)>,
     pub slot: u32,
     pub next_gun: Option<Val>,
     pub scheduled: Option<(u32, String)>,
@@ -298,6 +300,7 @@ impl Binding {
         input: Input,
         context: &mut FireContext,
     ) -> Result<Option<Fired>, String> {
+        context.early_return = None;
         let mut fields = Fields::default();
         fields.put(
             PLAYER,
@@ -399,8 +402,15 @@ impl Binding {
         context.contact = frame.contact;
         context.damage = frame.damage;
         context.impulse = frame.impulse;
+        let recloak = Recloak {
+            events: frame.events,
+            handle: fields.get(PLAYER, "recloak").cloned(),
+        };
         match result {
-            Some(Val::Empty) => Ok(None),
+            Some(Val::Empty) => {
+                context.early_return = Some((frame.input.energy, recloak));
+                Ok(None)
+            }
             // A wrapper may notify AI and fall through after its parent registers the shot.
             None | Some(Val::Object(PROJECTILE)) if frame.registered => {
                 let (origin, direction) = frame.spawn.ok_or("missing projectile")?;
@@ -417,10 +427,7 @@ impl Binding {
                     light_start,
                     damage_factor: frame.damage_factor,
                     energy_percentage: frame.energy_percentage,
-                    recloak: Recloak {
-                        events: frame.events,
-                        handle: fields.get(PLAYER, "recloak").cloned(),
-                    },
+                    recloak,
                 }))
             }
             _ => Err("expected a registered projectile or early return".into()),
@@ -450,6 +457,16 @@ struct Frame<'a> {
     events: Events,
 }
 impl Native for Frame<'_> {
+    fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
+        if *obj == Val::Object(TARGET) && key == "team" {
+            if let (Some((combat, _)), Some(index)) =
+                (self.scene, self.contact.as_ref().and_then(|c| c.target))
+            {
+                return Ok(Val::Num(combat.range.team(Some(index)).into()));
+            }
+        }
+        Err(format!("unknown fire field {obj:?}.{key}"))
+    }
     fn lookup(&self, name: &str) -> Result<Val, String> {
         if let Some(mask) = type_mask(name) {
             return Ok(Val::Num(mask as f32));
@@ -655,7 +672,7 @@ impl Native for Frame<'_> {
             (Some("schedule"), _, [Val::Num(delay), Val::Text(method), Val::Num(1.)])
                 if method.eq_ignore_ascii_case("setCloaked") && !self.input.cloaked =>
             {
-                // Commit the timer only if the shot is registered successfully.
+                // Stage the timer until the callback finishes successfully.
                 self.events.schedule(*delay, Action::Cloak(true))?
             }
             (Some("getobjectmount"), _, []) if self.binding.mount_timeout.is_some() => Val::Empty,
@@ -790,19 +807,28 @@ mod tests {
     #[test]
     fn staged_energy_is_visible_inside_the_callback() {
         let callback=script("(%a,%b,%c){ %b.setEnergyLevel(%b.getEnergyLevel()-1.5); if(%b.getEnergyLevel() == 2.5) return; unknown(); }");
+        let mut ctx = FireContext::default();
         assert!(callback
-            .invoke(Input {
-                energy: 4.,
-                ..input()
-            })
+            .invoke_with(
+                Input {
+                    energy: 4.,
+                    ..input()
+                },
+                &mut ctx
+            )
             .unwrap()
             .is_none());
+        assert_eq!(ctx.early_return.as_ref().unwrap().0, 2.5);
         assert!(callback
-            .invoke(Input {
-                energy: 5.,
-                ..input()
-            })
+            .invoke_with(
+                Input {
+                    energy: 5.,
+                    ..input()
+                },
+                &mut ctx
+            )
             .is_err());
+        assert!(ctx.early_return.is_none());
     }
     #[test]
     fn short_circuit_and_return_stop_execution() {

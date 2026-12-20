@@ -1538,3 +1538,11 @@ In projectiles.cs the base shocklance applies impulse and plays the hit sound be
 The M1 Pro compiled the Metal source and passed the offscreen terrain RGB check. This does not exercise the green bar itself. Desktop visual review remains open.
 
 Formatting, strict Clippy, Objective-C syntax, 198 portable and 98 installer tests, release build and diff check passed.
+
+## Team Rabbit 2 weapon callbacks
+
+The TR2 package charges hitEnergy before checking teams. An allied contact costs 15 energy but returns without a projectile, impulse, damage or sound. Changing only the team test in memory yields the same effects as hitting an opponent. The firing host now returns staged energy and recloak events even for explicit script returns. Failed callbacks discard the staging state.
+
+The shared hand throw host drives check-tr2 with a full-strength horizontal throw and 5 m/s lateral player velocity. The supplied package, TR2Grenade and TR2GrenadeThrown consumed one grenade, played a throw sound and scheduled detonateGrenade at 2000 ms. Launch velocity was [5.71, 57.14, 11.43] m/s. Doubling the script's inheritance factor changed only the first component. Editing the item's schedule changed the fuse to 825 ms without affecting velocity. The diagnostic stops at registration and scheduling. Live match setup, collision and explosion still need coverage.
+
+Formatting, strict Clippy, Objective-C syntax, 199 portable and 100 installer tests, check-tr2, release build and diff check passed. Next run TR2Game::playerSpawned and the role equipment callbacks.

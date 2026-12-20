@@ -47,7 +47,7 @@ struct Throw {
     cleanup: bool,
 }
 const ITEM: u32 = 1;
-const OWNER: u32 = 2;
+pub(crate) const OWNER: u32 = 2;
 const PROJECTILE: u32 = 3;
 const THROWN_DATA: u32 = 7;
 impl Native for Throw {
@@ -188,6 +188,75 @@ impl Native for Throw {
         Ok(Val::Empty)
     }
 }
+pub(crate) struct HandUse {
+    pub center: V,
+    pub half: V,
+    pub aim: V,
+    pub velocity: V,
+    pub available: u32,
+    pub now: u32,
+    pub kind: super::hand::Kind,
+}
+pub(crate) struct Launch {
+    pub position: V,
+    pub velocity: V,
+    pub fuse_ms: u32,
+    pub available: u32,
+    pub sound: Option<V>,
+}
+impl HandUse {
+    pub fn run(
+        self,
+        program: &crate::script::runtime::Program,
+        mass: f32,
+        fields: &mut Fields,
+    ) -> Result<Option<Launch>, String> {
+        use super::hand::Kind;
+        let Self {
+            center,
+            half,
+            aim,
+            velocity,
+            available,
+            now,
+            kind,
+        } = self;
+        let mut host = Throw {
+            center,
+            half,
+            aim,
+            available,
+            now: now as f32,
+            item: Some(Item {
+                flash: kind == Kind::Flash,
+                camera: kind == Kind::Camera,
+                velocity,
+                ..Default::default()
+            }),
+            sound: None,
+            spawn: None,
+            delete: None,
+            registered: false,
+            cleanup: false,
+        };
+        program.run(&mut host, fields, &[Val::Object(ITEM), Val::Object(OWNER)])?;
+        let item = host.item.unwrap();
+        if !item.created {
+            return Ok(None);
+        }
+        // AI notification is optional. The flash callback only schedules detonation.
+        if !host.cleanup || !item.ignore_owner {
+            return Err("incomplete grenade registration".into());
+        }
+        Ok(Some(Launch {
+            position: item.position.ok_or("missing grenade transform")?,
+            velocity: item.impulse.ok_or("missing grenade impulse")? * (1. / mass),
+            fuse_ms: item.fuse_ms.ok_or("missing grenade fuse")?,
+            sound: host.sound,
+            available: host.available,
+        }))
+    }
+}
 impl Combat {
     // One voice for the last scripted throw and one for the nearest live burn.
     pub fn flare_audio(&mut self, eye: V, yaw: f32) -> [f32; 4] {
@@ -280,44 +349,26 @@ impl Combat {
         if available == 0 || self.grenades.full() {
             return Ok(());
         }
-        let mut host = Throw {
+        let Some(launch) = (HandUse {
             center: feet + UP * half.2,
             half,
             aim,
+            velocity,
             available,
-            now: self.time_ms as f32,
-            item: Some(Item {
-                flash: kind == Kind::Flash,
-                camera: kind == Kind::Camera,
-                velocity,
-                ..Default::default()
-            }),
-            sound: None,
-            spawn: None,
-            delete: None,
-            registered: false,
-            cleanup: false,
-        };
-        cfg.use_item
-            .run(&mut host, fields, &[Val::Object(ITEM), Val::Object(OWNER)])?;
-        let item = host.item.unwrap();
-        if !item.created {
-            return Ok(());
-        }
-        // AI notification is optional. The flash callback only schedules detonation.
-        if !host.cleanup || !item.ignore_owner {
-            return Err("incomplete grenade registration".into());
-        }
-        let state = self.grenades.spawn(
+            now: self.time_ms,
             kind,
-            item.position.ok_or("missing grenade transform")?,
-            item.impulse.ok_or("missing grenade impulse")? * (1. / cfg.mass),
-            item.fuse_ms.ok_or("missing grenade fuse")?,
-        );
+        })
+        .run(&cfg.use_item, cfg.mass, fields)?
+        else {
+            return Ok(());
+        };
+        let state = self
+            .grenades
+            .spawn(kind, launch.position, launch.velocity, launch.fuse_ms);
         *state = fields.take_object(PROJECTILE);
-        self.tracking.flares.report = host.sound;
+        self.tracking.flares.report = launch.sound;
         let mut stock = self.stock.clone();
-        stock.items.insert(name.into(), host.available);
+        stock.items.insert(name.into(), launch.available);
         self.sync_stock(stock);
         Ok(())
     }
@@ -475,4 +526,21 @@ fn flare_cone_uses_forward_direction_and_range() {
     assert!(!in_cone(UP, v, 10., 1.));
     assert!(!in_cone(V(1., 0., 0.), v, 10., 0.));
     assert!(in_cone(V(1., 0., 0.), v, 10., -0.5));
+}
+
+#[test]
+fn staged_item_requires_cleanup_and_collision_timeout() {
+    let input = HandUse {
+        center: UP,
+        half: UP,
+        aim: UP,
+        velocity: V::default(),
+        available: 1,
+        now: 1000,
+        kind: super::hand::Kind::Standard,
+    };
+    let program=crate::script::runtime::Program::test("(%data,%player){ %drop = new Item(){dataBlock=%data.thrownItem; sourceObject=%player;}; MissionCleanup.add(%drop); }");
+    assert!(
+        matches!(input.run(&program,1.,&mut Fields::default()),Err(e) if e.contains("incomplete grenade registration"))
+    );
 }

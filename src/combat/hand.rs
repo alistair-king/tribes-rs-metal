@@ -208,7 +208,7 @@ pub(super) fn item_bounce(v: V, normal: V, friction: f32, elasticity: f32) -> V 
     tangent * (1. - loss / tangent.length().max(1e-6)).max(0.) - normal * (elasticity * vn)
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Standard,
     Concussion,
     Flash,

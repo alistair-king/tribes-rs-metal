@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Practice teams after 0d8d029. The latest build passed 198 portable and 98 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+TR2 hand throws and lance contacts after a0b19ba. The latest build passed 199 portable and 100 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -34,8 +34,9 @@ Practice teams after 0d8d029. The latest build passed 198 portable and 98 instal
 - Completed — scripted weapon removal, empty hands, loose weapon pickup, auto-equip and Shrike exit fallback.
 - Completed — scripted station slot selection on exit and power loss.
 - Completed — practice team assignment, base shocklance friendly hit and ELF recharge tests.
-- Next — run the TR2 lance against teammates, then execute the TR2 grenade throw.
-- TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, thrown grenades and the TR2 friendly lance override.
+- Completed — TR2 ally and enemy lance contacts, early return energy, hand throw and fuse scheduling in isolation.
+- Next — execute TR2Game::playerSpawned, equip, role items and remembered ammo.
+- TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, live grenade detonation and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.
 - Networking — establish original timing, precision and prediction evidence before selecting a network model. Keep the simulation independent. Verify TribesNext compatibility separately.

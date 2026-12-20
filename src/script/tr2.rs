@@ -57,8 +57,51 @@ pub struct Shot {
     pub energy: f32,
 }
 
+pub struct ThrowReport {
+    pub ammo: u32,
+    pub velocity: [f32; 3],
+    pub fuse_ms: u32,
+}
+fn hand_grenade(defs: &Definitions) -> Result<ThrowReport, String> {
+    use crate::{
+        combat::{
+            flare::{HandUse, OWNER},
+            hand::Kind,
+        },
+        script::runtime::{Fields, Val},
+    };
+    let (program, mass) = crate::settings::hand_use(defs, "TR2Grenade")?;
+    let mut fields = Fields::default();
+    fields.put(OWNER, "team", Val::Num(1.));
+    fields.put(OWNER, "throwStrength", Val::Num(1.));
+    let input = HandUse {
+        center: V(0., 0., 1.),
+        half: V(0.5, 0.5, 1.),
+        velocity: V(5., 0., 0.),
+        aim: V(0., 1., 0.),
+        now: 5000,
+        available: 3,
+        kind: Kind::Standard,
+    };
+    let launch = input
+        .run(&program, mass, &mut fields)?
+        .ok_or("TR2 grenade was not thrown")?;
+    if launch.sound != Some(launch.position) {
+        return Err("TR2 throw sound missing".into());
+    }
+    let V(x, y, z) = launch.velocity;
+    Ok(ThrowReport {
+        ammo: launch.available,
+        velocity: [x, y, z],
+        fuse_ms: launch.fuse_ms,
+    })
+}
 pub fn exercise(path: &Path) -> Result<Vec<Shot>, String> {
     fire(&load(&files(path)?)?)
+}
+pub fn exercise_with_throw(path: &Path) -> Result<(Vec<Shot>, ThrowReport), String> {
+    let defs = load(&files(path)?)?;
+    Ok((fire(&defs)?, hand_grenade(&defs)?))
 }
 fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
     let mut report = Vec::new();
@@ -184,4 +227,112 @@ fn tr2_packages_change_live_callbacks_and_unload() {
     );
     assert!(!changed.functions.contains_key("tr2shocklanceimage::onfire"));
     assert_eq!(fire(&base).unwrap(), stock);
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn tr2_friendly_lance_stops_before_impulse() {
+    use crate::{
+        collision::{World, UP},
+        combat::Combat,
+        fire::FireContext,
+    };
+    let mut files = files(Path::new(crate::INSTALLER)).unwrap();
+    let mut world = World::empty();
+    world.insert(V(-20., -20., 0.), V(20., -20., 0.), V(0., 20., 0.));
+    let fire = |defs: &Definitions, team| {
+        let mut combat = Combat::default();
+        assert!(combat.range.place_on_team(
+            &world,
+            &combat.settings.damage,
+            V(0., 5., 6.),
+            UP * -1.,
+            0,
+            team
+        ));
+        let image = "TR2ShockLanceImage";
+        let graph = Graph::read(&defs.survey, image, |_, _| Ok(0)).unwrap();
+        let binding = Binding::load(
+            defs,
+            image,
+            graph.fire_slot().unwrap(),
+            "ShockLanceProjectile",
+        )
+        .unwrap();
+        let mut ctx = FireContext {
+            scene: Some((&combat, &world)),
+            ..Default::default()
+        };
+        let shot = binding
+            .invoke_with(
+                Input {
+                    origin: UP,
+                    aim: V(0., 1., 0.),
+                    ammo: 0,
+                    seed: 1,
+                    time_ms: 0,
+                    previous: false,
+                    cloaked: false,
+                    energy: 100.,
+                },
+                &mut ctx,
+            )
+            .unwrap();
+        assert_eq!(ctx.contact.as_ref().and_then(|hit| hit.target), Some(0));
+        let energy = shot
+            .as_ref()
+            .map(|s| s.energy)
+            .or_else(|| ctx.early_return.map(|s| s.0))
+            .unwrap();
+        (
+            shot.is_some(),
+            ctx.impulse.length(),
+            ctx.damage,
+            ctx.sound,
+            energy,
+        )
+    };
+    let defs = load(&files).unwrap();
+    assert_eq!(fire(&defs, 1), (false, 0., None, None, 85.));
+    let enemy = fire(&defs, 2);
+    assert!(enemy.0 && enemy.1 > 0. && enemy.2.unwrap() > 0. && enemy.3.is_some());
+    let text = files.get_mut("scripts/tr2packages.cs").unwrap();
+    let guard = b"if (%obj.team == %hitobj.team)";
+    let start = text.windows(guard.len()).position(|s| s == guard).unwrap();
+    text.splice(start..start + guard.len(), b"if (false)".iter().copied());
+    assert_eq!(fire(&load(&files).unwrap(), 1), enemy);
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn tr2_throw_uses_package_velocity_and_item_schedule() {
+    let mut files = files(Path::new(crate::INSTALLER)).unwrap();
+    let stock = hand_grenade(&load(&files).unwrap()).unwrap();
+    assert_eq!((stock.ammo, stock.fuse_ms), (2, 2000));
+    for (actual, impulse) in stock.velocity.into_iter().zip([2., 20., 4.]) {
+        assert!((actual - impulse / 0.35).abs() < 0.001);
+    }
+    let replace = |bytes: &mut Vec<u8>, from: &[u8], to: &[u8]| {
+        let i = bytes.windows(from.len()).position(|x| x == from).unwrap();
+        bytes.splice(i..i + from.len(), to.iter().copied());
+    };
+    replace(
+        files.get_mut("scripts/tr2packages.cs").unwrap(),
+        b"%obj.getVelocity(), 0.4",
+        b"%obj.getVelocity(), 0.8",
+    );
+    let changed = hand_grenade(&load(&files).unwrap()).unwrap();
+    assert_eq!(
+        changed.velocity,
+        [stock.velocity[0] * 2., stock.velocity[1], stock.velocity[2]]
+    );
+    assert_eq!(changed.fuse_ms, stock.fuse_ms);
+    replace(
+        files.get_mut("scripts/weapons/tr2grenade.cs").unwrap(),
+        b"schedule(2000,",
+        b"schedule(825,",
+    );
+    let fuse = hand_grenade(&load(&files).unwrap()).unwrap();
+    assert_eq!(fuse.velocity, changed.velocity);
+    assert_eq!(fuse.fuse_ms, 825);
 }
