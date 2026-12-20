@@ -58,7 +58,41 @@ impl Settings {
         defs: &Definitions,
         slots: &[Slot],
         items: &BTreeMap<String, u32>,
+        gravity: f32,
     ) -> Result<(), String> {
+        self.energy_pack = Some(Arc::new(energy::Scripts::for_item(defs, "TR2EnergyPack")?));
+        let hand = Arc::get_mut(self.grenade.as_mut().ok_or("missing grenade")?)
+            .ok_or("shared grenades")?;
+        let item = "TR2Grenade";
+        let d = Data(defs, Data(defs, item).symbol("thrownItem")?);
+        let (use_item, mass) = hand_use(defs, item)?;
+        let kind = d.number("radiusDamageType", 0., 65535.)? as f32;
+        let effects = HandEffects::read(&d, gravity, "TR2GrenadeExplosionSound")?;
+        hand.offsets = effects.offsets;
+        for (dst, src) in hand.bursts.iter_mut().zip(effects.bursts) {
+            *dst = src;
+        }
+        hand.shape = d.text("shapeFile")?.to_ascii_lowercase();
+        hand.standard = ThrownItem {
+            name: d.1.to_ascii_lowercase(),
+            liquid: item_liquid::Rules::read(&d, inv)?,
+            collision: crate::script::runtime::Program::datablock_with_objects(
+                defs,
+                7,
+                d.1,
+                "onCollision",
+                &[("", 2, "ShapeBase")],
+                &[],
+            )?,
+            use_item,
+            mass,
+            friction: d.fraction("friction")?,
+            elasticity: d.fraction("elasticity")?,
+            detonate: Some((
+                crate::combat::radius::Projectile::hand(defs, d.1, kind)?,
+                d.blast()?,
+            )),
+        };
         let graphs = Arc::get_mut(&mut self.graphs).ok_or("shared weapon images")?;
         let callbacks = Arc::get_mut(&mut self.callbacks).ok_or("shared weapon callbacks")?;
         let damage = Arc::get_mut(&mut self.damage).ok_or("shared weapon damage")?;

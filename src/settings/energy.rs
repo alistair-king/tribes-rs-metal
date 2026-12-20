@@ -12,7 +12,10 @@ pub(crate) struct Scripts {
 }
 impl Scripts {
     pub(super) fn read(defs: &Definitions) -> Result<Self, String> {
-        let image = Data(defs, "EnergyPack").text("image")?;
+        Self::for_item(defs, "EnergyPack")
+    }
+    pub(super) fn for_item(defs: &Definitions, item: &str) -> Result<Self, String> {
+        let image = Data(defs, item).text("image")?;
         Ok(Self {
             slot: super::pack::backpack_slot(defs)?,
             boost: Data(defs, image).positive("rechargeRateBoost")?,

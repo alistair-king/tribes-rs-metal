@@ -1636,3 +1636,9 @@ TR2 maps bind image state graphs and firing callbacks using the same image list 
 The focused Treasure Island test fired the disc, chain, grenade launcher and mortar through Combat. It checked the team beam colour, mortar removal and the retained disc count. The debug viewer reached Metal setup. Team damage, projectile effects, oversized weapon presentation, inventory HUD, hand items and energy pack integration need further work.
 
 Formatting, strict Clippy, native syntax, 204 portable tests, 106 installer tests, release build and diff checks passed. Next bind energy packs and thrown grenades.
+
+### TR2 hand grenades and pack recharge
+
+The initial role kit now replaces practice hand stock and mounts the TR2 energy pack. Role changes refresh the recharge rate through the image callback. The grenade key uses the inventory lookup, active hand callback and TR2 thrown item. The inherited ItemData collision script queries the contacted object and runs ShapeBase pickup on armour. The thrown datablock has no inventory capacity. The dry and submerged particle definitions share the base loader. Both audio profiles reference the same sample and description.
+
+The Treasure Island installer test checked recharge, key press and release, five grenades down to four, player and world contact, fuse and detonation. Formatting, strict Clippy, native syntax, 204 portable and 107 installer tests, release build and diff checks passed. Desktop effects, mounted contacts and native bounce accuracy remain unverified. Next connect TR2 damage and scheduled role validation.

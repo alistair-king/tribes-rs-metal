@@ -30,6 +30,51 @@ impl Scripts {
         })
     }
 }
+// ItemData::onCollision can attempt to pick up the thrown datablock.
+// It has no inventory slot of its own, unlike the throwable in the kit.
+struct Collision<'a> {
+    name: &'a str,
+    actor: bool,
+}
+impl Native for Collision<'_> {
+    fn method_table(&self, id: u32) -> u32 {
+        if self.actor && id > ITEM_BASE {
+            PLAYER
+        } else {
+            id
+        }
+    }
+    fn lookup(&self, key: &str) -> Result<Val, String> {
+        match key {
+            "armor" => Ok(Val::Text("Armor".into())),
+            "$testcheats" => Ok(Val::Num(0.)),
+            _ => Err(format!("unknown collision variable {key}")),
+        }
+    }
+    fn field(&self, id: &Val, key: &str) -> Result<Val, String> {
+        match (id, key) {
+            (Val::Object(ARMOUR), "classname") => Ok(Val::Text("Armor".into())),
+            (Val::Object(ITEM_BASE), "classname") => Ok(Val::Empty),
+            (_, k) if k == format!("max[{}]", self.name) || k == format!("inv[{}]", self.name) => {
+                Ok(Val::Empty)
+            }
+            _ => Err(format!("unknown collision field {id:?}.{key}")),
+        }
+    }
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        use Val::*;
+        match (id, name, args) {
+            (Some(3), "getdatablock", []) => Ok(Object(7)),
+            (Some(7), "getname", []) => Ok(Text(self.name.into())),
+            (Some(_), "getdatablock", []) => {
+                Ok(Object(if self.actor { ARMOUR } else { ITEM_BASE }))
+            }
+            (Some(_), "getstate", []) if self.actor => Ok(Text("Move".into())),
+            (Some(_), "ismounted", []) if self.actor => Ok(Num(0.)),
+            _ => Err(format!("unknown item collision {id:?}.{name} {args:?}")),
+        }
+    }
+}
 struct Input {
     now: u32,
     cmd: Option<String>,
@@ -167,8 +212,8 @@ impl Combat {
         match input.selected.as_deref() {
             Some("flaregrenade") => self.throw_player_flare(feet, aim, velocity, &mut fields)?,
             Some(
-                name
-                @ ("mine" | "grenade" | "concussiongrenade" | "flashgrenade" | "cameragrenade"),
+                name @ ("mine" | "tr2grenade" | "grenade" | "concussiongrenade" | "flashgrenade"
+                | "cameragrenade"),
             ) => self.throw_grenade(name, feet, aim, velocity, &mut fields)?,
             _ => {}
         }
@@ -398,7 +443,13 @@ impl Combat {
                     };
                     if g.kind != Kind::Mine {
                         if let Err(e) = cfg.collision.run(
-                            &mut (),
+                            &mut Collision {
+                                name: &cfg.name,
+                                actor: hit.player
+                                    || hit
+                                        .target
+                                        .is_some_and(|i| combat.range.live_ids().any(|a| a == i)),
+                            },
                             &mut Default::default(),
                             &[Val::Object(7), Val::Object(3), Val::Object(other)],
                         ) {
@@ -1282,4 +1333,49 @@ pub(crate) fn check_item_liquids(s: &crate::settings::Settings, edited: bool) {
     let (point, _) = c.grenades.mines().next().unwrap();
     assert_eq!(point.0, 21.);
     crate::movement::Simulation::check_pack_liquid(s, edited);
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn tr2_live_hand() {
+    let (inv, mut settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let mut terrain = inv.terrain("treasureisland").unwrap();
+    terrain.configure_player(&inv, &mut settings).unwrap();
+    let mut c = Combat::new(Default::default(), settings);
+    let mut live = terrain.tr2.take().unwrap();
+    live.tick(&mut c, V::default(), 0).unwrap();
+    assert!(c.recharge.mounted());
+    assert!((c.recharge.rate - c.settings.tuning.armour.recharge - 0.11).abs() < 1e-5);
+    assert_eq!(c.stock.items["tr2grenade"], 5);
+    let aim = V(0., 1., 0.);
+    c.time_ms = 1500;
+    c.grenade_key(true, V::default(), aim, V::default())
+        .unwrap();
+    c.time_ms += 300;
+    c.grenade_key(false, V::default(), aim, V::default())
+        .unwrap();
+    assert_eq!(c.stock.items["tr2grenade"], 4);
+    assert_eq!(c.grenades.items[0].remaining, 2000);
+    let rules = &c.settings.grenade.as_ref().unwrap().standard;
+    for id in [PLAYER, ITEM_BASE + 1] {
+        rules
+            .collision
+            .run(
+                &mut Collision {
+                    name: &rules.name,
+                    actor: true,
+                },
+                &mut Default::default(),
+                &[Val::Object(7), Val::Object(3), Val::Object(id)],
+            )
+            .unwrap();
+    }
+    let mut world = World::empty();
+    world.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
+    for _ in 0..250 {
+        c.tick(0.008, &world, UP * c.eye_height(), &mut V::default(), aim);
+        assert!(!c.callback_error);
+    }
+    assert!(c.grenades.items.first().is_some_and(|g| g.hidden));
 }

@@ -23,6 +23,14 @@ pub(super) fn link(
             .ok_or_else(|| format!("missing {path}"))
     };
     defs.selected_callbacks(
+        &source("scripts/inventory.cs")?,
+        &[
+            "ShapeBase::pickup",
+            "ShapeBase::incInventory",
+            "ShapeBase::maxInventory",
+        ],
+    )?;
+    defs.selected_callbacks(
         &source("scripts/gamebase.cs")?,
         &["SimGroup::objectiveInit", "GameBase::objectiveInit"],
     )?;
@@ -447,7 +455,13 @@ impl Live {
         s: &mut crate::settings::Settings,
     ) -> Result<(), String> {
         s.armour_assets = self.assets.clone();
-        s.bind_tr2(inv, &self.defs, &self.slots, &self.initial.0.items)
+        s.bind_tr2(
+            inv,
+            &self.defs,
+            &self.slots,
+            &self.initial.0.items,
+            -self.gravity,
+        )
     }
     pub(super) fn new(
         source: Definitions,
@@ -564,6 +578,23 @@ impl Live {
             c.role_weapons(weapons, ammo, mounted);
         }
         if first || profile != c.player_profile {
+            if first {
+                c.unmount_energy_pack();
+                c.active_repair = false;
+                c.worn_pack = h
+                    .items
+                    .get("tr2energypack")
+                    .filter(|n| **n > 0)
+                    .map(|_| crate::settings::Pack::Energy);
+                let mut stock = c.stock.clone();
+                for (key, count) in &mut stock.items {
+                    *count = h.items.get(key).copied().unwrap_or_default();
+                }
+                if let Some(&n) = h.items.get("tr2grenade") {
+                    stock.items.insert("tr2grenade".into(), n);
+                }
+                c.sync_stock(stock);
+            }
             c.player_profile = profile;
             c.role_size = Some(size);
             c.settings.tuning.armour = armour;
@@ -571,6 +602,7 @@ impl Live {
             c.recharge = crate::settings::energy::Recharge::new(armour.recharge);
             c.status.health = (armour.health - h.damage).clamp(0., armour.health);
             c.energy = h.energy.clamp(0., armour.capacity);
+            c.mount_energy_pack();
         }
         Ok(())
     }

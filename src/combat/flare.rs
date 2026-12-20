@@ -337,7 +337,7 @@ impl Combat {
         let half = self.player_size() * 0.5;
         use super::hand::Kind;
         let kind = match name {
-            "grenade" => Kind::Standard,
+            "grenade" | "tr2grenade" => Kind::Standard,
             "concussiongrenade" => Kind::Concussion,
             "flashgrenade" => Kind::Flash,
             "mine" => Kind::Mine,

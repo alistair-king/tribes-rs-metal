@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-TR2 live weapons after f1dde45. The latest build passed 204 portable and 106 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+TR2 hand grenades and energy packs after adc79fc. The latest build passed 204 portable and 107 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -46,8 +46,9 @@ TR2 live weapons after f1dde45. The latest build passed 204 portable and 106 ins
 - Completed — live scheduled TR2 role changes with authored armour models, gravity, movement, health and jet energy.
 - Completed — TR2 bounding boxes, movement contacts and rig eye height.
 - Completed — live TR2 weapon inventory, state graphs, onFire and projectile values, role removal and team laser.
-- Next — bind the TR2 energy pack and hand grenade through the same inventory. Multiple liquid blocks remain open.
-- TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, live grenade detonation and role transitions.
+- Completed — TR2 hand inventory, recharge callbacks, live throws, collision and detonation.
+- Next — connect TR2 armour damage callbacks to live role timing. Multiple liquid blocks remain open.
+- TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, team damage and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.
 - Networking — establish original timing, precision and prediction evidence before selecting a network model. Keep the simulation independent. Verify TribesNext compatibility separately.

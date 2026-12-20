@@ -165,6 +165,7 @@ pub(crate) struct HandGrenade {
 }
 #[derive(Debug)]
 pub(crate) struct ThrownItem {
+    pub name: String,
     pub liquid: item_liquid::Rules,
     pub collision: crate::script::runtime::Program,
     pub use_item: crate::script::runtime::Program,
@@ -187,6 +188,46 @@ pub(crate) fn hand_use(
         &[],
     )?;
     Ok((program, thrown.positive("mass")?))
+}
+struct HandEffects {
+    offsets: [[f32; 2]; 2],
+    bursts: [Burst; 5],
+}
+impl HandEffects {
+    fn read(thrown: &Data, gravity: f32, sound: &str) -> Result<Self, String> {
+        let defs = thrown.0;
+        let land = Data(defs, thrown.symbol("explosion")?);
+        let wet = Data(defs, thrown.symbol("underwaterExplosion")?);
+        let offsets = |fx: &Data| -> Result<[f32; 2], String> {
+            if !fx.symbol("soundProfile")?.eq_ignore_ascii_case(sound) {
+                return Err("unbound hand grenade sound".into());
+            }
+            let mut offsets = [0.; 2];
+            for (i, offset) in offsets.iter_mut().enumerate() {
+                let sub = Data(defs, fx.symbol(&format!("subExplosion[{i}]"))?);
+                for key in ["emitter[0]", "emitter[1]"] {
+                    if !sub.symbol(key)?.eq_ignore_ascii_case(fx.symbol(key)?) {
+                        return Err("unbound sub-explosion emitter".into());
+                    }
+                }
+                *offset = sub.positive("offset")?;
+            }
+            Ok(offsets)
+        };
+        let smoke = Burst::read(&wet, 0, gravity, None)?;
+        let sparks = Burst::read(&wet, 1, gravity, None)?;
+        let bubbles = Burst::read(&wet, 2, gravity, Some(smoke.duration.max(sparks.duration)))?;
+        Ok(Self {
+            offsets: [offsets(&land)?, offsets(&wet)?],
+            bursts: [
+                Burst::read(&land, 0, gravity, None)?,
+                Burst::read(&land, 1, gravity, None)?,
+                smoke,
+                sparks,
+                bubbles,
+            ],
+        })
+    }
 }
 impl HandGrenade {
     fn read(
@@ -264,6 +305,7 @@ impl HandGrenade {
             }
             let (use_item, mass) = hand_use(defs, item)?;
             Ok(ThrownItem {
+                name: d.1.to_ascii_lowercase(),
                 liquid: item_liquid::Rules::read(d, inv)?,
                 collision: crate::script::runtime::Program::datablock(defs, 7, d.1, "onCollision")?,
                 use_item,
@@ -307,30 +349,10 @@ impl HandGrenade {
         {
             return Err("unmapped concussion audio profile".into());
         }
-        let land = Data(defs, thrown.symbol("explosion")?);
-        let wet = Data(defs, thrown.symbol("underwaterExplosion")?);
-        let offsets = |fx: &Data| -> Result<[f32; 2], String> {
-            if !fx
-                .symbol("soundProfile")?
-                .eq_ignore_ascii_case("GrenadeExplosionSound")
-            {
-                return Err("unbound hand grenade sound".into());
-            }
-            let mut offsets = [0.; 2];
-            for (i, offset) in offsets.iter_mut().enumerate() {
-                let sub = Data(defs, fx.symbol(&format!("subExplosion[{i}]"))?);
-                for key in ["emitter[0]", "emitter[1]"] {
-                    if !sub.symbol(key)?.eq_ignore_ascii_case(fx.symbol(key)?) {
-                        return Err("unbound sub-explosion emitter".into());
-                    }
-                }
-                *offset = sub.positive("offset")?;
-            }
-            Ok(offsets)
-        };
-        let smoke = Burst::read(&wet, 0, gravity, None)?;
-        let sparks = Burst::read(&wet, 1, gravity, None)?;
-        let bubbles = Burst::read(&wet, 2, gravity, Some(smoke.duration.max(sparks.duration)))?;
+        let HandEffects {
+            offsets,
+            bursts: [dry_smoke, dry_sparks, smoke, sparks, bubbles],
+        } = HandEffects::read(&thrown, gravity, "GrenadeExplosionSound")?;
         Ok(Self {
             standard: rules("Grenade", &thrown)?,
             concussion: rules("ConcussionGrenade", &concussion)?,
@@ -376,10 +398,10 @@ impl HandGrenade {
             )?,
             detonate_flash: crate::script::runtime::Program::load(defs, "detonateFlashGrenade")?,
             wave: Wave::read(&wave, false)?,
-            offsets: [offsets(&land)?, offsets(&wet)?],
+            offsets,
             bursts: [
-                Burst::read(&land, 0, gravity, None)?,
-                Burst::read(&land, 1, gravity, None)?,
+                dry_smoke,
+                dry_sparks,
                 smoke,
                 sparks,
                 bubbles,
