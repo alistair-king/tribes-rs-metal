@@ -138,10 +138,7 @@ impl Inventory {
                             || name.starts_with("audio/fx/packs/")
                             || name.starts_with("audio/fx/explosions/")
                             || name.starts_with("audio/fx/armor/")
-                            || name.starts_with("audio/fx/environment/rain_")
-                            || name.starts_with("audio/fx/environment/frog")
-                            || name.starts_with("audio/fx/environment/bird_echo")
-                            || name.starts_with("audio/fx/environment/base_")))
+                            || name.starts_with("audio/fx/environment/")))
                     || (name.starts_with("scripts/") && name.ends_with("propmap.cs"))
                     || (ext == "png"
                         && (name.contains("/skies/") || name.starts_with("textures/liquidtiles/")))
@@ -225,12 +222,13 @@ impl Inventory {
             "raindance" | "raindance_nef" => "raindance_nef",
             "titan" => "titan",
             "archipelago" => "archipelago",
+            "alcatraz" => "alcatraz",
             "dangerouscrossing" | "dangerouscrossing_nef" | "dangerous crossing" => {
                 "dangerouscrossing_nef"
             }
             _ => {
                 return Err(invalid(
-                    "expected raindance, titan, archipelago or dangerouscrossing",
+                    "expected raindance, titan, archipelago, alcatraz or dangerouscrossing",
                 ))
             }
         };
@@ -323,10 +321,12 @@ impl Inventory {
             // Look along the southeast bridge towards the central ridge.
             "dangerouscrossing_nef.ter" => ([246., -261., 131.], -57.135_f32.to_radians()),
             "archipelago.ter" => ([0., -288., 250.], 0.),
+            "alcatraz.ter" => ([349., -640., 280.], 0.),
             "raindance_nef.ter" => ([-155., -380., 155.], 0.),
             _ => ([-343., -55., 227.], 0.),
         };
         Ok(Terrain {
+            vehicles: shape::VehicleSpawn::parse(&text)?,
             rain: environment::rain::MissionRain::read(&text)?,
             emitters: environment::emitter::read(&text, self)?,
             start_eye,
@@ -349,6 +349,7 @@ impl Inventory {
 }
 
 pub struct Terrain {
+    pub(crate) vehicles: Vec<shape::VehicleSpawn>,
     pub(crate) rain: Option<environment::rain::MissionRain>,
     emitters: Vec<environment::emitter::Emitter>,
     pub start_eye: [f32; 3],

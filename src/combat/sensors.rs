@@ -138,6 +138,27 @@ impl Combat {
         let mut nearest = hit
             .as_ref()
             .map_or(f32::INFINITY, |h| (h.point - origin).length());
+        if mask & crate::collision::VEHICLE_MASK != 0 {
+            for (i, body) in self.tracking.vehicles.iter().enumerate() {
+                if let Some((t, normal)) = body.intersect(origin, delta) {
+                    let distance = t * delta.length();
+                    if distance < nearest {
+                        nearest = distance;
+                        hit = Some(Contact {
+                            vehicle: Some(i),
+                            point: origin + delta * t,
+                            normal,
+                            generator: 0,
+                            player: false,
+                            target: None,
+                            sensor: None,
+                            camera: None,
+                            item: None,
+                        });
+                    }
+                }
+            }
+        }
         let sensors = self
             .sensors
             .iter()
@@ -170,6 +191,7 @@ impl Combat {
                 if distance < nearest {
                     nearest = distance;
                     hit = Some(Contact {
+                        vehicle: None,
                         point: origin + delta * t,
                         normal: s.rotate(n),
                         generator: 0,
@@ -189,6 +211,7 @@ impl Combat {
                     if distance < nearest {
                         nearest = distance;
                         hit = Some(Contact {
+                            vehicle: None,
                             point: origin + delta * t,
                             normal,
                             generator: 0,

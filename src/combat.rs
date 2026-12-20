@@ -10,6 +10,7 @@ pub(crate) mod satchel;
 mod seeker;
 mod targeting;
 mod tones;
+mod vehicles;
 mod whiteout;
 // Offline weapons. Projectile integration and collision remain provisional.
 pub(crate) mod armour;
@@ -1617,6 +1618,10 @@ impl Combat {
         if let Err(e) = self.step_charge(world, velocity, eye, dt, elapsed) {
             self.callback_error = true;
             eprintln!("Satchel callback failed {e}");
+        }
+        if let Err(e) = self.step_vehicles(elapsed) {
+            self.callback_error = true;
+            eprintln!("Vehicle liquid callback failed {e}");
         }
         self.track_missiles(world, eye, aim, dt);
         self.fire(world, dt, eye, *velocity, aim);

@@ -31,3 +31,9 @@ The first stock missile's velocity becomes approximately (0.9461,61.5927,0). Whe
 - At 0x639e75–0x639fcf the first terrain ray extends along the steered direction by the scan distance with the clearance subtracted from Z. A second ray tests directly below when the first misses. The correction toward world up is bounded separately around 0x639fd5–0x63a227.
 
 The guidance trace above also integrates a level launch at 60 m/s from (0,0,4) toward (0,220,4) over flat terrain. The supplied 180 degree/s, 25 m scan, 12 m clearance and 100 m radius produced a 17.259 m peak and a return to fuse range at Z=4.262 m. Editing only the scan among those fields to zero kept altitude at 4 m. Portable tests separate the diagonal and vertical probes, interior floors, clear approaches and obstructed approaches. These are offline results.
+
+## Unoccupied vehicle locks
+
+The stock command registration at 0x5f2ff0–0x5f2ffa identifies the setHeat binding at 0x5f1e50. It compares against 0 and 1 at 0x5f1e6d and 0x5f1e81 and calls virtual slot 0xe8 at 0x5f1ed9. The supplied vehicle.cs uses 0 for water entry and 1 for exit. Offline dry spawning currently assumes full heat. The original constructor, exact contact test, and the relationship of the next virtual slot to in-flight steering still need verification.
+
+Run `cargo test -q alcatraz -- --ignored`. At the initial viewpoint (349,-640,280) the dry mobile base is visible about 74 m away. Its rotated DTS bounds receive a vehicle contact. A player-only query misses it. The stock launcher locks, fires and guides a missile toward the mobile base. Raising river height in memory above its centre executes the water callback and drops the lock. Restoring the surface at Z=257.516 allows reacquisition. The Havoc's bounding box bottom is near Z=257.069, so this approximation cools it on the first step. Neither placement was moved.

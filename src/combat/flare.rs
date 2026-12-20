@@ -216,16 +216,16 @@ impl Combat {
         [throw_gain, throw_pan, burn_gain, burn_pan]
     }
     pub fn throw_target_flare(&mut self) -> Result<(), String> {
-        let Some(Lock::Object(i)) = self
+        let Some(Lock::Object(crate::fire::Target::Armour(i))) = self
             .tracking
             .locked
-            .filter(|g| matches!(g, Lock::Object(_)))
+            .filter(|g| matches!(g, Lock::Object(crate::fire::Target::Armour(_))))
             .or_else(|| {
                 self.tracking
                     .guidance
                     .iter()
                     .flatten()
-                    .find(|g| matches!(g, Lock::Object(_)))
+                    .find(|g| matches!(g, Lock::Object(crate::fire::Target::Armour(_))))
                     .copied()
             })
         else {

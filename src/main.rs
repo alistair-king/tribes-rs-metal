@@ -604,7 +604,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes view [raindance|titan|archipelago|dangerouscrossing]",
+                    "usage: tribes inventory | tribes view [raindance|titan|archipelago|alcatraz|dangerouscrossing]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
@@ -735,6 +735,7 @@ fn main() -> io::Result<()> {
         let atlas = atlas.to_vec();
         let mut simulation = Simulation::new(&t, &mesh, settings);
         inv.append_shapes(&mut mesh, plants)?;
+        inv.append_vehicles(&mut mesh, &t, simulation.settings())?;
         println!(
             "{} interiors, {} static shapes, {} triangles, {} textures",
             t.instances.len(),

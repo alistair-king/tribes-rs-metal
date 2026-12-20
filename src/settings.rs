@@ -760,6 +760,7 @@ pub struct Settings {
     pub lance_tracer: Tracer,
     pub target_tracer: Tracer,
     pub(crate) flare_voice: u32,
+    pub(crate) vehicles: std::sync::Arc<BTreeMap<String, VehicleModel>>,
     pub(crate) vehicle_liquid:
         Option<std::sync::Arc<crate::combat::liquid::vehicle::VehicleScripts>>,
     pub(crate) seeker: Option<std::sync::Arc<Seeker>>,
@@ -919,6 +920,43 @@ impl StationFx {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct VehicleModel {
+    pub file: String,
+    pub class: crate::combat::vehicle::Class,
+    pub center: crate::collision::V,
+    pub half: crate::collision::V,
+}
+impl VehicleModel {
+    fn read_all(defs: &Definitions, inv: &Inventory) -> Result<BTreeMap<String, Self>, String> {
+        use crate::combat::vehicle::Class;
+        let mut out = BTreeMap::new();
+        for (name, blocks) in &defs.survey.blocks {
+            let [block] = blocks.as_slice() else { continue };
+            let class = match block.class.to_ascii_lowercase().as_str() {
+                "flyingvehicledata" => Class::Flying,
+                "hovervehicledata" => Class::Hover,
+                "wheeledvehicledata" => Class::Wheeled,
+                _ => continue,
+            };
+            let file = Data(defs, name).text("shapeFile")?.to_ascii_lowercase();
+            let (center, half) = sensor::bounds(
+                inv.asset(&format!("shapes/{file}"))
+                    .map_err(|e| e.to_string())?,
+            )?;
+            out.insert(
+                name.clone(),
+                Self {
+                    file,
+                    class,
+                    center,
+                    half,
+                },
+            );
+        }
+        Ok(out)
+    }
+}
 struct Data<'a>(&'a Definitions, &'a str);
 pub(crate) fn image_energy(defs: &Definitions, image: &str) -> Result<Option<(f32, f32)>, String> {
     let data = Data(defs, image);
@@ -2051,6 +2089,7 @@ impl Settings {
         };
         Ok(Self {
             flare_voice,
+            vehicles: VehicleModel::read_all(defs, inv)?.into(),
             vehicle_liquid: Some(
                 crate::combat::liquid::vehicle::VehicleScripts::load(defs)?.into(),
             ),
@@ -2319,6 +2358,7 @@ pub(crate) fn baseline() -> Settings {
         lance_shape: String::new(),
         target_shape: String::new(),
         flare_voice: 0,
+        vehicles: Default::default(),
         vehicle_liquid: None,
         seeker: None,
         target_end: None,
@@ -3187,7 +3227,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     assert!(target
         .range
         .place(&range, &settings.damage, V(0., 20., 10.), UP * -1., 0));
-    target.tracking.locked = Some(crate::fire::Lock::Object(0));
+    target.tracking.locked = Some(crate::fire::Lock::Object(crate::fire::Target::Armour(0)));
     target.throw_target_flare().unwrap();
     for i in 1..=11 {
         target.tick(0.008, &range, UP, &mut V::default(), UP);

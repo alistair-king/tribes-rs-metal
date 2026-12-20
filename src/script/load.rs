@@ -4,7 +4,7 @@ use super::{block, evaluate, lex, Survey, Value};
 use std::collections::BTreeMap;
 
 const SERVER: &str = "scripts/server.cs";
-const FILES: [&str; 42] = [
+const FILES: [&str; 49] = [
     SERVER,
     "scripts/damagetypes.cs",
     "scripts/player.cs",
@@ -47,6 +47,13 @@ const FILES: [&str; 42] = [
     "scripts/weapons/cameragrenade.cs",
     "scripts/weapons/mine.cs",
     "scripts/vehicles/vehicle.cs",
+    "scripts/vehicles/vehicle_spec_fx.cs",
+    "scripts/vehicles/vehicle_shrike.cs",
+    "scripts/vehicles/vehicle_havoc.cs",
+    "scripts/vehicles/vehicle_mpb.cs",
+    "scripts/vehicles/vehicle_wildcat.cs",
+    "scripts/vehicles/vehicle_tank.cs",
+    "scripts/vehicles/vehicle_bomber.cs",
 ];
 
 #[derive(Default)]
@@ -527,6 +534,13 @@ mod tests {
                 exec("scripts/item.cs");
                 exec("scripts/player.cs");
                 exec("scripts/weapons.cs");
+                exec("scripts/vehicles/vehicle_spec_fx.cs");
+                exec("scripts/vehicles/vehicle_shrike.cs");
+                exec("scripts/vehicles/vehicle_havoc.cs");
+                exec("scripts/vehicles/vehicle_mpb.cs");
+                exec("scripts/vehicles/vehicle_wildcat.cs");
+                exec("scripts/vehicles/vehicle_tank.cs");
+                exec("scripts/vehicles/vehicle_bomber.cs");
                 exec("scripts/vehicles/vehicle.cs");
             }
             $base = -2;
@@ -699,7 +713,8 @@ mod tests {
                 FILES[26], FILES[27], FILES[1], FILES[7], FILES[28], FILES[2], FILES[8], FILES[9],
                 FILES[10], FILES[3], FILES[5], FILES[4], FILES[6], FILES[11], FILES[12], FILES[29],
                 FILES[30], FILES[31], FILES[34], FILES[35], FILES[36], FILES[37], FILES[38],
-                FILES[39], FILES[40], FILES[33], FILES[32], FILES[41]
+                FILES[39], FILES[40], FILES[33], FILES[32], FILES[42], FILES[43], FILES[44],
+                FILES[45], FILES[46], FILES[47], FILES[48], FILES[41]
             ]
         );
         assert_eq!(

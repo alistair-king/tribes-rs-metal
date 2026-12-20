@@ -4,9 +4,11 @@ The base game's `scripts/inventoryHud.cs` lists ten standard weapons in `$InvWea
 
 ## Next milestone
 
-Connect mission vehicles to live seeker acquisition. The unoccupied vehicle simulation now executes liquid callbacks and checks the same heat threshold as the launcher. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
+Execute VehicleData::damageObject and inherited shield callbacks on vehicle hits. Alcatraz now exercises mission vehicle acquisition and water cooling. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
 
 ## Desktop review
+
+Run `./target/release/tribes view alcatraz`. The starting camera faces the mobile base. Check the sloping bridges, water and wind. Enter player mode, select the missile launcher with K and aim at the dry mobile base from clear ground. Check both tones and the missile impact. Vehicles are stationary and currently have no damage response.
 
 Run `./target/release/tribes view raindance --lava` to test liquid damage. Place the player on the bank with P, enter the river briefly and jet clear. Check that damage stops, then try a longer dip. Only the liquid type changes in memory. The river retains its usual appearance and movement settings.
 

@@ -96,6 +96,7 @@ pub(crate) const INTERIOR: u32 = 2;
 pub(crate) const PLAYER_MASK: u32 = 4;
 pub(crate) const DAMAGEABLE_ITEM_MASK: u32 = 4096;
 pub(crate) const ITEM_MASK: u32 = 64;
+pub(crate) const VEHICLE_MASK: u32 = 16;
 pub(crate) const TURRET_MASK: u32 = 32;
 pub(crate) const STATIC: u32 = 8;
 
@@ -109,7 +110,7 @@ pub(crate) fn type_mask(name: &str) -> Option<u32> {
         "$typemasks::damagableitemobjecttype" => DAMAGEABLE_ITEM_MASK,
         "$typemasks::terrainobjecttype" => TERRAIN,
         "$typemasks::interiorobjecttype" => INTERIOR,
-        "$typemasks::vehicleobjecttype" => 16,
+        "$typemasks::vehicleobjecttype" => VEHICLE_MASK,
         "$typemasks::turretobjecttype" => TURRET_MASK,
         "$typemasks::itemobjecttype" => ITEM_MASK,
         "$typemasks::forcefieldobjecttype" => 128,

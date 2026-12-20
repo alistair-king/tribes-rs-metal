@@ -261,7 +261,7 @@ mod tests {
             audio_profile: None,
             position: [0.; 3],
             scale: [1.; 3],
-            angle: 0.,
+            rotation: [0., 0., 0., 1.],
             power_sources: 0,
         });
         assert_eq!(

@@ -154,10 +154,11 @@ impl Inventory {
             liquid_bottom = Some(z);
             // Archipelago omits textureSize. Raindance, Lakefront and
             // Starfallen all specify a 32-unit repeat for BlueWater.
+            // SolsDescent supplies the missing IslandWater02 repeat for Alcatraz.
+            let surface = water.field("surfaceTexture")?;
             let [u, v] = match water.optional("textureSize") {
-                None if water
-                    .field("surfaceTexture")?
-                    .eq_ignore_ascii_case("liquidtiles/bluewater") =>
+                None if surface.eq_ignore_ascii_case("liquidtiles/bluewater")
+                    || surface.eq_ignore_ascii_case("liquidtiles/islandwater02") =>
                 {
                     [32., 32.]
                 }
@@ -187,7 +188,7 @@ impl Inventory {
                 let [r, g, b, _] = sky.vector("fogVolumeColor1")?;
                 settings.ocean_fog = [r, g, b, distance];
             }
-            paths.push(texture(water.field("surfaceTexture")?));
+            paths.push(texture(surface));
         }
         const SIZE: usize = 512 * 512 * 4;
         let mut pixels = vec![0; SIZE * paths.len()];

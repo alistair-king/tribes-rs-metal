@@ -22,6 +22,16 @@ fn unit(v: V) -> io::Result<V> {
     }
     Ok(v.map(|x| x / length))
 }
+pub(crate) fn mission_rotation(field: &str) -> io::Result<[f32; 4]> {
+    let [x, y, z, degrees] = crate::interior::vector(field)?;
+    if degrees == 0. {
+        return Ok([0., 0., 0., 1.]);
+    }
+    let [x, y, z] = unit([x, y, z])?;
+    let (s, c) = (degrees.to_radians() * 0.5).sin_cos();
+    Ok([x * s, y * s, z * s, c])
+}
+
 pub(crate) fn rotate(q: [f32; 4], v: V) -> V {
     let [x, y, z, w] = q;
     let u = cross([x, y, z], v);
@@ -40,6 +50,79 @@ pub struct Shape {
     pub position: V,
     scale: V,
     pub(crate) rotation: [f32; 4],
+}
+
+pub(crate) struct VehicleSpawn {
+    pub class: crate::combat::vehicle::Class,
+    pub transform: Shape,
+}
+impl VehicleSpawn {
+    pub fn parse(text: &str) -> io::Result<Vec<Self>> {
+        use crate::combat::vehicle::Class;
+        let mut out = Vec::new();
+        for (tag, class) in [
+            ("new FlyingVehicle(", Class::Flying),
+            ("new HoverVehicle(", Class::Hover),
+            ("new WheeledVehicle(", Class::Wheeled),
+        ] {
+            for body in text.split(tag).skip(1) {
+                let body = body
+                    .split_once('}')
+                    .ok_or_else(|| invalid("unterminated vehicle"))?
+                    .0;
+                let field = |key: &str| {
+                    body.lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once('=')?;
+                            k.trim()
+                                .eq_ignore_ascii_case(key)
+                                .then(|| v.trim().trim_end_matches(';').trim_matches('"'))
+                        })
+                        .ok_or_else(|| invalid(&format!("missing vehicle {key}")))
+                };
+                let scale = crate::interior::vector(field("scale")?)?;
+                if scale != [1.; 3] {
+                    return Err(invalid("unsupported vehicle scale"));
+                }
+                out.push(Self {
+                    class,
+                    transform: Shape {
+                        file: field("dataBlock")?.to_ascii_lowercase(),
+                        position: crate::interior::vector(field("position")?)?,
+                        rotation: mission_rotation(field("rotation")?)?,
+                        scale,
+                    },
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+impl Inventory {
+    pub fn append_vehicles(
+        &self,
+        mesh: &mut Mesh,
+        t: &crate::Terrain,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<()> {
+        let shapes = t
+            .vehicles
+            .iter()
+            .map(|spawn| {
+                let s = &spawn.transform;
+                let model = settings
+                    .vehicles
+                    .get(&s.file)
+                    .filter(|m| m.class == spawn.class)
+                    .ok_or_else(|| invalid(&format!("unknown vehicle {}", s.file)))?;
+                Ok(Shape {
+                    file: model.file.clone(),
+                    ..*s
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        self.append_shapes(mesh, &shapes)
+    }
 }
 
 impl Shape {
@@ -73,18 +156,11 @@ impl Shape {
                 }
                 let output = if device { &mut powered } else { &mut result };
                 let mut add = |file: &str, pos: &str, rot: &str, scale: V| -> io::Result<()> {
-                    let [x, y, z, degrees] = crate::interior::vector(field(rot)?)?;
-                    let axis = if degrees == 0. {
-                        [0., 0., 1.]
-                    } else {
-                        unit([x, y, z])?
-                    };
-                    let (s, c) = (degrees.to_radians() * 0.5).sin_cos();
                     output.push(Self {
                         file: file.to_ascii_lowercase(),
                         position: crate::interior::vector(field(pos)?)?,
                         scale,
-                        rotation: [axis[0] * s, axis[1] * s, axis[2] * s, c],
+                        rotation: mission_rotation(field(rot)?)?,
                     });
                     Ok(())
                 };

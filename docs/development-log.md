@@ -1350,3 +1350,11 @@ The server loader follows the original vehicle.cs exec. The headless vehicle sim
 The passenger loop exposed an unset %num read. Unset frame locals now evaluate to empty, including indexed locals. Removed workarounds in armour, flare, satchel and HUD tests. Unbound globals still fail, and bad field reads preserve the receiver name in the diagnostic.
 
 Passed formatting, strict Clippy, native syntax, 177 portable and 91 installer tests, release build and diff check. Next load mission vehicles and connect them to live targeting.
+
+### Alcatraz and mission vehicle targeting — 20 December 2026
+
+The server exec subset now includes the six vehicle definitions and their common effects. Alcatraz uses the supplied vehicle transforms, models and rotated DTS bounding boxes for missile targeting and projectile sweeps. Vehicle and armour locks have separate identities, including the original target saved during a flare diversion. The [mission trace](seeker-evidence.md) covers acquisition, firing and loss of heat across a water transition. Dry initial heat is provisional. The vehicles are stationary, unoccupied and undamageable at this checkpoint. Training 1 and 3 have vehicle placements outside the current terrain tile and need terrain repetition.
+
+The mission exposed tilted interior instances and a non-spatial outdoor wind emitter. DIF geometry and room planes use the same axis-angle rotation as DTS placements. IslandWater02 uses the repeat from SolsDescent where Alcatraz omits it. The viewer decoded the mission through 93,615 triangles and 107 textures before stopping at Metal device creation in the sandbox. Rendering and sound still need desktop review.
+
+Passed formatting, strict Clippy, native syntax, 179 portable and 92 installer tests, release build and diff check. Next route damage through VehicleData and ShapeBaseData.

@@ -138,9 +138,13 @@ pub struct Simulation {
 }
 
 impl Simulation {
+    pub fn settings(&self) -> &Settings {
+        &self.combat.settings
+    }
     /// Build before appending non-solid foliage to the render mesh.
     pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
+        sim.combat.load_vehicles(terrain);
         sim.stations = crate::station::Stations::new(
             terrain,
             structures,

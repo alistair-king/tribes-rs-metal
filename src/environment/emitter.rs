@@ -1,4 +1,4 @@
-// Direct, omnidirectional AudioEmitter records used by the four playable maps.
+// Direct, omnidirectional AudioEmitter records used by the playable maps.
 use super::Block;
 use crate::{collision::V, combat::stereo_pan, invalid, Inventory};
 use std::io;
@@ -8,6 +8,7 @@ pub(crate) struct Emitter {
     pub path: String,
     position: V,
     outside: bool,
+    spatial: bool,
     volume: f32,
     near: f32,
     far: f32,
@@ -66,6 +67,7 @@ pub(crate) fn read(text: &str, inv: &Inventory) -> io::Result<Vec<Emitter>> {
             let near = block.number("minDistance")?;
             let far = block.number("maxDistance")?;
             let volume = block.number("volume")?;
+            let spatial = block.number("is3D")?;
             let outside = block.number("outsideAmbient")?;
             let gap = [block.number("minLoopGap")?, block.number("maxLoopGap")?]
                 .map(|v| f64::from(v) * 0.001);
@@ -78,7 +80,7 @@ pub(crate) fn read(text: &str, inv: &Inventory) -> io::Result<Vec<Emitter>> {
                 || block.number("useProfileDescription")? != 0.
                 || block.number("isLooping")? != 1.
                 || block.number("loopCount")? != -1.
-                || block.number("is3D")? != 1.
+                || !matches!(spatial, 0. | 1.)
                 || block.number("coneInsideAngle")? != 360.
             {
                 return Err(invalid("unsupported AudioEmitter settings"));
@@ -89,6 +91,7 @@ pub(crate) fn read(text: &str, inv: &Inventory) -> io::Result<Vec<Emitter>> {
                 near,
                 far,
                 volume,
+                spatial: spatial == 1.,
                 outside: outside == 1.,
                 gap,
                 duration,
@@ -109,7 +112,11 @@ impl Emitter {
     }
 
     pub fn advance(&mut self, dt: f64, eye: V, right: V, outside_gain: f32) -> EmitterFrame {
-        let delta = self.position - eye;
+        let delta = if self.spatial {
+            self.position - eye
+        } else {
+            V::default()
+        };
         let distance = delta.length();
         // Inverse distance, normalized to reach silence at the authored limit.
         let gain = (self.near / distance.max(self.near))
@@ -142,11 +149,20 @@ mod tests {
             far: 40.,
             volume: 0.5,
             outside: true,
+            spatial: true,
             gap: [0., 0.],
             duration: 2.,
             remaining: 0.,
             random: 23,
         }
+    }
+
+    #[test]
+    fn non_spatial_wind_tracks_only_outdoor_gain() {
+        let mut s = source();
+        s.spatial = false;
+        let f = s.advance(0., V(105., 0., 0.), V(1., 0., 0.), 0.5);
+        assert_eq!((f.volume, f.pan), (0.25, 0.));
     }
 
     #[test]

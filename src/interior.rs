@@ -13,7 +13,7 @@ pub struct Instance {
     pub audio_profile: Option<String>,
     pub position: Point,
     scale: Point,
-    angle: f32,
+    rotation: [f32; 4],
 }
 
 pub(super) fn vector<const N: usize>(s: &str) -> io::Result<[f32; N]> {
@@ -51,10 +51,6 @@ impl Instance {
                         })
                         .ok_or_else(|| invalid(&format!("missing interior {key}")))
                 };
-                let [x, y, z, degrees] = vector(field("rotation")?)?;
-                if degrees != 0. && (x != 0. || y != 0. || z.abs() != 1.) {
-                    return Err(invalid("unsupported interior rotation"));
-                }
                 let scale = vector(field("scale")?)?;
                 if scale.iter().any(|&x| x <= 0.) {
                     return Err(invalid("invalid scale"));
@@ -66,7 +62,7 @@ impl Instance {
                     audio_environment: field("audioEnvironment").ok().map(str::to_ascii_lowercase),
                     position: vector(field("position")?)?,
                     scale,
-                    angle: -z * degrees.to_radians(),
+                    rotation: crate::shape::mission_rotation(field("rotation")?)?,
                 })
             })
             .collect()
@@ -89,9 +85,8 @@ impl Instance {
         Some([x, y, z, kind])
     }
 
-    fn rotate(&self, [x, y, z]: Point) -> Point {
-        let (s, c) = self.angle.sin_cos();
-        [c * x - s * y, s * x + c * y, z]
+    fn rotate(&self, p: Point) -> Point {
+        crate::shape::rotate(self.rotation, p)
     }
 
     fn world(&self, p: Point) -> Point {
@@ -431,7 +426,7 @@ mod tests {
             audio_profile: None,
             position: [2., 3., 4.],
             scale: [1., 1.5, 2.],
-            angle: -std::f32::consts::FRAC_PI_2,
+            rotation: crate::shape::mission_rotation("0 0 1 90").unwrap(),
         };
         let [x, y, z] = instance.world([1., 2., 3.]);
         assert!((x - 5.).abs() < 1e-5 && (y - 2.).abs() < 1e-5 && z == 10.);
@@ -443,7 +438,7 @@ mod tests {
             file: String::new(),
             position: [10., 20., 30.],
             scale: [2., 3., 1.],
-            angle: std::f32::consts::FRAC_PI_2,
+            rotation: crate::shape::mission_rotation("0 0 -1 90").unwrap(),
             power_sources: 0,
             audio_environment: None,
             audio_profile: None,
@@ -471,7 +466,7 @@ mod tests {
         let room = read(&instance, [0, 128, 1, 128, 0, 128]).unwrap();
         assert!(room.contains([10., 21., 30.]));
         assert!(!room.contains([10., 23., 30.]));
-        instance.angle = 0.;
+        instance.rotation = [0., 0., 0., 1.];
         for child in [0xc000u16, 0x8fff, 0x8002, 0] {
             let [lo, hi] = child.to_le_bytes();
             assert!(!read(&instance, [0, 0, lo, hi, 0, 128])

@@ -34,10 +34,15 @@ struct LanceFields {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Target {
+    Armour(usize),
+    Vehicle(usize),
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Lock {
-    Object(usize),
+    Object(Target),
     Position(V),
-    Flare { index: usize, original: usize },
+    Flare { index: usize, original: Target },
 }
 const TARGET: u32 = 7;
 const TARGET_DATA: u32 = 8;

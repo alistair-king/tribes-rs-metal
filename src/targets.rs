@@ -316,7 +316,16 @@ pub(crate) enum DamageableItem {
     Satchel,
 }
 
+impl Contact {
+    pub(crate) fn seek_target(&self) -> Option<crate::fire::Target> {
+        use crate::fire::Target;
+        self.target
+            .map(Target::Armour)
+            .or_else(|| self.vehicle.map(Target::Vehicle))
+    }
+}
 pub(crate) struct Contact {
+    pub vehicle: Option<usize>,
     pub sensor: Option<(usize, usize)>,
     pub camera: Option<usize>,
     pub item: Option<DamageableItem>,
@@ -589,6 +598,7 @@ impl Range {
             world
                 .cast_masked(origin, delta, 0, mask)
                 .map(|(point, normal, generator)| Contact {
+                    vehicle: None,
                     sensor: None,
                     camera: None,
                     item: None,
@@ -613,6 +623,7 @@ impl Range {
                 if distance < nearest {
                     nearest = distance;
                     hit = Some(Contact {
+                        vehicle: None,
                         sensor: None,
                         camera: None,
                         item: None,
@@ -629,6 +640,7 @@ impl Range {
             if let Some((time, normal)) = intersect(center, half, origin, delta) {
                 if time * delta.length() < nearest {
                     return Some(Contact {
+                        vehicle: None,
                         sensor: None,
                         camera: None,
                         item: None,

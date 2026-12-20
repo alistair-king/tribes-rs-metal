@@ -2,7 +2,7 @@
 //! a launch occurs and which target the new projectile receives.
 use super::{Combat, Weapon, World, UP, V};
 use crate::{
-    fire::Lock,
+    fire::{Lock, Target},
     settings::{Seeker, TerrainAvoidance},
     targets::LIMIT,
 };
@@ -13,6 +13,7 @@ pub(crate) struct Tracking {
     pub simulate_jets: bool,
     pub flares: super::flare::Flares,
     pub trails: [crate::trail::Smoke; 3],
+    pub(super) vehicles: Vec<super::vehicles::Body>,
     heat: [f32; LIMIT],
     candidate: Option<Lock>,
     time: f32,
@@ -90,7 +91,7 @@ impl Combat {
             let hit = self.sweep(world, eye, delta, None, None);
             let visible = match target {
                 Lock::Flare { .. } => false,
-                Lock::Object(i) => hit.is_some_and(|h| h.target == Some(i)),
+                Lock::Object(id) => hit.is_some_and(|h| h.seek_target() == Some(id)),
                 Lock::Position(_) => hit.is_none_or(|h| (h.point - p).length() < 0.05),
             };
             if visible {
@@ -100,7 +101,12 @@ impl Combat {
         };
         for (i, p, _) in self.range.live_boxes() {
             if r.meets_heat(self.tracking.heat[i]) {
-                consider(Lock::Object(i), p);
+                consider(Lock::Object(Target::Armour(i)), p);
+            }
+        }
+        for (i, v) in self.tracking.vehicles.iter().enumerate() {
+            if v.state.meets_seek_heat(&self.settings) {
+                consider(Lock::Object(Target::Vehicle(i)), v.center);
             }
         }
         if let Some(p) = self.tracking.beacon {
@@ -124,7 +130,10 @@ impl Combat {
         }
         let flares = &self.tracking.flares;
         if let Some(Lock::Object(original)) = self.tracking.guidance[slot] {
-            if self.range.shooter(original).is_some() {
+            if match original {
+                Target::Armour(i) => self.range.shooter(i).is_some(),
+                Target::Vehicle(i) => self.tracking.vehicles.get(i).is_some(),
+            } {
                 if let Some(index) = flares.divert(
                     &self.tracking.guidance,
                     &r.flare,
@@ -138,7 +147,13 @@ impl Combat {
         let goal = match self.tracking.guidance[slot] {
             Some(Lock::Flare { index, .. }) => flares.position(index),
             Some(Lock::Position(p)) => Some(p),
-            Some(Lock::Object(i)) => self
+            Some(Lock::Object(Target::Vehicle(i))) => self
+                .tracking
+                .vehicles
+                .get(i)
+                .filter(|v| v.state.meets_seek_heat(&self.settings))
+                .map(|v| v.center),
+            Some(Lock::Object(Target::Armour(i))) => self
                 .range
                 .shooter(i)
                 .filter(|_| r.meets_heat(self.tracking.heat[i]))
@@ -154,7 +169,7 @@ impl Combat {
                 && self
                     .sweep(world, shot.position, delta, None, None)
                     .is_none_or(|hit| {
-                        hit.target.map(Lock::Object) == self.tracking.guidance[slot]
+                        hit.seek_target().map(Lock::Object) == self.tracking.guidance[slot]
                             || (hit.point - shot.position - delta).length() < 0.05
                     })
             {
@@ -261,11 +276,11 @@ mod tests {
     #[test]
     fn lock_requires_uninterrupted_tracking_and_steering_is_bounded() {
         let mut t = Tracking::default();
-        t.acquire(Some(Lock::Object(1)), 0.4, 0.5);
-        t.acquire(Some(Lock::Object(2)), 0.4, 0.5);
+        t.acquire(Some(Lock::Object(Target::Armour(1))), 0.4, 0.5);
+        t.acquire(Some(Lock::Object(Target::Armour(2))), 0.4, 0.5);
         assert_eq!(t.locked, None);
-        t.acquire(Some(Lock::Object(2)), 0.11, 0.5);
-        assert_eq!(t.locked, Some(Lock::Object(2)));
+        t.acquire(Some(Lock::Object(Target::Armour(2))), 0.11, 0.5);
+        assert_eq!(t.locked, Some(Lock::Object(Target::Armour(2))));
         t.acquire(None, 0.01, 0.5);
         assert_eq!(t.locked, None);
         for target in [UP, FORWARD * -1., V(1., 0., 0.)] {
@@ -311,7 +326,7 @@ mod tests {
         assert!(c.tracking.searching() && c.tracking.locked.is_none());
         assert_eq!(c.tracking.audio.mask, 1);
         run(&mut c, &w, FORWARD, false, 20);
-        assert_eq!(c.tracking.locked, Some(Lock::Object(0)));
+        assert_eq!(c.tracking.locked, Some(Lock::Object(Target::Armour(0))));
         assert_eq!(c.tracking.audio.mask, 2);
         run(&mut c, &w, UP, false, 1);
         assert_eq!(c.tracking.locked, None);
@@ -319,7 +334,10 @@ mod tests {
         run(&mut c, &w, FORWARD, false, 65);
         run(&mut c, &w, FORWARD, true, 1);
         assert_eq!(c.ammo[SLOT], 7);
-        assert_eq!(c.tracking.guidance[0], Some(Lock::Object(0)));
+        assert_eq!(
+            c.tracking.guidance[0],
+            Some(Lock::Object(Target::Armour(0)))
+        );
         c.range.cycle_motion();
         run(&mut c, &w, UP, false, 100);
         let missile = c.shots[0].unwrap();
@@ -343,7 +361,10 @@ mod tests {
         diverted.tracking.simulate_jets = true;
         run(&mut diverted, &w, FORWARD, false, 340);
         run(&mut diverted, &w, FORWARD, true, 1);
-        assert_eq!(diverted.tracking.guidance[0], Some(Lock::Object(0)));
+        assert_eq!(
+            diverted.tracking.guidance[0],
+            Some(Lock::Object(Target::Armour(0)))
+        );
         diverted.throw_target_flare().unwrap();
         diverted.range.cycle_motion();
         run(&mut diverted, &w, UP, false, 100);
@@ -351,7 +372,7 @@ mod tests {
             diverted.tracking.guidance[0],
             Some(Lock::Flare {
                 index: 0,
-                original: 0
+                original: Target::Armour(0)
             })
         );
         assert!(diverted.shots[0].unwrap().velocity.2 > 0.);
@@ -361,13 +382,13 @@ mod tests {
         // Detonation consumes the chosen flare. A fresh one with no
         // intercepting missile survives until its script deletes it.
         assert!(diverted.tracking.flares.position(0).is_none());
-        diverted.tracking.locked = Some(Lock::Object(0));
+        diverted.tracking.locked = Some(Lock::Object(Target::Armour(0)));
         diverted.throw_target_flare().unwrap();
         run(&mut diverted, &w, UP, false, 749);
         assert!(diverted.tracking.flares.position(0).is_some());
         run(&mut diverted, &w, UP, false, 1);
         assert!(diverted.tracking.flares.position(0).is_none());
-        diverted.tracking.locked = Some(Lock::Object(0));
+        diverted.tracking.locked = Some(Lock::Object(Target::Armour(0)));
         for _ in 0..5 {
             diverted.throw_target_flare().unwrap();
         }
@@ -463,7 +484,7 @@ impl Combat {
         for _ in 0..340 {
             c.tick(0.008, &world, UP, &mut V::default(), forward);
         }
-        assert_eq!(c.tracking.locked, Some(Lock::Object(0)));
+        assert_eq!(c.tracking.locked, Some(Lock::Object(Target::Armour(0))));
         let shot = Shot {
             owner: None,
             weapon: Weapon::Missile,
@@ -474,9 +495,9 @@ impl Combat {
         };
         let beacon = V(0., 70., 1.);
         c.tracking.guidance[..5].copy_from_slice(&[
-            Some(Lock::Object(0)),
-            Some(Lock::Object(0)),
-            Some(Lock::Object(0)),
+            Some(Lock::Object(Target::Armour(0))),
+            Some(Lock::Object(Target::Armour(0))),
+            Some(Lock::Object(Target::Armour(0))),
             Some(Lock::Position(beacon)),
             None,
         ]);
@@ -495,17 +516,25 @@ impl Combat {
                 c.tracking.guidance[i], missile.velocity
             );
         }
-        let flare = |index| Some(Lock::Flare { index, original: 0 });
+        let flare = |index| {
+            Some(Lock::Flare {
+                index,
+                original: Target::Armour(0),
+            })
+        };
         assert_eq!(c.tracking.guidance[0], flare(if narrow { 0 } else { 1 }));
         assert_eq!(
             c.tracking.guidance[1],
             if narrow {
-                Some(Lock::Object(0))
+                Some(Lock::Object(Target::Armour(0)))
             } else {
                 flare(0)
             }
         );
-        assert_eq!(c.tracking.guidance[2], Some(Lock::Object(0)));
+        assert_eq!(
+            c.tracking.guidance[2],
+            Some(Lock::Object(Target::Armour(0)))
+        );
         assert_eq!(c.tracking.guidance[3], Some(Lock::Position(beacon)));
         assert_eq!(c.tracking.guidance[4], None);
         c.step_flares(&world, 0.008, 8);
@@ -514,7 +543,7 @@ impl Combat {
             if narrow {
                 flare(0)
             } else {
-                Some(Lock::Object(0))
+                Some(Lock::Object(Target::Armour(0)))
             }
         );
         assert_eq!(c.tracking.flares.position(1), None);
