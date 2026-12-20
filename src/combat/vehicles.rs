@@ -8,7 +8,46 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// A registered shot in vehicle-local space before applying the DTS mount node.
+#[derive(Debug)]
+pub struct VehicleShot {
+    pub time_ms: u32,
+    pub slot: u32,
+    pub energy: f32,
+    pub offset: [f32; 3],
+    pub direction: [f32; 3],
+}
+impl crate::settings::Settings {
+    /// Exercise the same trigger, recharge and timer path as a mounted vehicle.
+    pub fn vehicle_fire_trace(
+        &self,
+        terrain: &Terrain,
+        index: usize,
+    ) -> Result<Vec<VehicleShot>, String> {
+        let mut combat = Combat::new(Default::default(), self.clone());
+        combat.load_vehicles(terrain)?;
+        let body = combat
+            .tracking
+            .vehicles
+            .get(index)
+            .ok_or("missing mission vehicle")?;
+        if self.vehicles[&body.model].lifecycle.guns.is_none() {
+            return Err("no linked pilot guns".into());
+        }
+        let mut trace = Vec::new();
+        for time in (8..=2000).step_by(8) {
+            combat.time_ms = time;
+            combat.tracking.vehicles[index].trigger = time <= 1200;
+            combat.step_vehicles(8)?;
+            trace.append(&mut combat.tracking.vehicles[index].shots);
+        }
+        Ok(trace)
+    }
+}
+
 pub(super) struct Body {
+    trigger: bool,
+    shots: Vec<VehicleShot>,
     smoke: crate::trail::Smoke,
     explosion_sound: bool,
     pub center: V,
@@ -85,6 +124,8 @@ impl Combat {
                 let instance = model.lifecycle.spawn(spawn, i as u32, &mut fields)?;
                 let [x, y, z] = s.position;
                 Ok(Body {
+                    trigger: false,
+                    shots: Vec::new(),
                     smoke: Default::default(),
                     explosion_sound: false,
                     model: s.file.clone(),
@@ -366,6 +407,28 @@ impl Combat {
             body.damage.energy = (body.damage.energy
                 + body.instance.rate * (elapsed as f32 * 0.001) / crate::movement::ENERGY_INTERVAL)
                 .clamp(0., body.instance.maximum);
+            if let Some(guns) = &self.settings.vehicles[&body.model].lifecycle.guns {
+                body.instance.energy = body.damage.energy;
+                let fired = guns.advance(
+                    &mut body.instance,
+                    &mut self.tracking.vehicle_fields,
+                    elapsed,
+                    body.trigger,
+                )?;
+                body.damage.energy = body.instance.energy;
+                body.shots.clear();
+                for (slot, shot) in fired {
+                    let V(x, y, z) = shot.origin;
+                    let V(dx, dy, dz) = shot.direction;
+                    body.shots.push(VehicleShot {
+                        time_ms: self.time_ms,
+                        slot,
+                        energy: shot.energy,
+                        offset: [x, y, z],
+                        direction: [dx, dy, dz],
+                    });
+                }
+            }
             let V(x, y, z) = body.local(UP);
             let height = body.half.dot(V(x.abs(), y.abs(), z.abs()));
             let coverage = self.water.coverage(body.center, height);
@@ -421,6 +484,8 @@ mod tests {
     #[test]
     fn rotated_hull_respects_local_dimensions_and_world_normal() {
         let body = Body {
+            trigger: false,
+            shots: Vec::new(),
             smoke: Default::default(),
             explosion_sound: false,
             model: String::new(),
@@ -489,6 +554,19 @@ mod tests {
                 .0;
             assert!((original.2 - ground.2).abs() < 0.002);
             if model == "scoutflyer" {
+                let shots = settings.vehicle_fire_trace(&t, 0).unwrap();
+                assert_eq!(shots.len(), 9);
+                assert_eq!(shots[0].time_ms, 64);
+                for (i, shot) in shots.iter().enumerate() {
+                    assert_eq!(shot.slot, 2 + (i as u32 % 2));
+                    assert_eq!(shot.offset[0], if i % 2 == 0 { -1.93 } else { 1.93 });
+                    assert!((shot.direction[1] - 1.).abs() < 0.001);
+                    assert!(shot.time_ms <= 1200);
+                }
+                for pair in shots.windows(2) {
+                    assert_eq!(pair[1].time_ms - pair[0].time_ms, 136);
+                    assert!(pair[1].energy < pair[0].energy);
+                }
                 let mounts = &v.instance.mounted_images;
                 assert_eq!(mounts[&0], "scoutchaingunparam");
                 assert_eq!(mounts[&2], "scoutchaingunimage");

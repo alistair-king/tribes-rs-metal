@@ -1,4 +1,5 @@
 //! Bind mission vehicle creation and removal to persistent script fields.
+mod guns;
 use super::Data;
 use crate::script::{
     runtime::{Fields, Native, Program, Val},
@@ -20,6 +21,7 @@ pub(crate) fn mission_target(index: u32) -> u32 {
 #[derive(Debug)]
 pub(crate) struct Lifecycle {
     images: Arc<BTreeSet<String>>,
+    pub guns: Option<guns::Scripts>,
     add: Program,
     remove: Program,
     block: String,
@@ -72,6 +74,11 @@ impl Lifecycle {
                     .map(|(key, _)| key.clone())
                     .collect(),
             ),
+            guns: if d.1.eq_ignore_ascii_case("ScoutFlyer") {
+                Some(guns::Scripts::read(Data(d.0, d.1))?)
+            } else {
+                None
+            },
             block: d.1.to_owned(),
             remove: Program::datablock(d.0, DATA, d.1, "onRemove")?,
             add: Program::datablock(d.0, DATA, d.1, "onAdd")?,
@@ -84,6 +91,8 @@ impl Lifecycle {
 #[derive(Clone, Default)]
 pub(crate) struct Instance {
     images: Arc<BTreeSet<String>>,
+    weapons: guns::State,
+    triggers: BTreeMap<u32, bool>,
     pub mounted_images: BTreeMap<u32, String>,
     pub energy: f32,
     pub maximum: f32,
@@ -168,6 +177,9 @@ impl Lifecycle {
         };
         self.add
             .run(&mut host, fields, &[Object(DATA), Object(object)])?;
+        if let Some(guns) = &self.guns {
+            guns.mount(&mut host, fields)?;
+        }
         host.mountable = fields.get(object, "mountable").is_some_and(Val::truth);
         host.immobilized = fields.get(object, "immobilized").is_some_and(Val::truth);
         Ok(host)

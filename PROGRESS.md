@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Training terrain and vehicle spawns after e43373e. The latest build passed 189 portable and 96 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Shrike image callbacks after 0a38961. The latest build passed 190 portable and 96 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -23,7 +23,8 @@ Training terrain and vehicle spawns after e43373e. The latest build passed 189 p
 - Completed — fallback throws call Game.shapeThrowWeapon through the mode superclass.
 - Completed — script-selected TR2 packages and headless firing checks for seven weapon images.
 - Completed — Training 1 and 3 previews, terrain repetition, ice assets, extra terrain layers and Shrike image mounts.
-- Next — execute the Shrike trigger and paired weapon callbacks, then address vehicle mounting, movement and effects.
+- Completed — inherited image tables and scripted paired gun trace for the Shrike.
+- Next — pilot seat and weapon transforms, vehicle entry, dismount, firing in the world, movement and effects.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes unarmed players, TR2 match integration, thrown grenades and friendly lance hits.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

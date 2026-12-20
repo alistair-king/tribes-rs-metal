@@ -613,6 +613,14 @@ extern "C" {
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let (map, preview) = match args.as_slice() {
+        [cmd] if cmd == "check-shrike" => {
+            let (inv, settings) = Inventory::load_game(Path::new(INSTALLER))?;
+            let terrain = inv.terrain("training3")?;
+            for shot in settings.vehicle_fire_trace(&terrain, 0).map_err(io::Error::other)? {
+                println!("{} ms, slot {}, energy {:.2}, local muzzle offset {:?}", shot.time_ms, shot.slot, shot.energy, shot.offset);
+            }
+            return Ok(());
+        }
         [cmd] if cmd == "check-tr2" => {
             let results = tribes::script::tr2::exercise(Path::new(INSTALLER))
                 .map_err(io::Error::other)?;
@@ -634,7 +642,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes check-tr2 | tribes view [raindance|titan|archipelago|alcatraz|training1|training3|dangerouscrossing]",
+                    "usage: tribes inventory | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|alcatraz|training1|training3|dangerouscrossing]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))

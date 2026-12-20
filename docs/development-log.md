@@ -1456,3 +1456,11 @@ Use `cargo run -- view training1` or `cargo run -- view training3`. Practice ove
 Training terrain names carry a terrain. prefix. Support up to eight layers including Training 3's fifth IceWorld material and load ice interior textures. PhasmaDust supplies a 32-unit GreenWater repeat missing from Training 1. ScoutFlyer::onAdd now mounts the image datablocks supplied by the script. The preview loads 21 interiors on Training 1 and 54 on Training 3. These are practice maps without the training mission scripts or piloting. Next execute weapTurretCode.cs for the paired guns.
 
 Passed formatting, strict Clippy, native syntax, 189 portable and 96 installer tests, release build and diff check. Verified terrain casts across seams, unique structures, both player starts, movement and vehicle slots. The offscreen tests/terrain.m render on M1 Pro returned red, green and blue for the first and fifth layers and a hole at a distant tile. Both viewer commands reached Metal initialization in the sandbox. Full desktop appearance remains unverified.
+
+### Shrike trigger and image inheritance — 20 December 2026
+
+The image state loader merges individual inherited state fields and rejects parent cycles. The Shrike now runs the supplied onMount, ScoutFlyer::onTrigger, image trigger callbacks, onFire, parent energy logic and scheduled fireNextGun. The launch host validates the source slot and vehicle reference. The two image cursors use the same vehicle energy as shield damage and recharge. A player does not yet control this trigger in the viewer.
+
+Use `cargo run -- check-shrike` to hold fire for 1200 ms then release for 800 ms in the Training 3 simulation. Nine registered shots alternate slots 2 and 3 starting at 64 ms. The 125 ms schedule followed by spinup gives a 136 ms interval at the current offline tick. Changing the script's first slot to 3 and timeout to 200 ms reversed the order and gave a 208 ms interval. Registration is still in local space using the authored offsets. The hull Mount10, weapon Mountpoint and Muzzlepoint still need composing. No tracer trajectory or pilot input has been connected.
+
+Passed formatting, strict Clippy, native syntax, 190 portable and 96 installer tests, release build and diff check. Next bind the authored seat and muzzle transforms.

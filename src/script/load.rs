@@ -361,6 +361,14 @@ impl Definitions {
             (
                 "scripts/weapturretcode.cs",
                 &[
+                    "ScoutFlyer::onTrigger",
+                    "ScoutChaingunImage::onMount",
+                    "ScoutChaingunPairImage::onMount",
+                    "ScoutChaingunImage::onFire",
+                    "ScoutChaingunPairImage::onFire",
+                    "ScoutChaingunImage::onTriggerDown",
+                    "ScoutChaingunImage::onTriggerUp",
+                    "fireNextGun",
                     "FlareGrenade::onUse",
                     "GrenadeThrown::onThrow",
                     "MineDeployed::onThrow",

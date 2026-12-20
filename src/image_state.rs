@@ -120,13 +120,27 @@ impl Graph {
         mut bind_sound: impl FnMut(&str, u32) -> Result<u32, String>,
     ) -> Result<Self, String> {
         let scripted = !matches!(mode, Mode::Projectile | Mode::Seeker);
-        let Some([block]) = s.blocks.get(&image.to_ascii_lowercase()).map(Vec::as_slice) else {
-            return Err(format!("missing or ambiguous {image}"));
-        };
-        if block.parent.is_some() {
-            return Err(format!("unsupported inherited state table {image}"));
+        // Derived weapon images can override individual indexed fields. Walk
+        // child first so even a single override leaves sibling slots intact.
+        let mut fields = BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut next = Some(image);
+        while let Some(name) = next {
+            let key = name.to_ascii_lowercase();
+            if !seen.insert(key.clone()) {
+                return Err(format!("inherited state cycle in {image}"));
+            }
+            let Some([block]) = s.blocks.get(&key).map(Vec::as_slice) else {
+                return Err(format!("missing or ambiguous {name}"));
+            };
+            for (key, value) in &block.fields {
+                if key.starts_with("state") {
+                    fields.entry(key.as_str()).or_insert(value);
+                }
+            }
+            next = block.parent.as_deref();
         }
-        let field = |key: &str, i: usize| block.fields.get(&format!("state{key}[{i}]"));
+        let field = |key: &str, i: usize| fields.get(format!("state{key}[{i}]").as_str()).copied();
         let mut ids = BTreeMap::new();
         let mut slots = Vec::new();
         for i in 0..32 {
@@ -153,7 +167,7 @@ impl Graph {
         if slots.first() != Some(&0) {
             return Err(format!("missing initial state in {image}"));
         }
-        for key in block.fields.keys().filter(|k| k.starts_with("state")) {
+        for &key in fields.keys() {
             if let Some((field, index)) = key.split_once('[') {
                 let slot = index
                     .strip_suffix(']')
@@ -646,6 +660,29 @@ pub(crate) fn fixtures() -> [Graph; 11] {
 mod tests {
     use super::*;
 
+    #[test]
+    fn image_state_inheritance_merges_indexed_fields_and_rejects_cycles() {
+        let mut s = Survey::default();
+        s.add(
+            "test",
+            br#"
+        datablock ShapeBaseImageData(Base) {
+          stateName[0]="Ready"; stateTransitionOnTriggerDown[0]="Fire";
+          stateName[4]="Fire"; stateFire[4]=true; stateScript[4]="onFire";
+          stateTimeoutValue[4]=0.2; stateTransitionOnTimeout[4]="Ready";
+        };
+        datablock ShapeBaseImageData(Child):Base {stateTimeoutValue[4]=0.4;};
+        datablock ShapeBaseImageData(Loop):Loop {};
+        "#,
+        )
+        .unwrap();
+        let child = Graph::read(&s, "Child", |_, _| Ok(0)).unwrap();
+        assert_eq!(child.cycle, 0.4);
+        assert_eq!(child.fire_slot(), Ok(4));
+        assert!(Graph::read(&s, "Loop", |_, _| Ok(0))
+            .unwrap_err()
+            .contains("cycle"));
+    }
     #[test]
     fn sustained_fire_exits_on_energy_loss_and_release() {
         let mut survey = Survey::default();

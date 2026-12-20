@@ -22,6 +22,7 @@ pub(crate) struct Binding {
     spread: f32,
     delete_last: bool,
     lance: Option<LanceFields>,
+    mount_timeout: Option<f32>,
 }
 #[derive(Debug)]
 struct LanceFields {
@@ -127,6 +128,9 @@ impl Native for Lifetime {
 }
 #[derive(Default)]
 pub(crate) struct FireContext<'a> {
+    pub slot: u32,
+    pub next_gun: Option<Val>,
+    pub scheduled: Option<(u32, String)>,
     pub scene: Option<(&'a Combat, &'a World)>,
     pub contact: Option<crate::targets::Contact>,
     pub damage: Option<f32>,
@@ -222,18 +226,31 @@ impl Binding {
             Some(Value::Symbol(name)) if name.eq_ignore_ascii_case("false") => false,
             _ => return Err(format!("invalid {image}.deleteLastProjectile")),
         };
+        let mut mount_timeout = None;
         for key in ["useMountEnergy", "useCapacitor"] {
             if let Ok(v) = field(key) {
                 if !matches!(v, Value::Number(0.))
                     && !matches!(v,Value::Symbol(s) if s.eq_ignore_ascii_case("false"))
                 {
-                    return Err(format!("unsupported {image}.{key}"));
+                    if key != "useMountEnergy"
+                        || !matches!(v, Value::Number(1.))
+                            && !matches!(v,Value::Symbol(s) if s.eq_ignore_ascii_case("true"))
+                    {
+                        return Err(format!("unsupported {image}.{key}"));
+                    }
+                    match field("fireTimeout")? {
+                        Value::Number(n) if (1. ..=60000.).contains(n) => {
+                            mount_timeout = Some(*n as f32)
+                        }
+                        _ => return Err(format!("invalid {image}.fireTimeout")),
+                    }
                 }
             }
         }
         let energy = crate::settings::image_energy(defs, image)?;
         let binding = Self {
             code,
+            mount_timeout,
             class,
             spread,
             delete_last,
@@ -294,7 +311,14 @@ impl Binding {
             ("projectiletype", Val::Text(self.class.clone())),
             ("projectilespread", Val::Num(self.spread)),
             ("usesenergy", Val::Num(u8::from(self.uses_energy()) as f32)),
-            ("usemountenergy", Val::Empty),
+            (
+                "usemountenergy",
+                Val::Num(u8::from(self.mount_timeout.is_some()) as f32),
+            ),
+            (
+                "firetimeout",
+                self.mount_timeout.map_or(Val::Empty, Val::Num),
+            ),
             ("usecapacitor", Val::Empty),
             (
                 "minenergy",
@@ -343,6 +367,8 @@ impl Binding {
             damage: None,
             impulse: V::default(),
             binding: self,
+            slot: context.slot,
+            scheduled: None,
             has_target: context.has_target,
             target_team: None,
             lock: context.lock,
@@ -359,8 +385,14 @@ impl Binding {
         let result = self.code.run(
             &mut frame,
             &mut fields,
-            &[Val::Object(IMAGE), Val::Object(PLAYER), Val::Num(0.)],
+            &[
+                Val::Object(IMAGE),
+                Val::Object(PLAYER),
+                Val::Num(context.slot as f32),
+            ],
         )?;
+        context.next_gun = fields.get(PLAYER, "nextWeaponFire").cloned();
+        context.scheduled = frame.scheduled;
         context.sound = frame.sound;
         context.target_team = frame.target_team;
         context.guidance = frame.guidance;
@@ -397,6 +429,8 @@ impl Binding {
 }
 
 struct Frame<'a> {
+    slot: u32,
+    scheduled: Option<(u32, String)>,
     scene: Option<(&'a Combat, &'a World)>,
     contact: Option<crate::targets::Contact>,
     damage: Option<f32>,
@@ -437,10 +471,14 @@ impl Native for Frame<'_> {
         };
         if values.get("datablock") != Some(&block)
             || values.get("sourceobject") != Some(&Val::Object(PLAYER))
-            || values.get("sourceslot") != Some(&Val::Num(0.))
-            || values
-                .get("vehicleobject")
-                .is_some_and(|v| v != &Val::Num(0.))
+            || values.get("sourceslot") != Some(&Val::Num(self.slot as f32))
+            || values.get("vehicleobject").is_some_and(|v| {
+                v != &if self.binding.mount_timeout.is_some() {
+                    Val::Object(PLAYER)
+                } else {
+                    Val::Num(0.)
+                }
+            })
         {
             return Err("unsupported projectile fields".into());
         }
@@ -620,8 +658,25 @@ impl Native for Frame<'_> {
                 // Commit the timer only if the shot is registered successfully.
                 self.events.schedule(*delay, Action::Cloak(true))?
             }
-            (Some("getmuzzlevector"), _, [Val::Num(0.)]) => Val::Vector(self.input.aim),
-            (Some("getmuzzlepoint"), _, [Val::Num(0.)]) => Val::Vector(self.input.origin),
+            (Some("getobjectmount"), _, []) if self.binding.mount_timeout.is_some() => Val::Empty,
+            (
+                None,
+                "schedule",
+                [Val::Num(ms), Val::Num(0.), Val::Text(callback), Val::Object(PLAYER)],
+            ) if self.binding.mount_timeout.is_some()
+                && self.scheduled.is_none()
+                && (1. ..=60000.).contains(ms)
+                && ms.fract() == 0. =>
+            {
+                self.scheduled = Some((*ms as u32, callback.to_ascii_lowercase()));
+                Val::Num(1.)
+            }
+            (Some("getmuzzlevector"), _, [Val::Num(slot)]) if *slot == self.slot as f32 => {
+                Val::Vector(self.input.aim)
+            }
+            (Some("getmuzzlepoint"), _, [Val::Num(slot)]) if *slot == self.slot as f32 => {
+                Val::Vector(self.input.origin)
+            }
             (None, "isobject", [v]) => Val::Num(u8::from(matches!(
                 v,
                 Val::Object(PREVIOUS) | Val::Object(PROJECTILE) | Val::Object(PLAYER)
@@ -707,6 +762,7 @@ pub(crate) fn fixture() -> Binding {
         spread: 0.,
         delete_last: false,
         lance: None,
+        mount_timeout: None,
     }
 }
 

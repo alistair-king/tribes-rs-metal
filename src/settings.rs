@@ -3188,6 +3188,16 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "function DefaultGame::ShapeThrowWeapon(%game, %this)\r\n{\r\n   return true;",
         "function DefaultGame::ShapeThrowWeapon(%game, %this) { return false;",
     );
+    change(
+        "vehicles/vehicle_shrike",
+        "fireTimeout = 125;",
+        "fireTimeout = 200;",
+    );
+    change(
+        "vehicles/vehicle",
+        "%obj.nextWeaponFire = 2;",
+        "%obj.nextWeaponFire = 3;",
+    );
     change("player", "%itemChance = 1.0;", "%itemChance = 0.0;");
     change(
         "weapturretcode",
@@ -3261,6 +3271,12 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         )
         .unwrap();
     assert_eq!(launch.velocity.1, 17.);
+    let shots = settings
+        .vehicle_fire_trace(&inv.terrain("training3").unwrap(), 0)
+        .unwrap();
+    assert_eq!((shots[0].slot, shots[1].slot), (3, 2));
+    assert_eq!(shots[1].time_ms - shots[0].time_ms, 208);
+    assert!(shots.iter().all(|s| s.time_ms <= 1200));
     let mpb = &settings.vehicles["mobilebasevehicle"];
     let mut globals = vehicle::mission_fields();
     let spawn = mpb

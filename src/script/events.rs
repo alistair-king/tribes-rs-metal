@@ -7,6 +7,7 @@ pub(crate) enum Action {
     Move(bool),
     StationSweep,
     ElfStatus,
+    FireNextGun,
     ClearWaitRespawn,
     ForceObserver,
     DeployCheck,
