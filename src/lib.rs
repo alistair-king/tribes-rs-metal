@@ -62,7 +62,7 @@ pub struct Inventory {
     pub entries: usize,
     pub counts: BTreeMap<String, usize>,
     resources: BTreeMap<String, Vec<u8>>,
-    message_audio: std::sync::Arc<BTreeMap<String, Vec<u8>>>,
+    message_audio: std::sync::Arc<BTreeMap<String, audio::MessageClip>>,
 }
 
 impl Inventory {
@@ -116,17 +116,18 @@ impl Inventory {
                 if ext == "cs" {
                     visit(&name, &bytes);
                 }
-                if name == "audio/fx/powered/station_denied.wav"
+                if name.starts_with("audio/voice/male1/") && ext == "wav"
+                    || name == "audio/fx/powered/station_denied.wav"
                     || name.starts_with("audio/fx/vehicles/mount") && ext == "wav"
                 {
                     std::sync::Arc::make_mut(&mut self.message_audio)
                         .entry(name[6..].to_string())
-                        .or_insert_with(|| bytes.clone());
+                        .or_insert_with(|| bytes.clone().into());
                 }
                 if ext == "wav" && name.starts_with("audio/fx/misc/") {
                     std::sync::Arc::make_mut(&mut self.message_audio)
                         .entry(name[6..].to_string())
-                        .or_insert(bytes);
+                        .or_insert_with(|| bytes.into());
                     return Ok(());
                 }
                 if ext == "dml"
@@ -141,6 +142,8 @@ impl Inventory {
                                     | "scripts/controldefaults.cs"
                                     | "scripts/aictf.cs"
                                     | "scripts/aichat.cs"
+                                    | "scripts/chatmenuhud.cs"
+                                    | "scripts/cannedchatitems.cs"
                                     | "scripts/aiobjectivebuilder.cs"
                                     | "scripts/aiobjectives.cs"
                                     | "scripts/aiinventory.cs"

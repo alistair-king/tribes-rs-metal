@@ -13,7 +13,7 @@ struct Dialogs {
     clear_icon: bool,
     hide_pack: bool,
 }
-type Clips = std::collections::BTreeMap<String, Vec<u8>>;
+type Clips = std::collections::BTreeMap<String, crate::audio::MessageClip>;
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub(crate) struct Notice {
@@ -23,6 +23,7 @@ pub(crate) struct Notice {
 #[derive(Debug)]
 pub(super) struct Feedback {
     send: Program,
+    radio: Program,
     receive: Program,
     registered: Fields,
     clips: std::sync::Arc<Clips>,
@@ -59,8 +60,36 @@ impl super::Scripts {
         }
         Ok(notice)
     }
+    pub fn radio_notice(&self, packet: &[Val]) -> Result<Notice, String> {
+        let [sender, Val::Text(template), name, message, keys, voice, pitch] = packet else {
+            return Err("invalid radio command".into());
+        };
+        let mut host = Host {
+            clips: Some(&self.feedback.clips),
+            ..Default::default()
+        };
+        let expanded = expand(template, &[name.clone(), message.clone()])?;
+        let mut fields = self.feedback.registered.clone();
+        let id = sender.number()? as u32;
+        fields.global(&format!("$PlayerList[{id}]"), Val::Object(id));
+        fields.put(id, "chatMuted", Val::Num(0.));
+        self.feedback.radio.forward(
+            &mut host,
+            &mut fields,
+            &[
+                sender.clone(),
+                Val::Text(expanded),
+                name.clone(),
+                message.clone(),
+                keys.clone(),
+                voice.clone(),
+                pitch.clone(),
+            ],
+        )?;
+        Ok(host.notice)
+    }
     pub fn message_clip(&self, name: &str) -> Option<&[u8]> {
-        self.feedback.clips.get(name).map(Vec::as_slice)
+        self.feedback.clips.get(name)?.samples()
     }
 }
 fn duration_ms(wav: &[u8]) -> Option<f32> {
@@ -87,6 +116,7 @@ impl Feedback {
             registered,
             clips: inv.message_audio.clone(),
             send: Program::load(defs, "messageClient")?,
+            radio: Program::load(defs, "clientCmdCannedChatMessage")?,
             receive: Program::with_callbacks(
                 defs,
                 "clientCmdServerMessage",
@@ -199,6 +229,7 @@ struct Host<'a> {
 impl Native for Host<'_> {
     fn lookup(&self, name: &str) -> Result<Val, String> {
         match name {
+            k if k.starts_with("$clientchathandle[") || k == "$defaultvoicebinds" => Ok(Val::Empty),
             k if k.starts_with("$msgcb[") => Ok(Val::Empty),
             "backpackframe" => Ok(Val::Object(BACKPACK)),
             "clientpackiconoff" | "closehud" => Ok(Val::Text(name.into())),
@@ -252,12 +283,13 @@ impl Native for Host<'_> {
             (None, "backpackframe.setvisible", [v]) if !v.truth() => self.hide_pack = true,
             (None, "backpacktext.setvalue", [Text(v)]) if v.is_empty() => {}
             (None, "backpacktext.setvisible", [v]) if !v.truth() => {}
+
             (None, "detag", [Text(text)]) => return Ok(Text(text.clone())),
             (None, "alxgetwavelen", [Text(path)]) => {
                 let length = self
                     .clips
                     .and_then(|bank| bank.get(&path.to_ascii_lowercase()))
-                    .and_then(|wav| duration_ms(wav));
+                    .and_then(|clip| duration_ms(clip.samples()?));
                 // Missing or unsupported clips must not suppress the text.
                 return Ok(Num(length.unwrap_or(f32::MAX)));
             }

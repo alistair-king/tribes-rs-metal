@@ -1884,3 +1884,11 @@ Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer test
 The interpreter supports multiple switch alternatives. AIflagCap and AIRespondToEvent now schedule nearby teammates' responses, using AIPlayAnimSound's sound-only path while aimAt remains unavailable. Practice voices use male1. The audio reader handles the short final IMA blocks in these clips. The Archipelago regression verifies delayed spatial playback, cancellation on removal and PCM decoding. Listening and animated gestures remain open. Proactive AI radio is temporarily disabled pending message thread delivery.
 
 Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.
+
+### Scripted CTF radio
+
+Removed the temporary AI chat override. The host now installs the original canned chat definitions, interns their tags, schedules AIProcessMessageTable and forwards team messages through the server and client scripts. Offline peers use male1 and are unmuted. Clearing a roster ends the conversation before reusing IDs. Voice clips decode on demand. The Katabatic round trip checks that friendly attack text and the matching voice file arrive and enemy radio stays private. Archipelago covers mixed teams and leaving during a thread.
+
+The first run caught a regression in ammo pack transfers. Resolve numeric text IDs from getWord only when the host recognises the ID, preserving named datablock field handling. Both targeted regressions passed. Concurrent chat handles, default key labels, gesture playback and listening on hardware remain open.
+
+Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.

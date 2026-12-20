@@ -321,6 +321,9 @@ impl Live {
             elapsed -= delay;
             for event in h.timers.advance(delay).collect::<Vec<_>>() {
                 match event {
+                    Action::CtfRadio(thread) => {
+                        s.chat.process.run(h, f, &[Num(thread as f32)])?;
+                    }
                     Action::CtfVoice(slot) => s.chat.run(h, f, slot)?,
                     Action::CtfClock => s.clock.forward(h, f, &[Object(GAME)])?,
                     Action::CtfScores => self.score.refresh(h, f)?,
@@ -590,7 +593,8 @@ impl Live {
                 (name=="messageclient" && args.first()==Some(&Object(CLIENT))).then_some(args)
             })
             .collect();
-        if !packets.is_empty() {
+        let radio = std::mem::take(&mut h.chat.radio);
+        if !packets.is_empty() || !radio.is_empty() {
             if let Some(ui) = &c.settings.equipment {
                 let mut combined = Notice::default();
                 for packet in packets {
@@ -602,6 +606,16 @@ impl Live {
                         combined.line.push_str(&item.line);
                     }
                     combined.sound = combined.sound.or(item.sound);
+                }
+                for packet in radio {
+                    let response = ui.radio_notice(&packet)?;
+                    if !response.line.is_empty() {
+                        if !combined.line.is_empty() {
+                            combined.line.push(' ');
+                        }
+                        combined.line.push_str(&response.line);
+                    }
+                    combined.sound = combined.sound.or(response.sound);
                 }
                 return Ok(Some(combined));
             }
@@ -764,6 +778,53 @@ fn ctf_live() {
     for _ in 0..3 {
         runner.range.cycle_practice(true);
     }
+    let mut squad = Combat::new(Default::default(), sim.settings().clone());
+    for (i, team) in [1, 2].into_iter().enumerate() {
+        assert!(squad.range.place_on_team(
+            &world,
+            &damage,
+            own + V(4. + i as f32 * 3., 0., 8.),
+            V(0., 0., -1.),
+            0,
+            team
+        ));
+    }
+    for _ in 0..3 {
+        squad.range.cycle_practice(true);
+    }
+    let mut chat = clock.clone();
+    let mut retired = false;
+    for _ in 0..160 {
+        chat.tick(
+            &squad,
+            &world,
+            (own + enemy) * 0.5,
+            V::default(),
+            false,
+            100,
+        )
+        .unwrap();
+        if !retired
+            && chat
+                .fields
+                .global_value("$AIMsgThreadActive")
+                .is_some_and(Val::truth)
+        {
+            let mut cleared = chat.clone();
+            cleared
+                .tick(&c, &world, (own + enemy) * 0.5, V::default(), false, 8)
+                .unwrap();
+            assert!(!cleared
+                .fields
+                .global_value("$AIMsgThreadActive")
+                .unwrap()
+                .truth());
+            cleared.timers(5000).unwrap();
+            assert!(cleared.host.chat.radio.is_empty());
+            retired = true;
+        }
+    }
+    assert!(retired);
     for step in 0..132 {
         run.tick(&runner, &world, (own + enemy) * 0.5, V::default(), false, 8)
             .unwrap();

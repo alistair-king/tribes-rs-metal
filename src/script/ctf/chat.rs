@@ -2,6 +2,8 @@
 use super::*;
 #[derive(Clone, Default)]
 pub(super) struct Queue {
+    tags: Vec<String>,
+    pub radio: Vec<Vec<Val>>,
     slots: Vec<Option<(u32, bool, Vec<Val>)>>,
     pub audio: BTreeMap<u32, String>,
 }
@@ -45,6 +47,7 @@ impl Queue {
     }
 }
 pub(super) struct Scripts {
+    pub process: Program,
     animation: Program,
     play: Program,
     profile: crate::settings::StateSound,
@@ -75,6 +78,7 @@ impl Scripts {
             crate::combat::Weapon::Disc,
         )?;
         Ok(Self {
+            process: Program::objects(defs, "AIProcessMessageTable", &[])?,
             profile,
             clips,
             animation: Program::objects(defs, "AIPlayAnimSound", &[])?,
@@ -106,4 +110,58 @@ impl Scripts {
         }
         Ok(())
     }
+}
+
+impl Queue {
+    pub fn intern(&mut self, tag: &str) -> Val {
+        let id = self.tags.iter().position(|s| s == tag).unwrap_or_else(|| {
+            self.tags.push(tag.into());
+            self.tags.len() - 1
+        });
+        Text(format!("#{}", id + 1))
+    }
+    pub fn resolve(&self, tag: &str) -> Result<Val, String> {
+        tag.strip_prefix('#')
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|id| id.checked_sub(1))
+            .and_then(|id| self.tags.get(id))
+            .cloned()
+            .map(Text)
+            .ok_or("unknown chat tag".into())
+    }
+}
+pub(super) fn register(defs: &mut Definitions, bytes: &[u8]) -> Result<(), String> {
+    let source = String::from_utf8_lossy(bytes);
+    let tokens = lex(&source)?;
+    let mut t = &tokens[..];
+    let mut body = vec!["(", ")", "{"];
+    while !t.is_empty() {
+        if t[0] == "{" {
+            t = &t[body_end(t)? + 1..];
+            continue;
+        }
+        if t.starts_with(&["installChatItem", "("]) && t.get(2).is_some_and(|x| x.starts_with('\''))
+        {
+            let end = t
+                .iter()
+                .position(|x| *x == ";")
+                .ok_or("short chat declaration")?;
+            body.extend(["installChatItem", "(", "addTaggedString", "(", t[2], ")"]);
+            body.extend_from_slice(&t[3..=end]);
+            t = &t[end + 1..];
+        } else {
+            t = &t[1..];
+        }
+    }
+    body.push("}");
+    defs.register("registerChatItems", &body);
+    defs.table_assignments(&source, "initChatIds", |k| {
+        matches!(k, "$MinChatItemId" | "$MaxChatItemId")
+    })
+}
+pub(super) fn install(defs: &Definitions, h: &mut Host, f: &mut Fields) -> Result<(), String> {
+    for entry in ["initChatIds", "registerChatItems"] {
+        Program::objects(defs, entry, &[])?.run_with_budget(h, f, &[], 40000)?;
+    }
+    Ok(())
 }

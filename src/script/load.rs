@@ -218,7 +218,7 @@ impl Definitions {
         .run(host, fields, &[])?;
         Ok(())
     }
-    fn register(&mut self, name: &str, body: &[&str]) {
+    pub(super) fn register(&mut self, name: &str, body: &[&str]) {
         let name = name.to_ascii_lowercase();
         let tokens = body.iter().map(|s| s.to_string()).collect();
         if self.functions.insert(name.clone(), tokens).is_some() {

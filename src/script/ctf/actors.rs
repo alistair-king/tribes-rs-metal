@@ -54,6 +54,7 @@ impl Peer {
     }
 }
 pub(super) struct Rules {
+    end_thread: Program,
     pub selection: ai::Selection,
     drop: Program,
     reset_flag: Program,
@@ -101,6 +102,7 @@ impl Rules {
             )
         };
         Ok(Self {
+            end_thread: link("AIEndMessageThread")?,
             selection: ai::Selection::new(defs)?,
             reset: link("CTFGame::resetScore")?,
             reset_flag: Program::objects(
@@ -140,6 +142,12 @@ impl Rules {
                 .zip(&h.actors)
                 .any(|(a, old)| a.team != old.state.team)
         {
+            // Rebuilding the roster reuses client IDs. Retire any pending speakers first.
+            if let Some(thread) = f.global_value("$AIMsgThreadId").cloned() {
+                h.timers
+                    .cancel_action(Action::CtfRadio(thread.number()? as u32));
+                self.end_thread.run(h, f, &[thread])?;
+            }
             while !h.actors.is_empty() {
                 let id = PEER + h.actors.len() as u32 - 1;
                 let body = BODY + (id - PEER);
@@ -169,6 +177,8 @@ impl Rules {
                 timeout: None,
                 overlap: Vec::new(),
             });
+            f.put(id, "voiceTag", Text("male1".into()));
+            f.put(id, "voicePitch", Num(1.));
             f.put(id, "spawnTime", Num(h.timers.now_ms() as f32));
             f.put(id, "target", Object(BODY + i as u32));
             f.put(id, "player", Object(BODY + i as u32));

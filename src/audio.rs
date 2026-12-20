@@ -3,6 +3,32 @@
 use crate::invalid;
 use std::{borrow::Cow, io};
 
+// Keep the voice bank compressed until the script requests a clip's length
+// or playback. A scene can share the same decoded data across clients.
+#[derive(Clone, Debug)]
+pub(crate) struct MessageClip {
+    bytes: Vec<u8>,
+    decoded: std::sync::OnceLock<Option<Vec<u8>>>,
+}
+impl From<Vec<u8>> for MessageClip {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            decoded: Default::default(),
+        }
+    }
+}
+impl MessageClip {
+    pub fn samples(&self) -> Option<&[u8]> {
+        if self.bytes.get(20..22) == Some(&[1, 0]) {
+            return Some(&self.bytes);
+        }
+        self.decoded
+            .get_or_init(|| playable(&self.bytes).ok().map(Cow::into_owned))
+            .as_deref()
+    }
+}
+
 const STEPS: [i32; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
     73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,

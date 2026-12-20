@@ -670,6 +670,15 @@ impl Frame<'_, '_> {
         if matches!(obj, Val::Empty) || matches!(obj,Val::Text(s) if s.is_empty()) {
             return Ok(Val::Empty);
         }
+        // getWord returns object IDs as text. Datablock names still use
+        // the host's own field lookup even if they also dispatch methods.
+        if let Val::Text(name) = obj {
+            if let Ok(id) = name.parse::<u32>() {
+                if self.ctx.native.named_receiver(name) == Some(id) {
+                    return self.member(&Val::Object(id), key);
+                }
+            }
+        }
         if let Val::Object(id) = obj {
             if let Some(v) = self.ctx.fields.get(*id, key) {
                 return Ok(v.clone());

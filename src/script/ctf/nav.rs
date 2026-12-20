@@ -343,10 +343,18 @@ mod tests {
                 c.range.cycle_practice(true);
             }
             let mut goals = vec![];
+            let mut radio = false;
 
             for _ in 0..if full { 32000 } else { 2200 } {
-                live.tick(&c, &world, (a + b) * 0.5, V::default(), false, 8)
-                    .unwrap();
+                if let Some(n) = live
+                    .tick(&c, &world, (a + b) * 0.5, V::default(), false, 8)
+                    .unwrap()
+                {
+                    if n.line.contains("I'll go for the enemy flag.") {
+                        assert_eq!(n.sound.as_deref(), Some("voice/male1/slf.att.flag.wav"));
+                        radio = true;
+                    }
+                }
                 let goal = live.steer(0, &world, &settings.damage);
                 if goals.last() != Some(&goal) {
                     goals.push(goal);
@@ -367,6 +375,7 @@ mod tests {
                 c.range.roster().next().unwrap().center
             );
             if full {
+                assert_eq!(radio, team == 1);
                 let mut jets = false;
                 for _ in 0..32000 {
                     let goal = live.steer(0, &world, &settings.damage);

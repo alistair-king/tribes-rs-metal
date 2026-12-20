@@ -256,6 +256,12 @@ impl Native for Host {
         }
         self.call(Some(id), name, args)
     }
+    fn named_receiver(&self, name: &str) -> Option<u32> {
+        let id = name.parse().ok()?;
+        (PEER..PEER + self.actors.len() as u32)
+            .contains(&id)
+            .then_some(id)
+    }
     fn method_table(&self, id: u32) -> u32 {
         if (BODY..BODY + self.actors.len() as u32).contains(&id) {
             PLAYER
@@ -270,7 +276,8 @@ impl Native for Host {
             _ if k.starts_with("$objectiveq[") => Ok(Empty),
             _ if k.starts_with("aio") => Ok(Text(k.into())),
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
-            "$aidisablechatresponse" => Ok(Empty),
+            _ if k.starts_with("$chattable[") || k.starts_with("$aimsgthread") => Ok(Empty),
+            "$host::floodprotectionenabled" | "$aidisablechatresponse" => Ok(Empty),
             "audioclosest3d"
             | "scoutvehicle"
             | "assaultvehicle"
@@ -355,7 +362,7 @@ impl Native for Host {
         let name = class.text()?;
         if matches!(
             name.to_ascii_lowercase().as_str(),
-            "aiobjective" | "aiobjectiveq"
+            "aiobjective" | "aiobjectiveq" | "cannedchatitem"
         ) || (name.eq_ignore_ascii_case("simset")
             && fields
                 .get("__name")
@@ -392,7 +399,28 @@ impl Native for Host {
         match (id, name, args) {
             (Some(id @ ai::FIRST..), key, args) => return self.ai.call(id, key, args),
             (Some(CLIENT), "isaicontrolled", []) => return Ok(Num(0.)),
+            (None, "addtaggedstring", [Text(tag)]) if tag.starts_with("Chat") => {
+                return Ok(self.chat.intern(tag))
+            }
             (None, "addtaggedstring", [value]) => return Ok(value.clone()),
+            (None, "gettaggedstring", [Text(tag)]) if tag.starts_with('#') => {
+                return self.chat.resolve(tag)
+            }
+            (None, "removetaggedstring", [_])
+            | (None, "cannedchatitems.add", [_])
+            | (None, "servercmdplayanim", _) => {}
+            (None, "schedule", [ms, Num(0.), Text(method), thread])
+                if method.eq_ignore_ascii_case("AIProcessMessageTable") =>
+            {
+                return self
+                    .timers
+                    .schedule(ms.number()?, Action::CtfRadio(thread.number()? as u32))
+            }
+            (None, "commandtoclient", [Object(CLIENT), Text(cmd), args @ ..])
+                if cmd.eq_ignore_ascii_case("CannedChatMessage") =>
+            {
+                self.chat.radio.push(args.to_vec())
+            }
             (None, "playtargetaudio", [Object(body), Text(clip), Text(description), _])
                 if description.eq_ignore_ascii_case("AudioClosest3d") =>
             {
@@ -815,8 +843,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
     )?
     .run_with_budget(&mut h, &mut f, &[Object(GAME)], 100_000)?;
     h.loading = false;
-    // Offline practice accepts event responses while tactical chat threads are unavailable.
-    f.global("$AIDisableChat", Num(1.));
+    chat::install(defs, &mut h, &mut f)?;
     Ok((h, f))
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
@@ -847,11 +874,25 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "Flag::AIMissionInit",
             ],
         ),
+        ("scripts/cannedchatitems.cs", vec!["installChatItem"]),
+        ("scripts/chatmenuhud.cs", vec!["serverCmdCannedChat"]),
+        (
+            "scripts/message.cs",
+            vec![
+                "cannedChatMessageTeam",
+                "cannedChatMessageAll",
+                "cannedChatMessageClient",
+                "spamAlert",
+            ],
+        ),
         (
             "scripts/aichat.cs",
             vec![
                 "AIRespondToEvent",
                 "AIMessageThreadTemplate",
+                "AIEndMessageThread",
+                "AIProcessMessageTable",
+                "AIFindCommanderAI",
                 "AIPlayAnimSound",
                 "AIPlay3DSound",
             ],
@@ -1001,6 +1042,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         )?;
         defs.packages.collect(&source)?;
     }
+    chat::register(&mut defs, &files["scripts/cannedchatitems.cs"])?;
     defs.select_packages("CTFGame", "DefaultGame::activatePackages")?;
     Ok(defs)
 }
