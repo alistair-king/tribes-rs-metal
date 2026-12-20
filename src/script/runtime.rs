@@ -621,7 +621,9 @@ impl Frame<'_, '_> {
             let obj = self
                 .read(object)
                 .map_err(|e| format!("receiver {object}: {e}"))?;
-            return self.member(&obj, &name[object.len() + 1..]);
+            return self
+                .member(&obj, &name[object.len() + 1..])
+                .map_err(|e| format!("receiver {object}: {e}"));
         }
         if let Some(&id) = self.program.named.get(name) {
             return Ok(Val::Object(id));
@@ -637,6 +639,9 @@ impl Frame<'_, '_> {
         };
         match value {
             Some(v) => Ok(v.clone()),
+            // Locals belong to this frame, including indexed locals. An
+            // unset local reads as the empty string (zero numerically).
+            None if name.starts_with('%') => Ok(Val::Empty),
             None => self.ctx.native.lookup(name),
         }
     }
@@ -1399,6 +1404,17 @@ mod tests {
         };
         assert_eq!(run("disc"), Some(Val::Text("ok".into())));
         assert_eq!(run("x"), Some(Val::Text("other".into())));
+    }
+
+    #[test]
+    fn unset_locals_are_empty_but_unknown_globals_still_need_bindings() {
+        let run = |source| Program::test(source).run(&mut (), &mut Fields::default(), &[]);
+        assert_eq!(run("(){return %unset;}").unwrap(), Some(Val::Empty));
+        assert_eq!(
+            run("(){%n=%unset[2]+3;return %n;}").unwrap(),
+            Some(Val::Num(3.))
+        );
+        assert!(run("(){return $missing;}").is_err());
     }
 
     #[test]

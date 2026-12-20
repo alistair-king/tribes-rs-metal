@@ -104,7 +104,6 @@ impl Native for Runner<'_> {
     }
     fn lookup(&self, name: &str) -> Result<Val, String> {
         match name {
-            "%object" => Ok(Empty),
             "satchelcharge" => Ok(Object(PACK)),
             "satchelchargethrown" => Ok(Object(DATA)),
             "itemthrowsound" | "satchelchargeactivatesound" | "destroyed" | "armor" => {

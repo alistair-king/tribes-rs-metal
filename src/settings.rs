@@ -409,6 +409,10 @@ pub(crate) struct Seeker {
     pub delay: f32,
 }
 impl Seeker {
+    pub(crate) fn meets_heat(&self, heat: f32) -> bool {
+        heat >= self.heat
+    }
+
     fn read(
         image: &Data,
         p: &Data,
@@ -756,6 +760,8 @@ pub struct Settings {
     pub lance_tracer: Tracer,
     pub target_tracer: Tracer,
     pub(crate) flare_voice: u32,
+    pub(crate) vehicle_liquid:
+        Option<std::sync::Arc<crate::combat::liquid::vehicle::VehicleScripts>>,
     pub(crate) seeker: Option<std::sync::Arc<Seeker>>,
     pub(crate) target_shape: String,
     pub(crate) target_end: Option<std::sync::Arc<crate::fire::Deconstruct>>,
@@ -2045,6 +2051,9 @@ impl Settings {
         };
         Ok(Self {
             flare_voice,
+            vehicle_liquid: Some(
+                crate::combat::liquid::vehicle::VehicleScripts::load(defs)?.into(),
+            ),
             seeker: Some(seeker.into()),
             target_shape: targeter.text("shapeFile")?.to_ascii_lowercase(),
             target_end: Some(
@@ -2310,6 +2319,7 @@ pub(crate) fn baseline() -> Settings {
         lance_shape: String::new(),
         target_shape: String::new(),
         flare_voice: 0,
+        vehicle_liquid: None,
         seeker: None,
         target_end: None,
         target_tracer: Default::default(),
@@ -2999,6 +3009,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "terrainScanAhead              = 25;",
         "terrainScanAhead              = 0;",
     );
+    change(
+        "vehicles/vehicle",
+        "%obj.setHeat(0.0);",
+        "%obj.setHeat(0.9);",
+    );
     change("item", "case 1:", "case 1: %obj.entryCoverage = %coverage;");
     change(
         "player",
@@ -3119,6 +3134,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     assert!((damage - 0.4 * 0.5 * 1.5 * 1.12).abs() < 1e-5, "{damage}");
     // The callback adjusts the live recharge rate once, while its timer drives effects.
     Combat::check_guidance_trace(&settings, true);
+    crate::combat::liquid::vehicle::check_vehicle(&settings, true);
     let mut launcher = Combat::new(Default::default(), settings.clone());
     launcher.select(Weapon::Missile);
     launcher.tracking.beacon = Some(V(0., 60., 1.));

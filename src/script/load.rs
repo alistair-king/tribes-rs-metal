@@ -4,7 +4,7 @@ use super::{block, evaluate, lex, Survey, Value};
 use std::collections::BTreeMap;
 
 const SERVER: &str = "scripts/server.cs";
-const FILES: [&str; 41] = [
+const FILES: [&str; 42] = [
     SERVER,
     "scripts/damagetypes.cs",
     "scripts/player.cs",
@@ -46,6 +46,7 @@ const FILES: [&str; 41] = [
     "scripts/weapons/flashgrenade.cs",
     "scripts/weapons/cameragrenade.cs",
     "scripts/weapons/mine.cs",
+    "scripts/vehicles/vehicle.cs",
 ];
 
 #[derive(Default)]
@@ -526,6 +527,7 @@ mod tests {
                 exec("scripts/item.cs");
                 exec("scripts/player.cs");
                 exec("scripts/weapons.cs");
+                exec("scripts/vehicles/vehicle.cs");
             }
             $base = -2;
         "#
@@ -697,7 +699,7 @@ mod tests {
                 FILES[26], FILES[27], FILES[1], FILES[7], FILES[28], FILES[2], FILES[8], FILES[9],
                 FILES[10], FILES[3], FILES[5], FILES[4], FILES[6], FILES[11], FILES[12], FILES[29],
                 FILES[30], FILES[31], FILES[34], FILES[35], FILES[36], FILES[37], FILES[38],
-                FILES[39], FILES[40], FILES[33], FILES[32]
+                FILES[39], FILES[40], FILES[33], FILES[32], FILES[41]
             ]
         );
         assert_eq!(

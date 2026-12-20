@@ -84,8 +84,7 @@ struct Frame<'a> {
 impl Native for Frame<'_> {
     fn lookup(&self, name: &str) -> Result<Val, String> {
         match name {
-            // Uninitialised local read by the original lastDamagedBy assignment.
-            "%damagingclient" | "$teamdamage" => Ok(Val::Empty),
+            "$teamdamage" => Ok(Val::Empty),
             _ => Err(format!("unknown armour symbol {name}")),
         }
     }

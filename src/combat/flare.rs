@@ -53,8 +53,6 @@ const THROWN_DATA: u32 = 7;
 impl Native for Throw {
     fn lookup(&self, name: &str) -> Result<Val, String> {
         match name {
-            // The stock callback passes an unset %data to Game.handInvOnUse.
-            "%data" => Ok(Val::Empty),
             "flaregrenadeproj" | "grenadethrowsound" => Ok(Val::Text(name.into())),
             _ => Err(format!("unknown flare name {name}")),
         }

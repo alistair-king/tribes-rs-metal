@@ -1,4 +1,4 @@
-//! Item and player liquid callbacks use the same mission liquid IDs.
+//! Vehicle and player liquid callbacks use the same mission liquid IDs.
 //! The scripts own the damage amounts, schedule handles and cancellation.
 use super::{Combat, Hit, UP, V};
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
 use Val::*;
 
 const DATA: u32 = 1;
-const PLAYER: u32 = 2;
+const ENTITY: u32 = 2;
 
 #[derive(Debug)]
 pub(super) struct Scripts {
@@ -22,6 +22,14 @@ pub(super) struct Scripts {
     damage: Program,
 }
 impl Scripts {
+    fn callbacks(&self, profile: usize) -> Callbacks<'_> {
+        Callbacks {
+            enter: &self.enter[profile],
+            leave: &self.leave[profile],
+            damage: &self.damage,
+        }
+    }
+
     pub(super) fn load(defs: &Definitions) -> Result<Self, String> {
         let bind = |method: &str| {
             let link = |block: &str| {
@@ -30,7 +38,7 @@ impl Scripts {
                     DATA,
                     block,
                     method,
-                    &[("", PLAYER, "Player")],
+                    &[("", ENTITY, "Player")],
                     &[".damageobject"],
                 )
             };
@@ -60,21 +68,51 @@ pub(super) struct Session {
     fields: Fields,
 }
 
+enum Subject<'a> {
+    Player(&'a mut Combat),
+    Vehicle(&'a mut VehicleState),
+}
+
 struct Host<'a> {
-    combat: &'a mut Combat,
+    subject: Subject<'a>,
     events: &'a mut Events,
 }
 impl Native for Host<'_> {
     fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
         match (obj, key) {
-            (Object(PLAYER), "ldamageschedule") => Ok(Empty),
+            (Object(ENTITY), "ldamageschedule") => Ok(Empty),
+            (Object(DATA), "nummountpoints") if matches!(self.subject, Subject::Vehicle(_)) => {
+                Ok(Num(0.))
+            }
             _ => Err(format!("unbound liquid field {obj:?}.{key}")),
         }
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
-        match (id, name, args) {
-            (Some(PLAYER), "getstate", []) => Ok(Text(
-                if self.combat.status.health <= 0. {
+        match (&mut self.subject, id, name, args) {
+            (Subject::Vehicle(v), Some(ENTITY), "setheat", [Num(value)]) if value.is_finite() => {
+                v.heat = value.clamp(0., 1.);
+                Ok(Empty)
+            }
+            (Subject::Vehicle(v), Some(ENTITY), "getdamagestate", []) => Ok(Text(
+                if v.destroyed { "Destroyed" } else { "Enabled" }.into(),
+            )),
+            (Subject::Vehicle(_), Some(ENTITY), "getdatablock", []) => Ok(Object(DATA)),
+            (
+                Subject::Vehicle(v),
+                Some(DATA),
+                "damageobject",
+                [Object(ENTITY), Num(0.), point, Num(amount), Num(kind)],
+            ) if amount.is_finite() && *amount >= 0. => {
+                let V(x, y, z) = as_vector(point)?;
+                v.hits.push(VehicleHit {
+                    amount: *amount,
+                    kind: *kind,
+                    point: [x, y, z],
+                });
+                Ok(Empty)
+            }
+            (Subject::Player(combat), Some(ENTITY), "getstate", []) => Ok(Text(
+                if combat.status.health <= 0. {
                     "Dead"
                 } else {
                     "Move"
@@ -82,7 +120,8 @@ impl Native for Host<'_> {
                 .into(),
             )),
             (
-                Some(PLAYER),
+                _,
+                Some(ENTITY),
                 "schedule",
                 [Num(ms), Text(method), Object(DATA), Num(amount), Num(kind)],
             ) if method.eq_ignore_ascii_case("liquidDamage") => self.events.schedule(
@@ -92,18 +131,19 @@ impl Native for Host<'_> {
                     kind: *kind,
                 },
             ),
-            (None, "cancel", [handle]) => self.events.cancel(handle),
+            (_, None, "cancel", [handle]) => self.events.cancel(handle),
             // Route the original damageObject call through the shared armour
             // transaction so shield, cloak and death callbacks see this hit.
             (
+                Subject::Player(combat),
                 Some(DATA),
                 "damageobject",
-                [Object(PLAYER), Num(0.), point, Num(amount), Num(kind)],
-            ) if *kind == self.combat.settings.damage.armour.kinds[LAVA]
+                [Object(ENTITY), Num(0.), point, Num(amount), Num(kind)],
+            ) if *kind == combat.settings.damage.armour.kinds[LAVA]
                 && *amount >= 0.
                 && amount.is_finite() =>
             {
-                self.combat.armour_hit(
+                combat.armour_hit(
                     Hit {
                         slot: LAVA,
                         owner: None,
@@ -134,32 +174,43 @@ impl Combat {
             return Ok(());
         };
         let mut session = std::mem::take(&mut self.liquid);
-        let result = session.step(self, scripts, current, coverage, elapsed);
+        let result = session.step(
+            Subject::Player(self),
+            scripts.callbacks(profile),
+            current,
+            coverage,
+            elapsed,
+        );
         self.liquid = session;
         result
     }
 }
 
+struct Callbacks<'a> {
+    enter: &'a Program,
+    leave: &'a Program,
+    damage: &'a Program,
+}
+
 impl Session {
     fn step(
         &mut self,
-        combat: &mut Combat,
-        scripts: &Scripts,
+        subject: Subject<'_>,
+        scripts: Callbacks<'_>,
         current: Option<LiquidType>,
         coverage: f32,
         mut elapsed: u32,
     ) -> Result<(), String> {
-        let profile = combat.player_profile;
         let mut host = Host {
-            combat,
+            subject,
             events: &mut self.events,
         };
         // Process an observed exit before a timer due on this step.
         if let Some(old) = self.inside.filter(|_| self.inside != current) {
-            scripts.leave[profile].run(
+            scripts.leave.run(
                 &mut host,
                 &mut self.fields,
-                &[Object(DATA), Object(PLAYER), Num(old as u8 as f32)],
+                &[Object(DATA), Object(ENTITY), Num(old as u8 as f32)],
             )?;
         }
         // Dispatch at the scheduled instant and carry the fractional tick
@@ -173,22 +224,22 @@ impl Session {
             }
             for event in due {
                 let Action::LiquidDamage { amount, kind } = event else {
-                    return Err("unexpected player liquid event".into());
+                    return Err("unexpected liquid event".into());
                 };
                 scripts.damage.run(
                     &mut host,
                     &mut self.fields,
-                    &[Object(PLAYER), Object(DATA), Num(amount), Num(kind)],
+                    &[Object(ENTITY), Object(DATA), Num(amount), Num(kind)],
                 )?;
             }
         }
         if let Some(kind) = current.filter(|_| self.inside != current) {
-            scripts.enter[profile].run(
+            scripts.enter.run(
                 &mut host,
                 &mut self.fields,
                 &[
                     Object(DATA),
-                    Object(PLAYER),
+                    Object(ENTITY),
                     Num(coverage),
                     Num(kind as u8 as f32),
                 ],
@@ -198,6 +249,9 @@ impl Session {
         Ok(())
     }
 }
+
+pub mod vehicle;
+use vehicle::{VehicleHit, VehicleState};
 
 #[cfg(test)]
 fn volume(kind: LiquidType) -> super::Water {
@@ -319,7 +373,15 @@ fn script_controls_cancellation_and_repeat_deadlines() {
     };
     let mut session = Session::default();
     let mut step = |kind, dt| {
-        session.step(&mut c, &scripts, kind, 0.25, dt).unwrap();
+        session
+            .step(
+                Subject::Player(&mut c),
+                scripts.callbacks(0),
+                kind,
+                0.25,
+                dt,
+            )
+            .unwrap();
         session.events.remaining()
     };
     assert_eq!(step(Some(LiquidType::Water), 8), Some(11));

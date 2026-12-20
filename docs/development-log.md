@@ -1342,3 +1342,11 @@ Passed formatting, strict Clippy, native syntax, 175 portable and 90 installer t
 Powered, guided missiles use the four supplied terrain avoidance fields. The [seeker evidence](seeker-evidence.md) records terrain masks, the original 32 ms missile timing evidence and the offline 8 ms trial with and without scanning. Portable tests cover both probes and the final approach. The object ray still approximates the target by its centre. Original runtime, desktop and networking remain unverified.
 
 Passed formatting, strict Clippy, native syntax, 176 portable and 90 installer tests, release build and diff check. Next link the vehicle liquid callbacks for heat changes.
+
+### Vehicle liquid callbacks and unset locals — 20 December 2026
+
+The server loader follows the original vehicle.cs exec. The headless vehicle simulation executes VehicleData liquid entry and exit and the flying, hover and wheeled liquidDamage methods. It shares the player timer dispatch and launcher heat threshold. A script edit in memory from 0 to 0.9 changes water eligibility. Installer tests exercise the four water types, three lava types, quicksand transitions, destruction and timer cancellation. This API takes initial heat from the caller, models empty vehicles and emits damageObject requests. Live vehicle targets, damage application and passengers remain open.
+
+The passenger loop exposed an unset %num read. Unset frame locals now evaluate to empty, including indexed locals. Removed workarounds in armour, flare, satchel and HUD tests. Unbound globals still fail, and bad field reads preserve the receiver name in the diagnostic.
+
+Passed formatting, strict Clippy, native syntax, 177 portable and 91 installer tests, release build and diff check. Next load mission vehicles and connect them to live targeting.

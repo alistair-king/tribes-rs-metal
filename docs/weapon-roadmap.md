@@ -4,7 +4,7 @@ The base game's `scripts/inventoryHud.cs` lists ten standard weapons in `$InvWea
 
 ## Next milestone
 
-Investigate vehicle heat and liquid callbacks. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
+Connect mission vehicles to live seeker acquisition. The unoccupied vehicle simulation now executes liquid callbacks and checks the same heat threshold as the launcher. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
 
 ## Desktop review
 

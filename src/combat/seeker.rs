@@ -99,7 +99,7 @@ impl Combat {
             }
         };
         for (i, p, _) in self.range.live_boxes() {
-            if self.tracking.heat[i] >= r.heat {
+            if r.meets_heat(self.tracking.heat[i]) {
                 consider(Lock::Object(i), p);
             }
         }
@@ -141,7 +141,7 @@ impl Combat {
             Some(Lock::Object(i)) => self
                 .range
                 .shooter(i)
-                .filter(|_| self.tracking.heat[i] >= r.heat)
+                .filter(|_| r.meets_heat(self.tracking.heat[i]))
                 .map(|_| self.range.orientation(i).0),
             None => None,
         };

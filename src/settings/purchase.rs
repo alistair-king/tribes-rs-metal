@@ -587,15 +587,6 @@ fn quick_pack_uses_paired_fields_and_scripted_restrictions() {
         sent: Vec<String>,
     }
     impl Native for ClosedHud {
-        fn lookup(&self, key: &str) -> Result<Val, String> {
-            match key {
-                "%favlist" => Ok(Val::Empty),
-                _ if key.starts_with("%restrict[") || key.starts_with("%require[") => {
-                    Ok(Val::Empty)
-                }
-                _ => Err(format!("unexpected HUD variable {key}")),
-            }
-        }
         fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
             match (id, name, args) {
                 (None, "isobject", [Val::Empty]) => Ok(Val::Num(0.)),

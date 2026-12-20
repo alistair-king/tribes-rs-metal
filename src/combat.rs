@@ -5,6 +5,7 @@ mod elf;
 mod flare;
 pub(crate) mod hand;
 pub(crate) mod liquid;
+pub use liquid::vehicle;
 pub(crate) mod satchel;
 mod seeker;
 mod targeting;
