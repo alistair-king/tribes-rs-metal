@@ -1,4 +1,5 @@
 //! Isolated Team Rabbit 2 callback checks, without changing the active match.
+mod spawn;
 use super::Definitions;
 use crate::{
     collision::V,
@@ -17,7 +18,14 @@ fn files(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     Inventory::scan(path, &mut |name, data| {
         if Definitions::selected(name)
             || item_module(name)
-            || matches!(name, "scripts/tr2packages.cs" | "scripts/tr2items.cs")
+            || matches!(
+                name,
+                "scripts/tr2packages.cs"
+                    | "scripts/tr2items.cs"
+                    | "scripts/tr2game.cs"
+                    | "scripts/tr2roles.cs"
+                    | "scripts/hud.cs"
+            )
         {
             files.insert(name.into(), data.to_vec());
         }
@@ -47,17 +55,21 @@ fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
         }
         defs.packages.collect(&text)?;
     }
+    spawn::link(&mut defs, files)?;
     defs.select_packages("TR2Game", "DefaultGame::activatePackages")?;
     Ok(defs)
 }
 #[derive(Debug, PartialEq)]
 pub struct Shot {
     pub image: &'static str,
+    pub initial: u32,
     pub ammo: Option<u32>,
     pub energy: f32,
 }
 
 pub struct ThrowReport {
+    pub initial: u32,
+    pub equipped: String,
     pub ammo: u32,
     pub velocity: [f32; 3],
     pub fuse_ms: u32,
@@ -74,15 +86,20 @@ fn hand_grenade(defs: &Definitions) -> Result<ThrowReport, String> {
     let mut fields = Fields::default();
     fields.put(OWNER, "team", Val::Num(1.));
     fields.put(OWNER, "throwStrength", Val::Num(1.));
+    let (equipment, _) = spawn::run(defs, 1, 5000, None)?;
     let input = HandUse {
         center: V(0., 0., 1.),
         half: V(0.5, 0.5, 1.),
         velocity: V(5., 0., 0.),
         aim: V(0., 1., 0.),
         now: 5000,
-        available: 3,
+        available: *equipment
+            .items
+            .get("tr2grenade")
+            .ok_or("TR2 spawn missing grenades")?,
         kind: Kind::Standard,
     };
+    let initial = input.available;
     let launch = input
         .run(&program, mass, &mut fields)?
         .ok_or("TR2 grenade was not thrown")?;
@@ -91,6 +108,8 @@ fn hand_grenade(defs: &Definitions) -> Result<ThrowReport, String> {
     }
     let V(x, y, z) = launch.velocity;
     Ok(ThrowReport {
+        initial,
+        equipped: equipment.mounted.ok_or("missing TR2 starting weapon")?,
         ammo: launch.available,
         velocity: [x, y, z],
         fuse_ms: launch.fuse_ms,
@@ -105,6 +124,9 @@ pub fn exercise_with_throw(path: &Path) -> Result<(Vec<Shot>, ThrowReport), Stri
 }
 fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
     let mut report = Vec::new();
+    let (mut gold, mut fields) = spawn::run(defs, 1, 5000, None)?;
+    spawn::issue_role(defs, &mut gold, &mut fields, "Goalie")?;
+    let (silver, _) = spawn::run(defs, 2, 5000, None)?;
     for (image, kind) in [
         ("TR2DiscImage", "LinearProjectile"),
         ("TR2GrenadeLauncherImage", "GrenadeProjectile"),
@@ -122,6 +144,22 @@ fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
         };
         let fire = graph.fire_slot()?;
         let binding = Binding::load(defs, image, fire, kind)?;
+        let item = image.strip_suffix("Image").unwrap().to_ascii_lowercase();
+        let equipment = [&gold, &silver]
+            .into_iter()
+            .find(|inv| inv.items.get(&item).is_some_and(|n| *n > 0))
+            .ok_or_else(|| format!("TR2 did not issue {item}"))?;
+        let initial = if binding.uses_energy() {
+            0
+        } else {
+            let super::Value::Symbol(ammo) = defs.survey.field(image, "ammo")? else {
+                return Err(format!("missing ammo for {image}"));
+            };
+            *equipment
+                .items
+                .get(&ammo.to_ascii_lowercase())
+                .ok_or_else(|| format!("missing issued {ammo}"))?
+        };
         let end = if held {
             Some(Deconstruct::read(defs, &graph)?)
         } else {
@@ -139,7 +177,7 @@ fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
                         .invoke(Input {
                             origin: V::default(),
                             aim: V(0., 1., 0.),
-                            ammo: 3,
+                            ammo: initial,
                             seed: 1,
                             time_ms: tick * 8,
                             previous: false,
@@ -168,7 +206,7 @@ fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
             } else if graph.advance(
                 &mut cursor,
                 0.008,
-                binding.available(3, energy),
+                binding.available(initial, energy),
                 down,
                 false,
             ) & crate::combat::FIRE
@@ -185,6 +223,7 @@ fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
         }
         let shot = shot.ok_or_else(|| format!("{image} did not fire"))?;
         report.push(Shot {
+            initial,
             image,
             ammo: (!binding.uses_energy()).then_some(shot.ammo),
             energy: shot.energy,
@@ -202,7 +241,7 @@ fn tr2_packages_change_live_callbacks_and_unload() {
     assert_eq!(stock.len(), 7);
     assert_eq!(
         stock.iter().filter_map(|p| p.ammo).collect::<Vec<_>>(),
-        [2, 2, 2, 2]
+        [14, 9, 99, 98]
     );
     assert_eq!(stock.last().unwrap().energy, 100.);
     let text = files.get_mut("scripts/tr2packages.cs").unwrap();
@@ -216,7 +255,7 @@ fn tr2_packages_change_live_callbacks_and_unload() {
             .iter()
             .filter_map(|p| p.ammo)
             .collect::<Vec<_>>(),
-        [1, 1, 1, 1]
+        [13, 8, 98, 97]
     );
     changed
         .select_packages("TR2Game", "DefaultGame::deactivatePackages")
@@ -308,7 +347,7 @@ fn tr2_friendly_lance_stops_before_impulse() {
 fn tr2_throw_uses_package_velocity_and_item_schedule() {
     let mut files = files(Path::new(crate::INSTALLER)).unwrap();
     let stock = hand_grenade(&load(&files).unwrap()).unwrap();
-    assert_eq!((stock.ammo, stock.fuse_ms), (2, 2000));
+    assert_eq!((stock.initial, stock.ammo, stock.fuse_ms), (5, 4, 2000));
     for (actual, impulse) in stock.velocity.into_iter().zip([2., 20., 4.]) {
         assert!((actual - impulse / 0.35).abs() < 0.001);
     }

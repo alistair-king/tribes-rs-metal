@@ -101,17 +101,27 @@ impl Definitions {
     ) -> Result<(), String> {
         let data = format!("${table}HudData");
         let count = format!("${table}HudCount");
+        self.table_assignments(source, entry, |key| {
+            key.eq_ignore_ascii_case(&data) || key.eq_ignore_ascii_case(&count)
+        })
+    }
+    pub(crate) fn table_assignments(
+        &mut self,
+        source: &str,
+        entry: &str,
+        selected: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
         let tokens = lex(source)?;
         let mut t = &tokens[..];
         let mut body = vec!["(", ")", "{"];
         while !t.is_empty() {
             if t[0] == "{" {
                 t = &t[body_end(t)? + 1..];
-            } else if t[0].eq_ignore_ascii_case(&data) || t[0].eq_ignore_ascii_case(&count) {
+            } else if selected(t[0]) {
                 let end = t
                     .iter()
                     .position(|v| *v == ";")
-                    .ok_or("unterminated HUD table entry")?;
+                    .ok_or("unterminated table entry")?;
                 body.extend_from_slice(&t[..=end]);
                 t = &t[end + 1..];
             } else {

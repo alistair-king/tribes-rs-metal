@@ -1546,3 +1546,11 @@ The TR2 package charges hitEnergy before checking teams. An allied contact costs
 The shared hand throw host drives check-tr2 with a full-strength horizontal throw and 5 m/s lateral player velocity. The supplied package, TR2Grenade and TR2GrenadeThrown consumed one grenade, played a throw sound and scheduled detonateGrenade at 2000 ms. Launch velocity was [5.71, 57.14, 11.43] m/s. Doubling the script's inheritance factor changed only the first component. Editing the item's schedule changed the fuse to 825 ms without affecting velocity. The diagnostic stops at registration and scheduling. Live match setup, collision and explosion still need coverage.
 
 Formatting, strict Clippy, Objective-C syntax, 199 portable and 100 installer tests, check-tr2, release build and diff check passed. Next run TR2Game::playerSpawned and the role equipment callbacks.
+
+## Team Rabbit 2 equipment
+
+The isolated TR2 loader now compiles the role and inventory HUD assignment tables and runs TR2Game::playerSpawned, equip, restockRememberedAmmo and equipRoleWeapons. The host stages item counts, selected weapon and HUD requests. This does not yet run a live match or display the TR2 HUD. check-tr2 exercises the two teams and the goalie equipment using the original ammo fields. After one shot each, the disc has 14 of 15, grenade launcher 9 of 10, chaingun 99 of 100, mortar 98 of 99 and the hand grenade 4 of 5.
+
+The installer test checks the team laser, remembered ammo, spawn time and role transitions. Switching a goalie holding the mortar to defense restored the disc and removed the mortar. Offense also removed the lance. Changing the goalie role table in memory changed the mortar allocation from 99 to 94. Next run updateRoles against simulated positions and TR2Physics armour.
+
+Formatting, strict Clippy, Objective-C syntax, 200 portable and 101 installer tests, check-tr2, release build and diff check passed.
