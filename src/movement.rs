@@ -138,13 +138,20 @@ pub struct Simulation {
 }
 
 impl Simulation {
+    pub fn vehicle_attachments(&self) -> impl Iterator<Item = &crate::Shape> {
+        self.combat.attachments()
+    }
     pub fn settings(&self) -> &Settings {
         &self.combat.settings
     }
     /// Build before appending non-solid foliage to the render mesh.
     pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
-        if let Err(e) = sim.combat.load_vehicles(terrain) {
+        if let Err(e) = sim
+            .combat
+            .load_vehicles(terrain)
+            .and_then(|_| sim.combat.deploy_vehicles(&sim.world, 0))
+        {
             sim.combat.callback_error = true;
             eprintln!("Vehicle onAdd failed {e}");
         }

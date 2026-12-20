@@ -269,9 +269,10 @@ impl Definitions {
         if let Some(bytes) = files.get("scripts/serverdefaults.cs") {
             let source = bytes.iter().copied().map(char::from).collect::<String>();
             let tokens = lex(&source)?;
-            // Import only the host preference needed by the offline death callback.
+            // Import host preferences needed by offline death and mission readiness.
             for w in tokens.windows(4) {
-                if w[0].eq_ignore_ascii_case("$Host::PlayerRespawnTimeout")
+                if (w[0].eq_ignore_ascii_case("$Host::PlayerRespawnTimeout")
+                    || w[0].eq_ignore_ascii_case("$Host::warmupTime"))
                     && w[1] == "="
                     && w[3] == ";"
                 {

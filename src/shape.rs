@@ -44,7 +44,7 @@ fn item<T>(slice: &[T], index: usize) -> io::Result<&T> {
         .ok_or_else(|| invalid("DTS index out of bounds"))
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Shape {
     pub file: String,
     pub position: V,
@@ -1760,6 +1760,45 @@ impl Inventory {
             }
         }
         Ok(())
+    }
+}
+
+pub(crate) fn vehicle_mounts(inv: &Inventory, file: &str) -> io::Result<Vec<Shape>> {
+    let bytes = inv.asset(&format!("shapes/{file}"))?;
+    let model = Model::read(bytes)?;
+    let mut slots = Vec::new();
+    for slot in 0..32 {
+        let label = format!("Mount{slot}");
+        if !armour::bone_names(bytes, &model.nodes, b"Shape\0Start\0")?
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&label))
+        {
+            break;
+        }
+        let mount = armour::attachment(bytes, &model.nodes, &label)?;
+        slots.push(Shape {
+            file: String::new(),
+            scale: [1.; 3],
+            position: mount.offset,
+            rotation: mount.q,
+        });
+    }
+    Ok(slots)
+}
+impl Shape {
+    pub(crate) fn mounted(&self, slot: &Shape) -> io::Result<Shape> {
+        let node = |s: &Shape| Node {
+            name_index: 0,
+            parent: usize::MAX,
+            q: s.rotation,
+            offset: s.position,
+        };
+        let mount = armour::compose(node(self), node(slot))?;
+        Ok(Shape {
+            rotation: mount.q,
+            position: mount.offset,
+            ..slot.clone()
+        })
     }
 }
 

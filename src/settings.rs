@@ -470,6 +470,7 @@ impl Seeker {
         })
     }
 }
+pub(crate) mod mission;
 pub(crate) mod static_damage;
 pub(crate) mod vehicle;
 use crate::{
@@ -761,6 +762,7 @@ pub struct Settings {
     pub lance_tracer: Tracer,
     pub target_tracer: Tracer,
     pub(crate) flare_voice: u32,
+    pub(crate) mission: Option<std::sync::Arc<mission::Start>>,
     pub(crate) vehicles: std::sync::Arc<BTreeMap<String, VehicleModel>>,
     pub(crate) vehicle_liquid:
         Option<std::sync::Arc<crate::combat::liquid::vehicle::VehicleScripts>>,
@@ -2102,6 +2104,7 @@ impl Settings {
         };
         Ok(Self {
             flare_voice,
+            mission: Some(mission::Start::load(defs, inv)?.into()),
             vehicles: VehicleModel::read_all(defs, inv, &kinds)?.into(),
             vehicle_liquid: Some(
                 crate::combat::liquid::vehicle::VehicleScripts::load(defs)?.into(),
@@ -2371,6 +2374,7 @@ pub(crate) fn baseline() -> Settings {
         lance_shape: String::new(),
         target_shape: String::new(),
         flare_voice: 0,
+        mission: None,
         vehicles: Default::default(),
         vehicle_liquid: None,
         seeker: None,
@@ -3068,6 +3072,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "%obj.setRechargeRate(2 * %data.rechargeRate);",
     );
     change(
+        "server",
+        "%timeMS / 2, \"vehicleDeploy\"",
+        "240 / 2, \"vehicleDeploy\"",
+    );
+    change(
         "vehicles/vehicle_mpb",
         "energyPerDamagePoint = 125;",
         "energyPerDamagePoint = 50;",
@@ -3168,15 +3177,23 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         );
     let settings = Settings::from_scripts(&inv, &files).unwrap();
     let mpb = &settings.vehicles["mobilebasevehicle"];
+    let mut globals = vehicle::mission_fields();
     let spawn = mpb
         .opening
         .spawn(
             &inv.terrain("alcatraz").unwrap().vehicles[1],
             2,
-            &mut vehicle::mission_fields(),
+            &mut globals,
         )
         .unwrap();
     assert_eq!(spawn.rate, 2.);
+    let ready = settings
+        .mission
+        .as_ref()
+        .unwrap()
+        .run(&mut globals, 2)
+        .unwrap();
+    assert_eq!(ready.deployments[0].delay, 120);
     let state = static_damage::State {
         energy: spawn.energy,
         ..Default::default()

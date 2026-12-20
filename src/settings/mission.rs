@@ -1,0 +1,124 @@
+//! Offline mission readiness and deferred vehicle deployment.
+pub(crate) mod deploy;
+use crate::script::{
+    runtime::{Fields, Native, Program, Val},
+    Definitions,
+};
+use Val::*;
+
+const GROUP: u32 = 0x4000;
+const CLIENT: u32 = 0x4001;
+const GAME: u32 = 0x4002;
+const DATA: u32 = 0x4003;
+
+#[derive(Debug)]
+pub(crate) struct Start {
+    check: Program,
+    deploy: Program,
+    slots: Vec<crate::Shape>,
+    models: std::collections::BTreeMap<String, String>,
+    data: Fields,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Ready {
+    pub warmup: Option<f32>,
+    pub started: bool,
+    pub deployments: Vec<Deploy>,
+    count: usize,
+}
+
+#[derive(Debug)]
+pub(crate) struct Deploy {
+    pub index: usize,
+    pub delay: u32,
+    pub args: [Val; 2],
+}
+
+impl Start {
+    pub fn load(defs: &Definitions, inv: &crate::Inventory) -> Result<Self, String> {
+        let file = super::Data(defs, "MobileBaseVehicle")
+            .text("shapeFile")?
+            .to_ascii_lowercase();
+        let slots = crate::shape::vehicle_mounts(inv, &file).map_err(|e| e.to_string())?;
+        let mut models = std::collections::BTreeMap::new();
+        for name in ["MobileInvStation", "MobileTurretBase"] {
+            models.insert(
+                name.to_ascii_lowercase(),
+                super::Data(defs, name)
+                    .text("shapeFile")?
+                    .to_ascii_lowercase(),
+            );
+        }
+        let mut data = Fields::default();
+        for (key, value) in &defs.survey.blocks["mobilebasevehicle"][0].fields {
+            if key.starts_with("stationpoints[") {
+                let crate::script::Value::Text(point) = value else {
+                    return Err("bad station point".into());
+                };
+                data.put(1, key, Text(point.clone()));
+            }
+        }
+        Ok(Self {
+            check: Program::objects_with_deferred(
+                defs,
+                "checkMissionStart",
+                &[
+                    ("ClientGroup", GROUP, "SimGroup"),
+                    ("Game", GAME, "DefaultGame"),
+                ],
+                &["countdown", ".startmatch"],
+            )?,
+            deploy: Program::datablock_with_deferred(
+                defs,
+                1,
+                "MobileBaseVehicle",
+                "vehicleDeploy",
+                &["messageclient"],
+            )?,
+            slots,
+            models,
+            data,
+        })
+    }
+    pub fn run(&self, fields: &mut Fields, count: usize) -> Result<Ready, String> {
+        let mut ready = Ready {
+            count,
+            ..Default::default()
+        };
+        fields.global("$CurrentMissionType", Text("Practice".into()));
+        fields.put(CLIENT, "isReady", Num(1.));
+        self.check.run(&mut ready, fields, &[])?;
+        Ok(ready)
+    }
+}
+impl Native for Ready {
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        match (id, name, args) {
+            (Some(GROUP), "getcount", []) => return Ok(Num(1.)),
+            (Some(GROUP), "getobject", [Num(0.)]) => return Ok(Object(CLIENT)),
+            (None, "countdown", [Num(ms)]) if *ms >= 0. && ms.is_finite() => {
+                self.warmup = Some(*ms)
+            }
+            (Some(GAME), "startmatch", []) => self.started = true,
+            (Some(obj), "getdatablock", []) if (3..3 + self.count as u32).contains(&obj) => {
+                return Ok(Object(DATA + obj))
+            }
+            (Some(data), "schedule", [Num(ms), Text(method), Object(obj), player, force])
+                if method.eq_ignore_ascii_case("vehicleDeploy")
+                    && (3..3 + self.count as u32).contains(obj)
+                    && data == DATA + obj
+                    && (0. ..=60000.).contains(ms) =>
+            {
+                self.deployments.push(Deploy {
+                    index: *obj as usize - 3,
+                    delay: *ms as u32,
+                    args: [player.clone(), force.clone()],
+                });
+                return Ok(Num(self.deployments.len() as f32));
+            }
+            _ => return Err(format!("unbound mission call {id:?}.{name} {args:?}")),
+        }
+        Ok(Empty)
+    }
+}

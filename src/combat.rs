@@ -1619,9 +1619,12 @@ impl Combat {
             self.callback_error = true;
             eprintln!("Satchel callback failed {e}");
         }
-        if let Err(e) = self.step_vehicles(elapsed) {
+        if let Err(e) = self
+            .deploy_vehicles(world, elapsed)
+            .and_then(|_| self.step_vehicles(elapsed))
+        {
             self.callback_error = true;
-            eprintln!("Vehicle liquid callback failed {e}");
+            eprintln!("Vehicle callback failed {e}");
         }
         self.track_missiles(world, eye, aim, dt);
         self.fire(world, dt, eye, *velocity, aim);

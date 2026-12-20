@@ -13,6 +13,8 @@ pub(super) struct Body {
     pub state: Vehicle,
     pub half: V,
     pub class: super::vehicle::Class,
+    deployment: Option<crate::settings::mission::deploy::Scene>,
+    equipment: Option<crate::settings::mission::deploy::Equipment>,
     instance: crate::settings::vehicle::Instance,
     damage: State,
     rules: Arc<Rules>,
@@ -75,13 +77,67 @@ impl Combat {
                         energy: instance.energy,
                         ..Default::default()
                     },
+                    deployment: None,
+                    equipment: None,
                     instance,
                     rules: model.rules.clone(),
                     rotation: s.rotation,
                 })
             })
             .collect::<Result<_, String>>()?;
+        if !t.vehicles.is_empty() {
+            let start = self
+                .settings
+                .mission
+                .as_ref()
+                .ok_or("missing mission start script")?;
+            let ready = start.run(&mut fields, t.vehicles.len())?;
+            for command in ready.deployments {
+                let i = command.index;
+                self.tracking.vehicles[i].deployment = Some(start.prepare(t, command)?);
+            }
+        }
         self.tracking.vehicle_fields = fields;
+        Ok(())
+    }
+    pub(crate) fn attachments(&self) -> impl Iterator<Item = &crate::Shape> {
+        self.tracking
+            .vehicles
+            .iter()
+            .filter_map(|v| v.equipment.as_ref())
+            .flat_map(|e| e.shapes.iter())
+    }
+    pub(crate) fn deploy_vehicles(
+        &mut self,
+        world: &crate::collision::World,
+        elapsed: u32,
+    ) -> Result<(), String> {
+        for body in &mut self.tracking.vehicles {
+            let Some(scene) = body.deployment.as_mut() else {
+                continue;
+            };
+            scene.command.delay = scene.command.delay.saturating_sub(elapsed);
+            if scene.command.delay != 0 {
+                continue;
+            }
+            let scene = body.deployment.take().unwrap();
+            if body.damage.condition == Condition::Destroyed {
+                continue;
+            }
+            let start = self
+                .settings
+                .mission
+                .as_ref()
+                .ok_or("missing mission start script")?;
+            let equipment = start.deploy(
+                &scene,
+                &mut self.tracking.vehicle_fields,
+                body.damage.damage,
+                world,
+            )?;
+            body.instance.sensor.clone_from(&equipment.sensor);
+            body.equipment = Some(equipment);
+        }
         Ok(())
     }
     pub(super) fn hit_vehicle(&mut self, index: usize, hit: super::Hit) {
@@ -149,6 +205,8 @@ mod tests {
             state: Vehicle::new(Class::Flying, 1.).unwrap(),
             class: Class::Flying,
             rules: Rules::fixture(false),
+            deployment: None,
+            equipment: None,
             instance: Default::default(),
             damage: State::default(),
         };
@@ -175,14 +233,22 @@ mod tests {
         let mut c = Combat::new(water, s);
         c.load_vehicles(&t).unwrap();
         assert_eq!(c.tracking.vehicles.len(), 2);
-        let mpb = &c.tracking.vehicles[1].instance;
-        assert!(mpb.immobilized && !mpb.mountable && mpb.powered);
         assert_eq!(
             c.tracking.vehicle_fields.global_value("$NumVehiclesDeploy"),
-            Some(&crate::script::runtime::Val::Num(1.))
+            Some(&crate::script::runtime::Val::Num(0.))
         );
+        let command = &c.tracking.vehicles[1].deployment.as_ref().unwrap().command;
+        assert_eq!(command.delay, 0);
+        assert_eq!(command.args[1].number().unwrap(), 1.);
+        c.deploy_vehicles(&world, 0).unwrap();
+        let mpb = &c.tracking.vehicles[1].instance;
+        assert!(mpb.immobilized && !mpb.mountable && mpb.powered);
+        let equipment = c.tracking.vehicles[1].equipment.as_ref().unwrap();
+        assert!(equipment.frozen);
+        inv.append_shapes(&mut mesh, c.attachments()).unwrap();
+        assert_eq!(equipment.shapes.len(), 2);
         assert_eq!(mpb.name, "Jericho");
-        assert_eq!(mpb.sensor, "VehiclePulseSensor");
+        assert_eq!(mpb.sensor, "mpbdeployedsensor");
         assert_eq!(mpb.rate, 1.);
         assert_eq!(mpb.sequence(1), None);
         c.select(Weapon::Missile);

@@ -1374,3 +1374,11 @@ Alcatraz now runs the vehicle onAdd chain through GameBaseData. Target tags and 
 The installer check observes 1 energy restored over 32 ms, using the existing offline energy interval. Editing the setRechargeRate argument in memory doubles the resulting rate. No server timing has been verified. The next link is server.cs checkMissionStart, whose deployment schedule references a local %timeMS that the function leaves unset. Verify the resulting delay by running it. The subsequent vehicleDeploy callback creates and mounts the mobile station, turret, beacon and shield. Non-mission vehicles still need their class-specific creation bindings.
 
 Passed formatting, strict Clippy, native syntax, 181 portable and 92 installer tests, release build and diff check.
+
+### Mission startup and forced MPB deployment — 20 December 2026
+
+On Alcatraz the supplied checkMissionStart callback sees one ready Practice client and requests a 20 s warmup. Its separate deployment expression has an unset local, so the MPB mounts immediately. Editing the delay expression in memory produces 120 ms. The scripted vehicleDeploy creates station, turret, beacon and force field records, selects a missile barrel and sensor, and requests threads and audio. The station and turret meshes attach at DTS Mount2 and Mount1. MatrixMulPoint uses the existing clockwise rotation basis. The terrain probes cast against the terrain mesh. The forced placement search currently approximates interiors by origin and lacks dynamic blockers. Ordinary player deployment is unverified.
+
+The viewer loaded 94,103 triangles and 108 textures before the sandbox Metal check. Meshes are baked in resting pose at startup, so late visual changes, interaction, turret firing, shield collision, beacon signalling, sound playback and deletion still need work. Next execute MobileInvStation::createTrigger and the two onEndSequence callbacks with DTS durations, then connect service.
+
+Passed formatting, strict Clippy, native syntax, 182 portable and 92 installer tests, release build and diff check.

@@ -736,6 +736,7 @@ fn main() -> io::Result<()> {
         let mut simulation = Simulation::new(&t, &mesh, settings);
         inv.append_shapes(&mut mesh, plants)?;
         inv.append_vehicles(&mut mesh, &t, simulation.settings())?;
+        inv.append_shapes(&mut mesh, simulation.vehicle_attachments())?;
         println!(
             "{} interiors, {} static shapes, {} triangles, {} textures",
             t.instances.len(),

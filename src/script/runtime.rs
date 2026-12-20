@@ -912,6 +912,13 @@ impl Frame<'_, '_> {
                             let length = v.length();
                             Ok(vector_text(if length > 0. { v * (1. / length) } else { v }))
                         }
+                        ("matrixmulpoint", [Val::Text(matrix), point]) => {
+                            let [x, y, z, a, b, c, r] =
+                                crate::interior::vector(matrix).map_err(|_| "invalid transform")?;
+                            let [i, j, k] = basis(V(a, b, c), r)?;
+                            let V(dx, dy, dz) = as_vector(point)?;
+                            Ok(vector_text(V(x, y, z) + i * dx + j * dy + k * dz))
+                        }
                         ("vectorlen", [Val::Text(s)]) => {
                             let [x, y, z] =
                                 crate::interior::vector(s).map_err(|_| "invalid vector")?;
@@ -1431,6 +1438,17 @@ mod tests {
         };
         assert_eq!(run("disc"), Some(Val::Text("ok".into())));
         assert_eq!(run("x"), Some(Val::Text("other".into())));
+    }
+
+    #[test]
+    fn matrix_point_rotates_before_translation() {
+        let program =
+            Program::test(r#"(){return MatrixMulPoint("10 20 30 0 0 1 1.5707963","2 0 3");}"#);
+        let point = program
+            .run(&mut (), &mut Fields::default(), &[])
+            .unwrap()
+            .unwrap();
+        assert!((as_vector(&point).unwrap() - V(10., 18., 33.)).length() < 1e-5);
     }
 
     #[test]
