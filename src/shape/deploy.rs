@@ -45,6 +45,7 @@ fn mask(s: &mut Stream, count: usize) -> io::Result<Vec<usize>> {
 
 impl Clip {
     pub(super) fn read(
+        sequence: &[u8],
         strings: &[u8],
         nodes: &[Node],
         mut rot: Stream,
@@ -75,7 +76,11 @@ impl Clip {
             let r = tail.u32()?;
             let t = tail.u32()?;
             tail.skip(6)?;
-            if strings[start..].split(|b| *b == 0).nth(name) != Some(b"Deploy") {
+            if !strings[start..]
+                .split(|b| *b == 0)
+                .nth(name)
+                .is_some_and(|s| s.eq_ignore_ascii_case(sequence))
+            {
                 for _ in 0..8 {
                     tail.skip(1)?;
                     let words = tail.u32()?;
@@ -96,16 +101,32 @@ impl Clip {
                 }
             }
             let mut poses = vec![initial; frames];
+            // Some exporters (ext_flagstand.dts) include a trailing
+            // sentinel in a full mask. Only accept it if the remaining
+            // stream has exactly one channel per actual node.
+            let channels = |tail: &mut Stream,
+                            remaining: usize,
+                            stride: usize|
+             -> io::Result<Vec<usize>> {
+                let mut ids = mask(tail, nodes.len() + 1)?;
+                if ids.last() == Some(&nodes.len()) {
+                    if ids.len() != nodes.len() + 1 || remaining != nodes.len() * frames * stride {
+                        return Err(invalid("invalid trailing animation channel"));
+                    }
+                    ids.pop();
+                }
+                Ok(ids)
+            };
             rot.skip(r * 2)?;
             trans.skip(t * 3)?;
-            for node in mask(&mut tail, nodes.len())? {
+            for node in channels(&mut tail, rot.0.len(), 8)? {
                 for pose in &mut poses {
                     for q in &mut pose[node].q {
                         *q = rot.u16()? as i16 as f32 / 32767.;
                     }
                 }
             }
-            for node in mask(&mut tail, nodes.len())? {
+            for node in channels(&mut tail, trans.0.len(), 12)? {
                 for pose in &mut poses {
                     pose[node].offset = trans.floats()?;
                 }
@@ -142,7 +163,7 @@ impl Clip {
                 frames: poses,
             });
         }
-        Err(invalid("missing Deploy track"))
+        Err(invalid("missing rigid animation track"))
     }
     pub(super) fn bind(
         &self,
@@ -212,11 +233,14 @@ impl Track {
             key[6] += z;
         }
     }
+    pub fn duration_ms(&self) -> u32 {
+        (self.duration * 1000.).round().max(1.) as u32
+    }
     pub fn end(&self) -> usize {
         self.base + self.keys.len()
     }
     pub fn sample(&self, ms: u32, hidden: bool, out: &mut [[f32; 8]; 120]) {
-        let t = (ms as f32 / (self.duration * 1000.).round().max(1.)).min(1.);
+        let t = (ms as f32 / self.duration_ms() as f32).min(1.);
         let parent = self.parent.map(|i| out[i]);
         for (dst, keys) in out[self.base..self.end()].iter_mut().zip(&self.keys) {
             let frame = t * (keys.len() - 1) as f32;
@@ -292,6 +316,7 @@ fn blend_keys_preserve_the_resting_mount() {
     .concat();
     let translations = [0f32, 0., 0., 0., 1., 0.].map(f32::to_le_bytes).concat();
     let clip = Clip::read(
+        b"Deploy",
         b"Shape\0Start\0Deploy\0",
         &[bind],
         Stream(&[]),

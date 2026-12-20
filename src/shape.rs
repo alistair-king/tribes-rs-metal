@@ -119,12 +119,45 @@ impl Inventory {
     ) -> io::Result<()> {
         self.append_shapes(mesh, &self.vehicle_shapes(t, settings)?)
     }
+    // Fixtures are already in the collision mesh before the movable scene
+    // is built. Assign joints to their existing vertices without duplicating them.
+    pub(crate) fn bind_fixture(
+        &self,
+        mesh: &mut Mesh,
+        shape: &Shape,
+        sequence: &str,
+        base: usize,
+    ) -> io::Result<deploy::Track> {
+        let start = mesh
+            .shape_starts
+            .iter()
+            .find_map(|(&i, (pos, file))| {
+                (*pos == shape.position && file == &shape.file).then_some(i)
+            })
+            .ok_or_else(|| invalid("missing animated fixture"))?;
+        let data = self.asset(&format!("shapes/{}", shape.file))?;
+        let model =
+            Model::decode_mesh(data, false, None, Variant::Deployment(sequence.as_bytes()))?;
+        let mut joints = BTreeMap::new();
+        let vertices = mesh
+            .vertices
+            .get_mut(start..start + model.vertices.len())
+            .ok_or_else(|| invalid("incomplete fixture geometry"))?;
+        for (dst, v) in vertices.iter_mut().zip(&model.vertices) {
+            let index = joints.len();
+            dst[7] = (2 + base + *joints.entry(v.node).or_insert(index)) as f32;
+        }
+        model
+            .deployment
+            .ok_or_else(|| invalid("missing fixture animation"))?
+            .bind(shape, &model.nodes, &joints, base)
+    }
     pub(crate) fn append_deployments(
         &self,
         mesh: &mut Mesh,
         shapes: &[Shape],
     ) -> io::Result<Vec<deploy::Track>> {
-        self.append_variant(mesh, shapes, Variant::Deployment)
+        self.append_variant(mesh, shapes, Variant::Deployment(b"Deploy"))
     }
     pub(crate) fn vehicle_shapes(
         &self,
@@ -447,9 +480,9 @@ pub(crate) fn station_duration(bytes: &[u8], sequence: &[u8]) -> io::Result<f32>
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Variant {
+enum Variant<'a> {
     Standard,
-    Deployment,
+    Deployment(&'a [u8]),
     GeneratorWreck,
     InventoryStation,
     Sensor,
@@ -481,7 +514,7 @@ impl Model {
         bytes: &[u8],
         local: bool,
         weapon: Option<crate::combat::Weapon>,
-        variant: Variant,
+        variant: Variant<'_>,
     ) -> io::Result<Self> {
         let wreck = variant == Variant::GeneratorWreck;
         let mut src = Stream(bytes);
@@ -723,8 +756,9 @@ impl Model {
             h.take(ground * 8 + 2)?;
         }
         let mut model = Self {
-            deployment: if variant == Variant::Deployment {
+            deployment: if let Variant::Deployment(sequence) = variant {
                 Some(deploy::Clip::read(
+                    sequence,
                     strings,
                     &nodes,
                     Stream(h_keys),
@@ -928,7 +962,7 @@ impl Inventory {
         &self,
         mesh: &mut Mesh,
         shapes: impl IntoIterator<Item = &'a Shape>,
-        variant: Variant,
+        variant: Variant<'_>,
     ) -> io::Result<Vec<deploy::Track>> {
         self.append_skinned(mesh, shapes, variant, None)
     }
@@ -936,7 +970,7 @@ impl Inventory {
         &self,
         mesh: &mut Mesh,
         shapes: impl IntoIterator<Item = &'a Shape>,
-        variant: Variant,
+        variant: Variant<'_>,
         skin: Option<&str>,
     ) -> io::Result<Vec<deploy::Track>> {
         let mut tracks = Vec::new();

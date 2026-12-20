@@ -194,7 +194,8 @@ impl Simulation {
             tracks.push(track);
             objects.push((i, None, None));
         }
-        if let Some(ctf) = &terrain.ctf {
+        if let Some(ctf) = &mut self.ctf {
+            next = ctf.bind_stands(inv, mesh, next)?;
             for (flag, skin) in ctf.models() {
                 crate::shape::deploy::Track::stationary(next)?;
                 let start = mesh.vertices.len();
@@ -252,6 +253,7 @@ impl Simulation {
                 .rigs
                 .as_ref()
                 .map(|r| &r[self.combat.player_profile]);
+            count = ctf.stand_poses(out, count);
             for pose in ctf.poses(rig, view) {
                 if let Some(key) = out.get_mut(count) {
                     *key = pose;
@@ -1823,6 +1825,15 @@ mod tests {
             sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
             let mut out = [[0.; 8]; 120];
             let n = sim.deployment_pose(&mut out);
+            let initial = out;
+            for _ in 0..70 {
+                sim.ctf_tick();
+            }
+            sim.deployment_pose(&mut out);
+            let raised = out;
+            if !t.fixtures.is_empty() {
+                assert_ne!(initial[..n - 2], raised[..n - 2]);
+            }
             assert!(n >= 2);
             let [x, y, z] = models[1];
             sim.pos = V(x, y, z);
@@ -1830,6 +1841,18 @@ mod tests {
             assert!(sim.take_hud_notice().0.contains("took"), "{name}");
             sim.deployment_pose(&mut out);
             assert!(out[n - 1][7] < 0.);
+            for _ in 0..70 {
+                sim.ctf_tick();
+            }
+            sim.deployment_pose(&mut out);
+            if !t.fixtures.is_empty() {
+                let lowered = raised[..n - 2]
+                    .iter()
+                    .zip(&out[..n - 2])
+                    .filter(|(a, b)| a[6] - b[6] > 0.35)
+                    .count();
+                assert_eq!(lowered, usize::from(name == "dangerouscrossing"), "{name}");
+            }
             let profile = sim.combat.player_profile;
             let mut view = ChaseView {
                 pose: armour[profile].aim.player_pose(sim.playback, 0., 1.),
@@ -1850,6 +1873,11 @@ mod tests {
             assert!(line.contains("captured") && clip.is_some(), "{name} {line}");
             sim.deployment_pose(&mut out);
             assert!(out[n - 1][7] > 0.);
+            for _ in 0..70 {
+                sim.ctf_tick();
+            }
+            sim.deployment_pose(&mut out);
+            assert_eq!(raised[..n - 2], out[..n - 2], "{name}");
             assert!(!sim.combat.callback_error);
             let old = sim.spawn;
             sim.combat.status.health = 0.;

@@ -1760,3 +1760,9 @@ The shared mission object reader supplies the MissionArea rectangle. The live pl
 Flag::onEnterLiquid receives coverage from the original DTS bounds and the scene liquid type. Coverage is approximate at the item centre using the existing single water volume. The Archipelago installer regression checks pickup outside, the 2999/3000 ms transition, return inside at expiry and distinct ocean and lava outcomes in a synthetic volume. No real lava map has been visually verified.
 
 Formatting, strict Clippy, Objective-C syntax, 210 portable tests, 119 installer tests, release build and diff checks passed.
+
+### CTF flag stand animation
+
+ExteriorFlagStand::onAdd selects the DTS Activate sequence through playThread. Its parent callback remains deferred. OnFlagTaken and onFlagReturn reverse and resume the same thread. Existing fixture geometry stays in the collision scene and uses the rigid animation renderer for the visual pad. The DTS has 17 frames over 0.533334 seconds. Full masks include a trailing bit beyond the ninth node, accepted only when the stream has exactly one channel per node.
+
+Live scene checks demonstrate a roughly 0.361 unit descent and exact return on Dangerous Crossing. Archipelago activates both stands but its flag groups do not link them, so pickup leaves the pads raised. Titan and Raindance have no exterior stands. Formatting, strict Clippy, Objective-C syntax, 210 portable tests, 119 installer tests, release build and diff checks passed. Desktop appearance still needs comparison.

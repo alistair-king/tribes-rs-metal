@@ -52,6 +52,7 @@ struct Host {
     image: Option<(String, Val, String)>,
     hidden: BTreeMap<u32, bool>,
     threads: BTreeMap<u32, (Val, bool)>,
+    clips: BTreeMap<u32, String>,
     requests: Vec<(Option<u32>, String, Vec<Val>)>,
     team: u32,
 }
@@ -225,7 +226,17 @@ impl Native for Host {
             (None, "gettargetsensorgroup", [Num(id)]) if *id == PLAYER as f32 => {
                 return Ok(Num(self.team as f32))
             }
+            (None, "parent::onadd", [Object(STAND_DATA), Object(_)]) => {}
+            (Some(id), "playthread", [thread, Text(sequence)])
+                if self.blocks.get(&id) == Some(&STAND_DATA) =>
+            {
+                self.clips.insert(id, sequence.clone());
+                self.threads.insert(id, (thread.clone(), true));
+            }
             (Some(id), "setthreaddir", [thread, dir]) => {
+                if self.threads.get(&id).map(|t| &t.0) != Some(thread) {
+                    return Err("uninitialized stand thread".into());
+                }
                 self.threads.insert(id, (thread.clone(), dir.truth()));
             }
             (Some(id), "hide", [hidden]) => {
@@ -418,6 +429,13 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         &mut f,
         &[Object(GAME)],
     )?;
+    let add =
+        Program::objects_with_deferred(defs, "ExteriorFlagStand::onAdd", &[], &["parent::onadd"])?;
+    for (id, block) in h.blocks.clone() {
+        if block == STAND_DATA {
+            add.run(&mut h, &mut f, &[Object(STAND_DATA), Object(id)])?;
+        }
+    }
     let init = Program::objects(defs, "Flag::objectiveInit", &objects)?;
     for (id, block) in h.blocks.clone() {
         if block == DATA {
@@ -440,6 +458,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         (
             "scripts/staticshape.cs",
             vec![
+                "ExteriorFlagStand::onAdd",
                 "ExteriorFlagStand::onFlagTaken",
                 "ExteriorFlagStand::onFlagReturn",
             ],

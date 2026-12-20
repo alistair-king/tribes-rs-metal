@@ -40,6 +40,7 @@ pub(crate) struct Live {
     scripts: Arc<Scripts>,
     flags: Vec<Flag>,
     pub stands: Vec<crate::Shape>,
+    tracks: Vec<(u32, Arc<crate::shape::deploy::Track>, u32)>,
     host: Host,
     fields: Fields,
 }
@@ -148,6 +149,7 @@ impl Live {
         });
         Ok(Self {
             stands,
+            tracks: Vec::new(),
             spawns: super::spawn::Spawns::read(&defs, files, bytes)?,
             initial: Arc::new((host.clone(), fields.clone(), hud.clone())),
             hud,
@@ -166,6 +168,27 @@ impl Live {
             flag.overlap = false;
         }
         Ok(spawn)
+    }
+    pub fn bind_stands(
+        &mut self,
+        inv: &crate::Inventory,
+        mesh: &mut crate::Mesh,
+        mut next: usize,
+    ) -> std::io::Result<usize> {
+        self.tracks.clear();
+        for (&id, shape) in self.host.clips.keys().zip(&self.stands) {
+            let track = inv.bind_fixture(mesh, shape, &self.host.clips[&id], next)?;
+            next = track.end();
+            self.tracks.push((id, Arc::new(track), 0));
+        }
+        Ok(next)
+    }
+    pub fn stand_poses(&self, out: &mut [[f32; 8]; 120], mut count: usize) -> usize {
+        for (_, track, elapsed) in &self.tracks {
+            track.sample(*elapsed, false, out);
+            count = track.end();
+        }
+        count
     }
     pub fn models(&self) -> impl Iterator<Item = (&crate::Shape, &str)> {
         self.flags
@@ -396,6 +419,13 @@ impl Live {
             }
             flag.overlap = touch;
         }
+        for (id, track, elapsed) in &mut self.tracks {
+            *elapsed = if h.threads[id].1 {
+                elapsed.saturating_add(ms).min(track.duration_ms())
+            } else {
+                elapsed.saturating_sub(ms)
+            };
+        }
         self.hud.deliver(h)?;
         let packets: Vec<_> = h
             .requests
@@ -433,6 +463,7 @@ fn ctf_live() {
     let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
     let t = inv.terrain("archipelago").unwrap();
     let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
     let world = crate::collision::World::new(&t, &mesh, &settings.ground);
     let mut sim = crate::movement::Simulation::new(&t, &mesh, settings);
     sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
