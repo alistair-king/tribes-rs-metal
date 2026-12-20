@@ -147,6 +147,11 @@ impl Host {
             self.children.entry(parent).or_default().push(id);
             self.blocks.insert(id, data);
             f.put(id, "team", Num(team as f32));
+            for key in ["resetPos", "respawnTime"] {
+                if let Ok(value) = field(body, key) {
+                    f.put(id, key, Text(value.into()));
+                }
+            }
             let pos = field(body, "position")?;
             let point = crate::interior::vector(pos).map_err(|e| e.to_string())?;
             self.models.insert(
@@ -259,7 +264,13 @@ impl Native for Host {
             _ if k.starts_with("$objectiveq[") => Ok(Empty),
             _ if k.starts_with("aio") => Ok(Text(k.into())),
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
-            "weight"
+            "scoutvehicle"
+            | "assaultvehicle"
+            | "mobilebasevehicle"
+            | "scoutflyer"
+            | "bomberflyer"
+            | "hapcflyer"
+            | "weight"
             | "level"
             | "bump"
             | "objective"
@@ -303,6 +314,11 @@ impl Native for Host {
     fn field(&self, o: &Val, k: &str) -> Result<Val, String> {
         match (o, k) {
             (Object(id), _) if *id >= ai::FIRST => Ok(self.ai.field(*id, k)),
+            (Object(id), "resetpos" | "respawntime")
+                if self.blocks.contains_key(id) || self.children.contains_key(id) =>
+            {
+                Ok(Empty)
+            }
             (Object(id), "missiontypeslist") if self.blocks.get(id) == Some(&DATA) => Ok(Empty),
             (Object(id @ BODY..=LAST_BODY), "position") => {
                 let s = self.actors[(*id - BODY) as usize].state;
@@ -412,7 +428,7 @@ impl Native for Host {
             }
             (None, "getsimtime", []) => return Ok(Num(self.timers.now_ms() as f32)),
             (Some(GAME), "getid", []) => return Ok(Object(GAME)),
-            (None, "aisystemenabled", _) => self.requests.push((id, name.into(), args.to_vec())),
+            (None, "aisystemenabled", [on]) => self.ai.enabled = on.truth(),
             (None, "clientgroup.getcount", []) => {
                 return Ok(Num(if self.loading {
                     0.
@@ -421,7 +437,7 @@ impl Native for Host {
                 }))
             }
             (Some(10000..), _, _)
-            | (None, "nametoid" | "clearvehiclecount" | "setsensorgroupcount", _)
+            | (None, "nametoid" | "setsensorgroupcount", _)
             | (None, "missioncleanup.add", [Object(10000..)]) => {
                 return self.groups.call(id, name, args)
             }
@@ -441,9 +457,7 @@ impl Native for Host {
             (Some(ROOT), "powerinit", [count]) => self
                 .power
                 .push(crate::station::PowerStartup::Init(count.number()?)),
-            (Some(ROOT), "setuppositionmarkers", _) | (Some(GAME), "aiinit", []) => {
-                self.requests.push((id, name.into(), args.to_vec()))
-            }
+
             (None, "schedule", [Num(ms), Num(0.), Text(method), Num(team)])
                 if method.eq_ignore_ascii_case("checkVehicleCamping") =>
             {
@@ -778,10 +792,8 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         "CTFGame::missionLoadDone",
         &objects,
         &[
-            "clearvehiclecount",
             ".powerinit",
             ".clearpower",
-            ".setuppositionmarkers",
             "aislicerinit",
             "installnavthreats",
             "navdetectforcefields",
@@ -800,6 +812,14 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         |k| k.to_ascii_lowercase().starts_with("$aiweight"),
     )?;
     for (file, names) in [
+        (
+            "scripts/vehicles/vehicle.cs",
+            vec![
+                "clearVehicleCount",
+                "SimGroup::setupPositionMarkers",
+                "SimObject::setupPositionMarkers",
+            ],
+        ),
         (
             "scripts/ai.cs",
             vec![
@@ -1059,6 +1079,16 @@ fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
         #[cfg(test)]
         ai::check_queues(name, &h, &f);
         #[cfg(test)]
+        for team in 1..=2 {
+            let Some(Object(group)) = f.global_value(&format!("$teams[{team}]")) else {
+                panic!("missing team")
+            };
+            assert_eq!(
+                f.global_value(&format!("$VehicleTotalCount[{},ScoutFlyer]", group + 1)),
+                Some(&Num(0.))
+            );
+        }
+        #[cfg(test)]
         actors::check_selection(&defs, h.clone(), f.clone()).map_err(|e| format!("{name} {e}"))?;
         for team in 1..=2 {
             let Some(Object(id)) = f.global_value(&format!("$TeamFlag[{team}]")) else {
@@ -1109,6 +1139,26 @@ fn ctf_scripted_captures() {
         .iter()
         .any(|l| l.starts_with("archipelago team 1 Blood Eagle (beagle)")
             && l.contains("stand false")));
+    let vehicle = files.get_mut("scripts/vehicles/vehicle.cs").unwrap();
+    let original = String::from_utf8(vehicle.clone()).unwrap();
+    let edited=original.replace("ScoutFlyer]        = 0;","ScoutFlyer]        = 7;").replace("function SimGroup::setupPositionMarkers(%group, %create)\r\n{","function SimGroup::setupPositionMarkers(%group, %create)\r\n{ %group.walked = %create;");
+    *vehicle = edited.into_bytes();
+    let defs = definitions(&files).unwrap();
+    let (mission, f) = setup(&defs, &files["missions/katabatic.mis"]).unwrap();
+    for id in mission.children.keys() {
+        assert!(f.get(*id, "walked").is_some_and(Val::truth));
+    }
+    let Some(Object(team)) = f.global_value("$teams[1]") else {
+        panic!("missing team")
+    };
+    let mut fields = crate::settings::vehicle::mission_fields();
+    fields.import_globals(&f, "$VehicleTotalCount[");
+    assert_eq!(
+        fields.global_value(&format!("$VehicleTotalCount[{},ScoutFlyer]", team + 1)),
+        Some(&Num(7.))
+    );
+    assert_eq!(fields.global_value("$teams[1]"), None);
+    files.insert("scripts/vehicles/vehicle.cs".into(), original.into_bytes());
     let source = files.get_mut("scripts/ctfgame.cs").unwrap();
     let seed = b"$teamScore[%i] = 0;";
     let start = source.windows(seed.len()).position(|w| w == seed).unwrap();

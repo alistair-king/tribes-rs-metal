@@ -114,6 +114,16 @@ impl Fields {
     pub fn bind_objects(&mut self, defaults: &Self) {
         self.objects.extend(defaults.objects.clone());
     }
+    pub fn import_globals(&mut self, source: &Self, prefix: &str) {
+        let prefix = prefix.to_ascii_lowercase();
+        for (key, val) in source
+            .globals
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+        {
+            self.globals.insert(key.clone(), val.clone());
+        }
+    }
     pub fn globals_only(&self) -> Self {
         Self {
             globals: self.globals.clone(),

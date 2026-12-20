@@ -236,6 +236,8 @@ pub(super) fn check_selection(
     mut f: Fields,
 ) -> Result<(), String> {
     let selection = ai::Selection::new(defs)?;
+    assert!(!h.ai.enabled);
+
     for i in 0..4 {
         let team = 1 + i % 2;
         h.actors.push(Peer {
@@ -256,6 +258,9 @@ pub(super) fn check_selection(
         f.put(PEER + i, "team", Num(team as f32));
         f.put(PEER + i, "name", Text(format!("Runner {i}")));
     }
+    selection.update(&mut h, &mut f, 500)?;
+    assert!(h.ai.goals.is_empty());
+    h.call(None, "aisystemenabled", &[Num(1.)])?;
     selection.update(&mut h, &mut f, 500)?;
     selection.update(&mut h, &mut f, 500)?;
     for i in 0..2 {

@@ -1872,3 +1872,9 @@ DefaultGame::missionLoadDone now sends ordered root clearPower and powerInit arg
 The unit test changes the inherited supply and reverses call order. The five CTF maps exercise all generator masks, pad lights and interior alarms using the real Stations constructor. A change to the supplied defaultgame.cs in memory gives the root three inherited sources. With all generators offline, all Raindance pads then remain powered. Next run team vehicle count and position marker setup and honour AISystemEnabled at match start.
 
 Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.
+
+### Vehicle setup and AI activation
+
+DefaultGame::setUpTeams now calls clearVehicleCount from scripts/vehicles/vehicle.cs. The original argument is the team group object ID plus one. Preserve that script result and copy only VehicleTotalCount globals to the combat vehicle host. These do not initialise the numeric team keys used by some later callbacks. Marker traversal runs on the CTF groups and objects in the host. None of the five missions declares resetPos or respawnTime. Actual marker creation and vehicle purchases remain open. An in-memory script change proves count writes and nested traversal. DefaultGame::startMatch now enables practice task selection through AISystemEnabled.
+
+Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.

@@ -4,6 +4,7 @@ use super::*;
 pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
+    pub enabled: bool,
     pub graph: Option<Arc<super::nav::Graph>>,
     pub goals: BTreeMap<u32, (V, f32)>,
     pub idle: std::collections::BTreeSet<u32>,
@@ -283,7 +284,7 @@ impl Selection {
         Ok(())
     }
     pub fn update(&self, h: &mut Host, f: &mut Fields, ms: u32) -> Result<(), String> {
-        if h.actors.is_empty() {
+        if !h.ai.enabled || h.actors.is_empty() {
             return Ok(());
         }
         h.ai.elapsed = h.ai.elapsed.saturating_add(ms);

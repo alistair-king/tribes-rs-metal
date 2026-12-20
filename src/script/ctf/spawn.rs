@@ -174,11 +174,7 @@ impl Native for Groups {
                 .get(&path.to_lowercase())
                 .copied()
                 .map_or(Num(-1.), Object)),
-            (
-                None,
-                "missioncleanup.add" | "clearvehiclecount" | "setsensorgroupcount" | "echo",
-                _,
-            ) => Ok(Empty),
+            (None, "missioncleanup.add" | "setsensorgroupcount" | "echo", _) => Ok(Empty),
             (Some(id), "add", [Object(child)]) => {
                 let set = self.children.get_mut(&id).ok_or("missing spawn group")?;
                 if !set.contains(child) {

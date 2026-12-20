@@ -205,6 +205,9 @@ impl Live {
             flags,
         })
     }
+    pub(crate) fn seed_vehicle_totals(&self, fields: &mut Fields) {
+        fields.import_globals(&self.initial.1, "$VehicleTotalCount[");
+    }
     pub(crate) fn power_startup(&self) -> &[crate::station::PowerStartup] {
         &self.initial.0.power
     }

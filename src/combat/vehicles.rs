@@ -162,6 +162,9 @@ impl Combat {
     }
     pub(crate) fn load_vehicles(&mut self, t: &Terrain) -> Result<(), String> {
         let mut fields = crate::settings::vehicle::mission_fields();
+        if let Some(ctf) = &t.ctf {
+            ctf.seed_vehicle_totals(&mut fields);
+        }
         self.tracking.vehicles = t
             .vehicles
             .iter()
