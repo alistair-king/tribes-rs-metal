@@ -1736,3 +1736,13 @@ Still outstanding are full mission startup, opposing actors and AI, out-of-bound
 The two exterior stands on each of Dangerous Crossing and Archipelago now use mission transforms and the supplied ExteriorFlagStand model. The four release maps built their scene geometry. Dangerous Crossing also ran outside the sandbox without reporting startup errors until the brief test was stopped. The viewer window was unavailable to the inspection tool.
 
 Formatting, strict Clippy, native syntax, 209 portable and 118 installer tests, release build and diff checks passed.
+
+### CTF team spawn selection
+
+The base installer contains version 8 .spn files paired with the mission terrain. After six header words comes a point count and packed XYZ floats, then a zone count and 29-byte records. Each record contains a leading word, sphere centre, radius, one indoor byte, node count and first node. The sphere coordinates match the mission SpawnSphere fields. Archipelago has 295 locations in 12 zones. Dangerous Crossing and Raindance have 200 each, Titan and Katabatic have 296 each.
+
+The spawn host runs DefaultGame::setUpTeams, SimGroup::setTeam and claimSpawn over mission spawn groups. On death respawn, pickPlayerSpawn executes pickTeamSpawn, selectSpawnSphere, selectSpawnZone and selectSpawnFacing. The engine supplies original .spn locations, random draws and local actor box checks. P preserves free-camera practice placement. The original indoor whereToLook heuristic remains unknown, so indoor spawns retain the input transform. Collision rejection does not yet include vehicles, turrets or other movable items. Exact random sequence and outdoor yaw need desktop comparison.
+
+Portable checks cover truncated files, invalid points, counts and ranges. The installer regression checks 200 selections against the original team's zones, retries with the first position occupied and exercises actual death respawns on all four live CTF maps. mAcos now accepts numeric strings from getWord.
+
+Formatting, strict Clippy, native syntax, 210 portable tests, 119 installer tests, release build and diff checks passed.

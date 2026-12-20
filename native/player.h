@@ -94,6 +94,7 @@ typedef struct {
     size_t hudSoundLen;
     char hudLine[256];
     float flagGauge[5];
+    float spawnLook[2];
 } PlayerFrame;
 
 // PLAYER_PATHS, ground sounds, seven flight loops, eleven impacts, generator destruction, repair clips, hum, station activation, pack throw, pickup, cloak, sensor deployment and destruction, jammer and shield, then image states.

@@ -126,6 +126,7 @@ pub struct Simulation {
     outside_gain: f32,
     combat: crate::combat::Combat,
     spawn: V,
+    spawn_yaw: Option<f32>,
     pos: V,
     last: V,
     velocity: V,
@@ -382,6 +383,7 @@ impl Simulation {
             wait_for_release: false,
             combat: crate::combat::Combat::new(Default::default(), settings),
             spawn: V::default(),
+            spawn_yaw: None,
             pos: V::default(),
             last: V::default(),
             velocity: V::default(),
@@ -1211,6 +1213,9 @@ impl Simulation {
     pub fn station_status(&self) -> (u32, bool) {
         (self.stations.status, self.stations.activated)
     }
+    pub fn take_spawn_yaw(&mut self) -> Option<f32> {
+        self.spawn_yaw.take()
+    }
     pub fn reset(&mut self) {
         self.clear_pilot();
         self.cancel_deployment();
@@ -1625,6 +1630,17 @@ impl Simulation {
                 let sensors = std::mem::take(&mut self.combat.sensors);
                 let placed = std::mem::take(&mut self.stations.placed);
                 let held = self.observer_buttons;
+                // P and manual reset still support practice placement. Death uses
+                // the active game mode's team spawn without resetting the match.
+                if let Some(live) = &mut self.ctf {
+                    match live.respawn(&self.combat) {
+                        Ok((point, yaw)) => {
+                            self.spawn = point;
+                            self.spawn_yaw = Some(yaw);
+                        }
+                        Err(error) => eprintln!("CTF respawn failed {error}"),
+                    }
+                }
                 self.reset();
                 self.observer_buttons = held;
                 self.consumed_buttons = held;
@@ -1832,6 +1848,14 @@ mod tests {
             sim.deployment_pose(&mut out);
             assert!(out[n - 1][7] > 0.);
             assert!(!sim.combat.callback_error);
+            let old = sim.spawn;
+            sim.combat.status.health = 0.;
+            sim.combat.status.respawn = 0.;
+            sim.step(Input::default());
+            assert_ne!(sim.spawn, old);
+            assert!(sim.take_spawn_yaw().unwrap().is_finite());
+            assert!(sim.combat.status.health > 0.);
+            assert!((sim.pos - sim.spawn).length() < 2.);
         }
     }
 

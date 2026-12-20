@@ -708,6 +708,10 @@ typedef struct {
         NSBeep();
         return;
     }
+    if (state.spawnLook[1]) {
+        yaw=state.spawnLook[0];
+        pitch=0;
+    }
     if (state.pilot) {
         yaw=state.pilotLook[0];
         pitch=state.pilotLook[1];

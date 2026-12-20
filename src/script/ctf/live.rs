@@ -28,6 +28,7 @@ struct Flag {
 }
 #[derive(Clone)]
 pub(crate) struct Live {
+    spawns: super::spawn::Spawns,
     initial: Arc<(Host, Fields)>,
     scripts: Arc<Scripts>,
     flags: Vec<Flag>,
@@ -130,12 +131,20 @@ impl Live {
         });
         Ok(Self {
             stands,
+            spawns: super::spawn::Spawns::read(&defs, files, bytes)?,
             initial: Arc::new((host.clone(), fields.clone())),
             scripts,
             host,
             fields,
             flags,
         })
+    }
+    pub fn respawn(&mut self, c: &Combat) -> Result<(V, f32), String> {
+        let spawn = self.spawns.respawn(c)?;
+        for flag in &mut self.flags {
+            flag.overlap = false;
+        }
+        Ok(spawn)
     }
     pub fn models(&self) -> impl Iterator<Item = (&crate::Shape, &str)> {
         self.flags

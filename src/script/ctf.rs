@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::{collections::BTreeMap, path::Path};
 use Val::*;
 mod live;
+mod spawn;
 pub(crate) use live::Live;
 pub(crate) fn is_mission(bytes: &[u8]) -> bool {
     super::mission::supports(bytes, "CTF")
@@ -440,7 +441,17 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         defs.selected_callbacks(
             &source,
             if path == "scripts/defaultgame.cs" {
-                &["DefaultGame::activatePackages"]
+                &[
+                    "DefaultGame::activatePackages",
+                    "DefaultGame::setUpTeams",
+                    "SimGroup::setTeam",
+                    "DefaultGame::claimSpawn",
+                    "DefaultGame::pickPlayerSpawn",
+                    "DefaultGame::pickTeamSpawn",
+                    "DefaultGame::selectSpawnSphere",
+                    "DefaultGame::selectSpawnZone",
+                    "DefaultGame::selectSpawnFacing",
+                ]
             } else {
                 &[]
             },

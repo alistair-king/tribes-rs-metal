@@ -125,6 +125,7 @@ struct PlayerFrame {
     hud_sound_len: usize,
     hud_line: [u8; 256],
     flag_gauge: [f32; 5],
+    spawn_look: [f32; 2],
 }
 
 // The AppKit view calls this synchronously on its main thread. The simulation
@@ -381,6 +382,9 @@ unsafe extern "C" fn move_player(
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
+    if let Some(angle) = sim.take_spawn_yaw() {
+        out.spawn_look = [angle, 1.];
+    }
     sim.scene_pose(&mut out.deployment, &out.chase);
     let ([engine, boost], [engine_mix, boost_mix]) = sim.flight_audio(state.eye, yaw);
     let (bolt, bolt_mix) = sim.bolt_audio(state.eye, yaw);

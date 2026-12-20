@@ -223,12 +223,12 @@ impl Inventory {
                 let texture = ext == "png"
                     && (name.starts_with("textures/terrain/")
                         || name.starts_with("textures/details/"));
-                if (texture || matches!(ext, "mis" | "ter"))
+                if (texture || matches!(ext, "mis" | "ter" | "spn"))
                     && self.resources.get(&name).is_some_and(|old| old != &bytes)
                 {
                     return Err(invalid(&format!("ambiguous override for {name}")));
                 }
-                if texture || matches!(ext, "mis" | "ter") {
+                if texture || matches!(ext, "mis" | "ter" | "spn") {
                     self.resources.insert(name, bytes);
                 }
             }

@@ -979,7 +979,7 @@ impl Frame<'_, '_> {
                         }
                         ("getword", [Val::Text(s), Val::Num(i)]) => words(s, *i, *i),
                         ("getwords", [Val::Text(s), Val::Num(i), Val::Num(j)]) => words(s, *i, *j),
-                        ("macos", [Val::Num(x)]) => Ok(Val::Num(x.clamp(-1., 1.).acos())),
+                        ("macos", [x]) => Ok(Val::Num(x.number()?.clamp(-1., 1.).acos())),
                         ("mradtodeg", [Val::Num(x)]) => Ok(Val::Num(x.to_degrees())),
                         ("vectorsub", [a, b]) => Ok(vector_text(as_vector(a)? - as_vector(b)?)),
                         ("vectoradd", [a, b]) => {
