@@ -144,7 +144,10 @@ impl Simulation {
     /// Build before appending non-solid foliage to the render mesh.
     pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
-        sim.combat.load_vehicles(terrain);
+        if let Err(e) = sim.combat.load_vehicles(terrain) {
+            sim.combat.callback_error = true;
+            eprintln!("Vehicle onAdd failed {e}");
+        }
         sim.stations = crate::station::Stations::new(
             terrain,
             structures,

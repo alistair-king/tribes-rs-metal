@@ -55,6 +55,7 @@ pub struct Shape {
 pub(crate) struct VehicleSpawn {
     pub class: crate::combat::vehicle::Class,
     pub transform: Shape,
+    pub fields: BTreeMap<String, String>,
 }
 impl VehicleSpawn {
     pub fn parse(text: &str) -> io::Result<Vec<Self>> {
@@ -70,14 +71,20 @@ impl VehicleSpawn {
                     .split_once('}')
                     .ok_or_else(|| invalid("unterminated vehicle"))?
                     .0;
+                let fields: BTreeMap<String, String> = body
+                    .lines()
+                    .filter_map(|line| {
+                        let (k, v) = line.split_once('=')?;
+                        Some((
+                            k.trim().to_ascii_lowercase(),
+                            v.trim().trim_end_matches(';').trim_matches('"').to_owned(),
+                        ))
+                    })
+                    .collect();
                 let field = |key: &str| {
-                    body.lines()
-                        .find_map(|line| {
-                            let (k, v) = line.split_once('=')?;
-                            k.trim()
-                                .eq_ignore_ascii_case(key)
-                                .then(|| v.trim().trim_end_matches(';').trim_matches('"'))
-                        })
+                    fields
+                        .get(&key.to_ascii_lowercase())
+                        .map(String::as_str)
                         .ok_or_else(|| invalid(&format!("missing vehicle {key}")))
                 };
                 let scale = crate::interior::vector(field("scale")?)?;
@@ -92,6 +99,7 @@ impl VehicleSpawn {
                         rotation: mission_rotation(field("rotation")?)?,
                         scale,
                     },
+                    fields,
                 });
             }
         }

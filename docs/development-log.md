@@ -1366,3 +1366,11 @@ The interpreter follows flying, hover and wheeled datablocks through VehicleData
 On Alcatraz the stock missile impact used 200 of the mobile base's initial 600 energy with zero hull damage. An in-memory edit of energyPerDamagePoint from 125 to 50 left 520 energy after 0.8 missile damage. All six vehicle definitions reached Destroyed on lethal damage with depleted shields. The mission test also exercises lava damage. This checkpoint covers damage state only. Shield flashes, wreck appearance, respawn, moving vehicles, passengers, mounted turrets and projectile identity across separate contacts remain open.
 
 Passed formatting, strict Clippy, native syntax, 180 portable and 92 installer tests, release build and diff check. Next execute vehicle onAdd for target registration, initial energy and recharge.
+
+### Vehicle spawn and recharge — 20 December 2026
+
+Alcatraz now runs the vehicle onAdd chain through GameBaseData. Target tags and sensor registration, initial energy, recharge, mountability and self power come from the scripts. The server executes serverVehicleHud.cs to define VehicleData::isMountable. The MPB mission fields mark it deployed and immobilized with mounting disabled. Its script queues one vehicle for deployment in the shared mission globals. The Havoc and MPB schedule activate and ambient respectively. The simulator records those thread names and deadlines. The mesh still uses the resting pose.
+
+The installer check observes 1 energy restored over 32 ms, using the existing offline energy interval. Editing the setRechargeRate argument in memory doubles the resulting rate. No server timing has been verified. The next link is server.cs checkMissionStart, whose deployment schedule references a local %timeMS that the function leaves unset. Verify the resulting delay by running it. The subsequent vehicleDeploy callback creates and mounts the mobile station, turret, beacon and shield. Non-mission vehicles still need their class-specific creation bindings.
+
+Passed formatting, strict Clippy, native syntax, 181 portable and 92 installer tests, release build and diff check.

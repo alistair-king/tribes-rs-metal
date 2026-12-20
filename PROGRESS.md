@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Vehicle damage and shields verified after 334122c. The latest build passed 180 portable and 92 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Vehicle onAdd and energy recharge verified after b53cef7. The latest build passed 181 portable and 92 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -11,7 +11,8 @@ Vehicle damage and shields verified after 334122c. The latest build passed 180 p
 - Completed — unset local reads, vehicle heat and liquid callbacks for unoccupied vehicles.
 - Completed — Alcatraz, rotated interiors and stationary mission vehicle locks.
 - Completed — scripted vehicle damage, shields and destruction state.
-- Next — vehicle onAdd, recharge, destruction presentation and movement. Training 1 and 3 need terrain repetition.
+- Completed — onAdd, target registration, mounting flags and recharge for Alcatraz.
+- Next — checkMissionStart and mobile base deployment, then destruction presentation and movement. Training 1 and 3 need terrain repetition.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Next weapon work includes concussion pickups and separate TR2 variants.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

@@ -471,6 +471,7 @@ impl Seeker {
     }
 }
 pub(crate) mod static_damage;
+pub(crate) mod vehicle;
 use crate::{
     combat::Weapon,
     invalid,
@@ -925,7 +926,7 @@ pub(crate) struct VehicleModel {
     pub file: String,
     pub class: crate::combat::vehicle::Class,
     pub rules: std::sync::Arc<static_damage::Rules>,
-    pub energy: f32,
+    pub opening: vehicle::Opening,
     pub center: crate::collision::V,
     pub half: crate::collision::V,
 }
@@ -959,7 +960,7 @@ impl VehicleModel {
                         kinds,
                         kinds[shield::EXPLOSION] as f32,
                     )?,
-                    energy: Data(defs, name).positive("maxEnergy")?,
+                    opening: vehicle::Opening::read(Data(defs, name))?,
                     class,
                     center,
                     half,
@@ -3062,6 +3063,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "terrainScanAhead              = 0;",
     );
     change(
+        "vehicles/vehicle",
+        "%obj.setRechargeRate(%data.rechargeRate);",
+        "%obj.setRechargeRate(2 * %data.rechargeRate);",
+    );
+    change(
         "vehicles/vehicle_mpb",
         "energyPerDamagePoint = 125;",
         "energyPerDamagePoint = 50;",
@@ -3162,8 +3168,17 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         );
     let settings = Settings::from_scripts(&inv, &files).unwrap();
     let mpb = &settings.vehicles["mobilebasevehicle"];
+    let spawn = mpb
+        .opening
+        .spawn(
+            &inv.terrain("alcatraz").unwrap().vehicles[1],
+            2,
+            &mut vehicle::mission_fields(),
+        )
+        .unwrap();
+    assert_eq!(spawn.rate, 2.);
     let state = static_damage::State {
-        energy: mpb.energy,
+        energy: spawn.energy,
         ..Default::default()
     };
     let hit = crate::combat::Hit {

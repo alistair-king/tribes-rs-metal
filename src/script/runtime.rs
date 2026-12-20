@@ -70,6 +70,9 @@ impl Fields {
         });
         object
     }
+    pub fn bind_objects(&mut self, defaults: &Self) {
+        self.objects.extend(defaults.objects.clone());
+    }
     pub fn globals_only(&self) -> Self {
         Self {
             globals: self.globals.clone(),

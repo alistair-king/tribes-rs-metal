@@ -4,7 +4,7 @@ The base game's `scripts/inventoryHud.cs` lists ten standard weapons in `$InvWea
 
 ## Next milestone
 
-Execute vehicle onAdd for energy, recharge and target registration. Alcatraz now exercises mission vehicle acquisition and water cooling. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
+Execute checkMissionStart and vehicleDeploy for the mobile base. Alcatraz now exercises mission vehicle acquisition and water cooling. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
 
 ## Desktop review
 

@@ -13,6 +13,7 @@ pub(super) struct Body {
     pub state: Vehicle,
     pub half: V,
     pub class: super::vehicle::Class,
+    instance: crate::settings::vehicle::Instance,
     damage: State,
     rules: Arc<Rules>,
     rotation: [f32; 4],
@@ -48,33 +49,40 @@ impl Body {
     }
 }
 impl Combat {
-    pub(crate) fn load_vehicles(&mut self, t: &Terrain) {
+    pub(crate) fn load_vehicles(&mut self, t: &Terrain) -> Result<(), String> {
+        let mut fields = crate::settings::vehicle::mission_fields();
         self.tracking.vehicles = t
             .vehicles
             .iter()
-            .filter_map(|spawn| {
+            .enumerate()
+            .map(|(i, spawn)| {
                 let s = &spawn.transform;
                 let model = self
                     .settings
                     .vehicles
                     .get(&s.file)
-                    .filter(|m| m.class == spawn.class)?;
+                    .filter(|m| m.class == spawn.class)
+                    .ok_or_else(|| format!("unknown vehicle {}", s.file))?;
+                let instance = model.opening.spawn(spawn, i as u32 + 1, &mut fields)?;
                 let [x, y, z] = s.position;
-                Some(Body {
+                Ok(Body {
                     center: V(x, y, z) + rotated(s.rotation, model.center),
                     // Provisional dry spawn, matching the script's water exit.
-                    state: Vehicle::new(model.class, 1.).ok()?,
+                    state: Vehicle::new(model.class, 1.)?,
                     half: model.half,
                     class: model.class,
                     damage: State {
-                        energy: model.energy,
+                        energy: instance.energy,
                         ..Default::default()
                     },
+                    instance,
                     rules: model.rules.clone(),
                     rotation: s.rotation,
                 })
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
+        self.tracking.vehicle_fields = fields;
+        Ok(())
     }
     pub(super) fn hit_vehicle(&mut self, index: usize, hit: super::Hit) {
         if let Err(e) = self.tracking.vehicles[index].hit(hit, self.time_ms) {
@@ -84,6 +92,13 @@ impl Combat {
     }
     pub(super) fn step_vehicles(&mut self, elapsed: u32) -> Result<(), String> {
         for body in &mut self.tracking.vehicles {
+            if body.damage.condition == Condition::Destroyed {
+                continue;
+            }
+            body.instance.advance(elapsed);
+            body.damage.energy = (body.damage.energy
+                + body.instance.rate * (elapsed as f32 * 0.001) / crate::movement::ENERGY_INTERVAL)
+                .clamp(0., body.instance.maximum);
             let V(x, y, z) = body.local(UP);
             let height = body.half.dot(V(x.abs(), y.abs(), z.abs()));
             let coverage = self.water.coverage(body.center, height);
@@ -134,6 +149,7 @@ mod tests {
             state: Vehicle::new(Class::Flying, 1.).unwrap(),
             class: Class::Flying,
             rules: Rules::fixture(false),
+            instance: Default::default(),
             damage: State::default(),
         };
         let (t, n) = body.intersect(UP, V(0., 20., 0.)).unwrap();
@@ -157,8 +173,18 @@ mod tests {
         water.kind = sky.liquid_type;
         water.bottom = sky.liquid_bottom;
         let mut c = Combat::new(water, s);
-        c.load_vehicles(&t);
+        c.load_vehicles(&t).unwrap();
         assert_eq!(c.tracking.vehicles.len(), 2);
+        let mpb = &c.tracking.vehicles[1].instance;
+        assert!(mpb.immobilized && !mpb.mountable && mpb.powered);
+        assert_eq!(
+            c.tracking.vehicle_fields.global_value("$NumVehiclesDeploy"),
+            Some(&crate::script::runtime::Val::Num(1.))
+        );
+        assert_eq!(mpb.name, "Jericho");
+        assert_eq!(mpb.sensor, "VehiclePulseSensor");
+        assert_eq!(mpb.rate, 1.);
+        assert_eq!(mpb.sequence(1), None);
         c.select(Weapon::Missile);
         let [x, y, z] = t.start_eye;
         let eye = V(x, y, z);
@@ -189,6 +215,9 @@ mod tests {
         assert_eq!(c.tracking.guidance[0], Some(Lock::Object(target)));
         for _ in 0..220 {
             c.tick(0.008, &world, eye, &mut V::default(), aim);
+            if c.shots[0].is_none() {
+                break;
+            }
         }
         assert!(c.shots[0].is_none());
         println!(
@@ -206,6 +235,15 @@ mod tests {
             c.tick(0.008, &world, eye, &mut V::default(), aim);
         }
         assert_eq!(c.tracking.locked, Some(Lock::Object(target)));
+        let before = c.tracking.vehicles[1].damage.energy;
+        c.step_vehicles(32).unwrap();
+        assert!((c.tracking.vehicles[1].damage.energy - before - 1.).abs() < 0.001);
+        c.step_vehicles(6000).unwrap();
+        assert_eq!(c.tracking.vehicles[1].instance.sequence(1), Some("ambient"));
+        assert_eq!(
+            c.tracking.vehicles[0].instance.sequence(2),
+            Some("activate")
+        );
         let hit = super::super::Hit {
             slot: Weapon::Missile as usize,
             owner: None,

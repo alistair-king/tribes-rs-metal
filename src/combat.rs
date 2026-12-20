@@ -389,7 +389,7 @@ pub(crate) struct Combat {
     time_ms: u32,
     last_shot: Option<usize>,
     light_start: WeaponTable<f32>,
-    callback_error: bool,
+    pub(crate) callback_error: bool,
     trigger: bool,
 }
 #[cfg(test)]
