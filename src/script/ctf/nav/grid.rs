@@ -1,5 +1,7 @@
 //! Eight-neighbour outdoor connectivity in terrain vertex coordinates.
 use super::*;
+mod bridges;
+pub(super) use bridges::Bridge;
 
 const DIR: [(isize, isize); 8] = [
     (-1, -1),
@@ -12,6 +14,7 @@ const DIR: [(isize, isize); 8] = [
     (1, 1),
 ];
 pub(super) struct Grid {
+    offset: (i32, i32),
     width: usize,
     origin: V,
     spacing: f32,
@@ -90,6 +93,7 @@ impl Grid {
             steep.push(grade);
         }
         let grid = Self {
+            offset: (x, y),
             heights,
             steep,
             width,
@@ -119,7 +123,7 @@ impl Grid {
                 self.heights[i],
             )
     }
-    fn vertex(&self, p: V) -> Option<usize> {
+    pub(super) fn vertex(&self, p: V) -> Option<usize> {
         let d = (p - self.origin) * (1. / self.spacing);
         let x = d.0.round();
         let y = d.1.round();

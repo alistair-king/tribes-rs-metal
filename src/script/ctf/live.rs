@@ -205,11 +205,16 @@ impl Live {
             flags,
         })
     }
-    pub fn steer(&mut self, index: usize) -> Option<(V, f32)> {
+    pub fn steer(
+        &mut self,
+        index: usize,
+        world: &crate::collision::World,
+        damage: &crate::targets::Damage,
+    ) -> Option<(V, f32)> {
         let goal = self.goal(index);
         let actor = self.host.actors.get_mut(index)?;
         match (&self.host.ai.graph, goal) {
-            (Some(g), Some(goal)) => Some(actor.route.steer(g, actor.state, goal)),
+            (Some(g), Some(goal)) => Some(actor.route.steer(g, actor.state, goal, world, damage)),
             (_, None) => {
                 actor.route = Default::default();
                 None
@@ -217,7 +222,12 @@ impl Live {
             _ => goal,
         }
     }
-    fn goal(&self, index: usize) -> Option<(V, f32)> {
+    #[cfg(test)]
+    pub(super) fn captured(&self, team: u8) -> bool {
+        self.fields.get(PEER, "flagCaps") == Some(&Num(1.))
+            && self.fields.global_value(&format!("$TeamScore[{team}]")) == Some(&Num(101.))
+    }
+    pub(super) fn goal(&self, index: usize) -> Option<(V, f32)> {
         self.host.ai.goals.get(&(PEER + index as u32)).copied()
     }
     pub fn toggle_score(&mut self) -> Result<(), String> {

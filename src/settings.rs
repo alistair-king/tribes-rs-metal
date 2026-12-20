@@ -166,6 +166,7 @@ fn damage_profile(
         mass: data.positive("mass")?,
         heat_up: data.positive("heatIncreasePerSec")?,
         heat_down: data.positive("heatDecayPerSec")?,
+        movement: Some(Armour::read(&data)?),
         braking: data.positive("runForce")? / data.positive("mass")?,
         gravity,
         head: data.fraction("boxNormalHeadPercentage")?,

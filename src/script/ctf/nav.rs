@@ -1,5 +1,5 @@
 //! Interior connectivity from the prefix of supplied version 8 terrain navigation files.
-//! Interior portals and terrain adjacency are independent until bridge traversal is available.
+//! Indoor portals, terrain adjacency and short links between them.
 mod grid;
 use super::*;
 use std::cmp::Reverse;
@@ -41,6 +41,7 @@ struct Node {
 pub(super) struct Graph {
     nodes: Vec<Node>,
     grid: grid::Grid,
+    bridges: Vec<grid::Bridge>,
 }
 impl Graph {
     pub fn read(bytes: &[u8], spacing: f32, heights: &[f32]) -> Result<Self, String> {
@@ -76,9 +77,12 @@ impl Graph {
             nodes[a].links.push((b, portal));
             nodes[b].links.push((a, portal));
         }
+        let grid = grid::Grid::read(&mut input, count, spacing, heights)?;
+        let bridges = grid.bridges(&mut input, &nodes)?;
         Ok(Self {
             nodes,
-            grid: grid::Grid::read(&mut input, count, spacing, heights)?,
+            grid,
+            bridges,
         })
     }
     fn nearest(&self, p: V) -> Option<usize> {
@@ -93,11 +97,69 @@ impl Graph {
             .min()
             .map(|(_, i)| i)
     }
-    // Costs are nonnegative and finite, so their IEEE bit ordering is monotonic.
-    pub fn route(&self, from: V, to: V) -> Option<Vec<V>> {
-        self.interior(from, to)
-            .or_else(|| self.grid.route(from, to))
+    // Treat short, nearly level region links as candidates. Reuse interior paths
+    // in both directions and let the movement controller resolve actual contacts.
+    fn approach(
+        &self,
+        inside: V,
+        outside: V,
+        mut usable: impl FnMut(V, V) -> bool,
+    ) -> Option<Vec<V>> {
+        let mut candidates = self
+            .bridges
+            .iter()
+            .filter_map(|bridge| {
+                let a = self.nodes[bridge.node].center;
+                let b = bridge.outside;
+                let span = (a - b).length();
+                if (a - inside).length() > 80. || span > 25. || (a.2 - b.2).abs() > 2. {
+                    return None;
+                }
+                let cost =
+                    (a - inside).length() + span + (b - outside).length() + 2. * (a.2 - b.2).abs();
+                Some((cost, a, b))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, a, b) in candidates.into_iter().take(12) {
+            if let Some(mut path) = self.interior(inside, a) {
+                if !usable(a, b) {
+                    continue;
+                }
+                path.push(b);
+                return Some(path);
+            }
+        }
+        None
     }
+
+    pub fn route(&self, from: V, to: V) -> Option<Vec<V>> {
+        self.plan(from, to, |_, _| true)
+    }
+    fn plan(&self, from: V, to: V, mut usable: impl FnMut(V, V) -> bool) -> Option<Vec<V>> {
+        if let Some(path) = self.interior(from, to) {
+            return Some(path);
+        }
+        let mut path = if self.grid.vertex(from).is_some() {
+            vec![]
+        } else {
+            self.approach(from, to, &mut usable)?
+        };
+        let mut arrival = if self.grid.vertex(to).is_some() {
+            vec![]
+        } else {
+            self.approach(to, from, |a, b| usable(b, a))?
+        };
+        let enter = arrival.pop().unwrap_or(to);
+        let leave = path.last().copied().unwrap_or(from);
+        path.extend(self.grid.route(leave, enter)?);
+        if !arrival.is_empty() {
+            path.extend(arrival.into_iter().rev());
+            path.push(to);
+        }
+        Some(path)
+    }
+    // Costs are nonnegative and finite, so their IEEE bit ordering is monotonic.
     fn interior(&self, from: V, to: V) -> Option<Vec<V>> {
         let start = self.nearest(from)?;
         let end = self.nearest(to)?;
@@ -143,7 +205,14 @@ pub(super) struct Route {
     points: Vec<V>,
 }
 impl Route {
-    pub fn steer(&mut self, g: &Graph, actor: crate::targets::Actor, goal: (V, f32)) -> (V, f32) {
+    pub fn steer(
+        &mut self,
+        g: &Graph,
+        actor: crate::targets::Actor,
+        goal: (V, f32),
+        world: &crate::collision::World,
+        damage: &crate::targets::Damage,
+    ) -> (V, f32) {
         let feet = actor.center - V(0., 0., actor.half.2);
         // Retry when entering an interior after a direct approach or a displacement.
         if self.destination != Some(goal.0)
@@ -157,13 +226,28 @@ impl Route {
         {
             self.origin = feet;
             self.destination = Some(goal.0);
-            self.points = g.route(feet, goal.0).unwrap_or_default();
+            let mut remaining = 5;
+            self.points = g
+                .plan(feet, goal.0, |a, b| {
+                    if remaining == 0 {
+                        return false;
+                    }
+                    remaining -= 1;
+                    crate::targets::can_cross(world, damage, actor.armour, a, b)
+                })
+                .unwrap_or_default();
             self.points.pop();
             self.points.reverse();
         }
         while let Some(p) = self.points.last() {
             let delta = *p - feet;
-            if delta.0.hypot(delta.1) > 0.4 {
+            if delta.0.hypot(delta.1)
+                > if g.grid.vertex(*p).is_some() {
+                    1.0
+                } else {
+                    0.4
+                }
+            {
                 return (*p, 0.2);
             }
             self.points.pop();
@@ -197,10 +281,12 @@ mod tests {
         let t = inv.terrain("katabatic").unwrap();
         let g = Graph::read(&inv.resources["terrains/katabatic.nav"], 8., &t.heights).unwrap();
         assert_eq!(g.nodes.len(), 2307);
+        assert_eq!(g.bridges.len(), 5020);
         assert_eq!(g.nodes.iter().map(|n| n.links.len()).sum::<usize>(), 5184);
         let a = V(323.373, -173.553, 96.6452);
         let b = V(-578.317, 384.576, 90.1702);
-        assert!(g.route(a, b).is_none());
+        assert!(g.interior(a, b).is_none());
+        assert!(g.route(a, b).unwrap().len() > 100);
         let start = g.nodes[1759].center;
         let path = g.route(start, a).unwrap();
         assert!(path.len() > 2);
@@ -228,7 +314,7 @@ mod tests {
         }
         for _ in 0..1900 {
             let actor = range.roster().next().unwrap();
-            let point = route.steer(&g, actor, (finish, 0.25));
+            let point = route.steer(&g, actor, (finish, 0.25), &world, &settings.damage);
             range.follow_goals(|_| Some(point));
             range.tick(&world, 0.008);
         }
@@ -237,7 +323,12 @@ mod tests {
             (end.0 - finish.0).hypot(end.1 - finish.1) < 0.3,
             "{begin:?} to {finish:?} ended {end:?} path {path:?}"
         );
-        for (start, team, home) in [(start, 2, b), (g.nodes[675].center, 1, a)] {
+        for (start, team, home, full) in [
+            (start, 1, a, true),
+            (g.nodes[675].center, 2, b, true),
+            (V(296., -136., 95.84375), 2, b, false),
+            (V(-544., 384., 88.34375), 1, a, false),
+        ] {
             let mut live = t.ctf.clone().unwrap();
             let mut c = crate::combat::Combat::new(Default::default(), settings.clone());
             assert!(c.range.place_on_team(
@@ -252,26 +343,50 @@ mod tests {
                 c.range.cycle_practice(true);
             }
             let mut goals = vec![];
-            for _ in 0..1300 {
+
+            for _ in 0..if full { 32000 } else { 2200 } {
                 live.tick(&c, &world, (a + b) * 0.5, V::default(), false, 8)
                     .unwrap();
-                let goal = live.steer(0);
+                let goal = live.steer(0, &world, &settings.damage);
                 if goals.last() != Some(&goal) {
                     goals.push(goal);
                 }
-                if goal == Some((home, 0.25)) {
+                if live.goal(0) == Some((home, 0.25)) {
                     break;
                 }
                 c.range.follow_goals(|_| goal);
                 c.range.tick(&world, 0.008);
             }
+            assert_ne!(goals[0], Some((if team == 2 { a } else { b }, 0.25)));
             assert!(goals.len() > 2, "{goals:?}");
             assert_eq!(
+                live.goal(0),
+                Some((home, 0.25)),
+                "{:?} last {:?}",
                 goals.last(),
-                Some(&Some((home, 0.25))),
-                "{:?} {goals:?}",
                 c.range.roster().next().unwrap().center
             );
+            if full {
+                let mut jets = false;
+                for _ in 0..32000 {
+                    let goal = live.steer(0, &world, &settings.damage);
+                    c.range.follow_goals(|_| goal);
+                    c.range.tick(&world, 0.008);
+                    jets |= c.range.jetting(0) && c.range.energy_fraction(0) < 0.99;
+                    live.tick(&c, &world, (a + b) * 0.5, V::default(), false, 8)
+                        .unwrap();
+                    if live.captured(team) {
+                        break;
+                    }
+                }
+                assert!(jets);
+                assert!(
+                    live.captured(team),
+                    "team {team} at {:?} goal {:?}",
+                    c.range.roster().next().unwrap().center,
+                    live.steer(0, &world, &settings.damage)
+                );
+            }
         }
     }
 }

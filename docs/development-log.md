@@ -1852,3 +1852,15 @@ The version 8 reader validates grid dimensions, edge bounds and reverse links. A
 A synthetic six-cell grid checks a detour, blocked cells, missing reverse edges, out-of-bounds links and truncation. A blocked endpoint can still prevent a grid route. Next connect outdoor regions and indoor nodes using the additional navigation records and actual clearance checks.
 
 Formatting, strict Clippy, native syntax, 215 portable tests, 120 installer tests, release build and diff checks passed.
+
+### Katabatic full CTF runs
+
+The v8 reader now validates terrain regions and follows the 5020 cross-region candidate links between outdoor and indoor nodes. The final traversal word is still opaque. Offline planning considers short, nearly level transfers and tests candidate segments in an isolated copy of the practice movement controller against the collision world. The selector estimates distance without those probes. The grid and portal paths connect both bases.
+
+Straight walking failed at raised lips. Runners now anticipate obstacles with a lower-body ray and launch using the same supplied armour datablock as player motion. The jet burst, approach costs and search limits are offline assumptions. Thrust, jump velocity, minimum energy, drain, recharge, mass and slope checks use the script data. Jet burns raise the individual runner's seeker heat. This is separate from the manual target heat toggle. External impulses still use the existing practice motion solver. Visual jet effects on practice players and game-engine timing comparisons remain open.
+
+The installer regression runs one light runner at a time. Starting in its own Katabatic base on each team, it reaches the enemy flag and returns for a scripted capture with 101 points. It advances the practice range and CTF runtime together at 8 ms without position changes by the test. Two outdoor approach cases check entry and pickup. The missile regression checks energy use, heating and cooling without affecting an idle bystander. This does not establish all spawn points, team tactics, other armour, online prediction or solutions for maps missing .nav.
+
+Try P in Katabatic, then T to place an enemy light on walkable ground or Ctrl-T for a friendly. M three times selects CTF. F2 shows the score.
+
+Formatting, strict Clippy, native syntax, 215 portable tests, 120 installer tests, release build and diff checks passed.

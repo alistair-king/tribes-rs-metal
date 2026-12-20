@@ -63,7 +63,7 @@ impl Combat {
         for i in self.range.live_ids() {
             let (armour, _, _) = self.range.shooter(i).unwrap();
             let profile = self.settings.damage.profiles[armour];
-            let rate = if self.tracking.simulate_jets {
+            let rate = if self.tracking.simulate_jets || self.range.jetting(i) {
                 profile.heat_up
             } else {
                 -profile.heat_down
@@ -311,6 +311,33 @@ mod tests {
                 assert!(!c.callback_error);
             }
         };
+        // Only a runner actually burning energy should heat up without the manual override.
+        let mut runner = setup();
+        let mut obstacle = World::empty();
+        obstacle.insert(V(-50., -50., 0.), V(50., -50., 0.), V(0., 50., 0.));
+        obstacle.insert(V(-5., 7., 0.), V(5., 7., 0.), V(0., 7., 2.));
+        for x in [0., 10.] {
+            assert!(runner.range.place(
+                &obstacle,
+                &runner.settings.damage,
+                V(x, 5., 10.),
+                UP * (-1.),
+                0
+            ));
+        }
+        for _ in 0..3 {
+            runner.range.cycle_practice(true);
+        }
+        runner
+            .range
+            .follow_goals(|i| (i == 0).then_some((V(0., 15., 0.), 0.2)));
+        run(&mut runner, &obstacle, FORWARD, false, 6);
+        assert!(runner.range.jetting(0) && runner.tracking.heat[0] > 0.);
+        assert_eq!(runner.tracking.heat[1], 0.);
+        runner.range.cycle_practice(true);
+        run(&mut runner, &obstacle, FORWARD, false, 90);
+        assert!(!runner.range.jetting(0));
+        assert_eq!(runner.tracking.heat[0], 0.);
         let mut c = setup();
         assert!(c
             .range

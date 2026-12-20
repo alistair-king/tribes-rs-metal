@@ -16,7 +16,7 @@ pub use packs::DeployError;
 // Four solver steps per provisional 32 ms energy interval. Neither value
 // establishes a server tick. Keep display time out of the dynamics.
 const STEP: f64 = 0.008;
-const DT: f32 = STEP as f32;
+pub(crate) const DT: f32 = STEP as f32;
 pub(crate) const ENERGY_INTERVAL: f32 = 0.032;
 pub(crate) const EYE: f32 = 1.95;
 
@@ -1550,7 +1550,9 @@ impl Simulation {
                 if let Some(notice) = notice {
                     self.pickup_notice = notice;
                 }
-                self.combat.range.follow_goals(|i| live.steer(i));
+                self.combat
+                    .range
+                    .follow_goals(|i| live.steer(i, &self.world, &self.combat.settings.damage));
             }
             Err(e) => {
                 eprintln!("CTF update failed {e}");

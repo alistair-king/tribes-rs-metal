@@ -14,6 +14,7 @@ pub(crate) struct Profile {
     pub heat_up: f32,
     pub heat_down: f32,
     pub braking: f32,
+    pub movement: Option<crate::settings::Armour>,
     pub gravity: f32,
     pub capacity: f32,
     pub recharge: f32,
@@ -55,6 +56,7 @@ impl Damage {
                 heat_up: 1.,
                 heat_down: 1.,
                 braking: 55.2,
+                movement: None,
                 gravity: 20.,
                 explosion: 1.,
                 ground: Some(1.),
@@ -148,6 +150,9 @@ struct Target {
     velocity: V,
     recoil: V,
     braking: f32,
+    movement: Option<crate::settings::Armour>,
+    lift: f32,
+    jetting: bool,
     gravity: f32,
     home: V,
     goal: Option<(V, f32)>,
@@ -175,6 +180,8 @@ impl Target {
         self.muzzle
     }
     fn rewind(&mut self) {
+        self.jetting = false;
+        self.lift = 0.;
         self.goal = None;
         self.turn = None;
         self.fire_flash = None;
@@ -187,6 +194,72 @@ impl Target {
         self.pose.count = 0;
         self.moving = false;
         self.facing = [self.lane.0, self.lane.1];
+    }
+    // Offline steering predicts a landing from the armour impulse, followed by
+    // a short vertical burn and a ballistic arc. Live contacts still resolve every step.
+    fn jump_towards(
+        &mut self,
+        world: &World,
+        goal: V,
+        a: crate::settings::Armour,
+        speed: f32,
+        dt: f32,
+    ) {
+        const BURST: f32 = 0.12;
+        let feet = self.center - UP * self.half.2;
+        if a.jump > 0.
+            && world
+                .cast_normal(feet + UP * 0.15, UP * (-0.15 - self.half.0))
+                .is_some_and(|(_, normal)| normal.2 >= a.jump_angle.to_radians().cos())
+        {
+            self.lift = if self.power.level >= a.min_jet {
+                let rise = (goal.2 - feet.2).max(0.);
+                let mut time = BURST;
+                if rise > 2. {
+                    while time < 1.
+                        && (a.jump + a.jet * time).powi(2) / (2. * self.gravity)
+                            - 0.5 * a.jet * time * time
+                            < rise + 2.
+                    {
+                        time += dt.max(0.001);
+                    }
+                }
+                time
+            } else {
+                0.
+            };
+            let v = a.jump + a.jet * self.lift;
+            let flight = if self.lift > BURST {
+                (v + (v * v
+                    - self.gravity * (2. * (goal.2 - feet.2) + a.jet * self.lift * self.lift))
+                    .max(0.)
+                    .sqrt())
+                    / self.gravity
+            } else {
+                2. * v / self.gravity
+            };
+            let horizontal = V(goal.0 - feet.0, goal.1 - feet.1, 0.);
+            self.recoil = UP * a.jump + horizontal.limited(speed * flight) * (1. / flight);
+        }
+    }
+    fn update_power(&mut self, dt: f32) {
+        self.jetting = false;
+        if let Some(a) = self.movement.filter(|a| {
+            self.lift > 0.
+                && self.goal.is_some()
+                && self.power.level >= a.min_jet
+                && self.fraction > 0.
+        }) {
+            let burst = self.lift.min(dt);
+            self.recoil = self.recoil + UP * (a.jet * burst);
+            self.power.level =
+                (self.power.level - a.drain * burst / crate::movement::ENERGY_INTERVAL).max(0.);
+            self.lift -= burst;
+            self.jetting = true;
+        } else {
+            self.lift = 0.;
+            self.power.tick(dt);
+        }
     }
     fn step(&mut self, world: &World, dt: f32, speed: f32) {
         self.flash = (self.flash - dt * 6.).max(0.);
@@ -243,7 +316,15 @@ impl Target {
         // torso and head height, then find walkable support at the new foot.
         let from = step - UP * (self.half.2 - 0.18);
         let ground = world.cast_normal(from, UP * -0.36);
-        let clear = (self.goal.is_some() || (step - self.home).dot(forward) <= 8.)
+        let jump_ahead = self.goal.zip(self.movement).is_some_and(|((goal, _), a)| {
+            let d = goal - self.center;
+            let reach = (a.jump * speed / self.gravity).min(d.0.hypot(d.1));
+            world
+                .cast(self.center - UP * (self.half.2 - 0.7), forward * reach)
+                .is_some()
+        });
+        let clear = !jump_ahead
+            && (self.goal.is_some() || (step - self.home).dot(forward) <= 8.)
             && [0., self.half.2 - 0.10, 0.25 - self.half.2]
                 .iter()
                 .all(|&z| {
@@ -259,7 +340,9 @@ impl Target {
             self.distance += stride;
             self.moving = true;
         } else {
-            if self.goal.is_none() {
+            if let Some(((goal, _), a)) = self.goal.zip(self.movement) {
+                self.jump_towards(world, goal, a, speed, dt);
+            } else {
                 self.direction = -self.direction;
             }
             self.pause = 0.3;
@@ -366,6 +449,30 @@ pub(crate) struct Actor {
     pub center: V,
     pub death: Option<(f32, Option<usize>)>,
 }
+// Validate a short terrain/interior transfer against the current collision mesh.
+// The probe owns its energy and contacts and cannot change any live actor.
+pub(crate) fn can_cross(world: &World, damage: &Damage, armour: usize, from: V, to: V) -> bool {
+    let mut probe = Range {
+        mode: 3,
+        ..Default::default()
+    };
+    if !probe.place_on_team(world, damage, from + UP * 5., UP * (-1.), armour, 2) {
+        return false;
+    }
+    if (probe.targets[0].center.2 - probe.targets[0].half.2 - from.2).abs() > 1. {
+        return false;
+    }
+    probe.follow_goals(|_| Some((to, 0.2)));
+    for _ in 0..540 {
+        probe.tick(world, crate::movement::DT);
+        let t = &probe.targets[0];
+        let d = t.center - UP * t.half.2 - to;
+        if d.0.hypot(d.1) < 0.4 && d.2.abs() < 0.5 {
+            return true;
+        }
+    }
+    false
+}
 impl Range {
     // None is the local player. Out-of-range sources represent a removed opponent.
     pub fn team(&self, id: Option<usize>) -> u8 {
@@ -415,6 +522,9 @@ impl Range {
             velocity: V::default(),
             recoil: V::default(),
             braking: profile.braking,
+            movement: profile.movement,
+            lift: 0.,
+            jetting: false,
             gravity: profile.gravity,
             home: center,
             goal: None,
@@ -552,7 +662,7 @@ impl Range {
             if self.armed && self.rigs.is_some() && t.turn.is_none() {
                 t.turn = Some(Turn::start(t.facing));
             }
-            t.power.tick(dt);
+            t.update_power(dt);
             t.step(
                 world,
                 dt,
@@ -802,6 +912,9 @@ impl Range {
         }
         t.fraction = (t.fraction + amount / d.profiles[t.armour].health).min(1.);
         Some(t.fraction)
+    }
+    pub fn jetting(&self, i: usize) -> bool {
+        self.targets[i].jetting
     }
     pub fn energy_fraction(&self, i: usize) -> f32 {
         self.targets[i].power.fraction()
