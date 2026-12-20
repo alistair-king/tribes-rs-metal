@@ -220,7 +220,8 @@ impl Definitions {
         FILES.contains(&path)
             || matches!(
                 path,
-                "scripts/gamebase.cs"
+                "scripts/inventory.cs"
+                    | "scripts/gamebase.cs"
                     | "scripts/defaultgame.cs"
                     | "scripts/ai.cs"
                     | "scripts/dmgame.cs"
@@ -311,6 +312,7 @@ impl Definitions {
         }
         // Link the offline game and station dependencies. Do not run game-mode setup.
         for (path, names) in [
+            ("scripts/inventory.cs", &["ShapeBase::selectWeaponSlot"][..]),
             (
                 "scripts/controldefaults.cs",
                 &[

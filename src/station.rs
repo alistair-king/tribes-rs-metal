@@ -203,7 +203,11 @@ impl Stations {
     }
     pub fn tick(&mut self, pos: V, vel: V, combat: &mut crate::combat::Combat, dt: f32) -> Service {
         let result = self.service_tick(pos, vel, combat, dt);
-        if let Some(weapon) = self.remount.take().filter(|w| *w != combat.status.weapon) {
+        if let Some(weapon) = self
+            .remount
+            .take()
+            .filter(|w| combat.unarmed || *w != combat.status.weapon)
+        {
             combat.select(weapon);
         }
         result

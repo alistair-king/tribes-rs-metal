@@ -36,7 +36,7 @@ impl Scripts {
             (STATION_DATA, "StationInventory"),
         ];
         let link = |entry| {
-            Program::scene(
+            Program::scene_deferred(
                 defs,
                 entry,
                 &blocks,
@@ -44,7 +44,9 @@ impl Scripts {
                     (GROUP, "SimGroup"),
                     (DEVICE, "GameBase"),
                     (INTERIOR, "InteriorInstance"),
+                    (service::PLAYER, "ShapeBase"),
                 ],
+                &[".use"],
             )
         };
         let mut fields = Fields::default();
@@ -466,6 +468,20 @@ mod tests {
         assert!(!exit.concealed);
         assert_eq!(exit.repair, 0.);
         assert_eq!(exit.mounted, Some(Weapon::Chain));
+        for (weapons, expected) in [
+            (vec![Weapon::Disc], Some(Weapon::Disc)),
+            (vec![Weapon::Targeter], None),
+            (vec![], None),
+        ] {
+            let mut grid = Grid::new(&layout, &c.grid);
+            grid.sync(&c.grid, 0, None).unwrap();
+            combat.weapons = weapons;
+            let exit = grid
+                .sync(&c.grid, 3, Some((0, &session, &combat)))
+                .unwrap()
+                .unwrap();
+            assert_eq!(exit.mounted, expected);
+        }
     }
     #[test]
     #[ignore = "requires the local base game installer"]

@@ -1522,3 +1522,9 @@ Linked named game objects and datablocks in one interpreter scene. Armor::applyC
 The model index stays valid while the image is absent. Both render paths suppress the gun and muzzle flash. Firing, lock, tone and HUD requests respect the empty slot. The live contact test recovers the disc after the timeout. An in-memory veto in DefaultGame::WeaponOnUse leaves the collected disc in inventory without equipping it. Armor::onUnmount also runs ShapeBase::selectWeaponSlot on a Shrike exit without a saved image. Tested empty, spare disc and targeting laser cases. Desktop appearance and remote control transitions remain unverified.
 
 Formatting, strict Clippy, Objective-C syntax, 196 portable and 98 installer tests, release build and diff check passed. Next link the same slot fallback in station service and power loss.
+
+## Station slot selection
+
+Both station triggers and power notifications now run ShapeBase::selectWeaponSlot with current inventory fields. Removed the native slot-index fallback. The engine supplies an empty last weapon for an unarmed visitor and refreshes slots after a purchase. A test editing the supplied script in memory selects the second weapon instead of the first. Power failure on Raindance restores a spare disc but leaves empty and targeting-only inventories unarmed. The use request still crosses into the station session host.
+
+Formatting, strict Clippy, Objective-C syntax, 197 portable and 98 installer tests, release build and diff check passed. Desktop station transitions remain unchecked. Next verify friendly shocklance hits against the original armour callbacks.

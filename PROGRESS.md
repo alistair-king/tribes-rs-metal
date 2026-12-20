@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Scripted weapon removal and recovery after 4851ac6. The latest build passed 196 portable and 98 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Station slot selection after daa9365. The latest build passed 197 portable and 98 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -32,7 +32,8 @@ Scripted weapon removal and recovery after 4851ac6. The latest build passed 196 
 - Completed — VehicleData::onImpact, nested damage and spatial crash sounds.
 - Completed — occupied vehicle radius exclusion, scripted forced dismount, ejection impulse and crash damage.
 - Completed — scripted weapon removal, empty hands, loose weapon pickup, auto-equip and Shrike exit fallback.
-- Next — run the same slot selection callback on station exit and power loss.
+- Completed — scripted station slot selection on exit and power loss.
+- Next — friendly practice targets and the shocklance damage path.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, thrown grenades and friendly lance hits.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

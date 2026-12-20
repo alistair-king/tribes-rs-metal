@@ -94,12 +94,13 @@ impl Scripts {
         }
         let trigger = |name: &str| -> Result<_, String> {
             let [a, b, c] = BLOCKS.map(|block| {
-                Program::bound_callback(
+                Program::named_scene(
                     defs,
-                    DATA,
-                    block,
                     name,
-                    &[("Game", GAME, "DefaultGame"), ("", STATION, "GameBase")],
+                    &[(DATA, block)],
+                    &[(STATION, "GameBase"), (PLAYER, "ShapeBase")],
+                    &[("Game", GAME, "DefaultGame")],
+                    &[".use"],
                 )
                 .map(Arc::new)
             });
@@ -178,7 +179,7 @@ impl Scripts {
             self.thread,
             Session {
                 kind: i,
-                mounted: Some(combat.status.weapon),
+                mounted: (!combat.unarmed).then_some(combat.status.weapon),
                 ..Default::default()
             },
         );
@@ -294,7 +295,21 @@ impl Session {
     }
 }
 fn sync_weapons(combat: &Combat, fields: &mut Fields) {
-    for weapon in Weapon::ALL {
+    fields.put(
+        PLAYER,
+        "weaponSlotCount",
+        Val::Num(combat.weapons.len() as f32),
+    );
+    fields.put(PLAYER, "inv[]", Val::Num(0.));
+    for (i, weapon) in Weapon::ALL.into_iter().enumerate() {
+        fields.put(
+            PLAYER,
+            &format!("weaponSlot[{i}]"),
+            combat
+                .weapons
+                .get(i)
+                .map_or(Val::Empty, |w| Val::Text(w.item().into())),
+        );
         let item = weapon.item();
         fields.put(
             PLAYER,
@@ -386,12 +401,6 @@ impl Native for Host<'_> {
             }
             (Some(PLAYER), "use", [Text(item)]) => {
                 self.session.mounted = Weapon::from_item(item).filter(|&w| self.combat.carries(w));
-                Ok(Empty)
-            }
-            (Some(PLAYER), "selectweaponslot", [Num(slot)])
-                if *slot >= 0. && slot.fract() == 0. =>
-            {
-                self.session.mounted = self.combat.weapons.get(*slot as usize).copied();
                 Ok(Empty)
             }
             (
@@ -535,6 +544,24 @@ impl Native for Effect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn station_inventory_refresh_clears_slots_after_removal() {
+        let mut combat = Combat::default();
+        combat.weapons = vec![Weapon::Grenade, Weapon::Disc];
+        let mut fields = Fields::default();
+        sync_weapons(&combat, &mut fields);
+        assert_eq!(
+            fields.get(PLAYER, "weaponSlot[1]"),
+            Some(&Val::Text("Disc".into()))
+        );
+        combat.weapons.clear();
+        sync_weapons(&combat, &mut fields);
+        for key in ["weaponSlot[0]", "weaponSlot[1]"] {
+            assert_eq!(fields.get(PLAYER, key), Some(&Val::Empty));
+        }
+        assert_eq!(fields.get(PLAYER, "inv[Disc]"), Some(&Val::Num(0.)));
+    }
 
     #[test]
     #[ignore = "requires the local base game installer"]
@@ -707,6 +734,16 @@ mod tests {
                 .into_bytes(),
         );
         assert!(fixed(&files).overlaps(point, 0.));
+        let mut altered_files = files.clone();
+        let inventory = String::from_utf8(files["scripts/inventory.cs"].clone())
+            .unwrap()
+            .replace(
+                "%this.use( %this.weaponSlot[%data] );",
+                "%this.use( %this.weaponSlot[1] );",
+            );
+        altered_files.insert("scripts/inventory.cs".into(), inventory.into_bytes());
+        let altered = Definitions::load(&altered_files).unwrap();
+        let alternate = Scripts::read(&altered, true, true, true).unwrap();
         let mut load = |text: String| {
             files.insert("scripts/station.cs".into(), text.into_bytes());
             Scripts::read(&Definitions::load(&files).unwrap(), true, true, true).unwrap()
@@ -771,6 +808,45 @@ mod tests {
             bypass.leave(&combat, entered).unwrap(),
             Some(Weapon::Grenade)
         );
+        combat.unarmed = true;
+        for (weapons, expected) in [
+            (vec![], None),
+            (vec![Weapon::Targeter], None),
+            (vec![Weapon::Disc], Some(Weapon::Disc)),
+        ] {
+            combat.weapons = weapons;
+            let (session, _) = bypass
+                .start(
+                    &combat,
+                    Access::offline(false),
+                    Feed::default(),
+                    V::default(),
+                    V::default(),
+                    V::default(),
+                )
+                .unwrap()
+                .service
+                .unwrap();
+            assert_eq!(bypass.leave(&combat, session).unwrap(), expected);
+        }
+        combat.weapons = vec![Weapon::Disc, Weapon::Chain];
+        let (session, _) = bypass
+            .start(
+                &combat,
+                Access::offline(false),
+                Feed::default(),
+                V::default(),
+                V::default(),
+                V::default(),
+            )
+            .unwrap()
+            .service
+            .unwrap();
+        assert_eq!(
+            alternate.leave(&combat, session).unwrap(),
+            Some(Weapon::Chain)
+        );
+        combat.unarmed = false;
         combat.weapons = original;
         combat.status.weapon = Weapon::Disc;
         combat.queued_loadout = 8;
