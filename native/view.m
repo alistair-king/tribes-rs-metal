@@ -859,6 +859,10 @@ typedef struct {
 }
 - (void)keyDown:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if (playing && menu.hidden && (event.keyCode==120 || (event.keyCode==53 && player.scorePixels))) {
+        if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:23];
+        return;
+    }
     if (playing && menu.hidden && ([key isEqualToString:@"c"] || (player.remote && event.keyCode==53))) {
         if (event.isARepeat || [keys containsObject:@"g"] || [keys containsObject:@"5"]) return;
         [keys removeAllObjects];

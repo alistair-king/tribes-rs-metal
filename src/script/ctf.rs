@@ -14,6 +14,7 @@ use std::{collections::BTreeMap, path::Path};
 use Val::*;
 mod hud;
 mod live;
+mod score;
 mod spawn;
 pub(crate) use live::Live;
 pub(crate) fn is_mission(bytes: &[u8]) -> bool {
@@ -153,7 +154,16 @@ impl Native for Host {
             | "beginstalemate"
             | "hidestalematetargets"
             | "eval" => Ok(Text(k.into())),
-            "$previousmissiontype" => Ok(Empty),
+            "turretindoordeployable"
+            | "turretoutdoordeployable"
+            | "pulsesensordeployable"
+            | "motionsensordeployable"
+            | "inventorydeployable"
+            | "deployedcamera"
+            | "minedeployed"
+            | "targetbeacon"
+            | "markerbeacon" => Ok(Text(k.into())),
+            "$host::timelimit" | "$countdownstarted" | "$previousmissiontype" => Ok(Empty),
             "count" => Ok(Text(k.into())),
             "spawnsphere"
             | "simgroup"
@@ -218,7 +228,23 @@ impl Native for Host {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
-            (None, "defaultgame::clientmissiondropready", [Object(GAME), Object(CLIENT)]) => {}
+            (None, "detag" | "gettaggedstring", [v]) => return Ok(v.clone()),
+            (Some(GAME), "setupclienthuds", [Object(CLIENT)]) => {} // Loaded once by settings::equipment::weapons.
+            (None, "commandtoclient", _) | (Some(CLIENT), "setcontrolobject", _) => {
+                self.requests.push((id, name.into(), args.to_vec()))
+            }
+            (
+                None,
+                "schedule",
+                [Num(ms), Object(CLIENT), Text(method), Object(CLIENT), Text(tag)],
+            ) if method.eq_ignore_ascii_case("updateScoreHudThread")
+                && tag.eq_ignore_ascii_case("scoreScreen") =>
+            {
+                return self.timers.schedule(*ms, Action::CtfScores)
+            }
+            (None, "getsimtime", []) => return Ok(Num(self.timers.now_ms() as f32)),
+            (Some(GAME), "getid", []) => return Ok(Object(GAME)),
+            (None, "aisystemenabled", _) => self.requests.push((id, name.into(), args.to_vec())),
             (None, "clientgroup.getcount", []) => return Ok(Num((!self.loading) as u8 as f32)),
             (Some(10000..), _, _)
             | (None, "nametoid" | "clearvehiclecount" | "setsensorgroupcount", _)
@@ -315,6 +341,7 @@ impl Native for Host {
                     ("hidestalematetargets", []) => Action::CtfHide,
                     ("boundaryloseflag", [Object(PLAYER)]) => Action::CtfBoundary,
                     ("beginstalemate", []) => Action::CtfBegin,
+                    ("checktimelimit", []) => Action::CtfClock,
                     ("flagreturnfade", [Object(flag)]) => Action::CtfFade(*flag),
                     ("flagreturn", [Object(flag)]) => Action::CtfReturn(*flag),
                     _ => return Err(format!("unsupported CTF schedule {method:?} {args:?}")),
@@ -350,8 +377,7 @@ impl Native for Host {
                 | "aiplayertouchownflag"
                 | "aiplayerdroppedflag"
                 | "aiflagcap"
-                | "aiflagreset"
-                | "recalcteamranks",
+                | "aiflagreset",
                 _,
             )
             | (Some(_), "startfade" | "setvelocity", _) => {
@@ -525,6 +551,24 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
     let mut defs = Definitions::load(files)?;
     for (file, names) in [
         (
+            "scripts/hud.cs",
+            vec![
+                "serverCmdShowHud",
+                "serverCmdHideHud",
+                "updateScoreHudThread",
+            ],
+        ),
+        (
+            "scripts/scorescreen.cs",
+            vec![
+                "ScoreScreen::loadHud",
+                "ScoreScreen::addLine",
+                "setScoreHudHeader",
+                "setScoreHudSubheader",
+            ],
+        ),
+        ("scripts/controldefaults.cs", vec!["toggleScoreScreen"]),
+        (
             "scripts/gamebase.cs",
             vec![
                 "SimGroup::objectiveInit",
@@ -534,7 +578,18 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         ),
         (
             "scripts/defaultgame.cs",
-            vec!["DefaultGame::missionLoadDone"],
+            vec![
+                "DefaultGame::missionLoadDone",
+                "DefaultGame::clientMissionDropReady",
+                "DefaultGame::sendClientTeamList",
+                "DefaultGame::recalcTeamRanks",
+                "DefaultGame::populateTeamRankArray",
+                "DefaultGame::updateScoreHud",
+                "DefaultGame::startMatch",
+                "DefaultGame::checkTimeLimit",
+                "DefaultGame::clearDeployableMaxes",
+                "DefaultGame::clearTeamRankArray",
+            ],
         ),
         (
             "scripts/item.cs",
@@ -592,13 +647,12 @@ fn collision(defs: &Definitions) -> Result<Program, String> {
         defs,
         "Flag::onCollision",
         &[
-            ("Game", GAME, "CTFGame"),
+            ("Game", GAME, "CTFGame DefaultGame"),
             ("MissionGroup", ROOT, "SimGroup"),
             ("", STAND_DATA, "ExteriorFlagStand"),
         ],
         &[
             "defaultgame::gameover",
-            ".recalcteamranks",
             "findnextcyclemission",
             "loadmission",
         ],

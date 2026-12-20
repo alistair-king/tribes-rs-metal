@@ -3,7 +3,7 @@
 use super::*;
 use crate::settings::equipment::{font::Page, gui_fields};
 extern "C" {
-    fn decode_rgba(
+    pub(in crate::script::ctf) fn decode_rgba(
         bytes: *const u8,
         size: usize,
         pixels: *mut u8,
@@ -21,12 +21,15 @@ pub(super) struct Layout {
     pub rect: [u32; 4],
     labels: BTreeMap<u32, Label>,
     base: Vec<u8>,
+    font: Typeface,
+}
+pub(in crate::script::ctf) struct Typeface {
     atlas: Vec<u8>,
     stride: usize,
     baseline: i32,
     glyphs: [Option<[u8; 7]>; 128],
 }
-fn pair(s: &str) -> Result<[usize; 2], String> {
+pub(in crate::script::ctf) fn pair(s: &str) -> Result<[usize; 2], String> {
     let [x, y] = crate::interior::vector(s).map_err(|e| e.to_string())?;
     if [x, y]
         .into_iter()
@@ -136,8 +139,41 @@ impl Layout {
             );
         }
         let (path, size) = font.ok_or("no objective font")?;
+        Ok(Self {
+            rect,
+            labels,
+            base,
+            font: Typeface::read(files, &path, size)?,
+        })
+    }
+    pub(super) fn draw(&self, state: &Controls) -> Result<Vec<u8>, String> {
+        let mut pixels = self.base.clone();
+        let [_, _, w, _] = self.rect.map(|v| v as usize);
+        for (id, label) in &self.labels {
+            let Some(value) = state.controls.get(id).and_then(|c| c.get("text")) else {
+                continue;
+            };
+            let text = value.text()?;
+            self.font.draw(
+                &mut pixels,
+                w,
+                label.rect,
+                &text,
+                label.color,
+                if label.center { 1 } else { 0 },
+            );
+        }
+        Ok(pixels)
+    }
+}
+impl Typeface {
+    pub(in crate::script::ctf) fn read(
+        files: &BTreeMap<String, Vec<u8>>,
+        path: &str,
+        size: u8,
+    ) -> Result<Self, String> {
         let page = Page::read(
-            files.get(&path).ok_or_else(|| format!("missing {path}"))?,
+            files.get(path).ok_or_else(|| format!("missing {path}"))?,
             size,
         )?;
         let mut atlas = vec![0; page.width * page.height * 4];
@@ -156,59 +192,57 @@ impl Layout {
             return Err("invalid objective atlas".into());
         }
         Ok(Self {
-            rect,
-            labels,
-            base,
             atlas,
             stride: page.width,
             baseline: page.baseline.into(),
             glyphs: std::array::from_fn(|i| page.glyph(i as u8)),
         })
     }
-    pub(super) fn draw(&self, state: &Controls) -> Result<Vec<u8>, String> {
-        let mut pixels = self.base.clone();
-        let [_, _, w, h] = self.rect.map(|v| v as usize);
-        for (id, label) in &self.labels {
-            let Some(value) = state.controls.get(id).and_then(|c| c.get("text")) else {
-                continue;
+    pub(in crate::script::ctf) fn draw(
+        &self,
+        pixels: &mut [u8],
+        w: usize,
+        [left, top, width, height]: [usize; 4],
+        text: &str,
+        color: [u8; 3],
+        alignment: u8,
+    ) {
+        let h = pixels.len() / (w * 4);
+        let glyphs = text
+            .bytes()
+            .filter_map(|b| self.glyphs.get(b as usize).copied().flatten());
+        let advance: usize = glyphs.clone().map(|g| g[6] as usize).sum();
+        let mut x = left
+            + if alignment == 2 {
+                width.saturating_sub(advance)
+            } else if alignment == 1 {
+                width.saturating_sub(advance) / 2
+            } else {
+                0
             };
-            let text = value.text()?;
-            let [left, top, width, height] = label.rect;
-            let glyphs = text
-                .bytes()
-                .filter_map(|b| self.glyphs.get(b as usize).copied().flatten());
-            let advance: usize = glyphs.clone().map(|g| g[6] as usize).sum();
-            let mut x = left
-                + if label.center {
-                    width.saturating_sub(advance) / 2
-                } else {
-                    0
-                };
-            for [u, v, gw, gh, dx, dy, step] in glyphs {
-                for j in 0..gh as usize {
-                    let row = (top as i32 + self.baseline - dy as i8 as i32 + j as i32) as usize;
-                    if row < top || row >= (top + height).min(h) {
+        for [u, v, gw, gh, dx, dy, step] in glyphs {
+            for j in 0..gh as usize {
+                let row = (top as i32 + self.baseline - dy as i8 as i32 + j as i32) as usize;
+                if row < top || row >= (top + height).min(h) {
+                    continue;
+                }
+                for i in 0..gw as usize {
+                    let col = (x as i32 + dx as i8 as i32 + i as i32) as usize;
+                    if col < left || col >= (left + width).min(w) {
                         continue;
                     }
-                    for i in 0..gw as usize {
-                        let col = (x as i32 + dx as i8 as i32 + i as i32) as usize;
-                        if col < left || col >= (left + width).min(w) {
-                            continue;
-                        }
-                        let a = self.atlas[4 * ((v as usize + j) * self.stride + u as usize + i)]
-                            as u32;
-                        let start = 4 * (row * w + col);
-                        for (dst, src) in pixels[start..start + 4]
-                            .iter_mut()
-                            .zip(label.color.into_iter().chain([255]))
-                        {
-                            *dst = ((src as u32 * a + *dst as u32 * (255 - a) + 127) / 255) as u8;
-                        }
+                    let a =
+                        self.atlas[4 * ((v as usize + j) * self.stride + u as usize + i)] as u32;
+                    let start = 4 * (row * w + col);
+                    for (dst, src) in pixels[start..start + 4]
+                        .iter_mut()
+                        .zip(color.into_iter().chain([255]))
+                    {
+                        *dst = ((src as u32 * a + *dst as u32 * (255 - a) + 127) / 255) as u8;
                     }
                 }
-                x += step as usize;
             }
+            x += step as usize;
         }
-        Ok(pixels)
     }
 }

@@ -1,6 +1,6 @@
 //! Client-side objective controls created by the selected mode's HUD script.
 use super::*;
-mod panel;
+pub(super) mod panel;
 const HUD: u32 = 1;
 const PAGE: u32 = 2;
 #[derive(Clone, Default)]
@@ -128,14 +128,15 @@ impl Hud {
             state,
             fields,
         };
+
         Program::objects_with_deferred(
             defs,
             "CTFGame::clientMissionDropReady",
             &[
-                ("Game", GAME, "CTFGame"),
+                ("Game", GAME, "CTFGame DefaultGame"),
                 ("MissionGroup", ROOT, "SimGroup"),
             ],
-            &["defaultgame::clientmissiondropready"],
+            &[".setupclienthuds"],
         )?
         .run(h, f, &[Object(GAME), Object(CLIENT)])?;
         hud.deliver(h)?;

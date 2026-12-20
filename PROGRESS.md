@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Live Katabatic follows mission startup in 09de1f7. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Live CTF scoring and F2 follow Katabatic in 09c477f. The latest build passed 211 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -14,7 +14,8 @@ Capture the Flag is the current priority. Live Katabatic follows mission startup
 - Completed — exterior stands play the original activation sequence under script control.
 - Completed — CTFGame and DefaultGame missionLoadDone initialise teams, sensors, scores, spawn sets, flags and recurring camping checks in the offline objective scene.
 - Completed — Katabatic uses its observer position and yaw, original terrain, ice sky and Snow precipitation.
-- Next — scoreboard and opposing actors. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
+- Completed — F2 opens the live CTF scoreboard. Escape or F2 closes it. Team and local personal scores refresh via the server HUD schedule.
+- Next — opposing actors and combat scoring. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

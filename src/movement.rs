@@ -552,6 +552,15 @@ impl Simulation {
             g.burst_frame(&cfg.bursts[6]),
         ]
     }
+    pub fn toggle_score(&mut self) -> Result<(), String> {
+        if let Some(ctf) = &mut self.ctf {
+            ctf.toggle_score()?;
+        }
+        Ok(())
+    }
+    pub fn score_pixels(&self) -> Option<&[u8]> {
+        self.ctf.as_ref()?.score_pixels()
+    }
     pub fn objective_panel(&self) -> Option<([u32; 4], &[u8])> {
         self.ctf.as_ref()?.panel()
     }

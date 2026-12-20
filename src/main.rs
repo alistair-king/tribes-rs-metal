@@ -128,6 +128,7 @@ struct PlayerFrame {
     spawn_look: [f32; 2],
     objective_rect: [u32; 4],
     objective_pixels: *const u8,
+    score_pixels: *const u8,
 }
 
 // The AppKit view calls this synchronously on its main thread. The simulation
@@ -192,6 +193,11 @@ unsafe extern "C" fn move_player(
     sim.set_station_outage((buttons >> 16) as u8);
     if let Err(e) = sim.set_hud_menu(menu_open != 0) {
         eprintln!("HUD menu: {e}");
+    }
+    if out.weapon_key == 23 {
+        if let Err(e) = sim.toggle_score() {
+            eprintln!("Score screen failed {e}")
+        }
     }
     if matches!(out.weapon_key, 21 | 22) {
         if let Err(e) = sim.flag_key(out.weapon_key == 21, yaw, out.pitch) {
@@ -384,6 +390,7 @@ unsafe extern "C" fn move_player(
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
+    out.score_pixels = sim.score_pixels().map_or(std::ptr::null(), |v| v.as_ptr());
     if let Some((rect, pixels)) = sim.objective_panel() {
         out.objective_rect = rect;
         out.objective_pixels = pixels.as_ptr();

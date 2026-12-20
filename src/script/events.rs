@@ -11,6 +11,8 @@ pub(crate) enum Action {
     ClearWaitRespawn,
     Invincible(bool),
     DynamicUpdate,
+    CtfClock,
+    CtfScores,
     CtfCamp(u32),
     CtfBoundary,
     CtfTouch(u32),
@@ -80,6 +82,9 @@ impl Events {
         let id = id.number()?;
         self.pending.retain(|e| e.1 as f32 != id);
         Ok(Val::Empty)
+    }
+    pub fn now_ms(&self) -> u64 {
+        self.now
     }
     pub fn remaining(&self) -> Option<u32> {
         self.pending.first().map(|e| (e.0 - self.now) as u32)

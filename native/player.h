@@ -95,7 +95,7 @@ typedef struct {
     char hudLine[256];
     float flagGauge[5];
     float spawnLook[2];
-    unsigned objectiveRect[4]; const unsigned char *objectivePixels;
+    unsigned objectiveRect[4]; const unsigned char *objectivePixels, *scorePixels;
 } PlayerFrame;
 
 // PLAYER_PATHS, ground sounds, seven flight loops, eleven impacts, generator destruction, repair clips, hum, station activation, pack throw, pickup, cloak, sensor deployment and destruction, jammer and shield, then image states.
@@ -108,7 +108,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     RoomMixer *room;
     NSImage *images[PlayerImages], *deploymentMarker;
     AVAudioPlayer *messageSound;
-    NSBitmapImageRep *objectiveBitmap;
+    NSBitmapImageRep *objectiveBitmap, *scoreBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
     GameVoice *sounds[FixedSounds], *targetSounds[3];
@@ -215,6 +215,16 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
             memcpy(objectiveBitmap.bitmapData,s.objectivePixels,4*w*h);
     } else objectiveBitmap=nil;
     s.objectivePixels=NULL;
+    if (s.scorePixels) {
+        const unsigned width=640, height=480;
+        if (!scoreBitmap)
+            scoreBitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:width pixelsHigh:height
+                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                bytesPerRow:4*width bitsPerPixel:32];
+        if (scoreBitmap && memcmp(scoreBitmap.bitmapData,s.scorePixels,4*width*height))
+            memcpy(scoreBitmap.bitmapData,s.scorePixels,4*width*height);
+    } else scoreBitmap=nil;
+    s.scorePixels=NULL;
     // A change of output device can stop the engine and unschedule loops.
     if (room && !room.engine.running) {
         [self silence];
@@ -523,6 +533,10 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
 }
 - (void)drawRect:(NSRect)rect {
     if (!status.remote) [self drawPlayerHUD];
+    if (scoreBitmap) {
+        CGFloat scale=fmin(1,fmin(NSWidth(self.bounds)/640,NSHeight(self.bounds)/480));
+        [scoreBitmap drawInRect:NSMakeRect(NSMidX(self.bounds)-320*scale,NSMidY(self.bounds)-240*scale,640*scale,480*scale)];
+    }
     if (status.whiteout>0 && status.health>0) {
         [[NSColor colorWithWhite:1 alpha:status.whiteout] setFill];
         NSRectFillUsingOperation(rect,NSCompositingOperationSourceOver);

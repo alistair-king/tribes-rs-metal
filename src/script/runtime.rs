@@ -817,7 +817,7 @@ impl Frame<'_, '_> {
                         Some(id) => self.member(&Val::Object(id), &key)?,
                         None => self.read(&key)?,
                     };
-                    arithmetic(op, old.number()?, self.eval(rhs)?.number()?)?
+                    arithmetic(op, old, self.eval(rhs)?)?
                 } else {
                     self.eval(rhs)?
                 };
@@ -1099,7 +1099,7 @@ impl Frame<'_, '_> {
                     return Ok(Val::mask(bits));
                 }
                 if !matches!(*op, "==" | "!=" | "<" | ">" | "<=" | ">=") {
-                    return arithmetic(op, left.number()?, right.number()?);
+                    return arithmetic(op, left, right);
                 }
                 let scalar = |v: &Val| match v {
                     Val::Mask(n) => Ok(*n as f64),
@@ -1119,7 +1119,12 @@ impl Frame<'_, '_> {
         }
     }
 }
-fn arithmetic(op: &str, a: f32, b: f32) -> Result<Val, String> {
+fn arithmetic(op: &str, left: Val, right: Val) -> Result<Val, String> {
+    let numeric = |v: Val| match v {
+        Val::Text(s) if s.trim().is_empty() => Ok(0.),
+        _ => v.number(),
+    };
+    let (a, b) = (numeric(left)?, numeric(right)?);
     let n = match op {
         "+" => a + b,
         "-" => a - b,
@@ -1701,6 +1706,15 @@ mod tests {
             .unwrap(),
             Some(Val::Num(1.))
         );
+    }
+    #[test]
+    fn empty_score_counts_are_zero_in_arithmetic() {
+        let p = Program::test(r#"(){%count="";%count+=1;return %count + "";}"#);
+        assert_eq!(
+            p.run(&mut (), &mut Fields::default(), &[]).unwrap(),
+            Some(Val::Num(1.))
+        );
+        assert!(Val::Text(String::new()).number().is_err());
     }
     #[test]
     fn transform_numeric_comparison_preserves_the_full_value() {

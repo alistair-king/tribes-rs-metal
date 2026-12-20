@@ -134,7 +134,11 @@ impl Inventory {
                         && (script::tr2::selected(&name)
                             || matches!(
                                 name.as_str(),
-                                "scripts/ctfgame.cs" | "scripts/objectivehud.cs"
+                                "scripts/ctfgame.cs"
+                                    | "scripts/objectivehud.cs"
+                                    | "scripts/hud.cs"
+                                    | "scripts/scorescreen.cs"
+                                    | "scripts/controldefaults.cs"
                             )))
                     || (ext == "bmp" && name.starts_with("textures/"))
                     || (ext == "png"
@@ -142,6 +146,8 @@ impl Inventory {
                             || name.starts_with("textures/nef_tr2_red_")
                             || name.starts_with("textures/redplanet_")))
                     || name == "gui/playgui.gui"
+                    || name == "gui/huddlgs.gui"
+                    || (name.starts_with("textures/gui/hud_new_window_") && ext == "png")
                     || name == "gui/guiprofiles.cs"
                     || (ext == "gft" && name.starts_with("fonts/"))
                     || PLAYER_PATHS.contains(&name.as_str())

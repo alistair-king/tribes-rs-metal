@@ -1780,3 +1780,13 @@ Run `cargo run --release -- view katabatic`. The initial eye and yaw come from t
 The Snow datablock selects the snowflake sheet, square sprites and no sound profile. The mission supplies 2000 flakes, radius 125 and speed range 0.25 to 1.5. Metal uses facing quads, omits rain splashes and applies the mission speeds directly for snow. Rotation and drift remain approximate. The desktop debug viewer stayed running until closed during the smoke check. The offscreen terrain pipeline passed on the Mac. Visual and audio parity remain unverified. The live scene test checks asset decoding, no rain loop, flag capture, stand movement and respawn.
 
 Formatting, strict Clippy, Objective-C syntax, 210 portable tests, 119 installer tests, release build and diff checks passed.
+
+### CTF match start and F2 scoreboard
+
+DefaultGame::clientMissionDropReady now sends team information, issues control requests and marks the client ready. Client HUD assets are already initialised by the separate equipment host. The first live tick runs DefaultGame::startMatch, which clears ranks and deployable counts, starts the time check and populates the local client. Offline practice has no configured host time limit. Score arithmetic now coerces empty text to zero while retaining strict native validation.
+
+F2 executes toggleScoreScreen, serverCmdShowHud, updateScoreHudThread and DefaultGame::updateScoreHud. The server schedules the three-second refresh. F2 or Escape runs serverCmdHideHud and cancels it. The client runs ScoreScreen::loadHud, header callbacks and ScoreScreen::addLine. Row assignment and rich text layout use a limited native adapter for the CTF messages. Original hudDlgs.gui fields, nine window textures, colours and font pages supply the panel. The outer shell title, scrolling, observer links and full cursor action map are pending.
+
+Verified the rendered bitmap with Blood Eagle 101, Diamond Sword 0 and Local 50 after capture. Checked the zero player count, 2999/3000 ms refresh and cancellation. Keyboard presentation still needs a desktop check.
+
+Formatting, strict Clippy, Objective-C syntax, 211 portable tests, 119 installer tests, release build and diff checks passed.

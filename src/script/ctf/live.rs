@@ -3,6 +3,8 @@ use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
 struct Scripts {
+    start: Program,
+    clock: Program,
     camp: Program,
     enter: Program,
     leave: Program,
@@ -37,6 +39,7 @@ struct Flag {
 pub(crate) struct Live {
     spawns: super::spawn::Spawns,
     hud: super::hud::Hud,
+    score: super::score::Board,
     initial: Arc<(Host, Fields, super::hud::Hud)>,
     scripts: Arc<Scripts>,
     flags: Vec<Flag>,
@@ -132,6 +135,24 @@ impl Live {
             begin: link("CTFGame::beginStalemate")?,
             show: link("CTFGame::showStalemateTargets")?,
             hide: link("CTFGame::hideStalemateTargets")?,
+            clock: Program::objects_with_deferred(
+                &defs,
+                "DefaultGame::checkTimeLimit",
+                &[
+                    ("Game", GAME, "CTFGame DefaultGame"),
+                    ("MissionGroup", ROOT, "SimGroup"),
+                ],
+                &[
+                    "defaultgame::gameover",
+                    "findnextcyclemission",
+                    "loadmission",
+                ],
+            )?,
+            start: Program::objects(
+                &defs,
+                "DefaultGame::startMatch",
+                &[("Game", GAME, "CTFGame DefaultGame")],
+            )?,
             camp: link("checkVehicleCamping")?,
             enter: link("CTFGame::enterMissionArea")?,
             leave: link("CTFGame::leaveMissionArea")?,
@@ -158,6 +179,7 @@ impl Live {
         });
         Ok(Self {
             stands,
+            score: super::score::Board::new(&defs, files)?,
             tracks: Vec::new(),
             spawns,
             initial: Arc::new((host.clone(), fields.clone(), hud.clone())),
@@ -167,6 +189,12 @@ impl Live {
             fields,
             flags,
         })
+    }
+    pub fn toggle_score(&mut self) -> Result<(), String> {
+        self.score.toggle(&mut self.host, &mut self.fields)
+    }
+    pub fn score_pixels(&self) -> Option<&[u8]> {
+        (self.score.open && !self.score.pixels.is_empty()).then_some(self.score.pixels.as_slice())
     }
     pub fn panel(&self) -> Option<([u32; 4], &[u8])> {
         (!self.hud.state_empty()).then_some((self.hud.rect, &self.hud.pixels))
@@ -234,6 +262,8 @@ impl Live {
             elapsed -= delay;
             for event in h.timers.advance(delay).collect::<Vec<_>>() {
                 match event {
+                    Action::CtfClock => s.clock.forward(h, f, &[Object(GAME)])?,
+                    Action::CtfScores => self.score.refresh(h, f)?,
                     Action::CtfCamp(team) => {
                         s.camp.run(h, f, &[Num(team as f32)])?;
                     }
@@ -322,7 +352,7 @@ impl Live {
         ms: u32,
     ) -> Result<Option<Notice>, String> {
         if self.host.cycle {
-            // Offline practice restarts the same mission on cycleMissions.
+            self.score.close(); // Offline practice restarts the same mission on cycleMissions.
             (self.host, self.fields, self.hud) = (*self.initial).clone();
             for flag in &mut self.flags {
                 flag.overlap = false;
@@ -331,6 +361,9 @@ impl Live {
         if self.host.team == 0 {
             self.host.team = c.range.team(None).into();
             self.fields.put(CLIENT, "team", Num(self.host.team as f32));
+            self.scripts
+                .start
+                .run(&mut self.host, &mut self.fields, &[Object(GAME)])?;
         }
         self.host.dead = c.status.health <= 0.;
         let center = pos + V(0., 0., c.player_size().2 * 0.5);
@@ -513,10 +546,23 @@ fn ctf_live() {
         .tick(&c, &world, enemy, V::default(), false, 8)
         .unwrap()
         .unwrap();
+    assert_eq!(
+        live.fields.global_value("$TeamRank[1,0]"),
+        Some(&Object(CLIENT))
+    );
+    assert!(live.fields.get(CLIENT, "matchStartReady").unwrap().truth());
     assert_ne!(live.panel().unwrap().1, &initial);
     assert_eq!(live.hud.value("flagLocation[2]"), "Local");
     assert_eq!(live.hud.value("teamScore[1]"), "1");
     assert!(notice.line.contains("Diamond Sword"), "{notice:?}");
+    live.toggle_score().unwrap();
+    assert!(live.score.open);
+    let before = live.score_pixels().unwrap().to_vec();
+    assert_eq!(before.len(), 640 * 480 * 4);
+    assert_eq!(
+        live.fields.global_value("$TeamRank[2,count]"),
+        Some(&Num(0.))
+    );
     let notice = live
         .tick(&c, &world, own, V::default(), false, 8)
         .unwrap()
@@ -524,6 +570,16 @@ fn ctf_live() {
     assert!(notice.line.contains("captured"), "{notice:?}");
     assert_eq!(notice.sound.as_deref(), Some("fx/misc/flag_capture.wav"));
     assert_eq!(live.hud.value("teamScore[1]"), "101");
+    live.timers(2991).unwrap();
+    assert_eq!(live.score.updates, 1);
+    live.timers(1).unwrap();
+    assert_eq!(live.score.updates, 2);
+    assert!(live.score_pixels().unwrap() != before.as_slice());
+    live.toggle_score().unwrap();
+    assert!(!live.score.open);
+    assert!(live.score_pixels().is_none());
+    live.timers(3000).unwrap();
+    assert_eq!(live.score.updates, 2);
     assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
     assert_eq!(live.fields.global_value("$teamScore[1]"), Some(&Num(101.)));
     live.tick(&c, &world, enemy, V::default(), false, 8)
