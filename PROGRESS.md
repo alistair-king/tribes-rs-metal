@@ -2,12 +2,13 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. The offline check runs the supplied CTF package on five missions after f15c0ba. The latest build passed 208 portable and 116 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Live offline CTF on four maps follows the five-map diagnostic in 4af0849. The latest build passed 209 portable and 118 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
 - Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan and Katabatic.
-- Next connect CTF mission startup, live flag objects, player contact and mounted flag rendering to the viewer. Exercise drops, manual and timed returns, touch cooldowns, stalemates and score limits using the supplied scripts. Keep death and respawn separate from match reset.
+- Live — `cargo run --release -- view dangerouscrossing` or use archipelago, titan or raindance. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.
+- Next — connect full mission startup and team spawns, objective HUD and score display, stand animations, boundaries, liquid callbacks and opposing actors. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

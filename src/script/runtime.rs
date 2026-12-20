@@ -1002,7 +1002,16 @@ impl Frame<'_, '_> {
                                 crate::interior::vector(bounds).map_err(|_| "invalid world box")?;
                             Ok(vector_text((V(x, y, z) + V(a, b, c)) * 0.5))
                         }
-                        ("vectordot", [a, b]) => Ok(Val::Num(as_vector(a)?.dot(as_vector(b)?))),
+                        ("vectordist", [a, b]) => {
+                            let result = (position_operand(a)? - position_operand(b)?).length();
+                            if !result.is_finite() {
+                                return Err("invalid vector distance".into());
+                            }
+                            Ok(Val::Num(result))
+                        }
+                        ("vectordot", [a, b]) => {
+                            Ok(Val::Num(vector_operand(a)?.dot(vector_operand(b)?)))
+                        }
                         ("vectorcross", [a, b]) => {
                             Ok(vector_text(as_vector(a)?.cross(as_vector(b)?)))
                         }
@@ -1146,6 +1155,15 @@ fn vector_operand(v: &Val) -> Result<V, String> {
     } else {
         as_vector(v)
     }
+}
+// VectorDist also accepts the position portion of a Torque transform.
+fn position_operand(value: &Val) -> Result<V, String> {
+    if let Val::Text(s) = value {
+        if let Ok([x, y, z, _, _, _, _]) = crate::interior::vector(s) {
+            return Ok(V(x, y, z));
+        }
+    }
+    vector_operand(value)
 }
 pub(crate) fn as_vector(value: &Val) -> Result<V, String> {
     if let Val::Vector(v) = value {
@@ -1648,6 +1666,16 @@ mod tests {
             )
             .unwrap(),
             Some(Val::Num(8.))
+        );
+    }
+    #[test]
+    fn transform_distance_and_unset_eye_direction() {
+        let p = Program::test(
+            r#"(){return VectorDist("1 2 3 0 0 1 0","4 6 3")+VectorDot("0 0 1",%unset);}"#,
+        );
+        assert_eq!(
+            p.run(&mut (), &mut Fields::default(), &[]).unwrap(),
+            Some(Val::Num(5.))
         );
     }
     #[test]

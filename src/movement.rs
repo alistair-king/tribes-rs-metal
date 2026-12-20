@@ -93,6 +93,7 @@ pub struct ChaseView {
 }
 
 pub struct Simulation {
+    ctf: Option<crate::script::ctf::Live>,
     tr2: Option<crate::script::tr2::Live>,
     deployment_tracks: Vec<(usize, Option<u32>, crate::shape::deploy::Track)>,
     playback: Playback,
@@ -192,6 +193,17 @@ impl Simulation {
             tracks.push(track);
             objects.push((i, None, None));
         }
+        if let Some(ctf) = &terrain.ctf {
+            for (flag, skin) in ctf.models() {
+                crate::shape::deploy::Track::stationary(next)?;
+                let start = mesh.vertices.len();
+                inv.append_flag(mesh, flag, skin)?;
+                for v in &mut mesh.vertices[start..] {
+                    v[7] = (next + 2) as f32;
+                }
+                next += 1;
+            }
+        }
         if let Some(flag) = &terrain.flag {
             // The existing articulated mesh buffer also handles a rigid item.
             crate::shape::deploy::Track::stationary(next)?;
@@ -232,6 +244,20 @@ impl Simulation {
                 track.translate(out, shift);
             }
         }
+        if let Some(ctf) = &self.ctf {
+            let rig = self
+                .combat
+                .range
+                .rigs
+                .as_ref()
+                .map(|r| &r[self.combat.player_profile]);
+            for pose in ctf.poses(rig, view) {
+                if let Some(key) = out.get_mut(count) {
+                    *key = pose;
+                    count += 1;
+                }
+            }
+        }
         if let Some(live) = &self.tr2 {
             if let Some(key) = out.get_mut(count) {
                 *key = self
@@ -256,6 +282,7 @@ impl Simulation {
     pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
         sim.tr2 = terrain.tr2.clone();
+        sim.ctf = terrain.ctf.clone();
         sim.cockpit.bodies = terrain
             .vehicles
             .iter()
@@ -361,6 +388,7 @@ impl Simulation {
             support: None,
             deployment_tracks: Vec::new(),
             tr2: None,
+            ctf: None,
             playback: Default::default(),
             previous_pose: Default::default(),
             aim_weight: 0.,
@@ -524,11 +552,22 @@ impl Simulation {
         }
     }
     pub fn flag_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
+        let (s, c) = yaw.sin_cos();
+        let (z, h) = pitch.sin_cos();
+        if let Some(live) = &mut self.ctf {
+            if down && self.combat.status.health > 0. {
+                live.throw(
+                    self.pos,
+                    self.velocity,
+                    V(s * h, c * h, z),
+                    self.combat.player_size(),
+                )?;
+            }
+            return Ok(());
+        }
         let Some(live) = &mut self.tr2 else {
             return Ok(());
         };
-        let (s, c) = yaw.sin_cos();
-        let (z, h) = pitch.sin_cos();
         live.flag_key(
             down,
             &self.world,
@@ -1475,7 +1514,27 @@ impl Simulation {
             self.world.role_size = self.combat.role_size;
         }
     }
+    fn ctf_tick(&mut self) {
+        let Some(live) = &mut self.ctf else { return };
+        match live.tick(
+            &self.combat,
+            &self.world,
+            self.pos,
+            self.velocity,
+            self.cockpit.mounted.is_some(),
+            (DT * 1000.).round() as u32,
+        ) {
+            Ok(Some(notice)) => self.pickup_notice = notice,
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("CTF update failed {e}");
+                self.combat.callback_error = true;
+                self.ctf = None;
+            }
+        }
+    }
     fn step(&mut self, input: Input) {
+        self.ctf_tick();
         if self.combat.status.health > 0. && self.tr2.is_some() {
             let (s, c) = input.yaw.sin_cos();
             let (z, h) = input.pitch.sin_cos();
@@ -1713,6 +1772,68 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires local installer"]
+    fn ctf_live_scene() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let armour = inv.armour(&settings).unwrap();
+        for name in ["titan", "raindance", "dangerouscrossing", "archipelago"] {
+            let t = inv.terrain(name).unwrap();
+            let mut mesh = inv.interiors(&t.instances).unwrap();
+            inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+            if matches!(name, "archipelago" | "dangerouscrossing") {
+                assert_eq!(
+                    t.fixtures
+                        .iter()
+                        .filter(|s| s.file == "ext_flagstand.dts")
+                        .count(),
+                    2
+                );
+            }
+            let mut sim = Simulation::new(&t, &mesh, settings.clone());
+            sim.set_target_armour(&armour);
+            let models = t
+                .ctf
+                .as_ref()
+                .unwrap()
+                .models()
+                .map(|(model, _)| model.position)
+                .collect::<Vec<_>>();
+            sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
+            let mut out = [[0.; 8]; 120];
+            let n = sim.deployment_pose(&mut out);
+            assert!(n >= 2);
+            let [x, y, z] = models[1];
+            sim.pos = V(x, y, z);
+            sim.ctf_tick();
+            assert!(sim.take_hud_notice().0.contains("took"), "{name}");
+            sim.deployment_pose(&mut out);
+            assert!(out[n - 1][7] < 0.);
+            let profile = sim.combat.player_profile;
+            let mut view = ChaseView {
+                pose: armour[profile].aim.player_pose(sim.playback, 0., 1.),
+                ..Default::default()
+            };
+            view.body[9] = 1.;
+            view.body[..3].copy_from_slice(&[5., 10., 25.]);
+            sim.scene_pose(&mut out, &view);
+            let [i, j, k, w, dx, dy, dz, shown] = out[n - 1];
+            assert_eq!(shown, 1.);
+            let [a, b, c] = crate::shape::rotate([i, j, k, w], [x, y, z]);
+            let [_, _, _, _, bx, by, bz, _] = view.pose.bones[armour[profile].aim.mounts[&2]];
+            assert!((V(a + dx, b + dy, c + dz) - V(5. + bx, 10. + by, 25. + bz)).length() < 0.001);
+            let [x, y, z] = models[0];
+            sim.pos = V(x, y, z);
+            sim.ctf_tick();
+            let (line, clip) = sim.take_hud_notice();
+            assert!(line.contains("captured") && clip.is_some(), "{name} {line}");
+            sim.deployment_pose(&mut out);
+            assert!(out[n - 1][7] > 0.);
+            assert!(!sim.combat.callback_error);
+        }
+    }
 
     #[test]
     #[ignore = "requires the local base game installer"]

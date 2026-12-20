@@ -40,18 +40,7 @@ pub(crate) fn selected(name: &str) -> bool {
         )
 }
 pub(crate) fn is_mission(bytes: &[u8]) -> bool {
-    String::from_utf8_lossy(&bytes[..bytes.len().min(500)])
-        .lines()
-        .any(|line| {
-            line.split_once('=').is_some_and(|(key, types)| {
-                key.trim_start_matches('/')
-                    .trim()
-                    .eq_ignore_ascii_case("MissionTypes")
-                    && types
-                        .split_whitespace()
-                        .any(|t| t.eq_ignore_ascii_case("TR2"))
-            })
-        })
+    super::mission::supports(bytes, "TR2")
 }
 fn files(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     Ok(Inventory::load(path)

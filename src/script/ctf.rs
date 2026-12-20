@@ -1,4 +1,6 @@
 //! Offline Capture the Flag objective callbacks, isolated from other mode packages.
+use super::events::{Action, Events};
+use super::mission::FlagMount;
 use super::{
     lex,
     load::body_end,
@@ -6,8 +8,15 @@ use super::{
     runtime::{Fields, Native, Program, Val},
     Definitions,
 };
+use crate::collision::V;
+use std::sync::Arc;
 use std::{collections::BTreeMap, path::Path};
 use Val::*;
+mod live;
+pub(crate) use live::Live;
+pub(crate) fn is_mission(bytes: &[u8]) -> bool {
+    super::mission::supports(bytes, "CTF")
+}
 const GAME: u32 = 1;
 const ROOT: u32 = 2;
 const DATA: u32 = 3;
@@ -24,7 +33,17 @@ struct Host {
     targets: BTreeMap<u32, BTreeMap<String, Val>>,
     markers: BTreeMap<u32, String>,
     next: u32,
+    timers: Events,
+    eval: Vec<Option<String>>,
+    models: BTreeMap<u32, crate::Shape>,
+    cycle: bool,
     mounted: bool,
+    aim: V,
+    velocity: V,
+    bounds: String,
+    impulse: V,
+    timeout: Option<u32>,
+    seed: u32,
     dead: bool,
     image: Option<(String, Val, String)>,
     hidden: BTreeMap<u32, bool>,
@@ -78,7 +97,18 @@ impl Host {
             self.blocks.insert(id, data);
             f.put(id, "team", Num(team as f32));
             let pos = field(body, "position")?;
-            let _: [f32; 3] = crate::interior::vector(pos).map_err(|e| e.to_string())?;
+            let point = crate::interior::vector(pos).map_err(|e| e.to_string())?;
+            self.models.insert(
+                id,
+                crate::Shape {
+                    position: point,
+                    rotation: crate::shape::mission_rotation(field(body, "rotation")?)
+                        .map_err(|e| e.to_string())?,
+                    scale: crate::interior::vector(field(body, "scale")?)
+                        .map_err(|e| e.to_string())?,
+                    file: String::new(),
+                },
+            );
             let [x, y, z, a] =
                 crate::interior::vector(field(body, "rotation")?).map_err(|e| e.to_string())?;
             self.transforms
@@ -91,9 +121,15 @@ impl Native for Host {
     fn lookup(&self, k: &str) -> Result<Val, String> {
         match k {
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
-            "armor" | "flagimage" | "resetdontscoretimer" | "showstalematetargets" | "eval" => {
-                Ok(Text(k.into()))
-            }
+            "armor"
+            | "flagimage"
+            | "resetdontscoretimer"
+            | "showstalematetargets"
+            | "beginstalemate"
+            | "hidestalematetargets"
+            | "eval" => Ok(Text(k.into())),
+            "$currentmissiontype" => Ok(Text("CTF".into())),
+            "$missiontypedisplayname" => Ok(Text("Capture the Flag".into())),
             "$missionrunning" => Ok(Num(1.)),
             "$logechoenabled" => Ok(Empty),
             _ if k.starts_with("$flagreturntimer[") => Ok(Empty),
@@ -103,6 +139,16 @@ impl Native for Host {
     }
     fn field(&self, o: &Val, k: &str) -> Result<Val, String> {
         match (o, k) {
+            (Object(id), "position") if self.models.contains_key(id) => {
+                let transform = self.transforms.get(id).ok_or("missing flag position")?;
+                Ok(Text(
+                    transform
+                        .split_whitespace()
+                        .take(3)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ))
+            }
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
             (Object(CLIENT), _)
             | (Object(PLAYER), "holdingflag")
@@ -133,6 +179,25 @@ impl Native for Host {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (None, "clientgroup.getcount", []) => return Ok(Num(1.)),
+            (None, "clientgroup.getobject", [Num(0.)]) => return Ok(Object(CLIENT)),
+            (None, "defaultgame::gameover", [Object(GAME)]) => {
+                self.requests.push((id, name.into(), args.to_vec()))
+            }
+            (None, "echo", _) => {}
+            (None, "findnextcyclemission", []) => return Ok(Text("Current".into())),
+            (None, "loadmission", [Text(m), Text(mode)]) if m == "Current" && mode == "CTF" => {
+                self.cycle = true
+            }
+            (Some(PLAYER), "geteyevector", []) => return Ok(Vector(self.aim)),
+            (Some(PLAYER), "getvelocity", []) => return Ok(Vector(self.velocity)),
+            (Some(PLAYER), "getworldbox", []) => return Ok(Text(self.bounds.clone())),
+            (None, "getrandom", []) => return Ok(super::runtime::random_unit(&mut self.seed)),
+            (Some(id), "applyimpulse", [_, v]) if self.blocks.get(&id) == Some(&DATA) => {
+                self.impulse = self.impulse + super::runtime::as_vector(v)?
+            }
+            (Some(id), "setcollisiontimeout", [Object(PLAYER)]) => self.timeout = Some(id),
+            (None, "aithrowobject", [Object(_)]) => {}
             (Some(PLAYER), "getdatablock", []) => return Ok(Object(ARMOUR)),
             (Some(PLAYER), "ismounted", []) => return Ok(Num(self.mounted as u8 as f32)),
             (Some(PLAYER), "getstate", []) => {
@@ -160,20 +225,47 @@ impl Native for Host {
             }
             (None, "isobject", [v]) => return Ok(Num(matches!(v, Object(_)) as u8 as f32)),
             (None, "cancel", [v]) if v.text()?.is_empty() => {}
-            (None | Some(GAME), "schedule", _) => {
-                self.requests.push((id, name.into(), args.to_vec()));
-                return Ok(Num(self.requests.len() as f32));
+            (None, "cancel", [v]) => return self.timers.cancel(v),
+            (Some(GAME), "schedule", [Num(ms), method, args @ ..]) => {
+                let event = match (method.text()?.to_ascii_lowercase().as_str(), args) {
+                    ("resetdontscoretimer", [Num(team)]) => Action::CtfTouch(*team as u32),
+                    ("showstalematetargets", []) => Action::CtfShow,
+                    ("hidestalematetargets", []) => Action::CtfHide,
+                    ("beginstalemate", []) => Action::CtfBegin,
+                    ("flagreturnfade", [Object(flag)]) => Action::CtfFade(*flag),
+                    ("flagreturn", [Object(flag)]) => Action::CtfReturn(*flag),
+                    _ => return Err(format!("unsupported CTF schedule {method:?} {args:?}")),
+                };
+                return self.timers.schedule(*ms, event);
+            }
+            (None, "schedule", [Num(ms), Num(0.), Text(method), Text(code)])
+                if method.eq_ignore_ascii_case("eval") =>
+            {
+                let i = self
+                    .eval
+                    .iter()
+                    .position(Option::is_none)
+                    .unwrap_or(self.eval.len());
+                let handle = self.timers.schedule(
+                    *ms,
+                    Action::CtfEval(i.try_into().map_err(|_| "CTF timer overflow")?),
+                )?;
+                if i == self.eval.len() {
+                    self.eval.push(None)
+                }
+                self.eval[i] = Some(code.clone());
+                return Ok(handle);
             }
             (
                 None,
-                "messageclient" | "messageteam" | "messageteamexcept" | "messageall" | "logecho"
-                | "cancel",
+                "messageclient" | "messageteam" | "messageteamexcept" | "messageall" | "logecho",
                 _,
             )
             | (
                 Some(GAME),
                 "aiplayertouchenemyflag"
                 | "aiplayertouchownflag"
+                | "aiplayerdroppedflag"
                 | "aiflagcap"
                 | "aiflagreset"
                 | "recalcteamranks",
@@ -283,6 +375,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         };
         f.global(key, Num(*n as f32));
     }
+    f.put(GAME, "numTeams", Num(2.));
     f.put(PLAYER, "client", Object(CLIENT));
     f.put(CLIENT, "player", Object(PLAYER));
     f.put(CLIENT, "name", Text("Local".into()));
@@ -317,7 +410,14 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
     for (file, names) in [
-        ("scripts/item.cs", vec!["Flag::onCollision"]),
+        (
+            "scripts/item.cs",
+            vec!["Flag::onCollision", "Flag::onThrow"],
+        ),
+        (
+            "scripts/inventory.cs",
+            vec!["serverCmdThrowFlag", "ShapeBase::throwObject"],
+        ),
         (
             "scripts/staticshape.cs",
             vec![
@@ -359,7 +459,12 @@ fn collision(defs: &Definitions) -> Result<Program, String> {
             ("MissionGroup", ROOT, "SimGroup"),
             ("", STAND_DATA, "ExteriorFlagStand"),
         ],
-        &[".gameover", ".recalcteamranks"],
+        &[
+            "defaultgame::gameover",
+            ".recalcteamranks",
+            "findnextcyclemission",
+            "loadmission",
+        ],
     )
 }
 fn exercise(p: &Program, mut h: Host, mut f: Fields, team: u32) -> Result<f32, String> {

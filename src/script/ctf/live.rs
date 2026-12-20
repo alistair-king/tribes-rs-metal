@@ -1,0 +1,435 @@
+use super::*;
+use crate::{
+    combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
+};
+struct Scripts {
+    contact: Program,
+    begin: Program,
+    show: Program,
+    hide: Program,
+    drop: Program,
+    fade: Program,
+    restore: Program,
+    reset: Program,
+    radius: f32,
+    mass: f32,
+    friction: f32,
+    elasticity: f32,
+}
+#[derive(Clone)]
+struct Flag {
+    id: u32,
+    mount: FlagMount,
+    skin: String,
+    position: V,
+    velocity: V,
+    resting: bool,
+    overlap: bool,
+}
+#[derive(Clone)]
+pub(crate) struct Live {
+    initial: Arc<(Host, Fields)>,
+    scripts: Arc<Scripts>,
+    flags: Vec<Flag>,
+    pub stands: Vec<crate::Shape>,
+    host: Host,
+    fields: Fields,
+}
+impl Live {
+    pub fn new(files: &BTreeMap<String, Vec<u8>>, bytes: &[u8]) -> Result<Self, String> {
+        let defs = definitions(files)?;
+        let (host, fields) = setup(&defs, bytes)?;
+        let super::super::Value::Text(file) = defs.survey.field("Flag", "shapeFile")? else {
+            return Err("missing flag model".into());
+        };
+        let super::super::Value::Number(radius) = defs.survey.field("Flag", "pickupRadius")? else {
+            return Err("missing flag pickupRadius".into());
+        };
+        let mut flags = Vec::new();
+        let mut stands = Vec::new();
+        for (&id, &block) in &host.blocks {
+            if block != STAND_DATA {
+                continue;
+            }
+            let super::super::Value::Text(model) =
+                defs.survey.field("ExteriorFlagStand", "shapeFile")?
+            else {
+                return Err("missing stand model".into());
+            };
+            let mut stand = host.models[&id].clone();
+            stand.file = model.to_ascii_lowercase();
+            stands.push(stand);
+        }
+        for team in 1..=2 {
+            let Some(Object(id)) = fields.global_value(&format!("$TeamFlag[{team}]")) else {
+                return Err("missing flag".into());
+            };
+            let mut shape = host.models.get(id).ok_or("missing flag model")?.clone();
+            shape.file = file.to_ascii_lowercase();
+            let position = shape.position;
+            let skin = host
+                .targets
+                .get(id)
+                .and_then(|t| t.get("settargetskin"))
+                .ok_or("missing team skin")?
+                .text()?
+                .to_ascii_lowercase();
+            let [x, y, z] = position;
+            flags.push(Flag {
+                id: *id,
+                mount: FlagMount::read(&defs, "FlagImage", shape)?,
+                skin,
+                position: V(x, y, z),
+                velocity: V::default(),
+                resting: true,
+                overlap: false,
+            });
+        }
+        let link = |name| {
+            Program::objects(
+                &defs,
+                name,
+                &[
+                    ("Game", GAME, "CTFGame"),
+                    ("MissionGroup", ROOT, "SimGroup"),
+                    ("", STAND_DATA, "ExteriorFlagStand"),
+                ],
+            )
+        };
+        let number = |key| match defs.survey.field("Flag", key)? {
+            super::super::Value::Number(n) if n.is_finite() && *n >= 0. => Ok(*n as f32),
+            _ => Err(format!("invalid Flag.{key}")),
+        };
+        let mass = number("mass")?;
+        if mass <= 0. {
+            return Err("invalid flag mass".into());
+        }
+        let scripts = Arc::new(Scripts {
+            mass,
+            friction: number("friction")?,
+            elasticity: number("elasticity")?,
+            contact: collision(&defs)?,
+            begin: link("CTFGame::beginStalemate")?,
+            show: link("CTFGame::showStalemateTargets")?,
+            hide: link("CTFGame::hideStalemateTargets")?,
+            drop: Program::objects_with_deferred(
+                &defs,
+                "serverCmdThrowFlag",
+                &[
+                    ("Game", GAME, "CTFGame"),
+                    ("MissionGroup", ROOT, "SimGroup"),
+                    ("", DATA, "Flag"),
+                    ("", PLAYER, "ShapeBase"),
+                ],
+                &[".boundaryloseflag"],
+            )?,
+            fade: link("CTFGame::flagReturnFade")?,
+            restore: link("CTFGame::flagReturn")?,
+            reset: link("CTFGame::resetDontScoreTimer")?,
+            radius: *radius as f32,
+        });
+        Ok(Self {
+            stands,
+            initial: Arc::new((host.clone(), fields.clone())),
+            scripts,
+            host,
+            fields,
+            flags,
+        })
+    }
+    pub fn models(&self) -> impl Iterator<Item = (&crate::Shape, &str)> {
+        self.flags
+            .iter()
+            .map(|flag| (&flag.mount.home, flag.skin.as_str()))
+    }
+    pub fn poses<'a>(
+        &'a self,
+        rig: Option<&'a AimRig>,
+        view: &'a ChaseView,
+    ) -> impl Iterator<Item = [f32; 8]> + 'a {
+        self.flags.iter().map(move |flag| {
+            if self.host.hidden.get(&flag.id) == Some(&true) {
+                if self.fields.get(PLAYER, "holdingflag") == Some(&Object(flag.id))
+                    && self.host.image.is_some()
+                {
+                    if let Some(p) = rig.and_then(|rig| flag.mount.pose(rig, view)) {
+                        return p;
+                    }
+                }
+                return [0., 0., 0., 1., 0., 0., 0., -1.];
+            }
+            let [x, y, z] = flag.mount.home.position;
+            let V(a, b, c) = flag.position - V(x, y, z);
+            [0., 0., 0., 1., a, b, c, 1.]
+        })
+    }
+    fn timers(&mut self, ms: u32) -> Result<(), String> {
+        let h = &mut self.host;
+        let f = &mut self.fields;
+        let s = &self.scripts;
+        let mut elapsed = ms;
+        while let Some(delay) = h.timers.remaining().filter(|d| *d <= elapsed) {
+            elapsed -= delay;
+            for event in h.timers.advance(delay).collect::<Vec<_>>() {
+                match event {
+                    Action::CtfTouch(team) => {
+                        s.reset.run(h, f, &[Object(GAME), Num(team as f32)])?;
+                    }
+                    Action::CtfFade(id) => {
+                        s.fade.run(h, f, &[Object(GAME), Object(id)])?;
+                    }
+                    Action::CtfReturn(id) => {
+                        s.restore.run(h, f, &[Object(GAME), Object(id), Empty])?;
+                    }
+                    Action::CtfEval(i) => {
+                        let text = h.eval[i as usize]
+                            .take()
+                            .ok_or("missing timed expression")?;
+                        let body = format!("(){{{text}}}");
+                        let func = crate::script::function::Function::parse(&lex(&body)?)?;
+                        Program::link(&Definitions::default(), "ctfeval".into(), func)?.run(
+                            h,
+                            f,
+                            &[],
+                        )?;
+                    }
+                    Action::CtfBegin | Action::CtfShow | Action::CtfHide => {
+                        let program = match event {
+                            Action::CtfBegin => &s.begin,
+                            Action::CtfShow => &s.show,
+                            _ => &s.hide,
+                        };
+                        program.run(h, f, &[Object(GAME)])?;
+                    }
+                    _ => return Err("unexpected CTF event".into()),
+                }
+            }
+        }
+        drop(h.timers.advance(elapsed));
+        Ok(())
+    }
+    pub fn throw(&mut self, pos: V, velocity: V, aim: V, size: V) -> Result<(), String> {
+        let h = &mut self.host;
+        let f = &mut self.fields;
+        let Some(Object(id)) = f.get(PLAYER, "holdingflag").cloned() else {
+            return Ok(());
+        };
+        let V(x, y, z) = pos;
+        let V(w, d, height) = size;
+        h.bounds = format!(
+            "{} {} {z} {} {} {}",
+            x - w * 0.5,
+            y - d * 0.5,
+            x + w * 0.5,
+            y + d * 0.5,
+            z + height
+        );
+        h.velocity = velocity;
+        h.aim = aim;
+        h.impulse = V::default();
+        self.scripts.drop.run(h, f, &[Object(CLIENT)])?;
+        if h.image.is_none() {
+            let flag = self
+                .flags
+                .iter_mut()
+                .find(|flag| flag.id == id)
+                .ok_or("missing carried flag")?;
+            flag.position = crate::script::runtime::as_vector(&Text(h.transforms[&id].clone()))?;
+            flag.velocity = h.impulse * (1. / self.scripts.mass);
+            flag.resting = false;
+        }
+        Ok(())
+    }
+    pub fn tick(
+        &mut self,
+        c: &Combat,
+        world: &crate::collision::World,
+        pos: V,
+        velocity: V,
+        mounted: bool,
+        ms: u32,
+    ) -> Result<Option<Notice>, String> {
+        if self.host.cycle {
+            // Offline practice restarts the same mission on cycleMissions.
+            (self.host, self.fields) = (*self.initial).clone();
+            for flag in &mut self.flags {
+                flag.overlap = false;
+            }
+        }
+        if self.host.team == 0 {
+            self.host.team = c.range.team(None).into();
+            self.fields.put(CLIENT, "team", Num(self.host.team as f32));
+        }
+        self.timers(ms)?;
+        self.host.dead = c.status.health <= 0.;
+        if self.host.dead && self.host.image.is_some() {
+            self.throw(pos, velocity, V::default(), c.player_size())?;
+        }
+        let h = &mut self.host;
+        let f = &mut self.fields;
+
+        h.mounted = mounted;
+        let center = pos + V(0., 0., c.player_size().2 * 0.5);
+        for flag in &mut self.flags {
+            let id = flag.id;
+            if f.get(id, "isHome").is_some_and(Val::truth) {
+                let [x, y, z] = flag.mount.home.position;
+                flag.position = V(x, y, z);
+                flag.resting = true;
+                if h.timeout == Some(id) {
+                    h.timeout = None;
+                }
+            } else if !flag.resting && h.hidden.get(&id) != Some(&true) {
+                let dt = ms as f32 / 1000.;
+                flag.velocity.2 -= c.settings.tuning.gravity * dt;
+                let delta = flag.velocity * dt;
+                if let Some((point, n, _)) = world.cast_object(flag.position, delta) {
+                    flag.position = point + n * 0.01;
+                    flag.velocity = crate::combat::hand::item_bounce(
+                        flag.velocity,
+                        n,
+                        self.scripts.friction,
+                        self.scripts.elasticity,
+                    );
+                    flag.resting = n.2 > 0.6 && flag.velocity.length() < 0.4;
+                } else {
+                    flag.position = flag.position + delta;
+                }
+                h.transforms.insert(
+                    id,
+                    crate::script::runtime::vector_text(flag.position).text()?,
+                );
+            }
+            let inside = (center - flag.position).length() <= self.scripts.radius;
+            if h.timeout == Some(id) && (!inside || h.dead) {
+                h.timeout = None;
+            }
+            let touch = !h.dead
+                && h.timeout != Some(id)
+                && !mounted
+                && h.hidden.get(&id) != Some(&true)
+                && inside;
+            if touch && !flag.overlap {
+                self.scripts
+                    .contact
+                    .run(h, f, &[Object(DATA), Object(id), Object(PLAYER)])?;
+            }
+            flag.overlap = touch;
+        }
+        let packets: Vec<_> = h
+            .requests
+            .drain(..)
+            .filter_map(|(_,name,mut args)|{
+                if name=="messageall" && matches!(args.first(),Some(Text(key)) if key.eq_ignore_ascii_case("MsgGameOver")){
+                    args.insert(0,Object(CLIENT));
+                    return Some(args)
+                }
+                (name=="messageclient").then_some(args)
+            })
+            .collect();
+        if !packets.is_empty() {
+            if let Some(ui) = &c.settings.equipment {
+                let mut combined = Notice::default();
+                for packet in packets {
+                    let item = ui.client_notice(&[packet])?;
+                    if !item.line.is_empty() {
+                        if !combined.line.is_empty() {
+                            combined.line.push(' ');
+                        }
+                        combined.line.push_str(&item.line);
+                    }
+                    combined.sound = combined.sound.or(item.sound);
+                }
+                return Ok(Some(combined));
+            }
+        }
+        Ok(None)
+    }
+}
+#[test]
+#[ignore = "requires local installer"]
+fn ctf_live() {
+    let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+    let t = inv.terrain("archipelago").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+    let mut sim = crate::movement::Simulation::new(&t, &mesh, settings);
+    sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
+    assert!(
+        mesh.names.iter().any(|s| s == "skins/beagle.flag"),
+        "{:?}",
+        mesh.names
+    );
+    assert!(mesh.names.iter().any(|s| s == "skins/dsword.flag"));
+    let mut c = Combat::new(Default::default(), sim.settings().clone());
+    let mut live = t.ctf.unwrap();
+    let own = live.flags[0].position;
+    let enemy = live.flags[1].position;
+    let notice = live
+        .tick(&c, &world, enemy, V::default(), false, 8)
+        .unwrap()
+        .unwrap();
+    assert!(notice.line.contains("Diamond Sword"), "{notice:?}");
+    let notice = live
+        .tick(&c, &world, own, V::default(), false, 8)
+        .unwrap()
+        .unwrap();
+    assert!(notice.line.contains("captured"), "{notice:?}");
+    assert_eq!(notice.sound.as_deref(), Some("fx/misc/flag_capture.wav"));
+    assert_eq!(live.fields.global_value("$teamScore[1]"), Some(&Num(101.)));
+    live.tick(&c, &world, enemy, V::default(), false, 8)
+        .unwrap();
+    let mut pass = live.clone();
+    pass.throw(enemy, V(0., 2., 0.), V(0., 1., 0.), c.player_size())
+        .unwrap();
+    assert!((pass.flags[1].velocity.1 - 22. * 40. / 55.).abs() < 0.001);
+    pass.tick(&c, &world, enemy, V::default(), false, 8)
+        .unwrap();
+    assert!(pass.host.image.is_none());
+    pass.tick(&c, &world, own, V::default(), false, 8).unwrap();
+    pass.tick(&c, &world, enemy, V::default(), false, 8)
+        .unwrap();
+    assert!(pass.host.image.is_some());
+    pass.timers(45000).unwrap();
+    assert!(pass.host.image.is_some());
+    assert!(!pass
+        .fields
+        .global_value("$dontScoreTimer[1]")
+        .unwrap()
+        .truth());
+    pass.fields.put(ROOT, "CTF_scoreLimit", Num(2.));
+    pass.tick(&c, &world, own, V::default(), false, 8).unwrap();
+    assert!(pass.host.cycle);
+    assert_eq!(pass.fields.global_value("$teamScore[1]"), Some(&Num(0.)));
+    c.status.health = 0.;
+    let midfield = (own + enemy) * 0.5;
+    live.tick(&c, &world, midfield, V::default(), false, 8)
+        .unwrap();
+    assert!(live.host.image.is_none());
+    assert!(live.flags[1].velocity.length() > 0.);
+    let mut defender = live.clone();
+    defender.host.team = 2;
+    defender.fields.put(CLIENT, "team", Num(2.));
+    c.status.health = 1.;
+    defender
+        .tick(&c, &world, midfield, V::default(), false, 8)
+        .unwrap();
+    assert!(defender
+        .fields
+        .get(defender.flags[1].id, "isHome")
+        .unwrap()
+        .truth());
+    assert!(
+        defender
+            .fields
+            .get(CLIENT, "returnPts")
+            .unwrap()
+            .number()
+            .unwrap()
+            > 0.
+    );
+    c.status.health = 0.;
+    live.tick(&c, &world, own, V::default(), false, 45000)
+        .unwrap();
+    assert_eq!(live.flags[1].position, enemy);
+}

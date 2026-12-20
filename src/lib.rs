@@ -212,6 +212,7 @@ impl Inventory {
                     || ext == "dif"
                     || (ext == "png"
                         && (name.starts_with("textures/lava/")
+                            || name.starts_with("textures/badlands/")
                             || name.starts_with("textures/desert/")
                             || name.starts_with("textures/ice/")
                             || name.starts_with("textures/lush/")))
@@ -339,9 +340,17 @@ impl Inventory {
             landmarks.push([x, y, z, 4.]);
         }
         // Map-specific overlooks also give P a dry surface for placement.
+        let ctf = if script::ctf::is_mission(mission) {
+            Some(script::ctf::Live::new(&self.resources, mission).map_err(|e| invalid(&e))?)
+        } else {
+            None
+        };
         let mut tr2 = None;
         let mut flag = None;
-        let mut fixtures = Vec::new();
+        let mut fixtures = ctf
+            .as_ref()
+            .map(|mode| mode.stands.clone())
+            .unwrap_or_default();
         let (start_eye, start_yaw) = match file.as_str() {
             _ if script::tr2::is_mission(mission) => {
                 let preview =
@@ -382,6 +391,7 @@ impl Inventory {
             shapes,
             fixtures,
             tr2,
+            ctf,
             flag,
             holes,
         })
@@ -402,6 +412,7 @@ impl Terrain {
 }
 pub struct Terrain {
     pub(crate) flag: Option<Shape>,
+    pub(crate) ctf: Option<script::ctf::Live>,
     pub(crate) tr2: Option<script::tr2::Live>,
     pub(crate) vehicles: Vec<shape::VehicleSpawn>,
     pub(crate) rain: Option<environment::rain::MissionRain>,

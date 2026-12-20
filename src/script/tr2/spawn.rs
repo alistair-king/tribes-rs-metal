@@ -618,7 +618,14 @@ impl Live {
         Ok(Self {
             assets: Arc::new([light?, medium?, heavy?]),
             profiles: Arc::new(profiles),
-            carry: flag::Carry::read(defs, &host, &fields)?,
+            carry: flag::Carry::read(
+                defs,
+                "TR2FlagImage",
+                host.scene
+                    .as_ref()
+                    .ok_or("missing flag scene")?
+                    .home_flag(defs, &fields)?,
+            )?,
             gauge: gauge::Gauge::read(defs)?,
             contact: Arc::new(flag::collision(defs, &host)?),
             pass: Arc::new(flag::Pass::read(defs)?),

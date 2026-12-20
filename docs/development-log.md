@@ -1722,3 +1722,17 @@ All ten cases scored 101. An installer regression changed the demo and retail te
 The diagnostic supplies the local client, initial score and timer state. It records schedule, messaging, AI and ranking requests without dispatching them. It does not yet run the complete mission load, render CTF objectives or dispatch live player contacts. Next connect those paths. The original playerDroppedFlag schedules flagReturnFade, which schedules flagReturn. A manual return uses vectorDist on flag positions and seven-component transforms to calculate the return award. Check that path and the touch cooldown before relying on repeat scoring.
 
 Formatting, strict Clippy, native syntax, 208 portable tests, 116 installer tests, release build and diff checks passed.
+
+### Live offline Capture the Flag
+
+Titan, Raindance, Dangerous Crossing and Archipelago now load their CTF package and objective data. The local player uses the existing practice team. The flag mesh uses each script-selected skin and the same animated image mount calculation used for TR2. A home item is non-solid. Contact uses the supplied pickupRadius measured from player centre. Carried items hide in first person.
+
+Ctrl-F dispatches serverCmdThrowFlag. ShapeBase::throwObject also handles the random direction on carrier death. The engine applies the scripted impulse and mass, terrain and structure contact, friction and elasticity. Collision timeout lasts until separation, an approximation. The event queue runs return fade and return callbacks, touch cooldown including the delayed eval, and stalemate timers. VectorDist reads positions from seven-component transforms. Messages are passed through the existing client notice and sound path. Match state survives player respawn. Offline mission cycling resets the CTF state on the current map.
+
+The four-map simulation test checks both render poses and capture feedback. The Archipelago test additionally covers the team score, moving throws, reacquisition, cancellation, the score limit, death, timed return and manual return scoring using a simulated defending client. Dangerous Crossing reached the GPU boundary in the sandbox. The building pipeline compiled offscreen on Apple M1 Pro. Desktop appearance and audible playback remain unverified.
+
+Still outstanding are full mission startup, opposing actors and AI, out-of-bounds and liquid handling, stand animation, fade rendering, original objective HUD and scoreboard, complete end-of-match handling and networking. The diagnostic host still stages AI and rank requests. DefaultGame::gameOver and mission selection are offline boundaries.
+
+The two exterior stands on each of Dangerous Crossing and Archipelago now use mission transforms and the supplied ExteriorFlagStand model. The four release maps built their scene geometry. Dangerous Crossing also ran outside the sandbox without reporting startup errors until the brief test was stopped. The viewer window was unavailable to the inspection tool.
+
+Formatting, strict Clippy, native syntax, 209 portable and 118 installer tests, release build and diff checks passed.

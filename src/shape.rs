@@ -920,11 +920,24 @@ impl Inventory {
         self.append_variant(mesh, shapes, Variant::Standard)
             .map(drop)
     }
+    pub(crate) fn append_flag(&self, mesh: &mut Mesh, shape: &Shape, skin: &str) -> io::Result<()> {
+        self.append_skinned(mesh, [shape], Variant::Standard, Some(skin))
+            .map(drop)
+    }
     fn append_variant<'a>(
         &self,
         mesh: &mut Mesh,
         shapes: impl IntoIterator<Item = &'a Shape>,
         variant: Variant,
+    ) -> io::Result<Vec<deploy::Track>> {
+        self.append_skinned(mesh, shapes, variant, None)
+    }
+    fn append_skinned<'a>(
+        &self,
+        mesh: &mut Mesh,
+        shapes: impl IntoIterator<Item = &'a Shape>,
+        variant: Variant,
+        skin: Option<&str>,
     ) -> io::Result<Vec<deploy::Track>> {
         let mut tracks = Vec::new();
         let mut next = 0;
@@ -939,6 +952,13 @@ impl Inventory {
                     .ok_or_else(|| invalid(&format!("missing {path}")))?;
                 let mut model = Model::decode_mesh(data, false, None, variant)
                     .map_err(|e| invalid(&format!("{path}: {e}")))?;
+                if let Some(skin) = skin {
+                    for name in &mut model.names {
+                        if let Some(suffix) = name.strip_prefix("skins/base.") {
+                            *name = format!("skins/{skin}.{suffix}");
+                        }
+                    }
+                }
                 repair_normals(&mut model.vertices)?;
                 models.insert(path.clone(), model);
             }
