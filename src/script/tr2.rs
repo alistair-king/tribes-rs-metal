@@ -24,6 +24,7 @@ fn files(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
                     | "scripts/tr2items.cs"
                     | "scripts/tr2game.cs"
                     | "scripts/tr2roles.cs"
+                    | "scripts/tr2physics.cs"
                     | "scripts/hud.cs"
             )
         {
@@ -35,6 +36,7 @@ fn files(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
 }
 fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
+    defs.visit("scripts/tr2physics.cs", files)?;
     defs.visit("scripts/tr2items.cs", files)?;
     for path in ["scripts/defaultgame.cs", "scripts/tr2packages.cs"] {
         let text: String = files
@@ -125,7 +127,8 @@ pub fn exercise_with_throw(path: &Path) -> Result<(Vec<Shot>, ThrowReport), Stri
 fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
     let mut report = Vec::new();
     let (mut gold, mut fields) = spawn::run(defs, 1, 5000, None)?;
-    spawn::issue_role(defs, &mut gold, &mut fields, "Goalie")?;
+    let roles = spawn::Roles::read(defs, &mut gold, &mut fields, 1)?;
+    roles.update(&mut gold, &mut fields, V::default(), 5000)?;
     let (silver, _) = spawn::run(defs, 2, 5000, None)?;
     for (image, kind) in [
         ("TR2DiscImage", "LinearProjectile"),

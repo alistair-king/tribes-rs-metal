@@ -1554,3 +1554,11 @@ The isolated TR2 loader now compiles the role and inventory HUD assignment table
 The installer test checks the team laser, remembered ammo, spawn time and role transitions. Switching a goalie holding the mortar to defense restored the disc and removed the mortar. Offense also removed the lance. Changing the goalie role table in memory changed the mortar allocation from 99 to 94. Next run updateRoles against simulated positions and TR2Physics armour.
 
 Formatting, strict Clippy, Objective-C syntax, 200 portable and 101 installer tests, check-tr2, release build and diff check passed.
+
+## TR2 role selection
+
+The role host loads male and female PlayerData from TR2Physics and executes resetPlayerRoles, initRole, releaseRole, updateRoles and trySetRole. It commits the staged field and inventory changes together. The offline diagnostic places one male player at the origin of a goal-relative coordinate system to obtain the goalie weapons. The starting light suit is still a fixture. Mission goals and match scheduling are pending.
+
+The original callback kept the role unchanged at 400 ms after a simulated contact and allowed the switch at 401 ms. The player was a goalie at 70 m, defense at 71 and 350 m, and offense at 351 m. It preserved 25 percent damage and 50 percent energy across suit changes. A full goalie slot gave defense instead. Reducing the goalie radius in the supplied script to 60 m changed the outcome at 70 m. Next bind player creation and spawn protection.
+
+Formatting, strict Clippy, Objective-C syntax, 200 portable and 102 installer tests, release build and diff check passed.

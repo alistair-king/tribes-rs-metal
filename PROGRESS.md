@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-TR2 spawn equipment after 2fc0c0c. The latest build passed 200 portable and 101 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+TR2 role changes after 5f8ebf4. The latest build passed 200 portable and 102 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -36,7 +36,8 @@ TR2 spawn equipment after 2fc0c0c. The latest build passed 200 portable and 101 
 - Completed — practice team assignment, base shocklance friendly hit and ELF recharge tests.
 - Completed — TR2 ally and enemy lance contacts, early return energy, hand throw and fuse scheduling in isolation.
 - Completed — TR2Game::playerSpawned, equip, role item changes and remembered ammo.
-- Next — execute automatic distance-based role selection and armour changes.
+- Completed — automatic single-client TR2 role selection, zone boundaries, team capacity and armour changes.
+- Next — TR2Game::createPlayer, team ranking, spawn state and protection expiry.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, live grenade detonation and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.
