@@ -49,10 +49,15 @@ fn files(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         .filter(|(name, bytes)| selected(name) || name.ends_with(".mis") && is_mission(bytes))
         .collect())
 }
+pub(crate) struct Preview {
+    pub eye: [f32; 3],
+    pub yaw: f32,
+    pub fixtures: Vec<crate::Shape>,
+}
 pub(crate) fn preview(
     files: &BTreeMap<String, Vec<u8>>,
     mission: &[u8],
-) -> Result<([f32; 3], f32), String> {
+) -> Result<Preview, String> {
     let defs = load(files)?;
     let (host, _) = spawn::run(
         &defs,
@@ -64,7 +69,11 @@ pub(crate) fn preview(
         Some(mission::Scene::read(mission, 1)?),
     )?;
     let V(x, y, z) = host.position;
-    Ok(([x, y, z + crate::movement::EYE], host.yaw))
+    Ok(Preview {
+        eye: [x, y, z + crate::movement::EYE],
+        yaw: host.yaw,
+        fixtures: mission::fixtures(&defs, mission)?,
+    })
 }
 fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;

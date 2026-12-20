@@ -1588,3 +1588,11 @@ ImageIO decodes the supplied 512-square 24-bit BMP faces. Four missions referenc
 All eight debug viewer launches completed resource setup and reached Metal initialization. No display GPU was available in the sandbox. Installer coverage checks team markers and scene assets. Next add the TR2 StaticShape models from tr2items.cs.
 
 Formatting, strict Clippy, native syntax, 202 portable tests, 105 installer tests, release build and diff checks passed.
+
+## TR2 static models
+
+Mission StaticShape objects now resolve shapeFile from the active TR2 definitions. The viewer appends these instances to the structure mesh before building simulation collision. All eight maps had two goal panels and retained the authored count of static objects. The supplied goal panel contains zero vertex normals. Rigid geometry now derives those missing normals from triangle winding while preserving existing smoothing.
+
+This uses visible geometry for collision. Goal scoring, launcher triggers, exact translucent materials and comparison with original gameplay are pending. The next interpreter work is signed 32-bit masks for missionLoadDone and its sensor calls.
+
+Formatting, strict Clippy, Objective-C syntax, 203 portable tests, 105 installer tests, release build and diff checks passed.

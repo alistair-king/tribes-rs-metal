@@ -52,7 +52,7 @@ fn item<T>(slice: &[T], index: usize) -> io::Result<&T> {
 pub struct Shape {
     pub file: String,
     pub position: V,
-    scale: V,
+    pub(crate) scale: V,
     pub(crate) rotation: [f32; 4],
 }
 
@@ -370,6 +370,23 @@ struct Vertex {
     uv: [f32; 2],
     layer: usize,
     node: usize,
+}
+// Some rigid DTS meshes (including the TR2 goal panel) contain zero normals.
+// DTS uses clockwise faces. Keep authored smoothing on the other vertices.
+fn repair_normals(vertices: &mut [Vertex]) -> io::Result<()> {
+    for face in vertices.as_chunks_mut::<3>().0 {
+        if face.iter().any(|v| v.normal == [0.; 3]) {
+            let [a, b, c] = face.map(|v| v.position);
+            let edge = |p: V| std::array::from_fn(|i| p[i] - a[i]);
+            let normal = unit(cross(edge(c), edge(b)))?;
+            for v in face {
+                if v.normal == [0.; 3] {
+                    v.normal = normal;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 // Armour and opaque weapon surfaces use the PNG alpha as auxiliary data.
 // Preserve colour even at zero alpha. Sprites still use premultiplied tiles.
@@ -908,8 +925,9 @@ impl Inventory {
                     .resources
                     .get(&path)
                     .ok_or_else(|| invalid(&format!("missing {path}")))?;
-                let model = Model::decode_mesh(data, false, None, variant)
+                let mut model = Model::decode_mesh(data, false, None, variant)
                     .map_err(|e| invalid(&format!("{path}: {e}")))?;
+                repair_normals(&mut model.vertices)?;
                 models.insert(path.clone(), model);
             }
             let model = &models[&path];
@@ -1899,6 +1917,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn missing_normals_preserve_authored_smoothing() {
+        let mut face = [[0., 0., 0.], [0., 1., 0.], [1., 0., 0.]].map(|position| Vertex {
+            position,
+            normal: [0.; 3],
+            uv: [0.; 2],
+            stage: 0,
+            loader_base: 0,
+            layer: 0,
+            node: 0,
+        });
+        face[0].normal = [0.6, 0., 0.8];
+        repair_normals(&mut face).unwrap();
+        assert_eq!(
+            face.map(|v| v.normal),
+            [[0.6, 0., 0.8], [0., 0., 1.], [0., 0., 1.]]
+        );
+    }
     #[test]
     fn pad_and_station_have_independent_transforms() {
         let (shapes, _) = Shape::parse(

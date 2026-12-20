@@ -728,7 +728,7 @@ fn main() -> io::Result<()> {
             .shapes
             .iter()
             .partition(|s| s.file.starts_with("vehicle_pad"));
-        inv.append_shapes(&mut mesh, pads)?;
+        inv.append_shapes(&mut mesh, pads.into_iter().chain(&t.fixtures))?;
         inv.append_generators(&mut mesh, &t, &settings)?;
         inv.append_stations(&mut mesh, &t, &settings)?;
         let structures = mesh.vertices.len();
@@ -818,7 +818,7 @@ fn main() -> io::Result<()> {
         println!(
             "{} interiors, {} static shapes, {} triangles, {} textures",
             t.instances.len(),
-            t.shapes.len(),
+            t.shapes.len() + t.fixtures.len(),
             mesh.vertices.len() / 3,
             mesh.names.len()
         );

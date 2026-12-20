@@ -37,6 +37,36 @@ fn field<'a>(t: &'a [&'a str], name: &str) -> Result<&'a str, String> {
         .map(|w| w[2].trim_matches('"'))
         .ok_or_else(|| format!("missing marker {name}"))
 }
+pub(super) fn fixtures(defs: &Definitions, mission: &[u8]) -> Result<Vec<crate::Shape>, String> {
+    let source = String::from_utf8_lossy(mission);
+    let tokens = lex(&source)?;
+    let mut shapes = Vec::new();
+    for (i, w) in tokens.windows(3).enumerate() {
+        if w[0] != "new" || !w[1].eq_ignore_ascii_case("StaticShape") || w[2] != "(" {
+            continue;
+        }
+        let t = &tokens[i + 3..];
+        let start = t
+            .iter()
+            .take(3)
+            .position(|s| *s == "{")
+            .ok_or("missing static shape body")?;
+        let t = &t[start..];
+        let t = &t[..body_end(t)?];
+        let name = field(t, "dataBlock")?;
+        let crate::script::Value::Text(file) = defs.survey.field(name, "shapeFile")? else {
+            return Err(format!("invalid {name}.shapeFile"));
+        };
+        shapes.push(crate::Shape {
+            file: file.to_ascii_lowercase(),
+            position: crate::interior::vector(field(t, "position")?).map_err(|e| e.to_string())?,
+            rotation: crate::shape::mission_rotation(field(t, "rotation")?)
+                .map_err(|e| e.to_string())?,
+            scale: crate::interior::vector(field(t, "scale")?).map_err(|e| e.to_string())?,
+        });
+    }
+    Ok(shapes)
+}
 impl Scene {
     fn add_group(&mut self, name: String) -> Result<u32, String> {
         let id = FIRST + self.groups.len() as u32;
@@ -319,6 +349,23 @@ fn tr2_viewer_assets_and_camera() {
         assert_eq!(sky.pixels.len(), sky.paths.len() * 512 * 512 * 4);
         inv.tiles(&t.materials).unwrap();
         let mut mesh = inv.interiors(&t.instances).unwrap();
+        assert_eq!(
+            t.fixtures
+                .iter()
+                .filter(|s| s.file == "goal_panel.dts")
+                .count(),
+            2,
+            "{name}"
+        );
+        inv.append_shapes(&mut mesh, &t.fixtures)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(mesh.vertices.iter().flatten().all(|x| x.is_finite()));
+        assert_eq!(
+            t.fixtures.len(),
+            String::from_utf8_lossy(bytes)
+                .matches("new StaticShape(")
+                .count()
+        );
         inv.append_shapes(&mut mesh, &t.shapes).unwrap();
         maps += 1;
     }

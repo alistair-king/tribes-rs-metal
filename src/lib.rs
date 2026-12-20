@@ -338,9 +338,13 @@ impl Inventory {
             landmarks.push([x, y, z, 4.]);
         }
         // Map-specific overlooks also give P a dry surface for placement.
+        let mut fixtures = Vec::new();
         let (start_eye, start_yaw) = match file.as_str() {
             _ if script::tr2::is_mission(mission) => {
-                script::tr2::preview(&self.resources, mission).map_err(|e| invalid(&e))?
+                let preview =
+                    script::tr2::preview(&self.resources, mission).map_err(|e| invalid(&e))?;
+                fixtures = preview.fixtures;
+                (preview.eye, preview.yaw)
             }
             // Look along the southeast bridge towards the central ridge.
             "dangerouscrossing_nef.ter" => ([246., -261., 131.], -57.135_f32.to_radians()),
@@ -370,6 +374,7 @@ impl Inventory {
             generators,
             instances,
             shapes,
+            fixtures,
             holes,
         })
     }
@@ -388,6 +393,7 @@ pub struct Terrain {
     // XYZ in mission coordinates, then the label index used by the native overlay.
     pub holes: Vec<u8>,
     pub shapes: Vec<Shape>,
+    pub fixtures: Vec<Shape>,
     /// XYZ and the bit mask of generators in the same mission group.
     pub generators: Vec<[f32; 4]>,
     pub stations: Vec<Shape>,

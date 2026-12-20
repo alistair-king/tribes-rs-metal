@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-TR2 offline terrain previews after cc93973. The latest build passed 202 portable and 105 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+TR2 scripted scene geometry after 0b45180. The latest build passed 203 portable and 105 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -40,7 +40,8 @@ TR2 offline terrain previews after cc93973. The latest build passed 202 portable
 - Completed — TR2Game::createPlayer, single-player ranking, spawn state, sensor group, timed protection and numeric transform comparisons.
 - Completed — original TR2 marker selection, team setup, control and knockdown spawns across eight missions.
 - Completed — TR2 offline terrain previews with script-selected team-one camera transforms.
-- Next — resolve TR2 goals, poles, billboards and launchers from mission datablocks. Then integrate match roles using actual goal positions and handle multiple liquid blocks.
+- Completed — TR2 goals, poles, billboards and launchers resolved from mission datablocks.
+- Next — support the shift and complement operators used in missionLoadDone. Connect goal positions to match roles and handle multiple liquid blocks.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, live grenade detonation and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.
