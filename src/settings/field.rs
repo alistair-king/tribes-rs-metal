@@ -1,25 +1,24 @@
 //! Script and model inputs for the walk-up deployable inventory station.
 use super::{Data, Definitions, Inventory, Value};
-use crate::station::after;
+use crate::station::trigger::Opening;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Field {
     pub file: String,
+    pub repair: bool,
     pub deploy_sound: String,
     pub sound: String,
+    #[cfg(test)]
     pub limit: usize,
-    pub spacing: f32,
+
     pub reach: f32,
+    pub flat_reach: f32,
     pub slope: f32,
     pub clearance: [f32; 2],
     pub allowed: [bool; 3],
     pub opening: f32,
     pub ready: f32,
-    pub lock: f32,
-    pub speed: f32,
-    pub half: f32,
-    pub front: [f32; 2],
-    pub vertical: [f32; 2],
+    pub trigger: Opening,
 }
 impl Field {
     pub fn read(defs: &Definitions, inv: &Inventory) -> Result<Self, String> {
@@ -27,7 +26,7 @@ impl Field {
         let image = Data(defs, item.text("image")?);
         let model = Data(defs, image.symbol("deployed")?);
         let file = model.text("shapeFile")?.to_lowercase();
-        if file.contains('/') || !file.ends_with(".dts") || model.flag("doesRepair")? != 1 {
+        if file.contains('/') || !file.ends_with(".dts") {
             return Err("invalid deployed inventory station".into());
         }
         let shape = inv
@@ -39,26 +38,12 @@ impl Field {
             Some(Value::Number(n)) if (1. ..=1000.).contains(n) => Ok(*n as f32),
             _ => Err(format!("invalid {name}")),
         };
+        global("$inventoryspaceradius")?;
         let limit = global("$teamdeployablemax[inventorydeployable]")?;
         if limit > 32. || limit.fract() != 0. {
             return Err("invalid station limit".into());
         }
-        let callback = "deployedstationinventory::onendsequence";
-        let bounds = after(defs, callback, &["polyhedron", "="])?.trim_matches('"');
-        let [x, y, z, w, a, b, c, d, e, f, g, h] =
-            crate::interior::vector(bounds).map_err(|e| e.to_string())?;
-        if 2. * x != -w || w <= 0. || d >= 0. || h <= 0. || [a, b, c, e, f, g] != [0.; 6] {
-            return Err("unsupported field trigger".into());
-        }
-        let number = |name, prefix: &[&str]| {
-            after(defs, name, prefix)?
-                .parse::<f32>()
-                .ok()
-                .filter(|v| v.is_finite() && *v > 0.)
-                .ok_or_else(|| format!("invalid {name} parameter"))
-        };
-        let shift = number(callback, &["vectorScale", "(", "%yrot", ",", "-"])?;
-        let position = "deployedstationinventory::setplayersposition";
+        let ready = duration(b"Activate")?;
         let sound = |name: &str| -> Result<String, String> {
             let path = Data(defs, name.trim_matches('"'))
                 .text("filename")?
@@ -74,20 +59,20 @@ impl Field {
                 .map(|n| n == 1)
         };
         let reach = image.positive("maxDeployDis")?;
-        if reach != image.positive("flatMaxDeployDis")? {
-            return Err("unsupported field station reach".into());
-        }
+        crate::station::callback::Entry::load(defs, "DeployedStationInventory", ready)?;
         Ok(Self {
             file,
+            repair: model.flag("doesRepair")? != 0,
             deploy_sound: sound(image.symbol("deploySound")?)?,
-            sound: sound(after(
+            sound: sound(&crate::station::callback::sound(
                 defs,
-                "deployedstationinventory::getsound",
-                &["if", "(", "%forward", ")", "return"],
+                "DeployedStationInventory",
             )?)?,
+            #[cfg(test)]
             limit: limit as usize,
-            spacing: global("$inventoryspaceradius")?,
+
             reach,
+            flat_reach: image.positive("flatMaxDeployDis")?,
             slope: image.number("maxDepSlope", 0., 90.)? as f32,
             clearance: [
                 image.positive("flatMinDeployDis")?,
@@ -99,12 +84,8 @@ impl Field {
                 allowed("HeavyMaleHumanArmor")?,
             ],
             opening: duration(b"Deploy")?,
-            ready: duration(b"Activate")?,
-            lock: number(position, &["%colObj", ".", "schedule", "("])? / 1000.,
-            speed: number(position, &["VectorLen", "(", "%vel", ")", "<"])?,
-            half: -x,
-            front: [y + d - shift, y - shift],
-            vertical: [z, z + h],
+            ready,
+            trigger: Opening::load(defs, image.symbol("deployed")?)?,
         })
     }
 }

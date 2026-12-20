@@ -611,3 +611,720 @@ InventoryDeployableImage and server globals supply the placement distances, 30 d
 Flatness, placement clearance, trigger overlap and light timing remain provisional. Service leaves facing under mouse control. No solid station hull or damage yet. Next add station collision, shielding, damage, repair and destruction. Live sound and server behaviour remain unverified.
 
 Passed formatting, strict Clippy, native syntax, 119 portable tests, 42 local installer tests, release build and diff check. Muted Metal previews on Raindance showed unfolding, active lights and walk-up resupply in first and third person. Tests covered failed placement, spacing, base outages, reuse, repair and cross-armour orders.
+
+### Interpreter priority — 19 December 2026
+
+Gameplay checkpoint 05b9f9b is on origin/main. Alistair paused new gameplay features to prioritise completing the Rust TorqueScript interpreter. Use existing behaviours to exercise language support. For each migration, test that changing the original script in memory changes the outcome without recompiling the host. Keep the supplied installer unchanged.
+
+The ordered loader retains all top-level function bodies from its 28 selected scripts. Program links a requested entry and its directly named script helpers. It skips packages and refuses ambiguous implementations. src/script/runtime.rs provides shared expression and statement execution, local call frames, object fields, scalar globals, single indices, conditionals, bounded for and while loops, break, continue, return and explicit native bindings. Limits include 8,192 execution steps per invocation, 12 call frames and 64 nested evaluations. Global writes last for the supplied execution state. The game does not yet share a single persistent script world.
+
+- Weapon firing and shield hits use the shared interpreter at runtime. Energy mount and unmount run against a temporary player when preparing each kit. Both station types execute getSound at load and setPlayersPosition on trigger entry. Rust still detects overlap, supplies transform and velocity operations, settles the player against geometry and handles the movement release timer. Camera orientation stays with the viewer. The timer binding accepts only the supported movement release.
+- The original station test rewrites the speed condition to call a new script helper and replaces the release delay with arithmetic in memory. One executable accepts speed 12 with the stock callback, rejects it with the modified one and gives speed 10 a 425 ms lock in place of 1,600 ms.
+- Run `cargo run --release --example scripts` for syntax counts or append `-- --unsupported` for the first parser error per unsupported body. The survey counts declarations including inactive packages and overrides. Acceptance increased from 1,463 to 2,432 of 3,993 bodies. This measures parsing only. It does not establish execution, native coverage or parity.
+
+Next prioritise chained calls and field access, persistent object identity and namespace dispatch including Parent::, then a simulation-time event queue for schedule and cancel. Use the existing station service callbacks and buyDeployableFavorites to drive those changes. Remaining gaps include multidimensional indices, operators and switch, string and numeric conversion semantics, dynamic exec, packages and native APIs. Current station purchases, deployment, sensing and several other rules still have Rust implementations. No new gameplay work is planned during this migration.
+
+Passed formatting, strict Clippy, native syntax, 125 portable tests, 43 installer tests, release build, script survey and diff check. A muted Raindance Metal preview acquired the pack at a base and reached the resupplied state at a deployed station. Server behaviour and exact TorqueScript engine parity remain unverified.
+
+### Moving gameplay and HUD decisions into TorqueScript — 19 December 2026
+
+The shared interpreter now handles chained calls and field reads, comma-separated indices, assignments inside conditions, ternaries, numeric switch and switch$, escape sequences, tagged message arguments, named constructors, tab fields and selected vector functions. Additional callback modules come from inventory.cs, item.cs, inventoryhud.cs and hud.cs without running their startup commands. The syntax survey accepts 3,684 of 3,993 function declarations across 290 scripts. This includes inactive packages. Parsing does not imply that the required engine calls or semantics are available.
+
+- Stock favourites run InventoryScreen::onTabSelect and loadFavorite against a temporary host without the GUI object. The local setClientFav request identifies an existing favourite. Rust still builds client indices and validates the available loadout subset. Base and field exchanges run buyFavorites and buyDeployableFavorites on a staged player. Script helpers include getDamagePercent, invAmmoPackPass, Player::maxInventory and ShapeBase::maxInventory. The original client labels and inventory ban declarations supply lookup tables. Offline assumptions include a two-team CTF context, no remote clients and no cheats. Only supported weapons and packs reach combat. Practice, the extra motion kit and repair overrides are sandbox facilities.
+- Sensor charge transfer runs onInventory, onThrow and onPickup. testMaxDeployed and testSlopeTooGreat run for sensors and field stations. Sensor placement also runs ShapeBaseImageData::onDeploy, addToDeployGroup and motion sensor initial rotation. onDestroyed schedules deletion. Rust still supplies the raycasts, clearance, detection, damage, physical animation, group and team state, and the limited timer and parent bindings. Team counts reflect offline objects. AI, network messages, general Parent:: dispatch and the complete placement validation chain remain outstanding.
+- Cloak and jammer activation and deactivation run through the original callbacks. The offline canCloak binding assumes a clear field. Energy drain, cloak damage reveal, timer bookkeeping, forced cleanup and detection still involve native rules. Client HUD commands select the pack bitmaps and the four weapon reticles at load. The sensor text callback controls displayed charges. Layout, menu widgets and most HUD rendering remain temporary native code.
+- The installer test edited_stock_scripts_control_orders_equipment_and_hud mutates copies of the original scripts to verify selection, ammo quantity, deployable ban, sensor costs and delay, both toggles, reticles, icons and displayed count in one executable. Original files stay unchanged. Muted Raindance Metal runs verified station service, pulse placement and detection, cloaking and firing reveal, and jammer activation.
+
+Next connect serverCmdSetClientFav and checkInventory to persistent client fields, replace the temporary menu with the original GUI controls incrementally, and extend object dispatch and scheduling to remove the remaining special cases. Continue interpreter work before adding gameplay features.
+
+Passed cargo fmt --check, strict Clippy, native syntax, 126 portable tests, 44 local installer tests, release build, script survey and git diff --check. Audible playback, multiplayer and complete original GUI behaviour remain unverified.
+
+### Script validation of inventory favourites — 19 December 2026
+
+Stock selections run createInvBanCount on a fresh offline client and then serverCmdSetClientFav, checkInventory, getArmorDatablock and InventoryScreen::updateHud. The client retains the script's indices, favourites, counts and HUD choices between stock selections. Active and queued snapshots survive reset separately. The base and deployable purchase callbacks receive a private copy of the validated fields. The first usable weapon follows the validated slot order. The temporary Practice and Motion Sensor kits bypass the favourite scripts, and the repair shortcut still overrides the validated pack on the purchase copy.
+
+The host reads literal inventory arrays and armour slot limits from the supplied data. It assumes CTF and a male human player. SetLineHud and RemoveLineHud update a list of choices including the pack overflow. The temporary menu does not render those controls yet. The interpreter accepts numeric tab fields and supports strlen and getSubStr with character offsets. Exact encoding behaviour outside the stock lists is unverified.
+
+The edited installer test changes checkInventory in memory to drop the Chaingun from one Assault kit. It checks the empty HUD slot, ammunition, weapon availability and removal of stale rows on switching to Scout. The four-map station test exercises queued orders across resets. Next extend interpreter scheduling and cancellation for equipment and station callbacks. Keep gameplay additions paused.
+
+Passed formatting, strict Clippy, native syntax, 127 portable tests, 44 local installer tests, release build, script survey and diff check. The muted Raindance Metal preview acquired and deployed an inventory pack and reached station service. Multiplayer and original GUI rendering remain unverified.
+
+### Scheduled native calls and cloak damage — 19 December 2026
+
+src/script/events.rs provides bounded, owner-local simulation queues for setMoveState, delete and setCloaked. The host stages scheduled actions until the callback succeeds. Queues advance in whole simulation milliseconds and preserve insertion order at equal deadlines. Event IDs are local to a queue, with up to 128 pending actions and integer delays from 1 to 60000 ms. This is a subset of Torque scheduling. Global schedule, arbitrary delayed script dispatch, shared world IDs and exact original tick timing remain open.
+
+- Station entry uses the scheduled movement changes. The installer test changes the script to queue multiple releases and cancel the earliest one. Sensor destruction stages deletion per sensor and uses the actual deadline for fading. The previously validated onDestroyed delay is still the fallback for a failed sensor callback.
+- The firing callback carries its reCloak handle into the pack callback. The original Cancel now removes the event. Death, resupply, station entry and dropping the pack discard pending recloak state.
+- The final surviving-hit branch of Armor::damageObject now runs with the applied amount, cloak state and station occupancy. Rust still resolves damage, death and the choice of branch. Pain audio is unbound and playPain is ignored here. In-memory edits change the conditional to use multiplication and an inclusive comparison, and the delay to an expression yielding 175 ms. Tests also check the station exemption and cancellation after a shot.
+
+Next extend object method dispatch and Parent:: handling so the damage and deployable callbacks can run more of their original call chains. Keep new gameplay features paused.
+
+Passed cargo fmt --check, strict Clippy, native syntax, 128 portable tests, 44 installer tests, release build, script survey and git diff --check. Muted Raindance Metal previews verified cloak activation, firing reveal and deployed station service. Multiplayer and audible playback remain unverified.
+
+### Datablock dispatch and field deployment — 19 December 2026
+
+Program::datablock links one concrete receiver per entry point. It checks the datablock name, className, native class and, for StaticShapeData, ShapeBaseData. A method call on that receiver starts at its most specific namespace and passes the object as argument zero. Parent:: starts after the calling function's namespace and uses the explicit argument list. Direct, nested and chained calls share object fields, call depth and instruction budget. This remains a partial class hierarchy. Other receivers still use native bindings. Package overlays and arbitrary live object dispatch are outstanding.
+
+- The mortar executes its actual wrapper, including Parent::onFire. A registered projectile survives the wrapper falling through. The AI notification has no offline listener. Sensor destruction dispatches to the supplied ShapeBaseData parent, whose stock body is empty.
+- The inventory pack and both sensor images run the original onDeploy and getInitialRotation methods. The motion image overrides the base rotation. The other two use the player's yaw through rotFromTransform. The pulse mounting axis now follows the script's upright rotation on slopes. Position in the player transform remains a placeholder for this rotation-only call. Shape energy recharge is accepted but not simulated.
+- InventoryDeployableImage::testInventoryTooClose uses a radius search over offline station centres, all on the same team. Rust still handles raycasts, clearance, other obstruction checks, trigger geometry and animation. Next move more placement validation and station lifecycle calls to the interpreter and extend dispatch to multiple live receivers.
+
+Synthetic tests cover inherited calls across three namespaces, dynamic method lookup from a parent, chained receivers, missing parents and bounded recursion. In-memory installer edits change a mortar wrapper's ammo consumption, add a parent deletion event, override pulse placement and halve the station spacing radius. The supplied scripts remain untouched.
+
+Passed formatting, strict Clippy, native syntax, 129 portable tests, 44 installer tests, release build, script survey and git diff --check. Muted Raindance Metal runs verified pulse placement, charge use and detection, plus deployed station placement and service. Slope appearance, audible playback and multiplayer remain unverified.
+
+### Placement decisions and deployed station opening — 19 December 2026
+
+The stock field station, motion sensor and pulse sensor now enter ShapeBaseImageData::testInvalidDeployConditions on a deployment request. The script calls searchView and the placement tests, selects the failure reason and runs attemptDeploy and Deployables::displayErrorMsg. Its successful branch calls onDeploy in the same transaction. A failed attempt commits no pack, charge or object changes. The existing temporary HUD maps script outcomes to the offline error categories. There is no continuous red/green placement preview.
+
+Rust supplies masked raycasts, radius queries and a provisional checkDeployPos. The offline queries cover terrain and interiors, the player, deployed sensors and stations, and the existing combat sweep. They approximate shape extents and station headroom. Vehicle, turret, force field and dropped-item searches are incomplete. The native storage cap is still 32 per group. A test-only synthetic motion pack fixture runs without installer scripts.
+
+When a placed inventory station finishes the Deploy sequence, DeployedStationInventory::onEndSequence runs through Station, StaticShapeData and ShapeBaseData. The callback sets self power and creates, registers, positions and attaches the trigger. The simulation uses the resulting oriented box. The stock transform assumes upright station placement. Opening time still comes from the model. Station activation, energy adjustment and repair remain partly native.
+
+The interpreter now supports bitwise OR, VectorOrthoBasis, VectorScale, VectorAdd and numeric text in mFloor. Script calls accept omitted trailing parameters and excess arguments as required by the supplied methods. Native entry calls still check argument count. In-memory installer edits move a rotated station trigger using arithmetic, change spacing and exercise sensor overrides through the complete placement chain. Next migrate stationReady and the activate sequence, including purchase, repair and delayed effect requests.
+
+Passed cargo fmt --check, strict Clippy, native syntax, 131 portable and 44 installer tests, release build, script survey and git diff --check. Syntax coverage rose to 3712 of 3993 function bodies. Muted Raindance Metal checks passed pulse deployment and detection. The previous field preview pitch of -0.65 radians was rejected as obstructed and -0.48 was out of reach. Both retained the pack. At -0.55 it deployed, opened and reached service status 4. The new radius search includes player width for stations as it does for sensors. Exact clearance parity, audio and multiplayer remain unverified.
+
+### Inventory station service callbacks — 19 December 2026
+
+Fixed and deployed stations now run stationTriggered, onEndSequence and stationReady with shared fields for one visit. Normal departure runs stationFinished, endRepairing and stationTriggered(false). The script requests the activation thread and sound, chooses buyFavorites or buyDeployableFavorites and sets the repair rate. Combat stages the existing purchase interpreter's receipt so subsequent statements see the new armour, damage and energy capacity. An error before completion leaves combat inventory, health and energy unchanged. The fixed station's mFloor expression replaces the former Rust adjustment on armour changes.
+
+The station queue handles temporary concealment, the arm sweep and beginPersonalInvEffect separately. The latter constructs the personal effect both in a load-time resource probe and at the scheduled time. Station concealment affects visibility and sensor detection independently of cloak-pack state. Leaving or losing power discards outstanding station actions. Rust still handles trigger overlap, power gating, animation clocks and continuous repair integration. One offline player and a single active visit are assumed. Full stationTrigger entry/leave rules, additional teams, weapon remounting and general object-bound scheduling remain open.
+
+The edited_station_callbacks_stage_purchases_and_schedule_independent_effects installer test changes the station energy formula, repair rate and three delays in memory. It also forces an error after a purchase request to verify rollback. Next move the remaining fixed-station trigger creation and trigger entry/leave decisions into script execution.
+
+Passed formatting, strict Clippy, native syntax, 131 portable tests, 45 local installer tests, release build, script survey and diff check. Four muted Raindance Metal runs sampled fixed-station concealment for 31 frames at 16 ms and up to 372 effect vertices. Fixed and deployed stations both reached service status 4. Audible timing and multiplayer remain unverified.
+
+### Scripted station triggers — 19 December 2026
+
+StationInventory::onAdd and its parents create and attach the fixed trigger in station-local space. The loader selects GameBaseData and ShapeBaseData setup and DefaultGame::stationOnEnterTrigger without starting a server. Both station types run stationTrigger::onEnterTrigger and onLeaveTrigger with dispatch to the concrete station datablock. The callbacks check power, place the player, start and finish service, unmount the weapon and choose a weapon on exit. Firing is blocked while unmounted.
+
+Rust detects overlap and power changes, advances animation and applies selection through the weapon state machine. The offline host assumes a single friendly team and an undamaged station. Client HUD commands and messages are ignored. Target registration and station energy recharge are placeholders. Next extend receiver dispatch to allow the game-mode callback to share the trigger's object fields and execution budget. It currently runs separately and the default permission callback simply returns true.
+
+In-memory installer tests changed the fixed trigger width and bypassed the power condition. They verified chaingun restoration and the slot-zero fallback after removing it from the kit. The walk-on test holds fire through movement unlock. Passed formatting, strict Clippy, native syntax, 131 portable and 45 installer tests, release build, diff check and script survey (3,712 of 3,993 bodies parsed, syntax only). Rechecked station tests after extending assertions. A muted Raindance Metal run reached status 4 for both types, with 31 concealed frames at 16 ms and 372 peak effect vertices. Audible timing, visual weapon transitions and multiplayer are unverified.
+
+### Shared named receivers and game-mode permissions — 19 December 2026
+
+Program::bound_callback can bind named objects alongside a datablock. Method lookup uses the receiver ID and lexical Parent:: calls retain the originating namespace. The station trigger now invokes Game.stationOnEnterTrigger through the same interpreter context, with the same fields, globals, native bindings, depth and instruction budget. Removed the separate game-mode interpreter invocation. Game is bound to DefaultGame for the offline range. Its fields live for the visit. A persistent game world and mode-specific inheritance remain open.
+
+An in-memory edit to the supplied DefaultGame permission function reads the trigger's inStation write, queries live station power, tests the player team mask, stores the visitor and changes notDeployed. Both station kinds honour the change. Synthetic tests cover same-name methods on different receivers, object aliases, lexical parents and two calls that exceed the combined budget.
+
+Added hexadecimal literals and bitwise AND. The interpreter assumes signed 32-bit masks, with AND binding tighter than OR and equality tighter than either. The f32 value representation rejects hexadecimal literals and bitwise results it cannot represent exactly. Original engine numeric and precedence parity remain unverified.
+
+Passed formatting, strict Clippy, native syntax, 133 portable tests, 45 installer tests, release build and diff check. The survey accepts 3,779 of 3,993 function bodies for syntax, up 67. Muted Raindance Metal verification reached status 4 for both stations with 31 concealed frames at 16 ms and 372 peak effect vertices. Multiplayer remains unverified. Next support postfix updates inside expressions, including the original inventory HUD's addQuickPackFavorite call to getField with %i++.
+
+### Expression updates and interior alarms — 19 December 2026
+
+The interpreter now handles ++ and -- inside expressions, right-associative assignments, compound updates and writes through indexed receivers or method results. Receivers and subscripts are evaluated once. The expression yields the updated value. Evidence includes scripts/inventoryHud.cs reading the type at %i and the following equipment at %i++, scripts/aiChat.cs starting a table at -1 and scripts/controlDefaults.cs comparing updated weapon indices with slot limits. This interpretation has not been checked against the original executable. Ambiguous negated assignments in server.cs remain unsupported.
+
+The new local quick-pack test runs the supplied addQuickPackFavorite and checkPackValidity with the inventory screen closed. A test host captures the outgoing favourite locally. It checks the armour and weapon survive a pack change, verifies a Scout restriction and changes the restriction in memory. This does not connect a new menu or execute live network commands.
+
+InteriorInstance::powerCheck now executes in the interpreter with setAlarmMode bound to a temporary interior. Fresh executions for zero through eight active sources populate the existing renderer lookup table. The stock callback only uses the count. Per-instance state and side effects across power changes are outside this model. A modified power.cs test calls a new helper with an incremented argument and changes the alarm mask from 1 to 3.
+
+Next investigate GameBase::isPowered and the SimGroup power count in scripts/power.cs. Station entry currently gets a native boolean from the offline source mask. Preserve the distinction between group power and a deployed station's selfPower field.
+
+Passed formatting, strict Clippy, native syntax, 136 portable tests, 46 installer tests, release build and diff check. The parser accepts 3,921 of 3,993 original function bodies for syntax, up 142. A muted Raindance Metal run reached status 4 on both station types with 31 concealed frames at 16 ms and 372 peak effect vertices. Alarm lighting was verified through the mode table and generator tests. Live lighting changes and multiplayer remain unverified.
+
+### Scripted station power — 19 December 2026
+
+Mission parsing preserves each station's ancestor path with the local generator bits and providesPower flag for each group. The power host exposes that path and its generators to SimGroup::powerInit. Instances reuse a linked method table while retaining separate field storage and receiver IDs. Generator::isPowering queries live disabled bits, including manual outages. GameBase::isPowered evaluates the count and selfPower for trigger entry. DeployedStationInventory now reaches GameBase::setSelfPowered and the static shape gainPower callback during deployment. The resulting selfPower field is carried into entry.
+
+Fixed pads cache the last outage snapshot. A changed mask reevaluates initialization for the relevant groups. This does not yet simulate a persistent mission tree receiving SimGroup::updatePowerCount notifications. Only the groups and generators needed for a station are enumerated. Generator power notifications have no additional audiovisual effects in this host. The existing simulation owns generator playback. Permanent supply comes from mission properties. A group without any sources can now differ from permanent supply even when both have zero generator bits.
+
+The Metal station indicators use a table of 256 outage states per fixed pad, generated with the same script evaluator at map load. Each relevant subset is evaluated once per pad. The shader indexes by station ID and the combined manual and disabled generator mask. This assumes a static mission hierarchy and the current eight-generator cap. Interior lighting retains its separate script-derived alarm table.
+
+In-memory edits to power.cs changed generator eligibility, permanent supply, the minimum source count and deployed self-power. The installer tests check all 256 masks on 30 stations across Raindance, Titan, Archipelago and Dangerous Crossing. Passed formatting, strict Clippy, native syntax, 136 portable tests, 47 installer tests, release build, script survey (3,921 of 3,993 bodies parsed) and diff check. A muted Raindance Metal preview checked the light buffer, cycled fixed station status 4 to 1 to 4 and reached status 4 on a deployed pad. Pixel brightness, audio and multiplayer remain unverified. Next connect generator transitions to persistent SimGroup::updatePowerCount and powerCheck notifications and compare against these snapshots.
+
+### Persistent generator and station notifications — 19 December 2026
+
+Fixed stations now share persistent SimGroup identities with their generators. The interpreter links multiple concrete datablocks, GameBase and SimGroup methods and the SimObject fallback in one scene callback. Power initialization runs once. Changes in the combined disabled and manual outage mask run Generator::onDisabled or onEnabled, incPowerCount or decPowerCount, SimGroup::updatePowerCount and child powerCheck callbacks. Generator destruction after disablement does not subtract another source. Group counts survive player placement and respawn. Simultaneous changes run in generator index order. A failed callback rolls back the batch.
+
+Station::onLosePowerDisabled receives the current visitor, inventory, weapon and repair state. It can end repair, uncloak the player, clear occupancy and remount a weapon. Player-mode Metal indicators use packed bits from the live setPoweredState calls. Free-camera outage preview retains the snapshot tables. The grid includes generator and station branches. Other mission objects, including interior alarm lights, still use their existing paths. Combat, sound and model playback still handle physical generator damage, energy depletion and audiovisual effects. Client key and HUD messages have no network transport.
+
+The persistent grid test compares service power and light bits with independently initialized snapshots for every outage mask on four maps. It checks occupied shutdown, repair cancellation and chaingun restoration. An edited power.cs subtracts two sources on disable and adds one on repair to distinguish persistent updates from fresh initialization. An injected error after dispatch checks rollback. Next bring InteriorInstance::powerCheck into the same notification tree and compare live alarm changes against the existing table.
+
+Passed formatting, strict Clippy, native syntax, 136 portable and 49 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). The Archipelago combat test checks the four affected station lights at generator disablement, partial reconstruction and repair. A muted Raindance Metal preview confirmed live light bits 15 to 0 to 15, service status 4 to 1 to 4 and deployed service status 4. Empty test worlds skip mission power initialization so standalone field stations continue working. Pixel brightness, audio timing and multiplayer remain unverified.
+
+### Persistent interior alarms — 19 December 2026
+
+Interior instances now retain their mission group and identity alongside generators and stations. SimObject::powerInit leaves an interior in its initial normal state. SimGroup::updatePowerCount dispatches InteriorInstance::powerCheck to each child. The setAlarmMode binding changes the interior's bit in the staged grid, with the same commit and rollback as the other power callbacks. The player renderer consumes these bits. Free-camera preview keeps the count-based lookup table. DIFs without a switched lightmap retain normal lighting. The material layer's integer part remains intact for collision and texture selection. Thirteen fractional bits store the instance index for powered surfaces, limiting this format to 8,192 interior instances.
+
+Tests compare the live alarm bits against the preview for all 256 masks on each of four maps and during generator damage and repair on Archipelago. An in-memory callback edit gives one of 35 interiors sharing a group an independent alarm decision. A failed notification leaves alarm bits unchanged. In a muted 640 by 400 Raindance Metal capture, normal lighting returned byte-for-byte after repair of a manual outage. The red alarm frame matched the preview byte-for-byte. Overriding only the live bits while leaving the outage mask clear reproduced that red frame.
+
+Passed formatting, strict Clippy, native syntax, 136 portable and 49 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). Networking and comparison with the original executable remain unverified. Next move generator state decisions in src/generator.rs to StaticShapeData::onDamage, preserving single-blast behaviour and the distinction between partial reconstruction and full power restoration.
+
+### Generator damage and repair — 19 December 2026
+
+GeneratorLarge now resolves onDamage through the datablock method chain to StaticShapeData::onDamage. Direct fire, splash and repair run the callback when hull damage changes. Shield absorption stays native. The callback sees the previous damage state and new damage level. Its state changes, level adjustments and secondary blast request commit together on success. Grid notifications continue to use the resulting disabled bits. Wreck visuals and sound follow destruction independently of the blast request.
+
+The interpreter can defer selected global calls to a host. The generator host accepts one pending RadiusExplosion per generator at its world-box centre with the original source and explosion damage type. Combat consumes it after projectile processing. Radius, damage and impulse come from the call. The existing blast path still evaluates the script's damage expression and uses native target selection, coverage and impulse handling. Next execute the full RadiusExplosion helper with container search and coverage bindings, checking the difference between box distance and centre distance for impulse.
+
+The Archipelago pair test exposed a lost HUD refresh on repeated hits to a wreck. Restored the refresh without repeating the blast. In-memory changes to staticShape.cs altered the equality boundary on hit and repair, suppressed the blast while retaining destruction, doubled the requested impulse and forced rollback on an unavailable method after the blast request.
+
+Passed formatting, strict Clippy, native syntax, 136 portable and 50 installer tests, release build, diff check and the script survey (3,921 of 3,993 bodies parsed). No desktop, original executable or network comparison in this pass.
+
+### Scripted generator blast search — 19 December 2026
+
+Generator secondary blasts now execute RadiusExplosion from projectiles.cs in src/combat/radius.rs, including both target loops, the damage formula, the coverage check, Armor::shouldApplyImpulse and GameBaseData::shouldApplyImpulse. The interpreter supports VectorSub and dispatching selected methods to the host. The host stages damageObject and applyImpulse until RadiusExplosion returns successfully. Failure discards those effects. Generator destruction has already committed at that point.
+
+The offline container includes the player, live practice targets and intact deployed sensors. Sensor distances use the oriented hull. The direction of player knockback uses the centre, while the script uses distance to the nearest point on the box for its magnitude. A box edge five units away in a ten-unit radius receives 50 of a 100-unit impulse. The native coverage estimate still casts one ray to the centre. Terrain and interior masks now filter it separately, with untagged structure geometry counted as interior. Only the player has dynamic impulse response. Mounted targets, vehicles, other base objects and chain reactions remain outside this search. The blast host exposes the stock unset sensor impulse field as empty.
+
+In-memory script edits changed damage selection, impulse strength and whether a wall blocked damage. A deliberately failing callback left player health and velocity unchanged. The full offline capacity of 64 sensors, 12 practice targets and one player exceeded the standard 8,192 instruction budget. RadiusExplosion now adds a bounded 256 instructions per candidate up to 128 candidates. The crowded test verifies all 90 damage and impulse requests.
+
+Next link ProjectileData::onExplode to the same search for weapon blasts. Add generator targets, damage types and source attribution, then compare self-damage and disc-jump traces before changing the established movement response. Weapon blasts still use the previous path and damageObject still routes to native damage handling.
+
+Passed formatting, strict Clippy, native syntax, 137 portable and 52 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or network comparison in this pass.
+
+### Projectile explosion callbacks — 19 December 2026
+
+DiscProjectile, BasicGrenade and MortarShot now resolve onExplode through their datablock and native projectile class to ProjectileData::onExplode. The interpreter links RadiusExplosion as a script helper. It sees the projectile, its owner, impact position, hasDamageRadius, damage radius, indirect damage, impulse and damage type. The unused modifier argument defaults to one. The projectile search includes generators alongside sensors, practice targets and the player. A projectile whose practice shooter has died retains a separate owner ID. Chaingun direct hits still follow their existing path.
+
+Removed the separate %amount extraction and the Rust weapon blast loops. A surface impact offsets only the coverage ray to avoid starting inside a wall. Offline self-blasts use the existing eye minus 0.8 vertical reference point for distance and direction. Incoming blasts use the player box. Damage callbacks are still staged as native effects, with the existing shield handling and unscaled self-damage. Other practice targets still have no dynamic impulse response. Next execute Armor::damageObject with client and team bindings and compare damage scaling, shields and cloak reactions. StaticShapeData::damageObject is also outstanding.
+
+Four downward light-armour disc shots on a synthetic floor with stock settings hit on zero-based ticks 2, 3, 5 and 8 both before and after migration. The maximum velocity component difference was below 0.000002. Remaining health at angles 0, 0.5, 1 and 1.25 radians from down changed from 0.23667, 0.26451, 0.37649 and 0.55869 to 0.22747, 0.25197, 0.35051 and 0.51084 as the stock falloff now governs self-damage. These are comparisons against our earlier prototype. Tests also exercise all three blast weapons against all armour classes, an inactive radius flag, a datablock override and in-memory edits to the script's damage, impulse and source selection.
+
+Passed formatting, strict Clippy, native syntax, 137 portable tests, 54 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or network comparison in this pass.
+
+### Armour damage, shields and landings — 19 December 2026
+
+The player and practice bodies now execute Armor::damageObject from the supplied player.cs. Each male armour datablock resolves the callback through its class chain. PlayerData inherits ShapeBaseData methods, so checkShields executes in the same interpreter invocation with shared fields and staged energy, flash, health and cloak events. This replaces the previous extraction of the final surviving-hit branch and separate Rust scaling. Self-blasts now receive the armour's damageScale, including medium and heavy disc resistance. Incoming shots carry their source identity, position and momentum. Armour damage is committed per victim after successful callback return.
+
+On landing, native collision still gates minImpactSpeed and supplies the excess speed to Armor::onImpact, preserving the earlier threshold assumption. The script multiplies by speedDamageScale and calls damageObject with Ground, source zero. The previous shield binding used Impact, which damageTypes.cs identifies as object-to-object damage. Exact original velocity inputs remain unverified.
+
+Offline bindings model unmounted actors. The victim and shooter share a client on self-hits, distinct combatants are opponents, and generator explosions have no client. Game scoring notifications, damage-location reporting, body breakup and pain voices remain stubs. Client metadata writes are local to the callback. The renderer does not consume the staged damage flash. Native death cleanup and the existing respawn timer remain. Next move StaticShapeData::damageObject into the interpreter for generators and deployed sensors, checking shield overflow, disabled objects and friendly protection.
+
+Tests exercise six damage sources across three shielded profiles, ground impacts, edited friendly-fire checks, altered applyDamage amounts and surviving-hit cloak timing. A forced failure after shield depletion, health loss and scheduling a recloak left health, flash, energy, shield state and cloak events unchanged.
+
+Passed formatting, strict Clippy, native syntax, 137 portable tests, 55 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). Desktop behaviour, original executable parity and networking remain unverified.
+
+### Static equipment damage — 19 December 2026
+
+GeneratorLarge, DeployedMotionSensor and DeployedPulseSensor now execute StaticShapeData::damageObject for bullet and blast damage. Generator shields use ShapeBaseData::checkShields, and Game resolves to DefaultGame for allowsProtectedStatics. The host supplies the damage type, hit position, attacker, team, simulation time and live object state. Damage and any resulting StaticShapeData::onDamage changes commit together. Sensor operation and repair now follow the scripted Enabled, Disabled and Destroyed states. The native bank still handles recharge, power bits and queued generator blasts. There is no static shield flash rendering. Last-attacker fields are local to the hit.
+
+The offline range has no mission team assignment for the player. Generators are neutral, player-deployed sensors are friendly, practice shooters are opponents and generator blasts have no client. Friendly protection is tested with an assigned team. A friendly hit stopped at 0.80 before the 0.85 generator shutdown threshold. An enemy could then disable and destroy it. In-memory script edits halved hull damage after shield overflow, protected a generator before any shield expenditure and left both sensor types enabled after a hit that originally disabled them. Tests cover callback failure, sensor repair, the separate generator explosion and the Archipelago pair.
+
+Next move repair target validation and beam start and stop decisions out of movement.rs into RepairGunImage::onValidate, onRepair, startRepairing and stopRepairing in repairPack.cs. Keep ray casting and the native repair rate integration separate from the script decisions.
+
+Passed formatting, strict Clippy, native syntax, 137 portable tests, 56 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No desktop, original executable or multiplayer comparison in this pass.
+
+### Repair gun script execution — 19 December 2026
+
+RepairGunImage now executes its mount and unmount callbacks and the original stateScript entries for ActivateReady, Validate, Repair and Deactivate. The interpreter follows startRepairing and stopRepairing in repairPack.cs. The scripts select the target, check cutOffEnergy, change the repair rate and create or delete a RepairProjectile. The offline host stages fields, rate, image flags and beam identity for each step. Failed callbacks stow the tool and wait for trigger release. ContainerRayCast observes the script masks. Its result supports object method calls, firstWord and getWords. The string "0" is false in conditions, as used when an interior or terrain ray blocks a repair beam.
+
+The host still integrates the selected rate using the provisional 32 ms energy interval and drains the image's configured energy. It uses the eye as muzzle and runs the active validation or repair callback each 8 ms step for immediate aim changes. The original Validate and Repair states each declare a 0.2 s timeout. Actual callback cadence and native beam tracking remain unverified. The current host represents a human client. AI repair, vehicles, game scoring and script-driven client messages remain outside this path. Practice armour can now receive a repair beam. Its label uses the temporary HUD.
+
+Tests cover self-repair at the energy boundary, release, changing targets while held, an intervening wall, both sensor types, Archipelago generator recovery and pack removal. In-memory edits changed the cutoff comparison and doubled the self-repair rate. A deliberately unsupported call after starting repair left health and energy unchanged. Switching targets can remove the old beam and install the new rate in one callback while imageLoaded is briefly false. The host now applies the new rate in that step.
+
+Next extend the image state runner to handle independent imageLoaded and ammo flags, stateTransitionOnNotLoaded, state energy drain and repeating repair callbacks. Compare the original 0.2 s states against the immediate beam loss and reacquisition tests before changing the offline timing.
+
+Passed formatting, strict Clippy, native syntax, 137 portable tests, 57 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No desktop, original executable or multiplayer comparison in this pass.
+
+### Repair gun image state timing — 19 December 2026
+
+RepairGunImage now uses the shared image state runner. Its table supplies the transitions, entry scripts, timers and stateEnergyDrain. The host derives the energy availability flag from minEnergy, separate from the loaded flag written by TorqueScript. The stock ActivateReady no-ammo self-transition parks until energy recovers. Validate and Repair repeat on their 0.2 s timeouts. Energy cost is integrated over time spent in each state, including steps crossing a timeout.
+
+The previous 8 ms validation loop is gone. The native beam still checks contact between script calls using the combined search and obstruction masks observed in the callback. A wall or missed aim immediately suspends healing and hides the beam. Returning to the same target before the next callback restores contact. Selecting a different target can take up to one script interval. Trigger release interrupts the stock repair state. Pending changes to the temporary pack toggle are separate from stateAllowImageChange handling for ordinary weapons.
+
+Provisional offline choices include interruptible timed states for the repair image where stateWaitForTimeout is omitted, sampling energy availability once per 8 ms step and deferring further transitions after a callback clears the trigger until the next input sample. Existing projectile images retain their previous wait default. A portable test covers split-step drain and independent loaded transitions. An installer test changes the validation timeout from 200 to 40 ms and scan drain from 3 to 6 in memory. Retries move from 25 to five steps and scan cost doubles.
+
+Next move the repair pack toggle into RepairPackImage activation and deactivation scripts, with native mount and unmount bindings. Preserve trigger suppression when changing weapons or losing the pack.
+
+Passed formatting, strict Clippy, native syntax, 138 portable tests, 57 local installer tests, release build, diff check and script survey (3,921 of 3,993 function bodies parsed). Desktop feel, original engine timing and multiplayer remain unverified.
+
+### Repair pack activation and weapon mounting — 19 December 2026
+
+The repair toggle now supplies a trigger to the original RepairPackImage table. The shared runner accepts scripted images without Ready or a firing slot and follows an immediate timeout back to Idle when a duration is omitted. It checks these edges for instantaneous cycles. Ordinary projectile images still require a firing slot. The stock onActivate and onDeactivate callbacks decide whether to call mountImage or unmountImage. The offline host exposes the equipped image name from its graph and runs the gun mount or unmount callback after the pack callback succeeds. Slot and field changes are staged together.
+
+Pack loss during repair runs RepairPackImage::onUnmount. Selecting a carried weapon, entering a station or dying also stows the gun through its unmount callback. Forced removal clears the tool even if script cleanup fails. Holding fire across an unmount requires release before the regular weapon can fire. The pack table advances on trigger changes only. Its stock states have no timed waits or drain. Pilot checks assume an on-foot player. Arm thread requests, reticle and icon commands and client messages are still stubs. Callback order relative to nested native mount calls in the original engine is unverified.
+
+A portable test checks repeated trigger changes and rejects a zero-duration timeout cycle. The installer test removes the mount request in memory, injects a failing call after it, traces gun callbacks through script fields, removes the pack during healing and checks weapon selection with fire held through release and a new shot.
+
+Next migrate shield pack activation and drain to ShieldPackImage. Its no-ammo transition runs a deactivation callback that clears the trigger. Account for that callback when checking instantaneous cycles and retain a bounded runtime guard.
+
+Passed formatting, strict Clippy, native syntax, 139 portable tests, 57 installer tests, release build, diff check and script survey (3,921 of 3,993 function bodies parsed). No live desktop, original executable or multiplayer comparison.
+
+### Scripted shield pack state and drain — 19 December 2026
+
+The shield toggle feeds the ShieldPackImage trigger. The shared image runner now has a latched trigger mode that applies setImageTrigger writes before testing the next edge. This lets onDeactivate clear the trigger on energy loss, then follow the immediate timeout to Idle. Load-time cycle detection stops at entry scripts for latched images because those callbacks may change inputs. A 64-transition runtime guard rejects nonterminating callback paths. Shield fields, cursor, trigger and energy changes are staged until the whole step succeeds.
+
+ShieldPackImage::onMount and onUnmount run on supply, pickup and removal as appropriate. The original stateScript callbacks write the isShielded field used by the damage path and HUD. The current state supplies stateEnergyDrain independently. Damage and drain both recheck minEnergy before the next hit. The offline host assumes energy at the minimum qualifies, charges the current step and checks again when it crosses the threshold. Messages and icon commands remain stubs. The client HUD is still temporary.
+
+An installer test switches isShielded off inside onActivate and doubles the drain. The pack draws 4.5 energy in a quarter second without granting protection. Raising minEnergy from 3 to 12 moves the cutoff. A portable test verifies trigger release and rollback if a callback leaves a no-ammo loop running. Existing shield tests exercise jetting, disc jumping, dropping and picking up the pack, shield overflow and all three armour profiles.
+
+Next apply latched image transitions and state drain to the cloaking and sensor jammer packs, reusing their existing interpreted callbacks and preserving delayed recloak and cancellation.
+
+Passed formatting, strict Clippy, native syntax, 140 portable tests, 58 installer tests, release build, diff check and script survey (3,921 of 3,993 function bodies parsed). Desktop feel, original engine timing and multiplayer remain unverified.
+
+### Cloak and sensor jammer state tables — 19 December 2026
+
+The shared latched image runner now executes CloakingPackImage and SensorJammerPackImage state transitions and dispatches stateScript by slot. Both packs use the same energy accounting and immediate no-ammo check as the shield pack. Supply and pickup mount the image. A station entry releases its trigger. Replacement, death and throwing the pack release the trigger before unmount. The jammer has no supplied onMount. The existing preload probes still resolve icon and sensor assets.
+
+A pending recloak does not release the trigger. State drain continues through the reveal. The host stages object fields, trigger, cursor, energy and recloak events until the transition chain succeeds. The deactivation script cancels the pending event on release or exhaustion. Edited installer scripts change the two drains to 16 and 8 and disable their visible effects. The enabled state still costs 4 and 2 energy per quarter second respectively. Other tests cover the original firing and damage reveals, depletion and removal during a pending reveal, and same-step rejection of a heavy trying to activate the cloak.
+
+The on-foot host still returns true for canCloak. It records setPassiveJammed from the cloak mount callback. The sensor model currently only consumes active jamming and concealment. Actual jamming-field restrictions, original tick ordering and network behaviour are unverified.
+
+Next move EnergyPackImage mount and unmount execution from loadout precomputation to live pack changes. Preserve the current protection against stacking recharge bonuses on repeated supply, pickup and respawn.
+
+Passed formatting, strict Clippy, native syntax, 140 portable tests, 58 installer tests, release build, diff check and script survey (3,921 of 3,993 function bodies parsed). No desktop, original executable or multiplayer comparison.
+
+### Live energy pack recharge and backpack slots — 19 December 2026
+
+EnergyPackImage::onMount and onUnmount are linked once and executed when the offline player's pack changes. Removed the per-loadout energy_rate and the movement branch that selected it. Each player carries a live recharge rate and script fields, including hasEnergyPack. The script sees the current energy level and rate. Repeated mounts are idempotent. A failed callback discards staged changes and the simulation restores the armour's base rate. Removal checks that the original rate was restored within floating point tolerance. This assumes a single recharge modifier. The offline 32 ms integration interval is unchanged.
+
+The ordered loader now visits scripts/item.cs from CreateServer and registers its functions once. It assigns $WeaponSlot = 0, $AuxiliarySlot = 1 and $BackpackSlot = 2. The pack image callback argument comes from the loaded backpack global, independent of the model mountPoint. Repair, shield, cloak and jammer bindings now use that same value. Item audio profiles use the ordered declarations.
+
+The installer exchange test exercises repeated supply, armour changes, resetting the player and dropping and retrieving the pack. An additional test changes $BackpackSlot to 4 in memory, scales the bonus by current energy and saves it in a player field. Three mounts at different energy levels produce distinct bonuses. Duplicate mount requests leave the rate unchanged. Unmount sees the new energy level and removes the original bonus. A portable test rejects an unmount callback that fails to reverse the boost.
+
+Next migrate ammunition transfer during pack throws and pickups from the native surplus calculation to the AmmoPack callbacks. Keep the existing capacity checks and tests for partially spent ammunition.
+
+Passed formatting, strict Clippy, native syntax, 140 portable tests, 59 installer tests, release build, diff check and script survey (3,921 of 3,993 function bodies parsed). No desktop, original executable or multiplayer comparison.
+
+### Scripted ammo pack transfers — 19 December 2026
+
+Thrown ammo packs execute AmmoPack::onThrow, dropAmmoPack and AmmoPack::onInventory. Pickup runs the inventory and pickup callbacks. Item::schedulePop supplies the loose pack's fade and delete times. The player follows Player::maxInventory and ShapeBase inventory methods from inventory.cs. The interpreter resolves script-held ammo names as method receivers and lets native loose-item methods share staged inv[] fields with direct script access. Failed calls strand no partially updated ammo counts. A failed pickup leaves the pack in the world.
+
+Signed ammo fields preserve the difference between -1 for exhausted types and 0 for uninitialized stock. Only disc, chaingun, grenade launcher and mortar ammunition persist. Unsupported ammo types have zero capacity. Hand grenades, repair kits, mines and client HUD callbacks remain outside this transfer path. Native code still supplies the backpack slot state, sound playback, world physics and contact timeout. Item and armour ammo notifications are stubs. The current throw path expects a fade ending at deletion.
+
+The station favourites test checks a partially spent mortar pack on Raindance, Titan, Archipelago and Dangerous Crossing. A new installer test checks exhausted and fresh slots, capacity limits, spending ammo between drop and pickup, in-memory edits to dropAmmoPack, onPickup and ShapeBase::incInventory, and failure rollback. Portable tests use synthetic callbacks.
+
+Next execute ShapeBase::throwObject for the on-foot throw impulse, placement and callback dispatch. Replace the inventory.cs token extraction for speed and lift while retaining collision integration in Rust.
+
+Passed formatting, strict Clippy, native syntax, 140 portable tests, 60 installer tests, release build, diff check and script survey (3,921 of 3,993 function bodies parsed). No desktop, original executable or multiplayer comparison.
+
+### Scripted pack throw placement and impulse — 20 December 2026
+
+All nine carried packs now execute ShapeBase::throwObject for live on-foot throws. The shared host in src/settings/pack_transfer.rs supplies player bounds, aim, velocity and item state. The interpreter supports getBoxCenter. The script sets the transform, requests collision timeout, applies impulses and dispatches onThrow, including ammo and sensor overrides. Item::schedulePop supplies fade and deletion times. The host stages these effects and pack contents together. Removed the inventory.cs speed and lift extraction.
+
+Rust integrates impulse using item mass and handles gravity and collision. The owner collision timeout is estimated at 0.5 seconds when requested. AIThrowObject is a stub. Rotation, corpse and flag throws remain outside this path. Timed drops still expect fading to end at deletion.
+
+Installer tests cover all nine packs, downward aim and inherited velocity. In-memory edits changed the spawn position, used arithmetic for throw speed, added a second impulse and removed the collision timeout. Next trace Pack::onCollision and ShapeBase::pickup to move pack eligibility and transfer decisions out of the contact loop.
+
+Passed formatting, strict Clippy, native syntax, 140 portable tests, 61 installer tests, release build, diff check and script survey (3,921 of 3,993 function bodies parsed). No desktop, original executable or multiplayer comparison.
+
+### Scripted loose pack pickup — 20 December 2026
+
+The contact loop now runs Pack::onCollision and ItemData::onCollision for all nine thrown packs. Player::pickup checks the mounted backpack and pilot status. ShapeBase::pickup, incInventory, maxInventory and setInventory use the current armour's datablock limits and dispatch the pack's onInventory and optional onPickup. Sensor charges and ammunition transfer within the same call. Only publish the changes after successful execution, item deletion, mounting and inventory validation. The existing native pickup sound follows the script's serverPlay3D request.
+
+Rust still detects contact, checks visibility, approximates the owner timeout and supplies the station mount and backpack state. This path models a living offline player, no vehicles or deployed satchel, and loose items only. Client messages, backpack HUD calls and armour inventory notifications remain stubs. Static mission items and respawn are outside this path.
+
+Installer coverage exercises all nine packs against three armour profiles with a free slot, occupied slot and mounted player, plus an in-memory change to ShapeBase::pickup that refuses a normally valid pickup. The portable cloak test switches armour profiles to exercise the synthetic capacity table.
+
+Next trace serverCmdThrowPack, ShapeBase::throwPack, throw, throwItem and decInventory to move item creation and pack removal into the same scripted transaction as throwObject.
+
+Passed formatting, strict Clippy, native syntax, 140 portable tests, 62 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No desktop, original executable or multiplayer comparison.
+
+### Scripted throw command and loose item creation — 20 December 2026
+
+The offline throw input executes serverCmdThrowPack, ShapeBase::throwPack, throw, throwItem, throwObject and decInventory. The shared inventory host binds the control object, mounted image and slot, new Item, MissionCleanup.add and unmountImage. The original callbacks now remove the pack, transfer sensor charges and ammo, and request the throw sound through the local client's play3D. The viewer no longer infers a throw from the loose item count.
+
+Stage one item matching the worn pack. Require cleanup registration, zero remaining pack inventory and image removal before committing the item, ammo, charges, random stream or sound. The native adapter still guards health, station use and the 16-item display pool. Only loose pack items with Z-axis rotation are supported. The provisional deterministic random stream is independent of firing. Treat the constructor's angle as clockwise degrees and preserve it across the position-only setTransform. The Metal viewer rotates the mesh and normals about the existing pivot.
+
+The installer tests run the full command for every carried pack and check an edited 90-degree rotation. Command cancellation, missing registration, zero decrement, invalid datablock and failure after removal all leave the original ammo untouched. The windowless dropVertex and armourFragment pipeline compiled on the M1 Pro. Live rotation and sound, the original executable and multiplayer remain unverified.
+
+Next trace useBackPack and ServerCmdStartUseBackpack / ServerCmdEndUseBackpack in controldefaults.cs through the player use path and Pack::onUse. Check the actual input route before replacing the manual pack trigger toggle.
+
+Passed formatting, strict Clippy, native syntax, 140 portable tests, 63 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed).
+
+### Scripted backpack input — 20 December 2026
+
+AppKit sends separate key-down and key-up events for 5. The station order menu keeps its existing shortcut. The loader selects useBackPack, ServerCmdStartUseBackpack and ServerCmdEndUseBackpack from scripts/controldefaults.cs without running the rest of the input setup. The offline commandToServer host accepts only those two backpack commands. Server execution follows Player::use, ShapeBase::use and the mounted datablock's onUse method. Object IDs now convert to decimal text for TorqueScript string comparisons.
+
+Pack::onUse reads and changes the image trigger. Repair, shield, cloak and jammer use their existing image sessions. The station restriction comes from Player::use. Passive packs have no active image session. The offline host assumes a living on-foot player, no vehicle and no deployed satchel. Script errors discard staged trigger writes.
+
+The start and end commands change client.deployPack. For sensors and inventory stations the simulation holds a pending trigger and sends the release aim and deploy flag to placement validation. Direct placement helpers remain available for windowless tests. There is no continuous placement feedback while holding the key yet. Next execute ShapeBaseImageData::onActivate and the scheduled testInvalidDeployConditions checks while held, including cancellation on lost focus, unmount and station entry.
+
+Tests cover all nine packs, an empty slot, station refusal, scripted changes to trigger assignment, client command routing and release, failure after a trigger request, release aim and duplicate releases.
+
+Passed formatting, strict Clippy, native syntax, 140 portable tests, 64 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No desktop, original executable or multiplayer comparison.
+
+### Scheduled deployment preview — 20 December 2026
+
+Holding 5 with a sensor or inventory station runs the mounted datablock's onActivate and testInvalidDeployConditions. The placement host now uses the loaded backpack slot and honours the trigger reset, schedule and cancel calls. The preview retains the script's deployCheckThread, deploySensor and event queue. Stock checks request 25 ms. The offline 8 ms step spends elapsed time up to each deadline and applies the remainder to the next event. Preview cannot commit a placement or spend charges. Release validates the current aim immediately, then clears the preview. This timing is an offline choice. Reset, death, entering a station, throwing the pack and loss of the held key cancel the checks. The native view clears held keys on menu entry and focus loss, which the simulation observes at its next update.
+
+The loader runs selected literal addMessageCallback statements from scripts/client.cs through the interpreter. The registered client callbacks set visibility and colour on the deployment HUD object. Read the centred, non-pulsing HudPulsingBitmap named deploySensor from gui/playgui.gui for bitmap, extent and opacity. The AppKit overlay tints the original hud_ping image at the aim point. Support is limited to this GUI control. A windowless AppKit probe using the actual drawing code and PNG produced 936 green pixels and 4,689 transparent pixels at 75 by 75. Desktop alignment, third-person projection and live input remain unverified.
+
+Installer checks cover a held pulse pack changing from red to green across the first deadline, the next deadline at 50 ms, no charges spent before release, cancellation and throwing a held station. In-memory edits to the interval, message registration, sender and HUD colour produced 37 ms and the edited colour. A portable test checks registration order and exclusion of unselected and nested calls.
+
+Next carry Deployables::displayErrorMsg output through messageClient so release failures can use the supplied text and sound instead of the temporary generic deployment errors.
+
+Passed formatting, strict Clippy, native syntax, 141 portable tests, 64 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No original executable or multiplayer comparison.
+
+### Deployment failure messages and sounds — 20 December 2026
+
+On release the placement host forwards the original messageClient arguments into an isolated message.cs module. Its addMessageCallback populates the script callback table. clientCmdServerMessage uses dynamic call() to run the default handler and the selected client.cs deployment handlers. Dynamic targets are restricted to linked functions and share the existing interpreter budget. The local command boundary expands positional arguments once, pads missing values and discards extras. detag receives the already expanded string. defaultMessageCallback separates the WAV request and checks its duration against the script global. addMessageHudLine writes to a one-line HUD binding. Other gameplay hosts still have their own message bindings.
+
+The temporary AppKit label shows the supplied failure text without its leading colour code. It holds up to 255 UTF-8 bytes. Only engine unavailability has a local fallback hint. The non-spatial audio adapter uses a shared bank of local audio/fx/misc WAVs and accepts the observed PCM header layout. A missing, unsupported or overlong clip leaves the text visible. The native player copies the selected bytes during the synchronous update. A windowless AVAudioPlayer probe opened the original 0.737-second error sound and a 0.512-second alternate beep. Live display and audible playback have not been checked.
+
+Tests cover one-shot delivery, silent preview, success and cancellation, bounded nonrecursive substitution, original error text, edited text and sound, and changes to the script's WAV duration limit. Next share this message path with ItemData::onCollision and read pickupName from the pack datablocks so pickups can display their scripted messages.
+
+Passed formatting, strict Clippy, native syntax, 142 portable tests, 65 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No original executable or multiplayer comparison.
+
+### Scripted loose pack notifications — 20 December 2026
+
+All nine carried pack types use the supplied datablock pickUpName during ItemData::onCollision. The transfer host stages messageClient calls with the pickup. The common server and client message programs now accept the invoking scene's local client ID. Resolve the message before committing the item removal, ammo, charges and sound. Failed and refused pickups leave no notification. The original serverPlay3D request still provides the pickup sound separately.
+
+The viewer drains HUD messages after simulation so ordinary movement can produce a notification without a key event. Deployment and pickup notices use the same temporary one-line label and optional message audio. A pending deployment notice takes priority, leaving a simultaneous pickup for the next frame. The complete original message HUD and history are outstanding.
+
+Installer tests check each stock name and one message per successful collision across armour profiles. In-memory edits to both the energy pack name and item.cs wording change the rendered text. The station favourites test checks the pickup delay, the single notification and separate sound request on Raindance, Titan, Archipelago and Dangerous Crossing.
+
+Next connect stationTrigger::onEnterTrigger denial and power messages through the same transport and check that remaining inside a trigger does not repeat a notification every simulation step.
+
+Passed formatting, strict Clippy, native syntax, 142 portable tests, 65 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison.
+
+### Scripted inventory station feedback — 20 December 2026
+
+stationTrigger::onEnterTrigger sends messageClient through the shared server and client message scripts even when service never starts. The temporary HUD and message audio player receive the result once per denied contact. Leaving the trigger or changing grid power allows a fresh attempt. Silent refusals still retry as the player slows. Offline stations remain friendly and undamaged. Tests supply hostile, neutral, disabled and undeployed states to the original callbacks.
+
+Installer tests cover denial priority, edited wording, leaving and re-entering, repeated overlap and power restoration. AVAudioPlayer opened the supplied station denial WAV (0.746 seconds, mono). The original HUD and its CloseHud behaviour remain outstanding.
+
+Next connect repairpack.cs activation, targeting and completion messages to the same interpreter path.
+
+Passed formatting, strict Clippy, native syntax, 142 portable tests, 66 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison.
+
+### Scripted repair pack feedback — 20 December 2026
+
+RepairPackImage and RepairGunImage now stage messageClient calls during image changes and timed callbacks. Successful transitions forward the arguments through the shared server and client message scripts to the temporary HUD. A failing transition discards its messages. The original errMsgSent and selfRepairing fields govern repeated feedback. The HUD keeps the most recent pending repair line and clears it on reset. Repair reticle and icon commands still await the original GUI.
+
+Installer tests cover activation after station orders, rollback, held fire with no target, undamaged targets, self-repair, completion, practice target names, switching and lost targets. An in-memory wording edit reaches the HUD. Completion on another player is tested by restoring the practice target to full health and waiting for the next scripted repair check.
+
+Next route shield pack activation and deactivation messages through the same client callbacks.
+
+Passed formatting, strict Clippy, native syntax, 142 portable tests, 66 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison.
+
+### Scripted shield, cloak and sensor jammer feedback — 20 December 2026
+
+The three pack image hosts now stage messageClient arguments until their transitions succeed. They share the repair pack's message path and the temporary HUD's single pending pack line. The scripts decide whether a transition sends feedback. Shield deactivation sends a line on manual shutoff or depletion. The stock shield unmount callback stays silent on drop.
+
+Installer tests cover all seven shield loadouts, silent sustained use and drop, energy depletion, cloak activation and temporary reveal, a heavy armour cloak refusal and jammer activation and depletion. An in-memory shield edit changes the HUD text even when the edited callback leaves protection off. A fault following messageClient rolls back the transition and the message.
+
+Next investigate dispatching live pack icon commands through clientCmd callbacks. The cloak and jammer currently probe those commands when loading resources. The offline canCloak binding still assumes no hostile jamming field.
+
+Passed formatting, strict Clippy, native syntax, 142 portable tests, 66 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison.
+
+### Live scripted backpack icons — 20 December 2026
+
+The interpreter runs the backpack table assignments in hud.cs and the GameConnection::setBackpackHudItem and clearBackpackIcon callbacks when the offline simulation equips or removes a pack. The client handles setBackpackHudItem and the live shield, cloak, jammer and repair icon commands. Successful image transitions publish staged commands alongside pack notifications. AppKit draws the selected preloaded bitmap in the existing temporary HUD. The full GUI hierarchy, frame and text visibility remain outstanding.
+
+The viewer image bank now has 26 slots before audio. AppKit decoded all 13 pack bitmaps at 25 by 25. Installer tests cover all nine carried items, removal, pickup, activation, depletion and temporary reveal. An in-memory edit to hud.cs selects a shield icon when a modified cloak callback leaves the player visible.
+
+Passed formatting, strict Clippy, native syntax, 142 portable tests, 67 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison. Next connect the repair reticle and weapon reticle changes to live client HUD commands.
+
+### Live weapon and repair reticles — 20 December 2026
+
+The HUD table loader now executes the weapon and inventory assignments as well as the backpack table. DefaultGame::setupClientHuds sends the weapon bitmap commands through GameConnection. clientCmdSetWeaponsHudBitmap populates the script's own slot names. The viewer receives a bitmap index or no sight through PlayerFrame. AppKit decoded the four reticle images. The C and Rust frame probes agreed on size (28,664 bytes), reticle offset (23,312) and HUD line offset (28,408).
+
+Actual slot changes run the image datablock's mount and unmount scripts with the GameConnection methods, clientCmdSetWeaponsHudActive and clientCmdRemoveReticle. Repair pack commands run clientCmdSetRepairReticle. The repair unmount script only switches the pack icon off, so discard the temporary sight when that mount ends. This prevents it remaining on screen in a station with no replacement weapon. The temporary HUD still owns the layout. Reticle frame decoration, ammo display, arm animation and other client setup packets remain outside this script path.
+
+Tests cover queued switching, all four weapon sights, station entry, repair toggle and stowing a repair gun on station entry. In-memory edits to hud.cs changed the disc and repair bitmaps independently. Next connect the scripted weapon HUD bitmap and ammo count commands to the temporary overlay.
+
+Passed formatting, strict Clippy, native syntax, 143 portable tests, 67 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison.
+
+### Live weapon icons and ammo counters — 20 December 2026
+
+src/settings/equipment/weapons.rs extends the earlier reticle bindings. Weapon setup stores the original slot bitmaps. The active weapon command selects the icon and the mount and unmount callbacks run GameConnection::setAmmoHudCount and its client command. After shots, supply or pack transfers, changed ammunition datablocks run their onInventory scripts. They update individual HUD slots and the active ammo label. Only the active slot is drawn. Simulation ammo remains independent of the displayed text. The temporary overlay keeps its native cooldown bar and repair energy percentage.
+
+The original weapon table references hud_mortor.png. AppKit decoded all four weapon icons at 25 by 25. The Rust and C frame probes agreed on 28,704 bytes and offsets 23,316 for the weapon icon, 23,320 for the 32-byte ammo text buffer and 28,448 for the HUD message. Tests cover script-edited icons and counts, delayed switching, empty ammo, inactive slots, dead players, station service, pack transfer and repair restoration.
+
+Next investigate the original weapon list add, remove and clear commands during inventory changes. Full GUI rendering remains outstanding.
+
+Passed formatting, strict Clippy, native syntax, 143 portable tests, 68 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison.
+
+### Scripted weapon list changes — 20 December 2026
+
+Base and field station purchases stage weapon list and ammo changes until the exchange succeeds. Weapon::onInventory, DefaultGame::weaponOnInventory and the server and client HUD commands now control ordered membership and counts for supported weapons. Practice and Motion Sensor kits seed the same callbacks from their starting ammo. The temporary overlay still draws only the active entry.
+
+Tests cover four maps, loadout changes, field station restrictions and retaining an empty weapon. An in-memory callback edit removed the chaingun from the HUD while keeping it equipped in inventory. Weapon throwing remains unimplemented.
+
+Passed formatting, strict Clippy, native syntax, 143 portable tests, 68 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison. Next inspect the original PlayGui weapon control and its scripted bitmap setup.
+
+### PlayGui weapon list — 20 December 2026
+
+The original setup commands now select the panel, highlight and infinite ammo bitmaps through the three client callbacks. The deployment marker and weapon list share a reader for direct GUI fields. AppKit draws up to four supported weapons from the ordered script list, using PlayGui's parent extent, right and bottom margins, offsets, spacing and opacity. The counter font and sizing behaviour are provisional. The temporary active weapon and cooldown display remains. Next trace scripted visibility changes and the original counter profile.
+
+Passed formatting, strict Clippy, native syntax, 144 portable tests, 68 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). Tests include edited highlight selection and four-map station changes. AppKit decoded the 27×38 panel, 32×38 highlight and 20×16 infinity bitmap. Rust and C agreed on the 28,824-byte frame and panel, ammo text and HUD message offsets. Live rendering, infinite ammo gameplay, original executable and multiplayer comparisons remain unverified.
+
+### HUD visibility and bitmap counters — 20 December 2026
+
+The offline player enters Standard through ClientCmdSetHudMode and ClientCmdDisplayHuds. The temporary loadout menu invokes ClientCmdTogglePlayHuds on open and close. The weapon list, ammo display and reticle consume separate visibility writes. updateActionMaps runs against a local moveMap stack. Native input bindings remain unchanged. Other modes, votes and vehicle controls are unimplemented.
+
+HudWeapons resolves GuiHudCounterProfile and $ShellFont from gui/guiprofiles.cs. The version 1 GFT reader supports a single grayscale PNG page, nine-byte glyph records and a trailing 256-entry little-endian character map. AppKit decoded all ten Univers 12 digits in both profile colours. Applying the opaque fill to the counter area and the highlight colour to the active count are provisional. Next connect the original inventory and backpack HUD visibility and layout callbacks.
+
+Passed formatting, strict Clippy, native syntax, 145 portable tests, 68 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). Tested menu changes on four maps and inverted the weapon visibility command in memory. Rust and Clang agreed on the 82-byte font and 1,216-byte Buildings layout. No live desktop, original executable or multiplayer comparison.
+
+### Inventory and backpack controls — 20 December 2026
+
+HudInventory and the backpack frame, icon and sensor text now use PlayGui geometry and the original bitmap commands and profiles. The client pack flag survives menu toggles. Sensor counter requests run GameConnection::updateSensorPackText and clientCmdUpdatePackText. DefaultGame::equip initializes hand item slots in isolation to preserve the practice arsenal. Player::maxInventory caps the six requested practice grenades at five. HandInventory::onInventory and the client commands populate counts after committed orders and pack transfers.
+
+The four-map heavy kit test transferred grenades (18 to 8), mines (8 to 3) and repair kits (2 to 1) through the ammo pack throw and pickup scripts. Beacons stayed at three. In-memory edits changed the inventory and sensor displays. AppKit decoded four 25×25 icons and three digit colours. C and Rust agreed on the 29,000-byte frame and 85-byte font.
+
+Passed formatting, strict Clippy, native syntax, 145 portable tests, 68 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). Live placement, original executable and multiplayer remain unverified. Hand item use remains outside this HUD work. Next trace inventory removal and clear callbacks during death and respawn. The current display rebuilds from the committed inventory.
+
+### Scripted death HUD and respawn delay — 20 December 2026
+
+The local player's lethal armour hit runs DefaultGame::onClientKilled. The client executes the weapon, inventory and ammo clear commands and registered CloseHud, deployment and pack messages. The temporary inventory menu follows Canvas.popDialog. Individual inventory removal retains the other slot IDs. DefaultGame::equip runs again on spawn before offline loadout restoration.
+
+The original clearWaitRespawn callback releases ordinary deaths after 2 seconds. Offline practice still auto-respawns and preserves the active and queued kits. The old 2.5 second delay remains for scriptless fixtures and failed death callbacks. Scoring, drops, camera orbit, AI, station teardown and observer timeout are outside this adapter. Next connect scripts/camera.cs Observer::onTrigger, which checks waitRespawn and suicideRespawnTime before Game.spawnPlayer.
+
+Tests verified HUD clearing through the wait, menu closure and kit restoration. An in-memory change removed only mines and released the wait after 375 ms. Passed formatting, strict Clippy, native syntax, 145 portable tests, 69 installer tests, release build, diff check and script survey (3,921 of 3,993 bodies parsed). No live desktop, original executable or multiplayer comparison.
+
+### Player-triggered respawn and weapon queue — 20 December 2026
+
+The local death camera now executes Observer::onTrigger from scripts/camera.cs and DefaultGame::ObserverOnTrigger. After the stock two-second wait, press fire, jump or jet to respawn. A button held through the wait needs a fresh press. Input edges survive frames without a simulation tick and held respawn buttons stay suppressed until release. R still resets practice manually.
+
+Game.spawnPlayer requests native practice placement and kit restoration. Full scripted spawn selection, other camera modes and the forced observer timeout remain open. Scriptless fixtures retain automatic respawn.
+
+Tests cover early and held input, taps between ticks, kit restoration and suppression of unwanted shots, jumps and jets. An in-memory callback edit restricted respawn to jump and reduced the delay to 375 ms. Formatting, strict Clippy, native syntax, 145 portable tests, 69 installer tests, release build, diff check and script survey passed. The parser accepted 3,921 of 3,993 function bodies for syntax only. No live desktop, original executable or multiplayer comparison.
+
+Next follow the [weapon implementation queue](weapon-roadmap.md). Separate weapon identity from loadout slots and exercise the change with the plasma rifle through the original inventory and firing scripts.
+
+### Ordered weapon slots and plasma script execution — 20 December 2026
+
+Combat now retains the supported weapons from the purchase receipt in favourite order. Station selectWeaponSlot indexes this list. Ammo remains indexed by weapon identity. The weapon catalogue determines the sizes of the ammo and callback tables and keeps HUD item and ammo object IDs separate.
+
+The loader includes scripts/weapons/plasma.cs. The image runner resolves stateTransitionOnWet and stateTransitionOnNotWet and validates both paths for cycles. Player images sample water at the current eye position as a provisional muzzle approximation. An installer test runs PlasmaImage and the LinearFlareProjectile binding. Dry fire consumes one round. Submerged input selects PlasmaFireWetSound without invoking onFire. Redirecting just the wet transition to Fire in memory consumes one round underwater.
+
+Passed 147 portable and 70 installer tests, formatting, strict Clippy, release build and diff check. No desktop or multiplayer check. Plasma is still test-only. Next connect projectile physics and damage, presentation and live selection per the [weapon queue](weapon-roadmap.md). The native repair tool currently uses ID 4.
+
+### Playable plasma rifle — 20 December 2026
+
+Key 6 selects plasma in Practice and compatible favourites. Key 5 remains the pack or repair control. Scout Assassin equips plasma first. The fifth simulation weapon uses model slot 5 after the repair tool and the renderer reserves effect ID 8 for plasma. HUD, pack transfers, damage tables and spatial audio now include the new weapon.
+
+LinearFlareProjectileData inherits the ProjectileData callback namespace. The stock PlasmaImage table dispatches onFire on land and plays plasma_fizzle.wav underwater without ammo loss. Linear shots read explodeOnDeath, explodeOnWaterImpact and reflection angle from the supplied datablocks. Plasma stops at water and expires silently. The original radius callback runs with zero kickback. Tests cover wet suppression, water splash, inherited velocity, station favourites, cloak and armour scaling. Heavy kit restoration includes plasma.
+
+The original rifle uses the resting DTS geometry and rigid hand mount. The bolt and explosion use the plasma and orange1 image lists on billboards. Timing, size and first-person pose are estimates. Animated weapon surfaces, full flare and explosion emitters remain open. CPU projection checked crosshair clearance at 16:10. The sandbox loaded Raindance resources but could not create a Metal device. A windowless probe compiled the shader library and practice pipeline on the M1 Pro. Live framing, effects, audio and multiplayer remain unverified.
+
+Passed formatting, strict Clippy, native syntax, 148 portable tests, 71 installer tests, release build and diff check. Next implement shared energy weapon support with the blaster per the [weapon queue](weapon-roadmap.md).
+
+### Blaster and shared weapon energy — 20 December 2026
+
+Press 7 in Practice for the blaster. The HUD and inventory station track the weapon without an ammo item. The image runner accepts the immediate Reload transition and checks minEnergy for readiness. The supplied ShapeBaseImageData::onFire callback reads the player’s energy and spends fireEnergy through setEnergyLevel. The engine stages this change until a successful shot. Both values are 4 in the base scripts. The player damage callback bypasses shields for blaster hits.
+
+The installer tests change both energy fields and the actual callback arithmetic in memory. A simulation trace starts with 8 energy, fires while jetting and ends the step with 3.8. From empty, holding fire resumes shooting after recharge. The weapon uses the supplied DTS 21 resting mesh, hand mount, HUD images, spatial audio, two bolt views and impact texture. Rust currently sweeps a straight bolt at the dry or wet velocity and stops on first contact. Bounce, drag, blur, impact timing, animated materials and pose need reference checks.
+
+Passed formatting, strict Clippy, native syntax, 149 portable tests, 72 installer tests, release build and diff check. The windowless M1 Pro probe compiled the shader library and practice pipeline. CPU projection places the resting blaster below and right of centre at 16:10. Raindance loaded before the sandbox reported no Metal device. Live visuals, sound and multiplayer remain unverified. Next trace laser rifle pack eligibility and beam damage per the [weapon queue](weapon-roadmap.md).
+
+### Blaster ricochets — 20 December 2026
+
+EnergyBolt in scripts/weapons/blaster.cs supplies grenadeElasticity 0.998, grenadeFriction 0 and armingDelayMS 500. A self-kill entry in scripts/deathMessages.cs explicitly mentions blaster ricochets. The offline engine now reads bounce parameters per projectile, shares the reflection calculation with grenades and mortars and keeps energy bolts on their straight dry and underwater flight paths.
+
+For now a bolt reflects on terrain and interior contacts before arming. Age is evaluated at the contact, including time spent crossing the water surface. A reflection restarts the visible trail and the remaining step is swept again, with a limit of eight reflections per step to bound work in tight geometry. Returning bolts can hit the shooter. Direct contacts with players, practice targets, generators and sensors stop the shot immediately. The supplied scripts establish the parameter values and self-hit possibility. The precise arming rule, surface eligibility and native drag remain provisional.
+
+Portable tests cover the arming boundary, trail restart, self-hits, direct target hits and a water crossing in each direction during one bounce. The installer test changes elasticity, friction and arming delay in memory and checks the loaded delay and reflected velocity.
+
+Passed 153 portable and 72 installer tests, formatting, strict Clippy, native syntax, release build and diff check. Live desktop, reference behaviour and multiplayer remain unverified. Next up is the laser rifle.
+
+### Laser rifle — 20 December 2026
+
+Use Return to queue SCOUT SNIPER, visit a base inventory station, then press 8. Keep the supplied Energy Pack. Practice carries the rifle but lacks the pack. The pack callback’s hasEnergyPack field gates the stock SniperRifleImage::onFire. Its image graph routes wet shots and low energy to DryFire. The callback sends sounds through ServerPlay3D, which now iterates one offline client. Successful shots store damageFactor and setEnergyPercentage on the projectile and clear the player’s energy.
+
+Rust sweeps the eye ray immediately up to maxRifleRange. The nearest contact supplies the visible endpoint and the arguments to SniperProjectileData::onCollision. The host uses boxNormalHeadPercentage on the standing armour box for getDamageLocation. The script applies rifleHeadMultiplier and sends damage through the existing armour or static object callbacks. Half energy produces quarter damage. In-memory edits to both the firing and collision callbacks changed the resulting hit. Tests also check the station order, pack gate, minimum energy, submerged state, head and body contacts, beam fade, range and cover.
+
+Uses the original rifle mesh, HUD images, reticle, activation, firing, dry and hit sounds, beam texture and splash. The beam origin offset, first-person pose, intensity and fading are estimates. Animated indicator lights, pulse and flare layers, the impact emitter, near-miss audio and dedicated arm pose remain open. Headshot metadata is local to the callback. The offline client has no scoring or network headshot reporting.
+
+Passed formatting, strict Clippy, native syntax, 154 portable tests, 73 installer tests, release build and diff check. The M1 Pro probe compiled the shader library and practice pipeline. CPU projection at 16:10 cleared the crosshair. Raindance loaded up to the sandbox Metal device check. Desktop appearance, sound and multiplayer remain unverified. Next implement the ELF projector per the [weapon queue](weapon-roadmap.md).
+
+### ELF projector — 20 December 2026
+
+Press 9 in Practice, place a T/Y/U target within 30 m and hold fire. The temporary readout shows target energy during contact. The station favourites now include the ELF where specified. Weapon selection travels through a dedicated input field, leaving the previous action bits available for other controls.
+
+The image runner supports an untimed firing state with energy drain and separate entry and teardown callbacks. The stock ElfGunImage::onFire invokes its parent, registers a single projectile and queries hasTarget. BasicELF dispatches zapTarget, unzapTarget and targetDestroyedCancel. The interpreter runs ELFProjectile::checkELFStatus and its scheduled repetitions. The callbacks set and restore recharge, request shield effects, switch audio and cancel the recurring event. The image’s deconstruct callback deletes the projectile. Stock drainHealth is zero. In-memory edits doubling the recharge change and halving the schedule interval produced the expected rate and 16 ms deadline.
+
+Rust uses a straight line to the first practice armour box in range with scenery and other solid objects blocking it. The offline targets are opponents and recover using their armour recharge rates and the provisional 32 ms energy interval. Only practice armour can be drained. Return-fire targets use ammo weapons. Native target attraction, other eligible object types, shield visuals, impact sparks, beam control-point dynamics and exact positional audio are still open. The viewer uses the supplied resting mesh, beam and lightning textures, HUD images and sounds. Beam origin and motion are approximate.
+
+Passed formatting, strict Clippy, native syntax, 155 portable tests, 74 installer tests, release build and diff check. The M1 Pro probe compiled the shader library and practice pipeline. CPU projection at 16:10 cleared the reticle. Raindance loaded before sandbox Metal device creation failed. Live desktop presentation, original engine timing and multiplayer remain unverified. Next implement the shocklance per the [weapon queue](weapon-roadmap.md).
+
+### Shocklance — 20 December 2026
+
+Press 0 in Practice or use SCOUT ASSASSIN. The viewer loads the supplied ShockLanceImage and BasicShocker datablocks and executes ShockLanceImage::onFire from scripts/projectiles.cs. The interpreter supports mCos in radians and getWord on ray results, preserving the object receiver at index zero. The script requests the ray, spends energy, schedules recloaking, chooses audio and applies impulse and damage. A clear miss costs zero. A wall within 14 m spends 15 and plays the miss sound. A rear hit multiplies base damage by three before armour scaling. Editing the callback multiplier to 1.5 and hitEnergy to 11 in memory changed both results through the live input path.
+
+Rust supplies the ray and target orientation, stages effects until projectile registration and passes damage to the existing armour, generator and sensor paths. Practice target recoil uses armour mass, gravity, run force and the offline player collision solver. The eye ray, recovery motion, static model pose, lightning strip and fade are provisional. The glow PNG has a space before its extension. Vehicles, turrets and full station targeting remain open.
+
+Passed formatting, strict Clippy, native syntax, 156 portable tests, 75 installer tests, release build and diff check. The M1 Pro probe compiled the shader library and practice pipeline. CPU projection at 16:10 cleared the reticle. Raindance loaded before sandbox Metal device creation failed. Live visuals, sound, reference timing and multiplayer remain unverified. Next tackle the targeting laser, then missile guidance per the [weapon queue](weapon-roadmap.md).
+
+### Targeting laser — 20 December 2026
+
+In player mode L equips the targeting laser. Hold fire to paint a point, release to stop. Free flight retains L for labels. The original inventory purchase callbacks grant the utility separately from favourite slots. Practice includes it. The supplied TargetingLaserImage advances through activation, sustained Fire and Deconstruction. The interpreter calls TargetingLaserImage::onFire, its parent and setTarget. The laser and ELF now share the binding for the scripted deconstruct callback. Changing the setTarget argument in memory changed the published team from 1 to 3.
+
+Rust follows the eye ray out to BasicTargeter's maxRifleRange. Only a contact publishes a team and world point through Simulation::designation. A sky miss clears the beacon while leaving the beam active. Tests cover practice armour, intervening scenery, drain, release, low energy, queued switching and resupply. Player team 1, eye origin, pulse motion, flare size and HUD distance are offline assumptions. No remote designation or missile guidance yet. Use a second designator for future seeker tests because switching away removes the local beacon.
+
+Passed formatting, strict Clippy, native syntax, 157 portable tests, 76 installer tests, release build and diff check. The M1 Pro probe compiled the shader library and practice pipeline. CPU projection at 16:10 cleared the reticle. Raindance reached sandbox Metal device creation. Live presentation, sound, original engine parity and multiplayer remain unverified. Next investigate the [missile launcher](weapon-roadmap.md).
+
+### Missile launcher — 20 December 2026
+
+K equips the launcher in Practice with eight rounds using the heavy allowance. N toggles simulated jet heat for all practice targets. The original armour rates govern warming and cooling. The image table uses target transitions and dispatches MissileLauncherImage::onFire or onWetFire. The interpreter executes the parent fire path, ammo deduction, MissileSet registration and object, position or unguided target selection. Changing the position argument in memory shifted the actual launch target by the specified vector.
+
+Rust handles visibility, heat, lock timing, flight, collision and proximity checks using the image and SeekerProjectileData settings. A visible target needs 0.7 heat, a range of 40–400 m, an angle within 8 degrees and 0.5 s of continuous tracking. Guidance starts after the 550 ms casing phase. Object guidance aims at the current centre while position guidance keeps the launch point designation fixed. A second source can supply a team designation in tests. Switching away from the local laser ends its designation. No live teammate input, terrain avoidance or flare diversion yet. Flight, launcher pose and effects are provisional.
+
+Passed formatting, strict Clippy, native syntax, 158 portable tests, 77 installer tests, release build and diff check. Tests include interrupted tracking, a moving target hit, wet launch without lock, cover and position targeting. The M1 Pro probe compiled the missile pipeline and shader library. The adjusted 16:10 CPU projection cleared the camera and reticle. Raindance loaded up to sandbox Metal device creation. Live visuals, audio, original engine parity and multiplayer remain unverified. Next investigate flare scripts and seeker diversion in the [weapon queue](weapon-roadmap.md).
+
+### Practice flare diversion — 20 December 2026
+
+Ctrl-N requests an upward throw from the currently locked practice target or, after loss of lock, the first target still tracked by a missile. The temporary control supplies an eye direction and a use request. Light, medium and heavy targets start with their scripted capacities of 5, 6 and 8. X clears the range, flare inventory and sparks.
+
+The loader follows weapons.cs to flareGrenade.cs and links FlareGrenade::onUse from weapTurretCode.cs with DefaultGame::HandInvOnUse. The interpreter runs the permission check, inventory deduction, projectile creation, FlareSet and MissionCleanup registration, serverPlay3D and scheduled deletion. The original callback passes an unset %data, which this binding resolves as empty. The offline client group is empty so throw audio has no recipient. Local burn sound and player hand inventory remain open. The callback's throw bookkeeping is local to the call.
+
+Rust integrates the projectile using its launch, inheritance, drag, gravity and bounce fields. The renderer uses the supplied FlareEmitter particle curve and flareSpark texture. Native guidance provisionally diverts powered object-seeking missiles to the closest flare visible through scenery within the missile's flareDistance and flareAngle. Position and unguided launches stay unchanged. A diverted missile follows that flare until impact or deletion, then continues straight if still airborne. The selection policy, trajectory, flare visuals and lack of reacquisition need original-game comparison.
+
+The same moving-target trial hit without a flare and missed after diversion. Tests cover the forward cone, light inventory exhaustion, clearing, stock deletion at 6000 ms and an in-memory callback edit reducing deletion to 80 ms.
+
+Passed formatting, strict Clippy, native syntax, 159 portable tests, 77 installer tests, release build and diff check. Desktop presentation, original engine parity and multiplayer remain unverified. Next trace player hand inventory and local flare audio.
+
+### Missile launcher tracking and lock audio — 20 December 2026
+
+The loader reads the named AudioLockTones, sSearchingTone and sLockedTone objects from scripts/clientAudio.cs. The offline connection runs GameConnection::onTrackingTarget and GameConnection::onTargetLocked from scripts/client.cs with true and false strings on state changes. The interpreter keeps the connection's tone handles between callbacks. The alxPlay and alxStop bindings control two independent local voices. Playback uses the supplied missile_firer_search.wav and missile_firer_lock.wav, the profile volume and looping flag, and the viewer's quiet loop gain. The voices bypass spatial attenuation and room effects.
+
+The offline engine sends tracking only while acquiring a valid target, then stops tracking before signalling lock. No tone plays while scanning empty sky. Loss of lock, switching, station use and death clear the cue. The timing of those notifications and the mix need desktop comparison. Target-side lock and inbound warnings are separate profiles for future incoming missile support.
+
+Passed formatting, strict Clippy, native syntax, 160 portable tests, 77 installer tests, release build and diff check. Tests covered acquisition, lock, loss of aim, weapon switching and changing the locked callback in memory to choose the search tone. A windowless GameVoice probe loaded both PCM files without playback. Live audio and server compatibility remain unverified. Next resume player hand inventory and flare audio.
+
+### Player flare key and throw audio — 20 December 2026
+
+G in player mode follows the supplied moveMap binding. The interpreter runs throwGrenade on both key edges. It delivers the original startThrowCount and endThrowCount commands to the server callbacks, then reports the low bit of the changed trigger counter to Armor::onTrigger. The script calls Player::use on release. ShapeBase::use searches the original grenade preference table against current hand inventory. The engine dispatches the selected flare through FlareGrenade::onUse, shares throw fields between callbacks and refreshes the inventory HUD from the resulting stock. The flare script uses the eye vector and its datablock speed regardless of hold time. SCOUT SNIPER and TAILGUNNER specify flares. Practice keeps its standard hand grenades. Other hand grenade types cannot launch yet. Free flight keeps G for fog.
+
+Both practice targets and the player now use the local client recipient of serverPlay3D. GrenadeThrowSound resolves to throw_grenade.wav from grenade.cs. The ordered loader accepts equivalent AudioProfile declarations when only the case of a symbol differs, keeping conflicting filenames ambiguous. The grenade and launcher declare matching switch sounds. The base installer references grenade_flare_burn.wav in script but contains no corresponding audio entry. The optional loop follows the loudest flare if a matching resource exists. The shipped data plays only the throw. An in-memory test exercises loop registration with an available sound. No fallback file is substituted at runtime.
+
+Passed formatting, strict Clippy, native syntax, 161 portable tests, 78 installer tests, release build and diff check. Tests include firing on release, station exclusion, HUD count, empty inventory, resupply and sound gain and pan. A GameVoice probe loaded the throw WAV without playback. Raindance loaded until sandbox Metal device creation. Live visuals, audio balance and multiplayer remain unverified. Next bind standard thrown items and their onThrow callbacks.
+
+### Standard hand grenades — 20 December 2026
+
+Practice and favourites carrying Grenade now throw with G on release. The existing trigger and inventory path dispatches HandInventory::onUse. The supplied callback checks game permission and the last throw time, spends inventory, creates GrenadeThrown, sets the transform, computes the impulse from hold duration, aim and movement, and calls onThrow. The engine applies that impulse divided by the item mass. The callback also requests the throw sound and owner collision timeout. GrenadeThrown::onThrow calls the supplied AIGrenadeThrown and schedules detonateGrenade at 1500 ms. The AI set has no offline bot consumers.
+
+GrenadeThrown::onCollision runs on swept contacts. The native simulation provisionally uses a point, gravity, the item's friction and elasticity, a 500 ms owner exclusion and the loose pack resting threshold. The fuse continues through bounces. The original detonateGrenade callback changes damage state, calls RadiusExplosion against the same scene as weapon blasts and schedules deletion after 500 ms. Hand grenades use the grenade damage type with their own radius, damage and impulse. The hidden item stays allocated until deletion.
+
+The viewer batches grenade.dts with the missile meshes. Orientation follows velocity. The land and submerged emitters and sub-explosion offsets come from the supplied effects. The two secondary origins are placed across the direction of travel. Bubble emission uses the longest sibling emitter duration where the script omits a lifetime. Both explosion definitions select GrenadeExplosionSound. Item spin, contact radius, underwater motion, camera shake, exact native timing, original damage parity and multiplayer remain unverified.
+
+Passed formatting, strict Clippy, native syntax, 162 portable tests, 79 installer tests, release build and diff check. Tests cover tap and full throws, inherited motion, repeat suppression, wall bounce, damage and impulse, wet and dry particles and delayed cleanup. An in-memory fuse change to 80 ms advanced the explosion and damage to tick ten. The M1 Pro probe compiled the shared pipeline. Raindance loaded up to sandbox Metal device creation. Live rendering, audio and throw feel need desktop review. Next trace concussion grenades.
+
+### Concussion grenades — 20 December 2026
+
+ASSAULT DEFENSE and other concussion favourites use G and the original ConcussionGrenadeThrown::onThrow, detonateGrenade and RadiusExplosion callbacks. The base scripts set a two-second fuse and a 15 m radius. The interpreter runs Armor::applyConcussion for eligible players. It evaluates the distance roll, self versus other chances, weapon selection and retry loop. Practice uses DMGame::applyConcussion, with no flag or friendly-team handling.
+
+The host stages the temporary image selection, runs ShapeBase::throw and publishes inventory, weapon replacement and HUD changes after success. The simulation forwards throwPack to the existing pack scripts and loose pack physics. Disarmed practice gunners lose their rendered weapon and stop firing until reset. Lost player weapons have no world pickup yet. Resupply restores them. The engine retains the last weapon if no replacement is available. The random stream, fallback throwWeapon binding, immediate mounting and native impulse are provisional.
+
+The original spark, crescent and is2D shockwave settings feed the renderer. The flat ring uses the same two textures as the mortar. The concussion sound references the same file and spatial description as the launcher blast. The two effect profiles are distinct and their audio processing is unverified.
+
+A portable fixture checks staged equipment selection. Installer tests cover the fuse, self impulse without damage, weapon loss and resupply, practice disarm, visible pack drop and the scripted probability. Editing only the self item chance to zero in memory leaves knockback intact and prevents both losses in the same test scenario.
+
+Passed formatting, strict Clippy, native syntax, 163 portable tests, 81 installer tests, release build and diff check. The M1 Pro probe compiled the Metal library and shared missile pipeline. The concussion crescent uses the layer-selectable burst pipeline because the mortar fragment function always samples layer four. Raindance decoded before the sandbox reported no Metal device. Live visuals, audio, throw feel and networking remain unverified. Next run detonateFlashGrenade with eye transforms, visibility tests and whiteout bindings.
+
+### Whiteout grenades — 20 December 2026
+
+SCOUT ASSASSIN and the other whiteout favourites now use G with the supplied FlashGrenadeThrown::onThrow and detonateFlashGrenade callbacks. The throw host accepts the flash script's timer without requiring an AI grenade notification. The script searches for players, checks visibility and computes exposure from distance and eye direction. It accumulates previous exposure, caps it at maxWhiteout and schedules cleanup. No RadiusExplosion runs for this callback despite the damage fields on the item.
+
+Rust supplies eye positions, directions, centre distances, world rays and per-player whiteout state. Search and ray bindings cover the offline player, practice targets and the existing collision world. There are no turret viewers. Practice gunners store exposure but do not execute the bot AI inventory loop or setBlinded. Offline team notifications remain disabled. The native fade uses the supplied $SB::WODec with the provisional 32 ms energy interval and interpolates across simulation steps. The overlay clamps opacity to one while retaining excess exposure. The supplied flash sound uses spatial playback. The viewer reuses the disc animation for the shared explosion shape.
+
+Tests cover two-second timing, no blast damage or impulse, looking forward and away, distance falloff, cover, successive flashes, fade, cleanup and independent viewer states. Changing the supplied maxWhiteout from 1.2 to 0.75 in memory limits both the first and subsequent flashes.
+
+Passed formatting, strict Clippy, native syntax, 164 portable tests, 82 installer tests, release build and diff check. Raindance loaded up to Metal device creation in the sandbox. Live brightness, fade timing, audio and server compatibility remain unverified. Next trace camera grenade deployment.
+
+### Deployable camera grenades — 20 December 2026
+
+ASSAULT DEPLOYER, JUGGERNAUT DEPLOYER and other camera orders use G. HandInventory::onUse and CameraGrenadeThrown::onThrow create the throw and schedule the first velocity check. The runtime transfers the created object's dynamic fields out of the throw host so outstanding cameras have independent counters and timers. checkCameraDeploy reschedules moving cameras, deletes stalled cameras and times out after six stock checks. The offline host supports one outstanding check or delete event per camera.
+
+Terrain and DIF contacts feed onStickyCollision, getTerrainAngle, activateCamera and addToDeployGroup. DTS static shapes, players and deployed sensors are excluded from attachment. The script sets orientation, creates the Turret, assigns its sensor group, plays attachment audio and requests deployment and ambient playback. The single offline player and team use local IDs. Camera target IDs are local to this session. The stock team limit is 15 and the failure message goes through the existing client notice path. Reset clears deployments.
+
+The viewer renders the original camera.dts folded in flight, with its 16-frame Deploy sequence and single Ambient pose after attachment. Collision uses the provisional item point and owner timeout. Camera damage, destruction, AI sensing, TurretDeployedCamera::onAdd, remote control and network replication remain pending. Next link the commander-map control and reset callbacks from commandermap.cs and servercommandermap.cs.
+
+Formatting, strict Clippy, Objective-C syntax, 165 portable tests, 83 installer tests, release build and diff check passed. Reran both camera deployment fixtures and portable tests after adding sensor-group assignment. In-memory changes reduced the allowed deployments from 15 to two and the script rejected the third. Tests also covered surface masks, wall contact, floor and ceiling orientations, expired checks, cleanup and animation continuity. Raindance loaded up to sandbox Metal device creation. Desktop visuals, alignment and sound remain unverified.
+
+### Remote camera control — 20 December 2026
+
+In player mode C calls CommanderTree::controlObject for the newest deployed camera. C cycles through multiple cameras or releases a single camera. Escape runs processControlObjectEscape. C and the small camera label are temporary until the actual commander map is available. The original serverCmdControlObject, getControlObjectType, serverCmdResetControlObject and resetControlObject execute locally. The client response and reset scripts update the control action map, HUD mode and active weapon. TurretDeployedCamera::onAdd now mounts its scripted image. Parent initialization and recharge are minimal offline bindings.
+
+The client/server command exchange is synchronous. The offline session assumes a started match, on-foot player, enabled cameras and no competing client. The host accepts the misspelled ControlObjectResonse rejection for an enemy camera. The original escape script references ServerResonseTimeout with a missing letter. The acknowledgement cancels the fallback within the same call. Network timeouts and server interoperability remain untested.
+
+The camera pivot and lens offsets come from DumElevate and Eye in the deployed DTS pose. The renderer hides the selected camera, draws the player body, and uses a shorter near plane to limit clipping at the mounting surface. Horizontal interpretation of the 150-degree FOV, initial direction, world-space yaw and pitch, lens clearance and mouse response are provisional. The barrel datablock supplies angular rate limits. Player movement inputs and firing are suppressed while the player remains in the simulation. Listening stays at the body. Physical head animation, the commander map, camera damage and target removal remain pending.
+
+Tests exercise missing, unpowered, foreign and valid cameras, switching, retained aim, script rejection after death, HUD restoration and cancellation of the escape timeout. Editing the camera FOV to 95 degrees in memory changes the view. A Raindance integration test equips ASSAULT DEPLOYER, throws a camera, waits for unfolding, takes control, pans, checks player input suppression, releases control and clears the deployment.
+
+Passed formatting, strict Clippy, native syntax, 166 portable tests, 84 installer tests, release build and diff check. Repeated the portable suite and four targeted installer checks after the projection adjustment. The M1 Pro probe compiled the shared Metal library and missile pipeline. Raindance loaded up to sandbox Metal device creation. Live viewing angles, switching feel and surface clipping need desktop review. Next implement camera damage, destruction, release and capacity recovery.
+
+### Deployed camera damage and cleanup — 20 December 2026
+
+Alistair confirmed remote camera control on desktop. Camera turrets now participate in swept hits and the original RadiusExplosion search under the turret mask. The interpreter resolves TurretData through StaticShapeData and ShapeBaseData, so damageObject and onDamage use the inherited damage scales and thresholds. The hierarchy is inferred from the supplied callbacks. Collision uses the camera DTS bounds rotated to the mounting surface, an approximation throughout unfolding.
+
+The engine dispatches TurretDeployedCamera::onDestroyed and its parent callbacks. The script decrements the team count immediately and schedules deletion after 500 ms. Destroyed cameras stop rendering and colliding while awaiting deletion. Losing the selected camera triggers the existing scripted escape and reset exchange. Other surviving cameras retain their aim when the active list compacts. Target numbers remain local to the offline list. The plasma effect uses the camera explosion sizes and sound profile. Simultaneous camera explosions share one audio channel, with the nearest taking priority. Debris is still missing.
+
+Tests cover turret inheritance, a wall-mounted camera, mask filtering, blast cover, direct damage, capacity recovery before deletion, preserving another camera's control, and losing control to a blast. An in-memory edit makes the camera schedule deletion after 75 ms, ahead of a synthetic parent event at 123 ms.
+
+Passed formatting, strict Clippy, native syntax, 167 portable tests, 84 installer tests, release build and diff check. Raindance decoded up to sandbox Metal device creation. Live destruction effects, audio and server compatibility remain unverified. Next trace mines, then satchel charges.
+
+### Proximity mines — 20 December 2026
+
+In player mode B runs placeMine through the throw commands and Armor::onTrigger slot 5. The existing inventory and HandInventory callbacks supply MineDeployed, the impulse, inventory deduction and first schedule. Free flight retains B for buildings. The practice inventory has no mines. SCOUT SNIPER has three after resupply.
+
+The offline engine executes the supplied deployMineCheck, armDeployedMine, mineCheckVicinity, explodeMine, onDestroyed and RadiusExplosion callbacks. It binds velocity, nearby items, player and practice target bounds, the team count, spatial sound, damage state and scheduled callbacks per mine. The scripts choose the 1.5 second first check, retry, 6 m spacing, 2.2 second arm delay, 2.5 m proximity, 300 ms polling and harmless rejection. Mine damage has its own script ID and scales for armour, shields, sensors, cameras and generators. The model uses mine.dts Deploy and the red blink IFL.
+
+The landing test throws two mines onto a triangle. The second is rejected and the first damages the returning player. Changing armTime in memory from 2200 to 5400 delays detonation. A portable search test distinguishes coincident objects, self and player bounds. The installer mesh check covers the extra animated model.
+
+Remaining approximations include upright placement, shared item bounce and rest physics, timer rounding to simulation steps, one shared camera and mine sound channel and existing plasma and disc explosion visuals. The Activate track is skipped. AI notification is a stub. Only periodic proximity checks trigger armed mines so far. Next connect contact, weapon damage and chain reactions, then satchel charges.
+
+Passed formatting, strict Clippy, native syntax, 168 portable and 85 installer tests, release build and diff check. Raindance decoded up to sandbox Metal device creation. Live animation, audio, placement and multiplayer remain unverified.
+
+### Mine contact, direct damage and chain reactions — 20 December 2026
+
+Deployed mine.dts bounds now participate in projectile sweeps, masked casts and RadiusExplosion item searches. Bounds extend approximately 0.45 m horizontally from the centre and 0.41 m above the base. The engine checks upright box overlap with the player and live practice targets each simulation step. MineDeployed::onCollision handles physical contact independently of the scheduled proximity poll. MineDeployed::damageObject checks armed state, accumulates direct and blast damage and decides when to destroy the mine. Delayed deletion and the team count still run through onDestroyed.
+
+Hits queue on the receiving item. During hand item simulation only the current item is detached, so a grenade or another mine can find neighbouring mines. Destroyed mines leave collision and blast searches before their own radius callback, and remaining hits are discarded. The queue drains iteratively. A mine in flight has no deployed hitbox. Ground placement, box overlap, coverage rays and scheduling remain offline approximations.
+
+Portable coverage checks the item masks and distance to the near face. Installer tests cover contact and shots before arming, immediate armed contact, proximity without contact, a wall blocking blast damage, and two simultaneous lethal shots starting a three-mine chain with one decrement per mine. Stock spacing and radius both equal 6 m. The test uses 6.2 m centre spacing and two prior chaingun hits per mine. Changing maxDamage in memory from 0.2 to 0.1 makes one prior hit sufficient.
+
+Passed formatting, strict Clippy, native syntax, 169 portable tests, 85 installer tests, release build and diff check. Raindance loaded up to sandbox Metal device creation. Desktop feel and networking remain unverified.
+
+Next implement satchel charges. In scripts/packs/satchelCharge.cs, SatchelCharge::onUse throws an item, stores thrownChargeId and schedules initArmSatchelCharge after armDelay. The latter starts the sound and deploy and activate threads, then schedules armSatchelCharge after another 2200 ms. That callback notifies the client HUD. detonateSatchelCharge checks armed state, destroys the item and clears the backpack icon. Keep the separate training5.cs override inactive.
+
+### Remote satchel charges — 20 December 2026
+
+INFILTRATOR now supplies the satchel. Press 5 to throw it and press 5 again once armed. The backpack input scripts see thrownChargeId even with the pack slot empty. SatchelCharge::onUse, inventory and throw callbacks create the item and remove the pack. The supplied schedule starts deployment at 3000 ms, arms after another 2200 ms and delays remote detonation by 800 ms. SatchelChargeThrown::onDestroyed supplies the 20 m radius, damage of 1 and impulse of 2500 to the shared RadiusExplosion path. Death and replacement pack callbacks clear the outstanding charge.
+
+The viewer uses the supplied pack model, deploy and activate tracks, three HUD icons and positional sounds. Throw collisions, resting pose and timing on the offline 8 ms step remain provisional. The blast reuses the disc effect and omits debris and secondary bursts. Simultaneous item sounds share a report slot. Shooting the charge for a reduced blast and special liquid reactions remain outstanding.
+
+Installer tests cover inventory, early input, timing, icon changes, antenna and light tracks, target damage, deletion, death and resupply. In-memory script edits shortened arming to 3.2 seconds and remote delay to 0.4 seconds. The shield test now accounts for lethal damage flooring health at zero and removing the shield before the next case.
+
+Passed formatting, strict Clippy, native syntax, 170 portable tests, 86 installer tests, release build and diff check. Raindance decoded up to Metal device creation in the sandbox. Desktop playback and server compatibility remain unverified. Next test direct hits on deployed charges and the reduced blast path.
+
+### Weapon damage to satchels — 20 December 2026
+
+Direct fire and radius searches now include live satchels and mines as damageable items. Use a world-axis enclosure of the rotated DTS 23 bounds for the charge. This can overestimate corner hits. The bound offsets observed in the supplied DTS 22 and 23 shapes differ by four bytes. The satchel host treats the undeclared %object.blowingUp read in SatchelChargeThrown::damageObject as empty. Unbound fields elsewhere remain errors.
+
+The script accumulates hits and checks maxDamage even before arming. On destruction it sets thwart and clears the pack HUD. The same onDestroyed callback used for remote detonation selects Explosion damage with radius 10, damage 0.3 and impulse 1000. The item leaves searches before its own blast. Outstanding arm and remote timers are discarded when destruction schedules deletion. The visible effect is unchanged.
+
+Portable coverage checks rotated box placement. Installer tests send real chaingun projectiles and verify destruction on hit eight, or hit four after halving the script threshold in memory. The reduced blast injures the light target at 3 m and leaves the one at 12 m untouched. Two lethal blasts during a pending remote countdown deal the reduced damage once. Tests also check the owner message, cleared thrownChargeId, HUD and deletion.
+
+Passed formatting, strict Clippy, native syntax, 171 portable tests, 86 installer tests, release build and diff check. Raindance decoded before sandbox Metal device creation failed. Desktop and server behaviour remain unverified. Next preserve mission liquid types for SatchelChargeThrown::onEnterLiquid and ItemData::onEnterLiquid.
+
+### Satchel liquid callbacks — 20 December 2026
+
+The viewer passes the first mission WaterBlock's liquidType and floor into simulation alongside the existing surface and extents. The liquid numbers follow the comments and cases in scripts/item.cs. The Metal environment layout is unchanged. Local mission scans found seven names including RiverWater on Raindance and OceanWater on Archipelago. No QuickSand block was found. Of the four playable maps, none exposes lava or quicksand.
+
+Satchel entry now runs SatchelChargeThrown::onEnterLiquid with ItemData::onEnterLiquid as its parent. The stock scripts allow arming underwater, detonate immediately in the three lava types and clear the owner's thrownChargeId in quicksand without deleting the item. Control, pack pickup and the temporary detonation hint respect the remaining link. The viewer still tracks only one thrown satchel. Coverage uses vertical overlap of the rotated model's enclosing box at its horizontal centre, sampled once per offline step. Exact original edge and timing behaviour are unverified.
+
+Portable tests cover liquid IDs, footprint, depth and partial coverage. Installer tests check Raindance and Archipelago types and exercise all eight values in synthetic volumes. In-memory edits to the parent changed river behaviour and recorded ocean coverage at entry and re-entry. An edited satchel override in ordinary lava reached the parent's deletion path instead of detonating.
+
+Next inspect Armor::onEnterLiquid, Armor::onLeaveLiquid and liquidDamage in player.cs. Check cancellation on exit. The three grenade-specific entry functions in weapturretcode.cs appear commented out, so verify inheritance before enabling any callbacks.
+
+Passed formatting, strict Clippy, native syntax, 173 portable tests, 86 installer tests, release build and diff check. Archipelago loaded up to Metal device creation in the sandbox. Desktop presentation and networking remain unverified.
+
+### Player armour liquid damage — 20 December 2026
+
+The local player now executes Armor::onEnterLiquid and Armor::onLeaveLiquid against the active armour datablock. Player::liquidDamage calls the shared armour damage path with the supplied zero source, position, amount and lava damage type. The script owns the schedule handle and calls cancel on exit. All three stock lava globals are 0.0325 per hit, beginning on entry and repeating every 50 ms. Water and quicksand cause no damage in these callbacks. A pending call observes the dead player and stops rescheduling.
+
+The simulation tests overlap at the player's horizontal centre using armour height and the first mission liquid volume. Exit runs before timers due on the same 8 ms step. Carrying the unused milliseconds after each scheduled call avoids a drift to 56 ms. These timing and boundary choices remain offline estimates. Practice targets and vehicles have no liquid callbacks yet.
+
+Use ./target/release/tribes view raindance --lava for an in-memory override of the river type. Appearance, movement parameters and original files are unchanged. The test places a player on the actual riverbed at (-88, -152), checks normal water, resets in lava and changes back to water. The portable timer test verifies that only explicit script cancellation stops a pending event. Installer tests cover all eight liquid types across three armour profiles, shield absorption, exit, re-entry and death. Editing the hot lava global to 0.02 and schedule interval to 75 ms in memory changes the resulting traces.
+
+Next check inherited ItemData::onEnterLiquid for loose packs, mines and thrown grenades. Confirmed the three grenade overrides and their helper in scripts/weapturretcode.cs are commented out.
+
+Passed formatting, strict Clippy, native syntax, 174 portable tests, 88 installer tests, release build and diff check. The Raindance lava preview decoded up to sandbox Metal device creation. Live desktop presentation, original engine timing and networking remain unverified.
+
+### Inherited liquid callbacks for thrown items — 20 December 2026
+
+Standard, concussion, flash and camera grenades, mines and loose packs resolve onEnterLiquid and onLeaveLiquid through their datablock namespaces. The supplied ItemData callback checks isInvincible and deletes vulnerable items in lava. The grenade-specific overrides are commented out. A thrown camera uses the item path until it becomes a turret. Flares use a separate projectile path. Satchels retain their own scripted override.
+
+Liquid entry uses the same approximate vertical overlap as satchels with each supplied DTS bounding box. Entry and exit share the item's script fields. After motion, deletion takes precedence over a pending fuse, sticky camera attachment, mine deployment or pack pickup. Removing an item discards its timers. Plain delete does not trigger onDestroyed. The mine count changes through deployment and destruction scripts. A mine landing in lava disappears before deployment. Moving liquid boundaries over an already deployed mine are outside the static mission model.
+
+Portable tests cover partial immersion, repeated samples, exit, liquid changes and invincibility. Installer tests exercise all five hand item types in eight liquids plus energy and ammunition pack throws and pickups. An in-memory edit to ItemData makes river water delete items. Setting isInvincible on the energy pack in memory preserves it through both river and lava contact. A simultaneous mine test deletes the first mine in lava while the second deploys on the bank inside normal mine spacing.
+
+Next check multi-flare missile diversion, visibility loss and position locks, separating offline observations from original engine evidence.
+
+Passed formatting, strict Clippy, native syntax, 175 portable tests, 89 installer tests, release build and diff check. The Raindance lava preview decoded up to Metal device creation. Live desktop and server behaviour remain unverified.

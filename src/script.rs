@@ -2,8 +2,10 @@
 //! independently. Definitions loads a limited set in base-game script order.
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod events;
 pub(crate) mod function;
 mod load;
+pub(crate) mod runtime;
 pub use load::Definitions;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +29,10 @@ pub struct Survey {
     pub files: usize,
     pub blocks: BTreeMap<String, Vec<Block>>,
     pub functions: BTreeSet<String>,
+    /// Counts declarations, including overrides in inactive packages.
+    /// Syntax acceptance alone says nothing about native binding coverage.
+    pub parsed_bodies: usize,
+    pub body_errors: Vec<(String, String, String)>,
     pub calls: BTreeMap<String, usize>,
     pub globals: BTreeSet<String>,
     pub packages: BTreeSet<String>,
@@ -301,6 +307,19 @@ impl Survey {
             match key.as_str() {
                 "function" if ident(next) => {
                     self.functions.insert(next.to_ascii_lowercase());
+                    let tokens = &t[i + 2..];
+                    let result = tokens
+                        .iter()
+                        .position(|&word| word == "{")
+                        .ok_or_else(|| "missing function body".to_string())
+                        .and_then(|brace| {
+                            let end = brace + load::body_end(&tokens[brace..])?;
+                            function::Function::parse(&tokens[..=end])
+                        });
+                    match result {
+                        Ok(_) => self.parsed_bodies += 1,
+                        Err(err) => self.body_errors.push((file.into(), next.into(), err)),
+                    }
                 }
                 "package" if ident(next) => {
                     self.packages.insert(next.to_ascii_lowercase());
@@ -408,6 +427,16 @@ mod tests {
             s.field("kid", "state[0]").unwrap(),
             &Value::Text("go; //".into())
         );
+    }
+
+    #[test]
+    fn syntax_survey_counts_overrides_and_skips_quoted_braces() {
+        let mut survey = Survey::default();
+        survey.add("sample",br#"function f(){return "}";} package P {function f(){return 2;}}; function g(){%v=;}"#).unwrap();
+        assert_eq!(survey.functions.len(), 2);
+        assert_eq!(survey.parsed_bodies, 2);
+        assert_eq!(survey.body_errors.len(), 1);
+        assert_eq!(survey.body_errors[0].1, "g");
     }
 
     #[test]

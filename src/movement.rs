@@ -1,6 +1,8 @@
 // Local prototype only. Script values are from LightMaleHumanArmor in
 // scripts/player.cs. Native force integration and network prediction are unknown.
+pub use crate::settings::equipment::{BackpackPanel, WeaponPanel};
 mod packs;
+pub(crate) mod repair;
 use crate::{
     collision::{World, UP, V},
     settings::{ground::Surface, Settings},
@@ -59,8 +61,8 @@ struct ListenerRoom {
 
 #[derive(Default)]
 struct RepairTool {
-    equipped: bool,
-    delay: f32,
+    session: repair::Session,
+
     held: bool,
     frame: RepairFrame,
     open: f32,
@@ -70,7 +72,7 @@ struct RepairTool {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RepairFrame {
-    // 1..8 generators, 9 motion sensor, 10 pulse sensor, -1 player, 0 idle.
+    // 1..8 generators, 9 motion sensor, 10 pulse sensor, 11 practice, -1 self, 0 idle.
     pub target: i32,
     pub distance: f32,
     pub fraction: f32,
@@ -95,12 +97,20 @@ pub struct Simulation {
     aim_weight: f32,
     unsupported_time: f32,
     stations: crate::station::Stations,
+    pack_seed: u32,
+    preview: crate::settings::equipment::Preview,
+    pending_deploy: Option<crate::settings::Pack>,
+    deploy_requested: bool,
+    throw_sound: bool,
     dropped: Vec<packs::Drop>,
     picked_up_pack: bool,
+    pickup_notice: crate::settings::equipment::Notice,
     repair: RepairTool,
+    observer_buttons: u8,
+    consumed_buttons: u8,
     wait_for_release: bool,
     launcher: Option<crate::shape::launcher::Tracks>,
-    sensor_clips: Option<[crate::shape::sensor::Clip; 3]>,
+    sensor_clips: Option<[crate::shape::sensor::Clip; 6]>,
     world: World,
     rooms: Vec<ListenerRoom>,
     ambient_paths: Vec<String>,
@@ -131,7 +141,12 @@ impl Simulation {
     /// Build before appending non-solid foliage to the render mesh.
     pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
-        sim.stations = crate::station::Stations::new(terrain, structures);
+        sim.stations = crate::station::Stations::new(
+            terrain,
+            structures,
+            sim.combat.settings.station.as_ref(),
+        );
+        sim.sync_station_power();
         sim.emitters = terrain.emitters.clone();
         sim.emitter_frames
             .resize(sim.emitters.len(), Default::default());
@@ -196,9 +211,17 @@ impl Simulation {
             launcher: None,
             sensor_clips: None,
             stations: Default::default(),
+            pack_seed: 12345,
+            preview: Default::default(),
+            pending_deploy: None,
+            deploy_requested: false,
+            throw_sound: false,
             dropped: Vec::new(),
             picked_up_pack: false,
+            pickup_notice: Default::default(),
             repair: Default::default(),
+            observer_buttons: 0,
+            consumed_buttons: 0,
             wait_for_release: false,
             combat: crate::combat::Combat::new(Default::default(), settings),
             spawn: V::default(),
@@ -245,8 +268,29 @@ impl Simulation {
             .as_ref()
             .map_or(&[], |c| self.combat.casings.frame(c))
     }
-    pub fn tracers(&self) -> [[f32; 8]; 32] {
-        self.combat.tracers.map(|t| t.0)
+    pub fn tracers(&self) -> [[f32; 8]; 35] {
+        std::array::from_fn(|i| match i {
+            32 => self.combat.beam.segment,
+            33 => self.combat.elf.segment,
+            34 => self.combat.designator.segment,
+            _ => self.combat.tracers[i].0,
+        })
+    }
+    /// Team and world-space point of the current laser beacon.
+    pub fn designation(&self) -> Option<(u32, [f32; 3])> {
+        self.combat
+            .designator
+            .beacon
+            .map(|(team, V(x, y, z))| (team, [x, y, z]))
+    }
+    pub fn elf_target(&self) -> (u32, f32) {
+        (
+            self.combat.elf.hit_sound(),
+            self.combat
+                .elf
+                .target
+                .map_or(-1., |i| self.combat.range.energy_fraction(i)),
+        )
     }
     /// Static marks, smoke and sparks for the selected rendering pass.
     pub fn bullet_hits(&mut self, wet: bool) -> [&[[f32; 12]]; 3] {
@@ -290,16 +334,182 @@ impl Simulation {
     }
     /// Trail bubbles, droplets, surface rings and mist, grouped by weapon.
     pub fn splash(&mut self, weapon: crate::combat::Weapon) -> [&[[f32; 12]]; 4] {
-        let Some(entries) = &self.combat.settings.water_entry else {
+        let Some(entry) = self
+            .combat
+            .settings
+            .water_entry
+            .as_ref()
+            .and_then(|a| a.get(weapon as usize))
+        else {
             return [&[]; 4];
         };
-        self.combat.splash[weapon as usize].frame(&entries[weapon as usize], self.combat.water)
+        self.combat.splash[weapon as usize].frame(entry, self.combat.water)
     }
     pub fn player_splash(&mut self) -> [&[[f32; 12]]; 4] {
         let Some(config) = self.combat.settings.player_water.as_ref() else {
             return [&[]; 4];
         };
         self.wake.frame(config, self.combat.water)
+    }
+    pub fn hand_grenades(&self) -> impl Iterator<Item = [f32; 8]> + '_ {
+        self.combat.grenades.instances(self.combat.water)
+    }
+    pub fn concussion_waves(&self) -> &[[f32; 4]] {
+        &self.combat.grenades.waves
+    }
+    pub fn hand_grenade_bursts(&mut self) -> [&[[f32; 12]]; 7] {
+        let Some(cfg) = &self.combat.settings.grenade else {
+            return [&[]; 7];
+        };
+        let [a, b, c, d, e, f, g] = &mut self.combat.grenades.clouds;
+        [
+            a.burst_frame(&cfg.bursts[0]),
+            b.burst_frame(&cfg.bursts[1]),
+            c.burst_frame(&cfg.bursts[2]),
+            d.burst_frame(&cfg.bursts[3]),
+            e.burst_frame(&cfg.bursts[4]),
+            f.burst_frame(&cfg.bursts[5]),
+            g.burst_frame(&cfg.bursts[6]),
+        ]
+    }
+    pub fn grenade_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
+        let (s, c) = yaw.sin_cos();
+        let (z, h) = pitch.sin_cos();
+        self.combat
+            .grenade_key(down, self.pos, V(s * h, c * h, z), self.velocity)
+    }
+    pub fn mine_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
+        let (s, c) = yaw.sin_cos();
+        let (z, h) = pitch.sin_cos();
+        self.combat
+            .hand_input(true, down, self.pos, V(s * h, c * h, z), self.velocity)
+    }
+    pub fn satchel_linked(&self) -> bool {
+        self.combat
+            .charge
+            .as_ref()
+            .and_then(|c| c.armed())
+            .is_some()
+    }
+    pub fn satchel_instance(&self) -> Option<[f32; 12]> {
+        let (V(x, y, z), yaw, age) = self.combat.charge.as_ref()?.pose()?;
+        let [i, j, t, l] = self.sensor_clips.as_ref()?[5].sample(age);
+        Some([x, y, z, 1., yaw.cos(), yaw.sin(), 0., 0., i, j, t, l])
+    }
+    pub fn mine_instances(&self) -> impl Iterator<Item = [f32; 12]> + '_ {
+        let clip = self.sensor_clips.as_ref().map(|clips| &clips[4]);
+        self.combat.grenades.mines().map(move |(V(x, y, z), age)| {
+            let [i, j, t, l] = clip.map_or([0.; 4], |c| c.sample(age));
+            [x, y, z, 1., 0., 0., 1., 0., i, j, t, l]
+        })
+    }
+    pub fn camera_command(&mut self, release: bool) -> Result<(), String> {
+        self.combat.camera_command(release)?;
+        if self.combat.remote.index.is_some() {
+            self.pending_jump = false;
+            self.cancel_deployment();
+            self.combat.release_trigger();
+        }
+        Ok(())
+    }
+    pub fn remote_view(
+        &mut self,
+        seconds: f64,
+        delta: [f32; 2],
+        eye: [f32; 3],
+    ) -> Option<(u32, [f32; 6])> {
+        let geometry = self.sensor_clips.as_ref()?[3].camera_eye?;
+        self.combat
+            .camera_view(seconds as f32, delta, eye, geometry)
+    }
+    pub fn camera_instances(&self) -> impl Iterator<Item = [f32; 12]> + '_ {
+        let grenades = &self.combat.grenades;
+        let clip = self.sensor_clips.as_ref().map(|clips| &clips[3]);
+        let pose = move |V(x, y, z): V, V(a, b, c): V, age| {
+            let [i, j, t, l] = clip.map_or([0.; 4], |c| c.sample(age));
+            [x, y, z, 1., a, b, c, 0., i, j, t, l]
+        };
+        grenades
+            .cameras
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| Some(*i) != self.combat.remote.index)
+            .map(move |(_, c)| pose(c.body.point, c.body.normal, c.body.age))
+            .chain(grenades.camera_flights().map(move |p| pose(p, UP, 0)))
+    }
+    pub fn camera_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 2]) {
+        let c = &mut self.combat;
+        let Some(cfg) = c.settings.grenade.as_ref() else {
+            return (0, [0.; 2]);
+        };
+        let attach = c.grenades.attach_report.take();
+        let Some((p, voice)) = c
+            .grenades
+            .destroy_report
+            .take()
+            .map(|p| (p, cfg.camera_destroy_voice))
+            .or(c.grenades.mine_report.take())
+            .or_else(|| attach.map(|p| (p, cfg.camera_voice)))
+        else {
+            return (0, [0.; 2]);
+        };
+        let d = p - V(x, y, z);
+        let sound = &c.settings.sounds[voice as usize - 1];
+        (
+            voice,
+            [
+                sound.gain(d.length()),
+                crate::combat::stereo_pan(d, V(yaw.cos(), -yaw.sin(), 0.)),
+            ],
+        )
+    }
+    pub fn whiteout_frame(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> (f32, u32, [f32; 2]) {
+        let c = &mut self.combat;
+        let strength = c.grenades.whiteout.min(1.);
+        let Some((p, cfg)) = c
+            .grenades
+            .flash_report
+            .take()
+            .zip(c.settings.grenade.as_ref())
+        else {
+            return (strength, 0, [0.; 2]);
+        };
+        let d = p - V(x, y, z);
+        let sound = &c.settings.sounds[cfg.flash_voice as usize - 1];
+        (
+            strength,
+            cfg.flash_voice,
+            [
+                sound.gain(d.length()),
+                crate::combat::stereo_pan(d, V(yaw.cos(), -yaw.sin(), 0.)),
+            ],
+        )
+    }
+    pub fn flare_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 4]) {
+        (
+            self.combat.settings.flare_voice,
+            self.combat.flare_audio(V(x, y, z), yaw),
+        )
+    }
+    pub fn throw_target_flare(&mut self) -> Result<(), String> {
+        self.combat.throw_target_flare()
+    }
+    pub fn flare_sparks(&mut self) -> &[[f32; 12]] {
+        let Some(r) = self.combat.settings.seeker.as_ref() else {
+            return &[];
+        };
+        self.combat.tracking.flares.sparks.frame(&r.flare.trail)
+    }
+    pub fn missile_trails(&mut self) -> [&[[f32; 12]]; 3] {
+        let Some(r) = self.combat.settings.seeker.as_ref() else {
+            return [&[]; 3];
+        };
+        let [a, b, c] = &mut self.combat.tracking.trails;
+        [
+            a.frame(&r.trails[0]),
+            b.frame(&r.trails[1]),
+            c.frame(&r.trails[2]),
+        ]
     }
     pub fn mortar_smoke(&mut self) -> &[[f32; 12]] {
         match &self.combat.settings.mortar_trail {
@@ -322,7 +532,7 @@ impl Simulation {
     pub fn mortar_phases(&self) -> [f32; 2] {
         self.combat.mortar_phases()
     }
-    pub fn projectile_audio(&self, eye: [f32; 3]) -> [f32; 11] {
+    pub fn projectile_audio(&self, eye: [f32; 3]) -> [f32; 18] {
         self.spatial_audio(eye, 0.).gain
     }
     pub fn spatial_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> crate::combat::SpatialAudio {
@@ -363,6 +573,11 @@ impl Simulation {
     pub fn weapon_cycle(&self) -> f32 {
         self.combat.settings.graphs[self.combat.status.weapon as usize].cycle
     }
+    pub fn set_mission_water(&mut self, sky: &crate::Sky) {
+        self.set_water(sky.settings);
+        self.combat.water.kind = sky.liquid_type;
+        self.combat.water.bottom = sky.liquid_bottom;
+    }
     pub fn set_water(&mut self, env: crate::Environment) {
         self.combat.water = crate::combat::Water::from_environment(env);
         self.liquid_density = env.tile[2];
@@ -395,6 +610,22 @@ impl Simulation {
             V(s * h, c * h, z),
             armour,
         )
+    }
+    pub fn toggle_target_jets(&mut self) {
+        self.combat.tracking.simulate_jets = !self.combat.tracking.simulate_jets;
+    }
+    pub fn client_tone_mask(&self) -> u32 {
+        self.combat.tracking.audio.mask
+    }
+    pub fn missile_status(&self) -> (bool, bool, bool) {
+        let t = &self.combat.tracking;
+        (t.simulate_jets, t.searching(), t.locked.is_some())
+    }
+    /// External team designator input. Switching away from our own laser clears it.
+    pub fn set_team_designation(&mut self, beacon: Option<(u32, [f32; 3])>) {
+        self.combat.tracking.beacon = beacon.and_then(|(team, [x, y, z])| {
+            (team == 1 && [x, y, z].iter().all(|v| v.is_finite())).then_some(V(x, y, z))
+        });
     }
     pub fn cycle_target_motion(&mut self) {
         self.combat.range.cycle_motion();
@@ -434,7 +665,7 @@ impl Simulation {
                 distance = distance.min((hit - origin).length() - 0.2);
             }
         }
-        if distance < 0.85 || state.combat.health <= 0. {
+        if (distance < 0.85 && self.combat.remote.index.is_none()) || state.combat.health <= 0. {
             return ChaseView::default();
         }
         let offset = arm * distance;
@@ -492,10 +723,10 @@ impl Simulation {
                     jet[10][3] = i as f32;
                 }
             }
-            let slot = if self.repair.equipped {
+            let slot = if self.repair.equipped() {
                 4
             } else {
-                state.combat.weapon as usize
+                state.combat.weapon.model_slot()
             };
             let [tx, ty, tz] = rigs[profile].player_tip(&pose, slot);
             let V(ex, ey, ez) = eye + forward * self.repair.frame.distance;
@@ -541,18 +772,81 @@ impl Simulation {
     pub fn targets(&self) -> crate::TargetFrame {
         self.combat.range.frame()
     }
-    fn stow_repair(&mut self) {
-        if self.repair.equipped {
-            self.repair = Default::default();
-            // A repair beam must never turn into a live shot on unmount.
-            self.wait_for_release = true;
+    pub fn take_close_inventory(&mut self) -> bool {
+        std::mem::take(&mut self.combat.close_inventory)
+    }
+    pub fn set_hud_menu(&mut self, open: bool) -> Result<(), String> {
+        if let Some(s) = &self.combat.settings.equipment {
+            s.display.menu(&mut self.combat.visibility, open)?;
+        }
+        Ok(())
+    }
+    pub fn backpack_panel(&self) -> BackpackPanel {
+        if !self.combat.visibility.visible("backpackframe") || self.combat.pack_icon == 0 {
+            return BackpackPanel::default();
+        }
+        self.combat
+            .settings
+            .equipment
+            .as_ref()
+            .map(|s| BackpackPanel {
+                count: if self
+                    .worn_pack()
+                    .and_then(crate::settings::Pack::sensor)
+                    .is_some()
+                {
+                    self.pack_text()
+                } else {
+                    0
+                },
+                ..s.icons.layout
+            })
+            .unwrap_or_default()
+    }
+    pub fn inventory_panel(&self) -> WeaponPanel {
+        if self.combat.visibility.visible("inventoryhud") {
+            self.combat.inventory_panel
+        } else {
+            WeaponPanel::default()
         }
     }
+    pub fn weapon_panel(&self) -> WeaponPanel {
+        if !self.combat.visibility.visible("weaponshud") {
+            return WeaponPanel::default();
+        }
+        self.combat
+            .settings
+            .equipment
+            .as_ref()
+            .map(|s| s.weapons.panel(&self.combat.weapon_hud))
+            .unwrap_or_default()
+    }
+    /// Client HUD slot and ammunition, in the order requested by TorqueScript.
+    pub fn weapon_list(&self) -> impl Iterator<Item = (u32, i32)> + '_ {
+        self.combat.weapon_hud.list()
+    }
+    pub fn weapon_hud(&self) -> (Option<u32>, &str) {
+        if !self.combat.visibility.visible("ammohud") {
+            return (None, "");
+        }
+        let hud = &self.combat.weapon_hud;
+        (hud.icon(), &hud.text)
+    }
+    pub fn reticle(&self) -> Option<u32> {
+        if !self.combat.visibility.visible("retcenterhud") {
+            return None;
+        }
+        self.combat.weapon_hud.reticle
+    }
+    fn sync_weapon_hud(&mut self) {
+        self.combat
+            .sync_weapon_hud(!self.repair.equipped() && !self.stations.unmounted());
+    }
     pub fn shield_status(&self) -> (bool, f32) {
-        (self.combat.shield_active, self.combat.shield_flash)
+        (self.combat.shield_active(), self.combat.shield_flash)
     }
     pub fn cloak_status(&self) -> (bool, bool) {
-        (self.combat.cloak.is_some(), self.combat.cloak == Some(0))
+        (self.combat.cloak.is_some(), self.combat.concealed())
     }
     pub fn jamming(&self) -> bool {
         self.combat.jamming
@@ -560,66 +854,8 @@ impl Simulation {
     pub fn toggle_motion_sensors(&mut self) {
         self.combat.range.motion_sensors ^= self.combat.settings.jammer.is_some();
     }
-    pub fn toggle_pack(&mut self) {
-        if self.worn_pack() == Some(crate::settings::Pack::Jammer) {
-            let c = &mut self.combat;
-            c.jamming = !c.jamming
-                && c.status.health > 0.
-                && !self.stations.occupied()
-                && c.active_orders()[c.active_loadout].allows_jammer
-                && c.settings
-                    .jammer
-                    .as_ref()
-                    .is_some_and(|cfg| c.energy >= cfg.active.minimum);
-        } else if self.worn_pack() == Some(crate::settings::Pack::Cloak) {
-            let c = &mut self.combat;
-            c.cloak = (c.cloak.is_none()
-                && c.status.health > 0.
-                && !self.stations.occupied()
-                && c.active_orders()[c.active_loadout].allows_cloak
-                && c.settings
-                    .cloak
-                    .as_ref()
-                    .is_some_and(|cfg| c.energy >= cfg.active.minimum))
-            .then_some(0);
-        } else if self.worn_pack() == Some(crate::settings::Pack::Shield) {
-            let c = &mut self.combat;
-            c.shield_active = !c.shield_active
-                && c.status.health > 0.
-                && !self.stations.occupied()
-                && c.settings
-                    .shield
-                    .as_ref()
-                    .is_some_and(|config| c.energy >= config.minimum);
-        } else {
-            self.toggle_repair();
-        }
-    }
-    pub fn toggle_repair(&mut self) {
-        if self.repair.equipped {
-            self.stow_repair()
-        } else {
-            self.equip_repair()
-        }
-    }
-    pub fn equip_repair(&mut self) {
-        if self.worn_pack() != Some(crate::settings::Pack::Repair) {
-            return;
-        }
-        if self.combat.status.health <= 0. || self.repair.equipped {
-            return;
-        }
-        if let Some(r) = &self.combat.settings.repair {
-            self.repair = RepairTool {
-                equipped: true,
-                delay: r.activate,
-                ..Default::default()
-            };
-            self.combat.release_trigger();
-        }
-    }
     pub fn repair_frame(&self) -> Option<RepairFrame> {
-        self.repair.equipped.then_some(self.repair.frame)
+        self.repair.equipped().then_some(self.repair.frame)
     }
     pub fn repair_motion(&self) -> [f32; 2] {
         [self.repair.open, self.repair.spin]
@@ -636,78 +872,15 @@ impl Simulation {
             (tool.open - DT).max(0.)
         };
     }
-    fn apply_repair(&mut self, fire: bool, aim: V) {
-        let tool = &mut self.repair;
-        tool.frame = RepairFrame::default();
-        if !tool.equipped {
-            return;
+    fn sync_station_power(&mut self) {
+        if let Err(e) = self.stations.sync_power(&self.combat) {
+            eprintln!("Station power failed: {e}");
         }
-        let Some(r) = &self.combat.settings.repair else {
-            return;
-        };
-        tool.delay = (tool.delay - DT).max(0.);
-        if !fire || self.combat.energy <= r.cutoff {
-            if tool.held {
-                tool.delay = r.release;
-            }
-            tool.held = false;
-            return;
-        }
-        if tool.delay > 0. {
-            return;
-        }
-        tool.held = true;
-        let eye = self.pos + UP * EYE;
-        let hit = self
-            .combat
-            .sweep(&self.world, eye, aim * r.range, None, None);
-        if let Some((point, (kind, id))) = hit.as_ref().and_then(|h| h.sensor.map(|s| (h.point, s)))
-        {
-            if let Some(fraction) =
-                self.combat.sensors[kind][id].repair(r.object * DT / ENERGY_INTERVAL)
-            {
-                tool.frame = RepairFrame {
-                    target: 9 + kind as i32,
-                    distance: (point - eye).length(),
-                    fraction,
-                };
-            }
-        } else if let Some(h) = hit.as_ref().filter(|h| h.generator != 0) {
-            if let Some(g) = &self.combat.settings.generator {
-                if let Some(fraction) =
-                    self.combat
-                        .generators
-                        .repair(g, h.generator, r.object * DT / ENERGY_INTERVAL)
-                {
-                    tool.frame = RepairFrame {
-                        target: h.generator.trailing_zeros() as i32 + 1,
-                        distance: (h.point - eye).length(),
-                        fraction,
-                    };
-                }
-            }
-        } else if hit.is_none_or(|h| h.target.is_none()) {
-            let max = self.combat.settings.tuning.armour.health;
-            let health = &mut self.combat.status.health;
-            if *health < max {
-                *health = (*health + r.player * DT / ENERGY_INTERVAL).min(max);
-                tool.frame = RepairFrame {
-                    target: -1,
-                    distance: 0.,
-                    fraction: *health / max,
-                };
-            }
-        }
-        let drain = if tool.frame.target != 0 {
-            r.drain
-        } else {
-            r.scan
-        };
-        self.combat.energy = (self.combat.energy - drain * DT).max(0.);
     }
     pub fn restore_generators(&mut self) {
         self.world.destroyed = 0;
         self.combat.generators = Default::default();
+        self.sync_station_power();
         self.combat.fragments = Default::default();
     }
     pub fn destroyed_generators(&self) -> u32 {
@@ -727,11 +900,31 @@ impl Simulation {
         self.order_loadout(index, index == 0)
     }
     pub fn order_loadout(&mut self, index: usize, repair: bool) -> bool {
+        let index = if let Some(shop) = &self.combat.settings.purchases {
+            match shop.select(index) {
+                Ok(index) => index,
+                Err(e) => {
+                    eprintln!("Favourite selection failed: {e}");
+                    return false;
+                }
+            }
+        } else {
+            index
+        };
         let Some(kit) = self.combat.settings.loadouts.get(index) else {
             return false;
         };
         if repair && (!kit.allows_repair || self.combat.settings.repair.is_none()) {
             return false;
+        }
+        if let Some(shop) = &self.combat.settings.purchases {
+            match shop.validate(index, self.combat.queued_client.as_deref()) {
+                Ok(client) => self.combat.queued_client = client,
+                Err(e) => {
+                    eprintln!("Favourite validation failed: {e}");
+                    return false;
+                }
+            }
         }
         self.combat.queued_repair = repair;
         self.combat.queued_loadout = index;
@@ -761,27 +954,45 @@ impl Simulation {
     pub fn station_frame(&mut self) -> (crate::station::Pose, &[[f32; 8]]) {
         self.stations.frame(self.combat.settings.station.as_ref())
     }
+    pub fn interior_alarms(&self) -> &[u32] {
+        self.stations.alarms()
+    }
+    pub fn station_lights(&self) -> &[u32] {
+        self.stations.lights()
+    }
     pub fn station_status(&self) -> (u32, bool) {
         (self.stations.status, self.stations.activated)
     }
     pub fn reset(&mut self) {
+        self.cancel_deployment();
+        self.deploy_requested = false;
+        self.pickup_notice = Default::default();
         self.dropped.clear();
         self.stations.clear_placed();
         self.stations.clear();
         self.repair = Default::default();
         let fragments = std::mem::take(&mut self.combat.fragments);
         let generators = self.combat.generators;
+        self.combat.stop_elf();
+        self.combat.stop_targeter();
         let mut range = std::mem::take(&mut self.combat.range);
         range.reset();
+        self.observer_buttons = 0;
+        self.consumed_buttons = 0;
         self.wait_for_release = false;
+        let active_client = self.combat.active_client.take();
+        let queued_client = self.combat.queued_client.take();
         let (active, queued) = self.loadout_indices();
         let (active_repair, queued_repair) = self.repair_orders();
+        self.combat.unmount_energy_pack();
         self.combat = crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
         self.combat.queued_repair = active_repair;
         self.combat.queued_loadout = active;
+        self.combat.queued_client = active_client;
         self.combat.resupply();
         self.combat.queued_repair = queued_repair;
         self.combat.queued_loadout = queued;
+        self.combat.queued_client = queued_client;
         self.combat.fragments = fragments;
         self.combat.generators = generators;
         self.combat.range = range;
@@ -804,17 +1015,52 @@ impl Simulation {
         self.jet_release = 0.;
         self.exhausted = false;
     }
-    pub fn advance(&mut self, seconds: f64, input: Input) -> State {
+    // Torque camera trigger indices for fire, jump and jet. Capture transitions
+    // at input rate so a tap between simulation ticks reaches the observer.
+    fn observer_input(&mut self, input: &mut Input) {
+        let buttons =
+            u8::from(input.fire) | (u8::from(input.jump) << 2) | (u8::from(input.jet) << 3);
+        let changed = self.observer_buttons ^ buttons;
+        self.observer_buttons = buttons;
+        if self.combat.status.health <= 0. {
+            for index in [0, 2, 3] {
+                let bit = 1 << index;
+                if changed & bit != 0 {
+                    if let Err(e) = self.combat.observer_trigger(index, buttons & bit != 0) {
+                        eprintln!("observer trigger: {e}")
+                    }
+                }
+            }
+            self.consumed_buttons = buttons;
+        }
+        self.consumed_buttons &= buttons;
+        input.fire &= self.consumed_buttons & 1 == 0;
+        input.jump &= self.consumed_buttons & 4 == 0;
+        input.jet &= self.consumed_buttons & 8 == 0;
+    }
+    pub fn advance(&mut self, seconds: f64, mut input: Input) -> State {
+        if self.combat.remote.index.is_some() {
+            input = Input {
+                yaw: input.yaw,
+                pitch: input.pitch,
+                ..Default::default()
+            };
+        }
+        self.observer_input(&mut input);
         self.picked_up_pack = false;
         self.stations.activated = false;
         self.ground_audio.landing = 0;
         self.ground_audio.splash = 0;
         if input.select.is_some_and(|w| self.combat.carries(w)) {
-            self.repair = Default::default();
+            self.stow_repair();
         }
         self.wait_for_release &= input.fire;
-        self.combat
-            .input(input.fire && !self.repair.equipped && !self.wait_for_release);
+        self.combat.input(
+            input.fire
+                && !self.repair.equipped()
+                && !self.wait_for_release
+                && !self.stations.unmounted(),
+        );
         if let Some(weapon) = input.select {
             self.combat.select(weapon);
         }
@@ -828,6 +1074,7 @@ impl Simulation {
             let takeoff = self.pending_jump && self.support.is_some();
             let landing = self.support.is_none() && self.velocity.2 < -5.;
             self.step(input);
+            self.sync_weapon_hud();
             self.animate_player(input, takeoff, landing);
             self.update_listener();
         }
@@ -986,8 +1233,16 @@ impl Simulation {
         }
     }
     fn step(&mut self, input: Input) {
-        for station in &mut self.stations.placed {
-            station.age_ms += (DT * 1000.).round() as u64;
+        if let Some(field) = self
+            .combat
+            .settings
+            .station
+            .as_ref()
+            .and_then(|s| s.field.as_ref())
+        {
+            for station in &mut self.stations.placed {
+                station.advance(field, (DT * 1000.).round() as u64);
+            }
         }
         self.combat.shield_flash = (self.combat.shield_flash - DT / 0.22).max(0.);
         if let Some(config) = &self.combat.settings.player_water {
@@ -997,8 +1252,14 @@ impl Simulation {
         let forward = V(sin, cos, 0.);
         let right = V(cos, -sin, 0.);
         let (elevation, flat) = input.pitch.sin_cos();
-        self.combat
-            .hold(input.fire && !self.repair.equipped && !self.wait_for_release);
+        self.combat.hold(
+            input.fire
+                && !self.repair.equipped()
+                && !self.wait_for_release
+                && !self.stations.unmounted(),
+        );
+        self.combat.in_station = self.stations.occupied();
+        let already_dead = self.combat.status.health <= 0.;
         self.combat.tick(
             DT,
             &self.world,
@@ -1006,23 +1267,36 @@ impl Simulation {
             &mut self.velocity,
             forward * flat + UP * elevation,
         );
+        if self.combat.remote.index.is_some() && self.combat.status.health <= 0. {
+            if let Err(e) = self.combat.camera_command(true) {
+                eprintln!("Camera release failed {e}");
+                self.combat.remote = Default::default();
+            }
+        }
+        if std::mem::take(&mut self.combat.grenades.drop_pack) {
+            self.throw_pack(input.yaw, input.pitch);
+        }
         if self.combat.status.health > 0. {
             self.repair_step(input.fire, forward * flat + UP * elevation);
         } else {
-            self.repair = Default::default();
+            self.stow_repair();
         }
         self.world.destroyed = self.combat.generators.destroyed;
         if self.combat.status.health <= 0. {
+            self.cancel_deployment();
+            self.sync_station_power();
             self.jetting = false;
             self.stations.clear();
-            self.combat.status.respawn -= DT;
-            if self.combat.status.respawn <= 0. {
+            if already_dead && self.combat.advance_death((DT * 1000.).round() as u32) {
                 // Leave time to reposition after a lethal volley.
                 self.combat.range.armed = false;
                 let deployed = self.combat.deployed_network;
                 let sensors = std::mem::take(&mut self.combat.sensors);
                 let placed = std::mem::take(&mut self.stations.placed);
+                let held = self.observer_buttons;
                 self.reset();
+                self.observer_buttons = held;
+                self.consumed_buttons = held;
                 self.stations.placed = placed;
                 self.combat.sensors = sensors;
                 self.combat.deployed_network = deployed;
@@ -1030,21 +1304,21 @@ impl Simulation {
             return;
         }
         self.step_packs();
-        let previous = self.combat.player_profile;
-        let capacity = self.max_energy();
         let service = self
             .stations
             .tick(self.pos, self.velocity, &mut self.combat, DT);
-        if self.repair.equipped && self.worn_pack() != Some(crate::settings::Pack::Repair) {
+        if self.worn_pack() != Some(crate::settings::Pack::Repair) {
             self.stow_repair();
         }
         if service != Service::Free {
+            self.cancel_deployment();
             self.velocity = V::default();
-            if matches!(service, Service::Enter { .. } | Service::EnterField) {
+            if matches!(service, Service::Enter { .. } | Service::EnterField(_)) {
                 self.stow_repair();
-                self.combat.shield_active = false;
-                self.combat.cloak = None;
-                self.combat.jamming = false;
+                self.combat.advance_pack(0., Some(false));
+            }
+            if let Service::EnterField(position) = service {
+                self.pos = position;
             }
             if let Service::Enter { origin, lift } = service {
                 // The script centres above the pad. Settle on its collision
@@ -1058,17 +1332,12 @@ impl Simulation {
                 self.playback = Playback::default();
                 self.previous_pose = Playback::default();
             }
-            if previous != self.combat.player_profile {
-                self.combat.energy = (self.combat.energy / capacity * self.max_energy()).floor();
-            }
             self.jetting = false;
             self.pending_jump = false;
             return;
         }
+        self.advance_deployment(input.yaw, input.pitch);
         let mut a = self.combat.settings.tuning.armour;
-        if self.combat.worn_pack == Some(crate::settings::Pack::Energy) {
-            a.recharge = self.combat.active_orders()[self.combat.active_loadout].energy_rate;
-        }
         let mut gravity = self.combat.settings.tuning.gravity;
         let mut v = self.velocity;
         let mut vertical = 1.;
@@ -1120,10 +1389,11 @@ impl Simulation {
                 self.exhausted = true;
             }
         } else {
-            self.combat.energy =
-                (self.combat.energy + a.recharge * DT / ENERGY_INTERVAL).min(a.capacity);
+            self.combat.energy = (self.combat.energy
+                + self.combat.recharge.rate * DT / ENERGY_INTERVAL)
+                .min(a.capacity);
         }
-        self.combat.drain_pack(DT);
+        self.combat.advance_pack(DT, None);
         let horizontal = V(v.0, v.1, 0.);
         let speed = horizontal.length();
         let max = (speed - (speed - a.horiz_resist).max(0.) * a.horiz_factor * DT).min(a.horiz_max);
@@ -1153,7 +1423,8 @@ impl Simulation {
                 }
             }
             if impact > a.impact {
-                self.combat.damage((impact - a.impact) * a.damage_scale);
+                self.combat
+                    .ground_impact(self.pos, before - v, impact - a.impact);
             }
         }
         if let Some(config) = &self.combat.settings.player_water {
@@ -1202,6 +1473,7 @@ mod tests {
     fn repair_requires_energy_and_release_stops_healing() {
         let mut s = ramp(0.);
         s.combat.settings.repair = Some(crate::settings::Repair {
+            scripts: repair::Scripts::fixture().into(),
             pack_file: String::new(),
             file: String::new(),
             textures: Default::default(),
@@ -1211,10 +1483,7 @@ mod tests {
             object: 0.01,
             player: 0.002,
             cutoff: 3.1,
-            activate: 0.25,
-            drain: 9.,
-            scan: 3.,
-            release: 0.2,
+            minimum: 3.,
         });
         s.combat.damage(0.25);
         let before = s.combat.status.health;
@@ -1358,6 +1627,120 @@ mod tests {
         assert_eq!(s.ground_audio().landing, 0);
     }
 
+    #[test]
+    #[ignore = "requires local base installer"]
+    fn blaster_shares_jet_energy_and_recovers_on_held_fire() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let mut world = World::empty();
+        world.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
+        let mut sim = Simulation::from_world(world, settings);
+        assert!(sim.place([0., 0., 10.]));
+        sim.advance(
+            0.,
+            Input {
+                select: Some(crate::combat::Weapon::Blaster),
+                ..Default::default()
+            },
+        );
+        run(&mut sim, 70, Input::default());
+        assert_eq!(sim.weapon_hud(), (Some(35), ""));
+        assert_eq!(sim.reticle(), Some(36));
+        let fire = Input {
+            fire: true,
+            pitch: 1.3,
+            ..Default::default()
+        };
+        sim.combat.energy = 8.;
+        let state = sim.advance(STEP, Input { jet: true, ..fire });
+        assert_ne!(state.combat.events & crate::combat::FIRE, 0);
+        assert!(
+            (sim.combat.energy - 3.8).abs() < 0.001,
+            "{}",
+            sim.combat.energy
+        );
+        assert!(sim.tracers().iter().any(|t| t[3] > 0. && t[7] == 1.));
+        sim.combat.energy = 0.;
+        for _ in 0..120 {
+            let before = sim.combat.energy;
+            let state = sim.advance(STEP, fire);
+            if state.combat.events & crate::combat::FIRE != 0 {
+                assert!(before >= 4.);
+                assert!((sim.combat.energy - (before - 4. + 0.064)).abs() < 0.001);
+                return;
+            }
+        }
+        panic!("held blaster did not resume after recharge");
+    }
+
+    #[test]
+    #[ignore]
+    fn scripted_death_clears_huds_and_releases_current_kit() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let mut world = World::empty();
+        world.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
+        let mut sim = Simulation::from_world(world, settings);
+        assert!(sim.place([0., 0., 10.]));
+        assert!(sim.queue_loadout(8));
+        sim.combat.resupply();
+        run(&mut sim, 1, Input::default());
+        let counts = sim.inventory_panel().rows.map(|r| r.ammo);
+        let guns = sim.weapon_list().collect::<Vec<_>>();
+        assert!(sim.pack_icon() > 0 && !guns.is_empty() && sim.inventory_panel().count == 4);
+        assert!(sim.queue_loadout(2));
+        sim.set_hud_menu(true).unwrap();
+        sim.combat.damage(10.);
+        assert_eq!(sim.combat.status.health, 0.);
+        assert_eq!(sim.combat.status.respawn, 2.);
+        assert!(sim.take_close_inventory());
+        assert!(!sim.take_close_inventory());
+        assert_eq!(sim.inventory_panel().count, 0);
+        assert_eq!(sim.weapon_list().count(), 0);
+        assert_eq!(sim.weapon_hud(), (None, ""));
+        assert_eq!(sim.pack_icon(), 0);
+        let fire = Input {
+            fire: true,
+            ..Default::default()
+        };
+        run(&mut sim, 249, fire);
+        assert_eq!(sim.combat.status.health, 0.);
+        assert_eq!(sim.weapon_list().count(), 0);
+        assert_eq!(sim.inventory_panel().count, 0);
+        run(&mut sim, 5, fire);
+        assert_eq!(sim.combat.status.respawn, 0.);
+        assert_eq!(sim.combat.status.health, 0.);
+        run(&mut sim, 1, Input::default());
+        assert_eq!(sim.combat.status.health, 0.);
+        sim.combat.observer_trigger(4, true).unwrap();
+        run(&mut sim, 1, Input::default());
+        assert_eq!(sim.combat.status.health, 0.);
+        sim.advance(0., fire);
+        run(&mut sim, 2, fire);
+        assert_eq!(sim.combat.status.health, sim.max_health());
+        assert_eq!(sim.loadout_indices(), (8, 2));
+        assert_eq!(sim.inventory_panel().rows.map(|r| r.ammo), counts);
+        assert_eq!(sim.weapon_list().collect::<Vec<_>>(), guns);
+        assert!(sim.pack_icon() > 0);
+        for press in [
+            Input {
+                jump: true,
+                ..Default::default()
+            },
+            Input {
+                jet: true,
+                ..Default::default()
+            },
+        ] {
+            sim.combat.damage(10.);
+            run(&mut sim, 250, Input::default());
+            assert_eq!(sim.combat.status.health, 0.);
+            assert_eq!(sim.combat.status.respawn, 0.);
+            run(&mut sim, 3, press);
+            assert_eq!(sim.combat.status.health, sim.max_health());
+            assert!(!sim.jetting && sim.velocity.2 <= 0.);
+        }
+    }
     #[test]
     fn manual_reset_rearms_but_respawn_stops_return_fire() {
         let mut s = ramp(0.);
@@ -1628,5 +2011,29 @@ mod tests {
         );
         assert!(s.pos.1 <= 1.401 && s.pos.1 > 1.39);
         assert!((s.velocity.0 - 5.).abs() < 0.05);
+    }
+
+    #[test]
+    #[ignore = "local game"]
+    fn concussion_releases_worn_pack() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let mut world = World::empty();
+        world.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
+        let mut sim = Simulation::from_world(world, settings);
+        assert!(sim.queue_loadout(6));
+        sim.combat.resupply();
+        let pack = sim.combat.worn_pack.unwrap();
+        for _ in 0..125 {
+            sim.advance(STEP, Input::default());
+        }
+        for down in [true, false] {
+            sim.grenade_key(down, 0., -1.55).unwrap();
+        }
+        for _ in 0..250 {
+            sim.advance(STEP, Input::default());
+        }
+        assert!(sim.combat.worn_pack.is_none());
+        assert_eq!(sim.dropped_packs().next().unwrap().0, pack);
     }
 }

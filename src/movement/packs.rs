@@ -1,16 +1,23 @@
-//! Station-issued packs. Every thrown ammunition pack has explicit contents,
-//! so zero here means the script's exhausted (-1), never uninitialised stock.
+//! Native contact and physics for scripted pack throws and pickups.
 use super::{Simulation, DT, UP, V};
-use crate::settings::{Pack, SensorKind};
+use crate::combat::WeaponTable;
+use crate::settings::{pack_transfer::Contact, Pack, SensorKind};
 
 pub(super) struct Drop {
+    immersed: Option<crate::LiquidType>,
+    fields: crate::script::runtime::Fields,
+    yaw: f32,
     kind: Pack,
     pos: V,
     velocity: V,
-    ammo: [u32; 4],
+    ammo: WeaponTable<i32>,
+    contents: crate::settings::pack_transfer::Contents,
+    life: f32,
+    fade: f32,
     sensors: u32,
     age: f32,
     resting: bool,
+    timeout: bool,
 }
 
 // The throw position follows the bottom centre of the upright mesh. A
@@ -31,14 +38,6 @@ fn contact(world: &crate::collision::World, pos: V, delta: V) -> Option<(V, V)> 
     hit
 }
 
-fn unload(ammo: &mut [u32; 4], base: [u32; 4]) -> [u32; 4] {
-    std::array::from_fn(|i| {
-        let extra = ammo[i].saturating_sub(base[i]);
-        ammo[i] -= extra;
-        extra
-    })
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeployError {
     Unavailable,
@@ -47,7 +46,191 @@ pub enum DeployError {
     Obstructed,
 }
 
+fn script_error(e: String) -> DeployError {
+    eprintln!("Deployment callback failed: {e}");
+    DeployError::Unavailable
+}
 impl Simulation {
+    // A tap is also used by the windowless simulation. AppKit sends both edges.
+    pub fn toggle_pack(&mut self) {
+        if self.pack_key(true, 0., 0.).is_ok() {
+            let _ = self.pack_key(false, 0., 0.);
+        }
+    }
+    pub fn take_deployment_notice(&mut self) -> (String, Option<&[u8]>) {
+        let notice = std::mem::take(&mut self.preview.notice);
+        self.resolve_notice(notice)
+    }
+    pub fn take_hud_notice(&mut self) -> (String, Option<&[u8]>) {
+        if !self.preview.notice.line.is_empty() || self.preview.notice.sound.is_some() {
+            return self.take_deployment_notice();
+        }
+        if let Some(notice) = self.stations.notice.take() {
+            return self.resolve_notice(notice);
+        }
+        if self.combat.pack_notice != Default::default() {
+            let notice = std::mem::take(&mut self.combat.pack_notice);
+            return self.resolve_notice(notice);
+        }
+        let notice = std::mem::take(&mut self.pickup_notice);
+        self.resolve_notice(notice)
+    }
+    fn resolve_notice(
+        &self,
+        notice: crate::settings::equipment::Notice,
+    ) -> (String, Option<&[u8]>) {
+        (
+            notice.line,
+            notice
+                .sound
+                .and_then(|path| self.combat.settings.equipment.as_ref()?.message_clip(&path)),
+        )
+    }
+    pub fn pack_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), DeployError> {
+        let pack = self.worn_pack();
+        if self.combat.status.health <= 0. {
+            self.cancel_deployment();
+            return Ok(());
+        }
+        // A new key press cancels a stale hold after focus or menu changes.
+        if down {
+            self.cancel_deployment();
+        }
+        let deployable = pack.is_some_and(|p| p.sensor().is_some() || p == Pack::Inventory);
+        let trigger = if deployable {
+            self.preview.trigger
+        } else if pack == Some(Pack::Repair) {
+            self.repair_trigger()
+        } else {
+            self.combat.pack_trigger()
+        };
+        let scripts = self
+            .combat
+            .settings
+            .pack_use
+            .as_ref()
+            .ok_or(DeployError::Unavailable)?;
+        let (effect, command) = scripts
+            .input_with_charge(
+                down,
+                pack,
+                trigger,
+                self.stations.occupied(),
+                self.deploy_requested,
+                self.combat.charge.as_ref().and_then(|c| c.armed()),
+            )
+            .map_err(script_error)?;
+        self.deploy_requested = effect.deploy;
+        if let Some(command) = command {
+            let (s, c) = yaw.sin_cos();
+            let (z, h) = pitch.sin_cos();
+            self.throw_sound |= self
+                .combat
+                .charge_command(command, self.pos, V(s * h, c * h, z), self.velocity)
+                .map_err(script_error)?;
+        }
+        if let Some(value) = effect.trigger {
+            if deployable {
+                self.pending_deploy = pack.filter(|_| value);
+                if value && !effect.deploy {
+                    self.check_deployment(yaw, pitch, true)?;
+                }
+            } else if pack == Some(Pack::Repair) {
+                self.set_repair_trigger(value);
+            } else {
+                self.combat.advance_pack(0., Some(value));
+            }
+        }
+        if !down || self.deploy_requested {
+            let pending = self.pending_deploy.take();
+            let mut preview = std::mem::take(&mut self.preview);
+            if self.deploy_requested && pending.is_some() && pending == pack {
+                let result = if pack == Some(Pack::Inventory) {
+                    self.place_station(yaw, pitch, &mut preview)
+                } else {
+                    self.place_sensor(yaw, pitch, &mut preview)
+                };
+                self.preview.notice = preview.notice;
+                return result;
+            }
+        }
+        Ok(())
+    }
+    pub fn cancel_deployment(&mut self) {
+        self.pending_deploy = None;
+        self.preview = Default::default();
+    }
+    pub fn deployment_indicator(&self) -> [f32; 6] {
+        if let (Some([r, g, b]), Some(scripts)) =
+            (self.preview.color, &self.combat.settings.equipment)
+        {
+            let hud = &scripts.indicator;
+            [
+                r / 255.,
+                g / 255.,
+                b / 255.,
+                hud.opacity,
+                hud.extent[0],
+                hud.extent[1],
+            ]
+        } else {
+            [0.; 6]
+        }
+    }
+    fn check_deployment(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        activate: bool,
+    ) -> Result<(), DeployError> {
+        let Some(pack) = self.pending_deploy else {
+            return Ok(());
+        };
+        let c = &self.combat;
+        let scripts = c
+            .settings
+            .equipment
+            .as_ref()
+            .ok_or(DeployError::Unavailable)?;
+        let scene = crate::settings::equipment::Scene {
+            combat: c,
+            world: &self.world,
+            stations: &self.stations.placed,
+            pos: self.pos,
+            yaw,
+            pitch,
+            deploy: false,
+        };
+        if let Err(e) = scripts.check(pack.sensor(), scene, &mut self.preview, activate) {
+            self.cancel_deployment();
+            return Err(script_error(e));
+        }
+        Ok(())
+    }
+    pub(super) fn advance_deployment(&mut self, yaw: f32, pitch: f32) {
+        if self.pending_deploy.is_none() {
+            return;
+        }
+        if self.pending_deploy != self.worn_pack() || self.stations.occupied() {
+            self.cancel_deployment();
+            return;
+        }
+        let mut elapsed = (DT * 1000.).round() as u32;
+        while self.preview.due(&mut elapsed) {
+            if self.check_deployment(yaw, pitch, false).is_err() {
+                break;
+            }
+        }
+    }
+    pub fn pack_text(&self) -> u32 {
+        let n = self.sensor_charges();
+        if self.worn_pack().and_then(Pack::sensor).is_some() {
+            if let Some(scripts) = &self.combat.settings.equipment {
+                return scripts.display(n).unwrap_or_default();
+            }
+        }
+        n
+    }
     pub fn sensor_charges(&self) -> u32 {
         if self.worn_pack() == Some(Pack::Inventory) {
             1
@@ -72,7 +255,7 @@ impl Simulation {
             &self.world,
             center,
             self.velocity.length(),
-            c.cloak == Some(0),
+            c.concealed(),
             c.jamming,
         )
         .ping
@@ -90,8 +273,9 @@ impl Simulation {
             let (p, n) = (s.point, s.normal);
             let [a, b, t, light] = clip.map_or([0.; 4], |c| c.sample(s.age));
             let opacity = s
-                .delete_in
-                .map_or(1., |ms| ms as f32 / s.hull.delete_ms as f32);
+                .events
+                .remaining()
+                .map_or(1., |ms| ms as f32 / s.fade_ms as f32);
             let flash = ((s.recent - 1.88) / 0.12).clamp(0., 1.);
             [
                 p.0,
@@ -164,7 +348,7 @@ impl Simulation {
         self.stations.placed.iter().enumerate().map(|(i, p)| {
             let V(x, y, z) = p.center;
             let V(s, c, _) = p.forward;
-            let active = (self.stations.field_index == Some(i)).then_some(self.stations.elapsed);
+            let active = self.stations.field_playback(i);
             let [a, b, t, l] = self
                 .sensor_clips
                 .as_ref()
@@ -174,6 +358,14 @@ impl Simulation {
     }
 
     pub fn deploy_station(&mut self, yaw: f32, pitch: f32) -> Result<(), DeployError> {
+        self.place_station(yaw, pitch, &mut Default::default())
+    }
+    fn place_station(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        preview: &mut crate::settings::equipment::Preview,
+    ) -> Result<(), DeployError> {
         let c = &mut self.combat;
         let Some(f) = c.settings.station.as_ref().and_then(|s| s.field.as_ref()) else {
             return Err(DeployError::Unavailable);
@@ -185,48 +377,53 @@ impl Simulation {
         {
             return Err(DeployError::Unavailable);
         }
-        if self.stations.placed.len() >= f.limit {
+        if self.stations.placed.len() >= 32 {
             return Err(DeployError::Limit);
         }
-        let (s, co) = yaw.sin_cos();
-        let (z, h) = pitch.sin_cos();
-        let eye = self.pos + UP * super::EYE;
-        let forward = V(s, co, 0.);
-        let Some((point, n, 0)) = self
-            .world
-            .cast_tagged(eye, (forward * h + UP * z) * f.reach)
-        else {
-            return Err(DeployError::OutOfReach);
-        };
-        let clearance = f.clearance[usize::from(n.2 < 0.999)];
-        let delta = point - self.pos;
-        if n.2.clamp(-1., 1.).acos().to_degrees() > f.slope
-            || delta.0.hypot(delta.1) < clearance
-            || self
-                .stations
-                .placed
-                .iter()
-                .any(|p| (p.center - point).length() < f.spacing)
-            || c.sensors
-                .iter()
-                .flatten()
-                .any(|p| p.intact() && (p.point - point).length() < clearance)
-            || c.sweep(&self.world, eye, (point - eye) * 0.999, None, None)
-                .is_some()
-            || self.world.cast(point + UP * 0.1, UP * 2.).is_some()
-        {
-            return Err(DeployError::Obstructed);
-        }
+        let scripts = c
+            .settings
+            .equipment
+            .as_ref()
+            .ok_or(DeployError::Unavailable)?;
+        let deployed = scripts
+            .check(
+                None,
+                crate::settings::equipment::Scene {
+                    deploy: true,
+                    combat: c,
+                    world: &self.world,
+                    pos: self.pos,
+                    stations: &self.stations.placed,
+                    yaw,
+                    pitch,
+                },
+                preview,
+                false,
+            )
+            .map_err(script_error)?
+            .ok_or(DeployError::Unavailable)??;
         self.stations.placed.push(crate::station::Placed {
-            center: point,
-            forward,
+            center: deployed.point,
+            forward: deployed.axis,
+            trigger: None,
             age_ms: 0,
         });
-        c.worn_pack = None;
+        if deployed.removed {
+            c.worn_pack = None;
+            c.refresh_pack_icon();
+        }
         Ok(())
     }
 
     pub fn deploy_sensor(&mut self, yaw: f32, pitch: f32) -> Result<(), DeployError> {
+        self.place_sensor(yaw, pitch, &mut Default::default())
+    }
+    fn place_sensor(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        preview: &mut crate::settings::equipment::Preview,
+    ) -> Result<(), DeployError> {
         let c = &mut self.combat;
         let kind = c
             .worn_pack
@@ -242,44 +439,72 @@ impl Simulation {
         {
             return Err(DeployError::Unavailable);
         }
-        if c.sensors[kind].iter().filter(|s| s.intact()).count() >= config.limit
-            || c.sensors[kind].len() >= 32
-        {
+        if c.sensors[kind].len() >= 32 {
             return Err(DeployError::Limit);
         }
-        let (s, co) = yaw.sin_cos();
-        let (z, h) = pitch.sin_cos();
-        let eye = self.pos + UP * super::EYE;
-        let aim = V(s * h, co * h, z);
-        let Some((point, normal, 0)) = self.world.cast_tagged(eye, aim * config.reach) else {
-            return Err(DeployError::OutOfReach);
+        let (remaining, removed, point, normal) = match &c.settings.equipment {
+            Some(scripts) => {
+                let deployed = scripts
+                    .check(
+                        c.worn_pack.and_then(Pack::sensor),
+                        crate::settings::equipment::Scene {
+                            deploy: true,
+                            combat: c,
+                            world: &self.world,
+                            pos: self.pos,
+                            stations: &self.stations.placed,
+                            yaw,
+                            pitch,
+                        },
+                        preview,
+                        false,
+                    )
+                    .map_err(script_error)?
+                    .ok_or(DeployError::Unavailable)??;
+                (
+                    deployed.charges,
+                    deployed.removed,
+                    deployed.point,
+                    deployed.axis,
+                )
+            }
+            #[cfg(test)]
+            None => {
+                // Synthetic motion pack fixture has no installer or script table.
+                if c.sensors[kind].len() >= config.limit {
+                    return Err(DeployError::Limit);
+                }
+                let (s, co) = yaw.sin_cos();
+                let (z, h) = pitch.sin_cos();
+                let (p, n) = self
+                    .world
+                    .cast_normal(
+                        self.pos + UP * super::EYE,
+                        V(s * h, co * h, z) * config.reach,
+                    )
+                    .ok_or(DeployError::OutOfReach)?;
+                if (p - self.pos).length() < config.clearance
+                    || c.sensors[kind]
+                        .iter()
+                        .any(|item| (item.point - p).length() < config.clearance)
+                {
+                    return Err(DeployError::Obstructed);
+                }
+                (c.sensor_charges - 1, c.sensor_charges == 1, p, n)
+            }
+            #[cfg(not(test))]
+            None => return Err(DeployError::Unavailable),
         };
-        if normal.2.clamp(-1., 1.).acos().to_degrees() > config.slope {
-            return Err(DeployError::Obstructed);
-        }
-        let profile = c.settings.damage.profiles[c.player_profile].size;
-        let offset = point - self.pos;
-        let near_player = offset.0.hypot(offset.1) < profile.0 * 0.5 + config.clearance
-            && (-config.clearance..profile.2 + config.clearance).contains(&offset.2);
-        if near_player
-            || c.sensors
-                .iter()
-                .flatten()
-                .any(|s| s.intact() && (s.point - point).length() < config.clearance)
-            || c.sweep(&self.world, eye, (point - eye) * 0.999, None, None)
-                .is_some()
-        {
-            return Err(DeployError::Obstructed);
-        }
         c.sensors[kind].push(crate::combat::sensors::Sensor::new(
             point,
             normal,
-            config.hull,
+            config.hull.clone(),
         ));
         c.deployed_network = true;
-        c.sensor_charges -= 1;
-        if c.sensor_charges == 0 {
+        c.sensor_charges = remaining;
+        if removed {
             c.worn_pack = None;
+            c.refresh_pack_icon();
         }
         Ok(())
     }
@@ -288,10 +513,16 @@ impl Simulation {
         self.worn_pack() == Some(Pack::Ammo)
     }
 
+    pub fn pack_icon(&self) -> u32 {
+        self.combat.pack_icon
+    }
     pub fn worn_pack(&self) -> Option<Pack> {
         self.combat.worn_pack
     }
 
+    pub fn take_throw_sound(&mut self) -> bool {
+        std::mem::take(&mut self.throw_sound)
+    }
     pub fn picked_up_pack(&self) -> bool {
         self.picked_up_pack
     }
@@ -304,7 +535,7 @@ impl Simulation {
         let Some(kind) = c.worn_pack else {
             return false;
         };
-        let physics = t.physics[kind as usize];
+        let mass = t.physics[kind as usize].mass;
         if c.status.health <= 0. || self.stations.occupied() || self.dropped.len() >= 16 {
             return false;
         }
@@ -316,47 +547,65 @@ impl Simulation {
         let (sin, cos) = yaw.sin_cos();
         let (up, flat) = pitch.sin_cos();
         let aim = V(sin * flat, cos * flat, up);
-        let height = c.settings.damage.profiles[c.player_profile].size.2;
+        let input = crate::settings::pack_transfer::ThrowInput {
+            seed: self.pack_seed,
+            feet: self.pos,
+            size: c.settings.damage.profiles[c.player_profile].size,
+            aim,
+            velocity: self.velocity,
+            sensors: c.sensor_charges,
+        };
+        let drop = match t
+            .scripts
+            .throw_stock(kind, input, kit, &mut c.ammo, &c.stock)
+        {
+            Ok(drop) => drop,
+            Err(e) => {
+                eprintln!("pack throw failed: {e}");
+                return false;
+            }
+        };
+        c.sync_stock(drop.stock);
+        c.sensor_charges = drop.remaining_sensors;
+        self.throw_sound |= drop.play_sound;
+        self.pack_seed = drop.seed;
         self.dropped.push(Drop {
+            immersed: None,
+            fields: Default::default(),
+            yaw: drop.yaw,
             kind,
-            pos: self.pos + UP * (height * 0.5),
-            velocity: (aim * t.speed + UP * (t.lift * (1. - up.abs())) + self.velocity)
-                * (1. / physics.mass),
-            sensors: std::mem::take(&mut c.sensor_charges),
-            ammo: match kind {
-                Pack::Ammo => unload(&mut c.ammo, kit.base_ammo),
-                Pack::Energy
-                | Pack::Repair
-                | Pack::Shield
-                | Pack::Cloak
-                | Pack::Jammer
-                | Pack::Motion
-                | Pack::Inventory
-                | Pack::Pulse => [0; 4],
-            },
+            pos: drop.position,
+            velocity: drop.impulse * (1. / mass),
+            sensors: drop.sensors,
+            ammo: drop.ammo,
+            contents: drop.contents,
+            life: drop.life,
+            fade: drop.fade,
+            timeout: drop.timeout,
             age: 0.,
             resting: false,
         });
+        c.unmount_energy_pack();
         c.worn_pack = None;
-        c.shield_active = false;
-        c.cloak = None;
-        c.jamming = false;
         c.status.ammo = c.ammo[c.status.weapon as usize];
+        c.sync_hud_ammo();
+        self.cancel_deployment();
         self.stow_repair();
+        self.combat.refresh_pack_icon();
         true
     }
 
-    pub fn dropped_packs(&self) -> impl Iterator<Item = (Pack, [f32; 4])> + '_ {
+    pub fn dropped_packs(&self) -> impl Iterator<Item = (Pack, [f32; 4], f32)> + '_ {
         self.dropped.iter().map(|p| {
-            let t = self.combat.settings.toss.as_ref().unwrap();
             (
                 p.kind,
                 [
                     p.pos.0,
                     p.pos.1,
                     p.pos.2,
-                    ((t.life - p.age) / t.fade).clamp(0., 1.),
+                    ((p.life - p.age) / p.fade).clamp(0., 1.),
                 ],
+                p.yaw,
             )
         })
     }
@@ -375,10 +624,11 @@ impl Simulation {
         let size = c.settings.damage.profiles[c.player_profile].size;
         let center = self.pos + UP * (size.2 * 0.5);
         let occupied = !c.active_repair && !kit.pack_file.is_empty() && kit.pack.is_none();
+        let mut picked_pack = None;
         self.dropped.retain_mut(|p| {
-            let physics = t.physics[p.kind as usize];
+            let physics = &t.physics[p.kind as usize];
             p.age += DT;
-            if p.age >= t.life || p.pos.2 < -100. {
+            if p.age >= p.life || p.pos.2 < -100. {
                 return false;
             }
             if !p.resting {
@@ -396,45 +646,112 @@ impl Simulation {
                     p.pos = p.pos + delta
                 }
             }
+            match physics.liquid.deleted_on_crossing(
+                c.water,
+                p.pos,
+                p.yaw,
+                &mut p.immersed,
+                &mut p.fields,
+            ) {
+                Ok(true) => return false,
+                Ok(false) => {}
+                Err(e) => {
+                    eprintln!("Pack liquid callback failed {e}");
+                    return true;
+                }
+            }
             // Approximate the native collision timeout, then check the player's
             // box and line of sight so packs cannot be grabbed through walls.
             let d = p.pos - center;
-            if p.age < 0.5
-                || (p.kind == Pack::Inventory
-                    && !c
-                        .settings
-                        .station
-                        .as_ref()
-                        .and_then(|s| s.field.as_ref())
-                        .is_some_and(|f| f.allowed[c.player_profile]))
-                || p.kind.sensor().is_some_and(|kind| {
-                    !c.settings.sensor_packs[kind as usize]
-                        .as_ref()
-                        .is_some_and(|cfg| cfg.allowed[c.player_profile])
-                })
-                || (p.kind == Pack::Jammer && !kit.allows_jammer)
-                || (p.kind == Pack::Cloak && !kit.allows_cloak)
-                || (p.kind == Pack::Repair && !kit.allows_repair)
-                || occupied
-                || c.worn_pack.is_some()
-                || self.stations.occupied()
+            if (p.timeout && p.age < 0.5)
                 || d.0.hypot(d.1) > size.0 * 0.5 + physics.radius
                 || d.2.abs() > size.2 * 0.5 + physics.radius
                 || self.world.cast(center, d).is_some()
             {
                 return true;
             }
-            if p.kind == Pack::Ammo {
-                for (i, n) in c.ammo.iter_mut().enumerate() {
-                    *n = (*n + p.ammo[i]).min(kit.packed_limit[i]);
+            let contact = Contact {
+                charge: c.charge.as_ref().and_then(|s| s.armed()).is_some(),
+                occupied: occupied || c.worn_pack.is_some(),
+                mounted: self.stations.occupied(),
+                feet: self.pos,
+                profile: c.player_profile,
+                sensors: p.sensors,
+            };
+            let mut ammo = c.ammo;
+            let pickup = match t.scripts.pickup_stock(
+                p.kind,
+                contact,
+                kit,
+                &mut ammo,
+                p.ammo,
+                (&c.stock, &p.contents),
+            ) {
+                Ok(Some(n)) => n,
+                Ok(None) => return true,
+                Err(e) => {
+                    eprintln!("Pack pickup failed: {e}");
+                    return true;
                 }
-                c.status.ammo = c.ammo[c.status.weapon as usize];
+            };
+            if let Some(scripts) = &c.settings.equipment {
+                match scripts.client_notice(&pickup.messages) {
+                    Ok(notice) => self.pickup_notice = notice,
+                    Err(e) => {
+                        eprintln!("Pack pickup notification failed: {e}");
+                        return true;
+                    }
+                }
             }
-            c.sensor_charges = p.sensors;
+            picked_pack = Some(pickup.stock);
+            c.ammo = ammo;
+            c.status.ammo = c.ammo[c.status.weapon as usize];
             c.worn_pack = Some(p.kind);
-            self.picked_up_pack = true;
+            c.sensor_charges = pickup.sensors;
+            self.picked_up_pack |= pickup.play_sound;
             false
         });
+        if let Some(stock) = picked_pack {
+            c.sync_stock(stock);
+            c.sync_hud_ammo();
+            c.mount_energy_pack();
+        }
+    }
+}
+
+#[cfg(test)]
+impl Simulation {
+    pub(crate) fn check_pack_liquid(s: &crate::settings::Settings, edited: bool) {
+        use crate::{collision::World, settings::item_liquid::test_pool, LiquidType::*};
+        for pack in [Pack::Energy, Pack::Ammo] {
+            let index = s
+                .loadouts
+                .iter()
+                .position(|kit| kit.pack == Some(pack))
+                .unwrap();
+            for kind in [RiverWater, OceanWater, Lava, HotLava, CrustyLava, QuickSand] {
+                let mut world = World::empty();
+                world.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
+                let mut sim = Simulation::from_world(world, s.clone());
+                sim.combat.queued_loadout = index;
+                sim.combat.queued_repair = false;
+                sim.combat.resupply();
+                assert_eq!(sim.worn_pack(), Some(pack));
+                sim.combat.water = test_pool(kind);
+                assert!(sim.throw_pack(0., -std::f32::consts::FRAC_PI_2));
+                let invincible = edited && pack == Pack::Energy;
+                let delete = !invincible
+                    && (matches!(kind, Lava | HotLava | CrustyLava)
+                        || (edited && kind == RiverWater));
+                sim.step_packs();
+                assert_eq!(sim.dropped.is_empty(), delete, "{kind:?}");
+                for _ in 0..80 {
+                    sim.step_packs();
+                }
+                assert_eq!(sim.worn_pack(), (!delete).then_some(pack));
+                assert!(sim.dropped.is_empty());
+            }
+        }
     }
 }
 
@@ -452,18 +769,16 @@ mod tests {
     fn equipped() -> Simulation {
         let mut settings = crate::settings::baseline();
         settings.toss = Some(Toss {
+            scripts: crate::settings::pack_transfer::Transfer::fixture().into(),
             sound: String::new(),
             pickup_sound: String::new(),
-            speed: 20.,
-            lift: 8.,
-            physics: [Physics {
+            physics: std::array::from_fn(|_| Physics {
+                liquid: crate::settings::item_liquid::Rules::fixture().into(),
                 mass: 1.,
                 bounce: 0.2,
                 friction: 0.6,
                 radius: 0.5,
-            }; Pack::Inventory as usize + 1],
-            life: 3.,
-            fade: 1.,
+            }),
         });
         settings.loadouts = std::sync::Arc::new(vec![Loadout {
             name: String::new(),
@@ -473,15 +788,14 @@ mod tests {
             pack_file: String::new(),
             armour: settings.tuning.armour,
             profile: 0,
-            first: Weapon::Disc,
+            weapons: vec![Weapon::Disc, Weapon::Chain, Weapon::Grenade],
             pack: Some(Pack::Ammo),
-            energy_rate: 0.406,
             allows_repair: true,
             allows_cloak: false,
             allows_jammer: true,
-            packed_limit: [30, 250, 25, 0],
-            base_ammo: [15, 100, 10, 0],
-            ammo: [30, 250, 25, 0],
+            packed_limit: [30, 250, 25, 0, 0, 0, 0, 0, 0, 0, 0],
+            base_ammo: [15, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0],
+            ammo: [30, 250, 25, 0, 0, 0, 0, 0, 0, 0, 0],
         }]);
         let mut world = World::empty();
         world.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
@@ -496,7 +810,7 @@ mod tests {
         let (_, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
         let field = settings.station.as_ref().unwrap().field.as_ref().unwrap();
-        assert_eq!((field.limit, field.spacing, field.slope), (5, 20., 30.));
+        assert_eq!((field.limit, field.slope), (5, 30.));
         assert_eq!(field.allowed, [false, true, true]);
         let deployer = settings
             .loadouts()
@@ -513,22 +827,42 @@ mod tests {
         let mut sim = Simulation::from_world(world, settings);
         assert!(sim.queue_loadout(deployer));
         sim.combat.resupply();
-        assert_eq!(sim.deploy_station(0., 0.), Err(DeployError::OutOfReach));
+        sim.pack_key(true, 0., 0.).unwrap();
+        assert_eq!(sim.take_deployment_notice(), Default::default());
+        assert_eq!(sim.pack_key(false, 0., 0.), Err(DeployError::OutOfReach));
+        let (line, sound) = sim.take_deployment_notice();
+        assert_eq!(line, "Item must be placed within reach.");
+        assert_eq!(sound.unwrap().len(), 32556);
+        assert_eq!(sim.take_deployment_notice(), Default::default());
         assert_eq!(sim.deploy_station(0., -1.56), Err(DeployError::Obstructed));
         assert_eq!(sim.worn_pack(), Some(Pack::Inventory));
         let yaw = std::f32::consts::FRAC_PI_2;
-        sim.deploy_station(yaw, -0.55).unwrap();
+        sim.pack_key(true, 0., 0.).unwrap();
+        assert!(sim.stations.placed.is_empty());
+        assert_eq!(sim.deployment_indicator(), [1., 0., 0., 0.5, 75., 75.]);
+        sim.cancel_deployment();
+        sim.pack_key(false, yaw, -0.55).unwrap();
+        assert_eq!(sim.take_deployment_notice(), Default::default());
+        assert!(sim.stations.placed.is_empty());
+        assert_eq!(sim.preview.remaining(), None);
+        sim.pack_key(true, 0., 0.).unwrap();
+        sim.pack_key(false, yaw, -0.55).unwrap();
+        assert_eq!(sim.take_deployment_notice(), Default::default());
         assert_eq!(sim.worn_pack(), None);
         sim.combat.resupply();
         assert_eq!(sim.deploy_station(0., -0.55), Err(DeployError::Obstructed));
         assert_eq!(sim.worn_pack(), Some(Pack::Inventory));
         sim.combat.supply(true);
         assert_eq!(sim.worn_pack(), Some(Pack::Inventory));
+        sim.pack_key(true, 0., 0.).unwrap();
+        assert!(sim.preview.remaining().is_some());
         assert!(sim.throw_pack(-yaw, 0.));
+        assert!(sim.preview.remaining().is_none());
+        assert_eq!(sim.preview.color, None);
         let center = sim.stations.placed[0].center;
         sim.pos = center - V(1., 0., 0.);
         sim.set_station_outage(255);
-        sim.combat.ammo = [0; 4];
+        sim.combat.ammo = [0; 11];
         sim.combat.status.health = 0.9;
         let tick = |s: &mut Simulation, n| {
             for _ in 0..n {
@@ -556,9 +890,11 @@ mod tests {
         assert_eq!(sim.combat.active_loadout, heavy);
         assert_eq!(sim.combat.player_profile, 1);
         assert!(!sim.combat.carries(crate::combat::Weapon::Mortar));
+        assert!(!sim.weapon_list().any(|(slot, _)| slot == 7));
         sim.combat.resupply();
         assert_eq!(sim.combat.player_profile, 2);
         assert!(sim.combat.carries(crate::combat::Weapon::Mortar));
+        assert!(sim.weapon_list().any(|(slot, _)| slot == 7));
         sim.clear_targets();
         assert_eq!(sim.field_stations().len(), 0);
         assert!(!sim.stations.occupied());
@@ -586,7 +922,10 @@ mod tests {
             sim.deploy_sensor(0., -0.5).unwrap();
             let s = &mut sim.combat.sensors[k][0];
             assert_eq!(s.hull.delete_ms, delay);
-            assert_eq!(s.hull.scale, [1.15, 1., 1.2, 2., 1.]);
+            assert_eq!(
+                s.hull.rules.scales(),
+                [1.15, 1., 1.2, 2., 1.25, 1., 1., 0., 1., 2., 1., 2., 4.]
+            );
             let aim = s.point + UP * (s.hull.center.2 - super::super::EYE);
             let aim = aim * (1. / aim.length());
             let contact = |sim: &Simulation| {
@@ -596,7 +935,14 @@ mod tests {
             };
             assert!(contact(&sim));
             let disc = sim.combat.settings.tuning.disc.damage;
-            sim.combat.sensors[k][0].hit(Weapon::Disc as usize, disc);
+            let hit = crate::combat::Hit {
+                slot: Weapon::Disc as usize,
+                amount: disc,
+                point: V::default(),
+                momentum: V::default(),
+                owner: None,
+            };
+            sim.combat.sensors[k][0].hit(hit, 0);
             assert!(!contact(&sim));
             assert!(sim.queue_loadout(0));
             sim.combat.resupply();
@@ -611,8 +957,8 @@ mod tests {
             }
             assert!(beam && contact(&sim));
             let s = &mut sim.combat.sensors[k][0];
-            assert!(s.damage > 0.);
-            s.hit(Weapon::Disc as usize, disc);
+            assert!(s.fraction() < 1.);
+            s.hit(hit, 0);
             assert!(!s.intact());
             assert!(s.repair(1.).is_none());
             for i in 1..=delay.div_ceil(8) {
@@ -620,7 +966,7 @@ mod tests {
                     .tick(0.008, &sim.world, UP, &mut V::default(), UP);
                 assert_eq!(sim.combat.sensors[k].len(), 1);
                 assert_eq!(
-                    sim.combat.sensors[k][0].delete_in,
+                    sim.combat.sensors[k][0].events.remaining(),
                     Some(delay - (i - 1) * 8)
                 );
                 assert!(!contact(&sim));
@@ -674,7 +1020,31 @@ mod tests {
         let back = std::f32::consts::PI;
         assert_eq!(sim.deploy_sensor(back, 0.), Err(DeployError::Obstructed));
         assert_eq!(sim.sensor_charges(), 2);
-        sim.deploy_sensor(0., -0.7).unwrap();
+        assert_eq!(sim.backpack_panel().count, 2);
+        sim.pack_key(true, back, 0.).unwrap();
+        assert_eq!(sim.preview.color, Some([255., 0., 0.]));
+        assert_eq!(sim.preview.remaining(), Some(25));
+        for _ in 0..3 {
+            sim.step(crate::movement::Input {
+                pitch: -0.7,
+                ..Default::default()
+            });
+        }
+        assert_eq!(sim.preview.color, Some([255., 0., 0.]));
+        sim.step(crate::movement::Input {
+            pitch: -0.7,
+            ..Default::default()
+        });
+        assert_eq!(sim.preview.color, Some([0., 255., 0.]));
+        assert_eq!(sim.preview.remaining(), Some(18));
+        assert_eq!(sim.sensor_charges(), 2);
+        sim.pack_key(false, 0., -0.7).unwrap();
+        assert_eq!(sim.preview.color, None);
+        assert_eq!(sim.sensor_charges(), 1);
+        assert_eq!(sim.backpack_panel().count, 1);
+        sim.pack_key(false, 0., -0.7).unwrap();
+        assert_eq!(sim.preview.color, None);
+        assert_eq!(sim.sensor_charges(), 1);
         sim.deploy_sensor(1., -0.7).unwrap();
         assert_eq!(sim.worn_pack(), None);
         assert!(sim.place_target(0., -0.15, 0));
@@ -713,9 +1083,11 @@ mod tests {
                 power_delay_ms: 0,
                 detector: crate::settings::pack::Sensor::fixture(),
                 hull: crate::settings::sensor::Hull {
-                    disabled: 0.4,
                     destroyed: 0.6,
-                    ..Default::default()
+                    center: V::default(),
+                    half: V::default(),
+                    delete_ms: 0,
+                    rules: crate::settings::static_damage::Rules::fixture(false),
                 },
                 shape: String::new(),
                 sound: String::new(),
@@ -765,7 +1137,7 @@ mod tests {
         }
         assert_eq!(sim.dropped.len(), 1);
         assert_eq!(sim.worn_pack(), None);
-        std::sync::Arc::make_mut(&mut sim.combat.settings.loadouts)[0].allows_cloak = true;
+        sim.combat.player_profile = 1;
         sim.step_packs();
         assert_eq!(sim.worn_pack(), Some(Pack::Cloak));
         assert_eq!(sim.cloak_status(), (false, false));
@@ -804,7 +1176,7 @@ mod tests {
         assert!(sim.throw_pack(0., down));
         sim.step_packs();
         assert_eq!(sim.worn_pack(), Some(Pack::Ammo));
-        assert_eq!(sim.combat.ammo, [30, 250, 25, 0]);
+        assert_eq!(sim.combat.ammo, [30, 250, 25, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(sim.loadout_indices(), (1, 1));
         for _ in 0..80 {
             sim.step_packs();
@@ -812,32 +1184,32 @@ mod tests {
         assert!(sim.throw_pack(0., 0.));
         sim.step_packs();
         assert_eq!(sim.worn_pack(), Some(Pack::Energy));
-        assert_eq!(sim.combat.ammo, [15, 100, 10, 0]);
+        assert_eq!(sim.combat.ammo, [15, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(sim.throw_pack(0., 0.));
         sim.combat.resupply();
         assert_eq!(sim.worn_pack(), Some(Pack::Energy));
-        assert_eq!(sim.combat.ammo, [15, 100, 10, 0]);
+        assert_eq!(sim.combat.ammo, [15, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]
     fn pickup_only_returns_surplus_and_never_refills_exhausted_types() {
         let mut sim = equipped();
-        sim.combat.ammo = [14, 117, 0, 0];
+        sim.combat.ammo = [14, 117, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         assert!(sim.throw_pack(0., -std::f32::consts::FRAC_PI_2));
-        assert_eq!(sim.combat.ammo, [14, 100, 0, 0]);
+        assert_eq!(sim.combat.ammo, [14, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         sim.combat.ammo[1] -= 3;
         for _ in 0..80 {
             sim.step_packs();
         }
         assert!(sim.wearing_ammo_pack());
-        assert_eq!(sim.combat.ammo, [14, 114, 0, 0]);
-        sim.combat.ammo = [0; 4];
+        assert_eq!(sim.combat.ammo, [14, 114, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        sim.combat.ammo = [0; 11];
         assert!(sim.throw_pack(0., -std::f32::consts::FRAC_PI_2));
         for _ in 0..80 {
             sim.step_packs();
         }
         assert!(sim.wearing_ammo_pack());
-        assert_eq!(sim.combat.ammo, [0; 4]);
+        assert_eq!(sim.combat.ammo, [0; 11]);
     }
 
     #[test]
@@ -849,7 +1221,7 @@ mod tests {
         for _ in 0..310 {
             sim.step_packs();
         }
-        let (_, [_, y, z, alpha]) = sim.dropped_packs().next().unwrap();
+        let (_, [_, y, z, alpha], _) = sim.dropped_packs().next().unwrap();
         assert!(y > 20. && z.abs() < 0.05 && (0.50..0.55).contains(&alpha));
         for _ in 0..70 {
             sim.step_packs();
@@ -858,6 +1230,6 @@ mod tests {
         assert!(!sim.wearing_ammo_pack());
         sim.combat.resupply();
         assert!(sim.wearing_ammo_pack());
-        assert_eq!(sim.combat.ammo, [30, 250, 25, 0]);
+        assert_eq!(sim.combat.ammo, [30, 250, 25, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 }

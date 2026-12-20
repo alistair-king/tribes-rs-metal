@@ -8,6 +8,9 @@ use tribes::{
 #[repr(C)]
 struct PlayerFrame {
     eye: [f32; 3],
+    remote: u32,
+    remote_view: [f32; 6],
+    look: [f32; 2],
     speed: f32,
     energy: f32,
     grounded: i32,
@@ -26,13 +29,28 @@ struct PlayerFrame {
     fragment_count: usize,
     casing_instances: *const f32,
     casing_count: usize,
-    tracers: [[f32; 8]; 32],
+    tracers: [[f32; 8]; 35],
     targets: tribes::TargetFrame,
-    smoke: [*const f32; 20 + 5 * 4],
-    smoke_count: [usize; 20 + 5 * 4],
+    smoke: [*const f32; 20 + 8 * 4 + 4 + 7],
+    smoke_count: [usize; 20 + 8 * 4 + 4 + 7],
     launcher_poses: [[[f32; 8]; 3]; 13],
     mortar_phases: [f32; 2],
     state_sound: u32,
+    weapon_key: u32,
+    elf_sound: u32,
+    elf_energy: f32,
+    target_range: f32,
+    missile_status: u32,
+    client_tones: u32,
+    flare_audio: [f32; 4],
+    flare_voice: u32,
+    whiteout: f32,
+    flash_voice: u32,
+    flash_audio: [f32; 2],
+    hand_count: u32,
+    hand_items: [[f32; 8]; 32],
+    concussion_count: u32,
+    concussion_waves: [[f32; 4]; 32],
     audio: tribes::combat::SpatialAudio,
     ground_audio: tribes::movement::GroundAudio,
     emitters: *const tribes::EmitterFrame,
@@ -50,6 +68,10 @@ struct PlayerFrame {
     queued_loadout: u32,
     station_status: u32,
     station_activated: u32,
+    station_light_words: u32,
+    station_lights: [u32; 256],
+    alarm_words: u32,
+    interior_alarms: [u32; 256],
     generator_damage_frames: u32,
     generator_hum: [[f32; 2]; 8],
     chase: tribes::movement::ChaseView,
@@ -59,19 +81,40 @@ struct PlayerFrame {
     shield_active: u32,
     shield_flash: f32,
     worn_pack: u32,
+    pack_icon: u32,
+    reticle: u32,
+    weapon_panel: tribes::movement::WeaponPanel,
+    inventory_panel: tribes::movement::WeaponPanel,
+    backpack_panel: tribes::movement::BackpackPanel,
+    weapon_icon: u32,
+    ammo_text: [u8; 32],
+    deploy_indicator: [f32; 6],
+    pack_down: u32,
     picked_up_pack: u32,
+    throw_sound: u32,
     drop_kind: [u32; 16],
     dropped_count: u32,
     drops: [[f32; 4]; 16],
+    drop_yaw: [f32; 16],
     deployed_network: u32,
     armour_order: u32,
     sensor_status: [f32; 3],
+    camera_voice: u32,
+    camera_audio: [f32; 2],
+    camera_count: u32,
+    cameras: [[f32; 12]; 64],
+    satchel_linked: u32,
+    satchel: [f32; 12],
+    mine_count: u32,
+    mines: [[f32; 12]; 32],
     sensor_count: [u32; 3],
     ping: u32,
     charges: u32,
     contacts: u32,
     sensors: [[[f32; 12]; 32]; 3],
-    deploy_error: *const std::ffi::c_char,
+    hud_sound: *const u8,
+    hud_sound_len: usize,
+    hud_line: [u8; 256],
 }
 
 // The AppKit view calls this synchronously on its main thread. The simulation
@@ -84,6 +127,7 @@ unsafe extern "C" fn move_player(
     forward: f32,
     right: f32,
     buttons: u32,
+    menu_open: u32,
 ) -> i32 {
     let sim = unsafe { &mut *sim.cast::<Simulation>() };
     let out = unsafe { &mut *out };
@@ -111,45 +155,63 @@ unsafe extern "C" fn move_player(
     if target > 0 && !sim.place_target(yaw, out.pitch, target as usize - 1) {
         return 0;
     }
+    if out.pack_down == 0 && (buttons & 8192 == 0 || buttons >> 24 != 0) {
+        sim.cancel_deployment();
+    }
+    let mut unavailable = false;
     if buttons >> 24 != 0 {
         // In the station menu the repair key modifies the order.
         let index = (buttons >> 24) as usize - 1;
         sim.order_loadout(index, index == 0 || buttons & 8192 != 0);
     } else if buttons & 8192 != 0 {
-        if sim.worn_pack() == Some(tribes::settings::Pack::Inventory)
-            || sim
-                .worn_pack()
-                .and_then(tribes::settings::Pack::sensor)
-                .is_some()
-        {
-            let result = if sim.worn_pack() == Some(tribes::settings::Pack::Inventory) {
-                sim.deploy_station(yaw, out.pitch)
-            } else {
-                sim.deploy_sensor(yaw, out.pitch)
-            };
-            if let Err(reason) = result {
-                out.deploy_error = match reason {
-                    DeployError::Limit => c"Deployment limit reached".as_ptr(),
-                    DeployError::OutOfReach => c"Aim at a nearby surface".as_ptr(),
-                    DeployError::Unavailable => c"Cannot deploy now".as_ptr(),
-                    DeployError::Obstructed => c"Choose a clear surface".as_ptr(),
-                };
-            }
-        } else {
-            sim.toggle_pack();
-        }
+        unavailable =
+            sim.pack_key(out.pack_down != 0, yaw, out.pitch) == Err(DeployError::Unavailable);
     }
     sim.set_station_outage((buttons >> 16) as u8);
+    if let Err(e) = sim.set_hud_menu(menu_open != 0) {
+        eprintln!("HUD menu: {e}");
+    }
+    if matches!(out.weapon_key, 19 | 20) {
+        if let Err(e) = sim.mine_key(out.weapon_key == 19, yaw, out.pitch) {
+            eprintln!("Mine key failed {e}")
+        }
+    }
+    if matches!(out.weapon_key, 15 | 16) {
+        if let Err(e) = sim.grenade_key(out.weapon_key == 15, yaw, out.pitch) {
+            eprintln!("Grenade key failed {e}");
+        }
+    }
+    if out.weapon_key == 14 {
+        if let Err(e) = sim.throw_target_flare() {
+            eprintln!("Practice flare failed {e}");
+        }
+    }
+    if out.weapon_key == 13 {
+        sim.toggle_target_jets();
+    }
+    if matches!(out.weapon_key, 17 | 18) {
+        if let Err(e) = sim.camera_command(out.weapon_key == 18) {
+            eprintln!("Camera control failed {e}");
+            return 0;
+        }
+    }
     let state = sim.advance(
         seconds,
         Input {
             yaw,
             pitch: out.pitch,
-            select: match buttons & (4096 | 96) {
-                4096 => Some(Weapon::Mortar),
-                32 => Some(Weapon::Disc),
-                64 => Some(Weapon::Chain),
-                96 => Some(Weapon::Grenade),
+            select: match out.weapon_key {
+                1 => Some(Weapon::Disc),
+                2 => Some(Weapon::Chain),
+                3 => Some(Weapon::Grenade),
+                4 => Some(Weapon::Mortar),
+                6 => Some(Weapon::Plasma),
+                7 => Some(Weapon::Blaster),
+                8 => Some(Weapon::Rifle),
+                9 => Some(Weapon::Elf),
+                10 => Some(Weapon::Lance),
+                11 => Some(Weapon::Targeter),
+                12 => Some(Weapon::Missile),
                 _ => None,
             },
             fire: buttons & 16 != 0,
@@ -159,7 +221,25 @@ unsafe extern "C" fn move_player(
             jet: buttons & 2 != 0,
         },
     );
-    if buttons & 16384 != 0 {
+    (out.remote, out.remote_view) = sim
+        .remote_view(seconds, out.look, state.eye)
+        .unwrap_or_default();
+    let (line, sound) = sim.take_hud_notice();
+    // The shared bank owns the selected clip throughout the view loop.
+    if let Some(clip) = sound {
+        out.hud_sound = clip.as_ptr();
+        out.hud_sound_len = clip.len();
+    }
+    // Only engine failures without a script message need a local hint.
+    let text = if line.is_empty() && unavailable {
+        "Cannot deploy now"
+    } else {
+        &line
+    };
+    let n = text.floor_char_boundary((out.hud_line.len() - 1).min(text.len()));
+    out.hud_line[..n].copy_from_slice(&text.as_bytes()[..n]);
+    out.hud_line[n] = 0;
+    if buttons & 16384 != 0 || out.remote != 0 {
         out.chase = sim.chase_view(&state, yaw, out.pitch);
     }
     let (active, queued) = sim.loadout_indices();
@@ -171,8 +251,21 @@ unsafe extern "C" fn move_player(
     let (active_shield, flash) = sim.shield_status();
     out.shield_active = active_shield.into();
     out.shield_flash = flash;
+    out.pack_icon = sim.pack_icon();
+    let close_inventory = sim.take_close_inventory();
+    out.reticle = sim.reticle().unwrap_or(u32::MAX);
+    let (icon, text) = sim.weapon_hud();
+    out.weapon_panel = sim.weapon_panel();
+    out.inventory_panel = sim.inventory_panel();
+    out.backpack_panel = sim.backpack_panel();
+    out.weapon_icon = icon.unwrap_or(u32::MAX);
+    let n = text.floor_char_boundary(out.ammo_text.len() - 1);
+    out.ammo_text[..n].copy_from_slice(&text.as_bytes()[..n]);
+    out.ammo_text[n] = 0;
     out.worn_pack = sim.worn_pack().map_or(0, |kind| kind as u32 + 1);
+    out.deploy_indicator = sim.deployment_indicator();
     out.picked_up_pack = sim.picked_up_pack().into();
+    out.throw_sound = sim.take_throw_sound().into();
     out.deployed_network = sim.deployed_network().into();
     out.armour_order = sim.armour_order() as u32;
     out.sensor_status = sim.sensor_status(yaw, out.pitch);
@@ -188,9 +281,10 @@ unsafe extern "C" fn move_player(
         }
     }
     out.dropped_count = 0;
-    for (i, (kind, pack)) in sim.dropped_packs().enumerate() {
+    for (i, (kind, pack, yaw)) in sim.dropped_packs().enumerate() {
         out.drop_kind[i] = kind as u32 + 1;
         out.drops[i] = pack;
+        out.drop_yaw[i] = yaw;
         out.dropped_count += 1;
     }
     let (current_repair, next_repair) = sim.repair_orders();
@@ -209,6 +303,25 @@ unsafe extern "C" fn move_player(
     } else {
         activated.into()
     };
+    let lights = sim.station_lights();
+    out.station_light_words = lights.len() as u32;
+    out.station_lights[..lights.len()].copy_from_slice(lights);
+    let alarms = sim.interior_alarms();
+    out.alarm_words = alarms.len() as u32;
+    out.interior_alarms[..alarms.len()].copy_from_slice(alarms);
+    (out.camera_voice, out.camera_audio) = sim.camera_audio(state.eye, yaw);
+    out.satchel_linked = sim.satchel_linked().into();
+    out.satchel = sim.satchel_instance().unwrap_or_default();
+    out.mine_count = 0;
+    for (slot, p) in out.mines.iter_mut().zip(sim.mine_instances()) {
+        *slot = p;
+        out.mine_count += 1;
+    }
+    out.camera_count = 0;
+    for (slot, p) in out.cameras.iter_mut().zip(sim.camera_instances()) {
+        *slot = p;
+        out.camera_count += 1;
+    }
     let stations = sim.field_stations();
     out.sensor_count[2] = stations.len() as u32;
     for (slot, p) in out.sensors[2].iter_mut().zip(stations) {
@@ -227,6 +340,19 @@ unsafe extern "C" fn move_player(
     out.launcher_poses = sim.launcher_poses(&out.chase);
     out.mortar_phases = sim.mortar_phases();
     out.state_sound = sim.state_sound();
+    (out.elf_sound, out.elf_energy) = sim.elf_target();
+    let (jets, searching, locked) = sim.missile_status();
+    (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
+    (out.flare_voice, out.flare_audio) = sim.flare_audio(state.eye, yaw);
+    out.client_tones = sim.client_tone_mask();
+    out.missile_status = u32::from(jets) | (u32::from(searching) << 1) | (u32::from(locked) << 2);
+    out.target_range = sim.designation().map_or(-1., |(_, p)| {
+        p.into_iter()
+            .zip(state.eye)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f32>()
+            .sqrt()
+    });
     out.audio = sim.spatial_audio(state.eye, yaw);
     out.generator_damage_frames = sim.generator_damage_frames();
     out.generator_hum = sim.generator_hum(state.eye, yaw);
@@ -258,7 +384,7 @@ unsafe extern "C" fn move_player(
             out.smoke_count[index] = cloud.len();
         }
     }
-    for weapon in [Weapon::Disc, Weapon::Chain, Weapon::Grenade, Weapon::Mortar] {
+    for weapon in Weapon::ALL.into_iter().take(7) {
         for (i, cloud) in sim.splash(weapon).into_iter().enumerate() {
             let index = 20 + 4 * weapon as usize + i;
             out.smoke[index] = cloud.as_ptr().cast();
@@ -266,8 +392,27 @@ unsafe extern "C" fn move_player(
         }
     }
     for (i, cloud) in sim.player_splash().into_iter().enumerate() {
-        out.smoke[36 + i] = cloud.as_ptr().cast();
-        out.smoke_count[36 + i] = cloud.len();
+        out.smoke[48 + i] = cloud.as_ptr().cast();
+        out.smoke_count[48 + i] = cloud.len();
+    }
+    out.hand_count = 0;
+    let waves = sim.concussion_waves();
+    out.concussion_count = waves.len() as u32;
+    out.concussion_waves[..waves.len()].copy_from_slice(waves);
+    for (slot, item) in out.hand_items.iter_mut().zip(sim.hand_grenades()) {
+        *slot = item;
+        out.hand_count += 1;
+    }
+    for (i, cloud) in sim.hand_grenade_bursts().into_iter().enumerate() {
+        out.smoke[56 + i] = cloud.as_ptr().cast();
+        out.smoke_count[56 + i] = cloud.len();
+    }
+    let sparks = sim.flare_sparks();
+    out.smoke[55] = sparks.as_ptr().cast();
+    out.smoke_count[55] = sparks.len();
+    for (i, cloud) in sim.missile_trails().into_iter().enumerate() {
+        out.smoke[52 + i] = cloud.as_ptr().cast();
+        out.smoke_count[52 + i] = cloud.len();
     }
     let combat = state.combat;
     out.health = combat.health / sim.max_health();
@@ -275,7 +420,7 @@ unsafe extern "C" fn move_player(
     out.events = combat.events;
     out.cooldown = combat.cooldown;
     out.respawn = combat.respawn;
-    out.weapon = combat.weapon as u32;
+    out.weapon = combat.weapon.model_slot() as u32;
     out.cycle = sim.weapon_cycle();
     out.flash_strength = combat.weapon.muzzle_flash(out.cycle - out.cooldown);
     out.repair_motion = sim.repair_motion();
@@ -291,7 +436,11 @@ unsafe extern "C" fn move_player(
     out.energy = state.energy / sim.max_energy();
     out.grounded = state.grounded.into();
     out.jetting = state.jetting.into();
-    1
+    if close_inventory {
+        2
+    } else {
+        1
+    }
 }
 
 #[repr(C)]
@@ -334,8 +483,8 @@ struct LoadoutInfo {
     name: *const std::ffi::c_char,
     armour: *const std::ffi::c_char,
     omitted: *const std::ffi::c_char,
-    ammo: [u32; 4],
-    base_ammo: [u32; 4],
+    ammo: [u32; 11],
+    base_ammo: [u32; 11],
     allows_repair: u32,
     pack_kind: u32,
     pack_name: *const std::ffi::c_char,
@@ -362,6 +511,8 @@ struct Buildings {
     mark_count: usize,
     station_lights: *const u8,
     station_light_count: usize,
+    station_power: *const [u32; 8],
+    station_power_count: usize,
     power_duration: f32,
     alarm_modes: u32,
     holes: *const u8,
@@ -370,14 +521,20 @@ struct Buildings {
     sky_layers: usize,
     armour: [ArmourBuffers; 3],
     weapon: *const f32,
-    weapon_starts: [usize; 6],
+    weapon_starts: [usize; 13],
     repair_params: [f32; 8],
     weapon_pixels: *const u8,
     weapon_layers: usize,
     repair_pack: [u32; 2],
-    sensor_model: [[u32; 2]; 3],
+    sensor_model: [[u32; 2]; 6],
     loader: *const f32,
     loader_count: usize,
+    missile_vertices: *const f32,
+    missile_count: usize,
+    missile_split: [usize; 2],
+    missile_pixels: *const u8,
+    missile_layers: usize,
+    missile_release: f32,
     shells: [ShellBuffers; 2],
     grenade_life: f32,
     debris_vertices: *const f32,
@@ -388,11 +545,14 @@ struct Buildings {
     casing_vertices: *const f32,
     casing_vertex_count: usize,
     casing_pixels: *const u8,
-    tracer: tribes::settings::Tracer,
+    tracer: [tribes::settings::Tracer; 6],
     tracer_pixels: *const u8,
-    wave: [tribes::settings::Wave; 2],
+    wave: [tribes::settings::Wave; 3],
     start_eye: [f32; 3],
     start_yaw: f32,
+    font: *const tribes::settings::CounterFont,
+    atlas: *const u8,
+    atlas_len: usize,
     assets: *const Asset,
     asset_count: usize,
     ambient_count: usize,
@@ -411,6 +571,7 @@ struct Buildings {
         f32,
         f32,
         f32,
+        u32,
         u32,
     ) -> i32,
 }
@@ -432,19 +593,19 @@ extern "C" {
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let (map, deep_water) = match args.as_slice() {
-        [cmd] if cmd == "inventory" => (None, false),
-        [cmd] if cmd == "view" => (Some("raindance"), false),
-        [cmd, map] if cmd == "view" => (Some(map.as_str()), false),
-        [cmd, map, flag] if cmd == "view" && map == "raindance" && flag == "--deep-water" => {
-            (Some(map.as_str()), true)
+    let (map, preview) = match args.as_slice() {
+        [cmd] if cmd == "inventory" => (None, None),
+        [cmd] if cmd == "view" => (Some("raindance"), None),
+        [cmd, map] if cmd == "view" => (Some(map.as_str()), None),
+        [cmd, map, flag] if cmd == "view" && map == "raindance" && matches!(flag.as_str(),"--deep-water"|"--lava") => {
+            (Some(map.as_str()), Some(flag.as_str()))
         }
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
                     "usage: tribes inventory | tribes view [raindance|titan|archipelago|dangerouscrossing]",
-                    " | tribes view raindance --deep-water"
+                    " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
         }
@@ -462,7 +623,10 @@ fn main() -> io::Result<()> {
     if let (Some(map), Some(settings)) = (map, settings) {
         let t = inv.terrain(map)?;
         let mut sky = inv.sky(map)?;
-        if deep_water {
+        if preview == Some("--lava") {
+            sky.liquid_type = tribes::LiquidType::Lava;
+            println!("Lava preview. The Raindance river uses lava callbacks with its normal water appearance.");
+        } else if preview == Some("--deep-water") {
             // The normal river is shallower than MortarShot.depthTolerance.
             sky.settings.water[2] += 16.;
             println!("Deep-water preview. Raindance river raised 16 units in memory.");
@@ -493,24 +657,53 @@ fn main() -> io::Result<()> {
         let rain = inv.rain(&t, &settings, &mesh)?;
         let grenade = inv.grenade_model(&settings)?;
         let mortar = inv.mortar_model(&settings)?;
+        let (missiles, split, release) = inv.ordnance_models(&settings)?;
         let (debris, debris_pieces) = settings.debris_mesh()?;
         let casing = settings.casing_mesh()?;
-        let tracer = settings.tracer;
+        let tracer = [
+            settings.tracer,
+            settings.bolt_tracer,
+            settings.rifle_tracer,
+            settings.elf_tracer,
+            settings.lance_tracer,
+            settings.target_tracer,
+        ];
         let tracer_pixels = inv.tracer_tiles(&settings)?;
-        let wave = settings.mortar_wave;
+        let [dry, wet] = settings.mortar_wave;
+        let wave = [dry, wet, settings.concussion_wave()];
         let mut armour = inv.armour(&settings)?;
         let mut clips = tribes::player_assets(&inv, &settings)?;
+        let tones = settings
+            .client_tones()
+            .iter()
+            .map(|s| (s.volume, s.looping))
+            .collect::<Vec<_>>();
         let sounds = settings.sounds.clone();
         let water_effect = settings.water_effect(&sky);
         let alarm_modes = settings.alarm_modes;
         let mut arsenal = inv.arsenal()?;
         let repair_params = inv.append_repair(&mut arsenal, &settings)?;
+        let plasma_start = inv.append_plasma(&mut arsenal, &settings)?;
+        let blaster_start = inv.append_blaster(&mut arsenal, &settings)?;
+        let rifle_start = inv.append_rifle(&mut arsenal, &settings)?;
+        let elf_start = inv.append_elf(&mut arsenal, &settings)?;
+        let lance_start = inv.append_lance(&mut arsenal, &settings)?;
+        let missile_start = inv.append_missile(&mut arsenal, &settings)?;
+        let target_start = inv.append_targeter(&mut arsenal, &settings)?;
         for (target, gun) in armour.iter_mut().zip(tribes::combat::TARGET_WEAPONS) {
             target.equip(&arsenal, gun);
             target.append_player_weapons(&arsenal);
         }
         let packs = inv.append_packs(&mut armour, &mut arsenal, &settings)?;
         // The backing strings live through the synchronous AppKit event loop.
+        let preview_ammo = |kit: &tribes::settings::Loadout, mut counts: [u32; 11]| {
+            for weapon in Weapon::ALL {
+                if kit.carries(weapon) && counts[weapon as usize] == 0 {
+                    counts[weapon as usize] = u32::MAX;
+                }
+            }
+            counts
+        };
         let labels: Vec<_> = settings
             .loadouts()
             .iter()
@@ -530,12 +723,16 @@ fn main() -> io::Result<()> {
                 name: text[0].as_ptr(),
                 armour: text[1].as_ptr(),
                 omitted: text[2].as_ptr(),
-                ammo: kit.ammo,
-                base_ammo: kit.base_ammo,
+                ammo: preview_ammo(kit, kit.ammo),
+                base_ammo: preview_ammo(kit, kit.base_ammo),
                 allows_repair: kit.allows_repair.into(),
                 pack_kind: kit.pack.map_or(0, |p| p as u32 + 1),
             })
             .collect();
+        let (font, atlas) = settings
+            .counter_font()
+            .ok_or_else(|| io::Error::other("missing HUD font"))?;
+        let atlas = atlas.to_vec();
         let mut simulation = Simulation::new(&t, &mesh, settings);
         inv.append_shapes(&mut mesh, plants)?;
         println!(
@@ -549,10 +746,17 @@ fn main() -> io::Result<()> {
         simulation.set_target_armour(&armour);
         simulation.set_launcher_animation(&arsenal);
         let weapon = arsenal.mesh;
-        let mut weapon_starts = [0; 6];
+        let mut weapon_starts = [0; 13];
         weapon_starts[..5].copy_from_slice(&arsenal.starts);
-        weapon_starts[5] = weapon.vertices.len();
-        simulation.set_water(sky.settings);
+        weapon_starts[5] = plasma_start;
+        weapon_starts[6] = blaster_start;
+        weapon_starts[7] = rifle_start;
+        weapon_starts[8] = elf_start;
+        weapon_starts[9] = lance_start;
+        weapon_starts[10] = missile_start;
+        weapon_starts[11] = target_start;
+        weapon_starts[12] = weapon.vertices.len();
+        simulation.set_mission_water(&sky);
         // Keep image-state sound indices independent of mission ambience.
         let asset_count = clips.len();
         for path in simulation.ambient_paths() {
@@ -569,14 +773,17 @@ fn main() -> io::Result<()> {
             .iter()
             .enumerate()
             .map(|(i, data)| {
+                let tone = i
+                    .checked_sub(asset_count - sounds.len() - tones.len())
+                    .and_then(|idx| tones.get(idx));
                 let sound = i
                     .checked_sub(asset_count - sounds.len())
                     .and_then(|idx| sounds.get(idx));
                 Asset {
                     bytes: data.as_ptr(),
                     len: data.len(),
-                    volume: sound.map_or(1., |s| s.volume),
-                    looping: sound.is_some_and(|s| s.looping).into(),
+                    volume: tone.map_or_else(|| sound.map_or(1., |s| s.volume), |t| t.0),
+                    looping: (tone.is_some_and(|t| t.1) || sound.is_some_and(|s| s.looping)).into(),
                     event: sound.map_or(0, |s| s.event),
                     weapon: sound.map_or(0, |s| s.weapon as u32),
                 }
@@ -607,6 +814,12 @@ fn main() -> io::Result<()> {
             sensor_model: packs.sensors,
             loader: arsenal.loader.as_ptr().cast(),
             loader_count: arsenal.loader.len(),
+            missile_vertices: missiles.vertices.as_ptr().cast(),
+            missile_count: missiles.vertices.len(),
+            missile_split: split,
+            missile_pixels: missiles.tiles.as_ptr(),
+            missile_layers: missiles.names.len(),
+            missile_release: release,
             shells: [&grenade, &mortar].map(|grenade| ShellBuffers {
                 grenade: grenade.vertices.as_ptr().cast(),
                 grenade_count: grenade.vertices.len(),
@@ -630,6 +843,9 @@ fn main() -> io::Result<()> {
             wave,
             start_eye: t.start_eye,
             start_yaw: t.start_yaw,
+            font: &font,
+            atlas: atlas.as_ptr(),
+            atlas_len: atlas.len(),
             assets: assets.as_ptr(),
             asset_count,
             ambient_count: simulation.ambient_paths().len(),
@@ -657,6 +873,8 @@ fn main() -> io::Result<()> {
             mark_count: mesh.generator_marks.len(),
             station_lights: mesh.station_lights.as_ptr(),
             station_light_count: mesh.station_lights.len(),
+            station_power: mesh.station_power.as_ptr(),
+            station_power_count: mesh.station_power.len(),
             power_duration: mesh.power_duration,
             alarm_modes,
             lightmaps: mesh.lightmaps.as_ptr(),

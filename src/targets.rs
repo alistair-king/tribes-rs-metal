@@ -2,128 +2,69 @@
 use crate::{
     collision::{World, UP, V},
     combat::Weapon,
-    script::{self, Definitions, Value},
-    settings::Blast,
 };
-use std::collections::BTreeMap;
 
 pub(crate) const LIMIT: usize = 12;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Profile {
     pub size: V,
+    pub head: f32,
+    pub mass: f32,
+    pub heat_up: f32,
+    pub heat_down: f32,
+    pub braking: f32,
+    pub gravity: f32,
+    pub capacity: f32,
+    pub recharge: f32,
     pub ammo: u32,
     pub health: f32,
-    pub scale: [f32; 4],
+    pub scale: [f32; crate::settings::shield::EXPLOSION],
     pub explosion: f32,
+    pub ground: Option<f32>,
+    pub lava: Option<f32>,
+    pub mine: f32,
+    pub satchel: f32,
 }
 
 #[derive(Debug)]
 pub(crate) struct Damage {
+    pub armour: crate::combat::armour::Scripts,
     pub profiles: [Profile; 3],
     pub bullet: f32,
-    formula: Vec<String>,
+    pub blaster: f32,
+    pub projectiles:
+        [Option<crate::combat::radius::Projectile>; crate::settings::shield::EXPLOSION],
 }
-
 impl Damage {
-    pub fn read(defs: &Definitions, profiles: [Profile; 3], bullet: f32) -> Result<Self, String> {
-        // Interpret only the amount assignment. The native range supplies
-        // object search, distance and visibility for the target boxes.
-        let body = defs
-            .functions
-            .get("radiusexplosion")
-            .ok_or("missing RadiusExplosion")?;
-        let mut assignments = body
-            .windows(2)
-            .enumerate()
-            .filter(|(_, w)| w[0].eq_ignore_ascii_case("%amount") && w[1] == "=");
-        let (start, _) = assignments
-            .next()
-            .ok_or("missing blast damage expression")?;
-        if assignments.next().is_some() {
-            return Err("ambiguous blast damage expression".into());
-        }
-        let expr = &body[start + 2..];
-        let end = expr
-            .iter()
-            .position(|s| s == ";")
-            .ok_or("unterminated blast damage expression")?;
-        let damage = Self {
-            profiles,
-            bullet,
-            formula: expr[..end].to_vec(),
-        };
-        for d in [0., 0.5, 1.] {
-            damage
-                .amount(d, 1., 1.)
-                .ok_or("unsupported blast damage expression")?;
-        }
-        Ok(damage)
-    }
-    pub(crate) fn amount(&self, dist: f32, radius: f32, damage: f32) -> Option<f32> {
-        let mut vars = BTreeMap::new();
-        for (key, value) in [
-            ("%dist", dist),
-            ("%radius", radius),
-            ("%coverage", 1.),
-            ("%damage", damage),
-        ] {
-            vars.insert(key.into(), Value::Number(value as f64));
-        }
-        let tokens = self.formula.iter().map(String::as_str).collect::<Vec<_>>();
-        match script::evaluate(&tokens, &vars) {
-            Value::Number(n) if (0. ..=f32::MAX as f64).contains(&n) => Some(n as f32),
-            _ => None,
-        }
-    }
-    pub fn blast_amount(
-        &self,
-        world: &World,
-        point: V,
-        center: V,
-        half: V,
-        blast: Blast,
-    ) -> Option<f32> {
-        self.blast_except(world, point, (center, half), blast, 0)
-    }
-    pub fn blast_except(
-        &self,
-        world: &World,
-        point: V,
-        (center, half): (V, V),
-        blast: Blast,
-        source: u8,
-    ) -> Option<f32> {
-        let a = center - half;
-        let b = center + half;
-        let closest = V(
-            point.0.clamp(a.0, b.0),
-            point.1.clamp(a.1, b.1),
-            point.2.clamp(a.2, b.2),
-        );
-        let distance = (closest - point).length();
-        if distance > blast.radius
-            || world
-                .cast_except(point, (center - point) * 0.999, source)
-                .is_some()
-        {
-            return None;
-        }
-        self.amount(distance, blast.radius, blast.damage)
-    }
-
     #[cfg(test)]
     pub fn fixture() -> Self {
         Self {
+            armour: crate::combat::armour::Scripts::fixture(),
             profiles: [Profile {
                 ammo: 10,
                 size: V(1., 1., 2.),
                 health: 1.,
-                scale: [1.; 4],
+                scale: [1.; 10],
+                capacity: 60.,
+                recharge: 0.256,
+                head: 0.83,
+                mass: 90.,
+                heat_up: 1.,
+                heat_down: 1.,
+                braking: 55.2,
+                gravity: 20.,
                 explosion: 1.,
+                ground: Some(1.),
+                lava: None,
+                mine: 1.,
+                satchel: 1.,
             }; 3],
             bullet: 0.25,
-            formula: vec!["%damage".into()],
+            blaster: 0.15,
+            projectiles: std::array::from_fn(|i| {
+                (i != 1).then(crate::combat::radius::Projectile::fixture)
+            }),
         }
     }
 }
@@ -190,6 +131,7 @@ struct Target {
     center: V,
     half: V,
     armour: usize,
+    power: crate::settings::elf::Power,
     fraction: f32,
     flash: f32,
     muzzle: V,
@@ -198,6 +140,9 @@ struct Target {
     turn: Option<Turn>,
     pose: crate::TargetPose,
     velocity: V,
+    recoil: V,
+    braking: f32,
+    gravity: f32,
     home: V,
     lane: V,
     direction: f32,
@@ -226,6 +171,7 @@ impl Target {
         self.turn = None;
         self.fire_flash = None;
         self.direction = 1.;
+        self.recoil = V::default();
         self.center = self.home;
         self.distance = 0.;
         self.pause = 0.;
@@ -245,7 +191,27 @@ impl Target {
         self.velocity = V::default();
         self.pose.count = 0;
         self.moving = false;
-        if self.fraction <= 0. || speed == 0. {
+        if self.fraction <= 0. {
+            return;
+        }
+        // Resume the practice lane after recovering from an external impulse.
+        if self.recoil != V::default() {
+            self.recoil = self.recoil - UP * (self.gravity * dt);
+            let up = UP * self.half.2;
+            let mut feet = self.center - up;
+            let steps = (self.recoil.length() * dt / 0.2).ceil().clamp(1., 64.) as usize;
+            for _ in 0..steps {
+                feet = feet + self.recoil * (dt / steps as f32);
+                if world.resolve(&mut feet, &mut self.recoil).is_some() {
+                    self.recoil =
+                        self.recoil - self.recoil.limited(self.braking * dt / steps as f32);
+                }
+            }
+            self.velocity = self.recoil;
+            self.center = feet + up;
+            return;
+        }
+        if speed == 0. {
             return;
         }
         if self.pause > 0. {
@@ -324,6 +290,7 @@ pub struct TargetFrame {
     pub mode: u32,
     pub return_fire: u32,
     pub motion_sensors: u32,
+    pub disarmed: u32,
     pub shot_volume: [f32; 3],
     pub travel: [f32; LIMIT],
     pub poses: [crate::TargetPose; LIMIT],
@@ -336,13 +303,23 @@ pub(crate) struct Range {
     last: Option<(usize, f32)>,
     mode: u32,
     pub armed: bool,
+    pub disarmed: [bool; LIMIT],
+    pub whiteout: [f32; LIMIT],
     pub motion_sensors: bool,
     pub rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
     pub shot_volume: [f32; 3],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum DamageableItem {
+    Mine(usize),
+    Satchel,
+}
+
 pub(crate) struct Contact {
     pub sensor: Option<(usize, usize)>,
+    pub camera: Option<usize>,
+    pub item: Option<DamageableItem>,
     pub generator: u8,
     pub point: V,
     pub normal: V,
@@ -379,6 +356,9 @@ impl Range {
             turn: None,
             pose: Default::default(),
             velocity: V::default(),
+            recoil: V::default(),
+            braking: profile.braking,
+            gravity: profile.gravity,
             home: center,
             lane: V(yaw.cos(), yaw.sin(), 0.),
             direction: 1.,
@@ -388,6 +368,7 @@ impl Range {
             center,
             half,
             armour,
+            power: crate::settings::elf::Power::new(profile.capacity, profile.recharge),
             fraction: 1.,
             flash: 0.,
             muzzle: V::default(),
@@ -397,9 +378,12 @@ impl Range {
         true
     }
     pub fn reset(&mut self) {
+        self.disarmed.fill(false);
+        self.whiteout.fill(0.);
         self.shot_volume = [0.; 3];
         for t in &mut self.targets {
             t.rewind();
+            t.power.reset();
             t.fraction = 1.;
             t.flash = 0.;
         }
@@ -415,7 +399,15 @@ impl Range {
             travel: [-1.; LIMIT],
             ..Default::default()
         };
-        for t in self.targets.iter().filter(|t| t.fraction > 0.) {
+        for (id, t) in self
+            .targets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.fraction > 0.)
+        {
+            if self.disarmed[id] {
+                frame.disarmed |= 1 << frame.count;
+            }
             let V(x, y, z) = t.center;
             let V(w, d, h) = t.half;
             let facing = if let Some(turn) = t.turn.filter(|_| t.pose.count > 0) {
@@ -480,6 +472,7 @@ impl Range {
             if self.armed && self.rigs.is_some() && t.turn.is_none() {
                 t.turn = Some(Turn::start(t.facing));
             }
+            t.power.tick(dt);
             t.step(world, dt, speed);
         }
     }
@@ -558,6 +551,13 @@ impl Range {
             .enumerate()
             .filter_map(|(i, t)| (t.fraction > 0.).then_some(i))
     }
+    pub fn eye_direction(&self, i: usize) -> V {
+        let t = &self.targets[i];
+        let turn = t.turn.unwrap_or_else(|| Turn::start(t.facing));
+        let (s, c) = turn.yaw.sin_cos();
+        let (z, h) = turn.pitch.sin_cos();
+        V(-s * h, c * h, z)
+    }
     pub fn shooter(&self, i: usize) -> Option<(usize, V, V)> {
         let t = self.targets.get(i)?;
         (t.fraction > 0.).then_some((t.armour, t.center + UP * (0.35 * t.half.2), t.velocity))
@@ -574,16 +574,33 @@ impl Range {
         owner: Option<usize>,
         player: Option<(V, V)>,
     ) -> Option<Contact> {
-        let mut hit = world
-            .cast_tagged(origin, delta)
-            .map(|(point, normal, generator)| Contact {
-                sensor: None,
-                generator,
-                point,
-                normal,
-                target: None,
-                player: false,
-            });
+        self.sweep_masked(world, origin, delta, owner, player, u32::MAX)
+    }
+    pub fn sweep_masked(
+        &self,
+        world: &World,
+        origin: V,
+        delta: V,
+        owner: Option<usize>,
+        player: Option<(V, V)>,
+        mask: u32,
+    ) -> Option<Contact> {
+        let mut hit =
+            world
+                .cast_masked(origin, delta, 0, mask)
+                .map(|(point, normal, generator)| Contact {
+                    sensor: None,
+                    camera: None,
+                    item: None,
+                    generator,
+                    point,
+                    normal,
+                    target: None,
+                    player: false,
+                });
+        if mask & crate::collision::PLAYER_MASK == 0 {
+            return hit;
+        }
         let mut nearest = hit
             .as_ref()
             .map_or(f32::INFINITY, |h| (h.point - origin).length());
@@ -597,6 +614,8 @@ impl Range {
                     nearest = distance;
                     hit = Some(Contact {
                         sensor: None,
+                        camera: None,
+                        item: None,
                         generator: 0,
                         point: origin + delta * time,
                         normal,
@@ -611,6 +630,8 @@ impl Range {
                 if time * delta.length() < nearest {
                     return Some(Contact {
                         sensor: None,
+                        camera: None,
+                        item: None,
                         generator: 0,
                         point: origin + delta * time,
                         normal,
@@ -622,14 +643,16 @@ impl Range {
         }
         hit
     }
-    fn apply(&mut self, damage: &Damage, i: usize, weapon: Weapon, base: f32) {
+    pub fn hit(&mut self, damage: &Damage, i: usize, hit: crate::combat::Hit, time: u32) {
         let t = &mut self.targets[i];
-        let profile = damage.profiles[t.armour];
-        let amount = base * profile.scale[weapon as usize];
-        self.apply_amount(i, amount, profile.health);
-    }
-    fn apply_amount(&mut self, i: usize, amount: f32, health: f32) {
-        let t = &mut self.targets[i];
+        let health = damage.profiles[t.armour].health;
+        let amount = match damage.practice_hit(i, t.armour, t.fraction * health, hit, time) {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("practice damage: {e}");
+                return;
+            }
+        };
         if amount <= 0. {
             return;
         }
@@ -637,46 +660,65 @@ impl Range {
         t.flash = 1.;
         self.last = Some((i, amount));
     }
-    pub fn generator_blast(
-        &mut self,
-        world: &World,
-        damage: &Damage,
-        point: V,
-        blast: Blast,
-        source: u8,
-    ) {
-        for i in 0..self.targets.len() {
-            let t = &self.targets[i];
-            if t.fraction <= 0. {
-                continue;
-            }
-            if let Some(base) = damage.blast_except(world, point, (t.center, t.half), blast, source)
-            {
-                let profile = &damage.profiles[t.armour];
-                self.apply_amount(i, base * profile.explosion, profile.health);
-            }
-        }
+    pub fn damage_level(&self, d: &Damage, i: usize) -> Option<f32> {
+        let t = self.targets.get(i)?;
+        (t.fraction > 0.).then_some((1. - t.fraction) * d.profiles[t.armour].health)
     }
+    pub fn repair(&mut self, d: &Damage, i: usize, amount: f32) -> Option<f32> {
+        let t = self.targets.get_mut(i)?;
+        if t.fraction <= 0. || t.fraction >= 1. {
+            return None;
+        }
+        t.fraction = (t.fraction + amount / d.profiles[t.armour].health).min(1.);
+        Some(t.fraction)
+    }
+    pub fn energy_fraction(&self, i: usize) -> f32 {
+        self.targets[i].power.fraction()
+    }
+    pub fn shield_flash(&mut self, i: usize) {
+        self.targets[i].flash = 1.;
+    }
+    pub fn power(&mut self, i: usize) -> (&mut crate::settings::elf::Power, V, bool) {
+        let t = &mut self.targets[i];
+        (&mut t.power, t.center, t.fraction <= 0.)
+    }
+    pub fn apply_impulse(&mut self, damage: &Damage, i: usize, impulse: V) {
+        let t = &mut self.targets[i];
+        t.recoil = t.recoil + impulse * (1. / damage.profiles[t.armour].mass);
+    }
+    pub fn orientation(&self, i: usize) -> (V, V) {
+        let t = &self.targets[i];
+        let [c, s] = t
+            .turn
+            .filter(|_| t.pose.count > 0)
+            .map_or(t.facing, |turn| [turn.hips.cos(), turn.hips.sin()]);
+        (t.center, V(-s, c, 0.))
+    }
+    pub fn head_hit(&self, damage: &Damage, index: usize, point: V) -> bool {
+        let t = &self.targets[index];
+        point.2 >= t.center.2 + t.half.2 * (2. * damage.profiles[t.armour].head - 1.)
+    }
+    pub fn live_boxes(&self) -> impl Iterator<Item = (usize, V, V)> + '_ {
+        self.targets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.fraction > 0.)
+            .map(|(i, t)| (i, t.center, t.half))
+    }
+    #[cfg(test)]
     pub fn bullet(&mut self, damage: &Damage, i: usize) {
-        self.apply(damage, i, Weapon::Chain, damage.bullet);
-    }
-    pub fn blast(
-        &mut self,
-        world: &World,
-        damage: &Damage,
-        weapon: Weapon,
-        point: V,
-        blast: Blast,
-    ) {
-        for i in 0..self.targets.len() {
-            let t = &self.targets[i];
-            if t.fraction <= 0. {
-                continue;
-            }
-            if let Some(base) = damage.blast_amount(world, point, t.center, t.half, blast) {
-                self.apply(damage, i, weapon, base);
-            }
-        }
+        self.hit(
+            damage,
+            i,
+            crate::combat::Hit {
+                slot: Weapon::Chain as usize,
+                owner: None,
+                amount: damage.bullet,
+                point: self.targets[i].center,
+                momentum: V::default(),
+            },
+            0,
+        )
     }
 }
 
@@ -808,17 +850,19 @@ mod tests {
             .unwrap()
             .target
             .is_none());
-        r.blast(
+        let mut c = crate::combat::Combat::default();
+        c.range = r;
+        c.test_blast(
             &w,
-            &d,
             Weapon::Disc,
             UP,
-            Blast {
+            crate::settings::Blast {
                 radius: 10.,
                 damage: 0.25,
                 kick: 0.,
             },
         );
+        let r = c.range;
         assert_eq!(
             r.frame().instances[..3]
                 .iter()
@@ -830,7 +874,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires the local base game installer"]
-    fn armour_and_blast_expression() {
+    fn armour_and_projectile_blast_callbacks() {
         let (_, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
         let d = &settings.damage;
@@ -838,7 +882,11 @@ mod tests {
         assert_eq!(d.profiles.map(|p| p.health), [0.66, 1.1, 1.32]);
         assert_eq!(
             d.profiles.map(|p| p.scale),
-            [[1., 1.2, 1.2, 1.3], [0.8, 1., 1., 1.], [0.6, 0.6, 0.8, 0.7]]
+            [
+                [1., 1.2, 1.2, 1.3, 1., 1.3, 1.12, 0.75, 1., 1.],
+                [0.8, 1., 1., 1., 0.65, 1., 1.1, 0.75, 1., 0.8],
+                [0.6, 0.6, 0.8, 0.7, 0.4, 0.7, 0.67, 0.75, 1., 0.6]
+            ]
         );
         assert_eq!(d.profiles[2].size, V(1.63, 1.63, 2.6));
         let w = floor();
@@ -851,10 +899,14 @@ mod tests {
                 (Weapon::Disc, settings.tuning.disc),
                 (Weapon::Grenade, settings.tuning.grenade),
                 (Weapon::Mortar, settings.tuning.mortar),
+                (Weapon::Plasma, settings.tuning.plasma),
             ] {
                 r.reset();
                 let offset = d.profiles[kind].size.1 * 0.5 + blast.radius * 0.5;
-                r.blast(&w, d, weapon, V(0., 10. - offset, 1.), blast);
+                let mut c = crate::combat::Combat::new(Default::default(), settings.clone());
+                c.range = r;
+                c.test_blast(&w, weapon, V(0., 10. - offset, 1.), blast);
+                r = c.range;
                 let expected = 0.56 * blast.damage * d.profiles[kind].scale[weapon as usize];
                 assert!((r.frame().last_damage - expected).abs() < 1e-5);
             }

@@ -1,59 +1,84 @@
 use super::{invalid, vector, Instance};
 use crate::script::{
-    function::{Expr, Function, Statement},
+    runtime::{Fields, Native, Program, Val},
     Definitions,
 };
 use std::io;
 
-// Specialize the supplied InteriorInstance::powerCheck callback for the
-// supported power counts. Reject other statements instead of skipping them.
-pub(crate) fn alarm_modes(defs: &Definitions) -> Result<u32, String> {
-    let tokens = defs
-        .functions
-        .get("interiorinstance::powercheck")
-        .ok_or("missing powerCheck")?;
-    let f = Function::parse(&tokens.iter().map(String::as_str).collect::<Vec<_>>())?;
-    let err = "unsupported InteriorInstance::powerCheck";
-    let [receiver, count] = f.args.as_slice() else {
-        return Err(err.into());
-    };
-    let [Statement::If(Expr::Binary(op, left, right), yes, no), Statement::Eval(Expr::Call(call, args))] =
-        f.body.as_slice()
-    else {
-        return Err(err.into());
-    };
-    let (Expr::Name(input), Expr::Number(limit), [Expr::Name(mode)]) =
-        (&**left, &**right, args.as_slice())
-    else {
-        return Err(err.into());
-    };
-    if input != count || call != &format!("{receiver}.setalarmmode") {
-        return Err(err.into());
+#[derive(Default)]
+struct Interior {
+    alarm: Option<bool>,
+}
+
+pub(crate) fn alarm_mode(mode: &str) -> Result<bool, String> {
+    if mode.eq_ignore_ascii_case("on") {
+        Ok(true)
+    } else if mode.eq_ignore_ascii_case("off") {
+        Ok(false)
+    } else {
+        Err(format!("invalid interior alarm mode {mode}"))
     }
-    let branch = |body: &[Statement]| match body {
-        [Statement::Assign(name, Expr::Text(value))]
-            if name == mode && value.eq_ignore_ascii_case("on") =>
-        {
-            Ok(true)
+}
+
+impl Native for Interior {
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        match (id, name, args) {
+            (Some(1), "setalarmmode", [Val::Text(mode)]) => {
+                self.alarm = Some(alarm_mode(mode)?);
+                Ok(Val::Empty)
+            }
+            _ => Err(format!("unsupported interior call {id:?}.{name}")),
         }
-        [Statement::Assign(name, Expr::Text(value))]
-            if name == mode && value.eq_ignore_ascii_case("off") =>
-        {
-            Ok(false)
-        }
-        _ => Err(err.to_string()),
-    };
-    let (yes, no) = (branch(yes)?, branch(no)?);
+    }
+}
+
+// The free-camera preview indexes this table by the number of active generator bits.
+// Run the script once for each possible count with independent object state.
+pub(crate) fn alarm_modes(defs: &Definitions) -> Result<u32, String> {
+    let program = Program::load(defs, "InteriorInstance::powerCheck")?;
     let mut modes = 0;
-    for n in 0..=8 {
-        let test = match *op {
-            ">" => n as f32 > *limit,
-            "<" => (n as f32) < *limit,
-            _ => return Err(err.into()),
-        };
-        modes |= u32::from(if test { yes } else { no }) << n;
+    for count in 0..=u8::BITS {
+        let mut interior = Interior::default();
+        program.run(
+            &mut interior,
+            &mut Fields::default(),
+            &[Val::Object(1), Val::Num(count as f32)],
+        )?;
+        let alarm = interior
+            .alarm
+            .ok_or_else(|| format!("powerCheck did not set alarm for {count} sources"))?;
+        modes |= u32::from(alarm) << count;
     }
     Ok(modes)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SupplyGroup {
+    pub permanent: bool,
+    pub sources: u8,
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct Layout {
+    pub groups: Vec<(usize, SupplyGroup)>,
+    pub stations: Vec<usize>,
+    pub interiors: Vec<usize>,
+}
+impl Layout {
+    pub fn path(&self, index: usize) -> Vec<SupplyGroup> {
+        let mut id = self.stations[index];
+        let mut path = Vec::new();
+        loop {
+            let (parent, g) = self.groups[id];
+            path.push(g);
+            if id == 0 {
+                break;
+            }
+            id = parent;
+        }
+        path.reverse();
+        path
+    }
 }
 
 #[derive(Default)]
@@ -69,6 +94,7 @@ pub(crate) fn read(
     text: &str,
     instances: &mut [Instance],
     station_sources: &mut Vec<u8>,
+    layout: &mut Layout,
 ) -> io::Result<Vec<[f32; 4]>> {
     let mut groups = vec![Group::default()];
     let mut stack = vec![0];
@@ -135,6 +161,21 @@ pub(crate) fn read(
         .into_iter()
         .map(|(group, [x, y, z])| [x, y, z, groups[group].sources as f32])
         .collect();
+    // Keep one identity per mission group, even when sibling masks match.
+    layout.groups = groups
+        .iter()
+        .map(|g| {
+            (
+                g.parent,
+                SupplyGroup {
+                    permanent: g.permanent,
+                    sources: g.sources,
+                },
+            )
+        })
+        .collect();
+    layout.stations = station_groups.clone();
+    layout.interiors = owners.clone();
     for i in 1..groups.len() {
         let p = groups[i].parent;
         groups[i].sources |= groups[p].sources;
@@ -176,6 +217,24 @@ mod tests {
         }
     }
     #[test]
+    fn alarm_callback_can_use_helpers_and_must_set_a_valid_mode() {
+        let run = |body: &str| {
+            let mut defs = Definitions::default();
+            defs.callbacks(&format!(
+                r#"
+                function mode(%n) {{return (%n & 1) ? "On":"Off";}}
+                function InteriorInstance::powerCheck(%this,%n) {{ {body} }}
+            "#
+            ))
+            .unwrap();
+            alarm_modes(&defs)
+        };
+        assert_eq!(run("%this.setAlarmMode(mode(%n++));").unwrap(), 0b101010101);
+        assert!(run("if(%n<8) %this.setAlarmMode(mode(%n));").is_err());
+        assert!(run(r#"%this.setAlarmMode("unknown");"#).is_err());
+        assert!(run("%this.unsupported();").is_err());
+    }
+    #[test]
     fn child_inherits_late_generator_and_permanent_supply_wins() {
         let text = r#"new SimGroup(Base) {
  new SimGroup(Room) {
@@ -206,7 +265,13 @@ mod tests {
             power_sources: 0,
         });
         assert_eq!(
-            read(text, &mut instances, &mut Vec::new()).unwrap(),
+            read(
+                text,
+                &mut instances,
+                &mut Vec::new(),
+                &mut Layout::default()
+            )
+            .unwrap(),
             [[1., 2., 3., 1.], [4., 5., 6., 2.]]
         );
         assert_eq!(instances.map(|i| i.power_sources), [3, 0]);

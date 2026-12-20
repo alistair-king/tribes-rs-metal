@@ -15,6 +15,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if errors > 0 {
         return Err(format!("{errors} failed scans").into());
     }
+    println!(
+        "Callback parser accepted {} of {} function bodies (syntax only)",
+        survey.parsed_bodies,
+        survey.parsed_bodies + survey.body_errors.len()
+    );
+    if std::env::args().any(|a| a == "--unsupported") {
+        for (file, name, error) in &survey.body_errors {
+            println!("{file} {name}: {error}");
+        }
+    }
     let mut classes = BTreeMap::new();
     let (mut fields, mut unresolved, mut inherited) = (0, 0, 0);
     for b in survey.blocks.values().flatten() {

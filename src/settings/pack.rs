@@ -1,7 +1,8 @@
-//! Throw parameters shared by the supported loose inventory items.
+//! Loose inventory physics, energy pack state tables and sensor settings.
 use super::{Data, Definitions, Value};
-use crate::script::{evaluate, lex};
-use std::collections::BTreeMap;
+
+use crate::{image_state::Graph, script::runtime::Program};
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -15,6 +16,7 @@ pub enum Pack {
     Motion,
     Pulse,
     Inventory,
+    Satchel,
 }
 
 // This order is also used for the model, audio and instance arrays in the viewer.
@@ -35,25 +37,40 @@ impl Pack {
     }
 }
 
-pub(super) const FILES: [&str; 3] = [
-    "scripts/inventory.cs",
-    "scripts/item.cs",
-    "scripts/turret.cs",
+pub(super) const FILES: [&str; 2] = ["scripts/inventory.cs", "scripts/turret.cs"];
+
+pub(crate) fn backpack_slot(defs: &Definitions) -> Result<f32, String> {
+    match defs.globals.get("$backpackslot") {
+        Some(Value::Number(n)) if n.fract() == 0. && (0.0..=255.).contains(n) => Ok(*n as f32),
+        _ => Err("missing or invalid $BackpackSlot".into()),
+    }
+}
+
+// Indexed by Pack, shared by physics lookup and script method dispatch.
+pub(crate) const ITEMS: [&str; Pack::Satchel as usize + 1] = [
+    "AmmoPack",
+    "EnergyPack",
+    "RepairPack",
+    "ShieldPack",
+    "CloakingPack",
+    "SensorJammerPack",
+    "MotionSensorDeployable",
+    "PulseSensorDeployable",
+    "InventoryDeployable",
+    "SatchelCharge",
 ];
 
 #[derive(Debug, Clone)]
 pub(crate) struct Toss {
+    pub scripts: Arc<super::pack_transfer::Transfer>,
     pub sound: String,
     pub pickup_sound: String,
-    pub speed: f32,
-    pub lift: f32,
-    pub life: f32,
-    pub fade: f32,
-    pub physics: [Physics; Pack::Inventory as usize + 1],
+    pub physics: [Physics; Pack::Satchel as usize + 1],
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Physics {
+    pub liquid: Arc<super::item_liquid::Rules>,
     pub mass: f32,
     pub bounce: f32,
     pub friction: f32,
@@ -61,77 +78,17 @@ pub(crate) struct Physics {
 }
 
 impl Toss {
-    pub(super) fn read(
-        defs: &Definitions,
-        files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<Self, String> {
-        let source = |name: &str| {
-            files
-                .get(name)
-                .map(|data| {
-                    data.iter()
-                        .map(|b| char::from(*b).to_ascii_lowercase())
-                        .collect::<String>()
-                })
-                .ok_or_else(|| format!("missing {name}"))
-        };
-        let inventory = source(FILES[0])?;
-        let items = source(FILES[1])?;
-        fn after<'a>(tokens: &[&'a str], prefix: &[&str]) -> Result<&'a str, String> {
-            tokens
-                .windows(prefix.len() + 1)
-                .find(|w| w.starts_with(prefix))
-                .map(|w| w[prefix.len()])
-                .ok_or_else(|| format!("missing throw setting {prefix:?}"))
-        }
-        fn time(tokens: &[&str], key: &str) -> Result<f32, String> {
-            let expr = tokens
-                .windows(2)
-                .position(|w| w == [key, "="])
-                .and_then(|start| tokens[start + 2..].split(|t| *t == ";").next())
-                .ok_or_else(|| format!("missing {key}"))?;
-            match evaluate(expr, &BTreeMap::new()) {
-                Value::Number(n) if (1.0..=600000.).contains(&n) => Ok(n as f32 * 0.001),
-                _ => Err(format!("invalid {key}")),
-            }
-        }
-        let tokens = lex(&inventory)?;
-        let start = tokens
-            .windows(2)
-            .position(|w| w == ["function", "shapebase::throwobject"])
-            .ok_or("missing throwObject")?;
-        let body = &tokens[start..];
-        let speed = after(body, &["vectorscale", "(", "%eye", ","])?
-            .parse::<f32>()
-            .map_err(|_| "invalid throw speed")?;
-        let vector = after(body, &["vectoradd", "(", "%vec", ",", "vectorscale", "("])?
-            .trim_matches('"')
-            .split_whitespace()
-            .map(str::parse::<f32>)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "invalid throw lift")?;
-        let [0., 0., lift] = vector[..] else {
-            return Err("unexpected throw vector".into());
-        };
-        let tokens = lex(&items)?;
-        let life = time(&tokens, "$itempoptime")?;
-        let fade = time(&tokens, "%itemfadetime")?;
-        if fade > life || !(0.0..=500.).contains(&speed) || !(0.0..=500.).contains(&lift) {
-            return Err("invalid throw parameters".into());
-        }
-        let mut item_defs = Definitions::default();
-        item_defs.survey.add(FILES[1], &files[FILES[1]])?;
+    pub(super) fn read(defs: &Definitions, inv: &crate::Inventory) -> Result<Self, String> {
         let sound = |name| -> Result<String, String> {
             Ok(format!(
                 "audio/{}",
-                Data(&item_defs, name)
-                    .text("filename")?
-                    .to_ascii_lowercase()
+                Data(defs, name).text("filename")?.to_ascii_lowercase()
             ))
         };
         let physics = |item| -> Result<Physics, String> {
             let data = Data(defs, item);
             Ok(Physics {
+                liquid: super::item_liquid::Rules::read(&data, inv)?.into(),
                 mass: data.positive("mass")?,
                 bounce: data.fraction("elasticity")?,
                 friction: data.fraction("friction")?,
@@ -139,126 +96,93 @@ impl Toss {
             })
         };
         Ok(Self {
+            scripts: super::pack_transfer::Transfer::read(defs)?.into(),
             sound: sound("ItemThrowSound")?,
             pickup_sound: sound("ItemPickupSound")?,
-            speed,
-            lift,
-            life,
-            fade,
-            physics: [
-                physics("AmmoPack")?,
-                physics("EnergyPack")?,
-                physics("RepairPack")?,
-                physics("ShieldPack")?,
-                physics("CloakingPack")?,
-                physics("SensorJammerPack")?,
-                physics("MotionSensorDeployable")?,
-                physics("PulseSensorDeployable")?,
-                physics("InventoryDeployable")?,
-            ],
+            physics: ITEMS
+                .into_iter()
+                .map(physics)
+                .collect::<Result<Vec<_>, _>>()?
+                .try_into()
+                .unwrap(),
         })
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Active {
+    pub slot: f32,
     pub minimum: f32,
-    pub drain: f32,
+    pub graph: Graph,
+    pub callbacks: BTreeMap<usize, (String, Program)>,
+    pub mount: Option<Program>,
+    pub unmount: Program,
     pub sound: String,
 }
 impl Active {
-    pub(super) fn read(defs: &Definitions, item: &str) -> Result<Self, String> {
+    pub(super) fn read(defs: &Definitions, item: &str) -> Result<Arc<Self>, String> {
         let image = Data(defs, Data(defs, item).text("image")?);
-        let state = |name: &str| {
-            (0..32)
-                .find(|i| {
-                    image
-                        .text(&format!("stateName[{i}]"))
-                        .is_ok_and(|s| s.eq_ignore_ascii_case(name))
-                })
-                .ok_or_else(|| format!("missing {item} state {name}"))
-        };
-        let activate = state(image.text("stateTransitionOnTriggerDown[0]")?)?;
-        let off = image.text(&format!("stateTransitionOnNoAmmo[{activate}]"))?;
-        let deactivate = state(off)?;
-        if image.flag("usesEnergy")? != 1
-            || image.text(&format!("stateTransitionOnTriggerUp[{activate}]"))? != off
-            || image.text(&format!("stateScript[{activate}]"))? != "onActivate"
-            || image.text(&format!("stateScript[{deactivate}]"))? != "onDeactivate"
-            || state(image.text(&format!("stateTransitionOnTimeout[{deactivate}]"))?)? != 0
-        {
-            return Err("unsupported pack states".into());
+        if image.flag("usesEnergy")? != 1 {
+            return Err(format!("expected energy image for {item}"));
         }
-        let sound = image.symbol(&format!("stateSound[{activate}]"))?;
-        let path = Data(defs, sound).text("filename")?.to_ascii_lowercase();
-        if !path.starts_with("fx/packs/") || path.contains("..") || !path.ends_with(".wav") {
-            return Err("invalid pack sound".into());
+        let graph = Graph::latched(&defs.survey, image.1)?;
+        let bind = |method: &str| Program::load(defs, &format!("{}::{method}", image.1));
+        let mut callbacks = BTreeMap::new();
+        for i in graph.scripts() {
+            let name = image.text(&format!("stateName[{i}]"))?;
+            callbacks.insert(
+                i,
+                (
+                    name.to_string(),
+                    bind(image.text(&format!("stateScript[{i}]"))?)?,
+                ),
+            );
         }
-        Ok(Self {
+        let mount = defs
+            .functions
+            .contains_key(&format!("{}::onmount", image.1.to_ascii_lowercase()))
+            .then(|| bind("onMount"))
+            .transpose()?;
+        Ok(Arc::new(Self {
+            slot: backpack_slot(defs)?,
             minimum: image.positive("minEnergy")?,
-            drain: image.positive(&format!("stateEnergyDrain[{activate}]"))?,
-            sound: format!("audio/{path}"),
-        })
+            graph,
+            callbacks,
+            mount,
+            unmount: bind("onUnmount")?,
+            sound: activation_sound(&image, activation_slot(&image)?)?,
+        }))
     }
+}
+pub(super) fn activation_slot(image: &Data) -> Result<usize, String> {
+    state_slot(image, image.text("stateTransitionOnTriggerDown[0]")?)
+}
+fn state_slot(image: &Data, name: &str) -> Result<usize, String> {
+    (0..32)
+        .find(|i| {
+            image
+                .text(&format!("stateName[{i}]"))
+                .is_ok_and(|v| v.eq_ignore_ascii_case(name))
+        })
+        .ok_or_else(|| format!("missing {} state {name}", image.1))
+}
+pub(super) fn activation_sound(image: &Data, activate: usize) -> Result<String, String> {
+    let sound = image.symbol(&format!("stateSound[{activate}]"))?;
+    let path = Data(image.0, sound).text("filename")?.to_ascii_lowercase();
+    if !path.starts_with("fx/packs/") || path.contains("..") || !path.ends_with(".wav") {
+        return Err("invalid pack sound".into());
+    }
+    Ok(format!("audio/{path}"))
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Cloak {
-    pub active: Active,
-    pub damage_threshold: f32,
-    pub reveal_ms: u32,
+    pub active: Arc<Active>,
 }
 impl Cloak {
     pub(super) fn read(defs: &Definitions) -> Result<Self, String> {
-        let active = Active::read(defs, "CloakingPack")?;
-        // Only the surviving hit branch of Armor::damageObject schedules a reveal.
-        let tokens = defs
-            .functions
-            .get("armor::damageobject")
-            .ok_or("missing damageObject")?;
-        let body: Vec<_> = tokens.iter().map(|s| s.to_ascii_lowercase()).collect();
-        let body: Vec<_> = body.iter().map(String::as_str).collect();
-        let index = body
-            .windows(5)
-            .rposition(|w| w == ["else", "if", "(", "%amount", ">"])
-            .ok_or("missing cloak damage threshold")?;
-        let [threshold, ")", "{", "if", "(", condition @ ..] = &body[index + 5..] else {
-            return Err("unsupported damage threshold".into());
-        };
-        let reveal = condition
-            .strip_prefix(&["%targetobject", ".", "station", "$", "=", "\"\"", "&", "&"])
-            .and_then(|t| t.strip_prefix(&["%targetobject", ".", "iscloaked", "(", ")", ")", "{"]))
-            .and_then(|t| {
-                t.strip_prefix(&["%targetobject", ".", "setcloaked", "(", "false", ")", ";"])
-            })
-            .ok_or("unsupported damage reveal condition")?;
-        let schedule = reveal
-            .strip_prefix(&[
-                "%targetobject",
-                ".",
-                "recloak",
-                "=",
-                "%targetobject",
-                ".",
-                "schedule",
-                "(",
-            ])
-            .ok_or("missing damage recloak schedule")?;
-        let [delay, ",", "\"setcloaked\"", ",", "true", ")", ";", "}", "playpain", ..] = schedule
-        else {
-            return Err("unsupported damage recloak schedule".into());
-        };
-        let damage_threshold = threshold
-            .parse::<f32>()
-            .map_err(|_| "invalid cloak threshold")?;
-        let reveal_ms = delay.parse::<u32>().map_err(|_| "invalid cloak delay")?;
-        if !(0.0..=100.).contains(&damage_threshold) || !(1..=60000).contains(&reveal_ms) {
-            return Err("invalid damage reveal".into());
-        }
         Ok(Self {
-            active,
-            damage_threshold,
-            reveal_ms,
+            active: Active::read(defs, "CloakingPack")?,
         })
     }
 }
@@ -306,7 +230,7 @@ impl Sensor {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Jammer {
-    pub active: Active,
+    pub active: Arc<Active>,
     pub radius: f32,
     pub player: Sensor,
 }
@@ -314,19 +238,8 @@ pub(crate) struct Jammer {
 impl Jammer {
     pub(super) fn read(defs: &Definitions) -> Result<Self, String> {
         let active = Active::read(defs, "SensorJammerPack")?;
-        let tokens = defs
-            .functions
-            .get("sensorjammerpackimage::onactivate")
-            .ok_or("missing jammer activation")?;
-        let name = tokens
-            .windows(10)
-            .find(|w| {
-                w[0].eq_ignore_ascii_case("setTargetSensorData")
-                    && w[1..8] == ["(", "%obj", ".", "client", ".", "target", ","]
-                    && w[9] == ")"
-            })
-            .ok_or("unsupported jammer sensor binding")?;
-        let field = Data(defs, &name[8]);
+        let name = super::equipment::jammer_profile(defs)?;
+        let field = Data(defs, &name);
         for key in ["jams", "jamsOnlyGroup", "jamsUsingLOS"] {
             if field.flag(key)? != 1 {
                 return Err(format!("unsupported jammer rule {key}"));
@@ -357,6 +270,7 @@ pub(crate) struct SensorPack {
     pub shape: String,
     pub sound: String,
     pub charges: u32,
+    #[cfg(test)]
     pub limit: usize,
     pub reach: f32,
     pub clearance: f32,
@@ -369,7 +283,7 @@ impl SensorPack {
         defs: &Definitions,
         name: &str,
         inv: &crate::Inventory,
-        types: [f64; 5],
+        types: [f64; super::shield::GROUND],
     ) -> Result<Self, String> {
         let item = Data(defs, name);
         let image = Data(defs, item.text("image").or_else(|_| item.symbol("image"))?);
@@ -437,6 +351,7 @@ impl SensorPack {
             detector: Sensor::read(defs, model.symbol("sensorData")?)?,
             shape,
             sound: format!("audio/{sound}"),
+            #[cfg(test)]
             limit: *limit as usize,
             charges: charges as u32,
             reach,

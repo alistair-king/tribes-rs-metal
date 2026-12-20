@@ -1,7 +1,7 @@
 // Borrowed for the duration of show_terrain, like the simulation callback.
 typedef struct {
     const char *name, *armour, *omitted;
-    uint32_t ammo[4], baseAmmo[4], allowsRepair, packKind;
+    uint32_t ammo[11], baseAmmo[11], allowsRepair, packKind;
     const char *packName;
     uint32_t pack[2];
 } LoadoutInfo;
@@ -55,20 +55,22 @@ typedef struct {
     label([@(item->armour) uppercaseString],366,70,21,white);
     label(@"WEAPON",366,111,12,blue);
     label(@"AMMO",629,111,12,blue);
+    if (item->ammo[10]) label(@"L   Targeting laser",366,93,12,blue);
     const uint32_t *ammo=_repair ? item->baseAmmo : item->ammo;
-    NSArray *names=@[@"Spinfusor",@"Chaingun",@"Grenade launcher",@"Fusion mortar"];
-    for (int i=0;i<4;i++){
+    NSArray *names=@[@"Spinfusor",@"Chaingun",@"Grenade launcher",@"Fusion mortar",@"Plasma rifle",@"Blaster",@"Laser rifle",@"ELF projector",@"Shocklance",@"Missile launcher"];
+    for (int i=0;i<10;i++){
         BOOL carried=ammo[i]>0;
-        CGFloat y=139+i*25;
+        CGFloat y=126+i*11.5;
         NSColor *color=carried?white:[muted colorWithAlphaComponent:0.55];
-        label([NSString stringWithFormat:@"%d  %@",i+1,names[i]],366,y,14,color);
-        label(carried?[NSString stringWithFormat:@"%3u",ammo[i]]:@"  –",629,y,14,color);
+        label(i==9 ? @"K  Missile launcher" : [NSString stringWithFormat:@"%d  %@",i==8?0:i>=4?i+2:i+1,names[i]],366,y,12,color);
+        label(ammo[i]==UINT32_MAX?@"∞":carried?[NSString stringWithFormat:@"%3u",ammo[i]]:@"  –",629,y,12,color);
     }
     if (!_cursor) label(@"5  Toggle repair gun",366,242,14,white);
     else if (item->allowsRepair) label(_repair ? @"5  Restore favourite pack" : @"5  Swap in Repair Pack",366,242,14,white);
     if (_repair) label(@"Repair Pack   /   Repair gun",366,263,13,blue);
     else if (item->packKind==EnergyPack) label(@"Energy Pack   /   Passive recharge",366,263,13,blue);
     else if (item->packKind==AmmoPack) label(@"Ammunition Pack   /   Extra ammo",366,263,13,blue);
+    else if (item->packKind==SatchelPack) label(@"Satchel charge   /   5 to deploy or detonate",366,263,13,blue);
     else if (item->packKind==InventoryPack) label(@"Inventory Station   /   5 to deploy",366,263,13,blue);
     else if (item->packKind==PulsePack) label(@"Pulse Sensor Pack   /   5 to deploy",366,263,13,blue);
     else if (item->packKind==MotionPack) label(@"Motion Sensor Pack   /   5 to deploy",366,263,13,blue);
@@ -78,7 +80,7 @@ typedef struct {
     else if (item->pack[1]) label([NSString stringWithFormat:@"%@   /   Visual only",@(item->packName)],366,263,13,blue);
     NSString *missing=@"UNAVAILABLE WEAPONS";
     if (!_cursor || item->omitted[0]) label(_cursor?missing:@"PRACTICE MODE",366,285,12,muted);
-    NSString *note=_cursor?@(item->omitted):@"All four weapons with Scout movement.";
+    NSString *note=_cursor?@(item->omitted):@"Scout movement with all available weapons.";
     [note drawInRect:NSMakeRect(366,307,310,60) withAttributes:@{
         NSFontAttributeName:[NSFont systemFontOfSize:14],NSForegroundColorAttributeName:muted}];
     box(24,375,652,1,[muted colorWithAlphaComponent:0.4]);

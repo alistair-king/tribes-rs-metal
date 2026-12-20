@@ -32,18 +32,33 @@ fn base_game() {
         (0.2, 0.99, 1, 0)
     );
     let pixels = inv.tracer_tiles(&settings).unwrap();
-    let [streak, cross] = pixels.as_chunks::<{ 256 * 256 * 4 }>().0 else {
-        panic!("expected two tracer textures")
+    let [streak, cross, bolt, bolt_cross, laser, gradient, elf, lightning, shock, arc, target, pulse, flare] =
+        pixels.as_chunks::<{ 256 * 256 * 4 }>().0
+    else {
+        panic!("expected six texture pairs and a flare")
     };
     assert_ne!(streak, cross);
+    assert_ne!(bolt, bolt_cross);
+    assert_ne!(laser, gradient);
+    assert_ne!(elf, lightning);
+    assert_ne!(shock, arc);
+    assert_ne!(target, pulse);
+    assert_ne!(flare, pulse);
+    for image in [target, pulse, flare] {
+        assert!(image
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] > 0 && pixel[3] > 0));
+    }
     for tile in [streak, cross] {
         assert!(tile[(128 * 256 + 128) * 4] > tile[0]);
     }
     let assets = tribes::player_assets(&inv, &settings).unwrap();
-    for image in &assets[..19] {
+    for image in &assets[..tribes::PLAYER_IMAGES] {
         assert!(image.starts_with(b"\x89PNG"));
     }
-    for wav in &assets[19..] {
+    for wav in &assets[tribes::PLAYER_IMAGES..] {
         let decoded = tribes::audio::playable(wav).unwrap();
         assert!(decoded.starts_with(b"RIFF"));
         assert_eq!(&decoded[20..22], &[1, 0]);
@@ -53,8 +68,15 @@ fn base_game() {
     assert_eq!(grenade.rotation.len(), 21);
     assert!((grenade.duration - 0.7).abs() < 0.0001);
     assert_eq!(grenade.vertices.len(), 64 * 3);
-    assert_eq!(grenade.pixels.len(), 13 * 256 * 256 * 4);
+    assert_eq!(grenade.pixels.len(), 21 * 256 * 256 * 4);
     let arsenal = inv.arsenal().unwrap();
+    let (missiles, [split, grenade_start], release) = inv.ordnance_models(&settings).unwrap();
+    assert!(split > 0 && split < grenade_start && grenade_start < missiles.vertices.len());
+    assert!((release - 5.45).abs() < 1e-5);
+    assert!(missiles
+        .vertices
+        .iter()
+        .all(|v| v.iter().all(|x| x.is_finite()) && (v[3] as usize) < missiles.names.len()));
     let mortar = inv.mortar_model(&settings).unwrap();
     assert_eq!(mortar.rotation.len(), 21);
     assert!(!mortar.vertices.is_empty());
@@ -107,6 +129,7 @@ fn base_game() {
         assert_eq!(env.direction[3], 450.);
         assert_eq!(sky.pixels.len(), sky.paths.len() * 512 * 512 * 4);
         if map == "raindance" {
+            assert_eq!(sky.liquid_type, tribes::LiquidType::RiverWater);
             assert!(sky.water_audio.is_none());
             assert_eq!(settings.water_effect(&sky), 0.);
             assert_eq!(sky.paths.len(), 11);
@@ -178,6 +201,8 @@ fn base_game() {
                 let packed = v[11].abs() as usize;
                 assert!((1..=layers).contains(&(packed & 255)));
                 if packed >> 16 != 0 {
+                    let index = (v[3].fract() * 8192.) as usize;
+                    assert_eq!(packed >> 16, t.instances[index].power_sources as usize);
                     let alarm = (packed >> 8) & 255;
                     assert!((1..=layers).contains(&alarm));
                     if alarm != packed & 255 {
@@ -679,6 +704,7 @@ fn archipelago_shoreline_mortar() {
     let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
     let t = inv.terrain("Archipelago").unwrap();
     let sky = inv.sky("archipelago").unwrap();
+    assert_eq!(sky.liquid_type, tribes::LiquidType::OceanWater);
     let env = sky.settings;
     assert_eq!((env.fog[3], env.direction[3]), (250., 500.));
     assert!((env.water[2] - 160.2).abs() < 0.001);
@@ -730,7 +756,7 @@ fn archipelago_shoreline_mortar() {
         .partition(|s| s.file.starts_with("vehicle_pad"));
     inv.append_shapes(&mut mesh, pads).unwrap();
     let mut sim = Simulation::new(&t, &mesh, settings);
-    sim.set_water(env);
+    sim.set_mission_water(&sky);
     assert!(sim.place(t.start_eye));
     let mut hit = false;
     let mut peaks = [0; 3];
@@ -1081,6 +1107,18 @@ fn archipelago_generator_pair() {
             && v[11] as usize + 33 < arsenal.loader.len()));
     let modes = settings.alarm_modes;
     let mut sim = Simulation::new(&t, &mesh, settings);
+    let check_alarms = |sim: &Simulation, disabled: u8| {
+        for (index, instance) in t.instances.iter().enumerate() {
+            let alarm = sim.interior_alarms()[index / 32] & (1 << (index % 32)) != 0;
+            let bank = instance.power_sources;
+            assert_eq!(
+                alarm,
+                bank != 0 && bank & !disabled == 0,
+                "interior {index}, disabled {disabled}"
+            );
+        }
+    };
+    check_alarms(&sim, 0);
     let middle = [-167., 661., 220.];
     let audio = sim.generator_hum(middle, 0.);
     assert!(audio[0][1] > 0.99 && audio[1][1] < -0.99);
@@ -1104,6 +1142,9 @@ fn archipelago_generator_pair() {
             let bit = 1 << i;
             if sim.generator_status().0 & bit != 0 && sim.destroyed_generators() & bit == 0 {
                 if !shutdown {
+                    // A disabled generator stops contributing before destruction.
+                    assert_eq!(sim.station_lights(), &[if i == 0 { 0xfff } else { 0xff0 }]);
+                    check_alarms(&sim, [1, 3][i]);
                     assert_eq!(sim.generator_fragments().len(), i * pieces);
                     let now = sim.generator_hum(middle, 0.);
                     assert_eq!(now[i], [0., 0.]);
@@ -1145,6 +1186,8 @@ fn archipelago_generator_pair() {
     assert_eq!(sim.repair_frame().unwrap().target, 1);
     assert_eq!(sim.destroyed_generators(), 2);
     assert_eq!(sim.generator_status().0, 3);
+    assert_eq!(sim.station_lights(), &[0xff0]);
+    check_alarms(&sim, 3);
     let damage = sim.repair_frame().unwrap().fraction;
     sim.advance(
         0.016,
@@ -1183,6 +1226,8 @@ fn archipelago_generator_pair() {
     assert_eq!(sim.generator_status().0, 2);
     let restored = sim.generator_hum(middle, 0.);
     assert_eq!(restored[0], audio[0]);
+    assert_eq!(sim.station_lights(), &[0xfff]);
+    check_alarms(&sim, 2);
     assert_eq!(restored[1], [0., 0.]);
     assert_eq!(sim.repair_frame().unwrap().target, 1);
     for _ in 0..420 {
@@ -1222,6 +1267,28 @@ fn walk_on_inventory_stations() {
         inv.append_stations(&mut mesh, &t, &settings).unwrap();
         assert_eq!(mesh.vertices.len() - before, banks.len() * 906);
         assert_eq!(mesh.station_lights.len(), 252);
+        assert_eq!(mesh.station_power.len(), banks.len());
+        for (i, &sources) in banks.iter().enumerate() {
+            let vertices = &mesh.vertices[before + i * 906..before + (i + 1) * 906];
+            let mut lights = 0;
+            for v in vertices {
+                if mesh.names[v[3] as usize] == "skins/blue_blink0" {
+                    let tag = (-v[7]) as usize;
+                    assert_eq!(tag >> 11, i + 1);
+                    assert_ne!(tag & 1024, 0);
+                    lights += 1;
+                }
+            }
+            assert!(lights > 0, "{map}");
+            for mask in 0..=255usize {
+                let lit = mesh.station_power[i][mask / 32] & (1 << (mask % 32)) != 0;
+                assert_eq!(
+                    lit,
+                    sources == 0 || (sources & !(mask as u8)) != 0,
+                    "{map} {i} {mask}"
+                );
+            }
+        }
         let mut sim = Simulation::new(&t, &mesh, settings.clone());
         let [x, y, z] = t.stations[0].position;
         assert!(sim.place([x, y - 3., z + 1.8]));
@@ -1255,6 +1322,8 @@ fn walk_on_inventory_stations() {
             }
         }
         assert_eq!(ammo, full - 1);
+        assert_eq!(sim.reticle(), Some(8));
+        assert_eq!(sim.weapon_hud(), (Some(6), "99"));
         input.forward = 1.;
         let mut started = false;
         for _ in 0..60 {
@@ -1265,6 +1334,8 @@ fn walk_on_inventory_stations() {
             }
         }
         assert!(started, "{map}");
+        assert_eq!(sim.reticle(), None);
+        assert_eq!(sim.weapon_hud(), (None, ""));
         input.forward = 0.;
         for _ in 0..10 {
             sim.advance(0.008, input);
@@ -1300,8 +1371,16 @@ fn walk_on_inventory_stations() {
         sim.set_station_outage(0);
         sim.advance(0.008, input);
         assert_eq!(sim.station_status().1, banks[0] != 0);
+        // Holding fire through the movement unlock must respect unmountImage until exit.
         for _ in 0..225 {
-            let frame = sim.advance(0.008, input);
+            let frame = sim.advance(
+                0.008,
+                Input {
+                    fire: true,
+                    ..input
+                },
+            );
+            assert_eq!(frame.combat.ammo, full, "{map}");
             assert!(frame.grounded, "{map}");
             assert!(
                 (frame.eye[2] - standing).abs() < 0.01,
@@ -1327,8 +1406,14 @@ fn station_favourites() {
     };
     let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
     assert_eq!(settings.loadouts().len(), 22);
-    assert_eq!(settings.loadouts()[7].ammo, [0, 300, 27, 0]);
-    assert_eq!(settings.loadouts()[8].ammo, [30, 0, 30, 20]);
+    assert_eq!(
+        settings.loadouts()[7].ammo,
+        [0, 300, 27, 0, 0, 0, 0, 0, 0, 8, 0]
+    );
+    assert_eq!(
+        settings.loadouts()[8].ammo,
+        [30, 0, 30, 20, 80, 0, 0, 0, 0, 12, 0]
+    );
     for map in ["raindance", "titan", "archipelago", "dangerouscrossing"] {
         let t = inv.terrain(map).unwrap();
         let mut mesh = inv.interiors(&t.instances).unwrap();
@@ -1336,12 +1421,51 @@ fn station_favourites() {
         let mut sim = Simulation::new(&t, &mesh, settings.clone());
         let [x, y, z] = t.stations[0].position;
         assert!(sim.place([x, y, z + 1.8]));
+        let (font, png) = settings.counter_font().unwrap();
+        assert_eq!((font.height, font.baseline), (12, 9));
+        assert_eq!(font.colors, [[0, 0, 0], [32, 100, 100], [169, 215, 250]]);
+        assert_eq!(font.fill, [232, 232, 232, 255]);
+        assert!(png.starts_with(b"\x89PNG"));
+        assert_eq!(font.digits[0], [132, 18, 4, 7, 0, 7, 5]);
+        let practice = sim.weapon_list().collect::<Vec<_>>();
+        let inventory = sim.inventory_panel();
+        assert_eq!(inventory.count, 4);
+        assert_eq!(
+            inventory.rows.map(|r| r.icon),
+            [29, 30, 31, 32, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            inventory.rows.map(|r| r.ammo),
+            [5, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(inventory.margin, [38., 8.]);
+        let before = sim.weapon_panel();
+        let sight = sim.reticle();
+        assert!(before.count > 0 && sight.is_some());
+        sim.set_hud_menu(true).unwrap();
+        assert_eq!(sim.inventory_panel().count, 0);
+        assert_eq!(sim.weapon_panel().count, 0);
+        assert_eq!(sim.reticle(), None);
+        assert_eq!(sim.weapon_hud(), (None, ""));
+        assert_eq!(sim.weapon_list().collect::<Vec<_>>(), practice);
+        sim.set_hud_menu(false).unwrap();
+        assert_eq!(sim.inventory_panel().count, 4);
+        assert_eq!(sim.weapon_panel().count, before.count);
+        assert_eq!(sim.reticle(), sight);
         assert!(sim.queue_loadout(8));
         assert!(!sim.queue_loadout(22));
+        assert_eq!(sim.weapon_list().collect::<Vec<_>>(), practice);
         if t.station_sources[0] != 0 {
             sim.set_station_outage(255);
             sim.advance(0.08, Input::default());
             assert_eq!(sim.loadout_indices(), (0, 8));
+            assert_eq!(sim.weapon_list().collect::<Vec<_>>(), practice);
+            assert_eq!(
+                sim.take_hud_notice(),
+                ("Station is not powered.".into(), None)
+            );
+            sim.advance(0.08, Input::default());
+            assert_eq!(sim.take_hud_notice(), Default::default());
             sim.set_station_outage(0);
         }
         sim.advance(0.08, Input::default());
@@ -1359,6 +1483,33 @@ fn station_favourites() {
         // Leave the pad with the active kit, spend one shell and walk back.
         assert!(sim.place([x, y - 3., z + 1.8]));
         sim.advance(0.016, mortar);
+        assert_eq!(sim.weapon_hud(), (Some(10), "20"));
+        assert_eq!(
+            sim.inventory_panel().rows.map(|r| r.ammo),
+            [18, 8, 3, 2, 0, 0, 0, 0, 0, 0, 0]
+        );
+        let pack = sim.backpack_panel();
+        assert_eq!(pack.margin, [156., 8.]);
+        assert_eq!(pack.extent, [27., 38.]);
+        assert_eq!(pack.background, 26);
+        sim.set_hud_menu(true).unwrap();
+        assert_eq!(sim.backpack_panel().extent, [0.; 2]);
+        sim.set_hud_menu(false).unwrap();
+        assert_eq!(sim.backpack_panel().extent, pack.extent);
+        assert_eq!(
+            sim.inventory_panel().rows.map(|r| r.ammo),
+            [18, 8, 3, 2, 0, 0, 0, 0, 0, 0, 0]
+        );
+        let panel = sim.weapon_panel();
+        assert_eq!(panel.margin, [4., 126.]);
+        assert_eq!(panel.extent, [32., 160.]);
+        assert_eq!(panel.textures, [26, 27, 28]);
+        assert_eq!(panel.count, 6);
+        assert_eq!(panel.rows.iter().filter(|r| r.active != 0).count(), 1);
+        assert!(panel
+            .rows
+            .iter()
+            .any(|r| r.active == 1 && r.icon == 10 && r.ammo == 20));
         let mut spent = false;
         for _ in 0..90 {
             let frame = sim.advance(
@@ -1375,18 +1526,44 @@ fn station_favourites() {
             }
         }
         assert!(spent, "{map}");
+        assert_eq!(sim.weapon_hud(), (Some(10), "19"));
         // Aim down so the pack remains within pickup range after the bounce.
         assert!(sim.throw_pack(0., -1.55));
         assert!(!sim.throw_pack(0., 0.));
         assert_eq!(sim.advance(0., Input::default()).combat.ammo, 10);
+        assert_eq!(sim.weapon_hud(), (Some(10), "10"));
+        assert!(sim.weapon_list().any(|entry| entry == (7, 10)));
+        assert_eq!(
+            sim.inventory_panel().rows.map(|r| r.ammo),
+            [8, 3, 3, 1, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(sim.backpack_panel().extent, [0.; 2]);
         assert_eq!(sim.dropped_packs().count(), 1);
         for _ in 0..4 {
             sim.advance(0.096, Input::default());
+            assert_eq!(sim.take_hud_notice(), Default::default());
         }
         assert!(!sim.wearing_ammo_pack());
+        let mut notices = 0;
         for _ in 0..3 {
             sim.advance(0.096, Input::default());
+            let (line, clip) = sim.take_hud_notice();
+            assert!(clip.is_none());
+            if sim.picked_up_pack() {
+                assert_eq!(sim.weapon_hud(), (Some(10), "19"));
+                assert_eq!(sim.backpack_panel().extent, pack.extent);
+                assert_eq!(
+                    sim.inventory_panel().rows.map(|r| r.ammo),
+                    [18, 8, 3, 2, 0, 0, 0, 0, 0, 0, 0]
+                );
+                assert_eq!(line, "You picked up an ammo pack.", "{map}");
+                notices += 1;
+            } else {
+                assert!(line.is_empty());
+            }
+            assert_eq!(sim.take_hud_notice(), Default::default());
         }
+        assert_eq!(notices, 1, "{map}");
         assert!(sim.wearing_ammo_pack(), "{map}");
         assert_eq!(sim.dropped_packs().count(), 0);
         assert_eq!(sim.advance(0., Input::default()).combat.ammo, 19);
@@ -1421,18 +1598,53 @@ fn station_favourites() {
         let state = sim.advance(0., mortar);
         assert_eq!(
             (state.combat.weapon, state.combat.ammo),
-            (Weapon::Chain, 100)
+            (Weapon::Plasma, 20)
         );
         for index in (0..settings.loadouts().len()).rev() {
             assert!(sim.queue_loadout(index));
             sim.reset();
             let state = sim.advance(0.08, Input::default());
             assert_eq!(sim.loadout_indices(), (index, index));
+            let mut expected: Vec<_> = [3, 2, 4, 7, 1]
+                .into_iter()
+                .zip(settings.loadouts()[index].ammo)
+                .filter_map(|(slot, amount)| (amount != 0).then_some((slot, amount as i32)))
+                .collect();
+            assert!(settings.loadouts()[index].carries(Weapon::Targeter));
+            expected.push((9, -1));
+            if settings.loadouts()[index].carries(Weapon::Missile) {
+                expected.push((
+                    8,
+                    settings.loadouts()[index].ammo[Weapon::Missile as usize] as i32,
+                ));
+            }
+            if settings.loadouts()[index].carries(Weapon::Lance) {
+                expected.push((10, -1));
+            }
+            if settings.loadouts()[index].carries(Weapon::Elf) {
+                expected.push((6, -1));
+            }
+            if settings.loadouts()[index].carries(Weapon::Rifle) {
+                expected.push((5, -1));
+            }
+            if settings.loadouts()[index].carries(Weapon::Blaster) {
+                expected.push((0, -1));
+            }
+            let mut actual = sim.weapon_list().collect::<Vec<_>>();
+            expected.sort_unstable();
+            actual.sort_unstable();
+            assert_eq!(actual, expected, "{map} loadout {index}");
             assert_eq!(
                 state.combat.ammo,
                 settings.loadouts()[index].ammo[state.combat.weapon as usize]
             );
-            assert!(state.combat.ammo > 0);
+            assert!(
+                state.combat.ammo > 0
+                    || matches!(
+                        state.combat.weapon,
+                        Weapon::Blaster | Weapon::Rifle | Weapon::Elf | Weapon::Lance
+                    )
+            );
             if index == 4 {
                 assert_eq!(sim.max_health(), 1.1);
             }
@@ -1483,17 +1695,52 @@ fn repair_pack_orders_and_swaps() {
                 if repair { 10 } else { 20 }
             );
         }
+        let initial = sim.pack_icon();
+        let previous_reticle = sim.reticle();
+        let (weapon_icon, ammo) = sim.weapon_hud();
+        let previous_ammo = ammo.to_owned();
+        assert!(previous_reticle.is_some());
         sim.toggle_repair();
         assert_eq!(sim.repair_frame().is_some(), repair);
         if repair {
+            assert_ne!(sim.pack_icon(), initial);
+            assert_eq!(sim.weapon_hud(), (None, ""));
+            assert_eq!(sim.reticle(), Some(8));
+            assert_eq!(
+                sim.take_hud_notice(),
+                ("Repair pack activated.".into(), None)
+            );
             sim.toggle_repair();
+            assert_eq!(sim.reticle(), previous_reticle);
+            assert_eq!(sim.weapon_hud(), (weapon_icon, previous_ammo.as_str()));
+            assert_eq!(sim.pack_icon(), initial);
+            assert_eq!(sim.take_hud_notice(), Default::default());
             assert_eq!(sim.worn_pack(), Some(Pack::Repair));
             assert!(sim.repair_frame().is_none());
             assert!(sim.throw_pack(0., -1.55));
+            assert_eq!(sim.pack_icon(), 0);
             for _ in 0..7 {
                 sim.advance(0.096, Input::default());
             }
             assert_eq!(sim.worn_pack(), Some(Pack::Repair), "kit {kit}");
+            assert_eq!(sim.pack_icon(), initial);
+            sim.toggle_repair();
+            assert_eq!(sim.reticle(), Some(8));
+            for _ in 0..90 {
+                sim.advance(
+                    0.008,
+                    Input {
+                        forward: 1.,
+                        ..Default::default()
+                    },
+                );
+                if sim.station_status().1 {
+                    break;
+                }
+            }
+            assert!(sim.station_status().1);
+            assert!(sim.repair_frame().is_none());
+            assert_eq!(sim.reticle(), None);
         }
     }
 }
@@ -1619,7 +1866,7 @@ fn backpacks_and_animated_jet_nozzles() {
         assert!(count > 0 && count % 3 == 0 && (first + count) as usize <= packs.vertex_count);
         unique.insert((first, count));
     }
-    assert_eq!(unique.len(), 14);
+    assert_eq!(unique.len(), 17);
     let layers = arsenal.mesh.tiles.len() / (256 * 256 * 4);
     for (rig, start) in armour.iter().zip(before) {
         let vertices = &rig.vertices[start..];
@@ -1641,6 +1888,57 @@ fn backpacks_and_animated_jet_nozzles() {
         jet: true,
         ..Default::default()
     };
+    sim.set_sensor_animation(&packs);
+    assert!(sim.queue_loadout(5));
+    assert!(sim.place([x, y, z + 1.8]));
+    sim.advance(0.08, Input::default());
+    assert!(sim.place([-155., -380., 150.]));
+    for _ in 0..12 {
+        sim.advance(0.08, Input::default());
+    }
+    for down in [true, false] {
+        sim.grenade_key(down, 0., -0.4).unwrap();
+    }
+    assert_eq!(sim.camera_instances().count(), 1);
+    for _ in 0..20 {
+        sim.advance(0.08, Input::default());
+    }
+    let before = sim.advance(0.08, Input::default());
+    let deployed = sim.camera_instances().next().unwrap();
+    assert_eq!(deployed[8], 16.);
+    let reticle = sim.reticle();
+    sim.camera_command(false).unwrap();
+    let (id, view) = sim.remote_view(0.02, [0.; 2], before.eye).unwrap();
+    assert_eq!(id, 1);
+    assert_eq!(view[5], 150.);
+    assert!(view.iter().all(|n| n.is_finite()));
+    assert_eq!(sim.camera_instances().count(), 0);
+    assert!(sim.reticle().is_none());
+    let idle = sim.advance(
+        0.08,
+        Input {
+            forward: 1.,
+            fire: true,
+            jet: true,
+            jump: true,
+            ..Default::default()
+        },
+    );
+    assert!(!idle.jetting);
+    assert_eq!(idle.combat.ammo, before.combat.ammo);
+    assert!(idle
+        .eye
+        .iter()
+        .zip(before.eye)
+        .all(|(a, b)| (a - b).abs() < 0.01));
+    let (_, panned) = sim.remote_view(0.08, [0.15, -0.15], idle.eye).unwrap();
+    assert!(panned[3] > view[3] && panned[4] < view[4]);
+    sim.camera_command(true).unwrap();
+    assert!(sim.remote_view(0., [0.; 2], idle.eye).is_none());
+    assert_eq!(sim.reticle(), reticle);
+    assert_eq!(sim.camera_instances().count(), 1);
+    sim.reset();
+    assert_eq!(sim.camera_instances().count(), 0);
     for kit in [1, 15, 8] {
         assert!(sim.queue_loadout(kit));
         assert!(sim.place([x, y, z + 1.8]));
@@ -1705,13 +2003,21 @@ fn shield_pack_energy_jetting_and_disc_jump() {
         assert!(!sim.shield_status().0);
         sim.toggle_pack();
         assert!(sim.shield_status().0);
+        assert_eq!(sim.pack_icon(), 14);
+        assert_eq!(sim.take_hud_notice(), ("Shield pack on.".into(), None));
         let after = sim.advance(0.096, Input::default()).energy;
         assert!(after < sim.max_energy());
+        assert_eq!(sim.take_hud_notice(), Default::default());
         sim.toggle_pack();
         assert!(!sim.shield_status().0);
+        assert_eq!(sim.pack_icon(), 13);
+        assert_eq!(sim.take_hud_notice().0, "Shield pack off.");
         assert!(sim.advance(0.096, Input::default()).energy > after);
         sim.toggle_pack();
+        assert_eq!(sim.take_hud_notice().0, "Shield pack on.");
         assert!(sim.throw_pack(0., -1.55));
+        assert_eq!(sim.pack_icon(), 0);
+        assert_eq!(sim.take_hud_notice(), Default::default());
         assert!(!sim.shield_status().0);
         for _ in 0..7 {
             sim.advance(0.096, Input::default());
@@ -1738,6 +2044,8 @@ fn shield_pack_energy_jetting_and_disc_jump() {
         }
     }
     assert!(!sim.shield_status().0);
+    assert_eq!(sim.take_hud_notice().0, "Shield pack off.");
+    assert_eq!(sim.pack_icon(), 13);
     sim.toggle_pack();
     assert!(!sim.shield_status().0);
     sim.reset();
@@ -1787,8 +2095,13 @@ fn scout_cloak_reveals_on_fire_and_cancels_pending_recloak() {
     assert_eq!(sim.worn_pack(), Some(Pack::Cloak));
     sim.toggle_pack();
     assert_eq!(sim.cloak_status(), (true, true));
+    assert_eq!(sim.pack_icon(), 16);
+    assert_eq!(sim.take_hud_notice().0, "Cloaking pack on.");
     let first = sim.advance(0.096, Input::default());
     assert!((sim.max_energy() - first.energy - 0.448).abs() < 0.001);
+    assert_eq!(first.combat.weapon, tribes::combat::Weapon::Plasma);
+    assert_eq!(sim.weapon_hud(), (Some(33), "20"));
+    assert_eq!(sim.reticle(), Some(34));
     let fire = Input {
         fire: true,
         pitch: 1.4,
@@ -1796,12 +2109,14 @@ fn scout_cloak_reveals_on_fire_and_cancels_pending_recloak() {
     };
     for _ in 0..180 {
         let frame = sim.advance(0.008, fire);
-        if frame.combat.ammo < 100 {
+        if frame.combat.ammo < first.combat.ammo {
             break;
         }
         assert_eq!(sim.cloak_status(), (true, true));
     }
     assert_eq!(sim.cloak_status(), (true, false));
+    assert_eq!(sim.pack_icon(), 16);
+    assert_eq!(sim.take_hud_notice(), Default::default());
     for _ in 0..62 {
         sim.advance(0.008, Input::default());
     }
@@ -1820,6 +2135,7 @@ fn scout_cloak_reveals_on_fire_and_cancels_pending_recloak() {
         sim.advance(0.096, Input::default());
     }
     assert_eq!(sim.cloak_status(), (false, false));
+    assert_eq!(sim.pack_icon(), 15);
     sim.toggle_pack();
     for _ in 0..30 {
         let frame = sim.advance(
@@ -1835,6 +2151,7 @@ fn scout_cloak_reveals_on_fire_and_cancels_pending_recloak() {
         }
     }
     assert_eq!(sim.cloak_status(), (false, false));
+    assert_eq!(sim.pack_icon(), 15);
     sim.toggle_pack();
     assert_eq!(sim.cloak_status(), (false, false));
 }
@@ -1866,6 +2183,8 @@ fn decoy_jammer_drains_shared_energy_and_stops_on_drop() {
     assert!(!sim.jamming());
     sim.toggle_pack();
     assert!(sim.jamming());
+    assert_eq!(sim.pack_icon(), 18);
+    assert_eq!(sim.take_hud_notice().0, "Sensor jammer pack on.");
     assert_eq!(sim.cloak_status(), (false, false));
     let frame = sim.advance(0.096, Input::default());
     assert!((sim.max_energy() - frame.energy - 0.304).abs() < 0.001);
@@ -1882,10 +2201,36 @@ fn decoy_jammer_drains_shared_energy_and_stops_on_drop() {
         }
     }
     assert!(!sim.jamming());
+    assert_eq!(sim.pack_icon(), 17);
+    assert_eq!(sim.take_hud_notice().0, "Sensor jammer pack off.");
     sim.reset();
     sim.toggle_pack();
     assert!(sim.jamming());
     assert!(sim.throw_pack(0., 0.));
     assert!(!sim.jamming());
     assert_eq!(sim.dropped_packs().next().unwrap().0, Pack::Jammer);
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn raindance_lava_preview() {
+    use tribes::movement::{Input, Simulation};
+    let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+    let terrain = inv.terrain("raindance").unwrap();
+    let mesh = inv.interiors(&terrain.instances).unwrap();
+    let mut sky = inv.sky("raindance").unwrap();
+    let mut sim = Simulation::new(&terrain, &mesh, settings);
+    // Riverbed sample at column 117, row 109.
+    sim.set_mission_water(&sky);
+    assert!(sim.place([-88., -152., 80.]));
+    let health = sim.max_health();
+    assert_eq!(sim.advance(0.08, Input::default()).combat.health, health);
+    sky.liquid_type = tribes::LiquidType::Lava;
+    sim.set_mission_water(&sky);
+    sim.reset();
+    let hit = sim.advance(0.08, Input::default()).combat.health;
+    assert!((health - hit - 0.065).abs() < 0.0001, "{health} {hit}");
+    sky.liquid_type = tribes::LiquidType::RiverWater;
+    sim.set_mission_water(&sky);
+    assert_eq!(sim.advance(0.08, Input::default()).combat.health, hit);
 }

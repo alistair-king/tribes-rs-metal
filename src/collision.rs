@@ -55,6 +55,7 @@ const WIDTH: usize = 256;
 
 #[derive(Clone, Copy)]
 struct Triangle {
+    static_shape: bool,
     wreck: bool,
     generator: u8,
     surface: Surface,
@@ -89,9 +90,38 @@ impl Triangle {
     }
 }
 
+// Internal collision bits, independent of the network representation.
+pub(crate) const TERRAIN: u32 = 1;
+pub(crate) const INTERIOR: u32 = 2;
+pub(crate) const PLAYER_MASK: u32 = 4;
+pub(crate) const DAMAGEABLE_ITEM_MASK: u32 = 4096;
+pub(crate) const ITEM_MASK: u32 = 64;
+pub(crate) const TURRET_MASK: u32 = 32;
+pub(crate) const STATIC: u32 = 8;
+
+pub(crate) fn type_mask(name: &str) -> Option<u32> {
+    Some(match name {
+        "$typemasks::playerobjecttype" => PLAYER_MASK,
+        "$typemasks::staticshapeobjecttype" | "$typemasks::staticobjecttype" => STATIC,
+        "$typemasks::stationobjecttype" => 512,
+        "$typemasks::generatorobjecttype" => 1024,
+        "$typemasks::sensorobjecttype" => 2048,
+        "$typemasks::damagableitemobjecttype" => DAMAGEABLE_ITEM_MASK,
+        "$typemasks::terrainobjecttype" => TERRAIN,
+        "$typemasks::interiorobjecttype" => INTERIOR,
+        "$typemasks::vehicleobjecttype" => 16,
+        "$typemasks::turretobjecttype" => TURRET_MASK,
+        "$typemasks::itemobjecttype" => ITEM_MASK,
+        "$typemasks::forcefieldobjecttype" => 128,
+        "$typemasks::moveableobjecttype" => 256,
+        _ => return None,
+    })
+}
+
 pub(crate) struct World {
     pub destroyed: u8,
     pub generators: Vec<(u8, V, V)>,
+    terrain_faces: usize,
     faces: Vec<Triangle>,
     cells: Vec<Vec<u32>>,
 }
@@ -153,6 +183,7 @@ impl World {
                 );
             }
         }
+        world.terrain_faces = world.faces.len();
         let mut bounds = [None::<(V, V)>; 8];
         for tri in mesh.vertices.as_chunks::<3>().0 {
             let [a, b, c] = tri.map(|v| V(v[0], v[1], v[2]));
@@ -177,6 +208,7 @@ impl World {
                 c,
                 structures.get(layer).copied().unwrap_or(Surface::Metal),
                 tag,
+                tri[0][11] == 0.,
             );
         }
         for (i, b) in bounds.into_iter().enumerate() {
@@ -192,6 +224,7 @@ impl World {
         Self {
             destroyed: 0,
             generators: Vec::new(),
+            terrain_faces: 0,
             faces: Vec::new(),
             cells: vec![Vec::new(); WIDTH * WIDTH],
         }
@@ -204,9 +237,9 @@ impl World {
         self.insert_surface(a, b, c, Surface::Soft);
     }
     pub fn insert_surface(&mut self, a: V, b: V, c: V, surface: Surface) {
-        self.insert_tagged(a, b, c, surface, 0)
+        self.insert_tagged(a, b, c, surface, 0, false)
     }
-    fn insert_tagged(&mut self, a: V, b: V, c: V, surface: Surface, tag: i16) {
+    fn insert_tagged(&mut self, a: V, b: V, c: V, surface: Surface, tag: i16, static_shape: bool) {
         let n = (b - a).cross(c - a);
         let length = n.length();
         if length < 1e-6 {
@@ -214,6 +247,7 @@ impl World {
         }
         let index = self.faces.len() as u32;
         self.faces.push(Triangle {
+            static_shape,
             generator: tag.unsigned_abs() as u8,
             wreck: tag < 0,
             surface,
@@ -249,6 +283,9 @@ impl World {
         self.cast_except(origin, delta, 0)
     }
     pub fn cast_except(&self, origin: V, delta: V, ignore: u8) -> Option<(V, V, u8)> {
+        self.cast_masked(origin, delta, ignore, u32::MAX)
+    }
+    pub fn cast_masked(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8)> {
         let mut generator = 0;
         let mut normal = UP;
         let end = origin + delta;
@@ -258,6 +295,18 @@ impl World {
             for x in range(origin.0, end.0) {
                 for &index in &self.cells[x + WIDTH * y] {
                     let face = self.faces[index as usize];
+                    if mask != u32::MAX {
+                        let kind = if face.static_shape {
+                            STATIC
+                        } else if (index as usize) < self.terrain_faces {
+                            TERRAIN
+                        } else {
+                            INTERIOR
+                        };
+                        if mask & kind == 0 {
+                            continue;
+                        }
+                    }
                     if face.generator & ignore != 0
                         || face.wreck != (self.destroyed & face.generator != 0)
                     {
@@ -345,6 +394,7 @@ mod tests {
                 V(0., 2., height),
                 Surface::Metal,
                 tag,
+                true,
             );
         }
         let eye = UP * 4.;
@@ -363,5 +413,23 @@ mod tests {
         assert_eq!(world.floor(V(4., 1., 10.)), Some(2.));
         assert_eq!(world.floor(V(4., 1., 1.)), None);
         assert_eq!(world.floor(V(6., 6., 10.)), None);
+    }
+
+    #[test]
+    fn sticky_surface_mask_excludes_static_shapes_but_keeps_the_wall() {
+        let mut world = World::empty();
+        for (z, shape) in [(1., true), (0., false)] {
+            world.insert_tagged(
+                V(-1., -1., z),
+                V(1., -1., z),
+                V(0., 1., z),
+                Surface::Metal,
+                0,
+                shape,
+            );
+        }
+        let cast = |mask| world.cast_masked(UP * 2., UP * -3., 0, mask).unwrap().0;
+        assert_eq!(cast(STATIC), UP);
+        assert_eq!(cast(TERRAIN | INTERIOR), V::default());
     }
 }

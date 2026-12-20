@@ -4,7 +4,7 @@ using namespace metal;
 struct Frame {
     float4 originSpacing;
     float4 eyeAspect;
-    float4 right;
+    float4 right; // xyz camera right, w near plane
     float4 up;
     float4 forward; // xyz direction, w vertical projection scale
     float4 fog, direction, sun, ambient, cloudHeight, cloudSpeed, wind, water, extent, tile, oceanFog;
@@ -45,8 +45,9 @@ struct Vertex {
 
 float4 projectWorld(float3 d, constant Frame &f) {
     float z = dot(d,f.forward.xyz);
+    float nearPlane=f.right.w;
     return float4(dot(d,f.right.xyz)*f.forward.w/f.eyeAspect.w,
-                         dot(d,f.up.xyz)*f.forward.w, (z-0.15)*4000.0/3999.85, z);
+                         dot(d,f.up.xyz)*f.forward.w, (z-nearPlane)*4000.0/(4000.0-nearPlane), z);
 }
 
 float heightAt(device const float *h, uint2 p) {
@@ -100,7 +101,9 @@ struct BuildingVertex {
 float3 boneRotate(float4 q, float3 p);
 
 vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
-                                    constant uint &blink [[buffer(6)]],
+                                    constant uint *interiorAlarms [[buffer(9)]],
+                                    device const uint *stationPower [[buffer(8)]],
+                                    constant uint4 &blink [[buffer(6)]],
                                     constant float4 *station [[buffer(7)]],
                                     device const float4 *keys [[buffer(4)]],
                                     constant float4 *origins [[buffer(5)]],
@@ -113,8 +116,18 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
     float4 normal = mesh[3*id+2];
     uint layers = uint(abs(normal.w));
     uint sources = layers >> 16;
-    uint active = popcount(sources & ~power.x);
-    bool alarm = sources != 0 && ((power.y >> active) & 1u);
+    bool alarm = false;
+    if (sources != 0) {
+        if (blink.w != 0) {
+            uint interior = uint(fract(point.w) * 8192.0);
+            uint word = interior >> 5;
+            alarm = word < blink.w && (interiorAlarms[word] & (1u << (interior & 31u))) != 0;
+        } else {
+            // Free camera has no live simulation. Preview the selected outage.
+            uint active = popcount(sources & ~power.x);
+            alarm = ((power.y >> active) & 1u) != 0;
+        }
+    }
     float layer = float((layers >> (alarm ? 8 : 0)) & 255u);
     float3 illumination = lighting(normal.xyz, f);
     if (layers == 0 && material.z == 0 && material.w < 0) {
@@ -132,9 +145,14 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
             }
         }
         if (group & 4u) {
-            uint bank = tag & 255u;
-            point.w = float(blink);
-            illumination = float3(bank == 0 || (bank & ~power.x) != 0 ? 1.0 : 0.0);
+            uint stationIndex = (tag >> 11) - 1u;
+            uint outage = power.x & 255u;
+            uint bit = blink.z ? stationIndex : outage;
+            uint word = blink.z ? (stationIndex >> 5) : stationIndex * 8u + (outage >> 5);
+            uint limit = blink.z ? blink.z : blink.y * 8u;
+            uint flags = word < limit ? stationPower[word] : 0u;
+            point.w = float(blink.x);
+            illumination = float3((flags & (1u << (bit & 31u))) != 0 ? 1.0 : 0.0);
         }
     }
     if (layers == 0 && material.z != 0) {
@@ -357,6 +375,11 @@ float4 launcherProject(float3 point, float3 motion, float reloadPhase, constant 
     float3 p = launcherRotate(point,f.options.w) + float3(0.155,0.90-recoil*0.10,
                                               -0.31+bob+0.038*recoil-0.10*reload-0.40*motion.z);
     // Leave room above the longer barrels for the reticle.
+    if (f.options.w==10.0) p += float3(0.24,0.80,-0.14);
+    if (f.options.w==11.0 || f.options.w==9.0 || f.options.w==8.0) p += float3(0.10,0.0,-0.12);
+    if (f.options.w==7.0) p += float3(0.11,0.0,-0.12);
+    if (f.options.w==6.0) p += float3(0.08,0.0,-0.10);
+    if (f.options.w==5.0) p += float3(0.08,0.0,-0.13);
     if (f.options.w==4.0) p += float3(0.17,0.04,-0.14);
     if (f.options.w==1.0) p += float3(0.075,0.04,-0.045);
     if (f.options.w==3.0) p += float3(0.24,-0.17,-0.14);
@@ -468,7 +491,9 @@ struct TracerVertex {
 
 vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance_id]],
         constant Frame &f [[buffer(1)]], constant float4 *segments [[buffer(2)]],
-        constant Tracer &t [[buffer(3)]]) {
+        constant Tracer *styles [[buffer(3)]]) {
+    uint style=uint(segments[instance*2+1].w);
+    constant Tracer &t=styles[style];
     const float2 corners[]={float2(-1,-1),float2(1,-1),float2(-1,1),
                             float2(1,-1),float2(1,1),float2(-1,1)};
     float2 p=corners[id%6];
@@ -476,12 +501,28 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     float4 tip=segments[instance*2];
     float3 head=tip.xyz-f.eyeAspect.xyz;
     float3 tail=segments[instance*2+1].xyz-f.eyeAspect.xyz;
+    // Offset the visible beam toward the rifle without changing the eye ray.
+    if (style>=2u && length(head-tail)>0.001) {
+        float3 aim=normalize(head-tail);
+        float3 right=cross(aim,float3(0,0,1));
+        right=length(right)>0.001 ? normalize(right) : float3(1,0,0);
+        tail+=(0.24*right-0.27*cross(right,aim)+0.85*aim)*min(length(head-tail),1.0);
+    }
     float3 path=head-tail;
     float span=length(path);
     float front=dot(head,f.forward.xyz), back=dot(tail,f.forward.xyz);
     TracerVertex hidden={float4(0,0,-1,1),float2(0),float3(0),float4(0),0u};
     if (span<0.00001 || max(front,back)<=0.15) return hidden;
     float alignment=abs(dot(path/span,head/max(length(head),0.001)));
+    if (endOn && style==5u) {
+        // Keep the designation visible at long range and just clear of the hit surface.
+        if (t.renderCross==0 || front<=0.15) return hidden;
+        float3 spot=head-normalize(head)*0.035;
+        float4 clip=projectWorld(spot,f);
+        float radius=max(t.width,8.0*clip.w/max(t.viewportHeight,1.0));
+        clip.xy+=p*radius/float2(f.eyeAspect.w,1);
+        return {clip,0.5+p*0.5,tip.xyz,t.color,12u};
+    }
     if (endOn && (t.renderCross==0 || alignment<t.crossCos || front<=0.15)) return hidden;
     // Clip the centre line before perspective division. Keep the texture's
     // original longitudinal coordinates when an endpoint passes the camera.
@@ -501,8 +542,10 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     float radius=max(0.725*(endOn?t.crossSize:t.width),t.minPixels*clip.w/max(t.viewportHeight,1.0));
     clip.xy+=offset*radius/aspect;
     float2 uv=float2(endOn ? 0.5+0.5*p.x : u,0.5-0.5*p.y);
+    if (style==5u) uv.x=(u-fract(f.options.x*t.crossSize))/t.crossCos+0.5;
+    else if (style>=3u) uv.x=(u*span-f.options.x*t.crossSize)*t.crossCos;
     float opacity=t.color.a*tip.w*smoothstep(0.15,1.0,clip.w);
-    return {clip,uv,d+f.eyeAspect.xyz,float4(t.color.rgb,opacity),uint(endOn)};
+    return {clip,uv,d+f.eyeAspect.xyz,float4(t.color.rgb,opacity),style*2u+uint(endOn)};
 }
 
 fragment float4 tracerFragment(TracerVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
@@ -510,6 +553,23 @@ fragment float4 tracerFragment(TracerVertex v [[stage_in]], constant Frame &f [[
     // A single tracer can span both passes when the bullet enters water.
     if (inWater(v.world,f)!=(wet!=0)) discard_fragment();
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+    if (v.layer==12u) {
+        float4 flare=images.sample(s,v.uv,12u);
+        return float4(v.tint.rgb*flare.r*flare.a,0);
+    }
+    if (v.layer==10u) {
+        float4 beam=images.sample(s,float2(0.5,v.uv.y),10u);
+        float4 pulse=images.sample(s,v.uv,11u);
+        float intensity=beam.r*beam.a;
+        if (v.uv.x>=0.0 && v.uv.x<=1.0) intensity+=pulse.r*pulse.a;
+        return float4(v.tint.rgb*intensity*v.tint.a,0);
+    }
+    if (v.layer==6u || v.layer==8u) {
+        constexpr sampler wrap(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+        float4 beam=images.sample(wrap,v.uv,v.layer);
+        float4 spark=images.sample(wrap,float2(-v.uv.x,v.uv.y),v.layer+1u);
+        return float4((beam.rgb*beam.a+spark.rgb*spark.a)*v.tint.a,0);
+    }
     float4 texel=images.sample(s,v.uv,v.layer);
     float alpha=v.tint.a*texel.a;
     return float4(texel.rgb*v.tint.rgb*alpha,alpha);
@@ -552,6 +612,11 @@ vertex EffectVertex effectVertex(uint id [[vertex_id]], uint instance [[instance
     if (kind==7u && blast) {
         size=mix(motion.y,motion.z,progress);
         layer=min(33u,uint(progress*34.0));
+    }
+    if (kind==9u) { layer=92u; size=mix(0.45,1.3,progress); }
+    if (kind==8u || kind==10u) {
+        layer=blast ? 82u+min(5u,uint(progress*6.0)) : 72u+uint(f.options.x*30.0)%10u;
+        size=blast ? mix(1.0,3.5,smoothstep(0.0,0.65,progress)) : 0.72;
     }
     if (kind==3u && blast) {
         if (motion.y<0.5) layer=41u+min(27u,uint(progress*28.0));
@@ -615,7 +680,7 @@ fragment float4 effectFragment(EffectVertex v [[stage_in]], texture2d_array<floa
         return float4(red*v.intensity,0);
     }
     float3 color=images.sample(s,v.uv,v.layer).rgb;
-    if (v.kind!=0u && v.kind!=3u) {
+    if (v.kind!=0u && v.kind!=3u && v.kind!=8u && v.kind!=9u) {
         float3 tint=v.kind==1u ? float3(1.0,0.95,0.36) : float3(1.0,0.42,0.07);
         float glow=exp(-dot(q,q)*22.0);
         color=tint*(v.layer==35u ? glow*1.8 : max(color.r,max(color.g,color.b))+glow*0.4);
@@ -716,6 +781,11 @@ vertex ArmourVertex dropVertex(uint id [[vertex_id]], uint instance [[instance_i
         p=p*n.z+cross(axis,p)*sine+axis*dot(axis,p)*(1-n.z);
         normal=normal*n.z+cross(axis,normal)*sine+axis*dot(axis,normal)*(1-n.z);
         }
+    } else {
+        float2 cs=drops[1].xy;
+        float2x2 yaw=float2x2(float2(cs.x,-cs.y),float2(cs.y,cs.x));
+        p.xy=yaw*p.xy;
+        normal.xy=yaw*normal.xy;
     }
     float3 d=drop.xyz-f.eyeAspect.xyz+p;
     return {projectWorld(d,f),d,normal,part.uv.xy,float4(drop.w,state,flash,-layer)};
@@ -818,6 +888,18 @@ fragment float4 armourFragment(ArmourVertex v [[stage_in]], constant Frame &f [[
 }
 
 // Grenade DTS 18, lit and depth-tested at its authored scale.
+vertex BuildingVertex missileVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+        device const float4 *mesh [[buffer(0)]], constant Frame &f [[buffer(1)]],
+        constant float4 *shots [[buffer(2)]]) {
+    float3 v=shots[instance*2+1].xyz;
+    float3 aim=length(v)>0.0001 ? normalize(v) : float3(0,1,0);
+    float3 right=normalize(cross(aim,abs(aim.z)<0.99 ? float3(0,0,1) : float3(0,1,0)));
+    float3x3 basis=float3x3(right,aim,cross(right,aim));
+    float4 p=mesh[id*3];
+    float3 d=shots[instance*2].xyz-f.eyeAspect.xyz+basis*p.xyz;
+    return {projectWorld(d,f),mesh[id*3+1].xy,lighting(basis*mesh[id*3+2].xyz,f),d,uint(p.w),0.0,float2(0),0};
+}
+
 vertex BuildingVertex grenadeVertex(uint id [[vertex_id]], uint instance [[instance_id]],
         device const float4 *mesh [[buffer(0)]], constant Frame &f [[buffer(1)]],
         constant float4 *shots [[buffer(2)]], constant float4 *keys [[buffer(3)]],
@@ -914,9 +996,9 @@ fragment float4 bubbleFragment(SmokeVertex v [[stage_in]], texture2d_array<float
     return float4(tiles.sample(s,v.uv,5u).rgb*v.color.rgb*v.color.a,0);
 }
 
-fragment float4 dropletFragment(SmokeVertex v [[stage_in]], texture2d_array<float> tiles [[texture(0)]]) {
+fragment float4 dropletFragment(SmokeVertex v [[stage_in]], texture2d_array<float> tiles [[texture(0)]], constant uint &layer [[buffer(2)]]) {
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
-    return float4(tiles.sample(s,v.uv,6u).rgb*v.color.rgb*v.color.a,0);
+    return float4(tiles.sample(s,v.uv,layer).rgb*v.color.rgb*v.color.a,0);
 }
 
 vertex SmokeVertex splashVertex(uint id [[vertex_id]], uint instance [[instance_id]],
@@ -960,7 +1042,7 @@ struct Wave {
     uint segments, rows;
     float life, middle, velocity, acceleration, width, height, wrap, curve;
     uint underwater;
-    float padding;
+    uint is2D;
     float4 colors[3];
 };
 struct WaveVertex {
@@ -979,8 +1061,8 @@ vertex WaveVertex waveVertex(uint id [[vertex_id]], uint instance [[instance_id]
     float2 river=impact.xy-f.water.xy;
     bool submerged=all(river>=0.0) && all(river<f.extent.xy) && impact.z<f.water.z;
     // Only the underwater wave can originate below the river surface.
-    if (any(center<0.0) || any(center>=256.0) || abs(ground-impact.z)>0.1 ||
-        submerged!=(w.underwater!=0) || holes[uint(center.y)*256+uint(center.x)])
+    if (any(center<0.0) || any(center>=256.0) || submerged!=(w.underwater!=0) ||
+        (!w.is2D && (abs(ground-impact.z)>0.1 || holes[uint(center.y)*256+uint(center.x)])))
         return {float4(0,0,-1,1),float2(0),float2(0),float4(0)};
     const float2 corners[]={float2(0,0),float2(1,0),float2(0,1),
                             float2(1,0),float2(1,1),float2(0,1)};
@@ -993,17 +1075,17 @@ vertex WaveVertex waveVertex(uint id [[vertex_id]], uint instance [[instance_id]
     float2 xy=impact.xy+radius*float2(cos(angle),sin(angle));
     float2 grid=(xy-f.originSpacing.xy)/f.originSpacing.w;
     float ridge=pow(max(0.0,sin(3.14159265*uv.y)),w.curve);
-    float z=f.originSpacing.z+waveGround(h,grid)+0.04+w.height*ridge;
+    float z=w.is2D ? impact.z+0.04 : f.originSpacing.z+waveGround(h,grid)+0.04+w.height*ridge;
     float4 color=t<w.middle ? mix(w.colors[0],w.colors[1],t/w.middle)
                            : mix(w.colors[1],w.colors[2],(t-w.middle)/(1.0-w.middle));
     float3 delta=float3(xy,z)-f.eyeAspect.xyz;
     color.a*=1.0-smoothstep(f.fog.w,f.direction.w,length(delta));
-    return {projectWorld(delta,f),uv*float2(w.wrap,1),grid,color};
+    return {projectWorld(delta,f),uv*float2(w.wrap,1),w.is2D ? float2(-2) : grid,color};
 }
 
 fragment float4 waveFragment(WaveVertex v [[stage_in]],
         texture2d_array<float> tiles [[texture(0)]], device const uchar *holes [[buffer(0)]]) {
-    if (any(v.grid<0.0) || any(v.grid>=256.0) || holes[uint(v.grid.y)*256+uint(v.grid.x)])
+    if (v.grid.x!=-2 && (any(v.grid<0.0) || any(v.grid>=256.0) || holes[uint(v.grid.y)*256+uint(v.grid.x)]))
         discard_fragment();
     constexpr sampler s(coord::normalized,s_address::repeat,t_address::clamp_to_edge,
                         filter::linear,mip_filter::linear);

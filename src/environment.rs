@@ -23,7 +23,40 @@ pub struct Environment {
 
 const _: () = assert!(std::mem::size_of::<Environment>() == 176);
 
+// Numeric callback argument documented by ItemData::onEnterLiquid in item.cs.
+// Keep the mission fields outside the Metal frame layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LiquidType {
+    #[default]
+    Water = 0,
+    OceanWater = 1,
+    RiverWater = 2,
+    StagnantWater = 3,
+    Lava = 4,
+    HotLava = 5,
+    CrustyLava = 6,
+    QuickSand = 7,
+}
+impl LiquidType {
+    fn parse(name: &str) -> io::Result<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "water" => Ok(Self::Water),
+            "oceanwater" => Ok(Self::OceanWater),
+            "riverwater" => Ok(Self::RiverWater),
+            "stagnantwater" => Ok(Self::StagnantWater),
+            "lava" => Ok(Self::Lava),
+            "hotlava" => Ok(Self::HotLava),
+            "crustylava" => Ok(Self::CrustyLava),
+            "quicksand" => Ok(Self::QuickSand),
+            _ => Err(invalid(&format!("unknown liquidType {name}"))),
+        }
+    }
+}
+
 pub struct Sky {
+    pub liquid_type: LiquidType,
+    pub liquid_bottom: Option<f32>,
     pub water_audio: Option<String>,
     pub settings: Environment,
     pub paths: Vec<String>,
@@ -110,11 +143,15 @@ impl Inventory {
             settings.cloud_speed[i] = sky.number(&format!("cloudSpeed{}", i + 1))?;
         }
         let mut water_audio = None;
+        let mut liquid_type = LiquidType::default();
+        let mut liquid_bottom = None;
         if mission.contains("new WaterBlock(") {
             let water = Block::read(&mission, "new WaterBlock(")?;
             water_audio = water.optional("audioEnvironment").map(str::to_owned);
             let [x, y, z] = water.vector("position")?;
             let [w, h, depth] = water.vector("scale")?;
+            liquid_type = LiquidType::parse(water.optional("liquidType").unwrap_or("Water"))?;
+            liquid_bottom = Some(z);
             // Archipelago omits textureSize. Raindance, Lakefront and
             // Starfallen all specify a 32-unit repeat for BlueWater.
             let [u, v] = match water.optional("textureSize") {
@@ -142,7 +179,7 @@ impl Inventory {
                 return Err(invalid("bad water density or viscosity"));
             }
             settings.tile = [u, v, density, viscosity];
-            if water.optional("liquidType") == Some("OceanWater") {
+            if liquid_type == LiquidType::OceanWater {
                 let [distance, low, high] = sky.vector("fogVolume1")?;
                 if distance <= 0. || low >= high || (high - settings.water[2]).abs() > 1. {
                     return Err(invalid("unsupported ocean fog volume"));
@@ -158,6 +195,8 @@ impl Inventory {
             self.decode_texture(path, tile)?;
         }
         Ok(Sky {
+            liquid_type,
+            liquid_bottom,
             water_audio,
             settings,
             paths,
@@ -169,6 +208,25 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mission_liquid_names_map_to_item_callback_values() {
+        for (id, name) in [
+            "Water",
+            "OceanWater",
+            "RiverWater",
+            "StagnantWater",
+            "Lava",
+            "HotLava",
+            "CrustyLava",
+            "QuickSand",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(LiquidType::parse(name).unwrap() as usize, id);
+        }
+        assert!(LiquidType::parse("unrecognized").is_err());
+    }
     #[test]
     fn normalizes_mixed_sky_paths() {
         assert_eq!(texture("nef/Blue.PNG\r"), "textures/nef/blue.png");

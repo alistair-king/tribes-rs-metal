@@ -3,22 +3,25 @@ use super::{Data, Definitions, StateSound, Weapon};
 use crate::{collision::V, Inventory};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Hull {
     pub center: V,
     pub half: V,
-    pub disabled: f32,
     pub destroyed: f32,
-    pub scale: [f32; 5],
+    pub rules: std::sync::Arc<super::static_damage::Rules>,
     pub delete_ms: u32,
 }
 
-// DTS 22 stores the bounding box immediately after the radii and centre.
-fn bounds(bytes: &[u8]) -> Result<(V, V), String> {
-    if bytes.first() != Some(&22) {
-        return Err("expected DTS 22 sensor bounds".into());
-    }
-    let b = bytes.get(116..140).ok_or("truncated sensor bounds")?;
+// DTS 22 and 23 store the bounding box immediately after the radii and centre.
+pub(super) fn bounds(bytes: &[u8]) -> Result<(V, V), String> {
+    let start = match bytes.first() {
+        Some(22) => 116,
+        Some(23) => 112,
+        _ => return Err("unsupported DTS bounds version".into()),
+    };
+    let b = bytes
+        .get(start..start + 24)
+        .ok_or("truncated sensor bounds")?;
     let mut xyz = [0.; 6];
     for (value, chunk) in xyz.iter_mut().zip(b.as_chunks::<4>().0) {
         *value = f32::from_le_bytes(*chunk);
@@ -40,7 +43,7 @@ impl Hull {
         defs: &Definitions,
         name: &str,
         inv: &Inventory,
-        types: [f64; 5],
+        types: [f64; super::shield::GROUND],
     ) -> Result<Self, String> {
         let data = Data(defs, name);
         let disabled = data.positive("disabledLevel")?;
@@ -53,32 +56,28 @@ impl Hull {
         {
             return Err(format!("unsupported sensor damage profile {name}"));
         }
-        let mut scale = [0.; 5];
-        for (s, id) in scale.iter_mut().zip(types) {
-            *s = data.number(&format!("damageScale[{id}]"), 0., 100.)? as f32;
-        }
-        let callback = defs
-            .functions
-            .get(&format!("{}::ondestroyed", name.to_ascii_lowercase()))
-            .ok_or("missing sensor destruction callback")?;
-        let delete_ms = callback
-            .windows(6)
-            .find(|w| {
-                w[0].eq_ignore_ascii_case("schedule")
-                    && w[1] == "("
-                    && w[3..] == [",", "\"delete\"", ")"]
-            })
-            .and_then(|w| w[2].parse().ok())
-            .filter(|n| (1..=10000).contains(n))
-            .ok_or("unsupported sensor deletion schedule")?;
+        let delete_ms = super::equipment::deletion_delay(defs, name)?;
+        Self::from_shape(data, inv, types, destroyed, delete_ms)
+    }
+    pub(super) fn from_shape(
+        data: Data,
+        inv: &Inventory,
+        types: [f64; super::shield::GROUND],
+        destroyed: f32,
+        delete_ms: u32,
+    ) -> Result<Self, String> {
+        let rules = super::static_damage::Rules::read(
+            &data,
+            &types,
+            types[super::shield::EXPLOSION] as f32,
+        )?;
         let path = format!("shapes/{}", data.text("shapeFile")?.to_ascii_lowercase());
         let (center, half) = bounds(inv.asset(&path).map_err(|e| e.to_string())?)?;
         Ok(Self {
             center,
             half,
-            disabled,
             destroyed,
-            scale,
+            rules,
             delete_ms,
         })
     }
@@ -105,8 +104,10 @@ impl Explosion {
                 files.get(name).ok_or_else(|| format!("missing {name}"))?,
             )?;
         }
-        let fx = Data(&defs, "DeployablesExplosion");
-        let sound = StateSound::read(&defs, fx.symbol("soundProfile")?, 0, Weapon::Disc)?;
+        Self::from_data(inv, Data(&defs, "DeployablesExplosion"))
+    }
+    pub(super) fn from_data(inv: &Inventory, fx: Data) -> Result<Self, String> {
+        let sound = StateSound::read(fx.0, fx.symbol("soundProfile")?, 0, Weapon::Disc)?;
         let shape = fx.text("explosionShape")?;
         if shape != "effect_plasma_explosion.dts" {
             return Err("unexpected sensor explosion".into());

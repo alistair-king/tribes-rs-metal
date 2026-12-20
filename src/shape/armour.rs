@@ -50,8 +50,8 @@ pub(super) fn bone_names<'a>(
     marker: &[u8],
 ) -> io::Result<Vec<&'a str>> {
     let mut header = Stream(bytes);
-    if !matches!(header.u32()? & 255, 22 | 23) {
-        return Err(invalid("expected DTS 22 or 23 node names"));
+    if !matches!(header.u32()? & 255, 21..=23) {
+        return Err(invalid("expected DTS 21–23 node names"));
     }
     let total = header.u32()?;
     header.skip(1)?;
@@ -98,19 +98,83 @@ impl Armour {
     /// Transform the arsenal's model-space vertices into the grip frame,
     /// then skin them as rigid parts of the animated hand.
     pub fn equip(&mut self, arsenal: &super::Arsenal, weapon: crate::combat::Weapon) {
-        let slot = weapon as usize;
-        let grip = arsenal.mounts[slot];
+        let (vertices, grip, muzzle) = match weapon {
+            crate::combat::Weapon::Targeter => {
+                let Some((start, grip, muzzle)) = arsenal.target_mount else {
+                    return;
+                };
+                (&arsenal.mesh.vertices[start..], grip, muzzle)
+            }
+            crate::combat::Weapon::Missile => {
+                let Some((start, grip, muzzle)) = arsenal.missile_mount else {
+                    return;
+                };
+                let end = arsenal
+                    .target_mount
+                    .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+                (&arsenal.mesh.vertices[start..end], grip, muzzle)
+            }
+            crate::combat::Weapon::Lance => {
+                let Some((start, grip, muzzle)) = arsenal.lance_mount else {
+                    return;
+                };
+                let end = arsenal
+                    .missile_mount
+                    .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+                (&arsenal.mesh.vertices[start..end], grip, muzzle)
+            }
+            crate::combat::Weapon::Elf => {
+                let Some((start, grip, muzzle)) = arsenal.elf_mount else {
+                    return;
+                };
+                let end = arsenal
+                    .lance_mount
+                    .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+                (&arsenal.mesh.vertices[start..end], grip, muzzle)
+            }
+            crate::combat::Weapon::Rifle => {
+                let Some((start, grip, muzzle)) = arsenal.rifle_mount else {
+                    return;
+                };
+                let end = arsenal
+                    .elf_mount
+                    .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+                (&arsenal.mesh.vertices[start..end], grip, muzzle)
+            }
+            crate::combat::Weapon::Blaster => {
+                let Some((start, grip, muzzle)) = arsenal.blaster_mount else {
+                    return;
+                };
+                let end = arsenal
+                    .rifle_mount
+                    .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+                (&arsenal.mesh.vertices[start..end], grip, muzzle)
+            }
+            crate::combat::Weapon::Plasma => {
+                let Some((start, grip, muzzle)) = arsenal.plasma_mount else {
+                    return;
+                };
+                let end = arsenal
+                    .blaster_mount
+                    .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+                (&arsenal.mesh.vertices[start..end], grip, muzzle)
+            }
+            _ => {
+                let slot = weapon as usize;
+                (
+                    &arsenal.mesh.vertices[arsenal.starts[slot]..arsenal.starts[slot + 1]],
+                    arsenal.mounts[slot],
+                    arsenal.muzzles[slot],
+                )
+            }
+        };
         let [a, b, c, w] = grip.q;
-        let inverse = [-a, -b, -c, w];
         self.aim.muzzle = rotate(
-            inverse,
-            std::array::from_fn(|i| arsenal.muzzles[slot][i] - grip.offset[i]),
+            [-a, -b, -c, w],
+            std::array::from_fn(|i| muzzle[i] - grip.offset[i]),
         );
         self.vertices.retain(|v| v[10] == 0.);
-        self.append_gripped(
-            &arsenal.mesh.vertices[arsenal.starts[slot]..arsenal.starts[slot + 1]],
-            grip,
-        );
+        self.append_gripped(vertices, grip);
     }
 
     /// Append player weapons in first-person buffer order. Leave the target
@@ -132,7 +196,56 @@ impl Armour {
         }
         if let Some((grip, muzzle)) = arsenal.repair_mount {
             self.aim.player_tips[4] = tip(grip, muzzle);
-            self.append_gripped(&arsenal.mesh.vertices[arsenal.starts[4]..], grip);
+            let end = arsenal
+                .plasma_mount
+                .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+            self.append_gripped(&arsenal.mesh.vertices[arsenal.starts[4]..end], grip);
+        }
+        if let Some((start, grip, muzzle)) = arsenal.plasma_mount {
+            self.aim.player_tips[5] = tip(grip, muzzle);
+            let end = arsenal
+                .blaster_mount
+                .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+            self.append_gripped(&arsenal.mesh.vertices[start..end], grip);
+        }
+        if let Some((start, grip, muzzle)) = arsenal.blaster_mount {
+            self.aim.player_tips[6] = tip(grip, muzzle);
+            let end = arsenal
+                .rifle_mount
+                .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+            self.append_gripped(&arsenal.mesh.vertices[start..end], grip);
+        }
+        if let Some((start, grip, muzzle)) = arsenal.rifle_mount {
+            self.aim.player_tips[7] = tip(grip, muzzle);
+            let end = arsenal
+                .elf_mount
+                .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+            self.append_gripped(&arsenal.mesh.vertices[start..end], grip);
+        }
+        if let Some((start, grip, muzzle)) = arsenal.elf_mount {
+            self.aim.player_tips[8] = tip(grip, muzzle);
+            let end = arsenal
+                .lance_mount
+                .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+            self.append_gripped(&arsenal.mesh.vertices[start..end], grip);
+        }
+        if let Some((start, grip, muzzle)) = arsenal.lance_mount {
+            self.aim.player_tips[9] = tip(grip, muzzle);
+            let end = arsenal
+                .missile_mount
+                .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+            self.append_gripped(&arsenal.mesh.vertices[start..end], grip);
+        }
+        if let Some((start, grip, muzzle)) = arsenal.missile_mount {
+            self.aim.player_tips[10] = tip(grip, muzzle);
+            let end = arsenal
+                .target_mount
+                .map_or(arsenal.mesh.vertices.len(), |m| m.0);
+            self.append_gripped(&arsenal.mesh.vertices[start..end], grip);
+        }
+        if let Some((start, grip, muzzle)) = arsenal.target_mount {
+            self.aim.player_tips[11] = tip(grip, muzzle);
+            self.append_gripped(&arsenal.mesh.vertices[start..], grip);
         }
     }
 
@@ -211,7 +324,7 @@ pub(crate) struct AimRig {
     fall: Clip,
     land: Clip,
     muzzle: [f32; 3],
-    player_tips: [V; 5],
+    player_tips: [V; 12],
     pub(crate) nozzles: [Option<usize>; 2],
 }
 
@@ -667,7 +780,7 @@ impl Inventory {
                 fall: read(fall, Track::Fall, None)?.0,
                 land: read(land, Track::Land, None)?.0,
                 muzzle: [0.; 3],
-                player_tips: [[0.; 3]; 5],
+                player_tips: [[0.; 3]; 12],
                 nozzles: [
                     Some(
                         names
@@ -726,10 +839,10 @@ impl Inventory {
 /// Ranges relative to the end of the hand weapons. The same pack geometry
 /// uses each skeleton's own Mount1 index.
 pub struct Packs {
-    pub(crate) clips: [super::sensor::Clip; 3],
+    pub(crate) clips: [super::sensor::Clip; 6],
     pub kits: Vec<[u32; 2]>,
     pub repair: [u32; 2],
-    pub sensors: [[u32; 2]; 3],
+    pub sensors: [[u32; 2]; 6],
     pub vertex_count: usize,
 }
 
@@ -752,23 +865,41 @@ impl Inventory {
             .and_then(|s| s.field.as_ref())
             .ok_or_else(|| invalid("missing field station"))?
             .file;
+        let camera = &settings
+            .grenade
+            .as_ref()
+            .ok_or_else(|| invalid("missing camera settings"))?
+            .camera_shape;
+        let mine = &settings.grenade.as_ref().unwrap().mine_scripts.shape;
+        let satchel = &settings
+            .satchel
+            .as_ref()
+            .ok_or_else(|| invalid("missing satchel"))?
+            .shape;
         let mut clips = [
+            super::sensor::Clip::default(),
+            super::sensor::Clip::default(),
+            super::sensor::Clip::default(),
             super::sensor::Clip::default(),
             super::sensor::Clip::default(),
             super::sensor::Clip::default(),
         ];
         let mut blink_layers = std::collections::BTreeMap::new();
-        let mut append = |file: &str| -> io::Result<[u32; 2]> {
+        let mut append = |file: &str, thrown: bool| -> io::Result<[u32; 2]> {
             if file.is_empty() {
                 return Ok([0; 2]);
             }
-            if let Some(range) = models.get(file) {
+            if let Some(range) = models.get(&(file.to_owned(), thrown)) {
                 return Ok(*range);
             }
             let bytes = self.asset(&format!("shapes/{file}"))?;
-            let sensor = [&motion.shape, &pulse.shape, field]
-                .iter()
-                .position(|p| *p == file);
+            let sensor = if thrown {
+                Some(5)
+            } else {
+                [&motion.shape, &pulse.shape, field, camera, mine]
+                    .iter()
+                    .position(|p| *p == file)
+            };
             let mut model = if sensor.is_some() {
                 Model::decode_mesh(bytes, true, None, super::Variant::Sensor)?
             } else {
@@ -781,7 +912,7 @@ impl Inventory {
                     .sensor
                     .take()
                     .ok_or_else(|| invalid("missing sensor animation"))?;
-                clips[i].delay_ms = [motion.power_delay_ms, pulse.power_delay_ms, 0][i];
+                clips[i].delay_ms = [motion.power_delay_ms, pulse.power_delay_ms, 0, 0, 0, 0][i];
                 arsenal.loader.append(&mut model.loader);
                 for (layer, name) in model.names.iter().enumerate() {
                     if let Ok(list) = self.asset(&format!("textures/{name}.ifl")) {
@@ -796,7 +927,7 @@ impl Inventory {
                         )?;
                     }
                 }
-                if blink_material.is_none() {
+                if blink_material.is_none() && file != camera && !thrown {
                     return Err(invalid("missing sensor light track"));
                 }
                 None
@@ -863,13 +994,13 @@ impl Inventory {
                     ]);
                 }
             }
-            models.insert(file.to_owned(), range);
+            models.insert((file.to_owned(), thrown), range);
             Ok(range)
         };
         let kits = settings
             .loadouts()
             .iter()
-            .map(|kit| append(&kit.pack_file))
+            .map(|kit| append(&kit.pack_file, false))
             .collect::<io::Result<_>>()?;
         let repair = append(
             &settings
@@ -877,11 +1008,15 @@ impl Inventory {
                 .as_ref()
                 .ok_or_else(|| invalid("missing Repair Pack"))?
                 .pack_file,
+            false,
         )?;
         let sensors = [
-            append(&motion.shape)?,
-            append(&pulse.shape)?,
-            append(field)?,
+            append(&motion.shape, false)?,
+            append(&pulse.shape, false)?,
+            append(field, false)?,
+            append(camera, false)?,
+            append(mine, false)?,
+            append(satchel, true)?,
         ];
         if clips.iter().any(|c| c.stride() == 0) {
             return Err(invalid("missing sensor clip"));
@@ -946,6 +1081,13 @@ mod tests {
         let (inv, settings) = Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
         let mut guns = inv.arsenal().unwrap();
         inv.append_repair(&mut guns, &settings).unwrap();
+        inv.append_plasma(&mut guns, &settings).unwrap();
+        let blaster = inv.append_blaster(&mut guns, &settings).unwrap();
+        inv.append_rifle(&mut guns, &settings).unwrap();
+        inv.append_elf(&mut guns, &settings).unwrap();
+        inv.append_lance(&mut guns, &settings).unwrap();
+        inv.append_missile(&mut guns, &settings).unwrap();
+        inv.append_targeter(&mut guns, &settings).unwrap();
         for (i, mut a) in inv.armour(&settings).unwrap().into_iter().enumerate() {
             assert_eq!(a.vertices.len() / 3, [1616, 1637, 1591][i]);
             assert_eq!(a.nodes, [32, 32, 36][i]);
@@ -1020,13 +1162,19 @@ mod tests {
                     .iter()
                     .all(|v| v[3] == a.mount as f32 && (1.0..=39.).contains(&v[10])));
             }
+            a.equip(&guns, Weapon::Plasma);
+            assert_eq!(
+                a.vertices.len() - body,
+                blaster - guns.plasma_mount.unwrap().0
+            );
+            a.equip(&guns, Weapon::Grenade);
             let before = a.vertices.len();
             let target_tip = a.aim.muzzle_point(&straight);
             a.append_player_weapons(&guns);
             assert_eq!(a.vertices.len() - before, guns.mesh.vertices.len());
             assert_eq!(a.aim.muzzle_point(&straight), target_tip);
             assert_eq!(a.aim.player_tip(&straight, 2), target_tip);
-            for slot in 0..5 {
+            for slot in 0..12 {
                 let [x, y, z] = a.aim.player_tip(&straight, slot);
                 assert!(x.is_finite() && y > 0. && z.is_finite());
             }

@@ -1,5 +1,7 @@
 //! Read literal client defaults separately from the server exec chain.
+use super::purchase::Order;
 use super::{Armour, Data, Definitions, Tuning, Weapon};
+use crate::combat::WeaponTable;
 use crate::script::lex;
 use std::collections::BTreeMap;
 
@@ -9,22 +11,26 @@ pub(super) const CLIENT: [&str; 2] = ["scripts/clientdefaults.cs", "scripts/inve
 pub struct Loadout {
     pub name: String,
     pub class: String,
-    pub ammo: [u32; 4],
+    pub ammo: WeaponTable<u32>,
     pub allows_repair: bool,
     pub(crate) allows_jammer: bool,
     pub(crate) allows_cloak: bool,
-    pub(crate) packed_limit: [u32; 4],
-    pub(crate) energy_rate: f32,
-    pub base_ammo: [u32; 4],
+    pub(crate) packed_limit: WeaponTable<u32>,
+    pub base_ammo: WeaponTable<u32>,
     pub pack: Option<super::Pack>,
     pub pack_name: String,
     pub(crate) pack_file: String,
     pub omitted: String,
     pub(crate) armour: Armour,
     pub(crate) profile: usize,
-    pub(crate) first: Weapon,
+    pub(crate) weapons: Vec<Weapon>,
 }
 
+impl Loadout {
+    pub fn carries(&self, weapon: Weapon) -> bool {
+        self.weapons.contains(&weapon)
+    }
+}
 fn literal(s: &str) -> Result<&str, String> {
     s.strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
@@ -36,7 +42,7 @@ pub(super) fn read(
     defs: &Definitions,
     files: &BTreeMap<String, Vec<u8>>,
     base: &Tuning,
-) -> Result<Vec<Loadout>, String> {
+) -> Result<(Vec<Loadout>, Vec<Order>), String> {
     let source = |name: &str| {
         files
             .get(name)
@@ -56,7 +62,7 @@ pub(super) fn read(
             prefs.insert(key, literal(row[2])?);
         }
     }
-    let supply = super::ammo::Supply::read(defs, &inventory)?;
+    let supply = super::ammo::Supply::read(defs)?;
     let mut names = BTreeMap::new();
     for row in lex(&inventory)?.windows(7) {
         if row[0].eq_ignore_ascii_case("$NameToInv")
@@ -73,25 +79,19 @@ pub(super) fn read(
             );
         }
     }
-    let mut practice_limit = [0; 4];
-    for (i, image) in [
-        "DiscImage",
-        "ChaingunImage",
-        "GrenadeLauncherImage",
-        "MortarImage",
-    ]
-    .iter()
-    .enumerate()
-    {
-        practice_limit[i] =
-            supply.capacity(Data(defs, image).symbol("ammo")?, base.guns[i].ammo)?;
+    let mut practice_limit = [0; Weapon::ALL.len()];
+    for weapon in Weapon::ALL {
+        let i = weapon as usize;
+        let image = weapon.image();
+        if let Some(resource) = Data(defs, image).ammunition()? {
+            practice_limit[i] = supply.capacity(resource, base.guns[i].ammo)?;
+        }
     }
     let mut result = vec![Loadout {
         allows_repair: true,
         allows_jammer: Data(defs, "LightMaleHumanArmor").flag("max[SensorJammerPack]")? == 1,
         allows_cloak: Data(defs, "LightMaleHumanArmor").number("max[CloakingPack]", 0., 1.)? == 1.,
         packed_limit: practice_limit,
-        energy_rate: super::energy::mounted_rate(defs, base.armour.recharge)?,
 
         name: "Practice".into(),
         class: "Scout".into(),
@@ -99,7 +99,7 @@ pub(super) fn read(
         ammo: base.guns.map(|g| g.ammo),
         armour: base.armour,
         profile: 0,
-        first: Weapon::Disc,
+        weapons: Weapon::ALL.to_vec(),
         pack: None,
         pack_name: String::new(),
         pack_file: String::new(),
@@ -122,6 +122,7 @@ pub(super) fn read(
     if !(1..=253).contains(&count) {
         return Err(format!("invalid favourite count {count}"));
     }
+    let mut orders = vec![Order::default()];
     for index in 0..count {
         let name = prefs
             .get(&format!("$pref::favnames{index}"))
@@ -138,6 +139,7 @@ pub(super) fn read(
         if !rest.is_empty() || !key.eq_ignore_ascii_case("armor") {
             return Err(format!("invalid favourite {name}"));
         }
+        orders.push(Order::new(pairs));
         let kind = lookup(class)?;
         let profile = match kind {
             "light" => 0,
@@ -152,6 +154,7 @@ pub(super) fn read(
         let mut packs = pairs.iter().filter(|p| p[0].eq_ignore_ascii_case("pack"));
         let item = packs.next().map(|p| lookup(p[1])).transpose()?;
         let pack = match item {
+            Some("satchelcharge") => Some(super::Pack::Satchel),
             Some("inventorydeployable") => Some(super::Pack::Inventory),
             Some("ammopack") => Some(super::Pack::Ammo),
             Some("energypack") => Some(super::Pack::Energy),
@@ -169,10 +172,10 @@ pub(super) fn read(
         }
         let mut pack_name = String::new();
         let mut pack_file = String::new();
-        let mut packed_limit = [0; 4];
-        let mut base_ammo = [0; 4];
-        let mut ammo = [0; 4];
-        let mut first = None;
+        let mut packed_limit = [0; Weapon::ALL.len()];
+        let mut base_ammo = [0; Weapon::ALL.len()];
+        let mut ammo = [0; Weapon::ALL.len()];
+        let mut weapons = Vec::new();
         let mut omitted = Vec::new();
         for &[category, label] in &pairs[1..] {
             if category.eq_ignore_ascii_case("pack") {
@@ -185,43 +188,39 @@ pub(super) fn read(
                 continue;
             }
             let item = lookup(label)?;
-            let weapon = match item {
-                "disc" => Weapon::Disc,
-                "chaingun" => Weapon::Chain,
-                "grenadelauncher" => Weapon::Grenade,
-                "mortar" => Weapon::Mortar,
-                _ => {
-                    omitted.push(label);
-                    continue;
-                }
+            let Some(weapon) = Weapon::from_item(item) else {
+                omitted.push(label);
+                continue;
             };
-            let image = format!("{item}image");
-            let resource = Data(defs, &image).symbol("ammo")?;
+            let image = weapon.image();
+            if !weapons.contains(&weapon) {
+                weapons.push(weapon);
+            }
+            let Some(resource) = Data(defs, image).ammunition()? else {
+                continue;
+            };
             let limit = data.number(&format!("max[{resource}]"), 1., 65535.)?;
             if limit.fract() != 0. {
                 return Err("fractional inventory capacity".into());
             }
             packed_limit[weapon as usize] = supply.capacity(resource, limit as u32)?;
             base_ammo[weapon as usize] = limit as u32;
-            ammo[weapon as usize] = if pack == Some(super::Pack::Ammo) {
-                supply.refill(resource, limit as u32)?
-            } else {
-                limit as u32
-            };
-            first.get_or_insert(weapon);
+            ammo[weapon as usize] = limit as u32;
+        }
+        if weapons.is_empty() {
+            return Err("no supported weapons".into());
         }
         result.push(Loadout {
             name: name.to_string(),
             class: class.to_string(),
             armour,
             profile,
-            first: first.ok_or("no supported weapons")?,
+            weapons,
             ammo,
             allows_jammer: data.flag("max[SensorJammerPack]")? == 1,
             allows_cloak: profile == 0 && data.number("max[CloakingPack]", 0., 1.)? == 1.,
             allows_repair: data.number("max[RepairPack]", 0., 1.)? == 1.,
             packed_limit,
-            energy_rate: super::energy::mounted_rate(defs, armour.recharge)?,
             base_ammo,
             pack,
             pack_name,
@@ -237,7 +236,7 @@ pub(super) fn read(
     sensor.pack_file = pack_shape(defs, item)?;
     sensor.pack = Some(super::Pack::Motion);
     result.push(sensor);
-    Ok(result)
+    Ok((result, orders))
 }
 
 pub(super) fn pack_shape(defs: &Definitions, item: &str) -> Result<String, String> {
@@ -255,31 +254,9 @@ pub(super) fn pack_shape(defs: &Definitions, item: &str) -> Result<String, Strin
 // Prepare each combination once so the station and loose packs use the same caps.
 pub(super) fn field_orders(
     defs: &Definitions,
-    files: &BTreeMap<String, Vec<u8>>,
     kits: &[Loadout],
 ) -> Result<[Vec<Loadout>; 3], String> {
-    let source = files[CLIENT[1]]
-        .iter()
-        .copied()
-        .map(char::from)
-        .collect::<String>();
-    let inventory = source.to_ascii_lowercase();
-    if !lex(&inventory)?.windows(9).any(|w| {
-        w == [
-            "$invbanlist",
-            "[",
-            "deployinv",
-            ",",
-            "\"inventorydeployable\"",
-            "]",
-            "=",
-            "1",
-            ";",
-        ]
-    }) {
-        return Err("unsupported deployed inventory ban list".into());
-    }
-    let supply = super::ammo::Supply::read(defs, &source)?;
+    let supply = super::ammo::Supply::read(defs)?;
     let mut orders = [kits.to_vec(), kits.to_vec(), kits.to_vec()];
     for (profile, block) in [
         "LightMaleHumanArmor",
@@ -298,40 +275,18 @@ pub(super) fn field_orders(
             kit.profile = profile;
             kit.armour = current.armour;
             kit.class.clone_from(&current.class);
-            kit.energy_rate = current.energy_rate;
             kit.allows_jammer = current.allows_jammer;
             kit.allows_repair = current.allows_repair;
             kit.allows_cloak = current.allows_cloak;
-            if let Some(pack) = kit.pack {
-                use super::Pack::*;
-                let item = match pack {
-                    Ammo => "AmmoPack",
-                    Energy => "EnergyPack",
-                    Shield => "ShieldPack",
-                    Cloak => "CloakingPack",
-                    Repair => "RepairPack",
-                    Jammer => "SensorJammerPack",
-                    Motion => "MotionSensorDeployable",
-                    Pulse => "PulseSensorDeployable",
-                    Inventory => "InventoryDeployable",
-                };
-                if data.number(&format!("max[{item}]"), 0., 1.)? == 0. {
-                    kit.pack = None;
-                }
-            }
-            for (i, image) in [
-                "DiscImage",
-                "ChaingunImage",
-                "GrenadeLauncherImage",
-                "MortarImage",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if kit.ammo[i] == 0 {
+            for weapon in Weapon::ALL {
+                let i = weapon as usize;
+                let image = weapon.image();
+                if !kit.weapons.contains(&weapon) {
                     continue;
                 }
-                let resource = Data(defs, image).symbol("ammo")?;
+                let Some(resource) = Data(defs, image).ammunition()? else {
+                    continue;
+                };
                 let limit = data.number(&format!("max[{resource}]"), 0., 65535.)? as u32;
                 kit.base_ammo[i] = limit;
                 kit.packed_limit[i] = if limit == 0 {
@@ -339,17 +294,13 @@ pub(super) fn field_orders(
                 } else {
                     supply.capacity(resource, limit)?
                 };
-                kit.ammo[i] = if limit > 0 && kit.pack == Some(super::Pack::Ammo) {
-                    supply.refill(resource, limit)?
-                } else {
-                    limit
-                };
+                kit.ammo[i] = limit;
+                if limit == 0 {
+                    kit.weapons.retain(|&w| w != weapon);
+                }
             }
-            if kit.ammo[kit.first as usize] == 0 {
-                kit.first = [Weapon::Disc, Weapon::Chain, Weapon::Grenade, Weapon::Mortar]
-                    .into_iter()
-                    .find(|&w| kit.ammo[w as usize] > 0)
-                    .ok_or("no compatible weapons")?;
+            if kit.weapons.is_empty() {
+                return Err("no compatible weapons".into());
             }
         }
     }

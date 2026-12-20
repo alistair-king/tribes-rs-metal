@@ -13,6 +13,7 @@ pub(crate) struct Clip {
     pub light_layers: Vec<f32>,
     pub delay_ms: u32,
     pub visible: usize,
+    pub camera_eye: Option<[f32; 2]>,
 }
 
 impl Clip {
@@ -86,10 +87,28 @@ pub(super) fn read(
     let field = strings[start..]
         .split(|&b| b == 0)
         .any(|s| s == b"Activate1");
+    let satchel = strings[start..]
+        .split(|&b| b == 0)
+        .any(|s| s == b"ActivationLightDummy");
+    let mine = strings[start..]
+        .split(|&b| b == 0)
+        .any(|s| s == b"Finger03_");
+    let camera = strings[start..]
+        .split(|&b| b == 0)
+        .any(|s| s == b"DumDeployBall");
     if !(1..=34).contains(&n)
         || parts.len() > 32
         || parts.iter().any(|&(_, node)| node >= n)
-        || tail.u32()? != if field { 5 } else { 4 }
+        || tail.u32()?
+            != if mine || satchel {
+                2
+            } else if camera {
+                6
+            } else if field {
+                5
+            } else {
+                4
+            }
     {
         return Err(invalid("unsupported sensor skeleton"));
     }
@@ -97,21 +116,34 @@ pub(super) fn read(
     let mut all = Vec::new();
     let mut rest = nodes.to_vec();
     let mut visibility = vec![1.; n];
-    if field {
+    if field || satchel {
         let mut initial = Stream(states.0);
         for &(_, node) in parts {
             visibility[node] = initial.floats::<1>()?[0];
             initial.skip(2)?;
         }
     }
-    for (index, label) in [
-        "Deploy",
-        if field { "Activate1" } else { "Ambient" },
-        "Power",
-    ]
-    .iter()
-    .enumerate()
-    {
+    let labels: &[&str] = if mine || satchel {
+        &["Activate", "Deploy"]
+    } else if camera {
+        &["Turn", "Elevate", "Deploy", "Ambient"]
+    } else if field {
+        &["Deploy", "Activate1", "Power"]
+    } else {
+        &["Deploy", "Ambient", "Power"]
+    };
+    for (track, label) in labels.iter().enumerate() {
+        let index = if satchel {
+            1 - track
+        } else {
+            track.saturating_sub(if mine {
+                1
+            } else if camera {
+                2
+            } else {
+                0
+            })
+        };
         let id = tail
             .u32()?
             .checked_sub(nodes[0].name_index)
@@ -133,7 +165,7 @@ pub(super) fn read(
             return Err(invalid("unsupported sensor channels"));
         };
         if strings[start..].split(|&b| b == 0).nth(id) != Some(label.as_bytes())
-            || !(2..=128).contains(&frames)
+            || !(1..=128).contains(&frames)
             || !(0.01..60.).contains(&duration)
             || (flags & 16 != 0) != (index > 0)
             || (r | t) >> n != 0
@@ -141,6 +173,9 @@ pub(super) fn read(
             || ifl > 1
         {
             return Err(invalid("unsupported sensor sequence"));
+        }
+        if (mine && track == 0) || (camera && track < 2) {
+            continue;
         }
         if index == 2 {
             if (r | t) != 0 || visible != if field { 1 << 27 } else { 0 } || ifl != 1 {
@@ -191,9 +226,49 @@ pub(super) fn read(
         rest.copy_from_slice(&poses[poses.len() - n..]);
         visibility.copy_from_slice(&alpha[alpha.len() - n..]);
     }
+    if mine {
+        // The mine has no ambient loop. Keep its final deploy pose.
+        clip.counts[1] = 1;
+        clip.durations[1] = 1.;
+        all.extend_from_within(all.len() - n..);
+    }
+    if satchel {
+        // The light visibility loop and non-looping antenna translations
+        // start together. Sample both into the existing per-node pose buffer.
+        let [deploy, light] = clip.counts;
+        let poses = all.split_off(light * n);
+        let flash = std::mem::take(&mut all);
+        let [opening, period] = clip.durations;
+        for frame in 0..deploy + light {
+            let time = if frame < deploy {
+                opening * frame as f32 / (deploy - 1).max(1) as f32
+            } else {
+                opening + period * (frame - deploy) as f32 / light as f32
+            };
+            let blink = ((time / period).fract() * light as f32).floor() as usize % light;
+            for node in 0..n {
+                let mut pose = poses[frame.min(deploy - 1) * n + node];
+                pose[7] = flash[blink * n + node][7];
+                all.push(pose);
+            }
+        }
+    }
     let mut keys = Vec::with_capacity(all.len());
     for i in 0..n {
         keys.extend(all.iter().skip(i).step_by(n).copied());
+    }
+    if camera {
+        // Deployed Eye and DumElevate lie on the mount's local Z axis.
+        let height = |name: &[u8]| -> io::Result<f32> {
+            let i = strings[start..]
+                .split(|&b| b == 0)
+                .take(n)
+                .position(|s| s == name)
+                .ok_or_else(|| invalid("missing camera eye node"))?;
+            Ok(keys[i * clip.stride() + clip.counts[0]][6])
+        };
+        let pivot = height(b"DumElevate")?;
+        clip.camera_eye = Some([pivot, height(b"Eye")? - pivot]);
     }
     Ok((clip, keys))
 }
@@ -218,7 +293,9 @@ pub(super) fn lights(
             .ok_or_else(|| invalid("sensor IFL hold"))?;
         if !(1..=4096 - ticks.len()).contains(&count)
             || words.next().is_some()
-            || !(name.starts_with("blue_blink") || name.starts_with("green_blink"))
+            || !(name.starts_with("red_blink")
+                || name.starts_with("blue_blink")
+                || name.starts_with("green_blink"))
             || !name.ends_with(".png")
             || name.contains('/')
             || name.contains("..")
@@ -271,6 +348,7 @@ mod tests {
             delay_ms: 750,
             light_layers: vec![2., 3.],
             visible: 0,
+            camera_eye: None,
         };
         assert_eq!(clip.sample(0), [0., 1., 0., 2.]);
         assert_eq!(clip.sample(375), [1., 2., 0.5, 2.]);
@@ -284,6 +362,45 @@ mod tests {
     fn original_sensor_mounts_stay_fixed_and_the_heads_turn() {
         let (inv, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let satchel = &settings.satchel.as_ref().unwrap().shape;
+        let charge = super::super::Model::decode_mesh(
+            inv.asset(&format!("shapes/{satchel}")).unwrap(),
+            true,
+            None,
+            super::super::Variant::Sensor,
+        )
+        .unwrap();
+        let clip = charge.sensor.unwrap();
+        assert_eq!(clip.counts, [51, 31]);
+        assert!(charge
+            .loader
+            .chunks_exact(clip.stride())
+            .any(|bone| bone[0][4..7] != bone[50][4..7]));
+        assert!(charge
+            .loader
+            .chunks_exact(clip.stride())
+            .any(|bone| bone[51..].windows(2).any(|w| w[0][7] != w[1][7])));
+        let camera = &settings.grenade.as_ref().unwrap().camera_shape;
+        let model = super::super::Model::decode_mesh(
+            inv.asset(&format!("shapes/{camera}")).unwrap(),
+            true,
+            None,
+            super::super::Variant::Sensor,
+        )
+        .unwrap();
+        let clip = model.sensor.unwrap();
+        let [pivot, lens] = clip.camera_eye.unwrap();
+        assert!(pivot > 0. && lens > 0.);
+        assert_eq!(clip.counts, [16, 1]);
+        assert!((clip.durations[0] - 0.5).abs() < 0.00001);
+        assert!(model
+            .loader
+            .chunks_exact(clip.stride())
+            .any(|track| track[0] != track[15]));
+        assert!(model
+            .loader
+            .chunks_exact(clip.stride())
+            .all(|track| track[15] == track[16]));
         for (config, base, head, frames) in [
             (&settings.sensor_packs[0], "Wallmount16", "SpinnerA16", 31),
             (&settings.sensor_packs[1], "Base28", "DishTop28", 30),

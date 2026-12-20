@@ -1,5 +1,5 @@
 //! Weapon image state tables. Resolve names once at load, then follow indices
-//! in simulation time. The supported images are always loaded when stocked.
+//! in simulation time. Scripted images can change their loaded flag on entry.
 use crate::{
     combat::{EMPTY, FIRE, RELOAD, SPIN_DOWN, SPIN_UP},
     script::{Survey, Value},
@@ -34,25 +34,41 @@ struct Node {
     timeout: Option<usize>,
     ammo: [Option<usize>; 2],
     trigger: [Option<usize>; 2],
-    loaded: Option<usize>,
+    wet: [Option<usize>; 2],
+    target: [Option<usize>; 2],
+    loaded: [Option<usize>; 2],
+    drain: f32,
+    script: Option<usize>,
     wait: bool,
     allow_change: bool,
     spin: Spin,
     event: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mode {
+    Projectile,
+    Seeker,
+    Scripted,
+    // The pack owns its trigger until a callback or a new toggle changes it.
+    Latched,
+}
 #[derive(Debug)]
 pub(crate) struct Graph {
+    mode: Mode,
+    pub name: String,
     nodes: Vec<Node>,
     ready: usize,
-    pub fire_slot: usize,
+    fire_slot: Option<usize>,
     pub random_flash: bool,
     pub cycle: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Cursor {
     node: usize,
+    pub wet: bool,
+    pub locked: bool,
     left: f64,
     pub spin: f32,
     pub spin_time: f64,
@@ -63,8 +79,47 @@ impl Graph {
     pub fn read(
         s: &Survey,
         image: &str,
+        bind_sound: impl FnMut(&str, u32) -> Result<u32, String>,
+    ) -> Result<Self, String> {
+        Self::parse(s, image, Mode::Projectile, bind_sound)
+    }
+    pub fn seeker(
+        s: &Survey,
+        image: &str,
+        bind_sound: impl FnMut(&str, u32) -> Result<u32, String>,
+    ) -> Result<Self, String> {
+        Self::parse(s, image, Mode::Seeker, bind_sound)
+    }
+    pub fn current_script(&self, c: Cursor) -> Option<usize> {
+        self.nodes[c.node].script
+    }
+    pub fn sustained(
+        s: &Survey,
+        image: &str,
+        bind_sound: impl FnMut(&str, u32) -> Result<u32, String>,
+    ) -> Result<Self, String> {
+        Self::parse(s, image, Mode::Scripted, bind_sound)
+    }
+    pub fn scripted(s: &Survey, image: &str) -> Result<Self, String> {
+        Self::parse(s, image, Mode::Scripted, |_, _| Ok(0))
+    }
+    pub fn latched(s: &Survey, image: &str) -> Result<Self, String> {
+        Self::parse(s, image, Mode::Latched, |_, _| Ok(0))
+    }
+    pub fn fire_slot(&self) -> Result<usize, String> {
+        self.fire_slot
+            .ok_or_else(|| "image has no firing state".into())
+    }
+    pub fn scripts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.nodes.iter().filter_map(|n| n.script)
+    }
+    fn parse(
+        s: &Survey,
+        image: &str,
+        mode: Mode,
         mut bind_sound: impl FnMut(&str, u32) -> Result<u32, String>,
     ) -> Result<Self, String> {
+        let scripted = !matches!(mode, Mode::Projectile | Mode::Seeker);
         let Some([block]) = s.blocks.get(&image.to_ascii_lowercase()).map(Vec::as_slice) else {
             return Err(format!("missing or ambiguous {image}"));
         };
@@ -90,7 +145,11 @@ impl Graph {
                 .copied()
                 .ok_or_else(|| format!("unknown state {image}.{name}"))
         };
-        let ready = id("ready")?;
+        let ready = if scripted {
+            ids.get("ready").copied().unwrap_or(0)
+        } else {
+            id("ready")?
+        };
         if slots.first() != Some(&0) {
             return Err(format!("missing initial state in {image}"));
         }
@@ -105,7 +164,17 @@ impl Graph {
                 if let Some(event) = field.strip_prefix("statetransitionon") {
                     if !matches!(
                         event,
-                        "timeout" | "ammo" | "noammo" | "loaded" | "triggerdown" | "triggerup"
+                        "timeout"
+                            | "ammo"
+                            | "noammo"
+                            | "loaded"
+                            | "notloaded"
+                            | "triggerdown"
+                            | "triggerup"
+                            | "wet"
+                            | "notwet"
+                            | "target"
+                            | "notarget"
                     ) {
                         return Err(format!("unsupported transition {image}.{key}"));
                     }
@@ -136,7 +205,7 @@ impl Graph {
                 _ => return Err(err("timeoutvalue")),
             };
             let timeout = edge("timeout")?;
-            if (duration > 0.) != timeout.is_some() {
+            if duration > 0. && timeout.is_none() {
                 return Err(err("transitionontimeout"));
             }
             let spin = match field("spinthread", i) {
@@ -153,16 +222,31 @@ impl Graph {
             if matches!(spin, Spin::Up | Spin::Down) && duration == 0. {
                 return Err(err("timeoutvalue"));
             }
+            let drain = match field("energydrain", i) {
+                None => 0.,
+                Some(Value::Number(v)) if scripted && (0.0..=f32::MAX as f64).contains(v) => {
+                    *v as f32
+                }
+                _ => return Err(err("energydrain")),
+            };
+            let script = match field("script", i) {
+                None => None,
+                Some(Value::Text(_)) => Some(i),
+                _ => return Err(err("script")),
+            };
             let event = if flag("fire", false)? {
                 random_flash = flag("sequencerandomflash", false)?;
                 if fire.replace(idx).is_some()
-                    || duration == 0.
+                    || (!scripted && duration == 0.)
                     || !matches!(field("script", i), Some(Value::Text(_)))
                 {
                     return Err(err("fire"));
                 }
                 FIRE
-            } else if field("script", i).is_some() {
+            } else if mode == Mode::Seeker && script.is_some() {
+                // WetFire has an entry callback but no stateFire flag.
+                FIRE
+            } else if !scripted && script.is_some() {
                 return Err(err("script"));
             } else if Some(&idx) == ids.get("dryfire") {
                 EMPTY
@@ -197,44 +281,65 @@ impl Graph {
                 duration,
                 timeout,
                 ammo: [edge("noammo")?, edge("ammo")?],
+                wet: [edge("notwet")?, edge("wet")?],
+                target: [edge("notarget")?, edge("target")?],
                 trigger: [edge("triggerup")?, edge("triggerdown")?],
-                loaded: edge("loaded")?,
+                loaded: [edge("notloaded")?, edge("loaded")?],
+                drain,
+                script,
                 // Provisional engine defaults for fields omitted by the scripts.
-                wait: flag("waitfortimeout", true)?,
+                wait: flag("waitfortimeout", !scripted)?,
                 allow_change: flag("allowimagechange", true)?,
                 spin,
                 event,
             });
         }
-        let fire = fire.ok_or_else(|| format!("no firing state in {image}"))?;
-        let mut cycle = nodes[fire].duration;
-        if let Some(reload) = nodes[fire].timeout.filter(|&j| nodes[j].event == RELOAD) {
-            cycle += nodes[reload].duration;
-        }
+        let cycle = if let Some(i) = fire {
+            let reload = nodes[i].timeout.filter(|&j| nodes[j].event == RELOAD);
+            nodes[i].duration + reload.map_or(0., |j| nodes[j].duration)
+        } else if scripted {
+            0.
+        } else {
+            return Err(format!("no firing state in {image}"));
+        };
         let graph = Self {
+            mode,
+            name: image.into(),
             nodes,
             ready,
-            fire_slot: slots[fire],
+            fire_slot: fire.map(|i| slots[i]),
             random_flash,
             cycle,
         };
         // Reject instantaneous cycles for all supported input combinations.
         for ammo in [false, true] {
-            for down in [false, true] {
-                for start in 0..graph.nodes.len() {
-                    let mut seen = 0u32;
-                    let mut next = Some(start);
-                    while let Some(j) = next {
-                        if seen & (1 << j) != 0 {
-                            return Err(format!("instantaneous state cycle in {image}"));
+            for loaded in [false, true] {
+                for down in [false, true] {
+                    for (wet, locked) in
+                        [(false, false), (false, true), (true, false), (true, true)]
+                    {
+                        for start in 0..graph.nodes.len() {
+                            let mut seen = 0u32;
+                            let mut next = Some(start);
+                            while let Some(j) = next {
+                                if seen & (1 << j) != 0 {
+                                    return Err(format!("instantaneous state cycle in {image}"));
+                                }
+                                seen |= 1 << j;
+                                let n = graph.nodes[j];
+                                // A latched callback can change the input that
+                                // closes a cycle. Check those paths at runtime.
+                                next = if (n.wait && n.duration > 0.)
+                                    || (mode == Mode::Latched && n.script.is_some())
+                                {
+                                    None
+                                } else {
+                                    n.condition(ammo, loaded, down, wet, locked)
+                                        .or(if n.duration == 0. { n.timeout } else { None })
+                                        .filter(|&k| !scripted || k != j || n.timeout.is_some())
+                                };
+                            }
                         }
-                        seen |= 1 << j;
-                        let n = graph.nodes[j];
-                        next = if n.wait && n.duration > 0. {
-                            None
-                        } else {
-                            n.condition(ammo, down)
-                        };
                     }
                 }
             }
@@ -245,6 +350,8 @@ impl Graph {
         let node = if equipped { self.ready } else { 0 };
         Cursor {
             node,
+            wet: false,
+            locked: false,
             left: self.nodes[node].duration as f64,
             spin: 0.,
             spin_time: 0.,
@@ -278,69 +385,165 @@ impl Graph {
     pub fn advance(&self, c: &mut Cursor, dt: f32, ammo: bool, down: bool, pending: bool) -> u32 {
         let mut budget = dt as f64;
         let mut events = 0;
-        // At most one shot per simulation tick. Timed transitions carry
-        // fractional time into the next state until the shot is committed.
         for _ in 0..64 {
-            let n = self.nodes[c.node];
-            if pending && n.allow_change {
+            if pending && self.can_change(*c) {
                 break;
             }
-            let mut next = if !n.wait || c.left <= 0. {
-                n.condition(ammo, down)
-            } else {
-                None
+            let Some((event, _)) = self.transition(c, &mut budget, ammo, ammo, down) else {
+                break;
             };
-            if next.is_none() {
-                if n.timeout.is_none() {
-                    break;
-                }
-                let elapsed = c.left.min(budget);
-                c.left -= elapsed;
-                budget -= elapsed;
-                let before = c.spin;
-                match n.spin {
-                    Spin::Up => c.spin = (c.spin + elapsed as f32 / n.duration).min(1.),
-                    Spin::Down => c.spin = (c.spin - elapsed as f32 / n.duration).max(0.),
-                    _ => {}
-                }
-                c.spin_time += elapsed * f64::from(before + c.spin) * 0.5;
-                if c.left > 1e-7 {
-                    break;
-                }
-                next = n.condition(ammo, down).or(n.timeout);
-            }
-            let Some(j) = next else { break };
-            let target = self.nodes[j];
-            c.loop_time = 0.;
-            c.node = j;
-            c.left = target.duration as f64;
-            match target.spin {
-                Spin::Stop => c.spin = 0.,
-                Spin::Full => c.spin = 1.,
-                _ => {}
-            }
-            events |= target.event;
-            if target.event == FIRE {
+            events |= event;
+            if event == FIRE {
                 break;
             }
         }
+        self.finish(c, budget);
+        events
+    }
+
+    // Latched energy packs see no-ammo immediately when this step's
+    // drain crosses minEnergy, even if no simulation time remains.
+    pub fn advance_energy(
+        &self,
+        c: &mut Cursor,
+        dt: f32,
+        energy: f32,
+        minimum: f32,
+        down: bool,
+        mut enter: impl FnMut(usize) -> Result<bool, String>,
+    ) -> Result<f32, String> {
+        let mut trigger = down;
+        let mut run = |time, ammo| {
+            let input = trigger;
+            self.advance_scripted(c, time, ammo, false, input, |slot| {
+                trigger = enter(slot)?;
+                Ok((false, trigger))
+            })
+        };
+        let available = energy >= minimum;
+        let remaining = (energy - run(dt, available)?).max(0.);
+        if available && remaining < minimum {
+            run(0., false)?;
+        }
+        Ok(remaining)
+    }
+
+    // Run the entry callback before evaluating the new state's conditions.
+    // A callback may change the loaded flag or release the trigger.
+    pub fn advance_scripted(
+        &self,
+        c: &mut Cursor,
+        dt: f32,
+        ammo: bool,
+        mut loaded: bool,
+        mut down: bool,
+        mut enter: impl FnMut(usize) -> Result<(bool, bool), String>,
+    ) -> Result<f32, String> {
+        let mut budget = dt as f64;
+        let mut drain = 0.;
+        for _ in 0..64 {
+            let before = budget;
+            let rate = self.nodes[c.node].drain as f64;
+            let transition = self.transition(c, &mut budget, ammo, loaded, down);
+            drain += rate * (before - budget);
+            let Some((_, script)) = transition else {
+                self.finish(c, budget);
+                return Ok((drain + rate * budget) as f32);
+            };
+            if let Some(slot) = script {
+                let (new_loaded, trigger) = enter(slot)?;
+                loaded = new_loaded;
+                if self.mode == Mode::Latched {
+                    down = trigger;
+                } else if trigger != down {
+                    // A held weapon samples the physical trigger next tick.
+                    drain += self.nodes[c.node].drain as f64 * budget;
+                    self.elapse(c, &mut budget);
+                    self.finish(c, budget);
+                    return Ok(drain as f32);
+                }
+            }
+        }
+        Err("image callback transition limit".into())
+    }
+    fn transition(
+        &self,
+        c: &mut Cursor,
+        budget: &mut f64,
+        ammo: bool,
+        loaded: bool,
+        down: bool,
+    ) -> Option<(u32, Option<usize>)> {
+        let n = self.nodes[c.node];
+        let mut next = if !n.wait || c.left <= 0. {
+            n.condition(ammo, loaded, down, c.wet, c.locked)
+        } else {
+            None
+        };
+        if next.is_none() {
+            n.timeout?;
+            self.elapse(c, budget);
+            if c.left > 1e-7 {
+                return None;
+            }
+            next = n
+                .condition(ammo, loaded, down, c.wet, c.locked)
+                .or(n.timeout);
+        }
+        let j = next?;
+        if j == c.node && n.timeout.is_none() {
+            return None;
+        }
+        let target = self.nodes[j];
+        c.loop_time = 0.;
+        c.node = j;
+        c.left = target.duration as f64;
+        match target.spin {
+            Spin::Stop => c.spin = 0.,
+            Spin::Full => c.spin = 1.,
+            _ => {}
+        }
+        Some((target.event, target.script))
+    }
+    fn elapse(&self, c: &mut Cursor, budget: &mut f64) {
+        let n = self.nodes[c.node];
+        let elapsed = c.left.min(*budget);
+        c.left -= elapsed;
+        *budget -= elapsed;
+        let before = c.spin;
+        match n.spin {
+            Spin::Up => c.spin = (c.spin + elapsed as f32 / n.duration).min(1.),
+            Spin::Down => c.spin = (c.spin - elapsed as f32 / n.duration).max(0.),
+            _ => {}
+        }
+        c.spin_time += elapsed * f64::from(before + c.spin) * 0.5;
+    }
+    fn finish(&self, c: &mut Cursor, budget: f64) {
         if self.nodes[c.node].timeout.is_none() {
             c.loop_time += budget;
         }
         c.spin_time += budget * f64::from(c.spin);
-        events
     }
 }
 impl Node {
-    fn condition(self, ammo: bool, down: bool) -> Option<usize> {
+    fn condition(
+        self,
+        ammo: bool,
+        loaded: bool,
+        down: bool,
+        wet: bool,
+        locked: bool,
+    ) -> Option<usize> {
         self.ammo[ammo as usize]
-            .or(if ammo { self.loaded } else { None })
+            .or(self.loaded[loaded as usize])
             .or(self.trigger[down as usize])
+            .or(self.wet[wet as usize])
+            .or(self.target[locked as usize])
     }
 }
 
 #[cfg(test)]
-pub(crate) fn fixtures() -> [Graph; 4] {
+pub(crate) fn fixtures() -> [Graph; 11] {
     // Compact synthetic tables exercise both repeating and reloading images.
     fn table(fire: f32, reload: f32, dry: f32) -> Graph {
         let idle = Node {
@@ -415,9 +618,11 @@ pub(crate) fn fixtures() -> [Graph; 4] {
             },
         ];
         Graph {
+            mode: Mode::Projectile,
+            name: "TestWeapon".into(),
             nodes,
             ready: 1,
-            fire_slot: 2,
+            fire_slot: Some(2),
             random_flash: repeating,
             cycle: fire + reload,
         }
@@ -427,12 +632,113 @@ pub(crate) fn fixtures() -> [Graph; 4] {
         table(0.15, 0., 0.5),
         table(0.4, 0.5, 1.5),
         table(0.8, 2., 1.5),
+        table(0.1, 0.6, 1.5),
+        table(0.3, 0., 0.3),
+        table(0.5, 0.5, 0.5),
+        table(0.5, 0.5, 0.5),
+        table(0.5, 2., 1.),
+        table(0.4, 2.5, 1.),
+        table(0.5, 0., 1.),
     ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sustained_fire_exits_on_energy_loss_and_release() {
+        let mut survey = Survey::default();
+        survey.add("held",br#"datablock TestImage(Held){
+            stateName[0]="Ready";stateTransitionOnNoAmmo[0]="Empty";stateTransitionOnTriggerDown[0]="Fire";
+            stateName[1]="Fire";stateScript[1]="begin";stateFire[1]=true;stateEnergyDrain[1]=2;
+            stateTransitionOnTriggerUp[1]="Stop";stateTransitionOnNoAmmo[1]="Stop";
+            stateName[2]="Stop";stateScript[2]="end";stateTransitionOnTimeout[2]="Ready";
+            stateName[3]="Empty";stateTransitionOnAmmo[3]="Ready";
+        };"#).unwrap();
+        let g = Graph::sustained(&survey, "Held", |_, _| Ok(0)).unwrap();
+        let mut cursor = g.start(true);
+        let mut calls = Vec::new();
+        let mut step = |energy, down| {
+            g.advance_energy(&mut cursor, 0.25, energy, 1., down, |i| {
+                calls.push(i);
+                Ok(down)
+            })
+            .unwrap()
+        };
+        assert_eq!(step(2., true), 1.5);
+        assert_eq!(step(1.5, true), 1.);
+        assert_eq!(step(1., true), 0.5);
+        assert_eq!(step(0.5, true), 0.5);
+        assert_eq!(step(2., true), 1.5);
+        assert_eq!(step(1.5, false), 1.5);
+        assert_eq!(calls, [1, 2, 1, 2]);
+    }
+
+    #[test]
+    fn trigger_only_image_returns_to_idle_and_rejects_timeout_cycles() {
+        let parse = |destination: &str| {
+            let mut survey = Survey::default();
+            survey.add("pack",format!(r#"datablock TestImage(Switch) {{
+                stateName[0]="Idle"; stateTransitionOnTriggerDown[0]="On";
+                stateName[1]="On"; stateScript[1]="start"; stateTransitionOnTriggerUp[1]="Off";
+                stateName[2]="Off"; stateScript[2]="stop"; stateTransitionOnTimeout[2]="{destination}";
+            }};"#).as_bytes()).unwrap();
+            Graph::scripted(&survey, "Switch")
+        };
+        assert!(parse("On").unwrap_err().contains("cycle"));
+        let graph = parse("Idle").unwrap();
+        assert!(graph.fire_slot().is_err());
+        let mut c = graph.start(false);
+        let mut calls = Vec::new();
+        for down in [true, true, false, false, true, false] {
+            graph
+                .advance_scripted(&mut c, 0., true, false, down, |i| {
+                    calls.push(i);
+                    Ok((false, down))
+                })
+                .unwrap();
+            assert_eq!(c.node, usize::from(down));
+        }
+        assert_eq!(calls, [1, 2, 1, 2]);
+    }
+
+    #[test]
+    fn scripted_drain_follows_elapsed_time_and_independent_loaded_flag() {
+        let mut survey = Survey::default();
+        survey
+            .add(
+                "test",
+                br#"datablock TestImage(Sample) {
+            stateName[0]="Ready";stateTransitionOnAmmo[0]="Scan";
+            stateName[1]="Scan";stateTransitionOnLoaded[1]="Fire";
+            stateTimeoutValue[1]=0.01;stateTransitionOnTimeout[1]="Scan";
+            stateEnergyDrain[1]=2;stateScript[1]="scan";
+            stateName[2]="Fire";stateFire[2]=true;stateScript[2]="fire";
+            stateEnergyDrain[2]=8;stateTimeoutValue[2]=0.02;
+            stateTransitionOnTimeout[2]="Fire";stateTransitionOnNotLoaded[2]="Scan";
+        };"#,
+            )
+            .unwrap();
+        let graph = Graph::scripted(&survey, "Sample").unwrap();
+        let mut c = graph.start(false);
+        let mut calls = Vec::new();
+        let cost = graph
+            .advance_scripted(&mut c, 0.035, true, false, true, |i| {
+                calls.push(i);
+                Ok((calls.len() >= 2, true))
+            })
+            .unwrap();
+        assert_eq!(calls, [1, 1, 2, 2]);
+        assert!((cost - (0.01 * 2. + 0.025 * 8.)).abs() < 1e-6);
+        let cost = graph
+            .advance_scripted(&mut c, 0.005, true, false, true, |i| {
+                assert_eq!(i, 1);
+                Ok((false, true))
+            })
+            .unwrap();
+        assert!((cost - 0.005 * 2.).abs() < 1e-6);
+    }
 
     fn read(target: &str) -> Result<Graph, String> {
         let source = format!(
@@ -471,7 +777,7 @@ mod tests {
     fn script_target_controls_timing_and_sparse_fire_slot() {
         let direct = read("Launch").unwrap();
         let delayed = read("DELAY").unwrap();
-        assert_eq!(direct.fire_slot, 7);
+        assert_eq!(direct.fire_slot(), Ok(7));
         assert!(direct.random_flash);
         let mut c = direct.start(true);
         assert_eq!(direct.advance(&mut c, 0.008, true, true, false), FIRE);
@@ -494,6 +800,40 @@ mod tests {
             assert_eq!(g.sound(c), want);
         }
     }
+    #[test]
+    fn water_edges_follow_the_current_medium_and_reject_wet_cycles() {
+        let table = |wet: &str| {
+            let mut survey = Survey::default();
+            let src = format!(
+                r#"datablock TestImage(Sample) {{
+                stateName[0]="Ready";
+                stateTransitionOnTriggerDown[0]="Check";
+                stateName[1]="Check";
+                stateTransitionOnWet[1]="{wet}";
+                stateTransitionOnNotWet[1]="Launch";
+                stateName[2]="Blocked";
+                stateTimeoutValue[2]=0.25;
+                stateTransitionOnTimeout[2]="Ready";
+                stateName[3]="Launch";
+                stateFire[3]=true;
+                stateScript[3]="onFire";
+                stateTimeoutValue[3]=0.1;
+                stateTransitionOnTimeout[3]="Ready";
+            }};"#
+            );
+            survey.add("test", src.as_bytes()).unwrap();
+            Graph::read(&survey, "Sample", |_, _| Ok(0))
+        };
+        assert!(table("Check").unwrap_err().contains("cycle"));
+        let g = table("Blocked").unwrap();
+        let mut cursor = g.start(true);
+        cursor.wet = true;
+        assert_eq!(g.advance(&mut cursor, 0.01, true, true, false), 0);
+        cursor.wet = false;
+        assert_eq!(g.advance(&mut cursor, 0.2, true, true, false), 0);
+        assert_eq!(g.advance(&mut cursor, 0.05, true, true, false), FIRE);
+    }
+
     #[test]
     fn broken_and_cyclic_edges_are_errors() {
         assert!(read("missing").unwrap_err().contains("unknown state"));

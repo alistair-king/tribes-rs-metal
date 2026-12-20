@@ -1,14 +1,452 @@
 //! Convert script values once at startup. Invalid required fields stop loading.
 mod ammo;
+pub(crate) mod equipment;
+use crate::combat::WeaponTable;
+pub use equipment::CounterFont;
+impl Settings {
+    pub fn counter_font(&self) -> Option<(CounterFont, &[u8])> {
+        let font = &self.equipment.as_ref()?.font;
+        Some((font.metrics, &font.png))
+    }
+}
 pub(crate) mod field;
+pub(crate) mod item_liquid;
 pub(crate) mod pack;
+pub(crate) mod pack_transfer;
+pub(crate) mod pack_use;
+pub(crate) mod purchase;
+pub(crate) mod satchel;
 pub(crate) mod sensor;
 pub use pack::{Pack, SensorKind};
-mod energy;
+pub(crate) mod elf;
+pub(crate) mod energy;
 mod favourites;
 pub(crate) mod ground;
 mod jet;
 pub(crate) mod shield;
+#[derive(Debug)]
+pub(crate) struct HandGrenade {
+    pub standard: ThrownItem,
+    pub concussion: ThrownItem,
+    pub flash: ThrownItem,
+    pub camera: ThrownItem,
+    pub mine: ThrownItem,
+    pub mine_scripts: MineScripts,
+    pub camera_shape: String,
+    pub camera_add: crate::script::runtime::Program,
+    pub camera_recharge: f32,
+    pub control: crate::combat::control::Scripts,
+    pub camera_voice: u32,
+    pub camera_destroy_voice: u32,
+    pub camera_fx: sensor::Explosion,
+    pub camera_hull: sensor::Hull,
+    pub camera_destroy: crate::script::runtime::Program,
+    pub sticky: crate::script::runtime::Program,
+    pub check_camera: crate::script::runtime::Program,
+    pub max_whiteout: f32,
+    pub whiteout_decrement: f32,
+    pub flash_voice: u32,
+    pub detonate_flash: crate::script::runtime::Program,
+    pub bursts: [Burst; 7],
+    pub offsets: [[f32; 2]; 2],
+    pub shape: String,
+    pub wave: Wave,
+}
+#[derive(Debug)]
+pub(crate) struct ThrownItem {
+    pub liquid: item_liquid::Rules,
+    pub collision: crate::script::runtime::Program,
+    pub use_item: crate::script::runtime::Program,
+    pub detonate: Option<(crate::combat::radius::Projectile, Blast)>,
+    pub mass: f32,
+    pub friction: f32,
+    pub elasticity: f32,
+}
+impl HandGrenade {
+    fn read(
+        defs: &Definitions,
+        kind: f64,
+        inv: &Inventory,
+        types: [f64; shield::GROUND],
+        gravity: f32,
+        mortar_wave: &Data,
+        sounds: &mut Vec<StateSound>,
+    ) -> Result<Self, String> {
+        let data = |item| {
+            Data(defs, item)
+                .symbol("thrownItem")
+                .map(|name| Data(defs, name))
+        };
+        let thrown = data("Grenade")?;
+        let concussion = data("ConcussionGrenade")?;
+        let flash = data("FlashGrenade")?;
+        let flash_fx = Data(defs, flash.symbol("explosion")?);
+        if !flash_fx
+            .text("explosionShape")?
+            .eq_ignore_ascii_case("disc_explosion.dts")
+            || flash_fx.flag("faceViewer")? == 0
+        {
+            return Err("unsupported whiteout shape".into());
+        }
+        sounds.push(StateSound::read(
+            defs,
+            flash_fx.symbol("soundProfile")?,
+            0,
+            Weapon::Grenade,
+        )?);
+        let whiteout_decrement = match defs.globals.get("$sb::wodec") {
+            Some(Value::Number(v)) if *v > 0. && *v <= 1. => *v as f32,
+            _ => return Err("invalid $SB::WODec".into()),
+        };
+        let flash_voice = sounds.len() as u32;
+        let mine = data("Mine")?;
+        let mine_scripts = MineScripts::read(defs, &mine, sounds)?;
+        let camera = data("CameraGrenade")?;
+        let camera_shape = camera.text("shapeFile")?.to_ascii_lowercase();
+        if camera.flag("sticky")? == 0
+            || !Data(defs, "TurretDeployedCamera")
+                .text("shapeFile")?
+                .eq_ignore_ascii_case(&camera_shape)
+        {
+            return Err("unsupported camera configuration".into());
+        }
+        sounds.push(StateSound::read(
+            defs,
+            "CameraGrenadeAttachSound",
+            0,
+            Weapon::Grenade,
+        )?);
+        let camera_voice = sounds.len() as u32;
+        let turret = Data(defs, "TurretDeployedCamera");
+        let destroyed = turret.positive("destroyedLevel")?;
+        if destroyed != turret.positive("disabledLevel")?
+            || destroyed != turret.positive("maxDamage")?
+            || turret.flag("renderWhenDestroyed")? != 0
+        {
+            return Err("unsupported camera damage profile".into());
+        }
+        let camera_fx = sensor::Explosion::from_data(inv, Data(defs, turret.symbol("explosion")?))?;
+        sounds.push(camera_fx.sound.clone());
+        let rules = |item, d: &Data| -> Result<ThrownItem, String> {
+            let sticky = d.1 == camera.1;
+            if !sticky
+                && d.1 != mine.1
+                && (d.number("radiusDamageType", 0., 65535.)? != kind
+                    || d.text("shapeFile")? != thrown.text("shapeFile")?)
+            {
+                return Err("unsupported grenade type or model".into());
+            }
+            Ok(ThrownItem {
+                liquid: item_liquid::Rules::read(d, inv)?,
+                collision: crate::script::runtime::Program::datablock(defs, 7, d.1, "onCollision")?,
+                use_item: crate::script::runtime::Program::datablock_with_objects(
+                    defs,
+                    1,
+                    item,
+                    "onUse",
+                    &[("Game", 4, "DefaultGame"), ("", 7, d.1)],
+                    &[],
+                )?,
+
+                mass: d.positive("mass")?,
+                friction: d.fraction("friction")?,
+                elasticity: d.fraction("elasticity")?,
+                detonate: if sticky || d.1 == flash.1 || d.1 == mine.1 {
+                    None
+                } else {
+                    Some((
+                        crate::combat::radius::Projectile::hand(defs, d.1, kind as f32)?,
+                        Blast {
+                            radius: d.positive("damageRadius")?,
+                            damage: if defs.survey.optional_field(d.1, "indirectDamage")?.is_some()
+                            {
+                                d.number("indirectDamage", 0., 1e6)? as f32
+                            } else {
+                                0.
+                            },
+                            kick: d.positive("kickBackStrength")?,
+                        },
+                    ))
+                },
+            })
+        };
+        let fx = Data(defs, concussion.symbol("explosion")?);
+        let wave = Data(defs, fx.symbol("shockwave")?);
+        for key in ["texture[0]", "texture[1]"] {
+            if !wave.text(key)?.eq_ignore_ascii_case(mortar_wave.text(key)?) {
+                return Err("unmapped concussion wave texture".into());
+            }
+        }
+        let sound = Data(defs, fx.symbol("soundProfile")?);
+        let launcher = Data(defs, "GrenadeExplosionSound");
+        if !sound
+            .text("filename")?
+            .eq_ignore_ascii_case(launcher.text("filename")?)
+            || !sound
+                .symbol("description")?
+                .eq_ignore_ascii_case(launcher.symbol("description")?)
+        {
+            return Err("unmapped concussion audio profile".into());
+        }
+        let land = Data(defs, thrown.symbol("explosion")?);
+        let wet = Data(defs, thrown.symbol("underwaterExplosion")?);
+        let offsets = |fx: &Data| -> Result<[f32; 2], String> {
+            if !fx
+                .symbol("soundProfile")?
+                .eq_ignore_ascii_case("GrenadeExplosionSound")
+            {
+                return Err("unbound hand grenade sound".into());
+            }
+            let mut offsets = [0.; 2];
+            for (i, offset) in offsets.iter_mut().enumerate() {
+                let sub = Data(defs, fx.symbol(&format!("subExplosion[{i}]"))?);
+                for key in ["emitter[0]", "emitter[1]"] {
+                    if !sub.symbol(key)?.eq_ignore_ascii_case(fx.symbol(key)?) {
+                        return Err("unbound sub-explosion emitter".into());
+                    }
+                }
+                *offset = sub.positive("offset")?;
+            }
+            Ok(offsets)
+        };
+        let smoke = Burst::read(&wet, 0, gravity, None)?;
+        let sparks = Burst::read(&wet, 1, gravity, None)?;
+        let bubbles = Burst::read(&wet, 2, gravity, Some(smoke.duration.max(sparks.duration)))?;
+        Ok(Self {
+            standard: rules("Grenade", &thrown)?,
+            concussion: rules("ConcussionGrenade", &concussion)?,
+            flash: rules("FlashGrenade", &flash)?,
+            max_whiteout: flash.positive("maxWhiteout")?,
+            whiteout_decrement,
+            flash_voice,
+            camera: rules("CameraGrenade", &camera)?,
+            mine: rules("Mine", &mine)?,
+            mine_scripts,
+            camera_shape,
+            camera_add: crate::script::runtime::Program::load(defs, "TurretDeployedCamera::onAdd")?,
+            camera_recharge: Data(defs, "TurretDeployedCamera").positive("rechargeRate")?,
+            control: {
+                let turret = Data(defs, "TurretDeployedCamera");
+                let barrel = Data(defs, "DeployableCameraBarrel");
+                crate::combat::control::Scripts::read(
+                    defs,
+                    turret.flag("canControl")? != 0,
+                    turret.number("cameraDefaultFov", 1., 179.)? as f32,
+                    [
+                        barrel.positive("degPerSecPhi")?,
+                        barrel.positive("degPerSecTheta")?,
+                    ],
+                    [
+                        turret.number("thetaMin", 0., 180.)? as f32,
+                        turret.number("thetaMax", 0., 180.)? as f32,
+                    ],
+                )?
+            },
+            camera_voice,
+            camera_destroy_voice: sounds.len() as u32,
+            camera_fx,
+            camera_hull: sensor::Hull::from_shape(turret, inv, types, destroyed, 0)?,
+            camera_destroy: crate::combat::camera::destruction(defs)?,
+            sticky: crate::script::runtime::Program::load(
+                defs,
+                "CameraGrenadeThrown::onStickyCollision",
+            )?,
+            check_camera: crate::script::runtime::Program::load(
+                defs,
+                "CameraGrenadeThrown::checkCameraDeploy",
+            )?,
+            detonate_flash: crate::script::runtime::Program::load(defs, "detonateFlashGrenade")?,
+            wave: Wave::read(&wave, false)?,
+            offsets: [offsets(&land)?, offsets(&wet)?],
+            bursts: [
+                Burst::read(&land, 0, gravity, None)?,
+                Burst::read(&land, 1, gravity, None)?,
+                smoke,
+                sparks,
+                bubbles,
+                Burst::read(&fx, 0, gravity, None)?,
+                Burst::read(&fx, 1, gravity, None)?,
+            ],
+            shape: thrown.text("shapeFile")?.to_ascii_lowercase(),
+        })
+    }
+}
+#[derive(Debug)]
+pub(crate) struct Flare {
+    pub toss: StateSound,
+    pub burn: StateSound,
+    pub use_item: crate::script::runtime::Program,
+    pub capacity: [u8; 3],
+    pub speed: f32,
+    pub inherit: f32,
+    pub gravity: f32,
+    pub drag: f32,
+    pub elasticity: f32,
+    pub friction: f32,
+    pub range: f32,
+    pub cosine: f32,
+    pub trail: Trail,
+}
+impl Flare {
+    fn read(missile: &Data, gravity: f32) -> Result<Self, String> {
+        let defs = missile.0;
+        let p = Data(defs, "FlareGrenadeProj");
+        let count = |name| {
+            Data(defs, name)
+                .number("max[FlareGrenade]", 0., 255.)
+                .map(|n| n as u8)
+        };
+        let toss = StateSound::read(defs, "GrenadeThrowSound", 0, Weapon::Grenade)?;
+        let burn = StateSound::read(defs, p.symbol("sound")?, 0, Weapon::Grenade)?;
+        if toss.looping || !burn.looping {
+            return Err("invalid flare sound loop flags".into());
+        }
+        Ok(Self {
+            toss,
+            burn,
+            use_item: crate::script::runtime::Program::bound_callback(
+                defs,
+                1,
+                "FlareGrenade",
+                "FlareGrenade::onUse",
+                &[("Game", 4, "DefaultGame")],
+            )?,
+            capacity: [
+                count("LightMaleHumanArmor")?,
+                count("MediumMaleHumanArmor")?,
+                count("HeavyMaleHumanArmor")?,
+            ],
+            speed: p.positive("muzzleVelocity")?,
+            inherit: p.fraction("velInheritFactor")?,
+            gravity: gravity * p.positive("gravityMod")?,
+            drag: p.fraction("drag")?,
+            elasticity: p.fraction("grenadeElasticity")?,
+            friction: p.fraction("grenadeFriction")?,
+            range: missile.positive("flareDistance")?,
+            cosine: (missile.number("flareAngle", 0., 180.)? as f32)
+                .to_radians()
+                .cos(),
+            trail: Trail::read(&p, gravity)?,
+        })
+    }
+}
+#[derive(Debug)]
+pub struct ClientTone {
+    pub path: String,
+    pub volume: f32,
+    pub looping: bool,
+    pub(crate) name: &'static str,
+}
+impl ClientTone {
+    fn read(defs: &Definitions, name: &'static str) -> Result<Self, String> {
+        let profile = Data(defs, name);
+        let description = Data(defs, profile.text("description")?);
+        let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
+        if !path.starts_with("audio/fx/")
+            || path.contains("..")
+            || !path.ends_with(".wav")
+            || description.flag("is3D")? != 0
+        {
+            return Err(format!("invalid client tone {name}"));
+        }
+        Ok(Self {
+            path,
+            name,
+            volume: description.fraction("volume")?,
+            looping: description.flag("isLooping")? != 0,
+        })
+    }
+}
+impl Settings {
+    pub fn concussion_wave(&self) -> Wave {
+        self.grenade
+            .as_ref()
+            .map_or(Wave::default(), |cfg| cfg.wave)
+    }
+    pub fn client_tones(&self) -> &[ClientTone] {
+        self.seeker.as_ref().map_or(&[], |r| &r.tones)
+    }
+}
+#[derive(Debug)]
+pub(crate) struct Seeker {
+    pub tones: [ClientTone; 2],
+    pub callbacks: [crate::script::runtime::Program; 2],
+    pub flare: Flare,
+    pub trails: [Trail; 3],
+    pub models: [String; 2],
+    pub shape: String,
+    pub wet: crate::fire::Binding,
+    pub wet_slot: usize,
+    pub blast: Blast,
+    pub near: f32,
+    pub far: f32,
+    pub cosine: f32,
+    pub heat: f32,
+    pub time: f32,
+    pub speed: f32,
+    pub acceleration: f32,
+    pub turn: f32,
+    pub fuse: f32,
+    pub delay: f32,
+}
+impl Seeker {
+    fn read(
+        image: &Data,
+        p: &Data,
+        g: &crate::image_state::Graph,
+        gravity: f32,
+    ) -> Result<Self, String> {
+        let fire = g.fire_slot()?;
+        let mut extra = g.scripts().filter(|s| *s != fire);
+        let wet_slot = extra.next().ok_or("missing seeker alternate fire")?;
+        if extra.next().is_some() || image.flag("isSeeker")? == 0 {
+            return Err("invalid seeker image".into());
+        }
+        Ok(Self {
+            tones: [
+                ClientTone::read(p.0, "sSearchingTone")?,
+                ClientTone::read(p.0, "sLockedTone")?,
+            ],
+            callbacks: [
+                crate::script::runtime::Program::load(p.0, "GameConnection::onTrackingTarget")?,
+                crate::script::runtime::Program::load(p.0, "GameConnection::onTargetLocked")?,
+            ],
+            flare: Flare::read(p, gravity)?,
+            trails: [
+                Trail::read(p, gravity)?,
+                Trail::emitter(
+                    &Data(p.0, p.symbol("delayEmitter")?),
+                    gravity,
+                    String::new(),
+                )?,
+                Trail::emitter(&Data(p.0, p.symbol("puffEmitter")?), gravity, String::new())?,
+            ],
+            models: [
+                p.text("casingShapeName")?.to_ascii_lowercase(),
+                p.text("projectileShapeName")?.to_ascii_lowercase(),
+            ],
+            shape: image.text("shapeFile")?.to_ascii_lowercase(),
+            wet: crate::fire::Binding::load(image.0, image.1, wet_slot, "SeekerProjectile")?,
+            wet_slot,
+            blast: p.blast()?,
+            near: image.positive("minTargetingDistance")?,
+            far: image.positive("seekRadius")?,
+            cosine: image.positive("maxSeekAngle")?.to_radians().cos(),
+            heat: image.fraction("minSeekHeat")?,
+            time: image.positive("seekTime")?,
+            speed: p.positive("maxVelocity")?,
+            acceleration: p.positive("acceleration")?,
+            turn: p.positive("turningSpeed")?.to_radians(),
+            fuse: p.positive("proximityRadius")?,
+            delay: if p.flag("useFlechette")? != 0 {
+                p.positive("flechetteDelayMs")? / 1000.
+            } else {
+                0.
+            },
+        })
+    }
+}
+pub(crate) mod static_damage;
 use crate::{
     combat::Weapon,
     invalid,
@@ -21,14 +459,13 @@ use std::{collections::BTreeMap, io, path::Path};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Tuning {
     pub(crate) armour: Armour,
-    pub(crate) guns: [Gun; 4],
+    pub(crate) guns: WeaponTable<Gun>,
     pub(crate) gravity: f32,
 
-    pub(crate) reflect: f32,
-    pub(crate) bounce: [Bounce; 2],
     pub(crate) disc: Blast,
     pub(crate) grenade: Blast,
     pub(crate) mortar: Blast,
+    pub(crate) plasma: Blast,
     pub(crate) mortar_depth: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,8 +559,12 @@ impl Armour {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(crate) struct Gun {
+    pub bounce: Option<Bounce>,
+    pub explode_on_expiry: bool,
+    pub explode_on_water: bool,
+    pub reflect_angle: f32,
     pub ammo: u32,
     pub dry: f32,
     pub wet: f32,
@@ -166,6 +607,7 @@ impl StateSound {
         let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
         if (!path.starts_with("audio/fx/weapons/")
             && !path.starts_with("audio/fx/explosions/")
+            && !path.starts_with("audio/fx/packs/")
             && !path.starts_with("audio/fx/powered/"))
             || !path.ends_with(".wav")
             || path.contains("..")
@@ -191,15 +633,19 @@ impl StateSound {
 
 #[derive(Debug)]
 pub(crate) struct ProjectileSounds {
-    pub flight: [StateSound; 4],
-    pub impacts: [StateSound; 7],
+    pub flight: [StateSound; 7],
+    pub impacts: [StateSound; 11],
 }
 
 impl ProjectileSounds {
-    fn read(projectiles: [&Data; 4], inv: &Inventory) -> Result<Self, String> {
+    fn read(projectiles: [&Data; 8], inv: &Inventory) -> Result<Self, String> {
         use Weapon::*;
         let bind = |weapon: Weapon, field: Option<&str>| {
-            let p = projectiles[weapon as usize];
+            let p = projectiles[if weapon == Missile {
+                7
+            } else {
+                weapon as usize
+            }];
             let profile = match field {
                 None => p.symbol("sound")?,
                 Some(key) => Data(p.0, p.text(key)?).symbol("soundProfile")?,
@@ -219,6 +665,9 @@ impl ProjectileSounds {
                 bind(Chain, None)?,
                 bind(Grenade, None)?,
                 bind(Mortar, None)?,
+                bind(Plasma, None)?,
+                bind(Blaster, None)?,
+                bind(Missile, None)?,
             ],
             impacts: [
                 dry(Disc)?,
@@ -228,6 +677,10 @@ impl ProjectileSounds {
                 wet(Disc)?,
                 wet(Grenade)?,
                 wet(Mortar)?,
+                dry(Plasma)?,
+                dry(Blaster)?,
+                dry(Rifle)?,
+                dry(Missile)?,
             ],
         })
     }
@@ -237,6 +690,10 @@ impl ProjectileSounds {
             (Weapon::Disc, true) => 4,
             (Weapon::Grenade, true) => 5,
             (Weapon::Mortar, true) => 6,
+            (Weapon::Plasma, _) => 7,
+            (Weapon::Blaster, _) => 8,
+            (Weapon::Rifle, _) => 9,
+            (Weapon::Missile, _) => 10,
             _ => weapon as usize,
         }
     }
@@ -256,13 +713,38 @@ pub struct Settings {
     pub(crate) sensor_packs: [Option<pack::SensorPack>; 2],
     pub(crate) jammer: Option<pack::Jammer>,
     pub(crate) cloak: Option<pack::Cloak>,
+    pub(crate) energy_pack: Option<std::sync::Arc<energy::Scripts>>,
     pub(crate) shield: Option<std::sync::Arc<shield::Shield>>,
+    pub(crate) grenade: Option<std::sync::Arc<HandGrenade>>,
+    pub(crate) satchel: Option<std::sync::Arc<satchel::Scripts>>,
+    pub(crate) hand_key: Option<std::sync::Arc<crate::combat::hand::Scripts>>,
+    pub(crate) pack_use: Option<std::sync::Arc<pack_use::Scripts>>,
     pub(crate) toss: Option<pack::Toss>,
     pub(crate) loadouts: std::sync::Arc<Vec<Loadout>>,
+    pub(crate) equipment: Option<std::sync::Arc<equipment::Scripts>>,
+    pub(crate) purchases: Option<std::sync::Arc<purchase::Purchases>>,
     pub(crate) field_orders: std::sync::Arc<[Vec<Loadout>; 3]>,
     pub(crate) station: Option<crate::station::Config>,
     pub(crate) generator: Option<Generator>,
     pub(crate) repair: Option<Repair>,
+    pub(crate) plasma_shape: String,
+    pub(crate) blaster_shape: String,
+    pub(crate) rifle_shape: String,
+    pub(crate) elf_shape: String,
+    pub(crate) elf: Option<std::sync::Arc<elf::Rules>>,
+    pub elf_tracer: Tracer,
+    pub lance_tracer: Tracer,
+    pub target_tracer: Tracer,
+    pub(crate) flare_voice: u32,
+    pub(crate) seeker: Option<std::sync::Arc<Seeker>>,
+    pub(crate) target_shape: String,
+    pub(crate) target_end: Option<std::sync::Arc<crate::fire::Deconstruct>>,
+    pub(crate) target_beacon: bool,
+    pub(crate) lance_shape: String,
+    pub(crate) lance_duration: f32,
+    pub(crate) lance_sounds: [u32; 2],
+    pub(crate) rifle: Option<std::sync::Arc<crate::combat::rifle::Rules>>,
+    pub rifle_tracer: Tracer,
     pub alarm_modes: u32,
     pub(crate) rain: Option<RainData>,
     audio_rooms: BTreeMap<String, Acoustic>,
@@ -271,7 +753,8 @@ pub struct Settings {
     pub(crate) projectile_sounds: Option<std::sync::Arc<ProjectileSounds>>,
     pub sounds: std::sync::Arc<Vec<StateSound>>,
     pub tracer: Tracer,
-    tracer_textures: [String; 2],
+    pub bolt_tracer: Tracer,
+    tracer_textures: [String; 13],
     pub mortar_wave: [Wave; 2],
     pub(crate) wave_textures: [String; 2],
     pub(crate) debris: Option<std::sync::Arc<ShapeDebris>>,
@@ -281,22 +764,24 @@ pub struct Settings {
     pub(crate) submerged_grenade: Option<std::sync::Arc<[Burst; 4]>>,
     pub(crate) mortar_bursts: Option<std::sync::Arc<[Burst; 4]>>,
     pub(crate) player_water: Option<std::sync::Arc<PlayerWater>>,
-    pub(crate) water_entry: Option<std::sync::Arc<[WaterEntry; 4]>>,
+    pub(crate) water_entry: Option<std::sync::Arc<[WaterEntry; 7]>>,
     pub(crate) mortar_blast_duration: [f32; 2],
     pub(crate) mortar_trail: Option<std::sync::Arc<Trail>>,
     pub(crate) trail: Option<std::sync::Arc<Trail>>,
     pub(crate) armour_assets: std::sync::Arc<[[String; 12]; 3]>,
     pub(crate) damage: std::sync::Arc<crate::targets::Damage>,
     pub(crate) tuning: Tuning,
-    pub(crate) graphs: std::sync::Arc<[crate::image_state::Graph; 4]>,
-    pub(crate) callbacks: std::sync::Arc<[crate::fire::Binding; 4]>,
+    pub(crate) graphs: std::sync::Arc<WeaponTable<crate::image_state::Graph>>,
+    pub(crate) callbacks: std::sync::Arc<WeaponTable<crate::fire::Binding>>,
 }
 impl Inventory {
     pub fn load_game(path: &Path) -> io::Result<(Self, Settings)> {
         let mut files = BTreeMap::new();
         let mut duplicate = None;
         let inv = Self::scan(path, &mut |name, bytes| {
-            if (Definitions::selected(name)
+            if (name == "scripts/hud.cs"
+                || name == "scripts/client.cs"
+                || Definitions::selected(name)
                 || favourites::CLIENT.contains(&name)
                 || pack::FILES.contains(&name))
                 && files.insert(name.to_owned(), bytes.to_vec()).is_some()
@@ -307,18 +792,64 @@ impl Inventory {
         if let Some(name) = duplicate {
             return Err(invalid(&format!("ambiguous script {name}")));
         }
-        let settings = Definitions::load(&files)
-            .and_then(|defs| {
-                let mut settings = Settings::read(&defs, &inv)?;
-                settings.sensor_fx = Some(sensor::Explosion::read(&inv, &files)?);
-                settings.toss = Some(pack::Toss::read(&defs, &files)?);
-                settings.loadouts = favourites::read(&defs, &files, &settings.tuning)?.into();
-                settings.field_orders =
-                    favourites::field_orders(&defs, &files, &settings.loadouts)?.into();
-                Ok(settings)
-            })
-            .map_err(|e| invalid(&e))?;
+        let settings = Settings::from_scripts(&inv, &files).map_err(|e| invalid(&e))?;
         Ok((inv, settings))
+    }
+}
+impl Settings {
+    fn from_scripts(inv: &Inventory, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
+        let mut defs = Definitions::load(files)?;
+        let mut settings = Settings::read(&defs, inv)?;
+        settings.sensor_fx = Some(sensor::Explosion::read(inv, files)?);
+        for path in ["scripts/inventory.cs", "scripts/hud.cs"] {
+            let source = files
+                .get(path)
+                .ok_or_else(|| format!("missing {path}"))?
+                .iter()
+                .copied()
+                .map(char::from)
+                .collect::<String>();
+            defs.callbacks(&source)?;
+            if path == "scripts/hud.cs" {
+                defs.hud_table(&source, "Backpack", "__backpackHudGlobals")?;
+                defs.hud_table(&source, "Inventory", "__inventoryHudGlobals")?;
+            }
+        }
+        let weapons = files
+            .get("scripts/weapons.cs")
+            .ok_or("missing weapons.cs")?
+            .iter()
+            .copied()
+            .map(char::from)
+            .collect::<String>();
+        defs.hud_table(&weapons, "Weapons", "__weaponHudGlobals")?;
+        let client = files
+            .get("scripts/client.cs")
+            .ok_or("missing client.cs")?
+            .iter()
+            .copied()
+            .map(char::from)
+            .collect::<String>();
+        defs.selected_callbacks(&client, &["clientCmdToggleDashHud"])?;
+        settings.satchel = Some(
+            satchel::Scripts::read(&defs, inv, std::sync::Arc::make_mut(&mut settings.sounds))?
+                .into(),
+        );
+        settings.pack_use = Some(pack_use::Scripts::read(&defs)?.into());
+        settings.toss = Some(pack::Toss::read(&defs, inv)?);
+        settings.equipment = Some(
+            equipment::Scripts::read(&defs, inv, &Definitions::messages(files)?, &settings.graphs)?
+                .into(),
+        );
+        let (mut kits, orders) = favourites::read(&defs, files, &settings.tuning)?;
+        let purchases = purchase::Purchases::read(&mut defs, files, orders)?;
+        settings.hand_key = Some(crate::combat::hand::Scripts::read(&defs)?.into());
+        let mut field = favourites::field_orders(&defs, &kits)?;
+        purchases.preview(&mut kits, &mut field)?;
+        settings.loadouts = kits.into();
+        settings.field_orders = field.into();
+        settings.purchases = Some(std::sync::Arc::new(purchases));
+        Ok(settings)
     }
 }
 
@@ -363,7 +894,29 @@ impl StationFx {
 }
 
 struct Data<'a>(&'a Definitions, &'a str);
+pub(crate) fn image_energy(defs: &Definitions, image: &str) -> Result<Option<(f32, f32)>, String> {
+    let data = Data(defs, image);
+    if defs.survey.optional_field(image, "usesEnergy")?.is_none() || data.flag("usesEnergy")? == 0 {
+        return Ok(None);
+    }
+    Ok(Some((
+        data.number("minEnergy", 0., 1e6)? as f32,
+        if defs.survey.optional_field(image, "fireEnergy")?.is_some() {
+            data.number("fireEnergy", 0., 1e6)? as f32
+        } else {
+            0.
+        },
+    )))
+}
 impl<'a> Data<'a> {
+    fn ammunition(&self) -> Result<Option<&'a str>, String> {
+        if image_energy(self.0, self.1)?.is_some() {
+            Ok(None)
+        } else {
+            self.symbol("ammo").map(Some)
+        }
+    }
+
     fn number(&self, key: &str, min: f64, max: f64) -> Result<f64, String> {
         match self.0.survey.field(self.1, key)? {
             Value::Number(n) if (min..=max).contains(n) => Ok(*n),
@@ -429,13 +982,13 @@ impl<'a> Data<'a> {
         } else {
             "dragCoeffiecient"
         };
-        Ok(self.number(key, 0., 100.)? as f32)
+        Ok(self.number(key, 0., 1000.)? as f32)
     }
     fn blast(&self) -> Result<Blast, String> {
         Ok(Blast {
             radius: self.positive("damageRadius")?,
             damage: self.positive("indirectDamage")?,
-            kick: self.positive("kickBackStrength")?,
+            kick: self.number("kickBackStrength", 0., f32::MAX as f64)? as f32,
         })
     }
 }
@@ -894,7 +1447,7 @@ const _: () = assert!(std::mem::size_of::<Tracer>() == 48);
 
 impl Inventory {
     pub fn tracer_tiles(&self, settings: &Settings) -> io::Result<Vec<u8>> {
-        let mut pixels = vec![0; 2 * 256 * 256 * 4];
+        let mut pixels = vec![0; settings.tracer_textures.len() * 256 * 256 * 4];
         for (tile, name) in pixels
             .as_chunks_mut::<{ 256 * 256 * 4 }>()
             .0
@@ -922,7 +1475,7 @@ pub struct Wave {
     pub wrap: f32,
     pub curve: f32,
     underwater: u32,
-    padding: f32,
+    is_2d: u32,
     pub colors: [[f32; 4]; 3],
 }
 impl Wave {
@@ -945,9 +1498,13 @@ impl Wave {
             width: d.number("width", 0.01, 100.)? as f32,
             height: d.number("height", 0., 100.)? as f32,
             wrap: d.number("texWrap", 0.01, 100.)? as f32,
-            curve: d.fraction("verticalCurve")?,
+            curve: if d.0.survey.optional_field(d.1, "verticalCurve")?.is_some() {
+                d.fraction("verticalCurve")?
+            } else {
+                0.
+            },
             underwater: u32::from(underwater),
-            padding: 0.,
+            is_2d: d.flag("is2D")?,
             colors,
         })
     }
@@ -1071,13 +1628,28 @@ impl Settings {
             Some(Value::Number(v)) if (-1000. ..0.).contains(v) => -*v as f32,
             _ => return Err("missing or invalid $DefaultGravity".into()),
         };
-        let disc = Data(defs, "DiscImage");
-        let chain = Data(defs, "ChaingunImage");
-        let mortar = Data(defs, "MortarImage");
+        let disc = Data(defs, Weapon::Disc.image());
+        let chain = Data(defs, Weapon::Chain.image());
+        let mortar = Data(defs, Weapon::Mortar.image());
+        let plasma = Data(defs, Weapon::Plasma.image());
+        let blaster = Data(defs, Weapon::Blaster.image());
+        let rifle = Data(defs, Weapon::Rifle.image());
+        let launcher = Data(defs, Weapon::Missile.image());
+        let missile = Data(defs, launcher.symbol("projectile")?);
+        let targeter = Data(defs, Weapon::Targeter.image());
+        let marker = Data(defs, targeter.symbol("projectile")?);
+        let lance = Data(defs, Weapon::Lance.image());
+        let shock = Data(defs, lance.symbol("projectile")?);
+        let elf = Data(defs, Weapon::Elf.image());
+        let arc = Data(defs, elf.symbol("projectile")?);
+        let beam = Data(defs, rifle.symbol("projectile")?);
         let heavy = Data(defs, "HeavyMaleHumanArmor");
-        let grenade = Data(defs, "GrenadeLauncherImage");
+        let grenade = Data(defs, Weapon::Grenade.image());
         let capacity = |armour: &Data, image: &Data| -> Result<u32, String> {
-            let ammo = armour.number(&format!("max[{}]", image.symbol("ammo")?), 0., 65535.)?;
+            let Some(resource) = image.ammunition()? else {
+                return Ok(0);
+            };
+            let ammo = armour.number(&format!("max[{resource}]"), 0., 65535.)?;
             if ammo.fract() != 0. {
                 return Err(format!("non-integral ammo for {}", image.1));
             }
@@ -1085,18 +1657,62 @@ impl Settings {
         };
         let gun = |image: &Data, weapon: Weapon| -> Result<Gun, String> {
             let projectile = Data(defs, image.symbol("projectile")?);
-            let (dry, wet, life) = if weapon.ballistic() {
+            let (dry, wet, life) = if weapon == Weapon::Missile {
+                let speed = projectile.positive("muzzleVelocity")?;
+                (speed, speed, projectile.positive("lifetimeMS")? / 1000.)
+            } else if weapon.ballistic() {
                 let speed = projectile.positive("muzzleVelocity")?;
                 (speed, speed, crate::combat::GRENADE_LIFE)
             } else {
                 (
                     projectile.positive("dryVelocity")?,
-                    projectile.positive("wetVelocity")?,
+                    if weapon == Weapon::Plasma
+                        && projectile.number("wetVelocity", -1., 10000.)? == -1.
+                    {
+                        0.
+                    } else {
+                        projectile.positive("wetVelocity")?
+                    },
                     projectile.positive("lifetimeMS")? / 1000.,
                 )
             };
+            let linear = !weapon.ballistic();
             Ok(Gun {
-                ammo: capacity(if weapon == Weapon::Mortar { &heavy } else { &a }, image)?,
+                bounce: if weapon.ballistic() || weapon == Weapon::Blaster {
+                    Some(Bounce {
+                        elasticity: projectile.fraction("grenadeElasticity")?,
+                        friction: projectile.fraction("grenadeFriction")?,
+                        arming: projectile.number("armingDelayMS", 0., 1e6)? as f32 / 1000.,
+                    })
+                } else {
+                    None
+                },
+                explode_on_expiry: linear
+                    && defs
+                        .survey
+                        .optional_field(projectile.1, "explodeOnDeath")?
+                        .is_some()
+                    && projectile.flag("explodeOnDeath")? != 0,
+                explode_on_water: linear && projectile.flag("explodeOnWaterImpact")? != 0,
+                reflect_angle: if linear
+                    && projectile
+                        .0
+                        .survey
+                        .optional_field(projectile.1, "reflectOnWaterImpactAngle")?
+                        .is_some()
+                {
+                    projectile.number("reflectOnWaterImpactAngle", 0., 90.)? as f32
+                } else {
+                    0.
+                },
+                ammo: capacity(
+                    if matches!(weapon, Weapon::Mortar | Weapon::Missile) {
+                        &heavy
+                    } else {
+                        &a
+                    },
+                    image,
+                )?,
                 dry,
                 wet,
                 life,
@@ -1105,6 +1721,8 @@ impl Settings {
         };
         let d = Data(defs, disc.symbol("projectile")?);
         let m = Data(defs, mortar.symbol("projectile")?);
+        let p = Data(defs, plasma.symbol("projectile")?);
+        let bolt = Data(defs, blaster.symbol("projectile")?);
         let g = Data(defs, grenade.symbol("projectile")?);
         // Use the middle, normal-speed layer for our single billboard.
         let explosion = Data(defs, m.text("explosion")?);
@@ -1147,11 +1765,58 @@ impl Settings {
             bullet.number("directDamageType", 0., 65535.)?,
             g.number("radiusDamageType", 0., 65535.)?,
             m.number("radiusDamageType", 0., 65535.)?,
+            p.number("radiusDamageType", 0., 65535.)?,
+            bolt.number("directDamageType", 0., 65535.)?,
+            beam.number("directDamageType", 0., 65535.)?,
+            arc.number("directDamageType", 0., 65535.)?,
+            shock.number("radiusDamageType", 0., 65535.)?,
+            missile.number("radiusDamageType", 0., 65535.)?,
         ];
         let Some(Value::Number(explosion_id)) = defs.globals.get("$damagetype::explosion") else {
             return Err("missing explosion damage type".into());
         };
-        let sensor_types = [types[0], types[1], types[2], types[3], *explosion_id];
+        let Some(Value::Number(ground_id)) = defs.globals.get("$damagetype::ground") else {
+            return Err("missing ground damage type".into());
+        };
+        let mine_id = Data(defs, "MineDeployed").number("radiusDamageType", 0., 65535.)?;
+        let Some(Value::Number(satchel_id)) = defs.globals.get("$damagetype::satchelcharge") else {
+            return Err("missing satchel damage type".into());
+        };
+        let Some(Value::Number(lava_id)) = defs.globals.get("$damagetype::lava") else {
+            return Err("missing lava damage type".into());
+        };
+        let sensor_types = [
+            types[0],
+            types[1],
+            types[2],
+            types[3],
+            types[4],
+            types[5],
+            types[6],
+            types[7],
+            types[8],
+            types[9],
+            *explosion_id,
+            mine_id,
+            *satchel_id,
+        ];
+        let kinds = [
+            types[0],
+            types[1],
+            types[2],
+            types[3],
+            types[4],
+            types[5],
+            types[6],
+            types[7],
+            types[8],
+            types[9],
+            *explosion_id,
+            mine_id,
+            *satchel_id,
+            *ground_id,
+            *lava_id,
+        ];
         let profile = |name: &str, image: &Data| -> Result<crate::targets::Profile, String> {
             let data = Data(defs, name);
             let Value::Text(bounds) = defs.survey.field(name, "boundingBox")? else {
@@ -1168,51 +1833,117 @@ impl Settings {
             if !dims.iter().all(|n| (0.1..=10.).contains(n)) {
                 return Err(format!("invalid dimensions in {name}"));
             }
-            let mut scale = [0.; 4];
+            let mut scale = [0.; shield::EXPLOSION];
             for (out, id) in scale.iter_mut().zip(types) {
                 *out = data.number(&format!("damageScale[{id}]"), 0., 100.)? as f32;
             }
+            let optional_scale = |id: &f64| {
+                let key = format!("damageScale[{id}]");
+                defs.survey
+                    .optional_field(name, &key)?
+                    .map(|_| data.number(&key, 0., 100.).map(|n| n as f32))
+                    .transpose()
+            };
             Ok(crate::targets::Profile {
                 ammo: capacity(&data, image)?,
+                mass: data.positive("mass")?,
+                heat_up: data.positive("heatIncreasePerSec")?,
+                heat_down: data.positive("heatDecayPerSec")?,
+                braking: data.positive("runForce")? / data.positive("mass")?,
+                gravity,
+                head: data.fraction("boxNormalHeadPercentage")?,
+                capacity: data.positive("maxEnergy")?,
+                recharge: data.positive("rechargeRate")?,
                 size: crate::collision::V(x, y, z),
                 health: data.positive("maxDamage")?,
+                satchel: data.number(&format!("damageScale[{satchel_id}]"), 0., 100.)? as f32,
+                mine: data.number(&format!("damageScale[{mine_id}]"), 0., 100.)? as f32,
+                ground: optional_scale(ground_id)?,
+                lava: optional_scale(lava_id)?,
                 explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
                 scale,
             })
         };
-        let damage = std::sync::Arc::new(crate::targets::Damage::read(
-            defs,
-            [
+        let projectile = |data: &Data, weapon: Weapon| {
+            crate::combat::radius::Projectile::load(
+                defs,
+                data.1,
+                data.flag("hasDamageRadius")? != 0,
+                types[weapon as usize] as f32,
+            )
+        };
+        let damage = std::sync::Arc::new(crate::targets::Damage {
+            armour: crate::combat::armour::Scripts::load(defs, kinds)?,
+            projectiles: [
+                Some(projectile(&d, Weapon::Disc)?),
+                None,
+                Some(projectile(&g, Weapon::Grenade)?),
+                Some(projectile(&m, Weapon::Mortar)?),
+                Some(projectile(&p, Weapon::Plasma)?),
+                None,
+                None,
+                None,
+                None,
+                Some(projectile(&missile, Weapon::Missile)?),
+            ],
+            profiles: [
                 profile("LightMaleHumanArmor", &disc)?,
                 profile("MediumMaleHumanArmor", &chain)?,
                 profile("HeavyMaleHumanArmor", &grenade)?,
             ],
-            bullet.positive("directDamage")?,
-        )?);
+            bullet: bullet.positive("directDamage")?,
+            blaster: bolt.positive("directDamage")?,
+        });
         let mut sounds = Vec::new();
         let mut graph = |image: &Data, weapon| {
-            crate::image_state::Graph::read(&defs.survey, image.1, |name, event| {
+            let bind = |name: &str, event| {
+                // The lance callback replaces channel zero with its hit or miss audio.
+                // Avoid replaying the Fire state's dry clip on the next frame.
+                if weapon == Weapon::Lance && event == crate::combat::FIRE {
+                    return Ok(0);
+                }
                 let sound = StateSound::read(defs, name, event, weapon)?;
                 inv.asset(&sound.path).map_err(|e| e.to_string())?;
                 sounds.push(sound);
-                // Four images with at most 32 states each. Zero means silence.
+                // Weapon images with at most 32 states each. Zero means silence.
                 Ok(sounds.len() as u32)
-            })
+            };
+            if weapon == Weapon::Missile {
+                crate::image_state::Graph::seeker(&defs.survey, image.1, bind)
+            } else if matches!(weapon, Weapon::Elf | Weapon::Targeter) {
+                crate::image_state::Graph::sustained(&defs.survey, image.1, bind)
+            } else {
+                crate::image_state::Graph::read(&defs.survey, image.1, bind)
+            }
         };
         let graphs = std::sync::Arc::new([
             graph(&disc, Weapon::Disc)?,
             graph(&chain, Weapon::Chain)?,
             graph(&grenade, Weapon::Grenade)?,
             graph(&mortar, Weapon::Mortar)?,
+            graph(&plasma, Weapon::Plasma)?,
+            graph(&blaster, Weapon::Blaster)?,
+            graph(&rifle, Weapon::Rifle)?,
+            graph(&elf, Weapon::Elf)?,
+            graph(&lance, Weapon::Lance)?,
+            graph(&launcher, Weapon::Missile)?,
+            graph(&targeter, Weapon::Targeter)?,
         ]);
         let callback = |image: &Data, weapon: Weapon, class: &str| {
-            crate::fire::Binding::load(defs, image.1, graphs[weapon as usize].fire_slot, class)
+            crate::fire::Binding::load(defs, image.1, graphs[weapon as usize].fire_slot()?, class)
         };
         let callbacks = std::sync::Arc::new([
             callback(&disc, Weapon::Disc, "LinearProjectile")?,
             callback(&chain, Weapon::Chain, "TracerProjectile")?,
             callback(&grenade, Weapon::Grenade, "GrenadeProjectile")?,
             callback(&mortar, Weapon::Mortar, "GrenadeProjectile")?,
+            callback(&plasma, Weapon::Plasma, "LinearFlareProjectile")?,
+            callback(&blaster, Weapon::Blaster, "EnergyProjectile")?,
+            callback(&rifle, Weapon::Rifle, "SniperProjectile")?,
+            callback(&elf, Weapon::Elf, "ELFProjectile")?,
+            callback(&lance, Weapon::Lance, "ShockLanceProjectile")?,
+            callback(&launcher, Weapon::Missile, "SeekerProjectile")?,
+            callback(&targeter, Weapon::Targeter, "TargetProjectile")?,
         ]);
         let tuning = Tuning {
             armour,
@@ -1222,22 +1953,17 @@ impl Settings {
                 gun(&chain, Weapon::Chain)?,
                 gun(&grenade, Weapon::Grenade)?,
                 gun(&mortar, Weapon::Mortar)?,
+                gun(&plasma, Weapon::Plasma)?,
+                gun(&blaster, Weapon::Blaster)?,
+                Gun::default(),
+                Gun::default(),
+                Gun::default(),
+                gun(&launcher, Weapon::Missile)?,
+                Gun::default(),
             ],
 
-            reflect: d.number("reflectOnWaterImpactAngle", 0., 90.)? as f32,
-            bounce: [
-                Bounce {
-                    elasticity: g.fraction("grenadeElasticity")?,
-                    friction: g.fraction("grenadeFriction")?,
-                    arming: g.positive("armingDelayMS")? / 1000.,
-                },
-                Bounce {
-                    elasticity: m.fraction("grenadeElasticity")?,
-                    friction: m.fraction("grenadeFriction")?,
-                    arming: m.positive("armingDelayMS")? / 1000.,
-                },
-            ],
             mortar: m.blast()?,
+            plasma: p.blast()?,
             mortar_depth: m.positive("depthTolerance")?,
             disc: d.blast()?,
             grenade: g.blast()?,
@@ -1283,7 +2009,113 @@ impl Settings {
                 sequence_path("land")?,
             ])
         };
+        let seeker = Seeker::read(
+            &launcher,
+            &missile,
+            &graphs[Weapon::Missile as usize],
+            gravity,
+        )?;
+        // The base scripts reference a burn loop absent from the supplied archives.
+        // Use a dynamic slot so missing audio cannot shift any fixed voices.
+        let flare_voice = if inv.asset(&seeker.flare.burn.path).is_ok() {
+            sounds.push(seeker.flare.burn.clone());
+            sounds.len() as u32
+        } else {
+            0
+        };
         Ok(Self {
+            flare_voice,
+            seeker: Some(seeker.into()),
+            target_shape: targeter.text("shapeFile")?.to_ascii_lowercase(),
+            target_end: Some(
+                crate::fire::Deconstruct::read(defs, &graphs[Weapon::Targeter as usize])?.into(),
+            ),
+            target_beacon: marker.flag("beacon")? != 0,
+            target_tracer: {
+                let [r, g, b] = crate::interior::vector::<3>(marker.text("beamColor")?)
+                    .map_err(|e| e.to_string())?;
+                Tracer {
+                    color: [r, g, b, 1.],
+                    length: marker.positive("maxRifleRange")?,
+                    width: marker.positive("startBeamWidth")?,
+                    min_pixels: 1.,
+                    cross_size: marker.positive("pulseSpeed")?,
+                    cross_cos: marker.positive("pulseLength")?,
+                    ..Default::default()
+                }
+            },
+            lance_shape: lance.text("shapeFile")?.to_ascii_lowercase(),
+            lance_duration: shock.positive("zapDuration")?,
+            lance_sounds: {
+                let mut bind = |name| -> Result<u32, String> {
+                    let sound = StateSound::read(defs, name, 0, Weapon::Lance)?;
+                    inv.asset(&sound.path).map_err(|e| e.to_string())?;
+                    sounds.push(sound);
+                    Ok(sounds.len() as u32)
+                };
+                [bind("ShockLanceMissSound")?, bind("ShockLanceHitSound")?]
+            },
+            lance_tracer: Tracer {
+                width: shock.positive("startWidth[0]")?,
+                length: shock.positive("boltLength")?,
+                color: [1.; 4],
+                min_pixels: 1.,
+                cross_size: shock.positive("boltSpeed[0]")?,
+                cross_cos: shock.positive("texWrap[0]")?,
+                ..Default::default()
+            },
+            elf_shape: elf.text("shapeFile")?.to_ascii_lowercase(),
+            elf: Some(elf::Rules::read(&arc, &graphs[Weapon::Elf as usize], &mut sounds)?.into()),
+            elf_tracer: Tracer {
+                width: arc.positive("mainBeamWidth")?,
+                length: arc.positive("beamRange")?,
+                color: [1.; 4],
+                min_pixels: 1.,
+                cross_size: arc.positive("mainBeamSpeed")?,
+                cross_cos: arc.positive("mainBeamRepeat")?,
+                ..Default::default()
+            },
+            rifle_shape: rifle.text("shapeFile")?.to_ascii_lowercase(),
+            rifle: Some(
+                crate::combat::rifle::Rules::load(
+                    defs,
+                    beam.1,
+                    &mut sounds,
+                    beam.positive("directDamage")?,
+                    types[6] as f32,
+                    beam.positive("rifleHeadMultiplier")?,
+                    beam.positive("fadeTime")?,
+                )?
+                .into(),
+            ),
+            rifle_tracer: {
+                let [r, g, b] = crate::interior::vector::<3>(beam.text("beamColor")?)
+                    .map_err(|e| e.to_string())?;
+                Tracer {
+                    color: [r, g, b, 1.],
+                    length: beam.positive("maxRifleRange")?,
+                    width: beam.positive("startBeamWidth")?,
+                    min_pixels: 1.,
+                    ..Default::default()
+                }
+            },
+            bolt_tracer: {
+                let [width, length, _] =
+                    crate::interior::vector::<3>(bolt.text("scale")?).map_err(|e| e.to_string())?;
+                if width <= 0. || length <= 0. {
+                    return Err("invalid bolt scale".into());
+                }
+                Tracer {
+                    width,
+                    length,
+                    color: [1.; 4],
+                    min_pixels: 1.,
+                    cross_size: bolt.positive("crossSize")?,
+                    cross_cos: bolt.fraction("crossViewAng")?,
+                    render_cross: 1,
+                    ..Default::default()
+                }
+            },
             tracer: Tracer {
                 color: bullet.rgba("tracerColor")?,
                 length: bullet.positive("tracerLength")?,
@@ -1298,6 +2130,17 @@ impl Settings {
             tracer_textures: [
                 bullet.text("tracerTex[0]")?.to_ascii_lowercase(),
                 bullet.text("tracerTex[1]")?.to_ascii_lowercase(),
+                bolt.text("texture[0]")?.to_ascii_lowercase(),
+                bolt.text("texture[1]")?.to_ascii_lowercase(),
+                beam.text("textureName[11]")?.to_ascii_lowercase(),
+                beam.text("textureName[1]")?.to_ascii_lowercase(),
+                arc.text("textures[0]")?.to_ascii_lowercase(),
+                arc.text("textures[1]")?.to_ascii_lowercase(),
+                shock.text("texture[0]")?.to_ascii_lowercase(),
+                shock.text("texture[1]")?.to_ascii_lowercase(),
+                marker.text("textureName[0]")?.to_ascii_lowercase(),
+                marker.text("textureName[2]")?.to_ascii_lowercase(),
+                marker.text("textureName[1]")?.to_ascii_lowercase(),
             ],
             mortar_wave,
             wave_textures: [
@@ -1311,7 +2154,7 @@ impl Settings {
             casing: Some(std::sync::Arc::new(Casing::read(
                 inv,
                 &chain,
-                graphs[Weapon::Chain as usize].fire_slot,
+                graphs[Weapon::Chain as usize].fire_slot()?,
             )?)),
             bullet_impact: Some(std::sync::Arc::new(BulletImpact::read(&bullet, gravity)?)),
             land_grenade: Some(std::sync::Arc::new(LandGrenade::read(
@@ -1331,6 +2174,9 @@ impl Settings {
                 WaterEntry::read(&bullet, gravity)?,
                 WaterEntry::read(&g, gravity)?,
                 WaterEntry::read(&m, gravity)?,
+                WaterEntry::read(&p, gravity)?,
+                WaterEntry::read(&bolt, gravity)?,
+                WaterEntry::read(&beam, gravity)?,
             ])),
             mortar_blast_duration,
             mortar_trail: Some(std::sync::Arc::new(Trail::read(&m, tuning.gravity)?)),
@@ -1348,6 +2194,8 @@ impl Settings {
             damage,
             tuning,
             repair: Some(Repair::read(defs)?),
+            plasma_shape: plasma.text("shapeFile")?.to_ascii_lowercase(),
+            blaster_shape: blaster.text("shapeFile")?.to_ascii_lowercase(),
             sensor_fx: None,
             sensor_packs: [
                 Some(pack::SensorPack::read(
@@ -1365,13 +2213,27 @@ impl Settings {
             ],
             jammer: Some(pack::Jammer::read(defs)?),
             cloak: Some(pack::Cloak::read(defs)?),
-            shield: Some(std::sync::Arc::new(shield::Shield::read(
-                defs,
-                types,
-                *explosion_id,
-            )?)),
+            energy_pack: Some(energy::Scripts::read(defs)?.into()),
+            shield: Some(std::sync::Arc::new(shield::Shield::read(defs, kinds)?)),
+            grenade: Some(
+                HandGrenade::read(
+                    defs,
+                    types[Weapon::Grenade as usize],
+                    inv,
+                    sensor_types,
+                    gravity,
+                    &wave,
+                    &mut sounds,
+                )?
+                .into(),
+            ),
+            satchel: None,
+            hand_key: None,
+            pack_use: None,
             toss: None,
             loadouts: Default::default(),
+            equipment: None,
+            purchases: None,
             field_orders: Default::default(),
             station: Some(crate::station::Config::read(
                 defs,
@@ -1379,14 +2241,14 @@ impl Settings {
                 Data(defs, "StationInventory").text("shapeFile")?,
                 Data(defs, "StationInventory").flag("doesRepair")? != 0,
             )?),
-            generator: Some(Generator::read(defs, types)?),
+            generator: Some(Generator::read(defs, sensor_types, *explosion_id as f32)?),
             alarm_modes: crate::interior::power::alarm_modes(defs)?,
             rain: Some(RainData::read(defs)?),
             audio_rooms,
             base_loops,
             ground: std::sync::Arc::new(ground::Ground::read(&a, inv)?),
             projectile_sounds: Some(std::sync::Arc::new(ProjectileSounds::read(
-                [&d, &bullet, &g, &m],
+                [&d, &bullet, &g, &m, &p, &bolt, &beam, &missile],
                 inv,
             )?)),
             sounds: std::sync::Arc::new(sounds),
@@ -1402,6 +2264,7 @@ pub(crate) fn baseline() -> Settings {
     Settings {
         trail: None,
         tracer: Default::default(),
+        bolt_tracer: Default::default(),
         tracer_textures: Default::default(),
         mortar_wave: [Wave::default(); 2],
         wave_textures: Default::default(),
@@ -1420,13 +2283,38 @@ pub(crate) fn baseline() -> Settings {
         armour_assets: Default::default(),
         damage: std::sync::Arc::new(crate::targets::Damage::fixture()),
         repair: None,
+        plasma_shape: String::new(),
+        blaster_shape: String::new(),
+        rifle_shape: String::new(),
+        elf_shape: String::new(),
+        lance_shape: String::new(),
+        target_shape: String::new(),
+        flare_voice: 0,
+        seeker: None,
+        target_end: None,
+        target_tracer: Default::default(),
+        target_beacon: false,
+        lance_sounds: [0; 2],
+        lance_duration: 0.,
+        lance_tracer: Default::default(),
+        elf: None,
+        elf_tracer: Default::default(),
+        rifle: None,
+        rifle_tracer: Default::default(),
         sensor_fx: None,
         sensor_packs: [None, None],
         jammer: None,
         cloak: None,
+        energy_pack: None,
         shield: None,
+        grenade: None,
+        satchel: None,
+        hand_key: None,
+        pack_use: None,
         toss: None,
         loadouts: Default::default(),
+        equipment: None,
+        purchases: None,
         field_orders: Default::default(),
         station: None,
         generator: None,
@@ -1484,47 +2372,143 @@ pub(crate) const BASELINE: Tuning = Tuning {
     guns: [
         Gun {
             ammo: 15,
+            bounce: None,
             dry: 90.,
+            explode_on_expiry: true,
+            explode_on_water: true,
+            reflect_angle: 15.,
             wet: 50.,
             inherit: 0.5,
             life: 5.,
         },
         Gun {
             ammo: 100,
+            bounce: None,
             dry: 425.,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
             wet: 100.,
             inherit: 1.,
             life: 3.,
         },
         Gun {
             ammo: 10,
+            bounce: Some(Bounce {
+                elasticity: 0.35,
+                friction: 0.2,
+                arming: 1.0,
+            }),
             dry: 47.,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
             wet: 47.,
             inherit: 0.5,
             life: 10.,
         },
         Gun {
             ammo: 10,
+            bounce: Some(Bounce {
+                elasticity: 0.15,
+                friction: 0.4,
+                arming: 2.0,
+            }),
             dry: 63.7,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
             wet: 63.7,
             inherit: 0.5,
             life: 10.,
         },
-    ],
-
-    reflect: 15.,
-    bounce: [
-        Bounce {
-            elasticity: 0.35,
-            friction: 0.2,
-            arming: 1.,
+        Gun {
+            ammo: 20,
+            bounce: None,
+            dry: 55.,
+            explode_on_expiry: false,
+            explode_on_water: true,
+            reflect_angle: 0.,
+            wet: 0.,
+            inherit: 0.3,
+            life: 3.,
         },
-        Bounce {
-            elasticity: 0.15,
-            friction: 0.4,
-            arming: 2.,
+        Gun {
+            ammo: 0,
+            bounce: Some(Bounce {
+                elasticity: 0.998,
+                friction: 0.0,
+                arming: 0.5,
+            }),
+            dry: 200.,
+            wet: 150.,
+            inherit: 0.5,
+            life: 3.,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
+        },
+        Gun {
+            ammo: 0,
+            bounce: None,
+            dry: 0.,
+            wet: 0.,
+            inherit: 0.,
+            life: 0.,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
+        },
+        Gun {
+            ammo: 0,
+            bounce: None,
+            dry: 0.,
+            wet: 0.,
+            inherit: 0.,
+            life: 0.,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
+        },
+        Gun {
+            ammo: 0,
+            bounce: None,
+            dry: 0.,
+            wet: 0.,
+            inherit: 0.,
+            life: 0.,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
+        },
+        Gun {
+            ammo: 8,
+            bounce: None,
+            dry: 10.,
+            wet: 10.,
+            inherit: 1.,
+            life: 6.,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
+        },
+        Gun {
+            ammo: 0,
+            bounce: None,
+            dry: 0.,
+            wet: 0.,
+            inherit: 0.,
+            life: 0.,
+            explode_on_expiry: false,
+            explode_on_water: false,
+            reflect_angle: 0.,
         },
     ],
+    plasma: Blast {
+        radius: 4.,
+        damage: 0.45,
+        kick: 0.,
+    },
     mortar: Blast {
         radius: 20.,
         damage: 1.,
@@ -1551,17 +2535,33 @@ fn original_settings_match_previous_gameplay() {
     let bank = settings.projectile_sounds.as_ref().unwrap();
     for (i, s) in bank.flight.iter().enumerate() {
         assert!(s.looping);
-        assert_eq!(s.weapon as usize, i);
+        assert_eq!(
+            s.weapon,
+            if i == 6 {
+                Weapon::Missile
+            } else {
+                Weapon::ALL[i]
+            }
+        );
         assert_eq!((s.near, s.far), (5., 20.));
     }
     for (i, s) in bank.impacts.iter().enumerate() {
         assert!(!s.looping);
-        assert_eq!(ProjectileSounds::impact_index(s.weapon, i >= 4), i);
-        assert_eq!(s.path.ends_with("_uw.wav"), i >= 4);
+        assert_eq!(
+            ProjectileSounds::impact_index(s.weapon, (4..7).contains(&i)),
+            i
+        );
+        assert_eq!(s.path.ends_with("_uw.wav"), (4..7).contains(&i));
         assert_eq!(
             (s.near, s.far),
             match s.weapon {
-                Weapon::Chain => (5., 30.),
+                Weapon::Chain
+                | Weapon::Blaster
+                | Weapon::Rifle
+                | Weapon::Elf
+                | Weapon::Lance
+                | Weapon::Targeter => (5., 30.),
+                Weapon::Missile => (50., 250.),
                 Weapon::Mortar => (50., 250.),
                 _ => (20., 150.),
             }
@@ -1571,37 +2571,32 @@ fn original_settings_match_previous_gameplay() {
     assert!((settings.mortar_blast_duration[1] - 1.2).abs() < 1e-5);
     assert_eq!(
         settings.graphs.each_ref().map(|g| g.cycle),
-        [1.75, 0.15, 0.9, 2.8]
+        [1.75, 0.15, 0.9, 2.8, 0.1 + 0.6, 0.3, 1., 0., 2.5, 2.9, 0.]
     );
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Generator {
+    pub radius_explosion: std::sync::Arc<crate::script::runtime::Program>,
+    pub rules: std::sync::Arc<static_damage::Rules>,
+    pub explosion_type: f32,
+    pub maximum: f32,
     pub file: String,
     pub energy: f32,
-    pub cost: f32,
     pub recharge: f32,
     pub disabled: f32,
-    pub destroyed: f32,
-    pub blast: Blast,
     pub sound: StateSound,
     pub hum: StateSound,
-    pub shield: [f32; 4],
-    pub hull: [f32; 4],
 }
 impl Generator {
-    fn read(defs: &Definitions, types: [f64; 4]) -> Result<Self, String> {
+    fn read(
+        defs: &Definitions,
+        types: [f64; shield::GROUND],
+        explosion_type: f32,
+    ) -> Result<Self, String> {
         let data = Data(defs, "GeneratorLarge");
-        if data.flag("isShielded")? != 1
-            || !data.symbol("className")?.eq_ignore_ascii_case("generator")
-        {
+        if !data.symbol("className")?.eq_ignore_ascii_case("generator") {
             return Err("unsupported generator profile".into());
-        }
-        let mut shield = [0.; 4];
-        let mut hull = [0.; 4];
-        for (i, id) in types.into_iter().enumerate() {
-            shield[i] = data.positive(&format!("shieldDamageScale[{id}]"))?;
-            hull[i] = data.number(&format!("damageScale[{id}]"), 0., 100.)? as f32;
         }
         let effect = Data(defs, data.symbol("explosion")?);
         if effect.text("explosionShape")? != "disc_explosion.dts" {
@@ -1616,27 +2611,23 @@ impl Generator {
             return Err("expected looping generator hum".into());
         }
         Ok(Self {
+            radius_explosion: crate::combat::radius::load(defs)?.into(),
+            rules: static_damage::Rules::read(&data, &types, explosion_type)?,
+            explosion_type,
+            maximum: data.positive("maxDamage")?,
             hum,
-            destroyed,
-            blast: Blast {
-                radius: data.positive("expDmgRadius")?,
-                damage: data.positive("expDamage")?,
-                kick: data.positive("expImpulse")?,
-            },
             sound: StateSound::read(defs, effect.symbol("soundProfile")?, 0, Weapon::Disc)?,
             file: data.text("shapeFile")?.to_ascii_lowercase(),
             energy: data.positive("maxEnergy")?,
-            cost: data.positive("energyPerDamagePoint")?,
             recharge: data.positive("rechargeRate")?,
             disabled: data.positive("disabledLevel")?,
-            shield,
-            hull,
         })
     }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Repair {
+    pub scripts: std::sync::Arc<crate::movement::repair::Scripts>,
     pub pack_file: String,
     pub file: String,
     pub textures: [String; 2],
@@ -1646,25 +2637,16 @@ pub(crate) struct Repair {
     pub object: f32,
     pub player: f32,
     pub cutoff: f32,
-    pub activate: f32,
-    pub drain: f32,
-    pub scan: f32,
-    pub release: f32,
+    pub minimum: f32,
 }
 impl Repair {
-    fn read(defs: &Definitions) -> Result<Self, String> {
+    pub(crate) fn read(defs: &Definitions) -> Result<Self, String> {
         let pack = Data(defs, "RepairPackImage");
         let gun = Data(defs, pack.symbol("gun")?);
         let beam = Data(defs, "DefaultRepairBeam");
-        let state = |name: &str, field: &str| -> Result<f32, String> {
-            let n = (0..32)
-                .find(|i| {
-                    gun.text(&format!("stateName[{i}]"))
-                        .is_ok_and(|v| v.eq_ignore_ascii_case(name))
-                })
-                .ok_or_else(|| format!("missing repair state {name}"))?;
-            gun.positive(&format!("state{field}[{n}]"))
-        };
+        if gun.flag("usesEnergy")? != 1 {
+            return Err("expected energy image".into());
+        }
         let sound = |name: &str| -> Result<String, String> {
             let path = Data(defs, name).text("filename")?.to_ascii_lowercase();
             if !path.starts_with("fx/packs/") || path.contains("..") || !path.ends_with(".wav") {
@@ -1677,6 +2659,10 @@ impl Repair {
             return Err("invalid repair segments".into());
         }
         Ok(Self {
+            scripts: crate::movement::repair::Scripts::load(defs, gun.1, pack.1, |name, i| {
+                Data(defs, name).text(&format!("stateScript[{i}]"))
+            })?
+            .into(),
             pack_file: favourites::pack_shape(defs, "RepairPack")?,
             file: gun.text("shapeFile")?.to_ascii_lowercase(),
             textures: [
@@ -1697,10 +2683,858 @@ impl Repair {
             object: gun.positive("repairFactorObject")?,
             player: gun.positive("repairFactorPlayer")?,
             cutoff: gun.positive("cutOffEnergy")?,
-            activate: state("Activate", "TimeoutValue")?,
-            drain: state("Repair", "EnergyDrain")?,
-            scan: state("Validate", "EnergyDrain")?,
-            release: state("Deactivate", "TimeoutValue")?,
+            minimum: gun.positive("minEnergy")?,
+        })
+    }
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn edited_stock_scripts_control_orders_equipment_and_hud() {
+    use crate::{
+        collision::{UP, V},
+        combat::Combat,
+    };
+    let mut files = BTreeMap::new();
+    let inv = Inventory::scan(Path::new(crate::INSTALLER), &mut |path, data| {
+        files.insert(path.to_string(), data.to_vec());
+    })
+    .unwrap();
+    let mut change = |file: &str, old: &str, new: &str| {
+        let data = files.get_mut(&format!("scripts/{file}.cs")).unwrap();
+        let start = data
+            .windows(old.len())
+            .position(|w| w == old.as_bytes())
+            .unwrap_or_else(|| panic!("missing {file} {old}"));
+        data.splice(start..start + old.len(), new.bytes());
+    };
+    change(
+        "player",
+        "else if ( %amount > 0.1 )",
+        "else if ( %amount * 2 >= 0.5 )",
+    );
+    change(
+        "player",
+        r#"%targetObject.schedule( 500, "setCloaked""#,
+        r#"%targetObject.schedule( 100 + 75, "setCloaked""#,
+    );
+    change(
+        "deployables",
+        r#"%item.schedule(25, "testInvalidDeployConditions""#,
+        r#"%item.schedule(30 + 7, "testInvalidDeployConditions""#,
+    );
+    change(
+        "client",
+        r#"deploySensor.color = "255 0 0";"#,
+        r#"deploySensor.color = "123 45 67";"#,
+    );
+    change(
+        "client",
+        "'msgDeploySensorRed', clientDeploySensorRed",
+        "'msgEditedPlacement', clientDeploySensorRed",
+    );
+    change(
+        "deployables",
+        "'msgDeploySensorRed'",
+        "'msgEditedPlacement'",
+    );
+    change(
+        "deployables",
+        "Item must be placed within reach.%1",
+        "Edited placement.%1",
+    );
+    change(
+        "deployables",
+        "~wfx/misc/misc.error.wav",
+        "~wfx/misc/diagnostic_beep.wav",
+    );
+    // Reject one weapon in the Assault inventory favourite, leaving an empty slot.
+    change(
+        "power",
+        "if(%powerCount > 0)",
+        "if(hasPower(%powerCount++))",
+    );
+    change(
+        "inventoryhud",
+        "%inv = $NameToInv[getField(%text,%i)];",
+        r#"%inv = $NameToInv[getField(%text,%i)];
+ if (%i == 9 && getField(%text,11) $= "Inventory Station" && getField(%text,9) $= "Chaingun") continue;"#,
+    );
+    change(
+        "inventoryhud",
+        "%client.player.setInventory( %inv.image.ammo, 400 );",
+        "%client.player.setInventory( %inv.image.ammo, 1+2 );",
+    );
+    change(
+        "inventoryhud",
+        r#"$InvBanList[DeployInv, "InventoryDeployable"] = 1;"#,
+        r#"$InvBanList[DeployInv, "InventoryDeployable"] = 0;"#,
+    );
+    change(
+        "deployables",
+        "%plyr.deploySensors--;",
+        "%plyr.deploySensors -= 2;",
+    );
+    change(
+        "deployables",
+        r#"%obj.schedule(300, "delete");"#,
+        r#"%obj.schedule(200+55, "delete");"#,
+    );
+    change(
+        "packs/cloakingpack",
+        "stateEnergyDrain[1] = 12;",
+        "stateEnergyDrain[1] = 16;",
+    );
+    change(
+        "packs/sensorjammerpack",
+        "stateEnergyDrain[1] = 10.5;",
+        "stateEnergyDrain[1] = 8;",
+    );
+    change(
+        "packs/cloakingpack",
+        "%obj.setCloaked(true);",
+        "%obj.setCloaked(false);",
+    );
+    change(
+        "packs/sensorjammerpack",
+        "%obj.setJammerFX( true );",
+        "%obj.setJammerFX( false );",
+    );
+    change(
+        "defaultgame",
+        "function DefaultGame::ObserverOnTrigger(%game, %data, %obj, %trigger, %state)\r\n{\r\n   return true;",
+        "function DefaultGame::ObserverOnTrigger(%game, %data, %obj, %trigger, %state) { return %trigger == 2;",
+    );
+    change(
+        "defaultgame",
+        "%respawnDelay = 2;",
+        "%respawnDelay = 0.375;",
+    );
+    change(
+        "defaultgame",
+        "%clVictim.SetInventoryHudClearAll();",
+        r#"%clVictim.setInventoryHudItem("Mine",0,0);"#,
+    );
+    // Exercise a single scripted removal without throwing a physical weapon.
+    change(
+        "weapons",
+        "%obj.client.setWeaponsHudItem(%this.getName(), 0, 1);",
+        r#"%obj.client.setWeaponsHudItem(%this.getName(), 0, 1);
+        if (%this.getName() $= "Chaingun")
+            %obj.client.setWeaponsHudItem(%this.getName(), 0, 0);"#,
+    );
+    change(
+        "weapons",
+        r#"$WeaponsHudData[3, bitmapName] = "gui/hud_disc";"#,
+        r#"$WeaponsHudData[3, bitmapName] = "gui/hud_chaingun";"#,
+    );
+    change(
+        "hud",
+        "inventoryHud.setAmount(%slot, %amount);",
+        "inventoryHud.setAmount(%slot, %amount + 2);",
+    );
+    change(
+        "hud",
+        "weaponsHud.setVisible(%val);",
+        "weaponsHud.setVisible(!%val);",
+    );
+    change(
+        "hud",
+        "weaponsHud.setHighLightBitmap(%name);",
+        r#"weaponsHud.setHighLightBitmap("gui/hud_new_panel");"#,
+    );
+    change(
+        "hud",
+        "ammoHud.setValue(%amount);",
+        "ammoHud.setValue(%amount + 7);",
+    );
+    change(
+        "hud",
+        "commandToClient(%client, 'updatePackText', %num);",
+        "commandToClient(%client, 'updatePackText', %num * 2);",
+    );
+    change(
+        "hud",
+        "backpackText.setValue(%num);",
+        "backpackText.setValue(%num + 7);",
+    );
+    change(
+        "hud",
+        "gui/hud_new_packcloak_armed",
+        "gui/hud_new_packshield_armed",
+    );
+    change(
+        "inventoryhud",
+        "loadFavorite( %favId, 0 );",
+        "loadFavorite( 1, 0 );",
+    );
+    change(
+        "hud",
+        "function clientCmdSetRepairReticle()",
+        r#"function clientCmdSetRepairReticle() { reticleHud.setBitmap("gui/ret_mortor"); }
+        function unusedRepairReticle()"#,
+    );
+    change(
+        "hud",
+        r#"reticleHud.setBitmap("gui/ret_disc");"#,
+        r#"reticleHud.setBitmap("gui/ret_grenade");"#,
+    );
+    change(
+        "deployables",
+        "%item.surfacePt, $InventorySpaceRadius,",
+        "%item.surfacePt, $InventorySpaceRadius / 2,",
+    );
+    change(
+        "deployables",
+        "vectorScale(%yRot, -0.1)",
+        "vectorScale(%yRot,-(1 + 0.5))",
+    );
+    change(
+        "weapons/blaster",
+        "grenadeElasticity = 0.998;",
+        "grenadeElasticity = 0.25;",
+    );
+    change(
+        "weapons/blaster",
+        "grenadeFriction   = 0.0;",
+        "grenadeFriction   = 0.5;",
+    );
+    change(
+        "weapons/blaster",
+        "armingDelayMS     = 500;",
+        "armingDelayMS     = 100;",
+    );
+    change(
+        "projectiles",
+        "damageFactor     = %pct * %pct;",
+        "damageFactor     = %pct;",
+    );
+    change(
+        "projectiles",
+        "%modifier = %data.rifleHeadMultiplier;",
+        "%modifier = %data.rifleHeadMultiplier + 0.2;",
+    );
+    change(
+        "projectiles",
+        "%oldERate - %data.drainEnergy",
+        "%oldERate - 2 * %data.drainEnergy",
+    );
+    change(
+        "projectiles",
+        "%oldERate + %data.drainEnergy",
+        "%oldERate + 2 * %data.drainEnergy",
+    );
+    change(
+        "projectiles",
+        "%this.schedule(32, checkELFStatus",
+        "%this.schedule(16, checkELFStatus",
+    );
+    change(
+        "projectiles",
+        "%damageMultiplier = 3.0;",
+        "%damageMultiplier = 1.5;",
+    );
+    change(
+        "projectiles",
+        "%p.setTarget(%obj.team);",
+        "%p.setTarget(%obj.team + 2);",
+    );
+    change(
+        "projectiles",
+        "%p.setPositionTarget(%obj.getLockedPosition());",
+        r#"%p.setPositionTarget(VectorAdd(%obj.getLockedPosition(),"1 2 3"));"#,
+    );
+    change(
+        "weapons/flashgrenade",
+        "maxWhiteout = 1.2;",
+        "maxWhiteout = 0.75;",
+    );
+    change(
+        "weapons/cameragrenade",
+        "$TeamDeployableMax[DeployedCamera]  = 15;",
+        "$TeamDeployableMax[DeployedCamera]  = 2;",
+    );
+    change(
+        "weapons/cameragrenade",
+        "cameraDefaultFov = 150;",
+        "cameraDefaultFov = 95;",
+    );
+    change(
+        "weapturretcode",
+        r#"%obj.schedule(500, "delete");"#,
+        r#"%obj.schedule(75, "delete");"#,
+    );
+    change(
+        "packs/energypack",
+        "datablock ItemData(EnergyPack)\r\n{",
+        "datablock ItemData(EnergyPack)\r\n{ isInvincible = true;",
+    );
+    change("item", "case 1:", "case 1: %obj.entryCoverage = %coverage;");
+    change(
+        "player",
+        "$DamageHotLava    = 0.0325;",
+        "$DamageHotLava    = 0.02;",
+    );
+    change(
+        "player",
+        r#"%obj.schedule(50, "liquidDamage""#,
+        r#"%obj.schedule(75, "liquidDamage""#,
+    );
+    change("item", "case 2:", "case 2: %obj.delete();");
+    change(
+        "packs/satchelcharge",
+        "if(%type >=4 && %type <= 6)",
+        "if(%type >=5 && %type <= 6)",
+    );
+    change("weapons/mine", "armTime = 2200;", "armTime = 5400;");
+    change(
+        "packs/satchelcharge",
+        "armDelay = 3000;",
+        "armDelay = 1000;",
+    );
+    change(
+        "inventory",
+        r#"schedule( 800, %this, "detonateSatchelCharge""#,
+        r#"schedule( 400, %this, "detonateSatchelCharge""#,
+    );
+    change(
+        "packs/satchelcharge",
+        "maxDamage = 0.6;",
+        "maxDamage = 0.3;",
+    );
+    change("weapons/mine", "maxDamage = 0.2;", "maxDamage = 0.1;");
+    change("player", "%itemChance = 1.0;", "%itemChance = 0.0;");
+    change(
+        "weapturretcode",
+        r#"schedule(1500, %gren, "detonateGrenade""#,
+        r#"schedule(80, %gren, "detonateGrenade""#,
+    );
+    change(
+        "weapons/flaregrenade",
+        "grenade_flare_burn.wav",
+        "missile_projectile.wav",
+    );
+    change(
+        "weapturretcode",
+        r#"%p.schedule(6000, "delete");"#,
+        r#"%p.schedule(80, "delete");"#,
+    );
+    change(
+        "client",
+        r#"alxPlay( "sLockedTone""#,
+        r#"alxPlay( "sSearchingTone""#,
+    );
+    change("weapons/shocklance", "hitEnergy  = 15;", "hitEnergy  = 11;");
+    change("weapons/blaster", "fireEnergy = 4;", "fireEnergy = 2.5;");
+    change("weapons/blaster", "minEnergy = 4;", "minEnergy = 6;");
+    change(
+        "projectiles",
+        "%obj.setEnergyLevel(%energy - %data.fireEnergy);",
+        "%obj.setEnergyLevel(%energy - %data.fireEnergy - 1);",
+    );
+    change(
+        "projectiles",
+        "AIGrenadeThrown(%p);",
+        "AIGrenadeThrown(%p); %obj.decInventory(%data.ammo,1);",
+    );
+    change(
+        "staticshape",
+        "function ShapeBaseData::onDestroyed(%data, %obj, %prevState)",
+        r#"function ShapeBaseData::onDestroyed(%data,%obj,%prevState){%obj.schedule(123,"delete");}
+        function testUnused(%data,%obj,%prevState)"#,
+    );
+    files
+        .get_mut("scripts/power.cs")
+        .unwrap()
+        .extend_from_slice(b"\nfunction hasPower(%n) { return %n > 2; }\n");
+    files
+        .get_mut("scripts/deployables.cs")
+        .unwrap()
+        .extend_from_slice(
+            br#"
+        function PulseSensorDeployableImage::getInitialRotation(%image,%player) {
+            %image.surfacePt = "1 2 3";
+            return Parent::getInitialRotation(%image,%player);
+        }
+    "#,
+        );
+    let settings = Settings::from_scripts(&inv, &files).unwrap();
+    // Exercise the edited projectile initializer and collision callback together.
+    let mut sniper = Combat::new(Default::default(), settings.clone());
+    sniper.queued_loadout = 1;
+    sniper.queued_repair = false;
+    sniper.resupply();
+    sniper.select(Weapon::Rifle);
+    let mut range = crate::collision::World::empty();
+    range.insert(V(-50., -50., 0.), V(50., -50., 0.), V(0., 50., 0.));
+    assert!(sniper.range.place(
+        &range,
+        &sniper.settings.damage,
+        V(0., 10., 10.),
+        UP * -1.,
+        0
+    ));
+    sniper.energy = sniper.settings.tuning.armour.capacity / 2.;
+    for _ in 0..70 {
+        sniper.input(true);
+        sniper.tick(0.008, &range, UP * 2.1, &mut V::default(), V(0., 1., 0.));
+        if sniper.status.events & crate::combat::FIRE != 0 {
+            break;
+        }
+    }
+    let damage = sniper
+        .range
+        .damage_level(&sniper.settings.damage, 0)
+        .unwrap();
+    assert!((damage - 0.4 * 0.5 * 1.5 * 1.12).abs() < 1e-5, "{damage}");
+    // The callback adjusts the live recharge rate once, while its timer drives effects.
+    let mut launcher = Combat::new(Default::default(), settings.clone());
+    launcher.select(Weapon::Missile);
+    launcher.tracking.beacon = Some(V(0., 60., 1.));
+    for _ in 0..70 {
+        launcher.input(false);
+        launcher.tick(0.008, &range, UP, &mut V::default(), V(0., 1., 0.));
+    }
+    // The edited onTargetLocked callback requests the search tone even with a full lock.
+    assert!(launcher.tracking.locked.is_some());
+    assert_eq!(launcher.tracking.audio.mask, 1);
+    launcher.input(true);
+    launcher.tick(0.008, &range, UP, &mut V::default(), V(0., 1., 0.));
+    assert_eq!(
+        launcher.tracking.guidance[0],
+        Some(crate::fire::Lock::Position(V(1., 62., 4.)))
+    );
+    let mut thrower = Combat::new(Default::default(), settings.clone());
+    for _ in 0..110 {
+        thrower.tick(0.008, &range, UP, &mut V::default(), UP);
+    }
+    for down in [true, false] {
+        thrower
+            .grenade_key(down, V::default(), UP, V::default())
+            .unwrap();
+    }
+    for i in 1..=10 {
+        thrower.tick(0.008, &range, UP, &mut V::default(), UP);
+        assert_eq!(
+            thrower.grenades.instances(thrower.water).count(),
+            usize::from(i < 10)
+        );
+        if i == 10 {
+            assert!(thrower.status.health < settings.tuning.armour.health);
+        }
+    }
+    crate::combat::hand::check_concussion(settings.clone(), false);
+    crate::combat::hand::check_flash(settings.clone(), 0.75);
+    crate::combat::hand::check_camera(settings.clone(), 2);
+    crate::combat::hand::check_mine(settings.clone(), true);
+    crate::combat::hand::check_item_liquids(&settings, true);
+    crate::combat::liquid::check_damage(&settings, true);
+    crate::combat::satchel::check_liquids(&settings, true);
+    crate::combat::satchel::check_charge(settings.clone(), 400, 50, 4);
+    // Only this in-memory fixture maps the unavailable loop to an existing clip.
+    assert_ne!(settings.flare_voice, 0);
+    assert!(settings.sounds[settings.flare_voice as usize - 1]
+        .path
+        .ends_with("missile_projectile.wav"));
+    let mut target = Combat::new(Default::default(), settings.clone());
+    assert!(target
+        .range
+        .place(&range, &settings.damage, V(0., 20., 10.), UP * -1., 0));
+    target.tracking.locked = Some(crate::fire::Lock::Object(0));
+    target.throw_target_flare().unwrap();
+    for i in 1..=11 {
+        target.tick(0.008, &range, UP, &mut V::default(), UP);
+        if i == 8 || i == 11 {
+            assert_eq!(target.tracking.flares.position(0).is_some(), i == 8)
+        }
+    }
+    let mut laser = Combat::new(Default::default(), settings.clone());
+    laser.select(Weapon::Targeter);
+    for _ in 0..70 {
+        laser.input(true);
+        laser.tick(0.008, &range, UP, &mut V::default(), UP * -1.);
+    }
+    assert_eq!(laser.designator.beacon.unwrap().0, 3);
+    let mut lance = Combat::new(Default::default(), settings.clone());
+    lance.select(Weapon::Lance);
+    let before = lance.energy;
+    assert!(lance.range.place(
+        &range,
+        &lance.settings.damage,
+        V(0., 0., 6.),
+        V(0., 1., -1.) * std::f32::consts::FRAC_1_SQRT_2,
+        2
+    ));
+    for _ in 0..70 {
+        lance.input(true);
+        lance.tick(
+            0.008,
+            &range,
+            V(0., 12., 1.),
+            &mut V::default(),
+            V(0., -1., 0.),
+        );
+        if lance.energy < before {
+            break;
+        }
+    }
+    assert!((lance.energy - before + 11.).abs() < 0.001);
+    let expected = 0.45 * 1.5 * lance.settings.damage.profiles[2].scale[Weapon::Lance as usize];
+    assert!((lance.range.damage_level(&lance.settings.damage, 0).unwrap() - expected).abs() < 1e-5);
+    let mut projector = Combat::new(Default::default(), settings.clone());
+    projector.select(Weapon::Elf);
+    assert!(projector.range.place(
+        &range,
+        &projector.settings.damage,
+        V(0., 10., 10.),
+        UP * -1.,
+        0
+    ));
+    let original = projector.range.power(0).0.rate;
+    for _ in 0..70 {
+        projector.input(true);
+        projector.tick(0.008, &range, UP, &mut V::default(), V(0., 1., 0.));
+        if projector.elf.target.is_some() {
+            break;
+        }
+    }
+    assert_eq!(projector.elf.target, Some(0));
+    assert_eq!(projector.elf.remaining(), Some(16));
+    assert!((projector.range.power(0).0.rate - original + 2.).abs() < 0.001);
+    projector.input(false);
+    projector.tick(0.008, &range, UP, &mut V::default(), V(0., 1., 0.));
+    assert_eq!(projector.elf.remaining(), None);
+    assert!((projector.range.power(0).0.rate - original).abs() < 0.001);
+    let blaster = &settings.callbacks[Weapon::Blaster as usize];
+    let shot = |energy| {
+        blaster
+            .invoke(crate::fire::Input {
+                origin: V::default(),
+                aim: UP,
+                ammo: 0,
+                seed: 1,
+                time_ms: 0,
+                previous: false,
+                cloaked: false,
+                energy,
+            })
+            .unwrap()
+    };
+    assert!(!blaster.available(0, 5.) && shot(5.).is_none());
+    assert_eq!(shot(6.).unwrap().energy, 2.5);
+    let mut world = crate::collision::World::empty();
+    world.insert(V(-10., -10., 0.), V(10., -10., 0.), V(0., 10., 0.));
+    let mut shooter = Combat::new(Default::default(), settings.clone());
+    shooter.select(Weapon::Blaster);
+    for _ in 0..70 {
+        shooter.input(true);
+        shooter.tick(0.008, &world, UP, &mut V::default(), V(0.6, 0., -0.8));
+        if shooter.status.events & crate::combat::FIRE != 0 {
+            break;
+        }
+    }
+    let reflected = shooter.status.effects[0];
+    assert!(
+        (reflected[4] - 60.).abs() < 0.001 && (reflected[6] - 40.).abs() < 0.001,
+        "{reflected:?}"
+    );
+    assert_eq!(
+        settings.tuning.guns[Weapon::Blaster as usize]
+            .bounce
+            .unwrap()
+            .arming,
+        0.1
+    );
+    let mut killed = Combat::new(Default::default(), settings.clone());
+    killed.damage(10.);
+    assert_eq!(killed.status.respawn, 0.375);
+    assert_eq!(killed.inventory_panel.count, 3);
+    assert_eq!(
+        killed.inventory_panel.rows[..3]
+            .iter()
+            .map(|r| r.icon)
+            .collect::<Vec<_>>(),
+        [29, 31, 32]
+    );
+    assert!(!killed.advance_death(374));
+    assert_eq!(killed.status.respawn, 0.001);
+    assert!(!killed.advance_death(1));
+    assert_eq!(killed.status.respawn, 0.);
+    // Advance the clock beyond the camera callback's strict time comparison.
+    killed.tick(
+        0.008,
+        &crate::collision::World::empty(),
+        V::default(),
+        &mut V::default(),
+        UP,
+    );
+    killed.observer_trigger(0, true).unwrap();
+    assert!(!killed.advance_death(8));
+    killed.observer_trigger(2, true).unwrap();
+    assert!(killed.advance_death(8));
+    assert_eq!(settings.alarm_modes, 3);
+    assert_eq!(settings.purchases.as_ref().unwrap().select(4).unwrap(), 2);
+    let mut victim = Combat::new(Default::default(), settings.clone());
+    victim.cloak = Some(0);
+    victim.in_station = true;
+    victim.damage(0.25);
+    assert_eq!(victim.cloak, Some(0));
+    victim.in_station = false;
+    victim.damage(0.2);
+    assert_eq!(victim.cloak, Some(0));
+    victim.status.health = 0.66;
+    victim.damage(0.25);
+    assert_eq!(victim.cloak, Some(175));
+    let scripts = settings.equipment.as_ref().unwrap();
+    assert_eq!(
+        victim.inventory_panel.rows.map(|r| r.ammo),
+        [7, 0, 5, 3, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(victim.weapon_hud.reticle, Some(9));
+    scripts.display.menu(&mut victim.visibility, true).unwrap();
+    assert!(victim.visibility.visible("weaponshud"));
+    assert!(!victim.visibility.visible("ammohud"));
+    scripts.display.menu(&mut victim.visibility, false).unwrap();
+    assert!(!victim.visibility.visible("weaponshud"));
+    assert!(victim.visibility.visible("ammohud"));
+    let panel = scripts.weapons.panel(&victim.weapon_hud);
+    assert_eq!(panel.textures, [26, 26, 28]);
+    assert_eq!(panel.count, 10);
+    assert_eq!(panel.rows[0].icon, 6);
+    assert_eq!(panel.rows[3].icon, 33);
+    assert_eq!(panel.rows[0].active, 1);
+    assert_eq!(victim.weapon_hud.icon(), Some(6));
+    assert_eq!(victim.weapon_hud.text, (victim.status.ammo + 7).to_string());
+    assert!(victim.carries(crate::combat::Weapon::Chain));
+    assert_eq!(
+        victim
+            .weapon_hud
+            .list()
+            .map(|(slot, _)| slot)
+            .collect::<Vec<_>>(),
+        [3, 4, 7, 1, 0, 5, 6, 10, 8, 9]
+    );
+    victim.ammo[0] = 4;
+    victim.sync_hud_ammo();
+    assert_eq!(victim.weapon_hud.text, "11");
+    victim.ammo[1] = 42;
+    victim.sync_hud_ammo();
+    assert_eq!(victim.weapon_hud.text, "11");
+    victim.sync_weapon_hud(false);
+    assert!(victim.weapon_hud.text.is_empty() && victim.weapon_hud.icon().is_none());
+    assert_eq!(victim.weapon_hud.reticle, None);
+    victim.publish_pack_output(equipment::PackOutput {
+        commands: vec!["setRepairReticle".into()],
+        ..Default::default()
+    });
+    assert_eq!(victim.weapon_hud.reticle, Some(11));
+    victim.sync_weapon_hud(true);
+    assert_eq!(victim.weapon_hud.reticle, Some(9));
+    assert!(scripts.quota_reached(Some(1), 15).unwrap());
+    assert!(!scripts.quota_reached(Some(1), 14).unwrap());
+    assert!(scripts.too_steep(V(0., 1., 0.), 45.).unwrap());
+    assert_eq!(scripts.display(2).unwrap(), 11);
+    assert_eq!(scripts.display(0).unwrap(), 0);
+    for (pack, cost) in [(Pack::Cloak, 4.), (Pack::Jammer, 2.)] {
+        let mut user = Combat::new(Default::default(), settings.clone());
+        user.worn_pack = Some(pack);
+        user.mount_energy_pack();
+        user.toggle_energy_pack();
+        assert!(user.cloak.is_none() && !user.jamming);
+        assert_eq!(
+            crate::PLAYER_PATHS[user.pack_icon as usize],
+            if pack == Pack::Cloak {
+                "textures/gui/hud_new_packshield_armed.png"
+            } else {
+                "textures/gui/hud_new_packsensjam_armed.png"
+            }
+        );
+        let energy = user.energy;
+        user.advance_pack(0.25, None);
+        assert_eq!(user.energy, energy - cost);
+        user.toggle_energy_pack();
+        user.advance_pack(0.25, None);
+        assert_eq!(user.energy, energy - cost);
+    }
+    let mut station = crate::station::Placed {
+        center: V::default(),
+        forward: V(1., 0., 0.),
+        trigger: None,
+        age_ms: 0,
+    };
+    let field = settings.station.as_ref().unwrap().field.as_ref().unwrap();
+    station.advance(field, 1);
+    assert!(station.trigger.is_none());
+    station.advance(field, (field.opening * 1000.).ceil() as u64);
+    let trigger = station.trigger.as_ref().unwrap();
+    assert!(trigger.overlaps(V(-1.8, 0., 0.), 0.));
+    assert!(!trigger.overlaps(V(-0.4, 0., 0.), 0.));
+    let mut world = crate::collision::World::empty();
+    world.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
+    let mut player = Combat::new(Default::default(), settings.clone());
+    player.sensor_charges = 2;
+    let mut preview = equipment::Preview::default();
+    let held = equipment::Scene {
+        deploy: false,
+        world: &world,
+        combat: &player,
+        stations: &[],
+        pos: V::default(),
+        yaw: 0.,
+        pitch: 0.,
+    };
+    assert!(scripts
+        .check(Some(SensorKind::Motion), held, &mut preview, true)
+        .unwrap()
+        .is_none());
+    assert!(!preview.trigger);
+    assert_eq!(preview.remaining(), Some(37));
+    assert_eq!(preview.color, Some([123., 45., 67.]));
+    let release = equipment::Scene {
+        deploy: true,
+        world: &world,
+        combat: &player,
+        stations: &[],
+        pos: V::default(),
+        yaw: 0.,
+        pitch: 0.,
+    };
+    assert_eq!(
+        scripts
+            .check(Some(SensorKind::Motion), release, &mut preview, false)
+            .unwrap()
+            .unwrap()
+            .err(),
+        Some(crate::movement::DeployError::OutOfReach)
+    );
+    assert_eq!(preview.notice.line, "Edited placement.");
+    assert_eq!(
+        preview.notice.sound.as_deref(),
+        Some("fx/misc/diagnostic_beep.wav")
+    );
+    let place = |kind, x| {
+        scripts
+            .place(
+                kind,
+                equipment::Scene {
+                    deploy: true,
+                    world: &world,
+                    combat: &player,
+                    stations: std::slice::from_ref(&station),
+                    pos: V(x, 0., 0.),
+                    yaw: 0.,
+                    pitch: -0.7,
+                },
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        place(None, 9.).err(),
+        Some(crate::movement::DeployError::Obstructed)
+    );
+    assert!(place(None, 11.).unwrap().removed);
+    let mut deletion = scripts.deleted(1, 1).unwrap();
+    assert_eq!(deletion.remaining(), Some(123));
+    assert_eq!(deletion.advance(123).count(), 1);
+    assert_eq!(deletion.remaining(), Some(255 - 123));
+    assert_eq!(
+        place(Some(SensorKind::Pulse), 11.).unwrap().point,
+        V(1., 2., 3.)
+    );
+    let shot = settings.callbacks[Weapon::Mortar as usize]
+        .invoke(crate::fire::Input {
+            origin: V::default(),
+            aim: UP,
+            ammo: 5,
+            seed: 1,
+            time_ms: 0,
+            previous: false,
+            cloaked: false,
+            energy: 0.,
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(shot.ammo, 3);
+    let motion = place(Some(SensorKind::Motion), 11.).unwrap();
+    assert_eq!((motion.charges, motion.removed, motion.axis), (0, true, UP));
+    let mut combat = Combat::new(Default::default(), settings);
+    combat.queued_repair = false;
+    combat.queued_loadout = 14;
+    combat.resupply();
+    assert_eq!(combat.ammo, [3, 0, 3, 0, 3, 0, 0, 0, 0, 0, 0]);
+    assert!(!combat.carries(Weapon::Chain));
+    let shop = combat.settings.purchases.as_ref().unwrap();
+    let client = combat.active_client.as_deref().unwrap();
+    assert_eq!(client.rows[&4].split('\t').next(), Some("EMPTY"));
+    let scout = shop.validate(2, Some(client)).unwrap().unwrap();
+    assert_eq!(scout.rows[&0].split('\t').next(), Some("Scout"));
+    assert_eq!(scout.rows.len(), 7);
+    assert_eq!(client.rows.len(), 8);
+    combat.worn_pack = None;
+    combat.supply(true);
+    assert_eq!(combat.worn_pack, Some(Pack::Inventory));
+    assert!(combat.ammo[0] > 3);
+}
+
+#[derive(Debug)]
+pub(crate) struct MineScripts {
+    pub damage: crate::script::runtime::Program,
+    pub deploy: crate::script::runtime::Program,
+    pub arm: crate::script::runtime::Program,
+    pub check: crate::script::runtime::Program,
+    pub explode: crate::script::runtime::Program,
+    pub destroyed: crate::script::runtime::Program,
+    pub radius: crate::script::runtime::Program,
+    pub params: Vec<(&'static str, f32)>,
+    pub shape: String,
+    pub voices: [u32; 3],
+}
+impl MineScripts {
+    fn read(defs: &Definitions, d: &Data, sounds: &mut Vec<StateSound>) -> Result<Self, String> {
+        use crate::script::runtime::Program;
+        let mut voice = |name| -> Result<u32, String> {
+            sounds.push(StateSound::read(defs, name, 0, Weapon::Grenade)?);
+            Ok(sounds.len() as u32)
+        };
+        let fx = |k| Data(defs, d.symbol(k)?).symbol("soundProfile");
+        Ok(Self {
+            damage: Program::datablock(defs, 7, d.1, "damageObject")?,
+            deploy: Program::objects_with_deferred(
+                defs,
+                "deployMineCheck",
+                &[("Game", 4, "DefaultGame")],
+                &["aideploymine"],
+            )?,
+            arm: Program::load(defs, "armDeployedMine")?,
+            check: Program::load(defs, "mineCheckVicinity")?,
+            explode: Program::load(defs, "explodeMine")?,
+            destroyed: Program::objects_with_deferred(
+                defs,
+                "MineDeployed::onDestroyed",
+                &[],
+                &["radiusexplosion"],
+            )?,
+            radius: crate::combat::radius::load(defs)?,
+            params: [
+                "armTime",
+                "spacing",
+                "maxDepCount",
+                "maxDamage",
+                "proximity",
+                "damageRadius",
+                "indirectDamage",
+                "kickBackStrength",
+                "radiusDamageType",
+            ]
+            .into_iter()
+            .map(|k| Ok((k, d.positive(k)?)))
+            .collect::<Result<_, String>>()?,
+            shape: d.text("shapeFile")?.to_lowercase(),
+            voices: [
+                voice("MineDeploySound")?,
+                voice(fx("explosion")?)?,
+                voice(fx("underwaterExplosion")?)?,
+            ],
         })
     }
 }

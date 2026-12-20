@@ -16,6 +16,13 @@ impl Inventory {
             .trail
             .as_deref()
             .ok_or_else(|| invalid("missing grenade trail"))?;
+        if settings
+            .seeker
+            .as_ref()
+            .is_some_and(|s| s.trails.iter().any(|t| t.texture != trail.texture))
+        {
+            return Err(invalid("incompatible missile particle texture"));
+        }
         let mut model = self.shell_model(trail)?;
         let bursts = settings
             .submerged_grenade
@@ -50,6 +57,14 @@ impl Inventory {
         self.append_shell_texture(&mut model, &bullet.sparks.particles.texture)?;
         for decal in &bullet.decals {
             self.append_shell_texture(&mut model, &decal.texture)?;
+        }
+        if let Some(r) = &settings.seeker {
+            self.append_shell_texture(&mut model, &r.flare.trail.texture)?;
+        }
+        if let Some(item) = &settings.grenade {
+            for burst in &item.bursts {
+                self.append_shell_texture(&mut model, &burst.particles.texture)?;
+            }
         }
         Ok(model)
     }
@@ -88,9 +103,19 @@ impl Inventory {
         {
             return Err(invalid("incompatible player wake textures"));
         }
-        for config in entries.iter().chain([&player.entry]) {
+        for (i, config) in entries.iter().chain([&player.entry]).enumerate() {
+            // The rifle spray shares particleTest with the grenade trail.
+            let spray = if i == crate::combat::Weapon::Rifle as usize {
+                &settings
+                    .trail
+                    .as_ref()
+                    .ok_or_else(|| invalid("missing grenade trail"))?
+                    .texture
+            } else {
+                &entry.droplets.particles.texture
+            };
             if config.texture != entry.texture
-                || config.droplets.particles.texture != entry.droplets.particles.texture
+                || &config.droplets.particles.texture != spray
                 || config
                     .bubbles
                     .as_ref()

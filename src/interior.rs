@@ -207,7 +207,12 @@ impl<'a> Model<'a> {
         })
     }
 
-    fn append(&self, instance: &Instance, mesh: &mut Mesh) -> io::Result<()> {
+    fn append(
+        &self,
+        instance: &Instance,
+        index_in_mission: usize,
+        mesh: &mut Mesh,
+    ) -> io::Result<()> {
         if instance.audio_environment.is_some() || instance.audio_profile.is_some() {
             mesh.rooms.push(Room::read(self, instance)?);
         }
@@ -239,6 +244,14 @@ impl<'a> Model<'a> {
             if layer >= 256 {
                 return Err(invalid("interior texture budget exceeded"));
             }
+            // Integer part is the material layer (also used for collision).
+            // Thirteen fractional bits identify the interior for live alarms.
+            // Both parts are exact in f32 for all 256 material layers.
+            let material = if instance.power_sources != 0 {
+                layer as f32 + index_in_mission as f32 / 8192.
+            } else {
+                layer as f32
+            };
             let uv: [f32; 8] = floats(at(self.texgen, word(&face[9..]))?)?;
             let strip = self
                 .indices
@@ -258,7 +271,7 @@ impl<'a> Model<'a> {
                     x,
                     y,
                     z,
-                    layer as f32,
+                    material,
                     project(0),
                     project(4),
                     lu,
@@ -362,6 +375,7 @@ pub struct Mesh {
     pub power_keys: Vec<[f32; 8]>,
     pub(crate) station_track: Option<crate::shape::station::Track>,
     pub station_lights: Vec<u8>,
+    pub station_power: Vec<[u32; 8]>,
     pub power_duration: f32,
     pub generator_marks: Vec<[f32; 12]>,
     pub power_lights: Vec<[f32; 12]>,
@@ -371,7 +385,10 @@ impl Inventory {
     pub fn interiors(&self, instances: &[Instance]) -> io::Result<Mesh> {
         let mut mesh = Mesh::default();
         let mut models = std::collections::BTreeMap::new();
-        for instance in instances {
+        if instances.len() > 8192 {
+            return Err(invalid("interior alarm index exceeds vertex format"));
+        }
+        for (i, instance) in instances.iter().enumerate() {
             let path = format!("interiors/{}", instance.file);
             let bytes = self
                 .resources
@@ -388,7 +405,7 @@ impl Inventory {
                 .lights
                 .decode(&mut mesh.lightmaps, instance.power_sources != 0)?;
             model
-                .append(instance, &mut mesh)
+                .append(instance, i, &mut mesh)
                 .map_err(|e| invalid(&format!("{path}: {e}")))?;
         }
         for name in &mesh.names {

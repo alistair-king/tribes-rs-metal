@@ -12,10 +12,10 @@ typedef struct {
     simd_float4 options;
 } Frame;
 
-enum { NoPack, AmmoPack, EnergyPack, RepairPack, ShieldPack, CloakingPack, JammerPack, MotionPack, PulsePack, InventoryPack, PackKinds };
+enum { NoPack, AmmoPack, EnergyPack, RepairPack, ShieldPack, CloakingPack, JammerPack, MotionPack, PulsePack, InventoryPack, SatchelPack, PackKinds };
 #import "player.h"
 #import "loadout.h"
-typedef int (*PlayerUpdate)(void *, PlayerFrame *, double, float, float, float, unsigned);
+typedef int (*PlayerUpdate)(void *, PlayerFrame *, double, float, float, float, unsigned, unsigned);
 enum { Jump = 1, Jet = 2, Place = 4, Respawn = 8 };
 
 typedef struct {
@@ -39,7 +39,7 @@ typedef struct {
     uint32_t segments, rows;
     float life, middle, velocity, acceleration, width, height, wrap, curve;
     uint32_t underwater;
-    float padding;
+    unsigned is2D;
     float colors[3][4];
 } Wave;
 _Static_assert(sizeof(Wave)==96, "Wave layout");
@@ -73,6 +73,8 @@ typedef struct {
     size_t markCount;
     const uint8_t *stationLights;
     size_t stationLightCount;
+    const uint32_t *stationPower;
+    size_t stationPowerCount;
     float powerDuration;
     uint32_t alarmModes;
     const unsigned char *holes;
@@ -81,13 +83,18 @@ typedef struct {
     size_t skyLayers;
     ArmourBuffers armour[3];
     const float *weapon;
-    size_t weaponStarts[6];
+    size_t weaponStarts[13];
     float repairParams[8];
     const unsigned char *weaponPixels;
     size_t weaponLayers;
-    uint32_t repairPack[2], sensorModel[3][2];
+    uint32_t repairPack[2], sensorModel[6][2];
     const float *loader;
     size_t loaderCount;
+    const float *missileVertices;
+    size_t missileCount, missileSplit[2];
+    const unsigned char *missilePixels;
+    size_t missileLayers;
+    float missileRelease;
     ShellBuffers shells[2];
     float grenadeLife;
     const float *debrisVertices;
@@ -97,10 +104,13 @@ typedef struct {
     const float *casingVertices;
     size_t casingVertexCount;
     const unsigned char *casingPixels;
-    Tracer tracer;
+    Tracer tracer[6];
     const unsigned char *tracerPixels;
-    Wave wavesByMedium[2];
+    Wave wavesByMedium[3];
     float startEye[3], startYaw;
+    const CounterFont *font;
+    const unsigned char *atlas;
+    size_t atlasLen;
     const Asset *assets;
     size_t assetCount, ambientCount, emitterCount;
     float waterEffect;
@@ -128,10 +138,10 @@ typedef struct {
     id<MTLBuffer> armourVertices[3], armourPoses[3];
     id<MTLTexture> armourTextures[3];
     NSUInteger armourCounts[3], bodyCounts[3];
-    uint32_t repairPack[2], sensorModel[3][2];
+    uint32_t repairPack[2], sensorModel[6][2];
     simd_float4 armourClips[3], runClips[3];
     BOOL showHitboxes;
-    id<MTLBuffer> buildings, holes, powerKeys, powerLights, marks;
+    id<MTLBuffer> buildings, holes, powerKeys, powerLights, marks, stationPower;
     id<MTLRenderPipelineState> powerPipeline, markPipeline, stationPipeline;
     NSUInteger powerLightCount, markCount;
     NSData *stationLights;
@@ -159,6 +169,7 @@ typedef struct {
     Frame frame;
     simd_float3 eye, startEye;
     float yaw, pitch, startYaw;
+    simd_float2 cameraLook;
     double previous;
     MapLabel *fpsLabel, *playerLabel;
     PlayerOverlay *overlay;
@@ -169,14 +180,18 @@ typedef struct {
     NSTimeInterval captureStarted;
     BOOL waitingForRelativeMotion;
     id<MTLBuffer> launcher, loader, grenadeMesh[2], grenadeSpin[2];
-    id<MTLTexture> grenadeTiles[2];
+    id<MTLTexture> grenadeTiles[2], missileTiles;
+    id<MTLBuffer> missileMesh;
+    id<MTLRenderPipelineState> missilePipeline;
+    size_t missileStarts[4];
+    float missileRelease;
     id<MTLRenderPipelineState> grenadePipeline, smokePipeline, wavePipeline, crescentPipeline, bubblePipeline, dropletPipeline, splashPipeline, grenadeBurstPipeline, decalPipeline;
-    Wave wavesByMedium[2];
+    Wave wavesByMedium[3];
     unsigned grenadeCount[2], spinKeys[2];
     float spinDuration[2], grenadeLife;
-    size_t weaponStarts[6];
+    size_t weaponStarts[13];
     float repairParams[8];
-    Tracer tracer;
+    Tracer tracer[6];
     id<MTLBuffer> debrisMesh;
     id<MTLTexture> debrisTiles;
     size_t debrisVertexCount, debrisPieces;
@@ -238,6 +253,7 @@ typedef struct {
     overlay.wantsLayer = YES;
     overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     overlay.hidden = YES;
+    [overlay loadCounter:mesh->font atlas:[NSData dataWithBytes:mesh->atlas length:mesh->atlasLen]];
     [overlay loadAssets:mesh->assets count:mesh->assetCount ambience:mesh->ambientCount sources:mesh->emitterCount generators:mesh->generatorCount effect:mesh->waterEffect indoors:mesh->indoorAudio];
     [self addSubview:overlay];
     menu=[[LoadoutPanel alloc] initWithFrame:self.bounds];
@@ -265,6 +281,10 @@ typedef struct {
     structureCount = mesh->structures;
     if (mesh->generatorCount > 8) return NO;
     stationLights = [NSData dataWithBytes:mesh->stationLights length:mesh->stationLightCount];
+    if (mesh->stationPowerCount) {
+        stationPower = [self.device newBufferWithBytes:mesh->stationPower length:mesh->stationPowerCount*8*sizeof(uint32_t) options:MTLResourceStorageModeShared];
+        if (!stationPower) return NO;
+    }
     generatorCount = mesh->generatorCount;
     if (generatorCount) {
         powerDuration = mesh->powerDuration;
@@ -284,7 +304,7 @@ typedef struct {
     holes = [self.device newBufferWithBytes:mesh->holes length:65536 options:MTLResourceStorageModeShared];
     memcpy(repairParams,mesh->repairParams,sizeof(repairParams));
     memcpy(weaponStarts, mesh->weaponStarts, sizeof(weaponStarts));
-    launcher = [self.device newBufferWithBytes:mesh->weapon length:weaponStarts[5]*12*sizeof(float) options:MTLResourceStorageModeShared];
+    launcher = [self.device newBufferWithBytes:mesh->weapon length:weaponStarts[12]*12*sizeof(float) options:MTLResourceStorageModeShared];
     loader=[self.device newBufferWithBytes:mesh->loader length:mesh->loaderCount*8*sizeof(float) options:MTLResourceStorageModeShared];
     debrisVertexCount=mesh->debrisVertexCount;
     debrisPieces=mesh->debrisPieces;
@@ -296,13 +316,20 @@ typedef struct {
     casingMesh=[self.device newBufferWithBytes:mesh->casingVertices length:casingVertexCount*12*sizeof(float) options:MTLResourceStorageModeShared];
     casingTiles=[self textureArray:mesh->casingPixels layers:1 edge:256];
     if (!casingMesh || !casingTiles) return NO;
-    tracer=mesh->tracer;
-    tracerTiles=[self textureArray:mesh->tracerPixels layers:2 edge:256];
+    memcpy(tracer,mesh->tracer,sizeof(tracer));
+    tracerTiles=[self textureArray:mesh->tracerPixels layers:13 edge:256];
     if (!tracerTiles) return NO;
     memcpy(sensorModel,mesh->sensorModel,sizeof(sensorModel));
     memcpy(repairPack,mesh->repairPack,sizeof(repairPack));
     weaponTiles = [self textureArray:mesh->weaponPixels layers:mesh->weaponLayers edge:256];
     if (!launcher || !loader || !weaponTiles) return NO;
+    missileMesh=[self.device newBufferWithBytes:mesh->missileVertices length:mesh->missileCount*12*sizeof(float) options:MTLResourceStorageModeShared];
+    missileTiles=[self textureArray:mesh->missilePixels layers:mesh->missileLayers edge:256];
+    if (!missileMesh || !missileTiles) return NO;
+    missileStarts[1]=mesh->missileSplit[0];
+    missileStarts[2]=mesh->missileSplit[1];
+    missileStarts[3]=mesh->missileCount;
+    missileRelease=mesh->missileRelease;
     grenadeLife=mesh->grenadeLife;
     memcpy(wavesByMedium,mesh->wavesByMedium,sizeof(wavesByMedium));
     for (int k=0;k<2;k++) {
@@ -344,7 +371,7 @@ typedef struct {
     packModel[RepairPack]=repairPack;
     for (unsigned kind=1;kind<PackKinds;kind++) {
         if (!packModel[kind]) continue;
-        NSUInteger dropStart=armourCounts[0]+weaponStarts[5]+packModel[kind][0];
+        NSUInteger dropStart=armourCounts[0]+weaponStarts[12]+packModel[kind][0];
         NSUInteger dropCount=packModel[kind][1];
         if (!dropCount || dropStart+dropCount>mesh->armour[0].count) return NO;
         simd_float3 lo=simd_make_float3(INFINITY,INFINITY,INFINITY), hi=-lo;
@@ -360,6 +387,7 @@ typedef struct {
     [blit generateMipmapsForTexture:casingTiles];
     [blit generateMipmapsForTexture:tracerTiles];
     [blit generateMipmapsForTexture:weaponTiles];
+    [blit generateMipmapsForTexture:missileTiles];
     for (int k=0;k<2;k++) [blit generateMipmapsForTexture:grenadeTiles[k]];
     [blit generateMipmapsForTexture:skyTiles];
     rainCount=mesh->rainCount;
@@ -393,6 +421,9 @@ typedef struct {
     p.fragmentFunction = [lib newFunctionWithName:@"buildingFragment"];
     buildingPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
     if (!buildingPipeline) { NSLog(@"Building pipeline failed %@", error); return NO; }
+    p.vertexFunction = [lib newFunctionWithName:@"missileVertex"];
+    missilePipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!missilePipeline) { NSLog(@"Missile pipeline failed %@",error); return NO; }
     p.vertexFunction = [lib newFunctionWithName:@"grenadeVertex"];
     grenadePipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
     if (!grenadePipeline) { NSLog(@"Grenade pipeline failed %@",error); return NO; }
@@ -468,7 +499,7 @@ typedef struct {
     if (!repairPipeline) { NSLog(@"Repair pipeline failed %@",error); return NO; }
     p.vertexFunction=[lib newFunctionWithName:@"tracerVertex"];
     p.fragmentFunction=[lib newFunctionWithName:@"tracerFragment"];
-    p.colorAttachments[0].destinationRGBBlendFactor=tracer.alpha ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorOne;
+    p.colorAttachments[0].destinationRGBBlendFactor=tracer[0].alpha ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorOne;
     tracerPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
     if (!tracerPipeline) { NSLog(@"Tracer pipeline failed %@",error); return NO; }
     p.colorAttachments[0].destinationRGBBlendFactor=MTLBlendFactorOne;
@@ -637,10 +668,17 @@ typedef struct {
     fast = NO;
 }
 - (void)advancePlayer:(double)seconds action:(unsigned)buttons {
-    PlayerFrame state = { .eye = {eye.x, eye.y, eye.z} };
+    [self advancePlayer:seconds action:buttons weaponKey:0];
+}
+- (void)advancePlayer:(double)seconds action:(unsigned)buttons weaponKey:(unsigned)key {
+    PlayerFrame state = { .eye = {eye.x, eye.y, eye.z}, .weaponKey=key };
     float forward = [keys containsObject:@"w"] - [keys containsObject:@"s"];
     float right = [keys containsObject:@"d"] - [keys containsObject:@"a"];
     state.pitch = pitch;
+    state.look[0]=cameraLook.x;
+    state.look[1]=cameraLook.y;
+    cameraLook=(simd_float2){0,0};
+    state.packDown = [keys containsObject:@"5"];
     buttons |= (power.x & 255u) << 16; // Manual generator outage preview.
     if (thirdPerson) buttons |= 16384;
     if (firing || queuedFire) buttons |= 16;
@@ -648,7 +686,9 @@ typedef struct {
     if (queuedJump || [keys containsObject:@" "]) buttons |= Jump;
     if (menu.hidden && (fast || mouseJet)) buttons |= Jet;
     queuedJump = NO;
-    if (!updatePlayer(simulation, &state, seconds, yaw, forward, right, buttons)) {
+    int result=updatePlayer(simulation, &state, seconds, yaw, forward, right, buttons, !menu.hidden);
+    if (result==2) menu.hidden=YES; // CloseHud for inventoryScreen
+    if (!result) {
         if (buttons & (3u<<7)) {
             playerLabel.stringValue = player.placed>=12 ? @"  Target limit reached    X clear  " :
                 @"  Aim at clear, level ground 3–180 m away  ";
@@ -680,18 +720,27 @@ typedef struct {
         equippedAt = CACurrentMediaTime();
     }
     double now = CACurrentMediaTime();
-    if (state.deployError) {
-        playerLabel.stringValue=[NSString stringWithFormat:@"  %s  ",state.deployError];
+    if (state.hudLine[0]) {
+        playerLabel.stringValue=[NSString stringWithFormat:@"  %s  ",state.hudLine];
         lastHUD=now+1;
+        return;
+    }
+    if (state.remote) {
+        if (now-lastHUD>=0.1 || key==17) {
+            playerLabel.stringValue=[NSString stringWithFormat:@"  Camera %u    C switch    Esc return  ",state.remote];
+            lastHUD=now;
+        }
         return;
     }
     if (now-lastHUD >= 0.08 || (buttons & (31u<<7))) {
         NSString *mode = state.jetting ? @"JET" : !state.grounded ? @"AIR" :
                          (buttons & Jump) ? @"SKI" : @"GROUND";
-        NSString *detail = @"Tab view    Return loadouts    1–4 weapons    5 repair    Ctrl-R throw    T/Y/U targets";
+        NSString *detail = @"Tab view    Return loadouts    1–4 weapons    5 pack    6 plasma    7 blaster    8 laser    9 ELF    0 lance    K missiles    L designate    Ctrl-R throw    T/Y/U targets";
         if (state.activeLoadout || state.wornPack!=RepairPack) {
             const LoadoutInfo *kit=&menu.items[state.activeLoadout];
-            NSString *pack=state.wornPack==EnergyPack ? @"    Energy Pack    Ctrl-R throw" :
+            NSString *pack=state.satchelLinked ? @"    Satchel deployed    5 detonate when armed" :
+                state.wornPack==EnergyPack ? @"    Energy Pack    Ctrl-R throw" :
+                state.wornPack==SatchelPack ? @"    Satchel charge    5 deploy" :
                 state.wornPack==AmmoPack ? @"    Ammunition Pack    Ctrl-R throw" :
                 (state.wornPack==MotionPack || state.wornPack==PulsePack || state.wornPack==InventoryPack) ? @"    Ctrl-R throw" :
                 state.wornPack==JammerPack ? (state.jamming ? @"    Jamming    5 disable" : @"    5 jam    Ctrl-R throw") :
@@ -712,6 +761,14 @@ typedef struct {
             NSString *motion = @[@"Still",@"Walk",@"Run"][state.targetMode];
             detail = [NSString stringWithFormat:@"%@%u/%u    M %@    J fire %@    Ctrl-J %@    H boxes    X clear",hit,state.targetCount,state.placed,motion,state.returnFire ? @"ON" : @"off",state.motionSensors ? (state.deployedNetwork ? @"Network" : @"Motion sensor") : @"Sight"];
         }
+        if (state.weapon==10) {
+            NSString *lock=(state.missileStatus&4)?@"LOCKED":(state.missileStatus&2)?@"Tracking":@"Searching";
+            detail=[NSString stringWithFormat:@"Missile    %@    N  Practice jet heat %@    Ctrl-N  Flare",lock,(state.missileStatus&1)?@"ON":@"OFF"];
+        }
+        if (state.targetRange>=0)
+            detail=[NSString stringWithFormat:@"Laser designation    %.1f m",state.targetRange];
+        if (state.elfEnergy>=0)
+            detail=[NSString stringWithFormat:@"ELF    Target energy %.0f%%",100*state.elfEnergy];
         if (state.generator[0]>0) {
             unsigned bit=1u<<((unsigned)state.generator[0]-1);
             detail = (state.destroyedGenerators & bit) ?
@@ -726,7 +783,9 @@ typedef struct {
             detail=[NSString stringWithFormat:@"%@ %@    Integrity %.0f%%",sensor,condition,100*state.sensorStatus[1]];
         }
         if (state.weapon==4 && (state.repairTarget || !state.sensorStatus[0])) {
-            detail = state.repairTarget>=9 ?
+            detail = state.repairTarget==11 ?
+                [NSString stringWithFormat:@"Repairing armour    %.0f%%    %.1f m",100*state.repairFraction,state.repairDistance] :
+                state.repairTarget>=9 ?
                 [NSString stringWithFormat:@"Repairing %@ sensor    %.0f%%    %.1f m",
                     state.repairTarget==9 ? @"motion" : @"pulse",100*state.repairFraction,state.repairDistance] :
                 state.repairTarget>0 ?
@@ -773,6 +832,16 @@ typedef struct {
 }
 - (void)keyDown:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if (playing && menu.hidden && ([key isEqualToString:@"c"] || (player.remote && event.keyCode==53))) {
+        if (event.isARepeat || [keys containsObject:@"g"] || [keys containsObject:@"5"]) return;
+        [keys removeAllObjects];
+        firing=queuedFire=mouseJet=queuedJump=NO;
+        cameraLook=(simd_float2){0,0};
+        lastHUD=0;
+        [self advancePlayer:0 action:0 weaponKey:event.keyCode==53 ? 18 : 17];
+        return;
+    }
+    if (playing && player.remote) return;
     if (playing && menu.hidden && event.keyCode==48) {
         if (!event.isARepeat) thirdPerson=!thirdPerson;
         return;
@@ -807,7 +876,7 @@ typedef struct {
         menu.needsDisplay=YES;
         return;
     }
-    if (event.keyCode == 53) [self.window performClose:nil];
+    if (event.keyCode == 53 && !event.isARepeat) [self.window performClose:nil];
     else if ([key isEqualToString:@"p"]) {
         if (event.isARepeat) return;
         mouseJet = queuedJump = NO;
@@ -823,10 +892,13 @@ typedef struct {
         }
     }
     else if (playing && [key isEqualToString:@"5"]) {
-        if (!event.isARepeat) [self advancePlayer:0 action:8192];
+        if (!event.isARepeat) {
+            [keys addObject:key];
+            [self advancePlayer:0 action:8192];
+        }
     }
-    else if (playing && [@[@"1",@"2",@"3",@"4"] containsObject:key]) {
-        if (!event.isARepeat) [self advancePlayer:0 action:(key.intValue==4 ? 4096 : (unsigned)key.intValue<<5)];
+    else if (playing && [@[@"1",@"2",@"3",@"4",@"6",@"7",@"8",@"9",@"0"] containsObject:key]) {
+        if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:(key.intValue ?: 10)];
     }
     else if (playing && [@[@"t",@"y",@"u",@"x"] containsObject:key]) {
         if (!event.isARepeat) {
@@ -854,8 +926,17 @@ typedef struct {
         if (!event.isARepeat) queuedJump = YES;
         [keys addObject:key];
     }
+    else if (playing && event.keyCode==45) { // N, Ctrl-N
+        if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:((event.modifierFlags & NSEventModifierFlagControl)?14:13)];
+    }
+    else if (playing && [key isEqualToString:@"k"]) {
+        if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:12];
+    }
     else if ([key isEqualToString:@"l"]) {
-        if (!event.isARepeat) showLabels = !showLabels;
+        if (!event.isARepeat) {
+            if (playing) [self advancePlayer:0 action:0 weaponKey:11];
+            else showLabels = !showLabels;
+        }
     }
     else if ([key isEqualToString:@"o"]) {
         if (!event.isARepeat) [self togglePower];
@@ -863,11 +944,23 @@ typedef struct {
     else if ([key isEqualToString:@"i"]) {
         if (!event.isARepeat) hideLightmaps = !hideLightmaps;
     }
+    else if (playing && [key isEqualToString:@"b"]) {
+        if (!event.isARepeat) {
+            [keys addObject:key];
+            [self advancePlayer:0 action:0 weaponKey:19];
+        }
+    }
     else if ([key isEqualToString:@"b"]) {
         if (!event.isARepeat) hideBuildings = !hideBuildings;
     }
     else if ([key isEqualToString:@"v"]) {
         if (!event.isARepeat) hidePlants = !hidePlants;
+    }
+    else if (playing && [key isEqualToString:@"g"]) {
+        if (!event.isARepeat) {
+            [keys addObject:key];
+            [self advancePlayer:0 action:0 weaponKey:15];
+        }
     }
     else if ([key isEqualToString:@"g"]) {
         if (!event.isARepeat) overview = !overview;
@@ -879,7 +972,13 @@ typedef struct {
 }
 - (void)keyUp:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    BOOL releaseMine=playing && [key isEqualToString:@"b"] && [keys containsObject:key];
+    BOOL releaseGrenade=playing && [key isEqualToString:@"g"] && [keys containsObject:key];
+    BOOL releasePack=playing && [key isEqualToString:@"5"] && [keys containsObject:key];
     if (key) [keys removeObject:key];
+    if (releaseMine) [self advancePlayer:0 action:0 weaponKey:20];
+    if (releaseGrenade) [self advancePlayer:0 action:0 weaponKey:16];
+    if (releasePack) [self advancePlayer:0 action:8192];
 }
 - (void)flagsChanged:(NSEvent *)event {
     fast = (event.modifierFlags & NSEventModifierFlagShift) != 0;
@@ -888,10 +987,10 @@ typedef struct {
     if (playing && captured) [self mouseDragged:event];
 }
 - (void)mouseDown:(NSEvent *)event {
-    if (playing && menu.hidden) firing = queuedFire = YES;
+    if (playing && menu.hidden && !player.remote) firing = queuedFire = YES;
 }
 - (void)mouseUp:(NSEvent *)event { firing = NO; }
-- (void)rightMouseDown:(NSEvent *)event { mouseJet = playing && menu.hidden; }
+- (void)rightMouseDown:(NSEvent *)event { mouseJet = playing && menu.hidden && !player.remote; }
 - (void)rightMouseUp:(NSEvent *)event { mouseJet = NO; }
 - (void)rightMouseDragged:(NSEvent *)event {
     if (playing) [self mouseDragged:event];
@@ -907,6 +1006,10 @@ typedef struct {
         return;
     }
     if (!menu.hidden) return;
+    if (playing && player.remote) {
+        cameraLook+=(simd_float2){dx*0.005f,-dy*0.005f};
+        return;
+    }
     yaw += dx * 0.005;
     pitch = fminf(1.54,fmaxf(-1.54,pitch-dy*0.005));
 }
@@ -937,6 +1040,7 @@ typedef struct {
     [NSLayoutConstraint activateConstraints:@[
         [playerLabel.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-18],
         [playerLabel.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [playerLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-190],
         [fpsLabel.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
         [fpsLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
         [fpsLabel.widthAnchor constraintGreaterThanOrEqualToConstant:88]
@@ -995,12 +1099,21 @@ typedef struct {
         }
         [enc setVertexBuffer:powerKeys ?: buildings offset:0 atIndex:4];
         [enc setVertexBytes:origins length:sizeof(origins) atIndex:5];
-        unsigned blink = 0;
+        // Player mode follows live setPoweredState notifications. Before
+        // simulation starts the free camera can still preview any outage.
+        uint32_t liveWords = playing ? player.stationLightWords : 0;
+        uint32_t alarmWords = playing ? player.alarmWords : 0;
+        simd_uint4 blink = {0, (uint32_t)(stationPower.length / (8 * sizeof(uint32_t))), liveWords, alarmWords};
         if (stationLights.length) {
             NSUInteger index=(NSUInteger)(camera.options.x*30.0f)%stationLights.length;
-            blink=((const uint8_t *)stationLights.bytes)[index];
+            blink.x=((const uint8_t *)stationLights.bytes)[index];
         }
         [enc setVertexBytes:&blink length:sizeof(blink) atIndex:6];
+        if (liveWords)
+            [enc setVertexBytes:player.stationLights length:liveWords*sizeof(uint32_t) atIndex:8];
+        else
+            [enc setVertexBuffer:stationPower ?: buildings offset:0 atIndex:8];
+        [enc setVertexBytes:player.interiorAlarms length:MAX(1u,alarmWords)*sizeof(uint32_t) atIndex:9];
         float idle[5][4]={0};
         [enc setVertexBytes:playing ? player.stationPose : idle length:sizeof(idle) atIndex:7];
         unsigned baked = !hideLightmaps;
@@ -1037,29 +1150,32 @@ typedef struct {
             [enc setDepthStencilState:depth];
         }
     }
-    if (playing && (player.droppedCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
+    if (playing && (player.droppedCount || player.satchel[3] || player.mineCount || player.cameraCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
         [enc setRenderPipelineState:dropPipeline];
         [enc setVertexBuffer:loader offset:0 atIndex:4];
         [enc setVertexBuffer:armourVertices[0] offset:0 atIndex:0];
         [enc setFragmentTexture:armourTextures[0] atIndex:0];
         [enc setFragmentTexture:weaponTiles atIndex:1];
-        for (unsigned k=0; k<3; ++k) {
-            unsigned count=player.sensorCount[k];
+        for (unsigned k=0; k<6; ++k) {
+            unsigned count=k==5 ? (unsigned)player.satchel[3] : k==4 ? player.mineCount : k==3 ? player.cameraCount : player.sensorCount[k];
             if (!count) continue;
-            simd_float4 pivot={0,0,0,k==2 ? 2.f : 1.f};
-            [enc setVertexBytes:player.sensors[k] length:count*sizeof(player.sensors[k][0]) atIndex:2];
+            simd_float4 pivot={0,0,0,(k==2 || k==5) ? 2.f : 1.f};
+            [enc setVertexBytes:(k==5 ? &player.satchel : k==4 ? player.mines : k==3 ? player.cameras : player.sensors[k]) length:count*sizeof(player.sensors[k][0]) atIndex:2];
             [enc setVertexBytes:&pivot length:sizeof(pivot) atIndex:3];
-            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:armourCounts[0]+weaponStarts[5]+sensorModel[k][0]
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:armourCounts[0]+weaponStarts[12]+sensorModel[k][0]
                 vertexCount:sensorModel[k][1] instanceCount:count];
         }
         for (unsigned i=0; i<player.droppedCount; ++i) {
             unsigned kind=player.dropKind[i];
             if (!packModel[kind]) continue;
             const uint32_t *pack=packModel[kind];
-            [enc setVertexBytes:player.drops[i] length:sizeof(player.drops[i]) atIndex:2];
+            simd_float4 pose[2];
+            memcpy(pose,player.drops[i],sizeof(pose[0]));
+            pose[1]=(simd_float4){cosf(player.dropYaw[i]),sinf(player.dropYaw[i]),0,0};
+            [enc setVertexBytes:pose length:sizeof(pose) atIndex:2];
             [enc setVertexBytes:&dropPivot[kind] length:sizeof(dropPivot[kind]) atIndex:3];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                vertexStart:armourCounts[0]+weaponStarts[5]+pack[0] vertexCount:pack[1]];
+                vertexStart:armourCounts[0]+weaponStarts[12]+pack[0] vertexCount:pack[1]];
         }
     }
     unsigned targets = showHitboxes ? 0 : player.targetCount;
@@ -1104,9 +1220,9 @@ typedef struct {
                 const uint32_t *pack=packModel[player.wornPack];
                 if (!pack && !player.activeRepair && !kit->packKind) pack=kit->pack;
                 if (pack && pack[1]) [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                    vertexStart:6+armourCounts[k]+weaponStarts[5]+pack[0] vertexCount:pack[1]];
+                    vertexStart:6+armourCounts[k]+weaponStarts[12]+pack[0] vertexCount:pack[1]];
             } else {
-                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:armourCounts[k]+6];
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:((player.disarmed & (1u<<i)) ? bodyCounts[k] : armourCounts[k])+6];
             }
         }
     }
@@ -1173,15 +1289,20 @@ typedef struct {
     Wave wave=wavesByMedium[underwater ? 1 : 0];
     float effects[40+12+1][8];
     simd_float4 live[2][32], waves[8];
-    float segments[32][8];
+    float segments[35][8];
     unsigned segmentCount=0;
     unsigned waveCount=0;
-    unsigned count=0, shells[2]={0};
+    unsigned count=0, shells[2]={0}, missiles[3]={0};
+    float flights[3][32][8];
+    for (unsigned i=0;i<player.handCount;i++) {
+        if ((player.handItems[i][3]>0)!=underwater) continue;
+        memcpy(flights[2][missiles[2]++], player.handItems[i], sizeof(flights[0][0]));
+    }
     for (int i=0;i<40;i++) {
         const float *shot=player.effects[i];
         if (i<32 && player.tracers[i][3]>0)
             memcpy(segments[segmentCount++],player.tracers[i],sizeof(segments[0]));
-        if (i<32 && shot[7]==1) continue;
+        if (i<32 && (shot[7]==1 || shot[7]==5)) continue;
         // Both grenade explosions consist entirely of particle emitters.
         if (i>=32 && shot[7]==2) continue;
         BOOL wetImpact=i>=32 && shot[7]==3 && shot[3]<0 && shot[5]>0;
@@ -1191,7 +1312,10 @@ typedef struct {
             shot[0]>=water.x && shot[0]<=water.x+frame.environment.extent.x &&
             shot[1]>=water.y && shot[1]<=water.y+frame.environment.extent.y;
         if ((wetImpact || submerged)!=underwater) continue;
-        if (i<32 && shot[3]>0 && (shot[7]==2 || shot[7]==3)) {
+        if (i<32 && shot[3]>0 && shot[7]==9) {
+            unsigned phase=shot[3]<=missileRelease;
+            memcpy(flights[phase][missiles[phase]++],shot,sizeof(flights[0][0]));
+        } else if (i<32 && shot[3]>0 && (shot[7]==2 || shot[7]==3)) {
             unsigned k=(unsigned)shot[7]-2;
             live[k][shells[k]++]=(simd_float4){shot[0],shot[1],shot[2],(grenadeLife-shot[3])/spinDuration[k]};
         } else if (shot[3]!=0) {
@@ -1200,12 +1324,23 @@ typedef struct {
                 if (age>=0 && age<wave.life)
                     waves[waveCount++]=(simd_float4){shot[0],shot[1],shot[2],age};
             }
-            memcpy(effects[count++],shot,sizeof(effects[0]));
+            memcpy(effects[count],shot,sizeof(effects[0]));
+            // Effect IDs four and five are reserved for muzzle flashes.
+            if (shot[7]==9) effects[count][7]=10;
+            if (shot[7]==4 || shot[7]==5) effects[count][7]=shot[7]+4;
+            count++;
         }
     }
     [enc setDepthStencilState:depth];
-    for (int k=0;k<2;k++) {
-        if (!shells[k]) continue;
+    for (int k=0;k<3;k++) {
+        if (missiles[k]) {
+            [enc setRenderPipelineState:missilePipeline];
+            [enc setFragmentTexture:missileTiles atIndex:0];
+            [enc setVertexBuffer:missileMesh offset:0 atIndex:0];
+            [enc setVertexBytes:flights[k] length:missiles[k]*sizeof(flights[0][0]) atIndex:2];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:missileStarts[k] vertexCount:missileStarts[k+1]-missileStarts[k] instanceCount:missiles[k]];
+        }
+        if (k>=2 || !shells[k]) continue;
         [enc setFragmentTexture:grenadeTiles[k] atIndex:0];
         [enc setRenderPipelineState:grenadePipeline];
         [enc setVertexBuffer:grenadeMesh[k] offset:0 atIndex:0];
@@ -1248,8 +1383,16 @@ typedef struct {
         [enc setFragmentBytes:&wet length:sizeof(wet) atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:particles+1];
     }
+    if (player.tracers[32][3]>0)
+        memcpy(segments[segmentCount++],player.tracers[32],sizeof(segments[0]));
+    if (player.tracers[33][3]>0)
+        memcpy(segments[segmentCount++],player.tracers[33],sizeof(segments[0]));
+    if (player.tracers[34][3]>0)
+        memcpy(segments[segmentCount++],player.tracers[34],sizeof(segments[0]));
     if (segmentCount) {
-        tracer.viewportHeight=(float)self.drawableSize.height;
+        for (NSUInteger i=0;i<sizeof(tracer)/sizeof(tracer[0]);++i)
+            tracer[i].viewportHeight=(float)self.drawableSize.height;
+        tracer[5].renderCross=player.targetRange>=0;
         unsigned wet=underwater ? 1 : 0;
         [enc setRenderPipelineState:tracerPipeline];
         [enc setVertexBytes:segments length:segmentCount*sizeof(segments[0]) atIndex:2];
@@ -1258,10 +1401,16 @@ typedef struct {
         [enc setFragmentTexture:tracerTiles atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:12 instanceCount:segmentCount];
     }
-    if (waveCount) {
+    for (int pass=0;pass<2;pass++) {
+        if (pass) {
+            wave=wavesByMedium[2];
+            waveCount=player.concussionCount;
+            wave.underwater=underwater;
+        }
+        if (!waveCount) continue;
         [enc setRenderPipelineState:wavePipeline];
         [enc setVertexBuffer:samples offset:0 atIndex:0];
-        [enc setVertexBytes:waves length:waveCount*sizeof(simd_float4) atIndex:2];
+        [enc setVertexBytes:(pass ? (const void *)player.concussionWaves : (const void *)waves) length:waveCount*sizeof(simd_float4) atIndex:2];
         [enc setVertexBytes:&wave length:sizeof(wave) atIndex:3];
         [enc setVertexBuffer:holes offset:0 atIndex:4];
         [enc setFragmentBuffer:holes offset:0 atIndex:0];
@@ -1286,15 +1435,20 @@ typedef struct {
         {bubblePipeline,1,5,YES}, {dropletPipeline,1,6,NO}, // water entry per weapon
         {splashPipeline,1,7,NO}, {smokePipeline,0,1,NO}
     };
+    const struct Batch missileTrails[]={{smokePipeline,0,1,NO},{grenadeBurstPipeline,0,1,NO},{smokePipeline,0,1,NO},{grenadeBurstPipeline,0,13,NO},
+        {smokePipeline,0,14,NO},{grenadeBurstPipeline,0,15,NO},
+        {smokePipeline,0,16,YES},{grenadeBurstPipeline,0,17,YES},{bubblePipeline,0,18,YES},
+        {grenadeBurstPipeline,0,19,NO},{grenadeBurstPipeline,0,20,NO}};
+    const struct Batch rifleSpray={dropletPipeline,0,1,NO};
     for (unsigned k=0;k<sizeof(player.smoke)/sizeof(player.smoke[0]);k++) {
         if (!player.smokeCount[k]) continue;
-        const struct Batch *batch=&batches[k<20 ? k : 20+(k-20)%4];
+        const struct Batch *batch=k>=52 ? &missileTrails[k-52] : k==20+6*4+1 ? &rifleSpray : &batches[k<20 ? k : 20+(k-20)%4];
         if (batch->submerged!=underwater) continue;
         [enc setFragmentTexture:grenadeTiles[batch->shell] atIndex:0];
         [enc setRenderPipelineState:batch->pipeline];
         [enc setFragmentBytes:&batch->layer length:sizeof(batch->layer) atIndex:2];
         // Player spray originates at our feet and needs a closer fade than weapon smoke.
-        float fadeScale=k>=36 ? 0.25f : 1.f;
+        float fadeScale=k>=48 && k<52 ? 0.25f : 1.f;
         [enc setVertexBytes:&fadeScale length:sizeof(fadeScale) atIndex:3];
         NSUInteger vertices=batch->pipeline==splashPipeline ? 6*(NSUInteger)player.smoke[k][10] : 6;
         // Copy in batches smaller than Metal's 4K inline data limit.
@@ -1319,7 +1473,7 @@ typedef struct {
         [enc setVertexBytes:effects length:count*sizeof(effects[0]) atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count];
     }
-    if (underwater || player.health<=0) return;
+    if (underwater || player.health<=0 || player.remote) return;
     unsigned slot=player.weapon;
     simd_float4 gun = {player.cooldown,player.ammo,player.grounded ? player.speed : 0,
                        fmax(0,1-4*(CACurrentMediaTime()-equippedAt))};
@@ -1369,16 +1523,25 @@ typedef struct {
         eye += motion * (dt * (fast ? 300.f : 85.f) / fmaxf(1,simd_length(motion)));
     }
     simd_float3 camera=eye;
-    if (playing && player.chase.pose.count) {
+    if (playing && player.remote) {
+        const float *p=player.remoteView;
+        camera=(simd_float3){p[0],p[1],p[2]};
+        right=(simd_float3){cosf(p[3]),-sinf(p[3]),0};
+        forward=(simd_float3){sinf(p[3])*cosf(p[4]),cosf(p[3])*cosf(p[4]),sinf(p[4])};
+    } else if (playing && player.chase.pose.count) {
         const float *p=player.chase.camera;
         camera=(simd_float3){p[0],p[1],p[2]};
         float angle=pitch-player.chase.tilt;
         forward=(simd_float3){sinf(yaw)*cosf(angle),cosf(yaw)*cosf(angle),sinf(angle)};
     }
     frame.eyeAspect = simd_make_float4(camera,self.drawableSize.width/self.drawableSize.height);
-    frame.right = simd_make_float4(right,0);
+    // The camera lens sits close to its mounting surface. Keep the wide
+    // near plane on this side of the wall when looking along it.
+    frame.right = simd_make_float4(right,playing && player.remote ? 0.018f : 0.15f);
     frame.up = simd_make_float4(simd_cross(right,forward),0);
     frame.forward = simd_make_float4(forward,playing && player.chase.pose.count ? chaseScale : eyeScale);
+    // Torque camera FOV is treated as horizontal for the offline viewer.
+    if (playing && player.remote) frame.forward.w=frame.eyeAspect.w/tanf(player.remoteView[5]*M_PI/360.);
     frame.options = (simd_float4){now-startTime, overview ? 1.f : 0.f, 0, player.weapon};
     [self projectLandmarks];
     MTLRenderPassDescriptor *pass = self.currentRenderPassDescriptor;

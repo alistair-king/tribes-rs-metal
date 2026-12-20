@@ -1,4 +1,4 @@
-// First-detail rigid geometry for DTS 19/22/23 shapes.
+// First-detail rigid geometry for DTS 19/21/22/23 shapes.
 pub(crate) mod armour;
 mod damage;
 mod grenade;
@@ -361,7 +361,7 @@ impl Model {
         let wreck = variant == Variant::GeneratorWreck;
         let mut src = Stream(bytes);
         let version = src.u32()? & 255;
-        if !matches!(version, 19 | 22 | 23) {
+        if !matches!(version, 19 | 21 | 22 | 23) {
             return Err(invalid("unsupported DTS version"));
         }
         let total = src.u32()?;
@@ -870,7 +870,7 @@ impl Inventory {
                     0.,
                     if group != 0 {
                         // Negative material.w packs the one-based station ID,
-                        // three part bits and eight power-source bits.
+                        // three part bits and eight reserved bits.
                         -((((instance + 1) << 11) | ((group as usize) << 8)) as f32)
                     } else if channel != 0 {
                         let key = base + (channel.unsigned_abs() as usize - 1) * power::FRAMES;
@@ -913,6 +913,13 @@ pub struct Arsenal {
     pub starts: [usize; 5],
     mounts: [Node; 4],
     repair_mount: Option<(Node, V)>,
+    plasma_mount: Option<(usize, Node, V)>,
+    blaster_mount: Option<(usize, Node, V)>,
+    rifle_mount: Option<(usize, Node, V)>,
+    elf_mount: Option<(usize, Node, V)>,
+    lance_mount: Option<(usize, Node, V)>,
+    target_mount: Option<(usize, Node, V)>,
+    missile_mount: Option<(usize, Node, V)>,
     muzzles: [V; 4],
 }
 
@@ -1142,6 +1149,13 @@ impl Inventory {
             starts,
             muzzles,
             repair_mount: None,
+            plasma_mount: None,
+            blaster_mount: None,
+            rifle_mount: None,
+            elf_mount: None,
+            lance_mount: None,
+            target_mount: None,
+            missile_mount: None,
             mounts: mounts.try_into().map_err(|_| invalid("weapon count"))?,
         })
     }
@@ -1212,17 +1226,317 @@ impl Inventory {
         let [width, count, repeat, freq] = r.beam;
         Ok([x, y, z, r.range, width, count, repeat, freq])
     }
+    // Preserve the existing repair tool slot and the effect layers used by Metal.
+    pub fn append_plasma(
+        &self,
+        arsenal: &mut Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<usize> {
+        let mesh = &mut arsenal.mesh;
+        if mesh.names.len() != 72 || arsenal.repair_mount.is_none() {
+            return Err(invalid("expected repair layers before plasma"));
+        }
+        let bytes = self.asset(&format!("shapes/{}", settings.plasma_shape))?;
+        let model = Model::read(bytes)?;
+        let grip = armour::attachment(bytes, &model.nodes, "Mountpoint")?;
+        let muzzle = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?.offset;
+        let start = mesh.vertices.len();
+        let mut layer = |name: &str, opaque: bool| -> io::Result<usize> {
+            let path = format!("textures/skins/{name}.png");
+            let i = mesh.names.len();
+            mesh.names.push(name.into());
+            let offset = mesh.tiles.len();
+            mesh.tiles.resize(offset + 256 * 256 * 4, 0);
+            let tile = &mut mesh.tiles[offset..];
+            if opaque {
+                opaque_skin(self.asset(&path)?, tile)?;
+            } else {
+                self.decode_texture(&path, tile)?;
+            }
+            Ok(i)
+        };
+        // The projectile and explosion shapes use camera-facing image file lists.
+        for (list, count) in [("plasma", 10), ("orange1", 6)] {
+            let frames = std::str::from_utf8(self.asset(&format!("textures/skins/{list}.ifl"))?)
+                .map_err(|_| invalid("invalid plasma frame list"))?;
+            if frames.lines().count() != count {
+                return Err(invalid("unexpected plasma frame count"));
+            }
+            for row in frames.lines() {
+                let file = row
+                    .split_whitespace()
+                    .next()
+                    .ok_or_else(|| invalid("missing plasma frame"))?
+                    .to_ascii_lowercase();
+                layer(
+                    file.strip_suffix(".png")
+                        .ok_or_else(|| invalid("invalid plasma frame"))?,
+                    false,
+                )?;
+            }
+        }
+        let skins = [
+            layer("weapon_plasma1", true)?,
+            layer("weapon_plasma2", true)?,
+            layer("plsam00", true)?,
+        ];
+        for v in model.vertices {
+            let texture = match model.names.get(v.layer).map(String::as_str) {
+                Some("skins/weapon_plasma1") => skins[0],
+                Some("skins/weapon_plasma2") => skins[1],
+                Some("skins/plsam00") => skins[2],
+                // The separate flash and exhaust surfaces require their own blend pass.
+                Some("skins/plasma_exhaust" | "skins/missile_flash" | "skins/plsrec") => continue,
+                _ => {
+                    return Err(invalid(&format!(
+                        "unknown plasma material {:?}",
+                        model.names.get(v.layer)
+                    )))
+                }
+            };
+            let [x, y, z] = v.position;
+            let [a, b, c] = v.normal;
+            mesh.vertices.push([
+                x,
+                y,
+                z,
+                texture as f32,
+                v.uv[0],
+                v.uv[1],
+                0.,
+                0.,
+                a,
+                b,
+                c,
+                0.,
+            ]);
+        }
+        if mesh.vertices.len() == start {
+            return Err(invalid("empty plasma model"));
+        }
+        arsenal.plasma_mount = Some((start, grip, muzzle));
+        Ok(start)
+    }
+    pub fn append_blaster(
+        &self,
+        arsenal: &mut Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<usize> {
+        let mesh = &mut arsenal.mesh;
+        if mesh.names.len() != 91 || arsenal.plasma_mount.is_none() {
+            return Err(invalid("expected plasma layers before blaster"));
+        }
+        let bytes = self.asset(&format!("shapes/{}", settings.blaster_shape))?;
+        let model = Model::read(bytes)?;
+        let grip = armour::attachment(bytes, &model.nodes, "Mountpoint")?;
+        let muzzle = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?.offset;
+        let start = mesh.vertices.len();
+        let layer = mesh.names.len();
+        for name in ["skins/weapon_energy", "special/blasterhit"] {
+            let offset = mesh.tiles.len();
+            mesh.tiles.resize(offset + 256 * 256 * 4, 0);
+            let tile = &mut mesh.tiles[offset..];
+            let path = format!("textures/{name}.png");
+            if name.starts_with("skins/") {
+                opaque_skin(self.asset(&path)?, tile)?
+            } else {
+                self.decode_texture(&path, tile)?
+            }
+            mesh.names.push(name.into());
+        }
+        for v in model.vertices {
+            match model.names.get(v.layer).map(String::as_str) {
+                Some("skins/weapon_energy") => {}
+                Some("skins/energy_muzzle00" | "skins/energy_side_muzzle00") => continue,
+                _ => return Err(invalid("unknown blaster material")),
+            }
+            let [x, y, z] = v.position;
+            let [a, b, c] = v.normal;
+            mesh.vertices
+                .push([x, y, z, layer as f32, v.uv[0], v.uv[1], 0., 0., a, b, c, 0.]);
+        }
+        if mesh.vertices.len() == start {
+            return Err(invalid("empty blaster geometry"));
+        }
+        arsenal.blaster_mount = Some((start, grip, muzzle));
+        Ok(start)
+    }
+    pub fn append_rifle(
+        &self,
+        arsenal: &mut Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<usize> {
+        if arsenal.blaster_mount.is_none() || arsenal.rifle_mount.is_some() {
+            return Err(invalid("expected blaster before rifle"));
+        }
+        let mount =
+            self.append_weapon_model(arsenal, &settings.rifle_shape, "skins/weapon_sniper")?;
+        arsenal.rifle_mount = Some(mount);
+        Ok(mount.0)
+    }
+    pub fn append_elf(
+        &self,
+        arsenal: &mut Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<usize> {
+        if arsenal.rifle_mount.is_none() || arsenal.elf_mount.is_some() {
+            return Err(invalid("expected rifle before ELF"));
+        }
+        let mount = self.append_weapon_model(arsenal, &settings.elf_shape, "skins/weapon_elf")?;
+        arsenal.elf_mount = Some(mount);
+        Ok(mount.0)
+    }
+    pub fn append_lance(
+        &self,
+        arsenal: &mut Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<usize> {
+        if arsenal.elf_mount.is_none() || arsenal.lance_mount.is_some() {
+            return Err(invalid("expected ELF before lance"));
+        }
+        let mount =
+            self.append_weapon_model(arsenal, &settings.lance_shape, "skins/weapon_shocklance")?;
+        arsenal.lance_mount = Some(mount);
+        Ok(mount.0)
+    }
+    /// Pack the missile casing, powered missile and hand grenade in draw order.
+    pub fn ordnance_models(
+        &self,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<(Mesh, [usize; 2], f32)> {
+        let rules = settings
+            .seeker
+            .as_ref()
+            .ok_or_else(|| invalid("missing seeker"))?;
+        let mut mesh = Mesh::default();
+        let mut split = [0; 2];
+        let grenade = &settings
+            .grenade
+            .as_ref()
+            .ok_or_else(|| invalid("missing grenade settings"))?
+            .shape;
+        for (i, name) in rules.models.iter().chain([grenade]).enumerate() {
+            let model = Model::read(self.asset(&format!("shapes/{name}"))?)?;
+            if model.vertices.is_empty() {
+                return Err(invalid("empty ordnance geometry"));
+            }
+            if i > 0 {
+                split[i - 1] = mesh.vertices.len();
+            }
+            for v in model.vertices {
+                let skin = model
+                    .names
+                    .get(v.layer)
+                    .ok_or_else(|| invalid("missing ordnance material"))?;
+                let layer = if let Some(j) = mesh.names.iter().position(|n| n == skin) {
+                    j
+                } else {
+                    let path = format!("textures/{skin}.png");
+                    let offset = mesh.tiles.len();
+                    mesh.tiles.resize(offset + 256 * 256 * 4, 0);
+                    if opaque_skin(self.asset(&path)?, &mut mesh.tiles[offset..]).is_err() {
+                        self.decode_texture(&path, &mut mesh.tiles[offset..])?
+                    }
+                    mesh.names.push(skin.clone());
+                    mesh.names.len() - 1
+                };
+                let [x, y, z] = v.position;
+                let [a, b, c] = v.normal;
+                mesh.vertices
+                    .push([x, y, z, layer as f32, v.uv[0], v.uv[1], 0., 0., a, b, c, 0.]);
+            }
+        }
+        Ok((
+            mesh,
+            split,
+            settings.tuning.guns[crate::combat::Weapon::Missile as usize].life - rules.delay,
+        ))
+    }
+    pub fn append_missile(
+        &self,
+        arsenal: &mut Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<usize> {
+        if arsenal.lance_mount.is_none() || arsenal.missile_mount.is_some() {
+            return Err(invalid("expected lance before missile launcher"));
+        }
+        let rules = settings
+            .seeker
+            .as_ref()
+            .ok_or_else(|| invalid("missing seeker"))?;
+        let mount = self.append_weapon_model(arsenal, &rules.shape, "skins/weapon_missile")?;
+        arsenal.missile_mount = Some(mount);
+        Ok(mount.0)
+    }
+    pub fn append_targeter(
+        &self,
+        arsenal: &mut Arsenal,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<usize> {
+        if arsenal.missile_mount.is_none() || arsenal.target_mount.is_some() {
+            return Err(invalid("expected missile launcher before targeting laser"));
+        }
+        let mount =
+            self.append_weapon_model(arsenal, &settings.target_shape, "skins/weapon_targeting")?;
+        arsenal.target_mount = Some(mount);
+        Ok(mount.0)
+    }
+    fn append_weapon_model(
+        &self,
+        arsenal: &mut Arsenal,
+        shape: &str,
+        skin: &str,
+    ) -> io::Result<(usize, Node, V)> {
+        let bytes = self.asset(&format!("shapes/{}", shape))?;
+        let model = Model::read(bytes)?;
+        let grip = armour::attachment(bytes, &model.nodes, "Mountpoint")?;
+        let muzzle = armour::attachment(bytes, &model.nodes, "Muzzlepoint")?.offset;
+        let mesh = &mut arsenal.mesh;
+        let start = mesh.vertices.len();
+        let layer = mesh.names.len();
+        let offset = mesh.tiles.len();
+        mesh.tiles.resize(offset + 256 * 256 * 4, 0);
+        opaque_skin(
+            self.asset(&format!("textures/{skin}.png"))?,
+            &mut mesh.tiles[offset..],
+        )?;
+        mesh.names.push(skin.into());
+        // The original material and PNG both have a space before the extension.
+        let glow = "skins/weapon_shocklance_glow ";
+        if model.names.iter().any(|n| n == glow) {
+            let offset = mesh.tiles.len();
+            mesh.tiles.resize(offset + 256 * 256 * 4, 0);
+            self.decode_texture(&format!("textures/{glow}.png"), &mut mesh.tiles[offset..])?;
+            mesh.names.push(glow.into());
+        }
+        for v in model.vertices {
+            let layer = match model.names.get(v.layer).map(String::as_str) {
+                Some(name) if name == skin => layer,
+                Some(name) if name == glow => layer + 1,
+                Some("skins/greenlight" | "skins/lite_red") => continue,
+                other => return Err(invalid(&format!("unknown weapon material {other:?}"))),
+            };
+            let [x, y, z] = v.position;
+            let [a, b, c] = v.normal;
+            mesh.vertices
+                .push([x, y, z, layer as f32, v.uv[0], v.uv[1], 0., 0., a, b, c, 0.]);
+        }
+        if mesh.vertices.len() == start {
+            return Err(invalid("empty weapon geometry"));
+        }
+        Ok((start, grip, muzzle))
+    }
     pub fn append_stations(
         &self,
         mesh: &mut Mesh,
         t: &crate::Terrain,
         settings: &crate::settings::Settings,
     ) -> io::Result<()> {
-        let file = &settings
+        let config = settings
             .station
             .as_ref()
-            .ok_or_else(|| invalid("missing inventory station"))?
-            .file;
+            .ok_or_else(|| invalid("missing inventory station"))?;
+        let file = &config.file;
         let mut stations = t.stations.clone();
         if stations.len() > 8191 {
             return Err(invalid("station index limit"));
@@ -1301,19 +1615,25 @@ impl Inventory {
             &format!("textures/{}.png", fx.texture),
             &mut mesh.tiles[offset..],
         )?;
-        // Every instance uses the same first detail. Encode the power bank
-        // on the two blue indicators in the unused cutout slot.
+        // The light mesh can be stationary, so give it an instance ID even
+        // when it was not tagged for joint animation.
         let stride = (mesh.vertices.len() - start) / stations.len();
-        if stride == 0 {
-            return Err(invalid("empty inventory station"));
-        }
-        for (vertices, &sources) in mesh.vertices[start..]
-            .chunks_exact_mut(stride)
-            .zip(&t.station_sources)
+        if stride == 0
+            || stride * stations.len() != mesh.vertices.len() - start
+            || t.station_groups.stations.len() != stations.len()
         {
+            return Err(invalid("invalid station mesh or group count"));
+        }
+        for (i, vertices) in mesh.vertices[start..].chunks_exact_mut(stride).enumerate() {
+            mesh.station_power.push(
+                config
+                    .indicator(&t.station_groups.path(i))
+                    .map_err(|e| invalid(&e))?,
+            );
             for v in vertices {
                 if mesh.names[v[3] as usize] == "skins/blue_blink0" {
-                    v[7] -= 1024. + sources as f32;
+                    let joint = (-(v[7]) as usize >> 8) & 3;
+                    v[7] = -((((i + 1) << 11) | 1024 | (joint << 8)) as f32);
                 }
             }
         }

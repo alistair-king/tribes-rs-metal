@@ -1,0 +1,874 @@
+//! RepairGunImage callbacks own selection and rates. Keep the engine's beam,
+//! image flags and object fields together until all calls for a step succeed.
+use super::{RepairFrame, Simulation, DT, ENERGY_INTERVAL, EYE};
+use crate::{
+    collision::{self, World, INTERIOR, PLAYER_MASK, STATIC, UP, V},
+    combat::Combat,
+    image_state::{Cursor, Graph},
+    script::{
+        runtime::{as_vector, Fields, Native, Program, Val},
+        Definitions,
+    },
+    settings::Repair,
+};
+use std::collections::BTreeMap;
+
+const PLAYER: u32 = 1;
+const CLIENT: u32 = 2;
+const GUN: u32 = 3;
+const BEAM: u32 = 4;
+const GAME: u32 = 5;
+const CLEANUP: u32 = 6;
+const WALL: u32 = 7;
+const PACK: u32 = 8;
+const WEAPON: u32 = 9;
+const PROJECTILE: u32 = 256;
+// Object IDs refer to the same slots across validation and repair calls.
+const GENERATOR: u32 = 16;
+const GENERATOR_END: u32 = GENERATOR + u8::BITS - 1;
+const SENSORS_PER_KIND: u32 = 32;
+const SENSOR_END: u32 = SENSOR + 2 * SENSORS_PER_KIND - 1;
+const PRACTICE_END: u32 = PRACTICE + crate::targets::LIMIT as u32 - 1;
+const SENSOR: u32 = 32;
+const PRACTICE: u32 = 128;
+const TARGET_CLIENT: u32 = 160;
+
+#[derive(Debug)]
+pub(crate) struct Scripts {
+    pack_slot: f32,
+    pack: Graph,
+    pack_callbacks: BTreeMap<usize, Program>,
+    pack_unmount: Program,
+    graph: Graph,
+    callbacks: BTreeMap<usize, Program>,
+    mount: Program,
+    unmount: Program,
+}
+impl Scripts {
+    pub(crate) fn load<'a>(
+        defs: &Definitions,
+        gun: &'a str,
+        pack: &'a str,
+        method: impl Fn(&'a str, usize) -> Result<&'a str, String>,
+    ) -> Result<Self, String> {
+        let bind = |name: &str, method: &str| {
+            Program::objects(
+                defs,
+                &format!("{name}::{method}"),
+                &[
+                    (gun, GUN, gun),
+                    (pack, PACK, pack),
+                    ("DefaultRepairBeam", BEAM, "RepairProjectileData"),
+                    ("Game", GAME, "OfflineGame"),
+                    ("MissionCleanup", CLEANUP, "SimGroup"),
+                ],
+            )
+        };
+        let pack_graph = Graph::scripted(&defs.survey, pack)?;
+        let mut pack_callbacks = BTreeMap::new();
+        for i in pack_graph.scripts() {
+            pack_callbacks.insert(i, bind(pack, method(pack, i)?)?);
+        }
+        let graph = Graph::scripted(&defs.survey, gun)?;
+        let mut callbacks = BTreeMap::new();
+        for i in graph.scripts() {
+            callbacks.insert(i, bind(gun, method(gun, i)?)?);
+        }
+        Ok(Self {
+            pack_slot: crate::settings::pack::backpack_slot(defs)?,
+            pack: pack_graph,
+            pack_callbacks,
+            pack_unmount: bind(pack, "onUnmount")?,
+            graph,
+            callbacks,
+            mount: bind(gun, "onMount")?,
+            unmount: bind(gun, "onUnmount")?,
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn fixture() -> Self {
+        let noop = || Program::test("(%g,%p,%slot){}");
+        let mut survey = crate::script::Survey::default();
+        survey.add("test",br#"datablock TestImage(Tool){
+            stateName[0]="Activate";stateTimeoutValue[0]=0.25;stateTransitionOnTimeout[0]="Ready";
+            stateName[1]="Ready";stateTransitionOnTriggerDown[1]="Scan";stateTransitionOnNoAmmo[1]="Ready";
+            stateName[2]="Scan";stateScript[2]="check";stateTransitionOnLoaded[2]="Heal";
+            stateTimeoutValue[2]=0.2;stateTransitionOnTimeout[2]="Scan";stateEnergyDrain[2]=3;
+            stateName[3]="Heal";stateScript[3]="apply";stateFire[3]=true;stateEnergyDrain[3]=9;
+            stateTimeoutValue[3]=0.2;stateTransitionOnTimeout[3]="Heal";stateTransitionOnTriggerUp[3]="Stop";
+            stateName[4]="Stop";stateScript[4]="stop";stateTimeoutValue[4]=0.2;stateTransitionOnTimeout[4]="Ready";
+        };"#).unwrap();
+        survey
+            .add(
+                "pack",
+                br#"datablock TestImage(Pack){
+            stateName[0]="Idle";stateTransitionOnTriggerDown[0]="On";
+            stateName[1]="On";stateScript[1]="start";stateTransitionOnTriggerUp[1]="Off";
+            stateName[2]="Off";stateScript[2]="stop";stateTransitionOnTimeout[2]="Idle";
+        };"#,
+            )
+            .unwrap();
+        Self {
+            pack_slot:2.,pack:Graph::scripted(&survey,"Pack").unwrap(),
+
+            pack_unmount:Program::test("(%g,%p,%slot){%p.unmountImage(0);}"),
+            pack_callbacks:BTreeMap::from([
+            (1,Program::test("(%g,%p,%slot){%p.mountImage(%g.gun,0);}")),
+            (2,Program::test("(%g,%p,%slot){%p.unmountImage(0);}")),
+            ]),
+            graph:Graph::scripted(&survey,"Tool").unwrap(),
+            mount:noop(),unmount:noop(),
+            callbacks:BTreeMap::from([
+            (2,Program::test("(%g,%p,%slot){%p.setImageLoaded(%slot,%p.getEnergyLevel()>%g.cutOffEnergy);}")),
+            (3,Program::test("(%g,%p,%slot){%p.setRepairRate(%g.repairFactorPlayer);}")),
+            (4,Program::test("(%g,%p,%slot){%p.setRepairRate(0);%p.setImageLoaded(%slot,false);}")),
+            ])
+        }
+    }
+}
+
+#[derive(Default, Clone)]
+pub(super) struct Session {
+    fields: Fields,
+    image: Image,
+    cursor: Cursor,
+    pack: Option<Cursor>,
+}
+impl super::RepairTool {
+    pub(super) fn equipped(&self) -> bool {
+        self.session.image.mounted
+    }
+}
+#[derive(Default, Clone)]
+struct Image {
+    mounted: bool,
+    pack_trigger: bool,
+    loaded: bool,
+    mask: u32,
+    trigger: bool,
+    rate: Option<(u32, f32)>,
+    beam: Option<u32>,
+    serial: u32,
+}
+struct Host<'a> {
+    config: &'a Repair,
+    combat: &'a Combat,
+    world: &'a World,
+    eye: V,
+    aim: V,
+    image: &'a mut Image,
+    contact: Option<(u32, f32)>,
+    output: crate::settings::equipment::PackOutput,
+}
+fn sensor(id: u32) -> (usize, usize) {
+    (
+        ((id - SENSOR) / SENSORS_PER_KIND) as usize,
+        ((id - SENSOR) % SENSORS_PER_KIND) as usize,
+    )
+}
+fn generator(id: u32) -> u8 {
+    1 << (id - GENERATOR)
+}
+fn kind(id: u32) -> u32 {
+    match id {
+        PLAYER | PRACTICE..=PRACTICE_END => PLAYER_MASK,
+        GENERATOR..=GENERATOR_END | SENSOR..=SENSOR_END => STATIC,
+        WALL => INTERIOR,
+        _ => 0,
+    }
+}
+impl Host<'_> {
+    fn damage(&self, id: u32) -> Option<f32> {
+        let c = self.combat;
+        match id {
+            PLAYER => Some((c.settings.tuning.armour.health - c.status.health).max(0.)),
+            GENERATOR..=GENERATOR_END => Some(c.generators.damage_level(generator(id))),
+            SENSOR..=SENSOR_END => {
+                let (k, i) = sensor(id);
+                c.sensors[k]
+                    .get(i)
+                    .filter(|s| s.intact())
+                    .map(|s| s.damage_level())
+            }
+            PRACTICE..=PRACTICE_END => c
+                .range
+                .damage_level(&c.settings.damage, (id - PRACTICE) as usize),
+            _ => None,
+        }
+    }
+    fn cast(&mut self, start: V, end: V, mask: u32) -> Val {
+        self.image.mask |= mask;
+        let Some(h) = self.combat.ray_cast(self.world, start, end - start, mask) else {
+            return Val::Num(0.);
+        };
+        let id = if let Some((k, i)) = h.sensor {
+            SENSOR + k as u32 * SENSORS_PER_KIND + i as u32
+        } else if let Some(i) = h.target {
+            PRACTICE + i as u32
+        } else if h.generator != 0 {
+            GENERATOR + h.generator.trailing_zeros()
+        } else {
+            WALL
+        };
+        if id != WALL {
+            self.contact = Some((id, (h.point - self.eye).length()));
+        }
+        Val::Ray(id, h.point, h.normal)
+    }
+}
+impl Native for Host<'_> {
+    fn lookup(&self, name: &str) -> Result<Val, String> {
+        match name {
+            "$weaponslot" => Ok(Val::Num(0.)),
+            "look" | "repairprojectile" | "player" => Ok(Val::Text(name.into())),
+            _ => collision::type_mask(name)
+                .map(|m| Val::Num(m as f32))
+                .ok_or_else(|| format!("unknown repair symbol {name}")),
+        }
+    }
+    fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
+        use Val::*;
+        match (obj, key) {
+            (Object(PACK), "gun") => Ok(Object(GUN)),
+            (Object(GUN), "cutoffenergy") => Ok(Num(self.config.cutoff)),
+            (Object(GUN), "repairfactorplayer") => Ok(Num(self.config.player)),
+            (Object(GUN), "repairfactorobject") => Ok(Num(self.config.object)),
+            (Object(BEAM), "beamrange") => Ok(Num(self.config.range)),
+            (Object(PLAYER), "client") => Ok(Object(CLIENT)),
+            (
+                Object(PLAYER),
+                "repairprojectile" | "lastprojectile" | "repairing" | "repairingrate"
+                | "selfrepairing" | "errmsgsent",
+            ) => Ok(Num(0.)),
+            (Object(PRACTICE..=PRACTICE_END), "client") => Ok(Object(TARGET_CLIENT)),
+            (Object(TARGET_CLIENT), "name") => Ok(Text("Practice".into())),
+            (Object(id), "notrepairable") if kind(*id) != 0 => Ok(Num(0.)),
+            _ => Err(format!("unsupported repair field {obj:?}.{key}")),
+        }
+    }
+    fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        use Val::*;
+        let Some(Object(target)) = fields.get("targetobject") else {
+            return Err("missing repair target".into());
+        };
+        if !class.text()?.eq_ignore_ascii_case("RepairProjectile")
+            || fields.get("datablock") != Some(&Object(BEAM))
+            || fields.get("sourceobject") != Some(&Object(PLAYER))
+            || fields.get("sourceslot") != Some(&Num(0.))
+            || self.image.beam.is_some()
+            || self.damage(*target).is_none()
+        {
+            return Err("invalid repair projectile".into());
+        }
+        self.image.beam = Some(*target);
+        self.image.serial += 1;
+        Ok(Object(PROJECTILE + self.image.serial))
+    }
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        use Val::*;
+        match (id, name, args) {
+            (None, "isdemo", []) | (Some(CLIENT), "isaicontrolled", []) => return Ok(Num(0.)),
+            (None, "isobject", [v]) => {
+                return Ok(Num(u8::from(match v {
+                    Object(id) if *id >= PROJECTILE => {
+                        self.image.beam.is_some() && *id == PROJECTILE + self.image.serial
+                    }
+                    Object(GUN | PACK | WEAPON) => true,
+                    Object(id) => self.damage(*id).is_some(),
+                    _ => false,
+                }) as f32))
+            }
+            (Some(PLAYER), "getenergylevel", []) => return Ok(Num(self.combat.energy)),
+            (Some(PLAYER), "ispilot", []) => return Ok(Num(0.)),
+            (Some(PLAYER), "setarmthread", [Text(_)]) => {}
+            (Some(PLAYER), "getmountedimage", [Num(0.)]) => {
+                return Ok(Object(if self.image.mounted { GUN } else { WEAPON }))
+            }
+            (Some(GUN), "getname", []) => return Ok(Text(self.config.scripts.graph.name.clone())),
+            (Some(WEAPON), "getname", []) => {
+                return Ok(Text(
+                    self.combat.settings.graphs[self.combat.status.weapon as usize]
+                        .name
+                        .clone(),
+                ))
+            }
+            (Some(PLAYER), "mountimage", [Object(GUN), Num(0.)]) => self.image.mounted = true,
+            (Some(PLAYER), "unmountimage", [Num(0.)]) => self.image.mounted = false,
+            (Some(PLAYER), "getmuzzlepoint", [Num(0.)]) => return Ok(Vector(self.eye)),
+            (Some(PLAYER), "getmuzzlevector", [Num(0.)]) => return Ok(Vector(self.aim)),
+            (Some(PLAYER), "setimageammo", [Num(0.), Num(1.)]) => {}
+            (Some(PLAYER), "setimageloaded", [Num(0.), v]) => self.image.loaded = v.truth(),
+            (Some(PLAYER), "setimagetrigger", [Num(slot), v]) => {
+                if *slot == 0. {
+                    self.image.trigger = v.truth()
+                } else if *slot == self.config.scripts.pack_slot {
+                    self.image.pack_trigger = v.truth()
+                } else {
+                    return Err("unknown image slot".into());
+                }
+            }
+            (None, "containerraycast", [from, to, Num(mask), Object(PLAYER)]) => {
+                return Ok(self.cast(as_vector(from)?, as_vector(to)?, *mask as u32))
+            }
+            (Some(id), "gettype", []) => return Ok(Num(kind(id) as f32)),
+            (Some(id), "getdamagelevel", []) => {
+                return self
+                    .damage(id)
+                    .map(Num)
+                    .ok_or("invalid repair object".into())
+            }
+            (Some(id), "getclassname", []) => {
+                return Ok(Text(
+                    if kind(id) == PLAYER_MASK {
+                        "Player"
+                    } else {
+                        "StaticShape"
+                    }
+                    .into(),
+                ))
+            }
+            (Some(id), "getgamename", []) if kind(id) == STATIC => {
+                return Ok(Text(
+                    if id < SENSOR { "Generator" } else { "Sensor" }.into(),
+                ))
+            }
+            (None, "gettaggedstring", [v]) => return Ok(v.clone()),
+            (Some(id), "getrepairrate", []) => {
+                return Ok(Num(self
+                    .image
+                    .rate
+                    .filter(|(t, _)| *t == id)
+                    .map_or(0., |(_, r)| r)))
+            }
+            (Some(id), "setrepairrate", [Num(rate)])
+                if (0.0..=1e6).contains(rate) && kind(id) != 0 =>
+            {
+                if self.image.rate.is_some_and(|(t, _)| t != id) {
+                    return Err("multiple repair rates".into());
+                }
+                self.image.rate = (*rate > 0.).then_some((id, *rate));
+            }
+            (Some(id), "delete", []) if id == PROJECTILE + self.image.serial => {
+                self.image.beam = None
+            }
+            (Some(CLEANUP), "add", [Object(id)]) if *id == PROJECTILE + self.image.serial => {}
+            (None, "messageclient", [Object(CLIENT), Text(_), ..]) => {
+                self.output.messages.push(args.to_vec());
+            }
+            (Some(GAME), "objectrepaired", [Object(_), _]) => {}
+            (None, "commandtoclient", [Object(CLIENT), Text(cmd)]) => {
+                self.output.commands.push(cmd.clone());
+            }
+            _ => return Err(format!("unsupported repair call {id:?}.{name} {args:?}")),
+        }
+        Ok(Empty)
+    }
+}
+
+impl Host<'_> {
+    fn callback(&mut self, program: &Program, fields: &mut Fields) -> Result<(), String> {
+        program.run(
+            self,
+            fields,
+            &[Val::Object(GUN), Val::Object(PLAYER), Val::Num(0.)],
+        )?;
+        Ok(())
+    }
+    fn advance(
+        &mut self,
+        fields: &mut Fields,
+        cursor: &mut Cursor,
+        fire: bool,
+    ) -> Result<f32, String> {
+        let scripts = &self.config.scripts;
+        self.image.trigger = fire;
+        let cost = scripts.graph.advance_scripted(
+            cursor,
+            DT,
+            self.combat.energy >= self.config.minimum,
+            self.image.loaded,
+            fire,
+            |slot| {
+                self.image.mask = 0;
+                self.callback(&scripts.callbacks[&slot], fields)?;
+                Ok((self.image.loaded, self.image.trigger))
+            },
+        )?;
+        // Keep occlusion and the displayed endpoint current between timed script calls.
+        if self.image.beam.is_some() && self.contact.is_none() {
+            self.cast(
+                self.eye,
+                self.eye + self.aim * self.config.range,
+                self.image.mask,
+            );
+        }
+        Ok(cost)
+    }
+}
+
+enum Change {
+    Trigger(bool),
+    RemovePack,
+    ReplaceGun,
+}
+impl Host<'_> {
+    fn pack_callback(&mut self, program: &Program, fields: &mut Fields) -> Result<(), String> {
+        let slot = self.config.scripts.pack_slot;
+        program.run(
+            self,
+            fields,
+            &[Val::Object(PACK), Val::Object(PLAYER), Val::Num(slot)],
+        )?;
+        Ok(())
+    }
+    fn change(
+        &mut self,
+        change: Change,
+        fields: &mut Fields,
+        pack: &mut Cursor,
+    ) -> Result<(), String> {
+        let scripts = &self.config.scripts;
+        let before = self.image.mounted;
+        match change {
+            Change::Trigger(down) => {
+                self.image.pack_trigger = down;
+                scripts
+                    .pack
+                    .advance_scripted(pack, 0., true, false, down, |slot| {
+                        self.pack_callback(&scripts.pack_callbacks[&slot], fields)?;
+                        Ok((false, self.image.pack_trigger))
+                    })?;
+            }
+            Change::RemovePack => self.pack_callback(&scripts.pack_unmount, fields)?,
+            Change::ReplaceGun => self.image.mounted = false,
+        }
+        // Commit the resulting slot change only after both image callbacks succeed.
+        if before != self.image.mounted {
+            let entry = if self.image.mounted {
+                &scripts.mount
+            } else {
+                &scripts.unmount
+            };
+            self.callback(entry, fields)?;
+        }
+        Ok(())
+    }
+}
+impl Simulation {
+    pub fn toggle_repair(&mut self) {
+        if self.worn_pack() == Some(crate::settings::Pack::Repair) {
+            self.toggle_pack();
+        }
+    }
+    pub(super) fn repair_trigger(&self) -> bool {
+        self.repair.session.image.pack_trigger
+    }
+    pub fn equip_repair(&mut self) {
+        self.set_repair_trigger(true);
+    }
+    pub(super) fn set_repair_trigger(&mut self, down: bool) {
+        if self.worn_pack() == Some(crate::settings::Pack::Repair) && self.combat.status.health > 0.
+        {
+            self.change_repair(Change::Trigger(down));
+        }
+    }
+    pub(super) fn stow_repair(&mut self) {
+        if self.repair.session.pack.is_some() {
+            let mounted = self.repair.equipped();
+            if self.worn_pack() == Some(crate::settings::Pack::Repair) {
+                self.change_repair(Change::ReplaceGun);
+            } else {
+                self.change_repair(Change::RemovePack);
+            }
+            self.repair = Default::default();
+            self.wait_for_release |= mounted;
+        }
+    }
+    fn change_repair(&mut self, change: Change) {
+        let Some(config) = &self.combat.settings.repair else {
+            return;
+        };
+        let mut next = self.repair.session.clone();
+        let pack = next
+            .pack
+            .get_or_insert_with(|| config.scripts.pack.start(false));
+        let mut host = Host {
+            config,
+            combat: &self.combat,
+            world: &self.world,
+            eye: self.pos + UP * EYE,
+            aim: UP,
+            image: &mut next.image,
+            contact: None,
+            output: Default::default(),
+        };
+        if let Err(e) = host.change(change, &mut next.fields, pack) {
+            eprintln!("repair image change: {e}");
+            return;
+        }
+        let output = host.output;
+        if self.repair.equipped() != next.image.mounted {
+            if next.image.mounted {
+                next.cursor = config.scripts.graph.start(false);
+                self.combat.release_trigger();
+            } else {
+                // The repair sight belongs to this mount. A station can
+                // stow it without immediately mounting another weapon.
+                self.combat.weapon_hud.reticle = None;
+                self.wait_for_release = true;
+            }
+            self.repair = Default::default();
+        }
+        self.repair.session = next;
+        self.sync_weapon_hud();
+        self.combat.publish_pack_output(output);
+    }
+    pub(super) fn apply_repair(&mut self, fire: bool, aim: V) {
+        let tool = &mut self.repair;
+        tool.frame = RepairFrame::default();
+        if !tool.equipped() {
+            return;
+        }
+        let Some(config) = &self.combat.settings.repair else {
+            return;
+        };
+        let mut next = tool.session.clone();
+        let mut host = Host {
+            config,
+            combat: &self.combat,
+            world: &self.world,
+            eye: self.pos + UP * EYE,
+            aim,
+            image: &mut next.image,
+            contact: None,
+            output: Default::default(),
+        };
+        let cost = match host.advance(&mut next.fields, &mut next.cursor, fire) {
+            Ok(cost) => cost,
+            Err(e) => {
+                eprintln!("repair callback: {e}");
+                self.stow_repair();
+                return;
+            }
+        };
+        let contact = host.contact;
+        self.combat.publish_pack_output(host.output);
+        tool.session = next;
+        tool.held = fire;
+        let image = &tool.session.image;
+        self.combat.energy = (self.combat.energy - cost).max(0.);
+        let Some((id, rate)) = image.rate else {
+            return;
+        };
+        let distance = if id == PLAYER {
+            0.
+        } else {
+            let Some((target, distance)) = contact else {
+                return;
+            };
+            if target != id || image.beam != Some(id) {
+                return;
+            }
+            distance
+        };
+        let amount = rate * DT / ENERGY_INTERVAL;
+        let c = &mut self.combat;
+        let (target, fraction) = match id {
+            PLAYER => {
+                let maximum = c.settings.tuning.armour.health;
+                c.status.health = (c.status.health + amount).min(maximum);
+                (-1, Some(c.status.health / maximum))
+            }
+            GENERATOR..=GENERATOR_END => {
+                let bit = generator(id);
+                let Some(g) = &c.settings.generator else {
+                    return;
+                };
+                let Some(&(_, center, _)) = self.world.generators.iter().find(|g| g.0 == bit)
+                else {
+                    return;
+                };
+                (
+                    1 + (id - GENERATOR) as i32,
+                    c.generators.repair(g, bit, center, amount),
+                )
+            }
+            SENSOR..=SENSOR_END => {
+                let (k, i) = sensor(id);
+                (
+                    9 + k as i32,
+                    c.sensors[k].get_mut(i).and_then(|s| s.repair(amount)),
+                )
+            }
+            PRACTICE..=PRACTICE_END => (
+                11,
+                c.range
+                    .repair(&c.settings.damage, (id - PRACTICE) as usize, amount),
+            ),
+            _ => return,
+        };
+        if let Some(fraction) = fraction {
+            tool.frame = RepairFrame {
+                target,
+                distance,
+                fraction,
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn stock_and_edited_repair_callbacks() {
+        let mut files = BTreeMap::new();
+        crate::Inventory::visit_scripts(std::path::Path::new(crate::INSTALLER), |name, b| {
+            if Definitions::selected(name) || name == "scripts/inventory.cs" {
+                files.insert(name.to_owned(), b.to_vec());
+            }
+        })
+        .unwrap();
+        let path = "scripts/packs/repairpack.cs";
+        let source = String::from_utf8(files[path].clone()).unwrap();
+        let (_, stock) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let mut make = |script: &str| {
+            files.insert(path.to_owned(), script.as_bytes().to_vec());
+            let mut defs = Definitions::load(&files).unwrap();
+            defs.callbacks(&String::from_utf8(files["scripts/inventory.cs"].clone()).unwrap())
+                .unwrap();
+            let mut settings = crate::settings::baseline();
+            settings.equipment = stock.equipment.clone();
+            settings.pack_use = Some(
+                crate::settings::pack_use::Scripts::read(&defs)
+                    .unwrap()
+                    .into(),
+            );
+            settings.repair = Some(Repair::read(&defs).unwrap());
+            let mut world = World::empty();
+            world.insert(V(-20., -20., 0.), V(20., -20., 0.), V(0., 20., 0.));
+            let mut sim = Simulation::from_world(world, settings);
+            sim.combat.worn_pack = Some(crate::settings::Pack::Repair);
+            sim.equip_repair();
+            for _ in 0..35 {
+                sim.repair_step(false, UP);
+            }
+            sim
+        };
+        // The pack script decides whether to mount, and a fault after the
+        // native request must leave the previous slot untouched.
+        let mount = "%obj.mountImage(RepairGunImage, $WeaponSlot);";
+        assert!(source.contains(mount));
+        let denied = make(&source.replace(mount, "return;"));
+        assert!(denied.repair_frame().is_none());
+        let mut failed = make(&source.replace(mount, &format!("{mount} %obj.unavailable();")));
+        assert!(failed.repair_frame().is_none());
+        assert!(!failed.repair.session.image.pack_trigger);
+        assert_eq!(failed.take_hud_notice(), Default::default());
+
+        let mut idle = make(&source);
+        assert_eq!(
+            idle.take_hud_notice(),
+            ("Repair pack activated.".into(), None)
+        );
+        idle.repair_step(true, UP);
+        assert_eq!(idle.take_hud_notice().0, "No target to repair.");
+        for _ in 0..60 {
+            idle.repair_step(true, UP);
+            assert_eq!(idle.take_hud_notice(), Default::default());
+        }
+
+        let mut healed = make(&source.replace("Repairing self.", "Restoring armour."));
+        healed.combat.damage(0.0001);
+        healed.repair_step(true, UP);
+        assert_eq!(healed.take_hud_notice().0, "Restoring armour.");
+        for _ in 0..24 {
+            healed.repair_step(true, UP);
+        }
+        assert_eq!(healed.take_hud_notice().0, "Repairs completed on self.");
+
+        let mut toggle = make(
+            &source
+                .replace(
+                    "%obj.setImageAmmo(%slot,true);",
+                    "%obj.setImageAmmo(%slot,true); %obj.testMounted = 1;",
+                )
+                .replace(
+                    "%obj.setImageTrigger($BackpackSlot, false);",
+                    "%obj.setImageTrigger($BackpackSlot, false); %obj.testMounted = 0;",
+                ),
+        );
+        assert_eq!(
+            toggle.repair.session.fields.get(PLAYER, "testMounted"),
+            Some(&Val::Num(1.))
+        );
+        toggle.combat.damage(0.2);
+        toggle.repair_step(true, UP);
+        assert!(toggle.repair.session.image.rate.is_some());
+        toggle.toggle_repair();
+        assert!(toggle.repair_frame().is_none() && toggle.wait_for_release);
+        assert!(toggle.repair.session.image.rate.is_none());
+        assert_eq!(
+            toggle.repair.session.fields.get(PLAYER, "testMounted"),
+            Some(&Val::Num(0.))
+        );
+        toggle.toggle_repair();
+        assert!(toggle.repair_frame().is_some());
+        let ammo = toggle.combat.status.ammo;
+        let mut input = crate::movement::Input {
+            fire: true,
+            select: Some(toggle.combat.status.weapon),
+            ..Default::default()
+        };
+        toggle.advance(0.016, input);
+        assert!(toggle.repair_frame().is_none());
+        input.select = None;
+        toggle.advance(0.016, input);
+        assert_eq!(toggle.combat.status.ammo, ammo);
+        toggle.advance(0.016, Default::default());
+        toggle.advance(0.016, input);
+        assert_eq!(toggle.combat.status.ammo, ammo - 1);
+
+        let mut removed = make(&source);
+        removed.combat.damage(0.2);
+        removed.repair_step(true, UP);
+        assert!(removed.repair.session.image.rate.is_some());
+        removed.change_repair(Change::RemovePack);
+        assert!(removed.repair_frame().is_none());
+        assert!(removed.repair.session.image.rate.is_none());
+        assert!(!removed.repair.session.image.pack_trigger);
+
+        let mut s = make(&source);
+        s.combat.damage(0.2);
+        let before = s.combat.status.health;
+        let r = s.combat.settings.repair.as_ref().unwrap().clone();
+        s.combat.energy = r.cutoff;
+        s.repair_step(true, UP);
+        assert_eq!(s.combat.status.health, before);
+        s.combat.energy = 30.;
+        for _ in 0..23 {
+            s.repair_step(true, UP);
+            assert_eq!(s.combat.status.health, before);
+        }
+        s.repair_step(true, UP);
+        let gain = s.combat.status.health - before;
+        assert!((gain - r.player * DT / ENERGY_INTERVAL).abs() < 1e-6);
+        assert_eq!(s.repair.frame.target, -1);
+        s.combat.energy = r.minimum - 0.01;
+        s.repair_step(true, UP);
+        assert_eq!(s.repair.frame.target, 0);
+        assert!(s.repair.session.image.rate.is_none());
+        let mut edited = make(
+            &source
+                .replace("<= %this.cutOffEnergy", "< %this.cutOffEnergy")
+                .replace(
+                    " + RepairGunImage.repairFactorPlayer",
+                    " + 2 * RepairGunImage.repairFactorPlayer",
+                ),
+        );
+        edited.combat.damage(0.2);
+        edited.combat.energy = r.cutoff;
+        edited.repair_step(true, UP);
+        assert!((edited.combat.status.health - before - 2. * gain).abs() < 1e-6);
+
+        let mut faster = make(
+            &source
+                .replace("stateTimeoutValue[3] = 0.2", "stateTimeoutValue[3] = 0.04")
+                .replace("stateEnergyDrain[3] = 3", "stateEnergyDrain[3] = 6"),
+        );
+        faster.combat.damage(0.2);
+        faster.combat.energy = r.cutoff;
+        faster.repair_step(true, UP);
+        assert!((r.cutoff - faster.combat.energy - 6. * DT).abs() < 1e-6);
+        faster.combat.energy = 30.;
+        for _ in 0..3 {
+            faster.repair_step(true, UP);
+            assert_eq!(faster.repair.frame.target, 0);
+        }
+        faster.repair_step(true, UP);
+        assert_eq!(faster.repair.frame.target, -1);
+
+        let mut broken = make(&source.replace(
+            "startRepairing(%obj, true);",
+            "startRepairing(%obj, true); %obj.unavailable();",
+        ));
+        broken.combat.damage(0.2);
+        let energy = broken.combat.energy;
+        broken.repair_step(true, UP);
+        assert_eq!(
+            (broken.combat.status.health, broken.combat.energy),
+            (before, energy)
+        );
+        assert!(broken.repair_frame().is_none() && broken.wait_for_release);
+
+        let mut s = make(&source);
+        let a = V(0., 1., 0.);
+        let b = V(1., 0., 0.);
+        let mut target = make(&source);
+        let c = &mut target.combat;
+        assert!(c.range.place(
+            &target.world,
+            &c.settings.damage,
+            a * 5. + UP * 6.,
+            UP * -1.,
+            0
+        ));
+        target.repair_step(true, a);
+        assert_eq!(target.take_hud_notice().0, "Target is not damaged.");
+        let c = &mut target.combat;
+        c.range.bullet(&c.settings.damage, 0);
+        for _ in 0..24 {
+            target.repair_step(true, a);
+        }
+        assert_eq!(target.take_hud_notice().0, "Repairing Practice.");
+        let c = &mut target.combat;
+        assert_eq!(c.range.repair(&c.settings.damage, 0, 1.), Some(1.));
+        for _ in 0..25 {
+            target.repair_step(true, a);
+        }
+        assert_eq!(target.take_hud_notice().0, "Repairs completed.");
+        assert!(target.repair.session.image.beam.is_none());
+
+        for (i, aim) in [a, b].into_iter().enumerate() {
+            let c = &mut s.combat;
+            assert!(c.range.place(
+                &s.world,
+                &c.settings.damage,
+                aim * 5. + UP * 6.,
+                UP * -1.,
+                0
+            ));
+            c.range.bullet(&c.settings.damage, i);
+            if i == 1 {
+                for _ in 0..23 {
+                    s.repair_step(true, aim);
+                    assert_eq!(s.repair.frame.target, 0);
+                    assert_eq!(s.repair.session.image.beam, Some(PRACTICE));
+                }
+            }
+            s.repair_step(true, aim);
+            assert_eq!(s.repair.frame.target, 11, "target {i}");
+            assert_eq!(s.take_hud_notice().0, "Repairing Practice.");
+            assert_eq!(s.repair.session.image.beam, Some(PRACTICE + i as u32));
+            assert!((s.repair.frame.fraction - (0.75 + gain)).abs() < 1e-6);
+        }
+        s.repair_step(true, b);
+        assert_eq!(s.repair.frame.target, 11);
+        assert!((s.repair.frame.fraction - (0.75 + 2. * gain)).abs() < 1e-6);
+        s.world.insert(V(2., -3., 0.), V(2., 3., 0.), V(2., 0., 5.));
+        s.repair_step(true, b);
+        assert_eq!(s.repair.frame.target, 0);
+        for _ in 0..23 {
+            s.repair_step(true, b);
+            assert_eq!(s.repair.frame.target, 0);
+        }
+        assert!(s.repair.session.image.beam.is_none());
+        assert_eq!(s.take_hud_notice().0, "Repair target no longer in range.");
+        s.repair_step(true, a);
+        assert_eq!(s.repair.frame.target, 11);
+        s.repair_step(false, a);
+        assert!(s.repair.session.image.beam.is_none() && s.repair.session.image.rate.is_none());
+    }
+}

@@ -13,7 +13,7 @@ mod material;
 pub mod movement;
 mod station;
 pub use environment::rain::Rain;
-pub use environment::{emitter::EmitterFrame, Environment, Sky};
+pub use environment::{emitter::EmitterFrame, Environment, LiquidType, Sky};
 pub mod script;
 pub mod settings;
 mod shape;
@@ -62,6 +62,7 @@ pub struct Inventory {
     pub entries: usize,
     pub counts: BTreeMap<String, usize>,
     resources: BTreeMap<String, Vec<u8>>,
+    message_audio: std::sync::Arc<BTreeMap<String, Vec<u8>>>,
 }
 
 impl Inventory {
@@ -115,7 +116,21 @@ impl Inventory {
                 if ext == "cs" {
                     visit(&name, &bytes);
                 }
+                if name == "audio/fx/powered/station_denied.wav" {
+                    std::sync::Arc::make_mut(&mut self.message_audio)
+                        .entry(name[6..].to_string())
+                        .or_insert_with(|| bytes.clone());
+                }
+                if ext == "wav" && name.starts_with("audio/fx/misc/") {
+                    std::sync::Arc::make_mut(&mut self.message_audio)
+                        .entry(name[6..].to_string())
+                        .or_insert(bytes);
+                    return Ok(());
+                }
                 if ext == "dml"
+                    || name == "gui/playgui.gui"
+                    || name == "gui/guiprofiles.cs"
+                    || (ext == "gft" && name.starts_with("fonts/"))
                     || PLAYER_PATHS.contains(&name.as_str())
                     || (ext == "wav"
                         && (name.starts_with("audio/fx/weapons/")
@@ -134,8 +149,23 @@ impl Inventory {
                     || name == "textures/particletest.png"
                     || name == "textures/special/smoke/bigsmoke.png"
                     || name == "textures/special/shockwave4.png"
+                    || name == "textures/special/flarespark.png"
                     || name == "textures/special/redflare.png"
                     || name == "textures/special/redbump2.png"
+                    || matches!(
+                        name.as_str(),
+                        "textures/special/blasterbolt.png"
+                            | "textures/special/blasterboltcross.png"
+                            | "textures/special/blasterhit.png"
+                            | "textures/special/sniper00.png"
+                            | "textures/special/elfbeam.png"
+                            | "textures/special/shocklightning01.png"
+                            | "textures/special/shocklightning02.png"
+                            | "textures/special/elflightning.png"
+                            | "textures/special/nonlingradient.png"
+                            | "textures/special/pulse.png"
+                            | "textures/special/flare.png"
+                    )
                     || name == "textures/special/gradient.png"
                     || name == "textures/special/stationlight.png"
                     || name == "textures/special/crescent3.png"
@@ -264,8 +294,14 @@ impl Inventory {
             .into_iter()
             .partition(|s| s.file == "generatorlarge");
         let mut station_sources = Vec::new();
+        let mut station_groups = interior::power::Layout::default();
         let mut instances = Instance::parse(&text)?;
-        let generators = interior::power::read(&text, &mut instances, &mut station_sources)?;
+        let generators = interior::power::read(
+            &text,
+            &mut instances,
+            &mut station_sources,
+            &mut station_groups,
+        )?;
         if stations.len() != station_sources.len() {
             return Err(invalid("inconsistent station groups"));
         }
@@ -302,6 +338,7 @@ impl Inventory {
             landmarks,
             stations,
             station_sources,
+            station_groups,
             generator_shapes,
             generators,
             instances,
@@ -327,6 +364,7 @@ pub struct Terrain {
     pub generators: Vec<[f32; 4]>,
     pub stations: Vec<Shape>,
     pub station_sources: Vec<u8>,
+    pub(crate) station_groups: interior::power::Layout,
     generator_shapes: Vec<Shape>,
     pub instances: Vec<Instance>,
     pub landmarks: Vec<[f32; 4]>,
@@ -348,7 +386,8 @@ fn empty_squares(runs: &str) -> io::Result<Vec<u8>> {
 }
 
 // HUD images and death cry, followed at load time by scripted sounds.
-const PLAYER_PATHS: [&str; 20] = [
+pub const PLAYER_IMAGES: usize = 50;
+const PLAYER_PATHS: [&str; PLAYER_IMAGES + 1] = [
     "textures/gui/ret_disc.png",
     "textures/gui/hud_armbar.png",
     "textures/gui/hud_ergbar.png",
@@ -359,7 +398,7 @@ const PLAYER_PATHS: [&str; 20] = [
     "textures/gui/hud_grenlaunch.png",
     "textures/gui/ret_chaingun.png",
     "textures/gui/ret_grenade.png",
-    "textures/gui/hud_new_mortar.png",
+    "textures/gui/hud_mortor.png",
     "textures/gui/ret_mortor.png",
     "textures/gui/hud_new_packrepair_armed.png",
     "textures/gui/hud_new_packshield.png",
@@ -368,6 +407,37 @@ const PLAYER_PATHS: [&str; 20] = [
     "textures/gui/hud_new_packcloak_armed.png",
     "textures/gui/hud_new_packsensjam.png",
     "textures/gui/hud_new_packsensjam_armed.png",
+    "textures/gui/hud_ping.png",
+    "textures/gui/hud_new_packrepair.png",
+    "textures/gui/hud_new_packammo.png",
+    "textures/gui/hud_new_packenergy.png",
+    "textures/gui/hud_new_packinventory.png",
+    "textures/gui/hud_new_packmotionsens.png",
+    "textures/gui/hud_new_packradar.png",
+    "textures/gui/hud_new_panel.png",
+    "textures/gui/hud_new_weaponselect.png",
+    "textures/gui/hud_infinity.png",
+    "textures/gui/hud_handgren.png",
+    "textures/gui/hud_mine.png",
+    "textures/gui/hud_beacon.png",
+    "textures/gui/hud_medpack.png",
+    "textures/gui/hud_plasma.png",
+    "textures/gui/ret_plasma.png",
+    "textures/gui/hud_blaster.png",
+    "textures/gui/ret_blaster.png",
+    "textures/gui/hud_sniper.png",
+    "textures/gui/hud_ret_sniper.png",
+    "textures/gui/hud_elfgun.png",
+    "textures/gui/ret_elf.png",
+    "textures/gui/hud_shocklance.png",
+    "textures/gui/hud_ret_shocklance.png",
+    "textures/gui/hud_targetlaser.png",
+    "textures/gui/hud_ret_targlaser.png",
+    "textures/gui/hud_missiles.png",
+    "textures/gui/ret_missile.png",
+    "textures/gui/hud_new_packsatchel.png",
+    "textures/gui/hud_satchel_unarmed.png",
+    "textures/gui/hud_satchel_armed.png",
     "audio/voice/male1/avo.deathcry_01.wav",
 ];
 pub fn player_assets<'a>(
@@ -380,6 +450,16 @@ pub fn player_assets<'a>(
         .ok_or_else(|| invalid("missing projectile sounds"))?;
     PLAYER_PATHS
         .into_iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let Some(scripts) = &settings.equipment else {
+                return path;
+            };
+            match i {
+                19 => scripts.indicator.bitmap.as_str(),
+                _ => path,
+            }
+        })
         .chain(settings.ground.paths.iter().map(String::as_str))
         .chain(
             bank.flight
@@ -420,6 +500,8 @@ pub fn player_assets<'a>(
                 .filter_map(|s| s.field.as_ref())
                 .flat_map(|f| [f.deploy_sound.as_str(), f.sound.as_str()]),
         )
+        .chain(settings.seeker.iter().map(|r| r.flare.toss.path.as_str()))
+        .chain(settings.client_tones().iter().map(|s| s.path.as_str()))
         .chain(settings.sounds.iter().map(|s| s.path.as_str()))
         .map(|path| inv.asset(path))
         .collect()

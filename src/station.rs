@@ -1,4 +1,9 @@
 //! Offline walk-on service for fixed and deployed inventory stations.
+pub(crate) mod callback;
+mod grid;
+mod power;
+mod service;
+pub(crate) mod trigger;
 use crate::{
     collision::{UP, V},
     script::Definitions,
@@ -11,38 +16,22 @@ pub(crate) struct Config {
     pub file: String,
     pub sound: String,
     pub effect: Option<crate::settings::StationFx>,
-    start: f32,
-    half: [f32; 2],
-    bottom: f32,
-    top: f32,
-    max_speed: f32,
-    lift: f32,
-    lock: f32,
+    scripts: service::Scripts,
+    power: power::Power,
+    grid: std::sync::Arc<grid::Scripts>,
+    trigger: trigger::Trigger,
     ready: f32,
-    repair: f32,
-}
-
-// Narrow specialization of the stock callback expressions. Fail if the
-// relevant expression changes shape rather than guessing at a new script.
-pub(crate) fn after<'a>(
-    defs: &'a Definitions,
-    name: &str,
-    prefix: &[&str],
-) -> Result<&'a str, String> {
-    let body = defs
-        .functions
-        .get(name)
-        .ok_or_else(|| format!("missing {name}"))?;
-    let mut matches = body
-        .windows(prefix.len() + 1)
-        .filter(|w| w.iter().zip(prefix).all(|(a, b)| a.eq_ignore_ascii_case(b)));
-    match (matches.next(), matches.next()) {
-        (Some(w), None) => Ok(&w[prefix.len()]),
-        _ => Err(format!("unsupported {name} expression {prefix:?}")),
-    }
 }
 
 impl Config {
+    // Eight possible generator bits give 256 outage masks per station.
+    pub(crate) fn indicator(
+        &self,
+        groups: &[crate::interior::power::SupplyGroup],
+    ) -> Result<[u32; 8], String> {
+        self.power.indicator(groups)
+    }
+
     pub fn read(
         defs: &Definitions,
         inv: &Inventory,
@@ -55,70 +44,27 @@ impl Config {
             .map_err(|e| e.to_string())?;
         let ready =
             crate::shape::station_duration(shape, b"Activate").map_err(|e| e.to_string())?;
-        let bounds =
-            after(defs, "stationinventory::onadd", &["polyhedron", "="])?.trim_matches('"');
-        let [x, y, z, w, a, b, c, h, d, e, f, height] =
-            crate::interior::vector(bounds).map_err(|e| e.to_string())?;
-        if [a, b, c, d, e, f] != [0.; 6]
-            || w <= 0.
-            || h >= 0.
-            || height <= 0.
-            || 2. * x != -w
-            || 2. * y != -h
-        {
-            return Err("unsupported station trigger".into());
-        }
-        let number = |name, prefix: &[&str]| {
-            after(defs, name, prefix)?
-                .parse::<f32>()
-                .ok()
-                .filter(|x| x.is_finite() && *x > 0.)
-                .ok_or_else(|| format!("invalid {name} parameter"))
-        };
-        let delay = number(
-            "stationinventory::stationready",
-            &["%obj", ".", "schedule", "("],
-        )? / 1000.;
-        let fx = after(
-            defs,
-            "stationinventory::beginpersonalinveffect",
-            &["dataBlock", "="],
-        )?;
-        let effect = crate::settings::StationFx::read(defs, fx)?;
-        let pos = "stationinventory::setplayersposition";
-        let lock = number(pos, &["%colObj", ".", "schedule", "("])? / 1000.;
-        if lock < ready {
-            return Err("station releases before service".into());
-        }
-        let sound = after(
-            defs,
-            "stationinventory::getsound",
-            &["if", "(", "%forward", ")", "return"],
-        )?
-        .trim_matches('"');
+        let trigger = trigger::Trigger::fixed(defs)?;
+        let field = crate::settings::field::Field::read(defs, inv)?;
+        let scripts = service::Scripts::read(defs, repair, field.repair)?;
+        let fx = scripts
+            .effect_name(false)?
+            .ok_or("missing station effect")?;
+        let effect = crate::settings::StationFx::read(defs, &fx)?;
+        callback::Entry::load(defs, "StationInventory", ready)?;
+        let sound = callback::sound(defs, "StationInventory")?;
         let sound =
-            crate::settings::StateSound::read(defs, sound, 0, crate::combat::Weapon::Disc)?.path;
+            crate::settings::StateSound::read(defs, &sound, 0, crate::combat::Weapon::Disc)?.path;
         Ok(Self {
-            field: Some(crate::settings::field::Field::read(defs, inv)?),
+            field: Some(field),
             file,
             sound,
             effect: Some(effect),
-            start: ready + delay,
-            half: [-x, y],
-            bottom: z,
-            top: z + height,
+            scripts,
+            power: power::Power::read(defs)?,
+            grid: grid::Scripts::read(defs)?,
+            trigger,
             ready,
-            lock,
-            lift: number(pos, &["getWord", "(", "%pos", ",", "2", ")", "+"])?,
-            max_speed: number(pos, &["VectorLen", "(", "%vel", ")", "<"])?,
-            repair: if repair {
-                number(
-                    "station::onendsequence",
-                    &["setRepairRate", "(", "%oldRate", "+"],
-                )?
-            } else {
-                0.
-            },
         })
     }
 }
@@ -127,7 +73,7 @@ impl Config {
 pub(crate) enum Service {
     Free,
     Enter { origin: V, lift: f32 },
-    EnterField,
+    EnterField(V),
     Hold,
 }
 
@@ -135,105 +81,181 @@ struct Pad {
     center: V,
     rotation: [f32; 4],
     right: V,
-    sources: u8,
 }
 pub(crate) struct Placed {
     pub center: V,
     pub forward: V,
     pub age_ms: u64,
+    pub trigger: Option<trigger::Trigger>,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Contact {
+    Base(usize, bool),
+    Field(usize),
 }
 #[derive(Default)]
 pub(crate) struct Stations {
     track: Option<crate::shape::station::Track>,
     render: Vec<[f32; 8]>,
     pads: Vec<Pad>,
+    grid: grid::Grid,
     current: Option<usize>,
+    denied: Option<Contact>,
+    pub notice: Option<crate::settings::equipment::Notice>,
     pub field_index: Option<usize>,
     pub placed: Vec<Placed>,
     pub elapsed: f32,
+    events: crate::script::events::Events,
+    locked: bool,
+    session: service::Session,
+    remount: Option<crate::combat::Weapon>,
+    powered: bool,
+    lift: f32,
     pub outage: u8,
     pub status: u32,
     pub activated: bool,
 }
 impl Stations {
-    pub fn new(t: &Terrain, mesh: &crate::Mesh) -> Self {
+    pub fn new(t: &Terrain, mesh: &crate::Mesh, config: Option<&Config>) -> Self {
         let pads = t
             .stations
             .iter()
-            .zip(&t.station_sources)
-            .map(|(s, &sources)| {
+            .map(|s| {
                 let [x, y, z] = s.position;
                 let [a, b, c] = crate::shape::rotate(s.rotation, [1., 0., 0.]);
                 Pad {
                     center: V(x, y, z),
                     rotation: s.rotation,
                     right: V(a, b, c),
-                    sources,
                 }
             })
             .collect();
         Self {
             track: mesh.station_track.clone(),
+            grid: config
+                .map(|c| grid::Grid::new(&t.station_groups, &c.grid))
+                .unwrap_or_default(),
             pads,
             ..Default::default()
         }
+    }
+    pub fn field_playback(&self, index: usize) -> Option<f32> {
+        if self.field_index != Some(index) {
+            return None;
+        }
+        self.session.sweep.map(|start| self.elapsed - start)
+    }
+    pub fn alarms(&self) -> &[u32] {
+        self.grid.alarms()
+    }
+    pub fn lights(&self) -> &[u32] {
+        self.grid.lights()
     }
     pub fn occupied(&self) -> bool {
         self.current.is_some() || self.field_index.is_some()
     }
     pub fn clear_placed(&mut self) {
         self.placed.clear();
+        if matches!(self.denied, Some(Contact::Field(_))) {
+            self.denied = None;
+        }
         if self.field_index.is_some() {
             self.clear();
         }
     }
     pub fn clear(&mut self) {
+        self.denied = None;
+        self.notice = None;
         self.field_index = None;
         self.current = None;
         self.status = 0;
         self.activated = false;
+        self.events = Default::default();
+        self.locked = false;
+        self.session = Default::default();
+    }
+    fn finish(&mut self, scripts: &service::Scripts, combat: &crate::combat::Combat) {
+        let old = std::mem::take(&mut self.session);
+        if old.running {
+            match scripts.leave(combat, old) {
+                Ok(selection) => self.remount = selection,
+                Err(e) => eprintln!("Station exit failed: {e}"),
+            }
+        }
     }
     pub fn tick(&mut self, pos: V, vel: V, combat: &mut crate::combat::Combat, dt: f32) -> Service {
+        let result = self.service_tick(pos, vel, combat, dt);
+        if let Some(weapon) = self.remount.take().filter(|w| *w != combat.status.weapon) {
+            combat.select(weapon);
+        }
+        result
+    }
+    pub fn unmounted(&self) -> bool {
+        self.session.running && self.session.mounted.is_none()
+    }
+    pub fn sync_power(&mut self, combat: &crate::combat::Combat) -> Result<(), String> {
+        let Some(c) = combat.settings.station.as_ref() else {
+            return Ok(());
+        };
+        let disabled = self.outage
+            | combat
+                .generators
+                .status(combat.settings.generator.as_ref())
+                .0 as u8;
+        let visitor = self
+            .current
+            .filter(|_| self.session.running)
+            .map(|index| (index, &self.session, combat));
+        if let Some(released) = self.grid.sync(&c.grid, disabled, visitor)? {
+            self.remount = released.mounted;
+            self.clear();
+        }
+        Ok(())
+    }
+    fn service_tick(
+        &mut self,
+        pos: V,
+        vel: V,
+        combat: &mut crate::combat::Combat,
+        dt: f32,
+    ) -> Service {
+        combat.station_cloaked = false;
         let Some(c) = combat.settings.station.as_ref() else {
             return Service::Free;
         };
+        if let Err(e) = self.sync_power(combat) {
+            eprintln!("Station power failed: {e}");
+            self.finish(&c.scripts, combat);
+            self.clear();
+            self.status = 1;
+            return Service::Free;
+        }
         let base = self.pads.iter().position(|pad| {
             let p = pos - pad.center;
-            p.dot(pad.right).abs() <= c.half[0]
-                && p.dot(UP.cross(pad.right)).abs() <= c.half[1]
-                && p.2 <= c.top
-                && p.2 + crate::movement::EYE >= c.bottom
+            c.trigger
+                .overlaps(V(p.dot(pad.right), p.dot(UP.cross(pad.right)), p.2), 0.)
         });
-        let (enter, speed, lock, ready, changed) = if let Some(index) = base {
+        let (origin, ready, changed, powered, feed, contact) = if let Some(index) = base {
             let pad = &self.pads[index];
-            let disabled = self.outage
-                | combat
-                    .generators
-                    .status(combat.settings.generator.as_ref())
-                    .0 as u8;
-            if pad.sources != 0 && pad.sources & !disabled == 0 {
-                self.current = None;
-                self.field_index = None;
-                self.status = 1;
-                return Service::Free;
-            }
-            let changed = self.current != base;
+            let (feed, powered) = self.grid.pad(index);
+            let changed = self.current != base || self.powered != powered;
+            self.powered = powered;
             self.field_index = None;
             self.current = base;
             (
-                Service::Enter {
-                    origin: pad.center,
-                    lift: c.lift,
-                },
-                c.max_speed,
-                c.lock,
+                pad.center,
                 c.ready,
                 changed,
+                powered,
+                feed,
+                Contact::Base(index, powered),
             )
         } else {
             self.current = None;
             self.status = 0;
             let Some(f) = &c.field else {
+                self.denied = None;
+                self.finish(&c.scripts, combat);
                 return Service::Free;
             };
             // Approximate trigger overlap with the player's horizontal box.
@@ -242,49 +264,117 @@ impl Stations {
                 .0
                 * 0.5;
             let index = self.placed.iter().position(|pad| {
-                let d = pos - pad.center;
-                let depth = d.dot(pad.forward);
-                pad.age_ms as f32 >= f.opening * 1000.
-                    && d.dot(pad.forward.cross(UP)).abs() <= f.half + radius
-                    && depth >= f.front[0] - radius
-                    && depth <= f.front[1] + radius
-                    && d.2 <= f.vertical[1]
-                    && d.2 + crate::movement::EYE >= f.vertical[0]
+                pad.trigger
+                    .as_ref()
+                    .is_some_and(|t| t.overlaps(pos, radius))
             });
             let changed = self.field_index != index;
             self.field_index = index;
-            if index.is_none() {
+            let Some(i) = index else {
+                self.denied = None;
+                self.finish(&c.scripts, combat);
                 return Service::Free;
-            }
-            (Service::EnterField, f.speed, f.lock, f.ready, changed)
+            };
+            (
+                self.placed[i].center,
+                f.ready,
+                changed,
+                true,
+                power::Feed {
+                    count: 0.,
+                    own: self.placed[i].trigger.as_ref().unwrap().self_power,
+                },
+                Contact::Field(i),
+            )
         };
-        if changed {
-            if vel.0.hypot(vel.1) >= speed {
+        let service = if changed {
+            self.finish(&c.scripts, combat);
+            // A refusal is one trigger event. Silent failures (e.g. speed)
+            // still need to retry as the player slows down.
+            if self.denied == Some(contact) {
                 self.current = None;
                 self.field_index = None;
-                self.status = 0;
+                self.status = u32::from(!powered);
                 return Service::Free;
             }
+            self.denied = None;
+            let entry = match c.scripts.start(
+                combat,
+                service::Access::offline(self.field_index.is_some()),
+                feed,
+                pos,
+                vel,
+                origin,
+            ) {
+                Ok(entry) => entry,
+                Err(error) => {
+                    eprintln!("Station entry failed: {error}");
+                    self.clear();
+                    self.status = u32::from(!powered);
+                    return Service::Free;
+                }
+            };
+            let Some((session, action)) = entry.service else {
+                self.clear();
+                self.status = u32::from(!powered);
+                if entry.notice != Default::default() {
+                    self.notice = Some(entry.notice);
+                    self.denied = Some(contact);
+                }
+                return Service::Free;
+            };
+            if entry.notice != Default::default() {
+                self.notice = Some(entry.notice);
+            }
+            self.session = session;
+            self.events = action.events;
+            self.locked = true;
             self.elapsed = 0.;
-            self.activated = true;
-        }
-        let before = self.elapsed;
-        self.elapsed += dt;
-        // setPlayersPosition calls setTransform once. Only setMoveState
-        // persists for the scheduled lock.
-        let service = if before == 0. {
-            enter
-        } else if before < lock {
+            self.activated = self.session.sound;
+            let V(x, y, z) = action.position;
+            self.lift = z - origin.2;
+            if self.field_index.is_some() {
+                Service::EnterField(action.position)
+            } else {
+                Service::Enter {
+                    origin: V(x, y, origin.2),
+                    lift: self.lift,
+                }
+            }
+        } else if self.locked {
             Service::Hold
         } else {
             Service::Free
         };
-        self.status = 2;
-        if self.elapsed >= ready {
-            let repair = c.repair;
-            if before < ready {
-                combat.supply(self.field_index.is_some());
+        for action in self.events.advance((dt * 1000.).round() as u32) {
+            if let crate::script::events::Action::Move(locked) = action {
+                self.locked = locked;
             }
+        }
+        let before = self.elapsed;
+        self.elapsed += dt;
+        self.status = 2;
+        if !self.session.running {
+            self.status = 1;
+            return service;
+        }
+        if self.elapsed >= ready {
+            if before < ready {
+                let scripts = c.scripts.clone();
+                self.session = match scripts.activate(combat, std::mem::take(&mut self.session)) {
+                    Ok(session) => session,
+                    Err(e) => {
+                        eprintln!("Station activation failed: {e}");
+                        self.status = 1;
+                        return service;
+                    }
+                };
+            } else {
+                self.session
+                    .advance((dt * 1000.).round() as u32, self.elapsed, &c.scripts);
+            }
+            combat.station_cloaked = self.session.concealed;
+            let repair = self.session.repair;
             let hp = &mut combat.status.health;
             let max = combat.settings.tuning.armour.health;
             *hp = (*hp + repair * dt / crate::movement::ENERGY_INTERVAL).min(max);
@@ -309,8 +399,14 @@ impl Stations {
         let Some(fx) = &c.effect else {
             return (pose, &self.render);
         };
-        let t = self.elapsed - c.start;
-        if t < 0. || t >= track.duration.max(fx.delay + fx.life) {
+        let Some(start) = self.session.sweep else {
+            return (pose, &self.render);
+        };
+        let t = self.elapsed - start;
+        let end = self.session.effect.map_or(track.duration, |effect| {
+            track.duration.max(effect - start + fx.delay + fx.life)
+        });
+        if t < 0. || t >= end {
             return (pose, &self.render);
         }
         let pad = &self.pads[index];
@@ -343,7 +439,10 @@ impl Stations {
                 ]);
             }
         }
-        let age = t - fx.delay;
+        let Some(effect) = self.session.effect else {
+            return (pose, &self.render);
+        };
+        let age = self.elapsed - effect - fx.delay;
         if age <= 0. || age >= fx.life {
             return (pose, &self.render);
         }
@@ -376,7 +475,7 @@ impl Stations {
                     let [x, y, z] = world([
                         cos * fx.radius[side],
                         sin * fx.radius[side],
-                        (pz + tz - 0.5 * fx.height).max(c.lift) + v * fx.height,
+                        (pz + tz - 0.5 * fx.height).max(self.lift) + v * fx.height,
                     ]);
                     [x, y, z, track.light_layer, u, v, 0.21 * fade * (1. - u), 0.]
                 });
@@ -403,17 +502,13 @@ mod tests {
         settings.station = Some(Config {
             field: None,
             effect: None,
-            start: 0.,
+            scripts: service::Scripts::fixture(),
+            power: power::Power::fixture(),
+            grid: grid::fixture(),
             file: String::new(),
             sound: String::new(),
-            half: [0.75; 2],
-            bottom: 0.1,
-            top: 2.4,
-            max_speed: 22.,
-            lift: 0.8,
-            lock: 1.6,
+            trigger: trigger::Trigger::fixture(),
             ready: 0.03,
-            repair: 0.00625,
         });
         let mut combat = Combat::new(Default::default(), settings);
         combat.status.health = 0.4;
@@ -422,8 +517,21 @@ mod tests {
                 center: V::default(),
                 rotation: [0., 0., 0., 1.],
                 right: V(1., 0., 0.),
-                sources: 3,
             }],
+            grid: grid::Grid::new(
+                &crate::interior::power::Layout {
+                    groups: vec![(
+                        0,
+                        crate::interior::power::SupplyGroup {
+                            sources: 3,
+                            permanent: false,
+                        },
+                    )],
+                    stations: vec![0],
+                    interiors: vec![],
+                },
+                &combat.settings.station.as_ref().unwrap().grid,
+            ),
             ..Default::default()
         };
         let mut p = V(0.5, 0., 0.);
