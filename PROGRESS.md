@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted AI objective queues follow practice flag interaction in 0a70288. The latest build passed 212 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted flag task assignment follows objective setup in f176a08. The latest build passed 212 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -18,7 +18,8 @@ Capture the Flag is the current priority. Scripted AI objective queues follow pr
 - Completed — practice clients join team ranks and CTF kill scoring uses scripted defence, suicide and carrier checks.
 - Completed — friendly and enemy practice actors interact with flags, including mounted flag poses, alerts, scoring, returns and death drops.
 - Completed — scripted AI objective queues use authored Katabatic objectives and in-memory flag objectives from the supplied builder on the other four maps.
-- Next — scripted flag task selection. Practice actors do not yet choose navigation routes to flags. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
+- Completed — AIChooseObjective handles runner assignment, equipment checks, priority and task replacement.
+- Next — script-driven movement requests. Practice actors do not yet choose navigation routes to flags. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

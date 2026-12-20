@@ -520,6 +520,7 @@ impl Live {
                 }
             }
         }
+        self.scripts.actors.selection.update(h, f, ms)?;
         for (id, track, elapsed) in &mut self.tracks {
             *elapsed = if h.threads[id].1 {
                 elapsed.saturating_add(ms).min(track.duration_ms())
@@ -705,13 +706,33 @@ fn ctf_live() {
     raid.tick(&range, &world, middle, V::default(), false, 8)
         .unwrap();
     assert_eq!(raid.hud.value("flagLocation[1]"), "Practice 1");
+    let Some(Object(task)) = raid.fields.get(PEER, "objectiveTask") else {
+        panic!("no task")
+    };
+    assert_eq!(
+        raid.fields.get(*task, "mode"),
+        Some(&Text("FlagCapture".into()))
+    );
     let mut at_base = Combat::new(Default::default(), sim.settings().clone());
     assert!(at_base
         .range
         .place(&world, &damage, enemy + V(0., 0., 8.), V(0., 0., -1.), 0));
-    raid.tick(&at_base, &world, middle, V::default(), false, 8)
+    let old_escort = raid.fields.get(PEER, "escort").unwrap().clone();
+    raid.tick(&at_base, &world, middle, V::default(), false, 500)
         .unwrap();
     assert_eq!(raid.hud.value("flagLocation[1]"), "<At Base>");
+    let Some(Object(task)) = raid.fields.get(PEER, "objectiveTask") else {
+        panic!("no next task")
+    };
+    assert_eq!(
+        raid.fields.get(*task, "mode"),
+        Some(&Text("FlagGrab".into()))
+    );
+    assert_eq!(
+        raid.fields.get(*task, "targetObject"),
+        Some(&Object(raid.flags[0].id))
+    );
+    assert!(matches!(old_escort, Object(_)));
     assert_eq!(raid.fields.get(PEER, "flagCaps"), Some(&Num(1.)));
     assert_eq!(raid.hud.value("teamScore[2]"), "101");
     raid.scripts

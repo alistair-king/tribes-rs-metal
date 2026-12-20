@@ -345,6 +345,7 @@ pub(crate) struct Contact {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Actor {
+    pub armour: usize,
     pub half: V,
     pub velocity: V,
     pub team: u8,
@@ -616,6 +617,7 @@ impl Range {
     }
     pub fn roster(&self) -> impl ExactSizeIterator<Item = Actor> + '_ {
         self.targets.iter().map(|t| Actor {
+            armour: t.armour,
             half: t.half,
             velocity: t.velocity,
             team: t.team,

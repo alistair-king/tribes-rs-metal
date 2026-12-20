@@ -4,6 +4,11 @@ use super::*;
 pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
+    pub pending: Vec<u32>,
+    elapsed: u32,
+    roster: usize,
+    queues: [u32; 2],
+    free: Vec<u32>,
     names: BTreeMap<String, u32>,
     labels: BTreeMap<u32, String>,
     classes: BTreeMap<u32, String>,
@@ -15,7 +20,7 @@ impl Scene {
         if self.classes.len() >= 2048 {
             return Err("CTF objective limit".into());
         }
-        let id = FIRST + self.classes.len() as u32;
+        let id = self.free.pop().unwrap_or(FIRST + self.classes.len() as u32);
         self.classes.insert(id, class.into());
         if !name.is_empty() {
             self.labels.insert(id, name.into());
@@ -24,6 +29,16 @@ impl Scene {
             self.sets.insert(id, Vec::new());
         }
         Ok(id)
+    }
+    pub fn task(&mut self, name: &str) -> Result<u32, String> {
+        self.insert("AITask", name)
+    }
+    pub fn table(&self, id: u32) -> u32 {
+        match self.labels.get(&id).map(String::as_str) {
+            Some(n) if n.eq_ignore_ascii_case("AIOTouchObject") => TOUCH,
+            Some(n) if n.eq_ignore_ascii_case("AITouchObject") => TASK,
+            _ => id,
+        }
     }
     fn group(
         &mut self,
@@ -102,6 +117,16 @@ impl Scene {
             ("getname", []) => return Ok(self.label(id)),
             ("getclassname", []) => return Ok(Text(self.classes[&id].clone())),
             ("delete", []) => {
+                if self.classes.remove(&id).is_none() {
+                    return Err("missing AI object".into());
+                }
+                self.labels.remove(&id);
+                self.names.retain(|_, v| *v != id);
+                self.sets.remove(&id);
+                for set in self.sets.values_mut() {
+                    set.retain(|v| *v != id);
+                }
+                self.free.push(id);
                 self.created.retain(|(k, _), _| *k != id);
                 return Ok(Empty);
             }
@@ -126,7 +151,6 @@ impl Scene {
         }
         Ok(Empty)
     }
-    #[cfg(test)]
     pub fn queue(&self, id: u32) -> &[u32] {
         &self.sets[&id]
     }
@@ -161,8 +185,8 @@ pub(super) fn prepare(
             authored |= !h.ai.sets[&id].is_empty();
         }
     }
+    Program::objects(defs, "practiceWeights", &[])?.run(h, f, &[])?;
     if !authored {
-        Program::objects(defs, "practiceWeights", &[])?.run(h, f, &[])?;
         let build = Program::objects(defs, "Flag::AIobjectiveInit", &[])?;
         for (id, block) in h.blocks.clone() {
             if block == DATA {
@@ -218,5 +242,82 @@ pub(super) fn check_queues(map: &str, h: &Host, f: &Fields) {
                 "{map} team {team} {mode}"
             );
         }
+    }
+}
+
+const TOUCH: u32 = 9000;
+const TASK: u32 = 9001;
+pub(super) struct Selection {
+    choose: Program,
+    unassign: Program,
+}
+impl Selection {
+    pub fn new(defs: &Definitions) -> Result<Self, String> {
+        let link = |name| {
+            Program::objects(
+                defs,
+                name,
+                &[("", TOUCH, "AIOTouchObject"), ("", TASK, "AITouchObject")],
+            )
+        };
+        Ok(Self {
+            choose: link("AIChooseObjective")?,
+            unassign: link("AIUnassignClient")?,
+        })
+    }
+    pub fn clear(&self, h: &mut Host, f: &mut Fields, id: u32) -> Result<(), String> {
+        if matches!(f.get(id, "objective"), Some(Object(_))) {
+            self.unassign.run(h, f, &[Object(id)])?;
+        }
+        h.ai.roster = 0;
+        Ok(())
+    }
+    pub fn update(&self, h: &mut Host, f: &mut Fields, ms: u32) -> Result<(), String> {
+        if h.actors.is_empty() {
+            return Ok(());
+        }
+        h.ai.elapsed = h.ai.elapsed.saturating_add(ms);
+        if h.ai.roster == h.actors.len() && h.ai.elapsed < 500 {
+            return Ok(());
+        }
+        h.ai.elapsed = 0;
+        h.ai.roster = h.actors.len();
+        h.ai.pending
+            .extend((PEER..PEER + h.actors.len() as u32).rev());
+        let mut remaining = h.actors.len() * 5;
+        while let Some(id) = h.ai.pending.pop() {
+            if remaining == 0 {
+                return Err("AI reassignment limit".into());
+            }
+            remaining -= 1;
+            let i = (id - PEER) as usize;
+            let actor = h.actors[i].state;
+            if actor.death.is_some() {
+                continue;
+            }
+            let team = actor.team as usize;
+            if !(1..=2).contains(&team) {
+                continue;
+            }
+            // Restrict offline runners to supported objectives while keeping the full mission queue intact.
+            if h.ai.queues[team - 1] == 0 {
+                let Some(Object(q)) = f.global_value(&format!("$ObjectiveQ[{team}]")) else {
+                    return Err("missing objective queue".into());
+                };
+                let goals =
+                    h.ai.queue(*q)
+                        .iter()
+                        .copied()
+                        .filter(|&id| h.ai.table(id) == TOUCH)
+                        .collect();
+                let id = h.ai.insert("AIObjectiveQ", "")?;
+                h.ai.sets.insert(id, goals);
+                h.ai.queues[team - 1] = id;
+            }
+            let queue = h.ai.queues[team - 1];
+            self.choose
+                .run(h, f, &[Object(PEER + i as u32), Object(queue)])?;
+        }
+        Ok(())
     }
 }

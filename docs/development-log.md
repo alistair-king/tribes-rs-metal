@@ -1816,3 +1816,11 @@ Formatting, strict Clippy, Objective-C syntax, 212 portable tests, 119 installer
 Mission load now runs CTFGame::AIInit and the original AIInitObjectives, AIInit and mission initialisation callbacks. Katabatic supplies 52 and 54 objectives. On the four maps without inline objectives, the stock editor builder runs on flags in memory, producing six per team. The installer regression checks both team registrations and the four touch objectives and targets per queue. Sorting currently uses first-level weights. Nonflag targets, the AI scheduler and navigation remain incomplete.
 
 Formatting, strict Clippy, native syntax, 212 portable tests, 119 installer tests, release build and diff checks passed. Next run the original touch-object weighting and selection scripts.
+
+### CTF practice flag assignment
+
+AIChooseObjective now runs against the four AIOTouchObject entries for each team. The supplied scripts compute equipment, affinity and priority, assign and release tasks, create escort requests and reassign displaced teammates. Script fields, group membership and IDs are released on removal. The offline selector currently polls every half second and on roster changes. This interval is provisional. Path queries use direct distance, practice inventory reports no carried equipment, and the station set is empty.
+
+The installer test exercises two players per team across the five maps. A separate Archipelago scenario checks the carrier's capture task, scoring and renewed grab assignment. Next connect AITouchObject::assume and monitor to engine movement requests.
+
+Formatting, strict Clippy, Objective-C syntax, 212 portable tests, 119 installer tests, release build and diff checks passed.

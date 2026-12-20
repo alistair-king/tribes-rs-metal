@@ -174,6 +174,26 @@ impl Native for Host {
         args: &[Val],
         fields: &mut Fields,
     ) -> Result<Val, String> {
+        if id >= ai::FIRST && name == "delete" {
+            fields.take_object(id);
+        }
+        if (PEER..PEER + self.actors.len() as u32).contains(&id) {
+            match (name, args) {
+                ("getpathdistance", [pos]) => {
+                    return Ok(Num((super::runtime::position_operand(pos)?
+                        - self.actors[(id - PEER) as usize].state.center)
+                        .length()))
+                }
+                ("addtask", [Text(task)]) if task.eq_ignore_ascii_case("AITouchObject") => {
+                    return Ok(Object(self.ai.task(task)?))
+                }
+                ("removetask", [Object(task)]) if *task >= ai::FIRST => {
+                    fields.take_object(*task);
+                    return self.ai.call(*task, "delete", &[]);
+                }
+                _ => {}
+            }
+        }
         if id >= ai::FIRST && name == "sortbyweight" {
             self.ai.sort(id, fields)?;
             return Ok(Empty);
@@ -183,6 +203,8 @@ impl Native for Host {
     fn method_table(&self, id: u32) -> u32 {
         if (BODY..BODY + self.actors.len() as u32).contains(&id) {
             PLAYER
+        } else if id >= ai::FIRST {
+            self.ai.table(id)
         } else {
             id
         }
@@ -192,7 +214,12 @@ impl Native for Host {
             _ if k.starts_with("$objectiveq[") => Ok(Empty),
             _ if k.starts_with("aio") => Ok(Text(k.into())),
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
-            "armor"
+            "weight"
+            | "level"
+            | "bump"
+            | "objective"
+            | "aitouchobject"
+            | "armor"
             | "flagimage"
             | "flagreturn"
             | "resetdontscoretimer"
@@ -291,6 +318,12 @@ impl Native for Host {
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
             (Some(id @ ai::FIRST..), key, args) => return self.ai.call(id, key, args),
+            (None, "game.aichoosegameobjective", [Object(id)])
+                if (PEER..PEER + self.actors.len() as u32).contains(id) =>
+            {
+                self.ai.pending.push(*id)
+            }
+            (None, "aireleasehumancontrol", _) => {}
             (None, "missioncleanup.add", [Object(ai::FIRST..)]) => {}
             (None, "nametoid", [Text(path)]) if self.ai.find(path).is_some() => {
                 return Ok(Object(self.ai.find(path).unwrap()))
@@ -717,6 +750,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             vec![
                 "AIInit",
                 "AIInitObjectives",
+                "AIClientIsAlive",
                 "SimGroup::AIMissionInit",
                 "GameBase::AIMissionInit",
                 "SimObject::AIMissionInit",
@@ -731,6 +765,30 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "CTFGame::AIplayerTouchOwnFlag",
                 "CTFGame::AIplayerDroppedFlag",
                 "CTFGame::AIflagReset",
+            ],
+        ),
+        (
+            "scripts/aiobjectives.cs",
+            vec![
+                "AIChooseObjective",
+                "AIAddTableObjective",
+                "AIOTouchObject::weight",
+                "AIODefault::QuickWeight",
+                "AIODefault::weight",
+                "ClientHasAffinity",
+                "AIOTouchObject::assignClient",
+                "AIOTouchObject::unassignClient",
+                "AITouchObject::initFromObjective",
+                "AIClearObjective",
+                "AIUnassignClient",
+            ],
+        ),
+        (
+            "scripts/aiinventory.cs",
+            vec![
+                "AIMustUseRegularInvStation",
+                "AINeedEquipment",
+                "AIFindClosestInventories",
             ],
         ),
         (
@@ -942,6 +1000,8 @@ fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
         let (h, f) = setup(&defs, bytes).map_err(|e| format!("{name} {e}"))?;
         #[cfg(test)]
         ai::check_queues(name, &h, &f);
+        #[cfg(test)]
+        actors::check_selection(&defs, h.clone(), f.clone()).map_err(|e| format!("{name} {e}"))?;
         for team in 1..=2 {
             let Some(Object(id)) = f.global_value(&format!("$TeamFlag[{team}]")) else {
                 return Err(format!("missing {name} flag {team}"));

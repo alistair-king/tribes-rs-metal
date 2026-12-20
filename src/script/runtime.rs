@@ -998,6 +998,11 @@ impl Frame<'_, '_> {
                         ("getword", [ray @ Val::Ray(..), Val::Num(i)]) => {
                             words(&ray.text()?, *i, *i)
                         }
+                        ("getwordcount", [Val::Vector(_)]) => Ok(Val::Num(3.)),
+                        ("getwordcount", [v]) => {
+                            Ok(Val::Num(v.text()?.split_whitespace().count() as f32))
+                        }
+                        ("getword", [Val::Empty, Val::Num(i)]) => words("", *i, *i),
                         ("getword", [Val::Text(s), Val::Num(i)]) => words(s, *i, *i),
                         ("getwords", [Val::Text(s), Val::Num(i), Val::Num(j)]) => words(s, *i, *j),
                         ("macos", [x]) => Ok(Val::Num(x.number()?.clamp(-1., 1.).acos())),

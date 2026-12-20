@@ -141,6 +141,8 @@ impl Inventory {
                                     | "scripts/controldefaults.cs"
                                     | "scripts/aictf.cs"
                                     | "scripts/aiobjectivebuilder.cs"
+                                    | "scripts/aiobjectives.cs"
+                                    | "scripts/aiinventory.cs"
                             )))
                     || (ext == "bmp" && name.starts_with("textures/"))
                     || (ext == "png"

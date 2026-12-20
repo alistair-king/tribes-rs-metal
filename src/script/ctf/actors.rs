@@ -12,6 +12,10 @@ impl Peer {
         let V(x, y, z) = self.state.center;
         let V(w, d, h) = self.state.half;
         match (key, args) {
+            ("getarmorsize", []) => {
+                return Ok(Text(["Light", "Medium", "Heavy"][self.state.armour].into()))
+            }
+            ("getinventory", [_]) => return Ok(Num(0.)),
             ("getdatablock", []) => return Ok(Object(ARMOUR)),
             ("ismounted", []) => return Ok(Num(0.)),
             ("getstate", []) => {
@@ -49,6 +53,7 @@ impl Peer {
     }
 }
 pub(super) struct Rules {
+    pub selection: ai::Selection,
     drop: Program,
     reset_flag: Program,
     reset: Program,
@@ -95,6 +100,7 @@ impl Rules {
             )
         };
         Ok(Self {
+            selection: ai::Selection::new(defs)?,
             reset: link("CTFGame::resetScore")?,
             reset_flag: Program::objects(
                 defs,
@@ -136,6 +142,7 @@ impl Rules {
             while !h.actors.is_empty() {
                 let id = PEER + h.actors.len() as u32 - 1;
                 let body = BODY + (id - PEER);
+                self.selection.clear(h, f, id)?;
                 if let Some(Object(flag)) = f.get(body, "holdingflag").cloned() {
                     self.reset_flag
                         .run(h, f, &[Object(GAME), Object(flag), Empty])?;
@@ -175,6 +182,7 @@ impl Rules {
                 .is_some();
             if !prior {
                 if let Some(hit) = actor.death {
+                    self.selection.clear(h, f, PEER + i as u32)?;
                     self.score(h, f, PEER + i as u32, actor.center, hit)?;
                     if h.actors[i].image.is_some() {
                         self.drop
@@ -217,4 +225,52 @@ impl Rules {
         )?;
         Ok(())
     }
+}
+
+#[cfg(test)]
+pub(super) fn check_selection(
+    defs: &Definitions,
+    mut h: Host,
+    mut f: Fields,
+) -> Result<(), String> {
+    let selection = ai::Selection::new(defs)?;
+    for i in 0..4 {
+        let team = 1 + i % 2;
+        h.actors.push(Peer {
+            state: crate::targets::Actor {
+                armour: i as usize % 3,
+                team: team as u8,
+                center: V::default(),
+                half: V::default(),
+                velocity: V::default(),
+                death: None,
+            },
+            image: None,
+            timeout: None,
+            overlap: vec![],
+        });
+        f.put(PEER + i, "player", Object(BODY + i));
+        f.put(PEER + i, "team", Num(team as f32));
+        f.put(PEER + i, "name", Text(format!("Runner {i}")));
+    }
+    selection.update(&mut h, &mut f, 500)?;
+    selection.update(&mut h, &mut f, 500)?;
+    for i in 0..2 {
+        let Some(Object(task)) = [PEER + i, PEER + i + 2]
+            .into_iter()
+            .filter_map(|id| f.get(id, "objectiveTask"))
+            .find(|v| matches!(v, Object(_)))
+        else {
+            panic!("no initial task")
+        };
+        assert_eq!(f.get(*task, "mode"), Some(&Text("FlagGrab".into())));
+        assert_eq!(
+            f.get(*task, "targetObject"),
+            f.global_value(&format!("$TeamFlag[{}]", 2 - i))
+        );
+    }
+    for i in 0..4 {
+        selection.clear(&mut h, &mut f, PEER + i)?;
+    }
+    Ok(())
 }
