@@ -662,7 +662,7 @@ fn main() -> io::Result<()> {
         [cmd] if cmd == "check-tr2" => {
             let tribes::script::tr2::Check{shots:results,grenade,missions} = tribes::script::tr2::check(Path::new(INSTALLER))
                 .map_err(io::Error::other)?;
-            println!("Both teams spawned on {missions} TR2 missions");
+            println!("Both teams spawned, picked up and passed the flag on {missions} TR2 missions");
             for shot in results {
                 match shot.ammo {
                     Some(n) => println!("{} fired, {n} of {} rounds left", shot.image,shot.initial),

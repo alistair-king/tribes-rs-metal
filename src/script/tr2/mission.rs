@@ -15,12 +15,15 @@ const WAYPOINT: u32 = 14;
 struct Flag {
     block: String,
     transform: String,
+    velocity: V,
+    mass: f32,
     scale: [f32; 3],
     target: u32,
     render: i32,
     sensor: i32,
     hidden: bool,
     scoped: bool,
+    waypoint_render: i32,
     marker: Option<(String, String)>,
     cleanup: bool,
 }
@@ -248,6 +251,14 @@ impl Scene {
         fields.global("$MatchStarted", Num(0.));
         fields.put(GROUP, "musicTrack", Text(self.music.clone()));
         fields.put(FLAG, "target", Num(self.flag.target as f32));
+        let crate::script::Value::Number(mass) = defs.survey.field(&self.flag.block, "mass")?
+        else {
+            return Err("missing flag mass".into());
+        };
+        if !mass.is_finite() || *mass <= 0. {
+            return Err("invalid flag mass".into());
+        }
+        self.flag.mass = *mass as f32;
         fields.put(FLAG, "team", Num(0.));
         fields.put(FLAG, "isTeamSkinned", Empty);
         fields.put(game, "class", Text("TR2Game".into()));
@@ -292,7 +303,7 @@ impl Scene {
         Ok(())
     }
     pub fn owns(id: u32) -> bool {
-        id >= FIRST || id == FLAG
+        id >= FIRST || matches!(id, FLAG | WAYPOINT)
     }
 }
 impl Native for Scene {
@@ -340,9 +351,33 @@ impl Native for Scene {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
-            (Some(FLAG), "getspeed", []) => return Ok(Num(0.)),
+            (Some(WAYPOINT), "gettarget", []) => return Ok(Num((self.flag.target + 1) as f32)),
+            (None, "settargetrendermask", [Num(id), mask])
+                if *id == (self.flag.target + 1) as f32 =>
+            {
+                self.flag.waypoint_render = mask.bits()?
+            }
+            (Some(FLAG), "setvelocity", [v]) => {
+                self.flag.velocity = crate::script::runtime::as_vector(v)?
+            }
+            (Some(FLAG), "settransform", [t]) => {
+                let text = t.text()?;
+                if text.split_whitespace().count() == 3 {
+                    crate::script::runtime::as_vector(t)?;
+                    self.flag.transform = format!("{text} 0 0 1 0")
+                } else {
+                    let _: [f32; 7] =
+                        crate::interior::vector(&text).map_err(|_| "invalid flag transform")?;
+                    self.flag.transform = text;
+                }
+            }
+            (Some(FLAG), "applyimpulse", [_, v]) => {
+                self.flag.velocity = self.flag.velocity
+                    + crate::script::runtime::as_vector(v)? * (1. / self.flag.mass)
+            }
+            (Some(FLAG), "getspeed", []) => return Ok(Num(self.flag.velocity.length())),
             (Some(FLAG), "hide", [v]) => self.flag.hidden = v.truth(),
-            (Some(FLAG), "startfade", [Num(0.), Num(0.), _]) => {
+            (Some(FLAG), "startfade", [Num(_), Num(0.), _]) => {
                 self.pending.push((name.into(), args.to_vec()))
             }
             (Some(FLAG), "getposition", []) => {
@@ -355,7 +390,7 @@ impl Native for Scene {
                         .join(" "),
                 ))
             }
-            (Some(FLAG), "getvelocity", []) => return Ok(vector_text(V::default())),
+            (Some(FLAG), "getvelocity", []) => return Ok(vector_text(self.flag.velocity)),
             (Some(FLAG), "getdatablock", []) => return Ok(Object(FLAG_DATA)),
             (Some(FLAG), "getgroup", []) => return Ok(Object(GROUP)),
             (Some(FLAG), "gettransform", []) => return Ok(Text(self.flag.transform.clone())),
@@ -515,6 +550,10 @@ pub(super) fn exercise(defs: &Definitions, bytes: &[u8]) -> Result<(), String> {
         super::spawn::flag::exercise(defs, &mut host, &mut fields)?;
         if !host.scene.as_ref().is_some_and(|s| s.flag.hidden) {
             return Err("home flag still visible".into());
+        }
+        super::spawn::flag::exercise_pass(defs, &mut host, &mut fields, &updates)?;
+        if host.scene.as_ref().is_none_or(|s| s.flag.hidden) {
+            return Err("released flag still hidden".into());
         }
     }
     Ok(())

@@ -1656,3 +1656,11 @@ The original TR2Flag collision reaches playerTouchFlag, including the package bo
 Both teams picked up the flag on eight maps in check-tr2. Treasure Island verified the out-of-bounds guard, health messages at 700 ms, points at 2000 ms, a changed script award and the first damage request at 17 seconds. Next connect charge, throw, loss of possession and return.
 
 Formatting, strict Clippy, native syntax, 205 portable tests, 109 installer tests, release build and diff checks passed.
+
+### TR2 charged passes and flag return
+
+Both teams on all eight maps now pass the flag in check-tr2. The server charge commands and serverCmdThrowFlag reach Game.dropFlag, ShapeBase.throwObject, TR2Flag.onThrow and playerDroppedFlag. Two unset local vectors in the supplied throw callback now convert to zero in VectorNormalize and VectorAdd. Native vector arguments remain strict. The fixture supplies player motion and ground height. Mass comes from the flag datablock.
+
+A 600 ms throw with lateral movement checked the impulse, dismount and self-pass veto. After setting velocity to zero the test verified that the script returned the flag to its original transform at the 12-second deadline measured from the first slow check. Possession points stopped. Flag smoke and bonus history are recorded requests. Next integrate live player contact and throwing, native movement and presentation.
+
+Formatting, strict Clippy, native syntax, 206 portable tests, 110 installer tests, release build and diff checks passed.

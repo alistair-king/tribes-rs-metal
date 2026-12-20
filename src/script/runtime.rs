@@ -980,7 +980,9 @@ impl Frame<'_, '_> {
                         ("macos", [Val::Num(x)]) => Ok(Val::Num(x.clamp(-1., 1.).acos())),
                         ("mradtodeg", [Val::Num(x)]) => Ok(Val::Num(x.to_degrees())),
                         ("vectorsub", [a, b]) => Ok(vector_text(as_vector(a)? - as_vector(b)?)),
-                        ("vectoradd", [a, b]) => Ok(vector_text(as_vector(a)? + as_vector(b)?)),
+                        ("vectoradd", [a, b]) => {
+                            Ok(vector_text(vector_operand(a)? + vector_operand(b)?))
+                        }
                         ("vectorscale", [a, b]) => Ok(vector_text(as_vector(a)? * b.number()?)),
                         ("vectororthobasis", [rotation]) => {
                             let [x, y, z, angle] = crate::interior::vector(&rotation.text()?)
@@ -1003,7 +1005,7 @@ impl Frame<'_, '_> {
                             Ok(vector_text(as_vector(a)?.cross(as_vector(b)?)))
                         }
                         ("vectornormalize", [a]) => {
-                            let v = as_vector(a)?;
+                            let v = vector_operand(a)?;
                             let length = v.length();
                             Ok(vector_text(if length > 0. { v * (1. / length) } else { v }))
                         }
@@ -1127,6 +1129,15 @@ pub(crate) fn basis(axis: V, angle: f32) -> Result<[V; 3], String> {
     let axis = axis * (1. / length);
     let (sin, cos) = angle.sin_cos();
     Ok(axes.map(|v| v * cos + v.cross(axis) * sin + axis * (v.dot(axis) * (1. - cos))))
+}
+// TR2 throwObject uses playerVel and newVel before assigning them.
+// Limit the unset-local conversion to script math, keeping native arguments strict.
+fn vector_operand(v: &Val) -> Result<V, String> {
+    if matches!(v, Val::Empty) {
+        Ok(V::default())
+    } else {
+        as_vector(v)
+    }
 }
 pub(crate) fn as_vector(value: &Val) -> Result<V, String> {
     if let Val::Vector(v) = value {
@@ -1597,6 +1608,17 @@ mod tests {
         assert_eq!(run(2.).unwrap(), Some(Val::Text("1 -2 0".into())));
         assert!(run(-1.).is_err());
         assert!(run(0.5).is_err());
+    }
+    #[test]
+    fn unset_throw_vectors_have_zero_length() {
+        let p = Program::test("(){return VectorAdd(VectorNormalize(%unset),%other);}");
+        let v = p
+            .run(&mut (), &mut Fields::default(), &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(as_vector(&v).unwrap(), V::default());
+        assert!(as_vector(&Val::Empty).is_err());
+        assert!(vector_operand(&Val::Text("invalid".into())).is_err());
     }
     #[test]
     fn empty_dropper_compares_as_zero() {

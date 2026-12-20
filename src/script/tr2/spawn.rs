@@ -26,6 +26,7 @@ pub(super) fn link(
     defs.selected_callbacks(
         &source("scripts/inventory.cs")?,
         &[
+            "serverCmdThrowFlag",
             "ShapeBase::pickup",
             "ShapeBase::incInventory",
             "ShapeBase::maxInventory",
@@ -52,6 +53,14 @@ pub(super) fn link(
     })?;
     defs.table_assignments(&source("scripts/tr2physics.cs")?, "__tr2physics", |k| {
         k.eq_ignore_ascii_case("$TR2::Gravity")
+            || matches!(
+                k.to_ascii_lowercase().as_str(),
+                "$tr2_upwardflagthrust"
+                    | "$tr2_forwardflagthrust"
+                    | "$tr2_generalflagboost"
+                    | "$tr2_playervelocityaddedtoflagthrust"
+                    | "$tr2_flagthrowscale"
+            )
     })?;
     defs.selected_callbacks(
         &source("scripts/tr2observerqueue.cs")?,
@@ -87,6 +96,8 @@ pub(super) fn link(
                     | "$tr2::practicemode"
                     | "$tr2::hotpotatotime"
                     | "$tr2::timeslice"
+                    | "$tr2::maxflagchargetime"
+                    | "$tr2::flagupdatetime"
                     | "$tr2::pointspertimeslice"
                     | "$damagetype::hotpotato"
                     | "$tr2::goalieinvincibilitytime"
@@ -226,6 +237,9 @@ impl Native for Inventory {
                     .ok_or("missing mission")?
                     .call(id, name, args)
             }
+            (Some(super::mission::FLAG), "setcollisiontimeout", [Object(PLAYER)]) => {
+                self.flag.ignore_owner = true
+            }
             (Some(i), _, _) if super::mission::Scene::owns(i) => {
                 return self
                     .scene
@@ -239,6 +253,7 @@ impl Native for Inventory {
             (None, "commandtoclient", [Object(CLIENT), ..]) => {
                 self.hud.push((name.into(), args.to_vec()))
             }
+            (None, "isobject", [Text(s)]) if s.is_empty() => return Ok(Num(0.)),
             (None, "isobject", [Empty]) => return Ok(Num(0.)),
             (Some(PLAYER), "setinvinciblemode", [Num(seconds), Num(alpha)]) => {
                 self.protection = Some((*seconds, *alpha))
@@ -290,7 +305,9 @@ impl Native for Inventory {
             }
             (None, "clientgroup.getobject", [Num(0.)]) => return Ok(Object(CLIENT)),
             (None, "isobject", [Object(PLAYER)]) => return Ok(Num(1.)),
-            (Some(PLAYER), "getposition", []) => return Ok(Vector(self.position)),
+            (Some(PLAYER), "getposition", []) => {
+                return Ok(crate::script::runtime::vector_text(self.position))
+            }
             (Some(PLAYER), "setinvincible", [flag]) => self.invincible = flag.truth(),
             (Some(PLAYER), "getdatablock", []) => return Ok(Object(ARMOUR)),
             (Some(ARMOUR), "getname", []) => return Ok(Text(self.armour.clone())),
@@ -643,6 +660,9 @@ pub(super) struct Updates {
     health: Program,
     points: Program,
     hot: Program,
+    transform: Program,
+    fade: Program,
+    home: Program,
 }
 impl Updates {
     pub fn read(defs: &Definitions) -> Result<Self, String> {
@@ -661,6 +681,9 @@ impl Updates {
             health: game("TR2Game::UpdateCarrierHealth")?,
             points: game("TR2Game::awardPointsPerTimeSlice")?,
             hot: game("TR2Game::hotPotato")?,
+            transform: game("TR2Game::updateFlagTransform")?,
+            fade: game("TR2Game::flagReturnFade")?,
+            home: game("TR2Game::flagReturn")?,
         })
     }
     pub fn advance(
@@ -689,6 +712,23 @@ impl Updates {
                 match event {
                     Action::DynamicUpdate => {
                         self.dynamic.run(&mut h, &mut f, &[Object(GAME)])?;
+                    }
+                    Action::FlagFade => {
+                        self.fade.run(
+                            &mut h,
+                            &mut f,
+                            &[Object(GAME), Object(super::mission::FLAG)],
+                        )?;
+                    }
+                    Action::FlagReturn => {
+                        self.home.run(
+                            &mut h,
+                            &mut f,
+                            &[Object(GAME), Object(super::mission::FLAG), Empty],
+                        )?;
+                    }
+                    Action::FlagTransform => {
+                        self.transform.run(&mut h, &mut f, &[Object(GAME)])?;
                     }
                     Action::CarrierHealth => {
                         self.health
