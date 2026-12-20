@@ -7,6 +7,12 @@ use super::{
 use crate::collision::V;
 use std::collections::BTreeMap;
 
+/// Deterministic offline getRandom() sample. The caller owns the seed so a
+/// failed script can discard its draws along with the rest of the transaction.
+pub(crate) fn random_unit(seed: &mut u32) -> Val {
+    *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+    Val::Num((*seed >> 8) as f32 / 16777216.)
+}
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Val {
     Empty,

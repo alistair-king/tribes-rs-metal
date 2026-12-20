@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Vehicle impact scripts after cf875b2. The latest build passed 195 portable and 97 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Occupied vehicle destruction after c6dac4e. The latest build passed 195 portable and 98 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -30,7 +30,8 @@ Vehicle impact scripts after cf875b2. The latest build passed 195 portable and 9
 - Completed — Shrike thrust, lift, damping, boost, energy, hull translation, static contact probes and inherited shot velocity. See docs/flight-evidence.md.
 - Completed — mouse steering, roll, cockpit and external rotation, engine and jet loops.
 - Completed — VehicleData::onImpact, nested damage and spatial crash sounds.
-- Next — occupied vehicle destruction, forced ejection, crash damage and unarmed player handling.
+- Completed — occupied vehicle radius exclusion, scripted forced dismount, ejection impulse and crash damage.
+- Next — unarmed players, losing the final weapon, pickup and auto-equip through original callbacks.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes unarmed players, TR2 match integration, thrown grenades and friendly lance hits.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

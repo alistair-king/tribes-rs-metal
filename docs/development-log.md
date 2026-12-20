@@ -1506,3 +1506,11 @@ A swept collision now sends the resolved velocity change to VehicleData::onImpac
 The installer test checks no damage at 10 m/s, damage at 11 and destruction at 100. A script-only threshold edit changes the 11 m/s outcome and retains damage at 15. Two simulated contacts verify distinct soft and hard sounds with no replay. Next report the pilot to the destruction callback so the script can distinguish occupied seats during radius damage and execute forced ejection.
 
 Passed formatting, strict Clippy, Objective-C syntax, 195 portable and 97 installer tests, release build and diff check. Desktop audio remains unverified.
+
+## Occupied vehicle destruction
+
+The radius search now reports the actual pilot node and mount to radiusVehicleExplosion. VehicleData::onDestroyed decides whether to skip an occupant in the radius search and issues the dismount, fling and damage calls. The simulation stages those commands during the scene search and runs the linked pilot exit callbacks, impulse and armour damage before leaving the tick. The impulse uses the local deterministic random stream. The destruction host supplies a pre-exit player centre for getTransform, used only as the impulse point. Rotational passenger response is unverified.
+
+The live Training 3 test destroys the occupied fighter, checks the upward ejection, remount timer, cleared seat and a single 0.4 health loss. In-memory changes to the original script change vertical impulse to 225 and crash damage to 0.125. Next remove the final-weapon exception in concussion handling and check the original pickup callbacks.
+
+Formatting, strict Clippy, Objective-C syntax, 195 portable and 98 installer tests, release build and diff check passed. Desktop ejection remains unverified.

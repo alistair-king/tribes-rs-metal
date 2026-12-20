@@ -42,6 +42,7 @@ impl Simulation {
         if let Some(ride) = self.cockpit.mounted.take() {
             self.combat.pilot_fire(ride.index, false);
         }
+        self.combat.pilot_seat = None;
         self.cockpit.look = [0.; 2];
         self.cockpit.cooldown = None;
         self.cockpit.warning = None;
@@ -63,6 +64,7 @@ impl Simulation {
         self.last = self.pos;
         self.velocity = entry.impulse * (1. / mass);
         self.pickup_notice.sound = pilot.sound(&entry);
+        self.combat.pilot_seat = None;
         self.combat.pilot_release(index, &entry);
         self.cockpit.mounted = None;
         self.wait_for_release = true;
@@ -71,6 +73,21 @@ impl Simulation {
             self.combat.select(weapon);
         }
         self.cockpit.cooldown = Some(Ride { index, entry });
+        Ok(())
+    }
+    pub(super) fn eject_pilot(&mut self) -> Result<(), String> {
+        let Some(ride) = &self.cockpit.mounted else {
+            return Ok(());
+        };
+        let Some(event) = self.combat.take_ejection(ride.index) else {
+            return Ok(());
+        };
+        self.leave_seat(event.forced)?;
+        self.velocity =
+            self.velocity + event.impulse * (1. / self.combat.settings.tuning.armour.mass);
+        if let Some(hit) = event.damage {
+            self.combat.crash_damage(hit);
+        }
         Ok(())
     }
     pub(super) fn pilot_step(&mut self, input: Input) -> Result<bool, String> {
@@ -149,7 +166,11 @@ impl Simulation {
             let alive = self
                 .combat
                 .pilot_fire(ride.index, input.fire && !self.pending_jump);
-            let forced = !alive || self.combat.status.health <= 0.;
+            // Leave the node occupied until onDestroyed has searched the scene.
+            if !alive {
+                return Ok(true);
+            }
+            let forced = self.combat.status.health <= 0.;
             if self.pending_jump || forced {
                 self.leave_seat(forced)?;
                 return Ok(false);
@@ -214,6 +235,7 @@ impl Simulation {
         self.pending_jump = false;
         self.jetting = false;
         self.support = None;
+        self.combat.pilot_seat = Some((index, entry.node.ok_or("missing seat node")?));
         self.cockpit.mounted = Some(Ride { index, entry });
         Ok(true)
     }
@@ -387,4 +409,49 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
     assert!(sound.is_some());
     sim.advance(0.008, Input::default());
     assert_eq!(sim.take_hud_notice(), Default::default());
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn occupied_shrike_destruction_ejects_and_applies_only_crash_damage() {
+    let (inv, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let terrain = inv.terrain("training3").unwrap();
+    let mesh = inv.interiors(&terrain.instances).unwrap();
+    let mut sim = Simulation::new(&terrain, &mesh, settings);
+    let (pilot, _) = sim.combat.pilot_bindings(0).unwrap();
+    let [x, y, z] = terrain.vehicles[0]
+        .transform
+        .mounted(&pilot.seat)
+        .unwrap()
+        .position;
+    sim.pos = V(x, y, z);
+    sim.advance(0.008, Input::default());
+    assert!(sim.pilot_view().is_some());
+    let before = sim.combat.status.health;
+    sim.combat.hit_vehicle(
+        0,
+        crate::combat::Hit {
+            slot: crate::settings::shield::GROUND,
+            point: sim.pos,
+            amount: 100.,
+            momentum: V::default(),
+            owner: None,
+        },
+    );
+    let result = sim.advance(0.008, Input::default());
+    assert!(!sim.combat.callback_error);
+    assert!(sim.pilot_view().is_none());
+    assert!(sim.cockpit.cooldown.is_some());
+    assert!(result.velocity[2] > 3., "{:?}", result.velocity);
+    assert!(
+        (before - result.combat.health - 0.4).abs() < 0.001,
+        "{before} {:?}",
+        result.combat.health
+    );
+    assert!(sim.combat.pilot_seat.is_none());
+    assert_eq!(
+        sim.advance(0.008, Input::default()).combat.health,
+        result.combat.health
+    );
 }

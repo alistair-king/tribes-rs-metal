@@ -433,7 +433,7 @@ impl Combat {
         }
         Ok(())
     }
-    pub(super) fn hit_vehicle(&mut self, index: usize, hit: super::Hit) {
+    pub(crate) fn hit_vehicle(&mut self, index: usize, hit: super::Hit) {
         if let Err(e) = self.tracking.vehicles[index].hit(hit, self.time_ms) {
             self.callback_error = true;
             eprintln!("Vehicle damage callback failed {e}");

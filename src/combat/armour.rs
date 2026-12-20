@@ -189,6 +189,7 @@ impl<'a> Frame<'a> {
             crate::settings::shield::MINE => Some(profile.mine),
             crate::settings::shield::SATCHEL => Some(profile.satchel),
             GROUND => profile.ground,
+            crate::settings::shield::CRASH => profile.crash,
             LAVA => profile.lava,
             crate::settings::shield::SHRIKE => profile.shrike,
             EXPLOSION => Some(profile.explosion),
@@ -231,7 +232,7 @@ impl<'a> Frame<'a> {
                 ],
             )?;
         } else {
-            let source = if matches!(h.slot, GROUND | LAVA) {
+            let source = if matches!(h.slot, GROUND | LAVA | crate::settings::shield::CRASH) {
                 Num(0.)
             } else if h.slot != EXPLOSION && h.owner == target {
                 Object(TARGET)
@@ -372,7 +373,7 @@ mod tests {
             damage.armour = Scripts::load(
                 &defs,
                 [
-                    0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., id, 15.,
+                    0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., id, 15., 16.,
                 ],
             )
             .unwrap();

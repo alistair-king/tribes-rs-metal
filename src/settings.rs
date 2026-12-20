@@ -1947,6 +1947,9 @@ impl Settings {
         let Some(Value::Number(satchel_id)) = defs.globals.get("$damagetype::satchelcharge") else {
             return Err("missing satchel damage type".into());
         };
+        let Some(Value::Number(crash_id)) = defs.globals.get("$damagetype::crash") else {
+            return Err("missing crash damage type".into());
+        };
         let Some(Value::Number(lava_id)) = defs.globals.get("$damagetype::lava") else {
             return Err("missing lava damage type".into());
         };
@@ -1982,6 +1985,7 @@ impl Settings {
             *satchel_id,
             scout_id,
             *ground_id,
+            *crash_id,
             *lava_id,
         ];
         let profile = |name: &str, image: &Data| -> Result<crate::targets::Profile, String> {
@@ -2026,6 +2030,7 @@ impl Settings {
                 satchel: data.number(&format!("damageScale[{satchel_id}]"), 0., 100.)? as f32,
                 mine: data.number(&format!("damageScale[{mine_id}]"), 0., 100.)? as f32,
                 ground: optional_scale(ground_id)?,
+                crash: optional_scale(crash_id)?,
                 lava: optional_scale(lava_id)?,
                 shrike: optional_scale(&scout_id)?,
                 explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
@@ -3278,6 +3283,16 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     );
     change(
         "vehicles/vehicle",
+        "0.4, $DamageType::Crash",
+        "0.125, $DamageType::Crash",
+    );
+    change(
+        "vehicles/vehicle",
+        "%zVel = (getRandom() * 100.0) + 50.0;",
+        "%zVel = 225.0;",
+    );
+    change(
+        "vehicles/vehicle",
         "%obj.nextWeaponFire = 2;",
         "%obj.nextWeaponFire = 3;",
     );
@@ -3359,9 +3374,26 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         )
         .unwrap();
     assert_eq!(launch.velocity.1, 17.);
-    let trace = settings
-        .vehicle_fire_trace(&inv.terrain("training3").unwrap(), 0)
+    let training = inv.terrain("training3").unwrap();
+    let trace = settings.vehicle_fire_trace(&training, 0).unwrap();
+    let mut crash = crate::combat::Combat::new(Default::default(), settings.clone());
+    crash.load_vehicles(&training).unwrap();
+    crash.pilot_seat = Some((0, 0));
+    let [x, y, z] = trace.eye;
+    let mut velocity = Default::default();
+    let ejected = crash
+        .destroyed_vehicle(
+            0,
+            &crate::collision::World::empty(),
+            crate::collision::V(x, y, z),
+            &mut velocity,
+        )
+        .unwrap()
+        .ejection
         .unwrap();
+    assert!(ejected.forced);
+    assert_eq!(ejected.impulse.2, 225.);
+    assert_eq!(ejected.damage.unwrap().1, 0.125);
     assert_eq!(settings.shrike.dry, 318.);
     let flight = settings.vehicles["scoutflyer"]
         .lifecycle

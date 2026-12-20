@@ -53,8 +53,7 @@ impl Native for Inventory<'_> {
         use Val::*;
         match (id, name, args) {
             (None, "getrandom", []) => {
-                self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                return Ok(Num((self.seed >> 8) as f32 / 16777216.));
+                return Ok(crate::script::runtime::random_unit(&mut self.seed));
             }
             (Some(PLAYER), "getinventory", [Text(item)]) => {
                 return Ok(Num(u8::from(

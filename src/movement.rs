@@ -1429,7 +1429,13 @@ impl Simulation {
                 self.combat.remote = Default::default();
             }
         }
-        if mounted && self.combat.status.health > 0. {
+        if mounted {
+            if let Err(e) = self.eject_pilot() {
+                eprintln!("Vehicle ejection failed {e}");
+                self.clear_pilot();
+            }
+        }
+        if self.cockpit.mounted.is_some() && self.combat.status.health > 0. {
             self.velocity = V::default();
             self.world.destroyed = self.combat.generators.destroyed;
             self.sync_station_power();
