@@ -1,6 +1,7 @@
-//! Stationary mission vehicles. Use the authored rotation and DTS bounds
+//! Mission vehicles. Use the authored rotation and DTS bounds
 //! for projectile contacts, independently of the render mesh.
 mod bolts;
+mod flight;
 use super::{vehicle::Vehicle, Combat, UP, V};
 use crate::{
     settings::static_damage::{Change, Condition, Rules, State},
@@ -8,6 +9,7 @@ use crate::{
     Terrain,
 };
 pub(super) use bolts::Bolt;
+pub(crate) use flight::Controls;
 use std::sync::Arc;
 
 /// A registered shot in vehicle-local space at the mounted weapon muzzle.
@@ -96,6 +98,7 @@ impl crate::settings::Settings {
 }
 
 pub(super) struct Body {
+    motion: flight::Motion,
     trigger: bool,
     shots: Vec<VehicleShot>,
     smoke: crate::trail::Smoke,
@@ -174,6 +177,7 @@ impl Combat {
                 let instance = model.lifecycle.spawn(spawn, i as u32, &mut fields)?;
                 let [x, y, z] = s.position;
                 Ok(Body {
+                    motion: Default::default(),
                     trigger: false,
                     shots: Vec::new(),
                     smoke: Default::default(),
@@ -361,7 +365,7 @@ impl Combat {
                 offset = r.offset;
             }
         }
-        (ms, hidden, offset)
+        (ms, hidden, offset + v.motion.offset)
     }
     pub(crate) fn attachments(&self) -> impl Iterator<Item = &crate::Shape> {
         self.tracking
@@ -607,7 +611,8 @@ mod tests {
     };
     #[test]
     fn rotated_hull_respects_local_dimensions_and_world_normal() {
-        let body = Body {
+        let mut body = Body {
+            motion: Default::default(),
             trigger: false,
             shots: Vec::new(),
             smoke: Default::default(),
@@ -631,6 +636,13 @@ mod tests {
         assert!((t - 0.475).abs() < 1e-5);
         assert!((n - V(0., -1., 0.)).length() < 1e-5);
         assert!(body.intersect(UP * 2.1, V(0., 20., 0.)).is_none());
+        let mut wall = World::empty();
+        wall.insert(V(-20., 15., -20.), V(20., 15., -20.), V(0., 15., 20.));
+        body.motion.velocity = V(2., 10., 0.);
+        let local = body.local(body.center);
+        body.translate(&wall, body.motion.velocity, local);
+        assert!(body.center.1 < 14.5 && body.center.1 > 14.49);
+        assert_eq!(body.motion.velocity, V(2., 0., 0.));
     }
     #[test]
     #[ignore = "requires local installer"]

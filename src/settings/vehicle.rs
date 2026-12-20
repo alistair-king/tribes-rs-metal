@@ -1,4 +1,5 @@
 //! Bind mission vehicle creation and removal to persistent script fields.
+pub(crate) mod flight;
 mod guns;
 pub(crate) mod pilot;
 use super::Data;

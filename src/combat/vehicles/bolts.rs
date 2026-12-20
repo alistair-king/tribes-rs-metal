@@ -1,4 +1,4 @@
-//! World simulation for the paired stationary ScoutFlyer guns.
+//! World simulation for the paired ScoutFlyer guns.
 use super::{rotated, Combat, V};
 use crate::combat::{Hit, TracerSegment, Water, World};
 use crate::settings::{shield::SHRIKE, Bolt as Spec};
@@ -8,20 +8,23 @@ pub(in crate::combat) struct Bolt {
     pub(super) impact: bool,
     pub(super) position: V,
     direction: V,
+    inherited: V,
     life: f32,
     segment: TracerSegment,
 }
 
-fn travel(water: Water, p: V, dir: V, dt: f32, spec: Spec) -> V {
-    let wet = water.submerged(p) || (p.2 == water.z && dir.2 < 0. && water.covers(p));
+fn travel(water: Water, p: V, dir: V, inherited: V, dt: f32, spec: Spec) -> V {
+    let wet = water.submerged(p)
+        || (p.2 == water.z && (dir.2 * spec.dry + inherited.2) < 0. && water.covers(p));
     let (speed, next) = if wet {
         (spec.wet, spec.dry)
     } else {
         (spec.dry, spec.wet)
     };
-    let delta = dir * (dt * speed);
+    let delta = (dir * speed + inherited) * dt;
     if let Some(q) = water.crossing(p, delta).filter(|_| p.2 != water.z) {
-        return (q - p) + (p + delta - q) * (next / speed);
+        let left = dt * (1. - (q.2 - p.2) / delta.2);
+        return (q - p) + (dir * next + inherited) * left;
     }
     delta
 }
@@ -56,6 +59,7 @@ impl Combat {
                     impact: false,
                     position: body.origin + world_vector(shot.offset),
                     direction: world_vector(shot.direction),
+                    inherited: body.motion.velocity * spec.inherit,
                     life: spec.life,
                     segment: Default::default(),
                 });
@@ -67,7 +71,8 @@ impl Combat {
                 return b.segment.0[3] > 0.;
             }
             let from = b.position;
-            let delta = travel(self.water, from, b.direction, dt.min(b.life), spec);
+            let elapsed = dt.min(b.life);
+            let delta = travel(self.water, from, b.direction, b.inherited, elapsed, spec);
             if let Some(hit) = self.mounted_sweep(world, from, delta, b.source) {
                 b.position = hit.point;
                 b.impact = true;
@@ -89,7 +94,7 @@ impl Combat {
                         owner: None,
                         point: b.position,
                         amount: spec.damage,
-                        momentum: b.direction * speed,
+                        momentum: b.direction * speed + b.inherited,
                     },
                 );
             } else {
@@ -118,7 +123,18 @@ fn crossing_uses_only_remaining_time_in_second_medium() {
         ..Default::default()
     };
     let up = crate::collision::UP;
-    assert_eq!(travel(w, up * 10., up * -1., 1., spec).2, -12.5);
-    assert_eq!(travel(w, up * (-2.5), up, 1., spec).2, 12.5);
-    assert_eq!(travel(w, V::default(), up * (-1.), 1., spec).2, -5.);
+    // Descending hull crosses half way through the step, firing horizontally.
+    assert_eq!(
+        travel(w, up, V(1., 0., 0.), V(0., 3., -2.), 1., spec),
+        V(12.5, 3., -2.)
+    );
+    assert_eq!(
+        travel(w, up * 10., up * -1., V::default(), 1., spec).2,
+        -12.5
+    );
+    assert_eq!(travel(w, up * (-2.5), up, V::default(), 1., spec).2, 12.5);
+    assert_eq!(
+        travel(w, V::default(), up * (-1.), V::default(), 1., spec).2,
+        -5.
+    );
 }

@@ -1599,6 +1599,7 @@ const _: () = assert!(std::mem::size_of::<Tracer>() == 48);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Bolt {
+    pub inherit: f32,
     pub flight: u32,
     pub impact: u32,
     pub dry: f32,
@@ -2296,6 +2297,7 @@ impl Settings {
                 None,
             )?)),
             shrike: Bolt {
+                inherit: scout.fraction("velInheritFactor")?,
                 flight: StateSound::vehicle(inv, defs, scout.symbol("sound")?, &mut sounds)?,
                 impact: StateSound::vehicle(
                     inv,
@@ -3259,6 +3261,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "fireTimeout = 200;",
     );
     change(
+        "vehicles/vehicle_shrike",
+        "maneuveringForce = 3000;",
+        "maneuveringForce = 1750;",
+    );
+    change(
         "vehicles/vehicle",
         "%obj.nextWeaponFire = 2;",
         "%obj.nextWeaponFire = 3;",
@@ -3345,6 +3352,16 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         .vehicle_fire_trace(&inv.terrain("training3").unwrap(), 0)
         .unwrap();
     assert_eq!(settings.shrike.dry, 318.);
+    assert_eq!(
+        settings.vehicles["scoutflyer"]
+            .lifecycle
+            .pilot
+            .as_ref()
+            .unwrap()
+            .flight
+            .thrust,
+        1750.
+    );
     assert_eq!(trace.remount_ms, 2050);
     let shots = trace.shots;
     assert_eq!((shots[0].slot, shots[1].slot), (3, 2));

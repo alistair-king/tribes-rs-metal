@@ -14,6 +14,10 @@ pub(super) struct Cockpit {
     warning: Option<Ride>,
 }
 impl Simulation {
+    pub fn pilot_status(&self) -> Option<(f32, f32)> {
+        self.combat
+            .flight_status(self.cockpit.mounted.as_ref()?.index)
+    }
     pub fn pilot_view(&self) -> Option<[f32; 2]> {
         let V(x, y, z) = self.cockpit.mounted.as_ref()?.entry.forward;
         Some([x.atan2(y), z.atan2(x.hypot(y))])
@@ -87,7 +91,42 @@ impl Simulation {
                 }
             }
         }
-        if let Some(ride) = &self.cockpit.mounted {
+        let controls = self
+            .cockpit
+            .mounted
+            .as_ref()
+            .filter(|_| !self.pending_jump)
+            .map(|ride| {
+                (
+                    ride.index,
+                    crate::combat::vehicles::Controls {
+                        forward: input.forward,
+                        right: input.right,
+                        jet: input.jet,
+                    },
+                )
+            });
+        self.combat.flight_step(&self.world, controls, DT);
+        for (i, shape) in self.cockpit.bodies.iter_mut().enumerate() {
+            if let Some(V(x, y, z)) = self.combat.flight_position(i) {
+                shape.position = [x, y, z];
+            }
+        }
+        if let Some(ride) = &mut self.cockpit.mounted {
+            if self.combat.flight_position(ride.index).is_some() {
+                let (pilot, _) = self
+                    .combat
+                    .pilot_bindings(ride.index)
+                    .ok_or("missing pilot")?;
+                let shape = &self.cockpit.bodies[ride.index];
+                let point = |node: &crate::Shape| -> Result<V, String> {
+                    let [x, y, z] = shape.mounted(node).map_err(|e| e.to_string())?.position;
+                    Ok(V(x, y, z))
+                };
+                ride.entry.eye = point(&pilot.eye)?;
+                ride.entry.seat = point(&pilot.seat)?;
+                self.pos = ride.entry.seat;
+            }
             let alive = self
                 .combat
                 .pilot_fire(ride.index, input.fire && !self.pending_jump);
@@ -225,7 +264,7 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
         segments.iter().filter(|s| s[7] == 6. && s[3] > 0.).count(),
         2
     );
-    let state = sim.advance(
+    state = sim.advance(
         0.008,
         Input {
             jump: true,
@@ -244,6 +283,40 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
     sim.pos = V(x, y, z);
     sim.advance(0.008, Input::default());
     assert!(sim.pilot_view().is_some());
+    let initial = sim.combat.pilot_bindings(0).unwrap().1.energy;
+    for _ in 0..50 {
+        state = sim.advance(
+            0.008,
+            Input {
+                jet: true,
+                ..Default::default()
+            },
+        );
+    }
+    assert!(state.eye[2] > eye[2] + 2., "{:?} vs {eye:?}", state.eye);
+    assert!(sim.combat.pilot_bindings(0).unwrap().1.energy < initial);
+    let start = state.eye;
+    for _ in 0..80 {
+        state = sim.advance(
+            0.008,
+            Input {
+                forward: 1.,
+                jet: true,
+                fire: true,
+                ..Default::default()
+            },
+        );
+    }
+    let advance = (state.eye[0] - start[0]) * yaw.sin() + (state.eye[1] - start[1]) * yaw.cos();
+    assert!(advance > 3., "{advance}");
+    let (speed, fraction) = sim.pilot_status().unwrap();
+    assert!(speed > 10. && (0.0..1.).contains(&fraction));
+    let (pilot, _) = sim.combat.pilot_bindings(0).unwrap();
+    let moved = &sim.cockpit.bodies[0];
+    assert_eq!(state.eye, moved.mounted(&pilot.eye).unwrap().position);
+    let [x, y, z] = moved.mounted(&pilot.seat).unwrap().position;
+    let shift = sim.combat.vehicle_motion(0, None).2;
+    assert!((shift.2 - (state.eye[2] - eye[2])).abs() < 0.001);
     sim.reset();
     assert!(sim.pilot_view().is_none());
     sim.combat.player_profile = 2;

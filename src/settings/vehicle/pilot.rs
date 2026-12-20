@@ -17,6 +17,7 @@ const WEAPON: u32 = 1005;
 
 #[derive(Debug)]
 pub(crate) struct Pilot {
+    pub flight: super::flight::Flight,
     contact: Program,
     mount: Program,
     leave: Program,
@@ -111,6 +112,7 @@ impl Pilot {
             )
         };
         Ok(Self {
+            flight: super::flight::Flight::read(&data)?,
             contact: link("Armor::onCollision")?,
             mount: link("Armor::onMount")?,
             leave: link("Armor::doDismount")?,

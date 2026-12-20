@@ -1486,3 +1486,9 @@ The pilot trigger now launches independent world shots at the two transformed mu
 Installer tests cover the paired muzzles, opposite stereo pan, the projectile loop at the shot and beyond the scripted 20 m range, collision through the source hull into practice armour, shield scaling, impact feedback, expiry, texture loading and an in-memory velocity change. A portable test checks mid-step crossings in both directions. Full desktop visuals and listening remain open. Next investigate vehicle flight and inherited velocity. The impact shockwave and splash are outstanding.
 
 Passed formatting, strict Clippy, Objective-C syntax, 191 portable and 97 installer tests, release build and diff check. Offscreen Metal compiled the shader library and passed the three terrain colour probes. Tracer pixels have not been inspected directly.
+
+## Shrike translation and jet energy
+
+Training 3 now accepts W/S and A/D once aboard. Jet with neutral forward input to lift, or jet with forward or reverse input to boost. The translated hull carries the camera, exit seat, weapons and collision bounds. The preview reads vehicle speed and energy. Gravity, surface drag, hover, boost and transfer to fired rounds are described in [flight evidence](flight-evidence.md). Motion starts at first directional or jet input. After exit the vehicle coasts. No steering yet.
+
+Tests cover hover equilibrium, forward speed gating, jet threshold and latch, rotated contact with a wall, inherited vertical velocity on a water crossing, modified maneuveringForce, lift and acceleration with live shots, translated eye, energy and continued contact after reset. Formatting, strict Clippy, native syntax, 194 portable and 97 installer tests, release build and diff check passed. Desktop motion remains unverified. Next add angular control and follow the rotating seat and guns.

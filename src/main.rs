@@ -467,8 +467,12 @@ unsafe extern "C" fn move_player(
     }
     out.effects = combat.effects;
     out.eye = state.eye;
-    out.speed = state.velocity[0].hypot(state.velocity[1]);
-    out.energy = state.energy / sim.max_energy();
+    (out.speed, out.energy) = sim.pilot_status().unwrap_or_else(|| {
+        (
+            state.velocity[0].hypot(state.velocity[1]),
+            state.energy / sim.max_energy(),
+        )
+    });
     out.grounded = state.grounded.into();
     out.jetting = state.jetting.into();
     if close_inventory {

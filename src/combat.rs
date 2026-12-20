@@ -10,7 +10,7 @@ pub(crate) mod satchel;
 mod seeker;
 mod targeting;
 mod tones;
-mod vehicles;
+pub(crate) mod vehicles;
 mod whiteout;
 // Offline weapons. Projectile integration and collision remain provisional.
 pub(crate) mod armour;
