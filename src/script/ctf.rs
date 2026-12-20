@@ -12,6 +12,7 @@ use crate::collision::V;
 use std::sync::Arc;
 use std::{collections::BTreeMap, path::Path};
 use Val::*;
+mod hud;
 mod live;
 mod spawn;
 pub(crate) use live::Live;
@@ -131,6 +132,7 @@ impl Native for Host {
             | "eval" => Ok(Text(k.into())),
             "$currentmissiontype" => Ok(Text("CTF".into())),
             "$missiontypedisplayname" => Ok(Text("Capture the Flag".into())),
+            "$missiondisplayname" | "$servername" => Ok(Empty),
             "$missionrunning" => Ok(Num(1.)),
             "$logechoenabled" => Ok(Empty),
             _ if k.starts_with("$flagreturntimer[") => Ok(Empty),
@@ -180,6 +182,7 @@ impl Native for Host {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (None, "defaultgame::clientmissiondropready", [Object(GAME), Object(CLIENT)]) => {}
             (None, "clientgroup.getcount", []) => return Ok(Num(1.)),
             (None, "clientgroup.getobject", [Num(0.)]) => return Ok(Object(CLIENT)),
             (None, "defaultgame::gameover", [Object(GAME)]) => {

@@ -1,0 +1,189 @@
+//! Client-side objective controls created by the selected mode's HUD script.
+use super::*;
+mod panel;
+const HUD: u32 = 1;
+const PAGE: u32 = 2;
+#[derive(Clone, Default)]
+struct Controls {
+    handlers: BTreeMap<String, String>,
+    children: Vec<u32>,
+    controls: BTreeMap<u32, BTreeMap<String, Val>>,
+    separators: String,
+    horizontal: bool,
+    next: u32,
+}
+impl Native for Controls {
+    fn lookup(&self, key: &str) -> Result<Val, String> {
+        if key == "$tr2::debriefguiloaded" {
+            return Ok(Empty);
+        }
+        if key.starts_with('$') {
+            return Err(format!("unknown objective variable {key}"));
+        }
+        Ok(Text(key.into()))
+    }
+    fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        if !class.text()?.eq_ignore_ascii_case("GuiTextCtrl") || self.controls.len() >= 64 {
+            return Err("unsupported objective control".into());
+        }
+        self.next += 1;
+        let id = 100 + self.next;
+        self.controls.insert(
+            id,
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        );
+        Ok(Object(id))
+    }
+    fn call(&mut self, id: Option<u32>, key: &str, args: &[Val]) -> Result<Val, String> {
+        match (id, key, args) {
+            (None, "addmessagecallback", [Text(tag), Text(handler)]) => {
+                self.handlers
+                    .insert(tag.to_ascii_lowercase(), handler.to_ascii_lowercase());
+            }
+            (None, "detag", [v]) => return Ok(v.clone()),
+            (Some(HUD), "setseparators", [v]) => self.separators = v.text()?,
+            (Some(HUD), "enablehorzseparator", []) => self.horizontal = true,
+            (Some(HUD), "disablehorzseparator", []) => self.horizontal = false,
+            (Some(HUD), "getcount", []) => return Ok(Num(self.children.len() as f32)),
+            (Some(HUD), "getobject", [Num(i)]) => {
+                return Ok(Object(
+                    *self.children.get(*i as usize).ok_or("missing HUD child")?,
+                ))
+            }
+            (Some(HUD), "add", [Object(id)]) if self.controls.contains_key(id) => {
+                self.children.push(*id)
+            }
+            (Some(id), "delete", []) if self.controls.remove(&id).is_some() => {
+                self.children.retain(|child| *child != id)
+            }
+            (Some(PAGE), "setvisible", [_]) => {}
+            (Some(id), "setvalue", [value]) => {
+                self.controls
+                    .get_mut(&id)
+                    .ok_or("missing text control")?
+                    .insert("text".into(), Text(value.text()?));
+            }
+            _ => return Err(format!("unknown objective operation {id:?}.{key} {args:?}")),
+        }
+        Ok(Empty)
+    }
+}
+#[derive(Clone)]
+pub(super) struct Hud {
+    layout: Option<Arc<panel::Layout>>,
+    pub pixels: Arc<Vec<u8>>,
+    pub rect: [u32; 4],
+    callbacks: Arc<BTreeMap<String, Program>>,
+    state: Controls,
+    fields: Fields,
+}
+impl Hud {
+    pub fn new(
+        files: &BTreeMap<String, Vec<u8>>,
+        defs: &Definitions,
+        h: &mut Host,
+        f: &mut Fields,
+    ) -> Result<Self, String> {
+        let mut client = Definitions::default();
+        let source = files
+            .get("scripts/objectivehud.cs")
+            .ok_or("missing objective HUD")?;
+        client.selected_callbacks(
+            &String::from_utf8_lossy(source),
+            &[
+                "clientReadyMSG",
+                "clearObjHudMSG",
+                "setupObjHud",
+                "ctfAddTeam",
+                "ctfFlagTaken",
+                "ctfFlagDropped",
+                "ctfFlagCapped",
+                "ctfFlagReturned",
+                "teamScoreIs",
+            ],
+        )?;
+        let mut state = Controls::default();
+        let mut fields = Fields::default();
+        client.register_messages(&mut state, &mut fields)?;
+        let mut callbacks = BTreeMap::new();
+        for (tag, name) in &state.handlers {
+            let program = Program::objects(
+                &client,
+                name,
+                &[
+                    ("objectiveHud", HUD, "HudScoreCtrl"),
+                    ("chatPageDown", PAGE, "GuiControl"),
+                ],
+            )?;
+            callbacks.insert(tag.clone(), program);
+        }
+        let mut hud = Self {
+            callbacks: Arc::new(callbacks),
+            layout: None,
+            pixels: Default::default(),
+            rect: [0; 4],
+            state,
+            fields,
+        };
+        f.put(GAME, "class", Text("CTFGame".into()));
+        for team in 1..=2 {
+            f.global(&format!("$teams[{team}]"), Object(8000 + team));
+        }
+        Program::objects_with_deferred(
+            defs,
+            "CTFGame::clientMissionDropReady",
+            &[
+                ("Game", GAME, "CTFGame"),
+                ("MissionGroup", ROOT, "SimGroup"),
+            ],
+            &["defaultgame::clientmissiondropready"],
+        )?
+        .run(h, f, &[Object(GAME), Object(CLIENT)])?;
+        hud.deliver(h)?;
+        h.requests.clear();
+        if hud.state.children.is_empty() {
+            return Err("missing CTF objective controls".into());
+        }
+        let layout = panel::Layout::read(files, &hud.state)?;
+        hud.rect = layout.rect;
+        hud.pixels = Arc::new(layout.draw(&hud.state)?);
+        hud.layout = Some(Arc::new(layout));
+        Ok(hud)
+    }
+    pub fn state_empty(&self) -> bool {
+        self.state.children.is_empty()
+    }
+    pub fn deliver(&mut self, h: &Host) -> Result<(), String> {
+        let mut changed = false;
+        for (_, name, args) in &h.requests {
+            let packet = match (name.as_str(), args.as_slice()) {
+                ("messageclient", [Object(CLIENT), args @ ..]) => args,
+                ("messageteam", [team, args @ ..]) if team.number()? == h.team as f32 => args,
+                ("messageall", args) => args,
+                _ => continue,
+            };
+            if let Some(Text(key)) = packet.first() {
+                if let Some(callback) = self.callbacks.get(&key.to_ascii_lowercase()) {
+                    changed = true;
+                    callback.forward(&mut self.state, &mut self.fields, packet)?;
+                }
+            }
+        }
+        if changed {
+            if let Some(layout) = &self.layout {
+                self.pixels = Arc::new(layout.draw(&self.state)?);
+            }
+        }
+        Ok(())
+    }
+    #[cfg(test)]
+    pub fn value(&self, key: &str) -> String {
+        let Some(Object(id)) = self.fields.get(HUD, key) else {
+            panic!("missing {key}")
+        };
+        self.state.controls[id]["text"].text().unwrap()
+    }
+}

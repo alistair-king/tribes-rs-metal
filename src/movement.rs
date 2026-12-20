@@ -547,6 +547,9 @@ impl Simulation {
             g.burst_frame(&cfg.bursts[6]),
         ]
     }
+    pub fn objective_panel(&self) -> Option<([u32; 4], &[u8])> {
+        self.ctf.as_ref()?.panel()
+    }
     pub fn flag_gauge(&self) -> [f32; 5] {
         match (&self.tr2, &self.combat.settings.equipment) {
             (Some(live), Some(ui)) => live.flag_gauge(ui.gui_height),

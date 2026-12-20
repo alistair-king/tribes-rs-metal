@@ -2,14 +2,15 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted CTF death respawns follow the live flag integration in ec169ae. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. The scripted objective HUD follows team respawns in c41eae7. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
 - Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan and Katabatic.
 - Live — `cargo run --release -- view dangerouscrossing` or use archipelago, titan or raindance. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.
 - Completed — CTF team spawn selection uses the original mission spheres and terrain .spn records on death. P still places the player manually. Indoor facing and vehicle occupancy are approximate.
-- Next — connect full mission startup, objective HUD and score display, stand animations, boundaries, liquid callbacks and opposing actors. Verify visuals and sound on the desktop.
+- Completed — the CTF objective HUD displays live team scores and flag status from original client callbacks, PlayGui controls and font assets.
+- Next — connect boundaries, liquid callbacks, full mission startup, scoreboard, stand animations and opposing actors. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

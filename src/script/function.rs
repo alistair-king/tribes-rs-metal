@@ -435,7 +435,15 @@ impl<'a> Parser<'a> {
 impl Function {
     pub(crate) const MAX_TOKENS: usize = 2048;
     pub fn parse(tokens: &[&str]) -> Result<Self, String> {
-        if tokens.len() > Self::MAX_TOKENS {
+        Self::parse_bounded(tokens, Self::MAX_TOKENS)
+    }
+    // Registered functions such as setupObjHud contain all game modes in
+    // one switch. Keep generated expressions and table batches smaller.
+    pub(super) fn registered(tokens: &[&str]) -> Result<Self, String> {
+        Self::parse_bounded(tokens, 8192)
+    }
+    fn parse_bounded(tokens: &[&str], limit: usize) -> Result<Self, String> {
+        if tokens.len() > limit {
             return Err("callback exceeds token limit".into());
         }
         let mut parser = Parser(tokens, Default::default());

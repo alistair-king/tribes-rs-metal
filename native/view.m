@@ -173,6 +173,7 @@ typedef struct {
     simd_float2 cameraLook;
     double previous;
     MapLabel *fpsLabel, *playerLabel;
+    NSLayoutConstraint *noticeBottom;
     PlayerOverlay *overlay;
     LoadoutPanel *menu;
     PlayerFrame player;
@@ -725,6 +726,8 @@ typedef struct {
         menu.needsDisplay=YES;
         lastHUD=0;
     }
+    if (player.objectiveRect[3]!=state.objectiveRect[3] || player.objectiveRect[1]!=state.objectiveRect[1])
+        noticeBottom.constant=-fmax(18,state.objectiveRect[1]+state.objectiveRect[3]+6);
     player = state;
     [overlay update:state skiing:(buttons & Jump)!=0];
     eye = (simd_float3){state.eye[0], state.eye[1], state.eye[2]};
@@ -1071,8 +1074,9 @@ typedef struct {
     playerLabel.hidden = YES;
     playerLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:playerLabel];
+    noticeBottom=[playerLabel.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-18];
     [NSLayoutConstraint activateConstraints:@[
-        [playerLabel.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-18],
+        noticeBottom,
         [playerLabel.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [playerLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-190],
         [fpsLabel.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],

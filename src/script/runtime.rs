@@ -212,7 +212,7 @@ impl Program {
             .functions
             .get(name)
             .ok_or_else(|| format!("missing {name}"))?;
-        Function::parse(&tokens.iter().map(String::as_str).collect::<Vec<_>>())
+        Function::registered(&tokens.iter().map(String::as_str).collect::<Vec<_>>())
             .map_err(|e| format!("{name}: {e}"))
     }
     pub fn load(defs: &Definitions, name: &str) -> Result<Self, String> {

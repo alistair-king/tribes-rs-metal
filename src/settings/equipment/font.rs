@@ -79,6 +79,35 @@ impl Font {
         Ok(font)
     }
     fn parse(data: &[u8], size: u8) -> Result<Self, String> {
+        let page = Page::read(data, size)?;
+        let mut metrics = CounterFont {
+            height: size,
+            baseline: page.baseline,
+            ..Default::default()
+        };
+        for (code, digit) in (b'0'..=b'9').zip(&mut metrics.digits) {
+            *digit = page.glyph(code).ok_or("missing counter glyph")?;
+            if digit[2] == 0 || digit[3] == 0 || digit[6] == 0 {
+                return Err("bad counter glyph".into());
+            }
+        }
+        Ok(Self {
+            metrics,
+            png: page.png.to_vec(),
+        })
+    }
+}
+pub(crate) struct Page<'a> {
+    pub baseline: u8,
+    pub png: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    data: &'a [u8],
+    map: &'a [u8],
+    count: usize,
+}
+impl<'a> Page<'a> {
+    pub fn read(data: &'a [u8], size: u8) -> Result<Self, String> {
         let word = |i: usize| -> Result<u32, String> {
             Ok(u32::from_le_bytes(
                 data.get(i..i + 4).ok_or("short font")?.try_into().unwrap(),
@@ -110,34 +139,34 @@ impl Font {
         if width > 256 || height > 256 {
             return Err("oversized font atlas".into());
         }
-        let mut metrics = CounterFont {
-            height: size,
-            baseline: word(8)? as u8,
-            ..Default::default()
-        };
-        for (code, digit) in (b'0'..=b'9').zip(&mut metrics.digits) {
-            let i = usize::from(code) * 2;
-            let index = u16::from_le_bytes([map[i], map[i + 1]]) as usize;
-            if index >= count {
-                return Err("missing counter glyph".into());
-            }
-            let pos = 16 + 9 * index;
-            digit.copy_from_slice(&data[pos + 2..pos + 9]);
-            let [x, y, w, h, _, _, advance] = digit.map(u32::from);
-            if data[pos..pos + 2] != [0, 0]
-                || w == 0
-                || h == 0
-                || advance == 0
-                || x + w > width
-                || y + h > height
-            {
-                return Err("bad font glyph".into());
-            }
+        if width == 0 || height == 0 {
+            return Err("empty font atlas".into());
         }
         Ok(Self {
-            metrics,
-            png: png.to_vec(),
+            baseline: word(8)? as u8,
+            png,
+            width: width as usize,
+            height: height as usize,
+            data,
+            map,
+            count,
         })
+    }
+    pub fn glyph(&self, code: u8) -> Option<[u8; 7]> {
+        let i = usize::from(code) * 2;
+        let index = u16::from_le_bytes([self.map[i], self.map[i + 1]]) as usize;
+        if index >= self.count {
+            return None;
+        }
+        let pos = 16 + 9 * index;
+        let g: [u8; 7] = self.data[pos + 2..pos + 9].try_into().ok()?;
+        if self.data[pos..pos + 2] != [0, 0]
+            || g[0] as usize + g[2] as usize > self.width
+            || g[1] as usize + g[3] as usize > self.height
+        {
+            return None;
+        }
+        Some(g)
     }
 }
 

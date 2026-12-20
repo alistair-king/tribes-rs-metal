@@ -131,7 +131,11 @@ impl Inventory {
                 }
                 if ext == "dml"
                     || (ext == "cs"
-                        && (script::tr2::selected(&name) || name == "scripts/ctfgame.cs"))
+                        && (script::tr2::selected(&name)
+                            || matches!(
+                                name.as_str(),
+                                "scripts/ctfgame.cs" | "scripts/objectivehud.cs"
+                            )))
                     || (ext == "bmp" && name.starts_with("textures/"))
                     || (ext == "png"
                         && (name.starts_with("textures/nef5/")

@@ -4,7 +4,7 @@ use super::{Definitions, SensorKind};
 use crate::combat::WeaponTable;
 mod display;
 pub(crate) use display::Visibility;
-mod font;
+pub(crate) mod font;
 pub use font::CounterFont;
 mod icons;
 pub use icons::BackpackPanel;
@@ -298,7 +298,7 @@ pub(super) fn deletion_delay(defs: &Definitions, name: &str) -> Result<u32, Stri
         .ok_or("missing sensor deadline".into())
 }
 // Direct scalar properties preceding any child controls in a serialized GUI object.
-fn gui_fields<'a>(
+pub(crate) fn gui_fields<'a>(
     tokens: &'a [&'a str],
     class: &str,
     name: &'a str,

@@ -29,7 +29,8 @@ struct Flag {
 #[derive(Clone)]
 pub(crate) struct Live {
     spawns: super::spawn::Spawns,
-    initial: Arc<(Host, Fields)>,
+    hud: super::hud::Hud,
+    initial: Arc<(Host, Fields, super::hud::Hud)>,
     scripts: Arc<Scripts>,
     flags: Vec<Flag>,
     pub stands: Vec<crate::Shape>,
@@ -39,7 +40,8 @@ pub(crate) struct Live {
 impl Live {
     pub fn new(files: &BTreeMap<String, Vec<u8>>, bytes: &[u8]) -> Result<Self, String> {
         let defs = definitions(files)?;
-        let (host, fields) = setup(&defs, bytes)?;
+        let (mut host, mut fields) = setup(&defs, bytes)?;
+        let hud = super::hud::Hud::new(files, &defs, &mut host, &mut fields)?;
         let super::super::Value::Text(file) = defs.survey.field("Flag", "shapeFile")? else {
             return Err("missing flag model".into());
         };
@@ -132,12 +134,16 @@ impl Live {
         Ok(Self {
             stands,
             spawns: super::spawn::Spawns::read(&defs, files, bytes)?,
-            initial: Arc::new((host.clone(), fields.clone())),
+            initial: Arc::new((host.clone(), fields.clone(), hud.clone())),
+            hud,
             scripts,
             host,
             fields,
             flags,
         })
+    }
+    pub fn panel(&self) -> Option<([u32; 4], &[u8])> {
+        (!self.hud.state_empty()).then_some((self.hud.rect, &self.hud.pixels))
     }
     pub fn respawn(&mut self, c: &Combat) -> Result<(V, f32), String> {
         let spawn = self.spawns.respawn(c)?;
@@ -260,7 +266,7 @@ impl Live {
     ) -> Result<Option<Notice>, String> {
         if self.host.cycle {
             // Offline practice restarts the same mission on cycleMissions.
-            (self.host, self.fields) = (*self.initial).clone();
+            (self.host, self.fields, self.hud) = (*self.initial).clone();
             for flag in &mut self.flags {
                 flag.overlap = false;
             }
@@ -325,6 +331,7 @@ impl Live {
             }
             flag.overlap = touch;
         }
+        self.hud.deliver(h)?;
         let packets: Vec<_> = h
             .requests
             .drain(..)
@@ -372,12 +379,20 @@ fn ctf_live() {
     assert!(mesh.names.iter().any(|s| s == "skins/dsword.flag"));
     let mut c = Combat::new(Default::default(), sim.settings().clone());
     let mut live = t.ctf.unwrap();
+    assert_eq!(live.hud.value("teamName[2]"), "Diamond Sword");
+    assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
+    let (rect, initial) = live.panel().unwrap();
+    assert_eq!(rect, [8, 6, 245, 37]);
+    let initial = initial.to_vec();
     let own = live.flags[0].position;
     let enemy = live.flags[1].position;
     let notice = live
         .tick(&c, &world, enemy, V::default(), false, 8)
         .unwrap()
         .unwrap();
+    assert_ne!(live.panel().unwrap().1, &initial);
+    assert_eq!(live.hud.value("flagLocation[2]"), "Local");
+    assert_eq!(live.hud.value("teamScore[1]"), "1");
     assert!(notice.line.contains("Diamond Sword"), "{notice:?}");
     let notice = live
         .tick(&c, &world, own, V::default(), false, 8)
@@ -385,6 +400,8 @@ fn ctf_live() {
         .unwrap();
     assert!(notice.line.contains("captured"), "{notice:?}");
     assert_eq!(notice.sound.as_deref(), Some("fx/misc/flag_capture.wav"));
+    assert_eq!(live.hud.value("teamScore[1]"), "101");
+    assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
     assert_eq!(live.fields.global_value("$teamScore[1]"), Some(&Num(101.)));
     live.tick(&c, &world, enemy, V::default(), false, 8)
         .unwrap();
@@ -414,6 +431,7 @@ fn ctf_live() {
     let midfield = (own + enemy) * 0.5;
     live.tick(&c, &world, midfield, V::default(), false, 8)
         .unwrap();
+    assert_eq!(live.hud.value("flagLocation[2]"), "<In the Field>");
     assert!(live.host.image.is_none());
     assert!(live.flags[1].velocity.length() > 0.);
     let mut defender = live.clone();
@@ -441,4 +459,5 @@ fn ctf_live() {
     live.tick(&c, &world, own, V::default(), false, 45000)
         .unwrap();
     assert_eq!(live.flags[1].position, enemy);
+    assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
 }

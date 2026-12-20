@@ -126,6 +126,8 @@ struct PlayerFrame {
     hud_line: [u8; 256],
     flag_gauge: [f32; 5],
     spawn_look: [f32; 2],
+    objective_rect: [u32; 4],
+    objective_pixels: *const u8,
 }
 
 // The AppKit view calls this synchronously on its main thread. The simulation
@@ -382,6 +384,10 @@ unsafe extern "C" fn move_player(
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
+    if let Some((rect, pixels)) = sim.objective_panel() {
+        out.objective_rect = rect;
+        out.objective_pixels = pixels.as_ptr();
+    }
     if let Some(angle) = sim.take_spawn_yaw() {
         out.spawn_look = [angle, 1.];
     }

@@ -95,6 +95,7 @@ typedef struct {
     char hudLine[256];
     float flagGauge[5];
     float spawnLook[2];
+    unsigned objectiveRect[4]; const unsigned char *objectivePixels;
 } PlayerFrame;
 
 // PLAYER_PATHS, ground sounds, seven flight loops, eleven impacts, generator destruction, repair clips, hum, station activation, pack throw, pickup, cloak, sensor deployment and destruction, jammer and shield, then image states.
@@ -107,6 +108,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     RoomMixer *room;
     NSImage *images[PlayerImages], *deploymentMarker;
     AVAudioPlayer *messageSound;
+    NSBitmapImageRep *objectiveBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
     GameVoice *sounds[FixedSounds], *targetSounds[3];
@@ -202,6 +204,17 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     [sounds[i] play];
 }
 - (void)update:(PlayerFrame)s skiing:(BOOL)ski {
+    // Snapshot the Rust-owned pixels before another simulation update.
+    const unsigned w=s.objectiveRect[2], h=s.objectiveRect[3];
+    if (s.objectivePixels && w && w<=1024 && h && h<=256) {
+        if (!objectiveBitmap || objectiveBitmap.pixelsWide!=w || objectiveBitmap.pixelsHigh!=h)
+            objectiveBitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                bytesPerRow:4*w bitsPerPixel:32];
+        if (objectiveBitmap && memcmp(objectiveBitmap.bitmapData,s.objectivePixels,4*w*h))
+            memcpy(objectiveBitmap.bitmapData,s.objectivePixels,4*w*h);
+    } else objectiveBitmap=nil;
+    s.objectivePixels=NULL;
     // A change of output device can stop the engine and unschedule loops.
     if (room && !room.engine.running) {
         [self silence];
@@ -545,6 +558,10 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
             [NSColor.whiteColor setStroke];
             [NSBezierPath strokeRect:NSInsetRect(bar,0.5,0.5)];
         }
+    }
+    if (objectiveBitmap) {
+        const unsigned *r=status.objectiveRect;
+        [objectiveBitmap drawInRect:NSMakeRect(r[0],r[1],r[2],r[3])];
     }
     [self drawBackpack];
     [self drawPanel:&status.inventoryPanel horizontal:YES];

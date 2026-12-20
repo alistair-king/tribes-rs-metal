@@ -1746,3 +1746,9 @@ The spawn host runs DefaultGame::setUpTeams, SimGroup::setTeam and claimSpawn ov
 Portable checks cover truncated files, invalid points, counts and ranges. The installer regression checks 200 selections against the original team's zones, retries with the first position occupied and exercises actual death respawns on all four live CTF maps. mAcos now accepts numeric strings from getWord.
 
 Formatting, strict Clippy, native syntax, 210 portable tests, 119 installer tests, release build and diff checks passed.
+
+### CTF objective HUD
+
+ClientMissionDropReady and resetScore supply initial team messages. ObjectiveHud.cs builds the eight GuiTextCtrl objects and handles subsequent team and flag messages. The registered function parser accepts up to 8192 tokens to accommodate setupObjHud. The native view draws the resulting PlayGui objective panel with original profile colours, separators and Univers Condensed glyphs. The offline test covers carrier, field, home and score changes. Inspected the rendered bitmap for both team rows. Desktop positioning, audio, full scoreboard and the parent mission lifecycle still need verification.
+
+Formatting, strict Clippy, Objective-C syntax, portable and separate installer tests, release build and diff checks passed.
