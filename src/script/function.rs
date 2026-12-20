@@ -14,7 +14,7 @@ pub(crate) enum Expr {
     Call(String, Vec<Expr>),
     Not(Box<Expr>),
     Binary(&'static str, Box<Expr>, Box<Expr>),
-    New(Box<Expr>, Vec<(String, Expr)>),
+    New(Box<Expr>, Vec<(String, Option<Expr>, Expr)>),
 }
 impl Expr {
     fn update(self, op: Option<&'static str>, rhs: Expr) -> Result<Self, String> {
@@ -126,14 +126,19 @@ impl<'a> Parser<'a> {
             self.expect("(")?;
             let mut fields = Vec::new();
             if !self.eat(")") {
-                fields.push(("__name".into(), self.expr(0, depth + 1)?));
+                fields.push(("__name".into(), None, self.expr(0, depth + 1)?));
                 self.expect(")")?;
             }
             if self.eat("{") {
                 while !self.eat("}") {
                     let key = self.name()?;
+                    let index = if self.eat("[") {
+                        Some(self.subscript(depth)?)
+                    } else {
+                        None
+                    };
                     self.expect("=")?;
-                    fields.push((key, self.expr(0, depth + 1)?));
+                    fields.push((key, index, self.expr(0, depth + 1)?));
                     self.expect(";")?;
                 }
             }
@@ -428,8 +433,9 @@ impl<'a> Parser<'a> {
 }
 
 impl Function {
+    pub(crate) const MAX_TOKENS: usize = 2048;
     pub fn parse(tokens: &[&str]) -> Result<Self, String> {
-        if tokens.len() > 2048 {
+        if tokens.len() > Self::MAX_TOKENS {
             return Err("callback exceeds token limit".into());
         }
         let mut parser = Parser(tokens, Default::default());

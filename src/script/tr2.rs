@@ -1,4 +1,5 @@
 //! Isolated Team Rabbit 2 callback checks, without changing the active match.
+mod bonus;
 mod mission;
 mod spawn;
 pub(crate) use spawn::Live;
@@ -22,7 +23,8 @@ pub(super) fn item_module(path: &str) -> bool {
         && path.ends_with(".cs")
 }
 pub(crate) fn selected(name: &str) -> bool {
-    Definitions::selected(name)
+    bonus::selected(name)
+        || Definitions::selected(name)
         || item_module(name)
         || armour_module(name)
         || matches!(
@@ -116,6 +118,7 @@ fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
         defs.packages.collect(&text)?;
     }
     spawn::link(&mut defs, files)?;
+    bonus::link(&mut defs, files)?;
     defs.select_packages("TR2Game", "DefaultGame::activatePackages")?;
     Ok(defs)
 }

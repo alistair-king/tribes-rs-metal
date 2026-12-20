@@ -1031,10 +1031,18 @@ impl Frame<'_, '_> {
             }
             Expr::New(class, fields) => {
                 let class = self.eval(class)?;
-                let mut values = BTreeMap::new();
-                for (name, expr) in fields {
-                    values.insert(name.as_str(), self.eval(expr)?);
+                let mut initial = Vec::with_capacity(fields.len());
+                for (name, index, expr) in fields {
+                    let key = match index {
+                        Some(i) => self.indexed(name, i)?,
+                        None => name.clone(),
+                    };
+                    initial.push((key, self.eval(expr)?));
                 }
+                let values = initial
+                    .iter()
+                    .map(|(key, v)| (key.as_str(), v.clone()))
+                    .collect();
                 self.ctx.native.create(class, values)
             }
             Expr::Binary(op, a, b) => {
@@ -1608,6 +1616,24 @@ mod tests {
         assert_eq!(run(2.).unwrap(), Some(Val::Text("1 -2 0".into())));
         assert!(run(-1.).is_err());
         assert!(run(0.5).is_err());
+    }
+    #[test]
+    fn constructor_indices_use_callback_locals_and_expression_order() {
+        struct Host;
+        impl Native for Host {
+            fn create(&mut self, _: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+                assert_eq!(fields["threshold[1]"], Val::Num(3.));
+                assert_eq!(fields["entry[2,1]"], Val::Num(2.));
+                Ok(Val::Object(40))
+            }
+        }
+        let p = Program::test(
+            "(){%i=1; return new ScriptObject(){threshold[%i]=3; entry[%i++,1]=%i;};}",
+        );
+        assert_eq!(
+            p.run(&mut Host, &mut Fields::default(), &[]).unwrap(),
+            Some(Val::Object(40))
+        );
     }
     #[test]
     fn unset_throw_vectors_have_zero_length() {

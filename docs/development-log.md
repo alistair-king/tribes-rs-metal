@@ -1694,3 +1694,11 @@ The collision mesh records shape boundaries. Static mission objects match by pos
 All 16 panels were found by short casts into actual mesh triangles. Treasure Island exercised the minimum jackpot rejection, crease veto, a seeded 55-point goal, placement 80 units above the goal and the four-second reset. This verifies scoring independently of earning the jackpot. Live bonus generation, assist history, feedback delivery and persistence through respawn remain open. Next extend constructors for indexed bonus data and execute initializeBonuses.
 
 Formatting, strict Clippy, native syntax, 206 portable tests, 113 installer tests, release build and diff checks passed.
+
+### Indexed ScriptObject fields and TR2 bonus registration
+
+Constructor fields now evaluate subscripts and multi-dimensional keys before evaluating values. The TR2 loader collects bonus initializer statements from eight script modules and groups them within the existing callback token limit. The mission initialization request runs initializeBonuses with reserved named object IDs, dynamic fields and class and superclass dispatch. Bonus::addCategory wires the four flag categories to the original data tables. The resulting registry is shared across match snapshots.
+
+A portable regression checked index expressions and evaluation order. The installer test checked category order, table references and an in-memory change to the passer speed threshold that reached the mission's Noun object. Next link these objects to the award path.
+
+Formatting, strict Clippy, native syntax, 207 portable tests, 114 installer tests, release build and diff checks passed.

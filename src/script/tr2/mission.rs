@@ -49,6 +49,7 @@ pub(super) struct Scene {
     colors: Vec<(u8, i32, String)>,
     pub gravity: Option<f32>,
     pending: Vec<(String, Vec<Val>)>,
+    pub bonuses: Option<std::sync::Arc<super::bonus::Objects>>,
     pub updates: crate::script::events::Events,
 }
 fn group<'a>(t: &'a [&'a str], name: &str) -> Result<&'a [&'a str], String> {
@@ -395,6 +396,16 @@ impl Scene {
             ],
         )?
         .run(self, fields, &[Object(game)])?;
+        if let Some(i) = self
+            .pending
+            .iter()
+            .position(|(name, _)| name == "initializebonuses")
+        {
+            self.bonuses = Some(std::sync::Arc::new(super::bonus::Objects::initialize(
+                defs,
+            )?));
+            self.pending.remove(i);
+        }
         fields.global("$MatchStarted", Num(1.));
         Ok(())
     }
