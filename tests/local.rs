@@ -403,6 +403,9 @@ fn base_game() {
             assert!((frame.travel[0] - 1.).abs() < 0.001);
             sim.cycle_target_motion();
             sim.cycle_target_motion();
+            assert_eq!(sim.targets().mode, 3);
+            sim.cycle_target_motion();
+            assert_eq!(sim.targets().mode, 0);
             sim.reset();
             assert_eq!(sim.targets().return_fire, 0);
             sim.toggle_return_fire();

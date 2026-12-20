@@ -192,6 +192,9 @@ impl Live {
             flags,
         })
     }
+    pub fn goal(&self, index: usize) -> Option<(V, f32)> {
+        self.host.ai.goals.get(&(PEER + index as u32)).copied()
+    }
     pub fn toggle_score(&mut self) -> Result<(), String> {
         self.score.toggle(&mut self.host, &mut self.fields)
     }
@@ -670,6 +673,32 @@ fn ctf_live() {
     let mut practice = live.clone();
     let mut range = Combat::new(Default::default(), sim.settings().clone());
     let damage = range.settings.damage.clone();
+    let mut run = clock.clone();
+    let mut runner = Combat::new(Default::default(), sim.settings().clone());
+    assert!(runner
+        .range
+        .place(&world, &damage, own + V(4., 0., 8.), V(0., 0., -1.), 0));
+    for _ in 0..3 {
+        runner.range.cycle_practice(true);
+    }
+    for step in 0..132 {
+        run.tick(&runner, &world, (own + enemy) * 0.5, V::default(), false, 8)
+            .unwrap();
+        if step == 0 {
+            assert_eq!(run.hud.value("flagLocation[1]"), "<At Base>");
+            assert_eq!(run.goal(0), Some((own, 0.25)));
+        }
+        runner.range.follow_goals(|i| run.goal(i));
+        runner.range.tick(&world, 0.008);
+    }
+    assert_eq!(
+        run.hud.value("flagLocation[1]"),
+        "Practice 1",
+        "{:?} {:?}",
+        own,
+        runner.range.roster().next().unwrap().center
+    );
+    assert_eq!(run.goal(0), Some((enemy, 0.25)));
     assert!(range
         .range
         .place(&world, &damage, own + V(0., 0., 8.), V(0., 0., -1.), 0));
@@ -717,6 +746,13 @@ fn ctf_live() {
     assert!(at_base
         .range
         .place(&world, &damage, enemy + V(0., 0., 8.), V(0., 0., -1.), 0));
+    let mut contested = practice.clone();
+    contested
+        .tick(&at_base, &world, middle, V::default(), false, 500)
+        .unwrap();
+    assert!(contested.host.ai.idle.contains(&PEER));
+    assert_eq!(contested.goal(0), None);
+    assert_eq!(contested.hud.value("flagLocation[1]"), "Practice 1");
     let old_escort = raid.fields.get(PEER, "escort").unwrap().clone();
     raid.tick(&at_base, &world, middle, V::default(), false, 500)
         .unwrap();

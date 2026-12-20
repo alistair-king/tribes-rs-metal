@@ -1824,3 +1824,13 @@ AIChooseObjective now runs against the four AIOTouchObject entries for each team
 The installer test exercises two players per team across the five maps. A separate Archipelago scenario checks the carrier's capture task, scoring and renewed grab assignment. Next connect AITouchObject::assume and monitor to engine movement requests.
 
 Formatting, strict Clippy, Objective-C syntax, 212 portable tests, 119 installer tests, release build and diff checks passed.
+
+### CTF practice runner movement
+
+M cycles Still, Walk, Run, CTF on a CTF map. Practice clients use the original AITouchObject::assume and monitor to request stepMove or stepIdle. The engine follows those requests at the practice run speed using existing support and body clearance checks. Idle patrol currently stops, AI chat and engagement targets are absent, and the task polling interval is provisional. The direct path stops at walls and gaps.
+
+On Archipelago the test starts four metres from the flag and walks to pickup over simulation steps. The next goal matches the home flag. A separate contested case reaches home and waits when its own flag is away. A portable test checks wall blocking, going beyond the old lane and stopping inside the requested tolerance. No desktop keyboard test yet.
+
+Only Katabatic among these five maps has a supplied .nav. Its v8 prefix has 2592 links, 2307 positions and 13846 bounding planes. Treating the links as bidirectional gives disjoint 127- and 139-node components near the two flags. Check these before attempting outdoor routes.
+
+The Titan return-fire regression initially left the target running. It now checks the fourth mode before cycling back to Still. All 15 installer integrations then passed alongside 104 installer library tests, 213 portable tests, strict Clippy, formatting, native syntax, release build and diff checks.

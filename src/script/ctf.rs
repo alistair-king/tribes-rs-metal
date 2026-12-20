@@ -179,6 +179,31 @@ impl Native for Host {
         }
         if (PEER..PEER + self.actors.len() as u32).contains(&id) {
             match (name, args) {
+                ("getengagetarget", []) => return Ok(Num(-1.)),
+                ("isaicontrolled", []) => return Ok(Num(0.)),
+                ("getstepname", []) => {
+                    return Ok(Text(
+                        if self.ai.idle.contains(&id) {
+                            "AIStepIdlePatrol"
+                        } else {
+                            "AIStepMove"
+                        }
+                        .into(),
+                    ))
+                }
+                ("stepidle", [_]) => {
+                    self.ai.idle.insert(id);
+                    self.ai.goals.remove(&id);
+                    return Ok(Empty);
+                }
+                ("stepmove", [pos, tolerance]) => {
+                    self.ai.idle.remove(&id);
+                    self.ai.goals.insert(
+                        id,
+                        (super::runtime::position_operand(pos)?, tolerance.number()?),
+                    );
+                    return Ok(Empty);
+                }
                 ("getpathdistance", [pos]) => {
                     return Ok(Num((super::runtime::position_operand(pos)?
                         - self.actors[(id - PEER) as usize].state.center)
@@ -188,6 +213,8 @@ impl Native for Host {
                     return Ok(Object(self.ai.task(task)?))
                 }
                 ("removetask", [Object(task)]) if *task >= ai::FIRST => {
+                    self.ai.idle.remove(&id);
+                    self.ai.goals.remove(&id);
                     fields.take_object(*task);
                     return self.ai.call(*task, "delete", &[]);
                 }
@@ -259,6 +286,10 @@ impl Native for Host {
         match (o, k) {
             (Object(id), _) if *id >= ai::FIRST => Ok(self.ai.field(*id, k)),
             (Object(id), "missiontypeslist") if self.blocks.get(id) == Some(&DATA) => Ok(Empty),
+            (Object(id @ BODY..=LAST_BODY), "position") => {
+                let s = self.actors[(*id - BODY) as usize].state;
+                Ok(super::runtime::vector_text(s.center - V(0., 0., s.half.2)))
+            }
             (Object(id), "position") if self.models.contains_key(id) => {
                 let transform = self.transforms.get(id).ok_or("missing flag position")?;
                 Ok(Text(
@@ -323,6 +354,7 @@ impl Native for Host {
             {
                 self.ai.pending.push(*id)
             }
+            (None, "aihumanhascontrol", _) => return Ok(Num(0.)),
             (None, "aireleasehumancontrol", _) => {}
             (None, "missioncleanup.add", [Object(ai::FIRST..)]) => {}
             (None, "nametoid", [Text(path)]) if self.ai.find(path).is_some() => {
@@ -779,6 +811,8 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIOTouchObject::assignClient",
                 "AIOTouchObject::unassignClient",
                 "AITouchObject::initFromObjective",
+                "AITouchObject::assume",
+                "AITouchObject::monitor",
                 "AIClearObjective",
                 "AIUnassignClient",
             ],
@@ -789,6 +823,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIMustUseRegularInvStation",
                 "AINeedEquipment",
                 "AIFindClosestInventories",
+                "AIFindClosestInventory",
             ],
         ),
         (

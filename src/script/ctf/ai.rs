@@ -4,6 +4,8 @@ use super::*;
 pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
+    pub goals: BTreeMap<u32, (V, f32)>,
+    pub idle: std::collections::BTreeSet<u32>,
     pub pending: Vec<u32>,
     elapsed: u32,
     roster: usize,
@@ -114,6 +116,9 @@ impl Scene {
     }
     pub fn call(&mut self, id: u32, name: &str, args: &[Val]) -> Result<Val, String> {
         match (name, args) {
+            ("setweightfreq" | "setmonitorfreq", [_]) if self.table(id) == TASK => {
+                return Ok(Empty)
+            }
             ("getname", []) => return Ok(self.label(id)),
             ("getclassname", []) => return Ok(Text(self.classes[&id].clone())),
             ("delete", []) => {
@@ -248,6 +253,8 @@ pub(super) fn check_queues(map: &str, h: &Host, f: &Fields) {
 const TOUCH: u32 = 9000;
 const TASK: u32 = 9001;
 pub(super) struct Selection {
+    assume: Program,
+    monitor: Program,
     choose: Program,
     unassign: Program,
 }
@@ -261,6 +268,8 @@ impl Selection {
             )
         };
         Ok(Self {
+            assume: link("AITouchObject::assume")?,
+            monitor: link("AITouchObject::monitor")?,
             choose: link("AIChooseObjective")?,
             unassign: link("AIUnassignClient")?,
         })
@@ -314,9 +323,20 @@ impl Selection {
                 h.ai.sets.insert(id, goals);
                 h.ai.queues[team - 1] = id;
             }
+            if let Some(Object(task)) = f.get(id, "objectiveTask").cloned() {
+                self.monitor.run(h, f, &[Object(task), Object(id)])?;
+                if !matches!(f.get(id, "objectiveTask"), Some(Object(_))) {
+                    continue;
+                }
+            }
             let queue = h.ai.queues[team - 1];
-            self.choose
-                .run(h, f, &[Object(PEER + i as u32), Object(queue)])?;
+            self.choose.run(h, f, &[Object(id), Object(queue)])?;
+            if let Some(Object(task)) = f.get(id, "objectiveTask").cloned() {
+                if f.get(task, "buyInvTime").is_none() {
+                    self.assume.run(h, f, &[Object(task), Object(id)])?;
+                    self.monitor.run(h, f, &[Object(task), Object(id)])?;
+                }
+            }
         }
         Ok(())
     }

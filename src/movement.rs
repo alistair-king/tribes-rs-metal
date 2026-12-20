@@ -889,7 +889,7 @@ impl Simulation {
         });
     }
     pub fn cycle_target_motion(&mut self) {
-        self.combat.range.cycle_motion();
+        self.combat.range.cycle_practice(self.ctf.is_some());
     }
     /// Share only animation tracks with the offline range. No textures or GPU buffers.
     pub fn set_target_armour(&mut self, armour: &[crate::Armour; 3]) {
@@ -1546,8 +1546,12 @@ impl Simulation {
             self.cockpit.mounted.is_some(),
             (DT * 1000.).round() as u32,
         ) {
-            Ok(Some(notice)) => self.pickup_notice = notice,
-            Ok(None) => {}
+            Ok(notice) => {
+                if let Some(notice) = notice {
+                    self.pickup_notice = notice;
+                }
+                self.combat.range.follow_goals(|i| live.goal(i));
+            }
             Err(e) => {
                 eprintln!("CTF update failed {e}");
                 self.combat.callback_error = true;

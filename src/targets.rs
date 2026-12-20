@@ -150,6 +150,7 @@ struct Target {
     braking: f32,
     gravity: f32,
     home: V,
+    goal: Option<(V, f32)>,
     lane: V,
     direction: f32,
     distance: f32,
@@ -174,6 +175,7 @@ impl Target {
         self.muzzle
     }
     fn rewind(&mut self) {
+        self.goal = None;
         self.turn = None;
         self.fire_flash = None;
         self.direction = 1.;
@@ -224,14 +226,24 @@ impl Target {
             self.pause = (self.pause - dt).max(0.);
             return;
         }
-        let forward = self.lane * self.direction;
-        let delta = forward * (speed * dt);
+        let (forward, stride) = if let Some((point, tolerance)) = self.goal {
+            let offset = point - self.center;
+            let horizontal = V(offset.0, offset.1, 0.);
+            let distance = horizontal.length();
+            if distance <= tolerance.max(0.001) {
+                return;
+            }
+            (horizontal * (1. / distance), (speed * dt).min(distance))
+        } else {
+            (self.lane * self.direction, speed * dt)
+        };
+        let delta = forward * stride;
         let step = self.center + delta;
         // Follow a short lane across the sight line. Test ahead at shin,
         // torso and head height, then find walkable support at the new foot.
         let from = step - UP * (self.half.2 - 0.18);
         let ground = world.cast_normal(from, UP * -0.36);
-        let clear = (step - self.home).dot(forward) <= 8.
+        let clear = (self.goal.is_some() || (step - self.home).dot(forward) <= 8.)
             && [0., self.half.2 - 0.10, 0.25 - self.half.2]
                 .iter()
                 .all(|&z| {
@@ -244,10 +256,12 @@ impl Target {
             self.velocity = (next - self.center) * (1. / dt);
             self.center = next;
             self.facing = [forward.1, -forward.0];
-            self.distance += speed * dt;
+            self.distance += stride;
             self.moving = true;
         } else {
-            self.direction = -self.direction;
+            if self.goal.is_none() {
+                self.direction = -self.direction;
+            }
             self.pause = 0.3;
         }
     }
@@ -403,6 +417,7 @@ impl Range {
             braking: profile.braking,
             gravity: profile.gravity,
             home: center,
+            goal: None,
             lane: V(yaw.cos(), yaw.sin(), 0.),
             direction: 1.,
             distance: 0.,
@@ -504,23 +519,49 @@ impl Range {
         }
         frame
     }
+    #[cfg(test)]
     pub fn cycle_motion(&mut self) {
-        self.mode = (self.mode + 1) % 3;
+        self.cycle_practice(false);
+    }
+    pub fn follow_goals(&mut self, goal: impl Fn(usize) -> Option<(V, f32)>) {
+        if self.mode != 3 {
+            return;
+        }
+        for (i, t) in self.targets.iter_mut().enumerate() {
+            t.goal = goal(i);
+        }
+    }
+    pub fn cycle_practice(&mut self, ctf: bool) {
+        self.mode = if self.mode >= 2 + u32::from(ctf) {
+            0
+        } else {
+            self.mode + 1
+        };
         if self.mode == 0 {
             for t in &mut self.targets {
+                t.goal = None;
+                t.pause = 0.;
                 t.moving = false;
                 t.facing = [t.lane.0, t.lane.1];
             }
         }
     }
     pub fn tick(&mut self, world: &World, dt: f32) {
-        let speed = [0., 2.5, 7.][self.mode as usize];
+        let speed = [0., 2.5, 7.][self.mode.min(2) as usize];
         for t in &mut self.targets {
             if self.armed && self.rigs.is_some() && t.turn.is_none() {
                 t.turn = Some(Turn::start(t.facing));
             }
             t.power.tick(dt);
-            t.step(world, dt, speed);
+            t.step(
+                world,
+                dt,
+                if self.mode == 3 && t.goal.is_none() {
+                    0.
+                } else {
+                    speed
+                },
+            );
         }
     }
     // The first pass estimates the muzzle without advancing the turn.
@@ -888,6 +929,34 @@ mod tests {
         assert_eq!(r.targets[0].center, home);
     }
 
+    #[test]
+    fn practice_objective_runs_beyond_lane_and_stops_at_destination_or_wall() {
+        for wall in [true, false] {
+            let mut w = floor();
+            let mut range = Range::default();
+            assert!(place(&mut range, &w, &Damage::fixture(), 5., 0));
+            for _ in 0..3 {
+                range.cycle_practice(true);
+            }
+            if wall {
+                w.insert(V(-5., 10., 0.), V(5., 10., 0.), V(0., 10., 6.));
+            }
+            range.follow_goals(|_| Some((V(0., 20., 0.), 0.25)));
+            for _ in 0..400 {
+                range.tick(&w, 0.008);
+            }
+            let t = &range.targets[0];
+            assert!(!t.moving);
+            if wall {
+                assert!((9.0..10.).contains(&t.center.1));
+            } else {
+                assert!((19.75..=20.).contains(&t.center.1));
+            }
+            range.cycle_practice(true);
+            assert_eq!(range.mode, 0);
+            assert!(range.targets[0].goal.is_none());
+        }
+    }
     #[test]
     fn runners_pause_and_reverse_at_lane_ends_walls_and_gaps() {
         for (y, limit, wall) in [(5., 8., false), (5., 1.5, true), (47., 2., false)] {
