@@ -1498,3 +1498,11 @@ Tests cover hover equilibrium, forward speed gating, jet threshold and latch, ro
 Relative mouse input now controls the ship while mounted. The simulation updates angular velocity, ship pose, seat, cockpit, shot direction and the external render transform. Stereo panning follows banking for vehicle shots, engine and boost. The supplied loop profiles play independently. See docs/flight-evidence.md for the steering field spelling, engine constants and uncertainties.
 
 Portable steering tests and live Training 3 checks cover damping, bank direction, moving camera alignment against the render transform, hiding and showing the hull, idle and boost transitions and attenuation. Full checks passed with 195 portable and 97 installer tests, strict Clippy, formatting, native syntax, release build and diff check. Desktop steering feel and listening remain unverified. Next connect VehicleData::onImpact to static contacts.
+
+## Static vehicle impacts
+
+A swept collision now sends the resolved velocity change to VehicleData::onImpact. That script calls damageObject, which runs its shield and damage logic before onDamage. Field reads on an unset local return empty, including indexed reads. Unbound method calls and unknown globals still fail. This permits the original unset %vDataBlock sound reference to remain unchanged. Crash audio comes from the separate client path documented in docs/flight-evidence.md.
+
+The installer test checks no damage at 10 m/s, damage at 11 and destruction at 100. A script-only threshold edit changes the 11 m/s outcome and retains damage at 15. Two simulated contacts verify distinct soft and hard sounds with no replay. Next report the pilot to the destruction callback so the script can distinguish occupied seats during radius damage and execute forced ejection.
+
+Passed formatting, strict Clippy, Objective-C syntax, 195 portable and 97 installer tests, release build and diff check. Desktop audio remains unverified.

@@ -20,6 +20,7 @@ const GAME: u32 = 6;
 #[derive(Debug)]
 pub(crate) struct Rules {
     damage: Program,
+    impact: Option<Program>,
     changed: Program,
     fields: Fields,
     kinds: Vec<f32>,
@@ -65,6 +66,7 @@ pub(crate) struct State {
 struct Frame {
     state: State,
     center: V,
+    origin: V,
     team: Option<u32>,
     source_team: f32,
     time: u32,
@@ -130,6 +132,8 @@ impl Native for Frame {
                 self.state.damage += n
             }
             (Some(OBJECT), "getdamagestate", []) => return Ok(self.state.condition.value()),
+            (Some(OBJECT), "getposition", []) => return Ok(Vector(self.origin)),
+            (Some(OBJECT), "playaudio", [Num(_), Empty]) => {}
             (Some(OBJECT), "getworldboxcenter", []) => return Ok(Vector(self.center)),
             (Some(OBJECT), "setdamagestate", [Text(s)]) => {
                 self.state.condition = Condition::parse(s)?
@@ -188,6 +192,8 @@ impl Rules {
             "expDamage",
             "expImpulse",
             "energyPerDamagePoint",
+            "minImpactSpeed",
+            "speedDamageScale",
         ] {
             let value = if defs.survey.optional_field(name, key)?.is_some() {
                 Val::Num(data.number(key, 0., 1e6)? as f32)
@@ -225,6 +231,17 @@ impl Rules {
         };
         Ok(Arc::new(Self {
             damage: bind("damageObject")?,
+            impact: if defs
+                .survey
+                .blocks
+                .get(&name.to_ascii_lowercase())
+                .is_some_and(|v| {
+                    v.len() == 1 && v[0].class.eq_ignore_ascii_case("FlyingVehicleData")
+                }) {
+                Some(bind("onImpact")?)
+            } else {
+                None
+            },
             changed: bind("onDamage")?,
             fields,
             kinds: types.iter().map(|n| *n as f32).collect(),
@@ -244,6 +261,7 @@ impl Rules {
         let mut host = Frame {
             state,
             center,
+            origin: center,
             team,
             source_team: 0.,
             time,
@@ -253,7 +271,22 @@ impl Rules {
                 .number()?,
             explosion: self.explosion,
         };
+        fields.put(OBJECT, "respawnTime", Empty);
         match action {
+            Change::Impact { origin, delta } => {
+                host.origin = origin;
+                self.impact.as_ref().ok_or("unbound vehicle impact")?.run(
+                    &mut host,
+                    &mut fields,
+                    &[
+                        Object(DATA),
+                        Object(OBJECT),
+                        Num(0.),
+                        Vector(delta),
+                        Num(delta.length()),
+                    ],
+                )?;
+            }
             Change::Hit(hit) => {
                 let kind = *self
                     .kinds
@@ -271,7 +304,7 @@ impl Rules {
                     1.
                 };
                 host.source_team = source_team;
-                fields.put(OBJECT, "respawnTime", Empty);
+
                 fields.put(
                     SOURCE,
                     "client",
@@ -311,6 +344,7 @@ impl Rules {
 }
 pub(crate) enum Change {
     Hit(Hit),
+    Impact { origin: V, delta: V },
     Repair(f32),
 }
 
@@ -349,6 +383,7 @@ impl Rules {
         Arc::new(Self {
             fields,
             damage,
+            impact: None,
             explosion: 1.,
             kinds: vec![0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10.],
             changed: Program::test(

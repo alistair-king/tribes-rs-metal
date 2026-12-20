@@ -19,6 +19,7 @@ const WEAPON: u32 = 1005;
 pub(crate) struct Pilot {
     pub flight: super::flight::Flight,
     pub loops: [u32; 2],
+    pub crash: [(f32, u32); 2],
     contact: Program,
     mount: Program,
     leave: Program,
@@ -123,7 +124,18 @@ impl Pilot {
                 return Err(format!("expected looping {}", key));
             }
         }
+        let mut crash = [(0., 0); 2];
+        for (entry, prefix) in crash.iter_mut().zip(["hard", "soft"]) {
+            entry.0 = data.positive(&format!("{prefix}ImpactSpeed"))?;
+            entry.1 = crate::settings::StateSound::vehicle(
+                inv,
+                defs,
+                data.symbol(&format!("{prefix}ImpactSound"))?,
+                sounds,
+            )?;
+        }
         Ok(Self {
+            crash,
             loops,
             flight: super::flight::Flight::read(&data)?,
             contact: link("Armor::onCollision")?,

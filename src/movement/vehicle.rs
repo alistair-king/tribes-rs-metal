@@ -122,7 +122,7 @@ impl Simulation {
                     },
                 )
             });
-        self.combat.flight_step(&self.world, controls, DT);
+        self.combat.flight_step(&self.world, controls, DT)?;
         for (i, shape) in self.cockpit.bodies.iter_mut().enumerate() {
             if let Some((V(x, y, z), rotation)) = self.combat.flight_pose(i) {
                 shape.rotation = rotation;

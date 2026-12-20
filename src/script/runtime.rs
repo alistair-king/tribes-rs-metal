@@ -600,6 +600,10 @@ impl Frame<'_, '_> {
         }
     }
     fn member(&self, obj: &Val, key: &str) -> Result<Val, String> {
+        // An unassigned local has no object to supply a dynamic field.
+        if matches!(obj, Val::Empty) {
+            return Ok(Val::Empty);
+        }
         if let Val::Object(id) = obj {
             if let Some(v) = self.ctx.fields.get(*id, key) {
                 return Ok(v.clone());
@@ -1360,7 +1364,7 @@ mod tests {
             ("(){return test();}", "depth"),
             ("(){return 1/0;}", "non-finite"),
             ("(){return mystery();}", "mystery"),
-            ("(){return %missing.value;}", "receiver"),
+            ("(){return %missing.value();}", "receiver"),
             ("(){return test()+test();}", "depth"),
         ] {
             let code = Program::test(source);
@@ -1474,6 +1478,8 @@ mod tests {
     fn unset_locals_are_empty_but_unknown_globals_still_need_bindings() {
         let run = |source| Program::test(source).run(&mut (), &mut Fields::default(), &[]);
         assert_eq!(run("(){return %unset;}").unwrap(), Some(Val::Empty));
+        assert_eq!(run("(){return %unset.rate[1];}").unwrap(), Some(Val::Empty));
+        assert!(run("(){return %unset.rate();}").is_err());
         assert_eq!(
             run("(){%n=%unset[2]+3;return %n;}").unwrap(),
             Some(Val::Num(3.))

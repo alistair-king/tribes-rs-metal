@@ -13,6 +13,7 @@ pub(crate) struct Controls {
 #[derive(Default)]
 pub(super) struct Motion {
     active: bool,
+    pub(super) crash: Option<(u32, V)>,
     jetting: bool,
     pub(super) velocity: V,
     pub(super) offset: V,
@@ -106,11 +107,11 @@ impl Flight {
 }
 
 impl Body {
-    pub(super) fn translate(&mut self, world: &World, delta: V, center: V) {
+    pub(super) fn translate(&mut self, world: &World, delta: V, center: V) -> Option<V> {
         // Sweep hull corners and centre. Leave tangential velocity for sliding.
         let length = delta.length();
         if length < 1e-8 {
-            return;
+            return None;
         }
         let mut distance = length;
         let mut normal = None;
@@ -131,6 +132,7 @@ impl Body {
                 }
             }
         }
+        let before = self.motion.velocity;
         if let Some(n) = normal {
             self.motion.velocity = self.motion.velocity.planar(n);
             distance = (distance - 0.002).max(0.);
@@ -138,10 +140,16 @@ impl Body {
         self.motion.offset = self.motion.offset + delta * (distance / length);
         self.origin = self.motion.anchor + self.motion.offset;
         self.center = self.origin + rotated(self.rotation, center);
+        normal.map(|_| before - self.motion.velocity)
     }
 }
 impl Combat {
-    pub(crate) fn flight_step(&mut self, world: &World, input: Option<(usize, Controls)>, dt: f32) {
+    pub(crate) fn flight_step(
+        &mut self,
+        world: &World,
+        input: Option<(usize, Controls)>,
+        dt: f32,
+    ) -> Result<(), String> {
         for (index, body) in self.tracking.vehicles.iter_mut().enumerate() {
             let model = &self.settings.vehicles[&body.model];
             let Some(pilot) = &model.lifecycle.pilot else {
@@ -184,8 +192,31 @@ impl Combat {
             force.2 += config.lift(world, body.origin, gravity);
             let acceleration = rotated(body.rotation, force) * (1. / config.mass) - UP * gravity;
             body.motion.velocity = body.motion.velocity + acceleration * dt;
-            body.translate(world, body.motion.velocity * dt, model.center);
+            if let Some(delta) = body.translate(world, body.motion.velocity * dt, model.center) {
+                let speed = delta.length();
+                if let Some(&(_, voice)) = pilot
+                    .crash
+                    .iter()
+                    .find(|(threshold, _)| speed >= *threshold)
+                {
+                    body.motion.crash = Some((voice, body.origin));
+                }
+                body.previous = body.damage.condition;
+                body.damage = body.rules.update(
+                    body.damage,
+                    body.center,
+                    None,
+                    crate::settings::static_damage::Change::Impact {
+                        origin: body.origin,
+                        delta,
+                    },
+                    self.time_ms,
+                )?;
+                body.state
+                    .set_destroyed(body.damage.condition == Condition::Destroyed);
+            }
         }
+        Ok(())
     }
     pub(crate) fn flight_audio(&self, eye: V, right: V) -> ([u32; 2], [[f32; 2]; 2]) {
         let mut voices = [0; 2];

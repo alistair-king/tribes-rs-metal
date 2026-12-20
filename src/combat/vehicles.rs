@@ -242,6 +242,9 @@ impl Combat {
                     play(voice, body.origin + rotated(body.rotation, offset))
                 });
             }
+            if let Some((voice, at)) = body.motion.crash.take() {
+                play(voice, at);
+            }
             if std::mem::take(&mut body.explosion_sound) {
                 play(self.settings.vehicles[&body.model].voice, body.origin);
             }
@@ -640,7 +643,10 @@ mod tests {
         wall.insert(V(-20., 15., -20.), V(20., 15., -20.), V(0., 15., 20.));
         body.motion.velocity = V(2., 10., 0.);
         let local = body.local(body.center);
-        body.translate(&wall, body.motion.velocity, local);
+        assert_eq!(
+            body.translate(&wall, body.motion.velocity, local),
+            Some(V(0., 10., 0.))
+        );
         assert!(body.center.1 < 14.5 && body.center.1 > 14.49);
         assert_eq!(body.motion.velocity, V(2., 0., 0.));
     }
@@ -794,6 +800,63 @@ mod tests {
                 assert_eq!(c.vehicle_audio(ground, V(1., 0., 0.)).0, [0; 4]);
                 c.step_bolts(&world, 0.04);
                 assert!(c.bolts.is_empty());
+                let vehicle = &settings.vehicles[model];
+                let impact = |speed| {
+                    vehicle
+                        .rules
+                        .update(
+                            State::default(),
+                            ground,
+                            None,
+                            Change::Impact {
+                                origin: ground,
+                                delta: UP * speed,
+                            },
+                            0,
+                        )
+                        .unwrap()
+                };
+                assert_eq!(impact(10.).damage, 0.);
+                assert!(impact(11.).damage > 0.);
+                assert_eq!(impact(100.).condition, Condition::Destroyed);
+                // Fly a fresh hull into a plane just below its bottom corners.
+                for (speed, expected) in [(16., 1), (30., 0)] {
+                    let mut crash = Combat::new(Water::default(), settings.clone());
+                    crash.load_vehicles(&t).unwrap();
+                    let b = &mut crash.tracking.vehicles[0];
+                    let V(nx, ny, nz) = b.local(UP);
+                    let bottom =
+                        b.center - UP * (b.half.dot(V(nx.abs(), ny.abs(), nz.abs())) + 0.05);
+                    let mut plane = World::empty();
+                    plane.insert(
+                        bottom + V(-50., -50., 0.),
+                        bottom + V(50., -50., 0.),
+                        bottom + V(0., 50., 0.),
+                    );
+                    b.motion.velocity = UP * (-speed);
+                    b.damage.energy = 0.;
+                    crash
+                        .flight_step(
+                            &plane,
+                            Some((
+                                0,
+                                Controls {
+                                    forward: 1.,
+                                    ..Default::default()
+                                },
+                            )),
+                            0.008,
+                        )
+                        .unwrap();
+                    let b = &crash.tracking.vehicles[0];
+                    assert!(b.damage.damage > 0.);
+                    let listener = b.origin;
+                    assert_eq!(
+                        crash.vehicle_audio(listener, UP).0[0],
+                        pilot.crash[expected].1
+                    );
+                    assert_eq!(crash.vehicle_audio(listener, UP).0, [0; 4]);
+                }
                 assert!(!c.bolt_hits[0]
                     .burst_frame(settings.shrike_burst.as_ref().unwrap())
                     .is_empty());

@@ -27,3 +27,9 @@ The preview uses the registered spelling and the constructor default when absent
 Torque scales by inverse mass at 0x610cc9. The body setup at 0x60a3b3 calls 0x5c5d10, which starts with an identity inertia matrix. The current integrator uses local angular velocity with that approximation. Roll feedback uses vertical tilt and lateral slip as observed at 0x610bb6 and 0x610be9. Angular update order, the mouse input scale, the damping interval and rotation-only contacts remain provisional. The preview consumes accumulated relative input once at the next simulation step.
 
 Client initialization at 0x6100e4 starts engineSound. At 0x611241 the client reads jetSound and starts or stops its source based on the jet latch. The preview uses the supplied profiles with the existing spatial attenuation and the banked cockpit right axis. Overlapping vehicles share the loudest source per loop.
+
+## Impact dispatch
+
+The block at 0x60c386 subtracts current velocity from the saved vector and measures its length. The client branch at 0x60c4c3 tries hardImpactSpeed and then softImpactSpeed, accepting equality. It uses the corresponding profile from offsets 0x330 or 0x32c. The server branch around 0x60c546 compares strictly against minImpactSpeed before invoking the impact callback. The current preview sends each resolved static contact to the script, whose own comparison gates damage. It uses the velocity lost at the surface as the impact vector. Tangential slip and angular momentum still need richer contact resolution.
+
+In scripts/vehicles/vehicle.cs, VehicleData::onImpact uses %data for damage but reads an unset %vDataBlock in the sound section. An unset field read returns empty in this preview. A request to play an empty profile produces no voice. The separately observed client path supplies crash audio.

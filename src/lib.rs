@@ -138,6 +138,7 @@ impl Inventory {
                         && (name.starts_with("audio/fx/weapons/")
                             || name.starts_with("audio/fx/vehicles/mpb_")
                             || name.starts_with("audio/fx/vehicles/shrike_")
+                            || name.starts_with("audio/fx/vehicles/crash_")
                             || name.starts_with("audio/fx/powered/")
                             || name.starts_with("audio/fx/packs/")
                             || name.starts_with("audio/fx/explosions/")

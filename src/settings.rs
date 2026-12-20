@@ -648,6 +648,7 @@ impl StateSound {
             && !path.starts_with("audio/fx/packs/")
             && !path.starts_with("audio/fx/vehicles/mpb_")
             && !path.starts_with("audio/fx/vehicles/shrike_")
+            && !path.starts_with("audio/fx/vehicles/crash_")
             && !path.starts_with("audio/fx/powered/"))
             || !path.ends_with(".wav")
             || path.contains("..")
@@ -3272,6 +3273,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     );
     change(
         "vehicles/vehicle",
+        "if(%vecLen > %data.minImpactSpeed)",
+        "if(%vecLen > %data.minImpactSpeed + 4)",
+    );
+    change(
+        "vehicles/vehicle",
         "%obj.nextWeaponFire = 2;",
         "%obj.nextWeaponFire = 3;",
     );
@@ -3364,6 +3370,23 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         .unwrap()
         .flight;
     assert_eq!((flight.thrust, flight.angle), (1750., 1.25));
+    let collide = |speed| {
+        settings.vehicles["scoutflyer"]
+            .rules
+            .update(
+                Default::default(),
+                Default::default(),
+                None,
+                static_damage::Change::Impact {
+                    origin: Default::default(),
+                    delta: crate::collision::UP * speed,
+                },
+                0,
+            )
+            .unwrap()
+    };
+    assert_eq!(collide(11.).damage, 0.);
+    assert!(collide(15.).damage > 0.);
     assert_eq!(trace.remount_ms, 2050);
     let shots = trace.shots;
     assert_eq!((shots[0].slot, shots[1].slot), (3, 2));
