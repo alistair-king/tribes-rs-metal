@@ -14,41 +14,57 @@ pub(super) fn item_module(path: &str) -> bool {
     (path.starts_with("scripts/weapons/tr2") || path.starts_with("scripts/packs/tr2"))
         && path.ends_with(".cs")
 }
+pub(crate) fn selected(name: &str) -> bool {
+    Definitions::selected(name)
+        || item_module(name)
+        || matches!(
+            name,
+            "scripts/tr2packages.cs"
+                | "scripts/tr2items.cs"
+                | "scripts/tr2game.cs"
+                | "scripts/tr2roles.cs"
+                | "scripts/tr2physics.cs"
+                | "scripts/hud.cs"
+        )
+}
+pub(crate) fn is_mission(bytes: &[u8]) -> bool {
+    String::from_utf8_lossy(&bytes[..bytes.len().min(500)])
+        .lines()
+        .any(|line| {
+            line.split_once('=').is_some_and(|(key, types)| {
+                key.trim_start_matches('/')
+                    .trim()
+                    .eq_ignore_ascii_case("MissionTypes")
+                    && types
+                        .split_whitespace()
+                        .any(|t| t.eq_ignore_ascii_case("TR2"))
+            })
+        })
+}
 fn files(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let mut files = BTreeMap::new();
-    let inv = Inventory::scan(path, &mut |name, data| {
-        if Definitions::selected(name)
-            || item_module(name)
-            || matches!(
-                name,
-                "scripts/tr2packages.cs"
-                    | "scripts/tr2items.cs"
-                    | "scripts/tr2game.cs"
-                    | "scripts/tr2roles.cs"
-                    | "scripts/tr2physics.cs"
-                    | "scripts/hud.cs"
-            )
-        {
-            files.insert(name.into(), data.to_vec());
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    files.extend(inv.resources.into_iter().filter(|(name, bytes)| {
-        name.ends_with(".mis")
-            && String::from_utf8_lossy(&bytes[..bytes.len().min(500)])
-                .lines()
-                .any(|line| {
-                    line.split_once('=').is_some_and(|(key, types)| {
-                        key.trim_start_matches('/')
-                            .trim()
-                            .eq_ignore_ascii_case("MissionTypes")
-                            && types
-                                .split_whitespace()
-                                .any(|t| t.eq_ignore_ascii_case("TR2"))
-                    })
-                })
-    }));
-    Ok(files)
+    Ok(Inventory::load(path)
+        .map_err(|e| e.to_string())?
+        .resources
+        .into_iter()
+        .filter(|(name, bytes)| selected(name) || name.ends_with(".mis") && is_mission(bytes))
+        .collect())
+}
+pub(crate) fn preview(
+    files: &BTreeMap<String, Vec<u8>>,
+    mission: &[u8],
+) -> Result<([f32; 3], f32), String> {
+    let defs = load(files)?;
+    let (host, _) = spawn::run(
+        &defs,
+        1,
+        5000,
+        None,
+        false,
+        None,
+        Some(mission::Scene::read(mission, 1)?),
+    )?;
+    let V(x, y, z) = host.position;
+    Ok(([x, y, z + crate::movement::EYE], host.yaw))
 }
 fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;

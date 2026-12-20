@@ -286,3 +286,41 @@ fn tr2_mission_markers() {
     source.splice(offset..offset + needle.len(), b"if (false)".iter().copied());
     assert_eq!(position(&super::load(&files).unwrap(), &scene), original);
 }
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn tr2_viewer_assets_and_camera() {
+    let inv = crate::Inventory::load(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let mut maps = 0;
+    for (path, bytes) in &inv.resources {
+        let Some(name) = path
+            .strip_prefix("missions/")
+            .and_then(|p| p.strip_suffix(".mis"))
+        else {
+            continue;
+        };
+        if !super::is_mission(bytes) {
+            continue;
+        }
+        let scene = Scene::read(bytes, 1).unwrap();
+        let t = inv.terrain(name).unwrap();
+        let [x, y, z] = t.start_eye;
+        assert!(
+            scene.groups[&scene.names["missiongroup/teams/team1/spawnspheres"]]
+                .iter()
+                .any(|id| {
+                    let V(a, b, c) = scene.markers[id].0;
+                    [a, b, c + crate::movement::EYE] == [x, y, z]
+                }),
+            "{name}"
+        );
+        assert!(t.start_yaw.is_finite());
+        let sky = inv.sky(name).unwrap();
+        assert_eq!(sky.pixels.len(), sky.paths.len() * 512 * 512 * 4);
+        inv.tiles(&t.materials).unwrap();
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_shapes(&mut mesh, &t.shapes).unwrap();
+        maps += 1;
+    }
+    assert_eq!(maps, 8);
+}

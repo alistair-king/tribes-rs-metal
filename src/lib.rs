@@ -130,6 +130,12 @@ impl Inventory {
                     return Ok(());
                 }
                 if ext == "dml"
+                    || (ext == "cs" && script::tr2::selected(&name))
+                    || (ext == "bmp" && name.starts_with("textures/"))
+                    || (ext == "png"
+                        && (name.starts_with("textures/nef5/")
+                            || name.starts_with("textures/nef_tr2_red_")
+                            || name.starts_with("textures/redplanet_")))
                     || name == "gui/playgui.gui"
                     || name == "gui/guiprofiles.cs"
                     || (ext == "gft" && name.starts_with("fonts/"))
@@ -205,6 +211,7 @@ impl Inventory {
                     || ext == "dif"
                     || (ext == "png"
                         && (name.starts_with("textures/lava/")
+                            || name.starts_with("textures/desert/")
                             || name.starts_with("textures/ice/")
                             || name.starts_with("textures/lush/")))
                 {
@@ -228,7 +235,8 @@ impl Inventory {
     }
 
     fn mission(&self, map: &str) -> io::Result<&[u8]> {
-        let map = match map.to_ascii_lowercase().as_str() {
+        let name = map.to_ascii_lowercase();
+        let map = match name.as_str() {
             "raindance" | "raindance_nef" => "raindance_nef",
             "titan" => "titan",
             "archipelago" => "archipelago",
@@ -238,9 +246,10 @@ impl Inventory {
             "dangerouscrossing" | "dangerouscrossing_nef" | "dangerous crossing" => {
                 "dangerouscrossing_nef"
             }
+            m if self.resources.get(&format!("missions/{m}.mis")).is_some_and(|b|script::tr2::is_mission(b)) => m,
             _ => {
                 return Err(invalid(
-                    "expected raindance, titan, archipelago, alcatraz, training1, training3 or dangerouscrossing",
+                    "expected a TR2 mission, raindance, titan, archipelago, alcatraz, training1, training3 or dangerouscrossing",
                 ))
             }
         };
@@ -330,6 +339,9 @@ impl Inventory {
         }
         // Map-specific overlooks also give P a dry surface for placement.
         let (start_eye, start_yaw) = match file.as_str() {
+            _ if script::tr2::is_mission(mission) => {
+                script::tr2::preview(&self.resources, mission).map_err(|e| invalid(&e))?
+            }
             // Look along the southeast bridge towards the central ridge.
             "dangerouscrossing_nef.ter" => ([246., -261., 131.], -57.135_f32.to_radians()),
             "archipelago.ter" => ([0., -288., 250.], 0.),

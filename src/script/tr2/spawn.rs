@@ -78,6 +78,7 @@ pub(super) struct Inventory {
     hud: Vec<(String, Vec<Val>)>,
     now: u32,
     pub position: V,
+    pub yaw: f32,
     armour: String,
     profiles: BTreeMap<String, (f32, f32)>,
     damage: f32,
@@ -188,9 +189,13 @@ impl Native for Inventory {
                 return self.events.schedule(*delay, Action::Invincible(on.truth()))
             }
             (Some(PLAYER), "settransform", [Text(transform)]) => {
-                let [x, y, z, _, _, _, _] =
+                let [x, y, z, a, b, c, angle] =
                     crate::interior::vector(transform).map_err(|_| "invalid TR2 spawn")?;
                 self.position = V(x, y, z);
+                let q = crate::shape::axis_rotation([a, b, c], angle)
+                    .map_err(|_| "invalid spawn orientation")?;
+                let [dx, dy, _] = crate::shape::rotate(q, [0., 1., 0.]);
+                self.yaw = dx.atan2(dy);
             }
             (None, "missioncleanup.add", [Object(PLAYER)]) => self.registered = true,
             (Some(PLAYER), "settarget", [Num(id)]) => self.target = Some(*id as u32),

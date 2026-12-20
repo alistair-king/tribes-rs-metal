@@ -1578,3 +1578,13 @@ The marker host exposes mission team groups and authored Marker transforms. Defa
 check-tr2 found eight missions by MissionTypes and verified the selected transforms against both team groups on each. Treasure Island chose another marker for a teammate 30 m overhead. A different team did not block that marker. Removing the distance test in memory restored the first choice. A knockdown used the saved death transform. These are isolated active-match checks with a deterministic seed. Prematch camera handling, complete team objects, vehicle counts, actual control of a live character and network synchronization remain pending.
 
 Formatting, strict Clippy, Objective-C syntax, 202 portable and 104 installer tests, check-tr2, release build and diff check passed. Next expose the authored maps in the viewer.
+
+## TR2 offline terrain previews
+
+Use `cargo run -- view treasureisland` or solsdescent, haven, skinnydip, frozenfury, godsrift, phasmadust or crater71. MissionTypes gates the additional maps. The initial camera uses the player transform supplied through setTransform by spawnPlayer with deterministic team-one selection. The base practice simulation remains active. Loading these maps does not enable TR2 match rules.
+
+ImageIO decodes the supplied 512-square 24-bit BMP faces. Four missions reference an absent volcanic_starrynite_v5_DN. The replacement starrynite_v5_DN comes from sky_volcanic_starrynight.dml paired with the same environment map. Fog volumes extending above the sea are no longer classified as underwater fog. Atmospheric volume rendering and secondary WaterBlocks remain outstanding, including the lava on Frozen Fury.
+
+All eight debug viewer launches completed resource setup and reached Metal initialization. No display GPU was available in the sandbox. Installer coverage checks team markers and scene assets. Next add the TR2 StaticShape models from tr2items.cs.
+
+Formatting, strict Clippy, native syntax, 202 portable tests, 105 installer tests, release build and diff checks passed.

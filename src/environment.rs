@@ -117,6 +117,21 @@ impl Inventory {
             .lines()
             .filter(|s| !s.trim().is_empty())
             .map(texture)
+            .map(|path| {
+                if !self.resources.contains_key(&path) {
+                    // The SOM TR2 lists prefix this missing face with "volcanic_".
+                    // sky_volcanic_starrynight.dml pairs this bottom with the same emap.
+                    if path == "textures/lava/skies/volcanic_starrynite_v5_dn.png" {
+                        return "textures/lava/skies/starrynite_v5_dn.png".into();
+                    }
+
+                    let bmp = format!("{}.bmp", path.trim_end_matches(".png"));
+                    if self.resources.contains_key(&bmp) {
+                        return bmp;
+                    }
+                }
+                path
+            })
             .collect();
         if !(7..=10).contains(&paths.len()) {
             return Err(invalid("unexpected sky layers"));
@@ -184,11 +199,12 @@ impl Inventory {
             settings.tile = [u, v, density, viscosity];
             if liquid_type == LiquidType::OceanWater {
                 let [distance, low, high] = sky.vector("fogVolume1")?;
-                if distance <= 0. || low >= high || (high - settings.water[2]).abs() > 1. {
-                    return Err(invalid("unsupported ocean fog volume"));
+                // Only a fog layer ending at the surface is underwater fog.
+                // TR2 also authors atmospheric layers extending far above it.
+                if distance > 0. && low < high && (high - settings.water[2]).abs() <= 1. {
+                    let [r, g, b, _] = sky.vector("fogVolumeColor1")?;
+                    settings.ocean_fog = [r, g, b, distance];
                 }
-                let [r, g, b, _] = sky.vector("fogVolumeColor1")?;
-                settings.ocean_fog = [r, g, b, distance];
             }
             paths.push(texture(surface));
         }

@@ -73,24 +73,34 @@ impl Inventory {
             1048576 => 512,
             _ => return Err(invalid("unexpected tile size")),
         };
-        let png = self
+        let data = self
             .resources
             .get(&path.to_ascii_lowercase())
             .ok_or_else(|| invalid(&format!("missing {path}")))?;
-        if !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
-            || png.len() < 24
-            || png[16..24]
+        let png = data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+            && data.len() >= 24
+            && data[16..24]
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .any(|n| !(1..=1024).contains(&u32::from_be_bytes(*n)))
-        {
-            return Err(invalid(&format!("unsupported PNG: {path}")));
+                .all(|n| (1..=1024).contains(&u32::from_be_bytes(*n)));
+        if !png && !sky_bitmap(data) {
+            return Err(invalid(&format!("unsupported texture: {path}")));
         }
         // Synchronous ImageIO decode into exactly one size-checked RGBA tile.
-        if unsafe { decode_tile(png.as_ptr(), png.len(), tile.as_mut_ptr(), edge) } != 1 {
+        if unsafe { decode_tile(data.as_ptr(), data.len(), tile.as_mut_ptr(), edge) } != 1 {
             return Err(invalid(&format!("failed to decode {path}")));
         }
         Ok(())
     }
+}
+
+// Stock TR2 sky faces use uncompressed 512-square 24-bit Windows bitmaps.
+fn sky_bitmap(data: &[u8]) -> bool {
+    data.len() == 54 + 512 * 512 * 3
+        && data.starts_with(b"BM")
+        && data[10..34]
+            == [
+                54, 0, 0, 0, 40, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0,
+            ]
 }

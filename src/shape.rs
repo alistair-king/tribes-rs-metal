@@ -25,11 +25,14 @@ fn unit(v: V) -> io::Result<V> {
 }
 pub(crate) fn mission_rotation(field: &str) -> io::Result<[f32; 4]> {
     let [x, y, z, degrees] = crate::interior::vector(field)?;
-    if degrees == 0. {
+    axis_rotation([x, y, z], degrees.to_radians())
+}
+pub(crate) fn axis_rotation([x, y, z]: V, radians: f32) -> io::Result<[f32; 4]> {
+    if radians == 0. {
         return Ok([0., 0., 0., 1.]);
     }
     let [x, y, z] = unit([x, y, z])?;
-    let (s, c) = (degrees.to_radians() * 0.5).sin_cos();
+    let (s, c) = (radians * 0.5).sin_cos();
     Ok([x * s, y * s, z * s, c])
 }
 
