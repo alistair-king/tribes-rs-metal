@@ -4,7 +4,7 @@ The base game's `scripts/inventoryHud.cs` lists ten standard weapons in `$InvWea
 
 ## Next milestone
 
-Implement terrain avoidance from the supplied seeker fields, then investigate vehicle heat. The [flare comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
+Investigate vehicle heat and liquid callbacks. The [flare and terrain comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
 
 ## Desktop review
 

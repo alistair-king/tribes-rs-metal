@@ -367,8 +367,27 @@ impl Settings {
         self.seeker.as_ref().map_or(&[], |r| &r.tones)
     }
 }
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TerrainAvoidance {
+    pub turn: f32,
+    pub scan: f32,
+    pub clearance: f32,
+    pub radius: f32,
+}
+impl TerrainAvoidance {
+    fn read(p: &Data) -> Result<Self, String> {
+        // Stock register validation bounds, in degrees/s and world units.
+        Ok(Self {
+            turn: (p.number("terrainAvoidanceSpeed", 0., 2000.)? as f32).to_radians(),
+            scan: p.number("terrainScanAhead", 0., 200.)? as f32,
+            clearance: p.number("terrainHeightFail", 0., f32::MAX as f64)? as f32,
+            radius: p.number("terrainAvoidanceRadius", 0., f32::MAX as f64)? as f32,
+        })
+    }
+}
 #[derive(Debug)]
 pub(crate) struct Seeker {
+    pub terrain: TerrainAvoidance,
     pub tones: [ClientTone; 2],
     pub callbacks: [crate::script::runtime::Program; 2],
     pub flare: Flare,
@@ -411,6 +430,7 @@ impl Seeker {
                 crate::script::runtime::Program::load(p.0, "GameConnection::onTrackingTarget")?,
                 crate::script::runtime::Program::load(p.0, "GameConnection::onTargetLocked")?,
             ],
+            terrain: TerrainAvoidance::read(p)?,
             flare: Flare::read(p, gravity)?,
             trails: [
                 Trail::read(p, gravity)?,
@@ -2973,6 +2993,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "weapons/missilelauncher",
         "flareAngle    = 30;",
         "flareAngle    = 5;",
+    );
+    change(
+        "weapons/missilelauncher",
+        "terrainScanAhead              = 25;",
+        "terrainScanAhead              = 0;",
     );
     change("item", "case 1:", "case 1: %obj.entryCoverage = %coverage;");
     change(

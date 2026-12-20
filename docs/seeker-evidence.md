@@ -22,3 +22,12 @@ Run `cargo test -q -- guidance_trace edited_stock_scripts --ignored --nocapture`
 | Script edited to 5 degrees in memory | Flare 0 | Object 0 | Object 0 | (0,70,1) | None |
 
 The first stock missile's velocity becomes approximately (0.9461,61.5927,0). When flare 1 expires its missile returns to object 0. A replacement flare outside the cone does not inherit the lock. The separate stock_missile_lock_wet_fire_and_guidance test runs actual firing and flare scripts through impact and checks the independent deletion timer of an unclaimed flare.
+
+## Terrain and missile timing
+
+- Registration at 0x637120–0x637178 associates offsets 0x150 through 0x15c with terrainAvoidanceSpeed, terrainScanAhead, terrainHeightFail and terrainAvoidanceRadius. Validation around 0x6375da–0x63772a limits the rate to 0–2000 and the scan to 0–200. Offline loading rejects invalid settings instead of clamping them.
+- The normal and avoidance angular limits around 0x637a18 and 0x637a60 use a single precision 0.032 second factor at 0x7adf30, with double precision pi and 1/180 for the conversion. Position updates around 0x63a382 reference the same factor. This supports a 32 ms missile step in the original. It does not establish packet cadence, player prediction or network precision. Offline guidance retains 8 ms steps and scales the angular limits accordingly.
+- At 0x639cf4–0x639e75 a disabled scan skips avoidance. Within the radius a clear approach suppresses avoidance. The object query includes the target type and checks for a terrain hit. Offline rays use terrain alone and the current target point, so object bounds may change the result at close range.
+- At 0x639e75–0x639fcf the first terrain ray extends along the steered direction by the scan distance with the clearance subtracted from Z. A second ray tests directly below when the first misses. The correction toward world up is bounded separately around 0x639fd5–0x63a227.
+
+The guidance trace above also integrates a level launch at 60 m/s from (0,0,4) toward (0,220,4) over flat terrain. The supplied 180 degree/s, 25 m scan, 12 m clearance and 100 m radius produced a 17.259 m peak and a return to fuse range at Z=4.262 m. Editing only the scan among those fields to zero kept altitude at 4 m. Portable tests separate the diagonal and vertical probes, interior floors, clear approaches and obstructed approaches. These are offline results.

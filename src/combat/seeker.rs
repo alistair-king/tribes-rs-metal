@@ -1,7 +1,11 @@
 //! Offline native targeting. The image and projectile callbacks decide when
 //! a launch occurs and which target the new projectile receives.
 use super::{Combat, Weapon, World, UP, V};
-use crate::{fire::Lock, settings::Seeker, targets::LIMIT};
+use crate::{
+    fire::Lock,
+    settings::{Seeker, TerrainAvoidance},
+    targets::LIMIT,
+};
 
 #[derive(Default)]
 pub(crate) struct Tracking {
@@ -157,17 +161,50 @@ impl Combat {
                 return true;
             }
         }
-        shot.velocity = steer(shot.velocity, offset, r, dt);
+        shot.velocity = steer(world, shot.position, shot.velocity, offset, r, dt);
         false
     }
 }
-fn steer(v: V, offset: Option<V>, rules: &Seeker, dt: f32) -> V {
+fn steer(world: &World, position: V, v: V, offset: Option<V>, rules: &Seeker, dt: f32) -> V {
     let speed = v.length();
     let unit = if speed > 1e-6 { v * (1. / speed) } else { UP };
     let aim = offset
         .filter(|d| d.length() > 1e-6)
         .map_or(unit, |d| d * (1. / d.length()));
-    turn(unit, aim, rules.turn * dt) * (speed + rules.acceleration * dt).min(rules.speed)
+    let mut direction = turn(unit, aim, rules.turn * dt);
+    if let Some(delta) = offset {
+        direction = avoid_terrain(world, position, direction, delta, rules.terrain, dt);
+    }
+    direction * (speed + rules.acceleration * dt).min(rules.speed)
+}
+
+// After steering toward the target, the stock seeker probes the terrain
+// ahead and underneath. A clear final approach suppresses the extra turn.
+fn avoid_terrain(
+    world: &World,
+    position: V,
+    direction: V,
+    delta: V,
+    rules: TerrainAvoidance,
+    dt: f32,
+) -> V {
+    if rules.scan <= 0. || rules.turn <= 0. {
+        return direction;
+    }
+    let crosses = |ray| {
+        world
+            .cast_masked(position, ray, 0, crate::collision::TERRAIN)
+            .is_some()
+    };
+    if delta.length() < rules.radius && !crosses(delta) {
+        return direction;
+    }
+    let down = UP * (-rules.clearance);
+    if crosses(direction * rules.scan + down) || crosses(down) {
+        turn(direction, UP, rules.turn * dt)
+    } else {
+        direction
+    }
 }
 fn turn(unit: V, aim: V, limit: f32) -> V {
     let angle = unit.dot(aim).clamp(-1., 1.).acos();
@@ -193,6 +230,34 @@ mod tests {
     const FORWARD: V = V(0., 1., 0.);
     const DT: f32 = 0.008;
     const SLOT: usize = Weapon::Missile as usize;
+    #[test]
+    fn terrain_probes_respect_clear_final_approach_and_ignore_interiors() {
+        let mut world = World::empty();
+        let rules = TerrainAvoidance {
+            turn: 2.,
+            scan: 20.,
+            clearance: 8.,
+            radius: 50.,
+        };
+        let probe = |w: &World, z, dir, distance| {
+            avoid_terrain(w, UP * z, dir, FORWARD * distance, rules, DT)
+        };
+        let (a, b, c) = (V(-50., -50., 0.), V(50., -50., 0.), V(0., 100., 0.));
+        world.insert(a, b, c);
+        assert_eq!(probe(&world, 4., FORWARD, 60.), FORWARD);
+        let mut world = World::empty();
+        world.insert_terrain(a, b, c);
+        assert_eq!(probe(&world, 10., FORWARD, 60.), FORWARD);
+        assert_eq!(probe(&world, 4., FORWARD, 40.), FORWARD);
+        let climb = probe(&world, 4., FORWARD, 60.);
+        assert!((climb.2 - (rules.turn * DT).sin()).abs() < 1e-6);
+        // The diagonal ray misses while climbing. Only the vertical probe hits.
+        let climbing = V(0., 0.8, 0.6);
+        assert!(probe(&world, 4., climbing, 60.).2 > climbing.2);
+        world.insert_terrain(V(-10., 15., 0.), V(10., 15., 0.), V(0., 15., 20.));
+        assert_eq!(probe(&world, 4., FORWARD, 40.), climb);
+        assert_eq!(probe(&world, 10., FORWARD, 40.), climb);
+    }
     #[test]
     fn lock_requires_uninterrupted_tracking_and_steering_is_bounded() {
         let mut t = Tracking::default();
@@ -360,6 +425,33 @@ impl Combat {
     pub(crate) fn check_guidance_trace(s: &crate::settings::Settings, narrow: bool) {
         use super::Shot;
         let mut c = Combat::new(Default::default(), s.clone());
+        let mut floor = World::empty();
+        floor.insert_terrain(V(-500., -500., 0.), V(500., -500., 0.), V(0., 500., 0.));
+        let rules = s.seeker.as_deref().unwrap();
+        let mut p = UP * 4.;
+        let mut velocity = V(0., 60., 0.);
+        let goal = V(0., 220., 4.);
+        let mut peak = p.2;
+        for tick in 1..=500 {
+            let delta = goal - p;
+            if delta.length() <= rules.fuse {
+                break;
+            }
+            velocity = steer(&floor, p, velocity, Some(delta), rules, 0.008);
+            p = p + velocity * 0.008;
+            peak = peak.max(p.2);
+            assert!(p.2 > 0.);
+            if tick % 50 == 0 {
+                println!("terrain t={}ms p={p:?} v={velocity:?}", tick * 8);
+            }
+        }
+        println!("scan={} peak={peak} end={p:?}", rules.terrain.scan);
+        assert!((goal - p).length() <= rules.fuse);
+        if narrow {
+            assert_eq!(peak, 4.);
+        } else {
+            assert!(peak > rules.terrain.clearance);
+        }
         let mut world = World::empty();
         world.insert(V(-200., -200., 0.), V(200., -200., 0.), V(0., 200., 0.));
         assert!(c

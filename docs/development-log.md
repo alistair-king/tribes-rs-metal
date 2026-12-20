@@ -1336,3 +1336,9 @@ The stock binary's flare loop and the offline traces are recorded in [seeker evi
 The stock-angle trace diverts two missiles to distinct flares. An in-memory script edit from 30 to 5 degrees excludes the offset flare. The same trace covers loss of sight, position and unguided modes, slot reuse and target cleanup. Original runtime, multiplayer and desktop behaviour remain unverified.
 
 Passed formatting, strict Clippy, native syntax, 175 portable and 90 installer tests, release build and diff check. Next implement terrain avoidance from the four registered fields.
+
+### Missile terrain avoidance — 20 December 2026
+
+Powered, guided missiles use the four supplied terrain avoidance fields. The [seeker evidence](seeker-evidence.md) records terrain masks, the original 32 ms missile timing evidence and the offline 8 ms trial with and without scanning. Portable tests cover both probes and the final approach. The object ray still approximates the target by its centre. Original runtime, desktop and networking remain unverified.
+
+Passed formatting, strict Clippy, native syntax, 176 portable and 90 installer tests, release build and diff check. Next link the vehicle liquid callbacks for heat changes.

@@ -2,12 +2,13 @@
 
 ## Current checkpoint
 
-Multi-flare guidance verified on main after 5d0f263. The latest build passed 175 portable and 90 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Terrain avoidance verified on main after 07da14c. The latest build passed 176 portable and 90 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
 - Completed — multiple flares, cover, position locks and flare expiry. See docs/seeker-evidence.md for static observations and offline traces. Original runtime comparison remains open.
-- Next — terrain avoidance, then vehicle heat. Stock PE addresses 0x639cf4–0x63a227 cover the terrain checks. See the ignored local target directory for the analysis scratch files.
+- Completed — terrain probes, final approach and missile timing evidence in docs/seeker-evidence.md.
+- Next — vehicle heat and liquid callbacks in scripts/vehicles/vehicle.cs, then live targeting.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Next weapon work includes concussion pickups and separate TR2 variants.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

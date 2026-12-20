@@ -236,6 +236,12 @@ impl World {
     pub fn insert(&mut self, a: V, b: V, c: V) {
         self.insert_surface(a, b, c, Surface::Soft);
     }
+    #[cfg(test)]
+    pub fn insert_terrain(&mut self, a: V, b: V, c: V) {
+        assert_eq!(self.terrain_faces, self.faces.len());
+        self.insert(a, b, c);
+        self.terrain_faces = self.faces.len();
+    }
     pub fn insert_surface(&mut self, a: V, b: V, c: V, surface: Surface) {
         self.insert_tagged(a, b, c, surface, 0, false)
     }
