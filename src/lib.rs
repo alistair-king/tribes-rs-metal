@@ -116,7 +116,9 @@ impl Inventory {
                 if ext == "cs" {
                     visit(&name, &bytes);
                 }
-                if name == "audio/fx/powered/station_denied.wav" {
+                if name == "audio/fx/powered/station_denied.wav"
+                    || name.starts_with("audio/fx/vehicles/mount") && ext == "wav"
+                {
                     std::sync::Arc::make_mut(&mut self.message_audio)
                         .entry(name[6..].to_string())
                         .or_insert_with(|| bytes.clone());

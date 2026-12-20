@@ -708,6 +708,10 @@ typedef struct {
         NSBeep();
         return;
     }
+    if (state.pilot && !player.pilot) {
+        yaw=state.pilotLook[0];
+        pitch=state.pilotLook[1];
+    }
     if (player.weapon != state.weapon) equippedAt = CACurrentMediaTime();
     for (NSUInteger i=0;i<generatorCount;i++)
         if (power.x & (1u<<i)) state.generatorHum[i][0]=0;
@@ -733,6 +737,11 @@ typedef struct {
     if (state.hudLine[0]) {
         playerLabel.stringValue=[NSString stringWithFormat:@"  %s  ",state.hudLine];
         lastHUD=now+1;
+        return;
+    }
+    if (state.pilot) {
+        playerLabel.stringValue=@"  Pilot    Space to dismount  ";
+        lastHUD=now;
         return;
     }
     if (state.remote) {
@@ -1015,7 +1024,7 @@ typedef struct {
         waitingForRelativeMotion = NO;
         return;
     }
-    if (!menu.hidden) return;
+    if (!menu.hidden || (playing && player.pilot)) return;
     if (playing && player.remote) {
         cameraLook+=(simd_float2){dx*0.005f,-dy*0.005f};
         return;
@@ -1485,7 +1494,7 @@ typedef struct {
         [enc setVertexBytes:effects length:count*sizeof(effects[0]) atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count];
     }
-    if (underwater || player.health<=0 || player.remote) return;
+    if (underwater || player.health<=0 || player.remote || player.pilot) return;
     unsigned slot=player.weapon;
     simd_float4 gun = {player.cooldown,player.ammo,player.grounded ? player.speed : 0,
                        fmax(0,1-4*(CACurrentMediaTime()-equippedAt))};
@@ -1535,7 +1544,11 @@ typedef struct {
         eye += motion * (dt * (fast ? 300.f : 85.f) / fmaxf(1,simd_length(motion)));
     }
     simd_float3 camera=eye;
-    if (playing && player.remote) {
+    if (playing && player.pilot) {
+        float heading=player.pilotLook[0], elevation=player.pilotLook[1];
+        right=(simd_float3){cosf(heading),-sinf(heading),0};
+        forward=(simd_float3){sinf(heading)*cosf(elevation),cosf(heading)*cosf(elevation),sinf(elevation)};
+    } else if (playing && player.remote) {
         const float *p=player.remoteView;
         camera=(simd_float3){p[0],p[1],p[2]};
         right=(simd_float3){cosf(p[3]),-sinf(p[3]),0};

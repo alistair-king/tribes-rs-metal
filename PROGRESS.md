@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Shrike pilot callbacks and attachments after 69460b3. The latest build passed 190 portable and 96 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Live Training 3 pilot controls after 3ccfec2. The latest build passed 190 portable and 97 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -25,7 +25,8 @@ Shrike pilot callbacks and attachments after 69460b3. The latest build passed 19
 - Completed — Training 1 and 3 previews, terrain repetition, ice assets, extra terrain layers and Shrike image mounts.
 - Completed — inherited image tables and scripted paired gun trace for the Shrike.
 - Completed — Shrike seat, eye, mounted gun and muzzle transforms. Headless vehicle entry and dismount callbacks.
-- Next — connect player contact and dismount to the viewer, firing in the world, movement and effects.
+- Completed — live boarding, pilot camera, trigger input, dismount and scripted remount delay.
+- Next — world projectiles, vehicle motion and effects.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes unarmed players, TR2 match integration, thrown grenades and friendly lance hits.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

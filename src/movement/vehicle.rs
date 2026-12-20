@@ -1,0 +1,242 @@
+//! Transfer local control only after the vehicle contact script selects a seat.
+use super::{Input, Simulation, DT, V};
+use crate::settings::vehicle::pilot::{Contact, Entry};
+
+pub(super) struct Ride {
+    pub(super) index: usize,
+    entry: Entry,
+}
+#[derive(Default)]
+pub(super) struct Cockpit {
+    pub bodies: Vec<crate::Shape>,
+    pub(super) mounted: Option<Ride>,
+    cooldown: Option<Ride>,
+    warning: Option<Ride>,
+}
+impl Simulation {
+    pub fn pilot_view(&self) -> Option<[f32; 2]> {
+        let V(x, y, z) = self.cockpit.mounted.as_ref()?.entry.forward;
+        Some([x.atan2(y), z.atan2(x.hypot(y))])
+    }
+    pub(super) fn pilot_eye(&self) -> Option<V> {
+        self.cockpit.mounted.as_ref().map(|r| r.entry.eye)
+    }
+    pub(super) fn clear_pilot(&mut self) {
+        if let Some(ride) = self.cockpit.mounted.take() {
+            self.combat.pilot_fire(ride.index, false);
+        }
+        self.cockpit.cooldown = None;
+        self.cockpit.warning = None;
+    }
+    fn leave_seat(&mut self, forced: bool) -> Result<(), String> {
+        let ride = self.cockpit.mounted.as_ref().ok_or("no pilot")?;
+        let index = ride.index;
+        let (pilot, instance) = self.combat.pilot_bindings(index).ok_or("missing pilot")?;
+        let mass = self.combat.settings.tuning.armour.mass;
+        let entry = pilot.exit(
+            instance,
+            &self.cockpit.bodies[index],
+            &ride.entry,
+            &self.world,
+            mass,
+            forced,
+        )?;
+        self.pos = entry.position.ok_or("missing dismount point")?;
+        self.last = self.pos;
+        self.velocity = entry.impulse * (1. / mass);
+        self.pickup_notice.sound = pilot.sound(&entry);
+        self.combat.pilot_release(index, &entry);
+        self.cockpit.mounted = None;
+        self.wait_for_release = true;
+        self.pending_jump = false;
+        if let Some(weapon) = entry.restored {
+            self.combat.select(weapon);
+        }
+        self.cockpit.cooldown = Some(Ride { index, entry });
+        Ok(())
+    }
+    pub(super) fn pilot_step(&mut self, input: Input) -> Result<bool, String> {
+        let ms = (DT * 1000.).round() as u32;
+        if let Some(ride) = &mut self.cockpit.cooldown {
+            let delay = ride
+                .entry
+                .remount
+                .as_mut()
+                .ok_or("missing remount schedule")?;
+            *delay = delay.saturating_sub(ms);
+            if *delay == 0 {
+                let (pilot, _) = self
+                    .combat
+                    .pilot_bindings(ride.index)
+                    .ok_or("missing vehicle")?;
+                if pilot.reenable(&mut ride.entry)? {
+                    self.cockpit.cooldown = None;
+                }
+            }
+        }
+        if let Some(ride) = &mut self.cockpit.warning {
+            let delay = ride.entry.reset.as_mut().ok_or("missing message reset")?;
+            *delay = delay.saturating_sub(ms);
+            if *delay == 0 {
+                let (pilot, _) = self
+                    .combat
+                    .pilot_bindings(ride.index)
+                    .ok_or("missing vehicle")?;
+                if pilot.reset_notice(&mut ride.entry)? {
+                    self.cockpit.warning = None;
+                }
+            }
+        }
+        if let Some(ride) = &self.cockpit.mounted {
+            let alive = self
+                .combat
+                .pilot_fire(ride.index, input.fire && !self.pending_jump);
+            let forced = !alive || self.combat.status.health <= 0.;
+            if self.pending_jump || forced {
+                self.leave_seat(forced)?;
+                return Ok(false);
+            }
+            self.velocity = V::default();
+            return Ok(true);
+        }
+        if self.cockpit.cooldown.is_some()
+            || self.combat.status.health <= 0.
+            || self.combat.remote.index.is_some()
+        {
+            return Ok(false);
+        }
+        let Some(index) = self.combat.pilot_nearby(self.pos) else {
+            return Ok(false);
+        };
+        let (pilot, instance) = self.combat.pilot_bindings(index).ok_or("missing pilot")?;
+        let entry = pilot.enter(
+            instance,
+            &self.cockpit.bodies[index],
+            Contact {
+                feet: self.pos,
+                profile: self.combat.player_profile,
+                weapon: self.combat.status.weapon,
+                pack_on: self.combat.pack_trigger(),
+                large: self.worn_pack().is_some_and(|k| {
+                    self.combat
+                        .settings
+                        .toss
+                        .as_ref()
+                        .is_some_and(|t| t.scripts.large(k))
+                }),
+                in_station: self.stations.occupied(),
+                occupied: false,
+            },
+        )?;
+        if !entry.control {
+            if self.cockpit.warning.is_none() {
+                if let (Some(msg), Some(equipment)) =
+                    (&entry.message, &self.combat.settings.equipment)
+                {
+                    self.pickup_notice = equipment.client_notice(std::slice::from_ref(msg))?;
+                }
+                if entry.reset.is_some() {
+                    self.cockpit.warning = Some(Ride { index, entry });
+                }
+            }
+            return Ok(false);
+        }
+        self.pickup_notice.sound = pilot.sound(&entry);
+        self.cancel_deployment();
+        self.stow_repair();
+        self.combat.release_trigger();
+        self.combat.stop_elf();
+        self.combat.stop_targeter();
+        if entry.stop_pack {
+            self.combat.advance_pack(0., Some(false));
+        }
+        self.last = entry.seat;
+        self.pos = entry.seat;
+        self.velocity = V::default();
+        self.pending_jump = false;
+        self.jetting = false;
+        self.support = None;
+        self.cockpit.mounted = Some(Ride { index, entry });
+        Ok(true)
+    }
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn live_shrike_contact_fire_exit_and_delayed_remount() {
+    let (inv, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let terrain = inv.terrain("training3").unwrap();
+    let mesh = inv.interiors(&terrain.instances).unwrap();
+    let mut sim = Simulation::new(&terrain, &mesh, settings);
+    let (pilot, _) = sim.combat.pilot_bindings(0).unwrap();
+    let pose = &terrain.vehicles[0].transform;
+    let [x, y, z] = pose.mounted(&pilot.seat).unwrap().position;
+    let eye = pose.mounted(&pilot.eye).unwrap().position;
+    assert!(sim.place([x, y, z + 5.]));
+    let mut state = sim.advance(0.016, Input::default());
+    assert!(sim.pilot_view().is_none());
+    for _ in 0..150 {
+        state = sim.advance(
+            0.016,
+            Input {
+                jet: true,
+                ..Default::default()
+            },
+        );
+        if sim.pilot_view().is_some() {
+            break;
+        }
+    }
+    assert!(
+        sim.pilot_view().is_some(),
+        "feet {:?}, seat {:?}, armour {}",
+        sim.pos,
+        [x, y, z],
+        sim.combat.player_profile
+    );
+    assert_eq!(state.eye, eye);
+    assert!(sim.take_hud_notice().1.is_some());
+    let ammo = state.combat.ammo;
+    let initial = sim.combat.pilot_bindings(0).unwrap().1.energy;
+    for _ in 0..18 {
+        let state = sim.advance(
+            0.016,
+            Input {
+                fire: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(state.combat.ammo, ammo);
+    }
+    assert!(sim.combat.pilot_bindings(0).unwrap().1.energy < initial);
+    let state = sim.advance(
+        0.008,
+        Input {
+            jump: true,
+            ..Default::default()
+        },
+    );
+    assert!(sim.pilot_view().is_none());
+    assert!(state.velocity[2] > 0.);
+    assert!(sim.take_hud_notice().1.is_some());
+    for _ in 0..499 {
+        sim.pos = V(x, y, z);
+        sim.advance(0.008, Input::default());
+        assert!(sim.pilot_view().is_none());
+    }
+    sim.pos = V(x, y, z);
+    sim.advance(0.008, Input::default());
+    assert!(sim.pilot_view().is_some());
+    sim.reset();
+    assert!(sim.pilot_view().is_none());
+    sim.combat.player_profile = 2;
+    sim.pos = V(x, y, z);
+    sim.advance(0.008, Input::default());
+    assert!(sim.pilot_view().is_none());
+    let (line, sound) = sim.take_hud_notice();
+    assert!(line.contains("pilot"), "{line}");
+    assert!(sound.is_some());
+    sim.advance(0.008, Input::default());
+    assert_eq!(sim.take_hud_notice(), Default::default());
+}

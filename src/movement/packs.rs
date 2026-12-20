@@ -727,7 +727,7 @@ impl Simulation {
             let contact = Contact {
                 feet: self.pos,
                 profile: c.player_profile,
-                mounted: self.stations.occupied(),
+                mounted: self.stations.occupied() || self.cockpit.mounted.is_some(),
                 ..Default::default()
             };
             let pickup = match rules.pickup(p.kind, &c.weapons, contact) {
@@ -785,7 +785,7 @@ impl Simulation {
             let contact = Contact {
                 charge: c.charge.as_ref().and_then(|s| s.armed()).is_some(),
                 occupied: occupied || c.worn_pack.is_some(),
-                mounted: self.stations.occupied(),
+                mounted: self.stations.occupied() || self.cockpit.mounted.is_some(),
                 feet: self.pos,
                 profile: c.player_profile,
                 sensors: p.sensors,

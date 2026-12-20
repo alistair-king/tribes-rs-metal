@@ -267,6 +267,57 @@ impl Combat {
                     .then_some((i, trigger.origin, equipment.ready))
             })
     }
+    pub(crate) fn pilot_nearby(&self, feet: V) -> Option<usize> {
+        self.tracking.vehicles.iter().position(|body| {
+            if body.deleted()
+                || body.damage.condition == Condition::Destroyed
+                || self.settings.vehicles[&body.model]
+                    .lifecycle
+                    .pilot
+                    .is_none()
+            {
+                return false;
+            }
+            let V(x, y, z) = body.local(feet + UP * 1.15 - body.center);
+            x.abs() <= body.half.0 + 0.6
+                && y.abs() <= body.half.1 + 0.6
+                && z.abs() <= body.half.2 + 1.15
+        })
+    }
+    pub(crate) fn pilot_bindings(
+        &self,
+        index: usize,
+    ) -> Option<(
+        &crate::settings::vehicle::pilot::Pilot,
+        &crate::settings::vehicle::Instance,
+    )> {
+        let body = self.tracking.vehicles.get(index)?;
+        Some((
+            self.settings.vehicles[&body.model]
+                .lifecycle
+                .pilot
+                .as_ref()?,
+            &body.instance,
+        ))
+    }
+    pub(crate) fn pilot_fire(&mut self, index: usize, down: bool) -> bool {
+        let Some(body) = self.tracking.vehicles.get_mut(index) else {
+            return false;
+        };
+        let alive = !body.deleted() && body.damage.condition != Condition::Destroyed;
+        body.trigger = alive && down;
+        alive
+    }
+    pub(crate) fn pilot_release(
+        &mut self,
+        index: usize,
+        exit: &crate::settings::vehicle::pilot::Entry,
+    ) {
+        if let Some(body) = self.tracking.vehicles.get_mut(index) {
+            body.trigger = false;
+            body.instance.release(exit);
+        }
+    }
     pub(crate) fn mounted_guns(
         &self,
         i: usize,
@@ -632,6 +683,7 @@ mod tests {
                                 in_station,
                                 occupied,
                                 weapon: Weapon::Chain,
+                                pack_on: false,
                             },
                         )
                         .unwrap()

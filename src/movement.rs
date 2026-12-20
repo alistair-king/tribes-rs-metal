@@ -3,6 +3,7 @@
 pub use crate::settings::equipment::{BackpackPanel, WeaponPanel};
 mod packs;
 pub(crate) mod repair;
+mod vehicle;
 use crate::{
     collision::{World, UP, V},
     settings::{ground::Surface, Settings},
@@ -113,6 +114,7 @@ pub struct Simulation {
     wait_for_release: bool,
     launcher: Option<crate::shape::launcher::Tracks>,
     sensor_clips: Option<[crate::shape::sensor::Clip; 6]>,
+    cockpit: vehicle::Cockpit,
     world: World,
     rooms: Vec<ListenerRoom>,
     ambient_paths: Vec<String>,
@@ -200,7 +202,8 @@ impl Simulation {
         let mut count = 0;
         for (i, id, track) in &self.deployment_tracks {
             let (ms, hidden, _) = self.combat.vehicle_motion(*i, *id);
-            track.sample(ms, hidden, out);
+            let cockpit = self.cockpit.mounted.as_ref().is_some_and(|r| r.index == *i);
+            track.sample(ms, hidden || cockpit, out);
             count = track.end();
         }
         // Apply script teleports after resolving joints. Unmounted devices
@@ -222,6 +225,11 @@ impl Simulation {
     /// Build before appending non-solid foliage to the render mesh.
     pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
+        sim.cockpit.bodies = terrain
+            .vehicles
+            .iter()
+            .map(|v| v.transform.clone())
+            .collect();
         if let Err(e) = sim
             .combat
             .load_vehicles(terrain)
@@ -291,6 +299,7 @@ impl Simulation {
     fn from_world(world: World, settings: Settings) -> Self {
         Self {
             world,
+            cockpit: Default::default(),
             rooms: Vec::new(),
             ambient_paths: Vec::new(),
             rain: None,
@@ -937,8 +946,9 @@ impl Simulation {
         self.combat.weapon_hud.reticle
     }
     fn sync_weapon_hud(&mut self) {
-        self.combat
-            .sync_weapon_hud(!self.repair.equipped() && !self.stations.unmounted());
+        self.combat.sync_weapon_hud(
+            !self.repair.equipped() && !self.stations.unmounted() && self.cockpit.mounted.is_none(),
+        );
     }
     pub fn shield_status(&self) -> (bool, f32) {
         (self.combat.shield_active(), self.combat.shield_flash)
@@ -1062,6 +1072,7 @@ impl Simulation {
         (self.stations.status, self.stations.activated)
     }
     pub fn reset(&mut self) {
+        self.clear_pilot();
         self.cancel_deployment();
         self.deploy_requested = false;
         self.pickup_notice = Default::default();
@@ -1147,6 +1158,9 @@ impl Simulation {
                 ..Default::default()
             };
         }
+        if self.pilot_view().is_some() {
+            input.select = None;
+        }
         self.observer_input(&mut input);
         self.picked_up_pack = false;
         self.stations.activated = false;
@@ -1158,6 +1172,7 @@ impl Simulation {
         self.wait_for_release &= input.fire;
         self.combat.input(
             input.fire
+                && self.pilot_view().is_none()
                 && !self.repair.equipped()
                 && !self.wait_for_release
                 && !self.stations.unmounted(),
@@ -1180,6 +1195,7 @@ impl Simulation {
             self.update_listener();
         }
         let eye = self.last + (self.pos - self.last) * (self.accumulator / STEP) as f32 + UP * EYE;
+        let eye = self.pilot_eye().unwrap_or(eye);
         let (sin, cos) = input.yaw.sin_cos();
         for (source, frame) in self.emitters.iter_mut().zip(&mut self.emitter_frames) {
             *frame = source.advance(elapsed, eye, V(cos, -sin, 0.), self.outside_gain);
@@ -1353,8 +1369,17 @@ impl Simulation {
         let forward = V(sin, cos, 0.);
         let right = V(cos, -sin, 0.);
         let (elevation, flat) = input.pitch.sin_cos();
+        let mounted = match self.pilot_step(input) {
+            Ok(value) => value,
+            Err(e) => {
+                eprintln!("Vehicle contact failed {e}");
+                self.clear_pilot();
+                false
+            }
+        };
         self.combat.hold(
             input.fire
+                && !mounted
                 && !self.repair.equipped()
                 && !self.wait_for_release
                 && !self.stations.unmounted(),
@@ -1373,6 +1398,14 @@ impl Simulation {
                 eprintln!("Camera release failed {e}");
                 self.combat.remote = Default::default();
             }
+        }
+        if mounted && self.combat.status.health > 0. {
+            self.velocity = V::default();
+            self.world.destroyed = self.combat.generators.destroyed;
+            self.sync_station_power();
+            self.step_loose_weapons();
+            self.step_packs();
+            return;
         }
         self.step_loose_weapons();
         if std::mem::take(&mut self.combat.grenades.drop_pack) {

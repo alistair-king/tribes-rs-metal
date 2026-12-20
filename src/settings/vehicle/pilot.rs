@@ -22,6 +22,8 @@ pub(crate) struct Pilot {
     leave: Program,
     unmount: Program,
     remount: Program,
+    reset_notice: Program,
+    sounds: std::collections::BTreeMap<String, String>,
     pub seat: Shape,
     pub eye: Shape,
     fields: Fields,
@@ -33,6 +35,7 @@ pub(crate) struct Contact {
     pub profile: usize,
     pub weapon: crate::combat::Weapon,
     pub large: bool,
+    pub pack_on: bool,
     pub in_station: bool,
     pub occupied: bool,
 }
@@ -52,7 +55,9 @@ pub(crate) struct Entry {
     pub active: Option<u32>,
     pub commands: Vec<Vec<Val>>,
     pub sound: Option<String>,
-    pub message: Option<String>,
+    pub message: Option<Vec<Val>>,
+    pub stop_pack: bool,
+    pub forward: V,
     pub reset: Option<u32>,
     pub fields: Fields,
 }
@@ -111,6 +116,14 @@ impl Pilot {
             leave: link("Armor::doDismount")?,
             unmount: link("Armor::onUnmount")?,
             remount: link("Player::setMountVehicle")?,
+            reset_notice: link("Player::resetSitMessage")?,
+            sounds: ["MountVehicleSound", "UnmountVehicleSound"]
+                .into_iter()
+                .map(|name| {
+                    let path = Data(defs, name).text("filename")?.to_ascii_lowercase();
+                    Ok::<_, String>((name.to_ascii_lowercase(), path))
+                })
+                .collect::<Result<_, _>>()?,
             pack_slot: crate::settings::pack::backpack_slot(defs)?,
             fields,
             seat: inv.shape_node(&file, "Mount0").map_err(|e| e.to_string())?,
@@ -183,6 +196,8 @@ impl Pilot {
         if let Some(node) = host.result.node {
             let [x, y, z] = body.mounted(&self.eye).map_err(|e| e.to_string())?.position;
             host.result.eye = V(x, y, z);
+            let [x, y, z] = crate::shape::rotate(body.rotation, [0., 1., 0.]);
+            host.result.forward = V(x, y, z);
             self.mount.run(
                 &mut host,
                 &mut fields,
@@ -247,6 +262,17 @@ impl Pilot {
         )?;
         host.result.fields = fields;
         Ok(host.result)
+    }
+    pub fn reset_notice(&self, entry: &mut Entry) -> Result<bool, String> {
+        self.reset_notice
+            .run(&mut (), &mut entry.fields, &[Object(PLAYER)])?;
+        Ok(!entry
+            .fields
+            .get(PLAYER, "noSitMessage")
+            .is_some_and(Val::truth))
+    }
+    pub fn sound(&self, entry: &Entry) -> Option<String> {
+        self.sounds.get(entry.sound.as_ref()?).cloned()
     }
     pub fn reenable(&self, entry: &mut Entry) -> Result<bool, String> {
         self.remount
@@ -361,8 +387,8 @@ impl Native for Host<'_> {
             {
                 self.result.reset = Some(*ms as u32)
             }
-            (None, "messageclient", [Object(CLIENT), _, Text(msg)]) => {
-                self.result.message = Some(msg.clone())
+            (None, "messageclient", [Object(CLIENT), _, Text(_)]) => {
+                self.result.message = Some(args.to_vec())
             }
             (None, "commandtoclient", [Object(CLIENT), cmd @ ..]) => {
                 self.result.commands.push(cmd.to_vec())
@@ -391,7 +417,12 @@ impl Native for Host<'_> {
             }
             (Some(CLIENT), "getsensorgroup", []) => return Ok(Num(1.)),
             (None, "settargetsensorgroup", [Num(_), Num(_)]) => {}
-            (Some(PLAYER), "getimagetrigger", [Num(_)]) => return Ok(Num(0.)),
+            (Some(PLAYER), "getimagetrigger", [Num(slot)]) if *slot == self.pack => {
+                return Ok(Num(u8::from(self.input.pack_on) as f32))
+            }
+            (Some(PLAYER), "setimagetrigger", [Num(slot), Num(0.)]) if *slot == self.pack => {
+                self.result.stop_pack = true
+            }
             (None, "$aivehicleset.add", [Object(i)]) if *i == vehicle => {}
             _ => return Err(format!("unknown pilot call {id:?}.{name} {args:?}")),
         }

@@ -323,6 +323,9 @@ pub(crate) struct Thrown {
     pub fade: f32,
 }
 impl Transfer {
+    pub fn large(&self, kind: Pack) -> bool {
+        self.packs[kind as usize].large
+    }
     pub(super) fn read(defs: &Definitions) -> Result<Self, String> {
         let mut resources = std::array::from_fn(|_| String::new());
         let mut quantities = [0; Weapon::ALL.len()];

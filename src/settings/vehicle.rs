@@ -118,6 +118,9 @@ pub(crate) struct Instance {
     pending: Vec<(u32, u32, String)>,
 }
 impl Instance {
+    pub fn release(&mut self, exit: &pilot::Entry) {
+        self.triggers.extend(&exit.triggers);
+    }
     pub fn object(&self) -> u32 {
         self.object
     }

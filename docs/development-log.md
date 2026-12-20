@@ -1472,3 +1472,9 @@ The Training 3 preview now draws both supplied weapon shapes. The mount transfor
 check-shrike runs Armor::onCollision, findEmptySeat, the large pack check, playerMounted and Armor::onMount before applying pilot input. After firing it runs Armor::doDismount, playerDismounted and Armor::onUnmount. A separate installer test uses the training world, checks control transfer for light and medium, rejection messages for heavy and large packs, station and occupied seats, range, pose, exit impulse, restored weapon and release of the paired triggers. The remount callback changes from 4000 ms to 2050 ms in the edited scripts. The diagnostic invokes the scheduled callback directly. Live timing, input transfer, HUD and sound delivery still need connecting.
 
 Passed formatting, strict Clippy, native syntax, 190 portable and 96 installer tests, release build and diff check. The preview reached Metal initialization with 62,467 triangles and 76 textures. Full desktop presentation remains unverified.
+
+## Live Training 3 pilot input
+
+The supplied seat is roughly six metres above the terrain. The live simulation test walks underneath, jets into script range, checks eye placement and vehicle energy debit with player ammunition preserved, exits and waits for the script to re-enable mounting. Contact uses approximate model bounds. The stationary cockpit hides the hull and player gun and supplies mount sounds and a temporary exit hint. Desktop presentation remains unverified. Next connect the registered shots to world tracers and damage, then investigate flight.
+
+Formatting, strict Clippy, Objective-C syntax, 190 portable and 97 installer tests, release build and diff check passed.

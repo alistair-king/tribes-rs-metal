@@ -8,6 +8,8 @@ use tribes::{
 #[repr(C)]
 struct PlayerFrame {
     eye: [f32; 3],
+    pilot: u32,
+    pilot_look: [f32; 2],
     remote: u32,
     remote_view: [f32; 6],
     look: [f32; 2],
@@ -141,6 +143,11 @@ unsafe extern "C" fn move_player(
         sim.restore_generators();
         sim.reset();
     }
+    let mut buttons = buttons;
+    if sim.pilot_view().is_some() {
+        out.weapon_key = 0;
+        buttons &= !(32768 | 8192);
+    }
     if buttons & 32768 != 0 {
         sim.throw_pack(yaw, out.pitch);
     }
@@ -242,7 +249,10 @@ unsafe extern "C" fn move_player(
     let n = text.floor_char_boundary((out.hud_line.len() - 1).min(text.len()));
     out.hud_line[..n].copy_from_slice(&text.as_bytes()[..n]);
     out.hud_line[n] = 0;
-    if buttons & 16384 != 0 || out.remote != 0 {
+    if let Some(look) = sim.pilot_view() {
+        out.pilot = 1;
+        out.pilot_look = look;
+    } else if buttons & 16384 != 0 || out.remote != 0 {
         out.chase = sim.chase_view(&state, yaw, out.pitch);
     }
     let (active, queued) = sim.loadout_indices();

@@ -19,7 +19,7 @@ typedef struct {
 typedef struct { float volume, pan; unsigned looping, start; } EmitterFrame;
 typedef struct { const unsigned char *bytes; size_t len; float volume; unsigned looping, event, weapon; } Asset;
 typedef struct {
-    float eye[3]; unsigned remote; float remoteView[6], look[2]; float speed, energy;
+    float eye[3]; unsigned pilot; float pilotLook[2]; unsigned remote; float remoteView[6], look[2]; float speed, energy;
     int grounded, jetting;
     float pitch, health, cooldown, respawn;
     unsigned ammo, events;
