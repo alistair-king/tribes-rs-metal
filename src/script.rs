@@ -6,7 +6,7 @@ pub mod ctf;
 pub(crate) mod events;
 pub(crate) mod function;
 mod load;
-mod mission;
+pub(crate) mod mission;
 mod packages;
 pub(crate) mod runtime;
 pub mod tr2;

@@ -345,6 +345,8 @@ pub(crate) struct Contact {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Actor {
+    pub half: V,
+    pub velocity: V,
     pub team: u8,
     pub center: V,
     pub death: Option<(f32, Option<usize>)>,
@@ -589,8 +591,33 @@ impl Range {
             t.fire_flash = None;
         }
     }
+    pub fn flag_pose(
+        &self,
+        index: usize,
+        mount: &crate::script::mission::FlagMount,
+    ) -> Option<[f32; 8]> {
+        let t = self.targets.get(index)?;
+        let rig = &self.rigs.as_ref()?[t.armour];
+        let mut view = crate::movement::ChaseView::default();
+        let V(x, y, z) = t.center;
+        view.body[..3].copy_from_slice(&[x, y, z - t.half.2]);
+        let facing = if let Some(turn) = t.turn.filter(|_| t.pose.count > 0) {
+            [turn.hips.cos(), turn.hips.sin()]
+        } else {
+            t.facing
+        };
+        view.body[9..11].copy_from_slice(&facing);
+        view.pose = if t.pose.count > 0 {
+            t.pose
+        } else {
+            rig.player_pose(Default::default(), 0., 0.)
+        };
+        mount.pose(rig, &view)
+    }
     pub fn roster(&self) -> impl ExactSizeIterator<Item = Actor> + '_ {
         self.targets.iter().map(|t| Actor {
+            half: t.half,
+            velocity: t.velocity,
             team: t.team,
             center: t.center,
             death: t.death,

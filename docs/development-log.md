@@ -1800,3 +1800,13 @@ Stock awardScoreGenDefend increments the correct field but calls recalcScore wit
 Archipelago tests cover enemy death, defence near a flag and a generator, local carrier death, duplicate suppression, suicide, teammate penalty, rank changes and clearing the roster. Normal practice damage still obeys the existing team settings. The team kill regression invokes the score callback directly.
 
 Formatting, strict Clippy, Objective-C syntax, 212 portable tests, 119 installer tests, release build and diff checks passed.
+
+### Practice flag interactions
+
+Practice clients have separate player receivers, overlap, image slots and scripted area crossings. Contact, carrier loss, thrown flag physics, clears and captures execute the same callbacks as local play. Team and team-except messages now supply local notices and flag audio. Rendering uses each actor's armour rig and current pose or the standing pose when unarmed. Each released flag now has its own pending impulse.
+
+The live Archipelago regression checks carrier text, flag_taken.wav, mounted pose, drop on death, recovery on removing actors and script awards on both sides. Position samples at both bases with the same practice ID verify capture, independently of pathfinding. No autonomous pathfinding is implied.
+
+Katabatic contains AIObjective blocks. The other four live maps have no inline objectives. Inspect ai.cs, aictf.cs, aiobjectivebuilder.cs and aiobjectives.cs. The builder is an editor utility. If using it for offline practice, generate only in memory and retain authored mission objectives.
+
+Formatting, strict Clippy, Objective-C syntax, 212 portable tests, 119 installer tests, release build and diff checks passed.

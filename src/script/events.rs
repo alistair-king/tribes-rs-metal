@@ -14,7 +14,7 @@ pub(crate) enum Action {
     CtfClock,
     CtfScores,
     CtfCamp(u32),
-    CtfBoundary,
+    CtfBoundary(u32),
     CtfTouch(u32),
     CtfFade(u32),
     CtfReturn(u32),
@@ -77,6 +77,9 @@ impl Events {
     pub fn is_pending(&self, id: &Val) -> Result<bool, String> {
         let handle = id.number()?;
         Ok(self.pending.iter().any(|e| e.1 as f32 == handle))
+    }
+    pub fn cancel_action(&mut self, action: Action) {
+        self.pending.retain(|entry| entry.2 != action)
     }
     pub fn cancel(&mut self, id: &Val) -> Result<Val, String> {
         let id = id.number()?;

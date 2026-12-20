@@ -254,7 +254,7 @@ impl Simulation {
                 .as_ref()
                 .map(|r| &r[self.combat.player_profile]);
             count = ctf.stand_poses(out, count);
-            for pose in ctf.poses(rig, view) {
+            for pose in ctf.poses(&self.combat.range, rig, view) {
                 if let Some(key) = out.get_mut(count) {
                     *key = pose;
                     count += 1;

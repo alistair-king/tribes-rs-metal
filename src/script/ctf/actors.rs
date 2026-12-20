@@ -1,6 +1,56 @@
 //! Feed practice combat results into the mission's own rank and scoring callbacks.
 use super::*;
+#[derive(Clone)]
+pub(super) struct Peer {
+    pub state: crate::targets::Actor,
+    pub timeout: Option<u32>,
+    pub overlap: Vec<u32>,
+    image: Option<Val>,
+}
+impl Peer {
+    pub fn call(&mut self, id: u32, key: &str, args: &[Val]) -> Result<Val, String> {
+        let V(x, y, z) = self.state.center;
+        let V(w, d, h) = self.state.half;
+        match (key, args) {
+            ("getdatablock", []) => return Ok(Object(ARMOUR)),
+            ("ismounted", []) => return Ok(Num(0.)),
+            ("getstate", []) => {
+                return Ok(Text(
+                    if self.state.death.is_some() {
+                        "Dead"
+                    } else {
+                        "Move"
+                    }
+                    .into(),
+                ))
+            }
+            ("getworldboxcenter", []) => {
+                return Ok(crate::script::runtime::vector_text(self.state.center))
+            }
+            ("getworldbox", []) => {
+                return Ok(Text(format!(
+                    "{} {} {} {} {} {}",
+                    x - w,
+                    y - d,
+                    z - h,
+                    x + w,
+                    y + d,
+                    z + h
+                )))
+            }
+            ("getvelocity", []) => return Ok(Vector(self.state.velocity)),
+            ("gettarget", []) => return Ok(Num(id as f32)),
+            ("mountimage", [_, slot, _, _]) => self.image = Some(slot.clone()),
+            ("unmountimage", [slot]) if self.image.as_ref() == Some(slot) => self.image = None,
+            ("scopewhensensorvisible", [_]) => {}
+            _ => return Err(format!("unknown practice flag operation {key} {args:?}")),
+        }
+        Ok(Empty)
+    }
+}
 pub(super) struct Rules {
+    drop: Program,
+    reset_flag: Program,
     reset: Program,
     join: Program,
     leave: Program,
@@ -46,6 +96,25 @@ impl Rules {
         };
         Ok(Self {
             reset: link("CTFGame::resetScore")?,
+            reset_flag: Program::objects(
+                defs,
+                "CTFGame::flagReturn",
+                &[
+                    ("Game", GAME, "CTFGame"),
+                    ("MissionGroup", ROOT, "SimGroup"),
+                    ("", STAND_DATA, "ExteriorFlagStand"),
+                ],
+            )?,
+            drop: Program::objects(
+                defs,
+                "CTFGame::dropFlag",
+                &[
+                    ("Game", GAME, "CTFGame"),
+                    ("MissionGroup", ROOT, "SimGroup"),
+                    ("", DATA, "Flag"),
+                    ("", PLAYER, "ShapeBase"),
+                ],
+            )?,
             join: link("DefaultGame::populateTeamRankArray")?,
             leave: link("DefaultGame::removeFromTeamRankArray")?,
             killed: link("CTFGame::updateKillScores")?,
@@ -60,18 +129,38 @@ impl Rules {
     ) -> Result<(), String> {
         let roster = || c.range.roster();
         if h.actors.len() > roster().len()
-            || roster().zip(&h.actors).any(|(a, old)| a.team != old.0)
+            || roster()
+                .zip(&h.actors)
+                .any(|(a, old)| a.team != old.state.team)
         {
             while !h.actors.is_empty() {
                 let id = PEER + h.actors.len() as u32 - 1;
+                let body = BODY + (id - PEER);
+                if let Some(Object(flag)) = f.get(body, "holdingflag").cloned() {
+                    self.reset_flag
+                        .run(h, f, &[Object(GAME), Object(flag), Empty])?;
+                }
                 self.leave.run(h, f, &[Object(GAME), Object(id)])?;
+                h.timers.cancel_action(Action::CtfBoundary(body));
+                f.take_object(body);
+                h.targets.remove(&body);
                 f.take_object(id);
                 h.actors.pop();
             }
         }
         for (i, actor) in roster().enumerate().skip(h.actors.len()) {
             let id = PEER + i as u32;
-            h.actors.push((actor.team, false));
+            h.actors.push(Peer {
+                state: crate::targets::Actor {
+                    death: None,
+                    ..actor
+                },
+                image: None,
+                timeout: None,
+                overlap: Vec::new(),
+            });
+            f.put(id, "player", Object(BODY + i as u32));
+            f.put(BODY + i as u32, "client", Object(id));
             f.put(id, "team", Num(actor.team as f32));
             let name = Text(format!("Practice {}", i + 1));
             f.put(id, "name", name.clone());
@@ -81,10 +170,16 @@ impl Rules {
             }
         }
         for (i, actor) in roster().enumerate() {
-            let prior = std::mem::replace(&mut h.actors[i].1, actor.death.is_some());
+            let prior = std::mem::replace(&mut h.actors[i].state, actor)
+                .death
+                .is_some();
             if !prior {
                 if let Some(hit) = actor.death {
                     self.score(h, f, PEER + i as u32, actor.center, hit)?;
+                    if h.actors[i].image.is_some() {
+                        self.drop
+                            .run(h, f, &[Object(GAME), Object(BODY + i as u32)])?;
+                    }
                 }
             }
         }
@@ -108,8 +203,8 @@ impl Rules {
             Some(i) if i < h.actors.len() => Object(PEER + i as u32),
             _ => Num(0.),
         };
-        let flag = if victim == CLIENT {
-            f.get(PLAYER, "holdingflag").cloned().unwrap_or(Empty)
+        let flag = if let Some(Object(body)) = f.get(victim, "player") {
+            f.get(*body, "holdingflag").cloned().unwrap_or(Empty)
         } else {
             Empty
         };

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. CTF combat awards follow the F2 scoreboard in dddab2b. The latest build passed 212 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Practice flag interaction follows combat scoring in 2adf781. The latest build passed 212 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -16,7 +16,8 @@ Capture the Flag is the current priority. CTF combat awards follow the F2 scoreb
 - Completed — Katabatic uses its observer position and yaw, original terrain, ice sky and Snow precipitation.
 - Completed — F2 opens the live CTF scoreboard. Escape or F2 closes it. Team and local personal scores refresh via the server HUD schedule.
 - Completed — practice clients join team ranks and CTF kill scoring uses scripted defence, suicide and carrier checks.
-- Next — opposing actor flag contact, carrying and drops. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
+- Completed — friendly and enemy practice actors interact with flags, including mounted flag poses, alerts, scoring, returns and death drops.
+- Next — original CTF AI objective queues and task selection. Practice actors do not yet choose navigation routes to flags. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

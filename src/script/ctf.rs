@@ -37,6 +37,8 @@ pub(crate) fn observer(bytes: &[u8]) -> Result<([f32; 3], f32), String> {
     Err("missing observer camera".into())
 }
 const GENERATOR: u32 = 8;
+const BODY: u32 = 6000;
+const LAST_BODY: u32 = BODY + crate::targets::LIMIT as u32 - 1;
 const PEER: u32 = 5000;
 const GAME: u32 = 1;
 const ROOT: u32 = 2;
@@ -47,7 +49,7 @@ const CLIENT: u32 = 6;
 const ARMOUR: u32 = 7;
 #[derive(Default, Clone)]
 struct Host {
-    actors: Vec<(u8, bool)>,
+    actors: Vec<actors::Peer>,
     generators: BTreeMap<u32, V>,
     search: Vec<u32>,
     groups: spawn::Groups,
@@ -70,7 +72,7 @@ struct Host {
     velocity: V,
     bounds: String,
     center: V,
-    release: Option<(u32, V)>,
+    releases: BTreeMap<u32, V>,
     area: [f32; 4],
     timeout: Option<u32>,
     seed: u32,
@@ -157,6 +159,13 @@ impl Host {
     }
 }
 impl Native for Host {
+    fn method_table(&self, id: u32) -> u32 {
+        if (BODY..BODY + self.actors.len() as u32).contains(&id) {
+            PLAYER
+        } else {
+            id
+        }
+    }
     fn lookup(&self, k: &str) -> Result<Val, String> {
         match k {
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
@@ -211,7 +220,7 @@ impl Native for Host {
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
             (Object(id), _) if (*id >= PEER && *id < PEER + self.actors.len() as u32) => Ok(Empty),
             (Object(CLIENT), _)
-            | (Object(PLAYER), "holdingflag")
+            | (Object(PLAYER | BODY..=LAST_BODY), "holdingflag")
             | (Object(GAME), "stalemateschedule") => Ok(Empty),
             (Object(id), "isteamskinned") if self.blocks.contains_key(id) => Ok(Empty),
             _ => Err(format!("unknown CTF field {o:?}.{k}")),
@@ -319,6 +328,27 @@ impl Native for Host {
             (None, "loadmission", [Text(m), Text(mode)]) if m == "Current" && mode == "CTF" => {
                 self.cycle = true
             }
+            (Some(id @ BODY..=LAST_BODY), key, args) => {
+                return self
+                    .actors
+                    .get_mut((id - BODY) as usize)
+                    .ok_or("missing flag actor")?
+                    .call(id, key, args)
+            }
+            (None, "gettargetsensorgroup", [Num(id)]) if (*id as u32) >= BODY => {
+                return Ok(Num(self
+                    .actors
+                    .get(*id as usize - BODY as usize)
+                    .ok_or("unknown actor sensor")?
+                    .state
+                    .team as f32))
+            }
+            (Some(id), "setcollisiontimeout", [Object(actor @ BODY..=LAST_BODY)]) => {
+                self.actors
+                    .get_mut((*actor - BODY) as usize)
+                    .ok_or("missing thrower")?
+                    .timeout = Some(id)
+            }
             (Some(PLAYER), "geteyevector", []) => return Ok(Vector(self.aim)),
             (Some(PLAYER), "getvelocity", []) => return Ok(Vector(self.velocity)),
             (Some(PLAYER), "getworldboxcenter", []) => {
@@ -327,7 +357,7 @@ impl Native for Host {
             (Some(PLAYER), "getworldbox", []) => return Ok(Text(self.bounds.clone())),
             (None, "getrandom", []) => return Ok(super::runtime::random_unit(&mut self.seed)),
             (Some(id), "applyimpulse", [_, v]) if self.blocks.get(&id) == Some(&DATA) => {
-                let (_, impulse) = self.release.get_or_insert((id, V::default()));
+                let impulse = self.releases.entry(id).or_default();
                 *impulse = *impulse + super::runtime::as_vector(v)?
             }
             (Some(id), "setcollisiontimeout", [Object(PLAYER)]) => self.timeout = Some(id),
@@ -375,7 +405,7 @@ impl Native for Host {
                     ("resetdontscoretimer", [Num(team)]) => Action::CtfTouch(*team as u32),
                     ("showstalematetargets", []) => Action::CtfShow,
                     ("hidestalematetargets", []) => Action::CtfHide,
-                    ("boundaryloseflag", [Object(PLAYER)]) => Action::CtfBoundary,
+                    ("boundaryloseflag", [Object(player)]) => Action::CtfBoundary(*player),
                     ("beginstalemate", []) => Action::CtfBegin,
                     ("checktimelimit", []) => Action::CtfClock,
                     ("flagreturnfade", [Object(flag)]) => Action::CtfFade(*flag),
@@ -401,6 +431,21 @@ impl Native for Host {
                 }
                 self.eval[i] = Some(code.clone());
                 return Ok(handle);
+            }
+            (None, "messageteam", [team, packet @ ..]) if team.number()? == self.team as f32 => {
+                let mut args = vec![Object(CLIENT)];
+                args.extend_from_slice(packet);
+                self.requests.push((None, "messageclient".into(), args));
+            }
+            (None, "messageteamexcept", [Object(other), packet @ ..])
+                if other
+                    .checked_sub(PEER)
+                    .and_then(|i| self.actors.get(i as usize))
+                    .is_some_and(|p| p.state.team as u32 == self.team) =>
+            {
+                let mut args = vec![Object(CLIENT)];
+                args.extend_from_slice(packet);
+                self.requests.push((None, "messageclient".into(), args));
             }
             (
                 None,

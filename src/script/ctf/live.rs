@@ -236,6 +236,7 @@ impl Live {
     }
     pub fn poses<'a>(
         &'a self,
+        range: &'a crate::targets::Range,
         rig: Option<&'a AimRig>,
         view: &'a ChaseView,
     ) -> impl Iterator<Item = [f32; 8]> + 'a {
@@ -246,6 +247,13 @@ impl Live {
                 {
                     if let Some(p) = rig.and_then(|rig| flag.mount.pose(rig, view)) {
                         return p;
+                    }
+                }
+                if let Some(Object(id)) = self.fields.get(flag.id, "carrier") {
+                    if let Some(index) = id.checked_sub(BODY) {
+                        if let Some(pose) = range.flag_pose(index as usize, &flag.mount) {
+                            return pose;
+                        }
                     }
                 }
                 return [0., 0., 0., 1., 0., 0., 0., -1.];
@@ -269,8 +277,14 @@ impl Live {
                     Action::CtfCamp(team) => {
                         s.camp.run(h, f, &[Num(team as f32)])?;
                     }
-                    Action::CtfBoundary => {
-                        s.boundary.run(h, f, &[Object(GAME), Object(PLAYER)])?;
+                    Action::CtfBoundary(player) => {
+                        if player == PLAYER
+                            || player
+                                .checked_sub(BODY)
+                                .is_some_and(|i| (i as usize) < h.actors.len())
+                        {
+                            s.boundary.run(h, f, &[Object(GAME), Object(player)])?;
+                        }
                     }
                     Action::CtfTouch(team) => {
                         s.reset.run(h, f, &[Object(GAME), Num(team as f32)])?;
@@ -332,7 +346,7 @@ impl Live {
     }
     fn apply_release(&mut self) -> Result<(), String> {
         let h = &mut self.host;
-        if let Some((id, impulse)) = h.release.take() {
+        for (id, impulse) in std::mem::take(&mut h.releases) {
             let flag = self
                 .flags
                 .iter_mut()
@@ -341,6 +355,28 @@ impl Live {
             flag.position = crate::script::runtime::as_vector(&Text(h.transforms[&id].clone()))?;
             flag.velocity = impulse * (1. / self.scripts.mass);
             flag.resting = false;
+        }
+        Ok(())
+    }
+    fn check_area(&mut self, body: u32, client: u32, point: V) -> Result<(), String> {
+        let [x, y, w, d] = self.host.area;
+        let outside = !(x..=x + w).contains(&point.0) || !(y..=y + d).contains(&point.1);
+        if outside
+            != self
+                .fields
+                .get(client, "outofbounds")
+                .is_some_and(Val::truth)
+        {
+            let callback = if outside {
+                &self.scripts.leave
+            } else {
+                &self.scripts.enter
+            };
+            callback.run(
+                &mut self.host,
+                &mut self.fields,
+                &[Object(GAME), Object(ARMOUR), Object(body)],
+            )?;
         }
         Ok(())
     }
@@ -373,25 +409,14 @@ impl Live {
         self.host.dead = c.status.health <= 0.;
         let center = pos + V(0., 0., c.player_size().2 * 0.5);
         self.host.center = center;
-        let [x, y, w, d] = self.host.area;
-        let outside = !(x..=x + w).contains(&pos.0) || !(y..=y + d).contains(&pos.1);
-        if !self.host.dead
-            && outside
-                != self
-                    .fields
-                    .get(CLIENT, "outofbounds")
-                    .is_some_and(Val::truth)
-        {
-            let callback = if outside {
-                &self.scripts.leave
-            } else {
-                &self.scripts.enter
-            };
-            callback.run(
-                &mut self.host,
-                &mut self.fields,
-                &[Object(GAME), Object(ARMOUR), Object(PLAYER)],
-            )?;
+        if !self.host.dead {
+            self.check_area(PLAYER, CLIENT, pos)?;
+        }
+        for i in 0..self.host.actors.len() {
+            let actor = self.host.actors[i].state;
+            if actor.death.is_none() {
+                self.check_area(BODY + i as u32, PEER + i as u32, actor.center)?;
+            }
         }
         self.timers(ms)?;
         self.apply_release()?;
@@ -468,6 +493,32 @@ impl Live {
                     .run(h, f, &[Object(DATA), Object(id), Object(PLAYER)])?;
             }
             flag.overlap = touch;
+            for i in 0..h.actors.len() {
+                let peer = &mut h.actors[i];
+                let inside = (peer.state.center - flag.position).length() <= self.scripts.radius;
+                if peer.timeout == Some(id)
+                    && (!inside
+                        || peer.state.death.is_some()
+                        || flag.resting && f.get(id, "isHome").is_some_and(Val::truth))
+                {
+                    peer.timeout = None
+                }
+                let touching = inside
+                    && peer.timeout != Some(id)
+                    && peer.state.death.is_none()
+                    && h.hidden.get(&id) != Some(&true);
+                let prev = peer.overlap.contains(&id);
+                if touching && !prev {
+                    peer.overlap.push(id);
+                    self.scripts.contact.run(
+                        h,
+                        f,
+                        &[Object(DATA), Object(id), Object(BODY + i as u32)],
+                    )?;
+                } else if !touching && prev {
+                    peer.overlap.retain(|v| *v != id);
+                }
+            }
         }
         for (id, track, elapsed) in &mut self.tracks {
             *elapsed = if h.threads[id].1 {
@@ -624,11 +675,59 @@ fn ctf_live() {
     let tick = |l: &mut Live, c: &Combat| {
         l.tick(c, &world, enemy, V::default(), false, 8).unwrap();
     };
-    tick(&mut practice, &range);
+    let armour = inv.armour(sim.settings()).unwrap();
+    range.range.rigs = Some(Arc::new(armour.each_ref().map(|a| a.aim.clone())));
+    let alert = practice
+        .tick(&range, &world, enemy, V::default(), false, 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(alert.sound.as_deref(), Some("fx/misc/flag_taken.wav"));
+    assert_eq!(practice.hud.value("flagLocation[1]"), "Practice 1");
+    let view = ChaseView::default();
+    let mounted = practice.poses(&range.range, None, &view).next().unwrap();
+    assert_eq!(mounted[7], 1.);
+    assert!(mounted[4..7].iter().any(|x| x.abs() > 0.01));
+    let mut cleared = practice.clone();
+    tick(&mut cleared, &c);
+    assert_eq!(cleared.hud.value("flagLocation[1]"), "<At Base>");
+    assert!(cleared
+        .fields
+        .get(cleared.flags[0].id, "isHome")
+        .unwrap()
+        .truth());
     assert_eq!(
         practice.fields.global_value("$TeamRank[2,0]"),
         Some(&Object(PEER))
     );
+    // Preserve the practice client across two samples of its position.
+    let mut raid = clock.clone();
+    let middle = (own + enemy) * 0.5;
+    raid.tick(&range, &world, middle, V::default(), false, 8)
+        .unwrap();
+    assert_eq!(raid.hud.value("flagLocation[1]"), "Practice 1");
+    let mut at_base = Combat::new(Default::default(), sim.settings().clone());
+    assert!(at_base
+        .range
+        .place(&world, &damage, enemy + V(0., 0., 8.), V(0., 0., -1.), 0));
+    raid.tick(&at_base, &world, middle, V::default(), false, 8)
+        .unwrap();
+    assert_eq!(raid.hud.value("flagLocation[1]"), "<At Base>");
+    assert_eq!(raid.fields.get(PEER, "flagCaps"), Some(&Num(1.)));
+    assert_eq!(raid.hud.value("teamScore[2]"), "101");
+    raid.scripts
+        .actors
+        .score(
+            &mut raid.host,
+            &mut raid.fields,
+            PEER,
+            own,
+            (
+                damage.armour.kinds[crate::combat::Weapon::Chain as usize],
+                None,
+            ),
+        )
+        .unwrap();
+    assert_eq!(raid.fields.get(CLIENT, "flagDefends"), Some(&Num(1.)));
     practice.toggle_score().unwrap();
     let mut defend = practice.clone();
     let generator = defend
@@ -665,7 +764,9 @@ fn ctf_live() {
     tick(&mut practice, &range);
     assert_eq!(practice.fields.get(CLIENT, "kills"), Some(&Num(1.)));
     assert_eq!(practice.fields.get(PEER, "deaths"), Some(&Num(1.)));
-    assert_eq!(practice.fields.get(CLIENT, "flagDefends"), Some(&Num(1.)));
+    assert_eq!(practice.fields.get(CLIENT, "carrierKills"), Some(&Num(1.)));
+    assert_eq!(practice.hud.value("flagLocation[1]"), "<In the Field>");
+    assert!(practice.flags[0].velocity.length() > 0.);
     range.range.reset();
     tick(&mut practice, &range);
     range.armour_hit(
