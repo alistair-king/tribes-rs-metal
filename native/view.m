@@ -754,7 +754,7 @@ typedef struct {
     if (now-lastHUD >= 0.08 || (buttons & (31u<<7))) {
         NSString *mode = state.jetting ? @"JET" : !state.grounded ? @"AIR" :
                          (buttons & Jump) ? @"SKI" : @"GROUND";
-        NSString *detail = @"Tab view    Return loadouts    1–4 weapons    5 pack    6 plasma    7 blaster    8 laser    9 ELF    0 lance    K missiles    L designate    Ctrl-R throw    T/Y/U targets";
+        NSString *detail = @"Tab view    Return loadouts    1–4 weapons    5 pack    6 plasma    7 blaster    8 laser    9 ELF    0 lance    K missiles    L designate    Ctrl-R throw    T/Y/U targets    Ctrl allies";
         if (state.activeLoadout || state.wornPack!=RepairPack) {
             const LoadoutInfo *kit=&menu.items[state.activeLoadout];
             NSString *pack=state.satchelLinked ? @"    Satchel deployed    5 detonate when armed" :
@@ -780,7 +780,8 @@ typedef struct {
             NSString *motion = @[@"Still",@"Walk",@"Run"][state.targetMode];
             detail = [NSString stringWithFormat:@"%@%u/%u    M %@    J fire %@    Ctrl-J %@    H boxes    X clear",hit,state.targetCount,state.placed,motion,state.returnFire ? @"ON" : @"off",state.motionSensors ? (state.deployedNetwork ? @"Network" : @"Motion sensor") : @"Sight"];
         }
-        if (state.weapon==10) {
+        if (state.unarmed) detail=@"Unarmed    Select a carried weapon or pick one up";
+        else if (state.weapon==10) {
             NSString *lock=(state.missileStatus&4)?@"LOCKED":(state.missileStatus&2)?@"Tracking":@"Searching";
             detail=[NSString stringWithFormat:@"Missile    %@    N  Practice jet heat %@    Ctrl-N  Flare",lock,(state.missileStatus&1)?@"ON":@"OFF"];
         }
@@ -922,7 +923,7 @@ typedef struct {
     else if (playing && [@[@"t",@"y",@"u",@"x"] containsObject:key]) {
         if (!event.isARepeat) {
             unsigned command = (unsigned)[@[@"t",@"y",@"u",@"x"] indexOfObject:key]+1;
-            [self advancePlayer:0 action:command<<7];
+            [self advancePlayer:0 action:(command<<7) | ((event.modifierFlags & NSEventModifierFlagControl) ? 32u : 0u)];
         }
     }
     else if (playing && event.keyCode==38) { // J, Ctrl-J
@@ -1206,6 +1207,8 @@ typedef struct {
             BOOL local=i==targets;
             const float *body=local ? player.chase.body : player.targets[i];
             unsigned k = (unsigned)body[7];
+            unsigned friendly=!local && (player.friendly & (1u<<i));
+            [enc setVertexBytes:&friendly length:sizeof(friendly) atIndex:7];
             [enc setVertexBuffer:armourVertices[k] offset:0 atIndex:0];
             [enc setVertexBytes:body length:sizeof(player.targets[i]) atIndex:2];
             simd_float4 clip=armourClips[k];

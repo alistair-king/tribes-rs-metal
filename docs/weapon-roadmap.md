@@ -38,7 +38,7 @@ In Practice press K for the missile launcher. Place a target on clear ground 60â
 
 Press L in player mode, then hold fire. Sweep across a target and nearby cover. Check the green pulse, contact flare, distance display, looping sound and Tab view. Aim into open sky to clear the designation, then release or change weapons. In free flight L toggles labels.
 
-In Practice press 0 for the shocklance. Place a stationary target with T, Y or U within 14 m. Compare a frontal hit with a shot from behind a fresh target. Check the hit sound, knockback and lightning in both views. Fire into open air and at a nearby wall to compare energy use. SCOUT ASSASSIN also carries the lance.
+In Practice press 0 for the shocklance. Place a stationary target with T, Y or U within 14 m. Compare a frontal hit with a shot from behind a fresh target. Use Ctrl+T, Ctrl+Y or Ctrl+U for a teammate with a green health bar. Base script hits still cost energy and apply knockback to teammates with friendly damage off. Check the hit sound, knockback and lightning in both views. Fire into open air and at a nearby wall to compare energy use. SCOUT ASSASSIN also carries the lance.
 
 In Practice press 9 for the ELF projector. Place a target with T, Y or U within 30 m, then hold fire and watch the target energy percentage. Aim away and back to check recharge. Verify that both sounds and the beam stop on release and switching. SCOUT FLAG CHASER and FORWARD ASSAULT include the ELF and an Energy Pack.
 

@@ -1528,3 +1528,13 @@ Formatting, strict Clippy, Objective-C syntax, 196 portable and 98 installer tes
 Both station triggers and power notifications now run ShapeBase::selectWeaponSlot with current inventory fields. Removed the native slot-index fallback. The engine supplies an empty last weapon for an unarmed visitor and refreshes slots after a purchase. A test editing the supplied script in memory selects the second weapon instead of the first. Power failure on Raindance restores a spare disc but leaves empty and targeting-only inventories unarmed. The use request still crosses into the station session host.
 
 Formatting, strict Clippy, Objective-C syntax, 197 portable and 98 installer tests, release build and diff check passed. Desktop station transitions remain unchecked. Next verify friendly shocklance hits against the original armour callbacks.
+
+## Practice teams and base shocklance
+
+Ctrl+T, Ctrl+Y and Ctrl+U place allied practice actors. The temporary green marker follows the compacted render index. Practice return fire skips allies. The offline armour and ELF hosts now supply the actor's team and sensor group. Source and target identity remain separate for self damage. This is a practice setting only. Missile acquisition, radius effects, scoring and network team membership remain separate work.
+
+In projectiles.cs the base shocklance applies impulse and plays the hit sound before calling damageObject. The original armour callback rejects same-team health damage when team damage is disabled. Front and rear contacts spent 15 energy and displaced the ally in the direction of the hit. Editing the guard in memory permitted allied damage. ELF acquisition preserved friendly energy and recharge rate. TR2 has a separate early return before impulse that still needs a contact test.
+
+The M1 Pro compiled the Metal source and passed the offscreen terrain RGB check. This does not exercise the green bar itself. Desktop visual review remains open.
+
+Formatting, strict Clippy, Objective-C syntax, 198 portable and 98 installer tests, release build and diff check passed.

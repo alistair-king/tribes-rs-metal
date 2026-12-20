@@ -132,6 +132,7 @@ struct FireFlash {
 }
 #[derive(Debug)]
 struct Target {
+    team: u8,
     center: V,
     half: V,
     armour: usize,
@@ -295,6 +296,7 @@ pub struct TargetFrame {
     pub return_fire: u32,
     pub motion_sensors: u32,
     pub disarmed: u32,
+    pub friendly: u32,
     pub shot_volume: [f32; 3],
     pub travel: [f32; LIMIT],
     pub poses: [crate::TargetPose; LIMIT],
@@ -341,7 +343,23 @@ pub(crate) struct Contact {
 }
 
 impl Range {
+    // None is the local player. Out-of-range sources represent a removed opponent.
+    pub fn team(&self, id: Option<usize>) -> u8 {
+        id.map_or(1, |i| self.targets.get(i).map_or(2, |t| t.team))
+    }
+    #[cfg(test)]
     pub fn place(&mut self, world: &World, damage: &Damage, eye: V, aim: V, armour: usize) -> bool {
+        self.place_on_team(world, damage, eye, aim, armour, 2)
+    }
+    pub fn place_on_team(
+        &mut self,
+        world: &World,
+        damage: &Damage,
+        eye: V,
+        aim: V,
+        armour: usize,
+        team: u8,
+    ) -> bool {
         let Some(profile) = damage.profiles.get(armour) else {
             return false;
         };
@@ -365,6 +383,7 @@ impl Range {
         // DTS characters look along local +Y. Turn toward the placement eye.
         let yaw = aim.0.atan2(-aim.1);
         self.targets.push(Target {
+            team,
             facing: [yaw.cos(), yaw.sin()],
             turn: None,
             pose: Default::default(),
@@ -418,6 +437,9 @@ impl Range {
             .enumerate()
             .filter(|(_, t)| t.fraction > 0.)
         {
+            if t.team == self.team(None) {
+                frame.friendly |= 1 << frame.count;
+            }
             if self.disarmed[id] {
                 frame.disarmed |= 1 << frame.count;
             }
@@ -660,9 +682,9 @@ impl Range {
         hit
     }
     pub fn hit(&mut self, damage: &Damage, i: usize, hit: crate::combat::Hit, time: u32) {
-        let t = &mut self.targets[i];
+        let t = &self.targets[i];
         let health = damage.profiles[t.armour].health;
-        let amount = match damage.practice_hit(i, t.armour, t.fraction * health, hit, time) {
+        let amount = match damage.practice_hit(self, i, t.armour, t.fraction * health, hit, time) {
             Ok(n) => n,
             Err(e) => {
                 eprintln!("practice damage: {e}");
@@ -672,6 +694,7 @@ impl Range {
         if amount <= 0. {
             return;
         }
+        let t = &mut self.targets[i];
         t.fraction = (t.fraction - amount / health).max(0.);
         t.flash = 1.;
         self.last = Some((i, amount));
@@ -767,6 +790,21 @@ mod tests {
     }
     fn place(range: &mut Range, w: &World, d: &Damage, y: f32, kind: usize) -> bool {
         range.place(w, d, V(0., y, 8.), UP * -1., kind)
+    }
+
+    #[test]
+    fn placement_preserves_teams_through_range_reset() {
+        let mut r = Range::default();
+        let d = Damage::fixture();
+        let world = floor();
+        assert!(place(&mut r, &world, &d, 5., 0));
+        assert!(r.place_on_team(&world, &d, V(0., 10., 8.), UP * -1., 0, r.team(None)));
+        r.reset();
+        assert_eq!(r.team(Some(1)), r.team(None));
+        assert_ne!(r.team(Some(0)), r.team(None));
+        assert_eq!(r.frame().friendly, 2);
+        r.targets[0].fraction = 0.;
+        assert_eq!(r.frame().friendly, 1);
     }
 
     #[test]

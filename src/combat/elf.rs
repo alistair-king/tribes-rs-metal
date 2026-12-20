@@ -8,8 +8,11 @@ use crate::{
 const SLOT: usize = Weapon::Elf as usize;
 impl Combat {
     fn elf_contact(&mut self, rules: &Rules, i: usize, event: Contact) -> Result<(), String> {
+        let team = self.range.team(Some(i));
         let (power, position, destroyed) = self.range.power(i);
-        let out = self.elf.contact(rules, power, position, destroyed, event)?;
+        let out = self
+            .elf
+            .contact(rules, power, position, destroyed, team, event)?;
         if out.shield {
             self.range.shield_flash(i)
         }
@@ -231,6 +234,20 @@ mod tests {
         c.range.reset();
         run(&mut c, aim, true, 1);
         assert_eq!(c.elf.target, Some(0));
+        c.clear_targets();
+        assert!(c.range.place_on_team(
+            &w,
+            &c.settings.damage,
+            V(0., 12., 10.),
+            UP * -1.,
+            0,
+            c.range.team(None)
+        ));
+        run(&mut c, aim, false, 70);
+        run(&mut c, aim, true, 100);
+        assert_eq!(c.elf.target, Some(0));
+        assert_eq!(c.range.power(0).0.rate, power.rate);
+        assert_eq!(c.range.power(0).0.level, power.level);
         c.damage(10.);
         assert!(!c.elf.active && c.elf.hit_sound() == 0);
         assert!((c.range.power(0).0.rate - power.rate).abs() < 0.001);

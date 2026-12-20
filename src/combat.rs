@@ -1406,7 +1406,7 @@ impl Combat {
                 .detected
         });
         for i in 0..self.gunners.len() {
-            if self.range.disarmed[i] {
+            if self.range.disarmed[i] || self.range.team(Some(i)) == self.range.team(None) {
                 continue;
             }
             let Some((kind, origin, velocity)) = self.range.shooter(i) else {

@@ -168,7 +168,9 @@ unsafe extern "C" fn move_player(
     if buttons & 512 != 0 {
         sim.clear_targets();
     }
-    if target > 0 && !sim.place_target(yaw, out.pitch, target as usize - 1) {
+    if target > 0
+        && !sim.place_practice_actor(yaw, out.pitch, target as usize - 1, buttons & 32 != 0)
+    {
         return 0;
     }
     if out.pack_down == 0 && (buttons & 8192 == 0 || buttons >> 24 != 0) {

@@ -67,6 +67,7 @@ impl Scripts {
 }
 
 struct Frame<'a> {
+    teams: [u8; 2],
     shield: Option<&'a Shield>,
     profile: usize,
     hit: Hit,
@@ -114,8 +115,8 @@ impl Native for Frame<'_> {
                 ))
             }
             (Some(OTHER), "gettarget", []) => return Ok(Num(-1.)),
-            (Some(CLIENT), "getsensorgroup", []) => return Ok(Num(1.)),
-            (Some(OTHER_CLIENT), "getsensorgroup", []) => return Ok(Num(2.)),
+            (Some(CLIENT), "getsensorgroup", []) => return Ok(Num(self.teams[0].into())),
+            (Some(OTHER_CLIENT), "getsensorgroup", []) => return Ok(Num(self.teams[1].into())),
             (Some(TARGET), "getenergylevel", []) => return Ok(Num(self.energy)),
             (Some(TARGET), "setenergylevel", [Num(n)]) if n.is_finite() && *n <= self.energy => {
                 self.energy = n.max(0.)
@@ -157,6 +158,7 @@ impl Native for Frame<'_> {
 impl<'a> Frame<'a> {
     fn new(damage: &Damage, profile: usize, health: f32, hit: Hit, time: u32) -> Self {
         Self {
+            teams: [1, 2],
             shield: None,
             profile,
             hit,
@@ -175,6 +177,7 @@ impl<'a> Frame<'a> {
     fn run(
         &mut self,
         damage: &Damage,
+        range: &crate::targets::Range,
         target: Option<usize>,
         station: bool,
         impact_scale: Option<f32>,
@@ -215,7 +218,9 @@ impl<'a> Frame<'a> {
                 Empty
             },
         );
-        fields.put(CLIENT, "team", Num(1.));
+        self.teams = [range.team(target), range.team(self.hit.owner)];
+        fields.put(CLIENT, "team", Num(self.teams[0].into()));
+        fields.put(OTHER_CLIENT, "team", Num(self.teams[1].into()));
         let h = self.hit;
         let kind = self.kind;
         if let Some(scale) = impact_scale {
@@ -262,6 +267,7 @@ impl<'a> Frame<'a> {
 impl Damage {
     pub(crate) fn practice_hit(
         &self,
+        range: &crate::targets::Range,
         index: usize,
         profile: usize,
         health: f32,
@@ -269,7 +275,7 @@ impl Damage {
         time: u32,
     ) -> Result<f32, String> {
         let mut frame = Frame::new(self, profile, health, hit, time);
-        frame.run(self, Some(index), false, None)?;
+        frame.run(self, range, Some(index), false, None)?;
         Ok(frame.applied)
     }
 }
@@ -315,7 +321,7 @@ impl Combat {
         if self.shield_active() {
             frame.shield = self.settings.shield.as_deref();
         }
-        if let Err(e) = frame.run(damage, None, self.in_station, impact_scale) {
+        if let Err(e) = frame.run(damage, &self.range, None, self.in_station, impact_scale) {
             eprintln!("armour hit: {e}");
             return;
         }
@@ -392,6 +398,24 @@ mod tests {
             point: V::default(),
             momentum: V::default(),
         };
+        let mut floor = crate::collision::World::empty();
+        floor.insert(V(-10., -10., 0.), V(10., -10., 0.), V(0., 10., 0.));
+        for (script, expected) in [
+            (source.clone(), 0.),
+            (source.replace("if(!$teamDamage &&", "if(false &&"), 0.2),
+        ] {
+            let mut friendly = make(script);
+            assert!(friendly.range.place_on_team(
+                &floor,
+                &friendly.settings.damage,
+                V(0., 0., 5.),
+                V(0., 0., -1.),
+                0,
+                1
+            ));
+            friendly.armour_hit(hit, None);
+            assert!((before - friendly.status.health - expected).abs() < 1e-5);
+        }
         let mut c = make(source.replace(
             "%targetTeam = %targetClient.team;",
             "%targetTeam = %targetClient.team + 1;",
@@ -455,7 +479,9 @@ mod tests {
             let mut frame = Frame::new(&damage, profile, 1., hit, 0);
             frame.shield = Some(&shield);
             frame.energy = energy;
-            frame.run(&damage, None, false, None).unwrap();
+            frame
+                .run(&damage, &Default::default(), None, false, None)
+                .unwrap();
             (frame.energy, frame.applied, frame.shield_flash)
         };
         assert_eq!(run(0, 0, 10., 0.5), (0., 0., true));

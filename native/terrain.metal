@@ -816,7 +816,7 @@ vertex ArmourVertex armourVertex(uint id [[vertex_id]],
         device const ArmourPart *parts [[buffer(0)]], constant Frame &f [[buffer(1)]],
         constant PracticeBox &box [[buffer(2)]], device const ArmourBone *poses [[buffer(3)]],
         constant float4 &clip [[buffer(4)]], constant float4 *weaponPose [[buffer(5)]],
-        device const float4 *loader [[buffer(6)]]) {
+        device const float4 *loader [[buffer(6)]], constant uint &friendly [[buffer(7)]]) {
     float3 center = box.centerHealth.xyz-f.eyeAspect.xyz;
     float4 status = float4(box.centerHealth.w,box.halfSizeClass.w,box.flash.x,0);
     // Health marker faces the camera and shares the model depth test.
@@ -827,7 +827,7 @@ vertex ArmourVertex armourVertex(uint id [[vertex_id]],
         float size = clamp(length(center)*0.021,0.48,2.4);
         float3 d = center + float3(0,0,box.halfSizeClass.z+0.22) +
                    size*(p.x*f.right.xyz+p.y*0.11*f.up.xyz);
-        status.w=1;
+        status.w=friendly ? 2 : 1;
         return {projectWorld(d,f),d,float3(0,0,1),p,status};
     }
     ArmourPart part=parts[id-6];
@@ -889,6 +889,7 @@ fragment float4 armourFragment(ArmourVertex v [[stage_in]], constant Frame &f [[
                   v.status.y<1.5 ? float3(1.0,0.52,0.02) : float3(1.0,0.09,0.16);
     float3 rgb;
     if (v.status.w>0.5) {
+        if (v.status.w>1.5) accent=float3(0.15,1.0,0.36);
         rgb=float3(0.008,0.012,0.018);
         if (abs(v.uv.x)<0.94 && abs(v.uv.y)<0.64 && v.uv.x+0.94<1.88*v.status.x) rgb=accent;
     } else {

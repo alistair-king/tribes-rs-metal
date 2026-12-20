@@ -46,7 +46,6 @@ impl Rules {
         fields.put(PLAYER, "client", Val::Object(LOCAL_CLIENT));
         fields.put(TARGET, "client", Val::Object(VICTIM_CLIENT));
         fields.put(LOCAL_CLIENT, "team", Val::Num(1.));
-        fields.put(VICTIM_CLIENT, "team", Val::Num(2.));
         fields.put(TARGET, "zapSound", Val::Empty);
         fields.global("$teamDamage", Val::Num(0.));
         let mut bind = |name: &str| -> Result<_, String> {
@@ -149,6 +148,7 @@ impl Projector {
         power: &mut Power,
         position: V,
         destroyed: bool,
+        team: u8,
         event: Contact,
     ) -> Result<Output, String> {
         if let Contact::Elapsed(ms) = event {
@@ -158,6 +158,7 @@ impl Projector {
             }
         }
         let mut fields = self.fields.clone();
+        fields.put(VICTIM_CLIENT, "team", Val::Num(team.into()));
         let mut host = Host {
             rules,
             power: *power,

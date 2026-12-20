@@ -390,6 +390,26 @@ mod tests {
         c.range.reset();
         c.fire_lance(&world, V(0., 12., 1.), aim * -1.).unwrap();
         assert_eq!(c.range.damage_level(&c.settings.damage, 0), None);
+        c.clear_targets();
+        assert!(c.range.place_on_team(
+            &world,
+            &c.settings.damage,
+            V(0., 6., 6.),
+            UP * -1.,
+            0,
+            c.range.team(None)
+        ));
+        for (eye, dir) in [(UP, aim), (V(0., 12., 1.), aim * -1.)] {
+            c.range.reset();
+            c.energy = full;
+            let before = c.range.orientation(0).0;
+            assert!(c.fire_lance(&world, eye, dir).unwrap());
+            assert_eq!(c.energy, full - 15.);
+            assert_eq!(c.beam.sound, c.settings.lance_sounds[1]);
+            assert_eq!(c.range.damage_level(&c.settings.damage, 0), Some(0.));
+            c.range.tick(&world, 0.008);
+            assert!((c.range.orientation(0).0 - before).dot(dir) > 0.);
+        }
         c.range.reset();
         world.insert(V(-5., 3., -5.), V(5., 3., -5.), V(0., 3., 5.));
         c.energy = full;

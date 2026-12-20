@@ -738,17 +738,32 @@ impl Simulation {
         true
     }
     pub fn place_target(&mut self, yaw: f32, pitch: f32, armour: usize) -> bool {
+        self.place_practice_actor(yaw, pitch, armour, false)
+    }
+    pub fn place_practice_actor(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        armour: usize,
+        friendly: bool,
+    ) -> bool {
         if self.combat.status.health <= 0. {
             return false;
         }
         let (s, c) = yaw.sin_cos();
         let (z, h) = pitch.sin_cos();
-        self.combat.range.place(
+        let team = if friendly {
+            self.combat.range.team(None)
+        } else {
+            2
+        };
+        self.combat.range.place_on_team(
             &self.world,
             &self.combat.settings.damage,
             self.pos + UP * EYE,
             V(s * h, c * h, z),
             armour,
+            team,
         )
     }
     pub fn toggle_target_jets(&mut self) {
