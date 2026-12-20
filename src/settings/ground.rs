@@ -237,7 +237,7 @@ mod tests {
         let mut t = inv.terrain("raindance").unwrap();
         t.heights.fill(0.);
         t.materials.names[0] = "IceWorld.Snow".into();
-        t.materials.weights.fill([255, 0, 0, 0]);
+        t.materials.weights.fill([255, 0, 0, 0, 0, 0, 0, 0]);
         let mut sim = crate::movement::Simulation::new(&t, &crate::Mesh::default(), settings);
         assert!(sim.place([-155., -380., 155.]));
         assert_eq!(sim.ground_audio().steps, 3);

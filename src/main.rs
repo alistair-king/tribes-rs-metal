@@ -600,6 +600,7 @@ extern "C" {
         heights: *const f32,
         weights: *const u8,
         tiles: *const u8,
+        tile_count: usize,
         landmarks: *const f32,
         count: usize,
         origin: *const f32,
@@ -633,7 +634,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes check-tr2 | tribes view [raindance|titan|archipelago|alcatraz|dangerouscrossing]",
+                    "usage: tribes inventory | tribes check-tr2 | tribes view [raindance|titan|archipelago|alcatraz|training1|training3|dangerouscrossing]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
@@ -930,6 +931,7 @@ fn main() -> io::Result<()> {
                 t.heights.as_ptr(),
                 t.materials.weights.as_ptr().cast(),
                 tiles.as_ptr(),
+                tiles.len() / (256 * 256 * 4),
                 t.landmarks.as_ptr().cast(),
                 t.landmarks.len(),
                 t.origin.as_ptr(),

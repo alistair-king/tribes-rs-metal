@@ -123,6 +123,7 @@ pub(crate) struct World {
     pub destroyed: u8,
     pub generators: Vec<(u8, V, V)>,
     terrain_faces: usize,
+    repeat: Option<(V, f32)>,
     faces: Vec<Triangle>,
     cells: Vec<Vec<u32>>,
 }
@@ -157,6 +158,7 @@ impl World {
             best
         };
         let mut world = Self::empty();
+        world.repeat = Some((V(t.origin[0], t.origin[1], 0.), t.spacing * 256.));
         let point = |x: usize, y: usize| {
             V(
                 t.origin[0] + x as f32 * t.spacing,
@@ -226,6 +228,7 @@ impl World {
             destroyed: 0,
             generators: Vec::new(),
             terrain_faces: 0,
+            repeat: None,
             faces: Vec::new(),
             cells: vec![Vec::new(); WIDTH * WIDTH],
         }
@@ -273,11 +276,48 @@ impl World {
             }
         }
     }
+    // The central grid also holds unique mission geometry, including objects
+    // beyond its edges. Reuse only the terrain prefix for neighbouring tiles.
+    fn offsets(&self, a: V, b: V, pad: f32) -> impl Iterator<Item = V> {
+        let (origin, span) = self.repeat.unwrap_or_default();
+        let range = |lo: f32, hi: f32, base: f32| {
+            let tile = |v: f32| ((v - base) / span).floor() as i32;
+            if span <= 0. || !span.is_finite() {
+                return 0..=0;
+            }
+            let first = tile(lo.min(hi) - pad);
+            let last = tile(lo.max(hi) + pad);
+            if last.saturating_sub(first) > 64 {
+                return 0..=0;
+            }
+            first..=last
+        };
+        let x = range(a.0, b.0, origin.0);
+        let y = range(a.1, b.1, origin.1);
+        std::iter::once(V::default()).chain(y.flat_map(move |j| {
+            x.clone().filter_map(move |i| {
+                (i != 0 || j != 0).then_some(V(i as f32 * span, j as f32 * span, 0.))
+            })
+        }))
+    }
     fn nearby(&self, p: V) -> impl Iterator<Item = Triangle> + '_ {
-        self.cells[Self::index(p.0) + WIDTH * Self::index(p.1)]
-            .iter()
-            .map(|&i| self.faces[i as usize])
-            .filter(|face| face.wreck == (self.destroyed & face.generator != 0))
+        self.offsets(p, p, RADIUS).flat_map(move |offset| {
+            let local = p - offset;
+            self.cells[Self::index(local.0) + WIDTH * Self::index(local.1)]
+                .iter()
+                .filter_map(move |&i| {
+                    let mut face = self.faces[i as usize];
+                    if offset != V::default() {
+                        if i as usize >= self.terrain_faces {
+                            return None;
+                        }
+                        face.a = face.a + offset;
+                        face.b = face.b + offset;
+                        face.c = face.c + offset;
+                    }
+                    (face.wreck == (self.destroyed & face.generator != 0)).then_some(face)
+                })
+        })
     }
     // Trace the entire segment so a fast disc cannot pass through a thin wall.
     pub fn cast(&self, origin: V, delta: V) -> Option<V> {
@@ -295,43 +335,50 @@ impl World {
     pub fn cast_masked(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8)> {
         let mut generator = 0;
         let mut normal = UP;
-        let end = origin + delta;
         let range = |a: f32, b: f32| Self::index(a.min(b))..=Self::index(a.max(b));
         let mut nearest = 2.;
-        for y in range(origin.1, end.1) {
-            for x in range(origin.0, end.0) {
-                for &index in &self.cells[x + WIDTH * y] {
-                    let face = self.faces[index as usize];
-                    if mask != u32::MAX {
-                        let kind = if face.static_shape {
-                            STATIC
-                        } else if (index as usize) < self.terrain_faces {
-                            TERRAIN
-                        } else {
-                            INTERIOR
-                        };
-                        if mask & kind == 0 {
+        for offset in self.offsets(origin, origin + delta, 0.) {
+            let origin = origin - offset;
+            let end = origin + delta;
+            for y in range(origin.1, end.1) {
+                for x in range(origin.0, end.0) {
+                    for &index in &self.cells[x + WIDTH * y] {
+                        if offset != V::default() && index as usize >= self.terrain_faces {
+                            // Terrain indices precede every structure in this cell.
+                            break;
+                        }
+                        let face = self.faces[index as usize];
+                        if mask != u32::MAX {
+                            let kind = if face.static_shape {
+                                STATIC
+                            } else if (index as usize) < self.terrain_faces {
+                                TERRAIN
+                            } else {
+                                INTERIOR
+                            };
+                            if mask & kind == 0 {
+                                continue;
+                            }
+                        }
+                        if face.generator & ignore != 0
+                            || face.wreck != (self.destroyed & face.generator != 0)
+                        {
                             continue;
                         }
-                    }
-                    if face.generator & ignore != 0
-                        || face.wreck != (self.destroyed & face.generator != 0)
-                    {
-                        continue;
-                    }
-                    let denom = delta.dot(face.n);
-                    if denom.abs() < 1e-7 {
-                        continue;
-                    }
-                    let t = (face.a - origin).dot(face.n) / denom;
-                    if !(0.0..=1.).contains(&t) || t >= nearest {
-                        continue;
-                    }
-                    let point = origin + delta * t;
-                    if (face.nearest(point) - point).length() < 0.0005 {
-                        generator = face.generator;
-                        nearest = t;
-                        normal = if denom < 0. { face.n } else { face.n * -1. };
+                        let denom = delta.dot(face.n);
+                        if denom.abs() < 1e-7 {
+                            continue;
+                        }
+                        let t = (face.a - origin).dot(face.n) / denom;
+                        if !(0.0..=1.).contains(&t) || t >= nearest {
+                            continue;
+                        }
+                        let point = origin + delta * t;
+                        if (face.nearest(point) - point).length() < 0.0005 {
+                            generator = face.generator;
+                            nearest = t;
+                            normal = if denom < 0. { face.n } else { face.n * -1. };
+                        }
                     }
                 }
             }
@@ -391,6 +438,27 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn periodic_floor_and_sweeps_do_not_duplicate_structures() {
+        let mut world = World::empty();
+        world.repeat = Some((V(-4., -4., 0.), 8.));
+        world.insert_terrain(V(-4., -4., 0.), V(4., -4., 0.), V(-4., 4., 0.));
+        world.insert_terrain(V(4., -4., 0.), V(4., 4., 0.), V(-4., 4., 0.));
+        world.insert(V(-4., -4., 1.), V(4., -4., 1.), V(-4., 4., 1.));
+        assert_eq!(world.floor(V(-1., -1., 3.)), Some(1.));
+        let remote = V(-17., 7., 3.);
+        assert_eq!(world.floor(remote), Some(0.));
+        assert_eq!(world.cast(remote, UP * (-5.)), Some(V(-17., 7., 0.)));
+        assert_eq!(world.cast_masked(remote, UP * (-5.), 0, INTERIOR), None);
+        assert_eq!(
+            world.cast(V(3., 1., 2.), V(4., 0., -4.)),
+            Some(V(5., 1., 0.))
+        );
+        let mut feet = V(4.01, 1., -0.1);
+        assert!(world.resolve(&mut feet, &mut V::default()).is_some());
+        assert!(feet.2.abs() < 0.001);
+    }
+
     #[test]
     fn wreck_replaces_intact_collision_and_blast_can_ignore_its_source() {
         let mut w = World::empty();

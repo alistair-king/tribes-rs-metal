@@ -198,6 +198,7 @@ impl Inventory {
                     || ext == "dif"
                     || (ext == "png"
                         && (name.starts_with("textures/lava/")
+                            || name.starts_with("textures/ice/")
                             || name.starts_with("textures/lush/")))
                 {
                     self.resources.entry(name).or_insert(bytes);
@@ -225,12 +226,14 @@ impl Inventory {
             "titan" => "titan",
             "archipelago" => "archipelago",
             "alcatraz" => "alcatraz",
+            "training1" => "training1",
+            "training3" => "training3",
             "dangerouscrossing" | "dangerouscrossing_nef" | "dangerous crossing" => {
                 "dangerouscrossing_nef"
             }
             _ => {
                 return Err(invalid(
-                    "expected raindance, titan, archipelago, alcatraz or dangerouscrossing",
+                    "expected raindance, titan, archipelago, alcatraz, training1, training3 or dangerouscrossing",
                 ))
             }
         };
@@ -323,6 +326,9 @@ impl Inventory {
             // Look along the southeast bridge towards the central ridge.
             "dangerouscrossing_nef.ter" => ([246., -261., 131.], -57.135_f32.to_radians()),
             "archipelago.ter" => ([0., -288., 250.], 0.),
+            // Overlooks near the two supplied training drop points.
+            "training1.ter" => ([1301.77, -832.202, 98.], -63_f32.to_radians()),
+            "training3.ter" => ([-4001.6, 2505.01, 220.], -40_f32.to_radians()),
             "alcatraz.ter" => ([349., -640., 280.], 0.),
             "raindance_nef.ter" => ([-155., -380., 155.], 0.),
             _ => ([-343., -55., 227.], 0.),
@@ -572,7 +578,7 @@ mod tests {
         assert_eq!(t.origin, [1., 2., 3.]);
         assert_eq!(t.spacing, 4.);
         assert_eq!(t.heights[0], 8.5);
-        assert_eq!(t.materials.weights[0], [255, 0, 0, 0]);
+        assert_eq!(t.materials.weights[0], [255, 0, 0, 0, 0, 0, 0, 0]);
         inv.resources.get_mut("terrains/other.ter").unwrap().pop();
         assert!(inv.terrain("titan").is_err());
     }

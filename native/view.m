@@ -215,7 +215,7 @@ typedef struct {
     BOOL fast;
 }
 - (BOOL)prepare:(const float *)heights weights:(const unsigned char *)blend
-          tiles:(const unsigned char *)pixels origin:(const float *)origin
+          tiles:(const unsigned char *)pixels tileCount:(size_t)tileCount origin:(const float *)origin
         spacing:(float)spacing mesh:(const Buildings *)mesh source:(NSString *)source;
 @end
 
@@ -246,7 +246,7 @@ typedef struct {
     pitch = -0.38;
 }
 - (BOOL)prepare:(const float *)heights weights:(const unsigned char *)blend
-          tiles:(const unsigned char *)pixels origin:(const float *)origin
+          tiles:(const unsigned char *)pixels tileCount:(size_t)tileCount origin:(const float *)origin
         spacing:(float)spacing mesh:(const Buildings *)mesh source:(NSString *)source {
     frame.originSpacing = (simd_float4){origin[0],origin[1],origin[2],spacing};
     memcpy(&frame.environment, mesh->environment, sizeof(Environment));
@@ -276,7 +276,7 @@ typedef struct {
     queue = [self.device newCommandQueue];
     samples = [self.device newBufferWithBytes:heights length:65536*sizeof(float)
                                       options:MTLResourceStorageModeShared];
-    weights = [self.device newBufferWithBytes:blend length:65536*4
+    weights = [self.device newBufferWithBytes:blend length:65536*8
                                      options:MTLResourceStorageModeShared];
     vertexCount = mesh->count;
     structureCount = mesh->structures;
@@ -343,7 +343,8 @@ typedef struct {
         grenadeTiles[k]=[self textureArray:shell->grenadePixels layers:shell->layerCount edge:256];
         if (!grenadeMesh[k] || !grenadeSpin[k] || !grenadeTiles[k]) return NO;
     }
-    tiles = [self textureArray:pixels layers:5 edge:256];
+    if (tileCount<2 || tileCount>9) return NO;
+    tiles = [self textureArray:pixels layers:tileCount edge:256];
     buildingTiles = [self textureArray:mesh->pixels layers:mesh->layers edge:256];
     lightmaps = mesh->lightmapCount ?
         [self textureArray:mesh->lightmaps layers:mesh->lightmapCount edge:256 lightmap:YES] : buildingTiles;
@@ -1633,7 +1634,7 @@ typedef struct {
 }
 @end
 
-int show_terrain(const Buildings *mesh, const float *heights, const unsigned char *blend, const unsigned char *pixels,
+int show_terrain(const Buildings *mesh, const float *heights, const unsigned char *blend, const unsigned char *pixels, size_t tileCount,
                  const float *xyz, size_t count, const float *origin, float spacing,
                  const char *shader, const char *title) {
     @autoreleasepool {
@@ -1643,7 +1644,7 @@ int show_terrain(const Buildings *mesh, const float *heights, const unsigned cha
         if (!device) return 1;
         NSRect rect = NSMakeRect(0,0,1100,720);
         Landscape *view = [[Landscape alloc] initWithFrame:rect device:device];
-        if (![view prepare:heights weights:blend tiles:pixels origin:origin spacing:spacing mesh:mesh source:@(shader)]) return 2;
+        if (![view prepare:heights weights:blend tiles:pixels tileCount:tileCount origin:origin spacing:spacing mesh:mesh source:@(shader)]) return 2;
         [view setLandmarks:xyz count:count];
         [view installFPSCounter];
         NSWindow *window = [[GameWindow alloc] initWithContentRect:rect

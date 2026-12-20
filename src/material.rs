@@ -7,7 +7,7 @@ extern "C" {
 
 pub struct Materials {
     pub names: Vec<String>,
-    pub weights: Vec<[u8; 4]>,
+    pub weights: Vec<[u8; 8]>,
     pub detail: String,
 }
 
@@ -22,13 +22,14 @@ impl Materials {
             let mut name = vec![0; len[0] as usize];
             reader.read_exact(&mut name)?;
             if !name.is_empty() {
-                names.push(String::from_utf8(name).map_err(|_| invalid("invalid material name"))?);
+                let name = String::from_utf8(name).map_err(|_| invalid("invalid material name"))?;
+                names.push(name.strip_prefix("terrain.").unwrap_or(&name).to_owned());
             }
         }
-        if !(1..=4).contains(&names.len()) {
-            return Err(invalid("expected one to four terrain layers"));
+        if !(1..=8).contains(&names.len()) {
+            return Err(invalid("expected one to eight terrain layers"));
         }
-        let mut weights = vec![[0; 4]; 65536];
+        let mut weights = vec![[0; 8]; 65536];
         let mut plane = vec![0; 65536];
         for layer in 0..names.len() {
             reader.read_exact(&mut plane)?;
@@ -45,13 +46,14 @@ impl Materials {
 }
 
 impl Inventory {
-    // Four RGBA8 terrain layers followed by one detail layer.
+    // One to eight RGBA8 terrain layers followed by one detail layer.
     pub fn tiles(&self, materials: &Materials) -> io::Result<Vec<u8>> {
         const TILE: usize = 256 * 256 * 4;
-        let mut pixels = vec![0; 5 * TILE];
-        if materials.names.len() != 4 {
-            return Err(invalid("viewer requires four terrain layers"));
+        let layers = materials.names.len();
+        if !(1..=8).contains(&layers) {
+            return Err(invalid("invalid terrain layer count"));
         }
+        let mut pixels = vec![0; (layers + 1) * TILE];
         let paths = materials
             .names
             .iter()

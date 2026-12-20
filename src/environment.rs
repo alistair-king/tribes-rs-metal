@@ -155,9 +155,11 @@ impl Inventory {
             // Archipelago omits textureSize. Raindance, Lakefront and
             // Starfallen all specify a 32-unit repeat for BlueWater.
             // SolsDescent supplies the missing IslandWater02 repeat for Alcatraz.
+            // PhasmaDust uses this same repeat for Training 1's GreenWater.
             let surface = water.field("surfaceTexture")?;
             let [u, v] = match water.optional("textureSize") {
                 None if surface.eq_ignore_ascii_case("liquidtiles/bluewater")
+                    || surface.eq_ignore_ascii_case("liquidtiles/greenwater")
                     || surface.eq_ignore_ascii_case("liquidtiles/islandwater02") =>
                 {
                     [32., 32.]

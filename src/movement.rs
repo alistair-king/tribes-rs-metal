@@ -683,7 +683,7 @@ impl Simulation {
     /// Place the player on the nearest surface below the free camera.
     pub fn place(&mut self, eye: [f32; 3]) -> bool {
         let [x, y, z] = eye;
-        if x.abs() > 1023. || y.abs() > 1023. {
+        if !eye.into_iter().all(f32::is_finite) {
             return false;
         }
         let Some(height) = self.world.floor(V(x, y, z)) else {
@@ -1533,7 +1533,7 @@ impl Simulation {
                 .travel(config, self.combat.water, self.last, self.pos, DT);
         }
         self.velocity = v;
-        if self.pos.2 < -100. || self.pos.0.abs() > 1023. || self.pos.1.abs() > 1023. {
+        if self.pos.2 < -100. || !self.pos.dot(self.pos).is_finite() {
             self.reset();
         }
     }

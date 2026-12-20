@@ -445,6 +445,75 @@ mod tests {
     }
     #[test]
     #[ignore = "requires local installer"]
+    fn training_vehicles_keep_authored_coordinates_and_ground() {
+        let (inv, settings) = Inventory::load_game(std::path::Path::new(INSTALLER)).unwrap();
+        for (map, layers, model) in [
+            ("training1", 4, "mobilebasevehicle"),
+            ("training3", 5, "scoutflyer"),
+        ] {
+            let t = inv.terrain(map).unwrap();
+            assert_eq!(t.materials.names.len(), layers);
+            assert_eq!(
+                inv.tiles(&t.materials).unwrap().len(),
+                (layers + 1) * 256 * 256 * 4
+            );
+            assert!(t.materials.weights.iter().any(|v| v[layers - 1] > 0));
+            let sky = inv.sky(map).unwrap();
+            let mesh = inv.interiors(&t.instances).unwrap();
+            let world = World::new(&t, &mesh, &settings.ground);
+            let mut c = Combat::new(Water::default(), settings.clone());
+            c.load_vehicles(&t).unwrap();
+            assert_eq!(c.tracking.vehicles.len(), 1);
+            let v = &c.tracking.vehicles[0];
+            assert_eq!(v.model, model);
+            let V(x, y, z) = v.origin;
+            assert!(x.abs() > 1024.);
+            assert_eq!([x, y, z], t.vehicles[0].transform.position);
+            let ground = world
+                .cast_masked(
+                    v.origin + UP * 100.,
+                    UP * (-500.),
+                    0,
+                    crate::collision::TERRAIN,
+                )
+                .unwrap()
+                .0;
+            let base = V(
+                (x + 1024.).rem_euclid(2048.) - 1024.,
+                (y + 1024.).rem_euclid(2048.) - 1024.,
+                z + 100.,
+            );
+            let original = world
+                .cast_masked(base, UP * (-500.), 0, crate::collision::TERRAIN)
+                .unwrap()
+                .0;
+            assert!((original.2 - ground.2).abs() < 0.002);
+            if model == "scoutflyer" {
+                let mounts = &v.instance.mounted_images;
+                assert_eq!(mounts[&0], "scoutchaingunparam");
+                assert_eq!(mounts[&2], "scoutchaingunimage");
+                assert_eq!(mounts[&3], "scoutchaingunpairimage");
+            }
+            let mut sim = crate::movement::Simulation::new(&t, &mesh, settings.clone());
+            sim.set_mission_water(&sky);
+            assert!(sim.place(t.start_eye), "{map}");
+            let mut moved = false;
+            for _ in 0..20 {
+                let state = sim.advance(
+                    0.016,
+                    crate::movement::Input {
+                        forward: 1.,
+                        ..Default::default()
+                    },
+                );
+                moved |= (state.eye[1] - t.start_eye[1]).abs() > 0.05;
+                assert!(state.eye[0].abs() > 1024.);
+            }
+            assert!(moved, "{map}");
+        }
+    }
+    #[test]
+    #[ignore = "requires local installer"]
     fn alcatraz_mission_vehicle_lock() {
         let (inv, s) = Inventory::load_game(std::path::Path::new(INSTALLER)).unwrap();
         assert_eq!(s.vehicles.len(), 6);

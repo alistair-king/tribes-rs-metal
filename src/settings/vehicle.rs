@@ -4,6 +4,10 @@ use crate::script::{
     runtime::{Fields, Native, Program, Val},
     Value,
 };
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use Val::*;
 
 const DATA: u32 = 1;
@@ -15,6 +19,7 @@ pub(crate) fn mission_target(index: u32) -> u32 {
 
 #[derive(Debug)]
 pub(crate) struct Lifecycle {
+    images: Arc<BTreeSet<String>>,
     add: Program,
     remove: Program,
     block: String,
@@ -56,6 +61,17 @@ impl Lifecycle {
             fields.put(DATA, key, v);
         }
         Ok(Self {
+            images: Arc::new(
+                d.0.survey
+                    .blocks
+                    .iter()
+                    .filter(|(_, blocks)| {
+                        blocks.len() == 1
+                            && blocks[0].class.eq_ignore_ascii_case("ShapeBaseImageData")
+                    })
+                    .map(|(key, _)| key.clone())
+                    .collect(),
+            ),
             block: d.1.to_owned(),
             remove: Program::datablock(d.0, DATA, d.1, "onRemove")?,
             add: Program::datablock(d.0, DATA, d.1, "onAdd")?,
@@ -67,6 +83,8 @@ impl Lifecycle {
 
 #[derive(Clone, Default)]
 pub(crate) struct Instance {
+    images: Arc<BTreeSet<String>>,
+    pub mounted_images: BTreeMap<u32, String>,
     pub energy: f32,
     pub maximum: f32,
     pub rate: f32,
@@ -118,6 +136,7 @@ impl Lifecycle {
         self.remove
             .run(&mut host, &mut staged, &[Object(DATA), Object(id)])?;
         staged.take_object(id);
+        host.instance.mounted_images.clear();
         host.instance.removed = true;
         host.instance.pending.clear();
         host.instance.threads.clear();
@@ -141,6 +160,7 @@ impl Lifecycle {
             );
         }
         let mut host = Instance {
+            images: self.images.clone(),
             object,
             target: mission_target(index),
             maximum: self.maximum,
@@ -155,6 +175,13 @@ impl Lifecycle {
 }
 
 impl Native for Instance {
+    fn lookup(&self, key: &str) -> Result<Val, String> {
+        self.images
+            .get(key)
+            .cloned()
+            .map(Text)
+            .ok_or_else(|| format!("unknown vehicle symbol {key}"))
+    }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         let object = self.object;
         if id.is_some_and(|id| id != object) {
@@ -184,6 +211,14 @@ impl Native for Instance {
             (Some(_), "setrechargerate", [Num(rate)]) if rate.is_finite() => self.rate = *rate,
             (Some(_), "setenergylevel", [Num(energy)]) if energy.is_finite() => {
                 self.energy = energy.clamp(0., self.maximum)
+            }
+            (Some(_), "mountimage", [Text(image), Num(slot)])
+                if (0. ..=31.).contains(slot)
+                    && slot.fract() == 0.
+                    && self.images.contains(image) =>
+            {
+                self.mounted_images.insert(*slot as u32, image.clone());
+                return Ok(Num(1.));
             }
             (Some(_), "setselfpowered", []) => self.powered = true,
             (Some(_), "schedule", [Num(ms), Text(method), Num(slot), Text(seq)])

@@ -56,4 +56,4 @@ Require a portable regression test and a separate installer test that changes a 
 
 ## Follow-up coverage
 
-Check loose weapon presentation and the final-weapon case in player mode. Run `cargo run -- check-tr2` for isolated Team Rabbit 2 activation, firing and laser release. Match setup, the thrown grenade and team damage rules need further work. Track vehicle and turret armaments with their respective mounting and targeting systems.
+Check loose weapon presentation and the final-weapon case in player mode. Run `cargo run -- check-tr2` for isolated Team Rabbit 2 activation, firing and laser release. Match setup, the thrown grenade and team damage rules need further work. The Shrike in Training 3 mounts its images through ScoutFlyer::onAdd. Follow its onTrigger and paired onFire callbacks in weapTurretCode.cs.

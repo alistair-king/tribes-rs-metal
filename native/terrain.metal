@@ -37,7 +37,7 @@ float3 lighting(float3 n, constant Frame &f) {
 
 struct Vertex {
     float4 position [[position]];
-    float4 weights;
+    float4 weights, extra;
     float2 uv;
     float3 normal;
     float3 delta;
@@ -59,28 +59,38 @@ vertex Vertex terrainVertex(uint id [[vertex_id]], device const float *h [[buffe
                             device const uchar *holes [[buffer(3)]]) {
     const uint2 corners[] = {uint2(0,0), uint2(1,0), uint2(0,1),
                              uint2(1,0), uint2(1,1), uint2(0,1)};
-    uint2 p = uint2((id / 6) % 256, id / 1536) + corners[id % 6];
+    // Keep a single 256-square window centred on the camera. Only the sample
+    // indices wrap. Positions and texture coordinates stay continuous at seams.
     float stepSize = f.originSpacing.w;
-    float3 world = f.originSpacing.xyz + float3(float2(p) * stepSize, heightAt(h,p));
+    int2 start=int2(floor((f.eyeAspect.xy-f.originSpacing.xy)/stepSize))-128;
+    int2 cell=start+int2((id/6)%256,id/1536);
+    int2 grid=cell+int2(corners[id%6]);
+    uint2 p=uint2(grid)&255u;
+    float3 world = f.originSpacing.xyz + float3(float2(grid) * stepSize, heightAt(h,p));
     float3 n = float3(heightAt(h,p-uint2(1,0))-heightAt(h,p+uint2(1,0)),
                       heightAt(h,p-uint2(0,1))-heightAt(h,p+uint2(0,1)), 2*stepSize);
     float3 d = world - f.eyeAspect.xyz;
     float4 clip = projectWorld(d, f);
-    if (holes[id / 6]) clip = float4(0,0,-1,1);
-    float4 weights = float4(layers[(p.x & 255u) + 256u * (p.y & 255u)]);
-    return {clip, weights / max(dot(weights, float4(1.0)), 1.0), float2(p), normalize(n), d};
+    uint2 square=uint2(cell)&255u;
+    if (holes[square.x+256*square.y]) clip = float4(0,0,-1,1);
+    uint offset=2*(p.x+256*p.y);
+    float4 low=float4(layers[offset]), high=float4(layers[offset+1]);
+    float sum=max(dot(low+high,float4(1.0)),1.0);
+    return {clip,low/sum,high/sum,float2(grid),normalize(n),d};
 }
 
 fragment float4 terrainFragment(Vertex v [[stage_in]], texture2d_array<float> tiles [[texture(0)]],
                                  constant Frame &f [[buffer(1)]]) {
     if (f.options.z > 0.5 && v.delta.z + f.eyeAspect.z < f.water.z) discard_fragment();
     constexpr sampler tiled(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
-    // Provisional tiling in grid cells. The fifth slice is the mission detail map.
+    // Provisional tiling in grid cells. The last slice is the mission detail map.
     float3 surface = float3(0.0);
-    for (uint i = 0; i < 4; ++i) {
-        surface += v.weights[i] * tiles.sample(tiled, v.uv / 8.0, i).rgb;
+    uint count=tiles.get_array_size()-1;
+    for (uint i=0; i<count; ++i) {
+        float weight=i<4 ? v.weights[i] : v.extra[i-4];
+        surface += weight * tiles.sample(tiled, v.uv / 8.0, i).rgb;
     }
-    float detail = tiles.sample(tiled, v.uv, 4u).r;
+    float detail = tiles.sample(tiled, v.uv, count).r;
     float contrast = 1.0 - smoothstep(30.0, 180.0, length(v.delta));
     surface *= 1.0 + contrast * clamp(sqrt(detail) - 0.5, -0.35, 0.35);
     float3 n = normalize(v.normal);
@@ -1040,7 +1050,7 @@ fragment float4 smokeFragment(SmokeVertex v [[stage_in]], texture2d_array<float>
 
 // The shockwave follows the same diagonal split as terrainVertex.
 float waveGround(device const float *h, float2 grid) {
-    float2 g=clamp(grid,0.0,256.0);
+    float2 g=fract(grid/256.0)*256.0;
     uint2 p=uint2(g);
     float2 q=fract(g);
     float a=heightAt(h,p), b=heightAt(h,p+uint2(1,0));
@@ -1072,7 +1082,8 @@ vertex WaveVertex waveVertex(uint id [[vertex_id]], uint instance [[instance_id]
     float2 river=impact.xy-f.water.xy;
     bool submerged=all(river>=0.0) && all(river<f.extent.xy) && impact.z<f.water.z;
     // Only the underwater wave can originate below the river surface.
-    if (any(center<0.0) || any(center>=256.0) || submerged!=(w.underwater!=0) ||
+    center=fract(center/256.0)*256.0;
+    if (submerged!=(w.underwater!=0) ||
         (!w.is2D && (abs(ground-impact.z)>0.1 || holes[uint(center.y)*256+uint(center.x)])))
         return {float4(0,0,-1,1),float2(0),float2(0),float4(0)};
     const float2 corners[]={float2(0,0),float2(1,0),float2(0,1),
@@ -1096,7 +1107,8 @@ vertex WaveVertex waveVertex(uint id [[vertex_id]], uint instance [[instance_id]
 
 fragment float4 waveFragment(WaveVertex v [[stage_in]],
         texture2d_array<float> tiles [[texture(0)]], device const uchar *holes [[buffer(0)]]) {
-    if (v.grid.x!=-2 && (any(v.grid<0.0) || any(v.grid>=256.0) || holes[uint(v.grid.y)*256+uint(v.grid.x)]))
+    uint2 cell=uint2(int2(floor(v.grid)))&255u;
+    if (!all(v.grid==float2(-2)) && holes[cell.y*256+cell.x])
         discard_fragment();
     constexpr sampler s(coord::normalized,s_address::repeat,t_address::clamp_to_edge,
                         filter::linear,mip_filter::linear);
@@ -1153,8 +1165,7 @@ struct RainSurface {
 RainSurface rainSurface(float2 xy, constant Frame &f, device const float *roofs,
                         device const float *heights, device const uchar *holes) {
     float2 grid=(xy-f.originSpacing.xy)/f.originSpacing.w;
-    if (any(grid<0.0) || any(grid>=256.0)) return {-INFINITY,false};
-    uint2 cell=uint2(grid);
+    uint2 cell=uint2(int2(floor(grid)))&255u;
     float land=holes[cell.y*256+cell.x] ? -INFINITY : waveGround(heights,grid)+f.originSpacing.z;
     int2 roof=int2(floor(xy+1024.0));
     if (all(roof>=0) && all(roof<2048)) land=max(land,roofs[roof.y*2048+roof.x]);
