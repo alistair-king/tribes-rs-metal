@@ -847,6 +847,15 @@ impl Inventory {
 impl Settings {
     fn from_scripts(inv: &Inventory, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
         let mut defs = Definitions::load(files)?;
+        // Vehicle exits link this fallback before the full inventory and HUD pass.
+        let inventory = files
+            .get("scripts/inventory.cs")
+            .ok_or("missing inventory.cs")?
+            .iter()
+            .copied()
+            .map(char::from)
+            .collect::<String>();
+        defs.selected_callbacks(&inventory, &["ShapeBase::selectWeaponSlot"])?;
         let mut settings = Settings::read(&defs, inv)?;
         settings.sensor_fx = Some(sensor::Explosion::read(inv, files)?);
         for path in ["scripts/inventory.cs", "scripts/hud.cs"] {
@@ -3250,6 +3259,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "maxDamage = 0.6;",
         "maxDamage = 0.3;",
     );
+    change(
+        "defaultgame",
+        "function DefaultGame::WeaponOnUse(%game, %data, %obj)\r\n{\r\n   return true;",
+        "function DefaultGame::WeaponOnUse(%game, %data, %obj) { return false;",
+    );
     change("weapons/mine", "maxDamage = 0.2;", "maxDamage = 0.1;");
     change(
         "defaultgame",
@@ -3357,6 +3371,18 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     "#,
         );
     let settings = Settings::from_scripts(&inv, &files).unwrap();
+    let collected = settings
+        .toss
+        .as_ref()
+        .unwrap()
+        .weapons
+        .as_ref()
+        .unwrap()
+        .pickup(Weapon::Disc, &[], Default::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(collected.order, [Weapon::Disc]);
+    assert!(!collected.equip);
     let launch = settings
         .toss
         .as_ref()

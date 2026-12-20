@@ -246,6 +246,16 @@ impl Program {
         classes: &[(u32, &str)],
         deferred: &[&str],
     ) -> Result<Self, String> {
+        Self::named_scene(defs, callback, blocks, classes, &[], deferred)
+    }
+    pub fn named_scene(
+        defs: &Definitions,
+        callback: &str,
+        blocks: &[(u32, &str)],
+        classes: &[(u32, &str)],
+        named: &[(&str, u32, &str)],
+        deferred: &[&str],
+    ) -> Result<Self, String> {
         let name = callback.to_ascii_lowercase();
         let entry = Self::parse(defs, &name)?;
         let mut receivers = Vec::new();
@@ -266,7 +276,7 @@ impl Program {
             }
             receiver.chain.push("simobject".into());
         }
-        Self::build(defs, name, entry, receivers, &[], deferred)
+        Self::build(defs, name, entry, receivers, named, deferred)
     }
     // A trigger owns the entry function, but calls methods on the station datablock.
     pub fn bound_callback(

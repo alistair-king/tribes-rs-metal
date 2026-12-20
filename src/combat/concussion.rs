@@ -9,16 +9,16 @@ const CLIENT: u32 = 3;
 const IMAGE: u32 = 6;
 const ITEM: u32 = 100;
 pub(super) fn link(defs: &Definitions) -> Result<Program, String> {
-    Program::objects_with_deferred(
+    Program::named_scene(
         defs,
         "Armor::applyConcussion",
-        &[("Game", 4, "DMGame DefaultGame"), ("", PLAYER, "ShapeBase")],
+        &Weapon::ALL.map(|w| (ITEM + w as u32, w.item())),
+        &[(PLAYER, "Player")],
+        &[("Game", 4, "DMGame DefaultGame")],
         &[
-            ".use",
             ".throwpack",
             ".throwitem",
             ".getinventory",
-            ".decinventory",
             ".setweaponshuditem",
         ],
     )
@@ -27,24 +27,32 @@ struct Inventory<'a> {
     weapons: &'a [Weapon],
     mounted: Option<Weapon>,
     seed: u32,
-    lost: Option<Weapon>,
+
     thrown: Option<Weapon>,
     pack: bool,
 }
 impl Inventory<'_> {
     fn item(&self) -> Result<u32, String> {
-        Ok(ITEM + self.mounted.ok_or("no concussion image")? as u32)
+        Ok(ITEM + self.mounted.or(self.thrown).ok_or("no concussion image")? as u32)
     }
 }
 impl Native for Inventory<'_> {
+    fn named_receiver(&self, name: &str) -> Option<u32> {
+        Weapon::from_item(name)
+            .filter(|w| self.weapons.contains(w))
+            .map(|w| ITEM + w as u32)
+    }
     fn lookup(&self, key: &str) -> Result<Val, String> {
         match key {
+            "armor" | "beacon" | "grenade" => Ok(Val::Text(key.into())),
             k if k.starts_with("$ammoincrement[") => Ok(Val::Empty),
             _ => Err(format!("unknown concussion global {key}")),
         }
     }
     fn field(&self, object: &Val, key: &str) -> Result<Val, String> {
         match (object, key) {
+            (Val::Object(PLAYER), "station") => Ok(Val::Empty),
+            (Val::Object(1), "classname") => Ok(Val::Text("Armor".into())),
             (Val::Object(IMAGE), "item") => Ok(Val::Object(self.item()?)),
             _ => Err(format!("unknown concussion field {object:?}.{key}")),
         }
@@ -60,13 +68,30 @@ impl Native for Inventory<'_> {
                     Weapon::from_item(item).is_some_and(|w| self.weapons.contains(&w)),
                 ) as f32))
             }
-            (Some(PLAYER), "use", [Text(item)]) => {
+            (Some(PLAYER), "getobjectmount" | "ismounted", []) => return Ok(Num(0.)),
+            (Some(PLAYER), "getdatablock", []) => return Ok(Object(1)),
+            (Some(PLAYER), "getstate", []) => return Ok(Text("Move".into())),
+            (Some(PLAYER), "mountimage", [Object(i), Num(0.)]) => {
                 self.mounted = Some(
-                    Weapon::from_item(item)
-                        .filter(|w| self.weapons.contains(w))
+                    self.weapons
+                        .iter()
+                        .copied()
+                        .find(|w| IMAGE + *w as u32 == *i)
                         .ok_or("invalid concussion selection")?,
-                )
+                );
             }
+            (Some(PLAYER), "getmountslot", [Object(i)]) => {
+                return Ok(Num(
+                    if self.mounted.is_some_and(|w| IMAGE + w as u32 == *i) {
+                        0.
+                    } else {
+                        -1.
+                    },
+                ))
+            }
+            (Some(PLAYER), "unmountimage", [Num(0.)]) => self.mounted = None,
+            (Some(1), "oninventory", [Object(_), Num(0.)]) => {}
+            (Some(CLIENT), "setweaponshuditem", [Text(_), Num(0.), Num(1.)]) => {}
             (Some(PLAYER), "getmountedimage", [Num(0.)]) => {
                 return Ok(if self.mounted.is_some() {
                     Object(IMAGE)
@@ -76,8 +101,15 @@ impl Native for Inventory<'_> {
             }
             (None, "isobject", [Empty]) => return Ok(Num(0.)),
             (None, "isobject", [Object(i)]) if *i == self.item()? => return Ok(Num(1.)),
-            (Some(i), "getname", []) if i == self.item()? => {
-                return Ok(Text(self.mounted.unwrap().item().into()))
+            (Some(i), "getname", []) if i >= ITEM => {
+                return Ok(Text(
+                    self.weapons
+                        .iter()
+                        .find(|w| ITEM + **w as u32 == i)
+                        .ok_or("unknown item")?
+                        .item()
+                        .into(),
+                ))
             }
             (Some(PLAYER), "getinventory", [Object(i)]) if *i == self.item()? => {
                 return Ok(Num(1.))
@@ -85,11 +117,10 @@ impl Native for Inventory<'_> {
             (Some(PLAYER), "throwitem", [Object(i)]) if *i == self.item()? => {
                 self.thrown = self.mounted
             }
-            (Some(PLAYER), "decinventory", [Object(i), Num(1.)]) if *i == self.item()? => {
-                self.lost = self.mounted
-            }
+            (Some(CLIENT), "setweaponshuditem", [Empty, Num(0.), Num(0.)])
+                if self.mounted.is_none() => {}
             (Some(CLIENT), "setweaponshuditem", [Object(i), Num(0.), Num(0.)])
-                if *i == self.item()? => {}
+                if self.thrown.is_some_and(|w| ITEM + w as u32 == *i) => {}
             (Some(PLAYER), "throwpack", []) => self.pack = true,
             _ => {
                 return Err(format!(
@@ -121,19 +152,31 @@ impl Combat {
         let (weapons, mounted) = if index.is_some() {
             (gun.as_slice(), gun)
         } else {
-            (self.weapons.as_slice(), Some(self.status.weapon))
+            (
+                self.weapons.as_slice(),
+                (!self.unarmed).then_some(self.status.weapon),
+            )
         };
         let mut inv = Inventory {
             weapons,
             mounted,
             seed: self.seed,
-            lost: None,
+
             thrown: None,
             pack: false,
         };
         let mut fields = Fields::default();
         fields.put(PLAYER, "client", Object(CLIENT));
-        for w in weapons {
+        fields.put(PLAYER, "weaponSlotCount", Num(weapons.len() as f32));
+        fields.put(
+            PLAYER,
+            "weaponCount",
+            Num(weapons.iter().filter(|&&w| w != Weapon::Targeter).count() as f32),
+        );
+        for (i, w) in weapons.iter().enumerate() {
+            fields.put(PLAYER, &format!("weaponSlot[{i}]"), Text(w.item().into()));
+            fields.put(ITEM + *w as u32, "className", Text("Weapon".into()));
+            fields.put(ITEM + *w as u32, "image", Object(IMAGE + *w as u32));
             fields.put(
                 PLAYER,
                 &format!("inv[{}]", w.item().to_ascii_lowercase()),
@@ -151,10 +194,31 @@ impl Combat {
                 Object(PLAYER),
             ],
         )?;
-        if let Some(w) = inv
-            .thrown
-            .filter(|w| Some(*w) == inv.lost && (index.is_some() || weapons.len() > 1))
-        {
+        let mut order = vec![];
+        if let Some(w) = inv.thrown {
+            let n = fields
+                .get(PLAYER, "weaponSlotCount")
+                .ok_or("missing weapon count")?
+                .number()?;
+            if n + 1. != weapons.len() as f32
+                || fields
+                    .get(PLAYER, &format!("inv[{}]", w.item()))
+                    .is_none_or(Val::truth)
+            {
+                return Err("invalid weapon decrement".into());
+            }
+            for i in 0..n as usize {
+                let name = fields
+                    .get(PLAYER, &format!("weaponSlot[{i}]"))
+                    .ok_or("missing slot")?
+                    .text()?;
+                let item = Weapon::from_item(&name).ok_or("unknown weapon")?;
+                if item == w || !weapons.contains(&item) || order.contains(&item) {
+                    return Err("invalid remaining weapon".into());
+                }
+                order.push(item);
+            }
+
             let mut input = self.grenades.throw_input;
             if let Some(i) = index {
                 let (profile, _, velocity) = self.range.shooter(i).ok_or("missing thrower")?;
@@ -179,23 +243,33 @@ impl Combat {
         }
         self.seed = inv.seed;
         if let Some(i) = index {
-            if inv.lost.is_some() {
+            if inv.thrown.is_some() {
                 self.range.disarmed[i] = true;
                 self.gunners[i] = None;
             }
         } else {
             self.grenades.drop_pack |= inv.pack;
-            if let Some(lost) = inv.lost {
-                if let Some(next) = self.weapons.iter().copied().find(|w| *w != lost) {
-                    self.weapons.retain(|&w| w != lost);
-                    if self.pending == Some(lost) {
-                        self.pending = None;
+            if inv.thrown.is_some() {
+                let equipped = inv.mounted;
+                self.weapons = order;
+                self.pending = None;
+                self.stop_elf();
+                self.stop_targeter();
+                if let Some(next) = equipped {
+                    self.mount_weapon(next);
+                } else {
+                    self.unarmed = true;
+                    self.release_trigger();
+                    self.tracking.clear_lock();
+                    if self.image.spin > 0. {
+                        self.status.events |= super::SPIN_DOWN;
                     }
-                    if self.status.weapon == lost {
-                        self.mount_weapon(next);
-                    }
-                    self.exchange_weapon_hud(None);
+                    self.image.spin = 0.;
+                    self.status.ammo = 0;
+                    self.status.cooldown = 0.;
+                    self.sync_weapon_hud(false);
                 }
+                self.exchange_weapon_hud(None);
             }
         }
         Ok(())
@@ -209,20 +283,15 @@ fn equipment_selection_is_staged_and_rejects_missing_items() {
         weapons: &[Weapon::Chain, Weapon::Disc],
         mounted: Some(Weapon::Disc),
         seed: 1,
-        lost: None,
         thrown: None,
         pack: false,
     };
-    let program = Program::test(
-        r#"(%p){%p.use("Chaingun");%i=%p.getMountedImage(0);%p.throwItem(%i.item);%p.decInventory(%i.item,1);%p.throwPack();}"#,
-    );
-    program
-        .run(&mut inv, &mut Fields::default(), &[Object(PLAYER)])
+    let mount = |w: Weapon| [Object(IMAGE + w as u32), Num(0.)];
+    inv.call(Some(PLAYER), "mountimage", &mount(Weapon::Chain))
         .unwrap();
-    assert_eq!(inv.lost, Some(Weapon::Chain));
-    assert_eq!(inv.thrown, inv.lost);
-    assert!(inv.pack);
+    assert_eq!(inv.mounted, Some(Weapon::Chain));
     assert!(inv
-        .call(Some(PLAYER), "use", &[Text("Mortar".into())])
+        .call(Some(PLAYER), "mountimage", &mount(Weapon::Mortar))
         .is_err());
+    assert_eq!(inv.mounted, Some(Weapon::Chain));
 }

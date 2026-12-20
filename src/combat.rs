@@ -333,6 +333,8 @@ pub(crate) struct Combat {
     pub weapon_hud: crate::settings::equipment::WeaponHud,
     hud_ammo: WeaponTable<u32>,
     pub(crate) weapons: Vec<Weapon>,
+    // Status retains the last model index for the renderer even with an empty slot.
+    pub(crate) unarmed: bool,
     pub pack_icon: u32,
     pub pack_notice: crate::settings::equipment::Notice,
     pack_image: Option<crate::settings::equipment::Session>,
@@ -431,6 +433,7 @@ impl Combat {
             stock,
             inventory_panel,
             weapon_hud: Default::default(),
+            unarmed: false,
             weapons: settings
                 .loadouts
                 .first()
@@ -514,7 +517,7 @@ impl Combat {
         if self.status.health <= 0. {
             return;
         }
-        let next = mounted.then_some(self.status.weapon);
+        let next = (mounted && !self.unarmed).then_some(self.status.weapon);
         if next == self.hud_weapon {
             return;
         }
@@ -636,7 +639,7 @@ impl Combat {
         }
     }
     pub fn state_sound(&self) -> u32 {
-        if self.status.health <= 0. {
+        if self.unarmed || self.status.health <= 0. {
             return 0;
         }
         if self.elf.sound() != 0 {
@@ -696,7 +699,11 @@ impl Combat {
             Ok(Some(order)) => self.commit_supply(order),
             Ok(None) => {
                 self.ammo = self.settings.tuning.guns.map(|gun| gun.ammo);
-                self.status.ammo = self.ammo[self.status.weapon as usize];
+                self.status.ammo = if self.unarmed {
+                    0
+                } else {
+                    self.ammo[self.status.weapon as usize]
+                };
                 self.sync_hud_ammo();
             }
             Err(e) => eprintln!("Inventory exchange rejected: {e}"),
@@ -840,6 +847,7 @@ impl Combat {
         self.sensor_charges = charges;
         if self.active_loadout != self.queued_loadout
             || self.player_profile != profile
+            || self.unarmed
             || !self.carries(self.status.weapon)
         {
             self.settings.tuning.armour = armour;
@@ -847,18 +855,24 @@ impl Combat {
             self.player_profile = profile;
             self.active_loadout = self.queued_loadout;
             self.pending = None;
-            if !self.carries(self.status.weapon) {
+            if self.unarmed || !self.carries(self.status.weapon) {
                 if self.image.spin > 0. {
                     self.status.events |= SPIN_DOWN;
                 }
-                let first = self.weapons[0];
-                self.status.weapon = first;
                 self.status.cooldown = 0.;
-                self.image = self.settings.graphs[first as usize].start(false);
+                self.unarmed = self.weapons.is_empty();
+                if let Some(&first) = self.weapons.first() {
+                    self.status.weapon = first;
+                    self.image = self.settings.graphs[first as usize].start(false);
+                }
             }
         }
         self.mount_energy_pack();
-        self.status.ammo = self.ammo[self.status.weapon as usize];
+        self.status.ammo = if self.unarmed {
+            0
+        } else {
+            self.ammo[self.status.weapon as usize]
+        };
         self.stock = stock;
         self.inventory_panel = inventory_panel;
         self.exchange_weapon_hud(weapon_events);
@@ -884,6 +898,10 @@ impl Combat {
         if !self.carries(weapon) || self.status.health <= 0. {
             return;
         }
+        if self.unarmed {
+            self.mount_weapon(weapon);
+            return;
+        }
         self.pending = (weapon != self.status.weapon).then_some(weapon);
         self.try_switch();
     }
@@ -897,6 +915,7 @@ impl Combat {
         self.mount_weapon(weapon);
     }
     fn mount_weapon(&mut self, weapon: Weapon) {
+        self.unarmed = false;
         self.pending = None;
         if self.image.spin > 0. {
             self.status.events |= SPIN_DOWN
@@ -1104,7 +1123,7 @@ impl Combat {
     }
     fn fire(&mut self, world: &World, dt: f32, eye: V, velocity: V, aim: V) {
         let trigger = std::mem::take(&mut self.trigger);
-        if self.status.health <= 0. {
+        if self.unarmed || self.status.health <= 0. {
             return;
         }
         let weapon = self.status.weapon;
@@ -2477,6 +2496,27 @@ mod tests {
         assert_eq!(combat.status.ammo, 0);
     }
 
+    #[test]
+    fn empty_slot_cannot_fire_and_can_remount_the_previous_image() {
+        let mut c = Combat::default();
+        let w = c.status.weapon;
+        let ammo = c.ammo;
+        c.weapons.clear();
+        c.unarmed = true;
+        c.sync_weapon_hud(true);
+        c.input(true);
+        c.tick(DT, &World::empty(), UP, &mut V::default(), UP);
+        assert_eq!(c.ammo, ammo);
+        assert_eq!(c.status.events, 0);
+        assert!(c.hud_weapon.is_none());
+        c.select(w);
+        assert!(c.unarmed);
+        c.weapons.push(w);
+        c.select(w);
+        c.sync_weapon_hud(true);
+        assert_eq!(c.hud_weapon, Some(w));
+        assert!(!c.unarmed);
+    }
     #[test]
     fn switch_waits_for_reload_and_preserves_rounds_and_flying_shots() {
         check_switch(Combat::default());

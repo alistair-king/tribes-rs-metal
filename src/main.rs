@@ -25,6 +25,7 @@ struct PlayerFrame {
     ammo: u32,
     events: u32,
     weapon: u32,
+    unarmed: u32,
     cycle: f32,
     flash_strength: f32,
     effects: [tribes::combat::Effect; 40],
@@ -465,6 +466,10 @@ unsafe extern "C" fn move_player(
     out.weapon = combat.weapon.model_slot() as u32;
     out.cycle = sim.weapon_cycle();
     out.flash_strength = combat.weapon.muzzle_flash(out.cycle - out.cooldown);
+    out.unarmed = sim.unarmed() as u32;
+    if out.unarmed != 0 {
+        out.flash_strength = 0.;
+    }
     out.repair_motion = sim.repair_motion();
     out.repair = sim.repair_frame().unwrap_or_default();
     if sim.repair_frame().is_some() {

@@ -1514,3 +1514,11 @@ The radius search now reports the actual pilot node and mount to radiusVehicleEx
 The live Training 3 test destroys the occupied fighter, checks the upward ejection, remount timer, cleared seat and a single 0.4 health loss. In-memory changes to the original script change vertical impulse to 225 and crash damage to 0.125. Next remove the final-weapon exception in concussion handling and check the original pickup callbacks.
 
 Formatting, strict Clippy, Objective-C syntax, 195 portable and 98 installer tests, release build and diff check passed. Desktop ejection remains unverified.
+
+## Concussion, empty hands and pickup
+
+Linked named game objects and datablocks in one interpreter scene. Armor::applyConcussion can now run Player::use, ShapeBase::use, Weapon::onUse and the game permission callback before throwing. ShapeBase::decInventory and setInventory update the slot list. Weapon::onInventory calls ItemData::onInventory to unmount the image. The engine validates the resulting list before committing the loose item. There is no minimum weapon count or automatic switch to the first remaining weapon on a throw.
+
+The model index stays valid while the image is absent. Both render paths suppress the gun and muzzle flash. Firing, lock, tone and HUD requests respect the empty slot. The live contact test recovers the disc after the timeout. An in-memory veto in DefaultGame::WeaponOnUse leaves the collected disc in inventory without equipping it. Armor::onUnmount also runs ShapeBase::selectWeaponSlot on a Shrike exit without a saved image. Tested empty, spare disc and targeting laser cases. Desktop appearance and remote control transitions remain unverified.
+
+Formatting, strict Clippy, Objective-C syntax, 196 portable and 98 installer tests, release build and diff check passed. Next link the same slot fallback in station service and power loss.

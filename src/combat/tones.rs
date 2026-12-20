@@ -77,17 +77,19 @@ impl Combat {
             return;
         };
         let t = &mut self.tracking;
-        let stage =
-            if self.status.health <= 0. || self.status.weapon != Weapon::Missile || self.in_station
-            {
-                None
-            } else if t.locked.is_some() {
-                Some(1)
-            } else if t.searching() {
-                Some(0)
-            } else {
-                None
-            };
+        let stage = if self.status.health <= 0.
+            || self.unarmed
+            || self.status.weapon != Weapon::Missile
+            || self.in_station
+        {
+            None
+        } else if t.locked.is_some() {
+            Some(1)
+        } else if t.searching() {
+            Some(0)
+        } else {
+            None
+        };
         if let Err(e) = t.audio.update(r, stage) {
             t.audio = Audio::default();
             if !self.callback_error {

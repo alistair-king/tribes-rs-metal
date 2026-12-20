@@ -1234,7 +1234,7 @@ typedef struct {
                 // Skip the six marker vertices and the practice target's weapon.
                 [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:bodyCounts[k]];
                 unsigned slot=player.weapon;
-                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6+armourCounts[k]+weaponStarts[slot]
+                if (!player.unarmed) [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6+armourCounts[k]+weaponStarts[slot]
                        vertexCount:weaponStarts[slot+1]-weaponStarts[slot]];
                 const LoadoutInfo *kit=&menu.items[player.activeLoadout];
                 const uint32_t *pack=packModel[player.wornPack];
@@ -1492,7 +1492,7 @@ typedef struct {
         [enc setVertexBytes:effects length:count*sizeof(effects[0]) atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count];
     }
-    if (underwater || player.health<=0 || player.remote || player.pilot) return;
+    if (underwater || player.health<=0 || player.remote || player.pilot || player.unarmed) return;
     unsigned slot=player.weapon;
     simd_float4 gun = {player.cooldown,player.ammo,player.grounded ? player.speed : 0,
                        fmax(0,1-4*(CACurrentMediaTime()-equippedAt))};

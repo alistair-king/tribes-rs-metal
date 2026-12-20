@@ -707,6 +707,9 @@ impl Simulation {
     pub fn state_sound(&self) -> u32 {
         self.combat.state_sound()
     }
+    pub fn unarmed(&self) -> bool {
+        self.combat.unarmed && !self.repair.equipped()
+    }
     pub fn weapon_cycle(&self) -> f32 {
         self.combat.settings.graphs[self.combat.status.weapon as usize].cycle
     }

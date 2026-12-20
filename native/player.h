@@ -23,7 +23,7 @@ typedef struct {
     int grounded, jetting;
     float pitch, health, cooldown, respawn;
     unsigned ammo, events;
-    unsigned weapon;
+    unsigned weapon, unarmed;
     float cycle, flashStrength, effects[40][8];
     const float *fragments;
     size_t fragmentCount;

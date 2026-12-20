@@ -70,7 +70,8 @@ impl Combat {
             };
             self.tracking.heat[i] = (self.tracking.heat[i] + rate * dt).clamp(0., 1.);
         }
-        if self.status.weapon != Weapon::Missile
+        if self.unarmed
+            || self.status.weapon != Weapon::Missile
             || self.status.health <= 0.
             || self.water.submerged(eye)
             || self.in_station

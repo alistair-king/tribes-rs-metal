@@ -754,6 +754,10 @@ pub(crate) fn check_concussion(s: crate::settings::Settings, loss: bool) {
         assert!(c.grenades.loose[0].1.velocity.2 > 0.);
         c.grenades.loose.clear();
         c.select(lost);
+        assert!(c.unarmed);
+        assert!(c.hud_weapon.is_none());
+        c.select(c.weapons[0]);
+        assert!(!c.unarmed);
         assert_ne!(c.status.weapon, lost);
         c.resupply();
         assert!(c.carries(lost));
@@ -783,6 +787,27 @@ pub(crate) fn check_concussion(s: crate::settings::Settings, loss: bool) {
     c.concuss(None, 0., 1., false).unwrap();
     assert_eq!(c.carries(Weapon::Lance), !loss);
     assert_eq!(c.grenades.loose.len(), usize::from(loss));
+    c.weapons = vec![Weapon::Lance];
+    c.mount_weapon(Weapon::Lance);
+    c.grenades.loose.clear();
+    c.seed = 1;
+    c.concuss(None, 0., 1., false).unwrap();
+    assert_eq!(c.unarmed, loss);
+    assert_eq!(c.weapons.is_empty(), loss);
+    assert_eq!(c.grenades.loose.len(), usize::from(loss));
+    if loss {
+        assert_eq!(c.hud_weapon, None);
+        assert_eq!(c.state_sound(), 0);
+        c.input(true);
+        c.fire(&w, 0.008, UP, V::default(), UP);
+        assert_eq!(c.status.events, 0);
+        assert!(!c.trigger);
+        c.seed = 1;
+        c.concuss(None, 0., 1., false).unwrap();
+        assert_eq!(c.grenades.loose.len(), 1);
+        c.resupply();
+        assert!(!c.unarmed && c.carries(c.status.weapon));
+    }
 }
 
 #[test]

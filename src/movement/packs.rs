@@ -727,6 +727,7 @@ impl Simulation {
             let contact = Contact {
                 feet: self.pos,
                 profile: c.player_profile,
+                occupied: !c.unarmed,
                 mounted: self.stations.occupied() || self.cockpit.mounted.is_some(),
                 ..Default::default()
             };
@@ -748,6 +749,9 @@ impl Simulation {
                 }
             }
             c.weapons = pickup.order;
+            if pickup.equip {
+                c.select(p.kind);
+            }
             c.exchange_weapon_hud(None);
             self.picked_up_pack |= pickup.sound;
             false
@@ -957,6 +961,40 @@ mod tests {
         );
         assert!(sim.picked_up_pack);
         assert!(!sim.take_hud_notice().0.is_empty());
+        sim.combat.weapons.clear();
+        sim.combat.unarmed = true;
+        sim.sync_weapon_hud();
+        assert_eq!(sim.reticle(), None);
+        let launch = sim
+            .combat
+            .settings
+            .toss
+            .as_ref()
+            .unwrap()
+            .weapons
+            .as_ref()
+            .unwrap()
+            .launch(
+                Weapon::Disc,
+                crate::settings::pack_transfer::ThrowInput {
+                    feet: sim.pos,
+                    size: V(1., 1., 2.),
+                    aim: V(0., 1., 0.),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        sim.combat.grenades.loose.push((Weapon::Disc, launch));
+        sim.step_loose_weapons();
+        sim.loose[0].resting = true;
+        sim.loose[0].age = 0.51;
+        sim.step_loose_weapons();
+        sim.sync_weapon_hud();
+        assert!(sim.loose.is_empty());
+        assert!(!sim.unarmed());
+        assert_eq!(sim.combat.weapons, [Weapon::Disc]);
+        assert_eq!(sim.combat.status.weapon, Weapon::Disc);
+        assert!(sim.reticle().is_some());
     }
 
     #[test]

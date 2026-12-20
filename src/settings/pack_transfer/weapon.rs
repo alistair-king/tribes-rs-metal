@@ -25,6 +25,7 @@ pub(crate) struct Launch {
     pub seed: u32,
 }
 pub(crate) struct Collected {
+    pub equip: bool,
     pub order: Vec<Weapon>,
     pub sound: bool,
     pub messages: Vec<Vec<Val>>,
@@ -65,12 +66,13 @@ impl Scripts {
         let blocks = Weapon::ALL.map(|w| (DATA + w as u32, w.item()));
         Ok(Self {
             throw: Program::scene(defs, "ShapeBase::throwItem", &blocks, &classes)?,
-            collision: Program::scene_deferred(
+            collision: Program::named_scene(
                 defs,
                 "ItemData::onCollision",
                 &blocks,
                 &classes,
-                &[".oninventory", ".use"],
+                &[("Game", GAME, "DefaultGame")],
+                &[".oninventory"],
             )?,
             physics: physics.try_into().unwrap(),
             names: names.try_into().unwrap(),
@@ -145,6 +147,7 @@ impl Scripts {
             &format!("max[{item}]"),
             Num(self.limits[contact.profile][w as usize]),
         );
+        f.put(DATA + w as u32, "image", Object(IMAGE));
         f.put(DATA + w as u32, "className", Text("Weapon".into()));
         f.put(
             DATA + w as u32,
@@ -158,7 +161,7 @@ impl Scripts {
             },
             contact,
             slot: self.slot,
-            equipped: true,
+
             weapon: Some(w),
             data: DATA + w as u32,
             ..Default::default()
@@ -191,6 +194,7 @@ impl Scripts {
             order.push(weapon);
         }
         Ok(Some(Collected {
+            equip: host.equipped,
             order,
             sound: host.play_sound,
             messages: host.messages,
@@ -215,6 +219,11 @@ fn loose_weapons_run_item_callbacks() {
     assert_eq!(shot.position, V(0., 0., 1.));
     assert_eq!(shot.velocity, V(0., 20., 8.));
     assert!(shot.timeout && shot.sound && shot.life > shot.fade);
+    let first = rules
+        .pickup(Weapon::Disc, &[], Contact::default())
+        .unwrap()
+        .unwrap();
+    assert!(first.equip);
     let full = [
         Weapon::Chain,
         Weapon::Grenade,
@@ -227,9 +236,17 @@ fn loose_weapons_run_item_callbacks() {
         .is_none());
     let carried = [Weapon::Chain, Weapon::Targeter];
     let result = rules
-        .pickup(Weapon::Disc, &carried, Contact::default())
+        .pickup(
+            Weapon::Disc,
+            &carried,
+            Contact {
+                occupied: true,
+                ..Default::default()
+            },
+        )
         .unwrap()
         .unwrap();
+    assert!(!result.equip);
     assert!(result.sound && !result.messages.is_empty());
     assert_eq!(
         result.order,

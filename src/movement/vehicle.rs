@@ -195,6 +195,8 @@ impl Simulation {
                 feet: self.pos,
                 profile: self.combat.player_profile,
                 weapon: self.combat.status.weapon,
+                unarmed: self.combat.unarmed,
+                first: self.combat.weapons.first().copied(),
                 pack_on: self.combat.pack_trigger(),
                 large: self.worn_pack().is_some_and(|k| {
                     self.combat

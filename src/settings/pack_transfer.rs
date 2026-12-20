@@ -16,6 +16,7 @@ pub(crate) struct Stock {
     pub mine: Option<String>,
 }
 const PLAYER: u32 = 1;
+const GAME: u32 = 4;
 const ARMOUR: u32 = 3;
 // Contiguous IDs correspond to ITEMS, starting with AmmoPack.
 const PACK: u32 = 32;
@@ -121,6 +122,12 @@ impl Native for Inventory<'_> {
         Ok(Val::Object(DROP))
     }
     fn named_receiver(&self, name: &str) -> Option<u32> {
+        if self
+            .weapon
+            .is_some_and(|w| name.eq_ignore_ascii_case(w.item()))
+        {
+            return Some(self.data);
+        }
         self.resources
             .iter()
             .position(|r| r.eq_ignore_ascii_case(name))
@@ -128,6 +135,7 @@ impl Native for Inventory<'_> {
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
         match key {
+            "beacon" | "grenade" => Ok(Val::Text(key.into())),
             "ammopack" => Ok(Val::Object(PACK)),
             "$testcheats" => Ok(Val::Num(0.)),
             "mine" | "armor" | "itemthrowsound" | "pack" | "weapon" | "itempickupsound" => {
@@ -143,6 +151,8 @@ impl Native for Inventory<'_> {
         match (obj, key) {
             (Val::Object(id), "notimeout") if *id == self.data => Ok(Val::Num(0.)),
             (Val::Text(_), "classname") => Ok(Val::Text("Ammo".into())),
+            (Val::Object(PLAYER), "station") => Ok(Val::Empty),
+            (Val::Object(PLAYER), k) if k.starts_with("weaponslot[") => Ok(Val::Empty),
             (Val::Object(PLAYER | DROP), k) if k.starts_with("inv[") => Ok(Val::Num(0.)),
             (Val::Object(ARMOUR | PACK), k) if k.starts_with("max[") => Ok(Val::Num(0.)),
             _ => Err(format!("unknown ammo field {obj:?}.{key}")),

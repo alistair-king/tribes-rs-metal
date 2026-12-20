@@ -712,12 +712,45 @@ mod tests {
                                 large,
                                 in_station,
                                 occupied,
+                                unarmed: false,
+                                first: Some(Weapon::Chain),
                                 weapon: Weapon::Chain,
                                 pack_on: false,
                             },
                         )
                         .unwrap()
                 };
+                for (first, expected) in [
+                    (None, None),
+                    (Some(Weapon::Disc), Some(Weapon::Disc)),
+                    (Some(Weapon::Targeter), None),
+                ] {
+                    let empty = pilot
+                        .enter(
+                            &v.instance,
+                            shape,
+                            Contact {
+                                feet: seat,
+                                unarmed: true,
+                                first,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    assert!(empty.control);
+                    let exit = pilot
+                        .exit(
+                            &v.instance,
+                            shape,
+                            &empty,
+                            &world,
+                            settings.tuning.armour.mass,
+                            false,
+                        )
+                        .unwrap();
+                    assert!(exit.released);
+                    assert_eq!(exit.restored, expected);
+                }
                 for profile in [0, 1] {
                     let entry = enter(profile, false, false, false, seat);
                     assert!(entry.control);

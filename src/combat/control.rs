@@ -87,6 +87,7 @@ struct Host<'a> {
     id: u32,
     active: bool,
     alive: bool,
+    unarmed: bool,
     server: Option<Vec<Val>>,
     client: Vec<Vec<Val>>,
     control: Option<u32>,
@@ -179,7 +180,9 @@ impl Native for Host<'_> {
             }
             (None, "cancel", [Num(1.)]) => {}
             (Some(ACTION), "delete", []) => self.map = false,
-            (Some(PLAYER), "getmountedimage", [Num(0.)]) => return Ok(Object(IMAGE)),
+            (Some(PLAYER), "getmountedimage", [Num(0.)]) => {
+                return Ok(if self.unarmed { Empty } else { Object(IMAGE) })
+            }
             (Some(CLIENT), "setweaponshudactive", [item]) => self.restore = Some(item.clone()),
             _ => {
                 return Err(format!(
@@ -205,6 +208,7 @@ impl Combat {
             id: index.map_or(0, |i| i as u32 + 1),
             active: index == self.remote.index,
             alive: self.status.health > 0.,
+            unarmed: self.unarmed,
             server: None,
             client: vec![],
             control: None,

@@ -37,6 +37,8 @@ pub(crate) struct Contact {
     pub feet: V,
     pub profile: usize,
     pub weapon: crate::combat::Weapon,
+    pub unarmed: bool,
+    pub first: Option<Weapon>,
     pub large: bool,
     pub pack_on: bool,
     pub in_station: bool,
@@ -141,7 +143,20 @@ impl Pilot {
             contact: link("Armor::onCollision")?,
             mount: link("Armor::onMount")?,
             leave: link("Armor::doDismount")?,
-            unmount: link("Armor::onUnmount")?,
+            unmount: Program::objects_with_deferred(
+                defs,
+                "Armor::onUnmount",
+                &[
+                    ("", DATA, "ScoutFlyer VehicleData"),
+                    ("", PLAYER, "ShapeBase"),
+                ],
+                &[
+                    ".use",
+                    "findaiemptyseat",
+                    "stoprepairing",
+                    "resetobservefollow",
+                ],
+            )?,
             remount: link("Player::setMountVehicle")?,
             reset_notice: link("Player::resetSitMessage")?,
             sounds: ["MountVehicleSound", "UnmountVehicleSound"]
@@ -182,7 +197,20 @@ impl Pilot {
             },
         };
         fields.put(PLAYER, "client", Object(CLIENT));
-        fields.put(PLAYER, &format!("inv[{}]", input.weapon.item()), Num(1.));
+        // Armor::onUnmount requests slot zero if the previous image is missing.
+        fields.put(
+            PLAYER,
+            "weaponSlotCount",
+            Num(input.first.is_some() as u8 as f32),
+        );
+        fields.put(
+            PLAYER,
+            "weaponSlot[0]",
+            input.first.map_or(Empty, |w| Text(w.item().into())),
+        );
+        if !input.unarmed {
+            fields.put(PLAYER, &format!("inv[{}]", input.weapon.item()), Num(1.));
+        }
         fields.put(PLAYER, "vehicleTurret", Empty);
         fields.put(vehicle, "shield", Empty);
         fields.put(vehicle, "team", Num(1.));
@@ -323,6 +351,7 @@ impl Native for Host<'_> {
     }
     fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
         match (obj, key) {
+            (Object(PLAYER), k) if k.starts_with("inv[") => Ok(Num(0.)),
             (Empty, "lastpilot") | (Object(PARAM), "item") => Ok(Empty),
             (Object(WEAPON), "item") => Ok(Text(self.input.weapon.item().into())),
             _ => Err(format!("unknown pilot field {obj:?}.{key}")),
@@ -403,11 +432,15 @@ impl Native for Host<'_> {
                 return Ok(Object(PACK))
             }
             (Some(PLAYER), "getmountedimage", [Num(0.)]) => {
-                return Ok(if self.result.released && self.result.restored.is_none() {
-                    Num(0.)
-                } else {
-                    Object(WEAPON)
-                })
+                return Ok(
+                    if self.input.unarmed
+                        || (self.result.released && self.result.restored.is_none())
+                    {
+                        Num(0.)
+                    } else {
+                        Object(WEAPON)
+                    },
+                )
             }
             (Some(PLAYER), "schedule", [Num(ms), Text(method)])
                 if method.eq_ignore_ascii_case("resetSitMessage") =>
