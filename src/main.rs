@@ -698,8 +698,9 @@ fn main() -> io::Result<()> {
         "{} streams, {} archives, {} entries",
         inv.streams, inv.archives, inv.entries
     );
-    if let (Some(map), Some(settings)) = (map, settings) {
+    if let (Some(map), Some(mut settings)) = (map, settings) {
         let t = inv.terrain(map)?;
+        t.configure_player(&mut settings);
         let mut sky = inv.sky(map)?;
         if preview == Some("--lava") {
             sky.liquid_type = tribes::LiquidType::Lava;

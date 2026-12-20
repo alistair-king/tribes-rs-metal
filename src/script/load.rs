@@ -524,6 +524,7 @@ impl Definitions {
                                 target.as_str(),
                                 "scripts/tr2physics.cs" | "scripts/tr2items.cs"
                             ))
+                        || (path == "scripts/tr2physics.cs" && super::tr2::armour_module(&target))
                         || (path == "scripts/tr2items.cs" && super::tr2::item_module(&target))
                     {
                         self.visit(&target, files)?;

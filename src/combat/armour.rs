@@ -315,6 +315,7 @@ impl Combat {
             hit,
             self.time_ms,
         );
+        frame.maximum = self.settings.tuning.armour.health;
         frame.energy = self.energy;
         frame.flash = self.damage_flash;
         frame.cloaked = self.cloak == Some(0);

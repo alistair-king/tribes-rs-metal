@@ -37,7 +37,7 @@ pub(super) struct Scene {
     objects: BTreeMap<u32, (String, V)>,
     masks: BTreeMap<(String, u8), i32>,
     colors: Vec<(u8, i32, String)>,
-    gravity: Option<f32>,
+    pub gravity: Option<f32>,
     pending: Vec<(String, Vec<Val>)>,
     pub updates: crate::script::events::Events,
 }

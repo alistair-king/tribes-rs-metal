@@ -549,7 +549,52 @@ pub(crate) struct Armour {
     pub impact: f32,
     pub damage_scale: f32,
 }
+pub(crate) fn armour_assets(defs: &Definitions, name: &str) -> Result<[String; 12], String> {
+    let Value::Text(dts) = defs.survey.field(name, "shapeFile")? else {
+        return Err(format!("missing {name} shape"));
+    };
+    let mut constructors=defs.survey.blocks.values().flatten().filter(|b|b.class.eq_ignore_ascii_case("TSShapeConstructor") &&
+                matches!(b.fields.get("baseshape"),Some(Value::Text(path)) if path.eq_ignore_ascii_case(dts)));
+    let constructor = constructors
+        .next()
+        .ok_or_else(|| format!("missing constructor for {dts}"))?;
+    if constructors.next().is_some() {
+        return Err(format!("ambiguous constructor for {dts}"));
+    }
+    let sequence_path = |label: &str| {
+        constructor
+            .fields
+            .iter()
+            .find_map(|(key, value)| {
+                let Value::Text(spec) = value else {
+                    return None;
+                };
+                let (path, sequence) = spec.split_once(' ')?;
+                (key.starts_with("sequence") && sequence.eq_ignore_ascii_case(label))
+                    .then(|| path.to_ascii_lowercase())
+            })
+            .ok_or_else(|| format!("missing {label} clip for {dts}"))
+    };
+    Ok([
+        dts.to_ascii_lowercase(),
+        sequence_path("root")?,
+        sequence_path("run")?,
+        sequence_path("side")?,
+        sequence_path("back")?,
+        sequence_path("look")?,
+        sequence_path("ski")?,
+        sequence_path("jump")?,
+        sequence_path("standjump")?,
+        sequence_path("jet")?,
+        sequence_path("fall")?,
+        sequence_path("land")?,
+    ])
+}
 impl Armour {
+    pub(crate) fn from_script(defs: &Definitions, name: &str) -> Result<Self, String> {
+        Self::read(&Data(defs, name))
+    }
+
     fn read(a: &Data) -> Result<Self, String> {
         let mass = a.number("mass", 1., 10000.)?;
         let acceleration = |key| Ok::<_, String>((a.number(key, 0., 1e6)? / mass) as f32);
@@ -2153,47 +2198,7 @@ impl Settings {
             disc: d.blast()?,
             grenade: g.blast()?,
         };
-        let assets = |name: &str| -> Result<[String; 12], String> {
-            let Value::Text(dts) = defs.survey.field(name, "shapeFile")? else {
-                return Err(format!("missing {name} shape"));
-            };
-            let mut constructors=defs.survey.blocks.values().flatten().filter(|b|b.class.eq_ignore_ascii_case("TSShapeConstructor") &&
-                matches!(b.fields.get("baseshape"),Some(Value::Text(path)) if path.eq_ignore_ascii_case(dts)));
-            let constructor = constructors
-                .next()
-                .ok_or_else(|| format!("missing constructor for {dts}"))?;
-            if constructors.next().is_some() {
-                return Err(format!("ambiguous constructor for {dts}"));
-            }
-            let sequence_path = |label: &str| {
-                constructor
-                    .fields
-                    .iter()
-                    .find_map(|(key, value)| {
-                        let Value::Text(spec) = value else {
-                            return None;
-                        };
-                        let (path, sequence) = spec.split_once(' ')?;
-                        (key.starts_with("sequence") && sequence.eq_ignore_ascii_case(label))
-                            .then(|| path.to_ascii_lowercase())
-                    })
-                    .ok_or_else(|| format!("missing {label} clip for {dts}"))
-            };
-            Ok([
-                dts.to_ascii_lowercase(),
-                sequence_path("root")?,
-                sequence_path("run")?,
-                sequence_path("side")?,
-                sequence_path("back")?,
-                sequence_path("look")?,
-                sequence_path("ski")?,
-                sequence_path("jump")?,
-                sequence_path("standjump")?,
-                sequence_path("jet")?,
-                sequence_path("fall")?,
-                sequence_path("land")?,
-            ])
-        };
+        let assets = |name: &str| armour_assets(defs, name);
         let seeker = Seeker::read(
             &launcher,
             &missile,

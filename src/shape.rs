@@ -1,4 +1,4 @@
-// First-detail rigid geometry for DTS 19/21/22/23 shapes.
+// First-detail rigid geometry for DTS 19/21/22/23/24 shapes.
 pub(crate) mod armour;
 mod damage;
 pub(crate) mod deploy;
@@ -337,6 +337,10 @@ fn materials(tail: &[u8], version: usize) -> io::Result<Vec<String>> {
             let Ok(name) = std::str::from_utf8(bytes) else {
                 break;
             };
+            if version == 24 && !name.is_empty() && !name.contains(['\\', '/']) {
+                names.push(format!("skins/{}", name.to_ascii_lowercase()));
+                continue;
+            }
             if !name.contains('\\') {
                 break;
             }
@@ -482,7 +486,7 @@ impl Model {
         let wreck = variant == Variant::GeneratorWreck;
         let mut src = Stream(bytes);
         let version = src.u32()? & 255;
-        if !matches!(version, 19 | 21 | 22 | 23) {
+        if !matches!(version, 19 | 21..=24) {
             return Err(invalid("unsupported DTS version"));
         }
         let total = src.u32()?;
@@ -516,6 +520,8 @@ impl Model {
                 .ok_or_else(|| invalid("bad DTS key count"))?;
             (count, count)
         };
+        // Version 24 separates ground animation keys from node transforms.
+        let ground = if version >= 24 { w.u32()? } else { 0 };
         let states = w.u32()?;
         let decal_states = w.u32()?;
         let triggers = w.u32()?;
@@ -524,7 +530,7 @@ impl Model {
         if states < objects || meshes > 4096 {
             return Err(invalid("bad DTS counts"));
         }
-        w.skip(if version == 23 { 16 } else { 17 })?; // skin/name counts, detail limits, bounds and guards
+        w.skip(if version >= 23 { 16 } else { 17 })?; // skin/name counts, detail limits, bounds and guards
         let mut nodes = Vec::new();
         h.take(16)?;
         for i in 0..n {
@@ -594,6 +600,9 @@ impl Model {
         };
         let translation_keys = Stream(w.0).take(12 * translations)?;
         w.skip(3 * translations + 1 + usize::from(version >= 22))?;
+        if version >= 24 {
+            w.skip(ground * 3 + 1)?;
+        }
         let power =
             if !wreck && version == 22 && names.first().is_some_and(|n| n == "skins/generator") {
                 Some(power::Power::read(
@@ -710,6 +719,9 @@ impl Model {
         w.skip(3 * (states - objects) + decal_states + triggers * 3 + details * 7 + 4)?;
         let h_keys = h.take(8 * rotations)?;
         h.take(if version >= 22 { 12 } else { 10 })?;
+        if version >= 24 {
+            h.take(ground * 8 + 2)?;
+        }
         let mut model = Self {
             deployment: if variant == Variant::Deployment {
                 Some(deploy::Clip::read(

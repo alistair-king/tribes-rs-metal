@@ -1,4 +1,4 @@
-//! Torque rigid player parts with external version 22 locomotion and additive look tracks.
+//! Torque rigid player parts with external version 22–24 locomotion and additive look tracks.
 use super::{invalid, io, rotate, Inventory, Model, Node, Stream, V};
 
 pub struct Armour {
@@ -53,8 +53,8 @@ pub(super) fn bone_names<'a>(
     marker: &[u8],
 ) -> io::Result<Vec<&'a str>> {
     let mut header = Stream(bytes);
-    if !matches!(header.u32()? & 255, 21..=23) {
-        return Err(invalid("expected DTS 21–23 node names"));
+    if !matches!(header.u32()? & 255, 21..=24) {
+        return Err(invalid("expected DTS 21–24 node names"));
     }
     let total = header.u32()?;
     header.skip(1)?;
@@ -542,7 +542,8 @@ fn poses(
     base: Option<&[Node]>,
 ) -> io::Result<(Clip, Vec<Node>)> {
     let mut s = Stream(bytes);
-    if s.u32()? != 22 {
+    let version = s.u32()?;
+    if !(22..=24).contains(&version) {
         return Err(invalid("unsupported DSQ version"));
     }
     let count = s.u32()?;
@@ -575,6 +576,29 @@ fn poses(
     }
     // Light armour Fall has no ground channel.
     let ground = s.u32()?;
+    // TR2 light root contains two empty object sequences and no bone
+    // animation. Its enlarged bind pose is the only authored idle pose.
+    if version == 24 && track == Track::Root && (nr, nt, ground) == (0, 0, 0) {
+        if s.u32()? != 0 || s.u32()? != 2 {
+            return Err(invalid("invalid idle sequence count"));
+        }
+        let mut duration = 0.;
+        for label in ["Jetflare", "Damage"] {
+            let len = s.u32()?;
+            if s.take(len)? != label.as_bytes() || s.u32()? != 0 || s.u32()? == 0 {
+                return Err(invalid("invalid idle sequence"));
+            }
+            [duration] = s.floats()?;
+            s.skip(11)?;
+            if s.take(64)? != [0; 64] {
+                return Err(invalid("unexpected idle animation channels"));
+            }
+        }
+        if s.u32()? != 0 || !s.0.is_empty() || !(0.01..=60.).contains(&duration) {
+            return Err(invalid("invalid idle track"));
+        }
+        return bake_pose(nodes.repeat(2), nodes.len(), duration, 0.);
+    }
     let [dx, dy, _] = match ground {
         0 if track == Track::Fall => [0.; 3],
         1 => {
@@ -609,7 +633,7 @@ fn poses(
     if !(actual.eq_ignore_ascii_case(label) || lateral && actual.eq_ignore_ascii_case(b"Back")) {
         return Err(invalid("unexpected armour DSQ sequence"));
     }
-    if moving && !(0.1..=10.).contains(&stride) {
+    if moving && !(0.1..=12.).contains(&stride) {
         return Err(invalid("invalid ground travel"));
     }
     let flags = s.u32()?;
@@ -689,9 +713,17 @@ fn poses(
             }
         }
     }
-    let first = local[..nodes.len()].to_vec();
+    bake_pose(local, nodes.len(), duration, stride)
+}
+fn bake_pose(
+    mut local: Vec<Node>,
+    count: usize,
+    duration: f32,
+    stride: f32,
+) -> io::Result<(Clip, Vec<Node>)> {
+    let first = local[..count].to_vec();
     let mut result = Vec::with_capacity(local.len());
-    for frame in local.chunks_exact_mut(nodes.len()) {
+    for frame in local.chunks_exact_mut(count) {
         for i in 0..frame.len() {
             let mut bone = frame[i];
             bone.q = normalized(bone.q)?;
@@ -723,7 +755,7 @@ impl Inventory {
             let [model, clip, run, side, back, look, ski, jump, stand_jump, jet, fall, land] =
                 assets;
             let bytes = self.asset(&format!("shapes/{model}"))?;
-            let m = Model::decode(bytes, true)?;
+            let m = Model::decode(bytes, true).map_err(|e| invalid(&format!("{model}: {e}")))?;
             let rig = &m.nodes;
             let names = bone_names(bytes, rig, b"Bip01 Pelvis\0")?;
             let mount = names
@@ -741,6 +773,7 @@ impl Inventory {
                     track,
                     base,
                 )
+                .map_err(|e| invalid(&format!("{path}: {e}")))
             };
             let (root, first) = read(clip, Track::Root, None)?;
             let (forward, _) = read(run, Track::Forward, None)?;

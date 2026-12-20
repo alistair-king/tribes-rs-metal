@@ -338,12 +338,14 @@ impl Inventory {
             landmarks.push([x, y, z, 4.]);
         }
         // Map-specific overlooks also give P a dry surface for placement.
+        let mut tr2 = None;
         let mut fixtures = Vec::new();
         let (start_eye, start_yaw) = match file.as_str() {
             _ if script::tr2::is_mission(mission) => {
                 let preview =
                     script::tr2::preview(&self.resources, mission).map_err(|e| invalid(&e))?;
                 fixtures = preview.fixtures;
+                tr2 = Some(preview.live);
                 // The home item is non-colliding, so append it after simulation setup.
                 shapes.push(preview.flag);
                 (preview.eye, preview.yaw)
@@ -377,12 +379,21 @@ impl Inventory {
             instances,
             shapes,
             fixtures,
+            tr2,
             holes,
         })
     }
 }
 
+impl Terrain {
+    pub fn configure_player(&self, settings: &mut settings::Settings) {
+        if let Some(live) = &self.tr2 {
+            settings.armour_assets = live.assets.clone();
+        }
+    }
+}
 pub struct Terrain {
+    pub(crate) tr2: Option<script::tr2::Live>,
     pub(crate) vehicles: Vec<shape::VehicleSpawn>,
     pub(crate) rain: Option<environment::rain::MissionRain>,
     emitters: Vec<environment::emitter::Emitter>,

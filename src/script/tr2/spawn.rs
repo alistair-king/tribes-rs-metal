@@ -426,6 +426,97 @@ fn issue_role(
     .run(host, fields, &[Object(GAME), Object(CLIENT)])?;
     Ok(())
 }
+use crate::settings::Armour;
+use std::sync::Arc;
+#[derive(Clone)]
+pub(crate) struct Live {
+    pub assets: Arc<[[String; 12]; 3]>,
+    initial: Arc<(Inventory, Fields)>,
+    current: Option<(Inventory, Fields)>,
+    updates: Arc<Updates>,
+    profiles: Arc<BTreeMap<String, (usize, Armour)>>,
+    elapsed: u32,
+    gravity: f32,
+}
+impl Live {
+    pub(super) fn new(defs: &Definitions, host: Inventory, fields: Fields) -> Result<Self, String> {
+        let names = [
+            "TR2LightMaleHumanArmor",
+            "TR2MediumMaleHumanArmor",
+            "TR2HeavyMaleHumanArmor",
+        ];
+        let mut profiles = BTreeMap::new();
+        for (i, name) in names.iter().enumerate() {
+            profiles.insert(
+                name.to_ascii_lowercase(),
+                (i, Armour::from_script(defs, name)?),
+            );
+        }
+        let [light, medium, heavy] = names.map(|n| crate::settings::armour_assets(defs, n));
+        let gravity = host
+            .scene
+            .as_ref()
+            .and_then(|s| s.gravity)
+            .ok_or("missing TR2 gravity")?;
+        Ok(Self {
+            assets: Arc::new([light?, medium?, heavy?]),
+            profiles: Arc::new(profiles),
+            updates: Arc::new(Updates::read(defs)?),
+            initial: Arc::new((host, fields)),
+            current: None,
+            elapsed: 0,
+            gravity,
+        })
+    }
+    // A zero interval starts a new offline life. Between script deadlines,
+    // the native simulation owns position, damage and jet energy.
+    pub(crate) fn tick(
+        &mut self,
+        c: &mut crate::combat::Combat,
+        pos: V,
+        ms: u32,
+    ) -> Result<(), String> {
+        let first = ms == 0 || self.current.is_none();
+        if first {
+            self.current = Some((*self.initial).clone());
+            self.elapsed = 0;
+        }
+        let (h, f) = self.current.as_mut().unwrap();
+        self.elapsed = self.elapsed.checked_add(ms).ok_or("match clock overflow")?;
+        if self.elapsed
+            < h.scene
+                .as_ref()
+                .and_then(|s| s.updates.remaining())
+                .ok_or("missing match update")?
+        {
+            return Ok(());
+        }
+        if !first {
+            h.damage = (c.settings.tuning.armour.health - c.status.health).max(0.);
+            h.energy = c.energy;
+        }
+        let now = h
+            .now
+            .checked_add(self.elapsed)
+            .ok_or("TR2 clock overflow")?;
+        self.updates.advance(h, f, pos, now)?;
+        self.elapsed = 0;
+        h.hud.clear();
+        let &(profile, armour) = self
+            .profiles
+            .get(&h.armour)
+            .ok_or_else(|| format!("unknown role armour {}", h.armour))?;
+        if first || profile != c.player_profile {
+            c.player_profile = profile;
+            c.settings.tuning.armour = armour;
+            c.settings.tuning.gravity = -self.gravity;
+            c.recharge = crate::settings::energy::Recharge::new(armour.recharge);
+            c.status.health = (armour.health - h.damage).clamp(0., armour.health);
+            c.energy = h.energy.clamp(0., armour.capacity);
+        }
+        Ok(())
+    }
+}
 pub(super) struct Updates(Program);
 impl Updates {
     pub fn read(defs: &Definitions) -> Result<Self, String> {

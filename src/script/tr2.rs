@@ -1,6 +1,13 @@
 //! Isolated Team Rabbit 2 callback checks, without changing the active match.
 mod mission;
 mod spawn;
+pub(crate) use spawn::Live;
+pub(super) fn armour_module(name: &str) -> bool {
+    matches!(
+        name,
+        "scripts/tr2light_male.cs" | "scripts/tr2medium_male.cs" | "scripts/tr2heavy_male.cs"
+    )
+}
 use super::Definitions;
 use crate::{
     collision::V,
@@ -17,6 +24,7 @@ pub(super) fn item_module(path: &str) -> bool {
 pub(crate) fn selected(name: &str) -> bool {
     Definitions::selected(name)
         || item_module(name)
+        || armour_module(name)
         || matches!(
             name,
             "scripts/tr2packages.cs"
@@ -55,6 +63,7 @@ pub(crate) struct Preview {
     pub yaw: f32,
     pub fixtures: Vec<crate::Shape>,
     pub flag: crate::Shape,
+    pub live: Live,
 }
 pub(crate) fn preview(
     files: &BTreeMap<String, Vec<u8>>,
@@ -80,6 +89,7 @@ pub(crate) fn preview(
             .as_ref()
             .ok_or("missing mission")?
             .home_flag(&defs, &fields)?,
+        live: Live::new(&defs, host, fields)?,
     })
 }
 fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {

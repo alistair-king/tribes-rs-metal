@@ -93,6 +93,7 @@ pub struct ChaseView {
 }
 
 pub struct Simulation {
+    tr2: Option<crate::script::tr2::Live>,
     deployment_tracks: Vec<(usize, Option<u32>, crate::shape::deploy::Track)>,
     playback: Playback,
     previous_pose: Playback,
@@ -230,6 +231,7 @@ impl Simulation {
     /// Build before appending non-solid foliage to the render mesh.
     pub fn new(terrain: &Terrain, structures: &Mesh, settings: Settings) -> Self {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
+        sim.tr2 = terrain.tr2.clone();
         sim.cockpit.bodies = terrain
             .vehicles
             .iter()
@@ -334,6 +336,7 @@ impl Simulation {
             velocity: V::default(),
             support: None,
             deployment_tracks: Vec::new(),
+            tr2: None,
             playback: Default::default(),
             previous_pose: Default::default(),
             aim_weight: 0.,
@@ -1091,7 +1094,7 @@ impl Simulation {
     }
     pub fn armour_order(&self) -> usize {
         let c = &self.combat;
-        if c.field_order {
+        if c.field_order || self.tr2.is_some() {
             c.settings
                 .loadouts
                 .iter()
@@ -1167,6 +1170,7 @@ impl Simulation {
         self.support = self.world.resolve(&mut self.pos, &mut self.velocity);
         self.last = self.pos;
         self.combat.energy = self.combat.settings.tuning.armour.capacity;
+        self.role_tick(0);
         self.accumulator = 0.;
         self.jump_down = false;
         self.pending_jump = false;
@@ -1397,7 +1401,19 @@ impl Simulation {
             *gain = (*gain - change).max(0.);
         }
     }
+    fn role_tick(&mut self, ms: u32) {
+        if let Some(live) = &mut self.tr2 {
+            if let Err(error) = live.tick(&mut self.combat, self.pos, ms) {
+                eprintln!("TR2 update failed {error}");
+                self.combat.callback_error = true;
+                self.tr2 = None;
+            }
+        }
+    }
     fn step(&mut self, input: Input) {
+        if self.combat.status.health > 0. {
+            self.role_tick((DT * 1000.).round() as u32);
+        }
         if let Some(field) = self
             .combat
             .settings
@@ -1630,6 +1646,54 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn tr2_live_player() {
+        let (inv, mut settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let t = inv.terrain("treasureisland").unwrap();
+        t.configure_player(&mut settings);
+        let rigs = inv.armour(&settings).unwrap();
+        assert!((rigs[2].stride - 11.43275).abs() < 0.001);
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+        let mut sim = Simulation::new(&t, &mesh, settings);
+        sim.set_target_armour(&rigs);
+        assert!(sim.place(t.start_eye));
+        assert!(!sim.combat.callback_error);
+        assert_eq!(sim.combat.settings.tuning.gravity, 43.);
+        assert_eq!(sim.combat.energy, sim.max_energy());
+        let goal = t
+            .fixtures
+            .iter()
+            .filter(|s| s.file == "goal_panel.dts")
+            .map(|s| V(s.position[0], s.position[1], s.position[2]))
+            .min_by(|a, b| {
+                (*a - sim.pos)
+                    .dot(*a - sim.pos)
+                    .total_cmp(&(*b - sim.pos).dot(*b - sim.pos))
+            })
+            .unwrap();
+        sim.pos = goal;
+        sim.role_tick(1000);
+        assert_eq!(sim.combat.player_profile, 2);
+        assert_eq!(sim.max_health(), 6.);
+        assert_eq!(sim.max_energy(), 120.);
+        sim.combat.energy = 60.;
+        sim.combat.status.health = 4.5;
+        sim.pos = goal + V(500., 0., 0.);
+        sim.role_tick(999);
+        assert_eq!(sim.combat.player_profile, 2);
+        sim.role_tick(1);
+        assert_eq!(sim.combat.player_profile, 0);
+        assert_eq!(sim.combat.energy, 30.);
+        assert!((sim.combat.status.health / sim.max_health() - 0.75).abs() < 1e-5);
+        sim.reset();
+        run(&mut sim, 260, Input::default());
+        assert!(!sim.combat.callback_error);
+        assert!(sim.tr2.is_some());
+    }
 
     fn ramp(slope: f32) -> Simulation {
         let mut world = World::empty();
