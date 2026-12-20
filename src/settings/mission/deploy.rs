@@ -67,7 +67,7 @@ impl Start {
                 .iter()
                 .map(|i| (i.file.clone(), i.position))
                 .collect(),
-            target: command.index as u32 + 1,
+            target: crate::settings::vehicle::mission_target(command.index as u32),
             body: command.index as u32 + 3,
             command,
         })

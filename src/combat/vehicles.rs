@@ -82,7 +82,7 @@ impl Combat {
                     .get(&s.file)
                     .filter(|m| m.class == spawn.class)
                     .ok_or_else(|| format!("unknown vehicle {}", s.file))?;
-                let instance = model.opening.spawn(spawn, i as u32 + 1, &mut fields)?;
+                let instance = model.lifecycle.spawn(spawn, i as u32, &mut fields)?;
                 let [x, y, z] = s.position;
                 Ok(Body {
                     smoke: Default::default(),
@@ -309,6 +309,23 @@ impl Combat {
                 body.center = body.center + (r.offset - before);
                 if let Some(e) = body.equipment.as_mut() {
                     e.remove(r);
+                }
+                if r.deleted(None) && !body.instance.removed {
+                    let id = body.instance.object();
+                    let fields = &mut self.tracking.vehicle_fields;
+                    for name in ["station", "turret", "shield", "beacon"] {
+                        if let Some(crate::script::runtime::Val::Object(child)) =
+                            fields.get(id, name).cloned()
+                        {
+                            if r.deleted(Some(child)) {
+                                fields.take_object(child);
+                                fields.put(id, name, crate::script::runtime::Val::Empty);
+                            }
+                        }
+                    }
+                    self.settings.vehicles[&body.model]
+                        .lifecycle
+                        .remove(&mut body.instance, fields)?;
                 }
             } else {
                 let removal = self.destroyed_vehicle(i, world, eye, velocity)?;
@@ -675,6 +692,14 @@ mod tests {
         assert_eq!(c.vehicle_motion(1, Some(station)).2, V::default());
         let (_, _, shift) = c.vehicle_motion(1, None);
         assert!(shift.2 > 1999.);
+        // A purchased vehicle can already occupy a team slot at removal.
+        use crate::script::runtime::Val;
+        let id = c.tracking.vehicles[0].instance.object();
+        let total = "$VehicleTotalCount[2,HAPCFlyer]";
+        let slot = "$VehicleInField[2,HAPCFlyer,1]";
+        c.tracking.vehicle_fields.put(id, "team", Val::Num(2.));
+        c.tracking.vehicle_fields.global(total, Val::Num(2.));
+        c.tracking.vehicle_fields.global(slot, Val::Object(id));
         c.hit_vehicle(0, hit);
         advance(&mut c, 0);
         advance(&mut c, 499);
@@ -690,13 +715,29 @@ mod tests {
             .unwrap()
             .deleted(None));
         assert!(c.vehicle_motion(0, None).1);
+        assert!(c.tracking.vehicles[0].instance.removed);
+        assert_eq!(
+            c.tracking.vehicle_fields.global_value(total),
+            Some(&Val::Num(1.))
+        );
+        assert_eq!(
+            c.tracking.vehicle_fields.global_value(slot),
+            Some(&Val::Num(0.))
+        );
+        assert!(c.tracking.vehicles[0].instance.sensor.is_empty());
         assert!(c.tracking.vehicles[0]
             .intersect(c.tracking.vehicles[0].center, UP)
             .is_none());
         advance(&mut c, 1000);
         assert!(c.vehicle_motion(1, Some(station)).1);
         assert!(c.vehicle_motion(1, None).1);
+        assert!(c.tracking.vehicles[1].instance.removed);
+        assert!(c.tracking.vehicles[1].instance.sensor.is_empty());
         advance(&mut c, 110);
+        assert_eq!(
+            c.tracking.vehicle_fields.global_value(total),
+            Some(&Val::Num(1.))
+        );
         assert!(c.vehicle_smoke().iter().all(|v| v.is_empty()));
         assert!(c.tracking.vehicles[1]
             .removal

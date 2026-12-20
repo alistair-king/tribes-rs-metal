@@ -1420,3 +1420,11 @@ Read the vehicle's ExplosionData, disc_explosion.dts duration, playSpeed, Vehicl
 Alcatraz tests check the clip, spatial voice, 70 large smoke particles and eventual expiry. The viewer loaded the scene through the Metal device check. Desktop visual and audio comparison, debris, secondary fireballs and camera shake remain open. Next execute onRemove and release targets.
 
 Passed formatting, strict Clippy, native syntax, 186 portable and 92 installer tests, release build and diff check.
+
+### Mission vehicle removal and team slots — 20 December 2026
+
+Separated mission object IDs from targeting IDs. The supplied GameBaseData::onRemove reserves the first 32 targets for teams, so the two Alcatraz vehicles now receive targets 32 and 33. The loader accepts literal identifier indices such as $VehicleMax[HAPCFlyer] while leaving dynamic subscripts to runtime evaluation. Loaded the missing parent callback. When scripted deletion comes due, VehicleData::onRemove calls vehicleListRemove and its parent releases the target. Detached child fields and thread state are cleared. This is offline mission allocation, with no server target negotiation.
+
+A portable test covers symbolic array keys. An installer test seeds a team Havoc slot, verifies deletion, target release and a single count decrement even when simulation continues. No marker respawn was added to directly placed vehicles. Next follow the weapon roadmap through ShapeBase::throwItem and pickup callbacks. Vehicle movement, remaining effects and mounting stay open.
+
+Passed formatting, strict Clippy, native syntax, 187 portable and 92 installer tests, release build and diff check.

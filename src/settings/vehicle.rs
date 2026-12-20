@@ -1,4 +1,4 @@
-//! Bind unoccupied mission vehicles before their first physics update.
+//! Bind mission vehicle creation and removal to persistent script fields.
 use super::Data;
 use crate::script::{
     runtime::{Fields, Native, Program, Val},
@@ -7,19 +7,30 @@ use crate::script::{
 use Val::*;
 
 const DATA: u32 = 1;
-const BODY: u32 = 2;
+const BODY: u32 = 3;
+// GameBaseData::onRemove reserves the first 32 targets for teams.
+pub(crate) fn mission_target(index: u32) -> u32 {
+    32 + index
+}
 
 #[derive(Debug)]
-pub(crate) struct Opening {
+pub(crate) struct Lifecycle {
     add: Program,
+    remove: Program,
+    block: String,
     fields: Fields,
     maximum: f32,
 }
 
-impl Opening {
+impl Lifecycle {
     pub(super) fn read(d: Data) -> Result<Self, String> {
         let mut fields = Fields::default();
         let maximum = d.positive("maxEnergy")?;
+        fields.put(
+            DATA,
+            "numMountPoints",
+            Num(d.number("numMountPoints", 0., 64.)? as f32),
+        );
         fields.put(DATA, "maxEnergy", Num(maximum));
         fields.put(
             DATA,
@@ -45,6 +56,8 @@ impl Opening {
             fields.put(DATA, key, v);
         }
         Ok(Self {
+            block: d.1.to_owned(),
+            remove: Program::datablock(d.0, DATA, d.1, "onRemove")?,
             add: Program::datablock(d.0, DATA, d.1, "onAdd")?,
             fields,
             maximum,
@@ -52,7 +65,7 @@ impl Opening {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Instance {
     pub energy: f32,
     pub maximum: f32,
@@ -63,14 +76,16 @@ pub(crate) struct Instance {
     pub name: String,
     pub kind: String,
     pub sensor: String,
+    object: u32,
     target: u32,
+    pub removed: bool,
     registered: bool,
     threads: std::collections::BTreeMap<u32, String>,
     pending: Vec<(u32, u32, String)>,
 }
 impl Instance {
     pub fn object(&self) -> u32 {
-        self.target + BODY
+        self.object
     }
     pub fn advance(&mut self, elapsed: u32) {
         self.pending.retain_mut(|(delay, slot, name)| {
@@ -88,16 +103,37 @@ impl Instance {
     }
 }
 
-impl Opening {
+impl Lifecycle {
+    pub fn remove(&self, instance: &mut Instance, fields: &mut Fields) -> Result<(), String> {
+        if instance.removed {
+            return Ok(());
+        }
+        let mut staged = fields.clone();
+        staged.bind_objects(&self.fields);
+        let id = instance.object;
+        let mut host = Removal {
+            instance: instance.clone(),
+            block: &self.block,
+        };
+        self.remove
+            .run(&mut host, &mut staged, &[Object(DATA), Object(id)])?;
+        staged.take_object(id);
+        host.instance.removed = true;
+        host.instance.pending.clear();
+        host.instance.threads.clear();
+        *fields = staged;
+        *instance = host.instance;
+        Ok(())
+    }
     pub fn spawn(
         &self,
         spawn: &crate::shape::VehicleSpawn,
-        target: u32,
+        index: u32,
         fields: &mut Fields,
     ) -> Result<Instance, String> {
         fields.bind_objects(&self.fields);
-        let object = target + BODY;
-        for key in ["disablemove", "mountable", "deployed", "nametag"] {
+        let object = index + BODY;
+        for key in ["disablemove", "mountable", "deployed", "nametag", "team"] {
             fields.put(
                 object,
                 key,
@@ -105,7 +141,8 @@ impl Opening {
             );
         }
         let mut host = Instance {
-            target,
+            object,
+            target: mission_target(index),
             maximum: self.maximum,
             ..Default::default()
         };
@@ -119,13 +156,13 @@ impl Opening {
 
 impl Native for Instance {
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
-        let object = self.target + BODY;
+        let object = self.object;
         if id.is_some_and(|id| id != object) {
             return Err(format!("unknown vehicle receiver for {name}"));
         }
         match (id, name, args) {
             (None, "createtarget", [Object(obj), tag, _, _, kind, _, _])
-                if *obj == self.target + BODY && !self.registered =>
+                if *obj == self.object && !self.registered =>
             {
                 self.registered = true;
                 self.name = tag.text()?;
@@ -165,6 +202,50 @@ impl Native for Instance {
     }
 }
 
+struct Removal<'a> {
+    instance: Instance,
+    block: &'a str,
+}
+impl Native for Removal<'_> {
+    fn lookup(&self, key: &str) -> Result<Val, String> {
+        if ["$vehicleinfield[", "$vehicletotalcount[", "$vehiclemax["]
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+        {
+            return Ok(Empty);
+        }
+        Err(format!("unsupported vehicle removal symbol {key}"))
+    }
+    fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
+        match (obj, key) {
+            (
+                Object(i),
+                "lastpilot" | "station" | "turret" | "shield" | "beacon" | "turretobject",
+            ) if *i == self.instance.object => Ok(Empty),
+            (Empty, "lastvehicle") => Ok(Empty),
+            _ => Err(format!("unknown vehicle removal field {obj:?}.{key}")),
+        }
+    }
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        match (id, name, args) {
+            (Some(DATA), "getname", []) => Ok(Text(self.block.into())),
+            (Some(obj), "getdatablock", []) if obj == self.instance.object => Ok(Object(DATA)),
+            (Some(obj), "getmountnodeobject", [_]) if obj == self.instance.object => Ok(Num(0.)),
+            (None, "isobject", [val]) => Ok(Num(u8::from(matches!(val, Object(_))) as f32)),
+            (None, "removetaggedstring", [_]) => {
+                self.instance.name.clear();
+                Ok(Empty)
+            }
+            (None, "freetarget", [Num(t)]) if *t == self.instance.target as f32 => {
+                self.instance.registered = false;
+                self.instance.sensor.clear();
+                Ok(Empty)
+            }
+            _ => self.instance.call(id, name, args),
+        }
+    }
+}
+
 pub(crate) fn mission_fields() -> Fields {
     let mut fields = Fields::default();
     // Practice has no server countdown. Keep the original pre-game queue.
@@ -174,7 +255,10 @@ pub(crate) fn mission_fields() -> Fields {
 
 #[test]
 fn scheduled_threads_start_on_deadline_and_replace_their_slot() {
-    let mut instance = Instance::default();
+    let mut instance = Instance {
+        object: BODY,
+        ..Default::default()
+    };
     for (delay, sequence) in [(12., "open"), (23., "idle")] {
         instance
             .call(

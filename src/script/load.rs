@@ -324,6 +324,7 @@ impl Definitions {
                 "scripts/gamebase.cs",
                 &[
                     "GameBaseData::onAdd",
+                    "GameBaseData::onRemove",
                     "ShapeBaseData::onAdd",
                     "GameBaseData::shouldApplyImpulse",
                 ][..],
@@ -493,8 +494,9 @@ impl Definitions {
                 [key, "[", index, "]", "=", expr @ ..]
                     if !exec_only
                         && key.starts_with('$')
-                        && (index.parse::<u32>().is_ok()
-                            || key.eq_ignore_ascii_case("$TeamDeployableMax")) =>
+                        && index
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
                 {
                     let value = evaluate(expr, &self.globals);
                     self.globals
@@ -704,6 +706,20 @@ mod tests {
         let d = Definitions::load(&files).unwrap();
         assert_eq!(d.survey.blocks["switch"].len(), 1);
         assert!(d.survey.field("Other", "filename").is_err());
+    }
+    #[test]
+    fn literal_array_indices_load_without_evaluating_variable_names() {
+        let mut files = fixture();
+        files
+            .get_mut(FILES[4])
+            .unwrap()
+            .extend_from_slice(b"\n$Max[Vehicle_A] = 4; $Max[%dynamic] = 8;");
+        let d = Definitions::load(&files).unwrap();
+        assert!(matches!(
+            d.globals.get("$max[vehicle_a]"),
+            Some(Value::Number(4.))
+        ));
+        assert!(!d.globals.contains_key("$max[%dynamic]"));
     }
     #[test]
     fn ordered_exec_and_globals() {

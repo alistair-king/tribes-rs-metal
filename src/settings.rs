@@ -932,7 +932,7 @@ pub(crate) struct VehicleModel {
     pub file: String,
     pub class: crate::combat::vehicle::Class,
     pub rules: std::sync::Arc<static_damage::Rules>,
-    pub opening: vehicle::Opening,
+    pub lifecycle: vehicle::Lifecycle,
     pub destruction: crate::combat::radius::vehicle::Scripts,
     pub center: crate::collision::V,
     pub half: crate::collision::V,
@@ -995,7 +995,7 @@ impl VehicleModel {
                         kinds,
                         kinds[shield::EXPLOSION] as f32,
                     )?,
-                    opening: vehicle::Opening::read(Data(defs, name))?,
+                    lifecycle: vehicle::Lifecycle::read(Data(defs, name))?,
                     destruction: crate::combat::radius::vehicle::Scripts::read(
                         defs,
                         name,
@@ -3237,10 +3237,10 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     let mpb = &settings.vehicles["mobilebasevehicle"];
     let mut globals = vehicle::mission_fields();
     let spawn = mpb
-        .opening
+        .lifecycle
         .spawn(
             &inv.terrain("alcatraz").unwrap().vehicles[1],
-            2,
+            1,
             &mut globals,
         )
         .unwrap();
