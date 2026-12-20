@@ -1328,3 +1328,11 @@ Portable tests cover partial immersion, repeated samples, exit, liquid changes a
 Next check multi-flare missile diversion, visibility loss and position locks, separating offline observations from original engine evidence.
 
 Passed formatting, strict Clippy, native syntax, 175 portable tests, 89 installer tests, release build and diff check. The Raindance lava preview decoded up to Metal device creation. Live desktop and server behaviour remain unverified.
+
+### Multiple flares and missile target recovery — 20 December 2026
+
+The stock binary's flare loop and the offline traces are recorded in [seeker evidence](seeker-evidence.md). A missile now skips flares another missile is following, keeps its original object through a diversion, returns to that object when the flare expires and consumes the selected flare on explosion. Scenery still breaks launcher acquisition and blocks projectiles. The flare set scan has no extra visibility ray. A position-locked launcher no longer hides an older object-seeking shot from the practice throw command. The supplied scripts still choose the launch target and supply flare placement, lifetime, angle and distance.
+
+The stock-angle trace diverts two missiles to distinct flares. An in-memory script edit from 30 to 5 degrees excludes the offset flare. The same trace covers loss of sight, position and unguided modes, slot reuse and target cleanup. Original runtime, multiplayer and desktop behaviour remain unverified.
+
+Passed formatting, strict Clippy, native syntax, 175 portable and 90 installer tests, release build and diff check. Next implement terrain avoidance from the four registered fields.

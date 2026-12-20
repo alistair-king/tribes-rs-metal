@@ -322,7 +322,7 @@ impl Flare {
             drag: p.fraction("drag")?,
             elasticity: p.fraction("grenadeElasticity")?,
             friction: p.fraction("grenadeFriction")?,
-            range: missile.positive("flareDistance")?,
+            range: missile.number("flareDistance", 0., f32::MAX as f64)? as f32,
             cosine: (missile.number("flareAngle", 0., 180.)? as f32)
                 .to_radians()
                 .cos(),
@@ -2969,6 +2969,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "datablock ItemData(EnergyPack)\r\n{",
         "datablock ItemData(EnergyPack)\r\n{ isInvincible = true;",
     );
+    change(
+        "weapons/missilelauncher",
+        "flareAngle    = 30;",
+        "flareAngle    = 5;",
+    );
     change("item", "case 1:", "case 1: %obj.entryCoverage = %coverage;");
     change(
         "player",
@@ -3088,6 +3093,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         .unwrap();
     assert!((damage - 0.4 * 0.5 * 1.5 * 1.12).abs() < 1e-5, "{damage}");
     // The callback adjusts the live recharge rate once, while its timer drives effects.
+    Combat::check_guidance_trace(&settings, true);
     let mut launcher = Combat::new(Default::default(), settings.clone());
     launcher.select(Weapon::Missile);
     launcher.tracking.beacon = Some(V(0., 60., 1.));

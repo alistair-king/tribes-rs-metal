@@ -30,7 +30,7 @@ impl Tracking {
         self.flares = Default::default();
         self.clear_lock();
         for target in &mut self.guidance {
-            if matches!(target, Some(Lock::Object(_) | Lock::Flare(_))) {
+            if matches!(target, Some(Lock::Object(_) | Lock::Flare { .. })) {
                 *target = None;
             }
         }
@@ -85,7 +85,7 @@ impl Combat {
             }
             let hit = self.sweep(world, eye, delta, None, None);
             let visible = match target {
-                Lock::Flare(_) => false,
+                Lock::Flare { .. } => false,
                 Lock::Object(i) => hit.is_some_and(|h| h.target == Some(i)),
                 Lock::Position(_) => hit.is_none_or(|h| (h.point - p).length() < 0.05),
             };
@@ -119,14 +119,20 @@ impl Combat {
             return false;
         }
         let flares = &self.tracking.flares;
-        let guidance = &mut self.tracking.guidance[slot];
-        if matches!(guidance, Some(Lock::Object(_))) {
-            if let Some(index) = flares.divert(world, &r.flare, shot.position, shot.velocity) {
-                *guidance = Some(Lock::Flare(index));
+        if let Some(Lock::Object(original)) = self.tracking.guidance[slot] {
+            if self.range.shooter(original).is_some() {
+                if let Some(index) = flares.divert(
+                    &self.tracking.guidance,
+                    &r.flare,
+                    shot.position,
+                    shot.velocity,
+                ) {
+                    self.tracking.guidance[slot] = Some(Lock::Flare { index, original });
+                }
             }
         }
-        let goal = match *guidance {
-            Some(Lock::Flare(i)) => flares.position(i),
+        let goal = match self.tracking.guidance[slot] {
+            Some(Lock::Flare { index, .. }) => flares.position(index),
             Some(Lock::Position(p)) => Some(p),
             Some(Lock::Object(i)) => self
                 .range
@@ -276,13 +282,23 @@ mod tests {
         diverted.throw_target_flare().unwrap();
         diverted.range.cycle_motion();
         run(&mut diverted, &w, UP, false, 100);
-        assert_eq!(diverted.tracking.guidance[0], Some(Lock::Flare(0)));
+        assert_eq!(
+            diverted.tracking.guidance[0],
+            Some(Lock::Flare {
+                index: 0,
+                original: 0
+            })
+        );
         assert!(diverted.shots[0].unwrap().velocity.2 > 0.);
         run(&mut diverted, &w, UP, false, 150);
         assert!(diverted.shots[0].is_none());
         assert_eq!(diverted.range.damage_level(&s.damage, 0), Some(0.));
-        assert!(diverted.tracking.flares.position(0).is_some());
-        run(&mut diverted, &w, UP, false, 499);
+        // Detonation consumes the chosen flare. A fresh one with no
+        // intercepting missile survives until its script deletes it.
+        assert!(diverted.tracking.flares.position(0).is_none());
+        diverted.tracking.locked = Some(Lock::Object(0));
+        diverted.throw_target_flare().unwrap();
+        run(&mut diverted, &w, UP, false, 749);
         assert!(diverted.tracking.flares.position(0).is_some());
         run(&mut diverted, &w, UP, false, 1);
         assert!(diverted.tracking.flares.position(0).is_none());
@@ -290,8 +306,8 @@ mod tests {
         for _ in 0..5 {
             diverted.throw_target_flare().unwrap();
         }
-        assert!(diverted.tracking.flares.position(3).is_some());
-        assert!(diverted.tracking.flares.position(4).is_none());
+        assert!(diverted.tracking.flares.position(2).is_some());
+        assert!(diverted.tracking.flares.position(3).is_none());
         diverted.clear_targets();
         assert!(diverted.tracking.flares.position(0).is_none());
         let mut c = setup();
@@ -329,5 +345,93 @@ mod tests {
         assert_eq!(c.ammo[SLOT], 7);
         assert_eq!(c.tracking.guidance[0], None);
         assert!(c.shots[0].is_some());
+    }
+}
+
+#[test]
+#[ignore = "local game"]
+fn guidance_trace() {
+    let (_, s) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    Combat::check_guidance_trace(&s, false);
+}
+
+#[cfg(test)]
+impl Combat {
+    pub(crate) fn check_guidance_trace(s: &crate::settings::Settings, narrow: bool) {
+        use super::Shot;
+        let mut c = Combat::new(Default::default(), s.clone());
+        let mut world = World::empty();
+        world.insert(V(-200., -200., 0.), V(200., -200., 0.), V(0., 200., 0.));
+        assert!(c
+            .range
+            .place(&world, &s.damage, V(0., 80., 10.), UP * (-1.), 0));
+        let forward = V(0., 1., 0.);
+        c.select(Weapon::Missile);
+        c.tracking.simulate_jets = true;
+        for _ in 0..340 {
+            c.tick(0.008, &world, UP, &mut V::default(), forward);
+        }
+        assert_eq!(c.tracking.locked, Some(Lock::Object(0)));
+        let shot = Shot {
+            owner: None,
+            weapon: Weapon::Missile,
+            position: UP,
+            velocity: forward * 60.,
+            life: 0.75,
+            reflected: false,
+        };
+        let beacon = V(0., 70., 1.);
+        c.tracking.guidance[..5].copy_from_slice(&[
+            Some(Lock::Object(0)),
+            Some(Lock::Object(0)),
+            Some(Lock::Object(0)),
+            Some(Lock::Position(beacon)),
+            None,
+        ]);
+        // A wall breaks launcher lock, but the server flare search only
+        // tests range, direction and whether a flare is already claimed.
+        world.insert(V(-20., 10., -10.), V(20., 10., -10.), V(0., 10., 30.));
+        c.track_missiles(&world, UP, forward, 0.008);
+        assert_eq!(c.tracking.locked, None);
+        c.tracking.flares.place_test_flare(0, V(0., 60., 1.), 800);
+        c.tracking.flares.place_test_flare(1, V(8., 25., 1.), 8);
+        for i in 0..5 {
+            let mut missile = shot;
+            assert!(!c.guide(i, &mut missile, 0.008, &world));
+            println!(
+                "narrow={narrow} slot={i} goal={:?} velocity={:?}",
+                c.tracking.guidance[i], missile.velocity
+            );
+        }
+        let flare = |index| Some(Lock::Flare { index, original: 0 });
+        assert_eq!(c.tracking.guidance[0], flare(if narrow { 0 } else { 1 }));
+        assert_eq!(
+            c.tracking.guidance[1],
+            if narrow {
+                Some(Lock::Object(0))
+            } else {
+                flare(0)
+            }
+        );
+        assert_eq!(c.tracking.guidance[2], Some(Lock::Object(0)));
+        assert_eq!(c.tracking.guidance[3], Some(Lock::Position(beacon)));
+        assert_eq!(c.tracking.guidance[4], None);
+        c.step_flares(&world, 0.008, 8);
+        assert_eq!(
+            c.tracking.guidance[0],
+            if narrow {
+                flare(0)
+            } else {
+                Some(Lock::Object(0))
+            }
+        );
+        assert_eq!(c.tracking.flares.position(1), None);
+        c.tracking.flares.place_test_flare(1, V(40., 1., 1.), 50);
+        let mut missile = shot;
+        c.guide(0, &mut missile, 0.008, &world);
+        assert_ne!(c.tracking.guidance[0], flare(1));
+        c.clear_targets();
+        assert_eq!(c.tracking.guidance[0], None);
+        assert_eq!(c.tracking.guidance[3], Some(Lock::Position(beacon)));
     }
 }

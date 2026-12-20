@@ -1817,10 +1817,13 @@ impl Combat {
                 continue;
             }
             self.shots[i] = None;
-            self.tracking.guidance[i] = None;
+            let lock = self.tracking.guidance[i].take();
             self.status.effects[i] = [0.; 8];
             if !impact && !gun.explode_on_expiry {
                 continue;
+            }
+            if let Some(crate::fire::Lock::Flare { index, .. }) = lock {
+                self.tracking.flares.consume(index);
             }
             let deep = d.weapon == Weapon::Mortar
                 && self.water.covers(d.position)

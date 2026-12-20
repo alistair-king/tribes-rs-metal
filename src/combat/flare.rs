@@ -218,14 +218,19 @@ impl Combat {
         [throw_gain, throw_pan, burn_gain, burn_pan]
     }
     pub fn throw_target_flare(&mut self) -> Result<(), String> {
-        let Some(Lock::Object(i)) = self.tracking.locked.or_else(|| {
-            self.tracking
-                .guidance
-                .iter()
-                .flatten()
-                .find(|g| matches!(g, Lock::Object(_)))
-                .copied()
-        }) else {
+        let Some(Lock::Object(i)) = self
+            .tracking
+            .locked
+            .filter(|g| matches!(g, Lock::Object(_)))
+            .or_else(|| {
+                self.tracking
+                    .guidance
+                    .iter()
+                    .flatten()
+                    .find(|g| matches!(g, Lock::Object(_)))
+                    .copied()
+            })
+        else {
             return Ok(());
         };
         let Some((armour, _, velocity)) = self.range.shooter(i) else {
@@ -396,8 +401,10 @@ impl Combat {
             if f.remaining_ms == 0 {
                 *slot = None;
                 for g in &mut self.tracking.guidance {
-                    if *g == Some(Lock::Flare(i)) {
-                        *g = None;
+                    if let Some(Lock::Flare { index, original }) = *g {
+                        if index == i {
+                            *g = Some(Lock::Object(original));
+                        }
                     }
                 }
                 continue;
@@ -418,16 +425,39 @@ impl Flares {
     pub(crate) fn position(&self, i: usize) -> Option<V> {
         self.active[i].as_ref().map(|f| f.p)
     }
-    pub(super) fn divert(&self, world: &World, cfg: &Flare, p: V, v: V) -> Option<usize> {
-        // Provisional native policy: closest visible flare inside the forward cone.
+    #[cfg(test)]
+    pub(super) fn place_test_flare(&mut self, index: usize, p: V, remaining_ms: u32) {
+        self.active[index] = Some(Flight {
+            p,
+            v: V::default(),
+            remaining_ms,
+        });
+    }
+    pub(super) fn consume(&mut self, index: usize) {
+        self.active[index] = None;
+    }
+    pub(super) fn divert(
+        &self,
+        guidance: &[Option<Lock>],
+        cfg: &Flare,
+        p: V,
+        v: V,
+    ) -> Option<usize> {
+        // The stock seeker scans the flare set without a scenery ray.
+        // A flare already targeted by a missile is ineligible.
         self.active
             .iter()
             .enumerate()
             .filter_map(|(i, f)| {
                 let d = f.as_ref()?.p - p;
-                let distance = d.length();
-                (in_cone(d, v, cfg.range, cfg.cosine) && world.cast(p, d).is_none())
-                    .then_some((i, distance))
+                if !in_cone(d, v, cfg.range, cfg.cosine)
+                    || guidance
+                        .iter()
+                        .any(|lock| matches!(lock,Some(Lock::Flare{index,..}) if *index==i))
+                {
+                    return None;
+                }
+                Some((i, d.length()))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|a| a.0)
@@ -435,10 +465,7 @@ impl Flares {
 }
 fn in_cone(d: V, v: V, range: f32, cosine: f32) -> bool {
     let distance = d.length();
-    distance > 0.
-        && distance <= range
-        && v.dot(d) > 0.
-        && v.dot(d) >= cosine * distance * v.length()
+    distance > 0. && distance <= range && cosine < 1. && v.dot(d) > cosine * distance * v.length()
 }
 #[test]
 fn flare_cone_uses_forward_direction_and_range() {
@@ -447,4 +474,7 @@ fn flare_cone_uses_forward_direction_and_range() {
     assert!(!in_cone(UP * 10.1, v, 10., 0.9));
     assert!(!in_cone(UP * -1., v, 10., 0.9));
     assert!(!in_cone(V(2., 0., 1.), v, 10., 0.9));
+    assert!(!in_cone(UP, v, 10., 1.));
+    assert!(!in_cone(V(1., 0., 0.), v, 10., 0.));
+    assert!(in_cone(V(1., 0., 0.), v, 10., -0.5));
 }

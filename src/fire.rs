@@ -37,7 +37,7 @@ struct LanceFields {
 pub(crate) enum Lock {
     Object(usize),
     Position(V),
-    Flare(usize),
+    Flare { index: usize, original: usize },
 }
 const TARGET: u32 = 7;
 const TARGET_DATA: u32 = 8;

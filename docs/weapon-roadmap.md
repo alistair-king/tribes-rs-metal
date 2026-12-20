@@ -4,7 +4,7 @@ The base game's `scripts/inventoryHud.cs` lists ten standard weapons in `$InvWea
 
 ## Next milestone
 
-Exercise missile diversion with multiple flares, loss of sight and position locks. Record repeatable offline traces and compare with the original game when reference traces are available. Investigate terrain avoidance and vehicle heat separately.
+Implement terrain avoidance from the supplied seeker fields, then investigate vehicle heat. The [flare comparison](seeker-evidence.md) records the current offline traces and static observations. Compare with original gameplay traces when available.
 
 ## Desktop review
 
