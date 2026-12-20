@@ -1606,3 +1606,11 @@ The preview now runs TR2Game::missionLoadDone and DefaultGame::missionLoadDone w
 check-tr2 verified each team on all eight maps, including the actual group goal coordinates and scripted goalie selection with mortar ammo. Next connect the supplied flag objective callback to the authored Item and mission cleanup.
 
 Formatting, strict Clippy, Objective-C syntax, 203 portable tests, 105 installer tests, check-tr2, release build and diff checks passed.
+
+## TR2 flag and scheduled match checks
+
+TR2Game loads the physics and item modules via exec and supplies the flag datablock. MissionGroup exposes the flag to SimGroup::objectiveInit, GameBase::objectiveInit and TR2Flag::objectiveInit. The resulting home transform, marker creation and cleanup, target masks and sensor requests are checked. The viewer loads the home model as non-colliding geometry, grouped with the vegetation toggle for now. The flag is stationary. Pickup, throwing, scoring and return are pending.
+
+The offline check follows the zero-delay dynamicUpdate request, then executes the script's recurring updates, alternating empty observer queue validation and role validation. A home flag has zero velocity. Global object method calls resolve through fields while host calls like $AIGrenadeSet.add remain supported. The first viewer smoke check exposed a regression in this distinction. After correction Treasure Island loaded 18 interiors and 34 static shapes up to Metal device creation. The clock test moves away from a goal and verifies role changes exactly at 1000 ms, then 1750 ms with a modified in-memory script. The zero-delay event is restricted to dynamic updates with a bounded dispatch loop. The simulated clock starts on the staged client's first update. Audio requests, AI, power traversal and bonus object setup still need work.
+
+Formatting, strict Clippy, Objective-C syntax, 203 portable tests, 105 installer tests, check-tr2, release build and diff checks passed. Next connect scheduled role changes and physics to the live character.

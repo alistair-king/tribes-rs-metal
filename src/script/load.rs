@@ -519,6 +519,11 @@ impl Definitions {
                 {
                     let target = target[1..target.len() - 1].to_ascii_lowercase();
                     if FILES.contains(&target.as_str())
+                        || (path == "scripts/tr2game.cs"
+                            && matches!(
+                                target.as_str(),
+                                "scripts/tr2physics.cs" | "scripts/tr2items.cs"
+                            ))
                         || (path == "scripts/tr2items.cs" && super::tr2::item_module(&target))
                     {
                         self.visit(&target, files)?;

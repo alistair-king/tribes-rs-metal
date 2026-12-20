@@ -308,7 +308,7 @@ impl Inventory {
             .collect();
         let materials = Materials::parse(data, field("detailTexture")?)?;
         let holes = empty_squares(field("emptySquares").unwrap_or(""))?;
-        let (shapes, powered) = Shape::parse(&text, self)?;
+        let (mut shapes, powered) = Shape::parse(&text, self)?;
         let (generator_shapes, stations): (Vec<_>, Vec<_>) = powered
             .into_iter()
             .partition(|s| s.file == "generatorlarge");
@@ -344,6 +344,8 @@ impl Inventory {
                 let preview =
                     script::tr2::preview(&self.resources, mission).map_err(|e| invalid(&e))?;
                 fixtures = preview.fixtures;
+                // The home item is non-colliding, so append it after simulation setup.
+                shapes.push(preview.flag);
                 (preview.eye, preview.yaw)
             }
             // Look along the southeast bridge towards the central ridge.

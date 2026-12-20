@@ -23,22 +23,8 @@ pub(super) fn link(
             .ok_or_else(|| format!("missing {path}"))
     };
     defs.selected_callbacks(
-        &source("scripts/tr2game.cs")?,
-        &[
-            "TR2Game::missionLoadDone",
-            "TR2Game::initGameVars",
-            "TR2Game::updateCurrentBonusAmount",
-            "TR2Game::setBonus",
-            "TR2Game::spawnPlayer",
-            "TR2Game::pickPlayerSpawn",
-            "TR2Game::pickTeamSpawn",
-            "TR2Game::selectSpawnMarker",
-            "TR2Game::teammateNear",
-            "TR2Game::createPlayer",
-            "TR2Game::playerSpawned",
-            "TR2Game::equip",
-            "TR2Game::restockRememberedAmmo",
-        ],
+        &source("scripts/gamebase.cs")?,
+        &["SimGroup::objectiveInit", "GameBase::objectiveInit"],
     )?;
     defs.selected_callbacks(
         &source("scripts/defaultgame.cs")?,
@@ -58,12 +44,21 @@ pub(super) fn link(
     defs.table_assignments(&source("scripts/tr2physics.cs")?, "__tr2physics", |k| {
         k.eq_ignore_ascii_case("$TR2::Gravity")
     })?;
+    defs.selected_callbacks(
+        &source("scripts/tr2observerqueue.cs")?,
+        &["validateQueue", "getActiveCount"],
+    )?;
+    defs.table_assignments(&source("scripts/serverdefaults.cs")?, "__tr2server", |k| {
+        k.eq_ignore_ascii_case("$Host::TournamentMode")
+    })?;
     let roles = source("scripts/tr2roles.cs")?;
     defs.selected_callbacks(
         &roles,
         &[
             "TR2Game::equipRoleWeapons",
             "TR2Game::updateRoles",
+            "TR2Game::validateRoles",
+            "TR2Game::assignOutermostRole",
             "TR2Game::trySetRole",
             "TR2Game::initRole",
             "TR2Game::resetPlayerRoles",
@@ -151,7 +146,12 @@ impl Native for Inventory {
         self.call(Some(id), name, args)
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
-        if key == "$tr2::rolearmor[]" || key.starts_with("$teamrank[") {
+        if matches!(key, "$tr2::speclock" | "$tr2::crowdlooptransitiondown[-1]")
+            || key.starts_with("$tr2::audioslot[")
+            || key.starts_with("$flagreturntimer[")
+            || key == "$tr2::rolearmor[]"
+            || key.starts_with("$teamrank[")
+        {
             return Ok(Empty);
         }
         if !key.starts_with(['$', '%']) {
@@ -167,6 +167,7 @@ impl Native for Inventory {
             (Object(CLIENT), k) if k.starts_with("rolechangeticks[") || k == "currentrole" => {
                 Ok(Empty)
             }
+            (Object(super::mission::FLAG), "ongoal") => Ok(Empty),
             (Object(PLAYER), "delayrolechangetime") => Ok(Empty),
             (Object(IMAGE), "item") => Ok(self.mounted.clone().map_or(Empty, Text)),
             (Object(CLIENT), "respawntimer" | "extraroleitems") => Ok(Empty),
@@ -175,6 +176,15 @@ impl Native for Inventory {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (None, "observerqueue.getcount", []) => return Ok(Num(0.)),
+            (None, "alxstop", _) => self.hud.push((name.into(), args.to_vec())),
+            (Some(GAME), "schedule", _) => {
+                return self
+                    .scene
+                    .as_mut()
+                    .ok_or("missing scene")?
+                    .call(id, name, args)
+            }
             (None, "nametoid" | "getrandom", _) => {
                 return self
                     .scene
@@ -263,7 +273,8 @@ impl Native for Inventory {
             }
             (Some(PLAYER), "setdamagelevel", [Num(n)]) if n.is_finite() => self.damage = *n,
             (Some(PLAYER), "setenergylevel", [Num(n)]) if n.is_finite() => self.energy = *n,
-            (Some(CLIENT), "play3d", _) | (None, "messageclient", [Object(CLIENT), ..]) => {
+            (Some(CLIENT), "play3d" | "play2d", _)
+            | (None, "messageclient", [Object(CLIENT), ..]) => {
                 self.hud.push((name.into(), args.to_vec()))
             }
             (None, "getsimtime", []) => return Ok(Num(self.now as f32)),
@@ -328,6 +339,7 @@ pub(super) fn run(
             .insert(name.clone(), (read("maxDamage")?, read("maxEnergy")?));
     }
     for entry in [
+        "__tr2server",
         "__tr2physics",
         "__tr2defaults",
         "__tr2timing",
@@ -413,6 +425,51 @@ fn issue_role(
     )?
     .run(host, fields, &[Object(GAME), Object(CLIENT)])?;
     Ok(())
+}
+pub(super) struct Updates(Program);
+impl Updates {
+    pub fn read(defs: &Definitions) -> Result<Self, String> {
+        Ok(Self(Program::objects_with_deferred(
+            defs,
+            "TR2Game::dynamicUpdate",
+            &[
+                ("Game", GAME, "TR2Game DefaultGame"),
+                ("", super::mission::FLAG, "Item ShapeBase"),
+            ],
+            &[".spawnplayer", ".assignclientteam"],
+        )?))
+    }
+    pub fn advance(
+        &self,
+        host: &mut Inventory,
+        fields: &mut Fields,
+        position: V,
+        now: u32,
+    ) -> Result<(), String> {
+        let mut h = host.clone();
+        let mut f = fields.clone();
+        h.position = position;
+        for _ in 0..128 {
+            let remaining = now.checked_sub(h.now).ok_or("TR2 clock reversed")?;
+            let scene = h.scene.as_mut().ok_or("missing TR2 scene")?;
+            let delay = scene.updates.remaining().ok_or("missing dynamic update")?;
+            let dt = delay.min(remaining);
+            let event = scene.updates.advance(dt).next();
+            h.advance(h.now + dt)?;
+            match event {
+                Some(Action::DynamicUpdate) => {
+                    self.0.run(&mut h, &mut f, &[Object(GAME)])?;
+                }
+                None => {
+                    *host = h;
+                    *fields = f;
+                    return Ok(());
+                }
+                _ => return Err("invalid match event".into()),
+            }
+        }
+        Err("too many TR2 updates".into())
+    }
 }
 pub(super) struct Roles(Program);
 impl Roles {

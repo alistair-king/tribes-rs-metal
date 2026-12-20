@@ -23,6 +23,7 @@ pub(crate) fn selected(name: &str) -> bool {
                 | "scripts/tr2items.cs"
                 | "scripts/tr2game.cs"
                 | "scripts/tr2roles.cs"
+                | "scripts/tr2observerqueue.cs"
                 | "scripts/tr2physics.cs"
                 | "scripts/hud.cs"
         )
@@ -53,13 +54,14 @@ pub(crate) struct Preview {
     pub eye: [f32; 3],
     pub yaw: f32,
     pub fixtures: Vec<crate::Shape>,
+    pub flag: crate::Shape,
 }
 pub(crate) fn preview(
     files: &BTreeMap<String, Vec<u8>>,
     mission: &[u8],
 ) -> Result<Preview, String> {
     let defs = load(files)?;
-    let (host, _) = spawn::run(
+    let (host, fields) = spawn::run(
         &defs,
         1,
         5000,
@@ -73,12 +75,16 @@ pub(crate) fn preview(
         eye: [x, y, z + crate::movement::EYE],
         yaw: host.yaw,
         fixtures: mission::fixtures(&defs, mission)?,
+        flag: host
+            .scene
+            .as_ref()
+            .ok_or("missing mission")?
+            .home_flag(&defs, &fields)?,
     })
 }
 fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
-    defs.visit("scripts/tr2physics.cs", files)?;
-    defs.visit("scripts/tr2items.cs", files)?;
+    defs.visit("scripts/tr2game.cs", files)?;
     for path in ["scripts/defaultgame.cs", "scripts/tr2packages.cs"] {
         let text: String = files
             .get(path)

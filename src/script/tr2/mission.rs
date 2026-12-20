@@ -8,6 +8,21 @@ use crate::script::{
 };
 use Val::*;
 const GROUP: u32 = 10;
+pub(super) const FLAG: u32 = 12;
+const FLAG_DATA: u32 = 13;
+const WAYPOINT: u32 = 14;
+#[derive(Clone, Default)]
+struct Flag {
+    block: String,
+    transform: String,
+    scale: [f32; 3],
+    target: u32,
+    render: i32,
+    sensor: i32,
+    scoped: bool,
+    marker: Option<(String, String)>,
+    cleanup: bool,
+}
 const FIRST: u32 = 100;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
@@ -18,11 +33,13 @@ pub(super) struct Scene {
     seed: u32,
     pub groups_count: u32,
     area: String,
+    flag: Flag,
     objects: BTreeMap<u32, (String, V)>,
     masks: BTreeMap<(String, u8), i32>,
     colors: Vec<(u8, i32, String)>,
     gravity: Option<f32>,
     pending: Vec<(String, Vec<Val>)>,
+    pub updates: crate::script::events::Events,
 }
 fn group<'a>(t: &'a [&'a str], name: &str) -> Result<&'a [&'a str], String> {
     let i = t
@@ -81,6 +98,30 @@ pub(super) fn fixtures(defs: &Definitions, mission: &[u8]) -> Result<Vec<crate::
     Ok(shapes)
 }
 impl Scene {
+    pub fn home_flag(&self, defs: &Definitions, fields: &Fields) -> Result<crate::Shape, String> {
+        if fields.global_value("$TheFlag") != Some(&Object(FLAG))
+            || !fields.get(FLAG, "isHome").is_some_and(Val::truth)
+            || !self.flag.cleanup
+        {
+            return Err("missing flag objective".into());
+        }
+        let transform = fields
+            .get(FLAG, "originalPosition")
+            .ok_or("missing flag home")?
+            .text()?;
+        let [x, y, z, a, b, c, d] =
+            crate::interior::vector(&transform).map_err(|e| e.to_string())?;
+        let crate::script::Value::Text(file) = defs.survey.field(&self.flag.block, "shapeFile")?
+        else {
+            return Err("invalid flag model".into());
+        };
+        Ok(crate::Shape {
+            file: file.to_ascii_lowercase(),
+            position: [x, y, z],
+            scale: self.flag.scale,
+            rotation: crate::shape::axis_rotation([a, b, c], d).map_err(|e| e.to_string())?,
+        })
+    }
     fn add_group(&mut self, name: String) -> Result<u32, String> {
         let id = FIRST + self.groups.len() as u32;
         if id >= 1000 || self.names.insert(name, id).is_some() {
@@ -113,6 +154,27 @@ impl Scene {
         };
         let source = String::from_utf8_lossy(bytes);
         let tokens = lex(&source)?;
+        let items = object_bodies(&tokens, "Item")?;
+        let item = *items
+            .iter()
+            .find(|t| field(t, "dataBlock").is_ok_and(|name| name.eq_ignore_ascii_case("TR2Flag1")))
+            .ok_or("missing TR2 flag")?;
+        let [a, b, c, d] =
+            crate::interior::vector(field(item, "rotation")?).map_err(|e| e.to_string())?;
+        scene.flag.block = field(item, "dataBlock")?.into();
+        scene.flag.transform = format!(
+            "{} {a} {b} {c} {}",
+            field(item, "position")?,
+            d.to_radians()
+        );
+        scene.flag.scale =
+            crate::interior::vector(field(item, "scale")?).map_err(|e| e.to_string())?;
+        // Allocate an offline target after the 32 reserved sensor groups.
+        scene.flag.target = field(item, "target")
+            .unwrap_or("32")
+            .parse()
+            .map_err(|_| "invalid flag target")?;
+        scene.groups.insert(GROUP, vec![FLAG]);
         scene.area = field(
             object_bodies(&tokens, "MissionArea")?
                 .first()
@@ -181,6 +243,8 @@ impl Scene {
         game: u32,
     ) -> Result<(), String> {
         fields.global("$MatchStarted", Num(0.));
+        fields.put(FLAG, "team", Num(0.));
+        fields.put(FLAG, "isTeamSkinned", Empty);
         fields.put(game, "class", Text("TR2Game".into()));
         fields.put(game, "oldCorpseTimeout", Empty);
         fields.put(11, "area", Text(self.area.clone()));
@@ -203,10 +267,16 @@ impl Scene {
             &[
                 ("Game", game, "TR2Game DefaultGame"),
                 ("MissionArea", 11, "MissionArea"),
-                ("", GROUP, "SimGroup"),
+                ("MissionGroup", GROUP, "SimGroup"),
+                ("", FLAG, "Item GameBase"),
+                ("", FLAG_DATA, "TR2Flag1 TR2Flag"),
             ],
             &[
                 "clearvehiclecount",
+                ".powerinit",
+                ".clearpower",
+                ".clearflagwaypoints",
+                ".setuppositionmarkers",
                 ".aiinit",
                 "messageall",
                 "initializebonuses",
@@ -217,7 +287,7 @@ impl Scene {
         Ok(())
     }
     pub fn owns(id: u32) -> bool {
-        id >= FIRST
+        id >= FIRST || id == FLAG
     }
 }
 impl Native for Scene {
@@ -238,6 +308,19 @@ impl Native for Scene {
         }
     }
     fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        if class.text()?.eq_ignore_ascii_case("MissionMarker") {
+            self.flag.marker = Some((
+                fields
+                    .get("position")
+                    .ok_or("missing marker position")?
+                    .text()?,
+                fields
+                    .get("datablock")
+                    .ok_or("missing marker block")?
+                    .text()?,
+            ));
+            return Ok(Object(WAYPOINT));
+        }
         let name = fields
             .get("__name")
             .ok_or("missing team group name")?
@@ -252,6 +335,22 @@ impl Native for Scene {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (Some(FLAG), "getvelocity", []) => return Ok(vector_text(V::default())),
+            (Some(FLAG), "getdatablock", []) => return Ok(Object(FLAG_DATA)),
+            (Some(FLAG), "getgroup", []) => return Ok(Object(GROUP)),
+            (Some(FLAG), "gettransform", []) => return Ok(Text(self.flag.transform.clone())),
+            (Some(FLAG), "gettarget", []) => return Ok(Num(self.flag.target as f32)),
+            (Some(FLAG), "scopewhensensorvisible", [v]) => self.flag.scoped = v.truth(),
+            (None, "settargetrendermask", [Num(id), mask]) if *id == self.flag.target as f32 => {
+                self.flag.render = mask.bits()?
+            }
+            (None, "gettargetrendermask", [Num(id)]) if *id == self.flag.target as f32 => {
+                return Ok(Num(self.flag.render as f32))
+            }
+            (None, "settargetsensorgroup", [Num(id), v]) if *id == self.flag.target as f32 => {
+                self.flag.sensor = v.bits()?
+            }
+            (None, "missioncleanup.add", [Object(WAYPOINT)]) => self.flag.cleanup = true,
             (None, "clientgroup.getcount", []) => return Ok(Num(0.)),
             (None, "setgravity", [Num(n)]) => self.gravity = Some(*n),
             (None, "setsensorgroupcolor", [Num(team), mask, Text(color)]) => {
@@ -267,21 +366,19 @@ impl Native for Scene {
             ) => {
                 self.masks.insert((name.into(), *team as u8), mask.bits()?);
             }
-            (Some(_), "schedule", [Num(_), Text(_)]) => {
-                self.pending.push((name.into(), args.to_vec()));
-                return Ok(Num(self.pending.len() as f32));
+            (Some(_), "schedule", [Num(delay), Text(method)])
+                if method.eq_ignore_ascii_case("dynamicUpdate") =>
+            {
+                return self
+                    .updates
+                    .schedule(*delay, crate::script::events::Action::DynamicUpdate);
             }
             (
-                None,
-                "missiongroup.clearpower"
-                | "missiongroup.powerinit"
-                | "missiongroup.objectiveinit"
-                | "missiongroup.setuppositionmarkers"
-                | "missiongroup.clearflagwaypoints"
-                | "messageall"
-                | "initializebonuses",
+                Some(GROUP),
+                "clearpower" | "powerinit" | "setuppositionmarkers" | "clearflagwaypoints",
                 _,
             )
+            | (None, "messageall" | "initializebonuses", _)
             | (Some(_), "aiinit", []) => self.pending.push((name.into(), args.to_vec())),
             (None, "echo", _) => {}
             (None, "nametoid", [Text(path)]) => {
@@ -384,8 +481,8 @@ pub(super) fn exercise(defs: &Definitions, bytes: &[u8]) -> Result<(), String> {
         }) {
             return Err(format!("team {team} goal is not in its mission group"));
         }
-        let roles = super::spawn::Roles::read(defs, &mut host, &mut fields, team)?;
-        roles.update(&mut host, &mut fields, pos, 6000)?;
+        let updates = super::spawn::Updates::read(defs)?;
+        updates.advance(&mut host, &mut fields, pos, 6000)?;
         if !fields
             .get(super::spawn::CLIENT, "currentRole")
             .ok_or("missing goalie role")?
@@ -413,15 +510,59 @@ fn tr2_mission_markers() {
     let mut scene = Scene::read(&files["missions/treasureisland.mis"], 7).unwrap();
     let (host, fields) =
         super::spawn::run(&defs, 1, 5000, None, false, None, Some(scene.clone())).unwrap();
+    let check_clock = |defs: &Definitions, ms: u32| {
+        let (mut h, mut f) =
+            super::spawn::run(defs, 1, 5000, None, false, None, Some(scene.clone())).unwrap();
+        let goal =
+            crate::script::runtime::as_vector(f.global_value("$teamGoalPosition[1]").unwrap())
+                .unwrap();
+        let update = super::spawn::Updates::read(defs).unwrap();
+        let role = |fields: &Fields| {
+            fields
+                .get(super::spawn::CLIENT, "currentRole")
+                .unwrap()
+                .text()
+                .unwrap()
+                .to_ascii_lowercase()
+        };
+        update.advance(&mut h, &mut f, goal, 5000).unwrap();
+        assert_eq!(role(&f), "goalie");
+        assert_eq!(h.scene.as_ref().unwrap().updates.remaining(), Some(ms));
+        assert!(!f.global_value("$TR2::validatingQueue").unwrap().truth());
+        let away = goal + V(500., 0., 0.);
+        update.advance(&mut h, &mut f, away, 5000 + ms - 1).unwrap();
+        assert_eq!(role(&f), "goalie");
+        update.advance(&mut h, &mut f, away, 5000 + ms).unwrap();
+        assert_ne!(role(&f), "goalie");
+        assert!(f.global_value("$TR2::validatingQueue").unwrap().truth());
+    };
+    check_clock(&defs, 1000);
+    let mut edited = files.clone();
+    let game = edited.get_mut("scripts/tr2game.cs").unwrap();
+    let key = b"$TR2::dynamicUpdateFrequency = 1000";
+    let i = game.windows(key.len()).position(|v| v == key).unwrap() + key.len();
+    game[i - 4..i].copy_from_slice(b"1750");
+    check_clock(&super::load(&edited).unwrap(), 1750);
     let loaded = host.scene.unwrap();
     assert_eq!(loaded.gravity, Some(-43.));
+    assert_eq!(
+        loaded.flag.marker,
+        Some((loaded.flag.transform.clone(), "FlagMarker".into()))
+    );
+    assert!(loaded.flag.scoped && loaded.flag.cleanup);
+    assert_eq!((loaded.flag.sensor, loaded.flag.render), (3, 2));
+    assert_eq!(
+        loaded.masks[&("settargetalwaysvismask".into(), loaded.flag.target as u8)],
+        7
+    );
+    assert_eq!(fields.global_value("$TeamFlag[0]"), Some(&Object(FLAG)));
+    assert_eq!(fields.get(FLAG, "waypoint"), Some(&Object(WAYPOINT)));
     assert_eq!(fields.global_value("$teamScore[2]"), Some(&Num(0.)));
     assert!(matches!(
         fields.global_value("$TR2::TheSphere"),
         Some(Object(_))
     ));
-    assert!(loaded.pending.iter().any(|(name, args)| name == "schedule"
-        && matches!(args.as_slice(),[Num(0.),Text(s)] if s=="dynamicUpdate")));
+    assert_eq!(loaded.updates.remaining(), Some(0));
     for i in 0..32 {
         assert_eq!(
             loaded.masks[&("settargetfriendlymask".into(), i)],
@@ -522,6 +663,7 @@ fn tr2_viewer_assets_and_camera() {
                 .matches("new StaticShape(")
                 .count()
         );
+        assert!(t.shapes.iter().any(|s| s.file == "tr2flag.dts"));
         inv.append_shapes(&mut mesh, &t.shapes).unwrap();
         maps += 1;
     }

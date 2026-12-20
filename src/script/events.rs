@@ -10,6 +10,7 @@ pub(crate) enum Action {
     FireNextGun,
     ClearWaitRespawn,
     Invincible(bool),
+    DynamicUpdate,
     ForceObserver,
     DeployCheck,
     StationEffect,
@@ -34,7 +35,9 @@ pub(crate) struct Events {
 
 impl Events {
     pub fn schedule(&mut self, ms: f32, action: Action) -> Result<Val, String> {
-        if !(1. ..=60000.).contains(&ms) || ms.fract() != 0. {
+        if (!(1. ..=60000.).contains(&ms) || ms.fract() != 0.)
+            && !(action == Action::DynamicUpdate && ms == 0.)
+        {
             return Err("invalid schedule delay".into());
         }
         // IDs must remain exactly representable as TorqueScript numbers.

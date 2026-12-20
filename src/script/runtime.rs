@@ -894,6 +894,12 @@ impl Frame<'_, '_> {
                 }
                 if let Some((obj, method)) = name.rsplit_once('.').filter(|(obj, _)| {
                     obj.starts_with('%')
+                        || (obj.starts_with('$')
+                            && self
+                                .ctx
+                                .fields
+                                .global_value(obj.split('.').next().unwrap())
+                                .is_some_and(|v| matches!(v, Val::Object(_) | Val::Ray(..))))
                         || self
                             .program
                             .named
