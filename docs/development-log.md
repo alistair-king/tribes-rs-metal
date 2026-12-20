@@ -1570,3 +1570,11 @@ Replaced the diagnostic starting armour and energy fixture with TR2Game::createP
 The createPlayer sentinel comparison required numeric comparisons to read the leading number of a transform string. The complete string remains available to setTransform. Native scalar arguments stay strict. The installer test checks both a supplied transform and the script's fallback, sensor group, team ranking and the protection boundary at 2999 and 3000 ms. Editing the supplied duration to two seconds affected both the effect request and event deadline. No network or visual protection effect has been verified. Next connect the team drop sets and actual mission markers.
 
 Formatting, strict Clippy, Objective-C syntax, 201 portable and 103 installer tests, release build and diff check passed.
+
+## TR2 mission drop sets
+
+The marker host exposes mission team groups and authored Marker transforms. DefaultGame::setUpTeams creates SimSets and adds spawn markers. SimGroup::setTeam visits the exposed group subset. TR2Game::spawnPlayer runs the active-match branch and calls pickPlayerSpawn, the inherited DefaultGame implementation, pickTeamSpawn, selectSpawnMarker and teammateNear. The client receives control and the Standard HUD request. setWord now supports the script's planar distance check.
+
+check-tr2 found eight missions by MissionTypes and verified the selected transforms against both team groups on each. Treasure Island chose another marker for a teammate 30 m overhead. A different team did not block that marker. Removing the distance test in memory restored the first choice. A knockdown used the saved death transform. These are isolated active-match checks with a deterministic seed. Prematch camera handling, complete team objects, vehicle counts, actual control of a live character and network synchronization remain pending.
+
+Formatting, strict Clippy, Objective-C syntax, 202 portable and 104 installer tests, check-tr2, release build and diff check passed. Next expose the authored maps in the viewer.

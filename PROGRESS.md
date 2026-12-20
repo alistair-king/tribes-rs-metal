@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-TR2 player creation after ebff34b. The latest build passed 201 portable and 103 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+TR2 mission markers after 797b2f1. The latest build passed 202 portable and 104 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -38,7 +38,8 @@ TR2 player creation after ebff34b. The latest build passed 201 portable and 103 
 - Completed — TR2Game::playerSpawned, equip, role item changes and remembered ammo.
 - Completed — automatic single-client TR2 role selection, zone boundaries, team capacity and armour changes.
 - Completed — TR2Game::createPlayer, single-player ranking, spawn state, sensor group, timed protection and numeric transform comparisons.
-- Next — connect mission team groups and markers to TR2Game::spawnPlayer.
+- Completed — original TR2 marker selection, team setup, control and knockdown spawns across eight missions.
+- Next — load the TR2 maps for offline viewing with scripted initial positions.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, live grenade detonation and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

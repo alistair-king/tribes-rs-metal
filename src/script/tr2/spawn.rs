@@ -7,7 +7,9 @@ use Val::*;
 const ARMOUR: u32 = 5;
 const GAME: u32 = 1;
 const PLAYER: u32 = 2;
-const CLIENT: u32 = 3;
+pub(super) const CLIENT: u32 = 3;
+const PEER: u32 = 7;
+const PEER_PLAYER: u32 = 8;
 const IMAGE: u32 = 4;
 
 pub(super) fn link(
@@ -23,6 +25,11 @@ pub(super) fn link(
     defs.selected_callbacks(
         &source("scripts/tr2game.cs")?,
         &[
+            "TR2Game::spawnPlayer",
+            "TR2Game::pickPlayerSpawn",
+            "TR2Game::pickTeamSpawn",
+            "TR2Game::selectSpawnMarker",
+            "TR2Game::teammateNear",
             "TR2Game::createPlayer",
             "TR2Game::playerSpawned",
             "TR2Game::equip",
@@ -32,6 +39,9 @@ pub(super) fn link(
     defs.selected_callbacks(
         &source("scripts/defaultgame.cs")?,
         &[
+            "DefaultGame::setUpTeams",
+            "SimGroup::setTeam",
+            "DefaultGame::pickPlayerSpawn",
             "DefaultGame::populateTeamRankArray",
             "DefaultGame::recalcTeamRanks",
         ],
@@ -67,7 +77,7 @@ pub(super) struct Inventory {
     pub mounted: Option<String>,
     hud: Vec<(String, Vec<Val>)>,
     now: u32,
-    position: V,
+    pub position: V,
     armour: String,
     profiles: BTreeMap<String, (f32, f32)>,
     damage: f32,
@@ -78,6 +88,8 @@ pub(super) struct Inventory {
     registered: bool,
     sensor_group: Option<u8>,
     target: Option<u32>,
+    scene: Option<super::mission::Scene>,
+    pub control: bool,
 }
 impl Inventory {
     fn advance(&mut self, now: u32) -> Result<(), String> {
@@ -146,6 +158,26 @@ impl Native for Inventory {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (None, "nametoid" | "getrandom", _) => {
+                return self
+                    .scene
+                    .as_mut()
+                    .ok_or("missing mission")?
+                    .call(id, name, args)
+            }
+            (Some(i), _, _) if super::mission::Scene::owns(i) => {
+                return self
+                    .scene
+                    .as_mut()
+                    .ok_or("missing mission")?
+                    .call(id, name, args)
+            }
+            (None, "isobject", [Object(CLIENT)]) => return Ok(Num(1.)),
+            (Some(6), "setflymode", []) => {}
+            (Some(CLIENT), "setcontrolobject", [Object(PLAYER)]) => self.control = true,
+            (None, "commandtoclient", [Object(CLIENT), ..]) => {
+                self.hud.push((name.into(), args.to_vec()))
+            }
             (None, "isobject", [Empty]) => return Ok(Num(0.)),
             (Some(PLAYER), "setinvinciblemode", [Num(seconds), Num(alpha)]) => {
                 self.protection = Some((*seconds, *alpha))
@@ -174,7 +206,23 @@ impl Native for Inventory {
             }
             (Some(CLIENT), "setsensorgroup", [Num(team)])
                 if self.sensor_group == Some(*team as u8) => {}
-            (None, "clientgroup.getcount", []) => return Ok(Num(1.)),
+            (None, "clientgroup.getcount", []) => {
+                return Ok(Num(if self.scene.as_ref().and_then(|s| s.peer).is_some() {
+                    2.
+                } else {
+                    1.
+                }))
+            }
+            (None, "clientgroup.getobject", [Num(1.)]) => return Ok(Object(PEER)),
+            (Some(PEER_PLAYER), "getposition", []) => {
+                return Ok(crate::script::runtime::vector_text(
+                    self.scene
+                        .as_ref()
+                        .and_then(|s| s.peer)
+                        .ok_or("missing peer")?
+                        .1,
+                ))
+            }
             (None, "clientgroup.getobject", [Num(0.)]) => return Ok(Object(CLIENT)),
             (None, "isobject", [Object(PLAYER)]) => return Ok(Num(1.)),
             (Some(PLAYER), "getposition", []) => return Ok(Vector(self.position)),
@@ -240,6 +288,7 @@ pub(super) fn run(
     remembered: Option<Remembered<'_>>,
     respawn: bool,
     transform: Option<&str>,
+    scene: Option<super::mission::Scene>,
 ) -> Result<(Inventory, Fields), String> {
     let mut fields = Fields::default();
     let mut host = Inventory {
@@ -282,21 +331,45 @@ pub(super) fn run(
             fields.put(CLIENT, name, Num(*n as f32));
         }
     }
-    Program::objects(
-        defs,
-        "TR2Game::createPlayer",
-        &[("Game", GAME, "TR2Game DefaultGame")],
-    )?
-    .run(
-        &mut host,
-        &mut fields,
-        &[
-            Object(GAME),
-            Object(CLIENT),
-            transform.map_or(Num(-1.), |s| Text(s.into())),
-            Num(respawn as u8 as f32),
-        ],
-    )?;
+    if let Some(mut scene) = scene {
+        scene.setup(defs, &mut fields, GAME)?;
+        fields.put(CLIENT, "forceRespawn", Num(0.));
+        if let Some(previous) = transform {
+            fields.put(CLIENT, "plyrTransformAtDeath", Text(previous.into()));
+        }
+        if let Some((team, _)) = scene.peer {
+            fields.put(PEER, "team", Num(team.into()));
+            fields.put(PEER, "player", Object(PEER_PLAYER));
+        }
+        host.scene = Some(scene);
+        fields.put(CLIENT, "camera", Object(6));
+        Program::objects(
+            defs,
+            "TR2Game::spawnPlayer",
+            &[("Game", GAME, "TR2Game DefaultGame")],
+        )?
+        .run(
+            &mut host,
+            &mut fields,
+            &[Object(GAME), Object(CLIENT), Num(respawn as u8 as f32)],
+        )?;
+    } else {
+        Program::objects(
+            defs,
+            "TR2Game::createPlayer",
+            &[("Game", GAME, "TR2Game DefaultGame")],
+        )?
+        .run(
+            &mut host,
+            &mut fields,
+            &[
+                Object(GAME),
+                Object(CLIENT),
+                transform.map_or(Num(-1.), |s| Text(s.into())),
+                Num(respawn as u8 as f32),
+            ],
+        )?;
+    }
     if !host.registered || fields.get(CLIENT, "player") != Some(&Object(PLAYER)) {
         return Err("incomplete TR2 spawn".into());
     }
@@ -379,7 +452,7 @@ mod tests {
         let mut files = super::super::files(std::path::Path::new(crate::INSTALLER)).unwrap();
         let defs = super::super::load(&files).unwrap();
         for (team, laser) in [(1, "tr2goldtargetinglaser"), (2, "tr2silvertargetinglaser")] {
-            let (host, fields) = run(&defs, team, 7321, None, false, None).unwrap();
+            let (host, fields) = run(&defs, team, 7321, None, false, None, None).unwrap();
             assert_eq!(host.items[laser], 1);
             assert_eq!(host.items["tr2discammo"], 15);
             assert_eq!(host.mounted.as_deref(), Some("tr2disc"));
@@ -394,8 +467,9 @@ mod tests {
             ("lastGrenades", 3),
             ("lastBeacons", 1),
         ];
-        let spawn =
-            |d: &Definitions| run(d, 1, 5000, Some(("Goalie", &remembered)), true, None).unwrap();
+        let spawn = |d: &Definitions| {
+            run(d, 1, 5000, Some(("Goalie", &remembered)), true, None, None).unwrap()
+        };
         let (mut host, mut fields) = spawn(&defs);
         assert_eq!(host.items["tr2discammo"], 7);
         assert_eq!(host.items["tr2grenade"], 3);
@@ -419,7 +493,7 @@ mod tests {
     fn tr2_player_creation_and_timed_respawn() {
         let mut files = super::super::files(std::path::Path::new(crate::INSTALLER)).unwrap();
         let defs = super::super::load(&files).unwrap();
-        let (initial, fields) = run(&defs, 2, 1000, None, false, None).unwrap();
+        let (initial, fields) = run(&defs, 2, 1000, None, false, None, None).unwrap();
         assert_eq!(initial.position, V(0., 0., 300.));
         assert_eq!(initial.energy, 60.);
         assert_eq!(initial.sensor_group, Some(2));
@@ -427,7 +501,7 @@ mod tests {
         assert_eq!(fields.global_value("$teamrank[2,count]"), Some(&Num(1.)));
         assert_eq!(fields.global_value("$teamrank[2,0]"), Some(&Object(CLIENT)));
         let respawn = |defs: &Definitions| {
-            run(defs, 1, 2000, None, true, Some("12 9 22 0 0 1 0"))
+            run(defs, 1, 2000, None, true, Some("12 9 22 0 0 1 0"), None)
                 .unwrap()
                 .0
         };
@@ -451,7 +525,7 @@ mod tests {
     fn tr2_role_distance_delay_capacity_and_armour_ratios() {
         let mut files = super::super::files(std::path::Path::new(crate::INSTALLER)).unwrap();
         let scenario = |defs: &Definitions| {
-            let (mut h, mut f) = run(defs, 1, 5000, None, false, None).unwrap();
+            let (mut h, mut f) = run(defs, 1, 5000, None, false, None, None).unwrap();
             let roles = Roles::read(defs, &mut h, &mut f, 1).unwrap();
             h.energy *= 0.5;
             h.damage = h.profiles[&h.armour].0 * 0.25;

@@ -1,4 +1,5 @@
 //! Isolated Team Rabbit 2 callback checks, without changing the active match.
+mod mission;
 mod spawn;
 use super::Definitions;
 use crate::{
@@ -15,7 +16,7 @@ pub(super) fn item_module(path: &str) -> bool {
 }
 fn files(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut files = BTreeMap::new();
-    Inventory::scan(path, &mut |name, data| {
+    let inv = Inventory::scan(path, &mut |name, data| {
         if Definitions::selected(name)
             || item_module(name)
             || matches!(
@@ -32,6 +33,21 @@ fn files(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         }
     })
     .map_err(|e| e.to_string())?;
+    files.extend(inv.resources.into_iter().filter(|(name, bytes)| {
+        name.ends_with(".mis")
+            && String::from_utf8_lossy(&bytes[..bytes.len().min(500)])
+                .lines()
+                .any(|line| {
+                    line.split_once('=').is_some_and(|(key, types)| {
+                        key.trim_start_matches('/')
+                            .trim()
+                            .eq_ignore_ascii_case("MissionTypes")
+                            && types
+                                .split_whitespace()
+                                .any(|t| t.eq_ignore_ascii_case("TR2"))
+                    })
+                })
+    }));
     Ok(files)
 }
 fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
@@ -88,7 +104,7 @@ fn hand_grenade(defs: &Definitions) -> Result<ThrowReport, String> {
     let mut fields = Fields::default();
     fields.put(OWNER, "team", Val::Num(1.));
     fields.put(OWNER, "throwStrength", Val::Num(1.));
-    let (equipment, _) = spawn::run(defs, 1, 5000, None, false, None)?;
+    let (equipment, _) = spawn::run(defs, 1, 5000, None, false, None, None)?;
     let input = HandUse {
         center: V(0., 0., 1.),
         half: V(0.5, 0.5, 1.),
@@ -120,16 +136,34 @@ fn hand_grenade(defs: &Definitions) -> Result<ThrowReport, String> {
 pub fn exercise(path: &Path) -> Result<Vec<Shot>, String> {
     fire(&load(&files(path)?)?)
 }
-pub fn exercise_with_throw(path: &Path) -> Result<(Vec<Shot>, ThrowReport), String> {
-    let defs = load(&files(path)?)?;
-    Ok((fire(&defs)?, hand_grenade(&defs)?))
+pub struct Check {
+    pub shots: Vec<Shot>,
+    pub grenade: ThrowReport,
+    pub missions: usize,
+}
+pub fn check(path: &Path) -> Result<Check, String> {
+    let source = files(path)?;
+    let defs = load(&source)?;
+    let mut missions = 0;
+    for (name, bytes) in source.iter().filter(|(key, _)| key.ends_with(".mis")) {
+        mission::exercise(&defs, bytes).map_err(|e| format!("{name}: {e}"))?;
+        missions += 1;
+    }
+    if missions == 0 {
+        return Err("missing TR2 missions".into());
+    }
+    Ok(Check {
+        shots: fire(&defs)?,
+        grenade: hand_grenade(&defs)?,
+        missions,
+    })
 }
 fn fire(defs: &Definitions) -> Result<Vec<Shot>, String> {
     let mut report = Vec::new();
-    let (mut gold, mut fields) = spawn::run(defs, 1, 5000, None, false, None)?;
+    let (mut gold, mut fields) = spawn::run(defs, 1, 5000, None, false, None, None)?;
     let roles = spawn::Roles::read(defs, &mut gold, &mut fields, 1)?;
     roles.update(&mut gold, &mut fields, V::default(), 5000)?;
-    let (silver, _) = spawn::run(defs, 2, 5000, None, false, None)?;
+    let (silver, _) = spawn::run(defs, 2, 5000, None, false, None, None)?;
     for (image, kind) in [
         ("TR2DiscImage", "LinearProjectile"),
         ("TR2GrenadeLauncherImage", "GrenadeProjectile"),

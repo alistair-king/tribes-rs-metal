@@ -924,6 +924,19 @@ impl Frame<'_, '_> {
                         }
                         ("mfloor", [n]) => Ok(Val::Num(n.number()?.floor())),
                         ("mcos", [Val::Num(x)]) => Ok(Val::Num(x.cos())),
+                        ("setword", [s, Val::Num(i), word])
+                            if (0. ..=65535.).contains(i) && i.fract() == 0. =>
+                        {
+                            let text = s.text()?;
+                            let replacement = word.text()?;
+                            let mut words: Vec<_> = text.split_whitespace().collect();
+                            let index = *i as usize;
+                            if words.len() <= index {
+                                words.resize(index + 1, "");
+                            }
+                            words[index] = &replacement;
+                            Ok(Val::Text(words.join(" ")))
+                        }
                         ("getword", [Val::Ray(id, ..), Val::Num(0.)])
                         | ("firstword", [Val::Ray(id, ..)]) => Ok(Val::Object(*id)),
                         ("firstword", [Val::Text(s)]) => words(s, 0., 0.),
@@ -1521,6 +1534,20 @@ mod tests {
         assert!(run("(){return $missing;}").is_err());
     }
 
+    #[test]
+    fn setword_preserves_the_other_components() {
+        let p = Program::test("(%s,%i){return setWord(%s,%i,0);}");
+        let run = |i| {
+            p.run(
+                &mut (),
+                &mut Fields::default(),
+                &[Val::Text("1 -2 3".into()), Val::Num(i)],
+            )
+        };
+        assert_eq!(run(2.).unwrap(), Some(Val::Text("1 -2 0".into())));
+        assert!(run(-1.).is_err());
+        assert!(run(0.5).is_err());
+    }
     #[test]
     fn transform_numeric_comparison_preserves_the_full_value() {
         let p = Program::test("(%t){if(%t == -1) return 0; if(%t > 2) return %t;}");
