@@ -392,10 +392,17 @@ impl Program {
                             }
                         }
                     } else if let Some(method) = key.strip_prefix("parent::") {
-                        if let Some(target) = receivers
-                            .iter()
-                            .find_map(|d| d.resolve(defs, Some(owner), method))
-                        {
+                        let original = owner.rsplit('/').next().unwrap();
+                        let previous = defs
+                            .packages
+                            .parents
+                            .get(owner)
+                            .filter(|_| original.rsplit("::").next() == Some(method));
+                        if let Some(target) = previous.cloned().or_else(|| {
+                            receivers
+                                .iter()
+                                .find_map(|d| d.resolve(defs, Some(original), method))
+                        }) {
                             parents
                                 .entry(owner.to_owned())
                                 .or_default()
@@ -810,7 +817,10 @@ impl Frame<'_, '_> {
                     .iter()
                     .map(|arg| self.eval(arg))
                     .collect::<Result<Vec<_>, _>>()?;
-                let target = if name.starts_with("parent::") && !self.program.methods.is_empty() {
+                let target = if name.starts_with("parent::")
+                    && (!self.program.methods.is_empty()
+                        || self.program.parents.contains_key(self.name))
+                {
                     self.program
                         .parents
                         .get(self.name)

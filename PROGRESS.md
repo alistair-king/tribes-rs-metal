@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Concussion fallback verified after 53ead39. The latest build passed 187 portable and 94 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Isolated TR2 weapon checks after af72ba4. The latest build passed 188 portable and 95 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -21,8 +21,9 @@ Concussion fallback verified after 53ead39. The latest build passed 187 portable
 - Completed — scripted removal, team slot release and target cleanup.
 - Completed — concussion weapon drops, loose model rendering, collision callbacks and scripted pickup.
 - Completed — fallback throws call Game.shapeThrowWeapon through the mode superclass.
-- Next — load TR2 package overrides in isolation. Return to remaining vehicle effects and movement. Training 1 and 3 need terrain repetition.
-- TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Next weapon work includes concussion pickups and separate TR2 variants.
+- Completed — script-selected TR2 packages and headless firing checks for seven weapon images.
+- Next — repeat terrain for Training 1 and 3. Return to remaining vehicle effects and movement.
+- TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes unarmed players, TR2 match integration, thrown grenades and friendly lance hits.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.
 - Networking — establish original timing, precision and prediction evidence before selecting a network model. Keep the simulation independent. Verify TribesNext compatibility separately.

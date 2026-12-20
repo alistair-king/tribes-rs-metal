@@ -64,6 +64,7 @@ pub struct Definitions {
     pub order: Vec<String>,
     pub(super) ambiguous: std::collections::BTreeSet<String>,
     pub(crate) functions: BTreeMap<String, Vec<String>>,
+    pub(super) packages: super::packages::Packages,
     message_calls: Vec<String>,
 }
 
@@ -423,7 +424,11 @@ impl Definitions {
         }
         Ok(defs)
     }
-    fn visit(&mut self, path: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+    pub(super) fn visit(
+        &mut self,
+        path: &str,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
         if self.order.iter().any(|s| s == path) {
             return Err(format!("repeated or recursive exec of {path}"));
         }
@@ -488,7 +493,9 @@ impl Definitions {
                     if cmd.eq_ignore_ascii_case("exec") && target.starts_with('"') =>
                 {
                     let target = target[1..target.len() - 1].to_ascii_lowercase();
-                    if FILES.contains(&target.as_str()) {
+                    if FILES.contains(&target.as_str())
+                        || (path == "scripts/tr2items.cs" && super::tr2::item_module(&target))
+                    {
                         self.visit(&target, files)?;
                     }
                 }

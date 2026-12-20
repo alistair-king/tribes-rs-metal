@@ -1440,3 +1440,11 @@ Passed formatting, strict Clippy, native syntax, 187 portable and 94 installer t
 Linked ShapeBase::throwWeapon and DefaultGame::ShapeThrowWeapon. Explicit namespace chains let DMGame inherit DefaultGame as specified in server.cs. Inferring a parent for every Game receiver accidentally linked a death callback into isolated damage hosts and broke satchel damage. Explicit inheritance resolved that regression. A shocklance and missile loadout exercises both the allowed throw and an in-memory script veto. The normal random list still uses the independent direct throw in player.cs.
 
 Passed formatting, strict Clippy, native syntax, 187 portable and 94 installer tests, release build and diff check. Next execute the original package selection callbacks for TR2.
+
+### Package dispatch and Team Rabbit 2 firing — 20 December 2026
+
+The isolated check-tr2 command loads the item modules in TR2Items.cs exec order. It runs DefaultGame::activatePackages against the supplied DefaultGame and TR2Game declarations. Linking after activation retains the displaced functions for Parent:: dispatch. A portable regression stacks two overrides of both a global and a method, removes the top, reactivates and unloads the entire stack.
+
+The diagnostic advances each image from equip to fire and invokes the linked callbacks. The disc, grenade launcher, chaingun and mortar each used one round. Both team targeting lasers created and deleted their projectiles. A missed shocklance consumed no energy. Changing decInventory in the package to charge two rounds affects all four ammo weapons. Script deactivation restores the base callback and leaves other definitions isolated. This tests the offline no-client path. Match setup, invincibility, friendly hits, the thrown grenade and TR2 presentation remain open. Already linked programs require relinking after a package change.
+
+Passed formatting, strict Clippy, native syntax, 188 portable and 95 installer tests, release build and diff check. Next cover terrain repetition for the training missions.

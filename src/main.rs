@@ -612,6 +612,17 @@ extern "C" {
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let (map, preview) = match args.as_slice() {
+        [cmd] if cmd == "check-tr2" => {
+            let results = tribes::script::tr2::exercise(Path::new(INSTALLER))
+                .map_err(io::Error::other)?;
+            for shot in results {
+                match shot.ammo {
+                    Some(n) => println!("{} fired, {n} of 3 rounds left", shot.image),
+                    None => println!("{} fired, {} of 100 energy left", shot.image, shot.energy),
+                }
+            }
+            return Ok(());
+        }
         [cmd] if cmd == "inventory" => (None, None),
         [cmd] if cmd == "view" => (Some("raindance"), None),
         [cmd, map] if cmd == "view" => (Some(map.as_str()), None),
@@ -622,7 +633,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes view [raindance|titan|archipelago|alcatraz|dangerouscrossing]",
+                    "usage: tribes inventory | tribes check-tr2 | tribes view [raindance|titan|archipelago|alcatraz|dangerouscrossing]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
