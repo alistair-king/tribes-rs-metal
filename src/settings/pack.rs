@@ -62,6 +62,7 @@ pub(crate) const ITEMS: [&str; Pack::Satchel as usize + 1] = [
 
 #[derive(Debug, Clone)]
 pub(crate) struct Toss {
+    pub weapons: Option<Arc<super::pack_transfer::weapon::Scripts>>,
     pub scripts: Arc<super::pack_transfer::Transfer>,
     pub sound: String,
     pub pickup_sound: String,
@@ -77,6 +78,17 @@ pub(crate) struct Physics {
     pub radius: f32,
 }
 
+impl Physics {
+    pub(super) fn read(data: Data, inv: &crate::Inventory) -> Result<Self, String> {
+        Ok(Self {
+            liquid: super::item_liquid::Rules::read(&data, inv)?.into(),
+            mass: data.positive("mass")?,
+            bounce: data.fraction("elasticity")?,
+            friction: data.fraction("friction")?,
+            radius: data.positive("pickupRadius")?,
+        })
+    }
+}
 impl Toss {
     pub(super) fn read(defs: &Definitions, inv: &crate::Inventory) -> Result<Self, String> {
         let sound = |name| -> Result<String, String> {
@@ -85,23 +97,14 @@ impl Toss {
                 Data(defs, name).text("filename")?.to_ascii_lowercase()
             ))
         };
-        let physics = |item| -> Result<Physics, String> {
-            let data = Data(defs, item);
-            Ok(Physics {
-                liquid: super::item_liquid::Rules::read(&data, inv)?.into(),
-                mass: data.positive("mass")?,
-                bounce: data.fraction("elasticity")?,
-                friction: data.fraction("friction")?,
-                radius: data.positive("pickupRadius")?,
-            })
-        };
         Ok(Self {
+            weapons: Some(super::pack_transfer::weapon::Scripts::read(defs, inv)?.into()),
             scripts: super::pack_transfer::Transfer::read(defs)?.into(),
             sound: sound("ItemThrowSound")?,
             pickup_sound: sound("ItemPickupSound")?,
             physics: ITEMS
                 .into_iter()
-                .map(physics)
+                .map(|item| Physics::read(Data(defs, item), inv))
                 .collect::<Result<Vec<_>, _>>()?
                 .try_into()
                 .unwrap(),

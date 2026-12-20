@@ -529,7 +529,7 @@ impl Combat {
             }
         }
     }
-    fn exchange_weapon_hud(&mut self, events: Option<Vec<WeaponEvent>>) {
+    pub(crate) fn exchange_weapon_hud(&mut self, events: Option<Vec<WeaponEvent>>) {
         let Some(scripts) = &self.settings.equipment else {
             return;
         };

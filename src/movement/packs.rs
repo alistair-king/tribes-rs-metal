@@ -1,13 +1,13 @@
 //! Native contact and physics for scripted pack throws and pickups.
 use super::{Simulation, DT, UP, V};
-use crate::combat::WeaponTable;
+use crate::combat::{Weapon, WeaponTable};
 use crate::settings::{pack_transfer::Contact, Pack, SensorKind};
 
-pub(super) struct Drop {
+pub(super) struct Drop<K = Pack> {
     immersed: Option<crate::LiquidType>,
     fields: crate::script::runtime::Fields,
     yaw: f32,
-    kind: Pack,
+    kind: K,
     pos: V,
     velocity: V,
     ammo: WeaponTable<i32>,
@@ -20,6 +20,81 @@ pub(super) struct Drop {
     timeout: bool,
 }
 
+enum Step {
+    Moving,
+    Contact,
+    Expired,
+}
+impl<K: Copy> Drop<K> {
+    fn frame(&self) -> (K, [f32; 4], f32) {
+        (
+            self.kind,
+            [
+                self.pos.0,
+                self.pos.1,
+                self.pos.2,
+                ((self.life - self.age) / self.fade).clamp(0., 1.),
+            ],
+            self.yaw,
+        )
+    }
+    fn step(
+        &mut self,
+        physics: &crate::settings::pack::Physics,
+        gravity: f32,
+        water: crate::combat::Water,
+        world: &crate::collision::World,
+        center: V,
+        size: V,
+    ) -> Step {
+        let p = self;
+        p.age += DT;
+        if p.age >= p.life || p.pos.2 < -100. {
+            return Step::Expired;
+        }
+        if !p.resting {
+            p.velocity.2 -= gravity * DT;
+            let delta = p.velocity * DT;
+            if let Some((point, n)) = contact(world, p.pos, delta) {
+                p.pos = point + n * 0.01;
+                let normal = p.velocity.dot(n);
+                let slide = p.velocity.planar(n);
+                let speed = slide.length();
+                let friction = (physics.friction * normal.abs() / speed.max(0.001)).min(1.);
+                p.velocity = slide * (1. - friction) - n * (normal * physics.bounce);
+                p.resting = n.2 > 0.6 && p.velocity.length() < 0.4;
+            } else {
+                p.pos = p.pos + delta
+            }
+        }
+        match physics.liquid.deleted_on_crossing(
+            water,
+            p.pos,
+            p.yaw,
+            &mut p.immersed,
+            &mut p.fields,
+        ) {
+            Ok(true) => return Step::Expired,
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!("Item liquid callback failed {e}");
+                return Step::Moving;
+            }
+        }
+        // Approximate the native collision timeout, then check the player's
+        // box and line of sight so items cannot be grabbed through walls.
+        let d = p.pos - center;
+        if (p.timeout && p.age < 0.5)
+            || d.0.hypot(d.1) > size.0 * 0.5 + physics.radius
+            || d.2.abs() > size.2 * 0.5 + physics.radius
+            || world.cast(center, d).is_some()
+        {
+            return Step::Moving;
+        }
+
+        Step::Contact
+    }
+}
 // The throw position follows the bottom centre of the upright mesh. A
 // centre ray alone slips through grating and off the edges of station pads.
 fn contact(world: &crate::collision::World, pos: V, delta: V) -> Option<(V, V)> {
@@ -596,20 +671,88 @@ impl Simulation {
     }
 
     pub fn dropped_packs(&self) -> impl Iterator<Item = (Pack, [f32; 4], f32)> + '_ {
-        self.dropped.iter().map(|p| {
-            (
-                p.kind,
-                [
-                    p.pos.0,
-                    p.pos.1,
-                    p.pos.2,
-                    ((p.life - p.age) / p.fade).clamp(0., 1.),
-                ],
-                p.yaw,
-            )
-        })
+        self.dropped.iter().map(Drop::frame)
     }
-
+    pub fn dropped_weapons(&self) -> impl Iterator<Item = (Weapon, [f32; 4], f32)> + '_ {
+        self.loose.iter().map(Drop::frame)
+    }
+    pub(super) fn step_loose_weapons(&mut self) {
+        let c = &mut self.combat;
+        for (kind, item) in c.grenades.loose.drain(..) {
+            if self.loose.len() >= 16 {
+                self.loose.remove(0);
+            }
+            self.throw_sound |= item.sound;
+            self.loose.push(Drop {
+                kind,
+                yaw: item.yaw,
+                pos: item.position,
+                velocity: item.velocity,
+                timeout: item.timeout,
+                life: item.life,
+                fade: item.fade,
+                age: 0.,
+                resting: false,
+                immersed: None,
+                fields: Default::default(),
+                sensors: 0,
+                ammo: Default::default(),
+                contents: Default::default(),
+            });
+        }
+        if self.loose.is_empty() {
+            return;
+        }
+        let Some(rules) = c.settings.toss.as_ref().and_then(|t| t.weapons.clone()) else {
+            return;
+        };
+        let size = c.settings.damage.profiles[c.player_profile].size;
+        let center = self.pos + UP * (size.2 * 0.5);
+        self.loose.retain_mut(|p| {
+            match p.step(
+                &rules.physics[p.kind as usize],
+                c.settings.tuning.gravity,
+                c.water,
+                &self.world,
+                center,
+                size,
+            ) {
+                Step::Expired => return false,
+                Step::Moving => return true,
+                Step::Contact => {}
+            }
+            if c.status.health <= 0. {
+                return true;
+            }
+            let contact = Contact {
+                feet: self.pos,
+                profile: c.player_profile,
+                mounted: self.stations.occupied(),
+                ..Default::default()
+            };
+            let pickup = match rules.pickup(p.kind, &c.weapons, contact) {
+                Ok(None) => return true,
+                Ok(Some(v)) => v,
+                Err(e) => {
+                    eprintln!("Weapon pickup failed {e}");
+                    return true;
+                }
+            };
+            if let Some(script) = &c.settings.equipment {
+                match script.client_notice(&pickup.messages) {
+                    Ok(notice) => self.pickup_notice = notice,
+                    Err(e) => {
+                        eprintln!("Weapon pickup notification failed {e}");
+                        return true;
+                    }
+                }
+            }
+            c.weapons = pickup.order;
+            c.exchange_weapon_hud(None);
+            self.picked_up_pack |= pickup.sound;
+            false
+        });
+    }
     pub(super) fn step_packs(&mut self) {
         if self.dropped.is_empty() {
             return;
@@ -627,48 +770,17 @@ impl Simulation {
         let mut picked_pack = None;
         self.dropped.retain_mut(|p| {
             let physics = &t.physics[p.kind as usize];
-            p.age += DT;
-            if p.age >= p.life || p.pos.2 < -100. {
-                return false;
-            }
-            if !p.resting {
-                p.velocity.2 -= c.settings.tuning.gravity * DT;
-                let delta = p.velocity * DT;
-                if let Some((point, n)) = contact(&self.world, p.pos, delta) {
-                    p.pos = point + n * 0.01;
-                    let normal = p.velocity.dot(n);
-                    let slide = p.velocity.planar(n);
-                    let speed = slide.length();
-                    let friction = (physics.friction * normal.abs() / speed.max(0.001)).min(1.);
-                    p.velocity = slide * (1. - friction) - n * (normal * physics.bounce);
-                    p.resting = n.2 > 0.6 && p.velocity.length() < 0.4;
-                } else {
-                    p.pos = p.pos + delta
-                }
-            }
-            match physics.liquid.deleted_on_crossing(
+            match p.step(
+                physics,
+                c.settings.tuning.gravity,
                 c.water,
-                p.pos,
-                p.yaw,
-                &mut p.immersed,
-                &mut p.fields,
+                &self.world,
+                center,
+                size,
             ) {
-                Ok(true) => return false,
-                Ok(false) => {}
-                Err(e) => {
-                    eprintln!("Pack liquid callback failed {e}");
-                    return true;
-                }
-            }
-            // Approximate the native collision timeout, then check the player's
-            // box and line of sight so packs cannot be grabbed through walls.
-            let d = p.pos - center;
-            if (p.timeout && p.age < 0.5)
-                || d.0.hypot(d.1) > size.0 * 0.5 + physics.radius
-                || d.2.abs() > size.2 * 0.5 + physics.radius
-                || self.world.cast(center, d).is_some()
-            {
-                return true;
+                Step::Expired => return false,
+                Step::Moving => return true,
+                Step::Contact => {}
             }
             let contact = Contact {
                 charge: c.charge.as_ref().and_then(|s| s.armed()).is_some(),
@@ -769,6 +881,7 @@ mod tests {
     fn equipped() -> Simulation {
         let mut settings = crate::settings::baseline();
         settings.toss = Some(Toss {
+            weapons: None,
             scripts: crate::settings::pack_transfer::Transfer::fixture().into(),
             sound: String::new(),
             pickup_sound: String::new(),
@@ -802,6 +915,48 @@ mod tests {
         let mut sim = Simulation::from_world(world, settings);
         sim.combat.resupply();
         sim
+    }
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn loose_weapon_contact_respects_timeout_and_updates_hud() {
+        let (_, s) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let mut sim = Simulation::from_world(World::empty(), s);
+        sim.combat.weapons = vec![Weapon::Chain, Weapon::Targeter];
+        let mut launch = sim
+            .combat
+            .settings
+            .toss
+            .as_ref()
+            .unwrap()
+            .weapons
+            .as_ref()
+            .unwrap()
+            .launch(
+                Weapon::Disc,
+                crate::settings::pack_transfer::ThrowInput {
+                    feet: sim.pos,
+                    size: V(1., 1., 2.),
+                    aim: V(0., 1., 0.),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        launch.velocity = V::default();
+        sim.combat.grenades.loose.push((Weapon::Disc, launch));
+        sim.step_loose_weapons();
+        assert_eq!(sim.dropped_weapons().count(), 1);
+        assert!(sim.throw_sound);
+        sim.loose[0].resting = true;
+        sim.loose[0].age = 0.51;
+        sim.step_loose_weapons();
+        assert!(sim.loose.is_empty());
+        assert_eq!(
+            sim.combat.weapons,
+            [Weapon::Chain, Weapon::Disc, Weapon::Targeter]
+        );
+        assert!(sim.picked_up_pack);
+        assert!(!sim.take_hud_notice().0.is_empty());
     }
 
     #[test]

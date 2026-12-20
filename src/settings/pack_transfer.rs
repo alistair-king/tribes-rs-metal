@@ -1,5 +1,6 @@
 //! Script-controlled throws and pickups for all carried packs.
 //! Stage the item's physics requests and inventory fields until script return.
+pub(crate) mod weapon;
 use super::{ammo::bonus, pack::ITEMS, Data, Definitions, Pack, Weapon};
 use crate::combat::WeaponTable;
 use crate::{
@@ -68,6 +69,7 @@ pub(crate) struct ThrowInput {
 }
 #[derive(Default)]
 struct Inventory<'a> {
+    weapon: Option<Weapon>,
     input: ThrowInput,
     data: u32,
     contact: Contact,
@@ -277,6 +279,10 @@ impl Native for Inventory<'_> {
                     -1.
                 }))
             }
+            (Some(id), "getname", []) if id == self.data && self.weapon.is_some() => {
+                return Ok(Text(self.weapon.unwrap().item().into()))
+            }
+            (Some(id), "oninventory", _) if id == self.data && self.weapon.is_some() => {} // HUD exchange follows commit.
             (Some(id), "getname", []) if id == PACK || id == self.data => {
                 return Ok(Text(ITEMS[(id - PACK) as usize].into()))
             }

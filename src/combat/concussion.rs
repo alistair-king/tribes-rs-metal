@@ -29,6 +29,7 @@ struct Inventory<'a> {
     mounted: Option<Weapon>,
     seed: u32,
     lost: Option<Weapon>,
+    thrown: Option<Weapon>,
     pack: bool,
 }
 impl Inventory<'_> {
@@ -76,14 +77,19 @@ impl Native for Inventory<'_> {
             (Some(PLAYER), "getinventory", [Object(i)]) if *i == self.item()? => {
                 return Ok(Num(1.))
             }
-            (Some(PLAYER), "throwitem", [Object(i)]) if *i == self.item()? => {}
+            (Some(PLAYER), "throwitem", [Object(i)]) if *i == self.item()? => {
+                self.thrown = self.mounted
+            }
             (Some(PLAYER), "decinventory", [Object(i), Num(1.)]) if *i == self.item()? => {
                 self.lost = self.mounted
             }
             (Some(CLIENT), "setweaponshuditem", [Object(i), Num(0.), Num(0.)])
                 if *i == self.item()? => {}
             (Some(PLAYER), "throwpack", []) => self.pack = true,
-            (Some(PLAYER), "throwweapon", []) => self.lost = self.mounted,
+            (Some(PLAYER), "throwweapon", []) => {
+                self.thrown = self.mounted;
+                self.lost = self.mounted
+            }
             _ => {
                 return Err(format!(
                     "unsupported concussion call {id:?}.{name} {args:?}"
@@ -121,6 +127,7 @@ impl Combat {
             mounted,
             seed: self.seed,
             lost: None,
+            thrown: None,
             pack: false,
         };
         let mut fields = Fields::default();
@@ -143,6 +150,32 @@ impl Combat {
                 Object(PLAYER),
             ],
         )?;
+        if let Some(w) = inv
+            .thrown
+            .filter(|w| Some(*w) == inv.lost && (index.is_some() || weapons.len() > 1))
+        {
+            let mut input = self.grenades.throw_input;
+            if let Some(i) = index {
+                let (profile, _, velocity) = self.range.shooter(i).ok_or("missing thrower")?;
+                input.size = self.settings.damage.profiles[profile].size;
+                input.feet =
+                    self.range.orientation(i).0 - crate::collision::UP * (input.size.2 * 0.5);
+                input.velocity = velocity;
+                input.aim = self.range.eye_direction(i);
+            }
+            input.seed = inv.seed;
+            let rules = self
+                .settings
+                .toss
+                .as_ref()
+                .and_then(|t| t.weapons.as_ref())
+                .ok_or("missing weapon throw scripts")?;
+            let mut launch = rules.launch(w, input)?;
+            inv.seed = launch.seed;
+            // The collision timeout only applies to the original thrower.
+            launch.timeout &= index.is_none();
+            self.grenades.loose.push((w, launch));
+        }
         self.seed = inv.seed;
         if let Some(i) = index {
             if inv.lost.is_some() {
@@ -176,15 +209,17 @@ fn equipment_selection_is_staged_and_rejects_missing_items() {
         mounted: Some(Weapon::Disc),
         seed: 1,
         lost: None,
+        thrown: None,
         pack: false,
     };
     let program = Program::test(
-        r#"(%p){%p.use("Chaingun");%i=%p.getMountedImage(0);%p.decInventory(%i.item,1);%p.throwPack();}"#,
+        r#"(%p){%p.use("Chaingun");%i=%p.getMountedImage(0);%p.throwItem(%i.item);%p.decInventory(%i.item,1);%p.throwPack();}"#,
     );
     program
         .run(&mut inv, &mut Fields::default(), &[Object(PLAYER)])
         .unwrap();
     assert_eq!(inv.lost, Some(Weapon::Chain));
+    assert_eq!(inv.thrown, inv.lost);
     assert!(inv.pack);
     assert!(inv
         .call(Some(PLAYER), "use", &[Text("Mortar".into())])

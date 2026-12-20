@@ -104,6 +104,7 @@ pub struct Simulation {
     deploy_requested: bool,
     throw_sound: bool,
     dropped: Vec<packs::Drop>,
+    loose: Vec<packs::Drop<crate::combat::Weapon>>,
     picked_up_pack: bool,
     pickup_notice: crate::settings::equipment::Notice,
     repair: RepairTool,
@@ -304,6 +305,7 @@ impl Simulation {
             deploy_requested: false,
             throw_sound: false,
             dropped: Vec::new(),
+            loose: Vec::new(),
             picked_up_pack: false,
             pickup_notice: Default::default(),
             repair: Default::default(),
@@ -1063,6 +1065,7 @@ impl Simulation {
         self.deploy_requested = false;
         self.pickup_notice = Default::default();
         self.dropped.clear();
+        self.loose.clear();
         self.stations.clear_placed();
         self.stations.clear();
         self.repair = Default::default();
@@ -1370,6 +1373,7 @@ impl Simulation {
                 self.combat.remote = Default::default();
             }
         }
+        self.step_loose_weapons();
         if std::mem::take(&mut self.combat.grenades.drop_pack) {
             self.throw_pack(input.yaw, input.pitch);
         }

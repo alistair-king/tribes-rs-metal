@@ -190,6 +190,11 @@ pub(crate) struct Grenades {
     pub attach_report: Option<V>,
     pub flash_report: Option<V>,
     pub drop_pack: bool,
+    pub(super) throw_input: crate::settings::pack_transfer::ThrowInput,
+    pub loose: Vec<(
+        super::Weapon,
+        crate::settings::pack_transfer::weapon::Launch,
+    )>,
     pub waves: Vec<[f32; 4]>,
     pub clouds: [crate::trail::Smoke; 7],
 }
@@ -351,6 +356,13 @@ impl Combat {
         }
         let Some(rules) = self.settings.grenade.clone() else {
             return;
+        };
+        self.grenades.throw_input = crate::settings::pack_transfer::ThrowInput {
+            feet: eye - UP * crate::movement::EYE,
+            size: self.settings.damage.profiles[self.player_profile].size,
+            velocity: *velocity,
+            aim,
+            ..Default::default()
         };
         let mut mines: Vec<_> = self
             .grenades
@@ -734,8 +746,12 @@ pub(crate) fn check_concussion(s: crate::settings::Settings, loss: bool) {
     assert_eq!(c.grenades.waves.len(), 1);
     assert_eq!(c.grenades.drop_pack, loss, "{weapons:?}");
     assert_eq!(c.weapons.len() + usize::from(loss), weapons.len());
+    assert_eq!(c.grenades.loose.len(), usize::from(loss));
     if loss {
         let lost = weapons.iter().copied().find(|&w| !c.carries(w)).unwrap();
+        assert_eq!(c.grenades.loose[0].0, lost);
+        assert!(c.grenades.loose[0].1.velocity.2 > 0.);
+        c.grenades.loose.clear();
         c.select(lost);
         assert_ne!(c.status.weapon, lost);
         c.resupply();
@@ -752,6 +768,7 @@ pub(crate) fn check_concussion(s: crate::settings::Settings, loss: bool) {
         c.step_grenades(&floor, V(0., 30., 2.), &mut vel, UP, 0.008, 8);
         assert!(!c.callback_error);
         assert!(c.range.disarmed[0]);
+        assert_eq!(c.grenades.loose.len(), 1);
         assert_eq!(c.range.frame().disarmed, 1);
         c.clear_targets();
         assert!(!c.range.disarmed[0]);

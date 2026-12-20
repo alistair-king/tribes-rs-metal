@@ -12,7 +12,7 @@ typedef struct {
     simd_float4 options;
 } Frame;
 
-enum { NoPack, AmmoPack, EnergyPack, RepairPack, ShieldPack, CloakingPack, JammerPack, MotionPack, PulsePack, InventoryPack, SatchelPack, PackKinds };
+enum { NoPack, AmmoPack, EnergyPack, RepairPack, ShieldPack, CloakingPack, JammerPack, MotionPack, PulsePack, InventoryPack, SatchelPack, PackKinds, DropKinds=PackKinds+12 };
 #import "player.h"
 #import "loadout.h"
 typedef int (*PlayerUpdate)(void *, PlayerFrame *, double, float, float, float, unsigned, unsigned);
@@ -134,7 +134,8 @@ typedef struct {
     id<MTLRenderPipelineState> pipeline, buildingPipeline, practicePipeline, armourPipeline, dropPipeline;
     id<MTLRenderPipelineState> cloakedArmour, cloakedWeapon;
     const uint32_t *packModel[PackKinds];
-    simd_float4 dropPivot[PackKinds];
+    simd_float4 dropPivot[DropKinds];
+    NSRange dropRange[DropKinds];
     id<MTLBuffer> armourVertices[3], armourPoses[3];
     id<MTLTexture> armourTextures[3];
     NSUInteger armourCounts[3], bodyCounts[3];
@@ -369,11 +370,19 @@ typedef struct {
         if (kind) packModel[kind]=menu.items[i].pack;
     }
     packModel[RepairPack]=repairPack;
-    for (unsigned kind=1;kind<PackKinds;kind++) {
-        if (!packModel[kind]) continue;
-        NSUInteger dropStart=armourCounts[0]+weaponStarts[12]+packModel[kind][0];
-        NSUInteger dropCount=packModel[kind][1];
+    for (unsigned kind=1;kind<DropKinds;kind++) {
+        NSUInteger dropStart, dropCount;
+        if (kind<PackKinds) {
+            if (!packModel[kind]) continue;
+            dropStart=armourCounts[0]+weaponStarts[12]+packModel[kind][0];
+            dropCount=packModel[kind][1];
+        } else {
+            unsigned slot=kind-PackKinds;
+            dropStart=armourCounts[0]+weaponStarts[slot];
+            dropCount=weaponStarts[slot+1]-weaponStarts[slot];
+        }
         if (!dropCount || dropStart+dropCount>mesh->armour[0].count) return NO;
+        dropRange[kind]=NSMakeRange(dropStart,dropCount);
         simd_float3 lo=simd_make_float3(INFINITY,INFINITY,INFINITY), hi=-lo;
         for (NSUInteger j=dropStart; j<dropStart+dropCount; j++) {
             const float *v=mesh->armour[0].vertices+12*j;
@@ -1169,15 +1178,14 @@ typedef struct {
         }
         for (unsigned i=0; i<player.droppedCount; ++i) {
             unsigned kind=player.dropKind[i];
-            if (!packModel[kind]) continue;
-            const uint32_t *pack=packModel[kind];
+            if (kind>=DropKinds || !dropRange[kind].length) continue;
             simd_float4 pose[2];
             memcpy(pose,player.drops[i],sizeof(pose[0]));
             pose[1]=(simd_float4){cosf(player.dropYaw[i]),sinf(player.dropYaw[i]),0,0};
             [enc setVertexBytes:pose length:sizeof(pose) atIndex:2];
             [enc setVertexBytes:&dropPivot[kind] length:sizeof(dropPivot[kind]) atIndex:3];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                vertexStart:armourCounts[0]+weaponStarts[12]+pack[0] vertexCount:pack[1]];
+                vertexStart:dropRange[kind].location vertexCount:dropRange[kind].length];
         }
     }
     unsigned targets = showHitboxes ? 0 : player.targetCount;

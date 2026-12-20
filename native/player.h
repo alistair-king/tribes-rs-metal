@@ -81,8 +81,8 @@ typedef struct {
     unsigned weaponIcon;
     char ammoText[32];
     float deployIndicator[6];
-    unsigned packDown, pickedUpPack, throwSound, dropKind[16], droppedCount;
-    float drops[16][4], dropYaw[16];
+    unsigned packDown, pickedUpPack, throwSound, dropKind[32], droppedCount;
+    float drops[32][4], dropYaw[32];
     unsigned deployedNetwork, armourOrder;
     float sensorStatus[3];
     unsigned cameraVoice; float cameraGain, cameraPan; unsigned cameraCount; float cameras[64][12];

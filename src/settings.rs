@@ -2839,6 +2839,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         data.splice(start..start + old.len(), new.bytes());
     };
     change(
+        "inventory",
+        "%vec = vectorScale(%eye, 20);",
+        "%vec = vectorScale(%eye, 17);",
+    );
+    change(
         "player",
         "else if ( %amount > 0.1 )",
         "else if ( %amount * 2 >= 0.5 )",
@@ -3234,6 +3239,23 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     "#,
         );
     let settings = Settings::from_scripts(&inv, &files).unwrap();
+    let launch = settings
+        .toss
+        .as_ref()
+        .unwrap()
+        .weapons
+        .as_ref()
+        .unwrap()
+        .launch(
+            crate::combat::Weapon::Disc,
+            pack_transfer::ThrowInput {
+                aim: V(0., 1., 0.),
+                size: V(1., 1., 2.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(launch.velocity.1, 17.);
     let mpb = &settings.vehicles["mobilebasevehicle"];
     let mut globals = vehicle::mission_fields();
     let spawn = mpb

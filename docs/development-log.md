@@ -1428,3 +1428,9 @@ Separated mission object IDs from targeting IDs. The supplied GameBaseData::onRe
 A portable test covers symbolic array keys. An installer test seeds a team Havoc slot, verifies deletion, target release and a single count decrement even when simulation continues. No marker respawn was added to directly placed vehicles. Next follow the weapon roadmap through ShapeBase::throwItem and pickup callbacks. Vehicle movement, remaining effects and mounting stay open.
 
 Passed formatting, strict Clippy, native syntax, 187 portable and 92 installer tests, release build and diff check.
+
+### Concussion weapon drops and pickup — 20 December 2026
+
+ShapeBase::throwItem and nested item callbacks launch weapons removed by concussion from players or practice targets. Shared loose item motion handles contact, liquid callbacks, expiry and fade. Read the older blaster shape bounds. ItemData::onCollision and the Player, ShapeBase and Weapon callbacks control acceptance, inventory order, messages and sound. The viewer uses mounted weapon mesh ranges with the loose item shader. A test edit to inventory.cs changed the observed velocity from 20 to 17. Installer regressions cover disarm, timed pickup, duplicate and capacity rejection and HUD delivery.
+
+Passed formatting, strict Clippy, native syntax, 187 portable and 94 installer tests, release build and diff check. The drop pipeline compiled on Apple M1 Pro. Visual alignment, collision timing and the 16 weapon limit remain offline approximations. The simulation retains a last weapon until it supports unarmed players. Next run the fallback disarm path through Game.shapeThrowWeapon, then isolate TR2 packages.

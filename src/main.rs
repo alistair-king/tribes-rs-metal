@@ -95,10 +95,10 @@ struct PlayerFrame {
     pack_down: u32,
     picked_up_pack: u32,
     throw_sound: u32,
-    drop_kind: [u32; 16],
+    drop_kind: [u32; 32],
     dropped_count: u32,
-    drops: [[f32; 4]; 16],
-    drop_yaw: [f32; 16],
+    drops: [[f32; 4]; 32],
+    drop_yaw: [f32; 32],
     deployed_network: u32,
     armour_order: u32,
     sensor_status: [f32; 3],
@@ -287,6 +287,15 @@ unsafe extern "C" fn move_player(
     for (i, (kind, pack, yaw)) in sim.dropped_packs().enumerate() {
         out.drop_kind[i] = kind as u32 + 1;
         out.drops[i] = pack;
+        out.drop_yaw[i] = yaw;
+        out.dropped_count += 1;
+    }
+    // Zero denotes no pack, followed by pack IDs and then weapon model slots.
+    let first_weapon = tribes::settings::Pack::Satchel as u32 + 2;
+    for (weapon, drop, yaw) in sim.dropped_weapons() {
+        let i = out.dropped_count as usize;
+        out.drop_kind[i] = first_weapon + weapon.model_slot() as u32;
+        out.drops[i] = drop;
         out.drop_yaw[i] = yaw;
         out.dropped_count += 1;
     }
