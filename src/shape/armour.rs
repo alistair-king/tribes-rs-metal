@@ -315,6 +315,7 @@ pub(crate) struct Playback {
 
 #[derive(Clone)]
 pub(crate) struct AimRig {
+    pub(crate) mounts: std::collections::BTreeMap<u32, usize>,
     pub(crate) eye_height: f32,
     mount: usize,
     upper: Vec<bool>,
@@ -809,6 +810,14 @@ impl Inventory {
                 .position(|name| name.eq_ignore_ascii_case("Eye"))
                 .ok_or_else(|| invalid("missing armour eye"))?;
             let aim = AimRig {
+                mounts: names
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, name)| {
+                        let mount = name.to_ascii_lowercase();
+                        Some((mount.strip_prefix("mount")?.parse().ok()?, i))
+                    })
+                    .collect(),
                 eye_height: root.bones[eye][6],
                 mount,
                 upper,

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-TR2 scripted client gauge after b375592. The latest build passed 206 portable and 112 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Third-person flag mounting after 95d0b3a. The latest build passed 206 portable and 112 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -52,7 +52,8 @@ TR2 scripted client gauge after b375592. The latest build passed 206 portable an
 - Completed — charged passes, possession timer cancellation, automatic flag fade and return in the diagnostic.
 - Completed — live TR2 pickup, hot-potato damage, Ctrl-F pass, world flight, return and mesh translation.
 - Completed — original TR2 flag gauge creation, timing, message handlers and client throw commands.
-- Next — third-person flag mounting, goal collision and scoring. Multiple liquid blocks remain open.
+- Completed — mounted TR2 flag on the animated third-person skeleton.
+- Next — goal collision and scoring, flag bonuses and reset callbacks. Multiple liquid blocks remain open.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, team damage and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

@@ -1680,3 +1680,9 @@ Live Ctrl-F runs throwFlag in controlDefaults.cs. The original client grab/drop 
 In Treasure Island, a normal 600 ms charge reached 51 percent before sending the throw. Holding beyond 2500 ms hid the gauge and kept the flag. The separate installer test doubled the scripted increment in memory and verified the 12 ms step, cancellation and command sequence. The active key path starts only while carrying, so pre-charged one-timers remain open. Next render the mounted flag on the animated player.
 
 Formatting, strict Clippy, native syntax, 206 portable tests, 112 installer tests, release build and diff checks passed.
+
+### Third-person flag mount
+
+The mounted image uses the flag mesh from the mission. The mounted pose cancels its baked home rotation and position, applies the TR2FlagImage offset and follows the corresponding player mount bone and yaw. Each rig resolves its own node index. The hidden world flag stays hidden in first person. Treasure Island checked the transformed origin on all three rigs at two pitches with a quarter turn. Lighting, scale, clipping and the handoff at release need visual comparison on desktop. Next trace the Goal, GoalPost and GoalCrossbar collisions.
+
+Formatting, strict Clippy, native syntax, 206 portable tests, 112 installer tests, release build and diff checks passed.

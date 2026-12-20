@@ -209,6 +209,9 @@ impl Simulation {
         Ok(())
     }
     pub fn deployment_pose(&self, out: &mut [[f32; 8]; 120]) -> usize {
+        self.scene_pose(out, &ChaseView::default())
+    }
+    pub fn scene_pose(&self, out: &mut [[f32; 8]; 120], view: &ChaseView) -> usize {
         let mut count = 0;
         for (i, id, track) in &self.deployment_tracks {
             let (ms, hidden, _) = self.combat.vehicle_motion(*i, *id);
@@ -231,7 +234,13 @@ impl Simulation {
         }
         if let Some(live) = &self.tr2 {
             if let Some(key) = out.get_mut(count) {
-                *key = live.flag_pose();
+                *key = self
+                    .combat
+                    .range
+                    .rigs
+                    .as_ref()
+                    .and_then(|rigs| live.carried_pose(&rigs[self.combat.player_profile], view))
+                    .unwrap_or_else(|| live.flag_pose());
                 count += 1;
             }
         }
@@ -1704,6 +1713,8 @@ mod tests {
         let mut mesh = inv.interiors(&t.instances).unwrap();
         inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
         let mut sim = Simulation::new(&t, &mesh, settings);
+        let armour = inv.armour(&sim.combat.settings).unwrap();
+        sim.set_target_armour(&armour);
         let start = mesh.vertices.len();
         sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
         assert!(mesh.vertices.len() > start);
@@ -1720,6 +1731,28 @@ mod tests {
         sim.pos = V(x, y, z - 0.5);
         sim.role_tick(8);
         assert!(pose(&sim)[7] < 0.);
+        let original = sim.combat.player_profile;
+        for (profile, a) in armour.iter().enumerate() {
+            sim.combat.player_profile = profile;
+            for pitch in [0., 0.6] {
+                let mut view = ChaseView {
+                    pose: a.aim.player_pose(sim.playback, pitch, 1.),
+                    ..Default::default()
+                };
+                view.body[..3].copy_from_slice(&[5., 10., 25.]);
+                view.body[10] = -1.;
+                let mut out = [[0.; 8]; 120];
+                assert_eq!(sim.scene_pose(&mut out, &view), 1);
+                let [i, j, k, w, dx, dy, dz, shown] = out[0];
+                assert_eq!(shown, 1.);
+                let [px, py, pz] = crate::shape::rotate([i, j, k, w], [x, y, z]);
+                let [a, b, c, d, bx, by, bz, _] = view.pose.bones[a.aim.mounts[&2]];
+                let [u, v, t] = crate::shape::rotate([a, b, c, d], [0., 0., 0.1]);
+                let expected = V(5. + by + v, 10. - bx - u, 25. + bz + t);
+                assert!((V(px + dx, py + dy, pz + dz) - expected).length() < 0.001);
+            }
+        }
+        sim.combat.player_profile = original;
         for _ in 0..2124 {
             sim.role_tick(8);
         }

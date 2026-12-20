@@ -500,6 +500,7 @@ pub(crate) struct Live {
     slots: Arc<Vec<crate::settings::tr2::Slot>>,
     initial: Arc<(Inventory, Fields)>,
     current: Option<(Inventory, Fields)>,
+    carry: flag::Carry,
     gauge: gauge::Gauge,
     pass: Arc<flag::Pass>,
     updates: Arc<Updates>,
@@ -552,6 +553,7 @@ impl Live {
         Ok(Self {
             assets: Arc::new([light?, medium?, heavy?]),
             profiles: Arc::new(profiles),
+            carry: flag::Carry::read(defs, &host, &fields)?,
             gauge: gauge::Gauge::read(defs)?,
             pass: Arc::new(flag::Pass::read(defs)?),
             updates: Arc::new(Updates::read(defs)?),

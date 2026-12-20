@@ -509,3 +509,70 @@ impl Live {
         Ok(())
     }
 }
+
+#[derive(Clone)]
+pub(super) struct Carry {
+    node: u32,
+    offset: [f32; 3],
+    home: crate::Shape,
+}
+impl Carry {
+    pub fn read(defs: &Definitions, h: &Inventory, f: &Fields) -> Result<Self, String> {
+        use crate::script::Value;
+        let home = h
+            .scene
+            .as_ref()
+            .ok_or("missing flag scene")?
+            .home_flag(defs, f)?;
+        let read = |key| defs.survey.field("TR2FlagImage", key);
+        let Value::Number(n) = read("mountPoint")? else {
+            return Err("missing flag mount".into());
+        };
+        if !(0. ..=31.).contains(n) || n.fract() != 0. {
+            return Err("invalid flag mount".into());
+        }
+        let Value::Text(offset) = read("offset")? else {
+            return Err("missing flag offset".into());
+        };
+        let Value::Text(file) = read("shapeFile")? else {
+            return Err("missing flag shape".into());
+        };
+        if !home.file.eq_ignore_ascii_case(file) {
+            return Err("distinct carry model needs a separate mesh".into());
+        }
+        Ok(Self {
+            node: *n as u32,
+            home,
+            offset: crate::interior::vector(offset).map_err(|_| "invalid flag offset")?,
+        })
+    }
+}
+impl Live {
+    pub(crate) fn carried_pose(
+        &self,
+        rig: &crate::shape::armour::AimRig,
+        view: &crate::movement::ChaseView,
+    ) -> Option<[f32; 8]> {
+        use crate::shape::{armour::compose_rotation, axis_rotation, rotate};
+        let image = self.current.as_ref()?.0.flag.image.as_ref()?;
+        if image.0 != "tr2flagimage" {
+            return None;
+        }
+        let index = *rig.mounts.get(&self.carry.node)?;
+        if index >= view.pose.count as usize {
+            return None;
+        }
+        let [a, b, c, d, x, y, z, _] = view.pose.bones[index];
+        let bone = [a, b, c, d];
+        let yaw = axis_rotation([0., 0., 1.], (-view.body[10]).atan2(view.body[9])).ok()?;
+        let q = compose_rotation(yaw, bone).ok()?;
+        let local = rotate(bone, self.carry.offset);
+        let attachment = rotate(yaw, [x + local[0], y + local[1], z + local[2]]);
+        // Cancel the baked home transform before applying the animated mount.
+        let [a, b, c, d] = self.carry.home.rotation;
+        let q = compose_rotation(q, [-a, -b, -c, d]).ok()?;
+        let pivot = rotate(q, self.carry.home.position);
+        let [x, y, z] = std::array::from_fn(|i| view.body[i] + attachment[i] - pivot[i]);
+        Some([q[0], q[1], q[2], q[3], x, y, z, 1.])
+    }
+}

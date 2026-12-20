@@ -381,7 +381,7 @@ unsafe extern "C" fn move_player(
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
-    sim.deployment_pose(&mut out.deployment);
+    sim.scene_pose(&mut out.deployment, &out.chase);
     let ([engine, boost], [engine_mix, boost_mix]) = sim.flight_audio(state.eye, yaw);
     let (bolt, bolt_mix) = sim.bolt_audio(state.eye, yaw);
     out.flight_voices = [engine, boost, bolt];
