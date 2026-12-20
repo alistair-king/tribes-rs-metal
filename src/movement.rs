@@ -508,6 +508,12 @@ impl Simulation {
             g.burst_frame(&cfg.bursts[6]),
         ]
     }
+    pub fn flag_gauge(&self) -> [f32; 5] {
+        match (&self.tr2, &self.combat.settings.equipment) {
+            (Some(live), Some(ui)) => live.flag_gauge(ui.gui_height),
+            _ => [0.; 5],
+        }
+    }
     pub fn flag_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
         let Some(live) = &mut self.tr2 else {
             return Ok(());
@@ -1726,10 +1732,21 @@ mod tests {
             sim.combat.status.health
         );
         sim.flag_key(true, 0., 0.35).unwrap();
+        for _ in 0..313 {
+            sim.role_tick(8);
+        }
+        assert!(sim.flag_gauge()[4] < 0.);
+        sim.flag_key(false, 0., 0.35).unwrap();
+        assert!(pose(&sim)[7] < 0., "expired gauge must cancel the pass");
+        sim.flag_key(true, 0., 0.35).unwrap();
         for _ in 0..75 {
             sim.role_tick(8);
         }
+        let gauge = sim.flag_gauge();
+        assert_eq!(gauge[..4], [100., 280. / 480., 7. / 480., 1.]);
+        assert!((gauge[4] - 0.51).abs() < 1e-5);
         sim.flag_key(false, 0., 0.35).unwrap();
+        assert!(sim.flag_gauge()[4] < 0.);
         let release = pose(&sim);
         assert!(release[7] > 0.);
         for _ in 0..10 {

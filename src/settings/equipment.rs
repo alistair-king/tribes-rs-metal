@@ -45,6 +45,7 @@ impl PackOutput {
 
 #[derive(Debug)]
 pub(crate) struct Scripts {
+    pub gui_height: f32,
     sensors: [Sensor; 2],
     #[cfg(test)]
     quota: Program,
@@ -346,7 +347,14 @@ impl Scripts {
                 destroy: Program::datablock(defs, DEPLOYED, name, "onDestroyed")?,
             })
         };
+        let extent = gui_fields(&gui, "GameTSCtrl", "PlayGui")?("extent")?;
+        let [_, gui_height] =
+            crate::interior::vector(extent).map_err(|_| "invalid PlayGui extent")?;
+        if !(1. ..=16384.).contains(&gui_height) {
+            return Err("invalid PlayGui height".into());
+        }
         Ok(Self {
+            gui_height,
             icons,
             weapons,
             feedback: messages::Feedback::read(messages, inv)?,

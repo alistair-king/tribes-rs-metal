@@ -29,6 +29,7 @@ pub(crate) fn selected(name: &str) -> bool {
             name,
             "scripts/tr2packages.cs"
                 | "scripts/tr2items.cs"
+                | "scripts/tr2flagtoss.cs"
                 | "scripts/tr2game.cs"
                 | "scripts/tr2roles.cs"
                 | "scripts/tr2observerqueue.cs"

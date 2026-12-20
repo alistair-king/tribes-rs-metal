@@ -1672,3 +1672,11 @@ On TR2 maps, move through the home flag and hold Ctrl-F to charge a pass. Releas
 The Treasure Island live test validated mesh tags, hiding on pickup, live damage after 17 seconds, forward flight and automatic return. Debug map startup reached the sandbox Metal device boundary. Desktop play remains unverified. Next connect the original client gauge scripts and charge cancellation.
 
 Formatting, strict Clippy, native syntax, 206 portable tests, 111 installer tests, release build and diff checks passed.
+
+### TR2 client throw control and gauge
+
+Live Ctrl-F runs throwFlag in controlDefaults.cs. The original client grab/drop handlers set possession. The gauge script creates GuiProgressCtrl and controls visibility, value, border, updates and cancellation. The native HUD uses the center and relative sizing rules with the supplied PlayGui extent. The two user color preferences were absent in the base script survey, so the gauge uses provisional cyan and white. Rendering and placement still need desktop review.
+
+In Treasure Island, a normal 600 ms charge reached 51 percent before sending the throw. Holding beyond 2500 ms hid the gauge and kept the flag. The separate installer test doubled the scripted increment in memory and verified the 12 ms step, cancellation and command sequence. The active key path starts only while carrying, so pre-charged one-timers remain open. Next render the mounted flag on the animated player.
+
+Formatting, strict Clippy, native syntax, 206 portable tests, 112 installer tests, release build and diff checks passed.

@@ -5,6 +5,7 @@ use crate::script::events::{Action, Events};
 use crate::script::runtime::{Fields, Native, Program, Val};
 use Val::*;
 pub(super) mod flag;
+mod gauge;
 const ARMOUR: u32 = 5;
 const GAME: u32 = 1;
 const PLAYER: u32 = 2;
@@ -23,6 +24,21 @@ pub(super) fn link(
             .map(|bytes| bytes.iter().copied().map(char::from).collect::<String>())
             .ok_or_else(|| format!("missing {path}"))
     };
+    let gauge = source("scripts/tr2flagtoss.cs")?;
+    defs.selected_callbacks(&source("scripts/controldefaults.cs")?, &["throwFlag"])?;
+    defs.selected_callbacks(
+        &gauge,
+        &[
+            "doFlagGauge",
+            "hideFlagGauge",
+            "flagTossHandleGrab",
+            "flagTossHandleDrop",
+            "createFlagTossGauge",
+        ],
+    )?;
+    defs.table_assignments(&gauge, "__gauge", |k| {
+        k.to_lowercase().starts_with("$tr2fgauge::") || k.eq_ignore_ascii_case("$IHaveFlag")
+    })?;
     defs.selected_callbacks(
         &source("scripts/inventory.cs")?,
         &[
@@ -484,6 +500,7 @@ pub(crate) struct Live {
     slots: Arc<Vec<crate::settings::tr2::Slot>>,
     initial: Arc<(Inventory, Fields)>,
     current: Option<(Inventory, Fields)>,
+    gauge: gauge::Gauge,
     pass: Arc<flag::Pass>,
     updates: Arc<Updates>,
     profiles: Arc<BTreeMap<String, (usize, Armour, V)>>,
@@ -535,6 +552,7 @@ impl Live {
         Ok(Self {
             assets: Arc::new([light?, medium?, heavy?]),
             profiles: Arc::new(profiles),
+            gauge: gauge::Gauge::read(defs)?,
             pass: Arc::new(flag::Pass::read(defs)?),
             updates: Arc::new(Updates::read(defs)?),
             slots: Arc::new(crate::settings::tr2::Slot::read(defs, &host.items)?),
@@ -544,6 +562,9 @@ impl Live {
             elapsed: 0,
             gravity,
         })
+    }
+    pub(crate) fn flag_gauge(&self, height: f32) -> [f32; 5] {
+        self.gauge.frame(height)
     }
     pub(crate) fn max_radius(&self) -> f32 {
         self.profiles
@@ -561,10 +582,12 @@ impl Live {
     ) -> Result<(), String> {
         let first = ms == 0 || self.current.is_none();
         if first {
+            self.gauge = gauge::Gauge::read(&self.defs)?;
             c.match_state = Default::default();
             self.current = Some((*self.initial).clone());
             self.elapsed = 0;
         }
+        self.gauge.advance(ms)?;
         let (h, f) = self.current.as_mut().unwrap();
         self.elapsed = self.elapsed.checked_add(ms).ok_or("match clock overflow")?;
         let now = h

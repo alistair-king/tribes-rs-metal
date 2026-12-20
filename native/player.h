@@ -93,6 +93,7 @@ typedef struct {
     const unsigned char *hudSound;
     size_t hudSoundLen;
     char hudLine[256];
+    float flagGauge[5];
 } PlayerFrame;
 
 // PLAYER_PATHS, ground sounds, seven flight loops, eleven impacts, generator destruction, repair clips, hum, station activation, pack throw, pickup, cloak, sensor deployment and destruction, jammer and shield, then image states.
@@ -530,6 +531,19 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
         NSColor *edge=[NSColor colorWithRed:0.2 green:0.8 blue:1 alpha:0.38*status.shieldFlash];
         NSGradient *pulse=[[NSGradient alloc] initWithStartingColor:[edge colorWithAlphaComponent:0] endingColor:edge];
         [pulse drawInRect:self.bounds relativeCenterPosition:NSZeroPoint];
+    }
+    // GuiProgressCtrl uses centered horizontal and relative vertical sizing.
+    const float *g=status.flagGauge;
+    if (g[0]>0 && g[4]>=0) {
+        CGFloat height=NSHeight(self.bounds);
+        NSRect bar=NSMakeRect(round(cx-g[0]*0.5),round(height*(1-g[1]-g[2])),g[0],round(height*g[2]));
+        // The base install leaves the two user preference colours unset.
+        [[NSColor colorWithRed:0.18 green:0.78 blue:0.86 alpha:0.85] setFill];
+        NSRectFillUsingOperation(NSMakeRect(bar.origin.x,bar.origin.y,bar.size.width*g[4],bar.size.height),NSCompositingOperationSourceOver);
+        if (g[3]) {
+            [NSColor.whiteColor setStroke];
+            [NSBezierPath strokeRect:NSInsetRect(bar,0.5,0.5)];
+        }
     }
     [self drawBackpack];
     [self drawPanel:&status.inventoryPanel horizontal:YES];

@@ -278,6 +278,7 @@ pub(in crate::script::tr2) fn exercise_pass(
         return Err("missing pass bounds".into());
     };
     let [x, y, z] = crate::interior::vector(bounds).map_err(|_| "invalid pass bounds")?;
+    pass.end.run(h, f, &[Object(CLIENT), Empty])?;
     pass.release(
         h,
         f,
@@ -326,8 +327,7 @@ impl Pass {
         let mut host = h.clone();
         let mut fields = f.clone();
         host.flag.motion = Some(motion);
-        self.end
-            .run(&mut host, &mut fields, &[Object(CLIENT), Empty])?;
+
         self.release
             .run(&mut host, &mut fields, &[Object(CLIENT)])?;
         host.flag.motion = None;
@@ -355,6 +355,9 @@ fn tr2_flag_pass() {
         .run(&mut h, &mut f, &[Object(CLIENT), Empty])
         .unwrap();
     updates.advance(&mut h, &mut f, pos, 5600).unwrap();
+    pass.end
+        .run(&mut h, &mut f, &[Object(CLIENT), Empty])
+        .unwrap();
     pass.release(
         &mut h,
         &mut f,
@@ -433,27 +436,38 @@ impl Live {
         }
         self.sync_flag(pos, c)?;
         let (h, f) = self.current.as_mut().unwrap();
-        if down {
-            self.pass.start.run(h, f, &[Object(CLIENT), Empty])?;
-        } else {
-            let terrain = world
-                .cast_masked(
-                    pos + V(0., 0., 512.),
-                    V(0., 0., -2048.),
-                    0,
-                    crate::collision::TERRAIN,
-                )
-                .map_or(pos.2, |(p, _, _)| p.2);
-            self.pass.release(
-                h,
-                f,
-                Motion {
-                    aim,
-                    velocity,
-                    size: c.player_size(),
-                    terrain,
-                },
-            )?;
+        for command in self.gauge.key(down)? {
+            match command.as_str() {
+                "startflagthrowcount" => {
+                    self.pass.start.run(h, f, &[Object(CLIENT), Empty])?;
+                }
+                "endflagthrowcount" => {
+                    self.pass.end.run(h, f, &[Object(CLIENT), Empty])?;
+                }
+                "throwflag" => {
+                    h.hud.clear();
+                    let terrain = world
+                        .cast_masked(
+                            pos + V(0., 0., 512.),
+                            V(0., 0., -2048.),
+                            0,
+                            crate::collision::TERRAIN,
+                        )
+                        .map_or(pos.2, |(p, _, _)| p.2);
+                    self.pass.release(
+                        h,
+                        f,
+                        Motion {
+                            aim,
+                            velocity,
+                            size: c.player_size(),
+                            terrain,
+                        },
+                    )?;
+                    self.gauge.message(h)?;
+                }
+                _ => return Err(format!("unknown flag command {command}")),
+            }
         }
         Ok(())
     }
@@ -486,7 +500,9 @@ impl Live {
         } else if !h.flag.ignore_owner {
             self.sync_flag(pos, c)?;
             let (h, f) = self.current.as_mut().unwrap();
+            h.hud.clear();
             touch(&self.defs, h, f)?;
+            self.gauge.message(h)?;
             h.flag.ignore_owner = true;
             c.match_state.invincible = h.invincible;
         }

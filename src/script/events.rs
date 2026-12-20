@@ -12,6 +12,8 @@ pub(crate) enum Action {
     Invincible(bool),
     DynamicUpdate,
     CarrierHealth,
+    ChargeGauge,
+    HideGauge,
     FlagTransform,
     FlagFade,
     FlagReturn,
@@ -55,6 +57,10 @@ impl Events {
         let pos = self.pending.partition_point(|e| e.0 <= due);
         self.pending.insert(pos, (due, self.serial, action));
         Ok(Val::Num(self.serial as f32))
+    }
+    pub fn is_pending(&self, id: &Val) -> Result<bool, String> {
+        let handle = id.number()?;
+        Ok(self.pending.iter().any(|e| e.1 as f32 == handle))
     }
     pub fn cancel(&mut self, id: &Val) -> Result<Val, String> {
         let id = id.number()?;
