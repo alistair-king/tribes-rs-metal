@@ -30,10 +30,30 @@ impl Binding {
             )
             | (Object(PLAYER), "inspawnbuilding" | "flagthrowstart")
             | (Object(CLIENT), "outofbounds")
-            | (Object(FLAG), "stand" | "dropper" | "carrier" | "specialpass" | "droppername") => {
-                Ok(Empty)
-            }
+            | (
+                Object(FLAG),
+                "inliquid" | "droppervelocity" | "athome" | "stand" | "dropper" | "carrier"
+                | "specialpass" | "droppername",
+            ) => Ok(Empty),
             _ => Err(format!("unknown spawn field {obj:?}.{key}")),
+        }
+    }
+}
+impl Motion {
+    fn live(world: &crate::collision::World, pos: V, velocity: V, aim: V, size: V) -> Self {
+        let terrain = world
+            .cast_masked(
+                pos + V(0., 0., 512.),
+                V(0., 0., -2048.),
+                0,
+                crate::collision::TERRAIN,
+            )
+            .map_or(pos.2, |(p, _, _)| p.2);
+        Self {
+            terrain,
+            velocity,
+            aim,
+            size,
         }
     }
 }
@@ -46,8 +66,16 @@ impl Inventory {
     ) -> Result<Val, String> {
         match (id, name, args) {
             (Some(FLAG_DATA), "getname", []) => return Ok(Text("TR2Flag1".into())),
+            (Some(PLAYER), "getspeed", []) => {
+                return Ok(Num(self
+                    .flag
+                    .motion
+                    .ok_or("missing motion")?
+                    .velocity
+                    .length()))
+            }
             (Some(PLAYER), "getvelocity", []) => {
-                return Ok(Vector(
+                return Ok(crate::script::runtime::vector_text(
                     self.flag.motion.ok_or("missing player velocity")?.velocity,
                 ))
             }
@@ -141,7 +169,6 @@ impl Inventory {
                 return Ok(handle);
             }
             (None, "gettaggedstring", [s]) => return Ok(s.clone()),
-            (None, "flagbonushistory.getrecentrecipient", [_]) => return Ok(Empty),
             (None, "serverplay2d", [_]) => self.hud.push((name.into(), args.to_vec())),
             (None, "isdemo", []) => return Ok(Num(0.)),
             (None, "cancel", [v]) if v.text()?.is_empty() => {}
@@ -158,16 +185,9 @@ impl Inventory {
                 .flag
                 .damage
                 .push((crate::script::runtime::as_vector(p)?, *amount, *kind)),
-            (
-                None,
-                "messageall"
-                | "messageteam"
-                | "messageteamexcept"
-                | "logecho"
-                | "flagbonushistory.initialize"
-                | "flagbonus.evaluate",
-                _,
-            ) => self.hud.push((name.into(), args.to_vec())),
+            (None, "messageall" | "messageteam" | "messageteamexcept" | "logecho", _) => {
+                self.hud.push((name.into(), args.to_vec()))
+            }
             (Some(GAME), "schedule", [Num(ms), Text(method), params @ ..]) => {
                 let action = match (method.to_lowercase().as_str(), params) {
                     ("aftergoal", [team]) => Action::AfterGoal(team.number()? as u8),
@@ -210,20 +230,35 @@ pub(in crate::script::tr2) fn collide(
     f: &mut Fields,
     other: u32,
 ) -> Result<(), String> {
-    run_collision(&collision(defs)?, h, f, other)
+    // A stationary diagnostic player stands at the supplied surface.
+    h.flag.motion = Some(Motion {
+        terrain: h.position.2,
+        velocity: V::default(),
+        aim: V(h.yaw.sin(), h.yaw.cos(), 0.),
+        size: V::default(),
+    });
+    let result = run_collision(&collision(defs, h)?, h, f, other);
+    h.flag.motion = None;
+    result
 }
-pub(super) fn collision(defs: &Definitions) -> Result<Program, String> {
+pub(super) fn collision(defs: &Definitions, h: &Inventory) -> Result<Program, String> {
+    let mut receivers = h
+        .bonuses()
+        .ok_or("missing TR2 bonus objects")?
+        .flag_receivers()?;
+    receivers.extend([
+        ("Game", GAME, "TR2Game DefaultGame"),
+        ("MissionGroup", 10, "SimGroup"),
+        ("MissionArea", 11, "MissionArea"),
+        ("", FLAG, "Item ShapeBase"),
+        ("", PLAYER, "Player ShapeBase"),
+    ]);
     Program::datablock_with_objects(
         defs,
         FLAG_DATA,
         "TR2Flag1",
         "onCollision",
-        &[
-            ("Game", GAME, "TR2Game DefaultGame"),
-            ("MissionGroup", 10, "SimGroup"),
-            ("MissionArea", 11, "MissionArea"),
-            ("", FLAG, "Item ShapeBase"),
-        ],
+        &receivers,
         &[".dropflag", ".observeobject"],
     )
 }
@@ -235,11 +270,13 @@ fn run_collision(
 ) -> Result<(), String> {
     let mut host = h.clone();
     let mut fields = f.clone();
+    fields.put(PLAYER, "invincible", Num(u8::from(host.invincible) as f32));
     program.run(
         &mut host,
         &mut fields,
         &[Object(FLAG_DATA), Object(FLAG), Object(other)],
     )?;
+    host.invincible = fields.get(PLAYER, "invincible").is_some_and(Val::truth);
     *h = host;
     *f = fields;
     Ok(())
@@ -257,7 +294,15 @@ pub(in crate::script::tr2) fn exercise(
         || !h.flag.scoped
         || h.flag.visible == 0
     {
-        return Err("missing goalie possession state".into());
+        return Err(format!(
+            "missing goalie possession state {:?} {:?} {} {:?} {} {}",
+            f.get(FLAG, "carrier"),
+            f.get(PLAYER, "holdingFlag"),
+            h.invincible,
+            h.flag.image,
+            h.flag.scoped,
+            h.flag.visible
+        ));
     }
     Ok(())
 }
@@ -269,7 +314,7 @@ fn tr2_flag_possession() {
     let scene =
         super::super::mission::Scene::read(&files["missions/treasureisland.mis"], 1).unwrap();
     let (mut h, mut f) = run(&defs, 1, 5000, None, false, None, Some(scene.clone())).unwrap();
-    let updates = Updates::read(&defs).unwrap();
+    let updates = Updates::read(&defs, &h).unwrap();
     let pos = h.position;
     updates.advance(&mut h, &mut f, pos, 5000).unwrap();
     f.put(CLIENT, "outOfBounds", Num(1.));
@@ -308,7 +353,7 @@ fn tr2_flag_possession() {
     let edited = super::super::load(&files).unwrap();
     let (mut h, mut f) = run(&edited, 1, 5000, None, false, None, Some(scene)).unwrap();
     touch(&edited, &mut h, &mut f).unwrap();
-    Updates::read(&edited)
+    Updates::read(&edited, &h)
         .unwrap()
         .advance(&mut h, &mut f, pos, 7000)
         .unwrap();
@@ -396,7 +441,7 @@ fn tr2_flag_pass() {
     let scene =
         super::super::mission::Scene::read(&files["missions/treasureisland.mis"], 1).unwrap();
     let (mut h, mut f) = run(&defs, 1, 5000, None, false, None, Some(scene)).unwrap();
-    let updates = Updates::read(&defs).unwrap();
+    let updates = Updates::read(&defs, &h).unwrap();
     let pos = crate::script::runtime::as_vector(&h.call(Some(FLAG), "getposition", &[]).unwrap())
         .unwrap();
     updates.advance(&mut h, &mut f, pos, 5000).unwrap();
@@ -504,23 +549,10 @@ impl Live {
                 }
                 "throwflag" => {
                     h.hud.clear();
-                    let terrain = world
-                        .cast_masked(
-                            pos + V(0., 0., 512.),
-                            V(0., 0., -2048.),
-                            0,
-                            crate::collision::TERRAIN,
-                        )
-                        .map_or(pos.2, |(p, _, _)| p.2);
                     self.pass.release(
                         h,
                         f,
-                        Motion {
-                            aim,
-                            velocity,
-                            size: c.player_size(),
-                            terrain,
-                        },
+                        Motion::live(world, pos, velocity, aim, c.player_size()),
                     )?;
                     self.gauge.message(h)?;
                 }
@@ -535,6 +567,8 @@ impl Live {
         pos: V,
         c: &mut crate::combat::Combat,
         ms: u32,
+        velocity: V,
+        aim: V,
     ) -> Result<(), String> {
         let (h, f) = self.current.as_mut().ok_or("no TR2 player")?;
         for (point, amount, kind) in h.flag.damage.drain(..) {
@@ -559,7 +593,9 @@ impl Live {
             self.sync_flag(pos, c)?;
             let (h, f) = self.current.as_mut().unwrap();
             h.hud.clear();
+            h.flag.motion = Some(Motion::live(world, pos, velocity, aim, c.player_size()));
             run_collision(&self.contact, h, f, id)?;
+            h.flag.motion = None;
             self.gauge.message(h)?;
             c.match_state.goal = f.get(GAME, "goalJustScored").is_some_and(Val::truth);
             c.match_state.invincible = h.invincible;
@@ -633,4 +669,52 @@ impl Live {
         let [x, y, z] = std::array::from_fn(|i| view.body[i] + attachment[i] - pivot[i]);
         Some([q[0], q[1], q[2], q[3], x, y, z, 1.])
     }
+}
+
+#[test]
+#[ignore = "requires the local base game installer"]
+fn tr2_catch_bonus() {
+    let mut files = super::super::files(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let initial =
+        super::super::mission::Scene::read(&files["missions/treasureisland.mis"], 1).unwrap();
+    let scenario = |defs: &Definitions, speed: f32| {
+        let scene = initial.clone();
+        let (mut h, mut f) = run(defs, 1, 5000, None, false, None, Some(scene)).unwrap();
+        let pos =
+            crate::script::runtime::as_vector(&h.call(Some(FLAG), "getposition", &[]).unwrap())
+                .unwrap();
+        Updates::read(defs, &h)
+            .unwrap()
+            .advance(&mut h, &mut f, pos, 5000)
+            .unwrap();
+        h.flag.motion = Some(Motion {
+            velocity: V(0., speed, 0.),
+            aim: V(0., 1., 0.),
+            size: V(2., 2., 4.),
+            terrain: pos.2,
+        });
+        run_collision(&collision(defs, &h).unwrap(), &mut h, &mut f, PLAYER).unwrap();
+        h.hud.clear();
+        Updates::read(defs, &h)
+            .unwrap()
+            .advance(&mut h, &mut f, pos, 6500)
+            .unwrap();
+        let tiger=h.hud.iter().any(|(key,args)|key=="play2d" && matches!(args.as_slice(),[Text(name)] if name.eq_ignore_ascii_case("NounTigerSound")));
+        assert_eq!(tiger, speed > 0.);
+        f.get(GAME, "currentBonus").unwrap().number().unwrap()
+    };
+    let defs = super::super::load(&files).unwrap();
+    assert_eq!(scenario(&defs, 0.), 0.);
+    assert_eq!(scenario(&defs, 90.), 3.);
+    let mut changed = files.remove("scripts/tr2nouns.cs").unwrap();
+    let key = b"$NounList[0,3,0]";
+    let start = changed.windows(key.len()).position(|w| w == key).unwrap();
+    let i = changed[start..]
+        .windows(10)
+        .position(|w| w == b"value = 3;")
+        .unwrap();
+    changed[start + i + 8] = b'9';
+    files.insert("scripts/tr2nouns.cs".into(), changed);
+    let defs = super::super::load(&files).unwrap();
+    assert_eq!(scenario(&defs, 90.), 9.);
 }

@@ -1,5 +1,5 @@
 //! Stage the item requests emitted by the supplied TR2 spawn and role callbacks.
-use super::V;
+use super::{bonus, V};
 use super::{BTreeMap, Definitions};
 use crate::script::events::{Action, Events};
 use crate::script::runtime::{Fields, Native, Program, Val};
@@ -132,6 +132,7 @@ pub(super) fn link(
 #[derive(Clone, Default)]
 pub(super) struct Inventory {
     flag: flag::Binding,
+    bonus_serial: u32,
     pub items: BTreeMap<String, u32>,
     pub mounted: Option<String>,
     hud: Vec<(String, Vec<Val>)>,
@@ -164,8 +165,31 @@ impl Inventory {
         Ok(())
     }
 }
+impl Inventory {
+    fn bonuses(&self) -> Option<&bonus::Objects> {
+        self.scene.as_ref()?.bonuses.as_deref()
+    }
+}
 impl Native for Inventory {
+    fn method_table(&self, id: u32) -> u32 {
+        if id >= bonus::BONUS_DATA {
+            bonus::BONUS_DATA
+        } else {
+            id
+        }
+    }
     fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        if class.text()?.eq_ignore_ascii_case("ScriptObject")
+            && fields
+                .get("class")
+                .is_some_and(|v| v.text().is_ok_and(|s| s.eq_ignore_ascii_case("bonusdata")))
+        {
+            if self.bonus_serial >= (1 << 24) - bonus::BONUS_DATA {
+                return Err("bonus object limit".into());
+            }
+            self.bonus_serial += 1;
+            return Ok(Object(bonus::BONUS_DATA + self.bonus_serial));
+        }
         let name = fields
             .get("datablock")
             .ok_or("missing player datablock")?
@@ -191,9 +215,16 @@ impl Native for Inventory {
             fields.put(PLAYER, "client", Object(CLIENT));
             return Ok(Empty);
         }
+        if id >= bonus::BONUS_DATA && name == "delete" && args.is_empty() {
+            fields.take_object(id);
+            return Ok(Empty);
+        }
         self.call(Some(id), name, args)
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
+        if let Some(value) = self.bonuses().and_then(|o| o.global(key)) {
+            return Ok(value);
+        }
         if matches!(key, "$tr2::speclock" | "$tr2::crowdlooptransitiondown[-1]")
             || key.starts_with("$tr2::audioslot[")
             || key.starts_with("$flagreturntimer[")
@@ -221,7 +252,21 @@ impl Native for Inventory {
     }
     fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
         match (obj, key) {
-            (Object(CLIENT), "goals" | "assists") => Ok(Empty),
+            (
+                Object(CLIENT),
+                "goals"
+                | "score"
+                | "interceptingscore"
+                | "receivingscore"
+                | "passingscore"
+                | "saves"
+                | "plyrdiedholdingflag"
+                | "assists",
+            ) => Ok(Empty),
+            (Object(id), _) if *id >= bonus::BONUS_DATA => Ok(Empty),
+            (Object(id), _) if self.bonuses().is_some_and(|o| o.declares(*id)) => {
+                self.bonuses().unwrap().field(obj, key)
+            }
             (Object(PLAYER), "mode") => Ok(Empty),
             (Object(PLAYER), "position") => Ok(Vector(self.position)),
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
@@ -239,6 +284,18 @@ impl Native for Inventory {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (None, "missioncleanup.add", [Object(id)]) if *id >= bonus::BONUS_DATA => {}
+            (Some(id), "schedule", [delay, Text(method), Object(component), Object(obj)])
+                if method.eq_ignore_ascii_case("performEffects")
+                    && self.bonuses().is_some_and(|o| o.declares(id)) =>
+            {
+                return self
+                    .scene
+                    .as_mut()
+                    .ok_or("missing bonus scene")?
+                    .updates
+                    .schedule(delay.number()?, Action::BonusEffect(id, *component, *obj));
+            }
             (None, "observerqueue.getcount", []) => return Ok(Num(0.)),
             (None, "alxstop", _) => self.hud.push((name.into(), args.to_vec())),
             (Some(GAME), "schedule", [_, Text(method), ..])
@@ -563,9 +620,9 @@ impl Live {
             profiles: Arc::new(profiles),
             carry: flag::Carry::read(defs, &host, &fields)?,
             gauge: gauge::Gauge::read(defs)?,
-            contact: Arc::new(flag::collision(defs)?),
+            contact: Arc::new(flag::collision(defs, &host)?),
             pass: Arc::new(flag::Pass::read(defs)?),
-            updates: Arc::new(Updates::read(defs)?),
+            updates: Arc::new(Updates::read(defs, &host)?),
             slots: Arc::new(crate::settings::tr2::Slot::read(defs, &host.items)?),
             defs: Arc::new(source),
             initial: Arc::new((host, fields)),
@@ -699,12 +756,28 @@ pub(super) struct Updates {
     transform: Program,
     fade: Program,
     home: Program,
+    effects: BTreeMap<u32, Program>,
     after_goal: Program,
     crowd: Program,
     reset: Program,
 }
 impl Updates {
-    pub fn read(defs: &Definitions) -> Result<Self, String> {
+    pub fn read(defs: &Definitions, host: &Inventory) -> Result<Self, String> {
+        let mut receivers = host
+            .bonuses()
+            .ok_or("missing bonus registry")?
+            .flag_receivers()?;
+        receivers.push(("Game", GAME, "TR2Game DefaultGame"));
+        let mut effects = BTreeMap::new();
+        for &(_, id, classes) in &receivers {
+            if let Some(callback) = classes
+                .split_whitespace()
+                .map(|class| format!("{class}::performEffects").to_ascii_lowercase())
+                .find(|name| defs.functions.contains_key(name))
+            {
+                effects.insert(id, Program::objects(defs, &callback, &receivers)?);
+            }
+        }
         let game =
             |method| Program::objects(defs, method, &[("Game", GAME, "TR2Game DefaultGame")]);
         Ok(Self {
@@ -722,7 +795,8 @@ impl Updates {
             hot: game("TR2Game::hotPotato")?,
             transform: game("TR2Game::updateFlagTransform")?,
             fade: game("TR2Game::flagReturnFade")?,
-            home: game("TR2Game::flagReturn")?,
+            home: Program::objects(defs, "TR2Game::flagReturn", &receivers)?,
+            effects,
             after_goal: game("TR2Game::afterGoal")?,
             crowd: game("TR2Game::afterGoal1")?,
             reset: Program::objects_with_deferred(
@@ -771,7 +845,19 @@ impl Updates {
                             Action::GoalCrowd(_) => &self.crowd,
                             _ => &self.reset,
                         };
+                        f.put(PLAYER, "invincible", Num(u8::from(h.invincible) as f32));
                         program.run(&mut h, &mut f, &[Object(GAME), Num(team.into())])?;
+                        h.invincible = f.get(PLAYER, "invincible").is_some_and(Val::truth);
+                    }
+                    Action::BonusEffect(id, component, obj) => {
+                        self.effects
+                            .get(&id)
+                            .ok_or("unknown bonus category effect")?
+                            .run(
+                                &mut h,
+                                &mut f,
+                                &[Object(id), Object(component), Object(obj)],
+                            )?;
                     }
                     Action::GoalMessage(index) => {
                         let args = h

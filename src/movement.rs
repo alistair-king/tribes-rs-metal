@@ -1454,11 +1454,20 @@ impl Simulation {
         }
     }
     fn role_tick(&mut self, ms: u32) {
+        self.role_frame(ms, V(0., 1., 0.))
+    }
+    fn role_frame(&mut self, ms: u32, aim: V) {
         if let Some(live) = &mut self.tr2 {
-            if let Err(error) = live
-                .tick(&mut self.combat, self.pos, ms)
-                .and_then(|()| live.flag_step(&self.world, self.pos, &mut self.combat, ms))
-            {
+            if let Err(error) = live.tick(&mut self.combat, self.pos, ms).and_then(|()| {
+                live.flag_step(
+                    &self.world,
+                    self.pos,
+                    &mut self.combat,
+                    ms,
+                    self.velocity,
+                    aim,
+                )
+            }) {
                 eprintln!("TR2 update failed {error}");
                 self.combat.callback_error = true;
                 self.tr2 = None;
@@ -1467,8 +1476,10 @@ impl Simulation {
         }
     }
     fn step(&mut self, input: Input) {
-        if self.combat.status.health > 0. {
-            self.role_tick((DT * 1000.).round() as u32);
+        if self.combat.status.health > 0. && self.tr2.is_some() {
+            let (s, c) = input.yaw.sin_cos();
+            let (z, h) = input.pitch.sin_cos();
+            self.role_frame((DT * 1000.).round() as u32, V(s * h, c * h, z));
         }
         if let Some(field) = self
             .combat

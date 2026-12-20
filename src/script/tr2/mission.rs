@@ -641,7 +641,7 @@ pub(super) fn exercise(defs: &Definitions, bytes: &[u8]) -> Result<(), String> {
         }) {
             return Err(format!("team {team} goal is not in its mission group"));
         }
-        let updates = super::spawn::Updates::read(defs)?;
+        let updates = super::spawn::Updates::read(defs, &host)?;
         updates.advance(&mut host, &mut fields, pos, 6000)?;
         if !fields
             .get(super::spawn::CLIENT, "currentRole")
@@ -684,7 +684,7 @@ fn tr2_mission_markers() {
         let goal =
             crate::script::runtime::as_vector(f.global_value("$teamGoalPosition[1]").unwrap())
                 .unwrap();
-        let update = super::spawn::Updates::read(defs).unwrap();
+        let update = super::spawn::Updates::read(defs, &h).unwrap();
         let role = |fields: &Fields| {
             fields
                 .get(super::spawn::CLIENT, "currentRole")
@@ -884,7 +884,7 @@ fn tr2_goal_collision() {
         .unwrap();
     let pos = scene.objects[&id].1;
     let (mut h, mut f) = super::spawn::run(&defs, 1, 5000, None, false, None, Some(scene)).unwrap();
-    let updates = super::spawn::Updates::read(&defs).unwrap();
+    let updates = super::spawn::Updates::read(&defs, &h).unwrap();
     updates.advance(&mut h, &mut f, V::default(), 5000).unwrap();
     super::spawn::flag::touch(&defs, &mut h, &mut f).unwrap();
     super::spawn::flag::exercise_pass(&defs, &mut h, &mut f, &updates).unwrap();

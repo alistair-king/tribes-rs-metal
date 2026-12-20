@@ -147,7 +147,41 @@ impl Native for Objects {
         }
     }
 }
+pub(super) const BONUS_DATA: u32 = 60000;
 impl Objects {
+    pub fn global(&self, key: &str) -> Option<Val> {
+        self.initial.global_value(key).cloned()
+    }
+    pub fn declares(&self, id: u32) -> bool {
+        self.classes.contains_key(&id)
+    }
+    pub fn flag_receivers(&self) -> Result<Vec<(&str, u32, &str)>, String> {
+        let class = |id| {
+            self.classes
+                .get(&id)
+                .map(String::as_str)
+                .ok_or_else(|| format!("missing bonus class {id}"))
+        };
+        let mut receivers = Vec::new();
+        for name in ["flagbonus", "flagbonushistory", "creativitybonus"] {
+            let id = *self
+                .names
+                .get(name)
+                .ok_or_else(|| format!("missing {name}"))?;
+            receivers.push((name, id, class(id)?));
+        }
+        let id = self.names["flagbonus"];
+        let mut index = 0;
+        while let Some(Object(category)) = self.initial.get(id, &format!("category[{index}]")) {
+            receivers.push(("", *category, class(*category)?));
+            if let Some(Object(table)) = self.initial.get(*category, "data") {
+                receivers.push(("", *table, class(*table)?));
+            }
+            index += 1;
+        }
+        receivers.push(("", BONUS_DATA, "BonusData"));
+        Ok(receivers)
+    }
     pub fn initialize(defs: &Definitions) -> Result<Self, String> {
         let mut host = Self {
             next: BASE,

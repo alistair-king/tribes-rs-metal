@@ -652,7 +652,7 @@ impl Frame<'_, '_> {
     }
     fn member(&self, obj: &Val, key: &str) -> Result<Val, String> {
         // An unassigned local has no object to supply a dynamic field.
-        if matches!(obj, Val::Empty) {
+        if matches!(obj, Val::Empty) || matches!(obj,Val::Text(s) if s.is_empty()) {
             return Ok(Val::Empty);
         }
         if let Val::Object(id) = obj {
@@ -951,6 +951,8 @@ impl Frame<'_, '_> {
                                     .collect(),
                             ))
                         }
+                        ("mceil", [n]) => Ok(Val::Num(n.number()?.ceil())),
+                        ("mabs", [n]) => Ok(Val::Num(n.number()?.abs())),
                         ("mfloor", [n]) => Ok(Val::Num(n.number()?.floor())),
                         ("mcos", [Val::Num(x)]) => Ok(Val::Num(x.cos())),
                         ("setword", [s, Val::Num(i), word])
@@ -1016,10 +1018,8 @@ impl Frame<'_, '_> {
                             let V(dx, dy, dz) = as_vector(point)?;
                             Ok(vector_text(V(x, y, z) + i * dx + j * dy + k * dz))
                         }
-                        ("vectorlen", [Val::Text(s)]) => {
-                            let [x, y, z] =
-                                crate::interior::vector(s).map_err(|_| "invalid vector")?;
-                            let length = V(x, y, z).length();
+                        ("vectorlen", [v]) => {
+                            let length = vector_operand(v)?.length();
                             if !length.is_finite() {
                                 return Err("invalid vector length".into());
                             }
@@ -1633,6 +1633,21 @@ mod tests {
         assert_eq!(
             p.run(&mut Host, &mut Fields::default(), &[]).unwrap(),
             Some(Val::Object(40))
+        );
+    }
+    #[test]
+    fn bonus_math_accepts_missing_fields_and_native_vectors() {
+        let p = Program::test(
+            r#"(%v){%empty="";return mCeil(mAbs(-2.1))+VectorLen(%v)+VectorLen(%empty.velocity);}"#,
+        );
+        assert_eq!(
+            p.run(
+                &mut (),
+                &mut Fields::default(),
+                &[Val::Vector(V(3., 4., 0.))]
+            )
+            .unwrap(),
+            Some(Val::Num(8.))
         );
     }
     #[test]

@@ -19,6 +19,7 @@ pub(crate) enum Action {
     GoalCrowd(u8),
     ResetField(u8),
     GoalMessage(u8),
+    BonusEffect(u32, u32, u32),
     FlagFade,
     FlagReturn,
     HotPotato(bool),
@@ -48,7 +49,7 @@ pub(crate) struct Events {
 impl Events {
     pub fn schedule(&mut self, ms: f32, action: Action) -> Result<Val, String> {
         if (!(1. ..=60000.).contains(&ms) || ms.fract() != 0.)
-            && !(action == Action::DynamicUpdate && ms == 0.)
+            && !(matches!(action, Action::DynamicUpdate | Action::BonusEffect(..)) && ms == 0.)
         {
             return Err("invalid schedule delay".into());
         }

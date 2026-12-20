@@ -1702,3 +1702,11 @@ Constructor fields now evaluate subscripts and multi-dimensional keys before eva
 A portable regression checked index expressions and evaluation order. The installer test checked category order, table references and an in-memory change to the passer speed threshold that reached the mission's Noun object. Next link these objects to the award path.
 
 Formatting, strict Clippy, native syntax, 207 portable tests, 114 installer tests, release build and diff checks passed.
+
+### TR2 catch scoring and category timers
+
+The flag contact program now links the initialized bonus objects, transient BonusData instances, Player and ShapeBase. It supplies player velocity, aim and a vertical terrain sample. The supplied callbacks build category data, award the jackpot and schedule performEffects on the actual category receiver. The flag return path links the same history. Player::setInvincible writes are reflected in combat after contact and field reset.
+
+The local catch regression measured zero points at rest, three at speed 90 and nine after changing the Tiger entry in memory. The fast catch reached Client.play2D through ServerPlay2D. The viewer still needs to consume these requests. Multi-client assists, precision of the terrain sample and persistence across lives remain unverified.
+
+Formatting, strict Clippy, native syntax, 208 portable tests, 115 installer tests, release build and diff checks passed.
