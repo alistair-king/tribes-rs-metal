@@ -373,7 +373,7 @@ fn opaque_skin(png: &[u8], pixels: &mut [u8]) -> io::Result<()> {
 // Read the Activate sequence duration used by Station::onEndSequence.
 pub(crate) fn station_duration(bytes: &[u8], sequence: &[u8]) -> io::Result<f32> {
     let mut src = Stream(bytes);
-    if src.u32()? & 255 != 22 {
+    if !matches!(src.u32()? & 255, 22 | 23) {
         return Err(invalid("unsupported station DTS"));
     }
     let total = src.u32()?;
@@ -381,7 +381,9 @@ pub(crate) fn station_duration(bytes: &[u8], sequence: &[u8]) -> io::Result<f32>
     let data = src.take(total * 4)?;
     let names = data
         .windows(10)
-        .position(|s| s.eq_ignore_ascii_case(b"detail128\0") || s == b"Detail_75\0")
+        .position(|s| {
+            s.eq_ignore_ascii_case(b"detail128\0") || s == b"Detail_75\0" || s == b"Detail100\0"
+        })
         .ok_or_else(|| invalid("station names"))?;
     let count = src.u32()?;
     if count > 32 {

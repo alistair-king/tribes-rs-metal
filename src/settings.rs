@@ -2324,6 +2324,7 @@ impl Settings {
                 inv,
                 Data(defs, "StationInventory").text("shapeFile")?,
                 Data(defs, "StationInventory").flag("doesRepair")? != 0,
+                Data(defs, "MobileInvStation").flag("doesRepair")? != 0,
             )?),
             generator: Some(Generator::read(defs, sensor_types, *explosion_id as f32)?),
             alarm_modes: crate::interior::power::alarm_modes(defs)?,

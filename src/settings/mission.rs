@@ -15,6 +15,9 @@ const DATA: u32 = 0x4003;
 pub(crate) struct Start {
     check: Program,
     deploy: Program,
+    create: crate::station::trigger::Mobile,
+    end: [Program; 2],
+    duration: [u32; 2],
     slots: Vec<crate::Shape>,
     models: std::collections::BTreeMap<String, String>,
     data: Fields,
@@ -59,7 +62,27 @@ impl Start {
                 data.put(1, key, Text(point.clone()));
             }
         }
+        let duration = |path: &str| -> Result<u32, String> {
+            let bytes = inv
+                .asset(&format!("shapes/{path}"))
+                .map_err(|e| e.to_string())?;
+            Ok((crate::shape::station_duration(bytes, b"Deploy")
+                .map_err(|e| format!("{path}: {e}"))?
+                * 1000.)
+                .round() as u32)
+        };
         Ok(Self {
+            duration: [duration(&file)?, duration(&models["mobileinvstation"])?],
+            create: crate::station::trigger::Mobile::read(defs)?,
+            end: [
+                Program::datablock(defs, 1, "MobileBaseVehicle", "onEndSequence")?,
+                Program::datablock(
+                    defs,
+                    deploy::STATION_DATA,
+                    "MobileInvStation",
+                    "onEndSequence",
+                )?,
+            ],
             check: Program::objects_with_deferred(
                 defs,
                 "checkMissionStart",

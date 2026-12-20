@@ -8,7 +8,7 @@ use crate::{
 use std::collections::BTreeMap;
 const FIRST: u32 = 0x8000;
 const INTERIOR: u32 = 0x10000;
-const STATION_DATA: u32 = 0x7000;
+pub(super) const STATION_DATA: u32 = 0x7000;
 #[derive(Default, Debug)]
 pub(crate) struct Equipment {
     pub shapes: Vec<Shape>,
@@ -18,7 +18,11 @@ pub(crate) struct Equipment {
     threads: Vec<(u32, f32, String)>,
     audio: Vec<(u32, f32, String)>,
     image: Option<String>,
-    trigger: bool,
+    pub trigger: Option<crate::station::trigger::Trigger>,
+    pub ready: bool,
+    end: Option<(usize, u32, u32, f32)>,
+    pub station: Option<u32>,
+    shield_transform: Option<String>,
     shield: bool,
     beacon: Option<f32>,
 }
@@ -78,12 +82,14 @@ impl Start {
         staged.put(scene.body, "rotation", Text(axis(scene.rotation)));
         staged.put(scene.body, "team", Num(0.));
         staged.put(scene.body, "shield", Empty);
+        let mut equipment = Equipment::default();
         let mut host = Host {
             scene,
             world,
             models: &self.models,
             damage,
-            result: Equipment::default(),
+            result: &mut equipment,
+            config: self,
             matches: Vec::new(),
         };
         let [player, force] = scene.command.args.clone();
@@ -96,7 +102,7 @@ impl Start {
             return Err("mobile base deployment declined".into());
         }
         *fields = staged;
-        Ok(host.result)
+        Ok(equipment)
     }
 }
 fn axis([x, y, z, w]: [f32; 4]) -> String {
@@ -117,7 +123,8 @@ struct Host<'a> {
     world: &'a collision::World,
     models: &'a BTreeMap<String, String>,
     damage: f32,
-    result: Equipment,
+    result: &'a mut Equipment,
+    config: &'a Start,
     matches: Vec<u32>,
 }
 impl Native for Host<'_> {
@@ -134,6 +141,7 @@ impl Native for Host<'_> {
             | "missilebarrellarge"
             | "stationhumsound"
             | "mobilebaseturretdeploysound"
+            | "mobilebasestationdeploysound"
             | "mobilebasedeploysound"
             | "mpbdeployedsensor" => Ok(Text(name.into())),
             _ => Err(format!("unknown deploy name {name}")),
@@ -237,7 +245,20 @@ impl Native for Host<'_> {
             (Some(i), "getdatablock", []) if self.result.devices.contains_key(&i) => {
                 return Ok(Object(STATION_DATA))
             }
-            (Some(STATION_DATA), "createtrigger", [Object(_)]) => self.result.trigger = true,
+            (Some(STATION_DATA), "createtrigger", [Object(id)]) => {
+                self.result.station = Some(*id);
+                self.result.trigger = Some(
+                    self.config.create.run(
+                        s.slots
+                            .iter()
+                            .map(|slot| {
+                                let [x, y, z] = slot.position;
+                                format!("{x} {y} {z} {}", axis(slot.rotation))
+                            })
+                            .collect(),
+                    )?,
+                );
+            }
             (Some(i), "setselfpowered", []) => {
                 self.result
                     .devices
@@ -254,6 +275,12 @@ impl Native for Host<'_> {
                     .damage = *n
             }
             (Some(i), "playthread", [Num(slot), Text(name)]) => {
+                if name.eq_ignore_ascii_case("deploy")
+                    && (i == s.body || Some(i) == self.result.station)
+                {
+                    let phase = usize::from(i != s.body);
+                    self.result.end = Some((phase, self.config.duration[phase], i, *slot));
+                }
                 self.result.threads.push((i, *slot, name.clone()))
             }
             (Some(i), "playaudio", [Num(slot), Text(name)]) => {
@@ -269,6 +296,10 @@ impl Native for Host<'_> {
                 return Ok(Num(i as f32))
             }
             (Some(_), "setfrozenstate", [v]) if id == body => self.result.frozen = v.truth(),
+            (Some(_), "settransform", [Text(matrix)]) => {
+                self.result.shield_transform = Some(matrix.clone())
+            }
+            (Some(_), "close", []) => self.result.shield = false,
             (Some(_), "open", []) => self.result.shield = true,
             (None, "isobject", [v]) => return Ok(Num(u8::from(matches!(v, Object(_))) as f32)),
             (None, "settargetsensordata", [Num(t), Text(name)]) if *t == s.target as f32 => {
@@ -278,5 +309,42 @@ impl Native for Host<'_> {
             _ => return Err(format!("unsupported deployment {id:?}.{name} {args:?}")),
         }
         Ok(Empty)
+    }
+}
+
+impl Equipment {
+    pub fn advance(
+        &mut self,
+        config: &Start,
+        scene: &Scene,
+        fields: &mut Fields,
+        world: &collision::World,
+        mut elapsed: u32,
+    ) -> Result<(), String> {
+        while let Some((phase, remaining, obj, slot)) = self.end.take() {
+            if remaining > elapsed {
+                self.end = Some((phase, remaining - elapsed, obj, slot));
+                break;
+            }
+            elapsed -= remaining;
+            let data = if phase == 0 { 1 } else { STATION_DATA };
+            let mut host = Host {
+                scene,
+                config,
+                world,
+                models: &config.models,
+                result: self,
+                damage: 0.,
+                matches: Vec::new(),
+            };
+            config.end[phase].run(&mut host, fields, &[Object(data), Object(obj), Num(slot)])?;
+            self.ready = fields
+                .get(scene.body, "fullyDeployed")
+                .is_some_and(Val::truth)
+                && self
+                    .station
+                    .is_some_and(|id| fields.get(id, "notDeployed").is_some_and(|v| !v.truth()));
+        }
+        Ok(())
     }
 }

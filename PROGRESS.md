@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Vehicle deployment verified after 969d903. The latest build passed 182 portable and 92 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Mobile station service verified after 419c4d7. The latest build passed 183 portable and 92 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -13,7 +13,8 @@ Vehicle deployment verified after 969d903. The latest build passed 182 portable 
 - Completed — scripted vehicle damage, shields and destruction state.
 - Completed — onAdd, target registration, mounting flags and recharge for Alcatraz.
 - Completed — scripted mission start and forced MPB deployment with mounted station and turret.
-- Next — mobile station trigger and sequence callbacks, service, then destruction presentation and movement. Training 1 and 3 need terrain repetition.
+- Completed — mobile station trigger, sequence callbacks and service across player resets.
+- Next — scripted mobile station audio, mesh animation, then destruction presentation and movement. Training 1 and 3 need terrain repetition.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Next weapon work includes concussion pickups and separate TR2 variants.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

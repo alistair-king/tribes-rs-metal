@@ -21,7 +21,7 @@ pub(crate) struct Opening {
 #[derive(Debug, Clone)]
 pub(crate) struct Trigger {
     pub self_power: bool,
-    origin: V,
+    pub(crate) origin: V,
     axes: [V; 3],
     low: V,
     high: V,
@@ -176,7 +176,7 @@ impl Host {
             || width <= 0.
             || depth >= 0.
             || height <= 0.
-            || axes[2].2 < 0.99999
+            || axes[2].2 <= 0.
         {
             return Err("unsupported trigger geometry".into());
         }
@@ -192,6 +192,7 @@ impl Host {
 #[derive(Default)]
 struct Host {
     station: String,
+    slots: Vec<String>,
     transform: Option<[f32; 7]>,
     bounds: Option<[f32; 12]>,
     powered: bool,
@@ -220,6 +221,14 @@ impl Native for Host {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (Some(4), "getslottransform", [Val::Num(i)]) if *i >= 0. && i.fract() == 0. => {
+                return self
+                    .slots
+                    .get(*i as usize)
+                    .cloned()
+                    .map(Val::Text)
+                    .ok_or("invalid vehicle station slot".into())
+            }
             (Some(STATION), "getdatablock", []) => return Ok(Val::Object(DATA)),
             (Some(STATION), "setrechargerate", [Val::Num(n)]) if *n >= 0. && n.is_finite() => {}
             // No network target registry in the offline range.
@@ -242,4 +251,46 @@ impl Native for Host {
         }
         Ok(Val::Empty)
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct Mobile {
+    create: Program,
+    fields: Fields,
+}
+impl Mobile {
+    pub fn read(defs: &Definitions) -> Result<Self, String> {
+        let name = "MobileInvStation";
+        let mut fields = Fields::default();
+        Trigger::data(defs, name, DATA, &mut fields)?;
+        fields.put(STATION, "vehicle", Val::Object(4));
+        fields.put(STATION, "nameTag", Val::Empty);
+        Ok(Self {
+            create: Program::datablock(defs, DATA, name, "createTrigger")?,
+            fields,
+        })
+    }
+    pub fn run(&self, slots: Vec<String>) -> Result<Trigger, String> {
+        let mut host = Host {
+            slots,
+            ..Default::default()
+        };
+        let mut fields = self.fields.clone();
+        self.create.run(
+            &mut host,
+            &mut fields,
+            &[Val::Object(DATA), Val::Object(STATION)],
+        )?;
+        host.finish(&fields)
+    }
+}
+
+#[test]
+fn tilted_station_trigger_uses_its_mount_axes() {
+    let mut trigger = Trigger::fixture();
+    trigger.axes = basis(V(1., 0., 0.), 0.1).unwrap();
+    trigger.origin = V(3., 5., 11.);
+    let at = |y| trigger.origin + trigger.axes[1] * y + trigger.axes[2] * 2.;
+    assert!(trigger.overlaps(at(0.74), 0.));
+    assert!(!trigger.overlaps(at(0.76), 0.));
 }

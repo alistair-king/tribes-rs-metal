@@ -999,7 +999,9 @@ impl Simulation {
         let (active, queued) = self.loadout_indices();
         let (active_repair, queued_repair) = self.repair_orders();
         self.combat.unmount_energy_pack();
-        self.combat = crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
+        let mut fresh = crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
+        fresh.take_mission_vehicles(&mut self.combat);
+        self.combat = fresh;
         self.combat.queued_repair = active_repair;
         self.combat.queued_loadout = active;
         self.combat.queued_client = active_client;

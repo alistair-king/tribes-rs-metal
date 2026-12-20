@@ -1382,3 +1382,9 @@ On Alcatraz the supplied checkMissionStart callback sees one ready Practice clie
 The viewer loaded 94,103 triangles and 108 textures before the sandbox Metal check. Meshes are baked in resting pose at startup, so late visual changes, interaction, turret firing, shield collision, beacon signalling, sound playback and deletion still need work. Next execute MobileInvStation::createTrigger and the two onEndSequence callbacks with DTS durations, then connect service.
 
 Passed formatting, strict Clippy, native syntax, 182 portable and 92 installer tests, release build and diff check.
+
+### Mobile inventory service — 20 December 2026
+
+Executed createTrigger at Mount2 and both onEndSequence callbacks. The supplied DTS sequences take 6167 ms and 1167 ms after rounding. The station checks vehicle state before entry and runs the original activation, buyFavorites, cloak and leave scripts. An Alcatraz movement test exposed lost mission vehicles on player reset. Preserving them across resets keeps the trigger and pending callbacks alive. A queued loadout now stays unchanged through 7.2 seconds and applies after deployment. Tested tilted triggers separately.
+
+Passed formatting, strict Clippy, native syntax, 183 portable and 92 installer tests, release build and diff check. Next connect audio and mesh playback. Player collision with vehicles, desktop presentation and original runtime timing remain unverified.

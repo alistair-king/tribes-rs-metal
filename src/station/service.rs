@@ -20,19 +20,26 @@ const GAME: u32 = 8;
 const IMAGE: u32 = 9;
 const CLIENT: u32 = 4;
 const ARMOUR: u32 = 5;
-const BLOCKS: [&str; 2] = ["StationInventory", "DeployedStationInventory"];
+const MOUNT: u32 = 10;
+const MOBILE: usize = 2;
+const BLOCKS: [&str; 3] = [
+    "StationInventory",
+    "DeployedStationInventory",
+    "MobileInvStation",
+];
 
 #[derive(Debug, Clone)]
 pub(super) struct Scripts {
-    activation: [Arc<Program>; 2],
-    enter: [Arc<Program>; 2],
-    leave: [Arc<Program>; 2],
+    activation: [Arc<Program>; 3],
+    enter: [Arc<Program>; 3],
+    leave: [Arc<Program>; 3],
     thread: f32,
-    repair: [bool; 2],
+    repair: [bool; 3],
     effect: Arc<Program>,
 }
 pub(super) struct Access {
     field: bool,
+    pub mobile: Option<usize>,
     team: u8,
     disabled: bool,
 }
@@ -41,6 +48,7 @@ impl Access {
     pub fn offline(field: bool) -> Self {
         Self {
             field,
+            mobile: None,
             team: 1,
             disabled: false,
         }
@@ -64,14 +72,19 @@ pub(super) struct Session {
     pub concealed: bool,
 }
 impl Scripts {
-    pub fn read(defs: &Definitions, repair: bool, field_repair: bool) -> Result<Self, String> {
+    pub fn read(
+        defs: &Definitions,
+        repair: bool,
+        field_repair: bool,
+        mobile_repair: bool,
+    ) -> Result<Self, String> {
         let Some(Value::Number(thread)) = defs.globals.get("$activatethread") else {
             return Err("missing activation thread".into());
         };
         let load = |method: &str| -> Result<_, String> {
-            let [a, b] =
+            let [a, b, c] =
                 BLOCKS.map(|block| Program::datablock(defs, DATA, block, method).map(Arc::new));
-            Ok([a?, b?])
+            Ok([a?, b?, c?])
         };
         if !defs
             .functions
@@ -80,7 +93,7 @@ impl Scripts {
             return Err("missing station permission callback".into());
         }
         let trigger = |name: &str| -> Result<_, String> {
-            let [a, b] = BLOCKS.map(|block| {
+            let [a, b, c] = BLOCKS.map(|block| {
                 Program::bound_callback(
                     defs,
                     DATA,
@@ -90,14 +103,14 @@ impl Scripts {
                 )
                 .map(Arc::new)
             });
-            Ok([a?, b?])
+            Ok([a?, b?, c?])
         };
         Ok(Self {
             activation: load("onEndSequence")?,
             enter: trigger("stationTrigger::onEnterTrigger")?,
             leave: trigger("stationTrigger::onLeaveTrigger")?,
             thread: *thread as f32,
-            repair: [repair, field_repair],
+            repair: [repair, field_repair, mobile_repair],
             effect: Program::datablock(defs, DATA, "StationInventory", "beginPersonalInvEffect")?
                 .into(),
         })
@@ -123,7 +136,7 @@ impl Scripts {
         vel: V,
         origin: V,
     ) -> Result<Entry, String> {
-        let i = usize::from(access.field);
+        let i = access.mobile.map_or(usize::from(access.field), |_| MOBILE);
         let mut fields = Fields::default();
         fields.put(
             DATA,
@@ -131,7 +144,21 @@ impl Scripts {
             Val::Num(u8::from(self.repair[i]) as f32),
         );
         fields.put(STATION, "triggeredBy", Val::Empty);
-        fields.put(STATION, "notDeployed", Val::Empty);
+        if let Some(index) = access.mobile {
+            for key in ["notDeployed", "goingOut"] {
+                fields.put(
+                    STATION,
+                    key,
+                    combat
+                        .mobile_station_field(index, key)
+                        .cloned()
+                        .unwrap_or(Val::Empty),
+                );
+            }
+            fields.put(STATION, "vehicle", Val::Object(MOUNT));
+        } else {
+            fields.put(STATION, "notDeployed", Val::Empty);
+        }
         fields.put(STATION, "team", Val::Num(access.team.into()));
         fields.put(CLIENT, "team", Val::Num(1.));
         fields.put(PLAYER, "client", Val::Object(CLIENT));
@@ -229,7 +256,7 @@ impl Scripts {
             "(%data,%obj,%thread){%p=%obj.triggeredBy;%p.setRepairRate(0.00625);}",
         ));
         Self {
-            activation: [code.clone(), code],
+            activation: [code.clone(), code.clone(), code],
             enter: std::array::from_fn(|_| {
                 Arc::new(Program::test(
                     r#"(%data,%trigger,%p){
@@ -245,7 +272,7 @@ impl Scripts {
             }),
             leave: std::array::from_fn(|_| Arc::new(Program::test("(%data,%trigger,%p){}"))),
             thread: 1.,
-            repair: [true, true],
+            repair: [true, true, true],
             effect: Program::test("(%data,%obj){}").into(),
         }
     }
@@ -383,6 +410,15 @@ impl Native for Host<'_> {
             }
             (Some(STATION), "getdatablock", []) => Ok(Object(DATA)),
             (Some(DATA), "getname", []) => Ok(Text(BLOCKS[self.session.kind].into())),
+            (Some(STATION), "getobjectmount", []) if self.session.kind == MOBILE => {
+                Ok(Object(MOUNT))
+            }
+            (Some(MOUNT), "playthread", [Num(t), Text(name)])
+                if *t == self.thread && name.eq_ignore_ascii_case("activate") =>
+            {
+                Ok(Empty)
+            }
+            (Some(MOUNT), "stopthread", [Num(t)]) if *t == self.thread => Ok(Empty),
             (Some(STATION), "getobjectmount", []) => Ok(Num(0.)),
             (Some(STATION), "setthreaddir", [Num(t), Num(1.)]) if *t == self.thread => Ok(Empty),
             (Some(STATION), "playthread", [Num(t), Text(seq)])
@@ -514,6 +550,7 @@ mod tests {
                         &combat,
                         Access {
                             field,
+                            mobile: None,
                             team,
                             disabled,
                         },
@@ -596,7 +633,7 @@ mod tests {
             .iter()
             .copied(),
         );
-        let mode = Scripts::read(&Definitions::load(&files).unwrap(), true, true).unwrap();
+        let mode = Scripts::read(&Definitions::load(&files).unwrap(), true, true, true).unwrap();
         for field in [false, true] {
             let enter = |x| {
                 mode.start(
@@ -631,7 +668,7 @@ mod tests {
                 .unwrap()
                 .run(V::default(), V(0., 1., 0.))
                 .unwrap();
-            let scripts = Scripts::read(&defs, true, true).unwrap();
+            let scripts = Scripts::read(&defs, true, true, true).unwrap();
             scripts
                 .start(
                     &combat,
@@ -672,7 +709,7 @@ mod tests {
         assert!(fixed(&files).overlaps(point, 0.));
         let mut load = |text: String| {
             files.insert("scripts/station.cs".into(), text.into_bytes());
-            Scripts::read(&Definitions::load(&files).unwrap(), true, true).unwrap()
+            Scripts::read(&Definitions::load(&files).unwrap(), true, true, true).unwrap()
         };
         let edited = source
             .replace("%energy / %max));", "%energy / %max) - 3);")

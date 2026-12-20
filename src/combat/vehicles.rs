@@ -51,6 +51,10 @@ impl Body {
     }
 }
 impl Combat {
+    pub(crate) fn take_mission_vehicles(&mut self, previous: &mut Combat) {
+        self.tracking.vehicles = std::mem::take(&mut previous.tracking.vehicles);
+        self.tracking.vehicle_fields = std::mem::take(&mut previous.tracking.vehicle_fields);
+    }
     pub(crate) fn load_vehicles(&mut self, t: &Terrain) -> Result<(), String> {
         let mut fields = crate::settings::vehicle::mission_fields();
         self.tracking.vehicles = t
@@ -100,6 +104,32 @@ impl Combat {
         self.tracking.vehicle_fields = fields;
         Ok(())
     }
+    pub(crate) fn mobile_station_field(
+        &self,
+        index: usize,
+        key: &str,
+    ) -> Option<&crate::script::runtime::Val> {
+        let id = self
+            .tracking
+            .vehicles
+            .get(index)?
+            .equipment
+            .as_ref()?
+            .station?;
+        self.tracking.vehicle_fields.get(id, key)
+    }
+    pub(crate) fn mobile_station(&self, feet: V, radius: f32) -> Option<(usize, V, bool)> {
+        self.tracking
+            .vehicles
+            .iter()
+            .enumerate()
+            .find_map(|(i, v)| {
+                let equipment = v.equipment.as_ref()?;
+                let trigger = equipment.trigger.as_ref()?;
+                (v.damage.condition == Condition::Enabled && trigger.overlaps(feet, radius))
+                    .then_some((i, trigger.origin, equipment.ready))
+            })
+    }
     pub(crate) fn attachments(&self) -> impl Iterator<Item = &crate::Shape> {
         self.tracking
             .vehicles
@@ -116,11 +146,27 @@ impl Combat {
             let Some(scene) = body.deployment.as_mut() else {
                 continue;
             };
+            if let Some(equipment) = body.equipment.as_mut() {
+                if body.damage.condition != Condition::Destroyed {
+                    equipment.advance(
+                        self.settings
+                            .mission
+                            .as_ref()
+                            .ok_or("missing mission scripts")?,
+                        scene,
+                        &mut self.tracking.vehicle_fields,
+                        world,
+                        elapsed,
+                    )?;
+                }
+                continue;
+            }
+            let remainder = elapsed.saturating_sub(scene.command.delay);
             scene.command.delay = scene.command.delay.saturating_sub(elapsed);
             if scene.command.delay != 0 {
                 continue;
             }
-            let scene = body.deployment.take().unwrap();
+
             if body.damage.condition == Condition::Destroyed {
                 continue;
             }
@@ -129,11 +175,18 @@ impl Combat {
                 .mission
                 .as_ref()
                 .ok_or("missing mission start script")?;
-            let equipment = start.deploy(
-                &scene,
+            let mut equipment = start.deploy(
+                scene,
                 &mut self.tracking.vehicle_fields,
                 body.damage.damage,
                 world,
+            )?;
+            equipment.advance(
+                start,
+                scene,
+                &mut self.tracking.vehicle_fields,
+                world,
+                remainder,
             )?;
             body.instance.sensor.clone_from(&equipment.sensor);
             body.equipment = Some(equipment);
@@ -224,6 +277,8 @@ mod tests {
         let sky = inv.sky("alcatraz").unwrap();
         let mut mesh = inv.interiors(&t.instances).unwrap();
         let world = World::new(&t, &mesh, &s.ground);
+        let mut sim = crate::movement::Simulation::new(&t, &mesh, s.clone());
+        sim.set_mission_water(&sky);
         let count = mesh.vertices.len();
         inv.append_vehicles(&mut mesh, &t, &s).unwrap();
         assert!(mesh.vertices.len() > count);
@@ -247,10 +302,54 @@ mod tests {
         assert!(equipment.frozen);
         inv.append_shapes(&mut mesh, c.attachments()).unwrap();
         assert_eq!(equipment.shapes.len(), 2);
+        assert!(equipment.trigger.is_some());
+        assert!(!equipment.ready);
         assert_eq!(mpb.name, "Jericho");
         assert_eq!(mpb.sensor, "mpbdeployedsensor");
         assert_eq!(mpb.rate, 1.);
         assert_eq!(mpb.sequence(1), None);
+        let pad = equipment.trigger.as_ref().unwrap().origin;
+        assert!(sim.place([pad.0, pad.1, pad.2 + 5.]));
+        assert_eq!(sim.vehicle_attachments().count(), 2);
+        assert!(sim.queue_loadout(1));
+        for _ in 0..900 {
+            sim.advance(0.008, Default::default());
+        }
+        assert_ne!(sim.loadout_indices().0, 1);
+        for _ in 0..300 {
+            sim.advance(0.008, Default::default());
+        }
+        assert_eq!(sim.loadout_indices().0, 1);
+        let mut stations = crate::station::Stations::new(&t, &mesh, c.settings.station.as_ref());
+        assert_eq!(
+            stations.tick(pad, V::default(), &mut c, 0.008),
+            crate::station::Service::Free
+        );
+        c.deploy_vehicles(&world, 7333).unwrap();
+        assert!(!c.tracking.vehicles[1].equipment.as_ref().unwrap().ready);
+        c.deploy_vehicles(&world, 1).unwrap();
+        assert!(c.tracking.vehicles[1].equipment.as_ref().unwrap().ready);
+        let mut user = Combat::new(water, c.settings.clone());
+        std::mem::swap(&mut user.tracking, &mut c.tracking);
+        user.queued_loadout = 1;
+        let crate::station::Service::EnterField(standing) =
+            stations.tick(pad, V::default(), &mut user, 0.008)
+        else {
+            panic!("no station entry")
+        };
+        assert!((standing.2 - pad.2 - 0.8).abs() < 0.001);
+        for _ in 0..12 {
+            stations.tick(standing, V::default(), &mut user, 0.008);
+        }
+        assert!(user.station_cloaked);
+        for _ in 0..210 {
+            stations.tick(standing, V::default(), &mut user, 0.008);
+        }
+        assert!(!user.station_cloaked);
+        assert!(user.carries(Weapon::Rifle));
+        stations.tick(standing + UP * 5., V::default(), &mut user, 0.008);
+        assert!(!stations.occupied());
+        std::mem::swap(&mut user.tracking, &mut c.tracking);
         c.select(Weapon::Missile);
         let [x, y, z] = t.start_eye;
         let eye = V(x, y, z);

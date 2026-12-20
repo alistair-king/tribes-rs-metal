@@ -21,6 +21,7 @@ pub(crate) struct Config {
     grid: std::sync::Arc<grid::Scripts>,
     trigger: trigger::Trigger,
     ready: f32,
+    mobile_ready: f32,
 }
 
 impl Config {
@@ -37,6 +38,7 @@ impl Config {
         inv: &Inventory,
         file: &str,
         repair: bool,
+        mobile_repair: bool,
     ) -> Result<Self, String> {
         let file = file.to_ascii_lowercase();
         let shape = inv
@@ -44,9 +46,21 @@ impl Config {
             .map_err(|e| e.to_string())?;
         let ready =
             crate::shape::station_duration(shape, b"Activate").map_err(|e| e.to_string())?;
+        let Some(crate::script::Value::Text(mobile)) = defs
+            .survey
+            .optional_field("MobileInvStation", "shapeFile")?
+        else {
+            return Err("missing mobile station".into());
+        };
+        let mobile_ready = crate::shape::station_duration(
+            inv.asset(&format!("shapes/{}", mobile.to_ascii_lowercase()))
+                .map_err(|e| e.to_string())?,
+            b"Activate",
+        )
+        .map_err(|e| e.to_string())?;
         let trigger = trigger::Trigger::fixed(defs)?;
         let field = crate::settings::field::Field::read(defs, inv)?;
-        let scripts = service::Scripts::read(defs, repair, field.repair)?;
+        let scripts = service::Scripts::read(defs, repair, field.repair, mobile_repair)?;
         let fx = scripts
             .effect_name(false)?
             .ok_or("missing station effect")?;
@@ -65,6 +79,7 @@ impl Config {
             grid: grid::Scripts::read(defs)?,
             trigger,
             ready,
+            mobile_ready,
         })
     }
 }
@@ -92,6 +107,7 @@ pub(crate) struct Placed {
 enum Contact {
     Base(usize, bool),
     Field(usize),
+    Mobile(usize, bool),
 }
 #[derive(Default)]
 pub(crate) struct Stations {
@@ -103,6 +119,7 @@ pub(crate) struct Stations {
     denied: Option<Contact>,
     pub notice: Option<crate::settings::equipment::Notice>,
     pub field_index: Option<usize>,
+    mobile: Option<(usize, bool)>,
     pub placed: Vec<Placed>,
     pub elapsed: f32,
     events: crate::script::events::Events,
@@ -152,7 +169,7 @@ impl Stations {
         self.grid.lights()
     }
     pub fn occupied(&self) -> bool {
-        self.current.is_some() || self.field_index.is_some()
+        self.current.is_some() || self.field_index.is_some() || self.mobile.is_some()
     }
     pub fn clear_placed(&mut self) {
         self.placed.clear();
@@ -166,6 +183,7 @@ impl Stations {
     pub fn clear(&mut self) {
         self.denied = None;
         self.notice = None;
+        self.mobile = None;
         self.field_index = None;
         self.current = None;
         self.status = 0;
@@ -235,12 +253,17 @@ impl Stations {
             c.trigger
                 .overlaps(V(p.dot(pad.right), p.dot(UP.cross(pad.right)), p.2), 0.)
         });
+        let radius = combat.settings.damage.profiles[combat.player_profile]
+            .size
+            .0
+            * 0.5;
         let (origin, ready, changed, powered, feed, contact) = if let Some(index) = base {
             let pad = &self.pads[index];
             let (feed, powered) = self.grid.pad(index);
             let changed = self.current != base || self.powered != powered;
             self.powered = powered;
             self.field_index = None;
+            self.mobile = None;
             self.current = base;
             (
                 pad.center,
@@ -250,7 +273,24 @@ impl Stations {
                 feed,
                 Contact::Base(index, powered),
             )
+        } else if let Some((i, origin, ready)) = combat.mobile_station(pos, radius) {
+            let changed = self.mobile != Some((i, ready));
+            self.current = None;
+            self.field_index = None;
+            self.mobile = Some((i, ready));
+            (
+                origin,
+                c.mobile_ready,
+                changed,
+                true,
+                power::Feed {
+                    count: 0.,
+                    own: true,
+                },
+                Contact::Mobile(i, ready),
+            )
         } else {
+            self.mobile = None;
             self.current = None;
             self.status = 0;
             let Some(f) = &c.field else {
@@ -259,10 +299,7 @@ impl Stations {
                 return Service::Free;
             };
             // Approximate trigger overlap with the player's horizontal box.
-            let radius = combat.settings.damage.profiles[combat.player_profile]
-                .size
-                .0
-                * 0.5;
+
             let index = self.placed.iter().position(|pad| {
                 pad.trigger
                     .as_ref()
@@ -294,18 +331,14 @@ impl Stations {
             if self.denied == Some(contact) {
                 self.current = None;
                 self.field_index = None;
+                self.mobile = None;
                 self.status = u32::from(!powered);
                 return Service::Free;
             }
             self.denied = None;
-            let entry = match c.scripts.start(
-                combat,
-                service::Access::offline(self.field_index.is_some()),
-                feed,
-                pos,
-                vel,
-                origin,
-            ) {
+            let mut access = service::Access::offline(self.field_index.is_some());
+            access.mobile = self.mobile.map(|(index, _)| index);
+            let entry = match c.scripts.start(combat, access, feed, pos, vel, origin) {
                 Ok(entry) => entry,
                 Err(error) => {
                     eprintln!("Station entry failed: {error}");
@@ -333,7 +366,7 @@ impl Stations {
             self.activated = self.session.sound;
             let V(x, y, z) = action.position;
             self.lift = z - origin.2;
-            if self.field_index.is_some() {
+            if self.field_index.is_some() || self.mobile.is_some() {
                 Service::EnterField(action.position)
             } else {
                 Service::Enter {
@@ -509,6 +542,7 @@ mod tests {
             sound: String::new(),
             trigger: trigger::Trigger::fixture(),
             ready: 0.03,
+            mobile_ready: 0.03,
         });
         let mut combat = Combat::new(Default::default(), settings);
         combat.status.health = 0.4;
