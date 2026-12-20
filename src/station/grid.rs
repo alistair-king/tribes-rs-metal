@@ -1,6 +1,6 @@
 //! A shared mission tree for power.cs. Keep generators, stations and interiors,
 //! including their ancestors. Unrelated scene objects stay outside this host.
-use super::{power::Feed, service, trigger::Trigger};
+use super::{power::Feed, service, trigger::Trigger, PowerStartup};
 use crate::{
     interior::power::Layout,
     script::{
@@ -23,6 +23,7 @@ const FIRST_PAD: u32 = FIRST_GENERATOR + u8::BITS;
 
 #[derive(Debug)]
 pub(super) struct Scripts {
+    clear: Program,
     init: Program,
     disable: Program,
     enable: Program,
@@ -59,6 +60,7 @@ impl Scripts {
             fields.put(id, "className", Val::Text(class));
         }
         Ok(Arc::new(Self {
+            clear: link("SimGroup::clearPower")?,
             init: link("SimGroup::powerInit")?,
             disable: link("Generator::onDisabled")?,
             enable: link("Generator::onEnabled")?,
@@ -123,6 +125,7 @@ struct Device {
 
 #[derive(Default)]
 pub(super) struct Grid {
+    pub(super) startup: Vec<PowerStartup>,
     tree: Tree,
     state: State,
     initialized: bool,
@@ -145,6 +148,7 @@ impl Grid {
             fields.put(id, "initDeploy", Val::Empty);
         }
         Self {
+            startup: vec![PowerStartup::Init(0.)],
             tree,
             state: State {
                 fields,
@@ -197,11 +201,16 @@ impl Grid {
             alarms: &mut next.alarms,
         };
         if !self.initialized {
-            code.init.run(
-                &mut host,
-                &mut next.fields,
-                &[Val::Object(FIRST_GROUP), Val::Num(0.)],
-            )?;
+            for call in &self.startup {
+                let root = Val::Object(FIRST_GROUP);
+                match *call {
+                    PowerStartup::Clear => code.clear.run(&mut host, &mut next.fields, &[root])?,
+                    PowerStartup::Init(count) => {
+                        code.init
+                            .run(&mut host, &mut next.fields, &[root, Val::Num(count)])?
+                    }
+                };
+            }
         }
         let changed = next.disabled ^ disabled;
         for (i, owner) in self.tree.owners.iter().enumerate() {
@@ -382,7 +391,8 @@ pub(super) fn fixture() -> Arc<Scripts> {
         .unwrap();
     defs.callbacks(
         r#"
-        function SimGroup::powerInit(%g,%n){%g.powerCount=2;}
+        function SimGroup::clearPower(%g){%g.powerCount=0;}
+        function SimGroup::powerInit(%g,%n){%g.powerCount=%n+2;}
         function Generator::onDisabled(%d,%o,%p){%o.getGroup().powerCount--;}
         function Generator::onEnabled(%d,%o,%p){%o.getGroup().powerCount++;}
         function GameBase::isPowered(%o){return %o.getGroup().powerCount>0;}
@@ -402,14 +412,43 @@ mod tests {
     };
     use std::path::Path;
     #[test]
+    fn mission_power_calls_preserve_order_and_inherited_count() {
+        let layout = Layout {
+            groups: vec![(0, Default::default())],
+            ..Default::default()
+        };
+        let code = fixture();
+        for (startup, count) in [
+            (vec![PowerStartup::Clear, PowerStartup::Init(3.)], 5.),
+            (vec![PowerStartup::Init(3.), PowerStartup::Clear], 0.),
+        ] {
+            let mut grid = Grid::new(&layout, &code);
+            grid.startup = startup;
+            grid.sync(&code, 0, None).unwrap();
+            assert_eq!(
+                grid.state.fields.get(FIRST_GROUP, "powerCount"),
+                Some(&Val::Num(count))
+            );
+        }
+    }
+    #[test]
     #[ignore = "requires the local base game installer"]
     fn persistent_power_matches_snapshots_and_releases_the_visitor() {
-        let (inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
+        let (mut inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
         let c = settings.station.as_ref().unwrap();
-        for map in ["raindance", "titan", "archipelago", "dangerouscrossing"] {
+        for map in [
+            "raindance",
+            "titan",
+            "archipelago",
+            "dangerouscrossing",
+            "katabatic",
+        ] {
             let terrain = inv.terrain(map).unwrap();
+            let startup = terrain.ctf.as_ref().unwrap().power_startup();
+            assert_eq!(startup, &[PowerStartup::Clear, PowerStartup::Init(0.)]);
+            let mut grid =
+                crate::station::Stations::new(&terrain, &crate::Mesh::default(), Some(c)).grid;
             let layout = terrain.station_groups;
-            let mut grid = Grid::new(&layout, &c.grid);
             let lamps: Vec<_> = (0..layout.stations.len())
                 .map(|i| c.indicator(&layout.path(i)).unwrap())
                 .collect();
@@ -441,6 +480,20 @@ mod tests {
                 }
             }
         }
+        // Only the mission's initial supply changes. All generators go offline.
+        let file = inv.resources.get_mut("scripts/defaultgame.cs").unwrap();
+        let source = String::from_utf8(file.clone()).unwrap();
+        let edited = source.replace("MissionGroup.powerInit(0);", "MissionGroup.powerInit(3);");
+        assert_ne!(edited, source);
+        *file = edited.into_bytes();
+        let altered = inv.terrain("raindance").unwrap();
+        let mut powered =
+            crate::station::Stations::new(&altered, &crate::Mesh::default(), Some(c)).grid;
+        powered.sync(&c.grid, 255, None).unwrap();
+        assert!(!powered.state.pads.is_empty());
+        assert!(powered.state.pads.iter().all(|p| p.1));
+        inv.resources
+            .insert("scripts/defaultgame.cs".into(), source.into_bytes());
         let layout = inv.terrain("raindance").unwrap().station_groups;
         let mut grid = Grid::new(&layout, &c.grid);
         grid.sync(&c.grid, 0, None).unwrap();

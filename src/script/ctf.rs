@@ -51,6 +51,7 @@ const CLIENT: u32 = 6;
 const ARMOUR: u32 = 7;
 #[derive(Default, Clone)]
 struct Host {
+    power: Vec<crate::station::PowerStartup>,
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
     generators: BTreeMap<u32, V>,
@@ -436,8 +437,13 @@ impl Native for Host {
             ) => {
                 self.masks.insert((name.into(), *team as u8), mask.bits()?);
             }
-            (Some(ROOT), "clearpower" | "powerinit" | "setuppositionmarkers", _)
-            | (Some(GAME), "aiinit", []) => self.requests.push((id, name.into(), args.to_vec())),
+            (Some(ROOT), "clearpower", []) => self.power.push(crate::station::PowerStartup::Clear),
+            (Some(ROOT), "powerinit", [count]) => self
+                .power
+                .push(crate::station::PowerStartup::Init(count.number()?)),
+            (Some(ROOT), "setuppositionmarkers", _) | (Some(GAME), "aiinit", []) => {
+                self.requests.push((id, name.into(), args.to_vec()))
+            }
             (None, "schedule", [Num(ms), Num(0.), Text(method), Num(team)])
                 if method.eq_ignore_ascii_case("checkVehicleCamping") =>
             {

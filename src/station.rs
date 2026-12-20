@@ -1,6 +1,12 @@
 //! Offline walk-on service for fixed and deployed inventory stations.
 pub(crate) mod callback;
 mod grid;
+/// MissionGroup calls made by the game before constructing the simulation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PowerStartup {
+    Clear,
+    Init(f32),
+}
 mod power;
 mod service;
 pub(crate) mod trigger;
@@ -150,7 +156,13 @@ impl Stations {
         Self {
             track: mesh.station_track.clone(),
             grid: config
-                .map(|c| grid::Grid::new(&t.station_groups, &c.grid))
+                .map(|c| {
+                    let mut grid = grid::Grid::new(&t.station_groups, &c.grid);
+                    if let Some(live) = &t.ctf {
+                        grid.startup = live.power_startup().to_vec();
+                    }
+                    grid
+                })
                 .unwrap_or_default(),
             pads,
             ..Default::default()

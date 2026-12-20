@@ -1864,3 +1864,11 @@ The installer regression runs one light runner at a time. Starting in its own Ka
 Try P in Katabatic, then T to place an enemy light on walkable ground or Ctrl-T for a friendly. M three times selects CTF. F2 shows the score.
 
 Formatting, strict Clippy, native syntax, 215 portable tests, 120 installer tests, release build and diff checks passed.
+
+### CTF power startup
+
+DefaultGame::missionLoadDone now sends ordered root clearPower and powerInit arguments to the existing station grid. Its first transaction executes both supplied functions on the shared power tree before generator deltas. This bridges two script hosts without copying the grid into the flag simulation. There is no live interleaving of power queries during the remaining load callbacks. Other modes keep their previous initialisation.
+
+The unit test changes the inherited supply and reverses call order. The five CTF maps exercise all generator masks, pad lights and interior alarms using the real Stations constructor. A change to the supplied defaultgame.cs in memory gives the root three inherited sources. With all generators offline, all Raindance pads then remain powered. Next run team vehicle count and position marker setup and honour AISystemEnabled at match start.
+
+Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Full Katabatic runs follow terrain routing in ac4627e. The latest build passed 215 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. CTF mission power startup follows full Katabatic runs in dd58ad0. The latest build passed 216 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -23,7 +23,8 @@ Capture the Flag is the current priority. Full Katabatic runs follow terrain rou
 - Completed — Katabatic runners use the supplied interior navigation graph and take both flags in separate collision tests.
 - Completed — outdoor A* uses the Katabatic grid and terrain slope, verified on a 96-metre detour.
 - Completed — both teams run from home through the enemy base and back for 101 points in separate Katabatic light-armour tests. Scripts choose objectives. Collision and jet probes guide offline movement.
-- Next — route mission startup power calls to the shared grid. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
+- Completed — mission startup sends ordered power calls and inherited supply to the shared grid.
+- Next — integrate vehicle initialisation and AI activation. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

@@ -205,6 +205,9 @@ impl Live {
             flags,
         })
     }
+    pub(crate) fn power_startup(&self) -> &[crate::station::PowerStartup] {
+        &self.initial.0.power
+    }
     pub fn steer(
         &mut self,
         index: usize,
