@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-TR2 scripted scene geometry after 0b45180. The latest build passed 203 portable and 105 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+TR2 mission initialization after 519a7bb. The latest build passed 203 portable and 105 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -41,7 +41,8 @@ TR2 scripted scene geometry after 0b45180. The latest build passed 203 portable 
 - Completed — original TR2 marker selection, team setup, control and knockdown spawns across eight missions.
 - Completed — TR2 offline terrain previews with script-selected team-one camera transforms.
 - Completed — TR2 goals, poles, billboards and launchers resolved from mission datablocks.
-- Next — support the shift and complement operators used in missionLoadDone. Connect goal positions to match roles and handle multiple liquid blocks.
+- Completed — precise signed masks, both missionLoadDone callbacks and role checks at all 16 goals.
+- Next — execute TR2Flag::objectiveInit, load the home flag and advance the dynamicUpdate schedule. Multiple liquid blocks remain open.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, live grenade detonation and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

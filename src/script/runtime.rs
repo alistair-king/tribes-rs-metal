@@ -17,6 +17,8 @@ pub(crate) fn random_unit(seed: &mut u32) -> Val {
 pub(crate) enum Val {
     Empty,
     Num(f32),
+    // Preserve integer masks whose low bits would be lost in a float.
+    Mask(i32),
     Text(String),
     Object(u32),
     Vector(V),
@@ -25,8 +27,25 @@ pub(crate) enum Val {
     Ray(u32, V, V),
 }
 impl Val {
+    fn mask(bits: i32) -> Self {
+        if bits as f32 as f64 == bits as f64 {
+            Self::Num(bits as f32)
+        } else {
+            Self::Mask(bits)
+        }
+    }
+    pub(crate) fn bits(&self) -> Result<i32, String> {
+        if let Self::Mask(n) = self {
+            return Ok(*n);
+        }
+        let n = self.number()? as f64;
+        if !(i32::MIN as f64..=i32::MAX as f64).contains(&n) {
+            return Err("mask operand outside signed 32-bit range".into());
+        }
+        Ok(n as i32)
+    }
     pub fn truth(&self) -> bool {
-        !matches!(self, Self::Num(0.) | Self::Empty)
+        !matches!(self, Self::Num(0.) | Self::Mask(0) | Self::Empty)
             && !matches!(self,Self::Text(s) if s.is_empty() || s=="0")
     }
     // Torque numeric comparisons read the leading number in a transform.
@@ -61,6 +80,7 @@ impl Val {
             Self::Text(s) => Ok(s.clone()),
             Self::Ray(id, V(x, y, z), V(a, b, c)) => Ok(format!("{id} {x} {y} {z} {a} {b} {c}")),
             Self::Num(n) => Ok(n.to_string()),
+            Self::Mask(n) => Ok(n.to_string()),
             Self::Object(id) => Ok(id.to_string()),
             Self::Empty => Ok(String::new()),
             _ => Err("expected scalar".into()),
@@ -812,6 +832,8 @@ impl Frame<'_, '_> {
                 Ok(value)
             }
             Expr::Number(n) => Ok(Val::Num(*n)),
+            Expr::Mask(n) => Ok(Val::mask(*n)),
+            Expr::Complement(e) => Ok(Val::mask(!self.eval(e)?.bits()?)),
             Expr::Text(s) => Ok(Val::Text(s.clone())),
             Expr::Name(name) => match name.as_str() {
                 "true" => Ok(Val::Num(1.)),
@@ -1040,30 +1062,32 @@ impl Frame<'_, '_> {
                     }
                     _ => {}
                 }
-                let (a, b) = if matches!(*op, "==" | "!=" | "<" | ">" | "<=" | ">=") {
-                    (left.comparison_number()?, right.comparison_number()?)
-                } else {
-                    (left.number()?, right.number()?)
+                if matches!(*op, "|" | "&" | "<<" | ">>") {
+                    let (a, b) = (left.bits()?, right.bits()?);
+                    let bits = match *op {
+                        "|" => a | b,
+                        "&" => a & b,
+                        "<<" => a.checked_shl(b as u32).ok_or("invalid left shift")?,
+                        _ => a.checked_shr(b as u32).ok_or("invalid right shift")?,
+                    };
+                    return Ok(Val::mask(bits));
+                }
+                if !matches!(*op, "==" | "!=" | "<" | ">" | "<=" | ">=") {
+                    return arithmetic(op, left.number()?, right.number()?);
+                }
+                let scalar = |v: &Val| match v {
+                    Val::Mask(n) => Ok(*n as f64),
+                    _ => v.comparison_number().map(f64::from),
                 };
+                let (a, b) = (scalar(&left)?, scalar(&right)?);
                 match *op {
-                    "|" | "&" => {
-                        if [a, b]
-                            .iter()
-                            .any(|&n| n as f64 > i32::MAX as f64 || (n as f64) < i32::MIN as f64)
-                        {
-                            return Err("mask operand outside signed 32-bit range".into());
-                        }
-                        let (a, b) = (a as i32, b as i32);
-                        let bits = if *op == "|" { a | b } else { a & b };
-                        super::function::mask_number(bits).map(Val::Num)
-                    }
                     "<" => Ok(Val::boolean(a < b)),
                     ">" => Ok(Val::boolean(a > b)),
                     "<=" => Ok(Val::boolean(a <= b)),
                     ">=" => Ok(Val::boolean(a >= b)),
                     "==" => Ok(Val::boolean(a == b)),
                     "!=" => Ok(Val::boolean(a != b)),
-                    _ => arithmetic(op, a, b),
+                    _ => unreachable!(),
                 }
             }
         }
@@ -1251,7 +1275,7 @@ mod tests {
 
     #[test]
     fn masks_preserve_signed_bits_and_distinguish_logical_operators() {
-        let eval = |source| Program::test(source).run(&mut (), &mut Fields::default(), &[]);
+        let eval = |source: &str| Program::test(source).run(&mut (), &mut Fields::default(), &[]);
         assert_eq!(eval("(){return 0xffffffff;}").unwrap(), Some(Val::Num(-1.)));
         assert_eq!(
             eval("(){return 0X2 | 0x5 & 0x1;}").unwrap(),
@@ -1261,13 +1285,32 @@ mod tests {
             eval("(){return (0xfffffffe & 3) && (0x4 | 2) == 6;}").unwrap(),
             Some(Val::Num(1.))
         );
-        assert!(eval("(){return 0x40000000 | 1;}")
-            .unwrap_err()
-            .contains("inexact"));
+        assert_eq!(
+            eval("(){return (0x40000000 | 1) == 0x40000001;}").unwrap(),
+            Some(Val::Num(1.))
+        );
+        assert_eq!(
+            eval("(){return 0x40000001 & 1;}").unwrap(),
+            Some(Val::Num(1.))
+        );
+        assert_eq!(eval("(){return 1 << 2 + 1;}").unwrap(), Some(Val::Num(8.)));
+        assert_eq!(
+            eval("(){return (1 << 31) >> 31;}").unwrap(),
+            Some(Val::Num(-1.))
+        );
+        assert!(eval("(){return 1 << 32;}").is_err());
+        assert!(eval("(){return 1 >> -1;}").is_err());
+        for i in 0..32 {
+            let script = format!("(){{%team=1 << {i};return ~%team;}}");
+            assert_eq!(
+                eval(&script).unwrap().unwrap().bits().unwrap(),
+                !(1i32 << i)
+            );
+        }
         assert!(eval("(){return 2147483648 & 1;}")
             .unwrap_err()
             .contains("range"));
-        for n in ["0x", "0x100000000", "0x40000001"] {
+        for n in ["0x", "0x100000000"] {
             let source = format!("(){{return {n};}}");
             assert!(Function::parse(&super::super::lex(&source).unwrap()).is_err());
         }

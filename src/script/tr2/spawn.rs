@@ -25,6 +25,10 @@ pub(super) fn link(
     defs.selected_callbacks(
         &source("scripts/tr2game.cs")?,
         &[
+            "TR2Game::missionLoadDone",
+            "TR2Game::initGameVars",
+            "TR2Game::updateCurrentBonusAmount",
+            "TR2Game::setBonus",
             "TR2Game::spawnPlayer",
             "TR2Game::pickPlayerSpawn",
             "TR2Game::pickTeamSpawn",
@@ -39,6 +43,7 @@ pub(super) fn link(
     defs.selected_callbacks(
         &source("scripts/defaultgame.cs")?,
         &[
+            "DefaultGame::missionLoadDone",
             "DefaultGame::setUpTeams",
             "SimGroup::setTeam",
             "DefaultGame::pickPlayerSpawn",
@@ -48,6 +53,10 @@ pub(super) fn link(
     )?;
     defs.table_assignments(&source("scripts/player.cs")?, "__tr2defaults", |k| {
         k.eq_ignore_ascii_case("$DefaultPlayerArmor")
+            || k.eq_ignore_ascii_case("$CorpseTimeoutValue")
+    })?;
+    defs.table_assignments(&source("scripts/tr2physics.cs")?, "__tr2physics", |k| {
+        k.eq_ignore_ascii_case("$TR2::Gravity")
     })?;
     let roles = source("scripts/tr2roles.cs")?;
     defs.selected_callbacks(
@@ -64,6 +73,13 @@ pub(super) fn link(
     defs.table_assignments(&source("scripts/tr2game.cs")?, "__tr2timing", |k| {
         k.eq_ignore_ascii_case("$TR2::datablockRoleChangeDelay")
             || k.eq_ignore_ascii_case("$InvincibleTime")
+            || matches!(
+                k.to_ascii_lowercase().as_str(),
+                "$tr2::minimumjackpot"
+                    | "$tr2::maximumjackpot"
+                    | "$tr2::corpsetimeoutvalue"
+                    | "$tr2::neutralcolor"
+            )
     })?;
     defs.table_assignments(&roles, "__tr2roles", |k| {
         k.to_ascii_lowercase().starts_with("$tr2::role") || k.eq_ignore_ascii_case("$tr2::numRoles")
@@ -89,7 +105,7 @@ pub(super) struct Inventory {
     registered: bool,
     sensor_group: Option<u8>,
     target: Option<u32>,
-    scene: Option<super::mission::Scene>,
+    pub(super) scene: Option<super::mission::Scene>,
     pub control: bool,
 }
 impl Inventory {
@@ -312,6 +328,7 @@ pub(super) fn run(
             .insert(name.clone(), (read("maxDamage")?, read("maxEnergy")?));
     }
     for entry in [
+        "__tr2physics",
         "__tr2defaults",
         "__tr2timing",
         "__tr2roles",
@@ -411,7 +428,9 @@ impl Roles {
             &[("Game", GAME, "TR2Game DefaultGame")],
         )?
         .run(host, fields, &[Object(GAME)])?;
-        fields.global(&format!("$teamGoalPosition[{team}]"), Vector(V::default()));
+        if host.scene.is_none() {
+            fields.global(&format!("$teamGoalPosition[{team}]"), Vector(V::default()));
+        }
         Ok(Self(Program::objects(
             defs,
             "TR2Game::updateRoles",

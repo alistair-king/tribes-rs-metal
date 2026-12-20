@@ -8,6 +8,8 @@ pub(crate) enum Expr {
     Choose(Box<Expr>, Box<Expr>, Box<Expr>),
     Index(String, Box<Expr>),
     Number(f32),
+    Mask(i32),
+    Complement(Box<Expr>),
     Text(String),
     Call(String, Vec<Expr>),
     Not(Box<Expr>),
@@ -140,10 +142,12 @@ impl<'a> Parser<'a> {
             Expr::Binary(
                 "-",
                 Box::new(Expr::Number(0.)),
-                Box::new(self.expr(9, depth + 1)?),
+                Box::new(self.expr(10, depth + 1)?),
             )
+        } else if self.eat("~") {
+            Expr::Complement(Box::new(self.expr(10, depth + 1)?))
         } else if self.eat("!") {
-            Expr::Not(Box::new(self.expr(9, depth + 1)?))
+            Expr::Not(Box::new(self.expr(10, depth + 1)?))
         } else {
             let token = *self.0.first().ok_or("expected expression")?;
             if token.starts_with('\'') || token.starts_with('"') {
@@ -175,7 +179,7 @@ impl<'a> Parser<'a> {
                 self.take()?;
                 let bits =
                     u32::from_str_radix(digits, 16).map_err(|_| "invalid 32-bit mask")? as i32;
-                Expr::Number(mask_number(bits)?)
+                Expr::Mask(bits)
             } else if let Ok(n) = token.parse::<f32>() {
                 self.take()?;
                 if !n.is_finite() {
@@ -249,16 +253,18 @@ impl<'a> Parser<'a> {
                 ["$", "=", ..] => ("$=", 4, 2),
                 ["<", "=", ..] => ("<=", 5, 2),
                 ["-" | "+" | "*" | "/", "=", ..] | ["-", "-", ..] | ["+", "+", ..] => break,
-                [s, ..] if s.eq_ignore_ascii_case("SPC") => ("SPC", 6, 1),
-                [s, ..] if s.eq_ignore_ascii_case("TAB") => ("TAB", 6, 1),
-                [s, ..] if s.eq_ignore_ascii_case("NL") => ("NL", 6, 1),
+                [s, ..] if s.eq_ignore_ascii_case("SPC") => ("SPC", 7, 1),
+                [s, ..] if s.eq_ignore_ascii_case("TAB") => ("TAB", 7, 1),
+                [s, ..] if s.eq_ignore_ascii_case("NL") => ("NL", 7, 1),
+                ["<", "<", ..] => ("<<", 6, 2),
+                [">", ">", ..] => (">>", 6, 2),
                 ["<", ..] => ("<", 5, 1),
                 [">", ..] => (">", 5, 1),
-                ["@", ..] => ("@", 6, 1),
-                ["-", ..] => ("-", 7, 1),
-                ["+", ..] => ("+", 7, 1),
-                ["*", ..] => ("*", 8, 1),
-                ["/", ..] => ("/", 8, 1),
+                ["@", ..] => ("@", 7, 1),
+                ["-", ..] => ("-", 8, 1),
+                ["+", ..] => ("+", 8, 1),
+                ["*", ..] => ("*", 9, 1),
+                ["/", ..] => ("/", 9, 1),
                 _ => break,
             };
             if prec < min {
@@ -452,13 +458,4 @@ impl Function {
             calls: parser.1,
         })
     }
-}
-
-// The current numeric VM uses f32. Never silently round away a mask bit.
-pub(super) fn mask_number(bits: i32) -> Result<f32, String> {
-    let n = bits as f32;
-    if n as f64 != bits as f64 {
-        return Err(format!("inexact 32-bit mask {bits:#x}"));
-    }
-    Ok(n)
 }

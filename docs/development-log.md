@@ -1596,3 +1596,13 @@ Mission StaticShape objects now resolve shapeFile from the active TR2 definition
 This uses visible geometry for collision. Goal scoring, launcher triggers, exact translucent materials and comparison with original gameplay are pending. The next interpreter work is signed 32-bit masks for missionLoadDone and its sensor calls.
 
 Formatting, strict Clippy, Objective-C syntax, 203 portable tests, 105 installer tests, release build and diff checks passed.
+
+## TR2 mission initialization
+
+Signed shifts and bitwise complement now preserve every team mask, including values that cannot round-trip through f32. Tests cover all 32 complements, the sign bit, short-circuit logic, precedence and invalid shifts. Nonrepresentable masks keep integer storage for mask operations, comparison and text conversion. They are not silently converted for floating-point arithmetic.
+
+The preview now runs TR2Game::missionLoadDone and DefaultGame::missionLoadDone with the client joining after setup. The supplied initGameVars, resetPlayerRoles, setBonus, setUpTeams and goal and sphere searches run. The host records visibility and friendly masks, colors, gravity and pending requests. The neutral bonus broadcast reads an unset color. Power traversal, objective initialization, AI, waypoint cleanup, bonus objects, client message delivery and dispatching the requested dynamicUpdate schedule remain separate work. These checks do not yet switch the practice simulation to TR2 gravity or equipment.
+
+check-tr2 verified each team on all eight maps, including the actual group goal coordinates and scripted goalie selection with mortar ammo. Next connect the supplied flag objective callback to the authored Item and mission cleanup.
+
+Formatting, strict Clippy, Objective-C syntax, 203 portable tests, 105 installer tests, check-tr2, release build and diff checks passed.

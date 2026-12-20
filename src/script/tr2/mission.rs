@@ -17,6 +17,12 @@ pub(super) struct Scene {
     pub peer: Option<(u8, V)>,
     seed: u32,
     pub groups_count: u32,
+    area: String,
+    objects: BTreeMap<u32, (String, V)>,
+    masks: BTreeMap<(String, u8), i32>,
+    colors: Vec<(u8, i32, String)>,
+    gravity: Option<f32>,
+    pending: Vec<(String, Vec<Val>)>,
 }
 fn group<'a>(t: &'a [&'a str], name: &str) -> Result<&'a [&'a str], String> {
     let i = t
@@ -35,14 +41,12 @@ fn field<'a>(t: &'a [&'a str], name: &str) -> Result<&'a str, String> {
     t.windows(3)
         .find(|w| w[0].eq_ignore_ascii_case(name) && w[1] == "=")
         .map(|w| w[2].trim_matches('"'))
-        .ok_or_else(|| format!("missing marker {name}"))
+        .ok_or_else(|| format!("missing mission field {name}"))
 }
-pub(super) fn fixtures(defs: &Definitions, mission: &[u8]) -> Result<Vec<crate::Shape>, String> {
-    let source = String::from_utf8_lossy(mission);
-    let tokens = lex(&source)?;
-    let mut shapes = Vec::new();
+fn object_bodies<'a>(tokens: &'a [&'a str], class: &str) -> Result<Vec<&'a [&'a str]>, String> {
+    let mut bodies = Vec::new();
     for (i, w) in tokens.windows(3).enumerate() {
-        if w[0] != "new" || !w[1].eq_ignore_ascii_case("StaticShape") || w[2] != "(" {
+        if w[0] != "new" || !w[1].eq_ignore_ascii_case(class) || w[2] != "(" {
             continue;
         }
         let t = &tokens[i + 3..];
@@ -50,9 +54,18 @@ pub(super) fn fixtures(defs: &Definitions, mission: &[u8]) -> Result<Vec<crate::
             .iter()
             .take(3)
             .position(|s| *s == "{")
-            .ok_or("missing static shape body")?;
+            .ok_or("missing mission object body")?;
         let t = &t[start..];
         let t = &t[..body_end(t)?];
+        bodies.push(t);
+    }
+    Ok(bodies)
+}
+pub(super) fn fixtures(defs: &Definitions, mission: &[u8]) -> Result<Vec<crate::Shape>, String> {
+    let source = String::from_utf8_lossy(mission);
+    let tokens = lex(&source)?;
+    let mut shapes = Vec::new();
+    for t in object_bodies(&tokens, "StaticShape")? {
         let name = field(t, "dataBlock")?;
         let crate::script::Value::Text(file) = defs.survey.field(name, "shapeFile")? else {
             return Err(format!("invalid {name}.shapeFile"));
@@ -76,6 +89,23 @@ impl Scene {
         self.groups.insert(id, Vec::new());
         Ok(id)
     }
+    fn instances(
+        &mut self,
+        path: String,
+        body: &[&str],
+        class: &str,
+        key: &str,
+    ) -> Result<u32, String> {
+        let group = self.add_group(path)?;
+        for t in object_bodies(body, class)? {
+            let [x, y, z] =
+                crate::interior::vector(field(t, "position")?).map_err(|e| e.to_string())?;
+            let id = 10000 + self.objects.len() as u32;
+            self.objects.insert(id, (field(t, key)?.into(), V(x, y, z)));
+            self.groups.get_mut(&group).unwrap().push(id);
+        }
+        Ok(group)
+    }
     pub fn read(bytes: &[u8], seed: u32) -> Result<Self, String> {
         let mut scene = Self {
             seed,
@@ -83,6 +113,19 @@ impl Scene {
         };
         let source = String::from_utf8_lossy(bytes);
         let tokens = lex(&source)?;
+        scene.area = field(
+            object_bodies(&tokens, "MissionArea")?
+                .first()
+                .ok_or("missing MissionArea")?,
+            "area",
+        )?
+        .into();
+        scene.instances(
+            "missiongroup/sphere".into(),
+            group(&tokens, "sphere")?,
+            "InteriorInstance",
+            "interiorFile",
+        )?;
         let teams = group(&tokens, "teams")?;
         let root = scene.add_group("missiongroup/teams".into())?;
         for team in 0..=2 {
@@ -93,6 +136,16 @@ impl Scene {
             let path = format!("missiongroup/teams/{name}");
             let id = scene.add_group(path.clone())?;
             scene.groups.get_mut(&root).unwrap().push(id);
+            if team != 0 {
+                let name = format!("goal{team}");
+                let g = scene.instances(
+                    format!("{path}/{name}"),
+                    group(body, &name)?,
+                    "StaticShape",
+                    "dataBlock",
+                )?;
+                scene.groups.get_mut(&id).unwrap().push(g);
+            }
             let Ok(markers) = group(body, "spawnspheres") else {
                 continue;
             };
@@ -128,14 +181,36 @@ impl Scene {
         game: u32,
     ) -> Result<(), String> {
         fields.global("$MatchStarted", Num(0.));
+        fields.put(game, "class", Text("TR2Game".into()));
+        fields.put(game, "oldCorpseTimeout", Empty);
+        fields.put(11, "area", Text(self.area.clone()));
+        fields.global("$currentMissionType", Text("TR2".into()));
+        fields.global("$previousMissionType", Empty);
+        for (&id, (name, _)) in &self.objects {
+            fields.put(
+                id,
+                if name.ends_with(".dif") {
+                    "interiorFile"
+                } else {
+                    "dataBlock"
+                },
+                Text(name.clone()),
+            );
+        }
         Program::objects_with_deferred(
             defs,
-            "DefaultGame::setUpTeams",
+            "TR2Game::missionLoadDone",
             &[
                 ("Game", game, "TR2Game DefaultGame"),
+                ("MissionArea", 11, "MissionArea"),
                 ("", GROUP, "SimGroup"),
             ],
-            &["clearvehiclecount"],
+            &[
+                "clearvehiclecount",
+                ".aiinit",
+                "messageall",
+                "initializebonuses",
+            ],
         )?
         .run(self, fields, &[Object(game)])?;
         fields.global("$MatchStarted", Num(1.));
@@ -155,7 +230,9 @@ impl Native for Scene {
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
         match key {
-            "spawnsphere" | "simgroup" => Ok(Text(key.into())),
+            // Stock setBonus reads this unset global in its neutral broadcast.
+            "$tr2::neutralcolor" => Ok(Empty),
+            "count" | "spawnsphere" | "simgroup" => Ok(Text(key.into())),
             "$typemasks::gamebaseobjecttype" => Ok(Num(1.)),
             _ => Err(format!("unknown team symbol {key}")),
         }
@@ -175,6 +252,38 @@ impl Native for Scene {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (None, "clientgroup.getcount", []) => return Ok(Num(0.)),
+            (None, "setgravity", [Num(n)]) => self.gravity = Some(*n),
+            (None, "setsensorgroupcolor", [Num(team), mask, Text(color)]) => {
+                self.colors.push((*team as u8, mask.bits()?, color.clone()))
+            }
+            (
+                None,
+                "setsensorgroupalwaysvismask"
+                | "setsensorgroupfriendlymask"
+                | "settargetalwaysvismask"
+                | "settargetfriendlymask",
+                [Num(team), mask],
+            ) => {
+                self.masks.insert((name.into(), *team as u8), mask.bits()?);
+            }
+            (Some(_), "schedule", [Num(_), Text(_)]) => {
+                self.pending.push((name.into(), args.to_vec()));
+                return Ok(Num(self.pending.len() as f32));
+            }
+            (
+                None,
+                "missiongroup.clearpower"
+                | "missiongroup.powerinit"
+                | "missiongroup.objectiveinit"
+                | "missiongroup.setuppositionmarkers"
+                | "missiongroup.clearflagwaypoints"
+                | "messageall"
+                | "initializebonuses",
+                _,
+            )
+            | (Some(_), "aiinit", []) => self.pending.push((name.into(), args.to_vec())),
+            (None, "echo", _) => {}
             (None, "nametoid", [Text(path)]) => {
                 return Ok(self
                     .names
@@ -188,7 +297,9 @@ impl Native for Scene {
             (None, "getrandom", []) => return Ok(random_unit(&mut self.seed)),
             (Some(i), "getclassname", []) => {
                 return Ok(Text(
-                    if self.groups.contains_key(&i) {
+                    if self.objects.contains_key(&i) {
+                        "StaticShape"
+                    } else if self.groups.contains_key(&i) {
                         "SimGroup"
                     } else {
                         "Marker"
@@ -216,6 +327,9 @@ impl Native for Scene {
                 .get_mut(&i)
                 .ok_or("missing drop group")?
                 .push(*child),
+            (Some(i), "getposition", []) if self.objects.contains_key(&i) => {
+                return Ok(vector_text(self.objects[&i].1))
+            }
             (Some(i), "getposition", []) => {
                 return Ok(vector_text(
                     self.markers.get(&i).ok_or("missing marker position")?.0,
@@ -243,7 +357,7 @@ impl Native for Scene {
 pub(super) fn exercise(defs: &Definitions, bytes: &[u8]) -> Result<(), String> {
     let scene = Scene::read(bytes, 1)?;
     for team in [1, 2] {
-        let (host, fields) =
+        let (mut host, mut fields) =
             super::spawn::run(defs, team, 5000, None, false, None, Some(scene.clone()))?;
         let point = fields
             .get(super::spawn::CLIENT, "lastSpawnPoint")
@@ -259,6 +373,27 @@ pub(super) fn exercise(defs: &Definitions, bytes: &[u8]) -> Result<(), String> {
                 .any(|id| scene.markers[id].1 == point)
         {
             return Err(format!("team {team} did not spawn on a team marker"));
+        }
+        let goal = fields
+            .global_value(&format!("$teamGoalPosition[{team}]"))
+            .ok_or("missing goal position")?;
+        let pos = crate::script::runtime::as_vector(goal)?;
+        let group = scene.names[&format!("missiongroup/teams/team{team}/goal{team}")];
+        if !scene.groups[&group].iter().any(|id| {
+            scene.objects[id].0.eq_ignore_ascii_case("goal") && scene.objects[id].1 == pos
+        }) {
+            return Err(format!("team {team} goal is not in its mission group"));
+        }
+        let roles = super::spawn::Roles::read(defs, &mut host, &mut fields, team)?;
+        roles.update(&mut host, &mut fields, pos, 6000)?;
+        if !fields
+            .get(super::spawn::CLIENT, "currentRole")
+            .ok_or("missing goalie role")?
+            .text()?
+            .eq_ignore_ascii_case("goalie")
+            || host.items.get("tr2mortarammo").copied().unwrap_or(0) == 0
+        {
+            return Err(format!("missing team {team} goalie"));
         }
     }
     Ok(())
@@ -276,6 +411,27 @@ fn tr2_mission_markers() {
     }
     assert_eq!(maps, 8);
     let mut scene = Scene::read(&files["missions/treasureisland.mis"], 7).unwrap();
+    let (host, fields) =
+        super::spawn::run(&defs, 1, 5000, None, false, None, Some(scene.clone())).unwrap();
+    let loaded = host.scene.unwrap();
+    assert_eq!(loaded.gravity, Some(-43.));
+    assert_eq!(fields.global_value("$teamScore[2]"), Some(&Num(0.)));
+    assert!(matches!(
+        fields.global_value("$TR2::TheSphere"),
+        Some(Object(_))
+    ));
+    assert!(loaded.pending.iter().any(|(name, args)| name == "schedule"
+        && matches!(args.as_slice(),[Num(0.),Text(s)] if s=="dynamicUpdate")));
+    for i in 0..32 {
+        assert_eq!(
+            loaded.masks[&("settargetfriendlymask".into(), i)],
+            1i32 << i
+        );
+        assert!(loaded
+            .colors
+            .iter()
+            .any(|(t, mask, _)| *t == i && *mask == !(1i32 << i)));
+    }
     let position = |d: &Definitions, s: &Scene| {
         super::spawn::run(d, 1, 5000, None, false, None, Some(s.clone()))
             .unwrap()
