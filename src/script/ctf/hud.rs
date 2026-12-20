@@ -128,10 +128,6 @@ impl Hud {
             state,
             fields,
         };
-        f.put(GAME, "class", Text("CTFGame".into()));
-        for team in 1..=2 {
-            f.global(&format!("$teams[{team}]"), Object(8000 + team));
-        }
         Program::objects_with_deferred(
             defs,
             "CTFGame::clientMissionDropReady",

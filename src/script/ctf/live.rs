@@ -3,6 +3,7 @@ use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
 struct Scripts {
+    camp: Program,
     enter: Program,
     leave: Program,
     boundary: Program,
@@ -49,6 +50,13 @@ impl Live {
         let files = &inv.resources;
         let defs = definitions(files)?;
         let (mut host, mut fields) = setup(&defs, bytes)?;
+        let spawns = super::spawn::Spawns::read(
+            &defs,
+            files,
+            bytes,
+            std::mem::take(&mut host.groups),
+            fields.clone(),
+        )?;
         let hud = super::hud::Hud::new(files, &defs, &mut host, &mut fields)?;
         let super::super::Value::Text(file) = defs.survey.field("Flag", "shapeFile")? else {
             return Err("missing flag model".into());
@@ -124,6 +132,7 @@ impl Live {
             begin: link("CTFGame::beginStalemate")?,
             show: link("CTFGame::showStalemateTargets")?,
             hide: link("CTFGame::hideStalemateTargets")?,
+            camp: link("checkVehicleCamping")?,
             enter: link("CTFGame::enterMissionArea")?,
             leave: link("CTFGame::leaveMissionArea")?,
             boundary: link("CTFGame::boundaryLoseFlag")?,
@@ -150,7 +159,7 @@ impl Live {
         Ok(Self {
             stands,
             tracks: Vec::new(),
-            spawns: super::spawn::Spawns::read(&defs, files, bytes)?,
+            spawns,
             initial: Arc::new((host.clone(), fields.clone(), hud.clone())),
             hud,
             scripts,
@@ -225,6 +234,9 @@ impl Live {
             elapsed -= delay;
             for event in h.timers.advance(delay).collect::<Vec<_>>() {
                 match event {
+                    Action::CtfCamp(team) => {
+                        s.camp.run(h, f, &[Num(team as f32)])?;
+                    }
                     Action::CtfBoundary => {
                         s.boundary.run(h, f, &[Object(GAME), Object(PLAYER)])?;
                     }
@@ -475,6 +487,21 @@ fn ctf_live() {
     assert!(mesh.names.iter().any(|s| s == "skins/dsword.flag"));
     let mut c = Combat::new(Default::default(), sim.settings().clone());
     let mut live = t.ctf.unwrap();
+    let mut clock = live.clone();
+    let handles = |l: &Live| {
+        [1, 2].map(|team| {
+            l.fields
+                .get(GAME, &format!("campThread_{team}"))
+                .unwrap()
+                .number()
+                .unwrap()
+        })
+    };
+    let first = handles(&clock);
+    clock.timers(999).unwrap();
+    assert_eq!(handles(&clock), first);
+    clock.timers(1).unwrap();
+    assert!(handles(&clock).into_iter().all(|id| id > first[1]));
     assert_eq!(live.hud.value("teamName[2]"), "Diamond Sword");
     assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
     let (rect, initial) = live.panel().unwrap();

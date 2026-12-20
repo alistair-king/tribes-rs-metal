@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Exterior flag stand animation follows mission boundaries in f535460. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted mission startup follows stand animation in 76e7ad2. The latest build passed 210 portable and 119 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -12,7 +12,8 @@ Capture the Flag is the current priority. Exterior flag stand animation follows 
 - Completed — the CTF objective HUD displays live team scores and flag status from original client callbacks, PlayGui controls and font assets.
 - Completed — mission exits, re-entry, delayed out-of-bounds losses and flag liquid entry execute the supplied callbacks.
 - Completed — exterior stands play the original activation sequence under script control.
-- Next — connect full mission startup, scoreboard and opposing actors. Verify visuals and sound on the desktop.
+- Completed — CTFGame and DefaultGame missionLoadDone initialise teams, sensors, scores, spawn sets, flags and recurring camping checks in the offline objective scene.
+- Next — Katabatic, scoreboard and opposing actors. Integrate the remaining mission lifecycle including AI, power and vehicles. Verify visuals and sound on the desktop.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

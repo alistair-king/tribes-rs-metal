@@ -28,6 +28,10 @@ const CLIENT: u32 = 6;
 const ARMOUR: u32 = 7;
 #[derive(Default, Clone)]
 struct Host {
+    groups: spawn::Groups,
+    colors: Vec<(u8, i32, String)>,
+    masks: BTreeMap<(String, u8), i32>,
+    loading: bool,
     children: BTreeMap<u32, Vec<u32>>,
     parent: BTreeMap<u32, u32>,
     blocks: BTreeMap<u32, u32>,
@@ -134,6 +138,13 @@ impl Native for Host {
             | "beginstalemate"
             | "hidestalematetargets"
             | "eval" => Ok(Text(k.into())),
+            "$previousmissiontype" => Ok(Empty),
+            "count" => Ok(Text(k.into())),
+            "spawnsphere"
+            | "simgroup"
+            | "$matchstarted"
+            | "$typemasks::gamebaseobjecttype"
+            | "$typemasks::vehicleobjecttype" => self.groups.lookup(k),
             "$currentmissiontype" => Ok(Text("CTF".into())),
             "$missiontypedisplayname" => Ok(Text("Capture the Flag".into())),
             "$missiondisplayname" | "$servername" => Ok(Empty),
@@ -165,6 +176,12 @@ impl Native for Host {
         }
     }
     fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        if matches!(
+            class.text()?.to_ascii_lowercase().as_str(),
+            "simset" | "simgroup"
+        ) {
+            return self.groups.create(class, fields);
+        }
         if !class.text()?.eq_ignore_ascii_case("MissionMarker")
             || !fields
                 .get("datablock")
@@ -187,7 +204,35 @@ impl Native for Host {
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
             (None, "defaultgame::clientmissiondropready", [Object(GAME), Object(CLIENT)]) => {}
-            (None, "clientgroup.getcount", []) => return Ok(Num(1.)),
+            (None, "clientgroup.getcount", []) => return Ok(Num((!self.loading) as u8 as f32)),
+            (Some(10000..), _, _)
+            | (None, "nametoid" | "clearvehiclecount" | "setsensorgroupcount", _)
+            | (None, "missioncleanup.add", [Object(10000..)]) => {
+                return self.groups.call(id, name, args)
+            }
+            (None, "setsensorgroupcolor", [Num(team), mask, Text(color)]) => {
+                self.colors.push((*team as u8, mask.bits()?, color.clone()))
+            }
+            (
+                None,
+                "setsensorgroupalwaysvismask"
+                | "setsensorgroupfriendlymask"
+                | "settargetfriendlymask",
+                [Num(team), mask],
+            ) => {
+                self.masks.insert((name.into(), *team as u8), mask.bits()?);
+            }
+            (Some(ROOT), "clearpower" | "powerinit" | "setuppositionmarkers", _)
+            | (Some(GAME), "aiinit", []) => self.requests.push((id, name.into(), args.to_vec())),
+            (None, "schedule", [Num(ms), Num(0.), Text(method), Num(team)])
+                if method.eq_ignore_ascii_case("checkVehicleCamping") =>
+            {
+                return self.timers.schedule(*ms, Action::CtfCamp(*team as u32))
+            }
+            // These offline CTF missions currently have no simulated vehicles.
+            (None, "initcontainerradiussearch", [_, _, Num(mask)])
+                if *mask as u32 == crate::collision::VEHICLE_MASK => {}
+            (None, "containersearchnext", []) => return Ok(Num(0.)),
             (None, "clientgroup.getobject", [Num(0.)]) => return Ok(Object(CLIENT)),
             (None, "defaultgame::gameover", [Object(GAME)]) => {
                 self.requests.push((id, name.into(), args.to_vec()))
@@ -390,7 +435,8 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
             "area",
         )?)
         .map_err(|e| e.to_string())?,
-        next: 10,
+        // The first 32 target slots belong to sensor groups.
+        next: 31,
         ..Default::default()
     };
     let mut f = Fields::default();
@@ -405,7 +451,8 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         };
         f.global(key, Num(*n as f32));
     }
-    f.put(GAME, "numTeams", Num(2.));
+    h.groups.index(&tokens, &mut f)?;
+    f.put(GAME, "class", Text("CTFGame".into()));
     f.put(PLAYER, "client", Object(CLIENT));
     f.put(CLIENT, "player", Object(PLAYER));
     f.put(CLIENT, "name", Text("Local".into()));
@@ -416,19 +463,8 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         Text(field(&tokens, "musicTrack")?.into()),
     );
     for team in 1..=2 {
-        f.global(&format!("$TeamScore[{team}]"), Num(0.));
-        f.global(&format!("$dontScoreTimer[{team}]"), Num(0.));
         h.collect(group(teams, &format!("Team{team}"))?, team, &mut f, 0)?;
     }
-    let objects = [
-        ("Game", GAME, "CTFGame"),
-        ("MissionGroup", ROOT, "SimGroup"),
-    ];
-    Program::objects(defs, "CTFGame::initGameVars", &objects)?.run(
-        &mut h,
-        &mut f,
-        &[Object(GAME)],
-    )?;
     let add =
         Program::objects_with_deferred(defs, "ExteriorFlagStand::onAdd", &[], &["parent::onadd"])?;
     for (id, block) in h.blocks.clone() {
@@ -436,17 +472,55 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
             add.run(&mut h, &mut f, &[Object(STAND_DATA), Object(id)])?;
         }
     }
-    let init = Program::objects(defs, "Flag::objectiveInit", &objects)?;
-    for (id, block) in h.blocks.clone() {
-        if block == DATA {
-            init.run(&mut h, &mut f, &[Object(DATA), Object(id)])?;
-        }
-    }
+    let parents = h.children.keys().copied().collect();
+    h.children.insert(ROOT, parents);
+    let mut objects = vec![
+        ("Game", GAME, "CTFGame DefaultGame"),
+        ("MissionGroup", ROOT, "SimGroup"),
+        ("", DATA, "Flag"),
+        ("", STAND_DATA, "SimObject"),
+    ];
+    objects.extend(
+        h.children
+            .keys()
+            .filter(|&&id| id != ROOT)
+            .map(|&id| ("", id, "SimGroup")),
+    );
+    objects.extend(h.blocks.keys().map(|&id| ("", id, "GameBase SimObject")));
+    objects.extend(h.groups.receivers());
+    h.loading = true;
+    Program::objects_with_deferred(
+        defs,
+        "CTFGame::missionLoadDone",
+        &objects,
+        &[
+            "clearvehiclecount",
+            ".powerinit",
+            ".clearpower",
+            ".setuppositionmarkers",
+            ".aiinit",
+            ".assignclientteam",
+        ],
+    )?
+    .run(&mut h, &mut f, &[Object(GAME)])?;
+    h.loading = false;
     Ok((h, f))
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
     for (file, names) in [
+        (
+            "scripts/gamebase.cs",
+            vec![
+                "SimGroup::objectiveInit",
+                "SimObject::objectiveInit",
+                "GameBase::objectiveInit",
+            ],
+        ),
+        (
+            "scripts/defaultgame.cs",
+            vec!["DefaultGame::missionLoadDone"],
+        ),
         (
             "scripts/item.cs",
             vec!["Flag::onCollision", "Flag::onThrow"],
@@ -646,6 +720,21 @@ fn ctf_scripted_captures() {
         .any(|l| l.starts_with("archipelago team 1 Blood Eagle (beagle)")
             && l.contains("stand false")));
     let source = files.get_mut("scripts/ctfgame.cs").unwrap();
+    let seed = b"$teamScore[%i] = 0;";
+    let start = source.windows(seed.len()).position(|w| w == seed).unwrap();
+    source[start + seed.len() - 2] = b'7';
+    let defs = definitions(&files).unwrap();
+    let (host, fields) = setup(&defs, &files["missions/archipelago.mis"]).unwrap();
+    assert_eq!(host.colors.len(), 96);
+    assert_eq!(fields.get(GAME, "numteams"), Some(&Num(2.)));
+    for team in 1..=2 {
+        assert_eq!(
+            fields.global_value(&format!("$teamScore[{team}]")),
+            Some(&Num(7.))
+        );
+    }
+    let source = files.get_mut("scripts/ctfgame.cs").unwrap();
+    source[start + seed.len() - 2] = b'0';
     let key = b"SCORE_PER_TEAM_FLAG_CAP";
     let start = source.windows(key.len()).position(|w| w == key).unwrap();
     let index = source[start..]

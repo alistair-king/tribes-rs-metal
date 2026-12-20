@@ -74,7 +74,7 @@ impl Nodes {
 }
 
 #[derive(Default, Clone)]
-struct Groups {
+pub(super) struct Groups {
     paths: BTreeMap<String, u32>,
     children: BTreeMap<u32, Vec<u32>>,
     transforms: BTreeMap<u32, String>,
@@ -84,14 +84,17 @@ struct Groups {
 }
 impl Groups {
     fn add(&mut self, name: String) -> Result<u32, String> {
-        let id = 100 + self.paths.len() as u32;
+        let id = 10000 + self.paths.len() as u32;
         if self.paths.insert(name, id).is_some() {
             return Err("duplicate spawn group".into());
         }
         self.children.insert(id, vec![]);
         Ok(id)
     }
-    fn index(&mut self, body: &[&str], f: &mut Fields) -> Result<(), String> {
+    pub(super) fn receivers(&self) -> impl Iterator<Item = (&'static str, u32, &'static str)> + '_ {
+        self.children.keys().map(|&id| ("", id, "SimGroup"))
+    }
+    pub(super) fn index(&mut self, body: &[&str], f: &mut Fields) -> Result<(), String> {
         let teams = group(body, "Teams")?;
         let root = self.add("missiongroup/teams".into())?;
         for team in 0..=2 {
@@ -101,6 +104,7 @@ impl Groups {
             };
             let path = format!("missiongroup/teams/{name}");
             let parent = self.add(path.clone())?;
+            f.global(&format!("$teams[{team}]"), Object(parent));
             self.children.get_mut(&root).unwrap().push(parent);
             let Ok(spawns) = group(body, "spawnspheres") else {
                 continue;
@@ -118,7 +122,7 @@ impl Groups {
                     .ok_or("missing sphere body")?;
                 let t = &t[start..];
                 let t = &t[..body_end(t)?];
-                let id = 1000 + self.transforms.len() as u32;
+                let id = 20000 + self.transforms.len() as u32;
                 let pos = field(t, "position")?;
                 let [x, y, z, angle] =
                     crate::interior::vector(field(t, "rotation")?).map_err(|e| e.to_string())?;
@@ -263,6 +267,8 @@ impl Spawns {
         defs: &Definitions,
         files: &BTreeMap<String, Vec<u8>>,
         mission: &[u8],
+        mut groups: Groups,
+        fields: Fields,
     ) -> Result<Self, String> {
         let source = String::from_utf8_lossy(mission);
         let tokens = lex(&source)?;
@@ -271,23 +277,11 @@ impl Spawns {
             "terrains/{}.spn",
             terrain.strip_suffix(".ter").ok_or("invalid terrain name")?
         );
-        let mut groups = Groups {
-            nodes: Arc::new(Nodes::read(
-                files.get(&path).ok_or_else(|| format!("missing {path}"))?,
-            )?),
-            ..Default::default()
-        };
-        let mut fields = Fields::default();
-        groups.index(&tokens, &mut fields)?;
+        groups.nodes = Arc::new(Nodes::read(
+            files.get(&path).ok_or_else(|| format!("missing {path}"))?,
+        )?);
         let mut receivers = vec![("Game", GAME, "CTFGame DefaultGame")];
-        receivers.extend(groups.children.keys().map(|&id| ("", id, "SimGroup")));
-        Program::objects_with_deferred(
-            defs,
-            "DefaultGame::setUpTeams",
-            &receivers,
-            &["clearvehiclecount"],
-        )?
-        .run(&mut groups, &mut fields, &[Object(GAME)])?;
+        receivers.extend(groups.receivers());
         let pick = Program::objects(defs, "DefaultGame::pickPlayerSpawn", &receivers)?;
         Ok(Self {
             groups,
@@ -334,8 +328,9 @@ fn ctf_spawn_nodes() {
         "titan",
         "katabatic",
     ] {
-        let mut spawns =
-            Spawns::read(&defs, &files, &files[&format!("missions/{map}.mis")]).unwrap();
+        let bytes = &files[&format!("missions/{map}.mis")];
+        let (h, f) = setup(&defs, bytes).unwrap();
+        let mut spawns = Spawns::read(&defs, &files, bytes, h.groups, f).unwrap();
         for team in 1..=2 {
             for _ in 0..20 {
                 let before = spawns.groups.seed;
