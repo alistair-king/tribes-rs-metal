@@ -3266,6 +3266,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "maneuveringForce = 1750;",
     );
     change(
+        "vehicles/vehicle_shrike",
+        "maxSteeringAngle = 5;",
+        "maxSteerinAngle = 1.25;",
+    );
+    change(
         "vehicles/vehicle",
         "%obj.nextWeaponFire = 2;",
         "%obj.nextWeaponFire = 3;",
@@ -3352,16 +3357,13 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         .vehicle_fire_trace(&inv.terrain("training3").unwrap(), 0)
         .unwrap();
     assert_eq!(settings.shrike.dry, 318.);
-    assert_eq!(
-        settings.vehicles["scoutflyer"]
-            .lifecycle
-            .pilot
-            .as_ref()
-            .unwrap()
-            .flight
-            .thrust,
-        1750.
-    );
+    let flight = settings.vehicles["scoutflyer"]
+        .lifecycle
+        .pilot
+        .as_ref()
+        .unwrap()
+        .flight;
+    assert_eq!((flight.thrust, flight.angle), (1750., 1.25));
     assert_eq!(trace.remount_ms, 2050);
     let shots = trace.shots;
     assert_eq!((shots[0].slot, shots[1].slot), (3, 2));

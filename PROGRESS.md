@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Shrike translation and jet energy after d7ac1b2. The latest build passed 194 portable and 97 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Shrike steering and engine sound after 9d35ddd. The latest build passed 195 portable and 97 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -28,7 +28,8 @@ Shrike translation and jet energy after d7ac1b2. The latest build passed 194 por
 - Completed — live boarding, pilot camera, trigger input, dismount and scripted remount delay.
 - Completed — paired world tracers, armour and shield damage, directional firing and projectile audio, crescent impact particles.
 - Completed — Shrike thrust, lift, damping, boost, energy, hull translation, static contact probes and inherited shot velocity. See docs/flight-evidence.md.
-- Next — steering, roll, camera alignment, impact response and flight audio.
+- Completed — mouse steering, roll, cockpit and external rotation, engine and jet loops.
+- Next — vehicle impact callbacks, collision sounds and exit handling.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes unarmed players, TR2 match integration, thrown grenades and friendly lance hits.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

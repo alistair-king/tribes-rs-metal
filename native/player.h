@@ -19,7 +19,7 @@ typedef struct {
 typedef struct { float volume, pan; unsigned looping, start; } EmitterFrame;
 typedef struct { const unsigned char *bytes; size_t len; float volume; unsigned looping, event, weapon; } Asset;
 typedef struct {
-    float eye[3]; unsigned pilot; float pilotLook[2]; unsigned remote; float remoteView[6], look[2]; float speed, energy;
+    float eye[3]; unsigned pilot; float pilotLook[2], pilotRight[3]; unsigned remote; float remoteView[6], look[2]; float speed, energy;
     int grounded, jetting;
     float pitch, health, cooldown, respawn;
     unsigned ammo, events;
@@ -45,7 +45,7 @@ typedef struct {
     float throwGain, throwPan, burnGain, burnPan; unsigned flareVoice;
     float deployment[120][8];
     unsigned vehicleVoices[4]; float vehicleMix[4][2];
-    unsigned boltVoice; float boltMix[2];
+    unsigned flightVoices[3]; float flightMix[3][2];
     float whiteout; unsigned flashVoice; float flashGain, flashPan;
     unsigned handCount; float handItems[32][8];
     unsigned concussionCount; float concussionWaves[32][4];
@@ -282,12 +282,16 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
         voice.pan=s.vehicleMix[i][1];
         [voice play];
     }
-    GameVoice *bolt=s.boltVoice<=MaxStateSounds ? voices[s.boltVoice] : nil;
-    if (bolt && s.boltMix[0]>0) {
-        bolt.volume=0.24f*s.boltMix[0];
-        bolt.pan=s.boltMix[1];
-        if (!bolt.playing) [bolt play];
-    } else if (bolt.playing) [bolt stop];
+    for (unsigned i=0;i<3;i++) {
+        unsigned slot=s.flightVoices[i];
+        if (!slot || slot>MaxStateSounds) continue;
+        GameVoice *voice=voices[slot];
+        if (s.flightMix[i][0]>0) {
+            voice.volume=0.24f*s.flightMix[i][0];
+            voice.pan=s.flightMix[i][1];
+            if (!voice.playing) [voice play];
+        } else if (voice.playing) [voice stop];
+    }
     GameVoice *burn=s.flareVoice<=MaxStateSounds ? voices[s.flareVoice] : nil;
     if (burn && s.burnGain>0) {
         burn.volume=0.24f*s.burnGain;

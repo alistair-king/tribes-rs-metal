@@ -10,6 +10,7 @@ struct PlayerFrame {
     eye: [f32; 3],
     pilot: u32,
     pilot_look: [f32; 2],
+    pilot_right: [f32; 3],
     remote: u32,
     remote_view: [f32; 6],
     look: [f32; 2],
@@ -49,8 +50,8 @@ struct PlayerFrame {
     deployment: [[f32; 8]; 120],
     vehicle_voices: [u32; 4],
     vehicle_mix: [[f32; 2]; 4],
-    bolt_voice: u32,
-    bolt_mix: [f32; 2],
+    flight_voices: [u32; 3],
+    flight_mix: [[f32; 2]; 3],
     whiteout: f32,
     flash_voice: u32,
     flash_audio: [f32; 2],
@@ -147,6 +148,8 @@ unsafe extern "C" fn move_player(
     }
     let mut buttons = buttons;
     if sim.pilot_view().is_some() {
+        sim.pilot_look(out.look);
+        out.look = [0.; 2];
         out.weapon_key = 0;
         buttons &= !(32768 | 8192);
     }
@@ -254,6 +257,7 @@ unsafe extern "C" fn move_player(
     if let Some(look) = sim.pilot_view() {
         out.pilot = 1;
         out.pilot_look = look;
+        out.pilot_right = sim.pilot_right();
     } else if buttons & 16384 != 0 || out.remote != 0 {
         out.chase = sim.chase_view(&state, yaw, out.pitch);
     }
@@ -368,7 +372,10 @@ unsafe extern "C" fn move_player(
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     sim.deployment_pose(&mut out.deployment);
-    (out.bolt_voice, out.bolt_mix) = sim.bolt_audio(state.eye, yaw);
+    let ([engine, boost], [engine_mix, boost_mix]) = sim.flight_audio(state.eye, yaw);
+    let (bolt, bolt_mix) = sim.bolt_audio(state.eye, yaw);
+    out.flight_voices = [engine, boost, bolt];
+    out.flight_mix = [engine_mix, boost_mix, bolt_mix];
     (out.vehicle_voices, out.vehicle_mix) = sim.vehicle_audio(state.eye, yaw);
     (out.flare_voice, out.flare_audio) = sim.flare_audio(state.eye, yaw);
     out.client_tones = sim.client_tone_mask();

@@ -708,7 +708,7 @@ typedef struct {
         NSBeep();
         return;
     }
-    if (state.pilot && !player.pilot) {
+    if (state.pilot) {
         yaw=state.pilotLook[0];
         pitch=state.pilotLook[1];
     }
@@ -1024,8 +1024,8 @@ typedef struct {
         waitingForRelativeMotion = NO;
         return;
     }
-    if (!menu.hidden || (playing && player.pilot)) return;
-    if (playing && player.remote) {
+    if (!menu.hidden) return;
+    if (playing && (player.remote || player.pilot)) {
         cameraLook+=(simd_float2){dx*0.005f,-dy*0.005f};
         return;
     }
@@ -1544,7 +1544,7 @@ typedef struct {
     simd_float3 camera=eye;
     if (playing && player.pilot) {
         float heading=player.pilotLook[0], elevation=player.pilotLook[1];
-        right=(simd_float3){cosf(heading),-sinf(heading),0};
+        right=(simd_float3){player.pilotRight[0],player.pilotRight[1],player.pilotRight[2]};
         forward=(simd_float3){sinf(heading)*cosf(elevation),cosf(heading)*cosf(elevation),sinf(elevation)};
     } else if (playing && player.remote) {
         const float *p=player.remoteView;

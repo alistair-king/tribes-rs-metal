@@ -30,16 +30,19 @@ fn normalized(mut q: [f32; 4]) -> io::Result<[f32; 4]> {
 pub(super) fn compose(parent: Node, mut child: Node) -> io::Result<Node> {
     let t = rotate(parent.q, child.offset);
     child.offset = std::array::from_fn(|i| parent.offset[i] + t[i]);
+    child.q = compose_rotation(parent.q, child.q)?;
+    Ok(child)
+}
+pub(crate) fn compose_rotation(parent: [f32; 4], child: [f32; 4]) -> io::Result<[f32; 4]> {
     // rotate() uses the conjugate of the usual Hamilton convention.
-    let [x, y, z, w] = child.q;
-    let [a, b, c, d] = parent.q;
-    child.q = normalized([
+    let [x, y, z, w] = child;
+    let [a, b, c, d] = parent;
+    normalized([
         w * a + d * x + y * c - z * b,
         w * b + d * y + z * a - x * c,
         w * c + d * z + x * b - y * a,
         w * d - x * a - y * b - z * c,
-    ])?;
-    Ok(child)
+    ])
 }
 
 // The three player shapes use contiguous names beginning with the pelvis.

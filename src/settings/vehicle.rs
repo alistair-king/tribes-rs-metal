@@ -82,7 +82,7 @@ impl Lifecycle {
                     .collect(),
             ),
             pilot: if d.1.eq_ignore_ascii_case("ScoutFlyer") {
-                Some(pilot::Pilot::read(Data(d.0, d.1), inv)?)
+                Some(pilot::Pilot::read(Data(d.0, d.1), inv, sounds)?)
             } else {
                 None
             },

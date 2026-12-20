@@ -18,6 +18,7 @@ const WEAPON: u32 = 1005;
 #[derive(Debug)]
 pub(crate) struct Pilot {
     pub flight: super::flight::Flight,
+    pub loops: [u32; 2],
     contact: Program,
     mount: Program,
     leave: Program,
@@ -72,7 +73,11 @@ struct Host<'a> {
     rotation: [f32; 4],
 }
 impl Pilot {
-    pub(super) fn read(data: Data, inv: &crate::Inventory) -> Result<Self, String> {
+    pub(super) fn read(
+        data: Data,
+        inv: &crate::Inventory,
+        sounds: &mut Vec<crate::settings::StateSound>,
+    ) -> Result<Self, String> {
         let defs = data.0;
         let file = data.text("shapeFile")?.to_ascii_lowercase();
         let mut fields = Fields::default();
@@ -111,7 +116,15 @@ impl Pilot {
                 &["findaiemptyseat", "stoprepairing", "resetobservefollow"],
             )
         };
+        let mut loops = [0; 2];
+        for (voice, key) in loops.iter_mut().zip(["engineSound", "jetSound"]) {
+            *voice = crate::settings::StateSound::vehicle(inv, defs, data.symbol(key)?, sounds)?;
+            if !sounds[*voice as usize - 1].looping {
+                return Err(format!("expected looping {}", key));
+            }
+        }
         Ok(Self {
+            loops,
             flight: super::flight::Flight::read(&data)?,
             contact: link("Armor::onCollision")?,
             mount: link("Armor::onMount")?,

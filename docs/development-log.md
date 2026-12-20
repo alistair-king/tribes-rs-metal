@@ -1492,3 +1492,9 @@ Passed formatting, strict Clippy, Objective-C syntax, 191 portable and 97 instal
 Training 3 now accepts W/S and A/D once aboard. Jet with neutral forward input to lift, or jet with forward or reverse input to boost. The translated hull carries the camera, exit seat, weapons and collision bounds. The preview reads vehicle speed and energy. Gravity, surface drag, hover, boost and transfer to fired rounds are described in [flight evidence](flight-evidence.md). Motion starts at first directional or jet input. After exit the vehicle coasts. No steering yet.
 
 Tests cover hover equilibrium, forward speed gating, jet threshold and latch, rotated contact with a wall, inherited vertical velocity on a water crossing, modified maneuveringForce, lift and acceleration with live shots, translated eye, energy and continued contact after reset. Formatting, strict Clippy, native syntax, 194 portable and 97 installer tests, release build and diff check passed. Desktop motion remains unverified. Next add angular control and follow the rotating seat and guns.
+
+## Shrike steering and engine audio
+
+Relative mouse input now controls the ship while mounted. The simulation updates angular velocity, ship pose, seat, cockpit, shot direction and the external render transform. Stereo panning follows banking for vehicle shots, engine and boost. The supplied loop profiles play independently. See docs/flight-evidence.md for the steering field spelling, engine constants and uncertainties.
+
+Portable steering tests and live Training 3 checks cover damping, bank direction, moving camera alignment against the render transform, hiding and showing the hull, idle and boost transitions and attenuation. Full checks passed with 195 portable and 97 installer tests, strict Clippy, formatting, native syntax, release build and diff check. Desktop steering feel and listening remain unverified. Next connect VehicleData::onImpact to static contacts.

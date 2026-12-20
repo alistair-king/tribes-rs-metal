@@ -7,6 +7,7 @@ pub(crate) struct Controls {
     pub right: f32,
     pub forward: f32,
     pub jet: bool,
+    pub look: [f32; 2],
 }
 
 #[derive(Default)]
@@ -16,9 +17,45 @@ pub(super) struct Motion {
     pub(super) velocity: V,
     pub(super) offset: V,
     anchor: V,
+    base: [f32; 4],
+    steering: [f32; 2],
+    omega: V,
 }
 
 impl Motion {
+    fn turn(&mut self, config: Flight, look: [f32; 2], local: V, up: V, dt: f32) -> [f32; 4] {
+        let speed = local.length();
+        let slow = (1. - speed / config.automatic).max(0.);
+        let damping = if slow > 0. {
+            config
+                .input_damping
+                .powf(dt / crate::movement::ENERGY_INTERVAL)
+        } else {
+            1.
+        };
+        for (angle, delta) in self.steering.iter_mut().zip(look) {
+            *angle = (*angle + delta).clamp(-config.angle, config.angle) * damping;
+        }
+        let [yaw, pitch] = self.steering.map(|v| {
+            let t = v / config.angle;
+            t * t.abs()
+        });
+        // Torque in the local right, forward, up basis. Dampen pitch at low
+        // speed and bank into turns. World up expressed locally gives the tilt.
+        let torque = V(
+            pitch * config.steering - up.1 * slow * config.level,
+            yaw * config.bank + up.0 * config.level - local.0 * config.roll,
+            -yaw * config.steering,
+        ) - self.omega * config.rotational_drag;
+        self.omega = self.omega + torque * (dt / config.mass);
+        let speed = self.omega.length();
+        if speed < 1e-7 {
+            return [0., 0., 0., 1.];
+        }
+        let (s, c) = (-0.5 * dt * speed).sin_cos();
+        let V(x, y, z) = self.omega * (s / speed);
+        [x, y, z, c]
+    }
     fn jets(&mut self, config: Flight, held: bool, energy: &mut f32, dt: f32) {
         self.jetting = held && (self.jetting || *energy >= config.threshold);
         if self.jetting {
@@ -116,21 +153,32 @@ impl Combat {
             {
                 continue;
             }
+            if input.is_none_or(|(id, _)| id != index) {
+                body.motion.steering = [0.; 2];
+            }
             let input = input
                 .filter(|(id, _)| *id == index)
                 .map(|(_, u)| u)
                 .unwrap_or_default();
             if !body.motion.active {
-                if input.forward == 0. && input.right == 0. && !input.jet {
+                if input.forward == 0. && input.right == 0. && !input.jet && input.look == [0.; 2] {
                     continue;
                 }
                 body.motion.anchor = body.origin;
+                body.motion.base = body.rotation;
                 body.motion.active = true;
             }
             let config = pilot.flight;
             body.motion
                 .jets(config, input.jet, &mut body.damage.energy, dt);
             let local = body.local(body.motion.velocity);
+            let up = body.local(UP);
+            let turn = body.motion.turn(config, input.look, local, up, dt);
+            if turn != [0., 0., 0., 1.] {
+                body.rotation = crate::shape::armour::compose_rotation(body.rotation, turn)
+                    .expect("unit flight rotation");
+                body.center = body.origin + rotated(body.rotation, model.center);
+            }
             let mut force = config.force(local, input, body.motion.jetting);
             let gravity = self.settings.tuning.gravity;
             force.2 += config.lift(world, body.origin, gravity);
@@ -139,6 +187,34 @@ impl Combat {
             body.translate(world, body.motion.velocity * dt, model.center);
         }
     }
+    pub(crate) fn flight_audio(&self, eye: V, right: V) -> ([u32; 2], [[f32; 2]; 2]) {
+        let mut voices = [0; 2];
+        let mut mix = [[0.; 2]; 2];
+        let Some(pilot) = self
+            .settings
+            .vehicles
+            .get("scoutflyer")
+            .and_then(|v| v.lifecycle.pilot.as_ref())
+        else {
+            return (voices, mix);
+        };
+        voices = pilot.loops;
+        for body in self.tracking.vehicles.iter().filter(|b| {
+            b.model == "scoutflyer" && !b.deleted() && b.damage.condition != Condition::Destroyed
+        }) {
+            let d = body.origin - eye;
+            for (i, channel) in mix.iter_mut().enumerate() {
+                if i == 1 && !body.motion.jetting {
+                    continue;
+                }
+                let gain = self.settings.sounds[voices[i] as usize - 1].gain(d.length());
+                if gain > channel[0] {
+                    *channel = [gain, crate::combat::stereo_pan(d, right)];
+                }
+            }
+        }
+        (voices, mix)
+    }
     pub(crate) fn flight_status(&self, i: usize) -> Option<(f32, f32)> {
         let body = self.tracking.vehicles.get(i)?;
         Some((
@@ -146,9 +222,19 @@ impl Combat {
             body.damage.energy / body.instance.maximum,
         ))
     }
-    pub(crate) fn flight_position(&self, i: usize) -> Option<V> {
+    pub(crate) fn flight_pose(&self, i: usize) -> Option<(V, [f32; 4])> {
         let body = self.tracking.vehicles.get(i)?;
-        body.motion.active.then_some(body.origin)
+        body.motion.active.then_some((body.origin, body.rotation))
+    }
+    pub(crate) fn flight_rotation(&self, i: usize) -> Option<([f32; 4], V)> {
+        let body = self.tracking.vehicles.get(i)?;
+        if !body.motion.active || body.motion.base == body.rotation {
+            return None;
+        }
+        let [x, y, z, w] = body.motion.base;
+        let q = crate::shape::armour::compose_rotation(body.rotation, [-x, -y, -z, w]).ok()?;
+        let pivot = body.motion.anchor;
+        Some((q, pivot - rotated(q, pivot)))
     }
 }
 
@@ -170,7 +256,29 @@ mod tests {
             threshold: 10.,
             drain: 4.,
             hover: 3.,
+            angle: 1.,
+            steering: 20.,
+            bank: 10.,
+            level: 4.,
+            input_damping: 0.5,
+            rotational_drag: 3.,
+            roll: 1.,
         }
+    }
+    #[test]
+    fn steering_clamps_damps_and_banks() {
+        let mut m = Motion::default();
+        let config = config();
+        let dt = crate::movement::ENERGY_INTERVAL;
+        let q = m.turn(config, [3., 1.], V::default(), UP, dt);
+        assert_eq!(m.steering, [0.5, 0.5]);
+        let f = rotated(q, V(0., 1., 0.));
+        assert!(f.0 > 0. && f.2 > 0.);
+        assert!(rotated(q, V(1., 0., 0.)).2 < 0.);
+        m.turn(config, [0.; 2], V(0., config.automatic, 0.), UP, dt);
+        assert_eq!(m.steering, [0.5, 0.5]);
+        m.turn(config, [-0.5, -0.5], V::default(), UP, dt);
+        assert_eq!(m.steering, [0., 0.]);
     }
     #[test]
     fn boost_threshold_only_gates_start() {
@@ -197,6 +305,7 @@ mod tests {
                     forward,
                     right: 1.,
                     jet: true,
+                    look: [0.; 2],
                 },
                 true,
             )

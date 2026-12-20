@@ -204,6 +204,11 @@ impl Simulation {
             let (ms, hidden, _) = self.combat.vehicle_motion(*i, *id);
             let cockpit = self.cockpit.mounted.as_ref().is_some_and(|r| r.index == *i);
             track.sample(ms, hidden || cockpit, out);
+            if let Some((q, V(x, y, z))) = self.combat.flight_rotation(*i) {
+                let key = &mut out[track.end() - 1];
+                key[..4].copy_from_slice(&q);
+                key[4..7].copy_from_slice(&[x, y, z]);
+            }
             count = track.end();
         }
         // Apply script teleports after resolving joints. Unmounted devices
@@ -550,13 +555,24 @@ impl Simulation {
             .map(move |(_, c)| pose(c.body.point, c.body.normal, c.body.age))
             .chain(grenades.camera_flights().map(move |p| pose(p, UP, 0)))
     }
-    pub fn bolt_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 2]) {
+    fn listener_right(&self, yaw: f32) -> V {
+        if self.cockpit.mounted.is_some() {
+            let [x, y, z] = self.pilot_right();
+            V(x, y, z)
+        } else {
+            V(yaw.cos(), -yaw.sin(), 0.)
+        }
+    }
+    pub fn flight_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> ([u32; 2], [[f32; 2]; 2]) {
         self.combat
-            .bolt_audio(V(x, y, z), V(yaw.cos(), -yaw.sin(), 0.))
+            .flight_audio(V(x, y, z), self.listener_right(yaw))
+    }
+    pub fn bolt_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 2]) {
+        self.combat.bolt_audio(V(x, y, z), self.listener_right(yaw))
     }
     pub fn vehicle_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> ([u32; 4], [[f32; 2]; 4]) {
         self.combat
-            .vehicle_audio(V(x, y, z), V(yaw.cos(), -yaw.sin(), 0.))
+            .vehicle_audio(V(x, y, z), self.listener_right(yaw))
     }
     pub fn camera_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 2]) {
         let c = &mut self.combat;

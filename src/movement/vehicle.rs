@@ -9,11 +9,24 @@ pub(super) struct Ride {
 #[derive(Default)]
 pub(super) struct Cockpit {
     pub bodies: Vec<crate::Shape>,
+    look: [f32; 2],
     pub(super) mounted: Option<Ride>,
     cooldown: Option<Ride>,
     warning: Option<Ride>,
 }
 impl Simulation {
+    pub fn pilot_look(&mut self, delta: [f32; 2]) {
+        if self.cockpit.mounted.is_some() && delta.iter().all(|a| a.is_finite()) {
+            for (pending, d) in self.cockpit.look.iter_mut().zip(delta) {
+                *pending += d;
+            }
+        }
+    }
+    pub fn pilot_right(&self) -> [f32; 3] {
+        self.cockpit.mounted.as_ref().map_or([1., 0., 0.], |r| {
+            crate::shape::rotate(self.cockpit.bodies[r.index].rotation, [1., 0., 0.])
+        })
+    }
     pub fn pilot_status(&self) -> Option<(f32, f32)> {
         self.combat
             .flight_status(self.cockpit.mounted.as_ref()?.index)
@@ -29,6 +42,7 @@ impl Simulation {
         if let Some(ride) = self.cockpit.mounted.take() {
             self.combat.pilot_fire(ride.index, false);
         }
+        self.cockpit.look = [0.; 2];
         self.cockpit.cooldown = None;
         self.cockpit.warning = None;
     }
@@ -91,6 +105,7 @@ impl Simulation {
                 }
             }
         }
+        let look = std::mem::take(&mut self.cockpit.look);
         let controls = self
             .cockpit
             .mounted
@@ -103,17 +118,19 @@ impl Simulation {
                         forward: input.forward,
                         right: input.right,
                         jet: input.jet,
+                        look,
                     },
                 )
             });
         self.combat.flight_step(&self.world, controls, DT);
         for (i, shape) in self.cockpit.bodies.iter_mut().enumerate() {
-            if let Some(V(x, y, z)) = self.combat.flight_position(i) {
+            if let Some((V(x, y, z), rotation)) = self.combat.flight_pose(i) {
+                shape.rotation = rotation;
                 shape.position = [x, y, z];
             }
         }
         if let Some(ride) = &mut self.cockpit.mounted {
-            if self.combat.flight_position(ride.index).is_some() {
+            if self.combat.flight_pose(ride.index).is_some() {
                 let (pilot, _) = self
                     .combat
                     .pilot_bindings(ride.index)
@@ -123,6 +140,8 @@ impl Simulation {
                     let [x, y, z] = shape.mounted(node).map_err(|e| e.to_string())?.position;
                     Ok(V(x, y, z))
                 };
+                let [x, y, z] = crate::shape::rotate(shape.rotation, [0., 1., 0.]);
+                ride.entry.forward = V(x, y, z);
                 ride.entry.eye = point(&pilot.eye)?;
                 ride.entry.seat = point(&pilot.seat)?;
                 self.pos = ride.entry.seat;
@@ -206,8 +225,9 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
     let (inv, settings) =
         crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
     let terrain = inv.terrain("training3").unwrap();
-    let mesh = inv.interiors(&terrain.instances).unwrap();
+    let mut mesh = inv.interiors(&terrain.instances).unwrap();
     let mut sim = Simulation::new(&terrain, &mesh, settings);
+    sim.append_vehicle_scene(&inv, &mut mesh, &terrain).unwrap();
     let (pilot, _) = sim.combat.pilot_bindings(0).unwrap();
     let pose = &terrain.vehicles[0].transform;
     let [x, y, z] = pose.mounted(&pilot.seat).unwrap().position;
@@ -250,6 +270,9 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
     }
     assert!(sim.combat.pilot_bindings(0).unwrap().1.energy < initial);
     let yaw = sim.pilot_view().unwrap()[0];
+    let (loops, idle) = sim.flight_audio(eye, yaw);
+    assert!(loops[0] != loops[1] && idle[0][0] > 0. && idle[1][0] == 0.);
+    assert_eq!(sim.flight_audio([0.; 3], yaw).1, [[0.; 2]; 2]);
     let (voices, mix) = sim.vehicle_audio(eye, yaw);
     assert!(voices[0] > 0 && voices[1] > 0);
     assert!(mix[0][1] * mix[1][1] < 0.);
@@ -295,6 +318,7 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
     }
     assert!(state.eye[2] > eye[2] + 2., "{:?} vs {eye:?}", state.eye);
     assert!(sim.combat.pilot_bindings(0).unwrap().1.energy < initial);
+    assert!(sim.flight_audio(state.eye, yaw).1[1][0] > 0.);
     let start = state.eye;
     for _ in 0..80 {
         state = sim.advance(
@@ -314,10 +338,45 @@ fn live_shrike_contact_fire_exit_and_delayed_remount() {
     let (pilot, _) = sim.combat.pilot_bindings(0).unwrap();
     let moved = &sim.cockpit.bodies[0];
     assert_eq!(state.eye, moved.mounted(&pilot.eye).unwrap().position);
-    let [x, y, z] = moved.mounted(&pilot.seat).unwrap().position;
+
     let shift = sim.combat.vehicle_motion(0, None).2;
     assert!((shift.2 - (state.eye[2] - eye[2])).abs() < 0.001);
+    assert_eq!(pilot.flight.angle, std::f32::consts::PI);
+    let original_yaw = sim.pilot_view().unwrap()[0];
+    sim.pilot_look([1.6, 0.9]);
+    for _ in 0..75 {
+        state = sim.advance(
+            0.008,
+            Input {
+                fire: true,
+                forward: 1.,
+                ..Default::default()
+            },
+        );
+    }
+    assert_eq!(sim.flight_audio(state.eye, yaw).1[1][0], 0.);
+    let [heading, pitch] = sim.pilot_view().unwrap();
+    assert!(
+        (heading - original_yaw).sin() > 0.05 && pitch > 0.01,
+        "{original_yaw} {heading} {pitch}"
+    );
+    let right = sim.pilot_right();
+    assert!(right[2] < -0.001, "{right:?}");
+    let (pilot, _) = sim.combat.pilot_bindings(0).unwrap();
+    let moved = &sim.cockpit.bodies[0];
+    assert_eq!(state.eye, moved.mounted(&pilot.eye).unwrap().position);
+    let [x, y, z] = moved.mounted(&pilot.seat).unwrap().position;
+    let mut poses = [[0.; 8]; 120];
+    assert_eq!(sim.deployment_pose(&mut poses), 1);
+    let [a, b, c, d, dx, dy, dz, hidden] = poses[0];
+    assert!(hidden < 0.);
+    let rotated = crate::shape::rotate([a, b, c, d], eye);
+    for i in 0..3 {
+        assert!((rotated[i] + [dx, dy, dz][i] - state.eye[i]).abs() < 0.002);
+    }
     sim.reset();
+    sim.deployment_pose(&mut poses);
+    assert!(poses[0][7] > 0.);
     assert!(sim.pilot_view().is_none());
     sim.combat.player_profile = 2;
     sim.pos = V(x, y, z);

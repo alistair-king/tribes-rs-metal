@@ -19,3 +19,11 @@ The current solver activates on first movement to preserve the authored spawn. I
 ## Steering observations for follow-up
 
 The stock field name registered at offset 0x38c is spelled maxSteerinAngle. The supplied Shrike script spells it maxSteeringAngle. The flying constructor at 0x60f434 sets the field to single-precision pi. Check for alternate assignment before assuming the script spelling takes effect. The base move path around 0x60b238 accumulates and clamps two inputs. Below maxAutoSpeed the flying move at 0x6102b8 multiplies both by autoInputDamping. At 0x610acf the ratios to the steering limit are multiplied by their absolute magnitudes before steeringForce and steeringRollForce are applied. The angular drag, inertia and roll recovery still need comparison with actual motion.
+
+## Steering and sound implementation
+
+The preview uses the registered spelling and the constructor default when absent. The vehicle data reads observed at 0x60911b and 0x60959c are associated with serialization. No second field registration was found. A test adds maxSteerinAngle to the supplied script in memory and verifies the bound value changes.
+
+Torque scales by inverse mass at 0x610cc9. The body setup at 0x60a3b3 calls 0x5c5d10, which starts with an identity inertia matrix. The current integrator uses local angular velocity with that approximation. Roll feedback uses vertical tilt and lateral slip as observed at 0x610bb6 and 0x610be9. Angular update order, the mouse input scale, the damping interval and rotation-only contacts remain provisional. The preview consumes accumulated relative input once at the next simulation step.
+
+Client initialization at 0x6100e4 starts engineSound. At 0x611241 the client reads jetSound and starts or stops its source based on the jet latch. The preview uses the supplied profiles with the existing spatial attenuation and the banked cockpit right axis. Overlapping vehicles share the loudest source per loop.
