@@ -985,6 +985,12 @@ typedef struct {
     else if ([key isEqualToString:@"g"]) {
         if (!event.isARepeat) overview = !overview;
     }
+    else if (playing && event.keyCode==3 && (event.modifierFlags & NSEventModifierFlagControl)) {
+        if (!event.isARepeat) {
+            [keys addObject:@"flagPass"];
+            [self advancePlayer:0 action:0 weaponKey:21];
+        }
+    }
     else if ([key isEqualToString:@"f"]) {
         if (!event.isARepeat) [self toggleBenchmark];
     }
@@ -992,6 +998,10 @@ typedef struct {
 }
 - (void)keyUp:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if (playing && event.keyCode==3 && [keys containsObject:@"flagPass"]) {
+        [keys removeObject:@"flagPass"];
+        [self advancePlayer:0 action:0 weaponKey:22];
+    }
     BOOL releaseMine=playing && [key isEqualToString:@"b"] && [keys containsObject:key];
     BOOL releaseGrenade=playing && [key isEqualToString:@"g"] && [keys containsObject:key];
     BOOL releasePack=playing && [key isEqualToString:@"5"] && [keys containsObject:key];

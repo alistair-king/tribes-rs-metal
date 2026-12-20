@@ -308,7 +308,7 @@ impl Inventory {
             .collect();
         let materials = Materials::parse(data, field("detailTexture")?)?;
         let holes = empty_squares(field("emptySquares").unwrap_or(""))?;
-        let (mut shapes, powered) = Shape::parse(&text, self)?;
+        let (shapes, powered) = Shape::parse(&text, self)?;
         let (generator_shapes, stations): (Vec<_>, Vec<_>) = powered
             .into_iter()
             .partition(|s| s.file == "generatorlarge");
@@ -339,6 +339,7 @@ impl Inventory {
         }
         // Map-specific overlooks also give P a dry surface for placement.
         let mut tr2 = None;
+        let mut flag = None;
         let mut fixtures = Vec::new();
         let (start_eye, start_yaw) = match file.as_str() {
             _ if script::tr2::is_mission(mission) => {
@@ -347,7 +348,7 @@ impl Inventory {
                 fixtures = preview.fixtures;
                 tr2 = Some(preview.live);
                 // The home item is non-colliding, so append it after simulation setup.
-                shapes.push(preview.flag);
+                flag = Some(preview.flag);
                 (preview.eye, preview.yaw)
             }
             // Look along the southeast bridge towards the central ridge.
@@ -380,6 +381,7 @@ impl Inventory {
             shapes,
             fixtures,
             tr2,
+            flag,
             holes,
         })
     }
@@ -398,6 +400,7 @@ impl Terrain {
     }
 }
 pub struct Terrain {
+    pub(crate) flag: Option<Shape>,
     pub(crate) tr2: Option<script::tr2::Live>,
     pub(crate) vehicles: Vec<shape::VehicleSpawn>,
     pub(crate) rain: Option<environment::rain::MissionRain>,

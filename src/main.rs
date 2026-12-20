@@ -189,6 +189,11 @@ unsafe extern "C" fn move_player(
     if let Err(e) = sim.set_hud_menu(menu_open != 0) {
         eprintln!("HUD menu: {e}");
     }
+    if matches!(out.weapon_key, 21 | 22) {
+        if let Err(e) = sim.flag_key(out.weapon_key == 21, yaw, out.pitch) {
+            eprintln!("Flag key failed {e}");
+        }
+    }
     if matches!(out.weapon_key, 19 | 20) {
         if let Err(e) = sim.mine_key(out.weapon_key == 19, yaw, out.pitch) {
             eprintln!("Mine key failed {e}")

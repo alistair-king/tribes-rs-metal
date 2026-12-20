@@ -192,6 +192,15 @@ impl Simulation {
             tracks.push(track);
             objects.push((i, None, None));
         }
+        if let Some(flag) = &terrain.flag {
+            // The existing articulated mesh buffer also handles a rigid item.
+            crate::shape::deploy::Track::stationary(next)?;
+            let start = mesh.vertices.len();
+            inv.append_shapes(mesh, [flag])?;
+            for v in &mut mesh.vertices[start..] {
+                v[7] = (next + 2) as f32;
+            }
+        }
         self.deployment_tracks = objects
             .into_iter()
             .zip(tracks)
@@ -218,6 +227,12 @@ impl Simulation {
             let (_, _, shift) = self.combat.vehicle_motion(*i, *id);
             if shift != V::default() {
                 track.translate(out, shift);
+            }
+        }
+        if let Some(live) = &self.tr2 {
+            if let Some(key) = out.get_mut(count) {
+                *key = live.flag_pose();
+                count += 1;
             }
         }
         count
@@ -492,6 +507,21 @@ impl Simulation {
             f.burst_frame(&cfg.bursts[5]),
             g.burst_frame(&cfg.bursts[6]),
         ]
+    }
+    pub fn flag_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
+        let Some(live) = &mut self.tr2 else {
+            return Ok(());
+        };
+        let (s, c) = yaw.sin_cos();
+        let (z, h) = pitch.sin_cos();
+        live.flag_key(
+            down,
+            &self.world,
+            self.pos,
+            self.velocity,
+            V(s * h, c * h, z),
+            &self.combat,
+        )
     }
     pub fn grenade_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
         let (s, c) = yaw.sin_cos();
@@ -1410,7 +1440,10 @@ impl Simulation {
     }
     fn role_tick(&mut self, ms: u32) {
         if let Some(live) = &mut self.tr2 {
-            if let Err(error) = live.tick(&mut self.combat, self.pos, ms) {
+            if let Err(error) = live
+                .tick(&mut self.combat, self.pos, ms)
+                .and_then(|()| live.flag_step(&self.world, self.pos, &mut self.combat, ms))
+            {
                 eprintln!("TR2 update failed {error}");
                 self.combat.callback_error = true;
                 self.tr2 = None;
@@ -1654,6 +1687,62 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn tr2_live_flag() {
+        let (inv, mut settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let t = inv.terrain("treasureisland").unwrap();
+        t.configure_player(&inv, &mut settings).unwrap();
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+        let mut sim = Simulation::new(&t, &mesh, settings);
+        let start = mesh.vertices.len();
+        sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
+        assert!(mesh.vertices.len() > start);
+        assert!(mesh.vertices[start..]
+            .iter()
+            .all(|v| v[7] == 2. && v[6] == 0. && v[11] == 0.));
+        let pose = |sim: &Simulation| {
+            let mut out = [[0.; 8]; 120];
+            assert_eq!(sim.deployment_pose(&mut out), 1);
+            out[0]
+        };
+        assert!(sim.place(t.start_eye));
+        let [x, y, z] = t.flag.as_ref().unwrap().position;
+        sim.pos = V(x, y, z - 0.5);
+        sim.role_tick(8);
+        assert!(pose(&sim)[7] < 0.);
+        for _ in 0..2124 {
+            sim.role_tick(8);
+        }
+        let before = sim.combat.status.health;
+        sim.role_tick(8);
+        assert!(!sim.combat.callback_error);
+        assert!(
+            (before - sim.combat.status.health - 0.12).abs() < 1e-5,
+            "{before} to {}",
+            sim.combat.status.health
+        );
+        sim.flag_key(true, 0., 0.35).unwrap();
+        for _ in 0..75 {
+            sim.role_tick(8);
+        }
+        sim.flag_key(false, 0., 0.35).unwrap();
+        let release = pose(&sim);
+        assert!(release[7] > 0.);
+        for _ in 0..10 {
+            sim.role_tick(8);
+        }
+        assert!(pose(&sim)[5] > release[5] + 1.);
+        sim.pos.0 += 100.;
+        for _ in 0..3750 {
+            sim.role_tick(8);
+        }
+        assert!(!sim.combat.callback_error);
+        assert_eq!(&pose(&sim)[4..], &[0., 0., 0., 1.]);
+    }
 
     #[test]
     #[ignore = "requires the local base game installer"]

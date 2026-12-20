@@ -243,7 +243,7 @@ pub(crate) struct Grenades {
     pub waves: Vec<[f32; 4]>,
     pub clouds: [crate::trail::Smoke; 7],
 }
-pub(super) fn item_bounce(v: V, normal: V, friction: f32, elasticity: f32) -> V {
+pub(crate) fn item_bounce(v: V, normal: V, friction: f32, elasticity: f32) -> V {
     let vn = v.dot(normal);
     if vn >= 0. {
         return v;

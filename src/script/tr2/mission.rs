@@ -16,6 +16,11 @@ struct Flag {
     block: String,
     transform: String,
     velocity: V,
+    home: V,
+    position: V,
+    elasticity: f32,
+    friction: f32,
+    resting: bool,
     mass: f32,
     scale: [f32; 3],
     target: u32,
@@ -103,6 +108,57 @@ pub(super) fn fixtures(defs: &Definitions, mission: &[u8]) -> Result<Vec<crate::
     Ok(shapes)
 }
 impl Scene {
+    pub fn flag_pose(&self) -> [f32; 8] {
+        let V(x, y, z) = self.flag.position - self.flag.home;
+        [
+            0.,
+            0.,
+            0.,
+            1.,
+            x,
+            y,
+            z,
+            if self.flag.hidden { -1. } else { 1. },
+        ]
+    }
+    pub fn flag_step(
+        &mut self,
+        world: &crate::collision::World,
+        dt: f32,
+        gravity: f32,
+        home: bool,
+        feet: V,
+        size: V,
+    ) -> bool {
+        let flag = &mut self.flag;
+        if flag.hidden {
+            return false;
+        }
+        let start = flag.position;
+        if !home && !flag.resting {
+            flag.velocity.2 += gravity * dt;
+            let delta = flag.velocity * dt;
+            if let Some((point, n)) = world.cast_normal(start, delta) {
+                flag.position = point + n * 0.01;
+                flag.velocity = crate::combat::hand::item_bounce(
+                    flag.velocity,
+                    n,
+                    flag.friction,
+                    flag.elasticity,
+                );
+                flag.resting = n.2 > 0.6 && flag.velocity.length() < 0.4;
+                if flag.resting {
+                    flag.velocity = V::default();
+                }
+            } else {
+                flag.position = start + delta;
+            }
+            let V(x, y, z) = flag.position;
+            flag.transform = format!("{x} {y} {z} 0 0 1 0");
+        }
+        let center = feet + V(0., 0., size.2 * 0.5);
+        crate::targets::intersect(center, size * 0.5, start, flag.position - start).is_some()
+    }
     pub fn home_flag(&self, defs: &Definitions, fields: &Fields) -> Result<crate::Shape, String> {
         if fields.global_value("$TheFlag") != Some(&Object(FLAG))
             || !fields.get(FLAG, "isHome").is_some_and(Val::truth)
@@ -259,6 +315,16 @@ impl Scene {
             return Err("invalid flag mass".into());
         }
         self.flag.mass = *mass as f32;
+        let read = |field| match defs.survey.field(&self.flag.block, field)? {
+            crate::script::Value::Number(n) if (0.0..=1.0).contains(n) => Ok(*n as f32),
+            _ => Err(format!("invalid flag {field}")),
+        };
+        self.flag.elasticity = read("elasticity")?;
+        self.flag.friction = read("friction")?;
+        let [x, y, z, _, _, _, _] =
+            crate::interior::vector(&self.flag.transform).map_err(|_| "invalid flag home")?;
+        self.flag.home = V(x, y, z);
+        self.flag.position = self.flag.home;
         fields.put(FLAG, "team", Num(0.));
         fields.put(FLAG, "isTeamSkinned", Empty);
         fields.put(game, "class", Text("TR2Game".into()));
@@ -361,17 +427,17 @@ impl Native for Scene {
                 self.flag.velocity = crate::script::runtime::as_vector(v)?
             }
             (Some(FLAG), "settransform", [t]) => {
-                let text = t.text()?;
+                let mut text = t.text()?;
                 if text.split_whitespace().count() == 3 {
-                    crate::script::runtime::as_vector(t)?;
-                    self.flag.transform = format!("{text} 0 0 1 0")
-                } else {
-                    let _: [f32; 7] =
-                        crate::interior::vector(&text).map_err(|_| "invalid flag transform")?;
-                    self.flag.transform = text;
+                    text.push_str(" 0 0 1 0");
                 }
+                let [x, y, z, _, _, _, _] =
+                    crate::interior::vector(&text).map_err(|_| "invalid flag transform")?;
+                self.flag.position = V(x, y, z);
+                self.flag.transform = text;
             }
             (Some(FLAG), "applyimpulse", [_, v]) => {
+                self.flag.resting = false;
                 self.flag.velocity = self.flag.velocity
                     + crate::script::runtime::as_vector(v)? * (1. / self.flag.mass)
             }
@@ -380,16 +446,7 @@ impl Native for Scene {
             (Some(FLAG), "startfade", [Num(_), Num(0.), _]) => {
                 self.pending.push((name.into(), args.to_vec()))
             }
-            (Some(FLAG), "getposition", []) => {
-                return Ok(Text(
-                    self.flag
-                        .transform
-                        .split_whitespace()
-                        .take(3)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                ))
-            }
+            (Some(FLAG), "getposition", []) => return Ok(vector_text(self.flag.position)),
             (Some(FLAG), "getvelocity", []) => return Ok(vector_text(self.flag.velocity)),
             (Some(FLAG), "getdatablock", []) => return Ok(Object(FLAG_DATA)),
             (Some(FLAG), "getgroup", []) => return Ok(Object(GROUP)),
@@ -726,7 +783,8 @@ fn tr2_viewer_assets_and_camera() {
                 .matches("new StaticShape(")
                 .count()
         );
-        assert!(t.shapes.iter().any(|s| s.file == "tr2flag.dts"));
+        assert!(t.flag.as_ref().is_some_and(|s| s.file == "tr2flag.dts"));
+        inv.append_shapes(&mut mesh, t.flag.iter()).unwrap();
         inv.append_shapes(&mut mesh, &t.shapes).unwrap();
         maps += 1;
     }

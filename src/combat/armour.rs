@@ -209,6 +209,7 @@ impl<'a> Frame<'a> {
         }
         let profile = &damage.profiles[self.profile];
         let scale = match self.hit.slot {
+            slot if damage.armour.kinds[slot] != self.kind => None,
             crate::settings::shield::MINE => Some(profile.mine),
             crate::settings::shield::SATCHEL => Some(profile.satchel),
             GROUND => profile.ground,
@@ -339,6 +340,24 @@ impl Combat {
         );
     }
     pub(super) fn armour_hit(&mut self, hit: Hit, impact_scale: Option<f32>) {
+        self.apply_hit(hit, impact_scale, None);
+    }
+    pub(crate) fn flag_damage(&mut self, point: V, amount: f32, kind: f32, flash: f32) {
+        self.damage_flash = flash;
+        // Like ground damage, the script sends a null source object.
+        self.apply_hit(
+            Hit {
+                slot: GROUND,
+                owner: None,
+                amount,
+                point,
+                momentum: V::default(),
+            },
+            None,
+            Some(kind),
+        );
+    }
+    fn apply_hit(&mut self, hit: Hit, impact_scale: Option<f32>, kind: Option<f32>) {
         let damage = &self.settings.damage;
         let mut frame = Frame::new(
             damage,
@@ -347,6 +366,9 @@ impl Combat {
             hit,
             self.time_ms,
         );
+        if let Some(kind) = kind {
+            frame.kind = kind;
+        }
         frame.match_state = self.match_state.clone();
         frame.time = self.match_state.now.unwrap_or(self.time_ms);
         frame.maximum = self.settings.tuning.armour.health;

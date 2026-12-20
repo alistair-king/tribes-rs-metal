@@ -1664,3 +1664,11 @@ Both teams on all eight maps now pass the flag in check-tr2. The server charge c
 A 600 ms throw with lateral movement checked the impulse, dismount and self-pass veto. After setting velocity to zero the test verified that the script returned the flag to its original transform at the 12-second deadline measured from the first slow check. Possession points stopped. Flag smoke and bonus history are recorded requests. Next integrate live player contact and throwing, native movement and presentation.
 
 Formatting, strict Clippy, native syntax, 206 portable tests, 110 installer tests, release build and diff checks passed.
+
+### Live TR2 flag
+
+On TR2 maps, move through the home flag and hold Ctrl-F to charge a pass. Release F to throw. Simulation uses the original server commands, role clock and damage package. The flag mesh uses an extra rigid transform in the existing Metal deployment buffer. The pickup test uses the player bounding box and a swept point. World bounces share thrown item handling with scripted friction and elasticity. Native drag, rotation, liquid response, goal scoring, thrown smoke and carrying imagery still need work. No carried image is drawn yet.
+
+The Treasure Island live test validated mesh tags, hiding on pickup, live damage after 17 seconds, forward flight and automatic return. Debug map startup reached the sandbox Metal device boundary. Desktop play remains unverified. Next connect the original client gauge scripts and charge cancellation.
+
+Formatting, strict Clippy, native syntax, 206 portable tests, 111 installer tests, release build and diff checks passed.

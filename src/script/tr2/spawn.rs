@@ -484,6 +484,7 @@ pub(crate) struct Live {
     slots: Arc<Vec<crate::settings::tr2::Slot>>,
     initial: Arc<(Inventory, Fields)>,
     current: Option<(Inventory, Fields)>,
+    pass: Arc<flag::Pass>,
     updates: Arc<Updates>,
     profiles: Arc<BTreeMap<String, (usize, Armour, V)>>,
     elapsed: u32,
@@ -534,6 +535,7 @@ impl Live {
         Ok(Self {
             assets: Arc::new([light?, medium?, heavy?]),
             profiles: Arc::new(profiles),
+            pass: Arc::new(flag::Pass::read(defs)?),
             updates: Arc::new(Updates::read(defs)?),
             slots: Arc::new(crate::settings::tr2::Slot::read(defs, &host.items)?),
             defs: Arc::new(source),

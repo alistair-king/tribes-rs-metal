@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-TR2 offline flag pass and return after 4b63050. The latest build passed 206 portable and 110 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Live TR2 flag after 88a85c9. The latest build passed 206 portable and 111 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Work queue
 
@@ -50,7 +50,8 @@ TR2 offline flag pass and return after 4b63050. The latest build passed 206 port
 - Completed — TR2 armour profiles and damage package, recent hit delay and match clock.
 - Completed — diagnostic flag collision, possession, carrier health, timed scoring and hot-potato requests.
 - Completed — charged passes, possession timer cancellation, automatic flag fade and return in the diagnostic.
-- Next — live flag contact, motion, presentation and controls. Multiple liquid blocks remain open.
+- Completed — live TR2 pickup, hot-potato damage, Ctrl-F pass, world flight, return and mesh translation.
+- Next — original flag gauge, carry presentation, goal collision and scoring. Multiple liquid blocks remain open.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, team damage and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

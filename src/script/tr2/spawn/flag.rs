@@ -299,13 +299,13 @@ pub(in crate::script::tr2) fn exercise_pass(
     Ok(())
 }
 
-struct Pass {
+pub(super) struct Pass {
     start: Program,
     end: Program,
     release: Program,
 }
 impl Pass {
-    fn read(defs: &Definitions) -> Result<Self, String> {
+    pub(super) fn read(defs: &Definitions) -> Result<Self, String> {
         Ok(Self {
             start: Program::load(defs, "serverCmdStartFlagThrowCount")?,
             end: Program::load(defs, "serverCmdEndFlagThrowCount")?,
@@ -389,4 +389,107 @@ fn tr2_flag_pass() {
         f.get(FLAG, "originalPosition").unwrap().clone()
     );
     assert_eq!(f.global_value("$teamscore[1]"), Some(&Num(0.)));
+}
+
+impl Live {
+    pub(crate) fn flag_pose(&self) -> [f32; 8] {
+        self.current
+            .as_ref()
+            .and_then(|(h, _)| h.scene.as_ref())
+            .map_or([0.; 8], |s| s.flag_pose())
+    }
+    // Bring the low-frequency match callbacks up to the input/contact time.
+    fn sync_flag(&mut self, pos: V, c: &crate::combat::Combat) -> Result<(), String> {
+        let (h, f) = self.current.as_mut().ok_or("no active player")?;
+        h.damage = (c.settings.tuning.armour.health - c.status.health).max(0.);
+        h.energy = c.energy;
+        self.updates.advance(
+            h,
+            f,
+            pos,
+            h.now
+                .checked_add(self.elapsed)
+                .ok_or("match clock overflow")?,
+        )?;
+        self.elapsed = 0;
+        Ok(())
+    }
+    pub(crate) fn flag_key(
+        &mut self,
+        down: bool,
+        world: &crate::collision::World,
+        pos: V,
+        velocity: V,
+        aim: V,
+        c: &crate::combat::Combat,
+    ) -> Result<(), String> {
+        if !self
+            .current
+            .as_ref()
+            .is_some_and(|(h, _)| h.flag.image.is_some())
+            || c.status.health <= 0.
+        {
+            return Ok(());
+        }
+        self.sync_flag(pos, c)?;
+        let (h, f) = self.current.as_mut().unwrap();
+        if down {
+            self.pass.start.run(h, f, &[Object(CLIENT), Empty])?;
+        } else {
+            let terrain = world
+                .cast_masked(
+                    pos + V(0., 0., 512.),
+                    V(0., 0., -2048.),
+                    0,
+                    crate::collision::TERRAIN,
+                )
+                .map_or(pos.2, |(p, _, _)| p.2);
+            self.pass.release(
+                h,
+                f,
+                Motion {
+                    aim,
+                    velocity,
+                    size: c.player_size(),
+                    terrain,
+                },
+            )?;
+        }
+        Ok(())
+    }
+    pub(crate) fn flag_step(
+        &mut self,
+        world: &crate::collision::World,
+        pos: V,
+        c: &mut crate::combat::Combat,
+        ms: u32,
+    ) -> Result<(), String> {
+        let (h, f) = self.current.as_mut().ok_or("no TR2 player")?;
+        for (point, amount, kind) in h.flag.damage.drain(..) {
+            c.flag_damage(point, amount, kind, h.flag.flash);
+        }
+        if c.status.health <= 0. {
+            return Ok(());
+        }
+        let home = f.get(FLAG, "isHome").is_some_and(Val::truth);
+        let scene = h.scene.as_mut().ok_or("missing TR2 scene")?;
+        let overlap = scene.flag_step(
+            world,
+            ms as f32 * 0.001,
+            self.gravity,
+            home,
+            pos,
+            c.player_size(),
+        );
+        if !overlap {
+            h.flag.ignore_owner = false;
+        } else if !h.flag.ignore_owner {
+            self.sync_flag(pos, c)?;
+            let (h, f) = self.current.as_mut().unwrap();
+            touch(&self.defs, h, f)?;
+            h.flag.ignore_owner = true;
+            c.match_state.invincible = h.invincible;
+        }
+        Ok(())
+    }
 }
