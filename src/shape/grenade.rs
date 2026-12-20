@@ -66,6 +66,16 @@ impl Inventory {
                 self.append_shell_texture(&mut model, &burst.particles.texture)?;
             }
         }
+        let mut smoke = settings
+            .vehicles
+            .values()
+            .map(|v| &v.smoke.particles.texture);
+        if let Some(texture) = smoke.next() {
+            if smoke.any(|t| t != texture) {
+                return Err(invalid("incompatible vehicle smoke textures"));
+            }
+            self.append_shell_texture(&mut model, texture)?;
+        }
         Ok(model)
     }
     pub fn mortar_model(&self, settings: &Settings) -> io::Result<GrenadeModel> {

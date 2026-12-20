@@ -13,6 +13,7 @@ pub(crate) struct Tracking {
     pub simulate_jets: bool,
     pub flares: super::flare::Flares,
     pub trails: [crate::trail::Smoke; 3],
+    pub(super) vehicle_smoke: [Vec<[f32; 12]>; 2],
     pub(super) vehicle_fields: crate::script::runtime::Fields,
     pub(super) vehicles: Vec<super::vehicles::Body>,
     heat: [f32; LIMIT],

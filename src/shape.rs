@@ -284,7 +284,7 @@ impl<'a> Stream<'a> {
 }
 
 // Both explosion billboards have one 28-frame sequence.
-pub(crate) fn mortar_clip_duration(bytes: &[u8]) -> io::Result<f32> {
+pub(crate) fn explosion_clip_duration(bytes: &[u8]) -> io::Result<f32> {
     let mut src = Stream(bytes);
     match src.u32()? & 255 {
         22 => {

@@ -31,8 +31,8 @@ struct PlayerFrame {
     casing_count: usize,
     tracers: [[f32; 8]; 35],
     targets: tribes::TargetFrame,
-    smoke: [*const f32; 20 + 8 * 4 + 4 + 7],
-    smoke_count: [usize; 20 + 8 * 4 + 4 + 7],
+    smoke: [*const f32; 20 + 8 * 4 + 4 + 7 + 2],
+    smoke_count: [usize; 20 + 8 * 4 + 4 + 7 + 2],
     launcher_poses: [[[f32; 8]; 3]; 13],
     mortar_phases: [f32; 2],
     state_sound: u32,
@@ -370,6 +370,10 @@ unsafe extern "C" fn move_player(
     let smoke = sim.mortar_smoke();
     out.smoke[1] = smoke.as_ptr().cast();
     out.smoke_count[1] = smoke.len();
+    for (i, cloud) in sim.vehicle_smoke().into_iter().enumerate() {
+        out.smoke[63 + i] = cloud.as_ptr().cast();
+        out.smoke_count[63 + i] = cloud.len();
+    }
     for (i, cloud) in sim.mortar_bursts().into_iter().enumerate() {
         out.smoke[i + 2] = cloud.as_ptr().cast();
         out.smoke_count[i + 2] = cloud.len();

@@ -1440,7 +1440,8 @@ typedef struct {
     const struct Batch missileTrails[]={{smokePipeline,0,1,NO},{grenadeBurstPipeline,0,1,NO},{smokePipeline,0,1,NO},{grenadeBurstPipeline,0,13,NO},
         {smokePipeline,0,14,NO},{grenadeBurstPipeline,0,15,NO},
         {smokePipeline,0,16,YES},{grenadeBurstPipeline,0,17,YES},{bubblePipeline,0,18,YES},
-        {grenadeBurstPipeline,0,19,NO},{grenadeBurstPipeline,0,20,NO}};
+        {grenadeBurstPipeline,0,19,NO},{grenadeBurstPipeline,0,20,NO},
+        {smokePipeline,0,21,NO},{smokePipeline,0,21,YES}};
     const struct Batch rifleSpray={dropletPipeline,0,1,NO};
     for (unsigned k=0;k<sizeof(player.smoke)/sizeof(player.smoke[0]);k++) {
         if (!player.smokeCount[k]) continue;

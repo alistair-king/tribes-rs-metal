@@ -9,6 +9,8 @@ use crate::{
 use std::sync::Arc;
 
 pub(super) struct Body {
+    smoke: crate::trail::Smoke,
+    explosion_sound: bool,
     pub center: V,
     pub model: String,
     pub origin: V,
@@ -83,6 +85,8 @@ impl Combat {
                 let instance = model.opening.spawn(spawn, i as u32 + 1, &mut fields)?;
                 let [x, y, z] = s.position;
                 Ok(Body {
+                    smoke: Default::default(),
+                    explosion_sound: false,
                     model: s.file.clone(),
                     origin: V(x, y, z),
                     removal: None,
@@ -122,25 +126,25 @@ impl Combat {
     pub(crate) fn vehicle_audio(&mut self, eye: V, right: V) -> ([u32; 4], [[f32; 2]; 4]) {
         let mut voices = [0; 4];
         let mut mix = [[0.; 2]; 4];
-        if let Some(config) = &self.settings.mission {
-            for body in &mut self.tracking.vehicles {
-                let Some(e) = body.equipment.as_mut() else {
-                    continue;
-                };
+        let mut play = |voice: u32, pos: V| {
+            let d = pos - eye;
+            let gain = self.settings.sounds[voice as usize - 1].gain(d.length());
+            if let Some(k) = voices.iter().position(|v| *v == voice || *v == 0) {
+                if gain > mix[k][0] {
+                    voices[k] = voice;
+                    mix[k] = [gain, super::stereo_pan(d, right)];
+                }
+            }
+        };
+        for body in &mut self.tracking.vehicles {
+            if std::mem::take(&mut body.explosion_sound) {
+                play(self.settings.vehicles[&body.model].voice, body.origin);
+            }
+            if let (Some(config), Some(e)) = (&self.settings.mission, &mut body.equipment) {
                 for (pos, name) in e.audio.drain(..) {
-                    let Some(&voice) = config.voices.get(&name) else {
-                        continue;
-                    };
-                    if body.damage.condition == Condition::Destroyed {
-                        continue;
-                    }
-                    let d = pos - eye;
-                    let gain = self.settings.sounds[voice as usize - 1].gain(d.length());
-                    // Each loaded profile has one native voice. Prefer the loudest source.
-                    if let Some(k) = voices.iter().position(|v| *v == voice || *v == 0) {
-                        if gain > mix[k][0] {
-                            voices[k] = voice;
-                            mix[k] = [gain, super::stereo_pan(d, right)];
+                    if body.damage.condition != Condition::Destroyed {
+                        if let Some(&voice) = config.voices.get(&name) {
+                            play(voice, pos);
                         }
                     }
                 }
@@ -263,6 +267,25 @@ impl Combat {
             eprintln!("Vehicle damage callback failed {e}");
         }
     }
+    pub(crate) fn vehicle_smoke(&mut self) -> [&[[f32; 12]]; 2] {
+        let frames = &mut self.tracking.vehicle_smoke;
+        for part in frames.iter_mut() {
+            part.clear();
+        }
+        for body in &mut self.tracking.vehicles {
+            if body.removal.is_none() {
+                continue;
+            }
+            for p in body
+                .smoke
+                .burst_frame(&self.settings.vehicles[&body.model].smoke)
+            {
+                let wet = self.water.submerged(V(p[0], p[1], p[2]));
+                frames[wet as usize].push(*p);
+            }
+        }
+        [frames[0].as_slice(), frames[1].as_slice()]
+    }
     pub(super) fn step_removals(
         &mut self,
         world: &crate::collision::World,
@@ -276,6 +299,7 @@ impl Combat {
                 continue;
             }
             if let Some(r) = &mut body.removal {
+                body.smoke.age(elapsed as f32 / 1000.);
                 let before = r.offset;
                 r.advance(
                     elapsed,
@@ -288,7 +312,30 @@ impl Combat {
                 }
             } else {
                 let removal = self.destroyed_vehicle(i, world, eye, velocity)?;
-                self.tracking.vehicles[i].removal = Some(removal);
+                let body = &mut self.tracking.vehicles[i];
+                body.removal = Some(removal);
+                let fx = &self.settings.vehicles[&body.model];
+                body.smoke.burst(&fx.smoke, body.origin, UP);
+                body.explosion_sound = true;
+                let V(x, y, z) = body.origin;
+                // Bias billboard depth to the near side of the hull while the wreck is visible.
+                let front = body
+                    .intersect(eye, body.origin - eye)
+                    .map_or(0., |(t, _)| (body.origin - eye).length() * (1. - t));
+                let slot = self.status.effects[32..]
+                    .iter_mut()
+                    .max_by(|a, b| a[3].total_cmp(&b[3]))
+                    .unwrap();
+                *slot = [
+                    x,
+                    y,
+                    z,
+                    -fx.duration,
+                    fx.duration,
+                    0.,
+                    front,
+                    super::Weapon::Disc as u32 as f32,
+                ];
             }
         }
         Ok(())
@@ -357,6 +404,8 @@ mod tests {
     #[test]
     fn rotated_hull_respects_local_dimensions_and_world_normal() {
         let body = Body {
+            smoke: Default::default(),
+            explosion_sound: false,
             model: String::new(),
             origin: V::default(),
             removal: None,
@@ -593,6 +642,14 @@ mod tests {
             Condition::Destroyed
         );
         assert!(!c.callback_error);
+        let fx = &c.settings.vehicles["mobilebasevehicle"];
+        let point = c.tracking.vehicles[1].origin;
+        assert!(c.status.effects[32..]
+            .iter()
+            .any(|e| e[..3] == [point.0, point.1, point.2] && e[3] < 0. && e[4] == fx.duration));
+        assert!(c.settings.sounds[fx.voice as usize - 1]
+            .path
+            .ends_with("/vehicle_explosion.wav"));
         let removal = c.tracking.vehicles[1].removal.as_ref().unwrap();
         assert!(removal.frozen);
         assert_eq!(removal.avoid, Some(500));
@@ -600,18 +657,24 @@ mod tests {
         assert_eq!(removal.disabled.len(), 2);
         assert_eq!(removal.detached.len(), 2);
         let station = removal.detached[0];
+        let (audio, mix) = c.vehicle_audio(near, right);
+        assert!(audio.contains(&c.settings.vehicles["mobilebasevehicle"].voice));
+        assert!(mix[0][0] > 0.);
+        assert_eq!(c.vehicle_audio(near, right).0, [0; 4]);
         let remaining = c.status.health;
         let advance = |c: &mut Combat, ms| {
             c.step_removals(&world, near, &mut V::default(), ms)
                 .unwrap()
         };
         advance(&mut c, 499);
+        assert_eq!(c.vehicle_smoke().iter().map(|v| v.len()).sum::<usize>(), 70);
         assert_eq!(c.tracking.vehicles[1].center, center);
         advance(&mut c, 1);
         assert!((c.tracking.vehicles[1].center.2 - center.2 - 2000.).abs() < 0.01);
         assert_eq!(c.status.health, remaining);
         assert_eq!(c.vehicle_motion(1, Some(station)).2, V::default());
-        assert!(c.vehicle_motion(1, None).2 .2 > 1999.);
+        let (_, _, shift) = c.vehicle_motion(1, None);
+        assert!(shift.2 > 1999.);
         c.hit_vehicle(0, hit);
         advance(&mut c, 0);
         advance(&mut c, 499);
@@ -633,6 +696,8 @@ mod tests {
         advance(&mut c, 1000);
         assert!(c.vehicle_motion(1, Some(station)).1);
         assert!(c.vehicle_motion(1, None).1);
+        advance(&mut c, 110);
+        assert!(c.vehicle_smoke().iter().all(|v| v.is_empty()));
         assert!(c.tracking.vehicles[1]
             .removal
             .as_ref()

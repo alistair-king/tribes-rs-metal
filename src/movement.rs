@@ -408,6 +408,9 @@ impl Simulation {
             bubbles.wet_frame(&config[3], water),
         ]
     }
+    pub fn vehicle_smoke(&mut self) -> [&[[f32; 12]]; 2] {
+        self.combat.vehicle_smoke()
+    }
     pub fn mortar_bursts(&mut self) -> [&[[f32; 12]]; 4] {
         let Some(config) = &self.combat.settings.mortar_bursts else {
             return [&[]; 4];

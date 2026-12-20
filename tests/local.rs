@@ -68,7 +68,7 @@ fn base_game() {
     assert_eq!(grenade.rotation.len(), 21);
     assert!((grenade.duration - 0.7).abs() < 0.0001);
     assert_eq!(grenade.vertices.len(), 64 * 3);
-    assert_eq!(grenade.pixels.len(), 21 * 256 * 256 * 4);
+    assert_eq!(grenade.pixels.len(), 22 * 256 * 256 * 4);
     let arsenal = inv.arsenal().unwrap();
     let (missiles, [split, grenade_start], release) = inv.ordnance_models(&settings).unwrap();
     assert!(split > 0 && split < grenade_start && grenade_start < missiles.vertices.len());

@@ -926,6 +926,9 @@ impl StationFx {
 
 #[derive(Debug)]
 pub(crate) struct VehicleModel {
+    pub smoke: Burst,
+    pub duration: f32,
+    pub voice: u32,
     pub file: String,
     pub class: crate::combat::vehicle::Class,
     pub rules: std::sync::Arc<static_damage::Rules>,
@@ -939,8 +942,11 @@ impl VehicleModel {
         defs: &Definitions,
         inv: &Inventory,
         kinds: &[f64],
+        gravity: f32,
+        sounds: &mut Vec<StateSound>,
     ) -> Result<BTreeMap<String, Self>, String> {
         use crate::combat::vehicle::Class;
+        let mut profiles = BTreeMap::new();
         let mut out = BTreeMap::new();
         for (name, blocks) in &defs.survey.blocks {
             let [block] = blocks.as_slice() else { continue };
@@ -949,6 +955,28 @@ impl VehicleModel {
                 "hovervehicledata" => Class::Hover,
                 "wheeledvehicledata" => Class::Wheeled,
                 _ => continue,
+            };
+            let fx = Data(defs, Data(defs, name).symbol("explosion")?);
+            let shape = fx.text("explosionShape")?.to_ascii_lowercase();
+            if shape != "disc_explosion.dts" || fx.flag("faceViewer")? == 0 {
+                return Err(format!("unsupported vehicle explosion {shape}"));
+            }
+            let duration = inv
+                .asset(&format!("shapes/{shape}"))
+                .and_then(crate::shape::explosion_clip_duration)
+                .map_err(|e| e.to_string())?
+                / fx.number("playSpeed", 0.1, 10.)? as f32;
+            let smoke = Burst::read(&fx, 0, gravity, None)?;
+            let profile = fx.symbol("soundProfile")?;
+            let voice = if let Some(slot) = profiles.get(profile) {
+                *slot
+            } else {
+                let audio = StateSound::read(defs, profile, 0, Weapon::Disc)?;
+                inv.asset(&audio.path).map_err(|e| e.to_string())?;
+                sounds.push(audio);
+                let slot = sounds.len() as u32;
+                profiles.insert(profile, slot);
+                slot
             };
             let file = Data(defs, name).text("shapeFile")?.to_ascii_lowercase();
             let (center, half) = sensor::bounds(
@@ -959,6 +987,9 @@ impl VehicleModel {
                 name.clone(),
                 Self {
                     file,
+                    duration,
+                    smoke,
+                    voice,
                     rules: static_damage::Rules::read(
                         &Data(defs, name),
                         kinds,
@@ -1841,7 +1872,7 @@ impl Settings {
             }
             let seconds = inv
                 .asset(&format!("shapes/{name}"))
-                .and_then(crate::shape::mortar_clip_duration)
+                .and_then(crate::shape::explosion_clip_duration)
                 .map_err(|e| e.to_string())?;
             Ok(seconds / layer.number("playSpeed", 0.1, 10.)? as f32)
         };
@@ -2116,7 +2147,7 @@ impl Settings {
         Ok(Self {
             flare_voice,
             mission: Some(mission::Start::load(defs, inv, &mut sounds)?.into()),
-            vehicles: VehicleModel::read_all(defs, inv, &kinds)?.into(),
+            vehicles: VehicleModel::read_all(defs, inv, &kinds, gravity, &mut sounds)?.into(),
             vehicle_liquid: Some(
                 crate::combat::liquid::vehicle::VehicleScripts::load(defs)?.into(),
             ),

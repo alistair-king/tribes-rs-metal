@@ -1412,3 +1412,11 @@ VehicleData::onDestroyed now executes its nested radiusVehicleExplosion in the e
 Alcatraz verified 0.5 nearby damage once, separate deadlines, detached devices, hull collision and hidden state. Editing the supplied script in memory gave 0.25 damage and a 37 ms move delay. A portable test checks that deletion cancels later movement. Native tombstones preserve indices. Full onRemove bookkeeping, passengers, station occupancy during power loss, kill attribution and respawn are still open. Blast presentation is next.
 
 Passed formatting, strict Clippy, native syntax, 186 portable and 92 installer tests, release build and diff check.
+
+### Vehicle blast appearance and sound — 20 December 2026
+
+Read the vehicle's ExplosionData, disc_explosion.dts duration, playSpeed, VehicleExplosionSound and emitter[0]. Both sizes use the supplied smoke_001 texture, separate from weapon smoke. The viewer caught the texture mismatch missed by the simulation test. Both render passes now receive the appropriate particles, with independent lifetimes after vehicle deletion. The blast uses the existing disc billboard shader with approximate sizing and hull depth bias. No changes to the damage callback.
+
+Alcatraz tests check the clip, spatial voice, 70 large smoke particles and eventual expiry. The viewer loaded the scene through the Metal device check. Desktop visual and audio comparison, debris, secondary fireballs and camera shake remain open. Next execute onRemove and release targets.
+
+Passed formatting, strict Clippy, native syntax, 186 portable and 92 installer tests, release build and diff check.

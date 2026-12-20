@@ -146,6 +146,7 @@ impl Inventory {
                     || name.starts_with("textures/precipitation/")
                     || name == "textures/particletest.png"
                     || name == "textures/special/smoke/bigsmoke.png"
+                    || name == "textures/special/smoke/smoke_001.png"
                     || name == "textures/special/shockwave4.png"
                     || name == "textures/special/flarespark.png"
                     || name == "textures/special/redflare.png"
