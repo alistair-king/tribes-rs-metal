@@ -1,6 +1,7 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod flags;
 mod flight;
+mod patches;
 mod stations;
 mod zone;
 pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 2;
@@ -64,6 +65,7 @@ struct World {
     tolerance: f32,
     active_task: Option<u32>,
     pads: stations::Pads,
+    patches: patches::Items,
     mines: Vec<u32>,
     mine_target: Option<u32>,
     range_goal: Option<(V, f32)>,
@@ -86,6 +88,7 @@ struct World {
     items: super::ctf::inventory::Items,
     positions: std::collections::BTreeMap<u32, V>,
     weight: f32,
+    weights: std::collections::BTreeMap<u32, f32>,
     destination: Option<V>,
     enemy: Option<u32>,
     selected: String,
@@ -118,6 +121,13 @@ impl Native for World {
         self.positions.insert(id, pos);
         Ok(Object(id))
     }
+    fn method_table(&self, id: u32) -> u32 {
+        if self.patches.has(id) {
+            patches::TABLE
+        } else {
+            id
+        }
+    }
     fn named_receiver(&self, name: &str) -> Option<u32> {
         name.parse()
             .ok()
@@ -125,8 +135,11 @@ impl Native for World {
             .or_else(|| self.items.id(name))
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
+        if let Some(mask) = crate::collision::type_mask(key) {
+            return Ok(Num(mask as f32));
+        }
         Ok(match key {
-            "hunters" => Text(key.into()),
+            "hunters" | "repairpatchsound" => Text(key.into()),
             "clientgroup" => Object(GROUP),
             "audioclosest3d" => Text(key.into()),
             item if BLOCKS.iter().any(|(_, name)| *name == item) => {
@@ -190,6 +203,56 @@ impl Native for World {
             return Ok(value);
         }
         Ok(match (id, name) {
+            (Some(16), "getcount") => Num(self.patches.hidden.len() as f32),
+            (Some(16), "getobject") => Object(patches::FIRST + args[0].number()? as u32),
+            (Some(id), "ishidden") if self.patches.has(id) => {
+                Num(self.patches.hidden[self.patches.index(id)] as u8 as f32)
+            }
+            (Some(id), "gettransform") if self.patches.has(id) => Vector(self.positions[&id]),
+            (Some(id), "getdatablock") if self.patches.has(id) => {
+                Object(self.items.id("RepairPatch").ok_or("no patch data")?)
+            }
+            (Some(id), "startfade") if self.patches.has(id) => Empty,
+            (Some(id), "hide") if self.patches.has(id) => {
+                let i = self.patches.index(id);
+                self.patches.hidden[i] = args[0].truth();
+                Empty
+            }
+            (Some(id), "schedule") if self.patches.has(id) => {
+                match args[1].text()?.to_lowercase().as_str() {
+                    "hide" => {
+                        return self.timers.schedule(
+                            args[0].number()?,
+                            Action::PickupVisibility(id, args[2].truth()),
+                        )
+                    }
+                    "startfade" => Empty,
+                    _ => return Err("unsupported pickup schedule".into()),
+                }
+            }
+            (None, "containerraycast")
+                if args[2].number()? as u32
+                    == crate::collision::TERRAIN | crate::collision::INTERIOR =>
+            {
+                Num(self
+                    .patches
+                    .blocked
+                    .contains(&super::runtime::position_operand(&args[1])?)
+                    as u8 as f32)
+            }
+            (Some(body @ (PLAYER | BOT_BODY)), "getdamagelevel") => {
+                Num(self.patches.damage[usize::from(body == BOT_BODY)])
+            }
+            (Some(body @ (PLAYER | BOT_BODY)), "applyrepair") => {
+                self.patches.pending[usize::from(body == BOT_BODY)] += args[0].number()?;
+                Empty
+            }
+            (Some(body @ (PLAYER | BOT_BODY)), "playaudio")
+                if args[1].text()?.eq_ignore_ascii_case("RepairPatchSound") =>
+            {
+                self.patches.sound = Some(body);
+                Empty
+            }
             (Some(stations::DATA), "getname") => Text("StationInventory".into()),
             (Some(id), "gettransform") if self.pads.contains(id) => Vector(self.positions[&id]),
             (Some(BOT_BODY), "setarmor") if args[0].text()?.eq_ignore_ascii_case("Light") => Empty,
@@ -326,6 +389,13 @@ impl Native for World {
             }
             (Some(PLAYER), "getdamagepercent") => Num(self.damage[0]),
             (Some(BOT_BODY), "getdamagepercent") => Num(self.damage[1]),
+            (None, "navgraph.randnode" | "navgraph.randnodeloc") => {
+                return self
+                    .pool
+                    .as_mut()
+                    .ok_or("missing patrol graph")?
+                    .patrol(name, args)
+            }
             (Some(GAME), "pickplayerspawn") => {
                 let (V(x, y, z), angle) = self
                     .pool
@@ -334,7 +404,7 @@ impl Native for World {
                     .pick(self.bot_team.into())?;
                 Text(format!("{x} {y} {z} 0 0 1 {angle}"))
             }
-            (Some(16..=17), "getcount") => Num(0.),
+            (Some(17), "getcount") => Num(0.),
             (None, "nametoid")
                 if args[0]
                     .text()?
@@ -570,6 +640,7 @@ impl Match {
                     ("objectiveHud", 22, "GuiControl"),
                     ("", PLAYER, "Player ShapeBase"),
                     ("", BOT_BODY, "Player ShapeBase"),
+                    ("", patches::TABLE, "Item"),
                 ],
                 &[".pickplayerspawn", "defaultgame::gameover", "cyclemissions"],
             )?;
@@ -713,7 +784,14 @@ impl Match {
                     "ShapeBase::getInventory",
                 ][..],
             ),
-            ("scripts/item.cs", &["HuntersFlag::onCollision"][..]),
+            (
+                "scripts/item.cs",
+                &[
+                    "HuntersFlag::onCollision",
+                    "RepairPatch::onCollision",
+                    "Item::respawn",
+                ][..],
+            ),
             (
                 "scripts/player.cs",
                 &["Player::maxInventory", "Player::scriptKill"][..],
@@ -734,6 +812,10 @@ impl Match {
                     "AIEngageTask::assume",
                     "AIEngageTask::monitor",
                     "AIEngageTask::retire",
+                    "AIPickupItemTask::weight",
+                    "AIPickupItemTask::monitor",
+                    "AIPickupItemTask::assume",
+                    "AIPickupItemTask::retire",
                     "AIUseInventoryTask::weight",
                     "AIUseInventoryTask::assume",
                     "AIUseInventoryTask::retire",
@@ -758,6 +840,8 @@ impl Match {
             (
                 "scripts/aiinventory.cs",
                 &[
+                    "AICouldUseItem",
+                    "AICanPickupWeapon",
                     "AIBuyInventory",
                     "AIMustUseRegularInvStation",
                     "AIFindSameArmorEquipSet",
@@ -789,6 +873,7 @@ impl Match {
             |k| matches!(k, "$EquipConfigIndex" | "$AIEquipmentSet"),
         )?;
         let tables = [
+            ("scripts/item.cs", "ItemTiming"),
             ("scripts/huntersgame.cs", "HunterBans"),
             ("scripts/serverdefaults.cs", "ServerDefaults"),
             ("scripts/ai.cs", "Sight"),
@@ -801,7 +886,8 @@ impl Match {
                 name,
                 |key| {
                     let key = key.to_ascii_lowercase();
-                    key == "$invbanlist"
+                    key == "$itemrespawntime"
+                        || key == "$invbanlist"
                         || key.starts_with("$aihunters")
                         || matches!(
                             key.as_str(),
@@ -991,6 +1077,7 @@ impl Match {
         for task in [
             "AIHuntersTask",
             "AIEngageTask",
+            "AIPickupItemTask",
             "AIUseInventoryTask",
             "AIDetectMineTask",
             "AITauntCorpseTask",
@@ -1006,8 +1093,13 @@ impl Match {
                 .position(|t| t.eq_ignore_ascii_case(task))
                 .ok_or_else(|| format!("missing {task}"))?;
             let id = 101 + index as u32;
-            self.world.weight = 0.;
+            // A callback can keep its current target and return without setWeight.
+            self.world.weight = self.world.weights.get(&id).copied().unwrap_or_default();
+            if task == "AIPickupItemTask" && !self.world.weights.contains_key(&id) {
+                self.run("AIPickupItemTask::assume", &[Object(id), Object(BOT)])?;
+            }
             self.run(&format!("{task}::weight"), &[Object(id), Object(BOT)])?;
+            self.world.weights.insert(id, self.world.weight);
             if self.world.weight > best {
                 best = self.world.weight;
                 winner = Some((id, task));
@@ -1025,6 +1117,7 @@ impl Match {
                         | "aitauntcorpsetask"
                         | "aidetectminetask"
                         | "aiuseinventorytask"
+                        | "aipickupitemtask"
                 ) {
                     self.run(&format!("{old}::retire"), &[Object(id), Object(BOT)])?;
                 }
@@ -1035,7 +1128,7 @@ impl Match {
         }
         if let Some((id, task)) = winner {
             let args = [Object(id), Object(BOT)];
-            if previous != next && task != "AIHuntersTask" {
+            if previous != next && !matches!(task, "AIHuntersTask" | "AIPickupItemTask") {
                 self.run(&format!("{task}::assume"), &args)?;
             }
             self.run(&format!("{task}::monitor"), &args)?;
@@ -1132,6 +1225,10 @@ impl Match {
             let pending = self.world.timers.advance(delay).collect::<Vec<_>>();
             for action in pending {
                 match action {
+                    Action::PickupVisibility(id, hidden) => {
+                        let i = self.world.patches.index(id);
+                        self.world.patches.hidden[i] = hidden;
+                    }
                     Action::CtfVoice(slot) => {
                         if let Some((method, args)) = self.world.chat.take_scheduled(slot) {
                             self.run(method, &args)?;
@@ -1196,6 +1293,7 @@ impl Match {
             self.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
             self.world.mine_target = None;
             self.world.range_goal = None;
+            self.world.weights.clear();
             self.world.active_task = None;
             self.world.enemy = None;
             self.world.destination = None;

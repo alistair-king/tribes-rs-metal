@@ -362,6 +362,34 @@ impl Spawns {
         );
         self.pick(team.into())
     }
+    // Patrol requests are centred on arbitrary pickups, not spawn zones.
+    pub(in crate::script) fn patrol(&mut self, name: &str, args: &[Val]) -> Result<Val, String> {
+        if let ("navgraph.randnode", [pos, Num(radius), inside, outside]) = (name, args) {
+            let center = as_vector(pos)?;
+            let candidates = self
+                .groups
+                .nodes
+                .zones
+                .iter()
+                .filter(|zone| {
+                    if zone.indoor {
+                        inside.truth()
+                    } else {
+                        outside.truth()
+                    }
+                })
+                .flat_map(|zone| zone.range.clone())
+                .filter(|&i| i > 0 && (self.groups.nodes.points[i] - center).length() <= *radius)
+                .collect::<Vec<_>>();
+            if candidates.is_empty() {
+                return Ok(Num(-1.));
+            }
+            let i =
+                (random_unit(&mut self.groups.seed).number()? * candidates.len() as f32) as usize;
+            return Ok(Num(candidates[i.min(candidates.len() - 1)] as f32));
+        }
+        self.groups.call(None, name, args)
+    }
     pub(in crate::script) fn pick(&mut self, team: u32) -> Result<(V, f32), String> {
         self.fields.put(CLIENT, "team", Num(team as f32));
         let result = self

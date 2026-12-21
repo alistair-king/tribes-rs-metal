@@ -2538,3 +2538,11 @@ AIUseInventoryTask, AIFindClosestInventory, AIBuyInventory and AIProcessBuyInven
 Exposing the backpack slot uncovered an unsupported throw in DefaultGame::onClientKilled. Both failing Hunters round tests now pass and the live round checks that an energy pack enters the loose item pool. Bot drops share throw physics but currently have no spare ammo payload. This milestone leaves the user's AGENTS.md change unstaged.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 145 installer tests, release and diff checks passed. Next exercise AIPickupItemTask and RepairPatch::onCollision.
+
+### Hunters repair patches and patrol nodes
+
+The supplied RepairPatch::onCollision and Item::respawn now run for the human and bot. Patches use the mission transforms, shape, pickup radius, sound, repair amount and scheduled hide and unhide. The gradual repair uses armour repair rates. AIPickupItemTask can retain a weight when the script returns without changing it. Exposing the item set also exercised navGraph.randNode in AIPatrolTask. Patrol now queries nearby points from the mission's spawn node zones, falling back via the script if none qualify. This subset of the navigation graph and the polling cadence remain provisional.
+
+Dust to Dust has twelve patches. A controlled test covers a full-health pass, human repair, hidden state until the scripted deadline, the bot choosing a nearby patch and bot repair. Visibility is binary, with no visual fade interpolation yet. The mission item set currently includes repair patches only. Next add repair kits and ammo through HandInventory::onCollision and Ammo::onCollision, including the original AmmoIncrement table.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 146 installer tests, release and diff checks passed. The release Dust to Dust startup smoke reached Hunters preview with 23585 triangles and 53 textures. Closed the smoke process after startup.

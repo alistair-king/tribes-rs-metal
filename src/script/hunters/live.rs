@@ -25,6 +25,7 @@ pub struct Live {
     pub(super) game: Match,
     hud: Hud,
     flags: flags::Rules,
+    patches: patches::Patches,
     mount: crate::script::mission::FlagMount,
     keys: WeaponKeys,
     respawn_command: RespawnCommand,
@@ -169,6 +170,7 @@ impl Live {
         let hud = Hud::hunters(&inv.resources, &game.world.messages)?;
         game.world.messages.clear();
         let keys = WeaponKeys::new(&game.defs)?;
+        let patches = patches::Patches::read(inv, &defs, &mut game, &tokens)?;
         let flags = flags::Rules::read(&defs)?;
         let mount = crate::script::mission::FlagMount::read(
             &defs,
@@ -189,6 +191,7 @@ impl Live {
                 }),
                 respawn_command: RespawnCommand::new(&game.defs)?,
                 game,
+                patches,
                 flags,
                 mount,
                 hud,
@@ -407,6 +410,8 @@ impl Live {
         }
         g.check_zone(PLAYER, c.player_size() * 0.5, !g.world.dead)?;
         g.check_zone(BOT_BODY, actor.half, !g.world.bot_dead)?;
+        self.patches
+            .step(g, c, actor, world, g.world.now >= self.next_think)?;
         self.flags.step(
             g,
             world,
@@ -525,6 +530,9 @@ impl Live {
     }
     pub(crate) fn pickup_sound(&mut self, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
         let w = &mut self.game.world;
+        if let Some(body) = w.patches.sound.take() {
+            return self.patches.audio(w.positions[&body] - eye, right);
+        }
         if w.pickup.is_none() {
             let (body, key) = w.chat.audio.pop_first()?;
             return self.voices.mix(&key, w.positions[&body] - eye, right);
@@ -545,6 +553,16 @@ impl Live {
             g.run("serverCmdThrowFlag", &[Object(CLIENT)])?;
         }
         Ok(())
+    }
+    pub(crate) fn patches(&self) -> &[Shape] {
+        &self.patches.models
+    }
+    pub(crate) fn patch_poses(&self, out: &mut [[f32; 8]]) -> usize {
+        let hidden = &self.game.world.patches.hidden;
+        for (pose, hide) in out.iter_mut().zip(hidden) {
+            *pose = [0., 0., 0., 1., 0., 0., 0., if *hide { -1. } else { 1. }];
+        }
+        hidden.len().min(out.len())
     }
     pub(crate) fn flag_model(&self) -> &Shape {
         &self.flags.model
@@ -825,5 +843,71 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
     mode.choose_weapon(&mut c)?;
     assert_eq!(c.range.equipment(0), (Weapon::Disc, Some(left)));
     assert!(c.range.roster().next().unwrap().death.is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_repair_patch() -> Result<(), String> {
+    let (inv, settings) =
+        Inventory::load_game(std::path::Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let (terrain, _, mut mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
+    assert_eq!(terrain.pickups.len(), 12);
+    let p = mode.game.world.positions[&patches::FIRST];
+    let mut c = Combat::new(Default::default(), settings);
+    let world = crate::collision::World::empty();
+    c.range.join_bot(
+        c.settings.damage.profiles[0],
+        p - V(8., 0., 0.),
+        0.,
+        mode.game.world.bot_team,
+    );
+    mode.equip_bot(&mut c)?;
+    let actor = c.range.roster().next().unwrap();
+    let g = &mut mode.game;
+    g.world.positions.insert(PLAYER, p);
+    g.world.positions.insert(BOT_BODY, actor.center);
+    mode.patches.step(g, &mut c, actor, &world, true)?;
+    assert!(!g.world.patches.hidden[0]);
+    c.status.health *= 0.5;
+    let damaged = c.status.health;
+    mode.patches.step(g, &mut c, actor, &world, true)?;
+    assert!(g.world.patches.hidden[0]);
+    assert_eq!(g.world.patches.sound, Some(PLAYER));
+    let time = g
+        .fields
+        .global_value("$ItemRespawnTime")
+        .unwrap()
+        .number()? as u32;
+    g.advance(time - 1)?;
+    assert!(g.world.patches.hidden[0]);
+    g.advance(1)?;
+    assert!(!g.world.patches.hidden[0]);
+    c.tick(
+        crate::movement::DT,
+        &world,
+        p,
+        &mut V::default(),
+        V(0., 1., 0.),
+    );
+    assert!(c.status.health > damaged);
+    g.world.positions.insert(PLAYER, p + V(200., 0., 0.));
+    g.world.damage[1] = 0.55;
+    g.fields.put(BOT_BODY, "inv[RepairKit]", Num(0.));
+    g.world.hidden_ms = Some(60000.);
+    g.decide()?;
+    assert_eq!(g.world.destination, Some(p));
+    assert_eq!(
+        g.world
+            .active_task
+            .map(|id| g.world.tasks[(id - 101) as usize].as_str()),
+        Some("aipickupitemtask")
+    );
+    g.world.positions.insert(BOT_BODY, p);
+    c.range.bullet(&c.settings.damage, 0);
+    let before = c.range.damage_fraction(0);
+    mode.patches.step(g, &mut c, actor, &world, true)?;
+    assert_eq!(g.world.patches.sound, Some(BOT_BODY));
+    assert!(c.range.damage_fraction(0) < before);
     Ok(())
 }

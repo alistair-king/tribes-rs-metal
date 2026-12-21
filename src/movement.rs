@@ -558,6 +558,15 @@ impl Simulation {
             }
         }
         if let Some(flag) = &terrain.flag {
+            for patch in &terrain.pickups {
+                crate::shape::deploy::Track::stationary(next)?;
+                let start = mesh.vertices.len();
+                inv.append_shapes(mesh, [patch])?;
+                for v in &mut mesh.vertices[start..] {
+                    v[7] = (next + 2) as f32;
+                }
+                next += 1;
+            }
             // The existing articulated mesh buffer also handles a rigid item.
             crate::shape::deploy::Track::stationary(next)?;
             let start = mesh.vertices.len();
@@ -631,6 +640,7 @@ impl Simulation {
             }
         }
         if let Some(mode) = &self.hunters {
+            count += mode.patch_poses(&mut out[count..]);
             count += mode.flag_poses(&mut out[count..], &self.combat, view);
         }
         if let Some(live) = &self.tr2 {

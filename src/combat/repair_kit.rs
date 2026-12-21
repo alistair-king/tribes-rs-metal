@@ -99,6 +99,12 @@ impl Combat {
         }
         Ok(())
     }
+    pub(crate) fn queue_patch(&mut self, amount: f32) {
+        if amount > 0. && self.status.health > 0. {
+            self.pending_repair = (self.pending_repair + amount)
+                .min((self.settings.tuning.armour.health - self.status.health).max(0.));
+        }
+    }
     pub(super) fn advance_kit(&mut self, dt: f32) {
         if self.pending_repair <= 0. || self.status.health <= 0. {
             return;
