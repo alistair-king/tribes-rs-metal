@@ -2478,3 +2478,13 @@ AIHuntersTask chooses whether to return. The steering layer can now search for h
 The Dust to Dust installer test also starts a fresh round with four flags on a bot equipped through the usual spawn path, on the valley floor eight metres west of the Nexus. The original task chooses a return. The bot detours more than 30 m horizontally, uses over half its energy while jetting, and earns 10 points. Testing exposed that a vertical ray under the centre misses support where the foot capsule rests on the side of a steep slope. The launch check now probes the movement collider. This tests one difficult route, not general route coverage.
 
 Formatting, strict Clippy, Objective-C syntax, 236 portable tests, 143 installer tests, release build and diff checks passed.
+
+### Hunters carrier visuals, feedback and human respawn
+
+playerTouchFlag schedules sendFlagCountMessage and calls playAudio. The server message path runs the same feedback scripts used by CTF. Flag pickup audio uses the supplied AudioProfile and its close 3D description. The notification queue holds 32 notices, and pickups on a single audio channel coalesce. Tests check the pickup wave, single consumption, the flag count text and the Nexus return text and clip. The mode-specific checkTimeLimit override also sends the stock hoard status message.
+
+Nexus::onCollision calls %game.sendFlagCountMessage despite no assignment to %game. Reproduced an unbound receiver halt on a quick return after enabling real schedule handles. A host hook permits an empty result solely for that unresolved call. It does not substitute Game. This is an assumption pending original runtime evidence. Other unbound method calls still fail by default.
+
+The script mount and unmount calls drive two additional render slots via HuntersFlagImage and the animated player or opponent skeleton. The platform test verifies a visible flag near the bot when the script mounts it and removal at the Nexus. Ctrl-K runs through a shared controls module including serverCmdSuicide, Player::scriptKill and ShapeBase::damage. The human test checks the death drop, lockout on early fire, respawn with a disc and retention of the opponent.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 143 installer tests, release build and diff checks passed.

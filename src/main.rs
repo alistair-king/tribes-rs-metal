@@ -226,7 +226,7 @@ unsafe extern "C" fn move_player(
     }
     if out.weapon_key == 27 {
         if let Err(e) = sim.request_ctf_respawn() {
-            eprintln!("CTF respawn request failed {e}");
+            eprintln!("Match respawn request failed {e}");
         }
     }
     if out.weapon_key == 26 {

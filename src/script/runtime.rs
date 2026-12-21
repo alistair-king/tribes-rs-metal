@@ -145,6 +145,12 @@ impl Fields {
 }
 
 pub(crate) trait Native {
+    // Keep unresolved calls diagnostic by default. A host may tolerate
+    // known calls on unassigned locals from the supplied scripts.
+    fn ignore_missing_method(&self, _caller: &str, _local: &str, _method: &str) -> bool {
+        false
+    }
+
     // Instances of one class can share a linked method table. The script
     // still receives the actual object ID, including for field access.
     // Script globals can hold a datablock's name rather than its object ID.
@@ -952,7 +958,13 @@ impl Frame<'_, '_> {
                 }) {
                     // A zero object reference is the empty objective in AIChooseObjective.
                     let receiver = self.read(obj)?;
-                    if matches!(receiver, Val::Num(0.)) {
+                    if matches!(receiver, Val::Num(0.))
+                        || (receiver == Val::Empty
+                            && self
+                                .ctx
+                                .native
+                                .ignore_missing_method(self.name, obj, method))
+                    {
                         return Ok(Val::Empty);
                     }
                     self.method(self.receiver(obj, receiver)?, method, args)

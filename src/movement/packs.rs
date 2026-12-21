@@ -177,6 +177,9 @@ impl Simulation {
             let notice = std::mem::take(&mut self.combat.pack_notice);
             return self.resolve_notice(notice);
         }
+        if let Some(notice) = self.hunters.as_mut().and_then(|mode| mode.take_notice()) {
+            return self.resolve_notice(notice);
+        }
         let notice = std::mem::take(&mut self.pickup_notice);
         self.resolve_notice(notice)
     }

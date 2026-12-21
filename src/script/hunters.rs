@@ -1,7 +1,7 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod flags;
 mod flight;
-pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY;
+pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 2;
 mod live;
 const BLOCKS: [(u32, &str); 4] = [
     (10, "huntersflag1"),
@@ -39,6 +39,7 @@ const DATA: u32 = 9;
 struct World {
     now: f32,
     clock_sent: u64,
+    pickup: Option<u32>,
     nexus_half: V,
     cycle: bool,
     hidden_ms: Option<f32>,
@@ -69,10 +70,16 @@ struct World {
     enemy: Option<u32>,
     selected: String,
     mounted: Option<u32>,
+    carriers: [Option<u32>; 2],
 
     messages: Vec<Vec<Val>>,
 }
 impl Native for World {
+    // Nexus::onCollision cancels the pending event then invokes %game
+    // without assigning it. Do not redirect the call to the named Game.
+    fn ignore_missing_method(&self, caller: &str, local: &str, method: &str) -> bool {
+        (caller, local, method) == ("nexus::oncollision", "%game", "sendflagcountmessage")
+    }
     fn create(
         &mut self,
         class: Val,
@@ -213,6 +220,14 @@ impl Native for World {
                     super::runtime::position_operand(&args[0])?;
                 Empty
             }
+            (Some(GAME), "schedule")
+                if args[1].text()?.eq_ignore_ascii_case("sendFlagCountMessage") =>
+            {
+                return self.timers.schedule(
+                    args[0].number()?,
+                    Action::HunterCount(args[2].number()? as u32),
+                );
+            }
             (Some(FLAGS), "getcount") => Num(self.flags.len() as f32),
             (Some(FLAGS), "add") => {
                 self.flags.push(args[0].number()? as u32);
@@ -322,7 +337,27 @@ impl Native for World {
             (Some(PLAYER), "getstate") if self.dead => Text("Dead".into()),
             (Some(PLAYER | BOT_BODY), "getstate") => Text("Move".into()),
             (Some(PLAYER | BOT_BODY), "getdatablock") => Object(ARMOR),
-            (Some(PLAYER | BOT_BODY), "mountimage" | "unmountimage" | "playaudio") => Empty,
+            (Some(body @ (PLAYER | BOT_BODY)), "playaudio")
+                if args[1]
+                    .text()?
+                    .eq_ignore_ascii_case("HuntersFlagPickupSound") =>
+            {
+                self.pickup = Some(body);
+                Empty
+            }
+            (Some(body @ (PLAYER | BOT_BODY)), "mountimage")
+                if args[0].text()?.eq_ignore_ascii_case("HuntersFlagImage") =>
+            {
+                self.carriers[usize::from(body == BOT_BODY)] = Some(args[1].number()? as u32);
+                Empty
+            }
+            (Some(body @ (PLAYER | BOT_BODY)), "unmountimage") => {
+                let slot = &mut self.carriers[usize::from(body == BOT_BODY)];
+                if *slot == Some(args[0].number()? as u32) {
+                    *slot = None;
+                }
+                Empty
+            }
             (Some(GROUP), "getcount") => Num(2.),
             (Some(GROUP), "getobject") => Object(if args[0].number()? < 1. { CLIENT } else { BOT }),
             (Some(id @ FIRST_ITEM..), "delete") => {
@@ -387,10 +422,19 @@ impl Match {
         defs.selected_callbacks(&controls, &super::controls::weapon::SLOTS)?;
         defs.selected_callbacks(
             &controls,
-            &["cycleWeaponAxis", "useTargetingLaser", "throwFlag"],
+            &[
+                "cycleWeaponAxis",
+                "useTargetingLaser",
+                "throwFlag",
+                "suicide",
+            ],
         )?;
         for (file, names) in [
-            ("scripts/server.cs", &["EndCountdown"][..]),
+            ("scripts/staticshape.cs", &["ShapeBase::damage"][..]),
+            (
+                "scripts/server.cs",
+                &["EndCountdown", "serverCmdSuicide"][..],
+            ),
             (
                 "scripts/huntersgame.cs",
                 &[
@@ -418,6 +462,8 @@ impl Match {
                     "HuntersGame::recalcScore",
                     "HuntersGame::hoardModeActive",
                     "HuntersGame::checkScoreLimit",
+                    "HuntersGame::checkTimeLimit",
+                    "HuntersGame::sendFlagCountMessage",
                     "HuntersGame::timeLimitReached",
                     "HuntersGame::gameOver",
                 ][..],
@@ -477,7 +523,10 @@ impl Match {
                 ][..],
             ),
             ("scripts/item.cs", &["HuntersFlag::onCollision"][..]),
-            ("scripts/player.cs", &["Player::maxInventory"][..]),
+            (
+                "scripts/player.cs",
+                &["Player::maxInventory", "Player::scriptKill"][..],
+            ),
             (
                 "scripts/ai.cs",
                 &[
@@ -550,6 +599,7 @@ impl Match {
         };
         let stock = Definitions::load(&inv.resources)?;
         for key in [
+            "$flagslot",
             "$damagetype::suicide",
             "$damagetype::ground",
             "$host::playerrespawntimeout",
@@ -598,6 +648,9 @@ impl Match {
             (CLIENT, PLAYER, V(40., 0., 0.)),
             (BOT, BOT_BODY, V(0., 0., 0.)),
         ] {
+            let name = if client == BOT { "Bot" } else { "Player" };
+            m.fields.put(client, "name", Text(name.into()));
+            m.fields.put(client, "nameBase", Text(name.into()));
             m.world.positions.insert(body, pos);
             m.fields.put(body, "position", Vector(pos));
             m.run(
@@ -738,9 +791,13 @@ impl Match {
             for action in pending {
                 match action {
                     Action::MatchClock => {
-                        self.run("DefaultGame::checkTimeLimit", &[Object(GAME), Empty])?
+                        self.run("HuntersGame::checkTimeLimit", &[Object(GAME)])?
                     }
                     Action::MatchWarning(ms) => self.run("notifyMatchEnd", &[Num(ms as f32)])?,
+                    Action::HunterCount(client) => self.run(
+                        "HuntersGame::sendFlagCountMessage",
+                        &[Object(GAME), Object(client)],
+                    )?,
                     Action::HunterRespawn(client) => self.run(
                         "DefaultGame::clearWaitRespawn",
                         &[Object(GAME), Object(client)],
@@ -927,6 +984,11 @@ fn hunters_round() -> Result<(), String> {
         },
     )?;
     timed.advance(20000)?;
+    assert!(timed
+        .world
+        .messages
+        .iter()
+        .any(|p| matches!(p.first(),Some(Text(key)) if key=="MsgHuntHoardStatus")));
     assert!(!timed.world.cycle);
     timed.advance(10000)?;
     assert!(!timed.world.cycle);

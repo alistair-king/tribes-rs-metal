@@ -1,6 +1,6 @@
 //! Mission and player bindings for individual Hunters.
 use super::*;
-use crate::script::controls::weapon::WeaponKeys;
+use crate::script::controls::{respawn::RespawnCommand, weapon::WeaponKeys};
 use crate::script::ctf::nav::{Graph, Route};
 use crate::{
     combat::{Combat, Weapon},
@@ -14,12 +14,18 @@ struct Initial {
     fields: Fields,
     hud: Hud,
 }
+use crate::settings::{equipment::Notice, StateSound};
 pub struct Live {
+    pickup: StateSound,
+    clip: Vec<u8>,
+    notices: std::collections::VecDeque<Notice>,
     initial: Box<Initial>,
     game: Match,
     hud: Hud,
     flags: flags::Rules,
+    mount: crate::script::mission::FlagMount,
     keys: WeaponKeys,
+    respawn_command: RespawnCommand,
     next_think: f32,
     approach: Option<V>,
     next_plan: f32,
@@ -99,7 +105,15 @@ impl Live {
         let scene = Scene::read(mission)?;
         let mut game = Match::start(inv, &scene)?;
         let pool = crate::script::ctf::spawn::Spawns::hunters(&game.defs, &inv.resources, mission)?;
-        let defs = Definitions::load(&inv.resources)?;
+        let mut defs = Definitions::load(&inv.resources)?;
+        defs.visit("scripts/huntersgame.cs", &inv.resources)?;
+        let pickup = StateSound::read(&defs, "HuntersFlagPickupSound", 0, Weapon::Disc)?;
+        let clip = inv
+            .message_audio
+            .get(&pickup.path[6..])
+            .and_then(|entry| entry.samples())
+            .ok_or("missing flag pickup audio")?
+            .to_vec();
         let ammo = Weapon::ALL.map(|w| match defs.survey.field(w.image(), "ammo") {
             Ok(Value::Text(name) | Value::Symbol(name)) => Some(name.to_lowercase()),
             _ => None,
@@ -152,15 +166,26 @@ impl Live {
         let hud = Hud::hunters(&inv.resources, &game.world.messages)?;
         game.world.messages.clear();
         let keys = WeaponKeys::new(&game.defs)?;
+        let flags = flags::Rules::read(&defs)?;
+        let mount = crate::script::mission::FlagMount::read(
+            &defs,
+            "HuntersFlagImage",
+            flags.model.clone(),
+        )?;
         Ok((
             Self {
+                pickup,
+                clip,
+                notices: Default::default(),
                 initial: Box::new(Initial {
                     world: game.world.clone(),
                     fields: game.fields.clone(),
                     hud: hud.clone(),
                 }),
+                respawn_command: RespawnCommand::new(&game.defs)?,
                 game,
-                flags: flags::Rules::read(&defs)?,
+                flags,
+                mount,
                 hud,
                 next_think: 0.,
                 approach: None,
@@ -258,6 +283,9 @@ impl Live {
         self.route = Route::default();
         self.flags.touching = [false; 2];
     }
+    pub(crate) fn request_respawn(&self, c: &mut Combat, pos: V) -> Result<(), String> {
+        self.respawn_command.run(&self.game.fields, c, pos)
+    }
     pub(crate) fn respawn(&mut self) -> Result<(V, f32), String> {
         let spawn = self.local_spawn()?;
         self.game.revive(CLIENT, PLAYER)?;
@@ -274,6 +302,7 @@ impl Live {
         let ms = (crate::movement::DT * 1000.).round() as u32;
         g.advance(ms)?;
         if g.world.cycle {
+            collect(&mut self.notices, c, &mut g.world)?;
             return Ok(());
         }
         self.hud.advance(ms);
@@ -306,7 +335,7 @@ impl Live {
             g.world.messages.iter().map(Vec::as_slice),
             g.world.timers.now_ms().saturating_sub(g.world.clock_sent),
         )?;
-        g.world.messages.clear();
+        collect(&mut self.notices, c, &mut g.world)?;
         if actor.death.is_some() {
             if g.number(BOT, "waitRespawn")? == 0. {
                 g.revive(BOT, BOT_BODY)?;
@@ -375,6 +404,16 @@ impl Live {
         c.range.follow_goals(|_| goal);
         Ok(())
     }
+    pub(crate) fn take_notice(&mut self) -> Option<Notice> {
+        self.notices.pop_front()
+    }
+    pub(crate) fn pickup_sound(&mut self, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
+        let w = &mut self.game.world;
+        let body = w.pickup.take()?;
+        let offset = w.positions[&body] - eye;
+        let gain = self.pickup.gain(offset.length());
+        (gain > 0.).then_some((&self.clip, [gain, crate::combat::stereo_pan(offset, right)]))
+    }
     pub(crate) fn panel(&self) -> ([u32; 4], &[u8]) {
         (self.hud.rect, &self.hud.pixels)
     }
@@ -390,16 +429,35 @@ impl Live {
     pub(crate) fn flag_model(&self) -> &Shape {
         &self.flags.model
     }
-    pub(crate) fn flag_poses(&self, out: &mut [[f32; 8]]) -> usize {
+    pub(crate) fn flag_poses(
+        &self,
+        out: &mut [[f32; 8]],
+        c: &Combat,
+        view: &crate::movement::ChaseView,
+    ) -> usize {
         let w = &self.game.world;
-        let count = out.len().min(flags::DISPLAY);
+        let count = out.len().min(FLAG_SLOTS);
         for (index, pose) in out[..count].iter_mut().enumerate() {
-            *pose = if let Some(id) = w.flags.get(index) {
+            let hidden = [0., 0., 0., 1., 0., 0., 0., -1.];
+            *pose = if index >= flags::DISPLAY {
+                match index - flags::DISPLAY {
+                    0 if w.carriers[0].is_some() => c
+                        .range
+                        .rigs
+                        .as_ref()
+                        .and_then(|rigs| self.mount.pose(&rigs[c.player_profile], view))
+                        .unwrap_or(hidden),
+                    1 if w.carriers[1].is_some() => {
+                        c.range.flag_pose(0, &self.mount).unwrap_or(hidden)
+                    }
+                    _ => hidden,
+                }
+            } else if let Some(id) = w.flags.get(index) {
                 let [a, b, c, d] = w.drops[id].rotation;
                 let V(x, y, z) = w.positions[id];
                 [a, b, c, d, x, y, z, 1.]
             } else {
-                [0., 0., 0., 1., 0., 0., 0., -1.]
+                hidden
             };
         }
         count
@@ -544,5 +602,27 @@ fn desktop_map(
         fired || start[..3] != end[..3],
         "{name}: no patrol or attack"
     );
+    Ok(())
+}
+
+fn collect(
+    queue: &mut std::collections::VecDeque<Notice>,
+    c: &Combat,
+    world: &mut World,
+) -> Result<(), String> {
+    for mut packet in world.messages.drain(..) {
+        if let Some(ui) = &c.settings.equipment {
+            if matches!(packet.get(1),Some(Text(line)) if !line.is_empty()) {
+                packet.insert(0, Object(CLIENT));
+                let notice = ui.client_notice(&[packet])?;
+                if notice != Notice::default() {
+                    if queue.len() >= 32 {
+                        queue.pop_front();
+                    }
+                    queue.push_back(notice);
+                }
+            }
+        }
+    }
     Ok(())
 }

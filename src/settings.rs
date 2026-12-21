@@ -936,6 +936,7 @@ impl StateSound {
         let profile = Data(defs, name);
         let path = format!("audio/{}", profile.text("filename")?.to_ascii_lowercase());
         if (!path.starts_with("audio/fx/weapons/")
+            && !path.starts_with("audio/fx/misc/")
             && !path.starts_with("audio/fx/explosions/")
             && !path.starts_with("audio/fx/packs/")
             && !path.starts_with("audio/fx/vehicles/mpb_")

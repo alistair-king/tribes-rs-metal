@@ -2,7 +2,7 @@ use super::*;
 mod loot;
 pub(super) mod markers;
 mod pulse;
-mod respawn;
+use crate::script::controls::respawn;
 mod select;
 use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
@@ -322,6 +322,9 @@ impl Live {
     }
     pub(crate) fn power_startup(&self) -> &[crate::station::PowerStartup] {
         &self.initial.0.power
+    }
+    pub(crate) fn request_respawn(&self, c: &mut Combat, pos: V) -> Result<(), String> {
+        self.scripts.respawn_command.run(&self.fields, c, pos)
     }
     pub fn voice(&mut self, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
         self.scripts.chat.take(&mut self.host, eye, right)

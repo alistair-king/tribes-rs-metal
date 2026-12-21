@@ -1,13 +1,19 @@
 //! Stage the client request and server-side scriptKill call, then submit
 //! the resulting sourceless hit to the normal armour damage callback.
 use super::*;
+use crate::{collision::V, combat::Combat};
+use Val::*;
+// IDs are local to the isolated command scope.
+const PLAYER: u32 = 5;
+const CLIENT: u32 = 6;
+const ARMOUR: u32 = 7;
 
-pub(super) struct RespawnCommand {
+pub(in crate::script) struct RespawnCommand {
     key: Program,
     server: Program,
 }
 impl RespawnCommand {
-    pub(super) fn new(defs: &Definitions) -> Result<Self, String> {
+    pub(in crate::script) fn new(defs: &Definitions) -> Result<Self, String> {
         Ok(Self {
             key: Program::load(defs, "suicide")?,
             server: Program::scene(defs, "serverCmdSuicide", &[], &[(PLAYER, "Player")])?,
@@ -45,15 +51,19 @@ impl Native for Request {
         Ok(Empty)
     }
 }
-impl Live {
-    pub(crate) fn request_respawn(&self, c: &mut Combat, pos: V) -> Result<(), String> {
-        let scripts = &self.scripts.respawn_command;
+impl RespawnCommand {
+    pub(in crate::script) fn run(
+        &self,
+        source: &Fields,
+        c: &mut Combat,
+        pos: V,
+    ) -> Result<(), String> {
         let mut host = Request {
             pos,
             ..Default::default()
         };
         let mut fields = Fields::default();
-        scripts.key.run(&mut host, &mut fields, &[Num(1.)])?;
+        self.key.run(&mut host, &mut fields, &[Num(1.)])?;
         if !host.sent {
             return Ok(());
         }
@@ -68,11 +78,9 @@ impl Live {
         );
         fields.put(PLAYER, "client", Object(CLIENT));
         for key in ["$MatchStarted", "$DamageType::Suicide"] {
-            fields.global(key, self.fields.global_value(key).cloned().unwrap_or(Empty));
+            fields.global(key, source.global_value(key).cloned().unwrap_or(Empty));
         }
-        scripts
-            .server
-            .run(&mut host, &mut fields, &[Object(CLIENT)])?;
+        self.server.run(&mut host, &mut fields, &[Object(CLIENT)])?;
         if let Some(value) = host.invincible {
             c.match_state.invincible = value;
         }

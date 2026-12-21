@@ -630,7 +630,7 @@ impl Simulation {
             }
         }
         if let Some(mode) = &self.hunters {
-            count += mode.flag_poses(&mut out[count..]);
+            count += mode.flag_poses(&mut out[count..], &self.combat, view);
         }
         if let Some(live) = &self.tr2 {
             if let Some(key) = out.get_mut(count) {
@@ -1025,6 +1025,9 @@ impl Simulation {
         )
     }
     pub fn request_ctf_respawn(&mut self) -> Result<(), String> {
+        if let Some(mode) = &self.hunters {
+            return mode.request_respawn(&mut self.combat, self.pos);
+        }
         if self.direct_ctf {
             self.ctf
                 .as_ref()
@@ -1121,6 +1124,9 @@ impl Simulation {
     }
     pub fn ctf_voice(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> Option<(&[u8], [f32; 2])> {
         let right = self.listener_right(yaw);
+        if let Some(mode) = &mut self.hunters {
+            return mode.pickup_sound(V(x, y, z), right);
+        }
         self.ctf.as_mut()?.voice(V(x, y, z), right)
     }
     pub fn vehicle_audio(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> ([u32; 4], [[f32; 2]; 4]) {
@@ -2943,13 +2949,19 @@ mod tests {
         let mut sim = Simulation::new(&t, &mesh, settings);
         sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
         sim.set_mission_water(&sky);
+        sim.set_target_armour(&inv.armour(sim.settings()).unwrap());
         sim.start_hunters(mode).unwrap();
+        let bot_mount = |s: &Simulation| {
+            let mut poses = [[0.; 8]; 120];
+            let count = s.deployment_pose(&mut poses);
+            poses[count - 1]
+        };
         let initial_clock = sim.clock_panel().unwrap().1.to_vec();
         let counters = |s: &Simulation| s.hunters.as_ref().unwrap().counters();
         let drop_pos = |s: &Simulation| {
             let mut poses = [[0.; 8]; 120];
             let count = s.deployment_pose(&mut poses);
-            let p = poses[count - 32];
+            let p = poses[count - crate::script::hunters::FLAG_SLOTS];
             (p[7] > 0.).then_some(V(p[4], p[5], p[6]))
         };
         let touch = |s: &mut Simulation, p: V| {
@@ -2968,6 +2980,9 @@ mod tests {
         touch(&mut sim, p);
         assert_eq!(counters(&sim), ("1".into(), "1".into()));
         assert!(drop_pos(&sim).is_none());
+        let (clip, mix) = sim.ctf_voice([p.0, p.1, p.2], 0.).unwrap();
+        assert!(clip.starts_with(b"RIFF") && mix[0] > 0.);
+        assert!(sim.ctf_voice([p.0, p.1, p.2], 0.).is_none());
         sim.flag_key(true, 0., 0.).unwrap();
         sim.flag_key(false, 0., 0.).unwrap();
         run(&mut sim, 55, Input::default());
@@ -2980,6 +2995,22 @@ mod tests {
         let nexus = sim.hunters.as_ref().unwrap().nexus();
         touch(&mut sim, nexus);
         assert_eq!(counters(&sim), ("2".into(), "0".into()));
+        let mut lines = vec![];
+        for _ in 0..8 {
+            let (line, clip) = sim.take_hud_notice();
+            if line.contains("returned 1 flag") {
+                assert!(clip.is_some());
+            }
+            lines.push(line);
+        }
+        assert!(
+            lines.iter().any(|s| s.contains("returned 1 flag")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|s| s.contains("now have 1 flag")),
+            "{lines:?}"
+        );
         assert_ne!(initial_clock, sim.clock_panel().unwrap().1);
         sim.hunters.as_mut().unwrap().expire_for_test();
         run(&mut sim, 1, Input::default());
@@ -2998,6 +3029,13 @@ mod tests {
             sim.hunters.as_ref().unwrap().bot_result(),
             (0., 5., Some(nexus))
         );
+        let mount = bot_mount(&sim);
+        assert!(mount[7] > 0.);
+        assert!(
+            (V(mount[4], mount[5], mount[6]) - sim.combat.range.roster().next().unwrap().center)
+                .length()
+                < 3.
+        );
         for _ in 0..24 {
             run(&mut sim, 62, Input::default());
             if sim.hunters.as_ref().unwrap().bot_result().0 > 0. {
@@ -3006,6 +3044,7 @@ mod tests {
         }
         let (score, flags, _) = sim.hunters.as_ref().unwrap().bot_result();
         assert_eq!((score, flags), (10., 1.));
+        assert!(bot_mount(&sim)[7] < 0.);
         sim.hunters
             .as_mut()
             .unwrap()
@@ -3026,6 +3065,28 @@ mod tests {
         assert!(detour && climbing);
         let (score, flags, _) = sim.hunters.as_ref().unwrap().bot_result();
         assert_eq!((score, flags), (10., 1.));
+        sim.request_ctf_respawn().unwrap();
+        run(&mut sim, 1, Input::default());
+        assert_eq!(sim.combat.status.health, 0.);
+        assert!(sim.combat.status.respawn > 9.9);
+        assert!(drop_pos(&sim).is_some());
+        let trigger = Input {
+            fire: true,
+            ..Default::default()
+        };
+        run(&mut sim, 1, trigger);
+        assert_eq!(sim.combat.status.health, 0.);
+        for _ in 0..1400 {
+            if sim.combat.status.respawn <= 0. {
+                break;
+            }
+            run(&mut sim, 1, Input::default());
+        }
+        run(&mut sim, 1, trigger);
+        run(&mut sim, 1, Input::default());
+        assert!(sim.combat.status.health > 0.);
+        assert_eq!(sim.combat.status.weapon, crate::combat::Weapon::Disc);
+        assert_eq!(sim.targets().count, 1);
         assert!(!sim.combat.callback_error);
     }
 

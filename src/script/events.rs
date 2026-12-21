@@ -12,6 +12,7 @@ pub(crate) enum Action {
     Invincible(bool),
     DynamicUpdate,
     HunterRespawn(u32),
+    HunterCount(u32),
     HunterFade(u32),
     HunterDelete(u32),
     HunterYardSale(u32),
