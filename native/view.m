@@ -117,7 +117,7 @@ typedef struct {
     const float *casingVertices;
     size_t casingVertexCount;
     const unsigned char *casingPixels;
-    Tracer tracer[8];
+    Tracer tracer[9];
     const unsigned char *tracerPixels;
     Wave wavesByMedium[3];
     float startEye[3], startYaw;
@@ -206,7 +206,7 @@ typedef struct {
     float spinDuration[2], grenadeLife;
     size_t weaponStarts[13];
     float repairParams[8];
-    Tracer tracer[8];
+    Tracer tracer[9];
     id<MTLBuffer> debrisMesh;
     id<MTLTexture> debrisTiles;
     size_t debrisVertexCount, debrisPieces;

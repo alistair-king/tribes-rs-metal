@@ -5,7 +5,7 @@ use crate::settings::{shield::SHRIKE, Bolt as Spec};
 
 enum Source {
     Vehicle(usize),
-    Sentry(u32, u8),
+    Turret(u32, u8, usize),
 }
 pub(in crate::combat) struct Bolt {
     source: Source,
@@ -33,12 +33,20 @@ fn travel(water: Water, p: V, dir: V, inherited: V, dt: f32, spec: Spec) -> V {
     delta
 }
 impl Combat {
-    pub(crate) fn sentry_sound(&mut self, id: u32, voice: u32, at: V) {
-        self.sentry_sounds.insert(id, (voice, at));
+    pub(crate) fn turret_sound(&mut self, id: u32, voice: u32, at: V) {
+        self.turret_sounds.insert(id, (voice, at));
     }
-    pub(crate) fn sentry_bolt(&mut self, id: u32, team: u8, position: V, direction: V, spec: Spec) {
+    pub(crate) fn turret_bolt(
+        &mut self,
+        id: u32,
+        team: u8,
+        position: V,
+        direction: V,
+        barrel: &crate::settings::turret::Barrel,
+    ) {
+        let spec = barrel.bolt;
         self.bolts.push(Bolt {
-            source: Source::Sentry(id, team),
+            source: Source::Turret(id, team, barrel.slot),
             spec,
             impact: false,
             position,
@@ -51,7 +59,11 @@ impl Combat {
     pub(crate) fn bolt_audio(&self, eye: V, right: V) -> (u32, [f32; 2]) {
         let mut voice = self.settings.shrike.flight;
         let mut mix = [0.; 2];
-        for b in self.bolts.iter().filter(|b| b.life > 0.) {
+        for b in self
+            .bolts
+            .iter()
+            .filter(|b| b.life > 0. && b.spec.flight != 0)
+        {
             let d = b.position - eye;
             let gain = self.settings.sounds[b.spec.flight as usize - 1].gain(d.length());
             if gain > mix[0] {
@@ -97,7 +109,7 @@ impl Combat {
             let delta = travel(self.water, from, b.direction, b.inherited, elapsed, spec);
             let (hit, slot) = match b.source {
                 Source::Vehicle(source) => (self.mounted_sweep(world, from, delta, source), SHRIKE),
-                Source::Sentry(..) => (
+                Source::Turret(_, _, slot) => (
                     self.sweep(
                         world,
                         from,
@@ -105,7 +117,7 @@ impl Combat {
                         None,
                         (self.status.health > 0.).then_some(player),
                     ),
-                    crate::settings::shield::SENTRY,
+                    slot,
                 ),
             };
             if let Some(hit) = hit {
@@ -137,7 +149,7 @@ impl Combat {
                     Hit {
                         slot,
                         owner: match b.source {
-                            Source::Sentry(_, team) => Some(Hit::turret_owner(team)),
+                            Source::Turret(_, team, _) => Some(Hit::turret_owner(team)),
                             Source::Vehicle(_) => None,
                         },
                         point: b.position,
@@ -145,7 +157,7 @@ impl Combat {
                         momentum: b.direction * speed + b.inherited,
                     },
                 );
-                if let Source::Sentry(id, _) = b.source {
+                if let Source::Turret(id, _, _) = b.source {
                     if (hit.player || hit.target.is_some()) && remaining(self) < before {
                         self.turret_hits.push((
                             id,
@@ -158,9 +170,13 @@ impl Combat {
                 b.position = from + delta;
                 b.life -= dt;
             }
-            b.segment
-                .advance(from, b.position, self.settings.shrike_tracer.length);
-            b.segment.0[7] = if slot == SHRIKE { 6. } else { 7. };
+            let (style, length) = match slot {
+                SHRIKE => (6., self.settings.shrike_tracer.length),
+                crate::settings::shield::AA => (8., self.settings.aa_tracer.length),
+                _ => (7., self.settings.sentry_flare.width),
+            };
+            b.segment.advance(from, b.position, length);
+            b.segment.0[7] = style;
             true
         });
         self.bolts = bolts;

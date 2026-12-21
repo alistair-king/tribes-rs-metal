@@ -227,6 +227,7 @@ impl<'a> Frame<'a> {
             LAVA => profile.lava,
             crate::settings::shield::SHRIKE => profile.shrike,
             crate::settings::shield::SENTRY => profile.sentry,
+            crate::settings::shield::AA => profile.aa,
             EXPLOSION => Some(profile.explosion),
             slot => Some(profile.scale[slot]),
         };
@@ -456,7 +457,8 @@ mod tests {
             damage.armour = Scripts::load(
                 &defs,
                 [
-                    0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., id, 16., 17.,
+                    0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., id, 17.,
+                    18.,
                 ],
             )
             .unwrap();

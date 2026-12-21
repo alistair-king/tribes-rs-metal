@@ -1338,6 +1338,7 @@ impl Simulation {
         self.jump_down = false;
         self.pending_jump = false;
         self.jetting = false;
+        self.combat.tracking.reset_local_heat();
         self.jet_time = 0.;
         self.jet_release = 0.;
         self.exhausted = false;
@@ -1590,6 +1591,15 @@ impl Simulation {
     }
     fn ctf_tick(&mut self) {
         let Some(live) = &mut self.ctf else { return };
+        let suit = self.combat.settings.damage.profiles[self.combat.player_profile];
+        self.combat.tracking.local_jets(
+            if self.jetting {
+                suit.heat_up
+            } else {
+                -suit.heat_down
+            },
+            DT,
+        );
         live.update_power(&self.stations);
         if self.combat.range.roster().len() > 0 {
             live.update_stations(&self.stations, &self.combat);
@@ -1605,7 +1615,7 @@ impl Simulation {
                 (DT * 1000.).round() as u32,
             )
             .and_then(|notice| {
-                live.fire_sentries(&mut self.combat, &self.world, DT)?;
+                live.fire_turrets(&mut self.combat, &self.world, DT)?;
                 if self.combat.range.objectives() {
                     live.pickups(
                         &self.combat,

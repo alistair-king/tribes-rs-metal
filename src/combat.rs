@@ -40,7 +40,10 @@ impl Hit {
         crate::targets::LIMIT + usize::from(team)
     }
     pub(crate) fn turret_team(self) -> Option<u8> {
-        if self.slot != crate::settings::shield::SENTRY {
+        if !matches!(
+            self.slot,
+            crate::settings::shield::SENTRY | crate::settings::shield::AA
+        ) {
             return None;
         }
         self.owner?
@@ -411,7 +414,7 @@ pub(crate) struct Combat {
     pub tracers: [TracerSegment; 32],
     pub pilot_seat: Option<(usize, u32)>,
     pub(crate) turret_hits: Vec<(u32, Option<usize>, f32)>,
-    sentry_sounds: std::collections::BTreeMap<u32, (u32, V)>,
+    turret_sounds: std::collections::BTreeMap<u32, (u32, V)>,
     bolts: Vec<vehicles::Bolt>,
     pub bolt_hits: [crate::trail::Smoke; 2],
     pub beam: rifle::Beam,
@@ -532,7 +535,7 @@ impl Combat {
             tracers: Default::default(),
             pilot_seat: None,
             turret_hits: Vec::new(),
-            sentry_sounds: Default::default(),
+            turret_sounds: Default::default(),
             bolts: Vec::new(),
             bolt_hits: Default::default(),
             smoke: Default::default(),
@@ -2395,6 +2398,7 @@ mod tests {
                     crate::settings::shield::LAVA => p.lava.unwrap_or(1.),
                     crate::settings::shield::SHRIKE => p.shrike.unwrap_or(1.),
                     crate::settings::shield::SENTRY => p.sentry.unwrap_or(1.),
+                    crate::settings::shield::AA => p.aa.unwrap_or(1.),
                     _ => p.scale[source],
                 };
                 // A lethal satchel hit removes the previous case's shield pack.

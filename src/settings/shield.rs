@@ -36,7 +36,8 @@ pub(crate) const MINE: usize = EXPLOSION + 1;
 pub(crate) const SATCHEL: usize = MINE + 1;
 pub(crate) const SHRIKE: usize = SATCHEL + 1;
 pub(crate) const SENTRY: usize = SHRIKE + 1;
-pub(crate) const GROUND: usize = SENTRY + 1;
+pub(crate) const AA: usize = SENTRY + 1;
+pub(crate) const GROUND: usize = AA + 1;
 pub(crate) const CRASH: usize = GROUND + 1;
 pub(crate) const LAVA: usize = CRASH + 1;
 

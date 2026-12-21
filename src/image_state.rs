@@ -111,6 +111,12 @@ impl Graph {
         self.fire_slot
             .ok_or_else(|| "image has no firing state".into())
     }
+    pub fn firing_scripts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.nodes
+            .iter()
+            .filter(|n| n.event == FIRE)
+            .filter_map(|n| n.script)
+    }
     pub fn scripts(&self) -> impl Iterator<Item = usize> + '_ {
         self.nodes.iter().filter_map(|n| n.script)
     }
@@ -251,12 +257,15 @@ impl Graph {
             };
             let event = if flag("fire", false)? {
                 random_flash = flag("sequencerandomflash", false)?;
-                if fire.replace(idx).is_some()
+                // A scripted image can fire several times per trigger cycle.
+                // Single-shot consumers still require a unique fire slot.
+                if (!scripted && fire.is_some())
                     || (!scripted && duration == 0.)
                     || !matches!(field("script", i), Some(Value::Text(_)))
                 {
                     return Err(err("fire"));
                 }
+                fire.get_or_insert(idx);
                 FIRE
             } else if mode == Mode::Seeker && script.is_some() {
                 // WetFire has an entry callback but no stateFire flag.
@@ -743,6 +752,37 @@ mod tests {
             assert_eq!(c.node, usize::from(down));
         }
         assert_eq!(calls, [1, 2, 1, 2]);
+    }
+
+    #[test]
+    fn paired_scripted_fire_survives_trigger_release() {
+        let mut survey = crate::script::Survey::default();
+        survey
+            .add(
+                "pair",
+                br#"datablock TurretImageData(Pair){
+            stateName[0]="Ready";stateTransitionOnTriggerDown[0]="First";
+            stateName[1]="First";stateFire[1]=true;stateScript[1]="onFire";
+            stateTimeoutValue[1]=0.2;stateTransitionOnTimeout[1]="Second";
+            stateName[4]="Second";stateFire[4]=true;stateScript[4]="onFire";
+            stateTimeoutValue[4]=0.2;stateTransitionOnTimeout[4]="Ready";
+        };"#,
+            )
+            .unwrap();
+        assert!(Graph::read(&survey, "Pair", |_, _| Ok(0)).is_err());
+        let graph = Graph::scripted(&survey, "Pair").unwrap();
+        assert_eq!(graph.firing_scripts().collect::<Vec<_>>(), [1, 4]);
+        let mut cursor = graph.start(false);
+        let mut calls = vec![];
+        for (dt, down) in [(0., true), (0.19, false), (0.01, false), (0.2, false)] {
+            graph
+                .advance_scripted(&mut cursor, dt, true, true, down, |slot| {
+                    calls.push(slot);
+                    Ok((true, down))
+                })
+                .unwrap();
+        }
+        assert_eq!(calls, [1, 4]);
     }
 
     #[test]

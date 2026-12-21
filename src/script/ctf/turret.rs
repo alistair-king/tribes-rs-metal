@@ -5,6 +5,8 @@ use crate::{script::Value, Shape};
 #[derive(Clone)]
 pub(super) struct Mount {
     gun: Option<Gun>,
+    capacity: f32,
+    recharge: f32,
     pub block: String,
     pub barrel: String,
     base: Shape,
@@ -48,6 +50,8 @@ impl Mount {
         let vector = |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
         Ok(Self {
             gun: None,
+            capacity: 0.,
+            recharge: 0.,
             activate_ms: 0,
             delay_ms: 0,
             think_ms: 0,
@@ -124,14 +128,16 @@ pub(super) fn init(defs: &Definitions, h: &mut Host, f: &mut Fields) -> Result<(
         mount.activate_ms = ms("activationMS")?;
         mount.delay_ms = ms("deactivateDelayMS")?;
         mount.think_ms = ms("thinkTimeMS")?;
-        let angle = |block: &str, key| match defs.survey.field(block, key)? {
+        let number = |block: &str, key| match defs.survey.field(block, key)? {
             Value::Number(n) if n.is_finite() => Ok(*n as f32),
             _ => Err(format!("invalid {block}.{key}")),
         };
-        mount.min = angle(&mount.block, "thetaMin")?;
-        mount.max = angle(&mount.block, "thetaMax")?;
-        mount.turn = angle(&mount.barrel, "degPerSecPhi")?;
-        mount.elevate = angle(&mount.barrel, "degPerSecTheta")?;
+        mount.capacity = number(&mount.block, "maxEnergy")?;
+        mount.recharge = number(&mount.block, "rechargeRate")?;
+        mount.min = number(&mount.block, "thetaMin")?;
+        mount.max = number(&mount.block, "thetaMax")?;
+        mount.turn = number(&mount.barrel, "degPerSecPhi")?;
+        mount.elevate = number(&mount.barrel, "degPerSecTheta")?;
         if !(0. ..=180.).contains(&mount.min)
             || !(mount.min..=180.).contains(&mount.max)
             || mount.turn <= 0.
@@ -291,32 +297,38 @@ pub(super) fn models(
 struct Gun {
     energy: f32,
     cursor: crate::image_state::Cursor,
+    candidate: Option<u32>,
+    lock: f32,
 }
 
-pub(super) fn fire_sentries(
+pub(super) fn fire_turrets(
     h: &mut Host,
     c: &mut crate::combat::Combat,
     world: &crate::collision::World,
     dt: f32,
 ) -> Result<(), String> {
-    let Some(spec) = c.settings.sentry.clone() else {
-        return Ok(());
-    };
-
     let player = (!h.dead).then_some((h.center, c.player_size() * 0.5));
     for (&id, t) in &mut h.turrets {
-        if !spec.graph.name.eq_ignore_ascii_case(&t.barrel) {
+        let Some(spec) = c
+            .settings
+            .turret_images
+            .iter()
+            .find(|b| b.graph.name.eq_ignore_ascii_case(&t.barrel))
+            .cloned()
+        else {
             continue;
-        }
+        };
         let gun = t.gun.get_or_insert_with(|| Gun {
-            energy: spec.capacity,
+            energy: t.capacity,
+            candidate: None,
+            lock: 0.,
             cursor: spec.graph.start(false),
         });
         if t.powered {
-            gun.energy = (gun.energy + dt * spec.recharge / crate::movement::ENERGY_INTERVAL)
-                .min(spec.capacity);
+            gun.energy =
+                (gun.energy + dt * t.recharge / crate::movement::ENERGY_INTERVAL).min(t.capacity);
         }
-        let down = t.powered
+        let mut down = t.powered
             && t.extension == t.activate_ms
             && t.target.is_some_and(|who| {
                 // Fire only when the animated muzzle line reaches the selected body.
@@ -328,7 +340,19 @@ pub(super) fn fire_sentries(
                 } else {
                     return false;
                 };
-                let ray = t.forward * (center - t.muzzle).length();
+                let delta = center - t.muzzle;
+                if let Some(seek) = &spec.seek {
+                    let heat = c
+                        .tracking
+                        .target_heat((who != PLAYER).then(|| (who - BODY) as usize));
+                    if heat < seek.min_heat
+                        || delta.length() > seek.radius
+                        || t.forward.dot(delta) < seek.cosine * delta.length()
+                    {
+                        return false;
+                    }
+                }
+                let ray = t.forward * delta.length();
                 c.sweep(world, t.muzzle, ray, None, player)
                     .is_some_and(|hit| {
                         if who == PLAYER {
@@ -338,32 +362,40 @@ pub(super) fn fire_sentries(
                         }
                     })
             });
-        let events = spec.graph.advance(
-            &mut gun.cursor,
-            dt,
-            spec.fire.available(0, gun.energy),
-            down,
-            false,
-        );
+        if let Some(seek) = &spec.seek {
+            let candidate = t.target.filter(|_| down);
+            if gun.candidate != candidate {
+                gun.lock = 0.;
+                gun.candidate = candidate;
+            }
+            if down {
+                gun.lock += dt;
+            }
+            down &= gun.lock >= seek.seconds;
+        }
+        let ammo = spec.fire.values().all(|fire| fire.available(0, gun.energy));
+        spec.graph
+            .advance_scripted(&mut gun.cursor, dt, ammo, t.powered, down, |slot| {
+                if let Some(fire) = spec.fire.get(&slot).filter(|_| t.powered) {
+                    if let Some(shot) = fire.invoke(crate::fire::Input {
+                        origin: t.muzzle,
+                        aim: t.forward,
+                        ammo: 0,
+                        seed: id,
+                        time_ms: h.timers.now_ms() as u32,
+                        previous: false,
+                        cloaked: false,
+                        energy: gun.energy,
+                    })? {
+                        gun.energy = shot.energy;
+                        c.turret_bolt(id, t.team as u8, shot.origin, shot.direction, &spec);
+                    }
+                }
+                Ok((t.powered, down))
+            })?;
         let voice = std::mem::take(&mut gun.cursor.pending_sound);
         if voice != 0 {
-            c.sentry_sound(id, voice, t.muzzle);
-        }
-        if events & crate::combat::FIRE == 0 {
-            continue;
-        }
-        if let Some(shot) = spec.fire.invoke(crate::fire::Input {
-            origin: t.muzzle,
-            aim: t.forward,
-            ammo: 0,
-            seed: id,
-            time_ms: h.timers.now_ms() as u32,
-            previous: false,
-            cloaked: false,
-            energy: gun.energy,
-        })? {
-            gun.energy = shot.energy;
-            c.sentry_bolt(id, t.team as u8, shot.origin, shot.direction, spec.bolt);
+            c.turret_sound(id, voice, t.muzzle);
         }
     }
     Ok(())

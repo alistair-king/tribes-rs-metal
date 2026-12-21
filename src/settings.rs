@@ -181,6 +181,7 @@ fn damage_profile(
         lava: optional_scale(kinds[LAVA])?,
         shrike: optional_scale(kinds[SHRIKE])?,
         sentry: optional_scale(kinds[shield::SENTRY])?,
+        aa: optional_scale(kinds[shield::AA])?,
         explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
         scale,
     })
@@ -205,8 +206,8 @@ pub(crate) mod energy;
 mod favourites;
 pub(crate) mod ground;
 pub(crate) mod jet;
-pub(crate) mod sentry;
 pub(crate) mod shield;
+pub(crate) mod turret;
 #[derive(Debug)]
 pub(crate) struct HandGrenade {
     pub standard: ThrownItem,
@@ -1067,7 +1068,8 @@ pub struct Settings {
     pub tracer: Tracer,
     pub shrike_tracer: Tracer,
     pub sentry_flare: Tracer,
-    pub(crate) sentry: Option<std::sync::Arc<sentry::Sentry>>,
+    pub(crate) turret_images: Vec<std::sync::Arc<turret::Barrel>>,
+    pub aa_tracer: Tracer,
     pub(crate) shrike: Bolt,
     pub(crate) shrike_burst: Option<std::sync::Arc<Burst>>,
     pub bolt_tracer: Tracer,
@@ -2142,7 +2144,9 @@ impl Settings {
         ];
         let bullet = Data(defs, chain.symbol("projectile")?);
         let scout = Data(defs, Data(defs, "ScoutChaingunImage").symbol("projectile")?);
-        let sentry = Data(defs, Data(defs, sentry::IMAGE).symbol("projectile")?);
+        let sentry = Data(defs, Data(defs, turret::SENTRY).symbol("projectile")?);
+        let aa = Data(defs, Data(defs, turret::AA).symbol("projectile")?);
+        let aa_id = aa.number("directDamageType", 0., 65535.)?;
         let sentry_id = sentry.number("directDamageType", 0., 65535.)?;
         let scout_id = scout.number("directDamageType", 0., 65535.)?;
         let types = [
@@ -2189,6 +2193,7 @@ impl Settings {
             *satchel_id,
             scout_id,
             sentry_id,
+            aa_id,
         ];
         let kinds = [
             types[0],
@@ -2206,6 +2211,7 @@ impl Settings {
             *satchel_id,
             scout_id,
             sentry_id,
+            aa_id,
             *ground_id,
             *crash_id,
             *lava_id,
@@ -2408,11 +2414,22 @@ impl Settings {
                 gravity,
                 None,
             )?)),
-            sentry: Some(std::sync::Arc::new(sentry::Sentry::read(
-                defs,
-                inv,
-                &mut sounds,
-            )?)),
+            aa_tracer: {
+                // The original AA and Shrike rounds share the same two layers.
+                for key in ["tracerTex[0]", "tracerTex[1]"] {
+                    if !aa.text(key)?.eq_ignore_ascii_case(scout.text(key)?) {
+                        return Err("AA tracer requires separate texture layers".into());
+                    }
+                }
+                Tracer::read(&aa)?
+            },
+            turret_images: [(turret::SENTRY, shield::SENTRY), (turret::AA, shield::AA)]
+                .into_iter()
+                .map(|(name, slot)| {
+                    turret::Barrel::read(defs, inv, &mut sounds, name, slot)
+                        .map(std::sync::Arc::new)
+                })
+                .collect::<Result<_, _>>()?,
             shrike: Bolt {
                 inherit: scout.fraction("velInheritFactor")?,
                 flight: StateSound::vehicle(inv, defs, scout.symbol("sound")?, &mut sounds)?,
@@ -2572,7 +2589,8 @@ pub(crate) fn baseline() -> Settings {
     Settings {
         trail: None,
         tracer: Default::default(),
-        sentry: None,
+        turret_images: Vec::new(),
+        aa_tracer: Default::default(),
         shrike: Default::default(),
         shrike_burst: None,
         shrike_tracer: Default::default(),

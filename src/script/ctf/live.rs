@@ -482,7 +482,7 @@ impl Live {
         }
         Ok(())
     }
-    pub(crate) fn fire_sentries(
+    pub(crate) fn fire_turrets(
         &mut self,
         c: &mut Combat,
         world: &crate::collision::World,
@@ -502,7 +502,7 @@ impl Live {
                 ],
             )?;
         }
-        turret::fire_sentries(&mut self.host, c, world, dt)
+        turret::fire_turrets(&mut self.host, c, world, dt)
     }
     pub(crate) fn update_power(&mut self, stations: &crate::station::Stations) {
         turret::power(&mut self.host, stations);
@@ -762,6 +762,60 @@ impl Live {
         Ok(None)
     }
 }
+#[cfg(test)]
+fn check_aa(mut live: Live, settings: &crate::settings::Settings) {
+    let (&id, t) = live.host.turrets.iter().find(|(_, t)| t.team == 2).unwrap();
+    let at = t.muzzle + V(0., 25., 4.);
+    let mut victim = Combat::new(Default::default(), settings.clone());
+    let start = victim.status.health;
+    let scene = crate::collision::World::empty();
+    let eye = at + V(0., 0., victim.eye_height());
+    let mut fired = Vec::new();
+    let mut impacts = 0;
+    let mut traced = false;
+    for tick in 0..465 {
+        // Hold cold past activation, then lose heat after the first shot.
+        let rate = if tick >= 200 && fired.is_empty() {
+            1.
+        } else {
+            -1.
+        };
+        victim.tracking.local_jets(rate, 0.008);
+        live.tick(&victim, &scene, at, V::default(), false, 8)
+            .unwrap();
+        live.fire_turrets(&mut victim, &scene, 0.008).unwrap();
+        victim.tick(0.008, &scene, eye, &mut V::default(), V(0., 1., 0.));
+        if victim.bolt_segment(0)[3] > 0. {
+            traced = true;
+            assert_eq!(victim.bolt_segment(0)[7], 8.);
+        }
+        impacts += victim.turret_hits.len();
+        for voice in victim
+            .vehicle_audio(eye, V(1., 0., 0.))
+            .0
+            .into_iter()
+            .filter(|v| *v != 0)
+        {
+            if settings.sounds[voice as usize - 1]
+                .path
+                .ends_with("turret_aa_fire.wav")
+            {
+                fired.push(tick);
+                victim.tracking.local_jets(-1., 1.);
+            }
+        }
+    }
+    assert_eq!(
+        fired.len(),
+        2,
+        "{fired:?} {impacts} {traced} {:?}",
+        live.host.turrets[&id].target
+    );
+    assert!((398..=401).contains(&fired[0]));
+    assert!((43..=44).contains(&(fired[1] - fired[0])));
+    assert_eq!(impacts, 2);
+    assert!(traced && victim.status.health < start && !victim.callback_error);
+}
 #[test]
 #[ignore = "requires local installer"]
 fn ctf_live() {
@@ -845,6 +899,7 @@ fn ctf_live() {
         test(&mut powered, &mut grid, 2, false),
         (true, Some(PLAYER))
     );
+    check_aa(powered, &c.settings);
     let mut clock = live.clone();
     let mut timed = clock.clone();
     assert_eq!(
@@ -1759,7 +1814,7 @@ fn ctf_defend() {
             for _ in 0..120 {
                 low.tick(&victim, &scene, at, V(3., 0., 0.), false, 8)
                     .unwrap();
-                low.fire_sentries(&mut victim, &scene, 0.008).unwrap();
+                low.fire_turrets(&mut victim, &scene, 0.008).unwrap();
             }
             assert_eq!(low.host.turrets[&id].target, Some(PLAYER));
             assert_eq!(victim.vehicle_audio(at, V(1., 0., 0.)).0, [0; 4]);
@@ -1773,7 +1828,7 @@ fn ctf_defend() {
             for tick in 0..160 {
                 let speed = V(3., 0., 0.);
                 motion.tick(&victim, &scene, at, speed, false, 8).unwrap();
-                motion.fire_sentries(&mut victim, &scene, 0.008).unwrap();
+                motion.fire_turrets(&mut victim, &scene, 0.008).unwrap();
                 victim.tick(0.008, &scene, eye, &mut V::default(), V(0., 1., 0.));
                 for &(source, peer, kind) in &victim.turret_hits {
                     assert_eq!((source, peer), (id, None));

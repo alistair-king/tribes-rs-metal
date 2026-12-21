@@ -17,6 +17,7 @@ pub(crate) struct Tracking {
     pub(super) vehicle_fields: crate::script::runtime::Fields,
     pub(super) vehicles: Vec<super::vehicles::Body>,
     heat: [f32; LIMIT],
+    local_heat: f32,
     candidate: Option<Lock>,
     time: f32,
     pub locked: Option<Lock>,
@@ -24,6 +25,17 @@ pub(crate) struct Tracking {
     pub guidance: [Option<Lock>; 32],
 }
 impl Tracking {
+    pub(crate) fn target_heat(&self, peer: Option<usize>) -> f32 {
+        peer.map_or(self.local_heat, |i| {
+            self.heat.get(i).copied().unwrap_or_default()
+        })
+    }
+    pub(crate) fn reset_local_heat(&mut self) {
+        self.local_heat = 0.;
+    }
+    pub(crate) fn local_jets(&mut self, rate: f32, dt: f32) {
+        self.local_heat = (self.local_heat + rate * dt).clamp(0., 1.);
+    }
     pub fn searching(&self) -> bool {
         self.candidate.is_some()
     }

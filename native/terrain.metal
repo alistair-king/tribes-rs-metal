@@ -589,7 +589,7 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     if (style==5u) uv.x=(u-fract(f.options.x*t.crossSize))/t.crossCos+0.5;
     else if (style>=3u && style<6u) uv.x=(u*span-f.options.x*t.crossSize)*t.crossCos;
     float opacity=t.color.a*tip.w*smoothstep(0.15,1.0,clip.w);
-    return {clip,uv,d+f.eyeAspect.xyz,float4(t.color.rgb,opacity),(style==6u ? 13u : style*2u)+uint(endOn)};
+    return {clip,uv,d+f.eyeAspect.xyz,float4(t.color.rgb,opacity),(style==6u || style==8u ? 13u : style*2u)+uint(endOn)};
 }
 
 fragment float4 tracerFragment(TracerVertex v [[stage_in]], constant Frame &f [[buffer(1)]],

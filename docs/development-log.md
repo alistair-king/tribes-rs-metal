@@ -2110,3 +2110,13 @@ Keep the source turret ID with each bolt. Queue a report only when a player or p
 The Katabatic test checks two real hit reports. For an AI victim the supplied callback skips fixed sentries. In a cloned fixture changing only the reported type to TurretDeployedFloorIndoor sets lastDamageTurret and the timestamp. Weight changes from the supplied return-fire value to the destruction value at five seconds. No live deployable exists yet. The monitor still needs hide-location queries, targeting and destructible turret bodies before it can run against one.
 
 Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+## CTF anti-aircraft turrets
+
+Scripted image graphs can expose multiple firing states. Single-fire consumers still reject multiple firing states. Dispatch every declared firing callback at entry. Both AA states execute the inherited ShapeBaseImageData::onFire. AAActivateReady and AAReady are named by the image but lack corresponding functions in the supplied script corpus or matching strings in the original executable. Leave these optional calls empty. The loader rejects a defined but unbound method.
+
+Use TurretData energy and recharge for both barrels. Sample local jet heat using the existing armour rates, reset on spawn and use existing heat for practice clients. The AA lock condition uses minSeekHeat, maxSeekAngle, seekRadius and seekTime with visibility. This is a provisional native interpretation. Untested cases include vehicle and flare targets. The AA tracer uses its own dimensions and shares verified texture names with the Shrike.
+
+The portable test covers two scripted firing slots after trigger release. Archipelago holds a cold target through deployment, then raises heat through the threshold. After one second of acquisition the first shot fires. Cooling immediately still produces the second round after 350 ms within a simulation step. Both rounds hit. Terrain and rain offscreen Metal checks passed.
+
+Formatting, strict Clippy, native syntax, 220 portable tests, 124 separate installer tests, release compilation and diff checks passed.

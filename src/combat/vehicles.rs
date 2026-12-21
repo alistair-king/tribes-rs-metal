@@ -234,7 +234,7 @@ impl Combat {
                 }
             }
         };
-        for (_, (voice, at)) in std::mem::take(&mut self.sentry_sounds) {
+        for (_, (voice, at)) in std::mem::take(&mut self.turret_sounds) {
             play(voice, at);
         }
         for b in &mut self.bolts {

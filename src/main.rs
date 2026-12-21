@@ -638,7 +638,7 @@ struct Buildings {
     casing_vertices: *const f32,
     casing_vertex_count: usize,
     casing_pixels: *const u8,
-    tracer: [tribes::settings::Tracer; 8],
+    tracer: [tribes::settings::Tracer; 9],
     tracer_pixels: *const u8,
     wave: [tribes::settings::Wave; 3],
     start_eye: [f32; 3],
@@ -792,6 +792,7 @@ fn main() -> io::Result<()> {
             settings.target_tracer,
             settings.shrike_tracer,
             settings.sentry_flare,
+            settings.aa_tracer,
         ];
         let tracer_pixels = inv.tracer_tiles(&settings)?;
         let [dry, wet] = settings.mortar_wave;

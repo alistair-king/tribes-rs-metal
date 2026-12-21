@@ -238,6 +238,7 @@ impl Definitions {
                     | "scripts/weapturretcode.cs"
                     | "scripts/turret.cs"
                     | "scripts/turrets/sentryturret.cs"
+                    | "scripts/turrets/aabarrellarge.cs"
                     | "scripts/commandermap.cs"
                     | "scripts/servercommandermap.cs"
                     | "scripts/camera.cs"
@@ -450,9 +451,13 @@ impl Definitions {
         }
         // Native mission turrets also need the image and projectile definitions
         // resolved against the server damage type globals.
-        let sentry = "scripts/turrets/sentryturret.cs";
-        if files.contains_key(sentry) && !defs.order.iter().any(|f| f == sentry) {
-            defs.visit(sentry, files)?;
+        for file in [
+            "scripts/turrets/sentryturret.cs",
+            "scripts/turrets/aabarrellarge.cs",
+        ] {
+            if files.contains_key(file) && !defs.order.iter().any(|f| f == file) {
+                defs.visit(file, files)?;
+            }
         }
         Ok(defs)
     }

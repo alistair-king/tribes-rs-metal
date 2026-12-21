@@ -1,0 +1,93 @@
+//! Scripted turret images with directly damaging projectiles.
+use super::{Bolt, Data, Definitions, Inventory, StateSound};
+use crate::{fire::Binding, image_state::Graph};
+use std::collections::BTreeMap;
+
+pub(super) const SENTRY: &str = "SentryTurretBarrel";
+pub(super) const AA: &str = "AABarrelLarge";
+#[derive(Debug)]
+pub(crate) struct Barrel {
+    pub graph: Graph,
+    pub fire: BTreeMap<usize, Binding>,
+    pub bolt: Bolt,
+    pub slot: usize,
+    pub seek: Option<Seek>,
+}
+#[derive(Debug)]
+pub(crate) struct Seek {
+    pub min_heat: f32,
+    pub seconds: f32,
+    pub cosine: f32,
+    pub radius: f32,
+}
+
+impl Barrel {
+    pub(super) fn read(
+        defs: &Definitions,
+        inv: &Inventory,
+        sounds: &mut Vec<StateSound>,
+        image: &str,
+        slot: usize,
+    ) -> Result<Self, String> {
+        let data = Data(defs, image);
+        let projectile = Data(defs, data.symbol("projectile")?);
+        let mut sound = |name: &str| StateSound::vehicle(inv, defs, name, sounds);
+        let graph = Graph::sustained(&defs.survey, image, |name, _| sound(name))?;
+        let class = data.symbol("projectileType")?;
+        if !matches!(class, "LinearFlareProjectile" | "TracerProjectile") {
+            return Err(format!("unsupported direct turret projectile {class}"));
+        }
+        let mut fire = BTreeMap::new();
+        for i in graph.firing_scripts() {
+            fire.insert(i, Binding::load(defs, image, i, class)?);
+        }
+        if fire.is_empty() {
+            return Err(format!("missing {image} fire callback"));
+        }
+        // The base game declares AAActivateReady and AAReady without defining
+        // them. Allow absent optional callbacks, but never ignore script bodies.
+        for i in graph.scripts().filter(|i| !fire.contains_key(i)) {
+            let method = data.text(&format!("stateScript[{i}]"))?;
+            if [image, "TurretImageData", "ShapeBaseImageData"]
+                .iter()
+                .any(|class| {
+                    defs.functions
+                        .contains_key(&format!("{class}::{method}").to_ascii_lowercase())
+                })
+            {
+                return Err(format!("unbound turret image callback {image}::{method}"));
+            }
+        }
+        let seek = if defs.survey.optional_field(image, "isSeeker")?.is_some()
+            && data.flag("isSeeker")? != 0
+        {
+            Some(Seek {
+                min_heat: data.fraction("minSeekHeat")?,
+                seconds: data.positive("seekTime")?,
+                cosine: data.positive("maxSeekAngle")?.to_radians().cos(),
+                radius: data.positive("seekRadius")?,
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            graph,
+            fire,
+            slot,
+            seek,
+            bolt: Bolt {
+                inherit: projectile.fraction("velInheritFactor")?,
+                flight: if defs.survey.optional_field(projectile.1, "sound")?.is_some() {
+                    sound(projectile.symbol("sound")?)?
+                } else {
+                    0
+                },
+                impact: sound(Data(defs, projectile.text("explosion")?).symbol("soundProfile")?)?,
+                dry: projectile.positive("dryVelocity")?,
+                wet: projectile.positive("wetVelocity")?,
+                life: projectile.positive("lifetimeMS")? / 1000.,
+                damage: projectile.positive("directDamage")?,
+            },
+        })
+    }
+}
