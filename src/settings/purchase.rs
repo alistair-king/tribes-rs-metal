@@ -12,7 +12,7 @@ const PLAYER: u32 = 2;
 const PREVIOUS: u32 = 3;
 const ARMOUR: u32 = 4;
 const CLASSES: [&str; 3] = ["light", "medium", "heavy"];
-const PACKS: [(&str, Pack); 10] = [
+pub(crate) const PACKS: [(&str, Pack); 10] = [
     ("ammopack", Pack::Ammo),
     ("energypack", Pack::Energy),
     ("repairpack", Pack::Repair),

@@ -1267,6 +1267,7 @@ typedef struct {
             [enc setVertexBytes:player.launcherPoses[local?0:i+1] length:sizeof(player.launcherPoses[0]) atIndex:5];
             [enc setVertexBuffer:loader offset:0 atIndex:6];
             [enc setFragmentTexture:armourTextures[k] atIndex:0];
+            const uint32_t *pack=packModel[local ? player.wornPack : player.targetPacks[i]];
             if (local) {
                 if (player.cloaked) [enc setRenderPipelineState:cloakedArmour];
                 // Skip the six marker vertices and the practice target's weapon.
@@ -1275,13 +1276,12 @@ typedef struct {
                 if (!player.unarmed) [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6+armourCounts[k]+weaponStarts[slot]
                        vertexCount:weaponStarts[slot+1]-weaponStarts[slot]];
                 const LoadoutInfo *kit=&menu.items[player.activeLoadout];
-                const uint32_t *pack=packModel[player.wornPack];
                 if (!pack && !player.activeRepair && !kit->packKind) pack=kit->pack;
-                if (pack && pack[1]) [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                    vertexStart:6+armourCounts[k]+weaponStarts[12]+pack[0] vertexCount:pack[1]];
             } else {
                 [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:((player.disarmed & (1u<<i)) ? bodyCounts[k] : armourCounts[k])+6];
             }
+            if (pack && pack[1]) [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:6+armourCounts[k]+weaponStarts[12]+pack[0] vertexCount:pack[1]];
         }
     }
     if (playing && showHitboxes && player.targetCount) {

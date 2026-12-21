@@ -1940,3 +1940,9 @@ BeggarsRun has 1,952 interior pairs among the six-byte region links. The final w
 The old one-second jet plan fell short on the enemy approach from 85.34 to 104.68 metres. The movement planner can now budget up to two seconds with energy checks throughout. The observed successful ascent used 1.24 seconds of planned thrust. The local installer ctf_buy test now starts on the upper platform, includes the station purchase, and follows eight-millisecond steps all the way to the scripted capture and team score without moving the runner by hand.
 
 Formatting, strict Clippy, native syntax, 217 portable tests, 122 installer tests, release build and diff checks passed. Next is rendering purchased practice packs.
+
+### Practice pack presentation
+
+Use the inventory purchase registry to find the bought pack. Each visible practice body now carries its own pack model index in the Metal frame, using the same vertex ranges and animated rig as the local player. Energy Pack recharge still runs through the mount script. Other pack behaviours remain separate work.
+
+Formatting, strict Clippy, Objective-C syntax, 217 portable tests, 122 installer tests, release build and diff checks passed. BeggarsRun checks the frame before and after purchase. The Dangerous Crossing desktop smoke test reached scene startup before interruption. Visual alignment during play remains unverified. Next is ShapeBase weapon slot creation and cycling from inventory.cs.

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Multi-level navigation follows scripted purchases in de8233f. Next is practice pack presentation. The latest build passed 217 portable and 122 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Practice pack presentation follows multi-level navigation in 4682150. Next is scripted weapon selection. The latest build passed 217 portable and 122 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 

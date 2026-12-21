@@ -450,10 +450,14 @@ impl Live {
         for (i, peer) in self.host.actors.iter_mut().enumerate() {
             if std::mem::take(&mut peer.purchased) {
                 let armor = peer.suit.take().unwrap_or(peer.state.armour);
-                let pack = self
-                    .fields
-                    .get(BODY + i as u32, "inv[energypack]")
-                    .is_some_and(Val::truth);
+                let pack = crate::settings::purchase::PACKS
+                    .into_iter()
+                    .find_map(|(name, kind)| {
+                        self.fields
+                            .get(BODY + i as u32, &format!("inv[{name}]"))
+                            .is_some_and(Val::truth)
+                            .then_some(kind)
+                    });
                 c.range.equip_runner(i, armor, pack, &c.settings)?;
             }
         }
@@ -1244,8 +1248,13 @@ fn ctf_buy() {
         walk.steer(0, &world, &settings.damage)
     );
     assert_eq!(walk.goal(0), Some((walk.flags[1].position, 0.25)));
+    assert_eq!(c.range.render(None).packs[0], 0);
     let before = c.range.power(0).0.rate;
     walk.purchases(&mut c).unwrap();
+    assert_eq!(
+        c.range.render(None).packs[0],
+        crate::settings::Pack::Energy as u32 + 1
+    );
     let after = c.range.power(0).0.rate;
     assert!(after > before);
     walk.purchases(&mut c).unwrap();

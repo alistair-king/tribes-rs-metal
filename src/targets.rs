@@ -140,6 +140,7 @@ struct Target {
     center: V,
     half: V,
     armour: usize,
+    pack: Option<crate::settings::Pack>,
     power: crate::settings::elf::Power,
     fraction: f32,
     flash: f32,
@@ -443,6 +444,7 @@ pub struct TargetFrame {
     pub motion_sensors: u32,
     pub disarmed: u32,
     pub friendly: u32,
+    pub packs: [u32; LIMIT],
     pub shot_volume: [f32; 3],
     pub travel: [f32; LIMIT],
     pub poses: [crate::TargetPose; LIMIT],
@@ -563,6 +565,7 @@ impl Range {
         // DTS characters look along local +Y. Turn toward the placement eye.
         let yaw = aim.0.atan2(-aim.1);
         self.targets.push(Target {
+            pack: None,
             death: None,
             team,
             facing: [yaw.cos(), yaw.sin()],
@@ -633,6 +636,7 @@ impl Range {
             if t.team == self.team(None) {
                 frame.friendly |= 1 << frame.count;
             }
+            frame.packs[frame.count as usize] = t.pack.map_or(0, |kind| kind as u32 + 1);
             if self.disarmed[id] {
                 frame.disarmed |= 1 << frame.count;
             }
@@ -1010,7 +1014,7 @@ impl Range {
         &mut self,
         i: usize,
         armor: usize,
-        pack: bool,
+        pack: Option<crate::settings::Pack>,
         settings: &crate::settings::Settings,
     ) -> Result<(), String> {
         let t = self.targets.get_mut(i).ok_or("absent practice client")?;
@@ -1020,7 +1024,7 @@ impl Range {
             .get(armor)
             .ok_or("bad practice armour")?;
         let mut recharge = crate::settings::energy::Recharge::new(profile.recharge);
-        if pack {
+        if pack == Some(crate::settings::Pack::Energy) {
             recharge.change(
                 settings
                     .energy_pack
@@ -1031,6 +1035,7 @@ impl Range {
                 t.power.level,
             )?;
         }
+        t.pack = pack;
         let level = t.power.level.min(profile.capacity);
         t.power = crate::settings::elf::Power::new(profile.capacity, recharge.rate);
         t.power.level = level;
