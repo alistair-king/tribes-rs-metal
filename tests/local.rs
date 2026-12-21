@@ -405,6 +405,9 @@ fn base_game() {
             sim.cycle_target_motion();
             assert_eq!(sim.targets().mode, 3);
             sim.cycle_target_motion();
+            assert_eq!(sim.targets().mode, 4);
+            sim.advance(0.008, Input::default());
+            sim.cycle_target_motion();
             assert_eq!(sim.targets().mode, 0);
             sim.reset();
             assert_eq!(sim.targets().return_fire, 0);

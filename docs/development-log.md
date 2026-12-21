@@ -1970,3 +1970,11 @@ Stock HeavyAmmoSet, HeavyShieldSet, HeavyEnergySet, MediumRepairSet, MediumShiel
 The local installer regression checks shot type, owner and ammunition or energy consumption, an upward mortar trajectory, fire event voice, distance gain and both stereo pan directions. Native playback and visual alignment still need observation.
 
 Formatting, strict Clippy, Objective-C syntax, 217 portable tests, 123 installer tests, release compilation and diff checks passed.
+
+### CTF flag defence practice
+
+M after CTF now selects Defend flag. The queue filter exposes the mission's AIODefendLocation markers targeting flags. Their weight, assignment and release and AIDefendLocation initialisation, assumption and monitor run through the supplied scripts. Monitoring uses the same approximate 500 ms interval as runners. The host supplies flag visibility, a non-destructible damage state and last sight times from centre-to-centre collision probes for AIFindClosestEnemyToLoc. The visibility binding currently accounts for the local player's concealment. It does not simulate the full team sensor network. StepIdle holds position. Combat is still controlled by J.
+
+BeggarsRun exposed a bad reverse route beneath a ceiling. The planner now probes high ascents on a fallback interior route and tries the outside entrances on failure. A live defender buys an Energy Pack, returns within the script's ten-metre radius of the authored guard position and enters idle patrol. Separate checks cover assignment for both teams on eleven maps, powered station decisions on the other six authored maps, and losing sight behind cover. Generator and station defence remain separate work.
+
+The base_game integration initially expected M to wrap directly from CTF to Still. Updated it to step through Defend flag and back to Still. Formatting, strict Clippy, native syntax, 217 portable tests, 109 installer library tests, all 15 installer integration tests, release build and diff checks passed.

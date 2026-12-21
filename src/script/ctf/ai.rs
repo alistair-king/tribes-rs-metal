@@ -5,6 +5,10 @@ pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
     pub enabled: bool,
+    pub defending: bool,
+    pub concealed: bool,
+    pub visible: std::collections::BTreeSet<(u32, u32)>,
+    pub seen: BTreeMap<(u32, u32), u64>,
     pub graph: Option<Arc<super::nav::Graph>>,
     pub goals: BTreeMap<u32, (V, f32)>,
     pub idle: std::collections::BTreeSet<u32>,
@@ -41,6 +45,8 @@ impl Scene {
         match self.labels.get(&id).map(String::as_str) {
             Some(n) if n.eq_ignore_ascii_case("AIOTouchObject") => TOUCH,
             Some(n) if n.eq_ignore_ascii_case("AITouchObject") => TASK,
+            Some(n) if n.eq_ignore_ascii_case("AIODefendLocation") => DEFEND,
+            Some(n) if n.eq_ignore_ascii_case("AIDefendLocation") => GUARD,
             _ => id,
         }
     }
@@ -118,7 +124,7 @@ impl Scene {
     }
     pub fn call(&mut self, id: u32, name: &str, args: &[Val]) -> Result<Val, String> {
         match (name, args) {
-            ("setweightfreq" | "setmonitorfreq", [_]) if self.table(id) == TASK => {
+            ("setweightfreq" | "setmonitorfreq", [_]) if matches!(self.table(id), TASK | GUARD) => {
                 return Ok(Empty)
             }
             ("getname", []) => return Ok(self.label(id)),
@@ -260,9 +266,13 @@ pub(super) fn check_queues(map: &str, h: &Host, f: &Fields) {
 
 const TOUCH: u32 = 9000;
 const TASK: u32 = 9001;
+const DEFEND: u32 = 9010;
+const GUARD: u32 = 9011;
 pub(super) struct Selection {
     assume: Program,
     monitor: Program,
+    defend: Program,
+    guard: Program,
     choose: Program,
     unassign: Program,
 }
@@ -272,11 +282,18 @@ impl Selection {
             inventory::link(
                 defs,
                 name,
-                &[("", TOUCH, "AIOTouchObject"), ("", TASK, "AITouchObject")],
+                &[
+                    ("", TOUCH, "AIOTouchObject"),
+                    ("", TASK, "AITouchObject"),
+                    ("", DEFEND, "AIODefendLocation"),
+                    ("", GUARD, "AIDefendLocation"),
+                ],
             )
         };
         Ok(Self {
             assume: link("AITouchObject::assume")?,
+            defend: link("AIDefendLocation::assume")?,
+            guard: link("AIDefendLocation::monitor")?,
             monitor: link("AITouchObject::monitor")?,
             choose: link("AIChooseObjective")?,
             unassign: link("AIUnassignClient")?,
@@ -287,6 +304,64 @@ impl Selection {
             self.unassign.run(h, f, &[Object(id)])?;
         }
         h.ai.roster = 0;
+        Ok(())
+    }
+    pub fn sight(&self, h: &mut Host, world: &crate::collision::World, ms: u32, concealed: bool) {
+        if !h.ai.defending
+            || (h.ai.roster == h.actors.len() && h.ai.elapsed.saturating_add(ms) < 500)
+        {
+            return;
+        }
+        h.ai.visible.clear();
+        h.ai.concealed = concealed;
+        let now = h.timers.now_ms();
+        for (i, peer) in h.actors.iter().enumerate() {
+            if peer.state.death.is_some() {
+                continue;
+            }
+            let eye = peer.state.center;
+            let mut observe = |id, center| {
+                let key = (PEER + i as u32, id);
+                if world.cast(eye, center - eye).is_none() {
+                    h.ai.visible.insert(key);
+                    h.ai.seen.insert(key, now);
+                }
+            };
+            if !h.dead && h.team != peer.state.team as u32 {
+                observe(CLIENT, h.center);
+            }
+            for (j, other) in h.actors.iter().enumerate() {
+                if other.state.team != peer.state.team && other.state.death.is_none() {
+                    observe(PEER + j as u32, other.state.center);
+                }
+            }
+        }
+    }
+    pub fn roles(&self, h: &mut Host, f: &mut Fields, defend: bool) -> Result<(), String> {
+        if h.ai.defending != defend {
+            for id in PEER..PEER + h.actors.len() as u32 {
+                self.clear(h, f, id)?;
+            }
+            h.ai.defending = defend;
+            for queue in h.ai.queues {
+                if queue != 0 {
+                    h.ai.call(queue, "delete", &[])?;
+                }
+            }
+            h.ai.queues = [0; 2];
+            h.ai.pending.clear();
+            h.ai.visible.clear();
+            h.ai.seen.clear();
+        }
+        Ok(())
+    }
+    fn monitor(&self, h: &mut Host, f: &mut Fields, task: u32, id: u32) -> Result<(), String> {
+        let p = if h.ai.table(task) == GUARD {
+            &self.guard
+        } else {
+            &self.monitor
+        };
+        p.run(h, f, &[Object(task), Object(id)])?;
         Ok(())
     }
     pub fn update(&self, h: &mut Host, f: &mut Fields, ms: u32) -> Result<(), String> {
@@ -316,7 +391,8 @@ impl Selection {
             if !(1..=2).contains(&team) {
                 continue;
             }
-            // Restrict offline runners to supported objectives while keeping the full mission queue intact.
+            // Practice restricts the available roles. The original queue and
+            // its priorities remain intact when the user changes mode.
             if h.ai.queues[team - 1] == 0 {
                 let Some(Object(q)) = f.global_value(&format!("$ObjectiveQ[{team}]")) else {
                     return Err("missing objective queue".into());
@@ -325,14 +401,24 @@ impl Selection {
                     h.ai.queue(*q)
                         .iter()
                         .copied()
-                        .filter(|&id| h.ai.table(id) == TOUCH)
+                        .filter(|&id| {
+                            if !h.ai.defending {
+                                return h.ai.table(id) == TOUCH;
+                            }
+                            let target = f
+                                .get(id, "targetObjectId")
+                                .cloned()
+                                .unwrap_or_else(|| h.ai.field(id, "targetObjectId"));
+                            h.ai.table(id) == DEFEND
+                                && matches!(target,Object(t) if h.blocks.get(&t)==Some(&DATA))
+                        })
                         .collect();
                 let id = h.ai.insert("AIObjectiveQ", "")?;
                 h.ai.sets.insert(id, goals);
                 h.ai.queues[team - 1] = id;
             }
             if let Some(Object(task)) = f.get(id, "objectiveTask").cloned() {
-                self.monitor.run(h, f, &[Object(task), Object(id)])?;
+                self.monitor(h, f, task, id)?;
                 if !matches!(f.get(id, "objectiveTask"), Some(Object(_))) {
                     continue;
                 }
@@ -341,8 +427,13 @@ impl Selection {
             self.choose.run(h, f, &[Object(id), Object(queue)])?;
             if let Some(Object(task)) = f.get(id, "objectiveTask").cloned() {
                 if f.get(task, "buyInvTime").is_none() {
-                    self.assume.run(h, f, &[Object(task), Object(id)])?;
-                    self.monitor.run(h, f, &[Object(task), Object(id)])?;
+                    let assume = if h.ai.table(task) == GUARD {
+                        &self.defend
+                    } else {
+                        &self.assume
+                    };
+                    assume.run(h, f, &[Object(task), Object(id)])?;
+                    self.monitor(h, f, task, id)?;
                 }
             }
         }

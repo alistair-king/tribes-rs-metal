@@ -797,7 +797,7 @@ typedef struct {
                 NSString *health = state.lastHealth>0 ? [NSString stringWithFormat:@"%.0f%% left",100*state.lastHealth] : @"destroyed";
                 hit = [NSString stringWithFormat:@"%@  −%.3f  %@    ", kind, state.lastDamage, health];
             }
-            NSString *motion = @[@"Still",@"Walk",@"Run",@"CTF"][state.targetMode];
+            NSString *motion = @[@"Still",@"Walk",@"Run",@"CTF",@"Defend flag"][state.targetMode];
             detail = [NSString stringWithFormat:@"%@%u/%u    M %@    J fire %@    Ctrl-J %@    H boxes    X clear",hit,state.targetCount,state.placed,motion,state.returnFire ? @"ON" : @"off",state.motionSensors ? (state.deployedNetwork ? @"Network" : @"Motion sensor") : @"Sight"];
         }
         if (state.unarmed) detail=@"Unarmed    Select a carried weapon or pick one up";

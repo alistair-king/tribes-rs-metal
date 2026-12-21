@@ -728,8 +728,11 @@ impl Range {
     pub fn cycle_motion(&mut self) {
         self.cycle_practice(false);
     }
+    pub(crate) fn defending(&self) -> bool {
+        self.mode == 4
+    }
     pub fn follow_goals(&mut self, mut goal: impl FnMut(usize) -> Option<(V, f32)>) {
-        if self.mode != 3 {
+        if self.mode < 3 {
             return;
         }
         for (i, t) in self.targets.iter_mut().enumerate() {
@@ -737,7 +740,7 @@ impl Range {
         }
     }
     pub fn cycle_practice(&mut self, ctf: bool) {
-        self.mode = if self.mode >= 2 + u32::from(ctf) {
+        self.mode = if self.mode >= 2 + 2 * u32::from(ctf) {
             0
         } else {
             self.mode + 1
@@ -763,13 +766,13 @@ impl Range {
             t.step(
                 world,
                 dt,
-                if self.mode == 3 && t.goal.is_none() {
+                if self.mode >= 3 && t.goal.is_none() {
                     0.
                 } else {
                     speed
                 },
             );
-            if self.mode == 3 && t.fraction > 0. {
+            if self.mode >= 3 && t.fraction > 0. {
                 if let Some(rigs) = &self.rigs {
                     t.animate_flight(dt, &rigs[t.armour]);
                 }
@@ -1214,6 +1217,8 @@ mod tests {
             } else {
                 assert!((19.75..=20.).contains(&t.center.1));
             }
+            range.cycle_practice(true);
+            assert!(range.defending());
             range.cycle_practice(true);
             assert_eq!(range.mode, 0);
             assert!(range.targets[0].goal.is_none());

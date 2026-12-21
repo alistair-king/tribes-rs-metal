@@ -598,6 +598,14 @@ impl Live {
                 }
             }
         }
+        self.scripts
+            .actors
+            .selection
+            .roles(h, f, c.range.defending())?;
+        self.scripts
+            .actors
+            .selection
+            .sight(h, world, ms, c.concealed());
         self.scripts.actors.selection.update(h, f, ms)?;
         for (id, track, elapsed) in &mut self.tracks {
             *elapsed = if h.threads[id].1 {
@@ -1294,4 +1302,129 @@ fn ctf_buy() {
     stations.sync_power(&c).unwrap();
     powered.update_stations(&stations, &c);
     assert!(powered.host.stations.values().filter(|s| s.powered).count() < online);
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn ctf_defend() {
+    let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+    let t = inv.terrain("beggarsrun").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+    let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+    let config = settings.station.as_ref().unwrap();
+    let mut stations = crate::station::Stations::new(&t, &mesh, Some(config));
+    let mut c = Combat::new(Default::default(), settings.clone());
+    stations.sync_power(&c).unwrap();
+    let mut live = t.ctf.unwrap();
+    live.host.sync_stations(&stations, config);
+    assert!(live.host.stations.values().any(|s| s.powered));
+    let home = live.flags[0].position;
+    assert!(c.range.place_on_team(
+        &world,
+        &settings.damage,
+        home + V(4., 0., 6.),
+        V(0., 0., -1.),
+        0,
+        1
+    ));
+    for _ in 0..4 {
+        c.range.cycle_practice(true);
+    }
+    for _ in 0..13000 {
+        let goal = live.steer(0, &world, &settings.damage);
+        c.range.follow_goals(|_| goal);
+        c.range.tick(&world, 0.008);
+        live.tick(&c, &world, V::default(), V::default(), false, 8)
+            .unwrap();
+        live.purchases(&mut c).unwrap();
+        if live.host.ai.idle.contains(&PEER) {
+            break;
+        }
+    }
+    assert!(live.host.ai.idle.contains(&PEER), "{:?}", live.goal(0));
+    assert!(live.goal(0).is_none());
+    assert_eq!(
+        inventory::pack(&live.fields, BODY),
+        Some(crate::settings::Pack::Energy)
+    );
+    let Some(Object(task)) = live.fields.get(PEER, "objectiveTask") else {
+        panic!("missing guard")
+    };
+    let location =
+        crate::script::runtime::position_operand(live.fields.get(*task, "location").unwrap())
+            .unwrap();
+    assert!((c.range.roster().next().unwrap().center - location).length() < 10.);
+    for _ in 0..26 {
+        live.tick(&c, &world, V::default(), V::default(), false, 500)
+            .unwrap();
+    }
+    for map in [
+        "katabatic",
+        "riverdance",
+        "sanctuary",
+        "minotaur",
+        "dusttodust",
+        "tombstone",
+    ] {
+        let t = inv.terrain(map).unwrap();
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+        let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+        let mut stations = crate::station::Stations::new(&t, &mesh, Some(config));
+        let mut c = Combat::new(Default::default(), settings.clone());
+        let mut guard = t.ctf.unwrap();
+        stations.sync_power(&c).unwrap();
+        let flag = guard.flags[1].position;
+        // The flag may be inside an enclosed room. Scan the surrounding
+        // ground for a legal practice placement with full standing clearance.
+        assert!(
+            [5., 12., 40.]
+                .into_iter()
+                .any(|z| (-5..=5).any(|x| (-5..=5).any(|y| c.range.place_on_team(
+                    &world,
+                    &settings.damage,
+                    flag + V(x as f32 * 3., y as f32 * 3., z),
+                    V(0., 0., -1.),
+                    0,
+                    2
+                )))),
+            "{map}"
+        );
+        for _ in 0..4 {
+            c.range.cycle_practice(true);
+        }
+        guard.update_stations(&stations, &c);
+        for _ in 0..24 {
+            guard
+                .tick(&c, &world, V::default(), V::default(), false, 500)
+                .unwrap_or_else(|e| panic!("{map} {e}"));
+        }
+        assert!(
+            guard
+                .fields
+                .get(PEER, "objectiveTask")
+                .is_some_and(Val::truth),
+            "{map}"
+        );
+        if map == "katabatic" {
+            let h = &mut guard.host;
+            h.center = h.actors[0].state.center + V(0., 10., 0.);
+            let mut scene = crate::collision::World::empty();
+            let selection = &guard.scripts.actors.selection;
+            selection.sight(h, &scene, 500, false);
+            assert!(h.ai.visible.contains(&(PEER, CLIENT)));
+            let at = h.center - V(0., 5., 0.);
+            scene.insert(
+                at + V(-3., 0., -2.),
+                at + V(3., 0., -2.),
+                at + V(0., 0., 3.),
+            );
+            selection.sight(h, &scene, 500, false);
+            assert!(!h.ai.visible.contains(&(PEER, CLIENT)));
+            assert!(h.ai.seen.contains_key(&(PEER, CLIENT)));
+            selection.roles(h, &mut guard.fields, false).unwrap();
+            assert!(h.ai.seen.is_empty());
+        }
+    }
 }

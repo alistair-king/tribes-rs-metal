@@ -149,6 +149,8 @@ impl Rules {
                 .zip(&h.actors)
                 .any(|(a, old)| a.team != old.state.team)
         {
+            h.ai.seen.clear();
+            h.ai.visible.clear();
             // Rebuilding the roster reuses client IDs. Retire any pending speakers first.
             if let Some(thread) = f.global_value("$AIMsgThreadId").cloned() {
                 h.timers
@@ -311,6 +313,21 @@ pub(super) fn check_selection(
             f.global_value(&format!("$TeamFlag[{}]", 2 - i))
         );
     }
+    selection.roles(&mut h, &mut f, true)?;
+    for _ in 0..4 {
+        selection.update(&mut h, &mut f, 500)?;
+    }
+    for team in 1..=2 {
+        let home = f.global_value(&format!("$TeamFlag[{team}]")).unwrap();
+        let assigned = (0..4).any(|i| {
+            let Some(Object(task)) = f.get(PEER + i, "objectiveTask") else {
+                return false;
+            };
+            f.get(*task, "targetObject") == Some(home) && h.actors[i as usize].state.team == team
+        });
+        assert!(assigned, "no defenders {map} {team}");
+    }
+    selection.roles(&mut h, &mut f, false)?;
     for i in 0..4 {
         selection.clear(&mut h, &mut f, PEER + i)?;
     }

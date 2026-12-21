@@ -154,10 +154,14 @@ impl Graph {
         self.plan(from, to, |_, _| true)
     }
     fn plan(&self, from: V, to: V, mut usable: impl FnMut(V, V) -> bool) -> Option<Vec<V>> {
-        if let Some(path) = self
-            .interior(from, to)
-            .or_else(|| self.indoor_path(from, to, true))
-        {
+        if let Some(path) = self.interior(from, to).or_else(|| {
+            // A descent through an open gap can be impossible to reverse under
+            // a ceiling. Fall back to the outdoor entrances on a failed climb.
+            self.indoor_path(from, to, true).filter(|path| {
+                path.windows(2)
+                    .all(|p| p[1].2 - p[0].2 <= 4. || usable(p[0], p[1]))
+            })
+        }) {
             return Some(path);
         }
         let mut path = if self.grid.vertex(from).is_some() {

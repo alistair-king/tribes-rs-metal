@@ -312,6 +312,22 @@ impl Native for Host {
                 ("setbackpackhuditem" | "setweaponshudammo" | "setinventoryhudamount", [_, _])
                 | ("setammohudcount", [_]) => return Ok(Empty),
                 ("setweaponshuditem", [_, _, _]) => return Ok(Empty),
+                ("settargetobject", [Num(-1.)]) => return Ok(Empty),
+                ("getsensorgroup", []) => {
+                    return Ok(Num(self.actors[(id - PEER) as usize].state.team as f32))
+                }
+                ("haslostoclient", [Object(other)]) => {
+                    return Ok(Num(self.ai.visible.contains(&(id, *other)) as u8 as f32))
+                }
+                ("getclientlostime", [Object(other)]) => {
+                    return Ok(Num(self
+                        .ai
+                        .seen
+                        .get(&(id, *other))
+                        .map_or(i32::MAX as f32, |when| {
+                            self.timers.now_ms().saturating_sub(*when) as f32
+                        })))
+                }
                 ("getengagetarget", []) => return Ok(Num(-1.)),
                 ("isaicontrolled", []) => return Ok(Num(1.)),
                 ("aimat", [_, _]) => return Ok(Num(0.)),
@@ -383,7 +399,10 @@ impl Native for Host {
                     let feet = actor.center - V(0., 0., actor.half.2);
                     return Ok(Num(self.path_distance(feet, target)));
                 }
-                ("addtask", [Text(task)]) if task.eq_ignore_ascii_case("AITouchObject") => {
+                ("addtask", [Text(task)])
+                    if task.eq_ignore_ascii_case("AITouchObject")
+                        || task.eq_ignore_ascii_case("AIDefendLocation") =>
+                {
                     return Ok(Object(self.ai.task(task)?))
                 }
                 ("removetask", [Object(task)]) if *task >= ai::FIRST => {
@@ -443,6 +462,7 @@ impl Native for Host {
             | "level"
             | "bump"
             | "objective"
+            | "aidefendlocation"
             | "aitouchobject"
             | "armor"
             | "flagimage"
@@ -749,6 +769,9 @@ impl Native for Host {
                     .ok_or("missing flag actor")?
                     .call(id, key, args)
             }
+            (None, "istargetvisible", [Object(target), _]) => {
+                return Ok(Num((*target != PLAYER || !self.ai.concealed) as u8 as f32))
+            }
             (None, "gettargetsensorgroup", [Num(id)]) if (*id as u32) >= BODY => {
                 return Ok(Num(self
                     .actors
@@ -911,6 +934,14 @@ impl Native for Host {
             (Some(id), "getdatablock", []) => {
                 return Ok(Object(*self.blocks.get(&id).ok_or("missing block")?))
             }
+            (Some(id), "ishidden", []) if self.blocks.get(&id) == Some(&DATA) => {
+                return Ok(Num(
+                    self.hidden.get(&id).copied().unwrap_or(false) as u8 as f32
+                ))
+            }
+            (Some(id), "getdamagestate", []) if self.blocks.get(&id) == Some(&DATA) => {
+                return Ok(Text("Enabled".into()))
+            }
             (Some(DATA), "getname", []) => return Ok(Text("Flag".into())),
             (Some(STAND_DATA), "getname", []) => return Ok(Text("ExteriorFlagStand".into())),
             (Some(id), "gettarget", []) => return Ok(Num(id as f32)),
@@ -995,6 +1026,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
     f.put(GAME, "class", Text("CTFGame".into()));
     f.put(PLAYER, "client", Object(CLIENT));
     f.put(CLIENT, "player", Object(PLAYER));
+    f.put(CLIENT, "target", Object(PLAYER));
     f.put(CLIENT, "name", Text("Local".into()));
     f.put(CLIENT, "nameBase", Text("Local".into()));
     f.put(
@@ -1078,7 +1110,10 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
     defs.table_assignments(
         &String::from_utf8_lossy(files.get("scripts/ai.cs").ok_or("missing ai.cs")?),
         "practiceWeights",
-        |k| k.to_ascii_lowercase().starts_with("$aiweight"),
+        |k| {
+            k.to_ascii_lowercase().starts_with("$aiweight")
+                || k.eq_ignore_ascii_case("$AIClientLOSTimeout")
+        },
     )?;
     for (file, names) in [
         (
@@ -1095,6 +1130,8 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIInit",
                 "AIInitObjectives",
                 "AIClientIsAlive",
+                "AIFindClosestEnemy",
+                "AIFindClosestEnemyToLoc",
                 "SimGroup::AIMissionInit",
                 "GameBase::AIMissionInit",
                 "SimObject::AIMissionInit",
@@ -1145,6 +1182,12 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             "scripts/aiobjectives.cs",
             vec![
                 "AIChooseObjective",
+                "AIODefendLocation::weight",
+                "AIODefendLocation::assignClient",
+                "AIODefendLocation::unassignClient",
+                "AIDefendLocation::initFromObjective",
+                "AIDefendLocation::assume",
+                "AIDefendLocation::monitor",
                 "AIAddTableObjective",
                 "AIOTouchObject::weight",
                 "AIODefault::QuickWeight",

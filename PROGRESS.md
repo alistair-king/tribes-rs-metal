@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Equipped runner fire follows inventory callbacks in 3b10b14. Next is CTF flag defence. The latest build passed 217 portable and 123 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. CTF flag defence follows equipped projectile fire in a5d8a93. Next is scripted base defence. The latest build passed 217 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -34,6 +34,7 @@ Capture the Flag is the current priority. Equipped runner fire follows inventory
 - Completed — a BeggarsRun light runner descends from the home flag deck, buys its Energy Pack and returns the enemy flag for 101 points in a single simulation. Other approaches and weight classes still need coverage.
 - Completed — practice packs, scripted inventory clearing, item limits, weapon slots and ammunition checks. The light BeggarsRun runner equips a chaingun from the actual purchase. Practice return fire also supports purchased plasma, mortar and blaster projectiles.
 - Completed — ShapeBase use, game weapon permission, weapon, ammo, hand item and pack inventory callbacks now run for CTF practice clients. Pack visibility and recharge consume the mounted item.
+- Completed — M cycles through Still, Walk, Run, CTF and Defend flag. Both teams get flag defence tasks from their own queues. BeggarsRun has a tested inventory trip and return to guard duty. J still controls practice fire.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue
