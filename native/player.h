@@ -89,11 +89,10 @@ typedef struct {
     unsigned jamming, cloakActive, cloaked;
     unsigned shieldActive;
     float shieldFlash;
-    unsigned wornPack, packIcon, reticle;
+    unsigned wornPack, packIcon;
     WeaponPanel weaponPanel, inventoryPanel;
     BackpackPanel backpackPanel;
-    unsigned weaponIcon;
-    char ammoText[32];
+    unsigned aimRect[4]; const unsigned char *aimPixels;
     float deployIndicator[6];
     unsigned packDown, pickedUpPack, throwSound, dropKind[32], droppedCount;
     float drops[32][4], dropYaw[32];
@@ -129,7 +128,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     NSImage *images[PlayerImages], *deploymentMarker;
     AVAudioPlayer *messageSound;
     NSMutableArray<AVAudioPlayer *> *ctfVoices;
-    NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap, *clusterBitmap;
+    NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap, *clusterBitmap, *aimBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
     GameVoice *sounds[FixedSounds], *targetSounds[TargetReports];
@@ -247,6 +246,8 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 }
 - (void)update:(PlayerFrame)s skiing:(BOOL)ski {
     // Snapshot the Rust-owned pixels before another simulation update.
+    aimBitmap=[self snapshot:aimBitmap rect:s.aimRect pixels:s.aimPixels];
+    s.aimPixels=NULL;
     clusterBitmap=[self snapshot:clusterBitmap rect:s.clusterRect pixels:s.clusterPixels];
     s.clusterPixels=NULL;
     objectiveBitmap=[self snapshot:objectiveBitmap rect:s.objectiveRect pixels:s.objectivePixels];
@@ -488,8 +489,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         memcmp(&s.inventoryPanel,&status.inventoryPanel,sizeof(WeaponPanel)) ||
         memcmp(&s.backpackPanel,&status.backpackPanel,sizeof(BackpackPanel)) ||
         memcmp(&s.weaponPanel,&status.weaponPanel,sizeof(WeaponPanel)) ||
-        s.weaponIcon!=status.weaponIcon || strncmp(s.ammoText,status.ammoText,sizeof(s.ammoText))!=0 ||
-        s.reticle!=status.reticle || s.packIcon!=status.packIcon || s.jamming!=status.jamming || s.cloakActive!=status.cloakActive || s.cloaked!=status.cloaked || s.shieldFlash!=status.shieldFlash || s.shieldActive!=status.shieldActive || s.wornPack!=status.wornPack ||
+        s.packIcon!=status.packIcon || s.jamming!=status.jamming || s.cloakActive!=status.cloakActive || s.cloaked!=status.cloaked || s.shieldFlash!=status.shieldFlash || s.shieldActive!=status.shieldActive || s.wornPack!=status.wornPack ||
         s.chase.reticleDrop!=status.chase.reticleDrop || s.weapon!=status.weapon || s.ammo!=status.ammo || s.health!=status.health || (int)(s.energy*100)!=(int)(status.energy*100) ||
         (int)(s.cooldown*20)!=(int)(status.cooldown*20) || s.respawn!=status.respawn)
         self.needsDisplay = YES;
@@ -673,10 +673,6 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
             [NSBezierPath strokeRect:NSInsetRect(bar,0.5,0.5)];
         }
     }
-    if (clockBitmap) {
-        const unsigned *r=status.clockRect;
-        [clockBitmap drawInRect:NSMakeRect(NSWidth(self.bounds)-r[0]-r[2],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
-    }
     if (objectiveBitmap) {
         const unsigned *r=status.objectiveRect;
         [objectiveBitmap drawInRect:NSMakeRect(r[0],r[1],r[2],r[3])];
@@ -687,45 +683,23 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [@"REVEALED" drawAtPoint:NSMakePoint(93,104) withAttributes:style];
     // Same vertical projection as projectWorld in the terrain shader.
     cy -= status.chase.reticleDrop * chaseScale * cy;
-    if (status.reticle<PlayerImages) {
-        NSImage *reticle=images[status.reticle];
-        NSSize size=reticle.size;
-        CGFloat scale=96/fmax(1,fmax(size.width,size.height));
-        [reticle drawInRect:NSMakeRect(cx-size.width*scale/2,cy-size.height*scale/2,
-                                       size.width*scale,size.height*scale)];
+    if (aimBitmap) {
+        CGFloat w=status.aimRect[2], h=status.aimRect[3];
+        [aimBitmap drawInRect:NSMakeRect(cx-w/2,cy-h/2,w,h)];
     }
     if (deploymentMarker) {
         NSSize extent=deploymentMarker.size;
         [deploymentMarker drawInRect:NSMakeRect(cx-extent.width/2,cy-extent.height/2,extent.width,extent.height)
             fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:status.deployIndicator[3]];
     }
-    if (status.reticle<PlayerImages) {
-        [[NSColor colorWithWhite:0.05 alpha:0.75] setFill];
-        NSRectFill(NSMakeRect(cx-2,cy-2,4,4));
-        [NSColor.whiteColor setFill];
-        NSRectFill(NSMakeRect(cx-1,cy-1,2,2));
-    }
     if (clusterBitmap) {
         const unsigned *r=status.clusterRect;
         [clusterBitmap drawInRect:NSMakeRect(NSWidth(self.bounds)-r[0]-r[2],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
     }
-    [self drawPanel:&status.weaponPanel horizontal:NO];
-    if (status.weapon!=4 && status.weaponIcon>=PlayerImages && !status.ammoText[0]) return;
-    CGFloat x=NSWidth(self.bounds)-126;
-    [[NSColor colorWithWhite:0.05 alpha:0.78] setFill];
-    NSRectFill(NSMakeRect(x,55,106,52));
-    if (status.weapon==4) {
-        if (status.packIcon && status.packIcon<PlayerImages)
-            [images[status.packIcon] drawInRect:NSMakeRect(x+7,64,36,36)];
-        [[NSString stringWithFormat:@"%.0f%%",status.energy*100] drawAtPoint:NSMakePoint(x+48,74) withAttributes:style];
-        [NSColor.systemCyanColor setFill];
-        NSRectFill(NSMakeRect(x,55,106*status.energy,3));
-        return;
+    if (clockBitmap) {
+        const unsigned *r=status.clockRect;
+        [clockBitmap drawInRect:NSMakeRect(NSWidth(self.bounds)-r[0]-r[2],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
     }
-    if (status.weaponIcon<PlayerImages)
-        [images[status.weaponIcon] drawInRect:NSMakeRect(x+8,65,36,36)];
-    [[NSString stringWithUTF8String:status.ammoText] drawInRect:NSMakeRect(x+54,66,50,28) withAttributes:style];
-    [NSColor.systemCyanColor setFill];
-    NSRectFill(NSMakeRect(x,55,status.ammo ? 106*(1-status.cooldown/status.cycle) : 0,3));
+    [self drawPanel:&status.weaponPanel horizontal:NO];
 }
 @end

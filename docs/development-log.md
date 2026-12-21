@@ -2606,3 +2606,11 @@ The local launch accepts --greed and --hoard in either order with an optional ma
 A four-minute combined fixture shows the script rejecting Hoard on a short map while Greed still rejects a return below its threshold and accepts one at the threshold. A six-minute fixture uses the host preference and actual scheduled start and end. Local options are temporary until the host GUI is connected. Remote voting and Team Hunters remain separate.
 
 Formatting, strict Clippy, native syntax, 237 portable tests, 148 installer tests, release build and diff checks passed. The new audio assertions verify clip dispatch, not speaker output.
+
+### PlayGui aim controls and clock anchoring
+
+Connected retCenterHud, reticleHud, reticleFrameHud and ammoHud. The original client weapon commands already selected the bitmap and text. They now control frame visibility too. Render the centred controls using the supplied PNG sizes, GUI opacity, GuiAmmoHudProfile and installed GFT glyphs. Cache the composed pixels until the weapon, frame or text changes. Keep the third-person projection adjustment. Removed the custom lower-right ammo/energy panel, extra centre dot and forced 96-point reticle scaling.
+
+Inspected an offscreen disc, frame and 12-round render. The installer test bounds every changed ammo pixel. The edited-script fixture verifies frame suppression and restoration through repair and weapon callbacks. ClockHUD had been measured from the bottom of the 480-high reference canvas. Its bottom sizing setting keeps the top margin fixed. Corrected the anchor and drew it after the compass per PlayGui order. Checked offsets at 640 by 480 and 1440 by 900. Native pixel scale, opacity and runtime matching remain provisional.
+
+Formatting, strict Clippy, native syntax, 237 portable tests, 149 installer tests, release build and diff checks passed. Started the release Dust to Dust preview with both --greed and --hoard and closed it after startup. Matched runtime screenshots are outstanding.

@@ -60,6 +60,7 @@ struct Image {
 #[derive(Default, Clone, Debug)]
 pub(crate) struct WeaponHud {
     pub reticle: Option<u32>,
+    pub frame: Option<bool>,
     active: Option<(u32, u32)>,
     pub text: String,
     slots: Vec<u32>,
@@ -111,6 +112,7 @@ struct Host<'a> {
     panel: [Option<u32>; 3],
     commands: Vec<(String, Vec<Val>)>,
     bitmap: Option<String>,
+    frame: Option<bool>,
 }
 impl Native for Host<'_> {
     fn named_receiver(&self, name: &str) -> Option<u32> {
@@ -202,9 +204,8 @@ impl Native for Host<'_> {
             }
             (None, "ammohud.setvalue", [value]) => self.count = Some(value.text()?),
             (Some(PLAYER), "getinventory", [_]) => return Ok(Num(self.ammo as f32)),
-            (Some(PLAYER), "setarmthread", [_])
-            | (Some(PLAYER), "setimageammo", [_, _])
-            | (None, "reticleframehud.setvisible", [_]) => {}
+            (Some(PLAYER), "setarmthread", [_]) | (Some(PLAYER), "setimageammo", [_, _]) => {}
+            (None, "reticleframehud.setvisible", [visible]) => self.frame = Some(visible.truth()),
             (None, "reticlehud.setbitmap", [path]) => self.bitmap = Some(path.text()?),
             _ => {
                 return Err(format!(
@@ -606,6 +607,9 @@ impl Weapons {
                     .ok_or_else(|| format!("no weapon HUD bitmap for slot {slot}"))?;
                 Self::asset(path, "hud_")?.map(|icon| (slot as u32, icon))
             };
+        }
+        if host.frame.is_some() {
+            display.frame = host.frame;
         }
         if let Some(path) = host.bitmap {
             display.reticle = Self::asset(&path, "ret_")?;

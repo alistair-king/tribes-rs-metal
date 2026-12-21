@@ -5,8 +5,8 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 | Area | Connected | Still to compare or implement |
 | --- | --- | --- |
 | Status | hudClusterBack, hudCompassBack, compass, sensorHudBack, sensorHud, damageHud, energyHud and HeatHud | Compass bearing markers, glyph spacing, pulse curves, damage colours, sensor state transitions and mounted views |
-| Objectives | Scripted Hunters and CTF counters and clock, CTF and Hunters scores and Hunters results | Clock position on resize and the rest of DebriefGui, objective markers |
-| Aim | Weapon reticle images and deployment marker | reticleHud, reticleFrameHud and ammoHud layout, scaling and colours. Remove extra centre dot and temporary ammo card when covered |
+| Objectives | Scripted Hunters and CTF counters and clock, CTF and Hunters scores and Hunters results | Compare clock over the compass on resize, finish DebriefGui and objective markers |
+| Aim | retCenterHud, weapon bitmap, scripted ring visibility, ammo text and deployment marker | Compare autoResize, opacity, text alignment and the third-person projection at multiple scales |
 | Equipment | Inventory, weapon and backpack panels | Active, depleted, cloaked and unavailable states. Compare placement and clipping |
 | Messages | Match events, alerts and death instructions | Original chat, notices, respawn display, input and menu visibility. Check for debug overlays |
 
@@ -18,3 +18,5 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 4. Repeat with CTF flags at home, taken and dropped, then Hunters with carried flags, a Nexus return and hoard countdown. Verify icons, names, scores and audio against the same events.
 
 The installer test `cargo test -- --ignored playgui_cluster` covers geometry, bitmap composition and state changes. A matched original runtime comparison is still outstanding.
+
+The installer test `playgui_aim` checks the supplied reticle images, frame and ammo bounds. The edited-script fixture toggles the ring through the client callbacks. The clock shares the cluster’s right and top anchors. Its rectangle overlaps the compass by design in the supplied PlayGui. The desktop uses logical points for these GUI coordinates. Confirm the original runtime treatment of these controls before claiming a match.

@@ -1884,7 +1884,7 @@ fn ctf_live() {
     advance(&mut timed, 8);
     assert_eq!(timed.hud.clock_ms(), 29992);
     let (rect, initial_clock) = timed.clock_panel().unwrap();
-    assert_eq!(rect, [16, 419, 65, 23]);
+    assert_eq!(rect, [16, 38, 65, 23]);
     let initial_clock = initial_clock.to_vec();
     advance(&mut timed, 1000);
     assert_ne!(timed.clock_panel().unwrap().1, initial_clock);

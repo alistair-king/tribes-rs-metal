@@ -2,6 +2,7 @@
 //! RGBA in logical pixels for both the native overlay and installer tests.
 use super::ctf::hud::panel::{decode_rgba, pair, Typeface};
 use crate::settings::equipment::gui_fields;
+pub(crate) mod aim;
 type Rect = [usize; 4];
 struct Bar {
     rect: Rect,
@@ -272,6 +273,13 @@ fn playgui_cluster() {
     let inv = crate::Inventory::load(std::path::Path::new(crate::INSTALLER)).unwrap();
     let mut panel = Cluster::read(&inv).unwrap();
     assert_eq!(panel.rect, [8, 8, 188, 81]);
+    let clock = super::ctf::hud::panel::Clock::read(&inv.resources).unwrap();
+    for [width, height] in [[640, 480], [1440, 900]] {
+        let origin = |[right, top, w, h]: [u32; 4]| (width - right - w, height - top - h);
+        let (x, y) = origin(panel.rect);
+        let (cx, cy) = origin(clock.rect);
+        assert_eq!((cx - x, cy - y), (115, 28));
+    }
     let full = panel.draw([1., 1., 0.], 0., 0, false, false).to_vec();
     assert_eq!(full.len(), 188 * 81 * 4);
     let sample = |x: usize, y: usize| 4 * (y * 188 + x);

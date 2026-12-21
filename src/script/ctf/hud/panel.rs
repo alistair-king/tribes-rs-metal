@@ -253,7 +253,7 @@ impl Typeface {
     }
 }
 
-pub(super) struct Clock {
+pub(in crate::script) struct Clock {
     pub rect: [u32; 4],
     base: Vec<u8>,
     region: [usize; 4],
@@ -282,6 +282,11 @@ impl Clock {
         {
             return Err("invalid clock layout".into());
         }
+        let opacity = clock("opacity")?
+            .parse::<f32>()
+            .ok()
+            .filter(|v| (0. ..=1.).contains(v))
+            .ok_or("invalid clock opacity")?;
         let region = clock("subRegion")?
             .split_whitespace()
             .map(str::parse::<usize>)
@@ -298,6 +303,9 @@ impl Clock {
         let mut base = vec![0; 4 * w * h];
         if unsafe { decode_rgba(png.as_ptr(), png.len(), base.as_mut_ptr(), w, h, 4 * w) } != 1 {
             return Err("invalid clock bitmap".into());
+        }
+        for channel in &mut base {
+            *channel = (*channel as f32 * opacity).round() as u8;
         }
         let size = profile("fontSize")?
             .parse::<u8>()
@@ -318,7 +326,7 @@ impl Clock {
             .try_into()
             .map_err(|_| "missing clock RGB")?;
         Ok(Self {
-            rect: [width - x - w, height - y - h, w, h].map(|v| v as u32),
+            rect: [width - x - w, y, w, h].map(|v| v as u32),
             base,
             region: [left, top, rw, rh],
             font,

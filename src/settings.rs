@@ -3355,7 +3355,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     change(
         "hud",
         "function clientCmdSetRepairReticle()",
-        r#"function clientCmdSetRepairReticle() { reticleHud.setBitmap("gui/ret_mortor"); }
+        r#"function clientCmdSetRepairReticle() { reticleHud.setBitmap("gui/ret_mortor"); reticleFrameHud.setVisible(false); }
         function unusedRepairReticle()"#,
     );
     change(
@@ -4030,6 +4030,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         [7, 0, 5, 3, 0, 0, 0, 0, 0, 0, 0]
     );
     assert_eq!(victim.weapon_hud.reticle, Some(9));
+    assert_eq!(victim.weapon_hud.frame, Some(true));
     scripts.display.menu(&mut victim.visibility, true).unwrap();
     assert!(victim.visibility.visible("weaponshud"));
     assert!(!victim.visibility.visible("ammohud"));
@@ -4067,8 +4068,10 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         ..Default::default()
     });
     assert_eq!(victim.weapon_hud.reticle, Some(11));
+    assert_eq!(victim.weapon_hud.frame, Some(false));
     victim.sync_weapon_hud(true);
     assert_eq!(victim.weapon_hud.reticle, Some(9));
+    assert_eq!(victim.weapon_hud.frame, Some(true));
     assert!(scripts.quota_reached(Some(1), 15).unwrap());
     assert!(!scripts.quota_reached(Some(1), 14).unwrap());
     assert!(scripts.too_steep(V(0., 1., 0.), 45.).unwrap());

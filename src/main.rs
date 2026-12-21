@@ -101,12 +101,12 @@ struct PlayerFrame {
     shield_flash: f32,
     worn_pack: u32,
     pack_icon: u32,
-    reticle: u32,
+
     weapon_panel: tribes::movement::WeaponPanel,
     inventory_panel: tribes::movement::WeaponPanel,
     backpack_panel: tribes::movement::BackpackPanel,
-    weapon_icon: u32,
-    ammo_text: [u8; 32],
+    aim_rect: [u32; 4],
+    aim_pixels: *const u8,
     deploy_indicator: [f32; 6],
     pack_down: u32,
     picked_up_pack: u32,
@@ -362,15 +362,14 @@ fn render_player(
     out.shield_flash = flash;
     out.pack_icon = sim.pack_icon();
     let close_inventory = sim.take_close_inventory();
-    out.reticle = sim.reticle().unwrap_or(u32::MAX);
-    let (icon, text) = sim.weapon_hud();
+    out.aim_pixels = std::ptr::null();
+    if let Some((rect, pixels)) = sim.aim_panel() {
+        out.aim_rect = rect;
+        out.aim_pixels = pixels.as_ptr();
+    }
     out.weapon_panel = sim.weapon_panel();
     out.inventory_panel = sim.inventory_panel();
     out.backpack_panel = sim.backpack_panel();
-    out.weapon_icon = icon.unwrap_or(u32::MAX);
-    let n = text.floor_char_boundary(out.ammo_text.len() - 1);
-    out.ammo_text[..n].copy_from_slice(&text.as_bytes()[..n]);
-    out.ammo_text[n] = 0;
     out.worn_pack = sim.worn_pack().map_or(0, |kind| kind as u32 + 1);
     out.deploy_indicator = sim.deployment_indicator();
     out.picked_up_pack = sim.picked_up_pack().into();

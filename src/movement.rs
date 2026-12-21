@@ -440,6 +440,7 @@ impl Animation {
 }
 pub struct Simulation {
     cluster: Option<crate::script::cluster::Cluster>,
+    aim: Option<crate::script::cluster::aim::Aim>,
     ctf: Option<crate::script::ctf::Live>,
     spawn_armour: crate::settings::Armour,
     direct_ctf: bool,
@@ -823,6 +824,7 @@ impl Simulation {
             deployment_tracks: Vec::new(),
             nexus_rigs: Vec::new(),
             cluster: None,
+            aim: None,
             hunters: None,
             tr2: None,
             ctf: None,
@@ -1038,7 +1040,22 @@ impl Simulation {
     }
     pub fn load_cluster(&mut self, inv: &crate::Inventory) -> Result<(), String> {
         self.cluster = Some(crate::script::cluster::Cluster::read(inv)?);
+        self.aim = Some(crate::script::cluster::aim::Aim::read(inv)?);
         Ok(())
+    }
+    pub fn aim_panel(&mut self) -> Option<([u32; 4], &[u8])> {
+        let id = self.reticle()?;
+        let hud = &self.combat.weapon_hud;
+        let text = if self.combat.visibility.visible("ammohud") {
+            hud.text.as_str()
+        } else {
+            ""
+        };
+        let aim = self.aim.as_mut()?;
+        Some((
+            aim.rect,
+            aim.draw(id, hud.frame.unwrap_or(aim.frame_visible), text)?,
+        ))
     }
     pub fn cluster_panel(
         &mut self,
