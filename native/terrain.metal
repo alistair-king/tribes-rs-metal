@@ -112,6 +112,8 @@ struct BuildingVertex {
 float3 boneRotate(float4 q, float3 p);
 
 vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
+                                    constant uint4 &nexusLayers [[buffer(12)]],
+                                    constant uint *hiddenPickups [[buffer(11)]],
                                     constant float4 *deploy [[buffer(10)]],
                                     constant uint *interiorAlarms [[buffer(9)]],
                                     device const uint *stationPower [[buffer(8)]],
@@ -142,14 +144,24 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
     }
     float layer = float((layers >> (alarm ? 8 : 0)) & 255u);
     float3 illumination = lighting(normal.xyz, f);
+    if (normal.w == 0 && material.z == 0 && material.w >= 128 && material.w < 384) {
+        uint item=uint(material.w)-128;
+        if (hiddenPickups[item>>5] & (1u<<(item&31))) d=float3(0);
+        material.w=0;
+    }
     if (normal.w == 0 && material.z == 0 && material.w >= 2 && material.w < 122) {
         uint joint=2*(uint(material.w)-2);
         float4 q=deploy[joint], shift=deploy[joint+1];
         bool wreck = fract(material.w)>0.25;
-        if (shift.w<0 || wreck!=(shift.w==2.0)) d=float3(0);
+        if (shift.w<0 || (shift.w==0 && fract(material.w)==0.25) || wreck!=(shift.w==2.0)) d=float3(0);
         else if (!wreck && shift.w>0) {
             d=boneRotate(q,point.xyz)+shift.xyz-f.eyeAspect.xyz;
-            illumination=lighting(boneRotate(q,normal.xyz),f);
+            illumination=lighting(boneRotate(q,normal.xyz),f)*min(1.f,shift.w);
+        }
+        uint image=uint(fract(point.w)*8);
+        if (image>0 && image<=4 && shift.w>0) {
+            point.w=float(nexusLayers[image-1]);
+            illumination=float3(shift.w);
         }
         material.w=0;
     }

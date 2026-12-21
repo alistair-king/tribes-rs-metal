@@ -22,6 +22,15 @@ pub(super) struct Items {
     pub sound: Option<u32>,
 }
 impl Items {
+    pub fn mask(&self) -> [u32; 8] {
+        let mut mask = [0; 8];
+        for (i, hidden) in self.hidden.iter().take(256).enumerate() {
+            if *hidden {
+                mask[i / 32] |= 1 << (i % 32);
+            }
+        }
+        mask
+    }
     pub fn has(&self, id: u32) -> bool {
         id >= FIRST && id - FIRST < self.hidden.len() as u32
     }

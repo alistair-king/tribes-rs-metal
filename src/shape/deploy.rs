@@ -22,7 +22,7 @@ pub(crate) struct Track {
     origin: [f32; 3],
     keys: Vec<Vec<[f32; 8]>>,
 }
-fn mask(s: &mut Stream, count: usize) -> io::Result<Vec<usize>> {
+pub(super) fn mask(s: &mut Stream, count: usize) -> io::Result<Vec<usize>> {
     s.skip(1)?;
     let words = s.u32()?;
     if words > count.div_ceil(32) {

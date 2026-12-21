@@ -446,6 +446,7 @@ pub struct Simulation {
     paired_flags: Option<[[f32; 8]; 2]>,
     hunters: Option<crate::script::hunters::Live>,
     tr2: Option<crate::script::tr2::Live>,
+    nexus_rigs: Vec<crate::shape::nexus::Rig>,
     deployment_tracks: Vec<(usize, Option<u32>, crate::shape::deploy::Track)>,
     animation: Animation,
     stations: crate::station::Stations,
@@ -557,15 +558,23 @@ impl Simulation {
                 next += 1;
             }
         }
+        self.nexus_rigs.clear();
+        for (component, shape) in &terrain.nexus {
+            let rig = inv.bind_nexus(mesh, *component, shape, next)?;
+            next = rig.end();
+            self.nexus_rigs.push(rig);
+        }
         if let Some(flag) = &terrain.flag {
-            for pickup in &terrain.pickups {
-                crate::shape::deploy::Track::stationary(next)?;
+            if terrain.pickups.len() > 256 {
+                return Err(crate::invalid("too many stationary pickups"));
+            }
+            for (i, pickup) in terrain.pickups.iter().enumerate() {
                 let start = mesh.vertices.len();
                 inv.append_shapes(mesh, [pickup])?;
                 for v in &mut mesh.vertices[start..] {
-                    v[7] = (next + 2) as f32;
+                    // Static visibility tags are separate from the rigid joint range.
+                    v[7] = (128 + i) as f32;
                 }
-                next += 1;
             }
             // The existing articulated mesh buffer also handles a rigid item.
             crate::shape::deploy::Track::stationary(next)?;
@@ -593,6 +602,21 @@ impl Simulation {
             .map(|((i, id, _), track)| (i, id, track))
             .collect();
         Ok(())
+    }
+    pub fn nexus_layers(&self) -> [u32; 4] {
+        self.hunters
+            .as_ref()
+            .and_then(|mode| {
+                self.nexus_rigs
+                    .iter()
+                    .find_map(|rig| rig.image_layers(mode.nexus_time()))
+            })
+            .unwrap_or_default()
+    }
+    pub fn pickup_visibility(&self) -> [u32; 8] {
+        self.hunters
+            .as_ref()
+            .map_or([0; 8], |mode| mode.pickup_visibility())
     }
     pub fn deployment_pose(&self, out: &mut [[f32; 8]; 120]) -> usize {
         self.scene_pose(out, &ChaseView::default())
@@ -640,7 +664,10 @@ impl Simulation {
             }
         }
         if let Some(mode) = &self.hunters {
-            count += mode.pickup_poses(&mut out[count..]);
+            for rig in &self.nexus_rigs {
+                mode.animate_nexus(rig, out);
+                count = rig.end();
+            }
             count += mode.flag_poses(&mut out[count..], &self.combat, view);
         }
         if let Some(live) = &self.tr2 {
@@ -794,6 +821,7 @@ impl Simulation {
             velocity: V::default(),
             support: None,
             deployment_tracks: Vec::new(),
+            nexus_rigs: Vec::new(),
             cluster: None,
             hunters: None,
             tr2: None,

@@ -54,6 +54,8 @@ struct PlayerFrame {
     flare_audio: [f32; 4],
     flare_voice: u32,
     deployment: [[f32; 8]; 120],
+    nexus_layers: [u32; 4],
+    hidden_pickups: [u32; 8],
     vehicle_voices: [u32; 4],
     vehicle_mix: [[f32; 2]; 4],
     flight_voices: [u32; 5],
@@ -477,6 +479,8 @@ fn render_player(
     if let Some(angle) = sim.take_spawn_yaw() {
         out.spawn_look = [angle, 1.];
     }
+    out.nexus_layers = sim.nexus_layers();
+    out.hidden_pickups = sim.pickup_visibility();
     sim.scene_pose(&mut out.deployment, &out.chase);
     let ([engine, boost], [engine_mix, boost_mix]) = sim.flight_audio(state.eye, yaw);
     let (bolt, bolt_mix) = sim.bolt_audio(state.eye, yaw);

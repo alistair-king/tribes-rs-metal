@@ -4,6 +4,7 @@ mod damage;
 pub(crate) mod deploy;
 mod grenade;
 pub(crate) mod launcher;
+pub(crate) mod nexus;
 mod power;
 pub(crate) mod sensor;
 pub(crate) mod station;
@@ -512,11 +513,13 @@ enum Variant<'a> {
     GeneratorWreck,
     FixtureWreck,
     FixtureCollision,
+    NexusHidden,
     InventoryStation,
     Sensor,
 }
 
 struct Model {
+    nexus: Option<nexus::Clips>,
     deployment: Option<deploy::Clip>,
     sensor: Option<sensor::Clip>,
     station: Option<station::Track>,
@@ -759,6 +762,17 @@ impl Model {
         } else {
             None
         };
+        let nexus = if variant == Variant::NexusHidden {
+            Some(nexus::Clips::read(
+                strings,
+                &nodes,
+                &parts,
+                Stream(Stream(w.0).take(states * 12)?),
+                Stream(src.0),
+            )?)
+        } else {
+            None
+        };
         let mut visible = BTreeMap::new();
         for (i, (first, node)) in parts.iter().copied().enumerate() {
             let initial = w.floats::<1>()?[0] > 0.;
@@ -768,6 +782,8 @@ impl Model {
                 } else {
                     visible & (1 << i) != 0
                 }
+            } else if nexus.is_some() {
+                !initial
             } else if wreck {
                 wreck_objects & (1 << i) != 0
             } else {
@@ -827,6 +843,7 @@ impl Model {
             h.take(ground * 8 + 2)?;
         }
         let mut model = Self {
+            nexus,
             deployment: if let Variant::Deployment(sequence) = variant {
                 Some(deploy::Clip::read(
                     sequence,

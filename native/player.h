@@ -54,6 +54,8 @@ typedef struct {
     unsigned stateSound, weaponKey, elfSound; float elfEnergy, targetRange; unsigned missileStatus, clientTones;
     float throwGain, throwPan, burnGain, burnPan; unsigned flareVoice;
     float deployment[120][8];
+    unsigned nexusLayers[4];
+    unsigned hiddenPickups[8];
     unsigned vehicleVoices[4]; float vehicleMix[4][2];
     unsigned flightVoices[5]; float flightMix[5][2];
     float whiteout, damageFlash; unsigned flashVoice; float flashGain, flashPan;

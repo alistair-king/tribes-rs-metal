@@ -308,12 +308,15 @@ typedef struct {
         if (!stationPower) return NO;
     }
     generatorCount = mesh->generatorCount;
+    powerLightCount = mesh->powerLightCount;
+    if (powerLightCount) {
+        powerLights = [self.device newBufferWithBytes:mesh->powerLights length:powerLightCount*12*sizeof(float) options:MTLResourceStorageModeShared];
+        if (!powerLights) return NO;
+    }
     if (generatorCount) {
         powerDuration = mesh->powerDuration;
-        powerLightCount = mesh->powerLightCount;
         if (!powerLightCount || !mesh->powerKeyCount || !(powerDuration>0)) return NO;
         powerKeys = [self.device newBufferWithBytes:mesh->powerKeys length:mesh->powerKeyCount*8*sizeof(float) options:MTLResourceStorageModeShared];
-        powerLights = [self.device newBufferWithBytes:mesh->powerLights length:powerLightCount*12*sizeof(float) options:MTLResourceStorageModeShared];
         markCount = mesh->markCount;
         if (!markCount) return NO;
         marks = [self.device newBufferWithBytes:mesh->marks length:markCount*12*sizeof(float) options:MTLResourceStorageModeShared];
@@ -1252,6 +1255,8 @@ typedef struct {
         else
             [enc setVertexBuffer:stationPower ?: buildings offset:0 atIndex:8];
         [enc setVertexBytes:player.interiorAlarms length:MAX(1u,alarmWords)*sizeof(uint32_t) atIndex:9];
+        [enc setVertexBytes:player.nexusLayers length:sizeof(player.nexusLayers) atIndex:12];
+        [enc setVertexBytes:player.hiddenPickups length:sizeof(player.hiddenPickups) atIndex:11];
         static const float rest[120][8]={0};
         [enc setVertexBytes:playing ? (const void *)player.deployment : (const void *)rest length:sizeof(rest) atIndex:10];
         float idle[5][4]={0};
@@ -1263,7 +1268,7 @@ typedef struct {
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:end-start];
         if (!hideBuildings && powerLightCount) {
             [enc setDepthStencilState:effectDepth];
-            if (supply.w || supply.z) {
+            if (markCount && (supply.w || supply.z)) {
                 [enc setRenderPipelineState:markPipeline];
                 [enc setVertexBuffer:marks offset:0 atIndex:0];
                 [enc setDepthBias:-1 slopeScale:-1 clamp:0];

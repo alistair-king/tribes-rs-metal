@@ -157,6 +157,12 @@ impl Live {
                     scale: crate::interior::vector(field(body, "scale")?)
                         .map_err(|e| e.to_string())?,
                 };
+                let component = match name.to_ascii_lowercase().as_str() {
+                    "nexus" => 0,
+                    "nexusbase" => 1,
+                    _ => 2,
+                };
+                t.nexus.push((component, shape.clone()));
                 if class == "Item"
                     && field(body, "collideable")
                         .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
@@ -331,6 +337,14 @@ impl Live {
     }
     pub(crate) fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
         self.hud.clock_panel()
+    }
+    pub(crate) fn nexus_time(&self) -> u64 {
+        let w = &self.game.world;
+        w.timers.now_ms().saturating_sub(w.threads[0][0].started)
+    }
+    pub(crate) fn animate_nexus(&self, rig: &crate::shape::nexus::Rig, out: &mut [[f32; 8]; 120]) {
+        let w = &self.game.world;
+        rig.sample(w.timers.now_ms(), &w.threads, out);
     }
     pub(crate) fn spark_frames(&mut self) -> [&[[f32; 12]]; 2] {
         self.game.world.sparks.frames()
@@ -600,12 +614,8 @@ impl Live {
     pub(crate) fn pickups(&self) -> &[Shape] {
         &self.pickups.models
     }
-    pub(crate) fn pickup_poses(&self, out: &mut [[f32; 8]]) -> usize {
-        let hidden = &self.game.world.pickups.hidden;
-        for (pose, hide) in out.iter_mut().zip(hidden) {
-            *pose = [0., 0., 0., 1., 0., 0., 0., if *hide { -1. } else { 1. }];
-        }
-        hidden.len().min(out.len())
+    pub(crate) fn pickup_visibility(&self) -> [u32; 8] {
+        self.game.world.pickups.mask()
     }
     pub(crate) fn flag_model(&self) -> &Shape {
         &self.flags.model
@@ -757,6 +767,13 @@ fn desktop_map(
         .map_err(|e| e.to_string())?;
     sim.set_mission_water(&sky);
     sim.start_hunters(mode)?;
+    let mut poses = [[0.; 8]; 120];
+    let count = sim.deployment_pose(&mut poses);
+    assert!(
+        poses[count - FLAG_SLOTS..count].iter().all(|p| p[7] < 0.),
+        "{name} lost flag slots"
+    );
+    assert_ne!(sim.nexus_layers(), [0; 4], "{name}");
     let state = sim.advance(0.032, Default::default());
     sim.flag_key(true, 0., 0.)?;
     sim.flag_key(false, 0., 0.)?;
@@ -1026,6 +1043,7 @@ fn hunters_mission_pickups() -> Result<(), String> {
     c.worn_pack = None;
     mode.pickups.step(g, &mut c, actor, &world, false)?;
     assert!(g.world.pickups.hidden[pack]);
+    assert_ne!(g.world.pickups.mask()[pack / 32] & (1 << (pack % 32)), 0);
     assert_eq!(c.worn_pack, Some(crate::settings::Pack::Repair));
     let gun_pos = g.world.positions[&(pickups::FIRST + plasma as u32)];
     g.world.positions.insert(PLAYER, gun_pos);
@@ -1097,5 +1115,71 @@ fn hunters_scoreboard() -> Result<(), String> {
     assert!(mode.score_pixels().is_none());
     mode.game.advance(3000)?;
     assert!(mode.game.world.scores.is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_nexus_animation() -> Result<(), String> {
+    let inv = Inventory::load(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let (t, _, mut mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
+    let mut mesh = crate::interior::Mesh::default();
+    let mut rigs = vec![];
+    let mut next = 0;
+    for (id, shape) in &t.nexus {
+        inv.append_shapes(&mut mesh, [shape])
+            .map_err(|e| e.to_string())?;
+        let rig = inv
+            .bind_nexus(&mut mesh, *id, shape, next)
+            .map_err(|e| e.to_string())?;
+        next = rig.end();
+        rigs.push((*id, rig));
+    }
+    assert_eq!(rigs.len(), 5);
+    assert!(next + FLAG_SLOTS <= 120);
+    let pose = |m: &Live| {
+        let mut out = [[0.; 8]; 120];
+        for (_, rig) in &rigs {
+            m.animate_nexus(rig, &mut out);
+        }
+        out
+    };
+    let center = &rigs.iter().find(|(i, _)| *i == 0).unwrap().1;
+    let end = center.end();
+    let first = center.image_layers(0).unwrap();
+    assert_eq!(center.image_layers(1000), Some(first));
+    assert_eq!(
+        center.image_layers(500),
+        Some([first[1], first[0], first[3], first[2]])
+    );
+    assert_ne!(center.image_layers(34), Some(first));
+    assert!(!mesh.power_lights.is_empty());
+    let active = |m: &Live| {
+        pose(m)[end - 4..end]
+            .iter()
+            .map(|p| p[7] > 0.)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(active(&mode), [true, true, false, false]);
+    let start = pose(&mode);
+    mode.game.advance(500)?;
+    let later = pose(&mode);
+    assert!(start.iter().zip(later).any(|(a, b)| a[..4] != b[..4]));
+    assert!(start.iter().zip(later).any(|(a, b)| a[7] != b[7]));
+    for (method, enabled) in [("setNexusDisabled", false), ("setNexusEnabled", true)] {
+        mode.game
+            .run(&format!("HuntersGame::{method}"), &[Object(GAME)])?;
+        mode.game.advance(1100)?;
+        assert_eq!(active(&mode), [enabled, enabled, !enabled, !enabled]);
+    }
+    for reverse in [false, true] {
+        mode.game.run("HuntersGame::flashNexus", &[Object(GAME)])?;
+        for pair in mode.game.world.threads {
+            assert_eq!(pair[1].reverse, reverse);
+        }
+        mode.game.advance(250)?;
+        assert_ne!(pose(&mode)[end - 1][7], start[end - 1][7]);
+        mode.game.advance(250)?;
+    }
     Ok(())
 }

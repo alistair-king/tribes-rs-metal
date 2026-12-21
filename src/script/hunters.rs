@@ -48,6 +48,7 @@ const DATA: u32 = 9;
 
 #[derive(Clone, Default)]
 struct World {
+    threads: [[crate::shape::nexus::Thread; 2]; 3],
     sparks: sparks::Sparks,
     now: f32,
     clock_sent: u64,
@@ -345,7 +346,34 @@ impl Native for World {
             (Some(body), "getworldboxcenter") => {
                 super::runtime::vector_text(*self.positions.get(&body).ok_or("missing position")?)
             }
-            (Some(NEXUS | BASE | CAP), "playthread" | "setthreaddir") => Empty,
+            (Some(id @ (NEXUS | BASE | CAP)), "playthread" | "setthreaddir") => {
+                use crate::shape::nexus::{Sequence, Thread};
+                let component = match id {
+                    NEXUS => 0,
+                    BASE => 1,
+                    _ => 2,
+                };
+                let slot = args[0].number()? as usize;
+                let thread = self.threads[component]
+                    .get_mut(slot)
+                    .ok_or("unsupported Nexus track")?;
+                if name == "playthread" {
+                    let sequence = match args[1].text()?.to_ascii_lowercase().as_str() {
+                        "ambient" => Sequence::Ambient,
+                        "transition" => Sequence::Transition,
+                        "flash" => Sequence::Flash,
+                        other => return Err(format!("unknown Nexus animation {other}")),
+                    };
+                    *thread = Thread {
+                        sequence,
+                        started: self.timers.now_ms(),
+                        reverse: false,
+                    };
+                } else {
+                    thread.reverse = !args[1].truth();
+                }
+                Empty
+            }
             (Some(id @ (PLAYER | BOT_BODY)), "applyimpulse") => {
                 self.impulses.insert(id, as_vector(&args[1])?);
                 Empty
@@ -1118,8 +1146,12 @@ impl Match {
         m.world.pool = Some(pool);
         m.world.area = scene.area;
         m.world.zone = scene.zone;
-        m.fields.put(GAME, "nexusBase", Object(BASE));
-        m.fields.put(GAME, "nexusCap", Object(CAP));
+        for (name, id) in [("NexusBase", BASE), ("NexusCap", CAP)] {
+            m.run(
+                &format!("{name}::objectiveInit"),
+                &[Object(DATA), Object(id)],
+            )?;
+        }
         m.run("Nexus::objectiveInit", &[Object(DATA), Object(NEXUS)])?;
         m.run("HuntersGame::initGameVars", &[Object(GAME)])?;
         for (client, body, pos) in [

@@ -439,6 +439,7 @@ impl Inventory {
         Ok(Terrain {
             visuals: Vec::new(),
             pickups: Vec::new(),
+            nexus: Vec::new(),
             vehicles: shape::VehicleSpawn::parse(&text)?,
             rain: environment::rain::MissionRain::read(&text)?,
             emitters: environment::emitter::read(&text, self)?,
@@ -480,6 +481,7 @@ impl Terrain {
 pub struct Terrain {
     pub(crate) visuals: Vec<Shape>,
     pub(crate) pickups: Vec<Shape>,
+    pub(crate) nexus: Vec<(usize, Shape)>,
     pub(crate) flag: Option<Shape>,
     pub(crate) ctf: Option<script::ctf::Live>,
     pub(crate) tr2: Option<script::tr2::Live>,

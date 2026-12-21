@@ -2590,3 +2590,11 @@ Coverage includes a blocked repeat within the script cooldown, replacing a previ
 Inspected the installed DTS 22 shapes. All three Nexus components have a four-second Ambient rotation with 120 keys, a one-second Transition visibility track with 31 frames and a half-second Flash with 16 frames. The cap and base also animate eight power lights. The central effect has four IFL material channels. Next route the three script threads to the DTS poses, keeping render-only changes out of collision.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 147 installer tests, release build and diff checks passed. The Dust to Dust release preview started and was closed after startup. No visual return timing comparison yet.
+
+### Hunters Nexus animation and pickup visibility
+
+The supplied objective initializers and playThread/setThreadDir calls now select ambient, transition and flash playback. Read the DTS 22 visibility channels and sample alongside the rigid rotation keys. Dust to Dust has two separate base and cap pairs. They share the corresponding component clocks. The stock script stores a single reference per component, so simultaneous changes on duplicated pairs are an assumption. Treat visibility below 0.001 as off because the final fade key retains about 0.00021. The central effect uses the additive lamp pass and the four installed image lists. Hold counts assume 30 Hz. Compare blending, brightness, speed and duplicate component behaviour with original captures. Base and cap lights currently modulate illumination.
+
+An initial live-round regression showed the stationary pickups and animated Nexus consumed the rigid poses used by dropped flags. Static pickups now have their own eight-word hide mask. The installer checks include collection after a kill, all map scenes, rotation, light changes, forward and reverse transitions, flash direction and image list wrap. Hidden render geometry is appended only after collision construction. Building shaders compiled on the Apple M1 Pro.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 148 separate installer tests, release build and diff checks passed. The release Dust to Dust session started and was closed after the startup check. No side-by-side visual comparison yet.
