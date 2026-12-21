@@ -485,6 +485,17 @@ impl Live {
         }
         Ok(())
     }
+    pub(crate) fn install_turrets(&self, c: &mut Combat) {
+        c.turrets = self
+            .host
+            .turrets
+            .iter()
+            .map(|(&id, t)| {
+                let hull = c.settings.turret_hulls[&t.block.to_ascii_lowercase()].clone();
+                crate::combat::turrets::Turret::new(id, t.team, &t.base, hull, t.capacity)
+            })
+            .collect();
+    }
     pub(crate) fn reset_beams(&mut self, c: &mut Combat) {
         for t in self.host.turrets.values_mut() {
             t.reset_beam();
@@ -837,6 +848,7 @@ fn elf_turret() {
     let mut grid = crate::station::Stations::new(&t, &mesh, c.settings.station.as_ref());
     grid.sync_power(&c).unwrap();
     let mut live = t.ctf.unwrap();
+    live.install_turrets(&mut c);
     live.update_power(&grid);
     let (&id, t) = live
         .host
@@ -914,6 +926,20 @@ fn elf_turret() {
     live.host.turrets.get_mut(&id).unwrap().powered = false;
     live.fire_turrets(&mut c, &scene, 0.008).unwrap();
     assert!((c.range.power(0).0.rate - base).abs() < 1e-6);
+    live.host.turrets.get_mut(&id).unwrap().powered = true;
+    let i = c.turrets.iter().position(|t| t.id == id).unwrap();
+    c.turrets[i].state.condition = crate::settings::static_damage::Condition::Disabled;
+    c.turrets[i].state.energy = 0.;
+    for _ in 0..160 {
+        live.tick(&c, &scene, away, V::default(), false, 8).unwrap();
+        live.fire_turrets(&mut c, &scene, 0.008).unwrap();
+        assert!(live.host.turrets[&id].target.is_none());
+    }
+    assert_eq!(c.turrets[i].state.energy, 0.);
+    c.turrets[i].state.condition = crate::settings::static_damage::Condition::Enabled;
+    live.tick(&c, &scene, away, V::default(), false, 8).unwrap();
+    live.fire_turrets(&mut c, &scene, 0.008).unwrap();
+    assert!(c.turrets[i].state.energy > 0.);
 }
 #[test]
 #[ignore = "requires local installer"]
@@ -926,6 +952,7 @@ fn missile_turret() {
     let mut grid = crate::station::Stations::new(&t, &mesh, c.settings.station.as_ref());
     grid.sync_power(&c).unwrap();
     let mut live = t.ctf.unwrap();
+    live.install_turrets(&mut c);
     live.update_power(&grid);
     let (&id, t) = live
         .host

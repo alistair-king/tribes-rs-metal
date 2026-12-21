@@ -507,6 +507,7 @@ impl Contact {
     }
 }
 pub(crate) struct Contact {
+    pub turret: Option<usize>,
     pub vehicle: Option<usize>,
     pub sensor: Option<(usize, usize)>,
     pub camera: Option<usize>,
@@ -952,6 +953,7 @@ impl Range {
                 .map(|(point, normal, generator)| Contact {
                     vehicle: None,
                     sensor: None,
+                    turret: None,
                     camera: None,
                     item: None,
                     generator,
@@ -977,6 +979,7 @@ impl Range {
                     hit = Some(Contact {
                         vehicle: None,
                         sensor: None,
+                        turret: None,
                         camera: None,
                         item: None,
                         generator: 0,
@@ -994,6 +997,7 @@ impl Range {
                     return Some(Contact {
                         vehicle: None,
                         sensor: None,
+                        turret: None,
                         camera: None,
                         item: None,
                         generator: 0,

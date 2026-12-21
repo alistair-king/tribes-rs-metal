@@ -29,6 +29,8 @@ const GENERATOR_END: u32 = GENERATOR + u8::BITS - 1;
 const SENSORS_PER_KIND: u32 = 32;
 const SENSOR_END: u32 = SENSOR + 2 * SENSORS_PER_KIND - 1;
 const PRACTICE_END: u32 = PRACTICE + crate::targets::LIMIT as u32 - 1;
+const TURRET: u32 = 96;
+const TURRET_END: u32 = PRACTICE - 1;
 const SENSOR: u32 = 32;
 const PRACTICE: u32 = 128;
 const TARGET_CLIENT: u32 = 160;
@@ -173,6 +175,7 @@ fn kind(id: u32) -> u32 {
     match id {
         PLAYER | PRACTICE..=PRACTICE_END => PLAYER_MASK,
         GENERATOR..=GENERATOR_END | SENSOR..=SENSOR_END => STATIC,
+        TURRET..=TURRET_END => collision::TURRET_MASK,
         WALL => INTERIOR,
         _ => 0,
     }
@@ -181,6 +184,10 @@ impl Host<'_> {
     fn damage(&self, id: u32) -> Option<f32> {
         let c = self.combat;
         match id {
+            TURRET..=TURRET_END => c
+                .turrets
+                .get((id - TURRET) as usize)
+                .map(|t| t.state.damage),
             PLAYER => Some((c.settings.tuning.armour.health - c.status.health).max(0.)),
             GENERATOR..=GENERATOR_END => Some(c.generators.damage_level(generator(id))),
             SENSOR..=SENSOR_END => {
@@ -201,7 +208,9 @@ impl Host<'_> {
         let Some(h) = self.combat.ray_cast(self.world, start, end - start, mask) else {
             return Val::Num(0.);
         };
-        let id = if let Some((k, i)) = h.sensor {
+        let id = if let Some(i) = h.turret {
+            TURRET + i as u32
+        } else if let Some((k, i)) = h.sensor {
             SENSOR + k as u32 * SENSORS_PER_KIND + i as u32
         } else if let Some(i) = h.target {
             PRACTICE + i as u32
@@ -316,6 +325,9 @@ impl Native for Host<'_> {
                     .damage(id)
                     .map(Num)
                     .ok_or("invalid repair object".into())
+            }
+            (Some(TURRET..=TURRET_END), "getgamename" | "getclassname", []) => {
+                return Ok(Text("Turret".into()))
             }
             (Some(id), "getclassname", []) => {
                 return Ok(Text(
@@ -600,6 +612,12 @@ impl Simulation {
                     c.sensors[k].get_mut(i).and_then(|s| s.repair(amount)),
                 )
             }
+            TURRET..=TURRET_END => (
+                12,
+                c.turrets
+                    .get_mut((id - TURRET) as usize)
+                    .and_then(|t| t.repair(amount)),
+            ),
             PRACTICE..=PRACTICE_END => (
                 11,
                 c.range
@@ -871,4 +889,28 @@ mod tests {
         s.repair_step(false, a);
         assert!(s.repair.session.image.beam.is_none() && s.repair.session.image.rate.is_none());
     }
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn fixed_turret_repair() {
+    let (inv, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let terrain = inv.terrain("titan").unwrap();
+    let mut sim = Simulation::from_world(World::empty(), settings);
+    terrain.ctf.unwrap().install_turrets(&mut sim.combat);
+    let index = sim.combat.turrets.iter().position(|t| t.team == 1).unwrap();
+    let t = &mut sim.combat.turrets[index];
+    t.state.damage = 0.5;
+    sim.pos = t.center - UP * (sim.combat.eye_height() + 6.);
+    sim.combat.worn_pack = Some(crate::settings::Pack::Repair);
+    sim.equip_repair();
+    for _ in 0..35 {
+        sim.repair_step(false, UP);
+    }
+    for _ in 0..50 {
+        sim.repair_step(true, UP);
+    }
+    assert_eq!(sim.repair.frame.target, 12);
+    assert!(sim.combat.turrets[index].state.damage < 0.5);
 }

@@ -266,7 +266,7 @@ impl Native for Host {
                 ("getdatablock", []) => return Ok(Object(turret.data)),
                 ("getcontrollingclient", []) => return Ok(Num(0.)),
                 ("getclassname", []) => return Ok(Text("Turret".into())),
-                ("isenabled", []) => return Ok(Num(1.)),
+                ("isenabled", []) => return Ok(Num(turret.enabled as u8 as f32)),
                 ("ispowered", []) => return Ok(Num(turret.powered as u8 as f32)),
                 ("cleartarget", []) => {
                     turret.target = None;

@@ -452,6 +452,12 @@ impl Definitions {
                 defs.selected_callbacks(&text, names)?;
             }
         }
+        if let Some(bytes) = files
+            .get("scripts/turret.cs")
+            .filter(|_| !defs.survey.blocks.contains_key("turretbaselarge"))
+        {
+            defs.survey.add("scripts/turret.cs", bytes)?;
+        }
         // Native mission turrets also need the image and projectile definitions
         // resolved against the server damage type globals.
         for file in [

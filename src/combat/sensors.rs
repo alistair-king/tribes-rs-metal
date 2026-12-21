@@ -166,6 +166,29 @@ impl Combat {
                             player: false,
                             target: None,
                             sensor: None,
+                            turret: None,
+                            camera: None,
+                            item: None,
+                        });
+                    }
+                }
+            }
+        }
+        if mask & crate::collision::TURRET_MASK != 0 {
+            for (i, body) in self.turrets.iter().enumerate() {
+                if let Some((t, normal)) = body.cast(origin, delta) {
+                    let distance = t * delta.length();
+                    if distance < nearest {
+                        nearest = distance;
+                        hit = Some(Contact {
+                            turret: Some(i),
+                            vehicle: None,
+                            point: origin + delta * t,
+                            normal,
+                            generator: 0,
+                            player: false,
+                            target: None,
+                            sensor: None,
                             camera: None,
                             item: None,
                         });
@@ -212,6 +235,7 @@ impl Combat {
                         player: false,
                         target: None,
                         sensor,
+                        turret: None,
                         camera,
                         item: None,
                     });
@@ -232,6 +256,7 @@ impl Combat {
                             player: false,
                             target: None,
                             sensor: None,
+                            turret: None,
                             camera: None,
                             item: Some(i),
                         });

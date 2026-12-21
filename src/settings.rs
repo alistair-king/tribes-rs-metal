@@ -1090,6 +1090,7 @@ pub struct Settings {
     pub tracer: Tracer,
     pub shrike_tracer: Tracer,
     pub sentry_flare: Tracer,
+    pub(crate) turret_hulls: BTreeMap<String, sensor::Hull>,
     pub(crate) turret_images: Vec<std::sync::Arc<turret::Barrel>>,
     pub aa_tracer: Tracer,
     pub turret_plasma: Tracer,
@@ -2485,6 +2486,17 @@ impl Settings {
                 }
                 Tracer::read(&aa)?
             },
+            turret_hulls: ["TurretBaseLarge", "SentryTurret"]
+                .into_iter()
+                .map(|name| {
+                    let data = Data(defs, name);
+                    let destroyed = data.positive("destroyedLevel")?;
+                    Ok((
+                        name.to_ascii_lowercase(),
+                        sensor::Hull::from_shape(data, inv, sensor_types, destroyed, 0)?,
+                    ))
+                })
+                .collect::<Result<_, String>>()?,
             turret_images: [
                 (turret::SENTRY, shield::SENTRY),
                 (turret::AA, shield::AA),
@@ -2656,6 +2668,7 @@ pub(crate) fn baseline() -> Settings {
     Settings {
         trail: None,
         tracer: Default::default(),
+        turret_hulls: Default::default(),
         turret_images: Vec::new(),
         aa_tracer: Default::default(),
         turret_plasma: Default::default(),

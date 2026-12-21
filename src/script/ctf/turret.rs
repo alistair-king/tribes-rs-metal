@@ -5,11 +5,11 @@ use crate::{script::Value, Shape};
 #[derive(Clone)]
 pub(super) struct Mount {
     gun: Option<Gun>,
-    capacity: f32,
+    pub(super) capacity: f32,
     recharge: f32,
     pub block: String,
     pub barrel: String,
-    base: Shape,
+    pub(super) base: Shape,
     activate_ms: u32,
     delay_ms: u32,
     think_ms: u32,
@@ -27,6 +27,7 @@ pub(super) struct Mount {
     pub data: u32,
     pub image: u32,
     pub team: u32,
+    pub enabled: bool,
     pub powered: bool,
     pub muzzle: V,
     pub valid: Vec<u32>,
@@ -69,6 +70,7 @@ impl Mount {
             data: 0,
             image: 0,
             team: 0,
+            enabled: true,
             powered: false,
             muzzle: V::default(),
             valid: vec![],
@@ -398,11 +400,16 @@ pub(super) fn fire_turrets(
             lock: 0.,
             cursor: spec.graph.start(false),
         });
-        if t.powered {
+        let hull = c.turrets.iter().position(|body| body.id == id);
+        if let Some(i) = hull {
+            gun.energy = c.turrets[i].state.energy;
+        }
+        let operational = t.powered && t.enabled;
+        if operational {
             gun.energy =
                 (gun.energy + dt * t.recharge / crate::movement::ENERGY_INTERVAL).min(t.capacity);
         }
-        let mut down = t.powered
+        let mut down = operational
             && t.extension == t.activate_ms
             && t.target.is_some_and(|who| {
                 // Fire only when the animated muzzle line reaches the selected body.
@@ -453,14 +460,14 @@ pub(super) fn fire_turrets(
         }
         let ammo = spec.fire.values().all(|fire| fire.available(0, gun.energy));
         spec.graph
-            .advance_scripted(&mut gun.cursor, dt, ammo, t.powered, down, |slot| {
+            .advance_scripted(&mut gun.cursor, dt, ammo, operational, down, |slot| {
                 if let Some(rules) = spec.elf.as_ref().filter(|r| r.end.slot == slot) {
                     if let Some(mut beam) = gun.beam.take() {
                         beam.release(c, rules, h.center)?;
                         beam.projector.end(rules, beam.delete_last)?;
                     }
                 }
-                if let Some(fire) = spec.fire.get(&slot).filter(|_| t.powered) {
+                if let Some(fire) = spec.fire.get(&slot).filter(|_| operational) {
                     let mut context = crate::fire::FireContext::default();
                     if spec.flight.is_some() {
                         use crate::fire::{Lock, Target};
@@ -504,7 +511,7 @@ pub(super) fn fire_turrets(
                         }
                     }
                 }
-                Ok((t.powered, down))
+                Ok((operational, down))
             })?;
         if let (Some(beam), Some(rules)) = (&mut gun.beam, &spec.elf) {
             let target = t.target.filter(|_| down);
@@ -533,6 +540,9 @@ pub(super) fn fire_turrets(
                     ));
                 }
             }
+        }
+        if let Some(i) = hull {
+            c.turrets[i].state.energy = gun.energy;
         }
         let voice = std::mem::take(&mut gun.cursor.pending_sound);
         if voice != 0 && !c.settings.sounds[voice as usize - 1].looping {
@@ -563,12 +573,20 @@ pub(super) fn select(
     for model in models {
         let id = model.id;
         let t = h.turrets.get_mut(&id).unwrap();
+        t.enabled = c
+            .turrets
+            .iter()
+            .find(|body| body.id == id)
+            .is_none_or(|body| body.enabled());
+        if !t.enabled {
+            t.target = None;
+        }
         let previous = (t.extension, t.yaw, t.theta);
         if t.target.is_some() {
             t.idle = 0;
             t.extension = t.extension.saturating_add(ms).min(t.activate_ms);
         } else {
-            let wait = if t.powered {
+            let wait = if t.powered && t.enabled {
                 t.delay_ms.saturating_sub(t.idle)
             } else {
                 0
@@ -599,7 +617,7 @@ pub(super) fn select(
             model.update(t)?;
         }
         t.poll = t.poll.saturating_add(ms);
-        if t.poll >= t.think_ms {
+        if t.enabled && t.poll >= t.think_ms {
             t.poll %= t.think_ms;
             due.push(id);
         }

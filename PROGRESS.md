@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Next is turret collision, damage and repair. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
+Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. Next is CTF destruction credit and effects. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
 
 ## Capture the Flag
+
+- Fixed turret bases use oriented DTS bounds, shared shield and firing energy, scripted damage, radius explosions and repair. Player movement collision and separate barrel bounds are outstanding.
 
 - Titan ELF turret callbacks drive recharge changes and scheduled health damage for the local player and bots. Power loss releases the beam and both sound loops.
 

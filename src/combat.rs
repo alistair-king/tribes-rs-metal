@@ -5,6 +5,7 @@ mod elf;
 pub(crate) mod flare;
 pub(crate) mod hand;
 pub(crate) mod liquid;
+pub(crate) mod turrets;
 pub use liquid::vehicle;
 pub(crate) mod satchel;
 mod seeker;
@@ -419,6 +420,7 @@ pub(crate) struct Combat {
     pub pilot_seat: Option<(usize, u32)>,
     pub(crate) elf_modifier: f32,
     pub(crate) turret_beams: Vec<([f32; 8], [u32; 2])>,
+    pub(crate) turrets: Vec<turrets::Turret>,
     pub(crate) turret_hits: Vec<(u32, Option<usize>, f32)>,
     turret_sounds: std::collections::BTreeMap<u32, (u32, V)>,
     bolts: Vec<vehicles::Bolt>,
@@ -542,6 +544,7 @@ impl Combat {
             pilot_seat: None,
             elf_modifier: 0.,
             turret_beams: Vec::new(),
+            turrets: Vec::new(),
             turret_hits: Vec::new(),
             turret_sounds: Default::default(),
             bolts: Vec::new(),
@@ -2144,6 +2147,12 @@ impl Combat {
                 self.resolve_item_hits(world, eye, velocity);
             }
         }
+        for i in 0..self.turrets.len() {
+            if let Some(blast) = self.turrets[i].state.blast.take() {
+                self.generator_blast(world, 0, self.turrets[i].center, eye, velocity, blast);
+                self.resolve_item_hits(world, eye, velocity);
+            }
+        }
         self.sensor_explosions(eye);
         if let Err(e) = self.camera_explosions(eye) {
             self.callback_error = true;
@@ -2153,7 +2162,9 @@ impl Combat {
     }
 
     fn direct_hit(&mut self, world: &World, hit: &crate::targets::Contact, bullet: Hit) {
-        if let Some(i) = hit.item {
+        if let Some(i) = hit.turret {
+            self.hit_turret(i, bullet);
+        } else if let Some(i) = hit.item {
             self.hit_item(i, bullet);
         } else if let Some(i) = hit.camera {
             self.grenades.cameras[i].body.hit(bullet, self.time_ms);

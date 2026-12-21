@@ -344,6 +344,9 @@ impl Simulation {
         let mut sim = Self::from_world(World::new(terrain, structures, &settings.ground), settings);
         sim.tr2 = terrain.tr2.clone();
         sim.ctf = terrain.ctf.clone();
+        if let Some(live) = &sim.ctf {
+            live.install_turrets(&mut sim.combat);
+        }
         sim.cockpit.bodies = terrain
             .vehicles
             .iter()
@@ -1364,6 +1367,7 @@ impl Simulation {
         self.combat.unmount_energy_pack();
         let mut fresh = crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
         fresh.take_mission_vehicles(&mut self.combat);
+        fresh.turrets = std::mem::take(&mut self.combat.turrets);
         self.combat = fresh;
         self.combat.queued_repair = active_repair;
         self.combat.queued_loadout = active;

@@ -20,6 +20,7 @@ const FIRST: u32 = 4;
 use crate::targets::DamageableItem;
 const SATCHEL: u32 = 0x1005;
 const MINE: u32 = 0x1004;
+const TURRET: u32 = 0x1009;
 const CAMERA: u32 = 0x1003;
 const GENERATOR: u32 = 0x1001;
 const ABSENT_OWNER: u32 = 0x1002;
@@ -33,6 +34,7 @@ const RECEIVERS: &[(&str, u32, &str)] = &[
     ("", WHEELED, "GameBaseData"),
     ("", SATCHEL, "GameBaseData"),
     ("", MINE, "GameBaseData"),
+    ("", TURRET, "GameBaseData"),
     ("", CAMERA, "GameBaseData"),
     ("", SENSOR, "GameBaseData"),
     ("", GENERATOR, "GameBaseData"),
@@ -116,6 +118,7 @@ enum Target {
     Practice(usize),
     Vehicle(usize, Class),
     Sensor(usize, usize),
+    Turret(usize),
     Camera(usize),
     Item(DamageableItem),
     Generator(u8, V),
@@ -128,6 +131,7 @@ impl Target {
             Self::Vehicle(_, Class::Flying) => FLYING,
             Self::Vehicle(_, Class::Hover) => HOVER,
             Self::Vehicle(_, Class::Wheeled) => WHEELED,
+            Self::Turret(_) => TURRET,
             Self::Camera(_) => CAMERA,
             Self::Sensor(..) => SENSOR,
             Self::Generator(..) => GENERATOR,
@@ -138,7 +142,7 @@ impl Target {
         match self {
             Self::Item(_) => crate::collision::ITEM_MASK | crate::collision::DAMAGEABLE_ITEM_MASK,
             Self::Vehicle(..) => crate::collision::VEHICLE_MASK,
-            Self::Camera(_) => crate::collision::TURRET_MASK,
+            Self::Turret(_) | Self::Camera(_) => crate::collision::TURRET_MASK,
             Self::Sensor(..) | Self::Generator(..) => STATIC,
             _ => PLAYER_MASK,
         }
@@ -259,15 +263,17 @@ impl Native for Scene<'_> {
             (Val::Object(SOURCE), "sourceobject") => Ok(Val::Object(self.owner)),
             (Val::Object(GENERATOR), "classname") => Ok(Val::Text("Generator".into())),
             (Val::Object(SOURCE), "theclient")
-            | (Val::Object(SENSOR | GENERATOR | CAMERA | MINE | SATCHEL), "shouldapplyimpulse") => {
-                Ok(Val::Empty)
-            }
+            | (
+                Val::Object(SENSOR | GENERATOR | CAMERA | TURRET | MINE | SATCHEL),
+                "shouldapplyimpulse",
+            ) => Ok(Val::Empty),
             (Val::Object(FLYING | HOVER | WHEELED), "classname" | "shouldapplyimpulse") => {
                 Ok(Val::Empty)
             }
             (Val::Object(ARMOR), "classname") => Ok(Val::Text("Armor".into())),
             (Val::Object(SATCHEL), "classname") => Ok(Val::Empty),
             (Val::Object(MINE), "classname") => Ok(Val::Text("Weapon".into())),
+            (Val::Object(TURRET), "classname") => Ok(Val::Text("TurretBase".into())),
             (Val::Object(CAMERA), "classname") => Ok(Val::Text("CameraTurret".into())),
             (Val::Object(SENSOR), "classname") => Ok(Val::Text("Sensor".into())),
             _ => Err(format!("unsupported blast field {obj:?}.{key}")),
@@ -321,7 +327,9 @@ impl Native for Scene<'_> {
             }
             (Some(ARMOR), "getclassname", []) => return Ok(Val::Text("PlayerData".into())),
             (Some(MINE | SATCHEL), "getclassname", []) => return Ok(Val::Text("ItemData".into())),
-            (Some(CAMERA), "getclassname", []) => return Ok(Val::Text("TurretData".into())),
+            (Some(CAMERA | TURRET), "getclassname", []) => {
+                return Ok(Val::Text("TurretData".into()))
+            }
             (Some(SENSOR | GENERATOR), "getclassname", []) => {
                 return Ok(Val::Text("StaticShapeData".into()))
             }
@@ -434,6 +442,14 @@ impl Combat {
         }
         for (i, center, half) in self.item_boxes() {
             scene.add(Target::Item(i), center, center - point, half);
+        }
+        for (i, t) in self.turrets.iter().enumerate().filter(|(_, t)| t.intact()) {
+            scene.add(
+                Target::Turret(i),
+                t.center,
+                t.local(t.center - point),
+                t.half,
+            );
         }
         for (i, camera) in self.grenades.cameras.iter().enumerate() {
             let body = &camera.body;
@@ -720,6 +736,7 @@ impl Combat {
                     self.hit_vehicle(i, hit(amount, v))
                 }
                 Effect::Damage(Target::Item(i), amount, v) => self.hit_item(i, hit(amount, v)),
+                Effect::Damage(Target::Turret(i), amount, v) => self.hit_turret(i, hit(amount, v)),
                 Effect::Damage(Target::Camera(i), amount, v) => self.grenades.cameras[i]
                     .body
                     .hit(hit(amount, v), self.time_ms),

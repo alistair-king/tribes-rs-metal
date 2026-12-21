@@ -824,7 +824,9 @@ typedef struct {
             detail=[NSString stringWithFormat:@"%@ %@    Integrity %.0f%%",sensor,condition,100*state.sensorStatus[1]];
         }
         if (state.weapon==4 && (state.repairTarget || !state.sensorStatus[0])) {
-            detail = state.repairTarget==11 ?
+            detail = state.repairTarget==12 ?
+                [NSString stringWithFormat:@"Repairing turret    %.0f%%    %.1f m",100*state.repairFraction,state.repairDistance] :
+                state.repairTarget==11 ?
                 [NSString stringWithFormat:@"Repairing armour    %.0f%%    %.1f m",100*state.repairFraction,state.repairDistance] :
                 state.repairTarget>=9 ?
                 [NSString stringWithFormat:@"Repairing %@ sensor    %.0f%%    %.1f m",

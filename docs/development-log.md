@@ -2146,3 +2146,11 @@ Resumed CTF after review. ELFBarrelLarge uses the supplied image graph, onFire a
 The Titan installer test isolates one powered turret. Verify a shield flash and both loop voices, then health damage on the next scheduled 32 ms check. Disconnect power, verify silence, reacquire a peer and verify restoration of the peer's recharge rate. The display uses the existing handheld ELF tracer style. Beam motion, mixing and damage timing still need a side-by-side original-engine check. Next is mission turret hulls with damage, disruption and repair.
 
 Passed formatting, strict Clippy, native syntax, 220 portable tests, 127 installer tests, release build and whitespace checks.
+
+## Mission turret base damage and repair
+
+Use original DTS bounds with the mission rotation and scale for weapon and repair rays and radius queries. Share the capacitor with the firing image. DamageObject and onDamage decide shield absorption, damage level, disabled and destroyed states, secondary radius blasts and recovery. Preserve turret damage across player respawns. Report power and enabled state separately. A disabled mount loses its target, retracts and cannot fire or recharge.
+
+Installer checks cover direct shots, disc splash, shield depletion, destruction and two-stage repair. The Titan repair pack test uses real repair image callbacks. Titan ELF and Raindance missile tests now include mission hulls. The Titan test also covers powered but disabled target suppression and recharge after recovery. The current bounds cover the base shape only and do not block player movement. Still needed are CTF destruction scoring, original debris and visual feedback, and comparisons against original collision geometry.
+
+Passed formatting, strict Clippy, native syntax, 220 portable tests, 129 installer tests, release compilation and diff checks.
