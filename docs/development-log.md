@@ -2390,3 +2390,9 @@ Formatting, strict Clippy, native syntax, 233 portable and 139 installer tests, 
 Both human weapon simulations now use the same generator bank and mission fixtures. Damage credit follows the original attacker when switching player perspective. Generator and fixture recharge run once per simulation step. Station power and disabled/destruction callbacks reach the shared CTF scripts. Autonomous turret fire remains separate. The installer test injects incoming discs just above a station on Dangerous Crossing, Katabatic and Archipelago, then a generator on Archipelago, from both visitor teams. It checks destruction, team and attacker retention and fixture callback consumption. This tests collision onward, without requiring a human to aim.
 
 Formatting, strict Clippy, native syntax, 233 portable and 139 installer tests, release build and diff checks passed. Next connect hand triggers for both players.
+
+## Human CTF hand inventory
+
+The two human connections deliver client throw-count commands separately from trigger changes 4 and 5. Supplied throwGrenade, placeMine, serverCmdStartThrowCount, serverCmdEndThrowCount, Armor::onTrigger and HandInventory::onUse scripts run in the two-player test. Early throws are rejected by the stock timeout. Each later release consumes only its owner's grenade. The spawn kit has no mines. Active thrown items and deployed cameras survive CTF respawn, while whiteout and pending pack drops stay with the old life. Tests also follow a grenade through respawn, explosion and cleanup. This does not implement network event framing or a second desktop.
+
+Formatting, strict Clippy, native syntax, 233 portable and 139 installer tests, release build and diff checks passed. Next restore Q for repair kits.

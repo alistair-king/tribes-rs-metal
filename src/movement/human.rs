@@ -15,6 +15,7 @@ pub struct HumanMatch {
     yaw: [f32; 2],
     pitch: [f32; 2],
     jump: [bool; 2],
+    hand_down: [[bool; 2]; 2],
     observer: [ObserverInput; 2],
 }
 
@@ -97,6 +98,7 @@ impl HumanMatch {
             yaw: [first, second],
             pitch: [0.; 2],
             jump: [false; 2],
+            hand_down: Default::default(),
             observer: Default::default(),
         })
     }
@@ -117,6 +119,25 @@ impl HumanMatch {
             c.select(weapon);
         }
         Ok(())
+    }
+    /// Client throw-count commands are separate from periodic trigger bits.
+    pub fn throw_command(&mut self, player: usize, command: &str) -> Result<(), String> {
+        self.hand(player, crate::combat::hand::HandEvent::Command(command))
+    }
+    fn hand(
+        &mut self,
+        player: usize,
+        event: crate::combat::hand::HandEvent<'_>,
+    ) -> Result<(), String> {
+        let body = self.bodies.get(player).ok_or("unknown player")?;
+        let (s, c) = self.yaw[player].sin_cos();
+        let (z, h) = self.pitch[player].sin_cos();
+        let actor = if player == 0 {
+            &mut self.scene.combat
+        } else {
+            &mut self.other
+        };
+        actor.hand_event(event, body.pos, V(s * h, c * h, z), body.velocity)
     }
     /// The throw command uses the last simulated view and velocity.
     pub fn throw_flag(&mut self, player: usize) -> Result<(), String> {
@@ -256,8 +277,9 @@ impl HumanMatch {
     }
     /// Advance one input interval with four existing solver substeps.
     pub fn advance(&mut self, moves: [Move; 2]) -> Result<(), String> {
+        let samples = moves.map(Move::expand);
         let mut inputs = std::array::from_fn::<_, 2, _>(|i| {
-            let s = moves[i].expand();
+            let s = samples[i];
             self.yaw[i] += s.rotation[0];
             let limit = std::f32::consts::FRAC_PI_2;
             self.pitch[i] = (self.pitch[i] - s.rotation[1]).clamp(-limit, limit);
@@ -274,6 +296,20 @@ impl HumanMatch {
                 ..Default::default()
             }
         });
+        for (i, sample) in samples.iter().enumerate() {
+            for (slot, down) in sample.triggers[4..].iter().copied().enumerate() {
+                if self.hand_down[i][slot] != down {
+                    self.hand(
+                        i,
+                        crate::combat::hand::HandEvent::Trigger {
+                            mine: slot == 1,
+                            down,
+                        },
+                    )?;
+                    self.hand_down[i][slot] = down;
+                }
+            }
+        }
         let scene = &mut self.scene;
         let live = scene.ctf.as_mut().unwrap();
         let ms = (DT * 1000.).round() as u32;
@@ -479,6 +515,15 @@ fn shared_human_match() {
     let (inv, settings) =
         crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
     let rigs = inv.armour(&settings).unwrap();
+    use crate::script::controls::{Bindings, Controls};
+    let mut source = String::new();
+    crate::Inventory::visit_scripts(std::path::Path::new(crate::INSTALLER), |path, bytes| {
+        if path == "scripts/controldefaults.cs" {
+            source = bytes.iter().copied().map(char::from).collect();
+        }
+    })
+    .unwrap();
+    let bindings = Bindings::from_script(&source).unwrap();
     for map in ["dangerouscrossing", "katabatic", "archipelago"] {
         let terrain = inv.terrain(map).unwrap();
         let mut mesh = inv.interiors(&terrain.instances).unwrap();
@@ -497,13 +542,38 @@ fn shared_human_match() {
             assert_ne!(before[0], before[1]);
             let mut queues = [MoveQueue::default(), MoveQueue::default()];
             let mut receivers = [Inbox::default(), Inbox::default()];
-            for tick in 0..24 {
+            let mut keys = [Controls::new(0.125), Controls::new(0.125)];
+            let grenades = [
+                game.scene.combat.stock.items["grenade"],
+                game.other.stock.items["grenade"],
+            ];
+            for tick in 0..48 {
                 let moves = std::array::from_fn(|i| {
                     let sample = Sample {
                         axes: if i == 0 { [1., 0., 0.] } else { [0., 1., 0.] },
                         ..Default::default()
                     };
-                    let mut counters = [0; 6];
+                    let release = 40 + i * 4;
+                    // The first release falls inside HandInventory::onUse's
+                    // initial timeout. The spawn kit has no mines.
+                    if matches!(tick, 3 | 8 | 20 | 25 | 35) || tick == release {
+                        for command in keys[i]
+                            .event(
+                                &bindings,
+                                if matches!(tick, 20 | 25) {
+                                    "placeMine"
+                                } else {
+                                    "throwGrenade"
+                                },
+                                if matches!(tick, 3 | 20 | 35) { 1. } else { 0. },
+                                90.,
+                            )
+                            .unwrap()
+                        {
+                            game.throw_command(i, &command).unwrap();
+                        }
+                    }
+                    let (_, mut counters) = keys[i].sample().unwrap();
                     counters[3] = u32::from(tick >= 12 && i == 1);
                     queues[i].collect(sample, counters).unwrap();
                     let mut buf = [0; 32];
@@ -518,6 +588,12 @@ fn shared_human_match() {
                 });
                 game.advance(moves).unwrap();
                 for i in 0..2 {
+                    let actor = [&game.scene.combat, &game.other][i];
+                    assert_eq!(
+                        actor.stock.items["grenade"],
+                        grenades[i] - u32::from(tick >= 40 + i * 4),
+                        "{map} {side:?} tick {tick} player {i}"
+                    );
                     let mut ack = [0; 24];
                     let effects = game.effects(i).unwrap();
                     let end = receivers[i].write_effects(&mut ack, i, effects).unwrap();

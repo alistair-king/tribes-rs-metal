@@ -495,6 +495,7 @@ impl Combat {
     // projectiles that are already in flight.
     pub(crate) fn retain_flight(&mut self, previous: &mut Self) {
         self.shots = previous.shots;
+        self.grenades.retain_world(&mut previous.grenades);
         self.tracking.turret = previous.tracking.turret;
         self.tracking.guidance = previous.tracking.guidance;
         self.tracking.flares = std::mem::take(&mut previous.tracking.flares);

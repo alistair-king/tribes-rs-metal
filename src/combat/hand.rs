@@ -131,6 +131,11 @@ impl Native for Input {
         Ok(Empty)
     }
 }
+pub(crate) enum HandEvent<'a> {
+    Key { mine: bool, down: bool },
+    Command(&'a str),
+    Trigger { mine: bool, down: bool },
+}
 impl Combat {
     pub fn grenade_key(&mut self, down: bool, feet: V, aim: V, velocity: V) -> Result<(), String> {
         self.hand_input(false, down, feet, aim, velocity)
@@ -143,6 +148,19 @@ impl Combat {
         aim: V,
         velocity: V,
     ) -> Result<(), String> {
+        self.hand_event(HandEvent::Key { mine, down }, feet, aim, velocity)
+    }
+    pub(crate) fn hand_event(
+        &mut self,
+        event: HandEvent<'_>,
+        feet: V,
+        aim: V,
+        velocity: V,
+    ) -> Result<(), String> {
+        let mine = matches!(
+            event,
+            HandEvent::Key { mine: true, .. } | HandEvent::Trigger { mine: true, .. }
+        );
         let counter = if mine { "$mvTriggerCount5" } else { COUNTER };
         let Some(scripts) = self.settings.hand_key.as_ref() else {
             return Ok(());
@@ -178,12 +196,24 @@ impl Combat {
             names: self.stock.items.keys().cloned().collect(),
             selected: None,
         };
-        (if mine {
-            &scripts.mine_key
-        } else {
-            &scripts.key
-        })
-        .run(&mut input, &mut fields, &[Val::Num(u8::from(down) as f32)])?;
+        match event {
+            HandEvent::Key { down, .. } => {
+                (if mine {
+                    &scripts.mine_key
+                } else {
+                    &scripts.key
+                })
+                .run(
+                    &mut input,
+                    &mut fields,
+                    &[Val::Num(u8::from(down) as f32)],
+                )?;
+            }
+            HandEvent::Command(name) => input.cmd = Some(name.to_ascii_lowercase()),
+            HandEvent::Trigger { down, .. } => {
+                fields.global(counter, Val::Num(u8::from(down) as f32))
+            }
+        }
         if let Some(cmd) = input.cmd.take() {
             let program = match cmd.as_str() {
                 "startthrowcount" => &scripts.start,
@@ -288,6 +318,18 @@ struct Thrown {
     resting: bool,
 }
 impl Grenades {
+    // In-flight items and deployed devices live in the mission. Player
+    // whiteout, queued disarms and input state belong to the old life.
+    pub(super) fn retain_world(&mut self, previous: &mut Self) {
+        self.items = std::mem::take(&mut previous.items);
+        self.serial = previous.serial;
+        self.mine_count = previous.mine_count;
+        self.cameras = std::mem::take(&mut previous.cameras);
+        self.retired = std::mem::take(&mut previous.retired);
+        self.waves = std::mem::take(&mut previous.waves);
+        self.clouds = std::mem::take(&mut previous.clouds);
+    }
+
     fn explode(&mut self, cfg: &crate::settings::HandGrenade, point: V, velocity: V, wet: bool) {
         let start = if wet { 2 } else { 0 };
         // Approximate the two authored offsets on opposite sides of the flight path.
@@ -681,6 +723,14 @@ fn standard_throw_and_fuse() {
     }
     assert!(fast.grenades.items[0].v.1 < 0.);
     assert_eq!(fast.grenades.items[0].remaining, 1500 - 128);
+    c.grenades.whiteout = 1.;
+    c.grenades.drop_pack = true;
+    let mut respawn = Combat::new_life(c.water, s.clone(), true);
+    respawn.retain_flight(&mut c);
+    assert!(c.grenades.items.is_empty());
+    assert_eq!(respawn.grenades.whiteout, 0.);
+    assert!(!respawn.grenades.drop_pack);
+    let mut c = respawn;
     assert!(c.range.place(&w, &s.damage, V(2., 5., 10.), UP * -1., 0));
     let mut vel = V::default();
     for _ in 0..187 {
