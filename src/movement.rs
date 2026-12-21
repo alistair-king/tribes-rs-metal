@@ -823,6 +823,12 @@ impl Simulation {
         }
         Ok(())
     }
+    pub fn objectives(&self) -> [crate::script::ctf::Objective; 4] {
+        self.ctf
+            .as_ref()
+            .map(|l| l.objectives(self.combat.range.team(None).into()))
+            .unwrap_or_default()
+    }
     pub fn score_pixels(&self) -> Option<&[u8]> {
         self.ctf.as_ref()?.score_pixels()
     }

@@ -1672,6 +1672,7 @@ typedef struct {
     // Torque camera FOV is treated as horizontal for the offline viewer.
     if (playing && player.remote) frame.forward.w=frame.eyeAspect.w/tanf(player.remoteView[5]*M_PI/360.);
     frame.options = (simd_float4){now-startTime, overview ? 1.f : 0.f, 0, player.weapon};
+    if (playing) [overlay projectObjectives:&frame];
     [self projectLandmarks];
     MTLRenderPassDescriptor *pass = self.currentRenderPassDescriptor;
     if (!pass) return;

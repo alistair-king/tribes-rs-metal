@@ -2326,3 +2326,9 @@ Formatting, strict Clippy, native syntax, 228 portable tests, 139 separate insta
 Both headless participants use playerSpawned, independent weapon selection and the CTF scoring callbacks. Both advance before incoming hits and impulses are applied. Respawn preserves projectile flight and the other participant. Installer coverage on Dangerous Crossing, Archipelago and Katabatic checks both team assignments, captures, lethal blaster fire, early and delayed respawn inputs, survivor height continuity, score retention and independent slot changes. Firing positions are test fixtures.
 
 Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, release build and diff checks passed. Only one desktop player is supported. Shared stations, defenses, deployables, vehicle authority, remote presentation, pitch convention and real network synchronization remain open. Next bring script-controlled base and flag markers into the human HUD.
+
+## CTF navigation for human players
+
+Load markers.cs and the supplied small_triangle and com_flag_grey images. The overlay uses Flag and FlagMarker HUD fields, CTF target render and visibility masks, scripted team colours and names, and the active Metal view. Tests cover both teams, stealing, capture and dropping a flag outside the mission area. An offscreen Cocoa probe using the supplied flag image measured 413 green pixels in front of the camera and zero behind. Label typography and spacing remain approximate. No offscreen arrows, player carrier markers or live desktop visual review yet.
+
+Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, release build and diff checks passed. Next remove fixed team inputs to deployment and station scripts.

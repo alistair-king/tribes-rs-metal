@@ -136,6 +136,7 @@ struct PlayerFrame {
     objective_rect: [u32; 4],
     objective_pixels: *const u8,
     score_pixels: *const u8,
+    objectives: [tribes::script::ctf::Objective; 4],
 }
 
 // The AppKit view calls this synchronously on its main thread. The simulation
@@ -413,6 +414,7 @@ unsafe extern "C" fn move_player(
     let (jets, searching, locked) = sim.missile_status();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
+    out.objectives = sim.objectives();
     out.score_pixels = sim.score_pixels().map_or(std::ptr::null(), |v| v.as_ptr());
     if let Some((rect, pixels)) = sim.clock_panel() {
         out.clock_rect = rect;

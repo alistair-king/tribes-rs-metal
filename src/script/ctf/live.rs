@@ -1,5 +1,6 @@
 use super::*;
 mod loot;
+pub(super) mod markers;
 mod pulse;
 mod select;
 use crate::{
@@ -7,6 +8,7 @@ use crate::{
 };
 pub(crate) use pulse::Contact as PulseContact;
 struct Scripts {
+    icons: [markers::Style; 2],
     sensors: Vec<pulse::Pulse>,
     station_capacity: f32,
     station_hum: (String, crate::settings::StateSound),
@@ -189,6 +191,10 @@ impl Live {
             .transpose()?;
         let station_hum = pulse::hum(inv, &defs, "StationInventory")?;
         let scripts = Arc::new(Scripts {
+            icons: [
+                markers::Style::read(&defs, "Flag")?,
+                markers::Style::read(&defs, "FlagMarker")?,
+            ],
             station_hum,
             station_capacity: match defs.survey.field("StationInventory", "maxEnergy")? {
                 super::super::Value::Number(n) => *n as f32,
@@ -1821,6 +1827,15 @@ fn ctf_live() {
     let (rect, initial) = live.panel().unwrap();
     assert_eq!(rect, [8, 6, 245, 37]);
     let initial = initial.to_vec();
+    let home_icons = live.objectives(1);
+    assert!(
+        home_icons[0].image > 0 && home_icons[2].image > 0,
+        "{home_icons:?}"
+    );
+    assert_eq!(home_icons[0].color, [0, 255, 0, 255]);
+    assert_eq!(home_icons[2].color, [255, 0, 0, 255]);
+    assert_eq!(live.objectives(2)[2].color, [0, 255, 0, 255]);
+    assert_eq!(home_icons[3].image, 0);
     let own = live.flags[0].position;
     let enemy = live.flags[1].position;
     let notice = live
@@ -1834,6 +1849,11 @@ fn ctf_live() {
     assert!(live.fields.get(CLIENT, "matchStartReady").unwrap().truth());
     assert_ne!(live.panel().unwrap().1, &initial);
     assert_eq!(live.hud.value("flagLocation[2]"), "Local");
+    let away = live.objectives(1);
+    assert_eq!(away[2].image, 0);
+    assert_ne!(away[3].image, 0);
+    assert_eq!(away[3].position, home_icons[2].position);
+    assert!(away[3].name.starts_with(b"Diamond Sword"));
     assert_eq!(live.hud.value("teamScore[1]"), "1");
     assert!(notice.line.contains("Diamond Sword"), "{notice:?}");
     let mut cheering = live.clone();
@@ -1898,6 +1918,8 @@ fn ctf_live() {
     live.timers(3000).unwrap();
     assert_eq!(live.score.updates, 2);
     assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
+    assert_eq!(live.objectives(1)[2].image, home_icons[2].image);
+    assert_eq!(live.objectives(1)[3].image, 0);
     assert_eq!(live.fields.global_value("$teamScore[1]"), Some(&Num(101.)));
     live.tick(&c, &world, enemy, V::default(), false, 8)
         .unwrap();
@@ -1912,6 +1934,10 @@ fn ctf_live() {
     assert!(edge.host.image.is_none());
     assert!(edge.flags[1].velocity.0 < 0.);
     assert_eq!(edge.hud.value("flagLocation[2]"), "<In the Field>");
+    let dropped = edge.objectives(1);
+    assert_eq!(dropped[2].image, home_icons[2].image);
+    assert_ne!(dropped[2].position, dropped[3].position);
+    assert_eq!(dropped[3].image, away[3].image);
     edge.tick(&c, &world, outside + V(10., 0., 0.), V::default(), false, 0)
         .unwrap();
     edge.tick(&c, &world, outside, V::default(), false, 0)

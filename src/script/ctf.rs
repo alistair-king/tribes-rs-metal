@@ -18,6 +18,7 @@ mod chat;
 mod hud;
 mod inventory;
 mod live;
+pub use live::markers::Objective;
 mod nav;
 mod score;
 mod spawn;
@@ -1506,7 +1507,8 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
     for (file, bytes) in files {
-        if (file.starts_with("scripts/turrets/") && !defs.order.contains(file))
+        if (file == "scripts/markers.cs" && !defs.survey.blocks.contains_key("flagmarker"))
+            || (file.starts_with("scripts/turrets/") && !defs.order.contains(file))
             || (file == "scripts/turret.cs" && !defs.survey.blocks.contains_key("turretbaselarge"))
         {
             defs.survey.add(file, bytes)?;

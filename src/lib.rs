@@ -138,6 +138,7 @@ impl Inventory {
                             || matches!(
                                 name.as_str(),
                                 "scripts/ctfgame.cs"
+                                    | "scripts/markers.cs"
                                     | "scripts/objectivehud.cs"
                                     | "scripts/hud.cs"
                                     | "scripts/scorescreen.cs"
@@ -486,7 +487,7 @@ fn empty_squares(runs: &str) -> io::Result<Vec<u8>> {
 }
 
 // HUD images and death cry, followed at load time by scripted sounds.
-pub const PLAYER_IMAGES: usize = 50;
+pub const PLAYER_IMAGES: usize = 52;
 const PLAYER_PATHS: [&str; PLAYER_IMAGES + 1] = [
     "textures/gui/ret_disc.png",
     "textures/gui/hud_armbar.png",
@@ -538,6 +539,8 @@ const PLAYER_PATHS: [&str; PLAYER_IMAGES + 1] = [
     "textures/gui/hud_new_packsatchel.png",
     "textures/gui/hud_satchel_unarmed.png",
     "textures/gui/hud_satchel_armed.png",
+    "textures/small_triangle.png",
+    "textures/commander/miniicons/com_flag_grey.png",
     "audio/voice/male1/avo.deathcry_01.wav",
 ];
 pub fn player_assets<'a>(

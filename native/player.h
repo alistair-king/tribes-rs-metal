@@ -3,6 +3,14 @@
 
 // Vertical focal length in half-screen heights, shared by Metal and the HUD.
 enum { TargetReports=6 };
+typedef struct {
+    float position[3];
+    unsigned image;
+    unsigned char color[4];
+    unsigned modulated, distance;
+    char name[32];
+} Objective;
+_Static_assert(sizeof(Objective)==60, "Objective ABI");
 static const float eyeScale = 1.45f, chaseScale = 1.18f;
 
 typedef struct {
@@ -103,13 +111,14 @@ typedef struct {
     float spawnLook[2];
     unsigned clockRect[4]; const unsigned char *clockPixels;
     unsigned objectiveRect[4]; const unsigned char *objectivePixels, *scorePixels;
+    Objective objectives[4];
 } PlayerFrame;
 
 // PLAYER_PATHS, ground sounds, seven flight loops, eleven impacts, generator destruction, repair clips, hum, station activation, pack throw, pickup, cloak, sensor deployment and destruction, jammer and shield, then image states.
 enum { DeathCry, JetLoop, SkiLoop, LandingStart, FootStart=LandingStart+4,
        SplashStart=FootStart+7*2, BreathLoop=SplashStart+4, FlightStart=BreathLoop+1,
        ImpactStart=FlightStart+7, GeneratorBlast=ImpactStart+11, RepairOn, RepairUse, GeneratorHum, StationActivate, PackThrow, PackPickup, CloakLoop, MotionDeploy, PulseDeploy, SensorBlast, JammerLoop, ShieldLoop, FieldDeploy, FieldActivate, GrenadeThrow, SearchTone, LockedTone, FixedSounds };
-enum { PlayerImages=50, MaxStateSounds = 11*32 };
+enum { PlayerImages=52, MaxStateSounds = 11*32 };
 
 @interface PlayerOverlay : NSView {
     RoomMixer *room;
@@ -123,6 +132,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     GameVoice *voices[MaxStateSounds+1], *spinDown;
     unsigned voiceEvents[MaxStateSounds+1];
     PlayerFrame status;
+    simd_float4 lens, cameraRight, cameraUp, cameraForward;
     CounterFont counter;
     NSImage *digits[3][10];
     double nextStep;
@@ -131,6 +141,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
 - (void)loadCounter:(const CounterFont *)font atlas:(NSData *)data;
 - (void)loadAssets:(const Asset *)assets count:(size_t)count ambience:(size_t)loops sources:(size_t)sources generators:(size_t)generators effect:(float)effect indoors:(BOOL)indoors;
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
+- (void)projectObjectives:(const Frame *)frame;
 - (void)silence;
 @end
 
@@ -462,7 +473,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
         }
         self.needsDisplay=YES;
     }
-    if (s.remote!=status.remote || s.whiteout!=status.whiteout || s.charges!=status.charges ||
+    if (memcmp(s.objectives,status.objectives,sizeof(s.objectives)) || s.remote!=status.remote || s.whiteout!=status.whiteout || s.charges!=status.charges ||
         memcmp(&s.inventoryPanel,&status.inventoryPanel,sizeof(WeaponPanel)) ||
         memcmp(&s.backpackPanel,&status.backpackPanel,sizeof(BackpackPanel)) ||
         memcmp(&s.weaponPanel,&status.weaponPanel,sizeof(WeaponPanel)) ||
@@ -560,6 +571,50 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     }
     [NSGraphicsContext restoreGraphicsState];
 }
+- (void)projectObjectives:(const Frame *)frame {
+    if (simd_all(lens==frame->eyeAspect) && simd_all(cameraRight==frame->right) &&
+        simd_all(cameraUp==frame->up) && simd_all(cameraForward==frame->forward)) return;
+    lens=frame->eyeAspect;
+    cameraRight=frame->right;
+    cameraUp=frame->up;
+    cameraForward=frame->forward;
+    for (int i=0;i<4;i++) if (status.objectives[i].image) { self.needsDisplay=YES; break; }
+}
+
+- (void)drawObjectives {
+    if (lens.w<=0) return;
+    for (int i=0;i<4;i++) {
+        const Objective *m=&status.objectives[i];
+        if (!m->image || m->image>=PlayerImages) continue;
+        simd_float3 d=(simd_float3){m->position[0],m->position[1],m->position[2]}-lens.xyz;
+        float z=simd_dot(d,cameraForward.xyz);
+        if (z<=cameraRight.w) continue;
+        float x=simd_dot(d,cameraRight.xyz)*cameraForward.w/(z*lens.w);
+        float y=simd_dot(d,cameraUp.xyz)*cameraForward.w/z;
+        if (fabsf(x)>1 || fabsf(y)>1) continue;
+        CGFloat cx=round(NSWidth(self.bounds)*(1+x)/2);
+        CGFloat cy=round(NSHeight(self.bounds)*(1+y)/2);
+        NSImage *image=images[m->image];
+        NSSize size=image.size;
+        NSRect icon=NSMakeRect(cx-size.width/2,cy-size.height/2,size.width,size.height);
+        const unsigned char *c=m->color;
+        NSColor *color=[NSColor colorWithSRGBRed:c[0]/255. green:c[1]/255. blue:c[2]/255. alpha:c[3]/255.];
+        CGContextRef context=NSGraphicsContext.currentContext.CGContext;
+        CGContextBeginTransparencyLayer(context,NULL);
+        [image drawInRect:icon];
+        if (m->modulated) {
+            [color setFill];
+            NSRectFillUsingOperation(icon,NSCompositingOperationSourceIn);
+        }
+        CGContextEndTransparencyLayer(context);
+        NSString *label=[NSString stringWithUTF8String:m->name] ?: @"";
+        if (m->distance) label=[label stringByAppendingFormat:@" %.0fm",simd_length(d)];
+        NSDictionary *style=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightSemibold],
+                              NSForegroundColorAttributeName:color, NSStrokeColorAttributeName:NSColor.blackColor,
+                              NSStrokeWidthAttributeName:@(-3)};
+        [label drawAtPoint:NSMakePoint(round(cx-[label sizeWithAttributes:style].width/2),NSMaxY(icon)) withAttributes:style];
+    }
+}
 - (void)drawRect:(NSRect)rect {
     if (!status.remote) [self drawPlayerHUD];
     if (scoreBitmap) {
@@ -584,6 +639,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
         [msg drawAtPoint:NSMakePoint(cx-[msg sizeWithAttributes:style].width/2,cy) withAttributes:style];
         return;
     }
+    [self drawObjectives];
     if (status.shieldFlash>0) {
         NSColor *edge=[NSColor colorWithRed:0.2 green:0.8 blue:1 alpha:0.38*status.shieldFlash];
         NSGradient *pulse=[[NSGradient alloc] initWithStartingColor:[edge colorWithAlphaComponent:0] endingColor:edge];
