@@ -16,7 +16,7 @@ impl Peer {
             ("getarmorsize", []) => {
                 return Ok(Text(["Light", "Medium", "Heavy"][self.state.armour].into()))
             }
-            ("getinventory", [_]) => return Ok(Num(0.)),
+
             ("getdatablock", []) => return Ok(Object(ARMOUR)),
             ("ismounted", []) => return Ok(Num(0.)),
             ("getstate", []) => {
@@ -247,6 +247,7 @@ pub(super) fn check_selection(
     defs: &Definitions,
     mut h: Host,
     mut f: Fields,
+    map: &str,
 ) -> Result<(), String> {
     let selection = ai::Selection::new(defs)?;
     assert!(!h.ai.enabled);
@@ -276,13 +277,21 @@ pub(super) fn check_selection(
     h.call(None, "aisystemenabled", &[Num(1.)])?;
     selection.update(&mut h, &mut f, 500)?;
     selection.update(&mut h, &mut f, 500)?;
+    if map == "beggarsrun" {
+        assert!((0..4).all(|i| !matches!(f.get(PEER + i, "objectiveTask"), Some(Object(_)))));
+        for i in 0..4 {
+            f.put(BODY + i, "inv[EnergyPack]", Num(1.));
+        }
+        selection.update(&mut h, &mut f, 500)?;
+        selection.update(&mut h, &mut f, 500)?;
+    }
     for i in 0..2 {
         let Some(Object(task)) = [PEER + i, PEER + i + 2]
             .into_iter()
             .filter_map(|id| f.get(id, "objectiveTask"))
             .find(|v| matches!(v, Object(_)))
         else {
-            panic!("no initial task")
+            return Err(format!("no initial task team {}", i + 1));
         };
         assert_eq!(f.get(*task, "mode"), Some(&Text("FlagGrab".into())));
         assert_eq!(

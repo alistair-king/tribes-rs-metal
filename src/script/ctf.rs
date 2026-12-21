@@ -21,6 +21,15 @@ mod nav;
 mod score;
 mod spawn;
 pub(crate) use live::Live;
+pub(crate) const NAV_MAPS: &[&str] = &[
+    "katabatic",
+    "riverdance",
+    "minotaur",
+    "tombstone",
+    "dusttodust",
+    "beggarsrun",
+    "sanctuary",
+];
 pub(crate) fn is_mission(bytes: &[u8]) -> bool {
     super::mission::supports(bytes, "CTF")
 }
@@ -184,6 +193,14 @@ impl Native for Host {
         args: &[Val],
         fields: &mut Fields,
     ) -> Result<Val, String> {
+        if (BODY..BODY + self.actors.len() as u32).contains(&id) {
+            if let ("getinventory", [Text(item)]) = (name, args) {
+                return Ok(fields
+                    .get(id, &format!("inv[{}]", item.to_ascii_lowercase()))
+                    .cloned()
+                    .unwrap_or(Num(0.)));
+            }
+        }
         if id >= ai::FIRST && name == "delete" {
             fields.take_object(id);
         }
@@ -1164,8 +1181,10 @@ fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
         "dangerouscrossing_nef",
         "raindance_nef",
         "titan",
-        "katabatic",
-    ] {
+    ]
+    .into_iter()
+    .chain(NAV_MAPS.iter().copied())
+    {
         let bytes = files
             .get(&format!("missions/{name}.mis"))
             .ok_or_else(|| format!("missing {name}"))?;
@@ -1183,7 +1202,8 @@ fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
             );
         }
         #[cfg(test)]
-        actors::check_selection(&defs, h.clone(), f.clone()).map_err(|e| format!("{name} {e}"))?;
+        actors::check_selection(&defs, h.clone(), f.clone(), name)
+            .map_err(|e| format!("{name} {e}"))?;
         for team in 1..=2 {
             let Some(Object(id)) = f.global_value(&format!("$TeamFlag[{team}]")) else {
                 return Err(format!("missing {name} flag {team}"));
@@ -1224,7 +1244,7 @@ fn ctf_scripted_captures() {
         .unwrap()
         .resources;
     let lines = verify(&files).unwrap();
-    assert_eq!(lines.len(), 10);
+    assert_eq!(lines.len(), 2 * (4 + NAV_MAPS.len()));
     assert!(lines.iter().all(|l| l.ends_with("capture score 101")));
     assert!(lines
         .iter()

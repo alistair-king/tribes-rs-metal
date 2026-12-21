@@ -436,13 +436,10 @@ mod tests {
     fn persistent_power_matches_snapshots_and_releases_the_visitor() {
         let (mut inv, settings) = Inventory::load_game(Path::new(INSTALLER)).unwrap();
         let c = settings.station.as_ref().unwrap();
-        for map in [
-            "raindance",
-            "titan",
-            "archipelago",
-            "dangerouscrossing",
-            "katabatic",
-        ] {
+        for map in ["raindance", "titan", "archipelago", "dangerouscrossing"]
+            .into_iter()
+            .chain(crate::script::ctf::NAV_MAPS.iter().copied())
+        {
             let terrain = inv.terrain(map).unwrap();
             let startup = terrain.ctf.as_ref().unwrap().power_startup();
             assert_eq!(startup, &[PowerStartup::Clear, PowerStartup::Init(0.)]);

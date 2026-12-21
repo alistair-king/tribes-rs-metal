@@ -322,8 +322,10 @@ fn ctf_spawn_nodes() {
         "dangerouscrossing_nef",
         "raindance_nef",
         "titan",
-        "katabatic",
-    ] {
+    ]
+    .into_iter()
+    .chain(crate::script::ctf::NAV_MAPS.iter().copied())
+    {
         let bytes = &files[&format!("missions/{map}.mis")];
         let (h, f) = setup(&defs, bytes).unwrap();
         let mut spawns = Spawns::read(&defs, &files, bytes, h.groups, f).unwrap();

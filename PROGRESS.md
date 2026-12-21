@@ -2,12 +2,12 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Runner flight presentation follows the CTF match clock in fcef2ad. Next is expanding CTF map coverage. The latest build passed 216 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Eleven CTF missions follow runner flight in 9f36c6d. Next is water coverage on Sanctuary. The latest build passed 216 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
-- Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan and Katabatic.
-- Live — `cargo run --release -- view dangerouscrossing` or use katabatic, archipelago, titan or raindance. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.
+- Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan Katabatic, RiverDance, Minotaur, Tombstone, DustToDust, BeggarsRun and Sanctuary.
+- Live — `cargo run --release -- view dangerouscrossing` or use katabatic, archipelago, titan, raindance, riverdance, minotaur, tombstone, dusttodust, beggarsrun or sanctuary. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.
 - Completed — CTF team spawn selection uses the original mission spheres and terrain .spn records on death. P still places the player manually. Indoor facing and vehicle occupancy are approximate.
 - Completed — the CTF objective HUD displays live team scores and flag status from original client callbacks, PlayGui controls and font assets.
 - Completed — mission exits, re-entry, delayed out-of-bounds losses and flag liquid entry execute the supplied callbacks.
@@ -28,7 +28,8 @@ Capture the Flag is the current priority. Runner flight presentation follows the
 - Completed — AI flag capture events, spatial voice playback and scripted team radio. Desktop listening remains open.
 - Completed — scripted match time limits, countdown messages and the original PlayGui clock control.
 - Completed — CTF runner jumps, jet poses, falls, landings and animated nozzle exhaust.
-- Next — CTF missions with original navigation graphs beyond Katabatic, including RiverDance and Minotaur.
+- Completed — six more CTF missions with authored navigation graphs.
+- Next — Sanctuary water volumes and AI station access for equipment-dependent runners.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

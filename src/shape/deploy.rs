@@ -178,8 +178,13 @@ impl Clip {
             let i = groups.len();
             mounts.insert(slot, base + *groups.entry(node).or_insert(i));
         }
-        if shape.scale != [1.; 3] || base + groups.len() > 120 {
-            return Err(invalid("deployment transform limits"));
+        if shape.scale.iter().any(|v| !v.is_finite() || *v <= 0.) || base + groups.len() > 120 {
+            return Err(invalid(&format!(
+                "deployment transform limits {} {:?} {}",
+                shape.file,
+                shape.scale,
+                base + groups.len()
+            )));
         }
         let root = Node {
             q: shape.rotation,
@@ -189,9 +194,27 @@ impl Clip {
         };
         let mut keys = vec![Vec::new(); groups.len()];
         for (&joint, &group) in &groups {
-            let bind = inverse(compose(root, world(nodes, joint)?)?);
+            let bind = inverse(world(nodes, joint)?);
             for pose in &self.frames {
-                let n = compose(compose(root, world(pose, joint)?)?, bind)?;
+                let mut delta = compose(world(pose, joint)?, bind)?;
+                // Static vertices already include local scale. A rigid delta survives
+                // that scale only when rotation never mixes differently scaled axes.
+                if shape.scale != [1.; 3] {
+                    for axis in 0..3 {
+                        let mut basis = [0.; 3];
+                        basis[axis] = 1.;
+                        let rotated = rotate(delta.q, basis);
+                        if rotated
+                            .iter()
+                            .enumerate()
+                            .any(|(i, v)| (v * (shape.scale[i] - shape.scale[axis])).abs() > 1e-5)
+                        {
+                            return Err(invalid("deployment would shear scaled geometry"));
+                        }
+                        delta.offset[axis] *= shape.scale[axis];
+                    }
+                }
+                let n = compose(compose(root, delta)?, inverse(root))?;
                 let [a, b, c, d] = n.q;
                 let [x, y, z] = n.offset;
                 keys[group].push([a, b, c, d, x, y, z, 0.]);

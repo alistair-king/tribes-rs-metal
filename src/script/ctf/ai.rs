@@ -213,11 +213,17 @@ pub(super) fn check_queues(map: &str, h: &Host, f: &Fields) {
         let goals = h.ai.queue(*queue);
         assert_eq!(
             goals.len(),
-            if map == "katabatic" {
-                [52, 54][team - 1]
-            } else {
-                6
-            }
+            match map {
+                "katabatic" => [52, 54],
+                "riverdance" => [20, 20],
+                "minotaur" => [14, 14],
+                "tombstone" => [28, 27],
+                "dusttodust" => [7, 7],
+                "beggarsrun" => [25, 25],
+                "sanctuary" => [26, 32],
+                _ => [6, 6],
+            }[team - 1],
+            "{map}"
         );
         let own = f.global_value(&format!("$TeamFlag[{team}]")).unwrap();
         let enemy = f.global_value(&format!("$TeamFlag[{}]", 3 - team)).unwrap();

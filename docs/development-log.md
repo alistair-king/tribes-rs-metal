@@ -1906,3 +1906,11 @@ Runner flight selects armour jump, jet, fall and landing sequences from movement
 The Katabatic two-team regression loads the real rigs, checks active plume locations, pose availability, energy draw, release and expiry while retaining the full-route capture assertions. Visual blending, landing contact under knockback and sound for remote jets remain open.
 
 Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.
+
+### Eleven CTF missions
+
+Added RiverDance, Minotaur, Tombstone, DustToDust, BeggarsRun and Sanctuary. Each uses its mission camera, supplied version 8 navigation graph and authored AI objectives. The two-team diagnostic verifies 22 captures worth 101 points each. Installer tests cover the live scene, materials, sky, precipitation, generator and station state, flag animation, respawn and occupancy. Full cross-base runner traversal is still only proven on Katabatic.
+
+BeggarsRun uses 1.2 horizontal scale for both flag stands. Transform animated deltas in local space and reject rotations that would require shear. Its FlagGrab objective requires an energy pack. The AI test now proves both refusal without one and assignment with one via inventory fields. Practice clients still need station acquisition. Sanctuary has ten separate pools and only the first is active at this checkpoint.
+
+Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed. The new maps have headless coverage. Desktop verification remains open.

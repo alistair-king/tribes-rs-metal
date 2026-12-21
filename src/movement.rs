@@ -1861,16 +1861,23 @@ mod tests {
         let (inv, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
         let armour = inv.armour(&settings).unwrap();
-        for name in [
-            "katabatic",
-            "titan",
-            "raindance",
-            "dangerouscrossing",
-            "archipelago",
-        ] {
+        for name in ["titan", "raindance", "dangerouscrossing", "archipelago"]
+            .into_iter()
+            .chain(crate::script::ctf::NAV_MAPS.iter().copied())
+        {
             let t = inv.terrain(name).unwrap();
             let mut mesh = inv.interiors(&t.instances).unwrap();
-            inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+            let (pads, plants): (Vec<_>, Vec<_>) = t
+                .shapes
+                .iter()
+                .partition(|s| s.file.starts_with("vehicle_pad"));
+            inv.append_shapes(&mut mesh, pads.into_iter().chain(&t.fixtures))
+                .unwrap();
+            inv.append_generators(&mut mesh, &t, &settings).unwrap();
+            inv.append_stations(&mut mesh, &t, &settings).unwrap();
+            let sky = inv.sky(name).unwrap();
+            inv.tiles(&t.materials).unwrap();
+            let rain = inv.rain(&t, &settings, &mesh).unwrap();
             if matches!(name, "archipelago" | "dangerouscrossing") {
                 assert_eq!(
                     t.fixtures
@@ -1882,6 +1889,8 @@ mod tests {
             }
             let mut sim = Simulation::new(&t, &mesh, settings.clone());
             sim.set_target_armour(&armour);
+            sim.set_mission_water(&sky);
+            inv.append_shapes(&mut mesh, plants).unwrap();
             let models = t
                 .ctf
                 .as_ref()
@@ -1893,8 +1902,7 @@ mod tests {
             let mut out = [[0.; 8]; 120];
             let n = sim.deployment_pose(&mut out);
             if name == "katabatic" {
-                inv.sky(name).unwrap();
-                let snow = inv.rain(&t, &settings, &mesh).unwrap().unwrap();
+                let snow = rain.unwrap();
                 assert_eq!(snow.count, 2000);
                 assert_eq!(snow.params[3][3], 1.);
                 assert_eq!(&snow.params[1][..3], &[0.2, 0.2, 125.]);
@@ -1929,7 +1937,10 @@ mod tests {
                     .count();
                 assert_eq!(
                     lowered,
-                    usize::from(matches!(name, "dangerouscrossing" | "katabatic")),
+                    usize::from(matches!(
+                        name,
+                        "dangerouscrossing" | "katabatic" | "beggarsrun"
+                    )),
                     "{name}"
                 );
             }
