@@ -222,7 +222,9 @@ impl Target {
                 let rise = (goal.2 - feet.2).max(0.);
                 let mut time = BURST;
                 if rise > 2. {
-                    while time < 1.
+                    // Allow sustained climbs between decks. Actual thrust stops at
+                    // the armour's minimum jet energy in update_power.
+                    while time < 2.
                         && (a.jump + a.jet * time).powi(2) / (2. * self.gravity)
                             - 0.5 * a.jet * time * time
                             < rise + 2.
@@ -361,6 +363,9 @@ impl Target {
         let ground = world.cast_normal(from, UP * -0.36);
         let jump_ahead = self.goal.zip(self.movement).is_some_and(|((goal, _), a)| {
             let d = goal - self.center;
+            if d.2 > 6. {
+                return true;
+            }
             let reach = (a.jump * speed / self.gravity).min(d.0.hypot(d.1));
             world
                 .cast(self.center - UP * (self.half.2 - 0.7), forward * reach)

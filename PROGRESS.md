@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. AI inventory purchases follow Sanctuary water in 373fcc1. Next is multi-level navigation. The latest build passed 217 portable and 122 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Multi-level navigation follows scripted purchases in de8233f. Next is practice pack presentation. The latest build passed 217 portable and 122 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -31,7 +31,7 @@ Capture the Flag is the current priority. AI inventory purchases follow Sanctuar
 - Completed — six more CTF missions with authored navigation graphs.
 - Completed — Sanctuary’s ten water volumes, including terrain and rain GPU checks.
 - Completed — scripted AI purchases at fixed inventory stations, with equipment fields, armour and Energy Pack recharge.
-- Next — navigate between disconnected interior regions on BeggarsRun. The room approach works but an upper-platform start stalls.
+- Completed — a BeggarsRun light runner descends from the home flag deck, buys its Energy Pack and returns the enemy flag for 101 points in a single simulation. Other approaches and weight classes still need coverage.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

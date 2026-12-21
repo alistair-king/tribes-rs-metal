@@ -1932,3 +1932,11 @@ A BeggarsRun runner walks from the station room to a trigger, buys the pack, gai
 A separate run from the upper BeggarsRun platform stalled above the pad. Inspection of the supplied graph shows interior pairs among links previously considered only for indoor to terrain connections. Their last word is still under investigation.
 
 Formatting, strict Clippy, native syntax, 217 portable tests, 122 installer tests, release build and diff checks passed.
+
+### CTF multi-level routes and equipped capture
+
+BeggarsRun has 1,952 interior pairs among the six-byte region links. The final word remains opaque. Treat the pairs as bidirectional candidates after portal-only routing fails. Visit both centres and penalise these longer jumps relative to authored portals. Prefer nearly level exits, allow probed elevated entrances near the destination deck, and avoid costly climbs on the terrain grid. These are offline routing heuristics. Route estimates in script calls still omit the collision probe.
+
+The old one-second jet plan fell short on the enemy approach from 85.34 to 104.68 metres. The movement planner can now budget up to two seconds with energy checks throughout. The observed successful ascent used 1.24 seconds of planned thrust. The local installer ctf_buy test now starts on the upper platform, includes the station purchase, and follows eight-millisecond steps all the way to the scripted capture and team score without moving the runner by hand.
+
+Formatting, strict Clippy, native syntax, 217 portable tests, 122 installer tests, release build and diff checks passed. Next is rendering purchased practice packs.

@@ -37,6 +37,7 @@ impl<'a> Input<'a> {
 struct Node {
     center: V,
     links: Vec<(usize, V)>,
+    bridges: Vec<(usize, V)>,
 }
 pub(super) struct Graph {
     nodes: Vec<Node>,
@@ -68,6 +69,7 @@ impl Graph {
             nodes.push(Node {
                 center: input.point()?,
                 links: vec![],
+                bridges: vec![],
             });
         }
         for (a, b, portal) in links {
@@ -78,31 +80,35 @@ impl Graph {
             nodes[b].links.push((a, portal));
         }
         let grid = grid::Grid::read(&mut input, count, spacing, heights)?;
-        let bridges = grid.bridges(&mut input, &nodes)?;
+        let bridges = grid.bridges(&mut input, &mut nodes)?;
         Ok(Self {
             nodes,
             grid,
             bridges,
         })
     }
-    fn nearest(&self, p: V) -> Option<usize> {
+    fn nearest(&self, p: V, extended: bool) -> Option<usize> {
         self.nodes
             .iter()
             .enumerate()
             .filter_map(|(i, n)| {
                 let d = (p - n.center).length();
-                (d <= 10. && (p.2 - n.center.2).abs() < 3. && !n.links.is_empty())
-                    .then_some((d.to_bits(), i))
+                (d <= 10.
+                    && (p.2 - n.center.2).abs() < 3.
+                    && (!n.links.is_empty() || extended && !n.bridges.is_empty()))
+                .then_some((d.to_bits(), i))
             })
             .min()
             .map(|(_, i)| i)
     }
-    // Treat short, nearly level region links as candidates. Reuse interior paths
-    // in both directions and let the movement controller resolve actual contacts.
+    // Prefer short, level exits. When a portal-only route fails on arrival,
+    // also consider a jet approach close to the destination deck. The
+    // clearance probe runs in the direction the actor will actually travel.
     fn approach(
         &self,
         inside: V,
         outside: V,
+        arriving: bool,
         mut usable: impl FnMut(V, V) -> bool,
     ) -> Option<Vec<V>> {
         let mut candidates = self
@@ -112,7 +118,7 @@ impl Graph {
                 let a = self.nodes[bridge.node].center;
                 let b = bridge.outside;
                 let span = (a - b).length();
-                if (a - inside).length() > 80. || span > 25. || (a.2 - b.2).abs() > 2. {
+                if (a - inside).length() > 80. || span > 25. || (a.2 - b.2).abs() > 12. {
                     return None;
                 }
                 let cost =
@@ -120,14 +126,25 @@ impl Graph {
                 Some((cost, a, b))
             })
             .collect::<Vec<_>>();
-        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, a, b) in candidates.into_iter().take(12) {
-            if let Some(mut path) = self.interior(inside, a) {
-                if !usable(a, b) {
-                    continue;
+        for extended in [false, true] {
+            if extended && arriving {
+                for (cost, a, _) in &mut candidates {
+                    *cost += (a.2 - inside.2).abs() * 4.;
                 }
-                path.push(b);
-                return Some(path);
+            }
+            candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for &(_, a, b) in candidates
+                .iter()
+                .filter(|(_, a, b)| extended && arriving || (a.2 - b.2).abs() <= 2.)
+                .take(12)
+            {
+                if let Some(mut path) = self.indoor_path(inside, a, extended) {
+                    if !usable(a, b) {
+                        continue;
+                    }
+                    path.push(b);
+                    return Some(path);
+                }
             }
         }
         None
@@ -137,18 +154,21 @@ impl Graph {
         self.plan(from, to, |_, _| true)
     }
     fn plan(&self, from: V, to: V, mut usable: impl FnMut(V, V) -> bool) -> Option<Vec<V>> {
-        if let Some(path) = self.interior(from, to) {
+        if let Some(path) = self
+            .interior(from, to)
+            .or_else(|| self.indoor_path(from, to, true))
+        {
             return Some(path);
         }
         let mut path = if self.grid.vertex(from).is_some() {
             vec![]
         } else {
-            self.approach(from, to, &mut usable)?
+            self.approach(from, to, false, &mut usable)?
         };
         let mut arrival = if self.grid.vertex(to).is_some() {
             vec![]
         } else {
-            self.approach(to, from, |a, b| usable(b, a))?
+            self.approach(to, from, true, |a, b| usable(b, a))?
         };
         let enter = arrival.pop().unwrap_or(to);
         let leave = path.last().copied().unwrap_or(from);
@@ -161,10 +181,13 @@ impl Graph {
     }
     // Costs are nonnegative and finite, so their IEEE bit ordering is monotonic.
     fn interior(&self, from: V, to: V) -> Option<Vec<V>> {
-        let start = self.nearest(from)?;
-        let end = self.nearest(to)?;
+        self.indoor_path(from, to, false)
+    }
+    fn indoor_path(&self, from: V, to: V, extended: bool) -> Option<Vec<V>> {
+        let start = self.nearest(from, extended)?;
+        let end = self.nearest(to, extended)?;
         let mut dist = vec![f32::INFINITY; self.nodes.len()];
-        let mut prev = vec![None; self.nodes.len()];
+        let mut prev: Vec<Option<(usize, V, bool)>> = vec![None; self.nodes.len()];
         let mut pending = BinaryHeap::new();
         dist[start] = 0.;
         pending.push(Reverse((0, start)));
@@ -175,21 +198,33 @@ impl Graph {
             if i == end {
                 let mut path = vec![to];
                 let mut cursor = i;
-                while let Some((parent, portal)) = prev[cursor] {
+                while let Some((parent, portal, bridge)) = prev[cursor] {
                     path.push(portal);
+                    if bridge {
+                        path.push(self.nodes[parent].center);
+                    }
                     cursor = parent;
                 }
                 path.reverse();
                 return Some(path);
             }
             let node = &self.nodes[i];
-            for &(j, portal) in &node.links {
+            // Prefer authored portal crossings. Extra links have no portal,
+            // so visit both centres (also on reversed approaches) and
+            // charge twice their span as a heuristic for jumping.
+            let extra: &[_] = if extended { &node.bridges } else { &[] };
+            for (k, &(j, portal)) in node.links.iter().chain(extra).enumerate() {
                 let cost = dist[i]
                     + (node.center - portal).length()
-                    + (portal - self.nodes[j].center).length();
+                    + (portal - self.nodes[j].center).length()
+                    + if k >= node.links.len() {
+                        (node.center - portal).length()
+                    } else {
+                        0.
+                    };
                 if cost < dist[j] {
                     dist[j] = cost;
-                    prev[j] = Some((i, portal));
+                    prev[j] = Some((i, portal, k >= node.links.len()));
                     pending.push(Reverse((cost.to_bits(), j)));
                 }
             }
@@ -219,14 +254,15 @@ impl Route {
             || (self.points.is_empty()
                 && (feet - self.origin).length() > 8.
                 && (feet - goal.0).length() > 10.)
-            || self
-                .points
-                .last()
-                .is_some_and(|p| (*p - feet).length() > 25.)
+            || (feet - self.origin).length() > 8.
+                && self
+                    .points
+                    .last()
+                    .is_some_and(|p| (*p - feet).length() > 25.)
         {
             self.origin = feet;
             self.destination = Some(goal.0);
-            let mut remaining = 5;
+            let mut remaining = 14;
             self.points = g
                 .plan(feet, goal.0, |a, b| {
                     if remaining == 0 {

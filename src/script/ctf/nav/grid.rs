@@ -167,7 +167,10 @@ impl Grid {
                     continue;
                 }
                 let j = i.wrapping_add_signed(dy * self.width as isize + dx);
+                // A steep descent can be a poor climb on the return journey.
+                let climb = self.heights[j] - self.heights[i] > self.spacing;
                 let next = cost
+                    + if climb { 1000 } else { 0 }
                     + if self.steep[j] { 100 } else { 0 }
                     + if dx == 0 || dy == 0 { 10 } else { 14 };
                 if next < dist[j] {

@@ -1169,27 +1169,15 @@ fn ctf_buy() {
     let mut live = t.ctf.unwrap();
     live.host.sync_stations(&stations, config);
     assert!(live.host.stations.values().any(|s| s.powered));
-    let mut start = None;
-    'pads: for (&id, pad) in &live.host.stations {
-        if live.fields.get(id, "team") != Some(&Num(1.)) {
-            continue;
-        }
-        let home = pad.trigger;
-        for offset in [V(4., 0., 0.), V(-4., 0., 0.), V(0., 4., 0.), V(0., -4., 0.)] {
-            let eye = home + offset + V(0., 0., 3.5);
-            if world
-                .cast(eye, V(0., 0., -6.))
-                .is_some_and(|p| (home.2 - p.2).abs() < 2.)
-                && world.cast(home, offset).is_none()
-                && c.range
-                    .place_on_team(&world, &settings.damage, eye, V(0., 0., -1.), 0, 1)
-            {
-                start = Some((home, offset));
-                break 'pads;
-            }
-        }
-    }
-    let home = start.unwrap();
+    let home = live.flags[0].position;
+    assert!(c.range.place_on_team(
+        &world,
+        &settings.damage,
+        home + V(4., 0., 6.),
+        V(0., 0., -1.),
+        0,
+        1
+    ));
     for _ in 0..3 {
         c.range.cycle_practice(true);
     }
@@ -1262,6 +1250,22 @@ fn ctf_buy() {
     assert!(after > before);
     walk.purchases(&mut c).unwrap();
     assert_eq!(c.range.power(0).0.rate, after);
+    for _ in 0..64000 {
+        let goal = walk.steer(0, &world, &settings.damage);
+        c.range.follow_goals(|_| goal);
+        c.range.tick(&world, 0.008);
+        walk.tick(&c, &world, V::default(), V::default(), false, 8)
+            .unwrap();
+        if walk.captured(1) {
+            break;
+        }
+    }
+    assert!(
+        walk.captured(1),
+        "{:?} {:?}",
+        c.range.roster().next().unwrap().center,
+        walk.goal(0)
+    );
     let t = inv.terrain("katabatic").unwrap();
     let mut stations = crate::station::Stations::new(&t, &crate::Mesh::default(), Some(config));
     let mut powered = t.ctf.unwrap();

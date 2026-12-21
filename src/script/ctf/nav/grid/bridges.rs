@@ -1,4 +1,4 @@
-//! Candidate connections between terrain regions and interior nodes.
+//! Candidate connections between regions, including pairs of interior nodes.
 //! The last word of each connection is still opaque. Walking clearance is checked separately.
 use super::*;
 #[derive(Clone, Copy)]
@@ -16,7 +16,7 @@ impl Grid {
     pub(in crate::script::ctf::nav) fn bridges(
         &self,
         input: &mut Input,
-        nodes: &[Node],
+        nodes: &mut [Node],
     ) -> Result<Vec<Bridge>, String> {
         for stride in [4, 2] {
             if input.count(stride)? != self.edges.len() {
@@ -65,6 +65,12 @@ impl Grid {
             let (a, b) = pair(input.take(6)?);
             if a.max(b) >= count + nodes.len() {
                 return Err("invalid bridge endpoint".into());
+            }
+            if a.min(b) >= count {
+                let (a, b) = (a - count, b - count);
+                let (start, end) = (nodes[a].center, nodes[b].center);
+                nodes[a].bridges.push((b, end));
+                nodes[b].bridges.push((a, start));
             }
             if a.min(b) < count && a.max(b) >= count {
                 let node = a.max(b) - count;
