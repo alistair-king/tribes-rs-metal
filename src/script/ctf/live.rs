@@ -1,4 +1,5 @@
 use super::*;
+mod loot;
 use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
@@ -890,6 +891,7 @@ fn ctf_live() {
     let tick = |l: &mut Live, c: &Combat| {
         l.tick(c, &world, enemy, V::default(), false, 8).unwrap();
     };
+    loot::check(clock.clone(), sim.settings(), own);
     check_mine_task(clock.clone(), sim.settings(), own, true);
     check_mine_task(clock.clone(), sim.settings(), own, false);
     check_taunt(clock.clone(), sim.settings(), own);

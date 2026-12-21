@@ -318,7 +318,7 @@ pub(super) fn check_cycle(
 pub(super) struct Engagement {
     choose: Program,
     object: Program,
-    set: Program,
+    pub(super) set: Program,
 }
 impl Engagement {
     pub fn new(defs: &Definitions) -> Result<Self, String> {

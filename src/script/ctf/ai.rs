@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) const POLL_MS: u32 = 500;
+pub(super) const LOOT: u32 = 100_000;
 pub(super) const MINE: u32 = 1_000_000;
 pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
@@ -12,6 +13,8 @@ pub(super) struct Scene {
     pub victims: BTreeMap<u32, (u32, u64)>,
     active: BTreeMap<u32, usize>,
     pub defaults: BTreeMap<u32, BTreeMap<String, u32>>,
+    pub drops: BTreeMap<u32, (V, &'static str)>,
+    pub blocked: Vec<(V, V)>,
     pub mines: BTreeMap<u32, V>,
     pub objects: BTreeMap<u32, u32>,
     pub targets: BTreeMap<u32, u32>,
@@ -339,18 +342,23 @@ impl Selection {
         Ok(Self {
             assume: link("AITouchObject::assume")?,
             defend: link("AIDefendLocation::assume")?,
-            tasks: ["AIEngageTask", "AITauntCorpseTask", "AIDetectMineTask"]
-                .into_iter()
-                .map(|name| {
-                    Ok::<_, String>(Task {
-                        name: name.to_ascii_lowercase(),
-                        weight: link(&format!("{name}::weight"))?,
-                        assume: link(&format!("{name}::assume"))?,
-                        monitor: link(&format!("{name}::monitor"))?,
-                        retire: link(&format!("{name}::retire"))?,
-                    })
+            tasks: [
+                "AIEngageTask",
+                "AITauntCorpseTask",
+                "AIDetectMineTask",
+                "AIPickupItemTask",
+            ]
+            .into_iter()
+            .map(|name| {
+                Ok::<_, String>(Task {
+                    name: name.to_ascii_lowercase(),
+                    weight: link(&format!("{name}::weight"))?,
+                    assume: link(&format!("{name}::assume"))?,
+                    monitor: link(&format!("{name}::monitor"))?,
+                    retire: link(&format!("{name}::retire"))?,
                 })
-                .collect::<Result<_, _>>()?,
+            })
+            .collect::<Result<_, _>>()?,
             touch_weight: link("AITouchObject::weight")?,
             guard_weight: link("AIDefendLocation::weight")?,
             guard: link("AIDefendLocation::monitor")?,
@@ -391,6 +399,12 @@ impl Selection {
             return Ok(());
         }
         let ai = &mut h.ai;
+        let Some(Object(items)) = f.global_value("$AIItemSet") else {
+            return Err("missing scripted AI item set".into());
+        };
+        let items = ai.sets.get_mut(items).ok_or("missing AI items")?;
+        items.clear();
+        items.extend(ai.drops.keys().copied());
         ai.mines.clear();
         let Some(Object(set_id)) = f.global_value("$AIDeployedMineSet") else {
             return Err("missing scripted mine set".into());
@@ -435,6 +449,7 @@ impl Selection {
             return;
         }
         h.ai.visible.clear();
+        h.ai.blocked.clear();
         h.ai.concealed = concealed;
         let now = h.timers.now_ms();
         for (i, peer) in h.actors.iter().enumerate() {
@@ -442,6 +457,19 @@ impl Selection {
                 continue;
             }
             let eye = peer.state.center;
+            for &(item, _) in h.ai.drops.values() {
+                if world
+                    .cast_masked(
+                        eye,
+                        item - eye,
+                        0,
+                        crate::collision::TERRAIN | crate::collision::INTERIOR,
+                    )
+                    .is_some()
+                {
+                    h.ai.blocked.push((eye, item));
+                }
+            }
             let mut observe = |id, center| {
                 let key = (PEER + i as u32, id);
                 if world.cast(eye, center - eye).is_none() {

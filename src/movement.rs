@@ -2,6 +2,7 @@
 // scripts/player.cs. Native force integration and network prediction are unknown.
 pub use crate::settings::equipment::{BackpackPanel, WeaponPanel};
 mod packs;
+pub(crate) use packs::Drop as LooseItem;
 pub(crate) mod repair;
 mod vehicle;
 use crate::{
@@ -162,6 +163,7 @@ pub struct Simulation {
     pending_deploy: Option<crate::settings::Pack>,
     deploy_requested: bool,
     throw_sound: bool,
+    drop_serial: u32,
     dropped: Vec<packs::Drop>,
     loose: Vec<packs::Drop<crate::combat::Weapon>>,
     picked_up_pack: bool,
@@ -434,6 +436,7 @@ impl Simulation {
             pending_deploy: None,
             deploy_requested: false,
             throw_sound: false,
+            drop_serial: 0,
             dropped: Vec::new(),
             loose: Vec::new(),
             picked_up_pack: false,
@@ -1589,6 +1592,7 @@ impl Simulation {
         let Some(live) = &mut self.ctf else { return };
         if self.combat.range.roster().len() > 0 {
             live.update_stations(&self.stations, &self.combat);
+            live.update_drops(&self.dropped, &self.loose);
         }
         match live
             .tick(
@@ -1601,6 +1605,12 @@ impl Simulation {
             )
             .and_then(|notice| {
                 if self.combat.range.objectives() {
+                    live.pickups(
+                        &self.combat,
+                        &self.world,
+                        &mut self.dropped,
+                        &mut self.loose,
+                    )?;
                     live.purchases(&mut self.combat)?;
                 }
                 Ok(notice)

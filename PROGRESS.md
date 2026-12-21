@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. CTF mine detection follows the original detection timing in 329fab4. Next are the remaining pickup and turret tasks. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Pickup tasks follow mine clearance in 30c9b68. Next are CTF mission turrets and AIEngageTurretTask. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- AIPickupItemTask evaluates dropped packs and weapons. Shared contact tests and the existing script-based transfers award items to practice actors.
 
 - AIDetectMineTask uses the original AI mine set. A moving runner can stop, face a deployed mine and fire a disc chosen by AIChooseObjectWeapon.
 

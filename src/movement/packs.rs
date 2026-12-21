@@ -3,18 +3,19 @@ use super::{Simulation, DT, UP, V};
 use crate::combat::{Weapon, WeaponTable};
 use crate::settings::{pack_transfer::Contact, Pack, SensorKind};
 
-pub(super) struct Drop<K = Pack> {
+pub(crate) struct Drop<K = Pack> {
+    pub(crate) serial: u32,
     immersed: Option<crate::LiquidType>,
     fields: crate::script::runtime::Fields,
     yaw: f32,
-    kind: K,
-    pos: V,
+    pub(crate) kind: K,
+    pub(crate) pos: V,
     velocity: V,
-    ammo: WeaponTable<i32>,
-    contents: crate::settings::pack_transfer::Contents,
+    pub(crate) ammo: WeaponTable<i32>,
+    pub(crate) contents: crate::settings::pack_transfer::Contents,
     life: f32,
     fade: f32,
-    sensors: u32,
+    pub(crate) sensors: u32,
     age: f32,
     resting: bool,
     timeout: bool,
@@ -26,6 +27,26 @@ enum Step {
     Expired,
 }
 impl<K: Copy> Drop<K> {
+    #[cfg(test)]
+    pub(crate) fn resting(kind: K, pos: V) -> Self {
+        Self {
+            serial: 1,
+            kind,
+            pos,
+            immersed: None,
+            fields: Default::default(),
+            yaw: 0.,
+            velocity: V::default(),
+            ammo: Default::default(),
+            contents: Default::default(),
+            life: 60.,
+            fade: 1.,
+            sensors: 0,
+            age: 1.,
+            resting: true,
+            timeout: false,
+        }
+    }
     fn frame(&self) -> (K, [f32; 4], f32) {
         (
             self.kind,
@@ -83,16 +104,25 @@ impl<K: Copy> Drop<K> {
         }
         // Approximate the native collision timeout, then check the player's
         // box and line of sight so items cannot be grabbed through walls.
-        let d = p.pos - center;
-        if (p.timeout && p.age < 0.5)
-            || d.0.hypot(d.1) > size.0 * 0.5 + physics.radius
-            || d.2.abs() > size.2 * 0.5 + physics.radius
-            || world.cast(center, d).is_some()
-        {
-            return Step::Moving;
+        if p.contact(world, center, size, physics.radius) {
+            Step::Contact
+        } else {
+            Step::Moving
         }
-
-        Step::Contact
+    }
+    pub(crate) fn contact(
+        &self,
+        world: &crate::collision::World,
+        center: V,
+        size: V,
+        radius: f32,
+    ) -> bool {
+        let p = self;
+        let d = p.pos - center;
+        !((p.timeout && p.age < 0.5)
+            || d.0.hypot(d.1) > size.0 * 0.5 + radius
+            || d.2.abs() > size.2 * 0.5 + radius
+            || world.cast(center, d).is_some())
     }
 }
 // The throw position follows the bottom centre of the upright mesh. A
@@ -644,7 +674,9 @@ impl Simulation {
         c.sensor_charges = drop.remaining_sensors;
         self.throw_sound |= drop.play_sound;
         self.pack_seed = drop.seed;
+        self.drop_serial = (self.drop_serial + 1) % 800_000;
         self.dropped.push(Drop {
+            serial: self.drop_serial,
             immersed: None,
             fields: Default::default(),
             yaw: drop.yaw,
@@ -683,7 +715,9 @@ impl Simulation {
                 self.loose.remove(0);
             }
             self.throw_sound |= item.sound;
+            self.drop_serial = (self.drop_serial + 1) % 800_000;
             self.loose.push(Drop {
+                serial: self.drop_serial,
                 kind,
                 yaw: item.yaw,
                 pos: item.position,

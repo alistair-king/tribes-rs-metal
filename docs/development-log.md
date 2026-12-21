@@ -2052,3 +2052,11 @@ Expose live deployed mine bounds with stable thrown-item serials in the SimSet c
 Two Archipelago cases use a real mine throw and a moving light runner. Near the flag the scripted flag priority of 5140 beats the mine priority of 4500. Farther away the mine task wins, the actor stops, spends disc ammo, clears the mine and survives. The test now follows the scripted stop during fire. Keeping a previous approach command in the fixture caused an accidental contact detonation. The original comparison inside VectorLen tests the leading coordinate and is left intact. Only local mine deployments are currently available.
 
 Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+### CTF loose item pickups
+
+Populate the original AIItemSet from dropped packs and weapons. Execute AIPickupItemTask, AICouldUseItem and AICanPickupWeapon. Provide the terrain and interior visibility check and stable handles across item collection. Contact uses the shared pickup test, the existing scripted pack or weapon collision and ShapeBase inventory changes. J activates these default tasks.
+
+The installer regression uses a medium bot approaching an energy pack, an ammo pack and a plasma gun separately. A wall gives zero priority. An unobstructed approach consumes the drop and restores the objective, including a transfer from three to eight discs. The blocked and open cases start independently because the stock weight callback returns early while an existing pickup remains useful. Corpse inventory, static health items, pickup sound presentation for bots and full AI hand-item favourites remain open.
+
+Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.

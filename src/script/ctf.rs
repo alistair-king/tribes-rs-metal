@@ -605,6 +605,8 @@ impl Native for Host {
             "$testcheats" => Ok(Num(0.)),
             "laserrifle" | "targetinglaser" | "energypack" => Ok(Text(k.into())),
             "ammopack" => Ok(Object(inventory::AMMO)),
+            "$typemasks::terrainobjecttype" => Ok(Num(crate::collision::TERRAIN as f32)),
+            "$typemasks::interiorobjecttype" => Ok(Num(crate::collision::INTERIOR as f32)),
             "$typemasks::playerobjecttype" => Ok(Num(crate::collision::PLAYER_MASK as f32)),
             _ if k.starts_with("$aiequipmentset[") || k.starts_with("$invbanlist[") => Ok(Empty),
             "$currentmissiontype" => Ok(Text("CTF".into())),
@@ -632,6 +634,7 @@ impl Native for Host {
             {
                 Ok(Empty)
             }
+            (Object(id), "iscorpse") if self.ai.drops.contains_key(id) => Ok(Num(0.)),
             (Object(id), "sourceobject") if self.ai.mines.contains_key(id) => Ok(Object(PLAYER)),
             (Object(id), _) if *id >= ai::FIRST => Ok(self.ai.field(*id, k)),
             (Object(id), "resetpos" | "respawntime")
@@ -721,6 +724,30 @@ impl Native for Host {
                         .id("MineDeployed")
                         .ok_or("missing mine datablock")?,
                 ))
+            }
+            (None, "isobject", [Object(id @ ai::LOOT..)]) => {
+                return Ok(Num(self.ai.drops.contains_key(id) as u8 as f32))
+            }
+            (Some(id), "ishidden", []) if self.ai.drops.contains_key(&id) => return Ok(Num(0.)),
+            (Some(id), "getworldboxcenter", []) if self.ai.drops.contains_key(&id) => {
+                return Ok(Vector(self.ai.drops[&id].0))
+            }
+            (Some(id), "getdatablock", []) if self.ai.drops.contains_key(&id) => {
+                return Ok(Object(
+                    self.items
+                        .id(self.ai.drops[&id].1)
+                        .ok_or("missing dropped item datablock")?,
+                ))
+            }
+            (None, "containerraycast", [from, to, mask, Num(0.)])
+                if mask.number()? as u32
+                    == crate::collision::TERRAIN | crate::collision::INTERIOR =>
+            {
+                let ray = (
+                    super::runtime::as_vector(from)?,
+                    super::runtime::as_vector(to)?,
+                );
+                return Ok(Num(self.ai.blocked.contains(&ray) as u8 as f32));
             }
             (Some(id @ ai::FIRST..), key, args) => return self.ai.call(id, key, args),
             (Some(CLIENT), "isaicontrolled", []) => return Ok(Num(0.)),
@@ -1285,6 +1312,10 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIEngageTask::monitor",
                 "AIEngageTask::retire",
                 "AIEngageWhoWillWin",
+                "AIPickupItemTask::weight",
+                "AIPickupItemTask::monitor",
+                "AIPickupItemTask::assume",
+                "AIPickupItemTask::retire",
                 "AIDetectMineTask::weight",
                 "AIDetectMineTask::monitor",
                 "AIDetectMineTask::assume",
@@ -1412,6 +1443,8 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AINeedEquipment",
                 "AIBuyInventory",
                 "AIProcessBuyInventory",
+                "AICouldUseItem",
+                "AICanPickupWeapon",
                 "AIChooseObjectWeapon",
                 "AIChooseEngageWeapon",
                 "AIEngageOutofAmmo",
