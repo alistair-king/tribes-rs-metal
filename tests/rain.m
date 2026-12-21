@@ -39,12 +39,12 @@ int main(void) {
         h[2]=16;
         h[3]=4; h[4]=8; h[259]=8; h[260]=16;
         ((uint8_t *)holes.contents)[4]=1;
-        float frame[44][4]={0};
+        float frame[45][4]={0};
         frame[0][3]=8;
-        frame[12][2]=5;
-        frame[13][0]=16; frame[13][1]=8;
-        frame[16][0]=40; frame[16][2]=21;
-        frame[17][0]=8; frame[17][1]=8;
+        frame[13][2]=5;
+        frame[14][0]=16; frame[14][1]=8;
+        frame[17][0]=40; frame[17][2]=21;
+        frame[18][0]=8; frame[18][1]=8;
         id<MTLCommandQueue> queue=[device newCommandQueue];
         id<MTLCommandBuffer> cmd=[queue commandBuffer];
         id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];

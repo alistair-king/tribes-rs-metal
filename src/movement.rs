@@ -443,6 +443,7 @@ pub struct Simulation {
     spawn_armour: crate::settings::Armour,
     direct_ctf: bool,
     paired_flags: Option<[[f32; 8]; 2]>,
+    hunters: Option<crate::script::hunters::Live>,
     tr2: Option<crate::script::tr2::Live>,
     deployment_tracks: Vec<(usize, Option<u32>, crate::shape::deploy::Track)>,
     animation: Animation,
@@ -766,6 +767,7 @@ impl Simulation {
             velocity: V::default(),
             support: None,
             deployment_tracks: Vec::new(),
+            hunters: None,
             tr2: None,
             ctf: None,
             animation: Default::default(),
@@ -930,6 +932,9 @@ impl Simulation {
         ]
     }
     pub fn ctf_weapon_key(&mut self, key: u32) -> Result<Option<crate::combat::Weapon>, String> {
+        if let Some(mode) = &mut self.hunters {
+            return mode.weapon_input(&self.combat, key);
+        }
         if !self.direct_ctf {
             return Ok(None);
         }
@@ -938,8 +943,8 @@ impl Simulation {
             .ok_or("missing CTF session")?
             .weapon_input(&self.combat, key)
     }
-    pub fn direct_ctf(&self) -> bool {
-        self.direct_ctf
+    pub fn scripted_weapon_slots(&self) -> bool {
+        self.direct_ctf || self.hunters.is_some()
     }
     pub fn toggle_score(&mut self) -> Result<(), String> {
         if let Some(ctf) = &mut self.ctf {
@@ -1262,6 +1267,17 @@ impl Simulation {
         self.spawn = V(x, y, height);
         self.reset();
         true
+    }
+    pub fn start_hunters(&mut self, mut mode: crate::script::hunters::Live) -> Result<(), String> {
+        if self.tr2.is_some() || self.ctf.is_some() {
+            return Err("other game mode already loaded".into());
+        }
+        self.clear_targets();
+        let (pos, yaw) = mode.local_spawn()?;
+        self.spawn = pos;
+        self.spawn_yaw = Some(yaw);
+        self.hunters = Some(mode);
+        self.reset_life(false)
     }
     /// Start a fresh offline two-a-side practice session on mission team drops.
     pub fn start_ctf(&mut self) -> Result<(), String> {
@@ -1763,8 +1779,11 @@ impl Simulation {
         if self.direct_ctf {
             settings.tuning.armour = self.spawn_armour;
         }
-        let mut fresh =
-            crate::combat::Combat::new_life(self.combat.water, settings, self.direct_ctf);
+        let mut fresh = crate::combat::Combat::new_life(
+            self.combat.water,
+            settings,
+            self.direct_ctf || self.hunters.is_some(),
+        );
         if continuing {
             fresh.retain_flight(&mut self.combat);
         }
@@ -1772,7 +1791,9 @@ impl Simulation {
         fresh.fixtures = std::mem::take(&mut self.combat.fixtures);
         self.combat = fresh;
         self.combat.range = range;
-        let equipment = if self.direct_ctf {
+        let equipment = if let Some(mode) = &self.hunters {
+            mode.equip(&mut self.combat)
+        } else if self.direct_ctf {
             self.ctf
                 .as_mut()
                 .ok_or_else(|| "missing CTF session".to_string())

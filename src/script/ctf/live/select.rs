@@ -3,54 +3,16 @@
 use super::*;
 use crate::combat::Weapon;
 
-const SLOTS: [&str; 6] = [
-    "useFirstWeaponSlot",
-    "useSecondWeaponSlot",
-    "useThirdWeaponSlot",
-    "useFourthWeaponSlot",
-    "useFifthWeaponSlot",
-    "useSixthWeaponSlot",
-];
-
+use crate::script::controls::weapon::WeaponKeys;
 pub(super) struct Selection {
-    keys: Vec<Program>,
-    laser: Program,
-    wheel: Program,
+    keys: WeaponKeys,
     select: Program,
     cycle: Program,
-}
-
-#[derive(Default)]
-struct Request(Option<(String, Val)>);
-impl Native for Request {
-    fn lookup(&self, name: &str) -> Result<Val, String> {
-        Weapon::from_item(name)
-            .map(|w| Text(w.item().into()))
-            .ok_or_else(|| format!("unknown weapon input {name}"))
-    }
-    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
-        match (id, name, args) {
-            (None, "use", [Text(item)]) if self.0.is_none() => {
-                self.0 = Some(("use".into(), Text(item.clone())));
-                Ok(Empty)
-            }
-            (None, "commandtoserver", [Text(cmd), value]) if self.0.is_none() => {
-                self.0 = Some((cmd.to_ascii_lowercase(), value.clone()));
-                Ok(Empty)
-            }
-            _ => Err(format!("unknown weapon request {name} {args:?}")),
-        }
-    }
 }
 impl Selection {
     pub(super) fn new(defs: &Definitions) -> Result<Self, String> {
         Ok(Self {
-            keys: SLOTS
-                .iter()
-                .map(|name| Program::load(defs, name))
-                .collect::<Result<_, _>>()?,
-            laser: Program::load(defs, "useTargetingLaser")?,
-            wheel: Program::load(defs, "cycleWeaponAxis")?,
+            keys: WeaponKeys::new(defs)?,
             select: inventory::link(defs, "serverCmdSelectWeaponSlot", &[])?,
             cycle: inventory::link(defs, "serverCmdCycleWeapon", &[])?,
         })
@@ -72,16 +34,7 @@ impl Live {
             return Ok(None);
         }
         let controls = &self.scripts.selection;
-        let (program, value) = match key {
-            1..=6 => (&controls.keys[key as usize - 1], 1.),
-            11 => (&controls.laser, 1.),
-            24 => (&controls.wheel, 1.),
-            25 => (&controls.wheel, -1.),
-            _ => return Ok(None),
-        };
-        let mut request = Request::default();
-        program.run(&mut request, &mut Fields::default(), &[Num(value)])?;
-        let Some((command, value)) = request.0 else {
+        let Some((command, value)) = controls.keys.request(key)? else {
             return Ok(None);
         };
         let server = match command.as_str() {

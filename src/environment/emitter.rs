@@ -41,15 +41,16 @@ pub(crate) fn read(text: &str, inv: &Inventory) -> io::Result<Vec<Emitter>> {
                     .0,
             );
             let name = block.field("fileName")?.to_ascii_lowercase();
-            if !name.starts_with("fx/environment/")
+            // Escalade uses the underwater jet loop as an ambient source.
+            if (!name.starts_with("fx/environment/") && name != "fx/armor/thrust_uw.wav")
                 || !name.ends_with(".wav")
                 || name.contains("..")
             {
                 return Err(invalid("bad AudioEmitter filename"));
             }
             let path = format!("audio/{name}");
-            let wav = inv.asset(&path)?;
-            // These mission sounds are standard 44-byte-header PCM WAVs.
+            let wav = crate::audio::playable(inv.asset(&path)?)?;
+            // Decoded clips use standard 44-byte-header PCM WAVs.
             if wav.len() <= 44
                 || &wav[8..16] != b"WAVEfmt "
                 || wav[20..22] != [1, 0]

@@ -268,7 +268,8 @@ unsafe extern "C" fn move_player(
             return 0;
         }
     }
-    let selection = if sim.direct_ctf() && matches!(out.weapon_key, 1..=6 | 11 | 24 | 25) {
+    let selection = if sim.scripted_weapon_slots() && matches!(out.weapon_key, 1..=6 | 11 | 24 | 25)
+    {
         sim.ctf_weapon_key(out.weapon_key).unwrap_or_else(|err| {
             eprintln!("Weapon selection failed {err}");
             None
@@ -806,6 +807,7 @@ impl CtfOptions {
 }
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    let mut hunters = false;
     let mut ctf = None;
     let (map, preview) = match args.as_slice() {
         [cmd] if cmd == "check-shrike" => {
@@ -846,6 +848,10 @@ fn main() -> io::Result<()> {
             ctf=Some(opts);
             (Some(map),None)
         }
+        [cmd, options@..] if cmd=="hunters"&&options.len()<=1=>{
+            hunters=true;
+            (Some(options.first().map_or("dusttodust",String::as_str)),None)
+        }
         [cmd] if cmd == "view" => (Some("raindance"), None),
         [cmd, map] if cmd == "view" => (Some(map.as_str()), None),
         [cmd, map, flag] if cmd == "view" && map == "raindance" && matches!(flag.as_str(),"--deep-water"|"--lava") => {
@@ -855,7 +861,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
@@ -872,9 +878,14 @@ fn main() -> io::Result<()> {
         inv.streams, inv.archives, inv.entries
     );
     if let (Some(map), Some(mut settings)) = (map, settings) {
-        let t = inv.terrain(map)?;
+        let (t, mut sky, hunt) = if hunters {
+            let (t, sky, live) = inv.hunters(map)?;
+            (t, sky, Some(live))
+        } else {
+            (inv.terrain(map)?, inv.sky(map)?, None)
+        };
         t.configure_player(&inv, &mut settings)?;
-        let mut sky = inv.sky(map)?;
+
         if preview == Some("--lava") {
             sky.liquid_type = tribes::LiquidType::Lava;
             println!("Lava preview. The Raindance river uses lava callbacks with its normal water appearance.");
@@ -1024,6 +1035,9 @@ fn main() -> io::Result<()> {
         let endpoint = ctf.as_ref().and_then(|o| o.endpoint);
         if let Some(e) = endpoint {
             session = format!("Local CTF · Team {}", if e.join { 2 } else { 1 });
+        } else if let Some(live) = hunt {
+            simulation.start_hunters(live).map_err(io::Error::other)?;
+            println!("Hunters preview on {map}");
         } else if let Some(options) = ctf {
             simulation
                 .start_ctf_on(options.team, options.solo)
@@ -1130,7 +1144,7 @@ fn main() -> io::Result<()> {
             start_ctf: if let Some(e) = endpoint {
                 2 + u32::from(e.join)
             } else {
-                start_ctf.into()
+                (start_ctf || hunters).into()
             },
             font: &font,
             atlas: atlas.as_ptr(),
@@ -1178,6 +1192,8 @@ fn main() -> io::Result<()> {
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
         let title = CString::new(if endpoint.is_some(){
             format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · Esc exit")
+        }else if hunters{
+            format!("Tribes  •  {map}  •  Hunters preview    |    WASD move · Tab camera · Esc exit")
         }else if start_ctf {
             format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · P camera mode · Esc exit")
         } else {format!(

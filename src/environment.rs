@@ -13,7 +13,8 @@ pub struct Environment {
     pub sun: [f32; 4],
     pub ambient: [f32; 4],
     pub cloud_height: [f32; 4],
-    pub cloud_speed: [f32; 4],
+    pub cloud_x: [f32; 4],
+    pub cloud_y: [f32; 4],
     pub wind: [f32; 4],      // XYZ and number of cloud layers
     pub water: [f32; 4],     // lower XY, surface Z, opacity
     pub extent: [f32; 4],    // width, length, reflection intensity, wave magnitude
@@ -24,7 +25,7 @@ pub struct Environment {
     pub pools: [[[f32; 4]; 3]; 9],
 }
 
-const _: () = assert!(std::mem::size_of::<Environment>() == 608);
+const _: () = assert!(std::mem::size_of::<Environment>() == 624);
 
 // Numeric callback argument documented by ItemData::onEnterLiquid in item.cs.
 // Keep the mission fields outside the Metal frame layout.
@@ -104,7 +105,10 @@ fn texture(name: &str) -> String {
 
 impl Inventory {
     pub fn sky(&self, map: &str) -> io::Result<Sky> {
-        let mission = String::from_utf8_lossy(self.mission(map)?);
+        self.mission_sky(self.mission(map)?)
+    }
+    pub(crate) fn mission_sky(&self, bytes: &[u8]) -> io::Result<Sky> {
+        let mission = String::from_utf8_lossy(bytes);
         let sky = Block::read(&mission, "new Sky(")?;
         let sun = Block::read(&mission, "new Sun(")?;
         let list = format!(
@@ -145,7 +149,11 @@ impl Inventory {
             return Err(invalid("unexpected sky layers"));
         }
         let [x, y, z] = sun.vector("direction")?;
-        let [wx, wy, wz] = sky.vector("windVelocity")?;
+        let [wx, wy, wz] = if sky.optional("windVelocity").is_some() {
+            sky.vector("windVelocity")?
+        } else {
+            [0.; 3]
+        };
         let mut settings = Environment {
             fog: sky.vector("fogColor")?,
             direction: [x, y, z, sky.number("visibleDistance")?],
@@ -163,7 +171,16 @@ impl Inventory {
         }
         for i in 0..paths.len() - 7 {
             settings.cloud_height[i] = sky.number(&format!("cloudHeightPer[{i}]"))?;
-            settings.cloud_speed[i] = sky.number(&format!("cloudSpeed{}", i + 1))?;
+            // Older skies give independent XY drift per layer.
+            let key = format!("cloudSpeed[{i}]");
+            let [dx, dy] = if sky.optional(&key).is_some() {
+                sky.vector(&key)?
+            } else {
+                let speed = sky.number(&format!("cloudSpeed{}", i + 1))?;
+                [wx * speed, wy * speed]
+            };
+            settings.cloud_x[i] = dx;
+            settings.cloud_y[i] = dy;
         }
         let mut water_audio = None;
         let mut liquid_type = LiquidType::default();
@@ -183,6 +200,9 @@ impl Inventory {
             let [u, v] = match water.optional("textureSize") {
                 None if surface.eq_ignore_ascii_case("liquidtiles/bluewater")
                     || surface.eq_ignore_ascii_case("liquidtiles/greenwater")
+                    // Provisional repeat for Gehenna and Myrkwood.
+                    || surface.eq_ignore_ascii_case("liquidtiles/lava")
+                    || surface.eq_ignore_ascii_case("liquidtiles/algaewater")
                     || surface.eq_ignore_ascii_case("liquidtiles/islandwater02") =>
                 {
                     [32., 32.]

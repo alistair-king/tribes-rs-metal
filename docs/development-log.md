@@ -2430,3 +2430,11 @@ The test scene gives a human four flags and runs throwFlags and createDroppedFla
 The first MatrixMulVector implementation incorrectly consumed a pilot binding's shorter transform, breaking four vehicle tests. Shared rotation now handles complete seven-component transforms and leaves the pilot and weapon representations to their native bindings.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 141 local installer tests, release build and diff checks passed on rerun. Next connect the desktop mission and kit.
+
+### Hunters desktop maps and player equipment
+
+Run `target/release/tribes hunters dusttodust`. The new route skips CTF and TR2 on shared missions. Nexus item, cap and base use supplied models and transforms. Checks load sky, tiles, terrain, interiors, objective geometry and simulation on all 12 Hunters maps. Escalade uses the underwater jet loop as an ambient emitter. Decode its IMA data with the existing local decoder. Rasp, Talus and Underhill specify independent XY cloud velocities. Updated the frame layout and offscreen Metal probes accordingly. The omitted texture repeat for Gehenna lava and Myrkwood algae water temporarily uses the 32-unit repeat already used for other liquids, pending original evidence.
+
+The initial preview recorded inventory requests verbatim. That would issue 20 discs. Hunters now runs ShapeBase::setInventory and Player::maxInventory against light armour, yielding 15 discs. Client controls are shared with CTF. Server commands select slots and cycle weapons using the original inventory methods. Checks cover slots, designator and both wheel directions on all maps. The test scene still supplies the AI positions, so desktop objective play and bot navigation are next.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 142 installer tests, release build and diff checks passed. Rebuilt and passed the terrain, rain and turret Metal probes. The Dust to Dust release window reached Hunters startup before the final kit adjustments.

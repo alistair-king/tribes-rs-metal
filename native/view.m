@@ -3,10 +3,10 @@
 #import <simd/simd.h>
 
 typedef struct {
-    simd_float4 fog, direction, sun, ambient, cloudHeight, cloudSpeed, wind, water, extent, tile, oceanFog;
+    simd_float4 fog, direction, sun, ambient, cloudHeight, cloudX, cloudY, wind, water, extent, tile, oceanFog;
     simd_float4 pools[9][3];
 } Environment;
-_Static_assert(sizeof(Environment)==608, "Environment ABI");
+_Static_assert(sizeof(Environment)==624, "Environment ABI");
 
 static BOOL submergedPoint(const Environment *env, const float *point) {
     for (int i=0;i<10;i++) {

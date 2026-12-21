@@ -7,7 +7,7 @@ struct Frame {
     float4 right; // xyz camera right, w near plane
     float4 up;
     float4 forward; // xyz direction, w vertical projection scale
-    float4 fog, direction, sun, ambient, cloudHeight, cloudSpeed, wind, water, extent, tile, oceanFog;
+    float4 fog, direction, sun, ambient, cloudHeight, cloudX, cloudY, wind, water, extent, tile, oceanFog;
     float4 pools[9][3];
     float4 options; // elapsed seconds, overview, reflection pass, equipped weapon
 };
@@ -334,7 +334,7 @@ fragment float4 skyFragment(SkyVertex v [[stage_in]], constant Frame &f [[buffer
     }
     float3 color = sky.sample(faceSampler, uv*0.5+0.5, face, level(0.0)).rgb;
     for (uint i=0; i<uint(f.wind.w); i++) {
-        float2 drift = f.wind.xy * (f.options.x * 32.0 * f.cloudSpeed[i]);
+        float2 drift = float2(f.cloudX[i], f.cloudY[i]) * (f.options.x * 32.0);
         float2 coord = 0.5 + d.xy * f.cloudHeight[i] / (d.z+0.12) - drift;
         float4 cloud = sky.sample(repeatSampler,coord,7u+i);
         // ImageIO premultiplies before sRGB texture decoding.

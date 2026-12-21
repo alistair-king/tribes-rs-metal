@@ -1,5 +1,6 @@
 //! Per-human console input state. Action mapping belongs to the client,
 //! sampling to the move clock, and delivery to the connection.
+pub(super) mod weapon;
 use super::{
     runtime::{Fields, Native, Program, Val},
     Definitions,

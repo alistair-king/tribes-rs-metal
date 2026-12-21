@@ -291,7 +291,21 @@ impl Inventory {
             .ok_or_else(|| invalid("missing mission"))
     }
     pub fn terrain(&self, map: &str) -> io::Result<Terrain> {
-        let mission = self.mission(map)?;
+        self.terrain_for(self.mission(map)?, false)
+    }
+    pub fn hunters(&self, map: &str) -> io::Result<(Terrain, Sky, script::hunters::Live)> {
+        let mission = self
+            .resources
+            .get(&format!("missions/{}.mis", map.to_ascii_lowercase()))
+            .filter(|b| script::mission::supports(b, "Hunters"))
+            .ok_or_else(|| invalid("expected a Hunters map from check-hunters"))?;
+        let (live, fixtures) =
+            script::hunters::Live::load(self, mission).map_err(|e| invalid(&e))?;
+        let mut t = self.terrain_for(mission, true)?;
+        t.fixtures = fixtures;
+        Ok((t, self.mission_sky(mission)?, live))
+    }
+    fn terrain_for(&self, mission: &[u8], hunters: bool) -> io::Result<Terrain> {
         let text = String::from_utf8_lossy(mission);
         let block = text
             .split_once("new TerrainBlock(")
@@ -370,7 +384,7 @@ impl Inventory {
             landmarks.push([x, y, z, 4.]);
         }
         // Map-specific overlooks also give P a dry surface for placement.
-        let ctf = if script::ctf::is_mission(mission) {
+        let ctf = if !hunters && script::ctf::is_mission(mission) {
             Some(
                 script::ctf::Live::new(self, mission, &file, spacing, &heights, &generators)
                     .map_err(|e| invalid(&e))?,
@@ -385,6 +399,7 @@ impl Inventory {
             .map(|mode| mode.stands.clone())
             .unwrap_or_default();
         let (start_eye, start_yaw) = match file.as_str() {
+            _ if hunters => script::ctf::observer(mission).map_err(|e| invalid(&e))?,
             _ if script::tr2::is_mission(mission) => {
                 let preview =
                     script::tr2::preview(&self.resources, mission).map_err(|e| invalid(&e))?;

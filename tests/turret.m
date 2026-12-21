@@ -33,7 +33,7 @@ int main(void) {
         pass.colorAttachments[0].texture=target;
         pass.colorAttachments[0].loadAction=MTLLoadActionClear;
         pass.colorAttachments[0].storeAction=MTLStoreActionStore;
-        float frame[44][4]={{0},{0,0,0,1},{1,0,0,0.1},{0,1,0,0},{0,0,-1,1},{0},{0,0,-1,400}};
+        float frame[45][4]={{0},{0,0,0,1},{1,0,0,0.1},{0,1,0,0},{0,0,-1,1},{0},{0,0,-1,400}};
         float mesh[6][12]={0};
         for (int i=0;i<6;i++) {
             mesh[i][0]=(i%3)-1;

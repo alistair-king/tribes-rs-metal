@@ -16,7 +16,7 @@ mod actors;
 mod ai;
 mod chat;
 mod hud;
-mod inventory;
+pub(super) mod inventory;
 mod live;
 pub use live::markers::Objective;
 mod nav;

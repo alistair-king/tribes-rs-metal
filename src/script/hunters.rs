@@ -1,4 +1,5 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
+mod live;
 use super::{
     runtime::{
         Fields, Native, Program,
@@ -7,12 +8,13 @@ use super::{
     Definitions,
 };
 use crate::{collision::V, script::runtime::as_vector, Inventory};
+pub use live::Live;
 use std::path::Path;
 
 const GAME: u32 = 1;
 const CLIENT: u32 = 2;
 const PLAYER: u32 = 3;
-const FIRST_ITEM: u32 = 1000;
+const FIRST_ITEM: u32 = 100000;
 const NEXUS: u32 = 5;
 const BOT: u32 = 6;
 const GROUP: u32 = 7;
@@ -29,12 +31,14 @@ struct World {
     next: u32,
     flags: Vec<u32>,
     impulses: std::collections::BTreeMap<u32, V>,
-    kit: std::collections::BTreeMap<(u32, String), f32>,
+    items: super::ctf::inventory::Items,
     positions: std::collections::BTreeMap<u32, V>,
     weight: f32,
     destination: Option<V>,
     enemy: Option<u32>,
     selected: String,
+    mounted: Option<u32>,
+
     messages: Vec<String>,
 }
 impl Native for World {
@@ -56,6 +60,7 @@ impl Native for World {
         name.parse()
             .ok()
             .filter(|id| self.positions.contains_key(id))
+            .or_else(|| self.items.id(name))
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
         Ok(match key {
@@ -64,30 +69,30 @@ impl Native for World {
             "huntersflag2" => Object(11),
             "huntersflag4" => Object(12),
             "huntersflag8" => Object(13),
-            "repairkit"
-            | "grenade"
-            | "blaster"
-            | "chaingun"
-            | "chaingunammo"
-            | "disc"
-            | "discammo"
-            | "energypack"
-            | "targetinglaser"
-            | "armor"
-            | "huntersflagimage"
-            | "huntersflagpickupsound" => Text(key.into()),
+            item if item == "laserrifle" || self.items.id(item).is_some() => Text(item.into()),
+            "armor" | "huntersflagimage" | "huntersflagpickupsound" => Text(key.into()),
             k if k.starts_with("ai") && k.ends_with("task") => Text(k.into()),
             k if k.starts_with('$') => Empty,
             _ => return Err(format!("unknown Hunters symbol {key}")),
         })
     }
-    fn field(&self, _: &Val, _: &str) -> Result<Val, String> {
+    fn field(&self, o: &Val, key: &str) -> Result<Val, String> {
+        if let Text(name) = o {
+            return Ok(self.items.field(name, key));
+        }
+        if let Object(id) = o {
+            if let Some(name) = self.items.name(*id) {
+                return Ok(self.items.field(name, key));
+            }
+        }
         Ok(Empty)
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         Ok(match (id, name) {
             (None, "isdemo" | "iseventpending") => Num(0.),
 
+            (Some(CLIENT), "getcontrolobject") => Object(PLAYER),
+            (Some(PLAYER), "getmountedimage") => self.mounted.map_or(Num(0.), Object),
             (None, "getsimtime") => Num(self.now),
             (None, "isobject") => Num(match &args[0] {
                 Object(_) => 1.,
@@ -106,11 +111,8 @@ impl Native for World {
             (Some(BOT), "getskilllevel") => Num(0.7),
             (Some(BOT), "haslostoclient") => Num(1.),
             (Some(BOT), "getclientlostime") | (Some(BOT_BODY), "getdamagepercent") => Num(0.),
-            (Some(PLAYER), "getinventory") => Num(self
-                .kit
-                .get(&(PLAYER, args[0].text()?.to_lowercase()))
-                .copied()
-                .unwrap_or_default()),
+            (Some(id), "getname") => Text(self.items.name(id).ok_or("unknown item")?.into()),
+            (Some(_), "oninventory") => Empty,
             (Some(BOT), "getengagetarget") => self.enemy.map_or(Num(-1.), Object),
             (Some(BOT), "stepmove") => {
                 self.destination = Some(as_vector(&args[0])?);
@@ -156,13 +158,10 @@ impl Native for World {
                 );
                 Empty
             }
-            (Some(body @ (PLAYER | BOT_BODY)), "setinventory") => {
-                self.kit
-                    .insert((body, args[0].text()?.to_lowercase()), args[1].number()?);
-                Empty
-            }
-            (Some(PLAYER | BOT_BODY), "use") => {
-                self.selected = args[0].text()?;
+            (Some(body @ (PLAYER | BOT_BODY)), "use") => {
+                if body == PLAYER {
+                    self.selected = args[0].text()?;
+                }
                 Empty
             }
             (Some(CLIENT | BOT), "clearbackpackicon" | "setinventoryhuditem") => Empty,
@@ -201,6 +200,8 @@ impl Match {
             &[
                 ("Game", GAME, "HuntersGame"),
                 ("ClientGroup", GROUP, "SimGroup"),
+                ("", PLAYER, "Player ShapeBase"),
+                ("", BOT_BODY, "Player ShapeBase"),
             ],
         )?;
         p.run(&mut self.world, &mut self.fields, args)
@@ -209,6 +210,13 @@ impl Match {
     }
     fn start(inv: &Inventory, scene: &Scene) -> Result<Self, String> {
         let mut defs = Definitions::default();
+        let controls = String::from_utf8_lossy(
+            inv.resources
+                .get("scripts/controldefaults.cs")
+                .ok_or("missing controls")?,
+        );
+        defs.selected_callbacks(&controls, &super::controls::weapon::SLOTS)?;
+        defs.selected_callbacks(&controls, &["cycleWeaponAxis", "useTargetingLaser"])?;
         for (file, names) in [
             (
                 "scripts/huntersgame.cs",
@@ -254,6 +262,21 @@ impl Match {
                     "findClientWithMostFlags",
                 ][..],
             ),
+            (
+                "scripts/inventory.cs",
+                &[
+                    "ShapeBase::selectWeaponSlot",
+                    "ShapeBase::cycleWeapon",
+                    "ShapeBase::hasAmmo",
+                    "ShapeBase::hasInventory",
+                    "serverCmdSelectWeaponSlot",
+                    "serverCmdCycleWeapon",
+                    "ShapeBase::maxInventory",
+                    "ShapeBase::setInventory",
+                    "ShapeBase::getInventory",
+                ][..],
+            ),
+            ("scripts/player.cs", &["Player::maxInventory"][..]),
             ("scripts/ai.cs", &["AIClientIsAlive"][..]),
         ] {
             defs.selected_callbacks(
@@ -297,6 +320,16 @@ impl Match {
             world: World::default(),
             fields: Fields::default(),
         };
+        let stock = Definitions::load(&inv.resources)?;
+        m.world.items = super::ctf::inventory::Items::load(&stock, &mut m.fields)?;
+        for item in stock.survey.blocks.keys() {
+            let key = format!("max[{item}]");
+            if let Some(super::Value::Number(n)) =
+                stock.survey.optional_field("LightMaleHumanArmor", &key)?
+            {
+                m.fields.put(ARMOR, &key, Num(*n as f32));
+            }
+        }
         for (_, name) in tables {
             m.run(name, &[])?;
         }
@@ -503,7 +536,8 @@ fn hunters_round() -> Result<(), String> {
     let scene = maps.remove("dusttodust").unwrap();
     let mut m = Match::start(&inv, &scene)?;
     check_spawns(&inv, &m.defs, &names)?;
-    assert_eq!(m.world.kit[&(PLAYER, "disc".into())], 1.);
+    assert_eq!(m.number(PLAYER, "inv[disc]")?, 1.);
+    assert_eq!(m.number(PLAYER, "inv[discammo]")?, 15.);
     assert!(m.world.selected.eq_ignore_ascii_case("Disc"));
     assert_ne!(m.number(CLIENT, "team")?, m.number(BOT, "team")?);
     assert_eq!(m.number(CLIENT, "flagCount")?, 1.);
