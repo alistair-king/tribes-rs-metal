@@ -1142,6 +1142,7 @@ impl Simulation {
         self.spawn_yaw = Some(yaw);
         self.direct_ctf = true;
         self.reset_life(false)?;
+        self.combat.initial_favourite()?;
         let live = self.ctf.as_mut().unwrap();
         let roster = [side as u8, side.opponent(), side.opponent()];
         for &team in if solo { &[][..] } else { &roster[..] } {
@@ -1498,6 +1499,9 @@ impl Simulation {
         self.order_loadout(index, index == 0)
     }
     pub fn order_loadout(&mut self, index: usize, repair: bool) -> bool {
+        if self.direct_ctf && !self.combat.settings.favourite_indices().contains(&index) {
+            return false;
+        }
         let index = if let Some(shop) = &self.combat.settings.purchases {
             match shop.select(index) {
                 Ok(index) => index,
@@ -2161,6 +2165,10 @@ mod tests {
                 let mut sim = Simulation::new(&t, &mesh, settings.clone());
                 sim.start_ctf_on(side, true).unwrap();
                 let team = side as u8;
+                assert_eq!(sim.loadout_indices(), (0, 1));
+                assert!(!sim.combat.queued_repair);
+                assert!(!sim.order_loadout(0, true));
+                assert!(!sim.order_loadout(sim.settings().loadouts.len() - 1, false));
                 let check_kit = |sim: &Simulation| {
                     use crate::combat::Weapon::*;
                     assert_eq!(sim.combat.status.weapon, Blaster);
@@ -2240,7 +2248,7 @@ mod tests {
                     .iter()
                     .position(|l| l.profile == 2)
                     .unwrap();
-                sim.combat.queued_loadout = heavy;
+                assert!(sim.order_loadout(heavy, false));
                 sim.combat.resupply();
                 assert_eq!(sim.combat.player_profile, 2);
                 assert!(sim.throw_pack(0., 0.));

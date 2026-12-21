@@ -2358,3 +2358,9 @@ Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, 
 The client now loads the two original incoming audio profiles alongside the launcher feedback. Run GameConnection::onLockWarning and onHomeWarning on state changes. The original executable at 5fcd96 suppresses a new lock cue while homing, keeps an existing lock cue until its counter clears, and handles homing separately. Offline inputs use current turret locks and active guidance, or the other human's seeker in HumanMatch. Tests cover the Raindance turret, overlapping handles, launcher's own audio and cleared warnings. Mounted vehicle counters and live network delivery remain unverified.
 
 Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. No listening test. Next select the scripted initial favourite on CTF join.
+
+## Direct CTF station favourite
+
+Run setUpFavPrefs and loadFavorite using the supplied stock lists. Each human queues the resulting setClientFav selection for station service and retains it across death. The temporary direct CTF menu now excludes the two local test orders and omits the misleading practice weapon keys. Practice view still has those options. Spawn equipment continues to come from playerSpawned. The edited-script fixture changes the selected index in memory and checks the resulting queued order. No persistent Mac preferences yet.
+
+Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. Next handle two simultaneous station visits.

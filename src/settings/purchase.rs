@@ -43,6 +43,7 @@ pub(crate) struct Purchases {
     names: BTreeMap<String, String>,
     capacity: Program,
     select: Program,
+    pub(crate) initial: usize,
     counts: Program,
     validate: Program,
     base: Program,
@@ -80,6 +81,7 @@ impl Purchases {
         defs: &mut Definitions,
         files: &BTreeMap<String, Vec<u8>>,
         orders: Vec<Order>,
+        kits: &[Loadout],
     ) -> Result<Self, String> {
         let source = files[super::favourites::CLIENT[1]]
             .iter()
@@ -87,6 +89,30 @@ impl Purchases {
             .map(char::from)
             .collect::<String>();
         defs.callbacks(&source)?;
+        let mut menu = Menu::default();
+        let mut fields = Fields::default();
+        for (i, (order, kit)) in orders.iter().zip(kits).skip(1).enumerate() {
+            menu.labels.push(order.0.clone());
+            fields.global(&format!("$pref::Favorite[{i}]"), Val::Text(order.0.clone()));
+            fields.global(
+                &format!("$pref::FavNames[{i}]"),
+                Val::Text(kit.name.clone()),
+            );
+        }
+        for key in ["$pref::FavCurrentSelect", "$pref::FavCurrentList"] {
+            fields.global(key, Val::Empty);
+        }
+        Program::load(defs, "setUpFavPrefs")?.run(&mut menu, &mut fields, &[])?;
+        let selected = fields
+            .global_value("$pref::FavCurrentSelect")
+            .ok_or("missing startup favourite")?
+            .clone();
+        Program::load(defs, "loadFavorite")?.run(
+            &mut menu,
+            &mut fields,
+            &[selected, Val::Num(0.)],
+        )?;
+        let initial = menu.selected.ok_or("invalid startup favourite")?;
         let tokens = lex(&source)?;
         // The station grants these directly, outside the favourite picker.
         let mut items = vec![
@@ -178,6 +204,7 @@ impl Purchases {
             }
         }
         Ok(Self {
+            initial,
             names,
             counts: Program::load(defs, "createInvBanCount")?,
             validate: Program::load(defs, "serverCmdSetClientFav")?,
@@ -192,6 +219,9 @@ impl Purchases {
             resources,
             bonus: limits("AmmoPack")?,
         })
+    }
+    pub(crate) fn favourites(&self) -> std::ops::Range<usize> {
+        1..self.orders.len()
     }
     pub(crate) fn select(&self, index: usize) -> Result<usize, String> {
         // Practice and the extra motion kit are local sandbox orders.

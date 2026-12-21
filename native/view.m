@@ -69,7 +69,7 @@ typedef struct {
 
 typedef struct {
     const LoadoutInfo *loadouts;
-    size_t loadoutCount;
+    size_t loadoutCount, menuRange[2];
     const float *vertices;
     size_t count, structures;
     const unsigned char *pixels;
@@ -277,7 +277,9 @@ typedef struct {
     directCTF=mesh->startCTF!=0;
     menu.directCTF=directCTF;
     menu.items=mesh->loadouts;
-    menu.count=mesh->loadoutCount;
+    if (mesh->menuRange[0]>mesh->menuRange[1] || mesh->menuRange[1]>mesh->loadoutCount) return NO;
+    menu.firstOrder=mesh->menuRange[0];
+    menu.count=mesh->menuRange[1]-mesh->menuRange[0];
     menu.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
     menu.hidden=YES;
     [self addSubview:menu];
@@ -384,7 +386,7 @@ typedef struct {
         [blit generateMipmapsForTexture:armourTextures[i]];
     }
     // Reuse the first rig's pack vertices, anchored at the base of the mesh.
-    for (NSInteger i=0; i<menu.count; i++) {
+    for (size_t i=0; i<mesh->loadoutCount; i++) {
         unsigned kind=menu.items[i].packKind;
         if (kind) packModel[kind]=menu.items[i].pack;
     }
@@ -906,7 +908,7 @@ typedef struct {
     }
     if (playing && menu.hidden && (event.keyCode==36 || event.keyCode==76) && menu.count) {
         if (event.isARepeat) return;
-        menu.cursor=menu.queued;
+        menu.cursor=MAX(menu.firstOrder,MIN(menu.queued,menu.firstOrder+menu.count-1));
         menu.repair=player.queuedRepair;
         menu.hidden=NO;
         menu.needsDisplay=YES;
@@ -926,8 +928,8 @@ typedef struct {
                 menu.hidden=YES;
                 [self advancePlayer:0 action:(((unsigned)menu.cursor+1)<<24) | (menu.repair ? 8192u : 0)];
                 break;
-            case 126: menu.cursor=(menu.cursor+menu.count-1)%menu.count; break;
-            case 125: menu.cursor=(menu.cursor+1)%menu.count; break;
+            case 126: menu.cursor=menu.firstOrder+(menu.cursor-menu.firstOrder+menu.count-1)%menu.count; break;
+            case 125: menu.cursor=menu.firstOrder+(menu.cursor-menu.firstOrder+1)%menu.count; break;
             default: return;
         }
         if (before!=menu.cursor) menu.repair=!menu.cursor || (menu.cursor==menu.queued && player.queuedRepair);

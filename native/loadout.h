@@ -9,7 +9,7 @@ typedef struct {
 // Temporary station testing UI until the original inventory interface is supported.
 @interface LoadoutPanel : NSView
 @property const LoadoutInfo *items;
-@property NSInteger count, cursor, active, queued;
+@property NSInteger firstOrder, count, cursor, active, queued;
 @property BOOL repair, directCTF;
 @end
 
@@ -40,14 +40,15 @@ typedef struct {
     box(0,0,700,428,ink);
     box(0,0,700,3,blue);
     label(@"INVENTORY   /   FAVOURITES",24,19,17,blue);
-    label([NSString stringWithFormat:@"%02ld  /  %02ld",(long)_cursor+1,(long)_count],587,20,14,muted);
+    label([NSString stringWithFormat:@"%02ld  /  %02ld",(long)(_cursor-_firstOrder)+1,(long)_count],587,20,14,muted);
     box(24,54,652,1,[muted colorWithAlphaComponent:0.4]);
-    NSInteger first=MAX(0,MIN(_cursor-4,_count-9));
-    for (NSInteger i=first;i<MIN(first+9,_count);i++) {
+    NSInteger end=_firstOrder+_count;
+    NSInteger first=MAX(_firstOrder,MIN(_cursor-4,end-9));
+    for (NSInteger i=first;i<MIN(first+9,end);i++) {
         CGFloat y=67+(i-first)*33;
         BOOL selected=i==_cursor;
         if (selected) box(16,y,314,31,blue);
-        label([NSString stringWithFormat:@"%02ld",(long)i+1],26,y+7,13,selected?ink:muted);
+        label([NSString stringWithFormat:@"%02ld",(long)(i-_firstOrder)+1],26,y+7,13,selected?ink:muted);
         label(@(_items[i].name),58,y+7,13,selected?ink:white);
         if (i==_active || i==_queued) label(i==_active?@"ON":@"NEXT",284,y+8,11,selected?ink:blue);
     }
@@ -63,7 +64,7 @@ typedef struct {
         BOOL carried=ammo[i]>0;
         CGFloat y=126+i*11.5;
         NSColor *color=carried?white:[muted colorWithAlphaComponent:0.55];
-        label(i==9 ? @"K  Missile launcher" : [NSString stringWithFormat:@"%d  %@",i==8?0:i>=4?i+2:i+1,names[i]],366,y,12,color);
+        label(_directCTF ? names[i] : i==9 ? @"K  Missile launcher" : [NSString stringWithFormat:@"%d  %@",i==8?0:i>=4?i+2:i+1,names[i]],366,y,12,color);
         label(ammo[i]==UINT32_MAX?@"∞":carried?[NSString stringWithFormat:@"%3u",ammo[i]]:@"  –",629,y,12,color);
     }
     if (!_cursor) label(@"5  Toggle repair gun",366,242,14,white);

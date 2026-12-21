@@ -606,6 +606,7 @@ struct LoadoutInfo {
 struct Buildings {
     loadouts: *const LoadoutInfo,
     loadout_count: usize,
+    menu_range: [usize; 2],
     vertices: *const f32,
     count: usize,
     structures: usize,
@@ -926,6 +927,11 @@ fn main() -> io::Result<()> {
             .counter_font()
             .ok_or_else(|| io::Error::other("missing HUD font"))?;
         let atlas = atlas.to_vec();
+        let orders = if ctf.is_some() {
+            settings.favourite_indices()
+        } else {
+            0..loadouts.len()
+        };
         let mut simulation = Simulation::new(&t, &mesh, settings);
         inv.append_shapes(&mut mesh, plants)?;
         simulation.append_vehicle_scene(&inv, &mut mesh, &t)?;
@@ -996,6 +1002,7 @@ fn main() -> io::Result<()> {
         let buildings = Buildings {
             loadouts: loadouts.as_ptr(),
             loadout_count: loadouts.len(),
+            menu_range: [orders.start, orders.end],
             armour: armour.each_ref().map(|a| ArmourBuffers {
                 vertices: a.vertices.as_ptr().cast(),
                 count: a.vertices.len(),

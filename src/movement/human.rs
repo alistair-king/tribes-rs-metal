@@ -64,6 +64,7 @@ impl HumanMatch {
         );
         live.tick(c, &scene.world, scene.pos, scene.velocity, false, 0)?;
         live.equip_peer(&mut other)?;
+        other.initial_favourite()?;
         other.range.join_human(
             "Local".into(),
             c.settings.damage.profiles[c.player_profile],
@@ -203,6 +204,9 @@ impl HumanMatch {
                 fresh.range = std::mem::take(&mut c.range);
                 fresh.fixtures = std::mem::take(&mut c.fixtures);
                 fresh.generators = c.generators;
+                fresh.queued_client = c.queued_client.take();
+                fresh.queued_loadout = c.queued_loadout;
+                fresh.queued_repair = c.queued_repair;
                 *c = fresh;
                 if i == 0 {
                     live.equip_local(c)?;

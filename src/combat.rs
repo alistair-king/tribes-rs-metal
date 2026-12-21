@@ -823,6 +823,18 @@ impl Combat {
             Err(e) => eprintln!("Inventory exchange rejected: {e}"),
         }
     }
+    pub(crate) fn initial_favourite(&mut self) -> Result<(), String> {
+        let Some(shop) = &self.settings.purchases else {
+            return Ok(());
+        };
+        let client = shop
+            .validate(shop.initial, None, self.range.team(None))?
+            .ok_or("missing initial favourite")?;
+        self.queued_loadout = client.index;
+        self.queued_repair = false;
+        self.queued_client = Some(client);
+        Ok(())
+    }
     pub(crate) fn prepare_supply(&self, field: bool) -> Result<Option<Supply>, String> {
         let orders: &[_] = if field {
             &self.settings.field_orders[self.player_profile]

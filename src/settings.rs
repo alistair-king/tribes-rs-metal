@@ -1200,7 +1200,7 @@ impl Settings {
                 .into(),
         );
         let (mut kits, orders) = favourites::read(&defs, files, &settings.tuning)?;
-        let purchases = purchase::Purchases::read(&mut defs, files, orders)?;
+        let purchases = purchase::Purchases::read(&mut defs, files, orders, &kits)?;
         settings.hand_key = Some(crate::combat::hand::Scripts::read(&defs)?.into());
         let mut field = favourites::field_orders(&defs, &kits)?;
         purchases.preview(&mut kits, &mut field)?;
@@ -2061,6 +2061,9 @@ impl Settings {
         }
     }
 
+    pub fn favourite_indices(&self) -> std::ops::Range<usize> {
+        self.purchases.as_ref().map_or(0..0, |p| p.favourites())
+    }
     pub fn loadouts(&self) -> &[Loadout] {
         &self.loadouts
     }
@@ -3320,6 +3323,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         "loadFavorite( 1, 0 );",
     );
     change(
+        "inventoryhud",
+        "$pref::FavCurrentSelect = 0;",
+        "$pref::FavCurrentSelect = 2;",
+    );
+    change(
         "hud",
         "function clientCmdSetRepairReticle()",
         r#"function clientCmdSetRepairReticle() { reticleHud.setBitmap("gui/ret_mortor"); }
@@ -4155,6 +4163,8 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     let motion = place(Some(SensorKind::Motion), 11.).unwrap();
     assert_eq!((motion.charges, motion.removed, motion.axis), (0, true, UP));
     let mut combat = Combat::new(Default::default(), settings);
+    combat.initial_favourite().unwrap();
+    assert_eq!(combat.queued_loadout, 3);
     combat.queued_repair = false;
     combat.queued_loadout = 14;
     combat.resupply();
