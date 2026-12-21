@@ -1,6 +1,7 @@
 use super::*;
 mod loot;
 mod pulse;
+mod select;
 use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
@@ -17,6 +18,7 @@ struct Scripts {
     disabled: Program,
     chat: chat::Scripts,
     actors: super::actors::Rules,
+    selection: select::Selection,
     start: Program,
     warning: Program,
     clock: Program,
@@ -240,6 +242,7 @@ impl Live {
                 .collect::<Result<_, String>>()?,
             chat: chat::Scripts::new(&defs, files)?,
             actors: super::actors::Rules::new(&defs)?,
+            selection: select::Selection::new(&defs)?,
             mass,
             friction: number("friction")?,
             elasticity: number("elasticity")?,

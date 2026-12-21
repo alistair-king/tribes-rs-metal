@@ -658,6 +658,18 @@ impl Simulation {
             g.burst_frame(&cfg.bursts[6]),
         ]
     }
+    pub fn ctf_weapon_key(&mut self, key: u32) -> Result<Option<crate::combat::Weapon>, String> {
+        if !self.direct_ctf {
+            return Ok(None);
+        }
+        self.ctf
+            .as_mut()
+            .ok_or("missing CTF session")?
+            .weapon_input(&self.combat, key)
+    }
+    pub fn direct_ctf(&self) -> bool {
+        self.direct_ctf
+    }
     pub fn toggle_score(&mut self) -> Result<(), String> {
         if let Some(ctf) = &mut self.ctf {
             ctf.toggle_score()?;
@@ -2093,6 +2105,44 @@ mod tests {
                     assert_eq!(sim.combat.weapon_hud.list().count(), 4);
                 };
                 check_kit(&sim);
+                {
+                    use crate::combat::Weapon::*;
+                    for (key, expected) in
+                        [(1, Blaster), (2, Disc), (3, Chain), (24, Chain), (25, Disc)]
+                    {
+                        assert_eq!(sim.ctf_weapon_key(key).unwrap(), Some(expected), "{key}");
+                    }
+                    for key in 4..=6 {
+                        assert_eq!(sim.ctf_weapon_key(key).unwrap(), None);
+                    }
+                    sim.combat.ammo[Disc as usize] = 0;
+                    assert_eq!(sim.ctf_weapon_key(25).unwrap(), Some(Chain));
+                    sim.combat.ammo[Disc as usize] = 15;
+                    let select = sim.ctf_weapon_key(2).unwrap();
+                    sim.advance(
+                        0.,
+                        Input {
+                            select,
+                            ..Default::default()
+                        },
+                    );
+                    for _ in 0..16 {
+                        sim.advance(
+                            0.08,
+                            Input {
+                                fire: true,
+                                pitch: 1.,
+                                ..Default::default()
+                            },
+                        );
+                        if sim.combat.ammo[Disc as usize] < 15 {
+                            break;
+                        }
+                    }
+                    assert_eq!(sim.combat.status.weapon, Disc);
+                    assert_eq!(sim.combat.ammo[Disc as usize], 14);
+                    assert_eq!(sim.ctf_weapon_key(25).unwrap(), Some(Chain));
+                }
                 assert_eq!(sim.combat.range.roster().len(), 0);
                 assert_eq!(sim.combat.range.team(None), team);
                 assert!(sim.take_spawn_yaw().unwrap().is_finite());

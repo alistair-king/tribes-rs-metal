@@ -10,7 +10,7 @@ typedef struct {
 @interface LoadoutPanel : NSView
 @property const LoadoutInfo *items;
 @property NSInteger count, cursor, active, queued;
-@property BOOL repair;
+@property BOOL repair, directCTF;
 @end
 
 @implementation LoadoutPanel
@@ -18,6 +18,7 @@ typedef struct {
 - (NSView *)hitTest:(NSPoint)p { return nil; }
 - (void)drawRect:(NSRect)dirty {
     if (!_count) return;
+    NSString *packKey=_directCTF ? @"R" : @"5";
     CGFloat scale=MIN(1,MIN(self.bounds.size.width/740,self.bounds.size.height/480));
     NSAffineTransform *transform=[NSAffineTransform transform];
     [transform translateXBy:NSMidX(self.bounds)-350*scale yBy:NSMidY(self.bounds)-214*scale];
@@ -70,13 +71,13 @@ typedef struct {
     if (_repair) label(@"Repair Pack   /   Repair gun",366,263,13,blue);
     else if (item->packKind==EnergyPack) label(@"Energy Pack   /   Passive recharge",366,263,13,blue);
     else if (item->packKind==AmmoPack) label(@"Ammunition Pack   /   Extra ammo",366,263,13,blue);
-    else if (item->packKind==SatchelPack) label(@"Satchel charge   /   5 to deploy or detonate",366,263,13,blue);
-    else if (item->packKind==InventoryPack) label(@"Inventory Station   /   5 to deploy",366,263,13,blue);
-    else if (item->packKind==PulsePack) label(@"Pulse Sensor Pack   /   5 to deploy",366,263,13,blue);
-    else if (item->packKind==MotionPack) label(@"Motion Sensor Pack   /   5 to deploy",366,263,13,blue);
-    else if (item->packKind==JammerPack) label(@"Sensor Jammer Pack   /   5 to toggle",366,263,13,blue);
-    else if (item->packKind==CloakingPack) label(@"Cloak Pack   /   5 to toggle",366,263,13,blue);
-    else if (item->packKind==ShieldPack) label(@"Shield Pack   /   5 to toggle",366,263,13,blue);
+    else if (item->packKind==SatchelPack) label([NSString stringWithFormat:@"Satchel charge   /   %@ to deploy or detonate",packKey],366,263,13,blue);
+    else if (item->packKind==InventoryPack) label([NSString stringWithFormat:@"Inventory Station   /   %@ to deploy",packKey],366,263,13,blue);
+    else if (item->packKind==PulsePack) label([NSString stringWithFormat:@"Pulse Sensor Pack   /   %@ to deploy",packKey],366,263,13,blue);
+    else if (item->packKind==MotionPack) label([NSString stringWithFormat:@"Motion Sensor Pack   /   %@ to deploy",packKey],366,263,13,blue);
+    else if (item->packKind==JammerPack) label([NSString stringWithFormat:@"Sensor Jammer Pack   /   %@ to toggle",packKey],366,263,13,blue);
+    else if (item->packKind==CloakingPack) label([NSString stringWithFormat:@"Cloak Pack   /   %@ to toggle",packKey],366,263,13,blue);
+    else if (item->packKind==ShieldPack) label([NSString stringWithFormat:@"Shield Pack   /   %@ to toggle",packKey],366,263,13,blue);
     else if (item->pack[1]) label([NSString stringWithFormat:@"%@   /   Visual only",@(item->packName)],366,263,13,blue);
     NSString *missing=@"UNAVAILABLE WEAPONS";
     if (!_cursor || item->omitted[0]) label(_cursor?missing:@"PRACTICE MODE",366,285,12,muted);

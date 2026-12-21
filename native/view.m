@@ -220,7 +220,8 @@ typedef struct {
     id<MTLDepthStencilState> effectDepth;
     void *simulation;
     PlayerUpdate updatePlayer;
-    BOOL playing, thirdPerson, mouseJet, queuedJump, captured;
+    BOOL playing, thirdPerson, mouseJet, queuedJump, captured, directCTF;
+    CGFloat weaponScroll;
     double lastHUD, equippedAt;
     CFTimeInterval fpsStart;
     NSUInteger sampledFrames, timingGeneration;
@@ -273,6 +274,8 @@ typedef struct {
     [overlay loadAssets:mesh->assets count:mesh->assetCount ambience:mesh->ambientCount sources:mesh->emitterCount generators:mesh->generatorCount effect:mesh->waterEffect indoors:mesh->indoorAudio];
     [self addSubview:overlay];
     menu=[[LoadoutPanel alloc] initWithFrame:self.bounds];
+    directCTF=mesh->startCTF!=0;
+    menu.directCTF=directCTF;
     menu.items=mesh->loadouts;
     menu.count=mesh->loadoutCount;
     menu.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -703,7 +706,7 @@ typedef struct {
     state.look[0]=cameraLook.x;
     state.look[1]=cameraLook.y;
     cameraLook=(simd_float2){0,0};
-    state.packDown = [keys containsObject:@"5"];
+    state.packDown = [keys containsObject:@"packAction"];
     buttons |= (power.x & 255u) << 16; // Manual generator outage preview.
     if (thirdPerson) buttons |= 16384;
     if (firing || queuedFire) buttons |= 16;
@@ -776,7 +779,7 @@ typedef struct {
         NSString *mode = state.jetting ? @"JET" : !state.grounded ? @"AIR" :
                          (buttons & Jump) ? @"SKI" : @"GROUND";
         NSString *detail = @"Tab view    Return loadouts    1–4 weapons    5 pack    6 plasma    7 blaster    8 laser    9 ELF    0 lance    K missiles    L designate    Ctrl-R throw    T/Y/U targets    Ctrl allies";
-        if (state.activeLoadout || state.wornPack!=RepairPack) {
+        if (!directCTF && (state.activeLoadout || state.wornPack!=RepairPack)) {
             const LoadoutInfo *kit=&menu.items[state.activeLoadout];
             NSString *pack=state.satchelLinked ? @"    Satchel deployed    5 detonate when armed" :
                 state.wornPack==EnergyPack ? @"    Energy Pack    Ctrl-R throw" :
@@ -791,7 +794,9 @@ typedef struct {
             detail=[NSString stringWithFormat:@"%@    %@%@    Tab view    Return loadouts",
                 @(menu.items[state.armourOrder].armour),@(kit->name),pack];
         }
-        if (state.placed || state.targetMode || state.returnFire || state.motionSensors) {
+        if (directCTF) {
+            detail=@"1–6 weapon slots    Wheel cycle    R pack    Ctrl-F throw flag    F2 score";
+        } else if (state.placed || state.targetMode || state.returnFire || state.motionSensors) {
             NSString *hit = @"";
             if (state.lastClass) {
                 NSString *kind = @[@"Light",@"Medium",@"Heavy"][state.lastClass-1];
@@ -804,19 +809,21 @@ typedef struct {
         if (state.unarmed) detail=@"Unarmed    Select a carried weapon or pick one up";
         else if (state.weapon==10) {
             NSString *lock=(state.missileStatus&4)?@"LOCKED":(state.missileStatus&2)?@"Tracking":@"Searching";
-            detail=[NSString stringWithFormat:@"Missile    %@    N  Practice jet heat %@    Ctrl-N  Flare",lock,(state.missileStatus&1)?@"ON":@"OFF"];
+            detail=directCTF ? [@"Missile    " stringByAppendingString:lock] : [NSString stringWithFormat:@"Missile    %@    N  Practice jet heat %@    Ctrl-N  Flare",lock,(state.missileStatus&1)?@"ON":@"OFF"];
         }
         if (state.targetRange>=0)
             detail=[NSString stringWithFormat:@"Laser designation    %.1f m",state.targetRange];
         if (state.elfEnergy>=0)
             detail=[NSString stringWithFormat:@"ELF    Target energy %.0f%%",100*state.elfEnergy];
+        NSString *packKey=directCTF ? @"R" : @"5";
         if (state.generator[0]>0) {
+            NSString *restore=directCTF ? @"" : @"    R restore";
             unsigned bit=1u<<((unsigned)state.generator[0]-1);
             detail = (state.destroyedGenerators & bit) ?
-                [NSString stringWithFormat:@"Generator %.0f destroyed    R restore",state.generator[0]] :
+                [NSString stringWithFormat:@"Generator %.0f destroyed%@",state.generator[0],restore] :
                 state.generator[2]>0 ?
                 [NSString stringWithFormat:@"Generator %.0f    Shield %.0f%%    Integrity %.0f%%",state.generator[0],100*state.generator[1],100*state.generator[2]] :
-                [NSString stringWithFormat:@"Generator %.0f disabled    R restore",state.generator[0]];
+                [NSString stringWithFormat:@"Generator %.0f disabled%@",state.generator[0],restore];
         }
         if (state.sensorStatus[0]>0) {
             NSString *sensor=state.sensorStatus[0]==1 ? @"Motion sensor" : @"Pulse sensor";
@@ -837,10 +844,10 @@ typedef struct {
                 [NSString stringWithFormat:@"Repairing generator %d    %.0f%%    %.1f m",
                     state.repairTarget,100*state.repairFraction,state.repairDistance] :
                 state.repairTarget<0 ? @"Repairing armour" :
-                [NSString stringWithFormat:@"Repair gun    Hold fire within %.0f m    5 stow    Ctrl-R throw",repairParams[3]];
+                [NSString stringWithFormat:@"Repair gun    Hold fire within %.0f m    %@ stow    Ctrl-R throw",repairParams[3],packKey];
         }
         if (state.charges)
-            detail=[detail stringByAppendingFormat:@"    5 deploy (%u)",state.charges];
+            detail=[detail stringByAppendingFormat:@"    %@ deploy (%u)",packKey,state.charges];
         if (state.sensorCount[0]+state.sensorCount[1])
             detail=[detail stringByAppendingFormat:@"    %u deployed    %@",state.sensorCount[0]+state.sensorCount[1],
                 state.motionSensors ? @"Enemy sensors" :
@@ -853,7 +860,7 @@ typedef struct {
             case 3: detail = @"Resupplied    Repairing armour"; break;
             case 4: detail = @"Inventory station    Step off to reuse"; break;
         }
-        if ((state.activeLoadout!=state.queuedLoadout || state.activeRepair!=state.queuedRepair) && !state.stationStatus)
+        if (!directCTF && (state.activeLoadout!=state.queuedLoadout || state.activeRepair!=state.queuedRepair) && !state.stationStatus)
             detail=[NSString stringWithFormat:@"Next station    %@%@    Return loadouts",@(menu.items[state.queuedLoadout].name),
                 state.queuedRepair ? @"    Repair Pack" : @""];
         if (state.motionSensors && state.deployedNetwork && !state.sensorCount[0] && !state.sensorCount[1])
@@ -884,7 +891,7 @@ typedef struct {
         return;
     }
     if (playing && menu.hidden && ([key isEqualToString:@"c"] || (player.remote && event.keyCode==53))) {
-        if (event.isARepeat || [keys containsObject:@"g"] || [keys containsObject:@"5"]) return;
+        if (event.isARepeat || [keys containsObject:@"g"] || [keys containsObject:@"packAction"]) return;
         [keys removeAllObjects];
         firing=queuedFire=mouseJet=queuedJump=NO;
         cameraLook=(simd_float2){0,0};
@@ -942,13 +949,14 @@ typedef struct {
             [self advancePlayer:0 action:Place];
         }
     }
-    else if (playing && [key isEqualToString:@"5"]) {
+    else if (playing && [key isEqualToString:(directCTF ? @"r" : @"5")] &&
+             !(event.modifierFlags & NSEventModifierFlagControl)) {
         if (!event.isARepeat) {
-            [keys addObject:key];
+            [keys addObject:@"packAction"];
             [self advancePlayer:0 action:8192];
         }
     }
-    else if (playing && [@[@"1",@"2",@"3",@"4",@"6",@"7",@"8",@"9",@"0"] containsObject:key]) {
+    else if (playing && [@[@"1",@"2",@"3",@"4",@"5",@"6",@"7",@"8",@"9",@"0"] containsObject:key]) {
         if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:(key.intValue ?: 10)];
     }
     else if (playing && [@[@"t",@"y",@"u",@"x"] containsObject:key]) {
@@ -1035,7 +1043,8 @@ typedef struct {
     }
     BOOL releaseMine=playing && [key isEqualToString:@"b"] && [keys containsObject:key];
     BOOL releaseGrenade=playing && [key isEqualToString:@"g"] && [keys containsObject:key];
-    BOOL releasePack=playing && [key isEqualToString:@"5"] && [keys containsObject:key];
+    BOOL releasePack=playing && [key isEqualToString:(directCTF ? @"r" : @"5")] && [keys containsObject:@"packAction"];
+    if (releasePack) [keys removeObject:@"packAction"];
     if (key) [keys removeObject:key];
     if (releaseMine) [self advancePlayer:0 action:0 weaponKey:20];
     if (releaseGrenade) [self advancePlayer:0 action:0 weaponKey:16];
@@ -1043,6 +1052,19 @@ typedef struct {
 }
 - (void)flagsChanged:(NSEvent *)event {
     fast = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+}
+- (void)scrollWheel:(NSEvent *)event {
+    if (!directCTF || !playing || !captured || !menu.hidden || player.remote || player.pilot ||
+        event.momentumPhase != NSEventPhaseNone) return;
+    CGFloat delta=event.scrollingDeltaY;
+    if (!isfinite(delta) || delta==0) return;
+    if (event.hasPreciseScrollingDeltas) {
+        if (event.phase==NSEventPhaseBegan || delta*weaponScroll<0) weaponScroll=0;
+        weaponScroll+=delta;
+        if (fabs(weaponScroll)<24) return;
+        weaponScroll=0;
+    }
+    [self advancePlayer:0 action:0 weaponKey:delta>0 ? 24 : 25];
 }
 - (void)mouseMoved:(NSEvent *)event {
     if (playing && captured) [self mouseDragged:event];

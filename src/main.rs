@@ -235,25 +235,33 @@ unsafe extern "C" fn move_player(
             return 0;
         }
     }
+    let selection = if sim.direct_ctf() && matches!(out.weapon_key, 1..=6 | 24 | 25) {
+        sim.ctf_weapon_key(out.weapon_key).unwrap_or_else(|err| {
+            eprintln!("Weapon selection failed {err}");
+            None
+        })
+    } else {
+        match out.weapon_key {
+            1 => Some(Weapon::Disc),
+            2 => Some(Weapon::Chain),
+            3 => Some(Weapon::Grenade),
+            4 => Some(Weapon::Mortar),
+            6 => Some(Weapon::Plasma),
+            7 => Some(Weapon::Blaster),
+            8 => Some(Weapon::Rifle),
+            9 => Some(Weapon::Elf),
+            10 => Some(Weapon::Lance),
+            11 => Some(Weapon::Targeter),
+            12 => Some(Weapon::Missile),
+            _ => None,
+        }
+    };
     let state = sim.advance(
         seconds,
         Input {
             yaw,
             pitch: out.pitch,
-            select: match out.weapon_key {
-                1 => Some(Weapon::Disc),
-                2 => Some(Weapon::Chain),
-                3 => Some(Weapon::Grenade),
-                4 => Some(Weapon::Mortar),
-                6 => Some(Weapon::Plasma),
-                7 => Some(Weapon::Blaster),
-                8 => Some(Weapon::Rifle),
-                9 => Some(Weapon::Elf),
-                10 => Some(Weapon::Lance),
-                11 => Some(Weapon::Targeter),
-                12 => Some(Weapon::Missile),
-                _ => None,
-            },
+            select: selection,
             fire: buttons & 16 != 0,
             forward,
             right,
