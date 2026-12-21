@@ -262,6 +262,11 @@ impl HumanMatch {
             };
             deliver(first, second, &mut self.bodies[1]);
             deliver(second, first, &mut self.bodies[0]);
+            let target = crate::fire::Target::Armour(0);
+            let (lock, home) = first.warnings_for(target);
+            second.incoming_warnings(lock, home)?;
+            let (lock, home) = second.warnings_for(target);
+            first.incoming_warnings(lock, home)?;
             for (i, c) in [&mut *first, &mut *second].into_iter().enumerate() {
                 if c.callback_error {
                     return Err(format!("human {} combat callback failed", i + 1));

@@ -117,7 +117,7 @@ typedef struct {
 // PLAYER_PATHS, ground sounds, seven flight loops, eleven impacts, generator destruction, repair clips, hum, station activation, pack throw, pickup, cloak, sensor deployment and destruction, jammer and shield, then image states.
 enum { DeathCry, JetLoop, SkiLoop, LandingStart, FootStart=LandingStart+4,
        SplashStart=FootStart+7*2, BreathLoop=SplashStart+4, FlightStart=BreathLoop+1,
-       ImpactStart=FlightStart+7, GeneratorBlast=ImpactStart+11, RepairOn, RepairUse, GeneratorHum, StationActivate, PackThrow, PackPickup, CloakLoop, MotionDeploy, PulseDeploy, SensorBlast, JammerLoop, ShieldLoop, FieldDeploy, FieldActivate, GrenadeThrow, SearchTone, LockedTone, FixedSounds };
+       ImpactStart=FlightStart+7, GeneratorBlast=ImpactStart+11, RepairOn, RepairUse, GeneratorHum, StationActivate, PackThrow, PackPickup, CloakLoop, MotionDeploy, PulseDeploy, SensorBlast, JammerLoop, ShieldLoop, FieldDeploy, FieldActivate, GrenadeThrow, SearchTone, LockedTone, LockWarning, HomeWarning, FixedSounds };
 enum { PlayerImages=52, MaxStateSounds = 11*32 };
 
 @interface PlayerOverlay : NSView {
@@ -160,7 +160,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
             continue;
         }
         // Local 2D feedback bypasses room reflections and underwater filtering.
-        BOOL tone=i==PlayerImages+SearchTone || i==PlayerImages+LockedTone;
+        BOOL tone=i>=PlayerImages+SearchTone && i<=PlayerImages+HomeWarning;
         GameVoice *player = [[GameVoice alloc] initWithData:data engine:tone ? nil : room.engine bus:room.bus];
         int sound=(int)i-PlayerImages;
         if (!player) {
@@ -354,7 +354,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         if (!burn.playing) [burn play];
     } else if (burn.playing) [burn stop];
     if (!alive) s.clientTones=0;
-    for (int i=SearchTone;i<=LockedTone;i++) {
+    for (int i=SearchTone;i<=HomeWarning;i++) {
         unsigned bit=1u<<(i-SearchTone);
         GameVoice *tone=sounds[i];
         if (!(s.clientTones & bit)) {

@@ -1686,6 +1686,7 @@ fn missile_turret() {
     let scene = crate::collision::World::empty();
     c.tracking.local_jets(1., 1.);
     let mut launched = false;
+    let mut warnings = 0;
     for (range, ticks) in [(20., 220), (80., 430)] {
         for _ in 0..ticks {
             let at = origin + V(if launched { 2. } else { 0. }, range, 5.);
@@ -1693,6 +1694,10 @@ fn missile_turret() {
             live.tick(&c, &scene, at, V::default(), false, 8).unwrap();
             live.fire_turrets(&mut c, &scene, 0.008).unwrap();
             c.tick(0.008, &scene, eye, &mut V::default(), V(0., 1., 0.));
+            warnings |= c.tracking.audio.mask;
+            if range == 20. {
+                assert_eq!(warnings, 0);
+            }
             for lock in c.tracking.guidance.iter().flatten() {
                 assert!(range > 40.);
                 assert_eq!(*lock, crate::fire::Lock::Object(crate::fire::Target::Local));
@@ -1704,6 +1709,18 @@ fn missile_turret() {
         }
     }
     assert!(launched);
+    assert_eq!(warnings & 8, 8);
+    c.incoming_warnings(false, false).unwrap();
+    assert_eq!(c.tracking.audio.mask, 0);
+    c.incoming_warnings(true, false).unwrap();
+    assert_eq!(c.tracking.audio.mask, 4);
+    c.incoming_warnings(true, true).unwrap();
+    assert_eq!(c.tracking.audio.mask, 12);
+    c.incoming_warnings(false, false).unwrap();
+    c.incoming_warnings(true, true).unwrap();
+    assert_eq!(c.tracking.audio.mask, 8);
+    c.incoming_warnings(false, false).unwrap();
+    assert_eq!(c.tracking.audio.mask, 0);
     assert_eq!(c.turret_hits.len(), 1);
     assert!(!c.callback_error);
 }

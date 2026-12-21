@@ -2352,3 +2352,9 @@ See M9–M11 in docs/move-evidence.md. Added the optional level and warning grou
 The desktop HUD displays the original red damage overlay with the native cap. Damage flash used to accumulate without being shown. Fade now uses server.cs DFDec on the same provisional time basis as whiteout. An offscreen Cocoa probe found 80,000 red pixels with half-strength damage on a 400 by 200 surface and none after clearing. Desktop appearance still needs comparison.
 
 Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. Next wire warning changes to the original client audio scripts.
+
+## CTF incoming missile warnings
+
+The client now loads the two original incoming audio profiles alongside the launcher feedback. Run GameConnection::onLockWarning and onHomeWarning on state changes. The original executable at 5fcd96 suppresses a new lock cue while homing, keeps an existing lock cue until its counter clears, and handles homing separately. Offline inputs use current turret locks and active guidance, or the other human's seeker in HumanMatch. Tests cover the Raindance turret, overlapping handles, launcher's own audio and cleared warnings. Mounted vehicle counters and live network delivery remain unverified.
+
+Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. No listening test. Next select the scripted initial favourite on CTF join.

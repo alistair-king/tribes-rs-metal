@@ -10,6 +10,7 @@ use crate::{
 pub(crate) struct Audio {
     fields: Fields,
     active: Option<usize>,
+    warnings: [bool; 2],
     pub mask: u32,
 }
 struct Mixer<'a> {
@@ -49,6 +50,28 @@ impl Native for Mixer<'_> {
     }
 }
 impl Audio {
+    fn incoming(&mut self, r: &Seeker, locked: bool, homing: bool) -> Result<(), String> {
+        // Base client 5fcd96: homing suppresses a new lock cue, while an
+        // existing cue stays active until the lock counter clears.
+        let next = [locked && (!homing || self.warnings[0]), homing];
+        for (i, enabled) in next.into_iter().enumerate() {
+            if self.warnings[i] == enabled {
+                continue;
+            }
+            let mut mixer = Mixer {
+                profiles: &r.tones,
+                mask: self.mask,
+            };
+            r.callbacks[i + 2].run(
+                &mut mixer,
+                &mut self.fields,
+                &[Val::Object(CONNECTION), Val::Text(enabled.to_string())],
+            )?;
+            self.mask = mixer.mask;
+            self.warnings[i] = enabled;
+        }
+        Ok(())
+    }
     fn update(&mut self, r: &Seeker, next: Option<usize>) -> Result<(), String> {
         if next == self.active {
             return Ok(());
@@ -72,6 +95,15 @@ impl Audio {
     }
 }
 impl Combat {
+    pub(crate) fn incoming_warnings(&mut self, locked: bool, homing: bool) -> Result<(), String> {
+        let Some(seeker) = &self.settings.seeker else {
+            return Ok(());
+        };
+        let alive = self.status.health > 0.;
+        self.tracking
+            .audio
+            .incoming(seeker, alive && locked, alive && homing)
+    }
     pub(super) fn sync_client_tones(&mut self) {
         let Some(r) = self.settings.seeker.as_ref() else {
             return;

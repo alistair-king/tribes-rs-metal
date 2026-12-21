@@ -605,8 +605,8 @@ impl TerrainAvoidance {
 #[derive(Debug)]
 pub(crate) struct Seeker {
     pub flight: Flight,
-    pub tones: [ClientTone; 2],
-    pub callbacks: [crate::script::runtime::Program; 2],
+    pub tones: [ClientTone; 4],
+    pub callbacks: [crate::script::runtime::Program; 4],
     pub flare: Flare,
     pub trails: [Trail; 3],
     pub models: [String; 2],
@@ -680,10 +680,14 @@ impl Seeker {
             tones: [
                 ClientTone::read(p.0, "sSearchingTone")?,
                 ClientTone::read(p.0, "sLockedTone")?,
+                ClientTone::read(p.0, "sMissileLockWarningTone")?,
+                ClientTone::read(p.0, "sMissileHomingWarningTone")?,
             ],
             callbacks: [
                 crate::script::runtime::Program::load(p.0, "GameConnection::onTrackingTarget")?,
                 crate::script::runtime::Program::load(p.0, "GameConnection::onTargetLocked")?,
+                crate::script::runtime::Program::load(p.0, "GameConnection::onLockWarning")?,
+                crate::script::runtime::Program::load(p.0, "GameConnection::onHomeWarning")?,
             ],
             flight: Flight::read(p)?,
             flare: Flare::read(p, gravity)?,

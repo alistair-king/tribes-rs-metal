@@ -440,6 +440,11 @@ mod tests {
         run(&mut c, &w, FORWARD, false, 20);
         assert_eq!(c.tracking.locked, Some(Lock::Object(Target::Armour(0))));
         assert_eq!(c.tracking.audio.mask, 2);
+        // The incoming missile and our own weapon use independent handles.
+        c.incoming_warnings(false, true).unwrap();
+        assert_eq!(c.tracking.audio.mask, 10);
+        c.incoming_warnings(false, false).unwrap();
+        assert_eq!(c.tracking.audio.mask, 2);
         assert_eq!(c.warnings_for(Target::Armour(0)), (true, false));
         run(&mut c, &w, UP, false, 1);
         assert_eq!(c.tracking.locked, None);

@@ -265,9 +265,14 @@ impl Definitions {
             if let [new, class, "(", name, ")"] = &t[..end] {
                 let selected = match class.to_ascii_lowercase().as_str() {
                     "audiodescription" => name.eq_ignore_ascii_case("AudioLockTones"),
-                    "audioprofile" => ["sSearchingTone", "sLockedTone"]
-                        .iter()
-                        .any(|n| name.eq_ignore_ascii_case(n)),
+                    "audioprofile" => [
+                        "sSearchingTone",
+                        "sLockedTone",
+                        "sMissileLockWarningTone",
+                        "sMissileHomingWarningTone",
+                    ]
+                    .iter()
+                    .any(|n| name.eq_ignore_ascii_case(n)),
                     _ => false,
                 };
                 if selected && new.eq_ignore_ascii_case("new") {
@@ -352,6 +357,8 @@ impl Definitions {
                 &[
                     "GameConnection::onTrackingTarget",
                     "GameConnection::onTargetLocked",
+                    "GameConnection::onLockWarning",
+                    "GameConnection::onHomeWarning",
                 ][..],
             ),
             (
