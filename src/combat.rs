@@ -1353,6 +1353,7 @@ impl Combat {
         let slot = self.shots.iter().position(Option::is_none)?;
         let aim = input.aim;
         let mut context = crate::fire::FireContext {
+            side: self.range.side,
             lock: self.tracking.locked,
             ..Default::default()
         };
@@ -1457,7 +1458,9 @@ impl Combat {
             self.toggle_return_fire();
         }
         let rigs = self.range.rigs.take();
+        let side = self.range.side;
         self.range = Default::default();
+        self.range.side = side;
         self.range.rigs = rigs;
         self.tracking.clear_targets();
         self.gunners.fill(None);

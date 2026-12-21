@@ -494,6 +494,7 @@ pub(crate) enum Objectives {
 }
 #[derive(Default)]
 pub(crate) struct Range {
+    pub side: crate::movement::CtfTeam,
     targets: Vec<Target>,
     last: Option<(usize, f32)>,
     mode: u32,
@@ -569,11 +570,13 @@ pub(crate) fn can_cross(world: &World, damage: &Damage, armour: usize, from: V, 
 impl Range {
     // None is the local player. Out-of-range sources represent a removed opponent.
     pub fn team(&self, id: Option<usize>) -> u8 {
-        id.map_or(1, |i| self.targets.get(i).map_or(2, |t| t.team))
+        id.map_or(self.side as u8, |i| {
+            self.targets.get(i).map_or(self.side.opponent(), |t| t.team)
+        })
     }
     #[cfg(test)]
     pub fn place(&mut self, world: &World, damage: &Damage, eye: V, aim: V, armour: usize) -> bool {
-        self.place_on_team(world, damage, eye, aim, armour, 2)
+        self.place_on_team(world, damage, eye, aim, armour, self.side.opponent())
     }
     pub fn place_on_team(
         &mut self,

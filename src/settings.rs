@@ -3807,8 +3807,8 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     }
     crate::combat::hand::check_concussion(settings.clone(), false);
     crate::combat::hand::check_flash(settings.clone(), 0.75);
-    crate::combat::hand::check_camera(settings.clone(), 2);
-    crate::combat::hand::check_mine(settings.clone(), true);
+    crate::combat::hand::check_camera(settings.clone(), 2, Default::default());
+    crate::combat::hand::check_mine(settings.clone(), true, Default::default());
     crate::combat::hand::check_item_liquids(&settings, true);
     crate::combat::liquid::check_damage(&settings, true);
     crate::combat::satchel::check_liquids(&settings, true);

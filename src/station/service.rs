@@ -161,7 +161,7 @@ impl Scripts {
             fields.put(STATION, "notDeployed", Val::Empty);
         }
         fields.put(STATION, "team", Val::Num(access.team.into()));
-        fields.put(CLIENT, "team", Val::Num(1.));
+        fields.put(CLIENT, "team", Val::Num(combat.range.team(None).into()));
         fields.put(PLAYER, "client", Val::Object(CLIENT));
         fields.put(PLAYER, "teleporting", Val::Empty);
         fields.put(PLAYER, "stationRepairing", Val::Empty);

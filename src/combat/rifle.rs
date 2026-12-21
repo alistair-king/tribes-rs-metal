@@ -150,6 +150,7 @@ impl Combat {
     pub(super) fn fire_lance(&mut self, world: &World, eye: V, aim: V) -> Result<bool, String> {
         let slot = Weapon::Lance as usize;
         let mut ctx = FireContext {
+            side: self.range.side,
             scene: Some((self, world)),
             ..Default::default()
         };
@@ -237,6 +238,7 @@ impl Combat {
     pub(super) fn fire_rifle(&mut self, world: &World, eye: V, aim: V) -> Result<bool, String> {
         let rules = self.settings.rifle.as_ref().ok_or("missing rifle rules")?;
         let mut ctx = FireContext {
+            side: self.range.side,
             max_energy: self.settings.tuning.armour.capacity,
             has_energy_pack: self.recharge.mounted(),
             ..Default::default()

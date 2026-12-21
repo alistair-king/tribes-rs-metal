@@ -152,7 +152,7 @@ impl Combat {
         }
         let mut fields = self.hand_key.clone();
         fields.put(PLAYER, "client", Val::Object(CLIENT));
-        fields.put(PLAYER, "team", Val::Num(1.));
+        fields.put(PLAYER, "team", Val::Num(self.range.team(None).into()));
         let old = fields
             .global_value(counter)
             .map(Val::number)
@@ -938,11 +938,16 @@ pub(crate) fn check_flash(s: crate::settings::Settings, cap: f32) {
 #[ignore = "local game"]
 fn sticky_camera() {
     let (_, s) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
-    check_camera(s, 15);
+    check_camera(s, 15, crate::movement::CtfTeam::Two);
 }
 #[cfg(test)]
-pub(crate) fn check_camera(s: crate::settings::Settings, limit: usize) {
+pub(crate) fn check_camera(
+    s: crate::settings::Settings,
+    limit: usize,
+    side: crate::movement::CtfTeam,
+) {
     let mut c = Combat::new(Default::default(), s);
+    c.range.side = side;
     c.queued_loadout = 5;
     c.resupply();
     c.time_ms = 1200;
@@ -965,7 +970,7 @@ pub(crate) fn check_camera(s: crate::settings::Settings, limit: usize) {
     }
     assert!(!c.callback_error);
     assert_eq!(c.grenades.cameras.len(), 1);
-    assert_eq!(c.grenades.cameras[0].sensor_group, Some(1));
+    assert_eq!(c.grenades.cameras[0].sensor_group, Some(side as u32));
     assert!(c.grenades.cameras[0]
         .barrel
         .eq_ignore_ascii_case("DeployableCameraBarrel"));
@@ -1103,11 +1108,12 @@ pub(crate) fn check_camera(s: crate::settings::Settings, limit: usize) {
 #[ignore = "local installer"]
 fn mine_throw() {
     let (_, s) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
-    check_mine(s, false);
+    check_mine(s, false, crate::movement::CtfTeam::Two);
 }
 #[cfg(test)]
-pub(crate) fn check_mine(s: crate::settings::Settings, slow: bool) {
+pub(crate) fn check_mine(s: crate::settings::Settings, slow: bool, side: crate::movement::CtfTeam) {
     let mut c = Combat::new(Default::default(), s);
+    c.range.side = side;
     c.queued_loadout = 1;
     c.resupply();
     c.time_ms = 1500;

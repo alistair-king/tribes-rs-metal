@@ -597,7 +597,7 @@ pub(super) fn fire_turrets(
                         gun.energy = shot.energy;
                         if let Some(rules) = &spec.elf {
                             let mut projector = crate::settings::elf::Projector::default();
-                            projector.start_turret(rules, t.team as u8);
+                            projector.start(rules, t.team as u8);
                             gun.beam = Some(Beam {
                                 id,
                                 team: t.team as u8,

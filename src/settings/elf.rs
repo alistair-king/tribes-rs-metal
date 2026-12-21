@@ -46,7 +46,7 @@ impl Rules {
         fields.put(SHOT, "sourceObject", Val::Object(PLAYER));
         fields.put(PLAYER, "client", Val::Object(LOCAL_CLIENT));
         fields.put(TARGET, "client", Val::Object(VICTIM_CLIENT));
-        fields.put(LOCAL_CLIENT, "team", Val::Num(1.));
+
         fields.put(TARGET, "zapSound", Val::Empty);
         fields.global("$teamDamage", Val::Num(0.));
         let mut bind = |name: &str| -> Result<_, String> {
@@ -137,15 +137,13 @@ impl Projector {
     pub fn hit_sound(&self) -> u32 {
         self.voices[1]
     }
-    pub fn start(&mut self, rules: &Rules) {
+    pub fn start(&mut self, rules: &Rules, team: u8) {
         *self = Self {
             active: true,
             fields: rules.fields.clone(),
             ..Self::default()
         };
-    }
-    pub fn start_turret(&mut self, rules: &Rules, team: u8) {
-        self.start(rules);
+
         self.fields.put(LOCAL_CLIENT, "team", Val::Num(team.into()));
     }
     pub fn end(&mut self, rules: &Rules, delete_last: bool) -> Result<(), String> {

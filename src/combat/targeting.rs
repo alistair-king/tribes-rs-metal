@@ -70,6 +70,7 @@ impl Combat {
         let after = graph.advance_energy(&mut cursor, dt, energy, minimum, down, |slot| {
             if slot == fire {
                 let mut ctx = FireContext {
+                    side: self.range.side,
                     max_energy: self.settings.tuning.armour.capacity,
                     has_energy_pack: self.recharge.mounted(),
                     ..Default::default()
@@ -141,6 +142,7 @@ mod tests {
     fn targeting_laser_tracks_cover_and_cleans_up() {
         let (_, settings) = Inventory::load_game(std::path::Path::new(INSTALLER)).unwrap();
         let mut c = Combat::new(Default::default(), settings);
+        c.range.side = crate::movement::CtfTeam::Two;
         let mut w = World::empty();
         w.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
         assert!(c
@@ -161,7 +163,7 @@ mod tests {
         let initial = c.energy;
         run(&mut c, &w, aim, true, 100);
         let (team, point) = c.designator.beacon.unwrap();
-        assert_eq!(team, 1);
+        assert_eq!(team, 2);
         assert!((point.1 - 11.4).abs() < 0.01);
         assert!((c.energy - initial + 2.4).abs() < 0.001);
         assert_eq!(c.range.damage_level(&c.settings.damage, 0), Some(0.));

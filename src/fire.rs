@@ -129,6 +129,7 @@ impl Native for Lifetime {
 }
 #[derive(Default)]
 pub(crate) struct FireContext<'a> {
+    pub side: crate::movement::CtfTeam,
     // Explicit script returns can commit player state before creating a projectile.
     pub early_return: Option<(f32, Recloak)>,
     pub slot: u32,
@@ -341,7 +342,7 @@ impl Binding {
         }
         for (k, v) in [
             ("client", Val::Num(0.)),
-            ("team", Val::Num(1.)), // Local player team in the offline range.
+            ("team", Val::Num(context.side as u8 as f32)),
             ("station", Val::Empty),
             ("respawncloakthread", Val::Empty),
             ("deletelastprojectile", Val::Num(0.)),

@@ -391,6 +391,7 @@ impl Stations {
             }
             self.denied = None;
             let mut access = service::Access::offline(self.field_index.is_some());
+            access.team = combat.range.team(None);
             access.mobile = self.mobile.map(|(index, _)| index);
             if let Contact::Base(index, _) = contact {
                 if let Some(t) = combat.fixtures.iter().find(|f| f.station() == Some(index)) {

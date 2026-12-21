@@ -1,7 +1,7 @@
 use std::{env, ffi::CString, io, path::Path};
 use tribes::{
     combat::Weapon,
-    movement::{DeployError, Input, Simulation},
+    movement::{CtfTeam, DeployError, Input, Simulation},
     Inventory, INSTALLER,
 };
 
@@ -693,8 +693,49 @@ extern "C" {
     ) -> i32;
 }
 
+#[derive(Default, Debug)]
+struct CtfOptions {
+    team: CtfTeam,
+    solo: bool,
+}
+impl CtfOptions {
+    fn parse(args: &[String]) -> io::Result<(&str, Self)> {
+        let error = || {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "usage: tribes ctf [map] [--team 1|2] [--solo]",
+            )
+        };
+        let mut map = None;
+        let mut team = None;
+        let mut solo = false;
+        let mut args = args.iter().map(String::as_str);
+        while let Some(arg) = args.next() {
+            match arg {
+                "--solo" if !solo => solo = true,
+                "--team" if team.is_none() => {
+                    team = Some(match args.next() {
+                        Some("1") => CtfTeam::One,
+                        Some("2") => CtfTeam::Two,
+                        _ => return Err(error()),
+                    })
+                }
+                name if !name.starts_with('-') && map.is_none() => map = Some(name),
+                _ => return Err(error()),
+            }
+        }
+        Ok((
+            map.unwrap_or("dangerouscrossing"),
+            Self {
+                team: team.unwrap_or_default(),
+                solo,
+            },
+        ))
+    }
+}
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    let mut ctf = None;
     let (map, preview) = match args.as_slice() {
         [cmd] if cmd == "check-shrike" => {
             let (inv, settings) = Inventory::load_game(Path::new(INSTALLER))?;
@@ -725,8 +766,11 @@ fn main() -> io::Result<()> {
             return Ok(());
         }
         [cmd] if cmd == "inventory" => (None, None),
-        [cmd] if cmd == "ctf" => (Some("dangerouscrossing"),Some("--ctf")),
-        [cmd,map] if cmd == "ctf" => (Some(map.as_str()),Some("--ctf")),
+        [cmd,options@..] if cmd == "ctf" => {
+            let (map,opts)=CtfOptions::parse(options)?;
+            ctf=Some(opts);
+            (Some(map),None)
+        }
         [cmd] if cmd == "view" => (Some("raindance"), None),
         [cmd, map] if cmd == "view" => (Some(map.as_str()), None),
         [cmd, map, flag] if cmd == "view" && map == "raindance" && matches!(flag.as_str(),"--deep-water"|"--lava") => {
@@ -736,7 +780,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes ctf [map] | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
@@ -895,10 +939,15 @@ fn main() -> io::Result<()> {
         weapon_starts[11] = target_start;
         weapon_starts[12] = weapon.vertices.len();
         simulation.set_mission_water(&sky);
-        let start_ctf = preview == Some("--ctf");
-        if start_ctf {
-            simulation.start_ctf().map_err(io::Error::other)?;
-            println!("Offline CTF on {map} with one teammate and two opponents");
+        let start_ctf = ctf.is_some();
+        let mut session = String::new();
+        if let Some(options) = ctf {
+            simulation
+                .start_ctf_on(options.team, options.solo)
+                .map_err(io::Error::other)?;
+            let format = if options.solo { "solo" } else { "2v2" };
+            session = format!("Offline CTF {format} · Team {}", options.team as u8);
+            println!("{session} on {map}");
         }
         // Keep image-state sound indices independent of mission ambience.
         let asset_count = clips.len();
@@ -1032,7 +1081,7 @@ fn main() -> io::Result<()> {
         };
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
         let title = CString::new(if start_ctf {
-            format!("Tribes  •  {map}  •  Offline CTF    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · P camera mode · Esc exit")
+            format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · P camera mode · Esc exit")
         } else {format!(
             "Tribes  •  {map}    |    P player · WASD · Q/E · drag to look · L labels · B buildings · I lighting · O power · V plants · G fog · F uncap · R reset · Esc exit"
         )})
@@ -1066,4 +1115,28 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn ctf_options() {
+    let args = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let (map, defaults) = CtfOptions::parse(&[]).unwrap();
+    assert_eq!(map, "dangerouscrossing");
+    assert_eq!(defaults.team, CtfTeam::One);
+    assert!(!defaults.solo);
+    let custom = args("--solo katabatic --team 2");
+    let (map, opts) = CtfOptions::parse(&custom).unwrap();
+    assert_eq!(map, "katabatic");
+    assert_eq!(opts.team, CtfTeam::Two);
+    assert!(opts.solo);
+    for invalid in [
+        "--team",
+        "--team 3",
+        "--team 1 --team 2",
+        "--solo --solo",
+        "--other",
+        "a b",
+    ] {
+        assert!(CtfOptions::parse(&args(invalid)).is_err());
+    }
 }

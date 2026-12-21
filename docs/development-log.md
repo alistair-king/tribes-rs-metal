@@ -2274,3 +2274,13 @@ Direct CTF now offers supported flag, defence and repair objectives to AIChooseO
 A separate 5000-step Dangerous Crossing probe with a stationary player showed that all three bots chose inventory stations but approached exterior walls and failed to reach them. This map has no supplied navigation graph. Next test local route planning from collision geometry on maps lacking NAV files. Retain the seven supplied graphs. The temporary probe can be recreated with target/probematch.py against this checkpoint.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer tests, release build and diff checks passed.
+
+## Human CTF selection and solo practice
+
+Human play takes priority over bot behaviour. Incomplete navigation work is saved separately in the local stash named “Paused CTF bot navigation after b773822 for human player priorities”. Leave that and the earlier TR2 stash alone.
+
+`ctf [map] [--team 1|2] [--solo]` selects the local side before the scripted mission drop. Solo omits all practice actors and retains base ownership and CTF callbacks. The previous 2v2 launch remains the default. The CLI is a temporary aid. Neither option connects another person.
+
+The selected side flows through the player, station access, designator, camera, mine, weapon and ELF script bindings. The installer test ctf_human checks both sides on Dangerous Crossing, Katabatic and Archipelago. It places the player at each flag for scripted pickup and capture, requests scoreboard pixels and checks score and team after respawn. It exercises Archipelago station triggers directly for own-side admission and opposing-side refusal. This does not verify walking a route, visual placement or remote replication. Other inventory, deployable and vehicle bindings still need a team audit.
+
+Verification passed with cargo fmt --check, strict all-target Clippy, native/view.m syntax with warnings as errors, 222 portable tests, 137 separate local installer tests, cargo build --release and git diff --check. No desktop playthrough in this pass. Next investigate human input transport and prediction.

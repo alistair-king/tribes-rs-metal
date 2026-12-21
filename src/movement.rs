@@ -61,6 +61,22 @@ struct ListenerRoom {
     ambient: Option<(u32, f32)>,
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CtfTeam {
+    #[default]
+    One = 1,
+    Two = 2,
+}
+impl CtfTeam {
+    pub(crate) fn opponent(self) -> u8 {
+        match self {
+            Self::One => 2,
+            Self::Two => 1,
+        }
+    }
+}
+
 #[derive(Default)]
 struct RepairTool {
     session: repair::Session,
@@ -941,16 +957,21 @@ impl Simulation {
     }
     /// Start a fresh offline two-a-side practice session on mission team drops.
     pub fn start_ctf(&mut self) -> Result<(), String> {
-        let (point, yaw) = self
-            .ctf
-            .as_mut()
-            .ok_or("This mission has no CTF session")?
-            .respawn(&self.combat)?;
+        self.start_ctf_on(CtfTeam::One, false)
+    }
+    /// Select the local side before the first mission spawn.
+    pub fn start_ctf_on(&mut self, side: CtfTeam, solo: bool) -> Result<(), String> {
+        let live = self.ctf.as_mut().ok_or("This mission has no CTF session")?;
+        live.select_side(side as u8)?;
+        self.clear_targets();
+        self.combat.range.side = side;
+        let (point, yaw) = self.ctf.as_mut().unwrap().respawn(&self.combat)?;
         self.spawn = point;
         self.spawn_yaw = Some(yaw);
         self.reset();
         let live = self.ctf.as_mut().unwrap();
-        for team in [1, 2, 2] {
+        let roster = [side as u8, side.opponent(), side.opponent()];
+        for &team in if solo { &[][..] } else { &roster[..] } {
             let mut placed = false;
             for _ in 0..32 {
                 let feet = live.practice_spawn(&self.combat, team)?;
@@ -975,7 +996,7 @@ impl Simulation {
         }
         live.assign_generator_teams(&mut self.combat);
         self.combat.range.start_match();
-        self.combat.range.armed = true;
+        self.combat.range.armed = !solo;
         Ok(())
     }
     pub fn place_target(&mut self, yaw: f32, pitch: f32, armour: usize) -> bool {
@@ -996,7 +1017,7 @@ impl Simulation {
         let team = if friendly {
             self.combat.range.team(None)
         } else {
-            2
+            self.combat.range.side.opponent()
         };
         self.combat.range.place_on_team(
             &self.world,
@@ -1020,7 +1041,9 @@ impl Simulation {
     /// External team designator input. Switching away from our own laser clears it.
     pub fn set_team_designation(&mut self, beacon: Option<(u32, [f32; 3])>) {
         self.combat.tracking.beacon = beacon.and_then(|(team, [x, y, z])| {
-            (team == 1 && [x, y, z].iter().all(|v| v.is_finite())).then_some(V(x, y, z))
+            (team == u32::from(self.combat.range.team(None))
+                && [x, y, z].iter().all(|v| v.is_finite()))
+            .then_some(V(x, y, z))
         });
     }
     pub fn cycle_target_motion(&mut self) {
@@ -2011,6 +2034,75 @@ impl Simulation {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "requires local installer"]
+    fn ctf_human() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        for name in ["dangerouscrossing", "archipelago", "katabatic"] {
+            let t = inv.terrain(name).unwrap();
+            let mut mesh = inv.interiors(&t.instances).unwrap();
+            inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+            inv.append_generators(&mut mesh, &t, &settings).unwrap();
+            inv.append_stations(&mut mesh, &t, &settings).unwrap();
+            for side in [CtfTeam::One, CtfTeam::Two] {
+                let mut sim = Simulation::new(&t, &mesh, settings.clone());
+                sim.start_ctf_on(side, true).unwrap();
+                let team = side as u8;
+                assert_eq!(sim.combat.range.roster().len(), 0);
+                assert_eq!(sim.combat.range.team(None), team);
+                assert!(sim.take_spawn_yaw().unwrap().is_finite());
+                sim.step(Input::default());
+                let flags = sim
+                    .ctf
+                    .as_ref()
+                    .unwrap()
+                    .models()
+                    .map(|(s, _)| s.position)
+                    .collect::<Vec<_>>();
+                for (flag, notice) in [(side.opponent(), "took"), (team, "captured")] {
+                    let [x, y, z] = flags[flag as usize - 1];
+                    sim.pos = V(x, y, z);
+                    sim.ctf_tick();
+                    let line = sim.take_hud_notice().0;
+                    assert!(line.contains(notice), "{name} {side:?} {notice} {line:?}");
+                }
+                assert_eq!(sim.ctf.as_ref().unwrap().local_stat("flagCaps"), 1.);
+                sim.toggle_score().unwrap();
+                assert!(sim.score_pixels().is_some());
+                sim.toggle_score().unwrap();
+                sim.combat.status.health = 0.;
+                sim.combat.status.respawn = 0.;
+                sim.step(Input::default());
+                assert!(sim.combat.status.health > 0. && !sim.combat.callback_error);
+                assert!(sim.take_spawn_yaw().unwrap().is_finite());
+                assert_eq!(sim.combat.range.team(None), team);
+                assert_eq!(sim.ctf.as_ref().unwrap().local_stat("flagCaps"), 1.);
+                assert_eq!(sim.combat.range.roster().len(), 0);
+                if name == "archipelago" {
+                    for owner in [side.opponent(), team] {
+                        let [x, y, z] = sim
+                            .combat
+                            .fixtures
+                            .iter()
+                            .find(|f| f.team == owner.into() && f.station().is_some())
+                            .unwrap()
+                            .position;
+                        sim.stations
+                            .tick(V(x, y, z), V::default(), &mut sim.combat, 0.008);
+                        let notice = sim.take_hud_notice().0;
+                        let denied = notice.contains("Wrong team");
+                        assert_eq!(denied, owner != team, "{side:?} {owner} {notice}");
+                        assert_eq!(
+                            sim.station_status().1,
+                            owner == team,
+                            "{side:?} {owner} {notice}"
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     #[ignore = "requires local installer"]
     fn ctf_live_scene() {

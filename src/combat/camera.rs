@@ -11,7 +11,9 @@ const OWNER: u32 = 2;
 const CLIENT: u32 = 5;
 const GROUP: u32 = 8;
 const TURRET: u32 = 9;
-const COUNT: &str = "$teamdeployedcount[1,deployedcamera]";
+fn count_key(team: u32) -> String {
+    format!("$teamdeployedcount[{team},deployedcamera]")
+}
 pub(crate) struct Mounted {
     pub body: super::sensors::Sensor,
     pub angles: Option<[f32; 2]>,
@@ -20,6 +22,7 @@ pub(crate) struct Mounted {
     pub sensor_group: Option<u32>,
 }
 struct Host {
+    team: u32,
     hull: crate::settings::sensor::Hull,
     target_id: u32,
     contact: Option<(V, V)>,
@@ -44,7 +47,7 @@ impl Native for Host {
         if !class.text()?.eq_ignore_ascii_case("turret")
             || self.mount.is_some()
             || f.get("owner") != Some(&Val::Object(CLIENT))
-            || f.get("team") != Some(&Val::Num(1.))
+            || f.get("team") != Some(&Val::Num(self.team as f32))
             || !f
                 .get("datablock")
                 .ok_or("missing camera data")?
@@ -140,7 +143,10 @@ impl Combat {
         velocity: V,
     ) -> Result<(bool, u32), String> {
         use Val::*;
+        let team = u32::from(self.range.team(None));
+        let key = count_key(team);
         let mut host = Host {
+            team,
             hull: cfg.camera_hull.clone(),
             target_id: self.grenades.cameras.len() as u32 + 1,
             contact,
@@ -154,10 +160,10 @@ impl Combat {
         };
         fields.put(ITEM, "sourceobject", Object(OWNER));
         fields.put(OWNER, "client", Object(CLIENT));
-        fields.put(OWNER, "team", Num(1.));
+        fields.put(OWNER, "team", Num(team as f32));
         fields.put(CLIENT, "handle", Num(1.));
         let count = self.grenades.cameras.len();
-        fields.global(COUNT, Num(count as f32));
+        fields.global(&key, Num(count as f32));
         let program = if contact.is_some() {
             &cfg.sticky
         } else {
@@ -174,10 +180,10 @@ impl Combat {
                 .run(&mut host, &mut turret, &[Object(DATA), Object(TURRET)])?;
         }
         if let Some(mount) = host.mount {
-            if mount.sensor_group != Some(1)
+            if mount.sensor_group != Some(team)
                 || !host.grouped
                 || !host.deployed
-                || fields.global_value(COUNT) != Some(&Num((count + 1) as f32))
+                || fields.global_value(&key) != Some(&Num((count + 1) as f32))
             {
                 return Err("incomplete camera deployment".into());
             }
@@ -235,9 +241,13 @@ impl Combat {
                 continue;
             }
             let count = self.grenades.cameras.len();
+            let team = self.grenades.cameras[i]
+                .sensor_group
+                .ok_or("missing sensor group")?;
+            let key = count_key(team);
             let mut fields = Fields::default();
-            fields.global(COUNT, Num(count as f32));
-            fields.put(TURRET, "team", Num(1.));
+            fields.global(&key, Num(count as f32));
+            fields.put(TURRET, "team", Num(team as f32));
             fields.put(TURRET, "lastprojectile", Empty);
             let mut host = Cleanup(Events::default());
             cfg.camera_destroy.run(
@@ -245,7 +255,7 @@ impl Combat {
                 &mut fields,
                 &[Object(DATA), Object(TURRET), Text("Enabled".into())],
             )?;
-            if fields.global_value(COUNT) != Some(&Num((count - 1) as f32))
+            if fields.global_value(&key) != Some(&Num((count - 1) as f32))
                 || host.0.next() != Some(Action::Delete)
             {
                 return Err("incomplete camera destruction".into());

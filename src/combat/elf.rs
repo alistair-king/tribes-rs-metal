@@ -104,6 +104,7 @@ impl Combat {
         let after = graph.advance_energy(&mut cursor, dt, energy, minimum, down, |slot| {
             if slot == fire {
                 let mut ctx = FireContext {
+                    side: self.range.side,
                     has_target: target.is_some(),
                     max_energy: self.settings.tuning.armour.capacity,
                     has_energy_pack: self.recharge.mounted(),
@@ -122,7 +123,7 @@ impl Combat {
                 let shot = self.settings.callbacks[SLOT]
                     .invoke_with(input, &mut ctx)?
                     .ok_or("ELF shot rejected")?;
-                self.elf.start(&rules);
+                self.elf.start(&rules, self.range.team(None));
                 if let Some(name) = ctx.sound {
                     self.elf.one_shot = rules.sound(&name)?;
                 }

@@ -83,6 +83,7 @@ pub(crate) struct Remote {
     map: bool,
 }
 struct Host<'a> {
+    team: u8,
     target: Option<&'a Mounted>,
     id: u32,
     active: bool,
@@ -150,7 +151,7 @@ impl Native for Host<'_> {
                     self.target.and_then(|t| t.sensor_group).unwrap_or(0) as f32
                 ))
             }
-            (Some(CLIENT), "getsensorgroup", []) => return Ok(Num(1.)),
+            (Some(CLIENT), "getsensorgroup", []) => return Ok(Num(self.team.into())),
             (Some(PLAYER), "ismounted" | "ispilot" | "isweaponoperator", []) => return Ok(Num(0.)),
             (Some(PLAYER), "isdestroyed", []) => return Ok(Num(u8::from(!self.alive) as f32)),
             (Some(CLIENT), "setcontrolobject", [Object(obj)]) => self.control = Some(*obj),
@@ -204,6 +205,7 @@ impl Combat {
             .control;
         let mut next = self.remote.clone();
         let mut h = Host {
+            team: self.range.team(None),
             target: index.and_then(|i| self.grenades.cameras.get(i)),
             id: index.map_or(0, |i| i as u32 + 1),
             active: index == self.remote.index,

@@ -24,7 +24,7 @@ impl Grenades {
 
 const ITEM: u32 = 3;
 const DATA: u32 = 7;
-const COUNT: &str = "$TeamDeployedCount[1,MineDeployed]";
+
 struct Host<'a> {
     p: V,
     v: V,
@@ -146,6 +146,8 @@ impl Combat {
         rules: &HandGrenade,
     ) -> Result<Option<Blast>, String> {
         let cfg = &rules.mine_scripts;
+        let team = self.range.team(None);
+        let key = format!("$TeamDeployedCount[{team},MineDeployed]");
         let f = &mut g.fields;
         let actions = if !matches!(trigger, Trigger::Timer) {
             vec![]
@@ -155,15 +157,15 @@ impl Combat {
             for &(key, n) in &cfg.params {
                 f.put(DATA, key, Num(n))
             }
-            f.put(ITEM, "team", Num(1.));
+            f.put(ITEM, "team", Num(team.into()));
             f.put(ITEM, "sourceobject", Object(PLAYER));
             f.put(ITEM, "boom", Empty);
             f.put(ITEM, "nodamage", Empty);
-            f.put(PLAYER, "team", Num(1.));
+            f.put(PLAYER, "team", Num(team.into()));
             f.put(PLAYER, "client", Object(CLIENT));
             vec![Action::MineDeploy]
         };
-        f.global(COUNT, Num(self.grenades.mine_count));
+        f.global(&key, Num(self.grenades.mine_count));
         let mut players: Vec<_> = self.range.live_boxes().map(|(_, p, h)| (p, h)).collect();
         if self.status.health > 0. {
             let half = self.player_size() * 0.5;
@@ -268,10 +270,7 @@ impl Combat {
                 } as u32 as f32,
             ];
         }
-        self.grenades.mine_count = f
-            .global_value(COUNT)
-            .ok_or("missing mine count")?
-            .number()?;
+        self.grenades.mine_count = f.global_value(&key).ok_or("missing mine count")?.number()?;
         if host.destroy || matches!(trigger, Trigger::Timer) {
             g.remaining = host.events.remaining().ok_or("missing mine schedule")?;
         }

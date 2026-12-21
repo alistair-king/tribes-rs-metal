@@ -354,6 +354,12 @@ impl Live {
     pub(crate) fn practice_spawn(&mut self, c: &Combat, team: u8) -> Result<V, String> {
         self.spawns.for_team(c, team).map(|s| s.0)
     }
+    pub(crate) fn select_side(&self, team: u8) -> Result<(), String> {
+        if self.host.team != 0 && self.host.team != u32::from(team) {
+            return Err("Select a team before joining the match".into());
+        }
+        Ok(())
+    }
     pub fn respawn(&mut self, c: &Combat) -> Result<(V, f32), String> {
         let spawn = self.spawns.respawn(c)?;
         for flag in &mut self.flags {
