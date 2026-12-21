@@ -33,7 +33,7 @@ typedef struct {
     float targets[12][12];
     unsigned targetCount, placed, lastClass;
     float lastDamage, lastHealth;
-    unsigned targetMode, returnFire, motionSensors, disarmed, friendly, targetPacks[12];
+    unsigned targetMode, returnFire, motionSensors, disarmed, friendly, targetPacks[12], targetWeapons[12];
     float shotVolume[3], travel[12];
     struct { float bones[36][8]; unsigned count; } poses[12];
     float muzzles[12][8];

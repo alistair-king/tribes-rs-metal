@@ -140,6 +140,7 @@ struct Target {
     center: V,
     half: V,
     armour: usize,
+    bought: Option<(Weapon, u32)>,
     pack: Option<crate::settings::Pack>,
     power: crate::settings::elf::Power,
     fraction: f32,
@@ -175,10 +176,14 @@ impl Target {
         let travel = if self.moving { self.distance } else { seconds };
         let phase = (self.home.0 * 0.317 + self.home.1 * 0.593).rem_euclid(1.);
         let look = [turn.pitch, angle_delta(turn.hips, turn.yaw), turn.weight];
-        let [x, y, z] = if self.air.motion != Motion::Idle {
+        let tip = if self.air.motion != Motion::Idle {
             rig.sample_motion(self.air, look, &mut self.pose)
         } else {
             rig.sample(travel, local, phase, look, &mut self.pose)
+        };
+        let [x, y, z] = match self.bought {
+            Some((weapon, _)) => rig.player_tip(&self.pose, weapon.model_slot()),
+            None => tip,
         };
         self.muzzle = self.center + V(c * x - s * y, s * x + c * y, z - self.half.2);
         self.muzzle
@@ -445,6 +450,7 @@ pub struct TargetFrame {
     pub disarmed: u32,
     pub friendly: u32,
     pub packs: [u32; LIMIT],
+    pub weapons: [u32; LIMIT],
     pub shot_volume: [f32; 3],
     pub travel: [f32; LIMIT],
     pub poses: [crate::TargetPose; LIMIT],
@@ -565,6 +571,7 @@ impl Range {
         // DTS characters look along local +Y. Turn toward the placement eye.
         let yaw = aim.0.atan2(-aim.1);
         self.targets.push(Target {
+            bought: None,
             pack: None,
             death: None,
             team,
@@ -636,6 +643,9 @@ impl Range {
             if t.team == self.team(None) {
                 frame.friendly |= 1 << frame.count;
             }
+            frame.weapons[frame.count as usize] = t
+                .bought
+                .map_or(0, |(weapon, _)| weapon.model_slot() as u32 + 1);
             frame.packs[frame.count as usize] = t.pack.map_or(0, |kind| kind as u32 + 1);
             if self.disarmed[id] {
                 frame.disarmed |= 1 << frame.count;
@@ -1010,10 +1020,18 @@ impl Range {
     pub fn shield_flash(&mut self, i: usize) {
         self.targets[i].flash = 1.;
     }
+    pub(crate) fn equipment(&self, i: usize) -> (Weapon, Option<u32>) {
+        let t = &self.targets[i];
+        t.bought
+            .map_or((crate::combat::TARGET_WEAPONS[t.armour], None), |(w, n)| {
+                (w, Some(n))
+            })
+    }
     pub(crate) fn equip_runner(
         &mut self,
         i: usize,
         armor: usize,
+        bought: Option<(Weapon, u32)>,
         pack: Option<crate::settings::Pack>,
         settings: &crate::settings::Settings,
     ) -> Result<(), String> {
@@ -1035,6 +1053,7 @@ impl Range {
                 t.power.level,
             )?;
         }
+        t.bought = bought;
         t.pack = pack;
         let level = t.power.level.min(profile.capacity);
         t.power = crate::settings::elf::Power::new(profile.capacity, recharge.rate);

@@ -289,6 +289,7 @@ pub(super) fn check_selection(
     selection.update(&mut h, &mut f, 500)?;
     selection.update(&mut h, &mut f, 500)?;
     if map == "beggarsrun" {
+        inventory::check_cycle(defs, h.clone(), f.clone())?;
         assert!((0..4).all(|i| !matches!(f.get(PEER + i, "objectiveTask"), Some(Object(_)))));
         for i in 0..4 {
             f.put(BODY + i, "inv[EnergyPack]", Num(1.));

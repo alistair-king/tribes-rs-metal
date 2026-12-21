@@ -98,10 +98,6 @@ pub(crate) struct Fields {
     globals: BTreeMap<String, Val>,
 }
 impl Fields {
-    pub fn clear_inventory(&mut self, id: u32) {
-        self.objects
-            .retain(|(key, name), _| *key != id || !name.starts_with("inv["));
-    }
     // A spawned object outlives its creating callback. Move only its dynamic
     // fields so reusing the host's temporary ID cannot share timers or counters.
     pub fn take_object(&mut self, id: u32) -> Self {
@@ -896,9 +892,8 @@ impl Frame<'_, '_> {
                 self.eval(branch)
             }
             Expr::Method(object, name, args) => {
-                let Val::Object(id) = self.eval(object)? else {
-                    return Err(format!("invalid receiver for {name}"));
-                };
+                let receiver = self.eval(object)?;
+                let id = self.receiver(name, receiver)?;
                 let args = args
                     .iter()
                     .map(|a| self.eval(a))

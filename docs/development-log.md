@@ -1946,3 +1946,11 @@ Formatting, strict Clippy, native syntax, 217 portable tests, 122 installer test
 Use the inventory purchase registry to find the bought pack. Each visible practice body now carries its own pack model index in the Metal frame, using the same vertex ranges and animated rig as the local player. Energy Pack recharge still runs through the mount script. Other pack behaviours remain separate work.
 
 Formatting, strict Clippy, Objective-C syntax, 217 portable tests, 122 installer tests, release build and diff checks passed. BeggarsRun checks the frame before and after purchase. The Dangerous Crossing desktop smoke test reached scene startup before interruption. Visual alignment during play remains unverified. Next is ShapeBase weapon slot creation and cycling from inventory.cs.
+
+### CTF inventory slots and script-selected guns
+
+The AI selection programs now link ShapeBase::clearInventory, getInventory, setInventory, maxInventory, hasInventory, hasAmmo and cycleWeapon from inventory.cs. Item and image names resolve through supplied datablocks. Expressions such as a mounted image's item followed by getName now use the same receiver resolution as other method calls. This removed the native inventory clearing helper. Item notifications and use still need callback routing.
+
+Installer checks cover two purchases, Ammo Pack lookup by object, limit clamping, skipping a dry disc, cycling back after ammunition arrives and retaining the targeting laser at the end. The actual BeggarsRun purchase selects a chaingun on a light runner. The practice renderer, launcher animation, concussion, ammunition and return fire use that selection. A separate firing test checks a fresh gun cursor and three rounds falling to two, and compares the animated muzzle to the shot origin within 0.0001 metres. Practice projectile audio and return fire remain limited to disc, chaingun and grenade launcher. No claim of full bot combat or network parity.
+
+Formatting, strict Clippy, native syntax, 217 portable tests, 122 installer tests, release build and diff checks passed. Visual weapon and pack placement still need desktop inspection.

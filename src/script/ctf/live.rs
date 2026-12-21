@@ -450,15 +450,10 @@ impl Live {
         for (i, peer) in self.host.actors.iter_mut().enumerate() {
             if std::mem::take(&mut peer.purchased) {
                 let armor = peer.suit.take().unwrap_or(peer.state.armour);
-                let pack = crate::settings::purchase::PACKS
-                    .into_iter()
-                    .find_map(|(name, kind)| {
-                        self.fields
-                            .get(BODY + i as u32, &format!("inv[{name}]"))
-                            .is_some_and(Val::truth)
-                            .then_some(kind)
-                    });
-                c.range.equip_runner(i, armor, pack, &c.settings)?;
+                let pack = inventory::pack(&self.fields, BODY + i as u32).map(|(_, kind)| kind);
+                let bought = self.host.items.weapon(&self.fields, BODY + i as u32)?;
+                c.range.equip_runner(i, armor, bought, pack, &c.settings)?;
+                c.resupply_runner(i, bought.is_some());
             }
         }
         Ok(())
@@ -1249,11 +1244,24 @@ fn ctf_buy() {
     );
     assert_eq!(walk.goal(0), Some((walk.flags[1].position, 0.25)));
     assert_eq!(c.range.render(None).packs[0], 0);
+    assert!(
+        walk.fields.get(BODY, "selectedWeapon") == Some(&Text("chaingun".into())),
+        "{:?} {:?}",
+        walk.fields.get(BODY, "selectedWeapon"),
+        walk.fields.get(BODY, "weaponSlotCount")
+    );
     let before = c.range.power(0).0.rate;
     walk.purchases(&mut c).unwrap();
     assert_eq!(
         c.range.render(None).packs[0],
         crate::settings::Pack::Energy as u32 + 1
+    );
+    let (weapon, rounds) = c.range.equipment(0);
+    assert_eq!(weapon, crate::combat::Weapon::Chain);
+    assert!(rounds.is_some_and(|n| n > 0));
+    assert_eq!(
+        c.range.render(None).weapons[0],
+        weapon.model_slot() as u32 + 1
     );
     let after = c.range.power(0).0.rate;
     assert!(after > before);

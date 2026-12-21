@@ -68,3 +68,150 @@ pub(super) fn init(defs: &Definitions, f: &mut Fields) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(super) fn pack(fields: &Fields, body: u32) -> Option<(&'static str, crate::settings::Pack)> {
+    crate::settings::purchase::PACKS
+        .into_iter()
+        .find(|(name, _)| {
+            fields
+                .get(body, &format!("inv[{name}]"))
+                .is_some_and(Val::truth)
+        })
+}
+
+// Resolve equipment names independently of the mission's object namespace.
+const FIRST_ITEM: u32 = 20000;
+#[derive(Default)]
+pub(super) struct Items {
+    names: Vec<String>,
+    fields: BTreeMap<(String, String), Val>,
+}
+impl Items {
+    pub fn load(defs: &Definitions, f: &mut Fields) -> Result<Self, String> {
+        use crate::script::Value;
+        let mut items = Self::default();
+        let Some(Value::Number(slot)) = defs.globals.get("$weaponslot") else {
+            return Err("missing weapon slot".into());
+        };
+        f.global("$WeaponSlot", Num(*slot as f32));
+        f.global(
+            "$BackpackSlot",
+            Num(crate::settings::pack::backpack_slot(defs)?),
+        );
+        for (name, blocks) in &defs.survey.blocks {
+            if !blocks.iter().any(|b| {
+                matches!(
+                    b.class.to_ascii_lowercase().as_str(),
+                    "itemdata" | "shapebaseimagedata"
+                )
+            }) {
+                continue;
+            }
+            items.names.push(name.clone());
+            for key in ["classname", "image", "ammo"] {
+                if let Some(Value::Text(v) | Value::Symbol(v)) =
+                    defs.survey.optional_field(name, key)?
+                {
+                    items
+                        .fields
+                        .insert((name.clone(), key.into()), Text(v.clone()));
+                }
+            }
+        }
+        if FIRST_ITEM + items.names.len() as u32 >= ai::FIRST {
+            return Err("too many inventory items".into());
+        }
+        Ok(items)
+    }
+    pub fn weapon(
+        &self,
+        fields: &Fields,
+        body: u32,
+    ) -> Result<Option<(crate::combat::Weapon, u32)>, String> {
+        let Some(Text(item)) = fields.get(body, "selectedWeapon") else {
+            return Ok(None);
+        };
+        let Some(weapon) = crate::combat::Weapon::from_item(item) else {
+            return Ok(None);
+        };
+        let Text(image) = self.field(item, "image") else {
+            return Err(format!("missing weapon image for {item}"));
+        };
+        let rounds = match self.field(&image, "ammo") {
+            Text(ammo) => fields
+                .get(body, &format!("inv[{ammo}]"))
+                .unwrap_or(&Empty)
+                .number()? as u32,
+            _ => 0,
+        };
+        Ok(Some((weapon, rounds)))
+    }
+    pub fn image(&self, item: &Val) -> Option<Val> {
+        let Text(name) = item else { return None };
+        let Text(image) = self.field(name, "image") else {
+            return None;
+        };
+        self.id(&image).map(Object)
+    }
+    pub fn name(&self, id: u32) -> Option<&str> {
+        self.names
+            .get(id.checked_sub(FIRST_ITEM)? as usize)
+            .map(String::as_str)
+    }
+    pub fn id(&self, name: &str) -> Option<u32> {
+        self.names
+            .binary_search(&name.to_ascii_lowercase())
+            .ok()
+            .map(|i| FIRST_ITEM + i as u32)
+    }
+    pub fn field(&self, item: &str, key: &str) -> Val {
+        self.fields
+            .get(&(item.to_ascii_lowercase(), key.into()))
+            .cloned()
+            .unwrap_or(Empty)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn check_cycle(
+    defs: &Definitions,
+    mut host: Host,
+    mut fields: Fields,
+) -> Result<(), String> {
+    let link = |name| Program::objects(defs, name, &[("", PLAYER, "ShapeBase")]);
+    let set = link("ShapeBase::setInventory")?;
+    let cycle = link("ShapeBase::cycleWeapon")?;
+    let clear = link("ShapeBase::clearInventory")?;
+    let get = link("ShapeBase::getInventory")?;
+    fields.put(BODY, "inv[AmmoPack]", Num(1.));
+    assert_eq!(
+        get.run(&mut host, &mut fields, &[Object(BODY), Object(AMMO)])?,
+        Some(Num(1.))
+    );
+    let selected = |f: &Fields| f.get(BODY, "selectedWeapon").cloned();
+    for _ in 0..2 {
+        clear.run(&mut host, &mut fields, &[Object(BODY)])?;
+        assert!(!fields.get(BODY, "inv[AmmoPack]").is_some_and(Val::truth));
+        for item in ["Disc", "TargetingLaser", "Chaingun", "ChaingunAmmo"] {
+            set.forward(
+                &mut host,
+                &mut fields,
+                &[Object(BODY), Text(item.into()), Num(999.)],
+            )?;
+        }
+        assert_eq!(fields.get(BODY, "weaponSlotCount"), Some(&Num(3.)));
+        assert_eq!(fields.get(BODY, "inv[disc]"), Some(&Num(1.)));
+        cycle.forward(&mut host, &mut fields, &[Object(BODY)])?;
+        assert_eq!(selected(&fields), Some(Text("chaingun".into())));
+        set.forward(
+            &mut host,
+            &mut fields,
+            &[Object(BODY), Text("DiscAmmo".into()), Num(1.)],
+        )?;
+        cycle.forward(&mut host, &mut fields, &[Object(BODY), Text("prev".into())])?;
+        assert_eq!(selected(&fields), Some(Text("disc".into())));
+        cycle.forward(&mut host, &mut fields, &[Object(BODY)])?;
+        assert_eq!(selected(&fields), Some(Text("chaingun".into())));
+    }
+    Ok(())
+}

@@ -1278,7 +1278,14 @@ typedef struct {
                 const LoadoutInfo *kit=&menu.items[player.activeLoadout];
                 if (!pack && !player.activeRepair && !kit->packKind) pack=kit->pack;
             } else {
-                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:((player.disarmed & (1u<<i)) ? bodyCounts[k] : armourCounts[k])+6];
+                BOOL disarmed=player.disarmed & (1u<<i) ? YES : NO;
+                unsigned selected=player.targetWeapons[i];
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:((disarmed || selected) ? bodyCounts[k] : armourCounts[k])+6];
+                if (selected && !disarmed) {
+                    unsigned slot=selected-1;
+                    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6+armourCounts[k]+weaponStarts[slot]
+                           vertexCount:weaponStarts[slot+1]-weaponStarts[slot]];
+                }
             }
             if (pack && pack[1]) [enc drawPrimitives:MTLPrimitiveTypeTriangle
                     vertexStart:6+armourCounts[k]+weaponStarts[12]+pack[0] vertexCount:pack[1]];

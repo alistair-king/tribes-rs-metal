@@ -64,6 +64,7 @@ const CLIENT: u32 = 6;
 const ARMOUR: u32 = 7;
 #[derive(Default, Clone)]
 struct Host {
+    items: Arc<inventory::Items>,
     chat: chat::Queue,
     power: Vec<crate::station::PowerStartup>,
     ai: ai::Scene,
@@ -212,6 +213,13 @@ impl Host {
     }
 }
 impl Native for Host {
+    fn script_call(&mut self, name: &str, args: &[Val]) {
+        if let ("shapebase::cycleweapon", [Object(id), ..]) = (name, args) {
+            if (BODY..=LAST_BODY).contains(id) {
+                self.actors[(*id - BODY) as usize].purchased = true;
+            }
+        }
+    }
     fn call_method(
         &mut self,
         id: u32,
@@ -219,15 +227,29 @@ impl Native for Host {
         args: &[Val],
         fields: &mut Fields,
     ) -> Result<Val, String> {
+        if let Some(item) = self.items.name(id) {
+            match name {
+                "getname" => return Ok(Text(item.into())),
+                // Effects are applied once the batch completes in Live::purchases.
+                "oninventory" => {
+                    if let [Object(body), qty] = args {
+                        if !qty.truth()
+                            && fields.get(*body, "selectedWeapon") == Some(&Text(item.into()))
+                        {
+                            fields.put(*body, "selectedWeapon", Empty);
+                        }
+                    }
+                    return Ok(Empty);
+                }
+                _ => {}
+            }
+        }
+        if (inventory::SUIT..=12).contains(&id) && name == "oninventory" {
+            return Ok(Empty);
+        }
         if (BODY..BODY + self.actors.len() as u32).contains(&id) {
             let actor = &mut self.actors[(id - BODY) as usize];
             match (name, args) {
-                ("getinventory", [item]) => {
-                    return Ok(fields
-                        .get(id, &format!("inv[{}]", item.text()?.to_ascii_lowercase()))
-                        .cloned()
-                        .unwrap_or(Num(0.)))
-                }
                 ("getdatablock", []) => {
                     return Ok(Object(
                         inventory::SUIT + actor.suit.unwrap_or(actor.state.armour) as u32,
@@ -247,17 +269,28 @@ impl Native for Host {
                     );
                     return Ok(Empty);
                 }
-                ("clearinventory", []) => {
-                    fields.clear_inventory(id);
-                    return Ok(Empty);
+                ("getmountedimage", [slot])
+                    if Some(slot) == fields.global_value("$BackpackSlot") =>
+                {
+                    if let Some((name, _)) = inventory::pack(fields, id) {
+                        if let Some(Object(image)) = self.items.image(&Text(name.into())) {
+                            fields.put(image, "item", Text(name.into()));
+                            return Ok(Object(image));
+                        }
+                    }
+                    return Ok(Num(0.));
                 }
-                ("setinventory", [Text(item), qty]) => {
-                    fields.put(id, &format!("inv[{item}]"), qty.clone());
-                    return Ok(Empty);
+                ("getmountedimage", [slot]) if Some(slot) == fields.global_value("$WeaponSlot") => {
+                    return Ok(fields
+                        .get(id, "selectedWeapon")
+                        .and_then(|v| self.items.image(v))
+                        .unwrap_or(Num(0.)));
                 }
-                ("cycleweapon", []) => {
-                    // The scripted purchase has finished updating the body.
-                    actor.purchased = true;
+                ("use", [Text(item)]) => {
+                    if let Some(Object(image)) = self.items.image(&Text(item.clone())) {
+                        fields.put(image, "item", Text(item.clone()));
+                    }
+                    fields.put(id, "selectedWeapon", Text(item.clone()));
                     return Ok(Empty);
                 }
                 _ => {}
@@ -358,6 +391,9 @@ impl Native for Host {
         self.call(Some(id), name, args)
     }
     fn named_receiver(&self, name: &str) -> Option<u32> {
+        if let Some(id) = self.items.id(name) {
+            return Some(id);
+        }
         let id = name.parse().ok()?;
         ((PEER..PEER + self.actors.len() as u32).contains(&id) || self.stations.contains_key(&id))
             .then_some(id)
@@ -416,6 +452,8 @@ impl Native for Host {
             | "$typemasks::itemobjecttype"
             | "$typemasks::staticshapeobjecttype"
             | "$typemasks::vehicleobjecttype" => self.groups.lookup(k),
+            "$testcheats" => Ok(Num(0.)),
+            "laserrifle" | "targetinglaser" | "energypack" => Ok(Text(k.into())),
             "ammopack" => Ok(Object(inventory::AMMO)),
             "$typemasks::playerobjecttype" => Ok(Num(crate::collision::PLAYER_MASK as f32)),
             _ if k.starts_with("$aiequipmentset[") || k.starts_with("$invbanlist[") => Ok(Empty),
@@ -426,11 +464,18 @@ impl Native for Host {
             "$logechoenabled" => Ok(Empty),
             _ if k.starts_with("$flagreturntimer[") => Ok(Empty),
             "ctfgame" => Ok(Object(GAME)),
+            _ if self.items.id(k).is_some() => Ok(Text(k.into())),
             _ => Err(format!("unknown CTF identifier {k}")),
         }
     }
     fn field(&self, o: &Val, k: &str) -> Result<Val, String> {
         match (o, k) {
+            (Text(item), key) if self.items.id(item).is_some() => Ok(self.items.field(item, key)),
+            (Object(BODY..=LAST_BODY), key)
+                if key.starts_with("inv[") || key.starts_with("weaponslot") =>
+            {
+                Ok(Empty)
+            }
             (Object(id), _) if *id >= ai::FIRST => Ok(self.ai.field(*id, k)),
             (Object(id), "resetpos" | "respawntime")
                 if self.blocks.contains_key(id) || self.children.contains_key(id) =>
@@ -568,6 +613,7 @@ impl Native for Host {
                         as f32,
                 ))
             }
+            (Some(inventory::AMMO), "getname", []) => return Ok(Text("AmmoPack".into())),
             (Some(INVENTORY), "getname", []) => return Ok(Text("StationInventory".into())),
             (Some(id), "isdisabled", []) if self.stations.contains_key(&id) => return Ok(Num(0.)),
             (Some(id), "ispowered" | "isenabled", []) if self.stations.contains_key(&id) => {
@@ -986,6 +1032,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
     h.loading = false;
     chat::install(defs, &mut h, &mut f)?;
     inventory::init(defs, &mut f)?;
+    h.items = Arc::new(inventory::Items::load(defs, &mut f)?);
     Ok((h, f))
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
@@ -1165,7 +1212,17 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         ),
         (
             "scripts/inventory.cs",
-            vec!["serverCmdThrowFlag", "ShapeBase::throwObject"],
+            vec![
+                "serverCmdThrowFlag",
+                "ShapeBase::throwObject",
+                "ShapeBase::clearInventory",
+                "ShapeBase::getInventory",
+                "ShapeBase::setInventory",
+                "ShapeBase::maxInventory",
+                "ShapeBase::hasInventory",
+                "ShapeBase::hasAmmo",
+                "ShapeBase::cycleWeapon",
+            ],
         ),
         (
             "scripts/staticshape.cs",

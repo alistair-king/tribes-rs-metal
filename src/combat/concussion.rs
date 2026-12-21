@@ -1,5 +1,5 @@
 //! Stage the equipment operations requested by Armor::applyConcussion.
-use super::{Combat, Weapon, TARGET_WEAPONS};
+use super::{Combat, Weapon};
 use crate::script::{
     runtime::{Fields, Native, Program, Val},
     Definitions,
@@ -147,8 +147,7 @@ impl Combat {
             .ok_or("missing concussion program")?;
         let gun = index
             .filter(|&i| !self.range.disarmed[i])
-            .and_then(|i| self.range.shooter(i))
-            .map(|(kind, _, _)| TARGET_WEAPONS[kind]);
+            .and_then(|i| self.range.shooter(i).map(|_| self.range.equipment(i).0));
         let (weapons, mounted) = if index.is_some() {
             (gun.as_slice(), gun)
         } else {

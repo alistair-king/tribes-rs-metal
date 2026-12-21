@@ -715,10 +715,7 @@ impl Combat {
         };
         out[0] = pose(self.status.weapon, self.image, player_mounted);
         for (dst, id) in out[1..].iter_mut().zip(self.range.live_ids()) {
-            let Some((kind, _, _)) = self.range.shooter(id) else {
-                continue;
-            };
-            let weapon = TARGET_WEAPONS[kind];
+            let (weapon, _) = self.range.equipment(id);
             if let Some(g) = self.gunners[id].filter(|_| self.range.armed) {
                 *dst = pose(weapon, g.image, true);
             } else if weapon == Weapon::Disc {
@@ -1402,6 +1399,10 @@ impl Combat {
             }
         }
     }
+    pub(crate) fn resupply_runner(&mut self, i: usize, armed: bool) {
+        self.gunners[i] = None;
+        self.range.disarmed[i] = !armed;
+    }
     pub fn clear_targets(&mut self) {
         self.stop_elf();
         if self.range.armed {
@@ -1474,11 +1475,15 @@ impl Combat {
             let Some((kind, origin, velocity)) = self.range.shooter(i) else {
                 continue;
             };
-            let weapon = TARGET_WEAPONS[kind];
+            let (weapon, bought) = self.range.equipment(i);
+            // The practice projectile and sound paths only support these three guns.
+            if !TARGET_WEAPONS.contains(&weapon) {
+                continue;
+            }
             let graph = &self.settings.graphs[weapon as usize];
             let mut g = *self.gunners[i].get_or_insert_with(|| Gunner {
                 image: graph.start(false),
-                ammo: self.settings.damage.profiles[kind].ammo,
+                ammo: bought.unwrap_or(self.settings.damage.profiles[kind].ammo),
                 seed: 12345 + 7919 * (i as u32 + 1),
                 last_shot: None,
                 light_start: 0.,
@@ -3783,8 +3788,39 @@ mod target_tests {
         let mut models = inv.armour(&settings).unwrap();
         for (a, gun) in models.iter_mut().zip(TARGET_WEAPONS) {
             a.equip(&arsenal, gun);
+            a.append_player_weapons(&arsenal);
         }
         let rigs = std::sync::Arc::new(models.map(|model| model.aim));
+        // A light runner can buy the chaingun. The new cursor must use the
+        // purchased rounds and the grip on this armour, even after firing a disc.
+        let (mut runner, world) = practice(settings.clone(), &[0], 50.);
+        runner.range.rigs = Some(rigs.clone());
+        runner.toggle_return_fire();
+        advance(&mut runner, &world, 1);
+        assert!(runner.gunners[0].is_some());
+        runner
+            .range
+            .equip_runner(0, 0, Some((Weapon::Chain, 3)), None, &settings)
+            .unwrap();
+        runner.resupply_runner(0, true);
+        for _ in 0..180 {
+            advance(&mut runner, &world, 1);
+            if runner.gunners[0].is_some_and(|g| g.ammo < 3) {
+                break;
+            }
+        }
+        assert_eq!(runner.gunners[0].unwrap().ammo, 2);
+        let shot = runner
+            .shots
+            .iter()
+            .flatten()
+            .find(|s| s.weapon == Weapon::Chain)
+            .unwrap();
+        let frame = runner.range.frame();
+        let [x, y, z, _, _, _, h, _, _, cos, sin, _] = frame.instances[0];
+        let [a, b, d] = rigs[0].player_tip(&frame.poses[0], Weapon::Chain.model_slot());
+        let rendered = V(x + cos * a - sin * b, y + sin * a + cos * b, z - h + d);
+        assert!((rendered - (shot.position - shot.velocity * 0.008)).length() < 0.0001);
         for i in 0..3 {
             let (mut c, w) = practice(settings.clone(), &[i], 50.);
             c.range.rigs = Some(rigs.clone());

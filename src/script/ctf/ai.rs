@@ -272,7 +272,11 @@ impl Selection {
             Program::objects(
                 defs,
                 name,
-                &[("", TOUCH, "AIOTouchObject"), ("", TASK, "AITouchObject")],
+                &[
+                    ("", TOUCH, "AIOTouchObject"),
+                    ("", TASK, "AITouchObject"),
+                    ("", PLAYER, "ShapeBase"),
+                ],
             )
         };
         Ok(Self {
