@@ -109,6 +109,7 @@ typedef struct {
     char hudLine[256];
     float flagGauge[5];
     float spawnLook[2];
+    unsigned clusterRect[4]; const unsigned char *clusterPixels;
     unsigned clockRect[4]; const unsigned char *clockPixels;
     unsigned objectiveRect[4]; const unsigned char *objectivePixels, *scorePixels;
     Objective objectives[4];
@@ -125,7 +126,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     NSImage *images[PlayerImages], *deploymentMarker;
     AVAudioPlayer *messageSound;
     NSMutableArray<AVAudioPlayer *> *ctfVoices;
-    NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap;
+    NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap, *clusterBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
     GameVoice *sounds[FixedSounds], *targetSounds[TargetReports];
@@ -231,13 +232,20 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
             bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
                 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
                 bytesPerRow:4*w bitsPerPixel:32];
-        if (bitmap && memcmp(bitmap.bitmapData,pixels,4*w*h))
+        if (bitmap && memcmp(bitmap.bitmapData,pixels,4*w*h)) {
             memcpy(bitmap.bitmapData,pixels,4*w*h);
-    } else bitmap=nil;
+            self.needsDisplay=YES;
+        }
+    } else {
+        if (bitmap) self.needsDisplay=YES;
+        bitmap=nil;
+    }
     return bitmap;
 }
 - (void)update:(PlayerFrame)s skiing:(BOOL)ski {
     // Snapshot the Rust-owned pixels before another simulation update.
+    clusterBitmap=[self snapshot:clusterBitmap rect:s.clusterRect pixels:s.clusterPixels];
+    s.clusterPixels=NULL;
     objectiveBitmap=[self snapshot:objectiveBitmap rect:s.objectiveRect pixels:s.objectivePixels];
     clockBitmap=[self snapshot:clockBitmap rect:s.clockRect pixels:s.clockPixels];
     s.clockPixels=NULL;
@@ -694,15 +702,9 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [NSColor.whiteColor setFill];
         NSRectFill(NSMakeRect(cx-1,cy-1,2,2));
     }
-    for (int i=0;i<2;i++) {
-        CGFloat x=24+i*35, y=61;
-        float fraction=i ? status.energy : status.health;
-        [[NSColor colorWithWhite:0.04 alpha:0.77] setFill];
-        NSRectFill(NSMakeRect(x,y,20,110));
-        [(i ? NSColor.systemCyanColor : fraction<0.3 ? NSColor.systemRedColor : NSColor.systemGreenColor) setFill];
-        NSRectFill(NSMakeRect(x+3,y+3,14,104*fraction));
-        [images[1+i] drawInRect:NSMakeRect(x,y,20,110) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.68];
-        [images[3+i] drawInRect:NSMakeRect(x-2,y-29,24,24)];
+    if (clusterBitmap) {
+        const unsigned *r=status.clusterRect;
+        [clusterBitmap drawInRect:NSMakeRect(NSWidth(self.bounds)-r[0]-r[2],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
     }
     [self drawPanel:&status.weaponPanel horizontal:NO];
     if (status.weapon!=4 && status.weaponIcon>=PlayerImages && !status.ammoText[0]) return;

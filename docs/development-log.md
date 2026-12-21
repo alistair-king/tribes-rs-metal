@@ -2498,3 +2498,9 @@ MissionArea crossings for either actor execute enterMissionArea or leaveMissionA
 The one-bot individual match reaches a playable checkpoint here. Stock matchmaking, multiple bots, six additional registered AI tasks, full route coverage, intermission, remaining effects and Team Hunters are outside this checkpoint. Next address the original HUD per user priority. The installer contains PlayGui but no supplied screenshots of gameplay on the reference engine.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 143 installer tests, release build and diff checks passed.
+
+### PlayGui on-foot status cluster
+
+Replaced the two temporary vertical bars with the supplied status artwork, horizontal damage, energy and heat controls, compass font and sensor overlays. The cluster and clock follow script visibility. Local jet heat also advances outside CTF. Verified offscreen bitmap placement and state changes. The pulse curve and compass layout are provisional. See docs/hud-parity.md for capture checks and remaining custom overlays. No matched original frames yet.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release build and diff checks passed. Dust to Dust started and was interrupted after startup. Resume Hunters bot task coverage with AIEngageTask.

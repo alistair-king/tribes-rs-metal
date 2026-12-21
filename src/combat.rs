@@ -465,7 +465,7 @@ pub(crate) struct Combat {
     image: crate::image_state::Cursor,
     pending: Option<Weapon>,
     seed: u32,
-    time_ms: u32,
+    pub(crate) time_ms: u32,
     last_shot: Option<usize>,
     light_start: WeaponTable<f32>,
     pub(crate) callback_error: bool,

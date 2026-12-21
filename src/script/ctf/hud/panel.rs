@@ -3,7 +3,7 @@
 use super::*;
 use crate::settings::equipment::{font::Page, gui_fields};
 extern "C" {
-    pub(in crate::script::ctf) fn decode_rgba(
+    pub(in crate::script) fn decode_rgba(
         bytes: *const u8,
         size: usize,
         pixels: *mut u8,
@@ -23,13 +23,13 @@ pub(super) struct Layout {
     base: Vec<u8>,
     font: Typeface,
 }
-pub(in crate::script::ctf) struct Typeface {
+pub(in crate::script) struct Typeface {
     atlas: Vec<u8>,
     stride: usize,
     baseline: i32,
     glyphs: [Option<[u8; 7]>; 128],
 }
-pub(in crate::script::ctf) fn pair(s: &str) -> Result<[usize; 2], String> {
+pub(in crate::script) fn pair(s: &str) -> Result<[usize; 2], String> {
     let [x, y] = crate::interior::vector(s).map_err(|e| e.to_string())?;
     if [x, y]
         .into_iter()
@@ -167,7 +167,7 @@ impl Layout {
     }
 }
 impl Typeface {
-    pub(in crate::script::ctf) fn read(
+    pub(in crate::script) fn read(
         files: &BTreeMap<String, Vec<u8>>,
         path: &str,
         size: u8,
@@ -198,7 +198,7 @@ impl Typeface {
             glyphs: std::array::from_fn(|i| page.glyph(i as u8)),
         })
     }
-    pub(in crate::script::ctf) fn draw(
+    pub(in crate::script) fn draw(
         &self,
         pixels: &mut [u8],
         w: usize,

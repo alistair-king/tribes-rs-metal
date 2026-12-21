@@ -137,6 +137,8 @@ struct PlayerFrame {
     hud_line: [u8; 256],
     flag_gauge: [f32; 5],
     spawn_look: [f32; 2],
+    cluster_rect: [u32; 4],
+    cluster_pixels: *const u8,
     clock_rect: [u32; 4],
     clock_pixels: *const u8,
     objective_rect: [u32; 4],
@@ -461,6 +463,7 @@ fn render_player(
     out.flag_gauge = sim.flag_gauge();
     out.objectives = sim.objectives();
     out.score_pixels = sim.score_pixels().map_or(std::ptr::null(), |v| v.as_ptr());
+    out.clock_pixels = std::ptr::null();
     if let Some((rect, pixels)) = sim.clock_panel() {
         out.clock_rect = rect;
         out.clock_pixels = pixels.as_ptr();
@@ -589,6 +592,11 @@ fn render_player(
             state.energy / sim.max_energy(),
         )
     });
+    out.cluster_pixels = std::ptr::null();
+    if let Some((rect, pixels)) = sim.cluster_panel(yaw, out.health, out.energy, out.ping != 0) {
+        out.cluster_rect = rect;
+        out.cluster_pixels = pixels.as_ptr();
+    }
     out.grounded = state.grounded.into();
     out.jetting = state.jetting.into();
     if close_inventory {
@@ -1015,6 +1023,7 @@ fn main() -> io::Result<()> {
             mesh.vertices.len() / 3,
             mesh.names.len()
         );
+        simulation.load_cluster(&inv).map_err(io::Error::other)?;
         simulation.set_sensor_animation(&packs);
         simulation.set_target_armour(&armour);
         simulation.set_launcher_animation(&arsenal);

@@ -1,6 +1,6 @@
 //! Client-side objective controls created by the selected mode's HUD script.
 use super::*;
-pub(super) mod panel;
+pub(in crate::script) mod panel;
 const HUD: u32 = 1;
 const PAGE: u32 = 2;
 const CLOCK: u32 = 3;

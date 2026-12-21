@@ -439,6 +439,7 @@ impl Animation {
     }
 }
 pub struct Simulation {
+    cluster: Option<crate::script::cluster::Cluster>,
     ctf: Option<crate::script::ctf::Live>,
     spawn_armour: crate::settings::Armour,
     direct_ctf: bool,
@@ -783,6 +784,7 @@ impl Simulation {
             velocity: V::default(),
             support: None,
             deployment_tracks: Vec::new(),
+            cluster: None,
             hunters: None,
             tr2: None,
             ctf: None,
@@ -977,7 +979,37 @@ impl Simulation {
     pub fn score_pixels(&self) -> Option<&[u8]> {
         self.ctf.as_ref()?.score_pixels()
     }
+    pub fn load_cluster(&mut self, inv: &crate::Inventory) -> Result<(), String> {
+        self.cluster = Some(crate::script::cluster::Cluster::read(inv)?);
+        Ok(())
+    }
+    pub fn cluster_panel(
+        &mut self,
+        yaw: f32,
+        health: f32,
+        energy: f32,
+        ping: bool,
+    ) -> Option<([u32; 4], &[u8])> {
+        let c = &self.combat;
+        if !c.visibility.visible("hudclusterback") {
+            return None;
+        }
+        let panel = self.cluster.as_mut()?;
+        Some((
+            panel.rect,
+            panel.draw(
+                [health, energy, c.tracking.target_heat(None)],
+                yaw,
+                c.time_ms,
+                ping,
+                c.jamming,
+            ),
+        ))
+    }
     pub fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
+        if !self.combat.visibility.visible("clockhud") {
+            return None;
+        }
         if let Some(mode) = &self.hunters {
             return mode.clock_panel();
         }
@@ -2033,7 +2065,6 @@ impl Simulation {
         }
     }
     fn ctf_tick(&mut self) {
-        let Some(live) = &mut self.ctf else { return };
         let suit = self.combat.settings.damage.profiles[self.combat.player_profile];
         self.combat.tracking.local_jets(
             if self.jetting {
@@ -2043,6 +2074,7 @@ impl Simulation {
             },
             DT,
         );
+        let Some(live) = &mut self.ctf else { return };
         self.stations.charge_fixtures(&mut self.combat, DT);
         live.update_power(&self.stations);
         if self.combat.range.roster().len() > 0 {
