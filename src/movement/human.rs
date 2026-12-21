@@ -44,6 +44,7 @@ pub struct HumanMatch {
     jump: [bool; 2],
     hand_down: [[bool; 2]; 2],
     warnings: [(bool, bool); 2],
+    feedback: [std::collections::VecDeque<crate::settings::equipment::Notice>; 2],
     observer: [ObserverInput; 2],
 }
 
@@ -130,6 +131,7 @@ impl HumanMatch {
             jump: [false; 2],
             hand_down: Default::default(),
             warnings: Default::default(),
+            feedback: Default::default(),
             observer: Default::default(),
         })
     }
@@ -357,6 +359,18 @@ impl HumanMatch {
             [poses.next()?, poses.next()?]
         };
         let yaw = *self.yaw.get(viewer)?;
+        // Rendering may run less often than the move clock. Leave an
+        // undelivered event in its client slot until the overlay consumes it.
+        let pending = if viewer == 0 {
+            &mut self.scene.pickup_notice
+        } else {
+            &mut self.gear.notice
+        };
+        if *pending == Default::default() {
+            if let Some(notice) = self.feedback[viewer].pop_front() {
+                *pending = notice;
+            }
+        }
         self.with_player(viewer, |scene, other| {
             scene.paired_flags = Some(flags);
             scene.sync_weapon_hud();
@@ -683,7 +697,7 @@ impl HumanMatch {
             live.update_power(&scene.stations);
             live.update_stations(&scene.stations, first);
             let local = &self.bodies[0];
-            live.tick(
+            let feedback = live.tick_clients(
                 &scene.combat,
                 &scene.world,
                 local.pos,
@@ -691,6 +705,15 @@ impl HumanMatch {
                 false,
                 ms,
             )?;
+            for (queue, notice) in self.feedback.iter_mut().zip(feedback) {
+                if let Some(notice) = notice {
+                    // The opposite desktop can remain unpresented indefinitely.
+                    if queue.len() >= 32 {
+                        queue.pop_front();
+                    }
+                    queue.push_back(notice);
+                }
+            }
             self.warnings =
                 live.human_defenses(&mut scene.combat, &mut self.other, &scene.world, DT)?;
             for (i, input) in inputs.iter().enumerate() {
@@ -874,6 +897,19 @@ fn shared_human_match() {
             for (pos, old) in game.positions().iter().zip(before) {
                 assert!((pos[0] - old[0]).hypot(pos[1] - old[1]) > 0.1);
             }
+            // Previous movement steps used a repair kit without a desktop
+            // presentation pass. Consume outstanding feedback before stealing.
+            for viewer in 0..2 {
+                game.present(viewer, 0., |s, _| {
+                    for _ in 0..8 {
+                        if s.take_hud_notice() == Default::default() {
+                            return;
+                        }
+                    }
+                    panic!("pending client feedback did not drain");
+                })
+                .unwrap();
+            }
             let homes = game
                 .scene
                 .ctf
@@ -896,6 +932,31 @@ fn shared_human_match() {
                         ..Default::default()
                     };
                     game.advance([idle; 2]).unwrap();
+                    for viewer in 0..2 {
+                        let (line, clip) = game
+                            .present(viewer, 0., |s, _| {
+                                let requested = s.pickup_notice.sound.clone();
+                                let (line, clip) = s.take_hud_notice();
+                                (
+                                    line,
+                                    requested.filter(|_| clip.is_some_and(|v| v.len() > 44)),
+                                )
+                            })
+                            .unwrap();
+                        let (expected, sound) = match (flag == team - 1, viewer == i) {
+                            (false, true) => ("You took", "fx/misc/flag_snatch.wav"),
+                            (false, false) => {
+                                ("Your flag has been taken", "fx/misc/flag_taken.wav")
+                            }
+                            (true, true) => ("You captured", "fx/misc/flag_capture.wav"),
+                            (true, false) => ("Your flag was captured", "fx/misc/flag_lost.wav"),
+                        };
+                        assert!(
+                            line.contains(expected),
+                            "{map} team {team} viewer {viewer}: {line:?} expected {expected}"
+                        );
+                        assert_eq!(clip.as_deref(), Some(sound), "{map} {line}");
+                    }
                 }
                 assert_eq!(game.captures()[i], 1);
                 game.bodies[i].pos = game.bodies[i].pos + V(20., 0., 0.);

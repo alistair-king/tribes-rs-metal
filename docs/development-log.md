@@ -2622,3 +2622,11 @@ Read gui/chatdlg.gui, including its unnamed GuiNoMouseCtrl parent. OuterChatHud,
 Inspected an offscreen two-message render. Tests cover separate rows, colour selection through the message callback, reflow, narrow and wide canvases, long unbroken text and replacement of old rows. This is the visible tail only. The server callback still reports an empty history to script queries. Chat entry, size cycling, paging, inline markup and verification against original captures remain open. The native hint bar remains for practice controls and engine diagnostics. Paired CTF currently discards the live tick notice, which needs separate player routing.
 
 Formatting, strict Clippy, native syntax, 238 portable tests, 150 separate installer tests, release build and diff checks passed. Next run the paired desktop smoke test after connecting the two recipients.
+
+### Human CTF flag feedback
+
+The paired simulation discarded the local result of the objective tick and had no visitor message path. The tick now separates local and visitor client commands and sends matching team broadcasts to the visitor. The host already converts its own team broadcasts to local client commands. Game-over and mission-end messages reach both. The supplied messageClient and ServerMessage callbacks still select the text and audio. Per-viewer queues bridge simulation and presentation and retain up to 32 ticks with feedback. The standby client on each machine can remain unpresented indefinitely. Radio remains local.
+
+The first test picked up a pending repair-kit notice from the earlier movement scenario. Consume that earlier feedback as a real desktop would, then verify the carrier and defender through HumanMatch::present. Both sides on Dangerous Crossing, Katabatic and Archipelago now receive the appropriate take, taken, capture and loss messages with the requested WAVs available. This checks 48 per-viewer event deliveries. Two-process testing remains local and does not establish external interoperability.
+
+Formatting, strict Clippy, native syntax, 238 portable tests, 150 installer tests, release build and diff checks passed. Two release processes on Dangerous Crossing completed the local handshake and both logged inputs at ticks 1 and 100 before the smoke harness closed the windows. It did not drive a flag event or verify speaker output.

@@ -1201,6 +1201,18 @@ impl Live {
         mounted: bool,
         ms: u32,
     ) -> Result<Option<Notice>, String> {
+        let [local, _] = self.tick_clients(c, world, pos, velocity, mounted, ms)?;
+        Ok(local)
+    }
+    pub(crate) fn tick_clients(
+        &mut self,
+        c: &Combat,
+        world: &crate::collision::World,
+        pos: V,
+        velocity: V,
+        mounted: bool,
+        ms: u32,
+    ) -> Result<[Option<Notice>; 2], String> {
         if self.host.cycle {
             self.score.close(); // Offline practice restarts the same mission on cycleMissions.
             (self.host, self.fields, self.hud) = (*self.initial).clone();
@@ -1429,31 +1441,58 @@ impl Live {
         self.hud.advance(ms);
         self.hud.deliver(h)?;
 
-        let packets: Vec<_> = h
-            .requests
-            .drain(..)
-            .filter_map(|(_,name,mut args)|{
-                if name=="messageall" && matches!(args.first(),Some(Text(key)) if key.eq_ignore_ascii_case("MsgGameOver") || key.eq_ignore_ascii_case("MsgMissionEnd")){
-                    args.insert(0,Object(CLIENT));
-                    return Some(args)
-                }
-                (name=="messageclient" && args.first()==Some(&Object(CLIENT))).then_some(args)
-            })
-            .collect();
+        // Host bindings already convert local team messages to messageClient.
+        // The visitor is the first actor in the two-human session. Their team
+        // broadcasts remain in the original messageTeam form.
+        let visitor = h
+            .actors
+            .first()
+            .filter(|a| a.human)
+            .map(|a| a.state.team as u32);
+        let mut notices: [Option<Notice>; 2] = [None, None];
+        let mut collect = |i: usize, item: Notice| {
+            if item != Notice::default() {
+                notices[i].get_or_insert_with(Notice::default).append(item);
+            }
+        };
         let radio = std::mem::take(&mut h.chat.radio);
-        if !packets.is_empty() || !radio.is_empty() {
-            if let Some(ui) = &c.settings.equipment {
-                let mut combined = Notice::default();
-                for packet in packets {
-                    combined.append(ui.client_notice(&[packet])?);
+        let packets = h.requests.drain(..);
+        if let Some(ui) = &c.settings.equipment {
+            for (_, name, args) in packets {
+                let deliver = |recipient: u32, body: &[Val]| -> Result<Notice, String> {
+                    let mut packet = vec![Object(recipient)];
+                    packet.extend_from_slice(body);
+                    ui.client_notice(&[packet])
+                };
+                match (name.as_str(), args.as_slice()) {
+                    ("messageclient", [Object(CLIENT), ..]) => {
+                        collect(0, ui.client_notice(&[args])?)
+                    }
+                    ("messageclient", [Object(PEER), ..]) if visitor.is_some() => {
+                        collect(1, ui.client_notice(&[args])?)
+                    }
+                    ("messageteam", [team, body @ ..])
+                        if visitor.is_some_and(|t| team.number() == Ok(t as f32)) =>
+                    {
+                        collect(1, deliver(PEER, body)?)
+                    }
+                    ("messageall", [Text(key), ..])
+                        if key.eq_ignore_ascii_case("MsgGameOver")
+                            || key.eq_ignore_ascii_case("MsgMissionEnd") =>
+                    {
+                        collect(0, deliver(CLIENT, &args)?);
+                        if visitor.is_some() {
+                            collect(1, deliver(PEER, &args)?);
+                        }
+                    }
+                    _ => {}
                 }
-                for packet in radio {
-                    combined.append(ui.radio_notice(&packet)?);
-                }
-                return Ok(Some(combined));
+            }
+            for packet in radio {
+                collect(0, ui.radio_notice(&packet)?);
             }
         }
-        Ok(None)
+        Ok(notices)
     }
 }
 #[cfg(test)]
