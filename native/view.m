@@ -732,6 +732,7 @@ typedef struct {
     PlayerFrame state = { .eye = {eye.x, eye.y, eye.z}, .weaponKey=key };
     float forward = [keys containsObject:@"w"] - [keys containsObject:@"s"];
     float right = [keys containsObject:@"d"] - [keys containsObject:@"a"];
+    state.viewportWidth=(unsigned)NSWidth(self.bounds);
     state.pitch = pitch;
     state.look[0]=cameraLook.x;
     state.look[1]=cameraLook.y;

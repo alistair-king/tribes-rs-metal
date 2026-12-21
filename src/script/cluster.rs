@@ -3,6 +3,7 @@
 use super::ctf::hud::panel::{decode_rgba, pair, Typeface};
 use crate::settings::equipment::gui_fields;
 pub(crate) mod aim;
+pub(crate) mod chat;
 type Rect = [usize; 4];
 struct Bar {
     rect: Rect,

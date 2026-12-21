@@ -1445,24 +1445,10 @@ impl Live {
             if let Some(ui) = &c.settings.equipment {
                 let mut combined = Notice::default();
                 for packet in packets {
-                    let item = ui.client_notice(&[packet])?;
-                    if !item.line.is_empty() {
-                        if !combined.line.is_empty() {
-                            combined.line.push(' ');
-                        }
-                        combined.line.push_str(&item.line);
-                    }
-                    combined.sound = combined.sound.or(item.sound);
+                    combined.append(ui.client_notice(&[packet])?);
                 }
                 for packet in radio {
-                    let response = ui.radio_notice(&packet)?;
-                    if !response.line.is_empty() {
-                        if !combined.line.is_empty() {
-                            combined.line.push(' ');
-                        }
-                        combined.line.push_str(&response.line);
-                    }
-                    combined.sound = combined.sound.or(response.sound);
+                    combined.append(ui.radio_notice(&packet)?);
                 }
                 return Ok(Some(combined));
             }

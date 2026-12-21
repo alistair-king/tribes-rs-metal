@@ -108,6 +108,7 @@ typedef struct {
     const unsigned char *hudSound;
     size_t hudSoundLen;
     char hudLine[256];
+    unsigned viewportWidth,chatRect[4]; const unsigned char *chatPixels;
     float flagGauge[5];
     float spawnLook[2];
     unsigned clusterRect[4]; const unsigned char *clusterPixels;
@@ -128,7 +129,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     NSImage *images[PlayerImages], *deploymentMarker;
     AVAudioPlayer *messageSound;
     NSMutableArray<AVAudioPlayer *> *ctfVoices;
-    NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap, *clusterBitmap, *aimBitmap;
+    NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap, *clusterBitmap, *aimBitmap, *chatBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
     GameVoice *sounds[FixedSounds], *targetSounds[TargetReports];
@@ -229,7 +230,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 }
 - (NSBitmapImageRep *)snapshot:(NSBitmapImageRep *)bitmap rect:(const unsigned *)rect pixels:(const unsigned char *)pixels {
     const unsigned w=rect[2], h=rect[3];
-    if (pixels && w && w<=1024 && h && h<=256) {
+    if (pixels && w && w<=4096 && h && h<=256) {
         if (!bitmap || bitmap.pixelsWide!=w || bitmap.pixelsHigh!=h)
             bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
                 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
@@ -246,6 +247,8 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 }
 - (void)update:(PlayerFrame)s skiing:(BOOL)ski {
     // Snapshot the Rust-owned pixels before another simulation update.
+    chatBitmap=[self snapshot:chatBitmap rect:s.chatRect pixels:s.chatPixels];
+    s.chatPixels=NULL;
     aimBitmap=[self snapshot:aimBitmap rect:s.aimRect pixels:s.aimPixels];
     s.aimPixels=NULL;
     clusterBitmap=[self snapshot:clusterBitmap rect:s.clusterRect pixels:s.clusterPixels];
@@ -645,6 +648,10 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     CGFloat cx=NSMidX(self.bounds), cy=NSMidY(self.bounds);
     NSDictionary *style=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:16 weight:NSFontWeightBold],
                           NSForegroundColorAttributeName:NSColor.whiteColor};
+    if (chatBitmap) {
+        const unsigned *r=status.chatRect;
+        [chatBitmap drawInRect:NSMakeRect(r[0],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
+    }
     if (status.health<=0) {
         [[NSColor colorWithRed:0.18 green:0.01 blue:0.01 alpha:0.55] setFill];
         NSRectFill(self.bounds);

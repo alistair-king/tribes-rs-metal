@@ -2614,3 +2614,11 @@ Connected retCenterHud, reticleHud, reticleFrameHud and ammoHud. The original cl
 Inspected an offscreen disc, frame and 12-round render. The installer test bounds every changed ammo pixel. The edited-script fixture verifies frame suppression and restoration through repair and weapon callbacks. ClockHUD had been measured from the bottom of the 480-high reference canvas. Its bottom sizing setting keeps the top margin fixed. Corrected the anchor and drew it after the compass per PlayGui order. Checked offsets at 640 by 480 and 1440 by 900. Native pixel scale, opacity and runtime matching remain provisional.
 
 Formatting, strict Clippy, native syntax, 237 portable tests, 149 installer tests, release build and diff checks passed. Started the release Dust to Dust preview with both --greed and --hoard and closed it after startup. Matched runtime screenshots are outstanding.
+
+### ChatDlg and client message history
+
+Read gui/chatdlg.gui, including its unnamed GuiNoMouseCtrl parent. OuterChatHud, ChatScrollHud and ChatHud supply the default layout, row spacing, continuation indent and palette limit. Reuse the ShellFieldCtrl tiles and installed GuiChatHudProfile glyphs. Scale the relative parent with the window and resize the inner field by the resulting width delta. The standard control holds four rows at 640 by 480. The desktop keeps enough messages to reflow on resize. Scripted visibility hides the panel while retaining history. Multiple local CTF notices in a frame keep their separate line and colour while the existing diagnostic string and first audio clip are preserved.
+
+Inspected an offscreen two-message render. Tests cover separate rows, colour selection through the message callback, reflow, narrow and wide canvases, long unbroken text and replacement of old rows. This is the visible tail only. The server callback still reports an empty history to script queries. Chat entry, size cycling, paging, inline markup and verification against original captures remain open. The native hint bar remains for practice controls and engine diagnostics. Paired CTF currently discards the live tick notice, which needs separate player routing.
+
+Formatting, strict Clippy, native syntax, 238 portable tests, 150 separate installer tests, release build and diff checks passed. Next run the paired desktop smoke test after connecting the two recipients.

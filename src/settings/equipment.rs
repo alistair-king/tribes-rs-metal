@@ -307,13 +307,16 @@ pub(crate) fn gui_fields<'a>(
     class: &str,
     name: &'a str,
 ) -> Result<impl Fn(&str) -> Result<&'a str, String> + 'a, String> {
+    let header = if name.is_empty() { 5 } else { 6 };
     let start = tokens
-        .windows(6)
+        .windows(header)
         .position(|w| {
-            w[..3] == ["new", class, "("] && w[3].trim_matches('"') == name && w[4..] == [")", "{"]
+            w[..3] == ["new", class, "("]
+                && w[header - 2..] == [")", "{"]
+                && (name.is_empty() || w[3].trim_matches('"') == name)
         })
-        .ok_or_else(|| format!("missing {name}"))?
-        + 6;
+        .ok_or_else(|| format!("missing {class}({name})"))?
+        + header;
     let body = &tokens[start..];
     let fields = &body[..body
         .iter()

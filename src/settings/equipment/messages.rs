@@ -18,7 +18,37 @@ type Clips = std::collections::BTreeMap<String, crate::audio::MessageClip>;
 #[derive(Default, Clone, Debug, PartialEq)]
 pub(crate) struct Notice {
     pub line: String,
+    color_index: usize,
+    breaks: Vec<(usize, usize)>,
     pub sound: Option<String>,
+}
+impl Notice {
+    // Preserve the flat string used by diagnostics and the colour of each
+    // server packet delivered in the same frame.
+    pub fn append(&mut self, other: Self) {
+        if !other.line.is_empty() {
+            if self.line.is_empty() {
+                self.color_index = other.color_index;
+            } else {
+                self.line.push(' ');
+                self.breaks.push((self.line.len(), other.color_index));
+            }
+            let offset = self.line.len();
+            self.line.push_str(&other.line);
+            self.breaks
+                .extend(other.breaks.into_iter().map(|(i, c)| (offset + i, c)));
+        }
+        self.sound = self.sound.take().or(other.sound);
+    }
+    pub fn rows(&self) -> impl Iterator<Item = (&str, usize)> {
+        let starts = std::iter::once((0, self.color_index)).chain(self.breaks.iter().copied());
+        let ends = self
+            .breaks
+            .iter()
+            .map(|(i, _)| i - 1)
+            .chain(std::iter::once(self.line.len()));
+        starts.zip(ends).map(|((i, c), j)| (&self.line[i..j], c))
+    }
 }
 #[derive(Debug)]
 pub(super) struct Feedback {
@@ -315,6 +345,11 @@ impl Native for Host<'_> {
                     .strip_prefix("\\c")
                     .and_then(|s| s.strip_prefix(|c: char| c.is_ascii_digit()))
                     .unwrap_or(line);
+                self.notice.color_index = if text.len() != line.len() && !text.is_empty() {
+                    (line.as_bytes()[2] - b'0') as usize
+                } else {
+                    0
+                };
                 self.notice.line = text.into();
             }
             _ => return Err(format!("unsupported message call {name} {args:?}")),
@@ -356,6 +391,7 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(preview.notice.line, "Test text.");
+            assert_eq!(preview.notice.color_index, 2);
             preview.notice.sound
         };
         let stock = Feedback::read(&Definitions::messages(&files).unwrap(), &inv).unwrap();
@@ -382,6 +418,22 @@ mod tests {
             .into_bytes();
         let short = Feedback::read(&Definitions::messages(&files).unwrap(), &inv).unwrap();
         assert_eq!(send(&short, sound), None);
+    }
+    #[test]
+    fn simultaneous_notices_keep_their_colours() {
+        let mut notice = Notice::default();
+        for (text, color) in [("Taken", 2), ("Returned", 3), ("Scored", 0)] {
+            notice.append(Notice {
+                line: text.into(),
+                color_index: color,
+                ..Default::default()
+            });
+        }
+        assert_eq!(notice.line, "Taken Returned Scored");
+        assert_eq!(
+            notice.rows().collect::<Vec<_>>(),
+            [("Taken", 2), ("Returned", 3), ("Scored", 0)]
+        );
     }
     #[test]
     fn substitution_is_bounded_and_single_pass() {

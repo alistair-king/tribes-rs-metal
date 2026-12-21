@@ -184,9 +184,14 @@ impl Simulation {
         self.resolve_notice(notice)
     }
     fn resolve_notice(
-        &self,
+        &mut self,
         notice: crate::settings::equipment::Notice,
     ) -> (String, Option<&[u8]>) {
+        if let Some(chat) = self.chat.as_mut() {
+            for (line, color) in notice.rows() {
+                chat.push(line, color);
+            }
+        }
         (
             notice.line,
             notice

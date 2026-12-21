@@ -137,6 +137,9 @@ struct PlayerFrame {
     hud_sound: *const u8,
     hud_sound_len: usize,
     hud_line: [u8; 256],
+    viewport_width: u32,
+    chat_rect: [u32; 4],
+    chat_pixels: *const u8,
     flag_gauge: [f32; 5],
     spawn_look: [f32; 2],
     cluster_rect: [u32; 4],
@@ -335,9 +338,16 @@ fn render_player(
         out.hud_sound = clip.as_ptr();
         out.hud_sound_len = clip.len();
     }
+    out.chat_pixels = std::ptr::null();
+    if let Some((rect, pixels)) = sim.chat_panel(out.viewport_width) {
+        out.chat_rect = rect;
+        out.chat_pixels = pixels.as_ptr();
+    }
     // Only engine failures without a script message need a local hint.
     let text = if line.is_empty() && unavailable {
         "Cannot deploy now"
+    } else if out.viewport_width != 0 {
+        ""
     } else {
         &line
     };

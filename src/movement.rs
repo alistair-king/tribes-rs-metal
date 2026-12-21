@@ -441,6 +441,7 @@ impl Animation {
 pub struct Simulation {
     cluster: Option<crate::script::cluster::Cluster>,
     aim: Option<crate::script::cluster::aim::Aim>,
+    chat: Option<crate::script::cluster::chat::Chat>,
     ctf: Option<crate::script::ctf::Live>,
     spawn_armour: crate::settings::Armour,
     direct_ctf: bool,
@@ -825,6 +826,7 @@ impl Simulation {
             nexus_rigs: Vec::new(),
             cluster: None,
             aim: None,
+            chat: None,
             hunters: None,
             tr2: None,
             ctf: None,
@@ -1041,7 +1043,14 @@ impl Simulation {
     pub fn load_cluster(&mut self, inv: &crate::Inventory) -> Result<(), String> {
         self.cluster = Some(crate::script::cluster::Cluster::read(inv)?);
         self.aim = Some(crate::script::cluster::aim::Aim::read(inv)?);
+        self.chat = Some(crate::script::cluster::chat::Chat::read(inv)?);
         Ok(())
+    }
+    pub fn chat_panel(&mut self, width: u32) -> Option<([u32; 4], &[u8])> {
+        if !self.combat.visibility.visible("outerchathud") || width == 0 {
+            return None;
+        }
+        Some(self.chat.as_mut()?.draw(width))
     }
     pub fn aim_panel(&mut self) -> Option<([u32; 4], &[u8])> {
         let id = self.reticle()?;

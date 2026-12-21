@@ -5,8 +5,9 @@ use crate::settings::equipment::gui_fields;
 pub const WIDTH: usize = 640;
 pub const HEIGHT: usize = 480;
 pub(in crate::script) struct Style {
-    face: Typeface,
-    color: [u8; 3],
+    pub(in crate::script) size: u8,
+    pub(in crate::script) face: Typeface,
+    pub(in crate::script) color: [u8; 3],
 }
 type Rect = [usize; 4];
 pub(super) struct Layout {
@@ -150,6 +151,7 @@ impl Style {
             .try_into()
             .map_err(|_| "bad score RGB")?;
         Ok(Style {
+            size,
             face: Typeface::read(files, &format!("fonts/{family}_{size}.gft"), size)?,
             color,
         })

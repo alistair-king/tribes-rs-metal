@@ -165,6 +165,7 @@ impl Inventory {
                             || name.starts_with("textures/nef_tr2_red_")
                             || name.starts_with("textures/redplanet_")))
                     || name == "gui/playgui.gui"
+                    || name == "gui/chatdlg.gui"
                     || name == "gui/debriefgui.gui"
                     || (name.starts_with("textures/gui/shll_field_") && ext == "png")
                     || name == "textures/gui/shll_button.png"
