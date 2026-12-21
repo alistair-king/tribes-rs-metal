@@ -1590,6 +1590,7 @@ impl Simulation {
     }
     fn ctf_tick(&mut self) {
         let Some(live) = &mut self.ctf else { return };
+        live.update_power(&self.stations);
         if self.combat.range.roster().len() > 0 {
             live.update_stations(&self.stations, &self.combat);
             live.update_drops(&self.dropped, &self.loose);

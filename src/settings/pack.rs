@@ -210,7 +210,7 @@ impl Sensor {
             pings: false,
         }
     }
-    fn read(defs: &Definitions, name: &str) -> Result<Self, String> {
+    pub(crate) fn read(defs: &Definitions, name: &str) -> Result<Self, String> {
         let data = Data(defs, name);
         let present = |k| defs.survey.optional_field(name, k).map(|f| f.is_some());
         let flag = |k| -> Result<bool, String> { Ok(present(k)? && data.flag(k)? == 1) };

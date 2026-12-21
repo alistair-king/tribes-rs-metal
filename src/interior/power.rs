@@ -62,6 +62,7 @@ pub(crate) struct SupplyGroup {
 pub(crate) struct Layout {
     pub groups: Vec<(usize, SupplyGroup)>,
     pub stations: Vec<usize>,
+    pub turrets: Vec<([f32; 3], usize)>,
     pub interiors: Vec<usize>,
 }
 impl Layout {
@@ -102,6 +103,7 @@ pub(crate) fn read(
     let mut owners = Vec::new();
     let mut generators = Vec::new();
     let mut shape = None;
+    let mut turret = false;
     for line in text.lines().map(str::trim) {
         let parent = *stack.last().unwrap();
         if let Some(obj) = line.strip_prefix("new ") {
@@ -115,12 +117,14 @@ pub(crate) fn read(
                 if obj.starts_with("InteriorInstance(") {
                     owners.push(parent)
                 }
+                turret = obj.starts_with("Turret(");
                 if obj.starts_with("StaticShape(") {
                     shape = Some((None, false))
                 }
                 stack.push(parent);
             }
         } else if line.starts_with('}') {
+            turret = false;
             if let Some((pos, true)) = shape.take() {
                 if generators.len() >= 8 {
                     return Err(invalid("too many power sources"));
@@ -136,6 +140,9 @@ pub(crate) fn read(
             }
         } else if let Some((key, value)) = line.split_once('=') {
             let value = value.trim().trim_end_matches(';').trim_matches('"');
+            if turret && key.trim().eq_ignore_ascii_case("position") {
+                layout.turrets.push((vector(value)?, parent));
+            }
             if key.trim().eq_ignore_ascii_case("providesPower")
                 && (value == "1" || value.eq_ignore_ascii_case("true"))
             {

@@ -2068,3 +2068,11 @@ Register the original Turret objects in their team groups. Load their datablocks
 Independent mission counts cover 50 turrets on eleven maps. Tests compare AA, ELF, missile, plasma and sentry barrel counts, script target creation and team assignment. The live scene check exercises every mesh and texture load. This is a static pose. Turret activation, power, targeting, combat, articulated poses, animated materials, collision and desktop visual checks remain.
 
 Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+### CTF turret power and targeting
+
+Track turret mission group membership alongside stations. Include turret-only branches in the shared power walk and evaluate GameBase::isPowered after each committed grid change. Load the original sensor data and attack radius. TurretData::selectTarget runs against the current local player and practice clients. Local velocity now updates on each tick, including between flag throws.
+
+Archipelago exercises friendly filtering, acquisition, wall occlusion, full outage and restoration. A Katabatic sentry distinguishes a stationary target from a moving target. Tests isolate line of sight on an empty scene with a deliberate wall. Limitations include a provisional 128 ms polling cadence, static muzzle positions and native validity checks limited to the turret's own sensor and line of sight. Team sensor sharing, vehicle targets and barrel-specific native restrictions need further evidence.
+
+Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.

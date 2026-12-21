@@ -75,6 +75,7 @@ struct Tree {
     children: Vec<Vec<u32>>,
     owners: [Option<u32>; 8],
     stations: Vec<u32>,
+    turrets: Vec<([f32; 3], u32)>,
     interiors: Vec<u32>,
 }
 impl Tree {
@@ -99,8 +100,13 @@ impl Tree {
             tree.interiors.push(FIRST_GROUP + group as u32);
             tree.children[group].push(FIRST_INTERIOR + i as u32);
         }
+        tree.turrets = layout
+            .turrets
+            .iter()
+            .map(|&(p, g)| (p, FIRST_GROUP + g as u32))
+            .collect();
         for i in (1..tree.children.len()).rev() {
-            if !tree.children[i].is_empty() {
+            if !tree.children[i].is_empty() || layout.turrets.iter().any(|&(_, g)| g == i) {
                 tree.children[layout.groups[i].0].push(FIRST_GROUP + i as u32);
             }
         }
@@ -114,6 +120,7 @@ struct State {
     fields: Fields,
     devices: Vec<Device>,
     pads: Vec<(Feed, bool)>,
+    turrets: Vec<bool>,
     lights: Vec<u32>,
     alarms: Vec<u32>,
 }
@@ -142,6 +149,13 @@ impl Grid {
             );
         }
         let count = 8 + tree.stations.len();
+        for i in 0..tree.turrets.len() {
+            fields.put(
+                FIRST_GENERATOR + (count + i) as u32,
+                "selfPower",
+                Val::Empty,
+            );
+        }
         for i in 0..count {
             let id = FIRST_GENERATOR + i as u32;
             fields.put(id, "selfPower", Val::Empty);
@@ -166,6 +180,10 @@ impl Grid {
     }
     pub fn lights(&self) -> &[u32] {
         &self.state.lights
+    }
+    pub(super) fn turret_power(&self, position: [f32; 3]) -> Option<bool> {
+        let i = self.tree.turrets.iter().position(|(p, _)| *p == position)?;
+        self.state.turrets.get(i).copied()
     }
     pub(super) fn powered(&self, index: usize) -> bool {
         self.state.pads.get(index).is_some_and(|p| p.1)
@@ -253,6 +271,18 @@ impl Grid {
                 .number()?;
             let own = next.fields.get(id, "selfPower").is_some_and(Val::truth);
             next.pads.push((Feed { count, own }, on));
+        }
+        // Turrets consume group power. Only their owning groups participate in
+        // the propagation walk. Query the same scripted GameBase method as pads.
+        next.turrets.clear();
+        for i in 0..self.tree.turrets.len() {
+            let id = FIRST_PAD + (self.tree.stations.len() + i) as u32;
+            next.turrets.push(
+                code.powered
+                    .run(&mut host, &mut next.fields, &[Val::Object(id)])?
+                    .ok_or("missing turret isPowered result")?
+                    .truth(),
+            );
         }
         let released = visitor.and_then(|(i, _, _)| {
             let attached = next.fields.get(FIRST_PAD + i as u32, "triggeredBy")
@@ -350,6 +380,12 @@ impl Native for Host<'_> {
             };
         }
         let i = (id - FIRST_GENERATOR) as usize;
+        if let Some(index) = i.checked_sub(8 + self.tree.stations.len()) {
+            return match (name, args) {
+                ("getgroup", []) => Ok(Object(self.tree.turrets.get(index).ok_or_else(err)?.1)),
+                _ => Err(err()),
+            };
+        }
         let device = self.devices.get_mut(i).ok_or_else(err)?;
         let disabled = i < 8 && self.disabled & (1 << i) != 0;
         match (name, args) {
@@ -574,6 +610,7 @@ mod tests {
             )],
             stations: vec![],
             interiors: vec![0; 35],
+            turrets: vec![],
         };
         let mut live = Grid::new(&shared, &modified);
         for i in 0..35 {
@@ -598,6 +635,7 @@ mod tests {
             )],
             stations: vec![0, 0],
             interiors: vec![0],
+            turrets: vec![],
         };
         let mut grid = Grid::new(&layout, &edited);
         grid.sync(&edited, 0, None).unwrap();

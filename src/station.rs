@@ -238,6 +238,9 @@ impl Stations {
     pub fn unmounted(&self) -> bool {
         self.session.running && self.session.mounted.is_none()
     }
+    pub(crate) fn turret_power(&self, position: [f32; 3]) -> Option<bool> {
+        self.grid.turret_power(position)
+    }
     pub fn sync_power(&mut self, combat: &crate::combat::Combat) -> Result<(), String> {
         let Some(c) = combat.settings.station.as_ref() else {
             return Ok(());
@@ -596,6 +599,7 @@ mod tests {
                     )],
                     stations: vec![0],
                     interiors: vec![],
+                    turrets: vec![],
                 },
                 &combat.settings.station.as_ref().unwrap().grid,
             ),

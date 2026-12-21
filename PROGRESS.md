@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. CTF turret bases and mounted barrels follow pickup tasks in 888512c. Next is turret power, targeting, animation and combat, including AIEngageTurretTask. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted turret targeting and grid power follow the mission models in b2c3118. Next is turret animation and combat, including AIEngageTurretTask. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- TurretData::selectTarget now receives line-of-sight and sensor results. GameBase::isPowered reads the turret’s actual mission group.
 
 - The CTF scene now loads 50 turrets across 11 missions. The installer checks original team membership and barrel layouts.
 

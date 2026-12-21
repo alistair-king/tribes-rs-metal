@@ -4,6 +4,7 @@ use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
 struct Scripts {
+    select_turret: Program,
     chat: chat::Scripts,
     actors: super::actors::Rules,
     start: Program,
@@ -163,6 +164,7 @@ impl Live {
             .map(|data| nav::Graph::read(data, spacing, heights).map(Arc::new))
             .transpose()?;
         let scripts = Arc::new(Scripts {
+            select_turret: link("TurretData::selectTarget")?,
             chat: chat::Scripts::new(&defs, files)?,
             actors: super::actors::Rules::new(&defs)?,
             mass,
@@ -217,7 +219,7 @@ impl Live {
         });
         Ok(Self {
             stands,
-            turrets: turret::models(&host, &defs, inv)?,
+            turrets: turret::models(&mut host, &defs, inv)?,
             score: super::score::Board::new(&defs, files)?,
             tracks: Vec::new(),
             spawns,
@@ -462,6 +464,9 @@ impl Live {
         }
         Ok(())
     }
+    pub(crate) fn update_power(&mut self, stations: &crate::station::Stations) {
+        turret::power(&mut self.host, stations);
+    }
     pub(crate) fn update_stations(&mut self, stations: &crate::station::Stations, c: &Combat) {
         if let Some(config) = &c.settings.station {
             self.host.sync_stations(stations, config);
@@ -537,6 +542,7 @@ impl Live {
         }
         let center = pos + V(0., 0., c.player_size().2 * 0.5);
         self.host.center = center;
+        self.host.velocity = velocity;
         if !self.host.dead {
             self.check_area(PLAYER, CLIENT, pos)?;
         }
@@ -555,6 +561,7 @@ impl Live {
         let f = &mut self.fields;
 
         h.mounted = mounted;
+        turret::select(h, f, &self.scripts.select_turret, world, c, ms)?;
         for flag in &mut self.flags {
             let id = flag.id;
             if f.get(id, "isHome").is_some_and(Val::truth) {
@@ -724,7 +731,47 @@ fn ctf_live() {
     );
     assert!(mesh.names.iter().any(|s| s == "skins/dsword.flag"));
     let mut c = Combat::new(Default::default(), sim.settings().clone());
+    let mut grid = crate::station::Stations::new(&t, &mesh, c.settings.station.as_ref());
     let mut live = t.ctf.unwrap();
+    let mut powered = live.clone();
+    let test = |l: &mut Live, grid: &mut crate::station::Stations, team: u32, blocked: bool| {
+        grid.sync_power(&c).unwrap();
+        l.update_power(grid);
+        let (&id, t) = l.host.turrets.iter().find(|(_, t)| t.team == team).unwrap();
+        let mut scene = crate::collision::World::empty();
+        if blocked {
+            let at = t.muzzle + V(0., 8., 0.);
+            scene.insert(
+                at + V(-4., 0., -2.),
+                at + V(4., 0., -2.),
+                at + V(0., 0., 4.),
+            );
+        }
+        l.tick(
+            &c,
+            &scene,
+            t.muzzle + V(0., 16., 0.),
+            V(3., 0., 0.),
+            false,
+            128,
+        )
+        .unwrap();
+        let t = &l.host.turrets[&id];
+        (t.powered, t.target)
+    };
+    assert_eq!(test(&mut powered, &mut grid, 1, false), (true, None));
+    assert_eq!(
+        test(&mut powered, &mut grid, 2, false),
+        (true, Some(PLAYER))
+    );
+    assert_eq!(test(&mut powered, &mut grid, 2, true), (true, None));
+    grid.outage = u8::MAX;
+    assert_eq!(test(&mut powered, &mut grid, 2, false), (false, None));
+    grid.outage = 0;
+    assert_eq!(
+        test(&mut powered, &mut grid, 2, false),
+        (true, Some(PLAYER))
+    );
     let mut clock = live.clone();
     let mut timed = clock.clone();
     assert_eq!(
@@ -1615,6 +1662,23 @@ fn ctf_defend() {
             c.range.cycle_practice(true);
         }
         if map == "katabatic" {
+            let mut motion = guard.clone();
+            motion.update_power(&stations);
+            let (&id, t) = motion
+                .host
+                .turrets
+                .iter()
+                .find(|(_, t)| t.team == 2 && t.barrel.eq_ignore_ascii_case("SentryTurretBarrel"))
+                .unwrap();
+            assert!(t.powered);
+            let at = t.muzzle + V(0., 10., -2.);
+            let scene = crate::collision::World::empty();
+            for (speed, expected) in [(0., None), (3., Some(PLAYER)), (0., None)] {
+                motion
+                    .tick(&c, &scene, at, V(speed, 0., 0.), false, 128)
+                    .unwrap();
+                assert_eq!(motion.host.turrets[&id].target, expected);
+            }
             let mut patrol = guard.clone();
             let mut squad = Combat::new(Default::default(), settings.clone());
             for i in 0..2 {

@@ -71,6 +71,7 @@ struct Host {
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
     stations: BTreeMap<u32, inventory::Pad>,
+    turret_ms: u32,
     turrets: BTreeMap<u32, turret::Mount>,
     generators: BTreeMap<u32, V>,
     generator_states: BTreeMap<u32, (u8, crate::settings::static_damage::Condition)>,
@@ -168,6 +169,13 @@ impl Host {
             if class.eq_ignore_ascii_case("Turret") {
                 let id = self.alloc();
                 self.turrets.insert(id, turret::Mount::read(block, body)?);
+                f.put(
+                    id,
+                    "needsNoPower",
+                    Num(field(body, "needsNoPower")
+                        .is_ok_and(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+                        as u8 as f32),
+                );
                 f.put(id, "team", Num(team as f32));
                 f.put(
                     id,
@@ -255,6 +263,23 @@ impl Native for Host {
             }
         }
         if let Some(turret) = self.turrets.get_mut(&id) {
+            match (name, args) {
+                ("ispowered", []) => return Ok(Num(turret.powered as u8 as f32)),
+                ("cleartarget", []) => {
+                    turret.target = None;
+                    return Ok(Empty);
+                }
+                ("getmuzzlepoint", [Num(0.)]) => return Ok(Vector(turret.muzzle)),
+                ("getmountedimage", [Num(0.)]) => return Ok(Object(turret.image)),
+                ("isvalidtarget", [Object(other)]) => {
+                    return Ok(Num(turret.valid.contains(other) as u8 as f32))
+                }
+                ("settargetobject", [Object(other)]) => {
+                    turret.target = Some(*other);
+                    return Ok(Empty);
+                }
+                _ => {}
+            }
             if let ("mountimage", [image, Num(0.), _]) = (name, args) {
                 turret.barrel = image.text()?;
                 return Ok(Num(1.));
@@ -962,6 +987,11 @@ impl Native for Host {
             (None, "istargetvisible", [Object(target), _]) => {
                 return Ok(Num((*target != PLAYER || !self.ai.concealed) as u8 as f32))
             }
+            (None, "gettargetsensorgroup", [Num(id)])
+                if self.turrets.contains_key(&(*id as u32)) =>
+            {
+                return Ok(Num(self.turrets[&(*id as u32)].team as f32))
+            }
             (None, "gettargetsensorgroup", [Num(id)]) if (*id as u32) >= BODY => {
                 return Ok(Num(self
                     .actors
@@ -1294,6 +1324,10 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
     defs.selected_callbacks(
         &String::from_utf8_lossy(&files["scripts/weapturretcode.cs"]),
         &["SentryTurret::onAdd"],
+    )?;
+    defs.selected_callbacks(
+        &String::from_utf8_lossy(&files["scripts/turret.cs"]),
+        &["TurretData::selectTarget"],
     )?;
     defs.hud_table(
         &String::from_utf8_lossy(&files["scripts/hud.cs"]),
