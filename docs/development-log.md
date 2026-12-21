@@ -2312,3 +2312,11 @@ HumanMatch accepts two independent quantized move streams and steps the same wor
 shared_human_match sends two input sequences through move queues and receivers for 24 intervals. It checks independent displacement and jet input, swaps starting teams, places the bodies at the two stands for script contact and checks a capture for each player and scoreboard pixels. It verifies the participant name, AI query, missing AI tasks and scripted mount on Dangerous Crossing, Archipelago and Katabatic. No claim of end-to-end flag traversal. Existing local dynamics were moved to a shared body step. Aim, weapons, damage, respawn and station interactions for the second player remain separate work.
 
 Verified formatting, strict Clippy, native syntax, 226 portable tests, 139 separate installer tests, release build and diff checks. Next handle the surrounding move fields and processed-input acknowledgements.
+
+## Base client move fields and processed cursor
+
+Evidence M7–M8 in docs/move-evidence.md records the client camera flag, opaque four-byte field, move list, optional field of view and server acknowledgement cursor. The queue retains unprocessed moves and accepts partial acknowledgements. A truncated suffix cannot advance the receiver. The local buffer bound and acceptance checks are defensive choices. HumanMatch now uses these sections in its two-input installer test.
+
+The temporary local probe target/test-local-moves.rs sent 100 iterations from two clients through ephemeral UDP sockets bound exclusively to 127.0.0.1. It checked sender association, axes, trigger parity and 200 acknowledgements. The sandbox denied the socket bind and the approved standalone test then passed. Only the input sections travelled through the sockets. This did not exercise a real server or a full packet. No credentials, external host or original files were changed.
+
+Formatting, strict Clippy, native syntax, 228 portable tests, 139 separate installer tests, release build and diff checks passed. Next connect both sides to weapon and damage callbacks in the shared simulation.

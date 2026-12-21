@@ -1,6 +1,9 @@
 //! Base game move sections. See docs/move-evidence.md for the scope of
 //! the recovered format. No transport, simulation clock or input device here.
 use std::collections::VecDeque;
+mod game;
+pub use game::{ClientFields, Inbox};
+const MAX_PENDING: usize = 46;
 
 pub const MOVE_MS: u32 = 32;
 const MAX_MOVES: usize = 30;
@@ -159,7 +162,7 @@ impl MoveQueue {
     /// Counters are the script's trigger counts. Preserve a press and
     /// release between two samples. Only consume them on successful queuing.
     pub fn collect(&mut self, mut sample: Sample, counts: [u32; 6]) -> Option<Move> {
-        if self.pending.len() > 45 {
+        if self.pending.len() >= MAX_PENDING {
             return None;
         }
         for ((trigger, old), new) in sample.triggers.iter_mut().zip(self.last_counts).zip(counts) {
@@ -180,9 +183,7 @@ impl MoveQueue {
         self.first = next;
         true
     }
-    /// Write one section at an arbitrary bit offset, preserving surrounding
-    /// bits. Returns the new offset. A short buffer leaves sends unchanged.
-    pub fn write_moves(&mut self, bytes: &mut [u8], offset: usize) -> Option<usize> {
+    fn section(&self) -> (usize, usize, usize) {
         let skip = self
             .pending
             .iter()
@@ -198,7 +199,13 @@ impl MoveQueue {
             .flat_map(|(m, _)| m.rotation)
             .filter(|a| *a != 0)
             .count();
-        let end = offset.checked_add(37 + count * 28 + angles * 16)?;
+        (skip, count, 37 + count * 28 + angles * 16)
+    }
+    /// Write one section at an arbitrary bit offset, preserving surrounding
+    /// bits. Returns the new offset. A short buffer leaves sends unchanged.
+    pub fn write_moves(&mut self, bytes: &mut [u8], offset: usize) -> Option<usize> {
+        let (skip, count, size) = self.section();
+        let end = offset.checked_add(size)?;
         if end.div_ceil(8) > bytes.len() {
             return None;
         }

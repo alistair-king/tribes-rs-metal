@@ -127,7 +127,7 @@ impl HumanMatch {
 #[test]
 #[ignore = "local installer"]
 fn shared_human_match() {
-    use crate::network::{MoveQueue, MoveReceiver, Sample};
+    use crate::network::{ClientFields, Inbox, MoveQueue, Sample};
     let (inv, settings) =
         crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
     for map in ["dangerouscrossing", "katabatic", "archipelago"] {
@@ -140,7 +140,7 @@ fn shared_human_match() {
             let before = game.positions();
             assert_ne!(before[0], before[1]);
             let mut queues = [MoveQueue::default(), MoveQueue::default()];
-            let mut receivers = [MoveReceiver::default(), MoveReceiver::default()];
+            let mut receivers = [Inbox::default(), Inbox::default()];
             for tick in 0..24 {
                 let moves = std::array::from_fn(|i| {
                     let sample = Sample {
@@ -151,13 +151,21 @@ fn shared_human_match() {
                     counters[3] = u32::from(tick >= 12 && i == 1);
                     queues[i].collect(sample, counters).unwrap();
                     let mut buf = [0; 32];
-                    queues[i].write_moves(&mut buf, i).unwrap();
-                    let (batch, _) = receivers[i].receive(&buf, i).unwrap();
-                    assert_eq!(batch.len(), 1);
-                    assert!(queues[i].acknowledge(receivers[i].next));
-                    batch[0]
+                    let camera = ClientFields {
+                        first_person: i == 0,
+                        control_value: 0,
+                        fov: (tick == 0).then_some(90),
+                    };
+                    let end = queues[i].write_client(&mut buf, i, camera).unwrap();
+                    assert_eq!(receivers[i].receive(&buf, i), Some((camera, end)));
+                    receivers[i].take_move().unwrap()
                 });
                 game.advance(moves).unwrap();
+                for i in 0..2 {
+                    let mut ack = [0; 5];
+                    receivers[i].write_ack(&mut ack, i).unwrap();
+                    queues[i].read_ack(&ack, i).unwrap();
+                }
             }
             assert!(game.bodies[1].jetting && !game.bodies[0].jetting);
             for (pos, old) in game.positions().iter().zip(before) {
