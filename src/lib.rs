@@ -132,7 +132,8 @@ impl Inventory {
                 }
                 if ext == "dml"
                     || (ext == "cs"
-                        && (script::tr2::selected(&name)
+                        && (name.starts_with("scripts/turrets/")
+                            || script::tr2::selected(&name)
                             || matches!(
                                 name.as_str(),
                                 "scripts/ctfgame.cs"

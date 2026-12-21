@@ -21,6 +21,7 @@ mod live;
 mod nav;
 mod score;
 mod spawn;
+mod turret;
 pub(crate) use live::Live;
 pub(crate) const NAV_MAPS: &[&str] = &[
     "katabatic",
@@ -70,6 +71,7 @@ struct Host {
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
     stations: BTreeMap<u32, inventory::Pad>,
+    turrets: BTreeMap<u32, turret::Mount>,
     generators: BTreeMap<u32, V>,
     generator_states: BTreeMap<u32, (u8, crate::settings::static_damage::Condition)>,
     search: Vec<u32>,
@@ -163,6 +165,18 @@ impl Host {
             let Ok(block) = field(body, "dataBlock") else {
                 continue;
             };
+            if class.eq_ignore_ascii_case("Turret") {
+                let id = self.alloc();
+                self.turrets.insert(id, turret::Mount::read(block, body)?);
+                f.put(id, "team", Num(team as f32));
+                f.put(
+                    id,
+                    "nameTag",
+                    Text(field(body, "nameTag").unwrap_or("").into()),
+                );
+                self.ai.name(id, object_name);
+                continue;
+            }
             if block.eq_ignore_ascii_case("GeneratorLarge") {
                 let [x, y, z] =
                     crate::interior::vector(field(body, "position")?).map_err(|e| e.to_string())?;
@@ -238,6 +252,12 @@ impl Native for Host {
         {
             if let Some(value) = fields.get(id, name) {
                 return Ok(value.clone());
+            }
+        }
+        if let Some(turret) = self.turrets.get_mut(&id) {
+            if let ("mountimage", [image, Num(0.), _]) = (name, args) {
+                turret.barrel = image.text()?;
+                return Ok(Num(1.));
             }
         }
         if let Some(item) = self.items.name(id) {
@@ -1145,7 +1165,7 @@ impl Native for Host {
             }
             (None, "missioncleanup.add", [Object(id)]) if self.markers.contains_key(id) => {}
             (None, "createtarget", [Object(id), label, _, _, _, team, _])
-                if self.markers.contains_key(id) =>
+                if self.markers.contains_key(id) || self.turrets.contains_key(id) =>
             {
                 let target = self.targets.entry(*id).or_default();
                 target.insert("settargetname".into(), label.clone());
@@ -1222,6 +1242,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
             add.run(&mut h, &mut f, &[Object(STAND_DATA), Object(id)])?;
         }
     }
+    turret::init(defs, &mut h, &mut f)?;
     ai::prepare(defs, &mut h, &mut f, teams)?;
     let parents = h.children.keys().copied().collect();
     h.children.insert(ROOT, parents);
@@ -1263,6 +1284,17 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
+    for (file, bytes) in files {
+        if file.starts_with("scripts/turrets/")
+            || (file == "scripts/turret.cs" && !defs.survey.blocks.contains_key("turretbaselarge"))
+        {
+            defs.survey.add(file, bytes)?;
+        }
+    }
+    defs.selected_callbacks(
+        &String::from_utf8_lossy(&files["scripts/weapturretcode.cs"]),
+        &["SentryTurret::onAdd"],
+    )?;
     defs.hud_table(
         &String::from_utf8_lossy(&files["scripts/hud.cs"]),
         "Inventory",
@@ -1678,6 +1710,8 @@ fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
         #[cfg(test)]
         ai::check_queues(name, &h, &f);
         #[cfg(test)]
+        turret::check(name, &h, &f);
+        #[cfg(test)]
         for team in 1..=2 {
             let Some(Object(group)) = f.global_value(&format!("$teams[{team}]")) else {
                 panic!("missing team")
@@ -1706,7 +1740,7 @@ fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
                 .map_err(|e| format!("{name} team {team} {e}"))?;
             let target = h.targets.get(id).ok_or("missing flag target")?;
             lines.push(format!(
-                "{name} team {team} {} ({}) at {} stand {} capture score {score}",
+                "{name} team {team} {} ({}) at {} stand {} turrets {} capture score {score}",
                 target
                     .get("settargetname")
                     .ok_or("missing team name")?
@@ -1716,7 +1750,11 @@ fn verify(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>, String> {
                     .ok_or("missing team skin")?
                     .text()?,
                 h.transforms[id],
-                f.get(*id, "stand").is_some_and(Val::truth)
+                f.get(*id, "stand").is_some_and(Val::truth),
+                h.turrets
+                    .keys()
+                    .filter(|id| f.get(**id, "team") == Some(&Num(team as f32)))
+                    .count()
             ));
         }
     }

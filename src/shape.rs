@@ -1107,6 +1107,23 @@ impl Inventory {
             let start = mesh.tiles.len();
             mesh.tiles.resize(start + 256 * 256 * 4, 0);
             let path = format!("textures/{name}.png");
+            // A static image may name an image file list instead of a PNG.
+            // Use its initial frame until the sequence is animated.
+            let path = if !self.resources.contains_key(&path) {
+                if let Some(list) = self.resources.get(&format!("textures/{name}.ifl")) {
+                    let first = std::str::from_utf8(list)
+                        .map_err(|_| invalid("invalid image list"))?
+                        .split_whitespace()
+                        .next()
+                        .ok_or_else(|| invalid("empty image list"))?;
+                    let (folder, _) = path.rsplit_once('/').unwrap();
+                    format!("{folder}/{}", first.to_ascii_lowercase())
+                } else {
+                    path
+                }
+            } else {
+                path
+            };
             if name == "skins/station_inventory" {
                 opaque_skin(self.asset(&path)?, &mut mesh.tiles[start..])?;
             } else {

@@ -48,6 +48,7 @@ pub(crate) struct Live {
     scripts: Arc<Scripts>,
     flags: Vec<Flag>,
     pub stands: Vec<crate::Shape>,
+    turrets: Vec<crate::Shape>,
     tracks: Vec<(u32, Arc<crate::shape::deploy::Track>, u32)>,
     host: Host,
     fields: Fields,
@@ -216,6 +217,7 @@ impl Live {
         });
         Ok(Self {
             stands,
+            turrets: turret::models(&host, &defs, inv)?,
             score: super::score::Board::new(&defs, files)?,
             tracks: Vec::new(),
             spawns,
@@ -286,6 +288,7 @@ impl Live {
         mesh: &mut crate::Mesh,
         mut next: usize,
     ) -> std::io::Result<usize> {
+        inv.append_shapes(mesh, &self.turrets)?;
         self.tracks.clear();
         for (&id, shape) in self.host.clips.keys().zip(&self.stands) {
             let track = inv.bind_fixture(mesh, shape, &self.host.clips[&id], next)?;

@@ -2060,3 +2060,11 @@ Populate the original AIItemSet from dropped packs and weapons. Execute AIPickup
 The installer regression uses a medium bot approaching an energy pack, an ammo pack and a plasma gun separately. A wall gives zero priority. An unobstructed approach consumes the drop and restores the objective, including a transfer from three to eight discs. The blocked and open cases start independently because the stock weight callback returns early while an existing pickup remains useful. Corpse inventory, static health items, pickup sound presentation for bots and full AI hand-item favourites remain open.
 
 Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+### CTF mission turrets
+
+Register the original Turret objects in their team groups. Load their datablocks, run inherited onAdd and SentryTurret::onAdd, and resolve each large base's initialBarrel through the mission. Compose the DTS Mount0 and inverse Mountpoint transforms. The sentry mesh incorporates the barrels and its image supplies a muzzle only. Render the first listed IFL frame for the plasma material. check-ctf now prints turret counts per team.
+
+Independent mission counts cover 50 turrets on eleven maps. Tests compare AA, ELF, missile, plasma and sentry barrel counts, script target creation and team assignment. The live scene check exercises every mesh and texture load. This is a static pose. Turret activation, power, targeting, combat, articulated poses, animated materials, collision and desktop visual checks remain.
+
+Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
