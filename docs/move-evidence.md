@@ -1,0 +1,14 @@
+# Human movement on the base game connection
+
+Static evidence from the user's base installer. REA identified the local x86 PE as SHA-256 `7ad1d40a6aa74a25d089af6bd6f34fcc20a172fd5932ded82c69fca673e7f8f9`. The deep provider was unavailable. Evidence below is from local PE section data and LLVM disassembly at image virtual addresses. These observations concern the original executable only. There is no captured game connection, live timing trace or patched server verification yet.
+
+| ID | Location | Observation |
+| --- | --- | --- |
+| M1 | 602430, 602478–6024a3, 6025b0–6025da, 601d10–601d25 | Round up by adding 31 then masking off five low bits. Collect a move and process a step, advancing the clock by 32. The other loop at 60238f–6023b6 rounds down and also advances by 32. Consistent with a 32 ms input tick. This does not establish packet frequency or justify replacing the tested local 8 ms dynamics. |
+| M2 | 60135b–60148f, 6019d2–601abf | Console bindings locate right minus left, forward minus backward, up minus down. Collect yaw, pitch, roll deltas and reset the accumulated angles. Six trigger counts are sampled. Odd is held. A changed even value following an even value registers a tap. |
+| M3 | 601590–60173b, 6014e0–60158f, constants 7a361c–7a364c | Clip axes to [-1,1], truncate (axis + 1) × 16. Angle in radians times 1/(2π) times 65536, truncate toward zero then keep low 16 bits. Immediately expand back to float fields using signed angle words and axis steps of 1/16. The x87 intermediates may differ from Rust near boundaries. |
+| M4 | 601740–6017f9, 601800–6019af, 43bdb0, 43bf60, 43bcc0 | Each rotation has its own presence bit followed immediately by 16 bits when present. Three six-bit translations, free look and six trigger flags follow. Low bits first. An idle move costs 28 bits. |
+| M5 | 601e90–601f14, 601f30–601ff0, 6019b3 | Skip the prefix sent at least four times but retain at least the newest move. Write the 32-bit first index and five-bit count capped at 30. Increment each included send count. Collection refuses a queue already over 45. The reader compares the starting index with its own cursor. |
+| M6 | 5dc40b–5dc453, 79b400–79b40b, 5db6b3–5db6ba, 5d20d6–5d20fa, 5dbc44–5dbcf1 | Registered initial Player minWarpTicks, maxWarpTicks and maxPredictionTicks are 0.5, 3 and 30. The player update reader reloads a counter. A conditional path decrements it and uses a stored move only when the old value was positive. Warp threshold and cap have separate references. This supports bounded prediction but does not establish local reconciliation or final settings after scripts. |
+
+The Rust codec handles just the move section at a caller-specified bit offset. Test vectors derive from the above fields. They are not recorded packets. Verify against a compatible recording or controlled client and server before claiming interoperability. Keep packet framing, acknowledgements, correction and gameplay independent.

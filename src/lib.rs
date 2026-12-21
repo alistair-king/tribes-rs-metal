@@ -11,6 +11,7 @@ mod image_state;
 mod interior;
 mod material;
 pub mod movement;
+pub mod network;
 mod station;
 pub use environment::rain::Rain;
 pub use environment::{emitter::EmitterFrame, Environment, LiquidType, Sky};

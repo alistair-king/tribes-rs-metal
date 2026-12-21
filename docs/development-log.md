@@ -2284,3 +2284,11 @@ Human play takes priority over bot behaviour. Incomplete navigation work is save
 The selected side flows through the player, station access, designator, camera, mine, weapon and ELF script bindings. The installer test ctf_human checks both sides on Dangerous Crossing, Katabatic and Archipelago. It places the player at each flag for scripted pickup and capture, requests scoreboard pixels and checks score and team after respawn. It exercises Archipelago station triggers directly for own-side admission and opposing-side refusal. This does not verify walking a route, visual placement or remote replication. Other inventory, deployable and vehicle bindings still need a team audit.
 
 Verification passed with cargo fmt --check, strict all-target Clippy, native/view.m syntax with warnings as errors, 222 portable tests, 137 separate local installer tests, cargo build --release and git diff --check. No desktop playthrough in this pass. Next investigate human input transport and prediction.
+
+## Human input and movement sections
+
+See [movement evidence](move-evidence.md) M1–M6 for the base executable, 32 ms cadence, precision, prediction limits, trigger edges, move ordering and resend window. The REA provider could identify the file but was unavailable for deep analysis. The local executable and LLVM listing supplied the static evidence. No change to local movement timing. Separate Rust move queues and receivers accept unaligned bit offsets, repeated sends, partial overlap and sequence wrap. Receivers reject out-of-range translations and oversized batches as a defensive choice.
+
+The headless control binding executes supplied controlDefaults callbacks per player with script globals for field of view and keyboard turn speed. The installer test feeds two independent input streams through the codec, including a sub-tick fire tap, held jump and jet, camera movement, and a separate throw command. These are in-memory tests. The desktop, full packet framing, command transport, authoritative state, remote player presentation and actual TribesNext connection remain open.
+
+Formatting, strict Clippy, native syntax, 226 portable and 138 separate installer tests, release build and diff checks passed. Next address the practice order overriding scripted equipment on a CTF life.
