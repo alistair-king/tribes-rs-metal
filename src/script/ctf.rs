@@ -580,7 +580,11 @@ impl Native for Host {
                     }
                     return Ok(Empty);
                 }
-                ("isaicontrolled", []) => return Ok(Num(1.)),
+                ("isaicontrolled", []) => {
+                    return Ok(Num(
+                        u8::from(!self.actors[(id - PEER) as usize].human) as f32
+                    ))
+                }
                 ("aimat", [_, _]) => return Ok(Num(0.)),
                 ("getstepname", []) => {
                     return Ok(Text(

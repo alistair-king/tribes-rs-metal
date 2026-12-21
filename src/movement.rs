@@ -1,7 +1,9 @@
 // Local prototype only. Script values are from LightMaleHumanArmor in
 // scripts/player.cs. Native force integration and network prediction are unknown.
 pub use crate::settings::equipment::{BackpackPanel, WeaponPanel};
+mod human;
 mod packs;
+pub use human::HumanMatch;
 pub(crate) use packs::Drop as LooseItem;
 pub(crate) mod repair;
 mod vehicle;
@@ -162,6 +164,122 @@ impl Exhaust {
         }
 
         jets
+    }
+}
+
+#[derive(Default)]
+struct Body {
+    pos: V,
+    velocity: V,
+    support: Option<(V, Surface)>,
+    pending_jump: bool,
+    jetting: bool,
+    exhausted: bool,
+}
+impl Body {
+    fn step(
+        &mut self,
+        world: &World,
+        combat: &mut crate::combat::Combat,
+        input: Input,
+        (liquid_density, viscosity): (f32, f32),
+        audio: &mut GroundAudio,
+    ) {
+        let (sin, cos) = input.yaw.sin_cos();
+        let forward = V(sin, cos, 0.);
+        let right = V(cos, -sin, 0.);
+        let mut a = combat.settings.tuning.armour;
+        let mut gravity = combat.settings.tuning.gravity;
+        let mut v = self.velocity;
+        let mut vertical = 1.;
+        // Approximate immersion from feet to eye. Apply fluid resistance
+        // before traction so a grounded player can still reach walking speed.
+        let coverage = (combat.water.depth(self.pos) / combat.eye_height()).min(1.);
+        if coverage > 0. {
+            let wet = a.underwater;
+            let blend = |dry: f32, submerged: f32| dry + coverage * (submerged - dry);
+            a.forward = blend(a.forward, wet.forward);
+            a.backward = blend(a.backward, wet.backward);
+            a.side = blend(a.side, wet.side);
+            a.jet = blend(a.jet, wet.jet);
+            a.drain = blend(a.drain, wet.drain);
+            vertical = blend(1., wet.vertical);
+            gravity *= 1. - coverage * liquid_density / wet.density;
+            v = v * (-coverage * viscosity * wet.drag * DT).exp();
+        }
+        let axes = V(input.forward, input.right, 0.).limited(1.);
+        let wish = forward * axes.0 + right * axes.1;
+        let jump = std::mem::take(&mut self.pending_jump);
+        if let Some((n, _)) = self.support {
+            if jump && n.2 >= a.jump_angle.to_radians().cos() {
+                v = v + UP * a.jump;
+            } else if !input.jump && n.2 >= a.run_angle.to_radians().cos() {
+                let speed = if axes.0 >= 0. { a.forward } else { a.backward };
+                let target = forward * (speed * axes.0) + right * (a.side * axes.1);
+                let tangent = target.planar(n);
+                let goal = tangent * (target.length() / tangent.length().max(0.001));
+                v = v + (goal - v).limited(a.run * DT);
+                // Ground traction cancels gravity along a walkable face.
+                v = v + UP.planar(n) * (gravity * DT);
+            }
+        }
+        v = v - UP * (gravity * DT);
+        if !input.jet {
+            self.exhausted = false;
+        }
+        self.jetting = input.jet && !self.exhausted && combat.energy >= a.min_jet;
+        if self.jetting {
+            // Reserve lift when taking off. At 80% horizontal thrust from
+            // rest the remaining vertical component cannot overcome gravity.
+            let tilt = if v.2 < 2. { a.tilt.min(0.5) } else { a.tilt };
+            let lateral = wish * (tilt * (1. - v.dot(wish) / a.jet_speed).clamp(0., 1.));
+            let thrust = lateral + UP * (vertical * (1. - lateral.dot(lateral)).sqrt());
+            v = v + thrust * (a.jet * DT);
+            combat.energy = (combat.energy - a.drain * DT / ENERGY_INTERVAL).max(0.);
+            if combat.energy < a.min_jet {
+                self.exhausted = true;
+            }
+        } else {
+            combat.energy =
+                (combat.energy + combat.recharge.rate * DT / ENERGY_INTERVAL).min(a.capacity);
+        }
+        combat.energy =
+            (combat.energy + combat.elf_modifier * DT / ENERGY_INTERVAL).clamp(0., a.capacity);
+        combat.advance_pack(DT, None);
+        let horizontal = V(v.0, v.1, 0.);
+        let speed = horizontal.length();
+        let max = (speed - (speed - a.horiz_resist).max(0.) * a.horiz_factor * DT).min(a.horiz_max);
+        v = horizontal.limited(max)
+            + UP * (v.2 - (v.2 - a.up_resist).max(0.) * a.up_factor * DT).clamp(-100., a.up_max);
+        // Bound travel between contacts even during high-speed dives.
+        let steps = (v.length() * DT / 0.2).ceil().max(1.) as usize;
+        let airborne = self.support.is_none();
+        self.support = None;
+        for _ in 0..steps {
+            let was_wet = combat.water.submerged(self.pos);
+            self.pos = self.pos + v * (DT / steps as f32);
+            let before = v;
+            self.support = world.resolve(&mut self.pos, &mut v);
+            let impact = (before - v).length();
+            let wet = combat.water.submerged(self.pos);
+            if was_wet != wet {
+                let cue = combat.settings.ground.crossing(was_wet, wet, before.2);
+                if cue != 0 {
+                    audio.splash = cue;
+                }
+            }
+            if let Some((_, surface)) = self.support.filter(|_| airborne && impact > 5.) {
+                combat.status.events |= crate::combat::LAND;
+                if !wet {
+                    audio.landing = surface as u32 + 1;
+                }
+            }
+            if impact > a.impact {
+                combat.ground_impact(self.pos, before - v, impact - a.impact);
+            }
+        }
+
+        self.velocity = v;
     }
 }
 
@@ -1789,7 +1907,7 @@ impl Simulation {
             )
             .and_then(|notice| {
                 live.fire_turrets(&mut self.combat, &self.world, DT)?;
-                if self.combat.range.objectives() {
+                if self.combat.range.objectives() && self.combat.range.human.is_none() {
                     live.pickups(
                         &self.combat,
                         &self.world,
@@ -1846,7 +1964,6 @@ impl Simulation {
         }
         let (sin, cos) = input.yaw.sin_cos();
         let forward = V(sin, cos, 0.);
-        let right = V(cos, -sin, 0.);
         let (elevation, flat) = input.pitch.sin_cos();
         let mounted = match self.pilot_step(input) {
             Ok(value) => value,
@@ -1971,103 +2088,32 @@ impl Simulation {
             return;
         }
         self.advance_deployment(input.yaw, input.pitch);
-        let mut a = self.combat.settings.tuning.armour;
-        let mut gravity = self.combat.settings.tuning.gravity;
-        let mut v = self.velocity;
-        let mut vertical = 1.;
-        // Approximate immersion from feet to eye. Apply fluid resistance
-        // before traction so a grounded player can still reach walking speed.
-        let coverage = (self.combat.water.depth(self.pos) / self.combat.eye_height()).min(1.);
-        if coverage > 0. {
-            let wet = a.underwater;
-            let blend = |dry: f32, submerged: f32| dry + coverage * (submerged - dry);
-            a.forward = blend(a.forward, wet.forward);
-            a.backward = blend(a.backward, wet.backward);
-            a.side = blend(a.side, wet.side);
-            a.jet = blend(a.jet, wet.jet);
-            a.drain = blend(a.drain, wet.drain);
-            vertical = blend(1., wet.vertical);
-            gravity *= 1. - coverage * self.liquid_density / wet.density;
-            v = v * (-coverage * self.viscosity * wet.drag * DT).exp();
-        }
-        let axes = V(input.forward, input.right, 0.).limited(1.);
-        let wish = forward * axes.0 + right * axes.1;
-        let jump = std::mem::take(&mut self.pending_jump);
-        if let Some((n, _)) = self.support {
-            if jump && n.2 >= a.jump_angle.to_radians().cos() {
-                v = v + UP * a.jump;
-            } else if !input.jump && n.2 >= a.run_angle.to_radians().cos() {
-                let speed = if axes.0 >= 0. { a.forward } else { a.backward };
-                let target = forward * (speed * axes.0) + right * (a.side * axes.1);
-                let tangent = target.planar(n);
-                let goal = tangent * (target.length() / tangent.length().max(0.001));
-                v = v + (goal - v).limited(a.run * DT);
-                // Ground traction cancels gravity along a walkable face.
-                v = v + UP.planar(n) * (gravity * DT);
-            }
-        }
-        v = v - UP * (gravity * DT);
-        if !input.jet {
-            self.exhausted = false;
-        }
-        self.jetting = input.jet && !self.exhausted && self.combat.energy >= a.min_jet;
-        if self.jetting {
-            // Reserve lift when taking off. At 80% horizontal thrust from
-            // rest the remaining vertical component cannot overcome gravity.
-            let tilt = if v.2 < 2. { a.tilt.min(0.5) } else { a.tilt };
-            let lateral = wish * (tilt * (1. - v.dot(wish) / a.jet_speed).clamp(0., 1.));
-            let thrust = lateral + UP * (vertical * (1. - lateral.dot(lateral)).sqrt());
-            v = v + thrust * (a.jet * DT);
-            self.combat.energy = (self.combat.energy - a.drain * DT / ENERGY_INTERVAL).max(0.);
-            if self.combat.energy < a.min_jet {
-                self.exhausted = true;
-            }
-        } else {
-            self.combat.energy = (self.combat.energy
-                + self.combat.recharge.rate * DT / ENERGY_INTERVAL)
-                .min(a.capacity);
-        }
-        self.combat.energy = (self.combat.energy + self.combat.elf_modifier * DT / ENERGY_INTERVAL)
-            .clamp(0., a.capacity);
-        self.combat.advance_pack(DT, None);
-        let horizontal = V(v.0, v.1, 0.);
-        let speed = horizontal.length();
-        let max = (speed - (speed - a.horiz_resist).max(0.) * a.horiz_factor * DT).min(a.horiz_max);
-        v = horizontal.limited(max)
-            + UP * (v.2 - (v.2 - a.up_resist).max(0.) * a.up_factor * DT).clamp(-100., a.up_max);
-        // Bound travel between contacts even during high-speed dives.
-        let steps = (v.length() * DT / 0.2).ceil().max(1.) as usize;
-        let airborne = self.support.is_none();
-        self.support = None;
-        for _ in 0..steps {
-            let was_wet = self.combat.water.submerged(self.pos);
-            self.pos = self.pos + v * (DT / steps as f32);
-            let before = v;
-            self.support = self.world.resolve(&mut self.pos, &mut v);
-            let impact = (before - v).length();
-            let wet = self.combat.water.submerged(self.pos);
-            if was_wet != wet {
-                let cue = self.combat.settings.ground.crossing(was_wet, wet, before.2);
-                if cue != 0 {
-                    self.ground_audio.splash = cue;
-                }
-            }
-            if let Some((_, surface)) = self.support.filter(|_| airborne && impact > 5.) {
-                self.combat.status.events |= crate::combat::LAND;
-                if !wet {
-                    self.ground_audio.landing = surface as u32 + 1;
-                }
-            }
-            if impact > a.impact {
-                self.combat
-                    .ground_impact(self.pos, before - v, impact - a.impact);
-            }
-        }
+        let mut body = Body {
+            velocity: self.velocity,
+            support: self.support,
+            pending_jump: self.pending_jump,
+            jetting: self.jetting,
+            exhausted: self.exhausted,
+            pos: self.pos,
+        };
+        body.step(
+            &self.world,
+            &mut self.combat,
+            input,
+            (self.liquid_density, self.viscosity),
+            &mut self.ground_audio,
+        );
+        self.velocity = body.velocity;
+        self.support = body.support;
+        self.pending_jump = body.pending_jump;
+        self.jetting = body.jetting;
+        self.exhausted = body.exhausted;
+        self.pos = body.pos;
         if let Some(config) = &self.combat.settings.player_water {
             self.wake
                 .travel(config, self.combat.water, self.last, self.pos, DT);
         }
-        self.velocity = v;
+
         if self.pos.2 < -100. || !self.pos.dot(self.pos).is_finite() {
             self.reset();
         }

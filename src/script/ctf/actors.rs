@@ -2,6 +2,7 @@
 use super::*;
 #[derive(Clone)]
 pub(super) struct Peer {
+    pub human: bool,
     pub repair: crate::movement::repair::Session,
     pub purchased: bool,
     pub switched: bool,
@@ -196,6 +197,7 @@ impl Rules {
         for (i, actor) in roster().enumerate().skip(h.actors.len()) {
             let id = PEER + i as u32;
             h.actors.push(Peer {
+                human: c.range.human.is_some(),
                 repair: Default::default(),
                 purchased: false,
                 switched: false,
@@ -217,7 +219,12 @@ impl Rules {
             f.put(id, "player", Object(BODY + i as u32));
             f.put(BODY + i as u32, "client", Object(id));
             f.put(id, "team", Num(actor.team as f32));
-            let name = Text(format!("Practice {}", i + 1));
+            let name = Text(
+                c.range
+                    .human
+                    .clone()
+                    .unwrap_or_else(|| format!("Practice {}", i + 1)),
+            );
             f.put(id, "name", name.clone());
             f.put(id, "nameBase", name);
             for p in [&self.reset, &self.join] {
@@ -239,8 +246,10 @@ impl Rules {
                 self.clear_inventory
                     .run(h, f, std::slice::from_ref(&body))?;
                 self.spawn.run(h, f, &[Object(GAME), body])?;
-                self.respawn
-                    .run(h, f, &[Object(GAME), Object(PEER + i as u32)])?;
+                if !h.actors[i].human {
+                    self.respawn
+                        .run(h, f, &[Object(GAME), Object(PEER + i as u32)])?;
+                }
                 h.actors[i].spawned = true;
                 h.actors[i].purchased = true;
             }
@@ -314,6 +323,7 @@ pub(super) fn check_selection(
     for i in 0..4 {
         let team = 1 + i % 2;
         h.actors.push(Peer {
+            human: false,
             repair: Default::default(),
             purchased: false,
             switched: false,

@@ -354,6 +354,36 @@ impl Live {
     pub fn panel(&self) -> Option<([u32; 4], &[u8])> {
         (!self.hud.state_empty()).then_some((self.hud.rect, &self.hud.pixels))
     }
+    pub(crate) fn human_spawn(&mut self, c: &Combat, team: u8) -> Result<(V, f32), String> {
+        self.spawns.for_team(c, team)
+    }
+    #[cfg(test)]
+    pub(crate) fn check_human(&mut self, name: &str) {
+        assert_eq!(self.host.actors.len(), 1);
+        assert_eq!(self.fields.get(PEER, "name"), Some(&Text(name.into())));
+        assert_eq!(
+            self.host
+                .call_method(PEER, "isaicontrolled", &[], &mut self.fields)
+                .unwrap(),
+            Num(0.)
+        );
+        assert!(self.host.ai.defaults.is_empty());
+        assert!(self.goal(0).is_none());
+        assert!(self
+            .host
+            .items
+            .weapon(&self.fields, BODY)
+            .unwrap()
+            .is_some());
+    }
+    pub(crate) fn human_caps(&self) -> [u32; 2] {
+        [CLIENT, PEER].map(|id| {
+            self.fields
+                .get(id, "flagCaps")
+                .and_then(|n| n.number().ok())
+                .unwrap_or(0.) as u32
+        })
+    }
     pub(crate) fn practice_spawn(&mut self, c: &Combat, team: u8) -> Result<V, String> {
         self.spawns.for_team(c, team).map(|s| s.0)
     }
@@ -1283,13 +1313,15 @@ impl Live {
                 }
             }
         }
-        let selection = &self.scripts.actors.selection;
-        selection.roles(h, f, c.range.objective_mode())?;
-        selection.sight(h, world, ms, c.concealed());
-        selection.prepare(h, f, c, ms)?;
-        selection.update(h, f, ms)?;
-        if c.range.objectives() {
-            selection.engagement.update(h, f, c, ms)?;
+        if c.range.human.is_none() {
+            let selection = &self.scripts.actors.selection;
+            selection.roles(h, f, c.range.objective_mode())?;
+            selection.sight(h, world, ms, c.concealed());
+            selection.prepare(h, f, c, ms)?;
+            selection.update(h, f, ms)?;
+            if c.range.objectives() {
+                selection.engagement.update(h, f, c, ms)?;
+            }
         }
         for dish in &mut self.dishes {
             if dish.playing {

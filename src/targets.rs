@@ -496,6 +496,7 @@ pub(crate) enum Objectives {
 pub(crate) struct Range {
     pub side: crate::movement::CtfTeam,
     targets: Vec<Target>,
+    pub human: Option<String>,
     last: Option<(usize, f32)>,
     mode: u32,
     pub armed: bool,
@@ -609,6 +610,30 @@ impl Range {
         }
         // DTS characters look along local +Y. Turn toward the placement eye.
         let yaw = aim.0.atan2(-aim.1);
+        self.insert(*profile, armour, center, yaw, team);
+        true
+    }
+    pub(crate) fn join_human(
+        &mut self,
+        name: String,
+        profile: Profile,
+        feet: V,
+        yaw: f32,
+        team: u8,
+    ) {
+        debug_assert!(self.targets.is_empty());
+        self.human = Some(name);
+        self.insert(profile, 0, feet + UP * (profile.size.2 * 0.5), -yaw, team);
+    }
+    pub(crate) fn human_pose(&mut self, feet: V, velocity: V, yaw: f32, jetting: bool) {
+        let t = &mut self.targets[0];
+        t.center = feet + UP * t.half.2;
+        t.velocity = velocity;
+        t.facing = [yaw.cos(), -yaw.sin()];
+        t.jetting = jetting;
+    }
+    fn insert(&mut self, profile: Profile, armour: usize, center: V, yaw: f32, team: u8) {
+        let half = profile.size * 0.5;
         self.targets.push(Target {
             bought: None,
             pack: None,
@@ -646,7 +671,6 @@ impl Range {
             fire_flash: None,
         });
         self.last = None;
-        true
     }
     pub fn reset(&mut self) {
         self.disarmed.fill(false);
@@ -817,6 +841,9 @@ impl Range {
         }
     }
     pub fn tick(&mut self, world: &World, dt: f32) {
+        if self.human.is_some() {
+            return;
+        }
         let speed = [0., 2.5, 7.][self.mode.min(2) as usize];
         for t in &mut self.targets {
             if self.armed && self.rigs.is_some() && t.turn.is_none() {
