@@ -78,6 +78,18 @@ impl Tracking {
     }
 }
 impl Combat {
+    pub(crate) fn warnings_for(&self, target: Target) -> (bool, bool) {
+        let lock = Some(Lock::Object(target));
+        (
+            self.tracking.locked == lock,
+            self.shots
+                .iter()
+                .zip(self.tracking.guidance.iter())
+                .any(|(shot, guidance)| {
+                    shot.is_some_and(|s| s.weapon == Weapon::Missile) && *guidance == lock
+                }),
+        )
+    }
     pub(super) fn track_missiles(&mut self, world: &World, eye: V, aim: V, dt: f32) {
         let Some(r) = self.settings.seeker.as_deref() else {
             return;
@@ -428,6 +440,7 @@ mod tests {
         run(&mut c, &w, FORWARD, false, 20);
         assert_eq!(c.tracking.locked, Some(Lock::Object(Target::Armour(0))));
         assert_eq!(c.tracking.audio.mask, 2);
+        assert_eq!(c.warnings_for(Target::Armour(0)), (true, false));
         run(&mut c, &w, UP, false, 1);
         assert_eq!(c.tracking.locked, None);
         assert_eq!(c.tracking.audio.mask, 0);
@@ -465,9 +478,11 @@ mod tests {
             diverted.tracking.guidance[0],
             Some(Lock::Object(Target::Armour(0)))
         );
+        assert!(diverted.warnings_for(Target::Armour(0)).1);
         diverted.throw_target_flare().unwrap();
         diverted.range.cycle_motion();
         run(&mut diverted, &w, UP, false, 100);
+        assert_eq!(diverted.warnings_for(Target::Armour(0)), (false, false));
         assert_eq!(
             diverted.tracking.guidance[0],
             Some(Lock::Flare {

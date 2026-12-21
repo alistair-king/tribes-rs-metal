@@ -54,6 +54,7 @@ struct PlayerFrame {
     flight_voices: [u32; 5],
     flight_mix: [[f32; 2]; 5],
     whiteout: f32,
+    damage_flash: f32,
     flash_voice: u32,
     flash_audio: [f32; 2],
     hand_count: u32,
@@ -412,6 +413,7 @@ unsafe extern "C" fn move_player(
     out.state_sound = sim.state_sound();
     (out.elf_sound, out.elf_energy) = sim.elf_target();
     let (jets, searching, locked) = sim.missile_status();
+    out.damage_flash = sim.damage_flash();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
     out.objectives = sim.objectives();

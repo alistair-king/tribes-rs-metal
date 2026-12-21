@@ -382,6 +382,9 @@ impl Combat {
         }
         if let Some(cfg) = &self.settings.grenade {
             // Provisional native decay interval, shared with energy updates.
+            self.damage_flash = (self.damage_flash
+                - cfg.damage_flash_decrement * dt / crate::movement::ENERGY_INTERVAL)
+                .max(0.);
             let fade = cfg.whiteout_decrement * dt / crate::movement::ENERGY_INTERVAL;
             self.grenades.whiteout = (self.grenades.whiteout - fade).max(0.);
             for n in &mut self.range.whiteout {
@@ -919,10 +922,12 @@ pub(crate) fn check_flash(s: crate::settings::Settings, cap: f32) {
     assert_eq!(c.grenades.whiteout, 0.);
     c.flash_blast(&w, eye, aim, eye + aim * 60., &cfg).unwrap();
     assert!((c.grenades.whiteout - 0.5).abs() < 0.001);
+    c.damage_flash = 0.5;
     let before = c.grenades.whiteout;
     for _ in 0..4 {
         c.step_grenades(&w, eye, &mut v, aim, 0.008, 8);
     }
+    assert!((0.5 - c.damage_flash - cfg.damage_flash_decrement).abs() < 0.00001);
     assert!((before - c.grenades.whiteout - cfg.whiteout_decrement).abs() < 0.00001);
     assert_eq!(c.grenades.flash_report, Some(point));
     assert!(c.settings.sounds[cfg.flash_voice as usize - 1]

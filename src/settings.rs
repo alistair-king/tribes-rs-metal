@@ -232,6 +232,7 @@ pub(crate) struct HandGrenade {
     pub check_camera: crate::script::runtime::Program,
     pub max_whiteout: f32,
     pub whiteout_decrement: f32,
+    pub damage_flash_decrement: f32,
     pub flash_voice: u32,
     pub detonate_flash: crate::script::runtime::Program,
     pub bursts: [Burst; 7],
@@ -341,6 +342,10 @@ impl HandGrenade {
             Some(Value::Number(v)) if *v > 0. && *v <= 1. => *v as f32,
             _ => return Err("invalid $SB::WODec".into()),
         };
+        let damage_flash_decrement = match defs.globals.get("$sb::dfdec") {
+            Some(Value::Number(v)) if *v > 0. && *v <= 1. => *v as f32,
+            _ => return Err("invalid $SB::DFDec".into()),
+        };
         let flash_voice = sounds.len() as u32;
         let mine = data("Mine")?;
         let mine_scripts = MineScripts::read(defs, &mine, sounds)?;
@@ -435,6 +440,7 @@ impl HandGrenade {
             flash: rules("FlashGrenade", &flash)?,
             max_whiteout: flash.positive("maxWhiteout")?,
             whiteout_decrement,
+            damage_flash_decrement,
             flash_voice,
             camera: rules("CameraGrenade", &camera)?,
             mine: rules("Mine", &mine)?,

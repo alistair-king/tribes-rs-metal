@@ -409,7 +409,7 @@ pub(crate) struct Combat {
     sensor_origin: Option<V>,
     shield: Option<crate::settings::shield::Session>,
     pub shield_flash: f32,
-    damage_flash: f32,
+    pub(crate) damage_flash: f32,
     pub active_repair: bool,
     pub queued_repair: bool,
     pub worn_pack: Option<crate::settings::Pack>,

@@ -120,6 +120,20 @@ impl HumanMatch {
         }
         Ok(())
     }
+    pub fn effects(&self, player: usize) -> Option<crate::network::PlayerEffects> {
+        let (actor, opponent) = match player {
+            0 => (&self.scene.combat, &self.other),
+            1 => (&self.other, &self.scene.combat),
+            _ => return None,
+        };
+        let (lock_warning, home_warning) = opponent.warnings_for(crate::fire::Target::Armour(0));
+        Some(crate::network::PlayerEffects {
+            damage_flash: actor.damage_flash,
+            whiteout: actor.grenades.whiteout,
+            lock_warning,
+            home_warning,
+        })
+    }
     pub fn objectives(&self, player: usize) -> Option<[crate::script::ctf::Objective; 4]> {
         let c = match player {
             0 => &self.scene.combat,
@@ -316,8 +330,9 @@ fn shared_human_match() {
                 game.advance(moves).unwrap();
                 for i in 0..2 {
                     let mut ack = [0; 5];
-                    receivers[i].write_ack(&mut ack, i).unwrap();
-                    queues[i].read_ack(&ack, i).unwrap();
+                    let effects = game.effects(i).unwrap();
+                    let end = receivers[i].write_effects(&mut ack, i, effects).unwrap();
+                    assert_eq!(queues[i].read_effects(&ack, i), Some((effects, end)));
                 }
             }
             assert!(game.bodies[1].jetting && !game.bodies[0].jetting);
@@ -381,12 +396,22 @@ fn shared_human_match() {
             }
             .quantize()
             .unwrap();
+            let mut hit_flash = false;
             for _ in 0..300 {
                 game.advance(fire).unwrap();
+                if game.health()[victim] > 0. && game.effects(victim).unwrap().damage_flash > 0. {
+                    let mut frame = [0; 8];
+                    receivers[victim]
+                        .write_effects(&mut frame, 0, game.effects(victim).unwrap())
+                        .unwrap();
+                    let (received, _) = queues[victim].read_effects(&frame, 0).unwrap();
+                    hit_flash |= received.damage_flash > 0.;
+                }
                 if game.health()[victim] <= 0. {
                     break;
                 }
             }
+            assert!(hit_flash, "{map} {side:?}");
             assert_eq!(game.health()[victim], 0., "{map} {side:?}");
             assert_eq!(game.kills()[shooter], 1, "{map} {side:?}");
             let dead = game.positions()[victim];

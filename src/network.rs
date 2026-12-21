@@ -1,7 +1,9 @@
 //! Base game move sections. See docs/move-evidence.md for the scope of
 //! the recovered format. No transport, simulation clock or input device here.
 use std::collections::VecDeque;
+mod effects;
 mod game;
+pub use effects::PlayerEffects;
 pub use game::{ClientFields, Inbox};
 const MAX_PENDING: usize = 46;
 

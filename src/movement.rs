@@ -987,6 +987,9 @@ impl Simulation {
             ],
         )
     }
+    pub fn damage_flash(&self) -> f32 {
+        self.combat.damage_flash.clamp(0., 0.76)
+    }
     pub fn whiteout_frame(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> (f32, u32, [f32; 2]) {
         let c = &mut self.combat;
         let strength = c.grenades.whiteout.min(1.);

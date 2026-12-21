@@ -56,7 +56,7 @@ typedef struct {
     float deployment[120][8];
     unsigned vehicleVoices[4]; float vehicleMix[4][2];
     unsigned flightVoices[5]; float flightMix[5][2];
-    float whiteout; unsigned flashVoice; float flashGain, flashPan;
+    float whiteout, damageFlash; unsigned flashVoice; float flashGain, flashPan;
     unsigned handCount; float handItems[32][8];
     unsigned concussionCount; float concussionWaves[32][4];
     unsigned turretCount; float turretWaves[32][4];
@@ -473,7 +473,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         }
         self.needsDisplay=YES;
     }
-    if (memcmp(s.objectives,status.objectives,sizeof(s.objectives)) || s.remote!=status.remote || s.whiteout!=status.whiteout || s.charges!=status.charges ||
+    if (memcmp(s.objectives,status.objectives,sizeof(s.objectives)) || s.remote!=status.remote || s.damageFlash!=status.damageFlash || s.whiteout!=status.whiteout || s.charges!=status.charges ||
         memcmp(&s.inventoryPanel,&status.inventoryPanel,sizeof(WeaponPanel)) ||
         memcmp(&s.backpackPanel,&status.backpackPanel,sizeof(BackpackPanel)) ||
         memcmp(&s.weaponPanel,&status.weaponPanel,sizeof(WeaponPanel)) ||
@@ -623,6 +623,10 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     }
     if (status.whiteout>0 && status.health>0) {
         [[NSColor colorWithWhite:1 alpha:status.whiteout] setFill];
+        NSRectFillUsingOperation(rect,NSCompositingOperationSourceOver);
+    }
+    if (status.damageFlash>0 && status.health>0) {
+        [[NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:status.damageFlash] setFill];
         NSRectFillUsingOperation(rect,NSCompositingOperationSourceOver);
     }
 }

@@ -2344,3 +2344,11 @@ Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, 
 Both headless players can use serverCmdThrowFlag. The second player's getEyeVector uses their simulated view. The mission scripts still determine velocity, collision timeout, return timing and scoring. HumanMatch exposes per-side objective markers. In installer tests on both sides of three maps a carrier dies, the other player touches and returns the dropped flag, both players steal simultaneously and then throw in opposite directions. The test uses controlled positioning to isolate contact and motion. No second desktop connection yet.
 
 Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, release build and diff checks passed. Next verify server player effects alongside processed input.
+
+## Base server feedback and damage flashes
+
+See M9–M11 in docs/move-evidence.md. Added the optional level and warning groups after the server move acknowledgement, stopping before targeting. Decoding an incomplete group leaves the send queue intact. Tests cover non-byte-aligned streams, all presence combinations, an explicit byte vector and short buffers. HumanMatch exposes per-player effects. Both victims received scripted damage feedback in the three-map installer test. The missile test covers lock, guidance and diversion. Counter semantics for mounted objects and live server interoperability remain open.
+
+The desktop HUD displays the original red damage overlay with the native cap. Damage flash used to accumulate without being shown. Fade now uses server.cs DFDec on the same provisional time basis as whiteout. An offscreen Cocoa probe found 80,000 red pixels with half-strength damage on a 400 by 200 surface and none after clearing. Desktop appearance still needs comparison.
+
+Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. Next wire warning changes to the original client audio scripts.
