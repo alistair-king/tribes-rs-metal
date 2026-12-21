@@ -22,15 +22,15 @@ const CLEANUP: u32 = 6;
 const WALL: u32 = 7;
 const PACK: u32 = 8;
 const WEAPON: u32 = 9;
-const PROJECTILE: u32 = 256;
+const PROJECTILE: u32 = FIXTURE_END + 1;
 // Object IDs refer to the same slots across validation and repair calls.
 const GENERATOR: u32 = 16;
 const GENERATOR_END: u32 = GENERATOR + u8::BITS - 1;
 const SENSORS_PER_KIND: u32 = 32;
 const SENSOR_END: u32 = SENSOR + 2 * SENSORS_PER_KIND - 1;
 const PRACTICE_END: u32 = PRACTICE + crate::targets::LIMIT as u32 - 1;
-const FIXTURE: u32 = 96;
-const FIXTURE_END: u32 = PRACTICE - 1;
+const FIXTURE: u32 = 256;
+const FIXTURE_END: u32 = FIXTURE + u16::MAX as u32;
 const SENSOR: u32 = 32;
 const PRACTICE: u32 = 128;
 const TARGET_CLIENT: u32 = 160;
@@ -334,7 +334,7 @@ impl Native for Host<'_> {
                 return Ok(self.cast(as_vector(from)?, as_vector(to)?, *mask as u32))
             }
             (Some(id @ FIXTURE..=FIXTURE_END), "gettype", [])
-                if self.combat.fixtures[(id - FIXTURE) as usize].sensor =>
+                if !self.combat.fixtures[(id - FIXTURE) as usize].turret() =>
             {
                 return Ok(Num(STATIC as f32))
             }
@@ -346,9 +346,15 @@ impl Native for Host<'_> {
                     .ok_or("invalid repair object".into())
             }
             (Some(id @ FIXTURE..=FIXTURE_END), "getgamename" | "getclassname", []) => {
-                if self.combat.fixtures[(id - FIXTURE) as usize].sensor {
+                if !self.combat.fixtures[(id - FIXTURE) as usize].turret() {
                     return Ok(Text(
-                        if name == "getgamename" {
+                        if name == "getgamename"
+                            && self.combat.fixtures[(id - FIXTURE) as usize]
+                                .station()
+                                .is_some()
+                        {
+                            "Station"
+                        } else if name == "getgamename" {
                             "Sensor"
                         } else {
                             "StaticShape"
@@ -683,7 +689,9 @@ impl Simulation {
                 )
             }
             FIXTURE..=FIXTURE_END => (
-                if c.fixtures[(id - FIXTURE) as usize].sensor {
+                if c.fixtures[(id - FIXTURE) as usize].station().is_some() {
+                    13
+                } else if c.fixtures[(id - FIXTURE) as usize].sensor() {
                     10
                 } else {
                     12
@@ -1162,7 +1170,7 @@ fn ctf_pulse_repair() {
         .combat
         .fixtures
         .iter()
-        .position(|s| s.sensor && s.team == 1)
+        .position(|s| s.sensor() && s.team == 1)
         .unwrap();
     let center = sim.combat.fixtures[i].center;
     for _ in 0..100 {
@@ -1200,4 +1208,117 @@ fn ctf_pulse_repair() {
     assert!(!sim.combat.callback_error);
     assert_eq!(sim.combat.fixtures[i].state.damage, 0.);
     assert_eq!(sim.ctf.as_ref().unwrap().local_stat("sensorRepairs"), 1.);
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn ctf_station_damage() {
+    let (inv, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let t = inv.terrain("archipelago").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_stations(&mut mesh, &t, &settings).unwrap();
+    let mut sim = Simulation::new(&t, &mesh, settings);
+    assert_eq!(
+        sim.combat
+            .fixtures
+            .iter()
+            .filter(|f| f.station().is_some())
+            .count(),
+        12
+    );
+    for team in [1, 2] {
+        let i = sim
+            .combat
+            .fixtures
+            .iter()
+            .position(|f| f.team == team && f.station().is_some())
+            .unwrap();
+        let body = &sim.combat.fixtures[i];
+        let pad = body.station().unwrap();
+        let pos = body.position;
+        let [x, y, z] = pos;
+        let eye = V(x, y, z + 2.);
+        let contact = sim
+            .combat
+            .sweep(&sim.world, eye, UP * (-4.), None, None)
+            .unwrap();
+        assert_eq!(contact.fixture, Some(i));
+        if team == 1 {
+            assert!(sim.place([x, y - 3., z + 1.8]));
+            for _ in 0..60 {
+                sim.advance(
+                    0.008,
+                    super::Input {
+                        forward: 1.,
+                        ..Default::default()
+                    },
+                );
+                if sim.station_status().1 {
+                    break;
+                }
+            }
+            assert!(sim.station_status().1);
+        }
+        assert!(sim.stations.station_sound(pos).is_some());
+        let hit = crate::combat::Hit {
+            point: contact.point,
+            owner: (team == 1).then_some(0),
+            slot: crate::combat::Weapon::Disc as usize,
+            amount: 0.05,
+            momentum: V::default(),
+        };
+        for _ in 0..100 {
+            sim.combat.hit_fixture(i, hit);
+            if !sim.combat.fixtures[i].enabled() {
+                break;
+            }
+        }
+        assert!(sim.combat.fixtures[i].intact() && !sim.combat.fixtures[i].enabled());
+        sim.stations.sync_power(&sim.combat).unwrap();
+        sim.ctf_tick();
+        assert_eq!(sim.station_lights()[0], 0xfff ^ (1 << pad));
+        assert!(sim.stations.station_sound(pos).is_none());
+        let mut wrecks = [0u32];
+        sim.station_wrecks(&mut wrecks);
+        assert_eq!(wrecks[0], 0);
+        if team == 1 {
+            sim.advance(0.008, Default::default());
+            assert!(!sim.station_status().1);
+        }
+        if team == 2 {
+            sim.combat.hit_fixture(
+                i,
+                crate::combat::Hit {
+                    amount: 100.,
+                    ..hit
+                },
+            );
+            sim.ctf_tick();
+            assert!(!sim.combat.fixtures[i].intact() && !sim.combat.callback_error);
+            assert_eq!(sim.ctf.as_ref().unwrap().local_stat("iStationDestroys"), 1.);
+            sim.station_wrecks(&mut wrecks);
+            assert_eq!(wrecks[0], 1 << pad);
+            continue;
+        }
+        sim.pos = eye - UP * sim.combat.eye_height();
+        sim.combat.worn_pack = Some(crate::settings::Pack::Repair);
+        sim.equip_repair();
+        let aim = UP * (-1.);
+        for _ in 0..35 {
+            sim.repair_step(false, aim);
+        }
+        for _ in 0..1600 {
+            sim.combat.energy = sim.combat.settings.tuning.armour.capacity;
+            sim.repair_step(true, aim);
+            if sim.ctf.as_ref().unwrap().local_stat("stationRepairs") > 0. {
+                break;
+            }
+        }
+        assert_eq!(sim.combat.fixtures[i].state.damage, 0.);
+        assert_eq!(sim.ctf.as_ref().unwrap().local_stat("stationRepairs"), 1.);
+        sim.stations.sync_power(&sim.combat).unwrap();
+        assert!(sim.stations.station_sound(pos).is_some());
+        assert_eq!(sim.station_lights()[0], 0xfff);
+    }
 }

@@ -80,7 +80,7 @@ struct PlayerFrame {
     station_status: u32,
     station_activated: u32,
     station_light_words: u32,
-    station_lights: [u32; 256],
+    station_lights: [u32; 512],
     alarm_words: u32,
     interior_alarms: [u32; 256],
     generator_damage_frames: u32,
@@ -366,6 +366,7 @@ unsafe extern "C" fn move_player(
     let lights = sim.station_lights();
     out.station_light_words = lights.len() as u32;
     out.station_lights[..lights.len()].copy_from_slice(lights);
+    sim.station_wrecks(&mut out.station_lights[lights.len()..2 * lights.len()]);
     let alarms = sim.interior_alarms();
     out.alarm_words = alarms.len() as u32;
     out.interior_alarms[..alarms.len()].copy_from_slice(alarms);

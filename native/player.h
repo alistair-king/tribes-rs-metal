@@ -67,7 +67,7 @@ typedef struct {
     size_t stationCount;
     uint32_t activeRepair, queuedRepair, activeLoadout, queuedLoadout;
     uint32_t stationStatus, stationActivated;
-    uint32_t stationLightWords, stationLights[256];
+    uint32_t stationLightWords, stationLights[512];
     uint32_t alarmWords, interiorAlarms[256];
     uint32_t generatorDamageFrames;
     float generatorHum[8][2];

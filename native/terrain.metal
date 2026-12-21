@@ -155,6 +155,10 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
     }
     if (layers == 0 && material.z == 0 && material.w < 0) {
         uint tag = uint(-material.w);
+        uint stationIndex = (tag >> 11) - 1u;
+        uint bank = stationIndex >> 5;
+        bool destroyed = bank < blink.z && (stationPower[blink.z + bank] & (1u << (stationIndex & 31u))) != 0;
+        bool hulk = (tag & 1u) != 0;
         uint group = (tag >> 8) & 7u;
         uint joint = group & 3u;
         if ((tag >> 11) == uint(station[0].w)) {
@@ -168,7 +172,6 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
             }
         }
         if (group & 4u) {
-            uint stationIndex = (tag >> 11) - 1u;
             uint outage = power.x & 255u;
             uint bit = blink.z ? stationIndex : outage;
             uint word = blink.z ? (stationIndex >> 5) : stationIndex * 8u + (outage >> 5);
@@ -177,6 +180,7 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
             point.w = float(blink.x);
             illumination = float3((flags & (1u << (bit & 31u))) != 0 ? 1.0 : 0.0);
         }
+        if (hulk != destroyed) d=float3(0);
     }
     if (layers == 0 && material.z != 0) {
         uint bit = uint(abs(material.z));

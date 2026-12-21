@@ -1,12 +1,18 @@
-//! Fixed turrets and pulse sensors. Keep the damage state and image capacitor together.
+//! Fixed turrets, pulse sensors and inventory stations. Keep the damage state and image capacitor together.
 use super::{Combat, Hit, UP, V};
 use crate::settings::{
     static_damage::{Change, Condition, State},
     turret::Base,
 };
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    Turret,
+    Sensor,
+    Station(usize),
+}
 pub(crate) struct Fixture {
-    pub sensor: bool,
+    pub kind: Kind,
     pub capacity: f32,
     pub position: [f32; 3],
     pub id: u32,
@@ -20,6 +26,19 @@ pub(crate) struct Fixture {
     base: Base,
 }
 impl Fixture {
+    pub fn sensor(&self) -> bool {
+        self.kind == Kind::Sensor
+    }
+    pub fn station(&self) -> Option<usize> {
+        if let Kind::Station(i) = self.kind {
+            Some(i)
+        } else {
+            None
+        }
+    }
+    pub fn turret(&self) -> bool {
+        self.kind == Kind::Turret
+    }
     pub fn new(id: u32, team: u32, shape: &crate::Shape, base: Base, energy: f32) -> Self {
         let rotate = |V(a, b, c)| {
             let [x, y, z] = crate::shape::rotate(shape.rotation, [a, b, c]);
@@ -34,7 +53,7 @@ impl Fixture {
             )
         };
         Self {
-            sensor: false,
+            kind: Kind::Turret,
             capacity: energy,
             position: shape.position,
             id,
@@ -144,7 +163,7 @@ fn fixed_turret() {
         let world = crate::collision::World::empty();
         for i in 0..c.fixtures.len() {
             let t = &c.fixtures[i];
-            let sensor = t.sensor;
+            let sensor = t.sensor();
             let at = t.center;
             let start = at + t.axes[0] * (t.half.0 + 4.);
             let hit = c.sweep(&world, start, at - start, None, None).unwrap();

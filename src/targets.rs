@@ -949,11 +949,11 @@ impl Range {
     ) -> Option<Contact> {
         let mut hit =
             world
-                .cast_masked(origin, delta, 0, mask)
-                .map(|(point, normal, generator)| Contact {
+                .cast_combat(origin, delta, mask)
+                .map(|(point, normal, generator, fixture)| Contact {
                     vehicle: None,
                     sensor: None,
-                    fixture: None,
+                    fixture,
                     camera: None,
                     item: None,
                     generator,

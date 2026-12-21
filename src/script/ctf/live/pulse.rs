@@ -195,13 +195,13 @@ fn pulse_damage() {
         let i = c
             .fixtures
             .iter()
-            .position(|t| t.sensor && t.team == 2)
+            .position(|t| t.sensor() && t.team == 2)
             .unwrap();
         let pos = c.fixtures[i].position;
         let other = c
             .fixtures
             .iter()
-            .find(|t| t.sensor && t.position != pos)
+            .find(|t| t.sensor() && t.position != pos)
             .unwrap()
             .position;
         assert!(grid.sensor_ambient(pos) && grid.sensor_ambient(other));
@@ -223,7 +223,7 @@ fn pulse_damage() {
         grid.sync_power(&c).unwrap();
         live.fire_turrets(&mut c, &world, 0.008).unwrap();
         assert!(!grid.sensor_ambient(pos) && grid.sensor_ambient(other));
-        grid.charge_sensors(&mut c, 0.032);
+        grid.charge_fixtures(&mut c, 0.032);
         assert_eq!(c.fixtures[i].state.energy, 0.);
         assert!(grid.sensor_sound(pos).is_none() && grid.sensor_profile(pos).is_none());
         c.hit_fixture(
@@ -239,10 +239,10 @@ fn pulse_damage() {
         assert_eq!(c.fixtures[i].repair(10.), Some(1.));
         grid.sync_power(&c).unwrap();
         assert!(grid.sensor_ambient(pos) && grid.sensor_ambient(other));
-        grid.charge_sensors(&mut c, 0.032);
+        grid.charge_fixtures(&mut c, 0.032);
         let energy = c.fixtures[i].state.energy;
         assert!(energy > 0. && energy < c.fixtures[i].capacity);
-        grid.charge_sensors(&mut c, 100.);
+        grid.charge_fixtures(&mut c, 100.);
         assert_eq!(c.fixtures[i].state.energy, c.fixtures[i].capacity);
         assert!(grid.sensor_sound(pos).is_some() && grid.sensor_profile(pos).is_some());
     }

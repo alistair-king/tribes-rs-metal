@@ -55,6 +55,7 @@ const WIDTH: usize = 256;
 
 #[derive(Clone, Copy)]
 enum Body {
+    Station(u16),
     Geometry,
     Static,
     MovementOnly,
@@ -126,6 +127,7 @@ pub(crate) fn type_mask(name: &str) -> Option<u32> {
 }
 
 pub(crate) struct World {
+    pub pad_fixtures: Vec<Option<usize>>,
     pad: f32,
     pub(crate) role_size: Option<V>,
     pub destroyed: u8,
@@ -232,7 +234,9 @@ impl World {
                 c,
                 structures.get(layer).copied().unwrap_or(Surface::Metal),
                 tag,
-                if tri[0][11] == 0. {
+                if tri[0][11] == 0. && tri[0][6] == 0. && tri[0][7] <= -2048. {
+                    Body::Station((((-tri[0][7] as usize) >> 11) - 1) as u16)
+                } else if tri[0][11] == 0. {
                     Body::Static
                 } else {
                     Body::Geometry
@@ -253,6 +257,7 @@ impl World {
             destroyed: 0,
             generators: Vec::new(),
             terrain_faces: 0,
+            pad_fixtures: vec![],
             object_starts: Default::default(),
             repeat: None,
             faces: Vec::new(),
@@ -367,6 +372,19 @@ impl World {
         self.cast_face(origin, delta, ignore, mask)
             .map(|(p, n, g, _)| (p, n, g))
     }
+    pub(crate) fn cast_combat(
+        &self,
+        origin: V,
+        delta: V,
+        mask: u32,
+    ) -> Option<(V, V, u8, Option<usize>)> {
+        let (p, n, g, i) = self.cast_face(origin, delta, 0, mask)?;
+        let fixture = match self.faces[i as usize].body {
+            Body::Station(pad) => self.pad_fixtures.get(pad as usize).copied().flatten(),
+            _ => None,
+        };
+        Some((p, n, g, fixture))
+    }
     pub(crate) fn cast_object(&self, origin: V, delta: V) -> Option<(V, V, Option<u32>)> {
         let (p, n, _, i) = self.cast_face(origin, delta, 0, u32::MAX)?;
         let id = self
@@ -398,7 +416,7 @@ impl World {
                             continue;
                         }
                         if mask != u32::MAX {
-                            let kind = if matches!(face.body, Body::Static) {
+                            let kind = if matches!(face.body, Body::Static | Body::Station(_)) {
                                 STATIC
                             } else if (index as usize) < self.terrain_faces {
                                 TERRAIN

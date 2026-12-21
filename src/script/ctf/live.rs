@@ -7,6 +7,7 @@ use crate::{
 pub(crate) use pulse::Contact as PulseContact;
 struct Scripts {
     sensors: Vec<pulse::Pulse>,
+    station_capacity: f32,
     station_hum: (String, crate::settings::StateSound),
     select_turret: Program,
     destroy_fixture: BTreeMap<u32, Program>,
@@ -187,6 +188,10 @@ impl Live {
         let station_hum = pulse::hum(inv, &defs, "StationInventory")?;
         let scripts = Arc::new(Scripts {
             station_hum,
+            station_capacity: match defs.survey.field("StationInventory", "maxEnergy")? {
+                super::super::Value::Number(n) => *n as f32,
+                _ => return Err("missing inventory station maxEnergy".into()),
+            },
             sensors,
             select_turret: link("TurretData::selectTarget")?,
             repair: crate::settings::Repair::read(&defs)?,
@@ -217,6 +222,8 @@ impl Live {
                         .values()
                         .map(|(data, block)| (*data, block)),
                 )
+                .map(|(data, block)| (data, block.as_str()))
+                .chain([(INVENTORY, "StationInventory")])
                 .map(|(data, block)| {
                     Ok((
                         data,
@@ -696,6 +703,35 @@ impl Live {
             }
         }
     }
+    pub(crate) fn install_stations(
+        &self,
+        c: &mut Combat,
+        world: &mut crate::collision::World,
+        stations: &[crate::Shape],
+    ) {
+        world.pad_fixtures = vec![None; stations.len()];
+        for &id in self.host.stations.keys() {
+            let shape = &self.host.models[&id];
+            let Some(pad) = stations.iter().position(|s| s.position == shape.position) else {
+                continue;
+            };
+            let team = self
+                .fields
+                .get(id, "team")
+                .and_then(|v| v.number().ok())
+                .unwrap_or_default() as u32;
+            let mut body = crate::combat::turrets::Fixture::new(
+                id,
+                team,
+                shape,
+                c.settings.fixture_hulls["stationinventory"].clone(),
+                self.scripts.station_capacity,
+            );
+            body.kind = crate::combat::turrets::Kind::Station(pad);
+            world.pad_fixtures[pad] = Some(c.fixtures.len());
+            c.fixtures.push(body);
+        }
+    }
     pub(crate) fn install_turrets(&self, c: &mut Combat) {
         c.settings.repair = Some(self.scripts.repair.clone());
         c.fixtures = self
@@ -712,7 +748,7 @@ impl Live {
             let hull = c.settings.fixture_hulls[&block.to_ascii_lowercase()].clone();
             let mut body =
                 crate::combat::turrets::Fixture::new(s.id, s.team, &s.shape, hull, s.capacity);
-            body.sensor = true;
+            body.kind = crate::combat::turrets::Kind::Sensor;
             c.fixtures.push(body);
         }
     }
@@ -741,7 +777,9 @@ impl Live {
             dish.destroyed = c.fixtures.iter().any(|t| t.id == s.id && !t.intact());
         }
         for t in &mut c.fixtures {
-            let data = if t.sensor {
+            let data = if t.station().is_some() {
+                INVENTORY
+            } else if t.sensor() {
                 self.host.sensor_data[&t.id].0
             } else {
                 self.host.turrets[&t.id].data
@@ -1240,7 +1278,7 @@ fn turret_credit() {
     let j = c
         .fixtures
         .iter()
-        .rposition(|t| !t.sensor && t.team == 2)
+        .rposition(|t| !t.sensor() && t.team == 2)
         .unwrap();
     assert_ne!(i, j);
     c.hit_fixture(j, finish);

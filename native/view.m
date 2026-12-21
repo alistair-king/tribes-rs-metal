@@ -824,7 +824,9 @@ typedef struct {
             detail=[NSString stringWithFormat:@"%@ %@    Integrity %.0f%%",sensor,condition,100*state.sensorStatus[1]];
         }
         if (state.weapon==4 && (state.repairTarget || !state.sensorStatus[0])) {
-            detail = state.repairTarget==12 ?
+            detail = state.repairTarget==13 ?
+                [NSString stringWithFormat:@"Repairing inventory station    %.0f%%    %.1f m",100*state.repairFraction,state.repairDistance] :
+                state.repairTarget==12 ?
                 [NSString stringWithFormat:@"Repairing turret    %.0f%%    %.1f m",100*state.repairFraction,state.repairDistance] :
                 state.repairTarget==11 ?
                 [NSString stringWithFormat:@"Repairing armour    %.0f%%    %.1f m",100*state.repairFraction,state.repairDistance] :
@@ -1170,7 +1172,7 @@ typedef struct {
         }
         [enc setVertexBytes:&blink length:sizeof(blink) atIndex:6];
         if (liveWords)
-            [enc setVertexBytes:player.stationLights length:liveWords*sizeof(uint32_t) atIndex:8];
+            [enc setVertexBytes:player.stationLights length:2*liveWords*sizeof(uint32_t) atIndex:8];
         else
             [enc setVertexBuffer:stationPower ?: buildings offset:0 atIndex:8];
         [enc setVertexBytes:player.interiorAlarms length:MAX(1u,alarmWords)*sizeof(uint32_t) atIndex:9];

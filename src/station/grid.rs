@@ -29,8 +29,8 @@ pub(super) struct Scripts {
     init: Program,
     disable: Program,
     enable: Program,
-    sensor_disable: Program,
-    sensor_enable: Program,
+    device_disable: Program,
+    device_enable: Program,
     powered: Program,
     fields: Fields,
 }
@@ -78,8 +78,8 @@ impl Scripts {
             init: link("SimGroup::powerInit")?,
             disable: link("Generator::onDisabled")?,
             enable: link("Generator::onEnabled")?,
-            sensor_disable: link("StaticShapeData::onDisabled")?,
-            sensor_enable: link("StaticShapeData::onEnabled")?,
+            device_disable: link("StaticShapeData::onDisabled")?,
+            device_enable: link("StaticShapeData::onEnabled")?,
             powered: link("GameBase::isPowered")?,
             fields,
         }))
@@ -215,7 +215,20 @@ impl Grid {
     pub fn lights(&self) -> &[u32] {
         &self.state.lights
     }
-    pub(super) fn charge_sensors(&mut self, combat: &mut crate::combat::Combat, dt: f32) {
+    pub(super) fn charge_fixtures(&mut self, combat: &mut crate::combat::Combat, dt: f32) {
+        for body in &mut combat.fixtures {
+            if let Some(i) = body.station() {
+                let device = &mut self.state.devices[8 + i];
+                if std::mem::take(&mut device.clear_energy) {
+                    body.state.energy = 0.;
+                }
+                if body.enabled() {
+                    body.state.energy = (body.state.energy
+                        + device.recharge * dt / crate::movement::ENERGY_INTERVAL)
+                        .min(body.capacity);
+                }
+            }
+        }
         let start = 8 + self.tree.stations.len();
         for ((pos, _, _), device) in self
             .tree
@@ -226,7 +239,7 @@ impl Grid {
             let Some(body) = combat
                 .fixtures
                 .iter_mut()
-                .find(|t| t.sensor && t.position == *pos)
+                .find(|t| t.sensor() && t.position == *pos)
             else {
                 continue;
             };
@@ -275,8 +288,12 @@ impl Grid {
     pub(super) fn powered(&self, index: usize) -> bool {
         self.state.pads.get(index).is_some_and(|p| p.1)
     }
+    pub(super) fn disabled(&self, index: usize) -> bool {
+        self.state.devices[8 + index].disabled
+    }
     pub fn pad(&self, index: usize) -> (Feed, bool) {
-        self.state.pads[index]
+        let (feed, on) = self.state.pads[index];
+        (feed, on && !self.disabled(index))
     }
     #[cfg(test)]
     pub fn sync(
@@ -295,7 +312,7 @@ impl Grid {
         fixtures: &[crate::combat::turrets::Fixture],
     ) -> Result<Option<service::Session>, String> {
         let first = 8 + self.tree.stations.len();
-        let sensor_changes = self
+        let mut device_changes = self
             .tree
             .sensors
             .iter()
@@ -303,12 +320,20 @@ impl Grid {
             .filter_map(|(i, (pos, _, data))| {
                 let off = fixtures
                     .iter()
-                    .any(|t| t.sensor && t.position == *pos && !t.enabled());
+                    .any(|t| t.sensor() && t.position == *pos && !t.enabled());
                 (self.state.devices[first + i].disabled != off).then_some((first + i, *data, off))
             })
             .collect::<Vec<_>>();
+        for t in fixtures {
+            if let Some(i) = t.station() {
+                let off = !t.enabled();
+                if self.disabled(i) != off {
+                    device_changes.push((8 + i, STATION_DATA, off));
+                }
+            }
+        }
         if self.tree.children.is_empty()
-            || (self.initialized && self.state.disabled == disabled && sensor_changes.is_empty())
+            || (self.initialized && self.state.disabled == disabled && device_changes.is_empty())
         {
             return Ok(None);
         }
@@ -367,12 +392,12 @@ impl Grid {
                 ],
             )?;
         }
-        for (index, data, off) in sensor_changes {
+        for (index, data, off) in device_changes {
             host.devices[index].disabled = off;
             let (callback, prev) = if off {
-                (&code.sensor_disable, "Enabled")
+                (&code.device_disable, "Enabled")
             } else {
-                (&code.sensor_enable, "Disabled")
+                (&code.device_enable, "Disabled")
             };
             callback.run(
                 &mut host,

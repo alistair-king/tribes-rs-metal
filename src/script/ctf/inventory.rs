@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct Pad {
     pub trigger: V,
     pub powered: bool,
+    pub disabled: bool,
 }
 impl Host {
     pub(super) fn sync_stations(
@@ -12,8 +13,14 @@ impl Host {
         config: &crate::station::Config,
     ) {
         for (&id, pad) in &mut self.stations {
-            if let Some((trigger, powered)) = stations.ai_pad(config, self.models[&id].position) {
-                *pad = Pad { trigger, powered };
+            if let Some((trigger, powered, disabled)) =
+                stations.ai_pad(config, self.models[&id].position)
+            {
+                *pad = Pad {
+                    trigger,
+                    powered,
+                    disabled,
+                };
             }
         }
     }

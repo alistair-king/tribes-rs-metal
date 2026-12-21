@@ -174,7 +174,7 @@ impl Stations {
         }
         self.session.sweep.map(|start| self.elapsed - start)
     }
-    pub(crate) fn ai_pad(&self, config: &Config, origin: [f32; 3]) -> Option<(V, bool)> {
+    pub(crate) fn ai_pad(&self, config: &Config, origin: [f32; 3]) -> Option<(V, bool, bool)> {
         let [x, y, z] = origin;
         let (index, pad) = self
             .pads
@@ -183,7 +183,11 @@ impl Stations {
             .find(|(_, p)| p.center == V(x, y, z))?;
         let V(a, b, c) = config.trigger.center();
         let [a, b, c] = crate::shape::rotate(pad.rotation, [a, b, c]);
-        Some((pad.center + V(a, b, c), self.grid.powered(index)))
+        Some((
+            pad.center + V(a, b, c),
+            self.grid.powered(index),
+            self.grid.disabled(index),
+        ))
     }
     pub fn alarms(&self) -> &[u32] {
         self.grid.alarms()
@@ -238,8 +242,8 @@ impl Stations {
     pub fn unmounted(&self) -> bool {
         self.session.running && self.session.mounted.is_none()
     }
-    pub(crate) fn charge_sensors(&mut self, combat: &mut crate::combat::Combat, dt: f32) {
-        self.grid.charge_sensors(combat, dt);
+    pub(crate) fn charge_fixtures(&mut self, combat: &mut crate::combat::Combat, dt: f32) {
+        self.grid.charge_fixtures(combat, dt);
     }
     pub(crate) fn sensor_profile(&self, position: [f32; 3]) -> Option<&str> {
         self.grid.sensor_profile(position)
@@ -388,6 +392,14 @@ impl Stations {
             self.denied = None;
             let mut access = service::Access::offline(self.field_index.is_some());
             access.mobile = self.mobile.map(|(index, _)| index);
+            if let Contact::Base(index, _) = contact {
+                if let Some(t) = combat.fixtures.iter().find(|f| f.station() == Some(index)) {
+                    access.disabled = !t.enabled();
+                    if combat.range.objectives() {
+                        access.team = t.team as u8;
+                    }
+                }
+            }
             let entry = match c.scripts.start(combat, access, feed, pos, vel, origin) {
                 Ok(entry) => entry,
                 Err(error) => {

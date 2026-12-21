@@ -237,6 +237,11 @@ impl Host {
             let id = self.alloc();
             if data == INVENTORY {
                 self.stations.insert(id, Default::default());
+                f.put(
+                    id,
+                    "nameTag",
+                    Text(field(body, "nameTag").unwrap_or("").into()),
+                );
                 f.put(id, "trigger", Object(TRIGGER + id));
             }
             self.ai.name(id, object_name);
@@ -791,7 +796,8 @@ impl Native for Host {
             (
                 Object(id),
                 "lastprojectile" | "soiledbyenemyrepair" | "wasdisabled" | "lastdamagedbyteam",
-            ) if self.sensor_data.contains_key(id)
+            ) if self.stations.contains_key(id)
+                || self.sensor_data.contains_key(id)
                 || self.turrets.contains_key(id)
                 || self.generators.contains_key(id) =>
             {
@@ -955,8 +961,13 @@ impl Native for Host {
             }
             (Some(inventory::AMMO), "getname", []) => return Ok(Text("AmmoPack".into())),
             (Some(INVENTORY), "getname", []) => return Ok(Text("StationInventory".into())),
-            (Some(id), "isdisabled", []) if self.stations.contains_key(&id) => return Ok(Num(0.)),
-            (Some(id), "ispowered" | "isenabled", []) if self.stations.contains_key(&id) => {
+            (Some(id), "isdisabled", []) if self.stations.contains_key(&id) => {
+                return Ok(Num(self.stations[&id].disabled as u8 as f32))
+            }
+            (Some(id), "isenabled", []) if self.stations.contains_key(&id) => {
+                return Ok(Num(!self.stations[&id].disabled as u8 as f32))
+            }
+            (Some(id), "ispowered", []) if self.stations.contains_key(&id) => {
                 return Ok(Num(self.stations[&id].powered as u8 as f32))
             }
             (Some(id), "getworldboxcenter", [])

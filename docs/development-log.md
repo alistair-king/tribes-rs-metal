@@ -2232,3 +2232,9 @@ Formatting, strict Clippy, native syntax, 221 portable tests, 134 installer test
 Read StationInventory.humSound and its AudioDescription. Expose one source per active CTF inventory station in the same ordered array as the pulse sensors. Use the current grid audio slot rather than inferring playback from generator counts. The all-map check verifies pan, gain, cutoff and the individual station light bits. Archipelago has four permanent feeds in the middle of the station list. Losing all generators leaves 0x0f0 live and restoration returns 0xfff. Live listening remains open.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 134 installer tests, release build and diff checks passed.
+
+## CTF inventory station damage and repair
+
+Combat rays use the station triangles so players can still walk through the opening. The station index links damage, blast queries, the script grid, repair beam and renderer. Track disabled and powered separately. Forward the stock state callbacks to release an occupant and stop hum and lights. CTF repair and destruction callbacks award credit. Wrecks use the supplied DTS visibility sequence. The collision surfaces remain those of the intact pad. Reserved a separate range of repair object IDs for mission fixtures.
+
+The Archipelago installer test covers 12 linked stations, interruption during service, single-pad outage, beam repair, restored power effects, enemy destruction and score. Offscreen Metal drew only the requested mesh for intact, wreck and restored states for stations and turrets. Terrain and rain checks passed. Formatting, strict Clippy, native syntax, 221 portable and 135 installer tests, release build and diff checks passed. Live visual review of station destruction remains open. Next investigate authored AIORepairObject objectives and AIRepairObject execution.

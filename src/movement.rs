@@ -253,6 +253,9 @@ impl Simulation {
             objects.push((i, None, None));
         }
         if let Some(ctf) = &mut self.ctf {
+            if let Some(config) = &self.combat.settings.station {
+                inv.append_station_wrecks(mesh, &terrain.stations, &config.file)?;
+            }
             next = ctf.bind_stands(inv, mesh, next)?;
             for (flag, skin) in ctf.models() {
                 crate::shape::deploy::Track::stationary(next)?;
@@ -346,6 +349,7 @@ impl Simulation {
         sim.ctf = terrain.ctf.clone();
         if let Some(live) = &sim.ctf {
             live.install_turrets(&mut sim.combat);
+            live.install_stations(&mut sim.combat, &mut sim.world, &terrain.stations);
             live.install_fixture_collision(&mut sim.world);
         }
         sim.cockpit.bodies = terrain
@@ -1355,6 +1359,16 @@ impl Simulation {
     pub fn interior_alarms(&self) -> &[u32] {
         self.stations.alarms()
     }
+    pub fn station_wrecks(&self, words: &mut [u32]) {
+        words.fill(0);
+        for body in &self.combat.fixtures {
+            if let Some(i) = body.station() {
+                if !body.intact() {
+                    words[i / 32] |= 1 << (i % 32);
+                }
+            }
+        }
+    }
     pub fn station_lights(&self) -> &[u32] {
         self.stations.lights()
     }
@@ -1691,7 +1705,7 @@ impl Simulation {
             },
             DT,
         );
-        self.stations.charge_sensors(&mut self.combat, DT);
+        self.stations.charge_fixtures(&mut self.combat, DT);
         live.update_power(&self.stations);
         if self.combat.range.roster().len() > 0 {
             live.update_stations(&self.stations, &self.combat);
@@ -2056,7 +2070,16 @@ mod tests {
                 .filter(|v| v[6] == 0. && (2.0..122.).contains(&v[7]) && v[7].fract() == 0.5)
                 .map(|v| v[7] as usize - 2)
                 .collect::<std::collections::BTreeSet<_>>();
-            assert!(wreck_joints.len() >= sim.combat.fixtures.len(), "{name}");
+            assert!(
+                wreck_joints.len()
+                    >= sim
+                        .combat
+                        .fixtures
+                        .iter()
+                        .filter(|t| t.station().is_none())
+                        .count(),
+                "{name}"
+            );
             let initial = out;
             for _ in 0..70 {
                 sim.ctf_tick();

@@ -40,11 +40,11 @@ pub(super) struct Scripts {
 pub(super) struct Access {
     field: bool,
     pub mobile: Option<usize>,
-    team: u8,
-    disabled: bool,
+    pub(super) team: u8,
+    pub(super) disabled: bool,
 }
 impl Access {
-    // All offline stations currently belong to the player's team.
+    // The free-placement range uses friendly stations. CTF supplies ownership.
     pub fn offline(field: bool) -> Self {
         Self {
             field,

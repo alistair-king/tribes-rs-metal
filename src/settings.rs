@@ -2506,6 +2506,7 @@ impl Settings {
                 "SentryTurret",
                 "SensorMediumPulse",
                 "SensorLargePulse",
+                "StationInventory",
             ]
             .into_iter()
             .map(|name| {

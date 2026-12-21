@@ -1046,6 +1046,35 @@ impl Inventory {
         }
         Ok(())
     }
+    pub(crate) fn append_station_wrecks(
+        &self,
+        mesh: &mut Mesh,
+        stations: &[Shape],
+        file: &str,
+    ) -> io::Result<()> {
+        let mut shapes = stations.to_vec();
+        for s in &mut shapes {
+            s.file = file.into();
+        }
+        let first = mesh.vertices.len();
+        self.append_variant(mesh, &shapes, Variant::FixtureWreck)?;
+        if shapes.is_empty() {
+            return Ok(());
+        }
+        let count = (mesh.vertices.len() - first) / shapes.len();
+        if count == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "empty station wreck",
+            ));
+        }
+        for (index, vertices) in mesh.vertices[first..].chunks_exact_mut(count).enumerate() {
+            for v in vertices {
+                v[7] = -((((index + 1) << 11) | 1) as f32);
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn append_flag(&self, mesh: &mut Mesh, shape: &Shape, skin: &str) -> io::Result<()> {
         self.append_skinned(mesh, [shape], Variant::Standard, Some(skin))
             .map(drop)
@@ -1168,7 +1197,7 @@ impl Inventory {
                     if model.deployment.is_some() {
                         let index = joints.len();
                         (2 + next + *joints.entry(v.node).or_insert(index)) as f32
-                    } else if group != 0 {
+                    } else if model.station.is_some() {
                         // Negative material.w packs the one-based station ID,
                         // three part bits and eight reserved bits.
                         -((((instance + 1) << 11) | ((group as usize) << 8)) as f32)

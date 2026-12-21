@@ -44,7 +44,11 @@ int main(void) {
             mesh[i][10]=1;
         }
         id<MTLCommandQueue> queue=[device newCommandQueue];
-        for (int i=0;i<3;i++) {
+        for (int step=0;step<6;step++) {
+            int i=step%3;
+            if (step==3) {
+                for (int v=0;v<6;v++) mesh[v][7]=v<3 ? -2048 : -2049;
+            }
             float joint[8]={0,0,0,1,0,0,0,i==1 ? 2 : 1};
             id<MTLCommandBuffer> command=[queue commandBuffer];
             id<MTLRenderCommandEncoder> enc=[command renderCommandEncoderWithDescriptor:pass];
@@ -53,6 +57,11 @@ int main(void) {
             [enc setVertexBytes:frame length:sizeof(frame) atIndex:1];
             float zeros[32]={0};
             for (int j=3;j<10;j++) [enc setVertexBytes:zeros length:sizeof(zeros) atIndex:j];
+            if (step>=3) {
+                unsigned blink[4]={0,0,1,0}, power[2]={1,i==1};
+                [enc setVertexBytes:blink length:sizeof(blink) atIndex:6];
+                [enc setVertexBytes:power length:sizeof(power) atIndex:8];
+            }
             [enc setVertexBytes:joint length:sizeof(joint) atIndex:10];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
             [enc endEncoding];
@@ -61,7 +70,7 @@ int main(void) {
             if (command.error) { NSLog(@"%@",command.error); return 4; }
             unsigned char rgb[4];
             [target getBytes:rgb bytesPerRow:4 fromRegion:MTLRegionMake2D(8,8,1,1) mipmapLevel:0];
-            printf("turret state %d RGB %u %u %u\n",i,rgb[0],rgb[1],rgb[2]);
+            printf("%s state %d RGB %u %u %u\n",step<3 ? "turret" : "station",i,rgb[0],rgb[1],rgb[2]);
             if (rgb[i%2]!=255 || rgb[1-i%2]!=0) return 5;
         }
     }

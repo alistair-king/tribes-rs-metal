@@ -176,7 +176,10 @@ impl Combat {
         }
         {
             for (i, body) in self.fixtures.iter().enumerate() {
-                let kind = if body.sensor {
+                if body.station().is_some() {
+                    continue;
+                }
+                let kind = if body.sensor() {
                     crate::collision::STATIC
                 } else {
                     crate::collision::TURRET_MASK
