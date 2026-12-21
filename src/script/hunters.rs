@@ -54,6 +54,8 @@ struct World {
     cycle: bool,
     hidden_ms: Option<f32>,
     damage: [f32; 2],
+    energy: [f32; 2],
+    projectile: String,
     dead: bool,
     timers: Events,
     velocity: [V; 2],
@@ -260,6 +262,20 @@ impl Native for World {
                 Empty
             }
             (Some(BOT | CLIENT), "isaicontrolled") => Num((id == Some(BOT)) as u8 as f32),
+            (Some(PLAYER), "getenergypercent") => Num(self.energy[0]),
+            (Some(BOT_BODY), "getenergypercent") => Num(self.energy[1]),
+            (Some(BOT), "setweaponinfo") => {
+                self.projectile = args[0].text()?;
+                Empty
+            }
+            (Some(id), "getdatablock") if self.mines.contains(&id) => Object(
+                self.items
+                    .id("MineDeployed")
+                    .ok_or("missing mine datablock")?,
+            ),
+            (Some(id), "getclassname") if self.items.id("MineDeployed") == Some(id) => {
+                Text("ItemData".into())
+            }
             (Some(PLAYER), "getdamagepercent") => Num(self.damage[0]),
             (Some(BOT_BODY), "getdamagepercent") => Num(self.damage[1]),
             (Some(GAME), "pickplayerspawn") => {
@@ -677,6 +693,8 @@ impl Match {
             (
                 "scripts/aiinventory.cs",
                 &[
+                    "AIChooseEngageWeapon",
+                    "AIChooseObjectWeapon",
                     "AIEngageWeaponRating",
                     "AIEngageOutOfAmmo",
                     "AIFindSafeItem",

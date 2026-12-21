@@ -235,6 +235,48 @@ impl Live {
         self.game.world.hidden_ms = Some(f32::MAX);
         Ok(())
     }
+    fn choose_weapon(&mut self, c: &mut Combat) -> Result<(), String> {
+        use crate::targets::AimTarget;
+        let g = &mut self.game;
+        let (target, method) = match c.range.aim_targets[0] {
+            AimTarget::Mine(serial) => (MINE_BASE + serial, "AIChooseObjectWeapon"),
+            AimTarget::Local => (CLIENT, "AIChooseEngageWeapon"),
+            _ => return Ok(()),
+        };
+        let from = g.world.positions[&BOT_BODY];
+        let to = g.world.positions[&if target == CLIENT { PLAYER } else { target }];
+        let mut args = vec![Object(BOT), Object(target), Num((to - from).length())];
+        if target != CLIENT {
+            args.push(Text("Destroy".into()));
+        }
+        args.push(Text((!c.range.jetting(0)).to_string()));
+        args.push(Text(
+            if c.water.submerged(from) {
+                "water"
+            } else {
+                "outdoors"
+            }
+            .into(),
+        ));
+        g.world.energy = [
+            c.energy / c.settings.tuning.armour.capacity,
+            c.range.energy_fraction(0),
+        ];
+        g.run(method, &args)?;
+        let armed = !g.world.projectile.eq_ignore_ascii_case("NoAmmo");
+        c.range.disarmed[0] = !armed;
+        let gun = Weapon::from_item(&g.world.bot_weapon).ok_or("unknown selected weapon")?;
+        if armed && gun != c.range.equipment(0).0 {
+            let count = if let Some(ammo) = &self.ammo[gun as usize] {
+                g.number(BOT_BODY, &format!("inv[{ammo}]"))? as u32
+            } else {
+                0
+            };
+            c.range.change_weapon(0, (gun, count));
+            c.resupply_runner(0, true);
+        }
+        Ok(())
+    }
     pub(crate) fn join_bot(
         &mut self,
         c: &mut Combat,
@@ -389,7 +431,8 @@ impl Live {
             }
             return Ok(());
         }
-        if g.world.now >= self.next_think {
+        let thinking = g.world.now >= self.next_think;
+        if thinking {
             // Provisional polling cadence, shared with the existing offline AI.
             let interval = crate::script::ctf::POLL_MS as f32;
             self.next_think = g.world.now + interval;
@@ -403,6 +446,20 @@ impl Live {
                 } else {
                     None
                 };
+            let gun = c.range.equipment(0).0;
+            if let (Some(rounds), Some(ammo)) = (c.runner_ammo(0), &self.ammo[gun as usize]) {
+                if g.fields.get(BOT_BODY, &format!("inv[{ammo}]")) != Some(&Num(rounds as f32)) {
+                    g.run(
+                        "ShapeBase::setInventory",
+                        &[
+                            Object(BOT_BODY),
+                            Text(ammo.clone()),
+                            Num(rounds as f32),
+                            Empty,
+                        ],
+                    )?;
+                }
+            }
             g.sync_mines(c.deployed_mines());
             g.decide()?;
             let engage = g.world.enemy == Some(CLIENT) && !g.world.dead;
@@ -415,6 +472,10 @@ impl Live {
                 crate::targets::AimTarget::Hold
             };
         }
+        if thinking {
+            self.choose_weapon(c)?;
+        }
+        let g = &mut self.game;
         let mut destination = g.world.destination;
         let nexus = g.world.positions[&NEXUS];
         if destination != Some(nexus) || nexus.2 - actor.center.2 <= g.world.nexus_half.2 {
@@ -710,6 +771,18 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
         mode.game.world.bot_team,
     );
     mode.equip_bot(&mut c)?;
+    mode.game.world.positions.insert(BOT_BODY, feet);
+    mode.game
+        .world
+        .positions
+        .insert(PLAYER, feet + V(7., 0., 0.));
+    c.range.aim_targets[0] = crate::targets::AimTarget::Local;
+    mode.choose_weapon(&mut c)?;
+    assert_eq!(c.range.equipment(0).0, Weapon::Chain);
+    mode.game.world.positions.insert(PLAYER, player);
+    mode.choose_weapon(&mut c)?;
+    assert_eq!(c.range.equipment(0).0, Weapon::Disc);
+    c.range.aim_targets[0] = crate::targets::AimTarget::Hold;
     let rounds = c.range.equipment(0).1.unwrap();
     c.range.follow_goals(|_| Some((center, 0.25)));
     for _ in 0..35 {
@@ -726,7 +799,21 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
     }
     assert!(targeted);
     assert!(c.deployed_mines().next().is_none());
-    assert!(c.runner_ammo(0).is_some_and(|n| n < rounds));
+    let left = c.runner_ammo(0).unwrap();
+    assert!(left < rounds);
+    mode.next_think = 0.;
+    mode.step(&mut c, &scene, player, &mut V::default())?;
+    assert_eq!(mode.game.number(BOT_BODY, "inv[discammo]")?, left as f32);
+    c.range.aim_targets[0] = crate::targets::AimTarget::Local;
+    mode.game
+        .world
+        .positions
+        .insert(PLAYER, feet + V(7., 0., 0.));
+    mode.choose_weapon(&mut c)?;
+    assert_eq!(c.range.equipment(0).0, Weapon::Chain);
+    mode.game.world.positions.insert(PLAYER, player);
+    mode.choose_weapon(&mut c)?;
+    assert_eq!(c.range.equipment(0), (Weapon::Disc, Some(left)));
     assert!(c.range.roster().next().unwrap().death.is_none());
     Ok(())
 }

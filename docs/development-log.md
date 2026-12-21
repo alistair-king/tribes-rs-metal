@@ -2522,3 +2522,11 @@ Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer test
 The bot now evaluates AIDetectMineTask with deployed mine IDs and live velocity. The script selects the object, range and timing. CTF and Hunters share the range goal calculation. Retiring the task releases its target. A script test covers movement, selection and removal. A flat-ground encounter using the Dust to Dust mode and a deployed mine verified that the bot targeted the mine, spent ammunition, destroyed it and survived. The mine source binding assumes the one local thrower in this mode. The shared detection period has stock constructor evidence at 0x46c967, while the polling interval is still provisional.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release and diff checks passed.
+
+### Hunters bot weapon selection
+
+AIChooseEngageWeapon and AIChooseObjectWeapon now execute against current inventory, player velocity, energy, damage, water and target distance. Before each poll ShapeBase::setInventory records spent rounds with the optional force argument unset. The mine encounter checks close-range chaingun selection and a switch back to the disc launcher with the remaining ammo after firing. Environment is currently water or outdoors and the use of jet state for energy availability is provisional.
+
+Mission audit using the individual Hunters filter found 81 StationInventory objects across eleven maps and none on Dust to Dust. Its two sentries are CTF-only. All individual maps lack eligible fixed turrets, and the mode bans deployable turrets. Next prioritize stock inventory and pickup support over hypothetical turret encounters.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release and diff checks passed.
