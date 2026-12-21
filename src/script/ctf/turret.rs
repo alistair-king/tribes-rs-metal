@@ -13,6 +13,14 @@ pub(super) struct Mount {
     poll: u32,
     extension: u32,
     idle: u32,
+    pose: Vec<[f32; 8]>,
+    forward: V,
+    yaw: f32,
+    theta: f32,
+    min: f32,
+    max: f32,
+    turn: f32,
+    elevate: f32,
     pub data: u32,
     pub image: u32,
     pub team: u32,
@@ -23,6 +31,18 @@ pub(super) struct Mount {
     sensor: Option<crate::settings::pack::Sensor>,
 }
 impl Mount {
+    fn track(&mut self, delta: V, ms: u32) {
+        let V(x, y, z) = delta;
+        let [i, j, k, w] = self.base.rotation;
+        let [x, y, z] = crate::shape::rotate([-i, -j, -k, w], [x, y, z]);
+        let yaw = x.atan2(y).to_degrees();
+        let theta = x.hypot(y).atan2(z).to_degrees().clamp(self.min, self.max);
+        let secs = ms as f32 / 1000.;
+        let step = self.turn * secs;
+        self.yaw += ((yaw - self.yaw + 180.).rem_euclid(360.) - 180.).clamp(-step, step);
+        let step = self.elevate * secs;
+        self.theta += (theta - self.theta).clamp(-step, step);
+    }
     pub fn read(block: &str, body: &[&str]) -> Result<Self, String> {
         let vector = |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
         Ok(Self {
@@ -32,6 +52,14 @@ impl Mount {
             poll: 0,
             extension: 0,
             idle: 0,
+            pose: vec![],
+            forward: V::default(),
+            yaw: 0.,
+            theta: 90.,
+            min: 0.,
+            max: 0.,
+            turn: 0.,
+            elevate: 0.,
             data: 0,
             image: 0,
             team: 0,
@@ -94,15 +122,31 @@ pub(super) fn init(defs: &Definitions, h: &mut Host, f: &mut Fields) -> Result<(
         mount.activate_ms = ms("activationMS")?;
         mount.delay_ms = ms("deactivateDelayMS")?;
         mount.think_ms = ms("thinkTimeMS")?;
+        let angle = |block: &str, key| match defs.survey.field(block, key)? {
+            Value::Number(n) if n.is_finite() => Ok(*n as f32),
+            _ => Err(format!("invalid {block}.{key}")),
+        };
+        mount.min = angle(&mount.block, "thetaMin")?;
+        mount.max = angle(&mount.block, "thetaMax")?;
+        mount.turn = angle(&mount.barrel, "degPerSecPhi")?;
+        mount.elevate = angle(&mount.barrel, "degPerSecTheta")?;
+        if !(0. ..=180.).contains(&mount.min)
+            || !(mount.min..=180.).contains(&mount.max)
+            || mount.turn <= 0.
+            || mount.elevate <= 0.
+        {
+            return Err("invalid turret travel".into());
+        }
     }
     Ok(())
 }
 #[derive(Clone)]
 pub(super) struct Model {
     id: u32,
-    base: Shape,
-    barrel: Option<Shape>,
-    tracks: Vec<Arc<crate::shape::deploy::Track>>,
+    parts: Vec<(Shape, Arc<crate::shape::deploy::rig::Rig>)>,
+    tip: Shape,
+    pivot: V,
+    start: Option<usize>,
 }
 impl Model {
     pub fn bind(
@@ -111,33 +155,88 @@ impl Model {
         mesh: &mut crate::Mesh,
         mut next: usize,
     ) -> std::io::Result<usize> {
-        self.tracks.clear();
-        inv.append_shapes(mesh, std::iter::once(&self.base).chain(&self.barrel))?;
-        let base = inv
-            .bind_fixture(mesh, &self.base, "Activate", next)
-            .map_err(|e| crate::invalid(&format!("{} activation: {e}", self.base.file)))?;
-        next = base.end();
-        let slot = base.mounts.get(&0).copied();
-        self.tracks.push(Arc::new(base));
-        if let Some(barrel) = &self.barrel {
-            let mut track = inv
-                .bind_fixture(mesh, barrel, "Deploy", next)
-                .map_err(|e| crate::invalid(&format!("{} deployment: {e}", barrel.file)))?;
-            track.parent = Some(slot.ok_or_else(|| crate::invalid("missing turret Mount0"))?);
-            next = track.end();
-            self.tracks.push(Arc::new(track));
+        self.start = Some(next);
+        for (shape, rig) in &self.parts {
+            let start = mesh.vertices.len();
+            inv.append_shapes(mesh, [shape])?;
+            next = rig.bind(mesh, start, next)?;
         }
         Ok(next)
     }
-    pub fn sample(&self, h: &Host, out: &mut [[f32; 8]; 120], mut count: usize) -> usize {
-        let t = &h.turrets[&self.id];
-        for track in &self.tracks {
-            let time =
-                u64::from(t.extension) * u64::from(track.duration_ms()) / u64::from(t.activate_ms);
-            track.sample(time as u32, false, out);
-            count = track.end();
+    pub fn sample(&self, h: &Host, out: &mut [[f32; 8]; 120], count: usize) -> usize {
+        let Some(start) = self.start else {
+            return count;
+        };
+        let keys = &h.turrets[&self.id].pose;
+        let end = start + keys.len();
+        out[start..end].copy_from_slice(keys);
+        end
+    }
+    #[cfg(test)]
+    pub fn check_aim(&self, host: &Host) {
+        let mut t = host.turrets[&self.id].clone();
+        let rest = t.muzzle;
+        t.extension = t.activate_ms;
+        for (yaw, theta) in [
+            (0., 90.),
+            (90., 90.),
+            (-38., 135.),
+            (179., t.min),
+            (270., t.max),
+        ] {
+            t.yaw = yaw;
+            t.theta = theta;
+            self.update(&mut t).unwrap();
+            let (s, c) = yaw.to_radians().sin_cos();
+            let (r, z) = theta.to_radians().sin_cos();
+            let [x, y, z] = crate::shape::rotate(t.base.rotation, [s * r, c * r, z]);
+            assert!(
+                (t.forward - V(x, y, z)).length() < 0.006,
+                "{} {yaw} {theta} {:?}",
+                t.barrel,
+                t.forward
+            );
         }
-        count
+        assert!((t.muzzle - rest).length() > 0.01);
+        t.yaw = 359.;
+        t.theta = 90.;
+        let [x, y, z] = crate::shape::rotate(t.base.rotation, [20., 0., -20.]);
+        t.track(V(x, y, z), 10);
+        assert!((t.yaw - 359. - t.turn * 0.01).abs() < 0.001);
+        assert!((t.theta - 90. - t.elevate * 0.01).abs() < 0.001);
+        t.track(V(x, y, z), 1000);
+        self.update(&mut t).unwrap();
+        assert!(t.forward.dot(V(x, y, z)) / V(x, y, z).length() > 0.9999);
+        t.track(V(0., 0., -10.), 1000);
+        assert!(t.theta >= t.min && t.theta <= t.max);
+    }
+    fn update(&self, t: &mut Mount) -> Result<(), String> {
+        let phases = [
+            t.extension as f32 / t.activate_ms as f32,
+            t.yaw.rem_euclid(360.) / 360.,
+            t.theta / 180.,
+        ];
+        t.pose.clear();
+        let mut socket = None;
+        for (_, rig) in &self.parts {
+            socket = Some(
+                rig.sample(phases, socket, &mut t.pose)
+                    .map_err(|e| e.to_string())?,
+            );
+        }
+        let [a, b, c, d, x, y, z, _] = socket.ok_or("missing turret base")?;
+        let delta = Shape {
+            rotation: [a, b, c, d],
+            position: [x, y, z],
+            scale: [1.; 3],
+            file: String::new(),
+        };
+        let tip = delta.mounted(&self.tip).map_err(|e| e.to_string())?;
+        let [x, y, z] = tip.position;
+        t.muzzle = V(x, y, z);
+        let [x, y, z] = crate::shape::rotate(tip.rotation, [0., 1., 0.]);
+        t.forward = V(x, y, z);
+        Ok(())
     }
 }
 pub(super) fn models(
@@ -164,14 +263,24 @@ pub(super) fn models(
             inv.shape_node(&base.file, "Mount0")
                 .map_err(|e| e.to_string())?
         };
-        let [x, y, z] = base.mounted(&tip).map_err(|e| e.to_string())?.position;
-        mount.muzzle = V(x, y, z);
-        out.push(Model {
+        let tip = base.mounted(&tip).map_err(|e| e.to_string())?;
+        let mut parts = vec![];
+        for (i, shape) in std::iter::once(base).chain(gun).enumerate() {
+            let rig = inv
+                .turret_rig(&shape, i == 0)
+                .map_err(|e| format!("{}: {e}", shape.file))?;
+            parts.push((shape, Arc::new(rig)));
+        }
+        let [x, y, z] = parts[0].1.pivot().map_err(|e| e.to_string())?;
+        let model = Model {
+            pivot: V(x, y, z),
             id,
-            base,
-            barrel: gun,
-            tracks: vec![],
-        });
+            parts,
+            tip,
+            start: None,
+        };
+        model.update(mount)?;
+        out.push(model);
     }
     Ok(out)
 }
@@ -191,9 +300,13 @@ pub(super) fn select(
     world: &crate::collision::World,
     c: &crate::combat::Combat,
     ms: u32,
+    models: &[Model],
 ) -> Result<(), String> {
     let mut due = vec![];
-    for (&id, t) in &mut h.turrets {
+    for model in models {
+        let id = model.id;
+        let t = h.turrets.get_mut(&id).unwrap();
+        let previous = (t.extension, t.yaw, t.theta);
         if t.target.is_some() {
             t.idle = 0;
             t.extension = t.extension.saturating_add(ms).min(t.activate_ms);
@@ -205,6 +318,28 @@ pub(super) fn select(
             };
             t.idle = t.idle.saturating_add(ms);
             t.extension = t.extension.saturating_sub(ms.saturating_sub(wait));
+        }
+        let at = match t.target {
+            Some(PLAYER) => Some(h.center),
+            Some(body) if body >= BODY => {
+                h.actors.get((body - BODY) as usize).map(|p| p.state.center)
+            }
+            _ => None,
+        };
+        if t.extension == t.activate_ms {
+            if let Some(at) = at {
+                t.track(
+                    at - model.pivot,
+                    ms.saturating_sub(t.activate_ms - previous.0),
+                );
+            }
+        } else if t.extension < previous.0 {
+            let ratio = t.extension as f32 / previous.0 as f32;
+            t.yaw = ((t.yaw + 180.).rem_euclid(360.) - 180.) * ratio;
+            t.theta = 90. + (t.theta - 90.) * ratio;
+        }
+        if previous != (t.extension, t.yaw, t.theta) {
+            model.update(t)?;
         }
         t.poll = t.poll.saturating_add(ms);
         if t.poll >= t.think_ms {

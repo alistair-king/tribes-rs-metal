@@ -1942,6 +1942,7 @@ mod tests {
             }
             sim.deployment_pose(&mut out);
             let raised = out;
+            sim.ctf.as_ref().unwrap().check_turret_aim();
             let stands = sim.ctf.as_ref().unwrap().stand_range();
             if !t.fixtures.is_empty() {
                 assert_ne!(initial[stands.clone()], raised[stands.clone()]);

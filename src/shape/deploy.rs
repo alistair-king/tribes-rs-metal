@@ -1,5 +1,6 @@
 //! Rigid deployment sequences in DTS 22 and 23. Channel sets span multiple
 //! words on the vehicle, with a separate base key for each kind of channel.
+pub(crate) mod rig;
 use super::{
     armour::{blend, compose},
     invalid, io,
@@ -41,6 +42,20 @@ fn mask(s: &mut Stream, count: usize) -> io::Result<Vec<usize>> {
         }
     }
     Ok(ids)
+}
+
+// Nodes are decoded parent first. An unchanged local transform cancels
+// against its inverse in the bind pose, including for mounted children.
+fn rigid_groups(nodes: &[Node], animated: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut groups = Vec::with_capacity(nodes.len());
+    for (i, n) in nodes.iter().enumerate() {
+        groups.push(if animated(i) || n.parent >= i {
+            i
+        } else {
+            groups[n.parent]
+        });
+    }
+    groups
 }
 
 impl Clip {
@@ -165,24 +180,14 @@ impl Clip {
         }
         Err(invalid("missing rigid animation track"))
     }
-    // Nodes are decoded parent first. An unchanged local transform cancels
-    // against its inverse in the bind pose, including for mounted children.
     pub(super) fn rigid_groups(&mut self, nodes: &[Node]) -> Vec<usize> {
-        let mut groups = Vec::with_capacity(nodes.len());
-        for (i, node) in nodes.iter().enumerate() {
-            let animated = self
-                .frames
+        let groups = rigid_groups(nodes, |i| {
+            self.frames
                 .iter()
-                .any(|pose| pose[i].offset != node.offset || pose[i].q != node.q);
-            let group = if animated || node.parent >= i {
-                i
-            } else {
-                groups[node.parent]
-            };
-            groups.push(group);
-        }
+                .any(|p| p[i].offset != nodes[i].offset || p[i].q != nodes[i].q)
+        });
         for node in self.slots.values_mut() {
-            *node = groups[*node];
+            *node = groups[*node]
         }
         groups
     }

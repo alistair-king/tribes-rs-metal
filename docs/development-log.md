@@ -2084,3 +2084,11 @@ Use each mounted image’s thinkTimeMS, activationMS and deactivateDelayMS. Play
 Binding every rigid node independently exceeded 120 transforms. Unchanged local channels now share the parent delta. The all-map test isolates flag stand tracks so nearby moving turrets cannot count as stands. Archipelago checks intermediate extension, full extension, delayed retraction and power loss.
 
 Formatting, strict Clippy, Objective-C syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+## CTF turret tracking
+
+Sample the original Turn and Elevate channels over Activate and attach Deploy at the animated Mount0. Sentry has constant activation keys in both aim clips. Only the varying aim channels should override the activation pose. Its inverted root and reversed Turn keys cancel. The supplied five-key turns and three-key elevations use quarter turns. Use angular interpolation to keep the rate uniform. Simulation retains joint deltas for rendering and obtains the muzzle through the same hierarchy without a mesh or GPU.
+
+Target the current centre from the deployed elevation pivot. Read thetaMin and thetaMax from TurretData and degPerSecTheta and degPerSecPhi from the mounted image. Tests check local-to-world travel at both stops and arbitrary angles, short-path turns through zero, speed caps, muzzle displacement and alignment across the eleven missions. Sentry uses its base Mount0 for the node-only image. The measured sentry forward vector deviates from ideal by about 0.0045 in length. Lead, active fire, damage attribution and visual desktop comparison remain open.
+
+Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.

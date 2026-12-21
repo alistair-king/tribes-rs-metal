@@ -302,6 +302,12 @@ impl Live {
         Ok(next)
     }
     #[cfg(test)]
+    pub(crate) fn check_turret_aim(&self) {
+        for model in &self.turrets {
+            model.check_aim(&self.host);
+        }
+    }
+    #[cfg(test)]
     pub(crate) fn stand_range(&self) -> std::ops::Range<usize> {
         match (self.tracks.first(), self.tracks.last()) {
             (Some(first), Some(last)) => first.1.start()..last.1.end(),
@@ -573,7 +579,15 @@ impl Live {
         let f = &mut self.fields;
 
         h.mounted = mounted;
-        turret::select(h, f, &self.scripts.select_turret, world, c, ms)?;
+        turret::select(
+            h,
+            f,
+            &self.scripts.select_turret,
+            world,
+            c,
+            ms,
+            &self.turrets,
+        )?;
         for flag in &mut self.flags {
             let id = flag.id;
             if f.get(id, "isHome").is_some_and(Val::truth) {

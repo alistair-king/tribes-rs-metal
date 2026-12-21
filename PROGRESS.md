@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted targeting drives turret deployment. Next is barrel tracking and combat, including AIEngageTurretTask. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted targeting drives turret deployment. Barrel tracking uses the original DTS channels. Next is sentry combat, including AIEngageTurretTask. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- Live and headless CTF share animated Mount0 and Muzzlepoint transforms. The all-map test checks travel limits, rate limits and world aim for all 50 turrets.
 
 - Turrets animate their original Activate and Deploy clips. The mounted barrel supplies polling, extension and idle times.
 
