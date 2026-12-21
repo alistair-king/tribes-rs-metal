@@ -11,6 +11,7 @@ pub struct HumanMatch {
     other: Combat,
     visitor: crate::station::Visit,
     bodies: [Body; 2],
+    animations: [Animation; 2],
     yaw: [f32; 2],
     pitch: [f32; 2],
     jump: [bool; 2],
@@ -67,6 +68,7 @@ impl HumanMatch {
         live.equip_peer(&mut other)?;
         other.initial_favourite()?;
         other.range.start_match();
+        other.range.rigs = c.range.rigs.clone();
         other.range.join_human(
             "Local".into(),
             c.settings.damage.profiles[c.player_profile],
@@ -79,6 +81,7 @@ impl HumanMatch {
             other,
             visitor: Default::default(),
             bodies,
+            animations: Default::default(),
             yaw: [first, second],
             pitch: [0.; 2],
             jump: [false; 2],
@@ -157,6 +160,69 @@ impl HumanMatch {
             1 => Simulation::select_order(&mut self.other, true, index, false),
             _ => false,
         }
+    }
+    /// Sample the opposing human on demand with the same pose used by Tab.
+    /// No pose data is sent over the movement connection.
+    pub fn peer_frame(&self, viewer: usize) -> Option<crate::TargetFrame> {
+        let actors = [&self.scene.combat, &self.other];
+        let observer = actors.get(viewer)?;
+        let mut frame = observer.range.render(None);
+        if frame.count == 0 {
+            return Some(frame);
+        }
+        let i = 1 - viewer;
+        let actor = actors[i];
+        let profile = actor.player_profile;
+        frame.weapons[0] = actor.status.weapon.model_slot() as u32 + 1;
+        frame.packs[0] = actor.worn_pack.map_or(0, |p| p as u32 + 1);
+        if actor.unarmed {
+            frame.disarmed |= 1;
+        }
+        let anim = &self.animations[i];
+        if let Some(rigs) = &actor.range.rigs {
+            let rig = &rigs[profile];
+            let pose = anim.pose(rig, self.pitch[i]);
+            frame.poses[0] = pose;
+            let weapon = actor.status.weapon;
+            let elapsed = actor.settings.graphs[weapon as usize].cycle - actor.status.cooldown;
+            let strength = weapon.muzzle_flash(elapsed);
+            if !actor.unarmed && strength > 0. {
+                let [x, y, z] = rig.player_tip(&pose, weapon.model_slot());
+                let (sin, cos) = self.yaw[i].sin_cos();
+                let V(x, y, z) = self.bodies[i].pos + V(cos * x + sin * y, cos * y - sin * x, z);
+                frame.muzzles[0] = [x, y, z, strength, weapon as u32 as f32, 0., 0., 4.];
+            }
+            if let Some(jets) = &actor.settings.jets {
+                frame.jets[0] = Exhaust {
+                    feet: self.bodies[i].pos,
+                    velocity: self.bodies[i].velocity,
+                    facing: [self.yaw[i].cos(), -self.yaw[i].sin()],
+                    jet_time: anim.jet_time,
+                    jet_release: anim.jet_release,
+                }
+                .draw(&jets[profile], rig, &pose);
+            }
+        }
+        Some(frame)
+    }
+    pub fn flag_transforms(&self) -> impl Iterator<Item = [f32; 8]> + '_ {
+        let views = std::array::from_fn(|i| {
+            let c = [&self.scene.combat, &self.other][i];
+            let rig = &c.range.rigs.as_ref()?[c.player_profile];
+            let mut view = ChaseView {
+                pose: self.animations[i].pose(rig, self.pitch[i]),
+                ..Default::default()
+            };
+            let V(x, y, z) = self.bodies[i].pos;
+            view.body[..3].copy_from_slice(&[x, y, z]);
+            view.body[9..11].copy_from_slice(&[self.yaw[i].cos(), -self.yaw[i].sin()]);
+            Some((rig, view))
+        });
+        self.scene
+            .ctf
+            .as_ref()
+            .unwrap()
+            .human_flag_transforms(views)
     }
     pub fn loadouts(&self) -> [usize; 2] {
         [self.scene.combat.active_loadout, self.other.active_loadout]
@@ -238,6 +304,7 @@ impl HumanMatch {
                 };
                 let b = &mut self.bodies[i];
                 b.support = scene.world.resolve(&mut b.pos, &mut b.velocity);
+                self.animations[i] = Animation::default();
                 spawned[i] = true;
             }
             let first = &mut scene.combat;
@@ -320,6 +387,8 @@ impl HumanMatch {
                     return Err(format!("human {} combat callback failed", i + 1));
                 }
                 let body = &mut self.bodies[i];
+                let takeoff = body.pending_jump && body.support.is_some();
+                let landing = body.support.is_none() && body.velocity.2 < -5.;
                 if service != Service::Free {
                     body.velocity = V::default();
                     body.jetting = false;
@@ -329,6 +398,7 @@ impl HumanMatch {
                     }
                     match service {
                         Service::Enter { origin, lift } => {
+                            self.animations[i] = Animation::default();
                             (body.pos, body.support) =
                                 station_position(&scene.world, origin, lift, &mut body.velocity)
                         }
@@ -344,8 +414,26 @@ impl HumanMatch {
                         &mut GroundAudio::default(),
                     );
                 }
+                self.animations[i].advance(
+                    c,
+                    inputs[i],
+                    AnimationState {
+                        velocity: body.velocity,
+                        supported: body.support.is_some(),
+                        jetting: body.jetting,
+                        station: if i == 0 {
+                            scene.stations.occupied()
+                        } else {
+                            self.visitor.occupied()
+                        },
+                        repair: false,
+                        takeoff,
+                        landing,
+                    },
+                );
             }
             sync(first, second, 1, &self.bodies);
+            sync(second, first, 0, &self.bodies);
             let local = &self.bodies[0];
             live.tick(
                 &scene.combat,
@@ -366,6 +454,7 @@ fn shared_human_match() {
     use crate::network::{ClientFields, Inbox, MoveQueue, Sample};
     let (inv, settings) =
         crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let rigs = inv.armour(&settings).unwrap();
     for map in ["dangerouscrossing", "katabatic", "archipelago"] {
         let terrain = inv.terrain(map).unwrap();
         let mut mesh = inv.interiors(&terrain.instances).unwrap();
@@ -374,9 +463,13 @@ fn shared_human_match() {
             .unwrap();
         inv.append_stations(&mut mesh, &terrain, &settings).unwrap();
         for side in [CtfTeam::One, CtfTeam::Two] {
-            let scene = Simulation::new(&terrain, &mesh, settings.clone());
+            let mut scene = Simulation::new(&terrain, &mesh, settings.clone());
+            scene.set_target_armour(&rigs);
             let mut game = HumanMatch::new(scene, side, "Visitor").unwrap();
             let before = game.positions();
+            let idle_pose = game.peer_frame(0).unwrap().poses[0];
+            assert_ne!(idle_pose.count, 0);
+            assert!(game.peer_frame(2).is_none());
             assert_ne!(before[0], before[1]);
             let mut queues = [MoveQueue::default(), MoveQueue::default()];
             let mut receivers = [Inbox::default(), Inbox::default()];
@@ -408,6 +501,10 @@ fn shared_human_match() {
                 }
             }
             assert!(game.bodies[1].jetting && !game.bodies[0].jetting);
+            let peer = game.peer_frame(0).unwrap();
+            assert_ne!(peer.poses[0].bones, idle_pose.bones);
+            assert_ne!(peer.jets[0], JetFrames::default());
+            assert_eq!(game.peer_frame(1).unwrap().jets[0], JetFrames::default());
             for (pos, old) in game.positions().iter().zip(before) {
                 assert!((pos[0] - old[0]).hypot(pos[1] - old[1]) > 0.1);
             }
@@ -547,6 +644,20 @@ fn shared_human_match() {
                 game.pitch[i] = 0.;
             }
             game.advance([idle; 2]).unwrap();
+            for pose in game.flag_transforms() {
+                assert_eq!(pose[7], 1.);
+                assert!(pose[..7].iter().all(|v| v.is_finite()));
+            }
+            let carried = game.flag_transforms().collect::<Vec<_>>();
+            for b in &mut game.bodies {
+                b.pos.2 += 5.;
+            }
+            for (pose, old) in game.flag_transforms().zip(carried) {
+                assert!((pose[6] - old[6] - 5.).abs() < 0.01);
+            }
+            for b in &mut game.bodies {
+                b.pos.2 -= 5.;
+            }
             for i in [1, 0] {
                 game.throw_flag(i).unwrap();
             }
@@ -609,6 +720,10 @@ fn shared_human_match() {
             }
             assert_eq!(game.loadouts(), [1, heavy], "{map} {side:?}");
             assert_eq!(game.other.player_profile, 2);
+            let heavy_frame = game.peer_frame(0).unwrap();
+            assert_eq!(heavy_frame.instances[0][7], 2.);
+            assert_ne!(heavy_frame.poses[0].count, 0);
+            assert_ne!(heavy_frame.packs[0], 0);
             assert_eq!(game.scene.combat.range.roster().next().unwrap().armour, 2);
             assert_eq!(game.scene.combat.player_profile, 0);
             assert!(game.scene.stations.occupied() && game.visitor.occupied());

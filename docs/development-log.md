@@ -2372,3 +2372,9 @@ Separated per-player trigger, service, timer and remount state from mission stat
 Both sides on Dangerous Crossing, Archipelago and Katabatic receive the original wrong-team denial, then visit their own stations simultaneously, receiving different light and heavy orders. Leaving one station preserves the other session. Station access uses shared fixture state, but peer weapon damage to fixtures and running the entire mission defense simulation against both actors remain open.
 
 Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. Next reuse player animation for each human perspective.
+
+## CTF human presentation
+
+HumanMatch samples the other participant through peer_frame and emits flag_transforms. The desktop and match harness share the player animation state machine, stride, jet timing and pose blending. Both perspectives sync visible armour, weapon, muzzle, pack and orientation. Installer checks load the original rigs and verify motion, exhaust, heavy resupply and independent flag mount translation. No second desktop, remote interpolation or live renderer comparison yet. Rig installation is optional for resource-only callers.
+
+Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. Next decode the base server targeting and correction header.

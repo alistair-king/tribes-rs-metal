@@ -610,20 +610,43 @@ impl Live {
         rig: Option<&'a AimRig>,
         view: &'a ChaseView,
     ) -> impl Iterator<Item = [f32; 8]> + 'a {
+        self.flag_transforms(move |carrier, mount| {
+            if carrier == PLAYER {
+                rig.and_then(|rig| mount.pose(rig, view))
+            } else {
+                range.flag_pose(carrier.checked_sub(BODY)? as usize, mount)
+            }
+        })
+    }
+    pub(crate) fn human_flag_transforms<'a>(
+        &'a self,
+        views: [Option<(&'a AimRig, ChaseView)>; 2],
+    ) -> impl Iterator<Item = [f32; 8]> + 'a {
+        self.flag_transforms(move |carrier, mount| {
+            let i = match carrier {
+                PLAYER => 0,
+                BODY => 1,
+                _ => return None,
+            };
+            let (rig, view) = views[i].as_ref()?;
+            mount.pose(rig, view)
+        })
+    }
+    fn flag_transforms<'a>(
+        &'a self,
+        pose: impl Fn(u32, &FlagMount) -> Option<[f32; 8]> + 'a,
+    ) -> impl Iterator<Item = [f32; 8]> + 'a {
         self.flags.iter().map(move |flag| {
             if self.host.hidden.get(&flag.id) == Some(&true) {
                 if self.fields.get(PLAYER, "holdingflag") == Some(&Object(flag.id))
                     && self.host.image.is_some()
                 {
-                    if let Some(p) = rig.and_then(|rig| flag.mount.pose(rig, view)) {
+                    if let Some(p) = pose(PLAYER, &flag.mount) {
                         return p;
                     }
-                }
-                if let Some(Object(id)) = self.fields.get(flag.id, "carrier") {
-                    if let Some(index) = id.checked_sub(BODY) {
-                        if let Some(pose) = range.flag_pose(index as usize, &flag.mount) {
-                            return pose;
-                        }
+                } else if let Some(Object(id)) = self.fields.get(flag.id, "carrier") {
+                    if let Some(p) = pose(*id, &flag.mount) {
+                        return p;
                     }
                 }
                 return [0., 0., 0., 1., 0., 0., 0., -1.];

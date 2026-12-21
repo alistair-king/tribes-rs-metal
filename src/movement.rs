@@ -328,16 +328,123 @@ impl ObserverInput {
     }
 }
 
+#[derive(Default)]
+struct Animation {
+    playback: Playback,
+    previous_pose: Playback,
+    aim_weight: f32,
+    unsupported_time: f32,
+    jet_time: f32,
+    jet_release: f32,
+}
+struct AnimationState {
+    velocity: V,
+    supported: bool,
+    jetting: bool,
+    station: bool,
+    repair: bool,
+    takeoff: bool,
+    landing: bool,
+}
+impl Animation {
+    fn pose(&self, rig: &crate::shape::armour::AimRig, pitch: f32) -> crate::TargetPose {
+        let mut pose = rig.player_pose(self.playback, pitch, self.aim_weight);
+        let t = (self.playback.seconds / 0.1).min(1.);
+        if t < 1. && self.previous_pose.motion != self.playback.motion {
+            let from = rig.player_pose(self.previous_pose, pitch, self.aim_weight);
+            for (i, bone) in pose.bones[..pose.count as usize].iter_mut().enumerate() {
+                *bone = blend(from.bones[i], *bone, t * t * (3. - 2. * t));
+            }
+        }
+        pose
+    }
+    fn advance(&mut self, combat: &crate::combat::Combat, input: Input, state: AnimationState) {
+        let AnimationState {
+            takeoff, landing, ..
+        } = state;
+        let v = state.velocity;
+        let speed = v.0.hypot(v.1);
+        let active = self.playback.motion;
+        if state.jetting {
+            if self.jet_release > 0. {
+                self.jet_time = 0.;
+            }
+            self.jet_time += DT;
+            self.jet_release = 0.;
+        } else if self.jet_time > 0. {
+            self.jet_release += DT;
+            if let Some(jets) = &combat.settings.jets {
+                let j = &jets[combat.player_profile];
+                if self.jet_release >= j.release_duration() {
+                    self.jet_time = 0.;
+                }
+            }
+        }
+        // Small terrain changes briefly break contact at running speed.
+        // Keep the stride clock going without changing physical support.
+        self.unsupported_time = if !state.supported {
+            self.unsupported_time + DT
+        } else {
+            0.
+        };
+        let motion = if state.station && speed == 0. && state.supported {
+            Motion::Idle
+        } else if state.jetting {
+            Motion::Jet
+        } else if !state.supported {
+            if takeoff && v.2 > 0. {
+                if speed > 0.3 {
+                    Motion::Jump
+                } else {
+                    Motion::StandJump
+                }
+            } else if (matches!(active, Motion::Jump | Motion::StandJump) && v.2 > 0.)
+                || (matches!(active, Motion::Run | Motion::Ski) && self.unsupported_time < 0.1)
+            {
+                active
+            } else {
+                Motion::Fall
+            }
+        } else if input.jump && speed > 0.3 {
+            Motion::Ski
+        } else if landing
+            || (active == Motion::Land
+                && combat.range.rigs.as_ref().is_some_and(|r| {
+                    self.playback.seconds < r[combat.player_profile].landing_duration()
+                }))
+        {
+            Motion::Land
+        } else if speed > 0.3 {
+            Motion::Run
+        } else {
+            Motion::Idle
+        };
+        if motion != active {
+            self.previous_pose = self.playback;
+            self.playback = Playback {
+                motion,
+                ..Default::default()
+            };
+        }
+        self.playback.seconds += DT;
+        if motion == Motion::Run {
+            let (s, c) = input.yaw.sin_cos();
+            self.playback.velocity = [c * v.0 - s * v.1, s * v.0 + c * v.1];
+            if let Some(rigs) = &combat.range.rigs {
+                rigs[combat.player_profile].advance_stride(&mut self.playback, DT);
+            }
+        }
+        let target = if input.fire || state.repair { 1. } else { 0. };
+        self.aim_weight += (target - self.aim_weight).clamp(-DT * 5., DT * 12.);
+    }
+}
 pub struct Simulation {
     ctf: Option<crate::script::ctf::Live>,
     spawn_armour: crate::settings::Armour,
     direct_ctf: bool,
     tr2: Option<crate::script::tr2::Live>,
     deployment_tracks: Vec<(usize, Option<u32>, crate::shape::deploy::Track)>,
-    playback: Playback,
-    previous_pose: Playback,
-    aim_weight: f32,
-    unsupported_time: f32,
+    animation: Animation,
     stations: crate::station::Stations,
     pack_seed: u32,
     preview: crate::settings::equipment::Preview,
@@ -377,8 +484,7 @@ pub struct Simulation {
     jump_down: bool,
     pending_jump: bool,
     jetting: bool,
-    jet_time: f32,
-    jet_release: f32,
+
     exhausted: bool,
 }
 
@@ -654,10 +760,7 @@ impl Simulation {
             deployment_tracks: Vec::new(),
             tr2: None,
             ctf: None,
-            playback: Default::default(),
-            previous_pose: Default::default(),
-            aim_weight: 0.,
-            unsupported_time: 0.,
+            animation: Default::default(),
             ground_audio: Default::default(),
             wake: Default::default(),
             liquid_density: 0.,
@@ -666,8 +769,7 @@ impl Simulation {
             jump_down: false,
             pending_jump: false,
             jetting: false,
-            jet_time: 0.,
-            jet_release: 0.,
+
             exhausted: false,
         }
     }
@@ -1301,28 +1403,21 @@ impl Simulation {
         let mut jets = [[[0.; 4]; 11]; 2];
         if let Some(rigs) = &self.combat.range.rigs {
             let rig = &rigs[profile];
-            pose = rig.player_pose(self.playback, pitch, self.aim_weight);
-            let t = (self.playback.seconds / 0.1).min(1.);
-            if t < 1. && self.previous_pose.motion != self.playback.motion {
-                let from = rig.player_pose(self.previous_pose, pitch, self.aim_weight);
-                for (i, bone) in pose.bones[..pose.count as usize].iter_mut().enumerate() {
-                    *bone = blend(from.bones[i], *bone, t * t * (3. - 2. * t));
-                }
-            }
+            pose = self.animation.pose(rig, pitch);
             if let Some(config) = self
                 .combat
                 .settings
                 .jets
                 .as_ref()
-                .filter(|_| self.jet_time > 0.)
+                .filter(|_| self.animation.jet_time > 0.)
             {
                 let j = &config[profile];
                 jets = Exhaust {
                     feet: V(x, y, z - self.combat.eye_height()),
                     velocity: V(state.velocity[0], state.velocity[1], state.velocity[2]),
                     facing: [c, -s],
-                    jet_time: self.jet_time,
-                    jet_release: self.jet_release,
+                    jet_time: self.animation.jet_time,
+                    jet_release: self.animation.jet_release,
                 }
                 .draw(j, rig, &pose);
             }
@@ -1674,10 +1769,7 @@ impl Simulation {
         self.combat.queued_client = queued_client;
         self.combat.fragments = fragments;
         self.combat.generators = generators;
-        self.playback = Playback::default();
-        self.previous_pose = Playback::default();
-        self.aim_weight = 0.;
-        self.unsupported_time = 0.;
+        self.animation = Animation::default();
         self.ground_audio = Default::default();
         self.wake = Default::default();
         self.pos = self.spawn - UP * 0.001;
@@ -1691,8 +1783,7 @@ impl Simulation {
         self.pending_jump = false;
         self.jetting = false;
         self.combat.tracking.reset_local_heat();
-        self.jet_time = 0.;
-        self.jet_release = 0.;
+
         self.exhausted = false;
         equipment
     }
@@ -1769,84 +1860,19 @@ impl Simulation {
     // Tick presentation independently of Tab so switching views never
     // restarts a jump or interrupts a stride.
     fn animate_player(&mut self, input: Input, takeoff: bool, landing: bool) {
-        let v = self.velocity;
-        let speed = v.0.hypot(v.1);
-        let active = self.playback.motion;
-        if self.jetting {
-            if self.jet_release > 0. {
-                self.jet_time = 0.;
-            }
-            self.jet_time += DT;
-            self.jet_release = 0.;
-        } else if self.jet_time > 0. {
-            self.jet_release += DT;
-            if let Some(jets) = &self.combat.settings.jets {
-                let j = &jets[self.combat.player_profile];
-                if self.jet_release >= j.release_duration() {
-                    self.jet_time = 0.;
-                }
-            }
-        }
-        // Small terrain changes briefly break contact at running speed.
-        // Keep the stride clock going without changing physical support.
-        self.unsupported_time = if self.support.is_none() {
-            self.unsupported_time + DT
-        } else {
-            0.
-        };
-        let motion = if self.stations.occupied() && speed == 0. && self.support.is_some() {
-            Motion::Idle
-        } else if self.jetting {
-            Motion::Jet
-        } else if self.support.is_none() {
-            if takeoff && v.2 > 0. {
-                if speed > 0.3 {
-                    Motion::Jump
-                } else {
-                    Motion::StandJump
-                }
-            } else if (matches!(active, Motion::Jump | Motion::StandJump) && v.2 > 0.)
-                || (matches!(active, Motion::Run | Motion::Ski) && self.unsupported_time < 0.1)
-            {
-                active
-            } else {
-                Motion::Fall
-            }
-        } else if input.jump && speed > 0.3 {
-            Motion::Ski
-        } else if landing
-            || (active == Motion::Land
-                && self.combat.range.rigs.as_ref().is_some_and(|r| {
-                    self.playback.seconds < r[self.combat.player_profile].landing_duration()
-                }))
-        {
-            Motion::Land
-        } else if speed > 0.3 {
-            Motion::Run
-        } else {
-            Motion::Idle
-        };
-        if motion != active {
-            self.previous_pose = self.playback;
-            self.playback = Playback {
-                motion,
-                ..Default::default()
-            };
-        }
-        self.playback.seconds += DT;
-        if motion == Motion::Run {
-            let (s, c) = input.yaw.sin_cos();
-            self.playback.velocity = [c * v.0 - s * v.1, s * v.0 + c * v.1];
-            if let Some(rigs) = &self.combat.range.rigs {
-                rigs[self.combat.player_profile].advance_stride(&mut self.playback, DT);
-            }
-        }
-        let target = if input.fire || self.repair.held {
-            1.
-        } else {
-            0.
-        };
-        self.aim_weight += (target - self.aim_weight).clamp(-DT * 5., DT * 12.);
+        self.animation.advance(
+            &self.combat,
+            input,
+            AnimationState {
+                velocity: self.velocity,
+                supported: self.support.is_some(),
+                jetting: self.jetting,
+                station: self.stations.occupied(),
+                repair: self.repair.held,
+                takeoff,
+                landing,
+            },
+        );
     }
 
     fn update_listener(&mut self) {
@@ -2122,8 +2148,8 @@ impl Simulation {
             if let Service::Enter { origin, lift } = service {
                 (self.pos, self.support) =
                     station_position(&self.world, origin, lift, &mut self.velocity);
-                self.playback = Playback::default();
-                self.previous_pose = Playback::default();
+                self.animation.playback = Playback::default();
+                self.animation.previous_pose = Playback::default();
             }
             self.jetting = false;
             self.pending_jump = false;
@@ -2462,7 +2488,9 @@ mod tests {
             }
             let profile = sim.combat.player_profile;
             let mut view = ChaseView {
-                pose: armour[profile].aim.player_pose(sim.playback, 0., 1.),
+                pose: armour[profile]
+                    .aim
+                    .player_pose(sim.animation.playback, 0., 1.),
                 ..Default::default()
             };
             view.body[9] = 1.;
@@ -2574,7 +2602,7 @@ mod tests {
             sim.combat.player_profile = profile;
             for pitch in [0., 0.6] {
                 let mut view = ChaseView {
-                    pose: a.aim.player_pose(sim.playback, pitch, 1.),
+                    pose: a.aim.player_pose(sim.animation.playback, pitch, 1.),
                     ..Default::default()
                 };
                 view.body[..3].copy_from_slice(&[5., 10., 25.]);
@@ -3200,17 +3228,17 @@ mod tests {
                 ..Default::default()
             },
         );
-        let elapsed = s.playback.seconds;
+        let elapsed = s.animation.playback.seconds;
         s.support = None;
         for _ in 0..8 {
             s.animate_player(Input::default(), false, false);
         }
-        assert_eq!(s.playback.motion, Motion::Run);
-        assert!(s.playback.seconds > elapsed);
+        assert_eq!(s.animation.playback.motion, Motion::Run);
+        assert!(s.animation.playback.seconds > elapsed);
         for _ in 0..8 {
             s.animate_player(Input::default(), false, false);
         }
-        assert_eq!(s.playback.motion, Motion::Fall);
+        assert_eq!(s.animation.playback.motion, Motion::Fall);
     }
 
     #[test]
@@ -3221,16 +3249,16 @@ mod tests {
             ..Default::default()
         };
         run(&mut s, 2, jump);
-        assert_eq!(s.playback.motion, Motion::StandJump);
+        assert_eq!(s.animation.playback.motion, Motion::StandJump);
         run(&mut s, 60, Input::default());
-        assert_eq!(s.playback.motion, Motion::Fall);
+        assert_eq!(s.animation.playback.motion, Motion::Fall);
         for _ in 0..60 {
             run(&mut s, 1, Input::default());
             if s.support.is_some() {
                 break;
             }
         }
-        assert_eq!(s.playback.motion, Motion::Land);
+        assert_eq!(s.animation.playback.motion, Motion::Land);
         run(
             &mut s,
             40,
@@ -3239,11 +3267,11 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(s.playback.motion, Motion::Run);
+        assert_eq!(s.animation.playback.motion, Motion::Run);
         run(&mut s, 2, jump);
-        assert_eq!(s.playback.motion, Motion::Jump);
+        assert_eq!(s.animation.playback.motion, Motion::Jump);
         run(&mut s, 115, jump);
-        assert_eq!(s.playback.motion, Motion::Ski);
+        assert_eq!(s.animation.playback.motion, Motion::Ski);
         run(
             &mut s,
             20,
@@ -3252,9 +3280,9 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(s.playback.motion, Motion::Jet);
+        assert_eq!(s.animation.playback.motion, Motion::Jet);
         s.reset();
-        assert_eq!(s.playback.motion, Motion::Idle);
+        assert_eq!(s.animation.playback.motion, Motion::Idle);
     }
 
     #[test]
