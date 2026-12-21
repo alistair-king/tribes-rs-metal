@@ -1986,3 +1986,11 @@ Register the original generator names before loading objective markers. The Defe
 The Katabatic test places two defenders near their generators, identifies the generator assigned by script and destroys it through the real damage bank. The monitor drops the destroyed assignment and both defenders still have jobs. A full repair should expose Enabled again. The next script to connect is AIChooseEngageWeapon in aiinventory.cs.
 
 The repair check returned Enabled. Formatting, strict Clippy, native syntax, 217 portable tests, 124 installer tests, release compilation and diff checks passed.
+
+### Engagement weapon choice
+
+AIChooseEngageWeapon in aiinventory.cs now runs for equipped practice enemies when J is active. Supply distance, energy, damage, position and velocity, and let the supplied callback request use and setWeaponInfo. The simulated gunner writes consumed rounds back through ShapeBase::setInventory before selection. A switch refreshes its gun cursor without remounting the pack. The interpreter now accepts getWord and getWords on native vectors.
+
+At 20 metres, the script picks a disc against a still player and a chaingun against a fast player. The installer regression fires one round, switches twice and checks the reduced count and unchanged recharge. This is still single-opponent practice. Reassessment is an approximate half-second interval, energy use assumes no jet thrust and the environment distinguishes water from dry ground. Weapon metadata is recorded but steering still follows the flag objective. Per-client beams, lock-on weapons, grenades and repair remain outstanding.
+
+Formatting, strict Clippy, native syntax, 218 portable tests, 124 installer tests, release compilation and diff checks passed.

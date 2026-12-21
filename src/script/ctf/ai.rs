@@ -6,6 +6,7 @@ pub(super) const FIRST: u32 = 30000;
 pub(super) struct Scene {
     pub enabled: bool,
     pub defending: bool,
+    pub engagement_ms: u32,
     pub concealed: bool,
     pub visible: std::collections::BTreeSet<(u32, u32)>,
     pub seen: BTreeMap<(u32, u32), u64>,
@@ -274,6 +275,7 @@ pub(super) struct Selection {
     defend: Program,
     guard: Program,
     choose: Program,
+    pub engagement: inventory::Engagement,
     unassign: Program,
 }
 impl Selection {
@@ -296,6 +298,7 @@ impl Selection {
             guard: link("AIDefendLocation::monitor")?,
             monitor: link("AITouchObject::monitor")?,
             choose: link("AIChooseObjective")?,
+            engagement: inventory::Engagement::new(defs)?,
             unassign: link("AIUnassignClient")?,
         })
     }

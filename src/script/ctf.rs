@@ -229,6 +229,17 @@ impl Native for Host {
         args: &[Val],
         fields: &mut Fields,
     ) -> Result<Val, String> {
+        if (id == PLAYER || (BODY..=LAST_BODY).contains(&id))
+            && args.is_empty()
+            && matches!(
+                name,
+                "getenergypercent" | "getdamagepercent" | "gettransform"
+            )
+        {
+            if let Some(value) = fields.get(id, name) {
+                return Ok(value.clone());
+            }
+        }
         if let Some(item) = self.items.name(id) {
             match name {
                 "getname" => return Ok(Text(item.into())),
@@ -329,6 +340,12 @@ impl Native for Host {
                         .map_or(i32::MAX as f32, |when| {
                             self.timers.now_ms().saturating_sub(*when) as f32
                         })))
+                }
+                ("setweaponinfo", [Text(projectile), preferred, range, ..]) => {
+                    fields.put(id, "weaponProjectile", Text(projectile.clone()));
+                    fields.put(id, "weaponPreferred", preferred.clone());
+                    fields.put(id, "weaponRange", range.clone());
+                    return Ok(Empty);
                 }
                 ("getengagetarget", []) => return Ok(Num(-1.)),
                 ("isaicontrolled", []) => return Ok(Num(1.)),
@@ -1240,6 +1257,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AINeedEquipment",
                 "AIBuyInventory",
                 "AIProcessBuyInventory",
+                "AIChooseEngageWeapon",
                 "AIFindSameArmorEquipSet",
                 "AIFindClosestInventories",
                 "AIFindClosestInventory",

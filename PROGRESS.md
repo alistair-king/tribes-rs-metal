@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Generator defence follows flag defence in 4c17e91. Next is AIChooseEngageWeapon. The latest build passed 217 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted engagement weapon choice follows generator defence in 7f76d9c. Next is CTF spawn equipment. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -35,6 +35,7 @@ Capture the Flag is the current priority. Generator defence follows flag defence
 - Completed — practice packs, scripted inventory clearing, item limits, weapon slots and ammunition checks. The light BeggarsRun runner equips a chaingun from the actual purchase. Practice return fire also supports purchased plasma, mortar and blaster projectiles.
 - Completed — ShapeBase use, game weapon permission, weapon, ammo, hand item and pack inventory callbacks now run for CTF practice clients. Pack visibility and recharge consume the mounted item.
 - Completed — M cycles through Still, Walk, Run, CTF and Defend base. Both teams get flag defence tasks from their own queues. BeggarsRun has a tested inventory trip and return to guard duty. Authored generator guard objectives participate alongside flags on Katabatic, RiverDance and Tombstone. J still controls practice fire.
+- Completed — AIChooseEngageWeapon selects return-fire weapons for equipped opponents. Ammo is synchronised before reselection.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue

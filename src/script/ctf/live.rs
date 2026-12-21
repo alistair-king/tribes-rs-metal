@@ -471,6 +471,11 @@ impl Live {
                 let bought = self.host.items.weapon(&self.fields, BODY + i as u32)?;
                 c.range.equip_runner(i, armor, bought, pack, &c.settings)?;
                 c.resupply_runner(i, bought.is_some());
+            } else if std::mem::take(&mut peer.switched) {
+                if let Some(weapon) = self.host.items.weapon(&self.fields, BODY + i as u32)? {
+                    c.range.change_weapon(i, weapon);
+                    c.resupply_runner(i, true);
+                }
             }
         }
         Ok(())
@@ -627,6 +632,11 @@ impl Live {
             .selection
             .sight(h, world, ms, c.concealed());
         self.scripts.actors.selection.update(h, f, ms)?;
+        self.scripts
+            .actors
+            .selection
+            .engagement
+            .update(h, f, c, ms)?;
         for (id, track, elapsed) in &mut self.tracks {
             *elapsed = if h.threads[id].1 {
                 elapsed.saturating_add(ms).min(track.duration_ms())
@@ -1295,6 +1305,7 @@ fn ctf_buy() {
     assert!(after > before);
     walk.purchases(&mut c).unwrap();
     assert_eq!(c.range.power(0).0.rate, after);
+    check_engagement(walk.clone(), &settings);
     for _ in 0..64000 {
         let goal = walk.steer(0, &world, &settings.damage);
         c.range.follow_goals(|_| goal);
@@ -1517,4 +1528,54 @@ fn ctf_defend() {
             assert!(h.ai.seen.is_empty());
         }
     }
+}
+
+#[cfg(test)]
+fn check_engagement(mut live: Live, settings: &crate::settings::Settings) {
+    use crate::combat::Weapon;
+    let mut world = crate::collision::World::empty();
+    world.insert(V(-120., -20., 0.), V(120., -20., 0.), V(0., 160., 0.));
+    let mut c = Combat::new(Default::default(), settings.clone());
+    assert!(c
+        .range
+        .place(&world, &settings.damage, V(0., 20., 8.), V(0., 0., -1.), 0));
+    live.host.actors[0].state = c.range.roster().next().unwrap();
+    live.host.actors[0].purchased = true;
+    live.purchases(&mut c).unwrap();
+    let rate = c.range.power(0).0.rate;
+    let choose = |live: &mut Live, c: &mut Combat, velocity: V| {
+        live.host.velocity = velocity;
+        live.host.center = V(0., 0., 0.5);
+        live.scripts
+            .actors
+            .selection
+            .engagement
+            .update(&mut live.host, &mut live.fields, c, 500)
+            .unwrap();
+        live.purchases(c).unwrap();
+        c.range.equipment(0)
+    };
+    let (gun, rounds) = choose(&mut live, &mut c, V::default());
+    assert_eq!(gun, Weapon::Chain);
+    c.toggle_return_fire();
+    assert_eq!(choose(&mut live, &mut c, V::default()).0, Weapon::Disc);
+    let fast = V(20., 0., 0.);
+    assert_eq!(choose(&mut live, &mut c, fast).0, Weapon::Chain);
+    for _ in 0..200 {
+        c.tick(
+            0.008,
+            &world,
+            V(0., 0., 1.5),
+            &mut V::default(),
+            V(0., 1., 0.),
+        );
+        if c.runner_ammo(0).is_some_and(|n| n < rounds.unwrap()) {
+            break;
+        }
+    }
+    let left = rounds.unwrap() - 1;
+    assert_eq!(c.runner_ammo(0), Some(left));
+    assert_eq!(choose(&mut live, &mut c, V::default()).0, Weapon::Disc);
+    assert_eq!(choose(&mut live, &mut c, fast), (Weapon::Chain, Some(left)));
+    assert_eq!(c.range.power(0).0.rate, rate);
 }

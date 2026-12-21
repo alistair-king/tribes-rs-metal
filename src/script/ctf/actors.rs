@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct Peer {
     pub purchased: bool,
+    pub switched: bool,
     pub suit: Option<usize>,
     pub route: super::nav::Route,
     pub state: crate::targets::Actor,
@@ -178,6 +179,7 @@ impl Rules {
             let id = PEER + i as u32;
             h.actors.push(Peer {
                 purchased: false,
+                switched: false,
                 suit: None,
                 route: Default::default(),
                 state: crate::targets::Actor {
@@ -267,6 +269,7 @@ pub(super) fn check_selection(
         let team = 1 + i % 2;
         h.actors.push(Peer {
             purchased: false,
+            switched: false,
             suit: None,
             route: Default::default(),
             state: crate::targets::Actor {

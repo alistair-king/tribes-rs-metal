@@ -270,6 +270,37 @@ pub(super) fn check_cycle(
         cycle.forward(&mut host, &mut fields, &[Object(BODY)])?;
         assert_eq!(selected(&fields), Some(Text("chaingun".into())));
     }
+    let choose = link("AIChooseEngageWeapon")?;
+    for body in [PLAYER, BODY] {
+        fields.put(body, "getTransform", Text("0 0 0".into()));
+        fields.put(body, "getEnergyPercent", Num(1.));
+        fields.put(body, "getDamagePercent", Num(0.));
+    }
+    for (distance, speed, item, projectile) in [
+        (10., 0., "chaingun", "ChaingunBullet"),
+        (20., 0., "disc", "DiscProjectile"),
+        (20., 20., "chaingun", "ChaingunBullet"),
+        (100., 20., "disc", "DiscProjectile"),
+        (10., 0., "chaingun", "ChaingunBullet"),
+    ] {
+        host.velocity = V(speed, 0., 0.);
+        choose.run(
+            &mut host,
+            &mut fields,
+            &[
+                Object(PEER),
+                Object(CLIENT),
+                Num(distance),
+                Text("true".into()),
+                Text("outdoors".into()),
+            ],
+        )?;
+        assert_eq!(selected(&fields), Some(Text(item.into())));
+        assert_eq!(
+            fields.get(PEER, "weaponProjectile"),
+            Some(&Text(projectile.into()))
+        );
+    }
     // Replace only the permission callback in a private test program.
     let mut denied = Definitions::default();
     denied.functions.clone_from(&defs.functions);
@@ -281,4 +312,99 @@ pub(super) fn check_cycle(
     link("ShapeBase::use")?.run(&mut host, &mut fields, &[Object(BODY), Text("Disc".into())])?;
     assert_eq!(selected(&fields), Some(Text("disc".into())));
     Ok(())
+}
+
+pub(super) struct Engagement {
+    choose: Program,
+    set: Program,
+}
+impl Engagement {
+    pub fn new(defs: &Definitions) -> Result<Self, String> {
+        Ok(Self {
+            choose: link(defs, "AIChooseEngageWeapon", &[])?,
+            set: link(defs, "ShapeBase::setInventory", &[])?,
+        })
+    }
+    pub fn update(
+        &self,
+        h: &mut Host,
+        f: &mut Fields,
+        c: &crate::combat::Combat,
+        ms: u32,
+    ) -> Result<(), String> {
+        // Practice return fire supplies a single opposing target. The cadence
+        // and availability of jet energy are offline engine approximations.
+        if !c.range.armed || h.dead || h.actors.is_empty() {
+            return Ok(());
+        }
+        h.ai.engagement_ms = h.ai.engagement_ms.saturating_add(ms);
+        if h.ai.engagement_ms < 500 {
+            return Ok(());
+        }
+        h.ai.engagement_ms %= 500;
+        let armor = &c.settings.tuning.armour;
+        f.put(PLAYER, "getEnergyPercent", Num(c.energy / armor.capacity));
+        f.put(
+            PLAYER,
+            "getDamagePercent",
+            Num(1. - c.status.health / armor.health),
+        );
+        f.put(
+            PLAYER,
+            "getTransform",
+            crate::script::runtime::vector_text(h.center - V(0., 0., c.player_size().2 * 0.5)),
+        );
+        for i in 0..h.actors.len() {
+            let actor = h.actors[i].state;
+            if actor.team as u32 == h.team
+                || actor.death.is_some()
+                || c.range.disarmed[i]
+                || h.actors[i].purchased
+            {
+                continue;
+            }
+            let (gun, Some(_)) = c.range.equipment(i) else {
+                continue;
+            };
+            let body = BODY + i as u32;
+            if let (Some(rounds), Text(ammo)) =
+                (c.runner_ammo(i), h.items.field(gun.image(), "ammo"))
+            {
+                if f.get(body, &format!("inv[{ammo}]")) != Some(&Num(rounds as f32)) {
+                    self.set
+                        .forward(h, f, &[Object(body), Text(ammo), Num(rounds as f32)])?;
+                }
+            }
+            f.put(body, "getEnergyPercent", Num(c.range.energy_fraction(i)));
+            f.put(body, "getDamagePercent", Num(c.range.damage_fraction(i)));
+            f.put(
+                body,
+                "getTransform",
+                crate::script::runtime::vector_text(actor.center - V(0., 0., actor.half.2)),
+            );
+            // AIChooseEngageWeapon currently tests water when choosing a gun.
+            let environment = if c.water.submerged(actor.center) {
+                "water"
+            } else {
+                "outdoors"
+            };
+            let distance = (actor.center - h.center).length();
+            self.choose.run(
+                h,
+                f,
+                &[
+                    Object(PEER + i as u32),
+                    Object(CLIENT),
+                    Num(distance),
+                    Text((!c.range.jetting(i)).to_string()),
+                    Text(environment.into()),
+                ],
+            )?;
+            h.actors[i].switched = h
+                .items
+                .weapon(f, body)?
+                .is_some_and(|(next, _)| next != gun);
+        }
+        Ok(())
+    }
 }

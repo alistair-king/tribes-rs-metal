@@ -1401,6 +1401,9 @@ impl Combat {
             }
         }
     }
+    pub(crate) fn runner_ammo(&self, i: usize) -> Option<u32> {
+        self.gunners[i].map(|g| g.ammo)
+    }
     pub(crate) fn resupply_runner(&mut self, i: usize, armed: bool) {
         self.gunners[i] = None;
         self.range.disarmed[i] = !armed;

@@ -1017,6 +1017,13 @@ impl Range {
     pub fn jetting(&self, i: usize) -> bool {
         self.targets[i].jetting
     }
+    pub(crate) fn damage_fraction(&self, i: usize) -> f32 {
+        1. - self.targets[i].fraction
+    }
+    pub(crate) fn change_weapon(&mut self, i: usize, weapon: (Weapon, u32)) {
+        self.targets[i].bought = Some(weapon);
+        self.targets[i].fire_flash = None;
+    }
     pub fn energy_fraction(&self, i: usize) -> f32 {
         self.targets[i].power.fraction()
     }

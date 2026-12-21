@@ -1023,6 +1023,12 @@ impl Frame<'_, '_> {
                         ("getword", [ray @ Val::Ray(..), Val::Num(i)]) => {
                             words(&ray.text()?, *i, *i)
                         }
+                        ("getword", [Val::Vector(v), Val::Num(i)]) => {
+                            words(&vector_text(*v).text()?, *i, *i)
+                        }
+                        ("getwords", [Val::Vector(v), Val::Num(i), Val::Num(j)]) => {
+                            words(&vector_text(*v).text()?, *i, *j)
+                        }
                         ("getwordcount", [Val::Vector(_)]) => Ok(Val::Num(3.)),
                         ("getwordcount", [v]) => {
                             Ok(Val::Num(v.text()?.split_whitespace().count() as f32))
@@ -1709,6 +1715,16 @@ mod tests {
             p.run(&mut Host, &mut Fields::default(), &[]).unwrap(),
             Some(Val::Object(40))
         );
+    }
+    #[test]
+    fn native_vector_word_access_matches_text() {
+        let p = Program::test(r#"(%v){return getWord(%v,2) SPC getWords(%v,0,1);}"#);
+        for v in [Val::Vector(V(-3., 4., 0.5)), Val::Text("-3 4 0.5".into())] {
+            assert_eq!(
+                p.run(&mut (), &mut Fields::default(), &[v]).unwrap(),
+                Some(Val::Text("0.5 -3 4".into()))
+            );
+        }
     }
     #[test]
     fn bonus_math_accepts_missing_fields_and_native_vectors() {
