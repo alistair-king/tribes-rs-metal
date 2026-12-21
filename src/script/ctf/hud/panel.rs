@@ -198,6 +198,12 @@ impl Typeface {
             glyphs: std::array::from_fn(|i| page.glyph(i as u8)),
         })
     }
+    pub(in crate::script) fn advance_width(&self, text: &str) -> usize {
+        text.bytes()
+            .filter_map(|b| self.glyphs.get(b as usize).copied().flatten())
+            .map(|g| g[6] as usize)
+            .sum()
+    }
     pub(in crate::script) fn draw(
         &self,
         pixels: &mut [u8],
@@ -211,7 +217,7 @@ impl Typeface {
         let glyphs = text
             .bytes()
             .filter_map(|b| self.glyphs.get(b as usize).copied().flatten());
-        let advance: usize = glyphs.clone().map(|g| g[6] as usize).sum();
+        let advance = self.advance_width(text);
         let mut x = left
             + if alignment == 2 {
                 width.saturating_sub(advance)

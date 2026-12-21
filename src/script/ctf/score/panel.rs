@@ -4,7 +4,7 @@ use super::*;
 use crate::settings::equipment::gui_fields;
 pub const WIDTH: usize = 640;
 pub const HEIGHT: usize = 480;
-struct Style {
+pub(in crate::script) struct Style {
     face: Typeface,
     color: [u8; 3],
 }
@@ -28,34 +28,7 @@ impl Layout {
         let gui = lex(&gui)?;
         let styles = source("gui/guiprofiles.cs")?;
         let styles = lex(&styles)?;
-        let resolve = |v: &str| -> Result<String, String> {
-            if !v.starts_with('$') {
-                return Ok(v.into());
-            }
-            styles
-                .windows(4)
-                .find(|w| w[0].eq_ignore_ascii_case(v) && w[1] == "=" && w[3] == ";")
-                .map(|w| w[2].trim_matches('"').into())
-                .ok_or_else(|| format!("missing {v}"))
-        };
-        let font = |name: &str| -> Result<Style, String> {
-            let p = gui_fields(&styles, "GuiControlProfile", name)?;
-            let size = resolve(p("fontSize")?)?
-                .parse::<u8>()
-                .map_err(|_| "score font size")?;
-            let family = resolve(p("fontType")?)?.to_ascii_lowercase();
-            let color = p("fontColor")?
-                .split_whitespace()
-                .map(str::parse::<u8>)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| "bad score color")?
-                .try_into()
-                .map_err(|_| "bad score RGB")?;
-            Ok(Style {
-                face: Typeface::read(files, &format!("fonts/{family}_{size}.gft"), size)?,
-                color,
-            })
-        };
+        let font = |name: &str| Style::read(files, &styles, name);
         let rect = |class, name, [px, py, _, _]: Rect| -> Result<Rect, String> {
             let field = gui_fields(&gui, class, name)?;
             let [x, y] = pair(field("position")?)?;
@@ -70,31 +43,7 @@ impl Layout {
         let field = rect("ShellFieldCtrl", "ScoreField", parent)?;
         let mut base = vec![0; WIDTH * HEIGHT * 4];
         for (name, [x, y, w, h]) in [("ScoreHeaderField", header), ("ScoreField", field)] {
-            let profile = gui_fields(&gui, "ShellFieldCtrl", name)?("profile")?;
-            let bitmap = gui_fields(&styles, "GuiControlProfile", profile)?("bitmapbase")?;
-            for (j, v) in ["t", "m", "b"].iter().enumerate() {
-                for (i, u) in ["l", "m", "r"].iter().enumerate() {
-                    let path = format!("textures/{bitmap}_{v}{u}.png").to_ascii_lowercase();
-                    let png = files.get(&path).ok_or_else(|| format!("missing {path}"))?;
-                    let [left, right] = [[0, 8], [8, w - 8], [w - 8, w]][i];
-                    let [top, bottom] = [[0, 8], [8, h - 8], [h - 8, h]][j];
-                    let dest = 4 * ((y + top) * WIDTH + x + left);
-                    // Use a contiguous tile so CoreGraphics owns no adjacent rows or columns.
-                    let (tw, th) = (right - left, bottom - top);
-                    let mut tile = vec![0; 4 * tw * th];
-                    if unsafe {
-                        decode_rgba(png.as_ptr(), png.len(), tile.as_mut_ptr(), tw, th, tw * 4)
-                    } != 1
-                    {
-                        return Err("invalid shell bitmap".into());
-                    }
-                    for row in 0..th {
-                        let start = dest + row * WIDTH * 4;
-                        base[start..start + tw * 4]
-                            .copy_from_slice(&tile[row * tw * 4..(row + 1) * tw * 4]);
-                    }
-                }
-            }
+            field_tiles(files, &gui, &styles, name, [x, y, w, h], &mut base)?;
         }
         let label = |name, parent| -> Result<_, String> {
             let field = gui_fields(&gui, "GuiMLTextCtrl", name)?;
@@ -132,9 +81,114 @@ impl Layout {
         Ok(pixels)
     }
 }
+pub(in crate::script) fn field_tiles(
+    files: &BTreeMap<String, Vec<u8>>,
+    gui: &[&str],
+    styles: &[&str],
+    name: &str,
+    [x, y, w, h]: Rect,
+    base: &mut [u8],
+) -> Result<(), String> {
+    if w <= 16 || h <= 16 || x + w > WIDTH || y + h > HEIGHT || base.len() != WIDTH * HEIGHT * 4 {
+        return Err("invalid field bounds".into());
+    }
+    let profile = gui_fields(gui, "ShellFieldCtrl", name)?("profile")?;
+    let bitmap = gui_fields(styles, "GuiControlProfile", profile)?("bitmapbase")
+        .or_else(|_| gui_fields(styles, "GuiControlProfile", profile)?("bitmapBase"))?;
+    for (j, v) in ["t", "m", "b"].iter().enumerate() {
+        for (i, u) in ["l", "m", "r"].iter().enumerate() {
+            let path = format!("textures/{bitmap}_{v}{u}.png").to_ascii_lowercase();
+            let png = files.get(&path).ok_or_else(|| format!("missing {path}"))?;
+            let [left, right] = [[0, 8], [8, w - 8], [w - 8, w]][i];
+            let [top, bottom] = [[0, 8], [8, h - 8], [h - 8, h]][j];
+            let dest = 4 * ((y + top) * WIDTH + x + left);
+            // Use a contiguous tile so CoreGraphics owns no adjacent rows or columns.
+            let (tw, th) = (right - left, bottom - top);
+            let mut tile = vec![0; 4 * tw * th];
+            if unsafe { decode_rgba(png.as_ptr(), png.len(), tile.as_mut_ptr(), tw, th, tw * 4) }
+                != 1
+            {
+                return Err("invalid shell bitmap".into());
+            }
+            for row in 0..th {
+                let start = dest + row * WIDTH * 4;
+                base[start..start + tw * 4]
+                    .copy_from_slice(&tile[row * tw * 4..(row + 1) * tw * 4]);
+            }
+        }
+    }
+
+    Ok(())
+}
 impl Style {
+    pub(in crate::script) fn read(
+        files: &BTreeMap<String, Vec<u8>>,
+        styles: &[&str],
+        name: &str,
+    ) -> Result<Self, String> {
+        let resolve = |v: &str| -> Result<String, String> {
+            if !v.starts_with('$') {
+                return Ok(v.into());
+            }
+            styles
+                .windows(4)
+                .find(|w| w[0].eq_ignore_ascii_case(v) && w[1] == "=" && w[3] == ";")
+                .map(|w| w[2].trim_matches('"').into())
+                .ok_or_else(|| format!("missing {v}"))
+        };
+
+        let p = gui_fields(styles, "GuiControlProfile", name)?;
+        let size = resolve(p("fontSize")?)?
+            .parse::<u8>()
+            .map_err(|_| "score font size")?;
+        let family = resolve(p("fontType")?)?.to_ascii_lowercase();
+        let color = resolve(p("fontColor")?)?
+            .split_whitespace()
+            .map(str::parse::<u8>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "bad score color")?
+            .try_into()
+            .map_err(|_| "bad score RGB")?;
+        Ok(Style {
+            face: Typeface::read(files, &format!("fonts/{family}_{size}.gft"), size)?,
+            color,
+        })
+    }
+
+    // Debrief headlines and awards carry a leading stack of markup tags.
+    pub(in crate::script) fn wrap(
+        &self,
+        mut line: &str,
+        width: usize,
+    ) -> Result<Vec<String>, String> {
+        let mut prefix = String::new();
+        while let Some(tag) = line.strip_prefix('<') {
+            let (tag, rest) = tag.split_once('>').ok_or("unterminated result tag")?;
+            prefix.push_str(&format!("<{tag}>"));
+            line = rest;
+        }
+        let mut result = Vec::new();
+        let mut row = String::new();
+        for word in line.trim_end_matches("<spop>").split_whitespace() {
+            if !row.is_empty() && self.face.advance_width(&format!("{row} {word}")) > width {
+                result.push(format!("{prefix}{row}"));
+                row.clear();
+            }
+            if !row.is_empty() {
+                row.push(' ');
+            }
+            row.push_str(word);
+        }
+        result.push(format!("{prefix}{row}"));
+        Ok(result)
+    }
     // The stock CTF messages lay out two tab stops, each with a right-aligned score.
-    fn draw(&self, pixels: &mut [u8], [x, y, w, h]: Rect, mut line: &str) -> Result<(), String> {
+    pub(in crate::script) fn draw(
+        &self,
+        pixels: &mut [u8],
+        [x, y, w, h]: Rect,
+        mut line: &str,
+    ) -> Result<(), String> {
         let mut tabs = Vec::new();
         let mut color = self.color;
         let (mut left, mut right, mut align, mut clip) = (0usize, w, 0, w);
@@ -157,6 +211,10 @@ impl Style {
                             .collect::<Result<Vec<_>, _>>()?
                     }
                     ("rmargin", v) => right = number(v)?.min(w),
+                    ("just", "center") => align = 1,
+                    ("lmargin", v) => left = number(v)?.min(w),
+                    ("lmargin%" | "lmargin%%", v) => left = w * number(v)?.min(100) / 100,
+                    ("clip%" | "clip%%", v) => clip = w * number(v)?.min(100) / 100,
                     ("just", "right") => align = 2,
                     ("just", "left") => align = 0,
                     ("clip", v) => clip = number(v)?,

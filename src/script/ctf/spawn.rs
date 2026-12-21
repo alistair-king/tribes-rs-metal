@@ -289,6 +289,12 @@ impl Spawns {
             "DefaultGame::pickPlayerSpawn",
         )
     }
+    pub(in crate::script) fn team_count(&self) -> Result<Val, String> {
+        self.fields
+            .get(GAME, "numTeams")
+            .cloned()
+            .ok_or_else(|| "missing script team count".into())
+    }
     pub(in crate::script) fn hunters(
         defs: &Definitions,
         files: &BTreeMap<String, Vec<u8>>,

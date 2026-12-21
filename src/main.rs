@@ -144,6 +144,7 @@ struct PlayerFrame {
     objective_rect: [u32; 4],
     objective_pixels: *const u8,
     score_pixels: *const u8,
+    continue_button: [u32; 4],
     objectives: [tribes::script::ctf::Objective; 4],
 }
 
@@ -462,6 +463,7 @@ fn render_player(
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
     out.objectives = sim.objectives();
+    out.continue_button = sim.continue_button().unwrap_or_default();
     out.score_pixels = sim.score_pixels().map_or(std::ptr::null(), |v| v.as_ptr());
     out.clock_pixels = std::ptr::null();
     if let Some((rect, pixels)) = sim.clock_panel() {

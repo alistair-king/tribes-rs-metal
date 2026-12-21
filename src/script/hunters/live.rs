@@ -16,6 +16,7 @@ struct Initial {
 }
 use crate::settings::{equipment::Notice, StateSound};
 pub struct Live {
+    debrief: debrief::Debrief,
     pub(crate) visit: crate::station::BotVisit,
     voices: crate::script::ctf::chat::Voices,
     pickup: StateSound,
@@ -108,7 +109,6 @@ impl Live {
         let scene = Scene::read(mission)?;
         let mut game = Match::start(inv, &scene)?;
         game.pads(&t.stations);
-        let pool = crate::script::ctf::spawn::Spawns::hunters(&game.defs, &inv.resources, mission)?;
         let mut defs = Definitions::load(&inv.resources)?;
         defs.visit("scripts/huntersgame.cs", &inv.resources)?;
         let pickup = StateSound::read(&defs, "HuntersFlagPickupSound", 0, Weapon::Disc)?;
@@ -166,7 +166,6 @@ impl Live {
                 }
             }
         }
-        game.world.pool = Some(pool);
         let hud = Hud::hunters(&inv.resources, &game.world.messages)?;
         game.world.messages.clear();
         let keys = WeaponKeys::new(&game.defs)?;
@@ -179,6 +178,7 @@ impl Live {
         )?;
         Ok((
             Self {
+                debrief: debrief::Debrief::read(inv)?,
                 visit: Default::default(),
                 voices: crate::script::ctf::chat::Voices::new(&defs, &inv.resources)?,
                 pickup,
@@ -326,6 +326,15 @@ impl Live {
     pub(crate) fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
         self.hud.clock_panel()
     }
+    pub(crate) fn continue_button(&self) -> Option<[u32; 4]> {
+        self.debrief.button()
+    }
+    pub(crate) fn results(&self) -> Option<&[u8]> {
+        self.debrief.pixels.as_deref()
+    }
+    pub(crate) fn proceed(&mut self) -> Result<(), String> {
+        self.debrief.proceed()
+    }
     pub(crate) fn cycle_requested(&self) -> bool {
         self.game.world.cycle
     }
@@ -362,8 +371,11 @@ impl Live {
     ) -> Result<(), String> {
         let g = &mut self.game;
         let ms = (crate::movement::DT * 1000.).round() as u32;
-        g.advance(ms)?;
+        if !g.world.cycle {
+            g.advance(ms)?;
+        }
         if g.world.cycle {
+            self.debrief.show(&g.world.messages)?;
             collect(&mut self.notices, c, &mut g.world)?;
             return Ok(());
         }

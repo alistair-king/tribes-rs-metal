@@ -975,6 +975,16 @@ impl Simulation {
         self.direct_ctf || self.hunters.is_some()
     }
     pub fn toggle_score(&mut self) -> Result<(), String> {
+        if self.hunters.as_ref().is_some_and(|m| m.results().is_some()) {
+            let mode = self.hunters.as_mut().unwrap();
+            mode.proceed()?;
+            if mode.results().is_none() {
+                let mut mode = self.hunters.take().unwrap();
+                mode.replay();
+                self.start_hunters(mode)?;
+            }
+            return Ok(());
+        }
         if let Some(ctf) = &mut self.ctf {
             ctf.toggle_score()?;
         }
@@ -986,7 +996,13 @@ impl Simulation {
             .map(|l| l.objectives(self.combat.range.team(None).into()))
             .unwrap_or_default()
     }
+    pub fn continue_button(&self) -> Option<[u32; 4]> {
+        self.hunters.as_ref()?.continue_button()
+    }
     pub fn score_pixels(&self) -> Option<&[u8]> {
+        if let Some(mode) = &self.hunters {
+            return mode.results();
+        }
         self.ctf.as_ref()?.score_pixels()
     }
     pub fn load_cluster(&mut self, inv: &crate::Inventory) -> Result<(), String> {
@@ -2138,6 +2154,9 @@ impl Simulation {
     fn step(&mut self, input: Input) {
         self.ctf_tick();
         if let Some(mode) = &mut self.hunters {
+            if mode.results().is_some() {
+                return;
+            }
             if let Some(config) = self.combat.settings.station.as_ref() {
                 mode.refresh_pads(&self.stations, config);
             }
@@ -2164,12 +2183,6 @@ impl Simulation {
                     self.combat.callback_error = true;
                 }
             } else if mode.cycle_requested() {
-                let mut mode = self.hunters.take().unwrap();
-                mode.replay();
-                if let Err(error) = self.start_hunters(mode) {
-                    eprintln!("Hunters restart failed {error}");
-                    self.combat.callback_error = true;
-                }
                 return;
             }
         }
@@ -3081,6 +3094,14 @@ mod tests {
         assert_ne!(initial_clock, sim.clock_panel().unwrap().1);
         sim.hunters.as_mut().unwrap().expire_for_test();
         run(&mut sim, 1, Input::default());
+        let results = sim.score_pixels().unwrap();
+        assert_eq!(results.len(), 640 * 480 * 4);
+        assert!(results.iter().any(|v| *v != 0));
+        assert_eq!(sim.continue_button(), Some([478, 417, 115, 38]));
+        run(&mut sim, 2, Input::default());
+        assert!(sim.score_pixels().is_some());
+        sim.toggle_score().unwrap();
+        assert!(sim.score_pixels().is_none());
         assert_eq!(initial_clock, sim.clock_panel().unwrap().1);
         assert_eq!(counters(&sim), ("0".into(), "0".into()));
         assert_eq!(sim.targets().return_fire, 1);

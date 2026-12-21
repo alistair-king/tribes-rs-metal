@@ -112,6 +112,7 @@ typedef struct {
     unsigned clusterRect[4]; const unsigned char *clusterPixels;
     unsigned clockRect[4]; const unsigned char *clockPixels;
     unsigned objectiveRect[4]; const unsigned char *objectivePixels, *scorePixels;
+    unsigned continueButton[4];
     Objective objectives[4];
 } PlayerFrame;
 

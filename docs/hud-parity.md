@@ -5,7 +5,7 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 | Area | Connected | Still to compare or implement |
 | --- | --- | --- |
 | Status | hudClusterBack, hudCompassBack, compass, sensorHudBack, sensorHud, damageHud, energyHud and HeatHud | Compass bearing markers, glyph spacing, pulse curves, damage colours, sensor state transitions and mounted views |
-| Objectives | Scripted Hunters and CTF counters and clock, CTF scores | Clock position on resize, Hunters scores and intermission, objective markers |
+| Objectives | Scripted Hunters and CTF counters and clock, CTF scores and Hunters results | Clock position on resize, live Hunters scores and the rest of DebriefGui, objective markers |
 | Aim | Weapon reticle images and deployment marker | reticleHud, reticleFrameHud and ammoHud layout, scaling and colours. Remove extra centre dot and temporary ammo card when covered |
 | Equipment | Inventory, weapon and backpack panels | Active, depleted, cloaked and unavailable states. Compare placement and clipping |
 | Messages | Match events, alerts and death instructions | Original chat, notices, respawn display, input and menu visibility. Check for debug overlays |

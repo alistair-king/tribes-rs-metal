@@ -2562,3 +2562,13 @@ The shared transfer interpreter now exposes isStatic and captures respawn reques
 The Dust to Dust fixture checks rejection with an occupied backpack, a full weapon set or a mounted player, followed by a successful pickup, slot selection of the plasma gun, scheduled respawn and a bot taking a repair pack. The script's eligibility checks still apply to bot weapons. No new bot weapon discard strategy was added.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 146 installer tests, release build and diff checks passed. The release Dust to Dust preview reached 35835 triangles and 82 textures before closing.
+
+### Hunters rankings and local debrief
+
+The spawn host already executed HuntersGame::setUpTeams, but its numTeams value was missing from the live match. The shared result now reaches DefaultGame::populateTeamRankArray and recalcTeamRanks. A timed bot victory checks that both competitors are in the same ranking, the winner and score rows are sent before reset, and the AI tasks end. DefaultGame::gameOver, the countdown cancellations, AIMissionEnd, AIUnassignClient and HuntersGame::sendDebriefing now execute.
+
+The client runs the message registrations and four supplied DebriefGui handlers. The result field, headline, player rows and Continue use the original GUI geometry, fonts and bitmaps. Escape or a click invokes debriefContinue and checkGotLoadInfo. The already loaded local map supplies the next round. The match holds at the debrief until Continue. An offscreen render showed player and bot scores and highlighted a misplaced button label. Applied the supplied profile's text offset. Native pointer recapture and click alignment still need hands-on confirmation.
+
+This is the results portion of the screen. The full shell background, scrolling/chat, loading progress, disconnect control, action map lifecycle and real mission rotation remain open. The button atlas slicing and inline rich-text styling are provisional. The test drives the local transition through simulation ticks and the same Continue handler, without native UI events.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 146 installer tests, release build and diff checks passed. The timed victory test also checks the client winner text, ordered rows and transition to LoadingGui.

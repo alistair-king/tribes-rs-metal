@@ -655,7 +655,7 @@ typedef struct {
     }
 }
 - (void)windowDidBecomeKey:(NSNotification *)note {
-    if (playing) [self captureMouse:YES];
+    if (playing && !player.continueButton[2]) [self captureMouse:YES];
 }
 - (void)windowWillClose:(NSNotification *)note {
     [overlay silence];
@@ -772,6 +772,12 @@ typedef struct {
     }
     if (player.objectiveRect[3]!=state.objectiveRect[3] || player.objectiveRect[1]!=state.objectiveRect[1])
         noticeBottom.constant=-fmax(18,state.objectiveRect[1]+state.objectiveRect[3]+6);
+    if (playing && !!player.continueButton[2] != !!state.continueButton[2]) {
+        [keys removeAllObjects];
+        firing=queuedFire=mouseJet=queuedJump=NO;
+        menu.hidden=YES;
+        [self captureMouse:!state.continueButton[2]];
+    }
     player = state;
     if (!pairedCTF || self.window.isKeyWindow) [overlay update:state skiing:(buttons & Jump)!=0];
     eye = (simd_float3){state.eye[0], state.eye[1], state.eye[2]};
@@ -913,6 +919,10 @@ typedef struct {
 }
 - (void)keyDown:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if (playing && player.continueButton[2]) {
+        if (event.keyCode==53 && !event.isARepeat) [self advancePlayer:0 action:0 weaponKey:23];
+        return;
+    }
     if (playing && menu.hidden && (event.keyCode==120 || (event.keyCode==53 && player.scorePixels))) {
         if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:23];
         return;
@@ -1103,10 +1113,21 @@ typedef struct {
     if (playing && captured) [self mouseDragged:event];
 }
 - (void)mouseDown:(NSEvent *)event {
+    if (playing && player.continueButton[2]) {
+        NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];
+        CGFloat scale=fmin(1,fmin(NSWidth(self.bounds)/640,NSHeight(self.bounds)/480));
+        if (scale<=0) return;
+        CGFloat x=320+(p.x-NSMidX(self.bounds))/scale;
+        CGFloat y=240+(self.isFlipped ? 1 : -1)*(p.y-NSMidY(self.bounds))/scale;
+        const unsigned *r=player.continueButton;
+        if (NSPointInRect(NSMakePoint(x,y),NSMakeRect(r[0],r[1],r[2],r[3])))
+            [self advancePlayer:0 action:0 weaponKey:23];
+        return;
+    }
     if (playing && menu.hidden && !player.remote) firing = queuedFire = YES;
 }
 - (void)mouseUp:(NSEvent *)event { firing = NO; }
-- (void)rightMouseDown:(NSEvent *)event { mouseJet = playing && menu.hidden && !player.remote; }
+- (void)rightMouseDown:(NSEvent *)event { mouseJet = playing && !player.continueButton[2] && menu.hidden && !player.remote; }
 - (void)rightMouseUp:(NSEvent *)event { mouseJet = NO; }
 - (void)rightMouseDragged:(NSEvent *)event {
     if (playing) [self mouseDragged:event];

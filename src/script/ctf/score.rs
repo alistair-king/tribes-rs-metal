@@ -1,5 +1,5 @@
 use super::*;
-mod panel;
+pub(in crate::script) mod panel;
 const SCREEN: u32 = 1;
 const CONTENT: u32 = 2;
 const HEADER: u32 = 3;
@@ -45,7 +45,7 @@ impl Native for Client {
         Ok(Empty)
     }
 }
-fn expand(template: &Val, values: &[Val]) -> Result<Val, String> {
+pub(in crate::script) fn expand(template: &Val, values: &[Val]) -> Result<Val, String> {
     let mut text = String::new();
     let source = template.text()?;
     let mut iter = source.chars().peekable();

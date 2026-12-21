@@ -33,7 +33,7 @@ pub(super) mod inventory;
 mod live;
 pub use live::markers::Objective;
 pub(super) mod nav;
-mod score;
+pub(in crate::script) mod score;
 pub(super) mod spawn;
 mod turret;
 pub(crate) use live::{Live, PulseContact};

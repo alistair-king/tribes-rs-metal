@@ -142,6 +142,8 @@ impl Inventory {
                                     | "scripts/aihunters.cs"
                                     | "scripts/markers.cs"
                                     | "scripts/objectivehud.cs"
+                                    | "scripts/debriefgui.cs"
+                                    | "console_end.cs"
                                     | "scripts/hud.cs"
                                     | "scripts/scorescreen.cs"
                                     | "scripts/controldefaults.cs"
@@ -161,6 +163,9 @@ impl Inventory {
                             || name.starts_with("textures/nef_tr2_red_")
                             || name.starts_with("textures/redplanet_")))
                     || name == "gui/playgui.gui"
+                    || name == "gui/debriefgui.gui"
+                    || (name.starts_with("textures/gui/shll_field_") && ext == "png")
+                    || name == "textures/gui/shll_button.png"
                     || name == "gui/huddlgs.gui"
                     || matches!(
                         name.as_str(),

@@ -1,4 +1,5 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
+mod debrief;
 mod flags;
 mod flight;
 mod gear;
@@ -279,7 +280,25 @@ impl Native for World {
             (None, "isdemo") => Num(0.),
             (None, "iseventpending") => Num(self.timers.is_pending(&args[0])? as u8 as f32),
             (Some(GAME), "getid") => Object(GAME),
-            (None, "aisystemenabled" | "defaultgame::gameover") => Empty,
+            (None, "aisystemenabled") => Empty,
+            (Some(CLIENT), "endmission") => {
+                self.mounted = None;
+                Empty
+            }
+            (Some(BOT), "cleartasks") => {
+                self.tasks.clear();
+                self.weights.clear();
+                self.active_task = None;
+                Empty
+            }
+            (Some(BOT), "missioncyclecleanup") => {
+                self.hidden_ms = None;
+                self.victim_ms = None;
+                Empty
+            }
+            // Mission AI sets are views over the match. Their backing storage
+            // is released when the mission is replaced.
+            (Some(16 | 17 | stations::SET | MINES), "delete") => Empty,
             (None, "cyclemissions") => {
                 self.cycle = true;
                 Empty
@@ -621,7 +640,7 @@ impl Native for World {
                 self.drops.remove(&id);
                 Empty
             }
-            (Some(GAME), "recalcteamranks" | "nexussparkemitter") => Empty,
+            (Some(GAME), "nexussparkemitter") => Empty,
             (Some(BOT), "addtask") => {
                 self.tasks.push(args[0].text()?);
                 Object(100 + self.tasks.len() as u32)
@@ -651,7 +670,7 @@ impl Match {
                     ("", BOT_BODY, "Player ShapeBase"),
                     ("", pickups::TABLE, "Item"),
                 ],
-                &[".pickplayerspawn", "defaultgame::gameover", "cyclemissions"],
+                &[".pickplayerspawn", "cyclemissions"],
             )?;
             self.programs.insert(name.into(), p);
         }
@@ -684,7 +703,12 @@ impl Match {
             ("scripts/staticshape.cs", &["ShapeBase::damage"][..]),
             (
                 "scripts/server.cs",
-                &["EndCountdown", "serverCmdSuicide"][..],
+                &[
+                    "EndCountdown",
+                    "CancelCountdown",
+                    "CancelEndCountdown",
+                    "serverCmdSuicide",
+                ][..],
             ),
             (
                 "scripts/huntersgame.cs",
@@ -730,6 +754,7 @@ impl Match {
                     "HuntersGame::sendFlagCountMessage",
                     "HuntersGame::timeLimitReached",
                     "HuntersGame::gameOver",
+                    "HuntersGame::sendDebriefing",
                 ][..],
             ),
             (
@@ -738,6 +763,8 @@ impl Match {
                     "notifyMatchEnd",
                     "UpdateClientTimes",
                     "DefaultGame::startMatch",
+                    "DefaultGame::gameOver",
+                    "DefaultGame::recalcTeamRanks",
                     "DefaultGame::checkTimeLimit",
                     "DefaultGame::clearTeamRankArray",
                     "DefaultGame::populateTeamRankArray",
@@ -810,9 +837,11 @@ impl Match {
                 "scripts/player.cs",
                 &["Player::maxInventory", "Player::scriptKill"][..],
             ),
+            ("scripts/aiobjectives.cs", &["AIUnassignClient"][..]),
             (
                 "scripts/ai.cs",
                 &[
+                    "AIMissionEnd",
                     "AIClientIsAlive",
                     "AIFindClosestEnemy",
                     "AIFindClosestEnemyToLoc",
@@ -1016,6 +1045,9 @@ impl Match {
         m.fields.put(PLAYER, "client", Object(CLIENT));
         m.fields.put(CLIENT, "player", Object(PLAYER));
         m.fields.put(ARMOR, "className", Text("armor".into()));
+        let pool = super::ctf::spawn::Spawns::hunters(&m.defs, &inv.resources, scene.mission)?;
+        m.fields.put(GAME, "numTeams", pool.team_count()?);
+        m.world.pool = Some(pool);
         m.world.area = scene.area;
         m.world.zone = scene.zone;
         m.fields.put(GAME, "nexusBase", Object(BASE));
@@ -1350,7 +1382,8 @@ impl Match {
     }
 }
 #[derive(Clone)]
-struct Scene {
+struct Scene<'a> {
+    mission: &'a [u8],
     area: [f32; 4],
     zone: zone::Zone,
     nexus: V,
@@ -1359,8 +1392,8 @@ struct Scene {
     minutes: Option<f32>,
     spawns: Vec<V>,
 }
-impl Scene {
-    fn read(bytes: &[u8]) -> Result<Self, String> {
+impl<'a> Scene<'a> {
+    fn read(bytes: &'a [u8]) -> Result<Self, String> {
         use super::mission::{field, object_bodies};
         let source = String::from_utf8_lossy(bytes);
         let tokens = super::lex(&source)?;
@@ -1399,6 +1432,7 @@ impl Scene {
             .transpose()
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            mission: bytes,
             zone: zone::Zone::read(&tokens)?,
             area,
             nexus,
@@ -1409,7 +1443,7 @@ impl Scene {
         })
     }
 }
-fn scenes(inv: &Inventory) -> Result<std::collections::BTreeMap<&str, Scene>, String> {
+fn scenes(inv: &Inventory) -> Result<std::collections::BTreeMap<&str, Scene<'_>>, String> {
     let mut maps = std::collections::BTreeMap::new();
     for (path, bytes) in &inv.resources {
         let Some(map) = path
@@ -1499,6 +1533,12 @@ fn hunters_round() -> Result<(), String> {
             ..scene.clone()
         },
     )?;
+    timed.fields.put(BOT, "flagPoints", Num(17.));
+    timed.run("HuntersGame::recalcScore", &[Object(GAME), Object(BOT)])?;
+    assert_eq!(
+        timed.fields.global_value("$TeamRank[0,0]"),
+        Some(&Object(BOT))
+    );
     timed.advance(20000)?;
     assert!(timed
         .world
@@ -1510,11 +1550,32 @@ fn hunters_round() -> Result<(), String> {
     assert!(!timed.world.cycle);
     timed.advance(1)?;
     assert!(timed.world.cycle);
+    assert!(timed.world.tasks.is_empty());
+    assert_eq!(timed.number(BOT, "score")?, 0.);
+    let rows = timed
+        .world
+        .messages
+        .iter()
+        .filter(|p| matches!(p.first(),Some(Text(tag)) if tag=="MsgDebriefAddLine"))
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1][3].text()?, "Bot");
+    assert_eq!(rows[1][4].number()?, 17.);
+    assert_eq!(rows[2][3].text()?, "Player");
+    assert!(timed.world.messages.iter().any(|p|matches!(p.as_slice(),[Text(tag),_,_,Text(name),Num(17.)] if tag=="MsgDebriefResult" && name=="Bot")));
     assert!(timed
         .world
         .messages
         .iter()
         .any(|p| matches!(p.first(),Some(Text(key)) if key=="MsgGameOver")));
+    let mut report = debrief::Debrief::read(&inv)?;
+    report.show(&timed.world.messages)?;
+    let (winner, scores) = report.text();
+    assert!(winner.contains("Bot wins with a score of 17!"), "{winner}");
+    assert_eq!(scores.lines().count(), 3);
+    assert!(scores.lines().nth(1).unwrap().contains("Bot"));
+    report.proceed()?;
+    assert!(report.pixels.is_none());
     let mut m = Match::start(&inv, &scene)?;
     check_spawns(&inv, &m.defs, &names)?;
     assert_eq!(m.number(PLAYER, "inv[disc]")?, 1.);
@@ -1540,11 +1601,6 @@ fn hunters_round() -> Result<(), String> {
     assert_eq!(mines.world.mine_target, None);
     assert_eq!(mines.world.enemy, Some(CLIENT));
     let mut taunt = Match::start(&inv, &scene)?;
-    taunt.world.pool = Some(super::ctf::spawn::Spawns::hunters(
-        &taunt.defs,
-        &inv.resources,
-        &inv.resources["missions/dusttodust.mis"],
-    )?);
     taunt.advance(30000)?;
     taunt.kill(CLIENT, BOT, 1.)?;
     taunt.decide()?;
@@ -1708,7 +1764,10 @@ fn hunters_round() -> Result<(), String> {
             "%totalScore = 37;",
         )
         .into_bytes();
-    let mut edited = Match::start(&inv, &scene)?;
+    let mut edited = Match::start(
+        &inv,
+        &Scene::read(&inv.resources["missions/dusttodust.mis"])?,
+    )?;
     edited.fields.put(CLIENT, "flagCount", Num(5.));
     edited.deposit(PLAYER, 6000.)?;
     assert_eq!(edited.number(CLIENT, "score")?, 37.);
