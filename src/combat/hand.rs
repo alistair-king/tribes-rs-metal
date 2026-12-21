@@ -12,6 +12,8 @@ const COUNTER: &str = "$mvTriggerCount4";
 #[derive(Debug)]
 pub(crate) struct Scripts {
     pub(super) concussion: Program,
+    pub(super) kit_key: Program,
+    pub(super) kit_use: Program,
     key: Program,
     mine_key: Program,
     start: Program,
@@ -22,6 +24,8 @@ impl Scripts {
     pub fn read(defs: &Definitions) -> Result<Self, String> {
         Ok(Self {
             concussion: super::concussion::link(defs)?,
+            kit_key: Program::load(defs, "useRepairKit")?,
+            kit_use: Program::load(defs, "RepairKit::onUse")?,
             key: Program::load(defs, "throwGrenade")?,
             mine_key: Program::load(defs, "placeMine")?,
             start: Program::load(defs, "serverCmdStartThrowCount")?,

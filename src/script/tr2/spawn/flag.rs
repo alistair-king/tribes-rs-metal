@@ -572,7 +572,7 @@ impl Live {
     ) -> Result<(), String> {
         let (h, f) = self.current.as_mut().ok_or("no TR2 player")?;
         for (point, amount, kind) in h.flag.damage.drain(..) {
-            c.flag_damage(point, amount, kind, h.flag.flash);
+            c.sourceless_damage(point, amount, kind, h.flag.flash);
         }
         if c.status.health <= 0. {
             return Ok(());

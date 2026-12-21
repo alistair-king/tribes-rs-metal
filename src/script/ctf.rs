@@ -1613,7 +1613,11 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "StationInventory::AIMissionInit",
             ],
         ),
-        ("scripts/server.cs", vec!["EndCountdown"]),
+        (
+            "scripts/server.cs",
+            vec!["EndCountdown", "serverCmdSuicide"],
+        ),
+        ("scripts/player.cs", vec!["Player::scriptKill"]),
         (
             "scripts/defaultgame.cs",
             vec![
@@ -1774,6 +1778,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         (
             "scripts/controldefaults.cs",
             vec![
+                "suicide",
                 "toggleScoreScreen",
                 "cycleWeaponAxis",
                 "useFirstWeaponSlot",

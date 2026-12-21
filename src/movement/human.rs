@@ -120,6 +120,26 @@ impl HumanMatch {
         }
         Ok(())
     }
+    pub fn request_respawn(&mut self, player: usize) -> Result<(), String> {
+        let body = self.bodies.get(player).ok_or("unknown player")?;
+        let actor = if player == 0 {
+            &mut self.scene.combat
+        } else {
+            &mut self.other
+        };
+        self.scene
+            .ctf
+            .as_ref()
+            .unwrap()
+            .request_respawn(actor, body.pos)
+    }
+    pub fn use_repair_kit(&mut self, player: usize) -> Result<(), String> {
+        match player {
+            0 => self.scene.use_repair_kit(),
+            1 => self.other.use_repair_kit(),
+            _ => Err("unknown player".into()),
+        }
+    }
     /// Client throw-count commands are separate from periodic trigger bits.
     pub fn throw_command(&mut self, player: usize, command: &str) -> Result<(), String> {
         self.hand(player, crate::combat::hand::HandEvent::Command(command))
@@ -398,6 +418,7 @@ impl HumanMatch {
                 );
             }
             exchange_bases(second, first);
+            scene.world.destroyed = first.generators.destroyed;
             // Both advances see the same starting poses. Apply incoming damage
             // through the victim's own callbacks, preserving simultaneous shots.
             let deliver = |shooter: &mut Combat, victim: &mut Combat, body: &mut Body| {
@@ -547,6 +568,12 @@ fn shared_human_match() {
                 game.scene.combat.stock.items["grenade"],
                 game.other.stock.items["grenade"],
             ];
+            let full = game.health();
+            game.other.status.health -= 0.01;
+            game.use_repair_kit(1).unwrap();
+            assert_eq!(game.other.stock.items["repairkit"], 0);
+            assert_eq!(game.scene.combat.stock.items["repairkit"], 1);
+            assert!(game.use_repair_kit(2).is_err());
             for tick in 0..48 {
                 let moves = std::array::from_fn(|i| {
                     let sample = Sample {
@@ -616,6 +643,7 @@ fn shared_human_match() {
                     );
                 }
             }
+            assert!((game.health()[1] - full[1]).abs() < 0.00001);
             assert!(game.bodies[1].jetting && !game.bodies[0].jetting);
             let peer = game.peer_frame(0).unwrap();
             assert_ne!(peer.poses[0].bones, idle_pose.bones);
@@ -874,6 +902,16 @@ fn shared_human_match() {
             ));
             assert!(station.destroyed_from.is_none());
             assert!(game.other.fixtures.is_empty());
+            if map == "katabatic" {
+                let before = game.scene.ctf.as_ref().unwrap().human_stat("suicides");
+                game.request_respawn(1).unwrap();
+                game.advance([idle; 2]).unwrap();
+                assert_eq!(game.other.status.health, 0.);
+                assert_eq!(
+                    game.scene.ctf.as_ref().unwrap().human_stat("suicides"),
+                    [before[0], before[1] + 1]
+                );
+            }
             if map == "archipelago" {
                 let &(bit, center, half) = game
                     .scene
@@ -895,6 +933,7 @@ fn shared_human_match() {
                 }
                 let bank = &game.scene.combat.generators;
                 assert_ne!(bank.destroyed & bit, 0);
+                assert_eq!(game.scene.world.destroyed, bank.destroyed);
                 assert_eq!(bank.last_team(bit), Some(side.opponent()));
                 assert!(matches!(
                     bank.last_client(bit),

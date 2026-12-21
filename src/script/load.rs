@@ -336,6 +336,7 @@ impl Definitions {
             (
                 "scripts/controldefaults.cs",
                 &[
+                    "useRepairKit",
                     "throwGrenade",
                     "placeMine",
                     "useBackPack",

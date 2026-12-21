@@ -797,7 +797,7 @@ typedef struct {
                 @(menu.items[state.armourOrder].armour),@(kit->name),pack];
         }
         if (directCTF) {
-            detail=@"1–6 weapon slots    Wheel cycle    R pack    Ctrl-F throw flag    F2 score";
+            detail=@"1–6 weapon slots    Wheel cycle    Q repair kit    R pack    Ctrl-F throw flag    F2 score";
         } else if (state.placed || state.targetMode || state.returnFire || state.motionSensors) {
             NSString *hit = @"";
             if (state.lastClass) {
@@ -967,6 +967,9 @@ typedef struct {
             [self advancePlayer:0 action:(command<<7) | ((event.modifierFlags & NSEventModifierFlagControl) ? 32u : 0u)];
         }
     }
+    else if (playing && directCTF && [key isEqualToString:@"q"]) {
+        if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:26];
+    }
     else if (playing && event.keyCode==38) { // J, Ctrl-J
         if (!event.isARepeat) [self advancePlayer:0 action:(event.modifierFlags & NSEventModifierFlagControl) ? 3072 : 2048];
     }
@@ -989,6 +992,9 @@ typedef struct {
     }
     else if (playing && event.keyCode==45) { // N, Ctrl-N
         if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:((event.modifierFlags & NSEventModifierFlagControl)?14:13)];
+    }
+    else if (playing && directCTF && event.keyCode==40 && (event.modifierFlags & NSEventModifierFlagControl)) {
+        if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:27];
     }
     else if (playing && [key isEqualToString:@"k"]) {
         if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:12];

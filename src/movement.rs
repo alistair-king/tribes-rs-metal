@@ -986,6 +986,18 @@ impl Simulation {
             &self.combat,
         )
     }
+    pub fn request_ctf_respawn(&mut self) -> Result<(), String> {
+        if self.direct_ctf {
+            self.ctf
+                .as_ref()
+                .ok_or("missing CTF session")?
+                .request_respawn(&mut self.combat, self.pos)?;
+        }
+        Ok(())
+    }
+    pub fn use_repair_kit(&mut self) -> Result<(), String> {
+        self.combat.use_repair_kit()
+    }
     pub fn grenade_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
         let (s, c) = yaw.sin_cos();
         let (z, h) = pitch.sin_cos();
@@ -2223,6 +2235,25 @@ mod tests {
                     assert_eq!(sim.combat.weapon_hud.list().count(), 4);
                 };
                 check_kit(&sim);
+                let full = sim.combat.status.health;
+                sim.use_repair_kit().unwrap();
+                assert_eq!(sim.combat.stock.items["repairkit"], 1);
+                sim.combat.status.health -= 0.3;
+                let damaged = sim.combat.status.health;
+                sim.use_repair_kit().unwrap();
+                assert_eq!(sim.combat.stock.items["repairkit"], 0);
+                assert_eq!(sim.combat.status.health, damaged);
+                assert_eq!(sim.take_hud_notice().0, "Repair Kit Used.");
+                sim.use_repair_kit().unwrap();
+                for tick in 0..300 {
+                    sim.combat
+                        .tick(DT, &sim.world, sim.pos + UP, &mut sim.velocity, UP);
+                    if tick == 3 {
+                        assert!((sim.combat.status.health - damaged - 0.0033).abs() < 0.00001);
+                    }
+                }
+                assert!((sim.combat.status.health - damaged - 0.2).abs() < 0.00001);
+                sim.combat.status.health = full;
                 {
                     use crate::combat::Weapon::*;
                     for (key, expected) in
@@ -2295,9 +2326,37 @@ mod tests {
                 assert_eq!(sim.combat.player_profile, 2);
                 assert!(sim.throw_pack(0., 0.));
                 assert_eq!(sim.dropped_packs().count(), 1);
-                sim.combat.status.health = 0.;
-                sim.combat.status.respawn = 0.;
+                sim.advance(0., Input::default());
+                sim.request_ctf_respawn().unwrap();
+                assert_eq!(sim.combat.status.health, 0.);
+                sim.advance(0., Input::default());
+                sim.request_ctf_respawn().unwrap();
                 sim.step(Input::default());
+                assert_eq!(sim.ctf.as_ref().unwrap().local_stat("suicides"), 1.);
+                assert!(sim.combat.status.respawn > 9.9);
+                sim.advance(
+                    0.009,
+                    Input {
+                        fire: true,
+                        ..Default::default()
+                    },
+                );
+                sim.advance(0.009, Input::default());
+                assert_eq!(sim.combat.status.health, 0.);
+                for _ in 0..1400 {
+                    if sim.combat.status.respawn <= 0. {
+                        break;
+                    }
+                    sim.step(Input::default());
+                }
+                sim.advance(
+                    0.009,
+                    Input {
+                        fire: true,
+                        ..Default::default()
+                    },
+                );
+                sim.advance(0.009, Input::default());
                 assert!(sim.combat.status.health > 0. && !sim.combat.callback_error);
                 check_kit(&sim);
                 assert_eq!(sim.dropped_packs().count(), 1);

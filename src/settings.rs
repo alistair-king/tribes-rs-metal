@@ -760,6 +760,7 @@ pub(crate) struct Underwater {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Armour {
+    pub repair_rate: f32,
     pub underwater: Underwater,
     pub camera_distance: f32,
     pub mass: f32,
@@ -837,6 +838,7 @@ impl Armour {
         let mass = a.number("mass", 1., 10000.)?;
         let acceleration = |key| Ok::<_, String>((a.number(key, 0., 1e6)? / mass) as f32);
         Ok(Armour {
+            repair_rate: a.number("repairRate", 0., 100.)? as f32,
             underwater: Underwater {
                 density: a.positive("density")?,
                 drag: a.positive("drag")?,
@@ -2782,6 +2784,7 @@ pub(crate) fn baseline() -> Settings {
 pub(crate) const BASELINE: Tuning = Tuning {
     gravity: 20.,
     armour: Armour {
+        repair_rate: 0.0033,
         camera_distance: 3.,
         underwater: Underwater {
             density: 10.,
@@ -3157,6 +3160,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
             .unwrap_or_else(|| panic!("missing {file} {old}"));
         data.splice(start..start + old.len(), new.bytes());
     };
+    change(
+        "item",
+        "%obj.applyRepair(0.2);",
+        "%obj.applyRepair(0.03 + 0.04);",
+    );
     change(
         "inventory",
         "%vec = vectorScale(%eye, 20);",
@@ -3618,6 +3626,20 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     "#,
         );
     let settings = Settings::from_scripts(&inv, &files).unwrap();
+    let mut patient = Combat::new(Default::default(), settings.clone());
+    patient.status.health -= 0.3;
+    let before = patient.status.health;
+    patient.use_repair_kit().unwrap();
+    for _ in 0..80 {
+        patient.tick(
+            crate::movement::ENERGY_INTERVAL,
+            &crate::collision::World::empty(),
+            UP,
+            &mut V::default(),
+            UP,
+        );
+    }
+    assert!((patient.status.health - before - 0.07).abs() < 0.00001);
     let collected = settings
         .toss
         .as_ref()

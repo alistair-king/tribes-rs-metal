@@ -2,6 +2,7 @@ use super::*;
 mod loot;
 pub(super) mod markers;
 mod pulse;
+mod respawn;
 mod select;
 use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
@@ -21,6 +22,7 @@ struct Scripts {
     chat: chat::Scripts,
     actors: super::actors::Rules,
     selection: select::Selection,
+    respawn_command: respawn::RespawnCommand,
     start: Program,
     warning: Program,
     clock: Program,
@@ -249,6 +251,7 @@ impl Live {
             chat: chat::Scripts::new(&defs, files)?,
             actors: super::actors::Rules::new(&defs)?,
             selection: select::Selection::new(&defs)?,
+            respawn_command: respawn::RespawnCommand::new(&defs)?,
             mass,
             friction: number("friction")?,
             elasticity: number("elasticity")?,

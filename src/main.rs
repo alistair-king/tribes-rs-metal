@@ -203,6 +203,16 @@ unsafe extern "C" fn move_player(
     if let Err(e) = sim.set_hud_menu(menu_open != 0) {
         eprintln!("HUD menu: {e}");
     }
+    if out.weapon_key == 27 {
+        if let Err(e) = sim.request_ctf_respawn() {
+            eprintln!("CTF respawn request failed {e}");
+        }
+    }
+    if out.weapon_key == 26 {
+        if let Err(e) = sim.use_repair_kit() {
+            eprintln!("Repair kit failed {e}");
+        }
+    }
     if out.weapon_key == 23 {
         if let Err(e) = sim.toggle_score() {
             eprintln!("Score screen failed {e}")

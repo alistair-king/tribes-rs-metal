@@ -5,6 +5,7 @@ mod elf;
 pub(crate) mod flare;
 pub(crate) mod hand;
 pub(crate) mod liquid;
+mod repair_kit;
 pub(crate) mod turrets;
 pub use liquid::vehicle;
 pub(crate) mod satchel;
@@ -438,6 +439,7 @@ pub(crate) struct Combat {
     pub elf: crate::settings::elf::Projector,
     pub designator: targeting::Designator,
     pub tracking: seeker::Tracking,
+    pending_repair: f32,
     hand_key: crate::script::runtime::Fields,
     pub grenades: hand::Grenades,
     pub charge: Option<satchel::Charge>,
@@ -605,6 +607,7 @@ impl Combat {
             elf: Default::default(),
             designator: Default::default(),
             tracking: Default::default(),
+            pending_repair: 0.,
             hand_key: Default::default(),
             grenades: Default::default(),
             charge: None,
@@ -1799,6 +1802,7 @@ impl Combat {
             self.callback_error = true;
             eprintln!("Armour liquid callback failed {e}");
         }
+        self.advance_kit(dt);
         self.advance_sensors(elapsed);
         if self.recloak.events.next().is_some() {
             for action in self.recloak.events.advance(elapsed) {
