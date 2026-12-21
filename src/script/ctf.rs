@@ -335,6 +335,18 @@ impl Native for Host {
                 ("getsensorgroup", []) => {
                     return Ok(Num(self.actors[(id - PEER) as usize].state.team as f32))
                 }
+                ("getdetectperiod", []) => return Ok(Num(ai::POLL_MS as f32)),
+                ("clearstep", []) => {
+                    self.ai.goals.remove(&id);
+                    self.ai.idle.remove(&id);
+                    self.ai.engaging.remove(&id);
+                    return Ok(Empty);
+                }
+                ("haslostoclient" | "getclientlostime", [Text(other)]) => {
+                    if let Some(other) = self.named_receiver(other) {
+                        return self.call_method(id, name, &[Object(other)], fields);
+                    }
+                }
                 ("haslostoclient", [Object(other)]) => {
                     return Ok(Num(self.ai.visible.contains(&(id, *other)) as u8 as f32))
                 }
@@ -587,7 +599,7 @@ impl Native for Host {
         match (o, k) {
             (Text(item), key) if self.items.id(item).is_some() => Ok(self.items.field(item, key)),
             (Object(BODY..=LAST_BODY), "thrownchargeid") => Ok(Empty),
-            (Object(BODY..=LAST_BODY), key)
+            (Object(PLAYER | BODY..=LAST_BODY), key)
                 if key.starts_with("inv[") || key.starts_with("weaponslot") =>
             {
                 Ok(Empty)
@@ -613,7 +625,9 @@ impl Native for Host {
                         .join(" "),
                 ))
             }
-            (Object(inventory::SUIT..=inventory::AMMO), key) if key.starts_with("max[") => {
+            (Object(ARMOUR | inventory::SUIT..=inventory::AMMO), key)
+                if key.starts_with("max[") =>
+            {
                 Ok(Num(0.))
             }
             (Object(inventory::SUIT..=12), "classname") => Ok(Text("Armor".into())),
@@ -1207,7 +1221,26 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 || k.eq_ignore_ascii_case("$AIClientLOSTimeout")
         },
     )?;
+    defs.table_assignments(
+        &String::from_utf8_lossy(
+            files
+                .get("scripts/aidefaulttasks.cs")
+                .ok_or("missing aidefaulttasks.cs")?,
+        ),
+        "practiceTaskWeights",
+        |k| k.to_ascii_lowercase().starts_with("$aiweight"),
+    )?;
     for (file, names) in [
+        (
+            "scripts/aidefaulttasks.cs",
+            vec![
+                "AIEngageTask::weight",
+                "AIEngageTask::assume",
+                "AIEngageTask::monitor",
+                "AIEngageTask::retire",
+                "AIEngageWhoWillWin",
+            ],
+        ),
         (
             "scripts/vehicles/vehicle.cs",
             vec![
@@ -1326,6 +1359,8 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIBuyInventory",
                 "AIProcessBuyInventory",
                 "AIChooseEngageWeapon",
+                "AIEngageOutofAmmo",
+                "AIEngageWeaponRating",
                 "AIFindSameArmorEquipSet",
                 "AIFindClosestInventories",
                 "AIFindClosestInventory",

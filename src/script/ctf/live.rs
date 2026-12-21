@@ -644,20 +644,14 @@ impl Live {
                 }
             }
         }
-        self.scripts
-            .actors
-            .selection
-            .roles(h, f, c.range.defending())?;
-        self.scripts
-            .actors
-            .selection
-            .sight(h, world, ms, c.concealed());
-        self.scripts.actors.selection.update(h, f, ms)?;
-        self.scripts
-            .actors
-            .selection
-            .engagement
-            .update(h, f, c, ms)?;
+        let selection = &self.scripts.actors.selection;
+        selection.roles(h, f, c.range.defending())?;
+        selection.sight(h, world, ms, c.concealed());
+        selection.prepare(h, f, c, ms)?;
+        selection.update(h, f, ms)?;
+        if c.range.objectives() {
+            selection.engagement.update(h, f, c, ms)?;
+        }
         for (id, track, elapsed) in &mut self.tracks {
             *elapsed = if h.threads[id].1 {
                 elapsed.saturating_add(ms).min(track.duration_ms())
@@ -934,6 +928,53 @@ fn ctf_live() {
         .unwrap();
         l.purchases(fresh).unwrap();
     };
+    let mut alert = life.clone();
+    let fight_task = tasks["aiengagetask"];
+    fresh.toggle_return_fire();
+    approach(&mut alert, &mut fresh, 60.);
+    assert_eq!(
+        alert.fields.get(fight_task, "taskWeight"),
+        alert.fields.global_value("$AIWeightFoundEnemy")
+    );
+    approach(&mut alert, &mut fresh, 12.);
+    assert_eq!(
+        alert.fields.get(fight_task, "taskWeight"),
+        alert.fields.global_value("$AIWeightReturnFire")
+    );
+    assert!(
+        alert.host.ai.engaging.contains(&PEER),
+        "{:?}",
+        alert.fields.get(PEER, "objectiveWeight")
+    );
+    let mut search = alert.clone();
+    let mut cover = crate::collision::World::empty();
+    let at = origin + V(0., 6., 0.);
+    cover.insert(
+        at + V(-4., 0., -2.),
+        at + V(4., 0., -2.),
+        at + V(0., 0., 4.),
+    );
+    let seen = search.host.center;
+    search
+        .tick(
+            &fresh,
+            &cover,
+            origin + V(0., 15., 0.),
+            V::default(),
+            false,
+            500,
+        )
+        .unwrap();
+    assert!(!search.host.ai.targets.contains_key(&PEER));
+    let (last, radius) = search.goal(0).unwrap();
+    assert!(
+        (last - seen).length() < 0.01 && radius == 4.,
+        "{last:?} {seen:?} {radius}"
+    );
+    fresh.toggle_return_fire();
+    approach(&mut alert, &mut fresh, 85.);
+    assert!(!alert.host.ai.engaging.contains(&PEER));
+    assert!(alert.goal(0).is_some());
     approach(&mut encounter, &mut fresh, 12.);
     assert_eq!(fresh.range.aim_targets[0], crate::targets::AimTarget::Local);
     assert_eq!(encounter.host.ai.targets.get(&PEER), Some(&CLIENT));
@@ -1740,6 +1781,12 @@ fn check_engagement(mut live: Live, settings: &crate::settings::Settings) {
     let choose = |live: &mut Live, c: &mut Combat, velocity: V| {
         live.host.velocity = velocity;
         live.host.center = V(0., 0., 0.5);
+        live.scripts
+            .actors
+            .selection
+            .engagement
+            .observe(&mut live.host, &mut live.fields, c)
+            .unwrap();
         live.scripts
             .actors
             .selection

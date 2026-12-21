@@ -2020,3 +2020,11 @@ The Archipelago fixture places opposing runners 20 m apart on an isolated floor.
 CTFGame::onAIRespawn now registers the supplied default tasks, reuses all five handles across death and mode re-entry and frees them when the roster is removed. Registration alone does not run their monitors.
 
 Formatting, strict Clippy, native syntax, 218 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+### CTF combat task selection
+
+Read aidefaulttasks.cs from the installer. Execute AIEngageTask weight, assume, monitor and retire, plus the supplied ammunition and weapon-rating functions. Compare setWeight outputs, keeping the objective on ties. Refresh local inventory and both sides' damage and ammo before evaluating. The script chooses found-enemy priority at 60 m and return-fire priority at 12 m in the Archipelago test. With cover inserted and the player moved out of view, the actor changes to a four-metre approach to the last known position. Disabling J restores the flag route.
+
+The native detect period currently uses the same 500 ms as the practice poll. Weight and monitor frequency hints are accepted but their original tick timing is unverified. Last-damage source tracking and full combat steering remain open.
+
+Formatting, strict Clippy, native syntax, 218 portable tests, 124 separate installer tests, release compilation and diff checks passed.

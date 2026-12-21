@@ -141,6 +141,7 @@ impl Inventory {
                                     | "scripts/scorescreen.cs"
                                     | "scripts/controldefaults.cs"
                                     | "scripts/aictf.cs"
+                                    | "scripts/aidefaulttasks.cs"
                                     | "scripts/aichat.cs"
                                     | "scripts/chatmenuhud.cs"
                                     | "scripts/cannedchatitems.cs"

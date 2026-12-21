@@ -326,23 +326,12 @@ impl Engagement {
             set: link(defs, "ShapeBase::setInventory", &[])?,
         })
     }
-    pub fn update(
+    pub fn observe(
         &self,
         h: &mut Host,
         f: &mut Fields,
         c: &crate::combat::Combat,
-        ms: u32,
     ) -> Result<(), String> {
-        // Practice return fire uses the scripted target. The cadence
-        // and availability of jet energy are offline engine approximations.
-        if !c.range.armed || h.dead || h.actors.is_empty() {
-            return Ok(());
-        }
-        h.ai.engagement_ms = h.ai.engagement_ms.saturating_add(ms);
-        if h.ai.engagement_ms < 500 {
-            return Ok(());
-        }
-        h.ai.engagement_ms %= 500;
         let armor = &c.settings.tuning.armour;
         f.put(PLAYER, "getEnergyPercent", Num(c.energy / armor.capacity));
         f.put(
@@ -384,6 +373,35 @@ impl Engagement {
                         .forward(h, f, &[Object(body), Text(ammo), Num(rounds as f32)])?;
                 }
             }
+        }
+        Ok(())
+    }
+    pub fn update(
+        &self,
+        h: &mut Host,
+        f: &mut Fields,
+        c: &crate::combat::Combat,
+        ms: u32,
+    ) -> Result<(), String> {
+        // Practice return fire uses the scripted target. The cadence
+        // and availability of jet energy are offline engine approximations.
+        if !c.range.armed || h.dead || h.actors.is_empty() {
+            return Ok(());
+        }
+        h.ai.engagement_ms = h.ai.engagement_ms.saturating_add(ms);
+        if h.ai.engagement_ms < ai::POLL_MS {
+            return Ok(());
+        }
+        h.ai.engagement_ms %= ai::POLL_MS;
+        for i in 0..h.actors.len() {
+            let actor = h.actors[i].state;
+            if actor.death.is_some() || c.range.disarmed[i] || h.actors[i].purchased {
+                continue;
+            }
+            let (gun, Some(_)) = c.range.equipment(i) else {
+                continue;
+            };
+            let body = BODY + i as u32;
             let (target, position) = match h.ai.aim(PEER + i as u32, f) {
                 crate::targets::AimTarget::Hold => continue,
                 crate::targets::AimTarget::Local if actor.team as u32 != h.team => {

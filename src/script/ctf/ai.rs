@@ -1,11 +1,14 @@
 //! AI objective groups from mission files and the optional stock editor builder.
 use super::*;
 
+pub(super) const POLL_MS: u32 = 500;
 pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
     pub enabled: bool,
     pub defending: bool,
+    combat: bool,
+    fighting: std::collections::BTreeSet<u32>,
     pub defaults: BTreeMap<u32, BTreeMap<String, u32>>,
     pub targets: BTreeMap<u32, u32>,
     pub engaging: std::collections::BTreeSet<u32>,
@@ -33,7 +36,9 @@ impl Scene {
         match self.targets.get(&id).copied() {
             Some(CLIENT) => AimTarget::Local,
             Some(other) if other >= PEER => AimTarget::Peer((other - PEER) as usize),
-            _ if matches!(f.get(id, "objectiveTask"), Some(Object(_))) => AimTarget::Hold,
+            _ if self.combat || matches!(f.get(id, "objectiveTask"), Some(Object(_))) => {
+                AimTarget::Hold
+            }
             _ => AimTarget::Local,
         }
     }
@@ -138,7 +143,9 @@ impl Scene {
     }
     pub fn call(&mut self, id: u32, name: &str, args: &[Val]) -> Result<Val, String> {
         match (name, args) {
-            ("setweightfreq" | "setmonitorfreq", [_]) if matches!(self.table(id), TASK | GUARD) => {
+            ("setweightfreq" | "setmonitorfreq", [_])
+                if self.classes.get(&id).is_some_and(|name| name == "AITask") =>
+            {
                 return Ok(Empty)
             }
             ("getname", []) => return Ok(self.label(id)),
@@ -215,6 +222,7 @@ pub(super) fn prepare(
     // Practice vehicles are not registered as AI clients yet.
     f.global("$AIVehicleSet", Object(h.ai.insert("SimSet", "")?));
     Program::objects(defs, "practiceWeights", &[])?.run(h, f, &[])?;
+    Program::objects(defs, "practiceTaskWeights", &[])?.run(h, f, &[])?;
     if !authored {
         let build = Program::objects(defs, "Flag::AIobjectiveInit", &[])?;
         for (id, block) in h.blocks.clone() {
@@ -288,6 +296,10 @@ pub(super) struct Selection {
     assume: Program,
     monitor: Program,
     defend: Program,
+    engage_weight: Program,
+    engage_assume: Program,
+    engage_monitor: Program,
+    engage_retire: Program,
     touch_weight: Program,
     guard_weight: Program,
     guard: Program,
@@ -312,6 +324,10 @@ impl Selection {
         Ok(Self {
             assume: link("AITouchObject::assume")?,
             defend: link("AIDefendLocation::assume")?,
+            engage_weight: link("AIEngageTask::weight")?,
+            engage_assume: link("AIEngageTask::assume")?,
+            engage_monitor: link("AIEngageTask::monitor")?,
+            engage_retire: link("AIEngageTask::retire")?,
             touch_weight: link("AITouchObject::weight")?,
             guard_weight: link("AIDefendLocation::weight")?,
             guard: link("AIDefendLocation::monitor")?,
@@ -325,13 +341,60 @@ impl Selection {
         if matches!(f.get(id, "objective"), Some(Object(_))) {
             self.unassign.run(h, f, &[Object(id)])?;
         }
+        h.ai.fighting.remove(&id);
+        f.put(id, "shouldEngage", Num(-1.));
         h.ai.targets.remove(&id);
         h.ai.engaging.remove(&id);
         h.ai.roster = 0;
         Ok(())
     }
+    pub fn prepare(
+        &self,
+        h: &mut Host,
+        f: &mut Fields,
+        c: &crate::combat::Combat,
+        ms: u32,
+    ) -> Result<(), String> {
+        h.ai.combat = c.range.armed && c.range.objectives();
+        if !h.ai.combat || h.actors.is_empty() {
+            return Ok(());
+        }
+        let weigh = h.ai.roster != h.actors.len() || h.ai.elapsed.saturating_add(ms) >= POLL_MS;
+        if weigh || h.ai.engagement_ms.saturating_add(ms) >= POLL_MS {
+            self.engagement.observe(h, f, c)?;
+        }
+        if !weigh {
+            return Ok(());
+        }
+        let suit = inventory::SUIT + c.player_profile as u32;
+        for gun in crate::combat::Weapon::ALL {
+            f.put(
+                PLAYER,
+                &format!("inv[{}]", gun.item()),
+                Num(c.carries(gun) as u8 as f32),
+            );
+            if let Text(ammo) = h.items.field(gun.image(), "ammo") {
+                f.put(
+                    PLAYER,
+                    &format!("inv[{ammo}]"),
+                    Num(c.ammo[gun as usize] as f32),
+                );
+                let key = format!("max[{ammo}]");
+                if let Some(value) = f.get(suit, &key).cloned() {
+                    f.put(ARMOUR, &key, value);
+                }
+            }
+        }
+        f.put(
+            PLAYER,
+            "inv[EnergyPack]",
+            Num((c.worn_pack == Some(crate::settings::Pack::Energy)) as u8 as f32),
+        );
+        Ok(())
+    }
     pub fn sight(&self, h: &mut Host, world: &crate::collision::World, ms: u32, concealed: bool) {
-        if !h.ai.enabled || (h.ai.roster == h.actors.len() && h.ai.elapsed.saturating_add(ms) < 500)
+        if !h.ai.enabled
+            || (h.ai.roster == h.actors.len() && h.ai.elapsed.saturating_add(ms) < POLL_MS)
         {
             return;
         }
@@ -378,6 +441,46 @@ impl Selection {
         }
         Ok(())
     }
+    fn fight(
+        &self,
+        h: &mut Host,
+        f: &mut Fields,
+        id: u32,
+        objective: Option<u32>,
+    ) -> Result<bool, String> {
+        let Some(task) =
+            h.ai.defaults
+                .get(&id)
+                .and_then(|m| m.get("aiengagetask"))
+                .copied()
+        else {
+            return Ok(false);
+        };
+        let args = [Object(task), Object(id)];
+        if h.ai.combat {
+            self.engage_weight.run(h, f, &args)?;
+            let weight = |t| {
+                f.get(t, "taskWeight")
+                    .and_then(|v| v.number().ok())
+                    .unwrap_or(0.)
+            };
+            if weight(task) > objective.map_or(0., weight) {
+                if h.ai.fighting.insert(id) {
+                    self.engage_assume.run(h, f, &args)?;
+                }
+                self.engage_monitor.run(h, f, &args)?;
+                return Ok(true);
+            }
+        } else {
+            f.put(id, "shouldEngage", Num(-1.));
+        }
+        if h.ai.fighting.remove(&id) {
+            self.engage_retire.run(h, f, &args)?;
+            h.ai.engaging.remove(&id);
+            h.ai.targets.remove(&id);
+        }
+        Ok(false)
+    }
     fn monitor(&self, h: &mut Host, f: &mut Fields, task: u32, id: u32) -> Result<(), String> {
         let (weight, monitor) = if h.ai.table(task) == GUARD {
             (&self.guard_weight, &self.guard)
@@ -386,7 +489,9 @@ impl Selection {
         };
         let args = [Object(task), Object(id)];
         weight.run(h, f, &args)?;
-        monitor.run(h, f, &args)?;
+        if !self.fight(h, f, id, Some(task))? {
+            monitor.run(h, f, &args)?;
+        }
         Ok(())
     }
     pub fn update(&self, h: &mut Host, f: &mut Fields, ms: u32) -> Result<(), String> {
@@ -394,7 +499,7 @@ impl Selection {
             return Ok(());
         }
         h.ai.elapsed = h.ai.elapsed.saturating_add(ms);
-        if h.ai.roster == h.actors.len() && h.ai.elapsed < 500 {
+        if h.ai.roster == h.actors.len() && h.ai.elapsed < POLL_MS {
             return Ok(());
         }
         h.ai.elapsed = 0;
@@ -460,6 +565,8 @@ impl Selection {
                     assume.run(h, f, &[Object(task), Object(id)])?;
                     self.monitor(h, f, task, id)?;
                 }
+            } else {
+                self.fight(h, f, id, None)?;
             }
         }
         Ok(())

@@ -2,13 +2,13 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Opposing practice clients now shoot at their script-selected targets after the task tracking work in c98c94d. Next is AIEngageTask arbitration. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. AIEngageTask now competes with CTF objectives following opposing client combat in 79716dd. Next is the supplied taunt task and remaining default tasks. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
 - J enables fire between opposing objective actors as well as against the player. The CTF respawn script registers five default AI tasks and retains them for each client.
 
-- AITouchObject and AIDefendLocation run their supplied weight and monitor callbacks, with line of sight, recent sightings, cloaking and engagement target state. The J toggle enables firing. Independent AIEngageTask arbitration is outstanding.
+- AITouchObject and AIDefendLocation run their supplied weight and monitor callbacks, with line of sight, recent sightings, cloaking and engagement target state. The J toggle enables firing. With J enabled AIEngageTask can take priority, investigate the last sighting and release the client to the objective.
 
 - Entering objective practice equips runners and guards through DefaultGame::playerSpawned and equip. Death and reset reissue the kit. Returning to stationary practice restores the range armour and weapon.
 
