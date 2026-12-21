@@ -13,6 +13,7 @@ pub struct HumanMatch {
     bodies: [Body; 2],
     animations: [Animation; 2],
     yaw: [f32; 2],
+    spawned: [bool; 2],
     pitch: [f32; 2],
     jump: [bool; 2],
     hand_down: [[bool; 2]; 2],
@@ -96,6 +97,7 @@ impl HumanMatch {
             bodies,
             animations: Default::default(),
             yaw: [first, second],
+            spawned: [true; 2],
             pitch: [0.; 2],
             jump: [false; 2],
             hand_down: Default::default(),
@@ -283,6 +285,84 @@ impl HumanMatch {
     pub fn weapons(&self) -> [crate::combat::Weapon; 2] {
         [self.scene.combat.status.weapon, self.other.status.weapon]
     }
+    pub fn angles(&self, viewer: usize) -> Option<[f32; 2]> {
+        Some([*self.yaw.get(viewer)?, self.pitch[viewer]])
+    }
+    pub fn take_spawn(&mut self, viewer: usize) -> Option<f32> {
+        std::mem::take(self.spawned.get_mut(viewer)?).then(|| self.yaw[viewer])
+    }
+    pub fn toggle_score(&mut self) -> Result<(), String> {
+        self.scene.toggle_score()
+    }
+
+    /// Borrow the desktop render adapter for one human without ticking physics.
+    /// All mission damage and client references return to host order afterwards.
+    pub fn present<R>(
+        &mut self,
+        viewer: usize,
+        elapsed: f64,
+        draw: impl FnOnce(&mut Simulation, State) -> R,
+    ) -> Option<R> {
+        let body = self.bodies.get(viewer)?;
+        let flags = {
+            let mut poses = self.flag_transforms();
+            [poses.next()?, poses.next()?]
+        };
+        let scene = &mut self.scene;
+        scene.paired_flags = Some(flags);
+        if viewer == 1 {
+            exchange_bases(&mut scene.combat, &mut self.other);
+            std::mem::swap(&mut scene.combat, &mut self.other);
+            scene.stations.exchange_visitor(&mut self.visitor);
+        }
+        std::mem::swap(&mut scene.animation, &mut self.animations[viewer]);
+        scene.pos = body.pos;
+        scene.velocity = body.velocity;
+        scene.support = body.support;
+        scene.jetting = body.jetting;
+        scene.sync_weapon_hud();
+        scene.update_listener();
+        let mut state = scene.present_state(
+            elapsed.clamp(0., 0.1),
+            body.pos + UP * scene.combat.eye_height(),
+            self.yaw[viewer],
+        );
+        // The Metal instance buffer reserves slots 0..32 for flight
+        // and 32..40 for impacts. Keep tracer indices paired with shots.
+        let tracers = scene.combat.tracers;
+        for slots in [0..32, 32..40] {
+            let mut free = slots.clone().filter(|&i| {
+                scene.combat.status.effects[i][3] == 0. && (i >= 32 || tracers[i].0[3] == 0.)
+            });
+            for i in slots {
+                let effect = self.other.status.effects[i];
+                if effect[3] == 0. && (i >= 32 || self.other.tracers[i].0[3] == 0.) {
+                    continue;
+                }
+                let Some(j) = free.next() else { break };
+                state.combat.effects[j] = effect;
+                if i < 32 {
+                    scene.combat.tracers[j] = self.other.tracers[i];
+                }
+            }
+        }
+        let result = draw(scene, state);
+        scene.combat.tracers = tracers;
+        scene.paired_flags = None;
+        scene.combat.status.events = 0;
+        std::mem::swap(&mut scene.animation, &mut self.animations[viewer]);
+        if viewer == 1 {
+            scene.stations.exchange_visitor(&mut self.visitor);
+            std::mem::swap(&mut scene.combat, &mut self.other);
+            exchange_bases(&mut self.other, &mut scene.combat);
+        }
+        Some(result)
+    }
+    pub fn hand_items(&self) -> impl Iterator<Item = [f32; 8]> + '_ {
+        self.scene
+            .hand_grenades()
+            .chain(self.other.grenades.instances(self.other.water))
+    }
     pub fn positions(&self) -> [[f32; 3]; 2] {
         self.bodies.each_ref().map(|b| [b.pos.0, b.pos.1, b.pos.2])
     }
@@ -338,7 +418,7 @@ impl HumanMatch {
             self.bodies[i].pending_jump = inputs[i].jump && !self.jump[i];
             self.jump[i] = inputs[i].jump;
         }
-        for _ in 0..MOVE_MS / ms {
+        for step in 0..MOVE_MS / ms {
             let mut spawned = [false; 2];
             for (i, c) in [&mut scene.combat, &mut self.other].into_iter().enumerate() {
                 if c.status.health > 0. || !c.advance_death(ms) {
@@ -360,6 +440,7 @@ impl HumanMatch {
                 if i == 0 {
                     live.equip_local(c)?;
                 }
+                self.spawned[i] = true;
                 self.yaw[i] = yaw;
                 self.pitch[i] = 0.;
                 inputs[i] = Input {
@@ -408,7 +489,12 @@ impl HumanMatch {
                     &self.visitor
                 };
                 c.in_station = visit.occupied();
-                c.input(input.fire && c.status.health > 0. && !visit.unmounted());
+                let fire = input.fire && c.status.health > 0. && !visit.unmounted();
+                if step == 0 {
+                    c.input(fire)
+                } else {
+                    c.hold(fire)
+                }
                 c.tick_actor(
                     DT,
                     &scene.world,

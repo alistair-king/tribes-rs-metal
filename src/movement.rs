@@ -442,6 +442,7 @@ pub struct Simulation {
     ctf: Option<crate::script::ctf::Live>,
     spawn_armour: crate::settings::Armour,
     direct_ctf: bool,
+    paired_flags: Option<[[f32; 8]; 2]>,
     tr2: Option<crate::script::tr2::Live>,
     deployment_tracks: Vec<(usize, Option<u32>, crate::shape::deploy::Track)>,
     animation: Animation,
@@ -601,7 +602,13 @@ impl Simulation {
                 .as_ref()
                 .map(|r| &r[self.combat.player_profile]);
             count = ctf.stand_poses(out, count);
-            for pose in ctf.poses(&self.combat.range, rig, view) {
+            for (i, default) in ctf.poses(&self.combat.range, rig, view).enumerate() {
+                let pose = self
+                    .paired_flags
+                    .as_ref()
+                    .and_then(|poses| poses.get(i))
+                    .copied()
+                    .unwrap_or(default);
                 if let Some(key) = out.get_mut(count) {
                     *key = pose;
                     count += 1;
@@ -750,6 +757,7 @@ impl Simulation {
             wait_for_release: false,
             spawn_armour: settings.tuning.armour,
             direct_ctf: false,
+            paired_flags: None,
             combat: crate::combat::Combat::new(Default::default(), settings),
             spawn: V::default(),
             spawn_yaw: None,
@@ -1847,7 +1855,10 @@ impl Simulation {
             + (self.pos - self.last) * (self.accumulator / STEP) as f32
             + UP * self.combat.eye_height();
         let eye = self.pilot_eye().unwrap_or(eye);
-        let (sin, cos) = input.yaw.sin_cos();
+        self.present_state(elapsed, eye, input.yaw)
+    }
+    fn present_state(&mut self, elapsed: f64, eye: V, yaw: f32) -> State {
+        let (sin, cos) = yaw.sin_cos();
         for (source, frame) in self.emitters.iter_mut().zip(&mut self.emitter_frames) {
             *frame = source.advance(elapsed, eye, V(cos, -sin, 0.), self.outside_gain);
         }

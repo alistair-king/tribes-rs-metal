@@ -5,6 +5,11 @@ use tribes::{
     Inventory, INSTALLER,
 };
 
+mod duel;
+enum Desktop {
+    Single(Box<Simulation>),
+    Pair(Box<duel::Pair>),
+}
 #[repr(C)]
 struct PlayerFrame {
     eye: [f32; 3],
@@ -152,8 +157,24 @@ unsafe extern "C" fn move_player(
     buttons: u32,
     menu_open: u32,
 ) -> i32 {
-    let sim = unsafe { &mut *sim.cast::<Simulation>() };
     let out = unsafe { &mut *out };
+    let sim = match unsafe { &mut *sim.cast::<Desktop>() } {
+        Desktop::Single(sim) => sim,
+        Desktop::Pair(pair) => {
+            return pair.update(
+                out,
+                seconds,
+                Input {
+                    yaw,
+                    pitch: out.pitch,
+                    forward,
+                    right,
+                    ..Default::default()
+                },
+                buttons,
+            )
+        }
+    };
     if buttons & 4 != 0 && !sim.place(out.eye) {
         return 0;
     }
@@ -281,6 +302,17 @@ unsafe extern "C" fn move_player(
             jet: buttons & 2 != 0,
         },
     );
+    render_player(sim, out, state, seconds, yaw, buttons, unavailable)
+}
+fn render_player(
+    sim: &mut Simulation,
+    out: &mut PlayerFrame,
+    state: tribes::movement::State,
+    seconds: f64,
+    yaw: f32,
+    buttons: u32,
+    unavailable: bool,
+) -> i32 {
     (out.remote, out.remote_view) = sim
         .remote_view(seconds, out.look, state.eye)
         .unwrap_or_default();
@@ -720,23 +752,38 @@ extern "C" {
 struct CtfOptions {
     team: CtfTeam,
     solo: bool,
+    endpoint: Option<duel::Endpoint>,
 }
 impl CtfOptions {
     fn parse(args: &[String]) -> io::Result<(&str, Self)> {
         let error = || {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "usage: tribes ctf [map] [--team 1|2] [--solo]",
+                "usage: tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT",
             )
         };
         let mut map = None;
         let mut team = None;
         let mut solo = false;
+        let mut endpoint = None;
         let mut args = args.iter().map(String::as_str);
         while let Some(arg) = args.next() {
             match arg {
-                "--solo" if !solo => solo = true,
-                "--team" if team.is_none() => {
+                "--host-local" | "--join-local"
+                    if endpoint.is_none() && team.is_none() && !solo =>
+                {
+                    let port = args
+                        .next()
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .filter(|p| *p > 0)
+                        .ok_or_else(error)?;
+                    endpoint = Some(duel::Endpoint {
+                        join: arg == "--join-local",
+                        port,
+                    });
+                }
+                "--solo" if !solo && endpoint.is_none() => solo = true,
+                "--team" if team.is_none() && endpoint.is_none() => {
                     team = Some(match args.next() {
                         Some("1") => CtfTeam::One,
                         Some("2") => CtfTeam::Two,
@@ -750,6 +797,7 @@ impl CtfOptions {
         Ok((
             map.unwrap_or("dangerouscrossing"),
             Self {
+                endpoint,
                 team: team.unwrap_or_default(),
                 solo,
             },
@@ -803,7 +851,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
@@ -969,7 +1017,10 @@ fn main() -> io::Result<()> {
         simulation.set_mission_water(&sky);
         let start_ctf = ctf.is_some();
         let mut session = String::new();
-        if let Some(options) = ctf {
+        let endpoint = ctf.as_ref().and_then(|o| o.endpoint);
+        if let Some(e) = endpoint {
+            session = format!("Local CTF · Team {}", if e.join { 2 } else { 1 });
+        } else if let Some(options) = ctf {
             simulation
                 .start_ctf_on(options.team, options.solo)
                 .map_err(io::Error::other)?;
@@ -1009,6 +1060,14 @@ fn main() -> io::Result<()> {
                 }
             })
             .collect();
+        let ambient_count = simulation.ambient_paths().len();
+        let emitter_count = simulation.scene_emitter_frames().len();
+        let indoor_audio = simulation.has_rooms().into();
+        let mut desktop = if let Some(e) = endpoint {
+            Desktop::Pair(Box::new(duel::Pair::new(simulation, map, e)?))
+        } else {
+            Desktop::Single(Box::new(simulation))
+        };
         let buildings = Buildings {
             loadouts: loadouts.as_ptr(),
             loadout_count: loadouts.len(),
@@ -1064,16 +1123,20 @@ fn main() -> io::Result<()> {
             wave,
             start_eye: t.start_eye,
             start_yaw: t.start_yaw,
-            start_ctf: start_ctf.into(),
+            start_ctf: if let Some(e) = endpoint {
+                2 + u32::from(e.join)
+            } else {
+                start_ctf.into()
+            },
             font: &font,
             atlas: atlas.as_ptr(),
             atlas_len: atlas.len(),
             assets: assets.as_ptr(),
             asset_count,
-            ambient_count: simulation.ambient_paths().len(),
-            emitter_count: simulation.scene_emitter_frames().len(),
+            ambient_count,
+            emitter_count,
             water_effect,
-            indoor_audio: simulation.has_rooms().into(),
+            indoor_audio,
             rain_count: rain.as_ref().map_or(0, |r| r.count),
             rain_params: rain.as_ref().map_or_default(|r| r.params),
             rain_pixels: rain
@@ -1105,11 +1168,13 @@ fn main() -> io::Result<()> {
             environment: &sky.settings,
             sky: sky.pixels.as_ptr(),
             sky_layers: sky.paths.len(),
-            simulation: std::ptr::from_mut(&mut simulation).cast(),
+            simulation: std::ptr::from_mut(&mut desktop).cast(),
             update: move_player,
         };
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
-        let title = CString::new(if start_ctf {
+        let title = CString::new(if endpoint.is_some(){
+            format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · Esc exit")
+        }else if start_ctf {
             format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · P camera mode · Esc exit")
         } else {format!(
             "Tribes  •  {map}    |    P player · WASD · Q/E · drag to look · L labels · B buildings · I lighting · O power · V plants · G fog · F uncap · R reset · Esc exit"
@@ -1153,6 +1218,11 @@ fn ctf_options() {
     assert_eq!(map, "dangerouscrossing");
     assert_eq!(defaults.team, CtfTeam::One);
     assert!(!defaults.solo);
+    let local = args("katabatic --join-local 24123");
+    let (map, opts) = CtfOptions::parse(&local).unwrap();
+    let endpoint = opts.endpoint.unwrap();
+    assert_eq!(map, "katabatic");
+    assert!(endpoint.join && endpoint.port == 24123);
     let custom = args("--solo katabatic --team 2");
     let (map, opts) = CtfOptions::parse(&custom).unwrap();
     assert_eq!(map, "katabatic");
@@ -1163,6 +1233,12 @@ fn ctf_options() {
         "--team 3",
         "--team 1 --team 2",
         "--solo --solo",
+        "--host-local 0",
+        "--join-local",
+        "--host-local 99999",
+        "--solo --host-local 2000",
+        "--join-local 2000 --team 1",
+        "--host-local 2000 --join-local 2000",
         "--other",
         "a b",
     ] {

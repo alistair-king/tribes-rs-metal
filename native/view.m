@@ -220,13 +220,13 @@ typedef struct {
     id<MTLDepthStencilState> effectDepth;
     void *simulation;
     PlayerUpdate updatePlayer;
-    BOOL playing, thirdPerson, mouseJet, queuedJump, captured, directCTF;
+    BOOL playing, thirdPerson, mouseJet, queuedJump, captured, directCTF, pairedCTF;
     CGFloat weaponScroll;
     double lastHUD, equippedAt;
     CFTimeInterval fpsStart;
     NSUInteger sampledFrames, timingGeneration;
     double gpuSeconds;
-    NSTimer *benchmarkTimer;
+    NSTimer *benchmarkTimer, *pairedTimer;
     NSMutableSet<NSString *> *keys;
     BOOL fast;
 }
@@ -275,6 +275,7 @@ typedef struct {
     [self addSubview:overlay];
     menu=[[LoadoutPanel alloc] initWithFrame:self.bounds];
     directCTF=mesh->startCTF!=0;
+    pairedCTF=mesh->startCTF>=2;
     menu.directCTF=directCTF;
     menu.items=mesh->loadouts;
     if (mesh->menuRange[0]>mesh->menuRange[1] || mesh->menuRange[1]>mesh->loadoutCount) return NO;
@@ -662,6 +663,7 @@ typedef struct {
     [self captureMouse:NO];
     playing = NO;
     [benchmarkTimer invalidate];
+    [pairedTimer invalidate];
     [NSApp stop:nil];
 }
 
@@ -694,8 +696,27 @@ typedef struct {
     firing = queuedFire = NO;
     [self captureMouse:NO];
     mouseJet = queuedJump = NO;
-    [keys removeAllObjects];
     fast = NO;
+    if (pairedCTF && playing) {
+        if ([keys containsObject:@"g"]) [self advancePlayer:0 action:0 weaponKey:16];
+        if ([keys containsObject:@"b"]) [self advancePlayer:0 action:0 weaponKey:20];
+    }
+    [keys removeAllObjects];
+}
+// A paired window may never have been key. Keep both clocks running
+// independently of focus and drawable availability, on the main thread.
+- (void)startPairedClock {
+    if (!pairedCTF || pairedTimer) return;
+    __weak Landscape *weakView = self;
+    __block CFTimeInterval last=CACurrentMediaTime();
+    pairedTimer=[NSTimer timerWithTimeInterval:1./60 repeats:YES block:^(NSTimer *timer) {
+        Landscape *view=weakView;
+        if (!view) { [timer invalidate]; return; }
+        CFTimeInterval now=CACurrentMediaTime();
+        [view advancePlayer:now-last action:0];
+        last=now;
+    }];
+    [NSRunLoop.mainRunLoop addTimer:pairedTimer forMode:NSRunLoopCommonModes];
 }
 - (void)advancePlayer:(double)seconds action:(unsigned)buttons {
     [self advancePlayer:seconds action:buttons weaponKey:0];
@@ -748,7 +769,7 @@ typedef struct {
     if (player.objectiveRect[3]!=state.objectiveRect[3] || player.objectiveRect[1]!=state.objectiveRect[1])
         noticeBottom.constant=-fmax(18,state.objectiveRect[1]+state.objectiveRect[3]+6);
     player = state;
-    [overlay update:state skiing:(buttons & Jump)!=0];
+    if (!pairedCTF || self.window.isKeyWindow) [overlay update:state skiing:(buttons & Jump)!=0];
     eye = (simd_float3){state.eye[0], state.eye[1], state.eye[2]};
     if ((buttons & (Place | Respawn)) || (!playing && state.spawnLook[1])) {
         playing = YES;
@@ -937,7 +958,7 @@ typedef struct {
         return;
     }
     if (event.keyCode == 53 && !event.isARepeat) [self.window performClose:nil];
-    else if ([key isEqualToString:@"p"]) {
+    else if ([key isEqualToString:@"p"] && !pairedCTF) {
         if (event.isARepeat) return;
         mouseJet = queuedJump = NO;
         if (playing) {
@@ -1648,7 +1669,7 @@ typedef struct {
     simd_float3 right = {cosf(yaw),-sinf(yaw),0};
     simd_float3 forward = {sinf(yaw)*cosf(pitch),cosf(yaw)*cosf(pitch),sinf(pitch)};
     if (playing) {
-        if (self.window.isKeyWindow) [self advancePlayer:dt action:0];
+        if (!pairedCTF && self.window.isKeyWindow) [self advancePlayer:dt action:0];
     } else {
         simd_float3 motion = forward * ([keys containsObject:@"w"]-[keys containsObject:@"s"])
                            + right * ([keys containsObject:@"d"]-[keys containsObject:@"a"]);
@@ -1814,10 +1835,17 @@ int show_terrain(const Buildings *mesh, const float *heights, const unsigned cha
         window.acceptsMouseMovedEvents = YES;
         window.title = @(title);
         [window center];
+        if (mesh->startCTF>=2) {
+            NSRect screen=window.screen.visibleFrame;
+            NSPoint origin=window.frame.origin;
+            origin.x=mesh->startCTF==2 ? NSMinX(screen) : fmax(NSMinX(screen),NSMaxX(screen)-window.frame.size.width);
+            [window setFrameOrigin:origin];
+        }
         [window makeKeyAndOrderFront:nil];
         [window makeFirstResponder:view];
         [NSApp activate];
         if (mesh->startCTF) [view advancePlayer:0 action:0];
+        [view startPairedClock];
         [NSApp run];
     }
     return 0;

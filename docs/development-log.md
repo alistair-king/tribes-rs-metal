@@ -2404,3 +2404,11 @@ The supplied controlDefaults.cs binds Q to useRepairKit. The item.cs RepairKit::
 Ctrl-K runs suicide, serverCmdSuicide, Player::scriptKill and ShapeBase::damage in the local CTF match. The resulting hit enters the existing armour pipeline. The match-start guard and damage type use live globals. The script schedules ten seconds on this path, so the test checks rejection of early fire then respawns via Observer::onTrigger. Both views check attribution. Vehicle occupants are untested. Shared collision now also observes destroyed generators.
 
 Formatting, strict Clippy, native syntax, 233 portable and 139 installer tests, release build and diff checks passed after updating the test-only repair rate baseline. Desktop key handling has not been manually exercised. Next connect two human desktop views.
+
+## Two desktop CTF perspectives
+
+See [local CTF](local-ctf.md) for commands and limitations. Host and join load the same mission, choose team 1 and 2 respectively and exchange a private fixed-size loopback TCP envelope. Identical move ordering drives HumanMatch on both sides. Input section encoding comes from the base game evidence. The local envelope, paired input barrier and comparison-only position and health fields are experimental. No remote coordinates are applied. The connection stops on mismatched sequence or player state. No original multiplayer framing or prediction is implied.
+
+The desktop adapter temporarily presents the selected actor's armour, camera, inventory and animation with the shared world. Both views include the other player, active projectiles, hand items and flag mounts. The first launch check stalled when a background window never became key. Starting the paired timer independently of focus fixed it. Two release Metal processes on Dangerous Crossing both logged completed steps 1 and 100 with state comparisons enabled. The processes were then closed. A separate socket-pair test renders both player frames through 140 moves with different inputs, checks aligned positions, health, equipment and captures, then checks mismatch and disconnection. Manual play by two people, visual parity, remote audio and long sessions remain unverified.
+
+Formatting, strict Clippy, native syntax, 235 portable and 140 installer tests, release build and diff checks passed. Next connect paired pack input and shared pickups.
