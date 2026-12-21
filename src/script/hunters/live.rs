@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 
 pub struct Live {
     game: Match,
+    hud: crate::script::ctf::hud::Hud,
+    flags: flags::Rules,
     keys: WeaponKeys,
     next_think: f32,
     graph: Option<Graph>,
@@ -17,6 +19,14 @@ pub struct Live {
     ammo: [Option<String>; Weapon::ALL.len()],
 }
 impl Live {
+    #[cfg(test)]
+    pub(crate) fn counters(&self) -> (String, String) {
+        (self.hud.value("yourScore"), self.hud.value("yourFlags"))
+    }
+    #[cfg(test)]
+    pub(crate) fn nexus(&self) -> V {
+        self.game.world.positions[&NEXUS]
+    }
     pub(crate) fn load(
         inv: &Inventory,
         mission: &[u8],
@@ -71,10 +81,14 @@ impl Live {
             }
         }
         game.world.pool = Some(pool);
+        let hud = crate::script::ctf::hud::Hud::hunters(&inv.resources, &game.world.messages)?;
+        game.world.messages.clear();
         let keys = WeaponKeys::new(&game.defs)?;
         Ok((
             Self {
                 game,
+                flags: flags::Rules::read(&defs)?,
+                hud,
                 next_think: 0.,
                 graph,
                 route: Route::default(),
@@ -130,6 +144,7 @@ impl Live {
                     .find_map(|(name, kind)| (count(name) > 0).then_some(kind));
                 c.range
                     .equip_runner(0, 0, Some((weapon, rounds)), pack, &c.settings)?;
+                c.resupply_runner(0, true);
                 c.range.start_match();
                 c.range.armed = true;
                 c.range.aim_targets[0] = crate::targets::AimTarget::Hold;
@@ -139,31 +154,58 @@ impl Live {
         }
         Err("no clear Hunters bot spawn".into())
     }
+    pub(crate) fn respawn(&mut self) -> Result<(V, f32), String> {
+        let spawn = self.local_spawn()?;
+        self.game.revive(CLIENT, PLAYER)?;
+        Ok(spawn)
+    }
     pub(crate) fn step(
         &mut self,
         c: &mut Combat,
         world: &crate::collision::World,
         feet: V,
+        velocity: V,
     ) -> Result<(), String> {
         let g = &mut self.game;
-        let dt = crate::movement::DT * 1000.;
-        g.world.now += dt;
+        g.advance((crate::movement::DT * 1000.).round() as u32)?;
         let Some(actor) = c.range.roster().next() else {
             return Ok(());
         };
+        let center = feet + crate::collision::UP * (c.player_size().2 * 0.5);
+        g.world.velocity = [velocity, actor.velocity];
+        for (id, p) in [(PLAYER, center), (BOT_BODY, actor.center)] {
+            g.world.positions.insert(id, p);
+            g.fields.put(id, "position", Vector(p));
+        }
+        if !g.world.dead {
+            if let Some((kind, owner)) = c.death_score() {
+                g.kill(CLIENT, if owner == Some(0) { BOT } else { CLIENT }, kind)?;
+            }
+        }
+        if let Some((kind, owner)) = actor.death {
+            if !g.world.bot_dead {
+                g.kill(BOT, if owner.is_none() { CLIENT } else { BOT }, kind)?;
+            }
+        }
+        self.flags.step(g, world, c.settings.tuning.gravity)?;
+        if !g.world.messages.is_empty() {
+            self.hud
+                .receive(g.world.messages.iter().map(Vec::as_slice), 0)?;
+            g.world.messages.clear();
+        }
         if actor.death.is_some() {
+            if g.number(BOT, "waitRespawn")? == 0. {
+                g.revive(BOT, BOT_BODY)?;
+                self.route = Route::default();
+                self.next_think = 0.;
+                self.join_bot(c, world, feet)?;
+            }
             return Ok(());
         }
         if g.world.now >= self.next_think {
             // Provisional polling cadence, shared with the existing offline AI.
             let interval = crate::script::ctf::POLL_MS as f32;
             self.next_think = g.world.now + interval;
-            let center = feet + crate::collision::UP * (c.player_size().2 * 0.5);
-            for (id, p) in [(PLAYER, center), (BOT_BODY, actor.center)] {
-                g.world.positions.insert(id, p);
-                g.fields.put(id, "position", Vector(p));
-            }
-            g.world.dead = c.status.health <= 0.;
             g.world.damage = [
                 1. - c.status.health / c.settings.tuning.armour.health,
                 c.range.damage_fraction(0),
@@ -192,6 +234,35 @@ impl Live {
         });
         c.range.follow_goals(|_| goal);
         Ok(())
+    }
+    pub(crate) fn panel(&self) -> ([u32; 4], &[u8]) {
+        (self.hud.rect, &self.hud.pixels)
+    }
+    pub(crate) fn flag_key(&mut self, down: bool, yaw: f32) -> Result<(), String> {
+        let g = &mut self.game;
+        g.world.yaw = yaw;
+        g.run("throwFlag", &[Num(down as u8 as f32)])?;
+        if std::mem::take(&mut g.world.throw) && !g.world.dead {
+            g.run("serverCmdThrowFlag", &[Object(CLIENT)])?;
+        }
+        Ok(())
+    }
+    pub(crate) fn flag_model(&self) -> &Shape {
+        &self.flags.model
+    }
+    pub(crate) fn flag_poses(&self, out: &mut [[f32; 8]]) -> usize {
+        let w = &self.game.world;
+        let count = out.len().min(flags::DISPLAY);
+        for (index, pose) in out[..count].iter_mut().enumerate() {
+            *pose = if let Some(id) = w.flags.get(index) {
+                let [a, b, c, d] = w.drops[id].rotation;
+                let V(x, y, z) = w.positions[id];
+                [a, b, c, d, x, y, z, 1.]
+            } else {
+                [0., 0., 0., 1., 0., 0., 0., -1.]
+            };
+        }
+        count
     }
     pub(crate) fn weapon_input(&mut self, c: &Combat, key: u32) -> Result<Option<Weapon>, String> {
         if c.status.health <= 0. {
@@ -301,9 +372,13 @@ fn desktop_map(
     inv.append_shapes(&mut mesh, &t.fixtures)
         .map_err(|e| e.to_string())?;
     let mut sim = crate::movement::Simulation::new(&t, &mesh, settings);
+    sim.append_vehicle_scene(inv, &mut mesh, &t)
+        .map_err(|e| e.to_string())?;
     sim.set_mission_water(&sky);
     sim.start_hunters(mode)?;
     let state = sim.advance(0.032, Default::default());
+    sim.flag_key(true, 0., 0.)?;
+    sim.flag_key(false, 0., 0.)?;
     assert!(state.eye.iter().all(|f| f.is_finite()));
     assert_eq!(state.combat.weapon, Weapon::Disc);
     assert_eq!(state.combat.ammo, 15);

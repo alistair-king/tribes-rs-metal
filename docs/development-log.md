@@ -2448,3 +2448,13 @@ Talus has two indoor spawn spheres. The range placement camera-distance check re
 Limitations include one light opponent, only two tasks in arbitration, unpopulated AI pickup sets, provisional 500 ms polling, straight-line cost estimates for script queries and no guarantee of traversal on longer routes. Next bind deaths, drops, respawn delays and Nexus interaction.
 
 Formatting, strict Clippy, native syntax, 236 portable and 142 installer tests, release build and diff checks passed.
+
+### Individual Hunters death, drops and objective HUD
+
+HuntersGame::onClientKilled and its default callbacks update scores, drop items and schedule respawn eligibility. The bot rejoins through playerSpawned and onAIRespawn. The live simulation binds item mass, radius, friction and elasticity from the four supplied datablocks. Ctrl-F uses throwFlag and serverCmdThrowFlag. Contact dispatches HuntersFlag::onCollision and Nexus::onCollision. The objective panel uses the original objectiveHud.cs controls and local score and flag messages. Shared HUD plumbing keeps team packets filtered for CTF.
+
+The Dust to Dust installer test kills a live opponent, touches the resulting mesh, throws and recovers it, checks the bot rejoined and banks at the Nexus. The displayed score goes from zero to one to two. The script test checks the 1999/2000 ms respawn boundary, uncollected flag removal, hoarder waypoint, 30-second yard sale timeout and a 16-flag transfer after respawn. The latter exposed a missing body position after inventory reset.
+
+The scene displays at most 32 loose flags. Contact and owner exclusion are provisional. The waypoint objects exist in simulation only. Carried visuals, per-value lighting, audio, animated fading and Nexus effects are still open. Clock and end-of-round handling are next.
+
+Formatting, strict Clippy, Objective-C syntax, 236 portable tests, 143 separate installer tests, release build and diff checks passed. The release Dust to Dust desktop smoke reached the live preview and was stopped after 12 seconds.

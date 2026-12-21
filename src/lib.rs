@@ -303,6 +303,7 @@ impl Inventory {
         let (live, fixtures) =
             script::hunters::Live::load(self, mission, &t).map_err(|e| invalid(&e))?;
         t.fixtures = fixtures;
+        t.flag = Some(live.flag_model().clone());
         Ok((t, self.mission_sky(mission)?, live))
     }
     fn terrain_for(&self, mission: &[u8], hunters: bool) -> io::Result<Terrain> {

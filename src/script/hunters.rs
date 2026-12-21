@@ -1,5 +1,14 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
+mod flags;
+pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY;
 mod live;
+const BLOCKS: [(u32, &str); 4] = [
+    (10, "huntersflag1"),
+    (11, "huntersflag2"),
+    (12, "huntersflag4"),
+    (13, "huntersflag8"),
+];
+use super::events::{Action, Events};
 use super::{
     runtime::{
         Fields, Native, Program,
@@ -20,6 +29,8 @@ const BOT: u32 = 6;
 const GROUP: u32 = 7;
 const ARMOR: u32 = 8;
 const BOT_BODY: u32 = 14;
+const CLEANUP: u32 = 23;
+const SALES: u32 = 24;
 const FLAGS: u32 = 15;
 const DATA: u32 = 9;
 
@@ -29,6 +40,9 @@ struct World {
     hidden_ms: Option<f32>,
     damage: [f32; 2],
     dead: bool,
+    timers: Events,
+    velocity: [V; 2],
+    bot_dead: bool,
     tolerance: f32,
     patrol: bool,
     pool: Option<super::ctf::spawn::Spawns>,
@@ -38,6 +52,11 @@ struct World {
     seed: u32,
     next: u32,
     flags: Vec<u32>,
+    sales: Vec<u32>,
+    deleted: Vec<u32>,
+    drops: std::collections::BTreeMap<u32, flags::Drop>,
+    yaw: f32,
+    throw: bool,
     impulses: std::collections::BTreeMap<u32, V>,
     items: super::ctf::inventory::Items,
     positions: std::collections::BTreeMap<u32, V>,
@@ -47,7 +66,7 @@ struct World {
     selected: String,
     mounted: Option<u32>,
 
-    messages: Vec<String>,
+    messages: Vec<Vec<Val>>,
 }
 impl Native for World {
     fn create(
@@ -55,12 +74,16 @@ impl Native for World {
         class: Val,
         fields: std::collections::BTreeMap<&str, Val>,
     ) -> Result<Val, String> {
-        if !class.text()?.eq_ignore_ascii_case("item") {
-            return Err(format!("unknown Hunters class {class:?}"));
-        }
         let pos = as_vector(fields.get("position").ok_or("missing flag position")?)?;
         let id = FIRST_ITEM + self.next;
         self.next += 1;
+        match class.text()?.to_ascii_lowercase().as_str() {
+            "item" => {
+                self.drops.insert(id, flags::Drop::new(&fields)?);
+            }
+            "waypoint" => {}
+            _ => return Err(format!("unknown Hunters class {class:?}")),
+        }
         self.positions.insert(id, pos);
         Ok(Object(id))
     }
@@ -73,10 +96,9 @@ impl Native for World {
     fn lookup(&self, key: &str) -> Result<Val, String> {
         Ok(match key {
             "clientgroup" => Object(GROUP),
-            "huntersflag1" => Object(10),
-            "huntersflag2" => Object(11),
-            "huntersflag4" => Object(12),
-            "huntersflag8" => Object(13),
+            item if BLOCKS.iter().any(|(_, name)| *name == item) => {
+                Object(BLOCKS.iter().find(|(_, name)| *name == item).unwrap().0)
+            }
             item if item == "laserrifle" || self.items.id(item).is_some() => Text(item.into()),
             "armor" | "huntersflagimage" | "huntersflagpickupsound" => Text(key.into()),
             k if k.starts_with("ai") && k.ends_with("task") => Text(k.into()),
@@ -103,13 +125,14 @@ impl Native for World {
             (Some(PLAYER), "getmountedimage") => self.mounted.map_or(Num(0.), Object),
             (None, "getsimtime") => Num(self.now),
             (None, "isobject") => Num(match &args[0] {
+                Object(id @ FIRST_ITEM..) => self.positions.contains_key(id) as u8 as f32,
                 Object(_) => 1.,
                 Text(s) if self.named_receiver(s).is_some() => 1.,
                 _ => 0.,
             }),
             (None, "settargetskin" | "updatecanlistenstate" | "setsensorgroupcount") => Empty,
             (Some(body), "getworldboxcenter") => {
-                Vector(*self.positions.get(&body).ok_or("missing position")?)
+                super::runtime::vector_text(*self.positions.get(&body).ok_or("missing position")?)
             }
             (Some(NEXUS), "playthread" | "setthreaddir") => Empty,
             (Some(NEXUS), "getid") => Object(NEXUS),
@@ -161,23 +184,86 @@ impl Native for World {
                 };
                 Empty
             }
+            (Some(CLEANUP), "add") => Empty,
+            (Some(SALES), "add") => {
+                self.sales.push(args[0].number()? as u32);
+                Empty
+            }
+            (Some(id @ FIRST_ITEM..), "settransform") => {
+                *self.positions.get_mut(&id).ok_or("unknown waypoint")? =
+                    super::runtime::position_operand(&args[0])?;
+                Empty
+            }
             (Some(FLAGS), "getcount") => Num(self.flags.len() as f32),
             (Some(FLAGS), "add") => {
                 self.flags.push(args[0].number()? as u32);
                 Empty
             }
             (None, "getrandom") => super::runtime::random_unit(&mut self.seed),
-            (None, "schedule") => Empty,
-            (Some(PLAYER | BOT_BODY), "getvelocity") => Vector(V::default()),
+            (None, "schedule") => {
+                let id = args[1].number()? as u32;
+                let action = match args[2].text()?.to_lowercase().as_str() {
+                    "huntersyardsaletimeout" => Action::HunterYardSale(id),
+                    "huntersstartflagtimeout" => Action::HunterFade(id),
+                    "huntersendflagtimeout" => Action::HunterDelete(id),
+                    other => return Err(format!("unexpected flag timer {other}")),
+                };
+                return self.timers.schedule(args[0].number()?, action);
+            }
+            (Some(GAME), "schedule")
+                if args[1].text()?.eq_ignore_ascii_case("clearWaitRespawn") =>
+            {
+                return self.timers.schedule(
+                    args[0].number()?,
+                    Action::HunterRespawn(args[2].number()? as u32),
+                );
+            }
+            (Some(FIRST_ITEM..), "startfade") => Empty,
+            (Some(BOT_BODY), "getstate") if self.bot_dead => Text("Dead".into()),
+            (Some(PLAYER | BOT_BODY), "ismounted") => Num(0.),
+            (Some(BOT_BODY), "getmountedimage") => Num(0.),
+            (
+                Some(CLIENT | BOT),
+                "setweaponshudclearall"
+                | "setinventoryhudclearall"
+                | "setammohudcount"
+                | "setcontrolobject",
+            )
+            | (Some(20 | 21), "settransform" | "setorbitmode")
+            | (Some(GAME), "displaydeathmessages" | "onaikilledclient" | "onaikilled")
+            | (Some(PLAYER | BOT_BODY), "setrepairrate" | "setimagetrigger")
+            | (
+                None,
+                "commandtoclient"
+                | "playdeathanimation"
+                | "playdeathcry"
+                | "settargetdatablock"
+                | "settargetsensordata"
+                | "deactivatedeploysensor"
+                | "servercmdresetcontrolobject"
+                | "aireleasehumancontrol"
+                | "aicorpseadded",
+            ) => Empty,
+            (Some(PLAYER), "getvelocity") => Vector(self.velocity[0]),
+            (Some(BOT_BODY), "getvelocity") => Vector(self.velocity[1]),
             (Some(id @ (PLAYER | BOT_BODY)), "gettransform") => {
                 let V(x, y, z) = self.positions[&id];
-                Text(format!("{x} {y} {z} 0 0 1 0"))
+                Text(format!("{x} {y} {z} 0 0 1 {}", self.yaw))
             }
             (Some(id @ FIRST_ITEM..), "applyimpulse") => {
                 self.impulses.insert(id, as_vector(&args[1])?);
                 Empty
             }
-            (Some(FIRST_ITEM..), "settarget" | "setcollisiontimeout") => Empty,
+            (Some(id @ FIRST_ITEM..), "setcollisiontimeout") => {
+                self.drops.get_mut(&id).ok_or("unknown flag")?.ignore =
+                    Some(args[0].number()? as u32);
+                Empty
+            }
+            (Some(FIRST_ITEM..), "settarget") => Empty,
+            (None, "commandtoserver") if args[0].text()?.eq_ignore_ascii_case("throwflag") => {
+                self.throw = true;
+                Empty
+            }
             (Some(FLAGS), "getobject") => Object(self.flags[args[0].number()? as usize]),
             (Some(100..), "setweightfreq" | "setmonitorfreq") => Empty,
             (Some(100..), "setweight") => {
@@ -187,13 +273,18 @@ impl Native for World {
             (None, "alloctarget") => Num(-1.),
             (None, "cancel" | "logecho") => Empty,
             (None, "messageclient" | "messageall" | "messageallexcept") => {
-                self.messages.push(
-                    args[usize::from(name == "messageclient")
-                        + 2 * usize::from(name == "messageallexcept")]
-                    .text()?,
-                );
+                match (name, args) {
+                    ("messageclient", [Object(CLIENT), args @ ..]) | ("messageall", args) => {
+                        self.messages.push(args.to_vec())
+                    }
+                    ("messageallexcept", [Object(id), _, args @ ..]) if *id != CLIENT => {
+                        self.messages.push(args.to_vec())
+                    }
+                    _ => {}
+                }
                 Empty
             }
+            (None, "echo") | (Some(GAME), "sendclientteamlist" | "setupclienthuds") => Empty,
             (Some(body @ (PLAYER | BOT_BODY)), "use") => {
                 if body == PLAYER {
                     self.selected = args[0].text()?;
@@ -210,9 +301,14 @@ impl Native for World {
             (Some(GROUP), "getcount") => Num(2.),
             (Some(GROUP), "getobject") => Object(if args[0].number()? < 1. { CLIENT } else { BOT }),
             (Some(id @ FIRST_ITEM..), "delete") => {
+                self.timers.cancel_action(Action::HunterFade(id));
+                self.timers.cancel_action(Action::HunterDelete(id));
+                self.sales.retain(|&x| x != id);
+                self.deleted.push(id);
                 self.flags.retain(|&x| x != id);
                 self.positions.remove(&id);
                 self.impulses.remove(&id);
+                self.drops.remove(&id);
                 Empty
             }
             (Some(GAME), "schedule" | "recalcteamranks" | "nexussparkemitter") => Empty,
@@ -237,8 +333,10 @@ impl Match {
                 &self.defs,
                 name,
                 &[
-                    ("Game", GAME, "HuntersGame"),
+                    ("Game", GAME, "HuntersGame DefaultGame"),
                     ("ClientGroup", GROUP, "SimGroup"),
+                    ("MissionCleanup", CLEANUP, "SimGroup"),
+                    ("objectiveHud", 22, "GuiControl"),
                     ("", PLAYER, "Player ShapeBase"),
                     ("", BOT_BODY, "Player ShapeBase"),
                 ],
@@ -249,6 +347,9 @@ impl Match {
         self.programs[name]
             .run(&mut self.world, &mut self.fields, args)
             .map_err(|e| format!("{name}: {e}"))?;
+        for id in self.world.deleted.drain(..) {
+            self.fields.take_object(id);
+        }
         Ok(())
     }
     fn start(inv: &Inventory, scene: &Scene) -> Result<Self, String> {
@@ -259,7 +360,10 @@ impl Match {
                 .ok_or("missing controls")?,
         );
         defs.selected_callbacks(&controls, &super::controls::weapon::SLOTS)?;
-        defs.selected_callbacks(&controls, &["cycleWeaponAxis", "useTargetingLaser"])?;
+        defs.selected_callbacks(
+            &controls,
+            &["cycleWeaponAxis", "useTargetingLaser", "throwFlag"],
+        )?;
         for (file, names) in [
             (
                 "scripts/huntersgame.cs",
@@ -271,6 +375,15 @@ impl Match {
                     "HuntersGame::setUpTeams",
                     "HuntersGame::pickPlayerSpawn",
                     "HuntersGame::throwFlags",
+                    "HuntersGame::dropFlag",
+                    "HuntersGame::onClientKilled",
+                    "HuntersGame::clientMissionDropReady",
+                    "HuntersGame::updateKillScores",
+                    "HuntersGame::awardScoreKill",
+                    "HuntersGame::awardScoreSuicide",
+                    "HuntersYardSaleTimeOut",
+                    "HuntersStartFlagTimeOut",
+                    "HuntersEndFlagTimeOut",
                     "createDroppedFlag",
                     "HuntersGame::resetScore",
                     "HuntersGame::playerTouchFlag",
@@ -286,6 +399,14 @@ impl Match {
                 &[
                     "DefaultGame::playerSpawned",
                     "DefaultGame::setUpTeams",
+                    "DefaultGame::onClientKilled",
+                    "DefaultGame::clientMissionDropReady",
+                    "DefaultGame::clearWaitRespawn",
+                    "DefaultGame::awardScoreKill",
+                    "DefaultGame::awardScoreSuicide",
+                    "DefaultGame::awardScoreDeath",
+                    "DefaultGame::testKill",
+                    "DefaultGame::testSuicide",
                     "DefaultGame::pickTeamSpawn",
                     "DefaultGame::selectSpawnSphere",
                     "DefaultGame::selectSpawnZone",
@@ -314,11 +435,13 @@ impl Match {
                     "ShapeBase::hasInventory",
                     "serverCmdSelectWeaponSlot",
                     "serverCmdCycleWeapon",
+                    "serverCmdThrowFlag",
                     "ShapeBase::maxInventory",
                     "ShapeBase::setInventory",
                     "ShapeBase::getInventory",
                 ][..],
             ),
+            ("scripts/item.cs", &["HuntersFlag::onCollision"][..]),
             ("scripts/player.cs", &["Player::maxInventory"][..]),
             (
                 "scripts/ai.cs",
@@ -391,6 +514,16 @@ impl Match {
             fields: Fields::default(),
         };
         let stock = Definitions::load(&inv.resources)?;
+        for key in [
+            "$damagetype::suicide",
+            "$damagetype::ground",
+            "$host::playerrespawntimeout",
+        ] {
+            let Some(super::Value::Number(v)) = stock.globals.get(key) else {
+                return Err(format!("missing {key}"));
+            };
+            m.fields.global(key, Num(*v as f32));
+        }
         m.world.items = super::ctf::inventory::Items::load(&stock, &mut m.fields)?;
         for item in stock.survey.blocks.keys() {
             let key = format!("max[{item}]");
@@ -410,6 +543,8 @@ impl Match {
         ] {
             m.fields.global(key, Object(id));
         }
+        m.fields.put(22, "gameType", Text("HuntersGame".into()));
+        m.fields.global("$HuntersYardSaleSet", Object(SALES));
         m.fields.global("$FlagGroup", Object(FLAGS));
         if let Some(minutes) = scene.minutes {
             m.fields.global("$Host::TimeLimit", Num(minutes));
@@ -443,6 +578,12 @@ impl Match {
         m.world.positions.insert(NEXUS, scene.nexus);
         m.fields.put(NEXUS, "position", Vector(scene.nexus));
         m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
+        m.fields.put(GAME, "class", Text("HuntersGame".into()));
+        m.fields.global("$MatchStarted", Num(1.));
+        m.run(
+            "HuntersGame::clientMissionDropReady",
+            &[Object(GAME), Object(CLIENT)],
+        )?;
         m.world.bot_team = m.number(BOT, "team")? as u8;
         m.task("AIHuntersTask::assume")?;
         Ok(m)
@@ -487,8 +628,12 @@ impl Match {
             return Err("flag already taken".into());
         }
         self.run(
-            "HuntersGame::playerTouchFlag",
-            &[Object(GAME), Object(body), Object(id)],
+            "HuntersFlag::onCollision",
+            &[
+                Object(self.world.drops[&id].block),
+                Object(id),
+                Object(body),
+            ],
         )
     }
     fn deposit(&mut self, body: u32, ms: f32) -> Result<(), String> {
@@ -503,6 +648,65 @@ impl Match {
             .get(id, key)
             .ok_or_else(|| format!("missing {id}.{key}"))?
             .number()
+    }
+    fn kill(&mut self, victim: u32, killer: u32, kind: f32) -> Result<(), String> {
+        self.world.mounted = None;
+        self.run(
+            "HuntersGame::onClientKilled",
+            &[
+                Object(GAME),
+                Object(victim),
+                Object(killer),
+                Num(kind),
+                Empty,
+                Empty,
+            ],
+        )?;
+        if victim == BOT {
+            self.world.bot_dead = true;
+        } else {
+            self.world.dead = true;
+        }
+        Ok(())
+    }
+    fn advance(&mut self, ms: u32) -> Result<(), String> {
+        self.world.now += ms as f32;
+        let pending = self.world.timers.advance(ms).collect::<Vec<_>>();
+        for action in pending {
+            match action {
+                Action::HunterRespawn(client) => self.run(
+                    "DefaultGame::clearWaitRespawn",
+                    &[Object(GAME), Object(client)],
+                )?,
+                Action::HunterYardSale(id) => self.run("HuntersYardSaleTimeOut", &[Object(id)])?,
+                Action::HunterFade(id) => self.run("HuntersStartFlagTimeOut", &[Object(id)])?,
+                Action::HunterDelete(id) => self.run("HuntersEndFlagTimeOut", &[Object(id)])?,
+                _ => return Err("unexpected Hunters timer".into()),
+            }
+        }
+        Ok(())
+    }
+    fn revive(&mut self, client: u32, body: u32) -> Result<(), String> {
+        self.fields.take_object(body);
+        self.fields
+            .put(body, "position", Vector(self.world.positions[&body]));
+        self.fields.put(client, "player", Object(body));
+        self.fields.put(body, "client", Object(client));
+        self.run(
+            "HuntersGame::playerSpawned",
+            &[Object(GAME), Object(body), Object(ARMOR)],
+        )?;
+        if client == BOT {
+            self.world.bot_dead = false;
+            self.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
+            self.world.patrol = false;
+            self.world.enemy = None;
+            self.world.destination = None;
+            self.task("AIHuntersTask::assume")?;
+        } else {
+            self.world.dead = false;
+        }
+        Ok(())
     }
     fn release(&mut self, body: u32) -> Result<(), String> {
         self.run("HuntersGame::throwFlags", &[Object(GAME), Object(body)])
@@ -663,7 +867,11 @@ fn hunters_round() -> Result<(), String> {
     assert_eq!(m.number(CLIENT, "score")?, 10.);
     assert_eq!(m.number(CLIENT, "flagCount")?, 1.);
     assert_eq!(m.number(BOT, "score")?, 0.);
-    assert!(m.world.messages.iter().any(|s| s == "MsgHuntYouScored"));
+    assert!(m
+        .world
+        .messages
+        .iter()
+        .any(|s| matches!(s.first(),Some(Text(tag)) if tag=="MsgHuntYouScored")));
     m.fields.put(CLIENT, "flagCount", Num(3.));
     m.deposit(PLAYER, 10999.)?;
     assert_eq!(m.number(CLIENT, "score")?, 10.);
@@ -680,5 +888,43 @@ fn hunters_round() -> Result<(), String> {
     edited.fields.put(CLIENT, "flagCount", Num(5.));
     edited.deposit(PLAYER, 6000.)?;
     assert_eq!(edited.number(CLIENT, "score")?, 37.);
+    let kind = m
+        .fields
+        .global_value("$DamageType::Ground")
+        .unwrap()
+        .number()?;
+    m.kill(BOT, CLIENT, kind)?;
+    assert_eq!(m.number(CLIENT, "score")?, 14.);
+    assert_eq!(m.number(BOT, "deaths")?, 1.);
+    assert_eq!(m.world.flags.len(), 1);
+    m.advance(1999)?;
+    assert_eq!(m.number(BOT, "waitRespawn")?, 1.);
+    m.advance(1)?;
+    assert_eq!(m.number(BOT, "waitRespawn")?, 0.);
+    m.revive(BOT, BOT_BODY)?;
+    assert_eq!(m.number(BOT, "flagCount")?, 1.);
+    assert_eq!(m.number(BOT_BODY, "inv[discammo]")?, 15.);
+    m.advance(118000)?;
+    assert_eq!(m.world.flags.len(), 1);
+    m.advance(2000)?;
+    assert!(m.world.flags.is_empty());
+    m.fields.put(CLIENT, "flagCount", Num(17.));
+    m.run(
+        "HuntersGame::updateFlagHoarder",
+        &[Object(GAME), Object(CLIENT)],
+    )?;
+    let marker = m.number(GAME, "hoarderWaypoint")? as u32;
+    assert_eq!(m.world.positions[&marker], m.world.positions[&PLAYER]);
+    m.release(PLAYER)?;
+    assert!(!m.world.positions.contains_key(&marker));
+    assert_eq!(m.world.sales.len(), 1);
+    m.advance(29999)?;
+    assert_eq!(m.world.sales.len(), 1);
+    m.advance(1)?;
+    assert!(m.world.sales.is_empty());
+    for id in m.world.flags.clone() {
+        m.pickup(BOT_BODY, id)?;
+    }
+    assert_eq!(m.number(BOT, "flagCount")?, 17.);
     Ok(())
 }

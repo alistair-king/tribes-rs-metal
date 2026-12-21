@@ -11,6 +11,10 @@ pub(crate) enum Action {
     ClearWaitRespawn,
     Invincible(bool),
     DynamicUpdate,
+    HunterRespawn(u32),
+    HunterFade(u32),
+    HunterDelete(u32),
+    HunterYardSale(u32),
     CtfRadio(u32),
     CtfVoice(u8),
     CtfWarning(u32),
@@ -64,6 +68,7 @@ impl Events {
     pub fn schedule(&mut self, ms: f32, action: Action) -> Result<Val, String> {
         let range = match action {
             // EndCountdown queues warnings at match start, possibly immediately.
+            Action::HunterFade(_) => 1. ..=(1u32 << 24) as f32,
             Action::CtfWarning(_) => 0. ..=(1u32 << 24) as f32,
             Action::DynamicUpdate | Action::BonusEffect(..) => 0. ..=60000.,
             _ => 1. ..=60000.,

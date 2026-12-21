@@ -16,7 +16,7 @@ mod actors;
 mod ai;
 pub(super) use ai::POLL_MS;
 mod chat;
-mod hud;
+pub(super) mod hud;
 pub(super) mod inventory;
 mod live;
 pub use live::markers::Objective;

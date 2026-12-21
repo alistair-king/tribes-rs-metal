@@ -45,6 +45,9 @@ impl Native for Controls {
                 self.handlers
                     .insert(tag.to_ascii_lowercase(), handler.to_ascii_lowercase());
             }
+            (None, "isobject", [Object(id)]) => {
+                return Ok(Num(self.controls.contains_key(id) as u8 as f32))
+            }
             (None, "detag", [v]) => return Ok(v.clone()),
             (Some(CLOCK), "settime", [minutes]) => {
                 self.clock_ms = (minutes.number()? * 60000.).round() as u32
@@ -77,7 +80,7 @@ impl Native for Controls {
     }
 }
 #[derive(Clone)]
-pub(super) struct Hud {
+pub(in crate::script) struct Hud {
     clock: Arc<panel::Clock>,
     clock_pixels: Arc<Vec<u8>>,
     seconds: Option<u32>,
@@ -89,12 +92,28 @@ pub(super) struct Hud {
     fields: Fields,
 }
 impl Hud {
-    pub fn new(
+    pub(super) fn new(
         files: &BTreeMap<String, Vec<u8>>,
         defs: &Definitions,
         h: &mut Host,
         f: &mut Fields,
     ) -> Result<Self, String> {
+        let mut hud = Self::client(files, false)?;
+        Program::objects_with_deferred(
+            defs,
+            "CTFGame::clientMissionDropReady",
+            &[
+                ("Game", GAME, "CTFGame DefaultGame"),
+                ("MissionGroup", ROOT, "SimGroup"),
+            ],
+            &[".setupclienthuds"],
+        )?
+        .run(h, f, &[Object(GAME), Object(CLIENT)])?;
+        hud.deliver(h)?;
+        h.requests.clear();
+        hud.layout(files)
+    }
+    fn client(files: &BTreeMap<String, Vec<u8>>, hunters: bool) -> Result<Self, String> {
         let mut client = Definitions::default();
         let source = files
             .get("scripts/objectivehud.cs")
@@ -106,6 +125,8 @@ impl Hud {
                 "clientReadyMSG",
                 "clearObjHudMSG",
                 "setupObjHud",
+                "yourScoreIs",
+                "huntYouHaveFlags",
                 "ctfAddTeam",
                 "ctfFlagTaken",
                 "ctfFlagDropped",
@@ -119,6 +140,9 @@ impl Hud {
         client.register_messages(&mut state, &mut fields)?;
         let mut callbacks = BTreeMap::new();
         for (tag, name) in &state.handlers {
+            if !hunters && matches!(name.as_str(), "yourscoreis" | "huntyouhaveflags") {
+                continue;
+            }
             let program = Program::objects(
                 &client,
                 name,
@@ -130,7 +154,7 @@ impl Hud {
             )?;
             callbacks.insert(tag.clone(), program);
         }
-        let mut hud = Self {
+        Ok(Self {
             callbacks: Arc::new(callbacks),
             clock: Arc::new(panel::Clock::read(files)?),
             clock_pixels: Default::default(),
@@ -140,28 +164,25 @@ impl Hud {
             rect: [0; 4],
             state,
             fields,
-        };
-
-        Program::objects_with_deferred(
-            defs,
-            "CTFGame::clientMissionDropReady",
-            &[
-                ("Game", GAME, "CTFGame DefaultGame"),
-                ("MissionGroup", ROOT, "SimGroup"),
-            ],
-            &[".setupclienthuds"],
-        )?
-        .run(h, f, &[Object(GAME), Object(CLIENT)])?;
-        hud.deliver(h)?;
-        h.requests.clear();
-        if hud.state.children.is_empty() {
-            return Err("missing CTF objective controls".into());
+        })
+    }
+    pub(in crate::script) fn hunters(
+        files: &BTreeMap<String, Vec<u8>>,
+        packets: &[Vec<Val>],
+    ) -> Result<Self, String> {
+        let mut hud = Self::client(files, true)?;
+        hud.receive(packets.iter().map(Vec::as_slice), 0)?;
+        hud.layout(files)
+    }
+    fn layout(mut self, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
+        if self.state.children.is_empty() {
+            return Err("missing objective controls".into());
         }
-        let layout = panel::Layout::read(files, &hud.state)?;
-        hud.rect = layout.rect;
-        hud.pixels = Arc::new(layout.draw(&hud.state)?);
-        hud.layout = Some(Arc::new(layout));
-        Ok(hud)
+        let layout = panel::Layout::read(files, &self.state)?;
+        self.rect = layout.rect;
+        self.pixels = Arc::new(layout.draw(&self.state)?);
+        self.layout = Some(Arc::new(layout));
+        Ok(self)
     }
     #[cfg(test)]
     pub fn clock_ms(&self) -> u32 {
@@ -184,16 +205,29 @@ impl Hud {
             self.clock_pixels = Arc::new(self.clock.draw(seconds));
         }
     }
-    pub fn deliver(&mut self, h: &Host) -> Result<(), String> {
-        let mut changed = false;
-        let mut sync = false;
+    pub(super) fn deliver(&mut self, h: &Host) -> Result<(), String> {
+        let mut packets = Vec::new();
         for (_, name, args) in &h.requests {
-            let packet = match (name.as_str(), args.as_slice()) {
+            packets.push(match (name.as_str(), args.as_slice()) {
                 ("messageclient", [Object(CLIENT), args @ ..]) => args,
                 ("messageteam", [team, args @ ..]) if team.number()? == h.team as f32 => args,
                 ("messageall", args) => args,
                 _ => continue,
-            };
+            });
+        }
+        self.receive(
+            packets.into_iter(),
+            h.timers.now_ms().saturating_sub(h.clock_sent),
+        )
+    }
+    pub(in crate::script) fn receive<'a>(
+        &mut self,
+        packets: impl Iterator<Item = &'a [Val]>,
+        age: u64,
+    ) -> Result<(), String> {
+        let mut changed = false;
+        let mut sync = false;
+        for packet in packets {
             if let Some(Text(key)) = packet.first() {
                 if let Some(callback) = self.callbacks.get(&key.to_ascii_lowercase()) {
                     if key.eq_ignore_ascii_case("MsgSystemClock") {
@@ -206,7 +240,6 @@ impl Hud {
             }
         }
         if sync {
-            let age = h.timers.now_ms().saturating_sub(h.clock_sent);
             self.state.clock_ms = self
                 .state
                 .clock_ms

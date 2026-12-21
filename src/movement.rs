@@ -560,8 +560,20 @@ impl Simulation {
             crate::shape::deploy::Track::stationary(next)?;
             let start = mesh.vertices.len();
             inv.append_shapes(mesh, [flag])?;
-            for v in &mut mesh.vertices[start..] {
-                v[7] = (next + 2) as f32;
+            let end = mesh.vertices.len();
+            let count = if terrain.tr2.is_some() {
+                1
+            } else {
+                crate::script::hunters::FLAG_SLOTS.min(120 - next)
+            };
+            for slot in 0..count {
+                if slot != 0 {
+                    mesh.vertices.extend_from_within(start..end);
+                }
+                let index = start + slot * (end - start);
+                for v in &mut mesh.vertices[index..] {
+                    v[7] = (next + slot + 2) as f32;
+                }
             }
         }
         self.deployment_tracks = objects
@@ -615,6 +627,9 @@ impl Simulation {
                     count += 1;
                 }
             }
+        }
+        if let Some(mode) = &self.hunters {
+            count += mode.flag_poses(&mut out[count..]);
         }
         if let Some(live) = &self.tr2 {
             if let Some(key) = out.get_mut(count) {
@@ -965,6 +980,9 @@ impl Simulation {
         self.ctf.as_ref()?.clock_panel()
     }
     pub fn objective_panel(&self) -> Option<([u32; 4], &[u8])> {
+        if let Some(live) = &self.hunters {
+            return Some(live.panel());
+        }
         self.ctf.as_ref()?.panel()
     }
     pub fn flag_gauge(&self) -> [f32; 5] {
@@ -974,6 +992,9 @@ impl Simulation {
         }
     }
     pub fn flag_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
+        if let Some(mode) = &mut self.hunters {
+            return mode.flag_key(down, yaw);
+        }
         let (s, c) = yaw.sin_cos();
         let (z, h) = pitch.sin_cos();
         if let Some(live) = &mut self.ctf {
@@ -2065,7 +2086,7 @@ impl Simulation {
     fn step(&mut self, input: Input) {
         self.ctf_tick();
         if let Some(mode) = &mut self.hunters {
-            if let Err(error) = mode.step(&mut self.combat, &self.world, self.pos) {
+            if let Err(error) = mode.step(&mut self.combat, &self.world, self.pos, self.velocity) {
                 eprintln!("Hunters update failed {error}");
                 self.combat.callback_error = true;
                 self.combat.range.armed = false;
@@ -2175,7 +2196,16 @@ impl Simulation {
                         Err(error) => eprintln!("CTF respawn failed {error}"),
                     }
                 }
-                self.restart(self.direct_ctf);
+                if let Some(mode) = &mut self.hunters {
+                    match mode.respawn() {
+                        Ok((pos, yaw)) => {
+                            self.spawn = pos;
+                            self.spawn_yaw = Some(yaw);
+                        }
+                        Err(error) => eprintln!("Hunters respawn failed {error}"),
+                    }
+                }
+                self.restart(self.direct_ctf || self.hunters.is_some());
                 self.observer.buttons = held;
                 self.observer.consumed_buttons = held;
                 self.stations.placed = placed;
@@ -2890,6 +2920,55 @@ mod tests {
         assert!(s.place([0., 0., 10.]));
         s
     }
+    #[test]
+    #[ignore = "local installer"]
+    fn hunters_live_round() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let (t, sky, mode) = inv.hunters("dusttodust").unwrap();
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+        let mut sim = Simulation::new(&t, &mesh, settings);
+        sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
+        sim.set_mission_water(&sky);
+        sim.start_hunters(mode).unwrap();
+        let counters = |s: &Simulation| s.hunters.as_ref().unwrap().counters();
+        let drop_pos = |s: &Simulation| {
+            let mut poses = [[0.; 8]; 120];
+            let count = s.deployment_pose(&mut poses);
+            let p = poses[count - 32];
+            (p[7] > 0.).then_some(V(p[4], p[5], p[6]))
+        };
+        let touch = |s: &mut Simulation, p: V| {
+            s.pos = p - UP * (s.combat.player_size().2 * 0.5);
+            s.velocity = V::default();
+            run(s, 1, Input::default());
+            assert!(!s.combat.callback_error);
+        };
+        assert_eq!(counters(&sim), ("0".into(), "0".into()));
+        for _ in 0..100 {
+            sim.combat.range.bullet(&sim.combat.settings.damage, 0);
+        }
+        run(&mut sim, 1, Input::default());
+        assert_eq!(counters(&sim), ("1".into(), "0".into()));
+        let p = drop_pos(&sim).unwrap();
+        touch(&mut sim, p);
+        assert_eq!(counters(&sim), ("1".into(), "1".into()));
+        assert!(drop_pos(&sim).is_none());
+        sim.flag_key(true, 0., 0.).unwrap();
+        sim.flag_key(false, 0., 0.).unwrap();
+        run(&mut sim, 55, Input::default());
+        assert_eq!(counters(&sim), ("1".into(), "0".into()));
+        let p = drop_pos(&sim).unwrap();
+        touch(&mut sim, p);
+        assert_eq!(counters(&sim), ("1".into(), "1".into()));
+        run(&mut sim, 580, Input::default());
+        assert_eq!(sim.targets().return_fire, 1);
+        let nexus = sim.hunters.as_ref().unwrap().nexus();
+        touch(&mut sim, nexus);
+        assert_eq!(counters(&sim), ("2".into(), "0".into()));
+    }
+
     fn run(s: &mut Simulation, steps: usize, input: Input) {
         for _ in 0..steps {
             s.advance(STEP, input);
