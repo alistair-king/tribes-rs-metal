@@ -699,6 +699,19 @@ impl Live {
         drop(h.timers.advance(elapsed));
         Ok(())
     }
+    pub(crate) fn throw_peer(&mut self, aim: V) -> Result<(), String> {
+        let peer = self
+            .host
+            .actors
+            .first_mut()
+            .filter(|actor| actor.human)
+            .ok_or("missing human peer")?;
+        peer.aim = aim;
+        self.scripts
+            .drop
+            .run(&mut self.host, &mut self.fields, &[Object(PEER)])?;
+        self.apply_release()
+    }
     pub fn throw(&mut self, pos: V, velocity: V, aim: V, size: V) -> Result<(), String> {
         let h = &mut self.host;
         let f = &mut self.fields;

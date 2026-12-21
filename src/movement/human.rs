@@ -99,6 +99,40 @@ impl HumanMatch {
         }
         Ok(())
     }
+    /// The throw command uses the last simulated view and velocity.
+    pub fn throw_flag(&mut self, player: usize) -> Result<(), String> {
+        let body = self.bodies.get(player).ok_or("unknown player")?;
+        let (sin, cos) = self.yaw[player].sin_cos();
+        let (up, flat) = self.pitch[player].sin_cos();
+        let aim = V(sin * flat, cos * flat, up);
+        let live = self.scene.ctf.as_mut().unwrap();
+        if player == 0 {
+            if self.scene.combat.status.health > 0. {
+                live.throw(
+                    body.pos,
+                    body.velocity,
+                    aim,
+                    self.scene.combat.player_size(),
+                )?;
+            }
+        } else if self.other.status.health > 0. {
+            live.throw_peer(aim)?;
+        }
+        Ok(())
+    }
+    pub fn objectives(&self, player: usize) -> Option<[crate::script::ctf::Objective; 4]> {
+        let c = match player {
+            0 => &self.scene.combat,
+            1 => &self.other,
+            _ => return None,
+        };
+        Some(
+            self.scene
+                .ctf
+                .as_ref()?
+                .objectives(c.range.team(None).into()),
+        )
+    }
     pub fn weapons(&self) -> [crate::combat::Weapon; 2] {
         [self.scene.combat.status.weapon, self.other.status.weapon]
     }
@@ -323,6 +357,15 @@ fn shared_human_match() {
             game.scene.ctf.as_mut().unwrap().check_human("Visitor");
             let shooter = ((side as usize) - 1) ^ usize::from(map == "archipelago");
             let victim = 1 - shooter;
+            let stolen = [2 - side as usize, side as usize - 1];
+            let index = stolen[victim];
+            let [x, y, z] = homes[index];
+            game.bodies[victim] = Body {
+                pos: V(x, y, z),
+                ..Default::default()
+            };
+            game.advance([idle; 2]).unwrap();
+            assert_eq!(game.objectives(shooter).unwrap()[index * 2].image, 0);
             let [x, y, z] = homes[0];
             for (i, body) in game.bodies.iter_mut().enumerate() {
                 *body = Body {
@@ -347,10 +390,19 @@ fn shared_human_match() {
             assert_eq!(game.health()[victim], 0., "{map} {side:?}");
             assert_eq!(game.kills()[shooter], 1, "{map} {side:?}");
             let dead = game.positions()[victim];
+            let dropped = game.objectives(shooter).unwrap();
+            assert_ne!(dropped[index * 2].image, 0);
+            assert_ne!(dropped[index * 2 + 1].image, 0);
+            let [x, y, z] = dropped[index * 2].position;
+            game.bodies[shooter] = Body {
+                pos: V(x, y, z),
+                ..Default::default()
+            };
             let mut respawn = [idle; 2];
             respawn[victim] = fire[shooter];
             game.advance(respawn).unwrap();
             assert_eq!(game.health()[victim], 0.);
+            assert_eq!(game.objectives(shooter).unwrap()[index * 2 + 1].image, 0);
             for _ in 0..150 {
                 game.advance([idle; 2]).unwrap();
                 if game.scene.combat.status.respawn <= 0. && game.other.status.respawn <= 0. {
@@ -378,6 +430,39 @@ fn shared_human_match() {
                 game.weapons(),
                 [crate::combat::Weapon::Disc, crate::combat::Weapon::Chain]
             );
+            // Both players steal, then throw in opposite directions. Each
+            // view keeps the empty stand separate from the moving flag.
+
+            for (i, index) in stolen.into_iter().enumerate() {
+                let [x, y, z] = homes[index];
+                game.bodies[i] = Body {
+                    pos: V(x, y, z),
+                    ..Default::default()
+                };
+            }
+            game.advance([idle; 2]).unwrap();
+            for (i, index) in stolen.into_iter().enumerate() {
+                let icons = game.objectives(i).unwrap();
+                assert_eq!(icons[index * 2].image, 0, "{map} {side:?} {i}");
+                assert_ne!(icons[index * 2 + 1].image, 0);
+                game.bodies[i].pos.2 += 50.;
+                game.yaw[i] = if i == 0 { 0. } else { std::f32::consts::PI };
+                game.pitch[i] = 0.;
+            }
+            game.advance([idle; 2]).unwrap();
+            for i in [1, 0] {
+                game.throw_flag(i).unwrap();
+            }
+            let start = game.objectives(0).unwrap();
+            game.advance([idle; 2]).unwrap();
+            for (i, index) in stolen.into_iter().enumerate() {
+                let icons = game.objectives(i).unwrap();
+                assert_ne!(icons[index * 2].image, 0);
+                assert_eq!(icons[index * 2 + 1].position, homes[index]);
+                let dy = icons[index * 2].position[1] - start[index * 2].position[1];
+                assert!(if i == 0 { dy > 0. } else { dy < 0. }, "{map} {i} {dy}");
+            }
+            assert!(game.throw_flag(2).is_err());
         }
     }
 }

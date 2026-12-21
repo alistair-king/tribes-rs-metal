@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct Peer {
     pub human: bool,
+    pub aim: V,
     pub repair: crate::movement::repair::Session,
     pub purchased: bool,
     pub switched: bool,
@@ -44,6 +45,7 @@ impl Peer {
                     z + h
                 )))
             }
+            ("geteyevector", []) if self.human => return Ok(Vector(self.aim)),
             ("getvelocity", []) => return Ok(Vector(self.state.velocity)),
             ("gettarget", []) => return Ok(Num(id as f32)),
             ("mountimage", [_, slot, _, _]) => self.image = Some(slot.clone()),
@@ -208,6 +210,7 @@ impl Rules {
                     death: None,
                     ..actor
                 },
+                aim: V::default(),
                 image: None,
                 timeout: None,
                 overlap: Vec::new(),
@@ -338,6 +341,7 @@ pub(super) fn check_selection(
                 velocity: V::default(),
                 death: None,
             },
+            aim: V::default(),
             image: None,
             timeout: None,
             overlap: vec![],

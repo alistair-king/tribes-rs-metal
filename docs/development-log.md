@@ -2338,3 +2338,9 @@ Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, 
 Favourite validation, deployment and station proximity queries now expose the player's and station's actual team to the supplied scripts. Keep the team assigned by deployables.cs on the returned shape, scope deployed counts by team, and use the saved team for sensor destruction and field station access. The edited-script installer fixture verifies Team 2 station and sensor results. The service test deploys as Team 2, verifies resupply, denies Team 1 and admits Team 2 again. The team switches are a test fixture. HumanMatch still needs shared station and sensor state.
 
 Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, release build and diff checks passed. Next verify simultaneous steals and throws from both players.
+
+## Human CTF carrier interactions
+
+Both headless players can use serverCmdThrowFlag. The second player's getEyeVector uses their simulated view. The mission scripts still determine velocity, collision timeout, return timing and scoring. HumanMatch exposes per-side objective markers. In installer tests on both sides of three maps a carrier dies, the other player touches and returns the dropped flag, both players steal simultaneously and then throw in opposite directions. The test uses controlled positioning to isolate contact and motion. No second desktop connection yet.
+
+Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, release build and diff checks passed. Next verify server player effects alongside processed input.
