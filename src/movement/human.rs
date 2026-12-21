@@ -6,7 +6,33 @@ use crate::{
     network::{Move, MOVE_MS},
 };
 
+#[derive(Default)]
+struct Gear {
+    repair: RepairTool,
+    preview: crate::settings::equipment::Preview,
+    pending: Option<crate::settings::Pack>,
+    requested: bool,
+    wait: bool,
+    notice: crate::settings::equipment::Notice,
+    picked: bool,
+    sound: bool,
+}
+impl Gear {
+    fn exchange(&mut self, s: &mut Simulation) {
+        use std::mem::swap;
+        swap(&mut self.repair, &mut s.repair);
+        swap(&mut self.preview, &mut s.preview);
+        swap(&mut self.pending, &mut s.pending_deploy);
+        swap(&mut self.requested, &mut s.deploy_requested);
+        swap(&mut self.wait, &mut s.wait_for_release);
+        swap(&mut self.notice, &mut s.pickup_notice);
+        swap(&mut self.picked, &mut s.picked_up_pack);
+        swap(&mut self.sound, &mut s.throw_sound);
+    }
+}
+
 pub struct HumanMatch {
+    gear: Gear,
     scene: Simulation,
     other: Combat,
     visitor: crate::station::Visit,
@@ -17,6 +43,7 @@ pub struct HumanMatch {
     pitch: [f32; 2],
     jump: [bool; 2],
     hand_down: [[bool; 2]; 2],
+    warnings: [(bool, bool); 2],
     observer: [ObserverInput; 2],
 }
 
@@ -94,6 +121,7 @@ impl HumanMatch {
             scene,
             other,
             visitor: Default::default(),
+            gear: Default::default(),
             bodies,
             animations: Default::default(),
             yaw: [first, second],
@@ -101,6 +129,7 @@ impl HumanMatch {
             pitch: [0.; 2],
             jump: [false; 2],
             hand_down: Default::default(),
+            warnings: Default::default(),
             observer: Default::default(),
         })
     }
@@ -118,9 +147,24 @@ impl HumanMatch {
                 .unwrap()
                 .player_weapon_input(c, key, player == 1)?
         {
-            c.select(weapon);
+            self.with_player(player, |scene, _| {
+                scene.stow_repair();
+                scene.combat.select(weapon);
+            });
         }
         Ok(())
+    }
+    pub fn pack_key(&mut self, player: usize, down: bool) -> Result<(), DeployError> {
+        let [yaw, pitch] = self.angles(player).ok_or(DeployError::Unavailable)?;
+        self.with_player(player, |scene, _| scene.pack_key(down, yaw, pitch))
+            .unwrap()
+    }
+    pub fn throw_pack(&mut self, player: usize) -> bool {
+        let Some([yaw, pitch]) = self.angles(player) else {
+            return false;
+        };
+        self.with_player(player, |scene, _| scene.throw_pack(yaw, pitch))
+            .unwrap()
     }
     pub fn request_respawn(&mut self, player: usize) -> Result<(), String> {
         let body = self.bodies.get(player).ok_or("unknown player")?;
@@ -183,12 +227,8 @@ impl HumanMatch {
         Ok(())
     }
     pub fn effects(&self, player: usize) -> Option<crate::network::PlayerEffects> {
-        let (actor, opponent) = match player {
-            0 => (&self.scene.combat, &self.other),
-            1 => (&self.other, &self.scene.combat),
-            _ => return None,
-        };
-        let (lock_warning, home_warning) = opponent.warnings_for(crate::fire::Target::Armour(0));
+        let actor = [&self.scene.combat, &self.other].get(player).copied()?;
+        let (lock_warning, home_warning) = self.warnings[player];
         Some(crate::network::PlayerEffects {
             damage_flash: actor.damage_flash,
             whiteout: actor.grenades.whiteout,
@@ -228,7 +268,16 @@ impl HumanMatch {
         let i = 1 - viewer;
         let actor = actors[i];
         let profile = actor.player_profile;
-        frame.weapons[0] = actor.status.weapon.model_slot() as u32 + 1;
+        let repair = if i == 0 {
+            self.scene.repair.equipped()
+        } else {
+            self.gear.repair.equipped()
+        };
+        frame.weapons[0] = if repair {
+            5
+        } else {
+            actor.status.weapon.model_slot() as u32 + 1
+        };
         frame.packs[0] = actor.worn_pack.map_or(0, |p| p as u32 + 1);
         if actor.unarmed {
             frame.disarmed |= 1;
@@ -241,7 +290,7 @@ impl HumanMatch {
             let weapon = actor.status.weapon;
             let elapsed = actor.settings.graphs[weapon as usize].cycle - actor.status.cooldown;
             let strength = weapon.muzzle_flash(elapsed);
-            if !actor.unarmed && strength > 0. {
+            if !repair && !actor.unarmed && strength > 0. {
                 let [x, y, z] = rig.player_tip(&pose, weapon.model_slot());
                 let (sin, cos) = self.yaw[i].sin_cos();
                 let V(x, y, z) = self.bodies[i].pos + V(cos * x + sin * y, cos * y - sin * x, z);
@@ -303,14 +352,56 @@ impl HumanMatch {
         elapsed: f64,
         draw: impl FnOnce(&mut Simulation, State) -> R,
     ) -> Option<R> {
-        let body = self.bodies.get(viewer)?;
         let flags = {
             let mut poses = self.flag_transforms();
             [poses.next()?, poses.next()?]
         };
+        let yaw = *self.yaw.get(viewer)?;
+        self.with_player(viewer, |scene, other| {
+            scene.paired_flags = Some(flags);
+            scene.sync_weapon_hud();
+            scene.update_listener();
+            let mut state = scene.present_state(
+                elapsed.clamp(0., 0.1),
+                scene.pos + UP * scene.combat.eye_height(),
+                yaw,
+            );
+            // The Metal instance buffer reserves slots 0..32 for flight
+            // and 32..40 for impacts. Keep tracer indices paired with shots.
+            let tracers = scene.combat.tracers;
+            for slots in [0..32, 32..40] {
+                let mut free = slots.clone().filter(|&i| {
+                    scene.combat.status.effects[i][3] == 0. && (i >= 32 || tracers[i].0[3] == 0.)
+                });
+                for i in slots {
+                    let effect = other.status.effects[i];
+                    if effect[3] == 0. && (i >= 32 || other.tracers[i].0[3] == 0.) {
+                        continue;
+                    }
+                    let Some(j) = free.next() else { break };
+                    state.combat.effects[j] = effect;
+                    if i < 32 {
+                        scene.combat.tracers[j] = other.tracers[i];
+                    }
+                }
+            }
+            let result = draw(scene, state);
+            scene.combat.tracers = tracers;
+            scene.paired_flags = None;
+            scene.combat.status.events = 0;
+            scene.picked_up_pack = false;
+            result
+        })
+    }
+    fn with_player<R>(
+        &mut self,
+        viewer: usize,
+        action: impl FnOnce(&mut Simulation, &mut Combat) -> R,
+    ) -> Option<R> {
+        let body = self.bodies.get(viewer)?;
         let scene = &mut self.scene;
-        scene.paired_flags = Some(flags);
         if viewer == 1 {
+            self.gear.exchange(scene);
             exchange_bases(&mut scene.combat, &mut self.other);
             std::mem::swap(&mut scene.combat, &mut self.other);
             scene.stations.exchange_visitor(&mut self.visitor);
@@ -320,38 +411,10 @@ impl HumanMatch {
         scene.velocity = body.velocity;
         scene.support = body.support;
         scene.jetting = body.jetting;
-        scene.sync_weapon_hud();
-        scene.update_listener();
-        let mut state = scene.present_state(
-            elapsed.clamp(0., 0.1),
-            body.pos + UP * scene.combat.eye_height(),
-            self.yaw[viewer],
-        );
-        // The Metal instance buffer reserves slots 0..32 for flight
-        // and 32..40 for impacts. Keep tracer indices paired with shots.
-        let tracers = scene.combat.tracers;
-        for slots in [0..32, 32..40] {
-            let mut free = slots.clone().filter(|&i| {
-                scene.combat.status.effects[i][3] == 0. && (i >= 32 || tracers[i].0[3] == 0.)
-            });
-            for i in slots {
-                let effect = self.other.status.effects[i];
-                if effect[3] == 0. && (i >= 32 || self.other.tracers[i].0[3] == 0.) {
-                    continue;
-                }
-                let Some(j) = free.next() else { break };
-                state.combat.effects[j] = effect;
-                if i < 32 {
-                    scene.combat.tracers[j] = self.other.tracers[i];
-                }
-            }
-        }
-        let result = draw(scene, state);
-        scene.combat.tracers = tracers;
-        scene.paired_flags = None;
-        scene.combat.status.events = 0;
+        let result = action(scene, &mut self.other);
         std::mem::swap(&mut scene.animation, &mut self.animations[viewer]);
         if viewer == 1 {
+            self.gear.exchange(scene);
             scene.stations.exchange_visitor(&mut self.visitor);
             std::mem::swap(&mut scene.combat, &mut self.other);
             exchange_bases(&mut self.other, &mut scene.combat);
@@ -411,7 +474,6 @@ impl HumanMatch {
             }
         }
         let scene = &mut self.scene;
-        let live = scene.ctf.as_mut().unwrap();
         let ms = (DT * 1000.).round() as u32;
         for (i, c) in [&mut scene.combat, &mut self.other].into_iter().enumerate() {
             self.observer[i].update(c, &mut inputs[i]);
@@ -419,6 +481,19 @@ impl HumanMatch {
             self.jump[i] = inputs[i].jump;
         }
         for step in 0..MOVE_MS / ms {
+            let scene = &mut self.scene;
+            let live = scene.ctf.as_mut().unwrap();
+            if let Some(field) = scene
+                .combat
+                .settings
+                .station
+                .as_ref()
+                .and_then(|s| s.field.as_ref())
+            {
+                for station in &mut scene.stations.placed {
+                    station.advance(field, u64::from(ms));
+                }
+            }
             let mut spawned = [false; 2];
             for (i, c) in [&mut scene.combat, &mut self.other].into_iter().enumerate() {
                 if c.status.health > 0. || !c.advance_death(ms) {
@@ -489,7 +564,17 @@ impl HumanMatch {
                     &self.visitor
                 };
                 c.in_station = visit.occupied();
-                let fire = input.fire && c.status.health > 0. && !visit.unmounted();
+                let (tool, wait) = if i == 0 {
+                    (&scene.repair, &mut scene.wait_for_release)
+                } else {
+                    (&self.gear.repair, &mut self.gear.wait)
+                };
+                *wait &= input.fire;
+                let fire = input.fire
+                    && !*wait
+                    && !tool.equipped()
+                    && c.status.health > 0.
+                    && !visit.unmounted();
                 if step == 0 {
                     c.input(fire)
                 } else {
@@ -517,11 +602,6 @@ impl HumanMatch {
             };
             deliver(first, second, &mut self.bodies[1]);
             deliver(second, first, &mut self.bodies[0]);
-            let target = crate::fire::Target::Armour(0);
-            let (lock, home) = first.warnings_for(target);
-            second.incoming_warnings(lock, home)?;
-            let (lock, home) = second.warnings_for(target);
-            first.incoming_warnings(lock, home)?;
             let service = |stations: &mut crate::station::Stations,
                            visit: &crate::station::Visit,
                            body: &Body,
@@ -587,7 +667,11 @@ impl HumanMatch {
                         } else {
                             self.visitor.occupied()
                         },
-                        repair: false,
+                        repair: if i == 0 {
+                            scene.repair.held
+                        } else {
+                            self.gear.repair.held
+                        },
                         takeoff,
                         landing,
                     },
@@ -607,7 +691,26 @@ impl HumanMatch {
                 false,
                 ms,
             )?;
-            live.fixture_callbacks(&mut scene.combat)?;
+            self.warnings =
+                live.human_defenses(&mut scene.combat, &mut self.other, &scene.world, DT)?;
+            for (i, input) in inputs.iter().enumerate() {
+                self.with_player(i, |scene, _| {
+                    if scene.combat.status.health <= 0. || scene.stations.occupied() {
+                        scene.cancel_deployment();
+                        scene.stow_repair();
+                    } else {
+                        let (sin, cos) = input.yaw.sin_cos();
+                        let (up, flat) = input.pitch.sin_cos();
+                        scene.advance_deployment(input.yaw, input.pitch);
+                        scene.repair_step(input.fire, V(sin * flat, cos * flat, up));
+                    }
+                    if std::mem::take(&mut scene.combat.grenades.drop_pack) {
+                        scene.throw_pack(input.yaw, input.pitch);
+                    }
+                    scene.collect_weapons(i == 0);
+                    scene.collect_packs(i == 0);
+                });
+            }
         }
         Ok(())
     }
@@ -631,6 +734,39 @@ fn shared_human_match() {
     })
     .unwrap();
     let bindings = Bindings::from_script(&source).unwrap();
+    // Aim the same powered defense at team 1 in each client order.
+    {
+        let terrain = inv.terrain("beggarsrun").unwrap();
+        let mut mesh = inv.interiors(&terrain.instances).unwrap();
+        inv.append_shapes(&mut mesh, &terrain.fixtures).unwrap();
+        inv.append_generators(&mut mesh, &terrain, &settings)
+            .unwrap();
+        inv.append_stations(&mut mesh, &terrain, &settings).unwrap();
+        for side in [CtfTeam::One, CtfTeam::Two] {
+            let scene = Simulation::new(&terrain, &mesh, settings.clone());
+            let mut game = HumanMatch::new(scene, side, "Visitor").unwrap();
+            let start = game.scene.ctf.as_ref().unwrap().test_plasma_muzzle() + V(0., 20., 3.);
+            game.scene.world = World::empty();
+            let victim = usize::from(side == CtfTeam::Two);
+            let health = game.health();
+            let idle = Sample::default().quantize().unwrap();
+            for _ in 0..85 {
+                game.bodies[victim] = Body {
+                    pos: start,
+                    ..Default::default()
+                };
+                game.advance([idle; 2]).unwrap();
+                if game.health()[victim] < health[victim] {
+                    break;
+                }
+            }
+            assert!(
+                game.health()[victim] < health[victim],
+                "defense missed human {victim}"
+            );
+            assert_eq!(game.health()[1 - victim], health[1 - victim]);
+        }
+    }
     for map in ["dangerouscrossing", "katabatic", "archipelago"] {
         let terrain = inv.terrain(map).unwrap();
         let mut mesh = inv.interiors(&terrain.instances).unwrap();
@@ -960,6 +1096,28 @@ fn shared_human_match() {
             game.bodies[0].pos.2 += 10.;
             game.advance([idle; 2]).unwrap();
             assert!(!game.scene.stations.occupied() && game.visitor.occupied());
+            // Both players leave their stations and discard their own pack.
+            game.bodies[1].pos.2 += 10.;
+            game.advance([idle; 2]).unwrap();
+            assert!(game.throw_pack(1));
+            assert!(game.other.worn_pack.is_none());
+            assert!(game.scene.worn_pack().is_some());
+            assert!(game.throw_pack(0));
+            assert_eq!(game.scene.dropped.len(), 2);
+            let center = game.bodies[1].pos + UP * game.other.player_size().2 * 0.5;
+            game.scene
+                .dropped
+                .push(packs::Drop::resting(crate::settings::Pack::Repair, center));
+            game.advance([idle; 2]).unwrap();
+            assert_eq!(game.other.worn_pack, Some(crate::settings::Pack::Repair));
+            assert!(game.scene.worn_pack().is_none());
+            assert_eq!(game.scene.dropped.len(), 2);
+            game.pack_key(1, true).unwrap();
+            game.pack_key(1, false).unwrap();
+            assert!(game.gear.repair.equipped());
+            assert!(!game.scene.repair.equipped());
+            game.weapon_key(1, 1).unwrap();
+            assert!(!game.gear.repair.equipped());
             // The visitor attacks the host's station. Let both players run
             // several more steps before checking script ownership.
             let i = game

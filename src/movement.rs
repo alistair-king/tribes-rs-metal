@@ -2267,9 +2267,14 @@ mod tests {
                 sim.combat.status.health = full;
                 {
                     use crate::combat::Weapon::*;
-                    for (key, expected) in
-                        [(1, Blaster), (2, Disc), (3, Chain), (24, Chain), (25, Disc)]
-                    {
+                    for (key, expected) in [
+                        (1, Blaster),
+                        (2, Disc),
+                        (3, Chain),
+                        (11, Targeter),
+                        (24, Chain),
+                        (25, Disc),
+                    ] {
                         assert_eq!(sim.ctf_weapon_key(key).unwrap(), Some(expected), "{key}");
                     }
                     for key in 4..=6 {

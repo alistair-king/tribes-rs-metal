@@ -268,7 +268,7 @@ unsafe extern "C" fn move_player(
             return 0;
         }
     }
-    let selection = if sim.direct_ctf() && matches!(out.weapon_key, 1..=6 | 24 | 25) {
+    let selection = if sim.direct_ctf() && matches!(out.weapon_key, 1..=6 | 11 | 24 | 25) {
         sim.ctf_weapon_key(out.weapon_key).unwrap_or_else(|err| {
             eprintln!("Weapon selection failed {err}");
             None

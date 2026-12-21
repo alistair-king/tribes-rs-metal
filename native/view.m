@@ -698,6 +698,10 @@ typedef struct {
     mouseJet = queuedJump = NO;
     fast = NO;
     if (pairedCTF && playing) {
+        if ([keys containsObject:@"packAction"]) {
+            [keys removeObject:@"packAction"];
+            [self advancePlayer:0 action:8192];
+        }
         if ([keys containsObject:@"g"]) [self advancePlayer:0 action:0 weaponKey:16];
         if ([keys containsObject:@"b"]) [self advancePlayer:0 action:0 weaponKey:20];
     }

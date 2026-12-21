@@ -753,6 +753,9 @@ impl Simulation {
         self.loose.iter().map(Drop::frame)
     }
     pub(super) fn step_loose_weapons(&mut self) {
+        self.collect_weapons(true);
+    }
+    pub(super) fn collect_weapons(&mut self, advance: bool) {
         let c = &mut self.combat;
         for (kind, item) in c.grenades.loose.drain(..) {
             if self.loose.len() >= 16 {
@@ -787,14 +790,22 @@ impl Simulation {
         let size = c.settings.damage.profiles[c.player_profile].size;
         let center = self.pos + UP * (size.2 * 0.5);
         self.loose.retain_mut(|p| {
-            match p.step(
-                &rules.physics[p.kind as usize],
-                c.settings.tuning.gravity,
-                c.water,
-                &self.world,
-                center,
-                size,
-            ) {
+            let physics = &rules.physics[p.kind as usize];
+            let step = if advance {
+                p.step(
+                    physics,
+                    c.settings.tuning.gravity,
+                    c.water,
+                    &self.world,
+                    center,
+                    size,
+                )
+            } else if p.contact(&self.world, center, size, physics.radius) {
+                Step::Contact
+            } else {
+                Step::Moving
+            };
+            match step {
                 Step::Expired => return false,
                 Step::Moving => return true,
                 Step::Contact => {}
@@ -836,6 +847,9 @@ impl Simulation {
         });
     }
     pub(super) fn step_packs(&mut self) {
+        self.collect_packs(true);
+    }
+    pub(super) fn collect_packs(&mut self, advance: bool) {
         if self.dropped.is_empty() {
             return;
         }
@@ -852,17 +866,27 @@ impl Simulation {
         let mut picked_pack = None;
         self.dropped.retain_mut(|p| {
             let physics = &t.physics[p.kind as usize];
-            match p.step(
-                physics,
-                c.settings.tuning.gravity,
-                c.water,
-                &self.world,
-                center,
-                size,
-            ) {
+            let step = if advance {
+                p.step(
+                    physics,
+                    c.settings.tuning.gravity,
+                    c.water,
+                    &self.world,
+                    center,
+                    size,
+                )
+            } else if p.contact(&self.world, center, size, physics.radius) {
+                Step::Contact
+            } else {
+                Step::Moving
+            };
+            match step {
                 Step::Expired => return false,
                 Step::Moving => return true,
                 Step::Contact => {}
+            }
+            if c.status.health <= 0. {
+                return true;
             }
             let contact = Contact {
                 charge: c.charge.as_ref().and_then(|s| s.armed()).is_some(),

@@ -442,8 +442,8 @@ pub(super) fn fire_turrets(
     c: &mut crate::combat::Combat,
     world: &crate::collision::World,
     dt: f32,
-) -> Result<(), String> {
-    let mut locked = false;
+) -> Result<[bool; 2], String> {
+    let mut locked = [false; 2];
     c.turret_beams.clear();
     c.elf_modifier = 0.;
     let player = (!h.dead).then_some((h.center, c.player_size() * 0.5));
@@ -560,7 +560,8 @@ pub(super) fn fire_turrets(
                 gun.lock += dt;
             }
             down &= gun.lock >= seek.seconds;
-            locked |= down && candidate == Some(PLAYER);
+            locked[0] |= down && candidate == Some(PLAYER);
+            locked[1] |= down && candidate == Some(BODY);
         }
         let ammo = spec.fire.values().all(|fire| fire.available(0, gun.energy));
         spec.graph
@@ -653,8 +654,7 @@ pub(super) fn fire_turrets(
             c.turret_sound(id, voice, t.muzzle);
         }
     }
-    let (_, homing) = c.warnings_for(crate::fire::Target::Local);
-    c.incoming_warnings(locked, homing)
+    Ok(locked)
 }
 
 pub(super) fn power(h: &mut Host, stations: &crate::station::Stations) {

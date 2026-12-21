@@ -806,6 +806,15 @@ impl Live {
         }
     }
     #[cfg(test)]
+    pub(crate) fn test_plasma_muzzle(&self) -> V {
+        self.host
+            .turrets
+            .values()
+            .find(|t| t.team == 2 && t.barrel.eq_ignore_ascii_case("PlasmaBarrelLarge"))
+            .unwrap()
+            .muzzle
+    }
+    #[cfg(test)]
     pub(crate) fn local_stat(&self, key: &str) -> f32 {
         self.fields
             .get(CLIENT, key)
@@ -928,9 +937,31 @@ impl Live {
         dt: f32,
     ) -> Result<(), String> {
         self.fixture_callbacks(c)?;
-        turret::fire_turrets(&mut self.host, c, world, dt)
+        let locked = turret::fire_turrets(&mut self.host, c, world, dt)?;
+        let (_, homing) = c.warnings_for(crate::fire::Target::Local);
+        c.incoming_warnings(locked[0], homing)
     }
-    pub(crate) fn fixture_callbacks(&mut self, c: &mut Combat) -> Result<(), String> {
+    pub(crate) fn human_defenses(
+        &mut self,
+        c: &mut Combat,
+        peer: &mut Combat,
+        world: &crate::collision::World,
+        dt: f32,
+    ) -> Result<[(bool, bool); 2], String> {
+        use crate::fire::Target;
+        self.fixture_callbacks(c)?;
+        let locks = turret::fire_turrets(&mut self.host, c, world, dt)?;
+        // Fixed weapons and their projectiles live on the host side only.
+        let (_, base_home) = c.warnings_for(Target::Local);
+        let (a, b) = peer.warnings_for(Target::Armour(0));
+        let (x, y) = c.warnings_for(Target::Armour(0));
+        let warnings = [(a || locks[0], b || base_home), (x || locks[1], y)];
+        for (actor, (lock, home)) in [c, peer].into_iter().zip(warnings) {
+            actor.incoming_warnings(lock, home)?;
+        }
+        Ok(warnings)
+    }
+    fn fixture_callbacks(&mut self, c: &mut Combat) -> Result<(), String> {
         for (dish, s) in self.dishes.iter_mut().zip(&self.scripts.sensors) {
             dish.destroyed = c.fixtures.iter().any(|t| t.id == s.id && !t.intact());
         }

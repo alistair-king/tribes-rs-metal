@@ -2412,3 +2412,11 @@ See [local CTF](local-ctf.md) for commands and limitations. Host and join load t
 The desktop adapter temporarily presents the selected actor's armour, camera, inventory and animation with the shared world. Both views include the other player, active projectiles, hand items and flag mounts. The first launch check stalled when a background window never became key. Starting the paired timer independently of focus fixed it. Two release Metal processes on Dangerous Crossing both logged completed steps 1 and 100 with state comparisons enabled. The processes were then closed. A separate socket-pair test renders both player frames through 140 moves with different inputs, checks aligned positions, health, equipment and captures, then checks mismatch and disconnection. Manual play by two people, visual parity, remote audio and long sessions remain unverified.
 
 Formatting, strict Clippy, native syntax, 235 portable and 140 installer tests, release build and diff checks passed. Next connect paired pack input and shared pickups.
+
+### Human CTF local play checkpoint
+
+Paired desktop inputs include R, Ctrl-R and L. Both players execute pack callbacks against shared pickups with separate tool and deployment state. The targeting laser uses the supplied controlDefaults binding. Fixed defenses can hit either human. The local envelope is now CTF3. Use the same build for both windows.
+
+Three-map tests exercise both perspectives, including the visiting player taking a discarded repair pack and switching tools. Beggars Run covers fixed plasma fire against both player slots. Formatting, strict Clippy, native syntax, 235 portable and 140 installer tests, optimized build and diff checks passed. Both release windows reached step 100 on Dangerous Crossing with no state mismatch before test shutdown. This covers the local core loop. Human playtesting, simultaneous remote players, vehicle and audio parity and TribesNext remain open.
+
+Next work on individual Hunters with bots per user priority. Keep CTF bot navigation paused.

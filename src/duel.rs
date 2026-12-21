@@ -42,7 +42,7 @@ impl Endpoint {
         socket.set_nodelay(true)?;
         socket.set_read_timeout(Some(Duration::from_secs(20)))?;
         let mut hello = [0; 64];
-        hello[..4].copy_from_slice(b"CTF2");
+        hello[..4].copy_from_slice(b"CTF3");
         if map.len() > 60 {
             return Err(io::Error::other("mission name too long"));
         }
@@ -126,6 +126,10 @@ impl Local {
     }
     fn observe(&mut self, key: u32, buttons: u32) -> Result<(), String> {
         self.taps |= buttons & 19;
+        if buttons & 32768 != 0 {
+            self.actions.push(30);
+        }
+
         if buttons >> 24 != 0 {
             self.order = (buttons >> 24) as u8;
         }
@@ -147,7 +151,7 @@ impl Local {
                     });
                 }
             }
-            1..=6 | 21 | 24..=27 => self.actions.push(key as u8),
+            1..=6 | 11 | 21 | 24..=29 => self.actions.push(key as u8),
             _ => {}
         }
         if self.actions.len() > COMMANDS {
@@ -189,7 +193,7 @@ fn decode(buf: &Packet, tick: u32) -> Result<Move, String> {
         || moves.len() != 1
         || buf[16..32]
             .iter()
-            .any(|k| !matches!(k,0..=6|15|16|21|24..=27))
+            .any(|k| !matches!(k,0..=6 | 11 | 15 | 16 | 21 | 24..=30))
     {
         return Err("out of sequence or invalid control".into());
     }
@@ -212,6 +216,12 @@ fn step(game: &mut HumanMatch, packets: [Packet; 2], tick: u32) -> Result<(), St
                 21 => game.throw_flag(i)?,
                 26 => game.use_repair_kit(i)?,
                 27 => game.request_respawn(i)?,
+                28 | 29 => {
+                    let _ = game.pack_key(i, key == 28);
+                }
+                30 => {
+                    game.throw_pack(i);
+                }
                 _ => game.weapon_key(i, key.into())?,
             }
         }
@@ -300,7 +310,16 @@ impl<S: Read + Write> Pair<S> {
         buttons: u32,
     ) -> i32 {
         if self.socket.is_some() {
-            if let Err(e) = self.advance(seconds, input, out.weapon_key, buttons) {
+            let key = if buttons >> 24 == 0 && buttons & 8192 != 0 {
+                if out.pack_down != 0 {
+                    28
+                } else {
+                    29
+                }
+            } else {
+                out.weapon_key
+            };
+            if let Err(e) = self.advance(seconds, input, key, buttons) {
                 self.socket = None;
                 eprintln!("Local CTF stopped at tick {}: {e}", self.tick);
             }
@@ -390,6 +409,7 @@ fn local_pair() {
                     let mut frame: PlayerFrame = unsafe { std::mem::zeroed() };
                     if first {
                         frame.weapon_key = match (tick, i) {
+                            (2, 0) => 11,
                             (4, 0) => 2,
                             (4, 1) => 3,
                             (31, 1) => 15,

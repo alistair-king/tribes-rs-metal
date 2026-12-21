@@ -1780,6 +1780,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             vec![
                 "suicide",
                 "toggleScoreScreen",
+                "useTargetingLaser",
                 "cycleWeaponAxis",
                 "useFirstWeaponSlot",
                 "useSecondWeaponSlot",
