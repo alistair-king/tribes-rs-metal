@@ -3,6 +3,16 @@ use super::{Bank, Generator, V};
 use crate::settings::static_damage::{Change, Condition, State};
 
 impl Bank {
+    pub(crate) fn condition(&self, bit: u8) -> Condition {
+        if self.destroyed & bit != 0 {
+            Condition::Destroyed
+        } else if self.disabled & bit != 0 {
+            Condition::Disabled
+        } else {
+            Condition::Enabled
+        }
+    }
+
     pub(super) fn change(
         &mut self,
         g: &Generator,
@@ -13,13 +23,7 @@ impl Bank {
     ) -> Result<f32, String> {
         let index = bit.trailing_zeros() as usize;
         let old = self.states[index];
-        let condition = if self.destroyed & bit != 0 {
-            Condition::Destroyed
-        } else if self.disabled & bit != 0 {
-            Condition::Disabled
-        } else {
-            Condition::Enabled
-        };
+        let condition = self.condition(bit);
         let state = State {
             damage: old.damage,
             energy: g.energy - old.spent,

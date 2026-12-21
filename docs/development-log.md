@@ -1978,3 +1978,11 @@ M after CTF now selects Defend flag. The queue filter exposes the mission's AIOD
 BeggarsRun exposed a bad reverse route beneath a ceiling. The planner now probes high ascents on a fallback interior route and tries the outside entrances on failure. A live defender buys an Energy Pack, returns within the script's ten-metre radius of the authored guard position and enters idle patrol. Separate checks cover assignment for both teams on eleven maps, powered station decisions on the other six authored maps, and losing sight behind cover. Generator and station defence remain separate work.
 
 The base_game integration initially expected M to wrap directly from CTF to Still. Updated it to step through Defend flag and back to Still. Formatting, strict Clippy, native syntax, 217 portable tests, 109 installer library tests, all 15 installer integration tests, release build and diff checks passed.
+
+### Generator defence
+
+Register the original generator names before loading objective markers. The Defend base practice queue now includes generator and flag locations on the same terms. The original weight and assignment callbacks decide between them. Link generator receivers by mission position to their existing damage-bank bits and use the same enabled, disabled and destroyed states as the power system.
+
+The Katabatic test places two defenders near their generators, identifies the generator assigned by script and destroys it through the real damage bank. The monitor drops the destroyed assignment and both defenders still have jobs. A full repair should expose Enabled again. The next script to connect is AIChooseEngageWeapon in aiinventory.cs.
+
+The repair check returned Enabled. Formatting, strict Clippy, native syntax, 217 portable tests, 124 installer tests, release compilation and diff checks passed.

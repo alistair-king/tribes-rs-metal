@@ -364,7 +364,7 @@ impl Inventory {
         // Map-specific overlooks also give P a dry surface for placement.
         let ctf = if script::ctf::is_mission(mission) {
             Some(
-                script::ctf::Live::new(self, mission, &file, spacing, &heights)
+                script::ctf::Live::new(self, mission, &file, spacing, &heights, &generators)
                     .map_err(|e| invalid(&e))?,
             )
         } else {

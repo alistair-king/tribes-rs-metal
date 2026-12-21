@@ -52,7 +52,14 @@ impl Bank {
         }
     }
     #[cfg(test)]
-    fn hit(&mut self, settings: &Settings, bit: u8, center: V, weapon: Weapon, amount: f32) {
+    pub(crate) fn hit(
+        &mut self,
+        settings: &Settings,
+        bit: u8,
+        center: V,
+        weapon: Weapon,
+        amount: f32,
+    ) {
         self.receive(
             settings,
             bit,

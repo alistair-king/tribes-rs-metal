@@ -410,7 +410,7 @@ impl Selection {
                                 .cloned()
                                 .unwrap_or_else(|| h.ai.field(id, "targetObjectId"));
                             h.ai.table(id) == DEFEND
-                                && matches!(target,Object(t) if h.blocks.get(&t)==Some(&DATA))
+                                && matches!(target,Object(t) if h.blocks.get(&t)==Some(&DATA)||h.generators.contains_key(&t))
                         })
                         .collect();
                 let id = h.ai.insert("AIObjectiveQ", "")?;

@@ -58,10 +58,27 @@ impl Live {
         terrain: &str,
         spacing: f32,
         heights: &[f32],
+        generators: &[[f32; 4]],
     ) -> Result<Self, String> {
         let files = &inv.resources;
         let defs = definitions(files)?;
         let (mut host, mut fields) = setup(&defs, bytes)?;
+        // Mission groups and the damage bank can enumerate generators in
+        // different orders. Both use the same source position.
+        for (&id, &V(x, y, z)) in &host.generators {
+            let index = generators
+                .iter()
+                .position(|g| g[..3] == [x, y, z])
+                .ok_or("missing generator in power layout")?;
+            host.generator_states.insert(
+                id,
+                (
+                    1u8.checked_shl(index as u32)
+                        .ok_or("generator mask overflow")?,
+                    Default::default(),
+                ),
+            );
+        }
         let spawns = super::spawn::Spawns::read(
             &defs,
             files,
@@ -485,6 +502,9 @@ impl Live {
             .actors
             .sync(&mut self.host, &mut self.fields, c, pos)?;
         self.host.dead = c.status.health <= 0.;
+        for (bit, state) in self.host.generator_states.values_mut() {
+            *state = c.generators.condition(*bit);
+        }
         let center = pos + V(0., 0., c.player_size().2 * 0.5);
         self.host.center = center;
         if !self.host.dead {
@@ -1393,6 +1413,76 @@ fn ctf_defend() {
         );
         for _ in 0..4 {
             c.range.cycle_practice(true);
+        }
+        if map == "katabatic" {
+            let mut patrol = guard.clone();
+            let mut squad = Combat::new(Default::default(), settings.clone());
+            for i in 0..2 {
+                let position = patrol
+                    .host
+                    .generators
+                    .iter()
+                    .filter(|(id, _)| patrol.fields.get(**id, "team") == Some(&Num(2.)))
+                    .nth(i)
+                    .unwrap()
+                    .1;
+                assert!((-4..=4).any(|x| (-4..=4).any(|y| squad.range.place_on_team(
+                    &world,
+                    &settings.damage,
+                    *position + V(x as f32 * 2., y as f32 * 2., 6.),
+                    V(0., 0., -1.),
+                    0,
+                    2
+                ))));
+            }
+            for _ in 0..4 {
+                squad.range.cycle_practice(true);
+            }
+            let advance = |p: &mut Live, c: &Combat| {
+                for _ in 0..6 {
+                    p.tick(c, &world, V::default(), V::default(), false, 500)
+                        .unwrap();
+                }
+            };
+            advance(&mut patrol, &squad);
+            let targets = |p: &Live| {
+                (0..2)
+                    .filter_map(|i| {
+                        let Object(task) = p.fields.get(PEER + i, "objectiveTask")? else {
+                            return None;
+                        };
+                        let Object(obj) = p.fields.get(*task, "targetObject")? else {
+                            return None;
+                        };
+                        Some(*obj)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let before = targets(&patrol);
+            let id = *before
+                .iter()
+                .find(|id| patrol.host.generators.contains_key(id))
+                .unwrap_or_else(|| panic!("no generator in {before:?}"));
+            let bit = patrol.host.generator_states[&id].0;
+            let pos = patrol.host.generators[&id];
+            squad
+                .generators
+                .hit(&settings, bit, pos, crate::combat::Weapon::Disc, 100.);
+            assert_eq!(squad.generators.destroyed, bit);
+            advance(&mut patrol, &squad);
+            let after = targets(&patrol);
+            assert!(!after.contains(&id), "{before:?} -> {after:?}");
+            assert_eq!(after.len(), 2);
+            let config = settings.generator.as_ref().unwrap();
+            squad
+                .generators
+                .repair(config, bit, pos, config.maximum)
+                .unwrap();
+            advance(&mut patrol, &squad);
+            assert_eq!(
+                patrol.host.call(Some(id), "getdamagestate", &[]).unwrap(),
+                Text("Enabled".into())
+            );
         }
         guard.update_stations(&stations, &c);
         for _ in 0..24 {

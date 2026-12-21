@@ -71,6 +71,7 @@ struct Host {
     actors: Vec<actors::Peer>,
     stations: BTreeMap<u32, inventory::Pad>,
     generators: BTreeMap<u32, V>,
+    generator_states: BTreeMap<u32, (u8, crate::settings::static_damage::Condition)>,
     search: Vec<u32>,
     groups: spawn::Groups,
     colors: Vec<(u8, i32, String)>,
@@ -167,6 +168,7 @@ impl Host {
                     crate::interior::vector(field(body, "position")?).map_err(|e| e.to_string())?;
                 let id = self.alloc();
                 self.generators.insert(id, V(x, y, z));
+                self.ai.name(id, object_name);
                 f.put(id, "team", Num(team as f32));
                 continue;
             }
@@ -751,6 +753,20 @@ impl Native for Host {
                     PEER + *i as u32 - 1
                 }))
             }
+            (Some(id), "ishidden", []) if self.generators.contains_key(&id) => return Ok(Num(0.)),
+            (Some(id), "getdamagestate", []) if self.generators.contains_key(&id) => {
+                return Ok(self
+                    .generator_states
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_default()
+                    .1
+                    .value())
+            }
+            (Some(id), "getworldboxcenter", []) if self.generators.contains_key(&id) => {
+                return Ok(crate::script::runtime::vector_text(self.generators[&id]))
+            }
+            (Some(GENERATOR), "getname", []) => return Ok(Text("GeneratorLarge".into())),
             (Some(id), "getdatablock", []) if self.generators.contains_key(&id) => {
                 return Ok(Object(GENERATOR))
             }
