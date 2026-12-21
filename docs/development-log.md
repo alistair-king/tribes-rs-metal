@@ -2010,3 +2010,13 @@ Link AITouchObject::weight and AIDefendLocation::weight before their monitors. S
 An Archipelago encounter exercises acquisition at 12 m, retention at 55 m and release at 85 m. The BeggarsRun guard test starts after a real inventory trip and verifies engagement, loss of sight behind cover and eventual idle patrol. The synthetic queue test now supplies sensor targets just like the live roster. Practice assumes midpoint skill, half-second sampling and an empty AI vehicle set. A guard stops to engage. Pursuit, dodging and independent task arbitration remain open.
 
 Formatting, strict Clippy, native syntax, 218 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+### CTF practice combat between clients
+
+A scripted engagement can select another client. Feed its body state, velocity and distance to AIChooseEngageWeapon and aim from the shooter's muzzle. Require a clear shot to that actor, including a collision check against the local player. Same-team shots stay disabled. Muzzle reports still use the listener's position. AI vehicles, beams and seeker locks are outside this path. Practice combat still pauses when the local player dies.
+
+The Archipelago fixture places opposing runners 20 m apart on an isolated floor. The local player blocks fire for 180 fixed steps. With the player clear both bots deal damage while local health stays unchanged. The earlier single-gunner weapon test now explicitly selects the local client before asking which weapon to use. Its initial failure exposed that it relied on implicit local targeting.
+
+CTFGame::onAIRespawn now registers the supplied default tasks, reuses all five handles across death and mode re-entry and frees them when the roster is removed. Registration alone does not run their monitors.
+
+Formatting, strict Clippy, native syntax, 218 portable tests, 124 separate installer tests, release compilation and diff checks passed.

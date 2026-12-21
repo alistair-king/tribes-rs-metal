@@ -458,6 +458,15 @@ impl Native for Host {
                     let feet = actor.center - V(0., 0., actor.half.2);
                     return Ok(Num(self.path_distance(feet, target)));
                 }
+                ("addtask", [Text(task)]) if task.ends_with("task") => {
+                    let handle = self.ai.task(task)?;
+                    self.ai
+                        .defaults
+                        .entry(id)
+                        .or_default()
+                        .insert(task.clone(), handle);
+                    return Ok(Object(handle));
+                }
                 ("addtask", [Text(task)])
                     if task.eq_ignore_ascii_case("AITouchObject")
                         || task.eq_ignore_ascii_case("AIDefendLocation") =>
@@ -508,6 +517,7 @@ impl Native for Host {
     fn lookup(&self, k: &str) -> Result<Val, String> {
         match k {
             _ if k.starts_with("$objectiveq[") => Ok(Empty),
+            _ if k.starts_with("ai") && k.ends_with("task") => Ok(Text(k.into())),
             _ if k.starts_with("aio") => Ok(Text(k.into())),
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
             _ if k.starts_with("$chattable[") || k.starts_with("$aimsgthread") => Ok(Empty),
@@ -1253,6 +1263,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         (
             "scripts/aictf.cs",
             vec![
+                "CTFGame::onAIRespawn",
                 "CTFGame::AIInit",
                 "CTFGame::AIflagCap",
                 "CTFGame::AIplayerTouchEnemyFlag",

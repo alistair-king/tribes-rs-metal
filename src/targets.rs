@@ -459,6 +459,14 @@ pub struct TargetFrame {
     pub jets: [crate::movement::JetFrames; LIMIT],
 }
 
+#[derive(Default, Debug, Copy, Clone, PartialEq)]
+pub(crate) enum AimTarget {
+    #[default]
+    Local,
+    Peer(usize),
+    Hold,
+}
+
 #[derive(Default)]
 pub(crate) struct Range {
     targets: Vec<Target>,
@@ -466,7 +474,7 @@ pub(crate) struct Range {
     mode: u32,
     pub armed: bool,
     pub disarmed: [bool; LIMIT],
-    pub hold_fire: [bool; LIMIT],
+    pub aim_targets: [AimTarget; LIMIT],
     pub whiteout: [f32; LIMIT],
     pub motion_sensors: bool,
     pub rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
@@ -612,7 +620,7 @@ impl Range {
     }
     pub fn reset(&mut self) {
         self.disarmed.fill(false);
-        self.hold_fire.fill(false);
+        self.aim_targets.fill(AimTarget::Local);
         self.whiteout.fill(0.);
         self.shot_volume = [0.; crate::combat::REPORTS];
         for t in &mut self.targets {

@@ -465,7 +465,7 @@ impl Live {
     }
     pub(crate) fn leave_objectives(&mut self, c: &mut Combat) {
         c.range.restore_range_kits(&c.settings);
-        c.range.hold_fire.fill(false);
+        c.range.aim_targets.fill(crate::targets::AimTarget::Local);
         let count = c.range.roster().len();
         for i in 0..count {
             c.resupply_runner(i, true);
@@ -479,12 +479,9 @@ impl Live {
     }
     pub(crate) fn purchases(&mut self, c: &mut Combat) -> Result<(), String> {
         for (i, peer) in self.host.actors.iter_mut().enumerate() {
-            // Practice guns can currently aim only at the local player.
-            // Never redirect a task's fire from another client to that player.
-            let id = PEER + i as u32;
-            c.range.hold_fire[i] = c.range.objectives()
-                && matches!(self.fields.get(id, "objectiveTask"), Some(Object(_)))
-                && self.host.ai.targets.get(&id) != Some(&CLIENT);
+            if c.range.objectives() {
+                c.range.aim_targets[i] = self.host.ai.aim(PEER + i as u32, &self.fields);
+            }
             if std::mem::take(&mut peer.purchased) {
                 let armor = peer.suit.take().unwrap_or(peer.state.armour);
                 let pack = inventory::pack(&self.fields, BODY + i as u32);
@@ -899,6 +896,7 @@ fn ctf_live() {
     let tick = |l: &mut Live, c: &Combat| {
         l.tick(c, &world, enemy, V::default(), false, 8).unwrap();
     };
+    check_duel(clock.clone(), sim.settings(), own);
     let mut life = clock.clone();
     let mut fresh = Combat::new(Default::default(), sim.settings().clone());
     assert!(fresh
@@ -918,6 +916,9 @@ fn ctf_live() {
         assert_eq!(life.fields.get(BODY, "weaponSlotCount"), Some(&Num(4.)));
     };
     spawn(&mut life, &mut fresh);
+    let tasks = life.host.ai.defaults[&PEER].clone();
+    assert_eq!(tasks.len(), 5);
+    assert!(tasks.contains_key("aiengagetask"));
     let mut encounter = life.clone();
     let scene = crate::collision::World::empty();
     let origin = encounter.host.actors[0].state.center;
@@ -934,7 +935,7 @@ fn ctf_live() {
         l.purchases(fresh).unwrap();
     };
     approach(&mut encounter, &mut fresh, 12.);
-    assert!(!fresh.range.hold_fire[0]);
+    assert_eq!(fresh.range.aim_targets[0], crate::targets::AimTarget::Local);
     assert_eq!(encounter.host.ai.targets.get(&PEER), Some(&CLIENT));
     let Some(Object(task)) = encounter.fields.get(PEER, "objectiveTask") else {
         panic!("no runner task")
@@ -946,7 +947,7 @@ fn ctf_live() {
     approach(&mut encounter, &mut fresh, 55.);
     assert_eq!(encounter.host.ai.targets.get(&PEER), Some(&CLIENT));
     approach(&mut encounter, &mut fresh, 85.);
-    assert!(fresh.range.hold_fire[0]);
+    assert_eq!(fresh.range.aim_targets[0], crate::targets::AimTarget::Hold);
     assert!(!encounter.host.ai.targets.contains_key(&PEER));
     life.fields.put(BODY, "inv[DiscAmmo]", Num(3.));
     tick(&mut life, &fresh);
@@ -957,10 +958,11 @@ fn ctf_live() {
     tick(&mut life, &fresh);
     fresh.range.reset();
     spawn(&mut life, &mut fresh);
+    assert_eq!(life.host.ai.defaults[&PEER], tasks);
     fresh.range.cycle_practice(true);
     fresh.range.cycle_practice(true);
     life.leave_objectives(&mut fresh);
-    assert!(!fresh.range.hold_fire[0]);
+    assert_eq!(fresh.range.aim_targets[0], crate::targets::AimTarget::Local);
     assert_eq!(
         fresh.range.equipment(0),
         (crate::combat::TARGET_WEAPONS[0], None)
@@ -969,6 +971,9 @@ fn ctf_live() {
         fresh.range.cycle_practice(true);
     }
     spawn(&mut life, &mut fresh);
+    assert_eq!(life.host.ai.defaults[&PEER], tasks);
+    tick(&mut life, &range);
+    assert!(life.host.ai.defaults.is_empty());
     let mut squad = Combat::new(Default::default(), sim.settings().clone());
     for (i, team) in [1, 2].into_iter().enumerate() {
         assert!(squad.range.place_on_team(
@@ -1651,6 +1656,73 @@ fn ctf_defend() {
 }
 
 #[cfg(test)]
+fn check_duel(mut live: Live, settings: &crate::settings::Settings, home: V) {
+    use crate::targets::AimTarget;
+    let mut scene = crate::collision::World::empty();
+    scene.insert(
+        home + V(-120., -100., 0.),
+        home + V(120., -100., 0.),
+        home + V(0., 160., 0.),
+    );
+    let mut c = Combat::new(Default::default(), settings.clone());
+    for team in [1, 2] {
+        assert!(c.range.place_on_team(
+            &scene,
+            &settings.damage,
+            home + V(0., if team == 1 { -10. } else { 10. }, 8.),
+            V(0., 0., -1.),
+            0,
+            team
+        ));
+    }
+    for _ in 0..3 {
+        c.range.cycle_practice(true);
+    }
+    c.toggle_return_fire();
+    let player = home + V(45., 0., 0.);
+    let health = c.status.health;
+    for step in 0..350 {
+        live.tick(&c, &scene, player, V::default(), false, 8)
+            .unwrap();
+        live.purchases(&mut c).unwrap();
+        if step == 0 {
+            assert_eq!(
+                &c.range.aim_targets[..2],
+                &[AimTarget::Peer(1), AimTarget::Peer(0)]
+            );
+            // Keep their selected targets fixed while the local player blocks both muzzles.
+            for _ in 0..180 {
+                c.tick(
+                    0.008,
+                    &scene,
+                    home + V(0., 0., 1.5),
+                    &mut V::default(),
+                    V(0., 1., 0.),
+                );
+            }
+            assert_eq!(c.status.health, health);
+            for i in 0..2 {
+                assert_eq!(c.range.damage_fraction(i), 0.);
+            }
+        }
+        c.tick(
+            0.008,
+            &scene,
+            player + V(0., 0., 1.5),
+            &mut V::default(),
+            V(0., 1., 0.),
+        );
+        if step >= 75 && c.range.damage_fraction(0) > 0. && c.range.damage_fraction(1) > 0. {
+            break;
+        }
+    }
+    assert_eq!(c.status.health, health);
+    for i in 0..2 {
+        assert!(c.range.damage_fraction(i) > 0., "actor {i} took no damage");
+    }
+}
+
+#[cfg(test)]
 fn check_engagement(mut live: Live, settings: &crate::settings::Settings) {
     use crate::combat::Weapon;
     let mut world = crate::collision::World::empty();
@@ -1661,6 +1733,8 @@ fn check_engagement(mut live: Live, settings: &crate::settings::Settings) {
         .place(&world, &settings.damage, V(0., 20., 8.), V(0., 0., -1.), 0));
     live.host.actors[0].state = c.range.roster().next().unwrap();
     live.host.actors[0].purchased = true;
+    // Isolate weapon choice with the local enemy already selected.
+    live.host.ai.targets.insert(PEER, CLIENT);
     live.purchases(&mut c).unwrap();
     let rate = c.range.power(0).0.rate;
     let choose = |live: &mut Live, c: &mut Combat, velocity: V| {

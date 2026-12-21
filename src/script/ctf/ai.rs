@@ -6,6 +6,7 @@ pub(super) const FIRST: u32 = 30000;
 pub(super) struct Scene {
     pub enabled: bool,
     pub defending: bool,
+    pub defaults: BTreeMap<u32, BTreeMap<String, u32>>,
     pub targets: BTreeMap<u32, u32>,
     pub engaging: std::collections::BTreeSet<u32>,
     pub engagement_ms: u32,
@@ -27,6 +28,16 @@ pub(super) struct Scene {
     sets: BTreeMap<u32, Vec<u32>>,
 }
 impl Scene {
+    pub fn aim(&self, id: u32, f: &Fields) -> crate::targets::AimTarget {
+        use crate::targets::AimTarget;
+        match self.targets.get(&id).copied() {
+            Some(CLIENT) => AimTarget::Local,
+            Some(other) if other >= PEER => AimTarget::Peer((other - PEER) as usize),
+            _ if matches!(f.get(id, "objectiveTask"), Some(Object(_))) => AimTarget::Hold,
+            _ => AimTarget::Local,
+        }
+    }
+
     fn insert(&mut self, class: &str, name: &str) -> Result<u32, String> {
         if self.classes.len() >= 2048 {
             return Err("CTF objective limit".into());

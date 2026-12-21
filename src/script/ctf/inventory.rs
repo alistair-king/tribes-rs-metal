@@ -333,7 +333,7 @@ impl Engagement {
         c: &crate::combat::Combat,
         ms: u32,
     ) -> Result<(), String> {
-        // Practice return fire supplies a single opposing target. The cadence
+        // Practice return fire uses the scripted target. The cadence
         // and availability of jet energy are offline engine approximations.
         if !c.range.armed || h.dead || h.actors.is_empty() {
             return Ok(());
@@ -355,13 +355,21 @@ impl Engagement {
             "getTransform",
             crate::script::runtime::vector_text(h.center - V(0., 0., c.player_size().2 * 0.5)),
         );
+        // A shooter's target may appear later in the roster.
+        for (i, peer) in h.actors.iter().enumerate() {
+            let actor = peer.state;
+            let body = BODY + i as u32;
+            f.put(body, "getEnergyPercent", Num(c.range.energy_fraction(i)));
+            f.put(body, "getDamagePercent", Num(c.range.damage_fraction(i)));
+            f.put(
+                body,
+                "getTransform",
+                crate::script::runtime::vector_text(actor.center - V(0., 0., actor.half.2)),
+            );
+        }
         for i in 0..h.actors.len() {
             let actor = h.actors[i].state;
-            if actor.team as u32 == h.team
-                || actor.death.is_some()
-                || c.range.disarmed[i]
-                || h.actors[i].purchased
-            {
+            if actor.death.is_some() || c.range.disarmed[i] || h.actors[i].purchased {
                 continue;
             }
             let (gun, Some(_)) = c.range.equipment(i) else {
@@ -376,26 +384,35 @@ impl Engagement {
                         .forward(h, f, &[Object(body), Text(ammo), Num(rounds as f32)])?;
                 }
             }
-            f.put(body, "getEnergyPercent", Num(c.range.energy_fraction(i)));
-            f.put(body, "getDamagePercent", Num(c.range.damage_fraction(i)));
-            f.put(
-                body,
-                "getTransform",
-                crate::script::runtime::vector_text(actor.center - V(0., 0., actor.half.2)),
-            );
+            let (target, position) = match h.ai.aim(PEER + i as u32, f) {
+                crate::targets::AimTarget::Hold => continue,
+                crate::targets::AimTarget::Local if actor.team as u32 != h.team => {
+                    (CLIENT, h.center)
+                }
+                crate::targets::AimTarget::Peer(j) => {
+                    let Some(other) = h.actors.get(j) else {
+                        continue;
+                    };
+                    if other.state.team == actor.team || other.state.death.is_some() {
+                        continue;
+                    }
+                    (PEER + j as u32, other.state.center)
+                }
+                _ => continue,
+            };
             // AIChooseEngageWeapon currently tests water when choosing a gun.
             let environment = if c.water.submerged(actor.center) {
                 "water"
             } else {
                 "outdoors"
             };
-            let distance = (actor.center - h.center).length();
+            let distance = (actor.center - position).length();
             self.choose.run(
                 h,
                 f,
                 &[
                     Object(PEER + i as u32),
-                    Object(CLIENT),
+                    Object(target),
                     Num(distance),
                     Text((!c.range.jetting(i)).to_string()),
                     Text(environment.into()),

@@ -55,6 +55,7 @@ impl Peer {
 pub(super) struct Rules {
     end_thread: Program,
     pub selection: ai::Selection,
+    respawn: Program,
     spawn: Program,
     clear_inventory: Program,
     drop: Program,
@@ -115,6 +116,7 @@ impl Rules {
         Ok(Self {
             end_thread: link("AIEndMessageThread")?,
             selection: ai::Selection::new(defs)?,
+            respawn: link("CTFGame::onAIRespawn")?,
             spawn: inventory::link(defs, "DefaultGame::playerSpawned", &[])?,
             clear_inventory: inventory::link(defs, "ShapeBase::clearInventory", &[])?,
 
@@ -168,6 +170,12 @@ impl Rules {
                 let id = PEER + h.actors.len() as u32 - 1;
                 let body = BODY + (id - PEER);
                 self.selection.clear(h, f, id)?;
+                if let Some(tasks) = h.ai.defaults.remove(&id) {
+                    for task in tasks.into_values() {
+                        f.take_object(task);
+                        h.ai.call(task, "delete", &[])?;
+                    }
+                }
                 if let Some(Object(flag)) = f.get(body, "holdingflag").cloned() {
                     self.reset_flag
                         .run(h, f, &[Object(GAME), Object(flag), Empty])?;
@@ -223,6 +231,8 @@ impl Rules {
                 self.clear_inventory
                     .run(h, f, std::slice::from_ref(&body))?;
                 self.spawn.run(h, f, &[Object(GAME), body])?;
+                self.respawn
+                    .run(h, f, &[Object(GAME), Object(PEER + i as u32)])?;
                 h.actors[i].spawned = true;
                 h.actors[i].purchased = true;
             }

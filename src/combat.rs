@@ -1473,11 +1473,26 @@ impl Combat {
             self.sensor_contact(world, center, speed, self.concealed(), jammed)
                 .detected
         });
+        let player = (center, self.player_size() * 0.5);
         for i in 0..self.gunners.len() {
-            if self.range.disarmed[i]
-                || self.range.hold_fire[i]
-                || self.range.team(Some(i)) == self.range.team(None)
-            {
+            use crate::targets::AimTarget;
+            if self.range.disarmed[i] {
+                continue;
+            }
+            let (victim, center, speed) = match self.range.aim_targets[i] {
+                AimTarget::Hold => continue,
+                AimTarget::Local => (None, center, speed),
+                AimTarget::Peer(j) => {
+                    let Some(actor) = self.range.roster().nth(j) else {
+                        continue;
+                    };
+                    if actor.death.is_some() {
+                        continue;
+                    }
+                    (Some(j), actor.center, actor.velocity.length())
+                }
+            };
+            if self.range.team(Some(i)) == self.range.team(victim) {
                 continue;
             }
             let Some((kind, origin, velocity)) = self.range.shooter(i) else {
@@ -1507,7 +1522,7 @@ impl Combat {
             let distance = offset.length();
             // A practice gunner uses PlayerSensor unless explicitly given a
             // motion sensor. Both still require a clear shot below.
-            let detected = remote.unwrap_or_else(|| {
+            let detected = remote.filter(|_| victim.is_none()).unwrap_or_else(|| {
                 let detector = if self.range.motion_sensors {
                     self.settings.sensor_packs[SensorKind::Motion as usize]
                         .as_ref()
@@ -1515,17 +1530,20 @@ impl Combat {
                 } else {
                     self.settings.jammer.as_ref().map(|cfg| &cfg.player)
                 };
-                detector.map_or(!self.concealed(), |sensor| {
-                    sensor.detects(distance, speed, self.concealed(), jammed)
+                let concealed = victim.is_none() && self.concealed();
+                detector.map_or(!concealed, |sensor| {
+                    sensor.detects(distance, speed, concealed, victim.is_none() && jammed)
                 })
             });
+            let clear = |range: &crate::targets::Range, start, delta| {
+                range
+                    .sweep(world, start, delta, Some(i), victim.map(|_| player))
+                    .is_none_or(|hit| victim.is_some() && hit.target == victim)
+            };
             let mut visible = detected
                 && distance > 0.01
                 && distance <= 180.
-                && self
-                    .range
-                    .sweep(world, anchor, offset, Some(i), None)
-                    .is_none();
+                && clear(&self.range, anchor, offset);
             let gun = self.settings.tuning.guns[weapon as usize];
             let launch_vector = |delta: V| -> Option<V> {
                 if !weapon.ballistic() {
@@ -1568,12 +1586,15 @@ impl Combat {
                     visible &= (center - origin).dot(offset) > 0.
                         && self
                             .range
-                            .sweep(world, anchor, origin - anchor, Some(i), None)
+                            .sweep(
+                                world,
+                                anchor,
+                                origin - anchor,
+                                Some(i),
+                                victim.map(|_| player),
+                            )
                             .is_none()
-                        && self
-                            .range
-                            .sweep(world, origin, center - origin, Some(i), None)
-                            .is_none();
+                        && clear(&self.range, origin, center - origin);
                 }
                 match launch_vector(center - origin) {
                     Some(v) => aim = v,
