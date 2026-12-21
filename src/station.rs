@@ -244,6 +244,11 @@ impl Stations {
     pub(crate) fn sensor_profile(&self, position: [f32; 3]) -> Option<&str> {
         self.grid.sensor_profile(position)
     }
+    pub(crate) fn station_sound(&self, position: [f32; 3]) -> Option<&str> {
+        let [x, y, z] = position;
+        let i = self.pads.iter().position(|p| p.center == V(x, y, z))?;
+        self.grid.station_sound(i)
+    }
     pub(crate) fn sensor_sound(&self, position: [f32; 3]) -> Option<&str> {
         self.grid.sensor_sound(position)
     }

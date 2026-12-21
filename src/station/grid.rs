@@ -251,6 +251,14 @@ impl Grid {
     pub(super) fn sensor_profile(&self, position: [f32; 3]) -> Option<&str> {
         self.sensor(position)?.profile.as_deref()
     }
+    pub(super) fn station_sound(&self, index: usize) -> Option<&str> {
+        self.state
+            .devices
+            .get(8 + index)?
+            .sound
+            .as_ref()
+            .map(|(_, name)| name.as_str())
+    }
     pub(super) fn sensor_sound(&self, position: [f32; 3]) -> Option<&str> {
         self.sensor(position)?
             .sound
@@ -551,7 +559,7 @@ impl Native for Host<'_> {
                 device.powered = v.truth();
                 Ok(Empty)
             }
-            ("playaudio", [Num(slot), Text(clip)]) if sensor.is_some() => {
+            ("playaudio", [Num(slot), Text(clip)]) if i >= 8 => {
                 device.sound = Some((*slot, clip.clone()));
                 Ok(Empty)
             }

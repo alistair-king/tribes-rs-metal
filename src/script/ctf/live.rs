@@ -7,6 +7,7 @@ use crate::{
 pub(crate) use pulse::Contact as PulseContact;
 struct Scripts {
     sensors: Vec<pulse::Pulse>,
+    station_hum: (String, crate::settings::StateSound),
     select_turret: Program,
     destroy_fixture: BTreeMap<u32, Program>,
     destroy_generator: Program,
@@ -183,7 +184,9 @@ impl Live {
             ))
             .map(|data| nav::Graph::read(data, spacing, heights).map(Arc::new))
             .transpose()?;
+        let station_hum = pulse::hum(inv, &defs, "StationInventory")?;
         let scripts = Arc::new(Scripts {
+            station_hum,
             sensors,
             select_turret: link("TurretData::selectTarget")?,
             repair: crate::settings::Repair::read(&defs)?,
@@ -397,6 +400,31 @@ impl Live {
         }
     }
     #[cfg(test)]
+    pub(crate) fn check_station_hum(
+        &self,
+        stations: &crate::station::Stations,
+        pads: &[crate::Shape],
+    ) {
+        let mut frames = vec![crate::EmitterFrame::default(); self.fixture_paths().count()];
+        let (name, clip) = &self.scripts.station_hum;
+        assert!(clip.path.ends_with("station_hum.wav"));
+        for (i, id) in self.host.stations.keys().enumerate() {
+            let at = self.host.models[id].position;
+            let index = pads.iter().position(|p| p.position == at).unwrap();
+            let active = stations.lights()[index / 32] & (1 << (index % 32)) != 0;
+            assert_eq!(stations.station_sound(at), active.then_some(name.as_str()));
+            let [x, y, z] = at;
+            let right = V(1., 0., 0.);
+            for distance in [1., clip.far + 1.] {
+                self.fixture_audio(stations, V(x, y, z) - right * distance, right, &mut frames);
+                let frame = frames[self.scripts.sensors.len() + i];
+                assert_eq!(frame.start, u32::from(active && distance < clip.far));
+                assert_eq!(frame.pan, 1.);
+                assert_eq!(frame.volume, if active { clip.gain(distance) } else { 0. });
+            }
+        }
+    }
+    #[cfg(test)]
     pub(crate) fn check_sensors(&self, stations: &crate::station::Stations, active: bool) {
         let mut frames = vec![crate::EmitterFrame::default(); self.scripts.sensors.len()];
         let right = V(1., 0., 0.);
@@ -411,13 +439,13 @@ impl Live {
             );
             assert!(sound.path.ends_with("sensor_hum.wav"));
             for side in [-1., 1.] {
-                self.sensor_audio(stations, at - right * side, right, &mut frames);
+                self.fixture_audio(stations, at - right * side, right, &mut frames);
                 assert_eq!(frames[i].looping, 1);
                 assert_eq!(frames[i].start, u32::from(active));
                 assert_eq!(frames[i].pan, side);
                 assert_eq!(frames[i].volume, if active { sound.gain(1.) } else { 0. });
             }
-            self.sensor_audio(stations, at + right * (sound.far + 1.), right, &mut frames);
+            self.fixture_audio(stations, at + right * (sound.far + 1.), right, &mut frames);
             assert_eq!(frames[i].start, 0);
             assert_eq!(frames[i].volume, 0.);
         }
@@ -759,24 +787,41 @@ impl Live {
         }
         turret::fire_turrets(&mut self.host, c, world, dt)
     }
-    pub(crate) fn sensor_paths(&self) -> impl Iterator<Item = &str> {
-        self.scripts.sensors.iter().map(|s| s.sound.path.as_str())
+    pub(crate) fn fixture_paths(&self) -> impl Iterator<Item = &str> {
+        self.scripts
+            .sensors
+            .iter()
+            .map(|s| s.sound.path.as_str())
+            .chain(
+                self.host
+                    .stations
+                    .keys()
+                    .map(|_| self.scripts.station_hum.1.path.as_str()),
+            )
     }
-    pub(crate) fn sensor_audio(
+    pub(crate) fn fixture_audio(
         &self,
         stations: &crate::station::Stations,
         eye: V,
         right: V,
         out: &mut [crate::EmitterFrame],
     ) {
-        for (sensor, frame) in self.scripts.sensors.iter().zip(out) {
-            let name = &sensor.hum;
-            let clip = &sensor.sound;
-            let [x, y, z] = sensor.shape.position;
+        let sensors = self.scripts.sensors.iter().map(|s| {
+            (
+                s.shape.position,
+                &s.hum,
+                &s.sound,
+                stations.sensor_sound(s.shape.position),
+            )
+        });
+        let pads = self.host.stations.keys().map(|id| {
+            let at = self.host.models[id].position;
+            let (name, clip) = &self.scripts.station_hum;
+            (at, name, clip, stations.station_sound(at))
+        });
+        for (([x, y, z], name, clip, playing), frame) in sensors.chain(pads).zip(out) {
             let delta = V(x, y, z) - eye;
-            let active = stations
-                .sensor_sound(sensor.shape.position)
-                .is_some_and(|s| s.eq_ignore_ascii_case(name));
+            let active = playing.is_some_and(|s| s.eq_ignore_ascii_case(name));
             let volume = if active {
                 clip.gain(delta.length())
             } else {

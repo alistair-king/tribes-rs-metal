@@ -2226,3 +2226,9 @@ Turrets and mission sensors now use a common fixed body. Keep their original typ
 The inherited ShapeBaseData destruction callback accepts fewer arguments than the turret override. The first test caught an arity failure. Use the existing TorqueScript forwarding call to match the declared arguments. Titan and Raindance now check loss and restoration of only the affected sensor, registration, sound, recharge cap and one sensorDestroys credit. The Titan repair beam test also earns one sensorRepairs entry. The four-map combat test now includes both sizes and checks shields, destruction and repair. The all-map scene switches all visible wrecks. Damage decals, debris and geometry changes to movement hulls remain open.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 134 installer tests, release build and diff checks passed.
+
+## CTF inventory station audio
+
+Read StationInventory.humSound and its AudioDescription. Expose one source per active CTF inventory station in the same ordered array as the pulse sensors. Use the current grid audio slot rather than inferring playback from generator counts. The all-map check verifies pan, gain, cutoff and the individual station light bits. Archipelago has four permanent feeds in the middle of the station list. Losing all generators leaves 0x0f0 live and restoration returns 0xfff. Live listening remains open.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 134 installer tests, release build and diff checks passed.

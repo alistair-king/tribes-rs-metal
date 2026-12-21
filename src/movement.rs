@@ -369,7 +369,7 @@ impl Simulation {
         sim.sync_station_power();
         sim.emitters = terrain.emitters.clone();
         sim.emitter_frames.resize(
-            sim.emitters.len() + sim.ctf.iter().flat_map(|c| c.sensor_paths()).count(),
+            sim.emitters.len() + sim.ctf.iter().flat_map(|c| c.fixture_paths()).count(),
             Default::default(),
         );
         let settings = &sim.combat.settings;
@@ -420,7 +420,7 @@ impl Simulation {
     /// Native audio appends powered devices after the mission AudioEmitter records.
     pub fn scene_emitter_paths(&self) -> impl Iterator<Item = &str> {
         self.emitter_paths()
-            .chain(self.ctf.iter().flat_map(|c| c.sensor_paths()))
+            .chain(self.ctf.iter().flat_map(|c| c.fixture_paths()))
     }
     pub fn scene_emitter_frames(&self) -> &[crate::EmitterFrame] {
         &self.emitter_frames
@@ -1502,7 +1502,7 @@ impl Simulation {
             *frame = source.advance(elapsed, eye, V(cos, -sin, 0.), self.outside_gain);
         }
         if let Some(live) = &self.ctf {
-            live.sensor_audio(
+            live.fixture_audio(
                 &self.stations,
                 eye,
                 V(cos, -sin, 0.),
@@ -2078,6 +2078,16 @@ mod tests {
                     let before = out;
                     sim.stations.outage = outage;
                     sim.stations.sync_power(&sim.combat).unwrap();
+                    if name == "archipelago" {
+                        assert_eq!(
+                            sim.station_lights(),
+                            &[if outage == 0 { 0xfff } else { 0xf0 }]
+                        );
+                        sim.ctf
+                            .as_ref()
+                            .unwrap()
+                            .check_station_hum(&sim.stations, &t.stations);
+                    }
                     sim.ctf
                         .as_ref()
                         .unwrap()
@@ -2094,6 +2104,10 @@ mod tests {
                     );
                 }
             }
+            sim.ctf
+                .as_ref()
+                .unwrap()
+                .check_station_hum(&sim.stations, &t.stations);
             sim.ctf.as_ref().unwrap().check_turret_aim();
             let stands = sim.ctf.as_ref().unwrap().stand_range();
             if !t.fixtures.is_empty() {

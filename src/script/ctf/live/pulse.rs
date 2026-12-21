@@ -5,6 +5,20 @@ use crate::{
     combat::Detection,
     settings::{pack::Sensor, StateSound},
 };
+pub(super) fn hum(
+    inv: &crate::Inventory,
+    defs: &Definitions,
+    block: &str,
+) -> Result<(String, StateSound), String> {
+    let crate::script::Value::Symbol(name) = defs.survey.field(block, "humSound")? else {
+        return Err(format!("missing humSound for {block}"));
+    };
+    let sound = StateSound::read(defs, name, 0, crate::combat::Weapon::Disc)?;
+    if !sound.looping || !inv.resources.contains_key(&sound.path) {
+        return Err(format!("invalid {block} loop {}", sound.path));
+    }
+    Ok((name.clone(), sound))
+}
 pub(super) struct Pulse {
     pub shape: crate::Shape,
     pub faces: Vec<[V; 3]>,
@@ -33,11 +47,7 @@ impl Pulse {
         let Value::Number(capacity) = defs.survey.field(&shape.file, "maxEnergy")? else {
             return Err("missing sensor energy".into());
         };
-        let hum = field("humSound")?;
-        let sound = StateSound::read(defs, &hum, 0, crate::combat::Weapon::Disc)?;
-        if !sound.looping || !inv.resources.contains_key(&sound.path) {
-            return Err(format!("invalid sensor loop {}", sound.path));
-        }
+        let (hum, sound) = hum(inv, defs, &shape.file)?;
         let profile = field("sensorData")?;
         let detector = Sensor::read(defs, &profile)?;
         shape.file = field("shapeFile")?.to_ascii_lowercase();
