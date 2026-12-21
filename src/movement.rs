@@ -373,7 +373,7 @@ impl Simulation {
         sim.sync_station_power();
         sim.emitters = terrain.emitters.clone();
         sim.emitter_frames.resize(
-            sim.emitters.len() + sim.ctf.iter().flat_map(|c| c.fixture_paths()).count(),
+            sim.emitters.len() + sim.ctf.iter().flat_map(|c| c.scene_paths()).count(),
             Default::default(),
         );
         let settings = &sim.combat.settings;
@@ -424,7 +424,7 @@ impl Simulation {
     /// Native audio appends powered devices after the mission AudioEmitter records.
     pub fn scene_emitter_paths(&self) -> impl Iterator<Item = &str> {
         self.emitter_paths()
-            .chain(self.ctf.iter().flat_map(|c| c.fixture_paths()))
+            .chain(self.ctf.iter().flat_map(|c| c.scene_paths()))
     }
     pub fn scene_emitter_frames(&self) -> &[crate::EmitterFrame] {
         &self.emitter_frames
@@ -1515,8 +1515,8 @@ impl Simulation {
         for (source, frame) in self.emitters.iter_mut().zip(&mut self.emitter_frames) {
             *frame = source.advance(elapsed, eye, V(cos, -sin, 0.), self.outside_gain);
         }
-        if let Some(live) = &self.ctf {
-            live.fixture_audio(
+        if let Some(live) = &mut self.ctf {
+            live.scene_audio(
                 &self.stations,
                 eye,
                 V(cos, -sin, 0.),

@@ -101,6 +101,7 @@ impl Graph {
     ) -> Result<Self, String> {
         Self::parse(s, image, Mode::Scripted, bind_sound)
     }
+    #[cfg(test)]
     pub fn scripted(s: &Survey, image: &str) -> Result<Self, String> {
         Self::parse(s, image, Mode::Scripted, |_, _| Ok(0))
     }

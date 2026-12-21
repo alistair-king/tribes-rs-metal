@@ -830,7 +830,52 @@ impl Live {
         }
         turret::fire_turrets(&mut self.host, c, world, dt)
     }
-    pub(crate) fn fixture_paths(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn scene_paths(&self) -> impl Iterator<Item = &str> {
+        self.fixture_paths()
+            .chain((0..crate::targets::LIMIT).flat_map(|_| {
+                self.scripts
+                    .repair
+                    .scripts
+                    .sounds
+                    .iter()
+                    .map(|s| s.path.as_str())
+            }))
+    }
+    pub(crate) fn scene_audio(
+        &mut self,
+        stations: &crate::station::Stations,
+        eye: V,
+        right: V,
+        out: &mut [crate::EmitterFrame],
+    ) {
+        let scripts = &self.scripts.repair.scripts;
+        let count = scripts.sounds.len();
+        let (fixed, voices) = out.split_at_mut(out.len() - count * crate::targets::LIMIT);
+        self.fixture_audio(stations, eye, right, fixed);
+        if count == 0 {
+            return;
+        }
+        for (i, frames) in voices.chunks_exact_mut(count).enumerate() {
+            if let Some(actor) = self
+                .host
+                .actors
+                .get_mut(i)
+                .filter(|p| p.state.death.is_none())
+            {
+                actor
+                    .repair
+                    .audio(scripts, actor.state.center - eye, right, frames);
+            } else {
+                for (voice, clip) in frames.iter_mut().zip(&scripts.sounds) {
+                    *voice = crate::EmitterFrame {
+                        looping: clip.looping as u32,
+                        ..Default::default()
+                    };
+                }
+            }
+        }
+    }
+    fn fixture_paths(&self) -> impl Iterator<Item = &str> {
         self.scripts
             .sensors
             .iter()
@@ -898,6 +943,7 @@ impl Live {
             c.resupply_runner(i, true);
         }
         for peer in &mut self.host.actors {
+            peer.repair = Default::default();
             peer.spawned = false;
             peer.switched = false;
             peer.purchased = false;
@@ -3162,6 +3208,20 @@ fn ctf_repair_walk() {
     }
     c.range.rigs = Some(Arc::new(armour.each_ref().map(|a| a.aim.clone())));
     let mut visible = false;
+    let mut frames = vec![crate::EmitterFrame::default(); live.scene_paths().count()];
+    let base = live.fixture_paths().count();
+    assert!(live
+        .scene_paths()
+        .nth(base)
+        .unwrap()
+        .ends_with("packs.repairpackon.wav"));
+    assert!(live
+        .scene_paths()
+        .nth(base + 1)
+        .unwrap()
+        .ends_with("repair_use.wav"));
+    let mut activated = false;
+    let mut audible = false;
     let mut covered = None;
     for step in 0..7500 {
         world.destroyed = c.generators.destroyed;
@@ -3200,6 +3260,23 @@ fn ctf_repair_walk() {
             .track_repairs(crate::movement::DT, step as f32 * crate::movement::DT);
         let frame = c.range.render(None);
         let beam = frame.repairs[0];
+        let right = V(1., 0., 0.);
+        let eye = live.host.actors[0].state.center - right;
+        live.scene_audio(&stations, eye, right, &mut frames);
+        if frames[base].start != 0 {
+            activated = true;
+            assert_eq!(frames[base].looping, 0);
+            live.scene_audio(&stations, eye, right, &mut frames);
+            assert_eq!(frames[base].start, 0);
+        }
+        if frames[base + 1].start != 0 {
+            audible = true;
+            assert_eq!(frames[base + 1].looping, 1);
+            assert!(frames[base + 1].pan > 0. && frames[base + 1].volume > 0.);
+            let far = live.scripts.repair.scripts.sounds[1].far;
+            live.scene_audio(&stations, eye - right * far, right, &mut frames);
+            assert_eq!(frames[base + 1].volume, 0.);
+        }
         if covered.is_some_and(|end| step < end) {
             assert_eq!(beam, [0.; 8]);
         }
@@ -3212,6 +3289,14 @@ fn ctf_repair_walk() {
             visible = true;
         }
     }
+    assert!(activated && audible);
+    live.scene_audio(
+        &stations,
+        live.host.actors[0].state.center,
+        V(1., 0., 0.),
+        &mut frames,
+    );
+    assert_eq!(frames[base + 1].volume, 0.);
     assert!(visible);
     assert_eq!(c.range.render(None).repairs[0], [0.; 8]);
     assert!(covered.is_some());

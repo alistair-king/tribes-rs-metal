@@ -37,6 +37,7 @@ const TARGET_CLIENT: u32 = 160;
 
 #[derive(Debug)]
 pub(crate) struct Scripts {
+    pub sounds: Vec<crate::settings::StateSound>,
     pack_slot: f32,
     pack: Graph,
     pack_callbacks: BTreeMap<usize, Program>,
@@ -66,17 +67,28 @@ impl Scripts {
                 ],
             )
         };
-        let pack_graph = Graph::scripted(&defs.survey, pack)?;
+        let mut sounds = Vec::new();
+        let mut register = |name: &str, event: u32| {
+            sounds.push(crate::settings::StateSound::read(
+                defs,
+                name,
+                event,
+                crate::combat::Weapon::Disc,
+            )?);
+            Ok(sounds.len() as u32)
+        };
+        let pack_graph = Graph::sustained(&defs.survey, pack, &mut register)?;
         let mut pack_callbacks = BTreeMap::new();
         for i in pack_graph.scripts() {
             pack_callbacks.insert(i, bind(pack, method(pack, i)?)?);
         }
-        let graph = Graph::scripted(&defs.survey, gun)?;
+        let graph = Graph::sustained(&defs.survey, gun, register)?;
         let mut callbacks = BTreeMap::new();
         for i in graph.scripts() {
             callbacks.insert(i, bind(gun, method(gun, i)?)?);
         }
         Ok(Self {
+            sounds,
             pack_slot: crate::settings::pack::backpack_slot(defs)?,
             pack: pack_graph,
             pack_callbacks,
@@ -111,7 +123,7 @@ impl Scripts {
             )
             .unwrap();
         Self {
-            pack_slot:2.,pack:Graph::scripted(&survey,"Pack").unwrap(),
+            sounds:vec![],pack_slot:2.,pack:Graph::scripted(&survey,"Pack").unwrap(),
 
             pack_unmount:Program::test("(%g,%p,%slot){%p.unmountImage(0);}"),
             pack_callbacks:BTreeMap::from([
@@ -530,6 +542,42 @@ fn repair_asset(c: &mut Combat, world: &World, id: u32, amount: f32) -> Option<f
     }
 }
 impl Session {
+    pub(crate) fn audio(
+        &mut self,
+        scripts: &Scripts,
+        delta: V,
+        right: V,
+        out: &mut [crate::EmitterFrame],
+    ) {
+        let active = scripts.graph.sound(self.cursor);
+        let shot = std::mem::take(&mut self.cursor.pending_sound);
+        let mut pack_active = 0;
+        let mut pack_shot = 0;
+        if let Some(pack) = &mut self.pack {
+            pack_active = scripts.pack.sound(*pack);
+            pack_shot = std::mem::take(&mut pack.pending_sound);
+        }
+        let pan = crate::combat::stereo_pan(delta, right);
+        for (index, (voice, clip)) in out.iter_mut().zip(&scripts.sounds).enumerate() {
+            let id = index as u32 + 1;
+            let playing = if clip.looping {
+                active == id || pack_active == id
+            } else {
+                shot == id || pack_shot == id
+            };
+            let volume = if self.image.mounted {
+                clip.gain(delta.length())
+            } else {
+                0.
+            };
+            *voice = crate::EmitterFrame {
+                volume: if clip.looping && !playing { 0. } else { volume },
+                pan,
+                looping: clip.looping as u32,
+                start: (playing && volume > 0.) as u32,
+            };
+        }
+    }
     fn credit(
         &self,
         live: &mut crate::script::ctf::Live,

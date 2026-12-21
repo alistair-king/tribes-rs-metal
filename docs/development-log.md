@@ -2252,3 +2252,9 @@ Formatting, strict Clippy, native syntax, 221 portable and 136 installer tests, 
 Track the repair point with the existing two-pass upper body pose and draw the supplied repair gun. Use the animated weapon tip and actual ray contact as endpoints. The Katabatic walk checks a live pose, beam, occlusion and removal. Offscreen Metal verified both world-space flares and the shaft using solid test layers with the production shaders. Restricted to endpoints in front of the camera. Third-person alignment during live play remains unreviewed.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer tests, release build and diff checks passed. The Dangerous Crossing release viewer started and was interrupted after eight seconds.
+
+## CTF repair audio
+
+Both repair image graphs now bind the supplied stateSound profiles. Each active bot uses its own image cursors to trigger the one-shot pack activation and sustain the repair loop. Mix at the actor center using the scripted AudioDescription. Inactive, removed and dead peers silence the loop. The Katabatic test checks clip identity, single activation, panning, audible gain, cutoff, and silence after completion. Actual listening and native rolloff parity remain unverified.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer tests, release build and diff checks passed.
