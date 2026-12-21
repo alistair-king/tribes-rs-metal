@@ -5,7 +5,7 @@ use crate::settings::{shield::SHRIKE, Bolt as Spec};
 
 enum Source {
     Vehicle(usize),
-    Sentry(u8),
+    Sentry(u32, u8),
 }
 pub(in crate::combat) struct Bolt {
     source: Source,
@@ -36,9 +36,9 @@ impl Combat {
     pub(crate) fn sentry_sound(&mut self, id: u32, voice: u32, at: V) {
         self.sentry_sounds.insert(id, (voice, at));
     }
-    pub(crate) fn sentry_bolt(&mut self, team: u8, position: V, direction: V, spec: Spec) {
+    pub(crate) fn sentry_bolt(&mut self, id: u32, team: u8, position: V, direction: V, spec: Spec) {
         self.bolts.push(Bolt {
-            source: Source::Sentry(team),
+            source: Source::Sentry(id, team),
             spec,
             impact: false,
             position,
@@ -97,7 +97,7 @@ impl Combat {
             let delta = travel(self.water, from, b.direction, b.inherited, elapsed, spec);
             let (hit, slot) = match b.source {
                 Source::Vehicle(source) => (self.mounted_sweep(world, from, delta, source), SHRIKE),
-                Source::Sentry(_) => (
+                Source::Sentry(..) => (
                     self.sweep(
                         world,
                         from,
@@ -126,13 +126,18 @@ impl Combat {
                 } else {
                     spec.dry
                 };
+                let remaining = |c: &Combat| {
+                    hit.target
+                        .map_or(c.status.health, |i| 1. - c.range.damage_fraction(i))
+                };
+                let before = remaining(self);
                 self.direct_hit(
                     world,
                     &hit,
                     Hit {
                         slot,
                         owner: match b.source {
-                            Source::Sentry(team) => Some(Hit::turret_owner(team)),
+                            Source::Sentry(_, team) => Some(Hit::turret_owner(team)),
                             Source::Vehicle(_) => None,
                         },
                         point: b.position,
@@ -140,6 +145,15 @@ impl Combat {
                         momentum: b.direction * speed + b.inherited,
                     },
                 );
+                if let Source::Sentry(id, _) = b.source {
+                    if (hit.player || hit.target.is_some()) && remaining(self) < before {
+                        self.turret_hits.push((
+                            id,
+                            hit.target,
+                            self.settings.damage.armour.kinds[slot],
+                        ));
+                    }
+                }
             } else {
                 b.position = from + delta;
                 b.life -= dt;

@@ -2102,3 +2102,11 @@ Use dry and wet velocities with swept collision and the original flight, shot an
 The original DefaultGame::onClientDamaged sets lastDamageTurret only for deployed turret types. Fixed mission sentries and large bases must not force the AI return-fire task. Remaining gaps include hit reporting to the game mode, lead, impact particles, firing for other barrel types and destructible turret bodies.
 
 Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed. The Dangerous Crossing release viewer started on the desktop without diagnostics. This was a startup check only.
+
+## CTF turret damage reports
+
+Keep the source turret ID with each bolt. Queue a report only when a player or peer actually loses health and deliver the damage type and source to DefaultGame::onClientDamaged with no controlling client. Link the CTF onAIDamaged override and the four AIEngageTurretTask methods. Include its weight alongside the other registered tasks.
+
+The Katabatic test checks two real hit reports. For an AI victim the supplied callback skips fixed sentries. In a cloned fixture changing only the reported type to TurretDeployedFloorIndoor sets lastDamageTurret and the timestamp. Weight changes from the supplied return-fire value to the destruction value at five seconds. No live deployable exists yet. The monitor still needs hide-location queries, targeting and destructible turret bodies before it can run against one.
+
+Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.

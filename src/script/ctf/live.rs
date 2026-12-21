@@ -488,6 +488,20 @@ impl Live {
         world: &crate::collision::World,
         dt: f32,
     ) -> Result<(), String> {
+        for (source, peer, kind) in c.turret_hits.drain(..) {
+            let victim = peer.map_or(CLIENT, |i| PEER + i as u32);
+            self.scripts.actors.damaged.run(
+                &mut self.host,
+                &mut self.fields,
+                &[
+                    Object(GAME),
+                    Object(victim),
+                    Num(0.),
+                    Num(kind),
+                    Object(source),
+                ],
+            )?;
+        }
         turret::fire_sentries(&mut self.host, c, world, dt)
     }
     pub(crate) fn update_power(&mut self, stations: &crate::station::Stations) {
@@ -1754,13 +1768,21 @@ fn ctf_defend() {
             let eye = at + V(0., 0., victim.eye_height());
             let mut flight = false;
             let mut hits = 0;
-
+            let mut reports = 0;
             let mut fired = Vec::new();
             for tick in 0..160 {
                 let speed = V(3., 0., 0.);
                 motion.tick(&victim, &scene, at, speed, false, 8).unwrap();
                 motion.fire_sentries(&mut victim, &scene, 0.008).unwrap();
                 victim.tick(0.008, &scene, eye, &mut V::default(), V(0., 1., 0.));
+                for &(source, peer, kind) in &victim.turret_hits {
+                    assert_eq!((source, peer), (id, None));
+                    assert_eq!(
+                        kind,
+                        settings.damage.armour.kinds[crate::settings::shield::SENTRY]
+                    );
+                    reports += 1;
+                }
                 let (voices, _) = victim.vehicle_audio(eye, V(1., 0., 0.));
                 for voice in voices.into_iter().filter(|v| *v != 0) {
                     let path = &victim.settings.sounds[voice as usize - 1].path;
@@ -1781,6 +1803,47 @@ fn ctf_defend() {
             assert_eq!(hits, 2);
             assert!((66..=67).contains(&(fired[1] - fired[0])));
             assert!(victim.status.health < start && !victim.callback_error);
+            assert_eq!(reports, 2);
+            assert!(victim.turret_hits.is_empty());
+            // The stock callback only assigns the retaliation task for deployed turrets.
+            assert!(motion.fields.get(CLIENT, "lastDamageTurret").is_none());
+            let mut report = guard.clone();
+            report.tick(&c, &scene, at, V::default(), false, 8).unwrap();
+            let script = &report.scripts.actors.damaged;
+            let args = [
+                Object(GAME),
+                Object(PEER),
+                Num(0.),
+                Num(victim.settings.damage.armour.kinds[crate::settings::shield::SENTRY]),
+                Object(id),
+            ];
+            script
+                .run(&mut report.host, &mut report.fields, &args)
+                .unwrap();
+            assert!(!matches!(
+                report.fields.get(PEER, "lastDamageTurret"),
+                Some(Object(_))
+            ));
+            let task = report.host.ai.defaults[&PEER]["aiengageturrettask"];
+            // Only change the fixture's reported type. The mission is left intact.
+            report.host.turrets.get_mut(&id).unwrap().block = "TurretDeployedFloorIndoor".into();
+            script
+                .run(&mut report.host, &mut report.fields, &args)
+                .unwrap();
+            assert_eq!(
+                report.fields.get(PEER, "lastDamageTurret"),
+                Some(&Object(id))
+            );
+            assert_eq!(
+                report.fields.get(PEER, "lastDamageTurretTime"),
+                Some(&Num(report.host.timers.now_ms() as f32))
+            );
+            report.scripts.actors.selection.check_retaliation(
+                &mut report.host,
+                &mut report.fields,
+                task,
+                id,
+            );
             let mut patrol = guard.clone();
             let mut squad = Combat::new(Default::default(), settings.clone());
             for i in 0..2 {

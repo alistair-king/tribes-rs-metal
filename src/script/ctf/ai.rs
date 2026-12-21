@@ -344,6 +344,7 @@ impl Selection {
             defend: link("AIDefendLocation::assume")?,
             tasks: [
                 "AIEngageTask",
+                "AIEngageTurretTask",
                 "AITauntCorpseTask",
                 "AIDetectMineTask",
                 "AIPickupItemTask",
@@ -517,6 +518,29 @@ impl Selection {
         }
         Ok(())
     }
+    #[cfg(test)]
+    pub fn check_retaliation(&self, h: &mut Host, f: &mut Fields, task: u32, id: u32) {
+        let t = self
+            .tasks
+            .iter()
+            .find(|t| t.name == "aiengageturrettask")
+            .unwrap();
+        let args = [Object(task), Object(PEER)];
+        t.weight.run(h, f, &args).unwrap();
+        assert_eq!(f.get(task, "engageTurret"), Some(&Object(id)));
+        let immediate = f.get(task, "taskWeight").cloned().unwrap();
+        assert_eq!(
+            Some(&immediate),
+            f.global_value("$AIWeightReturnTurretFire")
+        );
+        h.timers.advance(5000).for_each(drop);
+        t.weight.run(h, f, &args).unwrap();
+        assert_eq!(
+            f.get(task, "taskWeight"),
+            f.global_value("$AIWeightDestroyTurret")
+        );
+    }
+
     fn run_default(
         &self,
         h: &mut Host,

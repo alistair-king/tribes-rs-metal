@@ -5,7 +5,7 @@ use crate::{script::Value, Shape};
 #[derive(Clone)]
 pub(super) struct Mount {
     gun: Option<Gun>,
-    block: String,
+    pub block: String,
     pub barrel: String,
     base: Shape,
     activate_ms: u32,
@@ -363,7 +363,7 @@ pub(super) fn fire_sentries(
             energy: gun.energy,
         })? {
             gun.energy = shot.energy;
-            c.sentry_bolt(t.team as u8, shot.origin, shot.direction, spec.bolt);
+            c.sentry_bolt(id, t.team as u8, shot.origin, shot.direction, spec.bolt);
         }
     }
     Ok(())

@@ -263,6 +263,10 @@ impl Native for Host {
         }
         if let Some(turret) = self.turrets.get_mut(&id) {
             match (name, args) {
+                ("getdatablock", []) => return Ok(Object(turret.data)),
+                ("getcontrollingclient", []) => return Ok(Num(0.)),
+                ("getclassname", []) => return Ok(Text("Turret".into())),
+                ("isenabled", []) => return Ok(Num(1.)),
                 ("ispowered", []) => return Ok(Num(turret.powered as u8 as f32)),
                 ("cleartarget", []) => {
                     turret.target = None;
@@ -282,6 +286,15 @@ impl Native for Host {
             if let ("mountimage", [image, Num(0.), _]) = (name, args) {
                 turret.barrel = image.text()?;
                 return Ok(Num(1.));
+            }
+        }
+        if matches!(name, "getclassname" | "getname") && args.is_empty() {
+            if let Some(t) = self.turrets.values().find(|t| t.data == id) {
+                return Ok(Text(if name == "getclassname" {
+                    "TurretData".into()
+                } else {
+                    t.block.clone()
+                }));
             }
         }
         if let Some(item) = self.items.name(id) {
@@ -1372,6 +1385,10 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         (
             "scripts/aidefaulttasks.cs",
             vec![
+                "AIEngageTurretTask::weight",
+                "AIEngageTurretTask::assume",
+                "AIEngageTurretTask::monitor",
+                "AIEngageTurretTask::retire",
                 "AIEngageTask::weight",
                 "AIEngageTask::assume",
                 "AIEngageTask::monitor",
@@ -1418,7 +1435,11 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         ("scripts/server.cs", vec!["EndCountdown"]),
         (
             "scripts/defaultgame.cs",
-            vec!["notifyMatchEnd", "UpdateClientTimes"],
+            vec![
+                "notifyMatchEnd",
+                "UpdateClientTimes",
+                "DefaultGame::onClientDamaged",
+            ],
         ),
         ("scripts/cannedchatitems.cs", vec!["installChatItem"]),
         ("scripts/chatmenuhud.cs", vec!["serverCmdCannedChat"]),
@@ -1447,6 +1468,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             "scripts/aictf.cs",
             vec![
                 "CTFGame::onAIRespawn",
+                "CTFGame::onAIDamaged",
                 "CTFGame::AIInit",
                 "CTFGame::AIflagCap",
                 "CTFGame::AIplayerTouchEnemyFlag",

@@ -56,6 +56,7 @@ pub(super) struct Rules {
     end_thread: Program,
     pub selection: ai::Selection,
     respawn: Program,
+    pub damaged: Program,
     spawn: Program,
     clear_inventory: Program,
     drop: Program,
@@ -117,6 +118,7 @@ impl Rules {
             end_thread: link("AIEndMessageThread")?,
             selection: ai::Selection::new(defs)?,
             respawn: link("CTFGame::onAIRespawn")?,
+            damaged: link("DefaultGame::onClientDamaged")?,
             spawn: inventory::link(defs, "DefaultGame::playerSpawned", &[])?,
             clear_inventory: inventory::link(defs, "ShapeBase::clearInventory", &[])?,
 

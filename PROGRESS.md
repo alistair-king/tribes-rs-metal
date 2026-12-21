@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted targeting drives turret deployment. Barrel tracking uses the original DTS channels. Sentries now fire via the original image state graph. Next is dispatching turret damage reports to the CTF rules and checking AIEngageTurretTask. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted targeting drives turret deployment. Barrel tracking uses the original DTS channels. Sentries now fire via the original image state graph. Sentry damage reaches DefaultGame::onClientDamaged. Next is AA paired fire. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- The stock turret retaliation task now participates in weight evaluation. Only deployed turrets set its damage fields. Actual deployable placement, cover movement and return fire remain open.
 
 - SentryTurretBarrel dispatches ShapeBaseImageData::onFire. Its bolts use the supplied damage type, armour and shield rules, flare assets and spatial sounds. Other mounted turret types still track without firing.
 
