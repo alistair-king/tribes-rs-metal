@@ -153,6 +153,7 @@ impl Inventory {
                                     | "scripts/aiobjectivebuilder.cs"
                                     | "scripts/aiobjectives.cs"
                                     | "scripts/aiinventory.cs"
+                                    | "scripts/inventoryhud.cs"
                             )))
                     || (ext == "bmp" && name.starts_with("textures/"))
                     || (ext == "png"
@@ -309,7 +310,7 @@ impl Inventory {
         let (live, fixtures) =
             script::hunters::Live::load(self, mission, &mut t).map_err(|e| invalid(&e))?;
         t.fixtures = fixtures;
-        t.pickups = live.patches().to_vec();
+        t.pickups = live.pickups().to_vec();
         t.flag = Some(live.flag_model().clone());
         Ok((t, self.mission_sky(mission)?, live))
     }

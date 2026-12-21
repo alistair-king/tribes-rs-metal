@@ -1504,6 +1504,14 @@ impl Combat {
     pub(crate) fn runner_ammo(&self, i: usize) -> Option<u32> {
         self.gunners[i].map(|g| g.ammo)
     }
+    pub(crate) fn set_runner_ammo(&mut self, i: usize, rounds: u32) {
+        if let Some(gunner) = &mut self.gunners[i] {
+            gunner.ammo = rounds;
+        } else {
+            self.range
+                .change_weapon(i, (self.range.equipment(i).0, rounds));
+        }
+    }
     pub(crate) fn resupply_runner(&mut self, i: usize, armed: bool) {
         self.gunners[i] = None;
         self.range.disarmed[i] = !armed;

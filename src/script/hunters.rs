@@ -1,7 +1,7 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod flags;
 mod flight;
-mod patches;
+mod pickups;
 mod stations;
 mod zone;
 pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 2;
@@ -65,7 +65,7 @@ struct World {
     tolerance: f32,
     active_task: Option<u32>,
     pads: stations::Pads,
-    patches: patches::Items,
+    pickups: pickups::Items,
     mines: Vec<u32>,
     mine_target: Option<u32>,
     range_goal: Option<(V, f32)>,
@@ -122,8 +122,8 @@ impl Native for World {
         Ok(Object(id))
     }
     fn method_table(&self, id: u32) -> u32 {
-        if self.patches.has(id) {
-            patches::TABLE
+        if self.pickups.has(id) {
+            pickups::TABLE
         } else {
             id
         }
@@ -139,7 +139,7 @@ impl Native for World {
             return Ok(Num(mask as f32));
         }
         Ok(match key {
-            "hunters" | "repairpatchsound" => Text(key.into()),
+            "hunters" | "itempickupsound" | "repairpatchsound" => Text(key.into()),
             "clientgroup" => Object(GROUP),
             "audioclosest3d" => Text(key.into()),
             item if BLOCKS.iter().any(|(_, name)| *name == item) => {
@@ -159,6 +159,9 @@ impl Native for World {
     }
     fn field(&self, o: &Val, key: &str) -> Result<Val, String> {
         if let Text(name) = o {
+            if name.eq_ignore_ascii_case("AmmoPack") && key.starts_with("max[") {
+                return Ok(self.pickups.bonus.get(key).cloned().unwrap_or(Empty));
+            }
             return Ok(self.items.field(name, key));
         }
         if let Object(id) = o {
@@ -183,18 +186,19 @@ impl Native for World {
         args: &[Val],
         fields: &mut Fields,
     ) -> Result<Val, String> {
-        if id == BOT_BODY
+        if (id == BOT_BODY || (id == PLAYER && self.pickups.checking_pack))
             && name == "getmountedimage"
             && fields.global_value("$BackpackSlot") == args.first()
         {
             for (item, _) in crate::settings::purchase::PACKS {
                 if fields
-                    .get(BOT_BODY, &format!("inv[{item}]"))
+                    .get(id, &format!("inv[{item}]"))
                     .is_some_and(Val::truth)
                 {
                     return Ok(self.items.image(&Text(item.into())).unwrap_or(Num(0.)));
                 }
             }
+            return Ok(Num(0.));
         }
         self.call(Some(id), name, args)
     }
@@ -203,22 +207,22 @@ impl Native for World {
             return Ok(value);
         }
         Ok(match (id, name) {
-            (Some(16), "getcount") => Num(self.patches.hidden.len() as f32),
-            (Some(16), "getobject") => Object(patches::FIRST + args[0].number()? as u32),
-            (Some(id), "ishidden") if self.patches.has(id) => {
-                Num(self.patches.hidden[self.patches.index(id)] as u8 as f32)
+            (Some(16), "getcount") => Num(self.pickups.hidden.len() as f32),
+            (Some(16), "getobject") => Object(pickups::FIRST + args[0].number()? as u32),
+            (Some(id), "ishidden") if self.pickups.has(id) => {
+                Num(self.pickups.hidden[self.pickups.index(id)] as u8 as f32)
             }
-            (Some(id), "gettransform") if self.patches.has(id) => Vector(self.positions[&id]),
-            (Some(id), "getdatablock") if self.patches.has(id) => {
-                Object(self.items.id("RepairPatch").ok_or("no patch data")?)
+            (Some(id), "gettransform") if self.pickups.has(id) => Vector(self.positions[&id]),
+            (Some(id), "getdatablock") if self.pickups.has(id) => {
+                Object(self.pickups.data[self.pickups.index(id)])
             }
-            (Some(id), "startfade") if self.patches.has(id) => Empty,
-            (Some(id), "hide") if self.patches.has(id) => {
-                let i = self.patches.index(id);
-                self.patches.hidden[i] = args[0].truth();
+            (Some(id), "startfade") if self.pickups.has(id) => Empty,
+            (Some(id), "hide") if self.pickups.has(id) => {
+                let i = self.pickups.index(id);
+                self.pickups.hidden[i] = args[0].truth();
                 Empty
             }
-            (Some(id), "schedule") if self.patches.has(id) => {
+            (Some(id), "schedule") if self.pickups.has(id) => {
                 match args[1].text()?.to_lowercase().as_str() {
                     "hide" => {
                         return self.timers.schedule(
@@ -235,22 +239,26 @@ impl Native for World {
                     == crate::collision::TERRAIN | crate::collision::INTERIOR =>
             {
                 Num(self
-                    .patches
+                    .pickups
                     .blocked
                     .contains(&super::runtime::position_operand(&args[1])?)
                     as u8 as f32)
             }
             (Some(body @ (PLAYER | BOT_BODY)), "getdamagelevel") => {
-                Num(self.patches.damage[usize::from(body == BOT_BODY)])
+                Num(self.pickups.damage[usize::from(body == BOT_BODY)])
             }
             (Some(body @ (PLAYER | BOT_BODY)), "applyrepair") => {
-                self.patches.pending[usize::from(body == BOT_BODY)] += args[0].number()?;
+                self.pickups.pending[usize::from(body == BOT_BODY)] += args[0].number()?;
                 Empty
             }
             (Some(body @ (PLAYER | BOT_BODY)), "playaudio")
                 if args[1].text()?.eq_ignore_ascii_case("RepairPatchSound") =>
             {
-                self.patches.sound = Some(body);
+                self.pickups.sound = Some(body);
+                Empty
+            }
+            (None, "serverplay3d") if args[0].text()?.eq_ignore_ascii_case("ItemPickupSound") => {
+                self.pickups.pickup = Some(super::runtime::position_operand(&args[1])?);
                 Empty
             }
             (Some(stations::DATA), "getname") => Text("StationInventory".into()),
@@ -420,7 +428,7 @@ impl Native for World {
                 Empty
             }
             (Some(id), "getname") => Text(self.items.name(id).ok_or("unknown item")?.into()),
-            (Some(_), "oninventory") => Empty,
+            (Some(_), "oninventory" | "inccatagory") => Empty,
             (Some(BOT), "getengagetarget") => self.enemy.map_or(Num(-1.), Object),
             (Some(BOT), "stepmove") => {
                 self.destination = Some(super::runtime::position_operand(&args[0])?);
@@ -640,7 +648,7 @@ impl Match {
                     ("objectiveHud", 22, "GuiControl"),
                     ("", PLAYER, "Player ShapeBase"),
                     ("", BOT_BODY, "Player ShapeBase"),
-                    ("", patches::TABLE, "Item"),
+                    ("", pickups::TABLE, "Item"),
                 ],
                 &[".pickplayerspawn", "defaultgame::gameover", "cyclemissions"],
             )?;
@@ -780,9 +788,14 @@ impl Match {
                     "ShapeBase::hasInventory",
                     "ShapeBase::hasAmmo",
                     "ShapeBase::maxInventory",
+                    "ShapeBase::incInventory",
                     "ShapeBase::setInventory",
                     "ShapeBase::getInventory",
                 ][..],
+            ),
+            (
+                "scripts/weapturretcode.cs",
+                &["Ammo::onCollision", "HandInventory::onCollision"][..],
             ),
             (
                 "scripts/item.cs",
@@ -872,6 +885,24 @@ impl Match {
             "ctfEquipment",
             |k| matches!(k, "$EquipConfigIndex" | "$AIEquipmentSet"),
         )?;
+        defs.table_assignments(
+            &String::from_utf8_lossy(&inv.resources["scripts/weapons.cs"]),
+            "AmmoIncrements",
+            |k| k.eq_ignore_ascii_case("$AmmoIncrement"),
+        )?;
+        defs.table_assignments(
+            &String::from_utf8_lossy(
+                inv.asset("scripts/inventoryhud.cs")
+                    .map_err(|e| e.to_string())?,
+            ),
+            "PickupNames",
+            |k| {
+                matches!(
+                    k.to_ascii_lowercase().as_str(),
+                    "$invgrenade" | "$nametoinv"
+                )
+            },
+        )?;
         let tables = [
             ("scripts/item.cs", "ItemTiming"),
             ("scripts/huntersgame.cs", "HunterBans"),
@@ -920,6 +951,13 @@ impl Match {
             fields: Fields::default(),
         };
         super::ctf::inventory::equipment_table(&m.defs, &mut m.fields)?;
+        for name in ["AmmoIncrements", "PickupNames"] {
+            Program::load(&m.defs, name)?.run(
+                &mut super::ctf::inventory::EquipmentTable,
+                &mut m.fields,
+                &[],
+            )?;
+        }
         m.fields.global(
             "$TypeMasks::PlayerObjectType",
             Num(crate::collision::PLAYER_MASK as f32),
@@ -942,6 +980,9 @@ impl Match {
         m.world.items = super::ctf::inventory::Items::load(&stock, &mut m.fields)?;
         for item in stock.survey.blocks.keys() {
             let key = format!("max[{item}]");
+            if let Some(super::Value::Number(n)) = stock.survey.optional_field("AmmoPack", &key)? {
+                m.world.pickups.bonus.insert(key.clone(), Num(*n as f32));
+            }
             if let Some(super::Value::Number(n)) =
                 stock.survey.optional_field("LightMaleHumanArmor", &key)?
             {
@@ -1226,8 +1267,8 @@ impl Match {
             for action in pending {
                 match action {
                     Action::PickupVisibility(id, hidden) => {
-                        let i = self.world.patches.index(id);
-                        self.world.patches.hidden[i] = hidden;
+                        let i = self.world.pickups.index(id);
+                        self.world.pickups.hidden[i] = hidden;
                     }
                     Action::CtfVoice(slot) => {
                         if let Some((method, args)) = self.world.chat.take_scheduled(slot) {

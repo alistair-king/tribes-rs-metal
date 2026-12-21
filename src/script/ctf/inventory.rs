@@ -35,7 +35,7 @@ pub(super) fn init(defs: &Definitions, f: &mut Fields) -> Result<(), String> {
     equipment_table(defs, f)?;
     armor_limits(defs, f)
 }
-struct EquipmentTable;
+pub(in crate::script) struct EquipmentTable;
 impl Native for EquipmentTable {
     fn lookup(&self, name: &str) -> Result<Val, String> {
         if name.starts_with('$') {

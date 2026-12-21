@@ -25,7 +25,7 @@ pub struct Live {
     pub(super) game: Match,
     hud: Hud,
     flags: flags::Rules,
-    patches: patches::Patches,
+    pickups: pickups::Pickups,
     mount: crate::script::mission::FlagMount,
     keys: WeaponKeys,
     respawn_command: RespawnCommand,
@@ -170,7 +170,7 @@ impl Live {
         let hud = Hud::hunters(&inv.resources, &game.world.messages)?;
         game.world.messages.clear();
         let keys = WeaponKeys::new(&game.defs)?;
-        let patches = patches::Patches::read(inv, &defs, &mut game, &tokens)?;
+        let pickups = pickups::Pickups::read(inv, &defs, &mut game, &tokens, &ammo)?;
         let flags = flags::Rules::read(&defs)?;
         let mount = crate::script::mission::FlagMount::read(
             &defs,
@@ -191,7 +191,7 @@ impl Live {
                 }),
                 respawn_command: RespawnCommand::new(&game.defs)?,
                 game,
-                patches,
+                pickups,
                 flags,
                 mount,
                 hud,
@@ -410,7 +410,7 @@ impl Live {
         }
         g.check_zone(PLAYER, c.player_size() * 0.5, !g.world.dead)?;
         g.check_zone(BOT_BODY, actor.half, !g.world.bot_dead)?;
-        self.patches
+        self.pickups
             .step(g, c, actor, world, g.world.now >= self.next_think)?;
         self.flags.step(
             g,
@@ -530,8 +530,11 @@ impl Live {
     }
     pub(crate) fn pickup_sound(&mut self, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
         let w = &mut self.game.world;
-        if let Some(body) = w.patches.sound.take() {
-            return self.patches.audio(w.positions[&body] - eye, right);
+        if let Some(body) = w.pickups.sound.take() {
+            return self.pickups.audio(w.positions[&body] - eye, right);
+        }
+        if let Some(pos) = w.pickups.pickup.take() {
+            return self.pickups.item.audio(pos - eye, right);
         }
         if w.pickup.is_none() {
             let (body, key) = w.chat.audio.pop_first()?;
@@ -554,11 +557,11 @@ impl Live {
         }
         Ok(())
     }
-    pub(crate) fn patches(&self) -> &[Shape] {
-        &self.patches.models
+    pub(crate) fn pickups(&self) -> &[Shape] {
+        &self.pickups.models
     }
-    pub(crate) fn patch_poses(&self, out: &mut [[f32; 8]]) -> usize {
-        let hidden = &self.game.world.patches.hidden;
+    pub(crate) fn pickup_poses(&self, out: &mut [[f32; 8]]) -> usize {
+        let hidden = &self.game.world.pickups.hidden;
         for (pose, hide) in out.iter_mut().zip(hidden) {
             *pose = [0., 0., 0., 1., 0., 0., 0., if *hide { -1. } else { 1. }];
         }
@@ -848,12 +851,26 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
 
 #[test]
 #[ignore = "local installer"]
-fn hunters_repair_patch() -> Result<(), String> {
+fn hunters_mission_pickups() -> Result<(), String> {
     let (inv, settings) =
         Inventory::load_game(std::path::Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
     let (terrain, _, mut mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
-    assert_eq!(terrain.pickups.len(), 12);
-    let p = mode.game.world.positions[&patches::FIRST];
+    assert_eq!(terrain.pickups.len(), 36);
+    let locate = |name: &str| {
+        mode.game
+            .world
+            .pickups
+            .data
+            .iter()
+            .position(|id| Some(*id) == mode.game.world.items.id(name))
+            .unwrap()
+    };
+    let patch = locate("RepairPatch");
+    let kit = locate("RepairKit");
+    let grenade = locate("ConcussionGrenade");
+    let mine = locate("Mine");
+    let disc = locate("DiscAmmo");
+    let p = mode.game.world.positions[&(pickups::FIRST + patch as u32)];
     let mut c = Combat::new(Default::default(), settings);
     let world = crate::collision::World::empty();
     c.range.join_bot(
@@ -863,26 +880,27 @@ fn hunters_repair_patch() -> Result<(), String> {
         mode.game.world.bot_team,
     );
     mode.equip_bot(&mut c)?;
+    mode.equip(&mut c)?;
     let actor = c.range.roster().next().unwrap();
     let g = &mut mode.game;
     g.world.positions.insert(PLAYER, p);
     g.world.positions.insert(BOT_BODY, actor.center);
-    mode.patches.step(g, &mut c, actor, &world, true)?;
-    assert!(!g.world.patches.hidden[0]);
+    mode.pickups.step(g, &mut c, actor, &world, true)?;
+    assert!(!g.world.pickups.hidden[patch]);
     c.status.health *= 0.5;
     let damaged = c.status.health;
-    mode.patches.step(g, &mut c, actor, &world, true)?;
-    assert!(g.world.patches.hidden[0]);
-    assert_eq!(g.world.patches.sound, Some(PLAYER));
+    mode.pickups.step(g, &mut c, actor, &world, true)?;
+    assert!(g.world.pickups.hidden[patch]);
+    assert_eq!(g.world.pickups.sound, Some(PLAYER));
     let time = g
         .fields
         .global_value("$ItemRespawnTime")
         .unwrap()
         .number()? as u32;
     g.advance(time - 1)?;
-    assert!(g.world.patches.hidden[0]);
+    assert!(g.world.pickups.hidden[patch]);
     g.advance(1)?;
-    assert!(!g.world.patches.hidden[0]);
+    assert!(!g.world.pickups.hidden[patch]);
     c.tick(
         crate::movement::DT,
         &world,
@@ -906,8 +924,57 @@ fn hunters_repair_patch() -> Result<(), String> {
     g.world.positions.insert(BOT_BODY, p);
     c.range.bullet(&c.settings.damage, 0);
     let before = c.range.damage_fraction(0);
-    mode.patches.step(g, &mut c, actor, &world, true)?;
-    assert_eq!(g.world.patches.sound, Some(BOT_BODY));
+    mode.pickups.step(g, &mut c, actor, &world, true)?;
+    assert_eq!(g.world.pickups.sound, Some(BOT_BODY));
     assert!(c.range.damage_fraction(0) < before);
+    g.world.positions.insert(BOT_BODY, p + V(200., 0., 0.));
+    let ammo = g.world.positions[&(pickups::FIRST + disc as u32)];
+    g.world.positions.insert(PLAYER, ammo);
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(!g.world.pickups.hidden[disc]);
+    c.ammo[Weapon::Disc as usize] = 12;
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(g.world.pickups.hidden[disc]);
+    assert_eq!(c.status.ammo, 15);
+    assert!(g.world.pickups.pickup.take().is_some());
+    g.world
+        .positions
+        .insert(PLAYER, g.world.positions[&(pickups::FIRST + kit as u32)]);
+    c.stock.items.insert("repairkit".into(), 0);
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert_eq!(c.stock.items["repairkit"], 1);
+    assert!(g.world.pickups.hidden[kit]);
+    g.advance(time)?;
+    g.world.positions.insert(BOT_BODY, ammo);
+    c.range.change_weapon(0, (Weapon::Disc, 1));
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert_eq!(g.number(BOT_BODY, "inv[discammo]")?, 6.);
+    assert_eq!(c.range.equipment(0).1, Some(6));
+    g.advance(time)?;
+    g.world.positions.insert(PLAYER, ammo);
+    c.worn_pack = Some(crate::settings::Pack::Ammo);
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert_eq!(c.status.ammo, 20);
+    c.worn_pack = None;
+    g.world
+        .positions
+        .insert(PLAYER, g.world.positions[&(pickups::FIRST + mine as u32)]);
+    c.stock.items.insert("mine".into(), 0);
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(c.stock.items["mine"] > 0);
+    g.world.positions.insert(
+        PLAYER,
+        g.world.positions[&(pickups::FIRST + grenade as u32)],
+    );
+    c.stock.items.insert("grenade".into(), 1);
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(!g.world.pickups.hidden[grenade]);
+    for (name, count) in &mut c.stock.items {
+        if name.ends_with("grenade") {
+            *count = 0;
+        }
+    }
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(c.stock.items["concussiongrenade"] > 0);
     Ok(())
 }

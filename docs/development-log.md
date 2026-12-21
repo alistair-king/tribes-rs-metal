@@ -2546,3 +2546,11 @@ The supplied RepairPatch::onCollision and Item::respawn now run for the human an
 Dust to Dust has twelve patches. A controlled test covers a full-health pass, human repair, hidden state until the scripted deadline, the bot choosing a nearby patch and bot repair. Visibility is binary, with no visual fade interpolation yet. The mission item set currently includes repair patches only. Next add repair kits and ammo through HandInventory::onCollision and Ammo::onCollision, including the original AmmoIncrement table.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 146 installer tests, release and diff checks passed. The release Dust to Dust startup smoke reached Hunters preview with 23585 triangles and 53 textures. Closed the smoke process after startup.
+
+### Hunters mission ammunition and hand inventory
+
+Dust to Dust now has 36 script-backed pickups including the twelve repair patches. The mission order is preserved. Ammo::onCollision and HandInventory::onCollision call ShapeBase::incInventory and Item::respawn. AmmoIncrement comes from weapons.cs. InvGrenade and NameToInv come from inventoryHud.cs, which is now retained in the mission resources. The engine supplies live ammunition, hand inventory, worn image and armour capacity. A successful transfer updates the human HUD or the bot's active ammunition without restarting its weapon state. ItemPickupSound uses the scripted source position.
+
+The installer fixture checks full and partly depleted discs, a kit, bot rounds, the ammo pack bonus, mines and incompatible grenade types. Collision still uses a centre distance and obstruction test and the respawn fade is binary. Static weapons and packs need the ItemData path, which calls respawn for static objects and delete for thrown ones.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 146 installer tests, release build and diff checks passed. The release preview reached Dust to Dust with 28439 triangles and 63 textures and was closed after startup.

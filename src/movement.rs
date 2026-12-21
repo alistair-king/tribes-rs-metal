@@ -558,10 +558,10 @@ impl Simulation {
             }
         }
         if let Some(flag) = &terrain.flag {
-            for patch in &terrain.pickups {
+            for pickup in &terrain.pickups {
                 crate::shape::deploy::Track::stationary(next)?;
                 let start = mesh.vertices.len();
-                inv.append_shapes(mesh, [patch])?;
+                inv.append_shapes(mesh, [pickup])?;
                 for v in &mut mesh.vertices[start..] {
                     v[7] = (next + 2) as f32;
                 }
@@ -640,7 +640,7 @@ impl Simulation {
             }
         }
         if let Some(mode) = &self.hunters {
-            count += mode.patch_poses(&mut out[count..]);
+            count += mode.pickup_poses(&mut out[count..]);
             count += mode.flag_poses(&mut out[count..], &self.combat, view);
         }
         if let Some(live) = &self.tr2 {
