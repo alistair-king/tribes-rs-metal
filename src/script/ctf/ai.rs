@@ -146,6 +146,13 @@ impl Scene {
             .transpose()?
             .unwrap_or_default();
         let id = self.insert(class, &name)?;
+        // All 351 AIObjective records across the seven authored CTF maps
+        // serialize an absent issuer as -1. Empty compares equal to an
+        // unassigned controller and would promote these to human commands.
+        if class.eq_ignore_ascii_case("aiobjective") {
+            self.created
+                .insert((id, "issuedbyclientid".into()), Num(-1.));
+        }
         if class.eq_ignore_ascii_case("simset") {
             self.name(id, &name);
         }
@@ -254,10 +261,33 @@ pub(super) fn prepare(
     Program::objects(defs, "practiceWeights", &[])?.run(h, f, &[])?;
     Program::objects(defs, "practiceTaskWeights", &[])?.run(h, f, &[])?;
     if !authored {
-        let build = Program::objects(defs, "Flag::AIobjectiveInit", &[])?;
-        for (id, block) in h.blocks.clone() {
-            if block == DATA {
-                build.run(h, f, &[Object(DATA), Object(id)])?;
+        // Use the supplied editor builder in memory only, leaving authored
+        // queues and the original mission files untouched.
+        let mut sources = BTreeMap::<&str, Vec<(u32, u32)>>::new();
+        for (&id, &data) in &h.blocks {
+            let class = match data {
+                DATA => "Flag",
+                INVENTORY => "StationInventory",
+                _ => continue,
+            };
+            sources.entry(class).or_default().push((id, data));
+        }
+        for (&id, t) in &h.turrets {
+            sources.entry("TurretData").or_default().push((id, t.data));
+        }
+        for (&id, (data, _)) in &h.sensor_data {
+            sources.entry("Sensor").or_default().push((id, *data));
+        }
+        for &id in h.generators.keys() {
+            sources
+                .entry("Generator")
+                .or_default()
+                .push((id, GENERATOR));
+        }
+        for (class, objects) in sources {
+            let build = Program::objects(defs, &format!("{class}::AIobjectiveInit"), &[])?;
+            for (id, data) in objects {
+                build.run(h, f, &[Object(data), Object(id)])?;
             }
         }
     }
@@ -281,10 +311,44 @@ pub(super) fn check_queues(map: &str, h: &Host, f: &Fields) {
                 "dusttodust" => [7, 7],
                 "beggarsrun" => [25, 25],
                 "sanctuary" => [26, 32],
-                _ => [6, 6],
+                "archipelago" => [30, 30],
+                "dangerouscrossing_nef" => [22, 22],
+                "raindance_nef" => [21, 21],
+                "titan" => [25, 25],
+                _ => panic!("missing queue check for {map}"),
             }[team - 1],
             "{map}"
         );
+        for &id in goals {
+            let issuer = f
+                .get(id, "issuedByClientId")
+                .cloned()
+                .unwrap_or_else(|| h.ai.field(id, "issuedbyclientid"));
+            assert_eq!(issuer.number().unwrap(), -1., "{map} objective {id}");
+        }
+        if !super::NAV_MAPS.contains(&map) {
+            let assets = h
+                .generators
+                .keys()
+                .chain(h.stations.keys())
+                .chain(h.sensor_data.keys())
+                .chain(h.turrets.keys())
+                .filter(|&&id| f.get(id, "team") == Some(&Num(team as f32)))
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>();
+            let repairs = goals
+                .iter()
+                .filter(|&&id| h.ai.table(id) == REPAIR)
+                .map(|&id| {
+                    let Some(Object(t)) = f.get(id, "targetObjectId") else {
+                        panic!("missing {map} repair target {id}")
+                    };
+                    assert!(!h.ai.label(*t).text().unwrap().is_empty());
+                    *t
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(assets, repairs, "{map} team {team}");
+        }
         let own = f.global_value(&format!("$TeamFlag[{team}]")).unwrap();
         let enemy = f.global_value(&format!("$TeamFlag[{}]", 3 - team)).unwrap();
         assert_eq!(f.global_value(&format!("$AITeamFlag[{team}]")), Some(own));

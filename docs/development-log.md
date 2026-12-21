@@ -2258,3 +2258,11 @@ Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer test
 Both repair image graphs now bind the supplied stateSound profiles. Each active bot uses its own image cursors to trigger the one-shot pack activation and sustain the repair loop. Mix at the actor center using the scripted AudioDescription. Inactive, removed and dead peers silence the loop. The Katabatic test checks clip identity, single activation, panning, audible gain, cutoff, and silence after completion. Actual listening and native rolloff parity remain unverified.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer tests, release build and diff checks passed.
+
+## CTF base objectives on maps without authored groups
+
+Run the supplied editor builder in memory on flags, generators, sensors, turrets and inventory stations only when neither team has authored objectives. Preserve original mission files. The resulting team queues have 30 entries each on Archipelago, 22 on Dangerous Crossing, 21 on Raindance and 25 on Titan. Every team asset has a repair entry. Attack and mortar jobs are built but their tasks remain unsupported. Builder getWorldBoxCenter uses mission origins before geometry loading. Live repair uses the loaded target points.
+
+Generated objectives originally treated an empty issuer as matching an uncontrolled client and received the human command priority. This diverted both defenders to the same generator. All 351 AIObjective records from the seven supplied maps with authored queues use -1 for issuedByClientId. Use that as the native default before constructor overrides. Installer tests verify issuer fields, asset membership, initial flag assignments, defence and captures on all eleven maps.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer tests, release build and diff checks passed.

@@ -130,6 +130,12 @@ impl Host {
             },
         )
     }
+    fn objective_asset(&self, id: u32) -> bool {
+        self.blocks.contains_key(&id)
+            || self.generators.contains_key(&id)
+            || self.sensor_data.contains_key(&id)
+            || self.turrets.contains_key(&id)
+    }
     fn alloc(&mut self) -> u32 {
         self.next += 1;
         self.next
@@ -169,6 +175,13 @@ impl Host {
             let Ok(block) = field(body, "dataBlock") else {
                 continue;
             };
+            let objective_fields = |f: &mut Fields, id: u32| {
+                for key in ["missionTypesList", "isUnderTerrain"] {
+                    if let Ok(value) = field(body, key) {
+                        f.put(id, key, Text(value.into()));
+                    }
+                }
+            };
             if class.eq_ignore_ascii_case("Turret") {
                 let id = self.alloc();
                 self.turrets.insert(id, turret::Mount::read(block, body)?);
@@ -186,6 +199,7 @@ impl Host {
                     Text(field(body, "nameTag").unwrap_or("").into()),
                 );
                 self.ai.name(id, object_name);
+                objective_fields(f, id);
                 continue;
             }
             if class.eq_ignore_ascii_case("StaticShape")
@@ -197,6 +211,7 @@ impl Host {
                 let id = self.alloc();
                 let data = self.alloc();
                 self.ai.name(id, object_name);
+                objective_fields(f, id);
                 self.sensor_data.insert(id, (data, block.into()));
                 f.put(id, "team", Num(team as f32));
                 f.put(
@@ -228,6 +243,7 @@ impl Host {
                     Text(field(body, "nameTag").unwrap_or("").into()),
                 );
                 self.ai.name(id, object_name);
+                objective_fields(f, id);
                 f.put(id, "team", Num(team as f32));
                 continue;
             }
@@ -248,6 +264,7 @@ impl Host {
                 f.put(id, "trigger", Object(TRIGGER + id));
             }
             self.ai.name(id, object_name);
+            objective_fields(f, id);
             self.parent.insert(id, parent);
             self.children.entry(parent).or_default().push(id);
             self.blocks.insert(id, data);
@@ -302,6 +319,17 @@ impl Native for Host {
         {
             if let Some(value) = fields.get(id, name) {
                 return Ok(value.clone());
+            }
+        }
+        if name == "getworldboxcenter" && args.is_empty() {
+            if let Some(shape) = self
+                .turrets
+                .get(&id)
+                .map(|t| &t.base)
+                .or_else(|| self.sensors.iter().find(|s| s.0 == id).map(|s| &s.2))
+            {
+                let [x, y, z] = shape.position;
+                return Ok(crate::script::runtime::vector_text(V(x, y, z)));
             }
         }
         if let Some((data, _)) = self.sensor_data.get(&id) {
@@ -787,7 +815,9 @@ impl Native for Host {
             {
                 Ok(Empty)
             }
-            (Object(id), "missiontypeslist") if self.blocks.get(id) == Some(&DATA) => Ok(Empty),
+            (Object(id), "missiontypeslist" | "isunderterrain") if self.objective_asset(*id) => {
+                Ok(Empty)
+            }
             (Object(id @ BODY..=LAST_BODY), "position") => {
                 let s = self.actors[(*id - BODY) as usize].state;
                 Ok(super::runtime::vector_text(s.center - V(0., 0., s.half.2)))
@@ -995,10 +1025,8 @@ impl Native for Host {
                     self.stations[&(id - TRIGGER)].trigger,
                 ))
             }
-            (Some(id), "getname", []) if self.blocks.contains_key(&id) => {
-                return Ok(self.ai.label(id))
-            }
-            (Some(id), "setname", [Text(name)]) if self.blocks.contains_key(&id) => {
+            (Some(id), "getname", []) if self.objective_asset(id) => return Ok(self.ai.label(id)),
+            (Some(id), "setname", [Text(name)]) if self.objective_asset(id) => {
                 self.ai.name(id, name)
             }
             (Some(id), "getworldboxcenter", []) if self.blocks.contains_key(&id) => {
@@ -1679,6 +1707,18 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             vec![
                 "LoadObjectives",
                 "Flag::AIobjectiveInit",
+                "Generator::AIobjectiveInit",
+                "TurretData::AIobjectiveInit",
+                "Sensor::AIobjectiveInit",
+                "StationInventory::AIobjectiveInit",
+                "AIgeneratorObjectiveInit",
+                "AIturretObjectiveInit",
+                "AIsensorObjectiveInit",
+                "AIinventoryObjectiveInit",
+                "createDefaultRepair",
+                "createDefaultDefend",
+                "createDefaultMortar",
+                "createDefaultAttack",
                 "AIflagObjectiveInit",
                 "assignName",
                 "addAIObjective",
