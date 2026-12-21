@@ -1942,8 +1942,9 @@ mod tests {
             }
             sim.deployment_pose(&mut out);
             let raised = out;
+            let stands = sim.ctf.as_ref().unwrap().stand_range();
             if !t.fixtures.is_empty() {
-                assert_ne!(initial[..n - 2], raised[..n - 2]);
+                assert_ne!(initial[stands.clone()], raised[stands.clone()]);
             }
             assert!(n >= 2);
             let [x, y, z] = models[1];
@@ -1957,9 +1958,9 @@ mod tests {
             }
             sim.deployment_pose(&mut out);
             if !t.fixtures.is_empty() {
-                let lowered = raised[..n - 2]
+                let lowered = raised[stands.clone()]
                     .iter()
-                    .zip(&out[..n - 2])
+                    .zip(&out[stands.clone()])
                     .filter(|(a, b)| a[6] - b[6] > 0.35)
                     .count();
                 assert_eq!(
@@ -1995,7 +1996,7 @@ mod tests {
                 sim.ctf_tick();
             }
             sim.deployment_pose(&mut out);
-            assert_eq!(raised[..n - 2], out[..n - 2], "{name}");
+            assert_eq!(raised[stands.clone()], out[stands], "{name}");
             assert!(!sim.combat.callback_error);
             let old = sim.spawn;
             sim.combat.status.health = 0.;

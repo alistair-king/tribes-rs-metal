@@ -71,7 +71,6 @@ struct Host {
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
     stations: BTreeMap<u32, inventory::Pad>,
-    turret_ms: u32,
     turrets: BTreeMap<u32, turret::Mount>,
     generators: BTreeMap<u32, V>,
     generator_states: BTreeMap<u32, (u8, crate::settings::static_damage::Condition)>,

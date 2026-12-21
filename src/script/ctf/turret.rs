@@ -7,6 +7,12 @@ pub(super) struct Mount {
     block: String,
     pub barrel: String,
     base: Shape,
+    activate_ms: u32,
+    delay_ms: u32,
+    think_ms: u32,
+    poll: u32,
+    extension: u32,
+    idle: u32,
     pub data: u32,
     pub image: u32,
     pub team: u32,
@@ -20,6 +26,12 @@ impl Mount {
     pub fn read(block: &str, body: &[&str]) -> Result<Self, String> {
         let vector = |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
         Ok(Self {
+            activate_ms: 0,
+            delay_ms: 0,
+            think_ms: 0,
+            poll: 0,
+            extension: 0,
+            idle: 0,
             data: 0,
             image: 0,
             team: 0,
@@ -73,27 +85,80 @@ pub(super) fn init(defs: &Definitions, h: &mut Host, f: &mut Fields) -> Result<(
             return Err("missing turret radius".into());
         };
         f.put(image, "attackRadius", Num(*radius as f32));
+        let ms = |key| match defs.survey.field(&mount.barrel, key)? {
+            Value::Number(n) if n.fract() == 0. && *n >= 1. && *n <= u32::MAX as f64 => {
+                Ok(*n as u32)
+            }
+            _ => Err(format!("invalid {}.{key}", mount.barrel)),
+        };
+        mount.activate_ms = ms("activationMS")?;
+        mount.delay_ms = ms("deactivateDelayMS")?;
+        mount.think_ms = ms("thinkTimeMS")?;
     }
     Ok(())
+}
+#[derive(Clone)]
+pub(super) struct Model {
+    id: u32,
+    base: Shape,
+    barrel: Option<Shape>,
+    tracks: Vec<Arc<crate::shape::deploy::Track>>,
+}
+impl Model {
+    pub fn bind(
+        &mut self,
+        inv: &crate::Inventory,
+        mesh: &mut crate::Mesh,
+        mut next: usize,
+    ) -> std::io::Result<usize> {
+        self.tracks.clear();
+        inv.append_shapes(mesh, std::iter::once(&self.base).chain(&self.barrel))?;
+        let base = inv
+            .bind_fixture(mesh, &self.base, "Activate", next)
+            .map_err(|e| crate::invalid(&format!("{} activation: {e}", self.base.file)))?;
+        next = base.end();
+        let slot = base.mounts.get(&0).copied();
+        self.tracks.push(Arc::new(base));
+        if let Some(barrel) = &self.barrel {
+            let mut track = inv
+                .bind_fixture(mesh, barrel, "Deploy", next)
+                .map_err(|e| crate::invalid(&format!("{} deployment: {e}", barrel.file)))?;
+            track.parent = Some(slot.ok_or_else(|| crate::invalid("missing turret Mount0"))?);
+            next = track.end();
+            self.tracks.push(Arc::new(track));
+        }
+        Ok(next)
+    }
+    pub fn sample(&self, h: &Host, out: &mut [[f32; 8]; 120], mut count: usize) -> usize {
+        let t = &h.turrets[&self.id];
+        for track in &self.tracks {
+            let time =
+                u64::from(t.extension) * u64::from(track.duration_ms()) / u64::from(t.activate_ms);
+            track.sample(time as u32, false, out);
+            count = track.end();
+        }
+        count
+    }
 }
 pub(super) fn models(
     h: &mut Host,
     defs: &Definitions,
     inv: &crate::Inventory,
-) -> Result<Vec<Shape>, String> {
+) -> Result<Vec<Model>, String> {
     let mut out = vec![];
-    for mount in h.turrets.values_mut() {
+    for (&id, mount) in &mut h.turrets {
         let base = Shape {
             file: text(defs, &mount.block, "shapeFile")?.to_ascii_lowercase(),
             ..mount.base.clone()
         };
         let image = text(defs, &mount.barrel, "shapeFile")?.to_ascii_lowercase();
         // Sentry barrels are part of the base mesh. Their image is a node-only DTS.
+        let mut gun = None;
         let tip = if image != "turret_muzzlepoint.dts" {
             let (barrel, tip) = inv
                 .weapon_mount(&base.file, 0, [0.; 3], &image)
                 .map_err(|e| format!("{image} mount: {e}"))?;
-            out.push(base.mounted(&barrel).map_err(|e| e.to_string())?);
+            gun = Some(base.mounted(&barrel).map_err(|e| e.to_string())?);
             tip
         } else {
             inv.shape_node(&base.file, "Mount0")
@@ -101,7 +166,12 @@ pub(super) fn models(
         };
         let [x, y, z] = base.mounted(&tip).map_err(|e| e.to_string())?.position;
         mount.muzzle = V(x, y, z);
-        out.push(base);
+        out.push(Model {
+            id,
+            base,
+            barrel: gun,
+            tracks: vec![],
+        });
     }
     Ok(out)
 }
@@ -122,13 +192,27 @@ pub(super) fn select(
     c: &crate::combat::Combat,
     ms: u32,
 ) -> Result<(), String> {
-    // Provisional polling cadence, independent of simulation integration.
-    h.turret_ms = h.turret_ms.saturating_add(ms);
-    if h.turret_ms < 128 {
-        return Ok(());
+    let mut due = vec![];
+    for (&id, t) in &mut h.turrets {
+        if t.target.is_some() {
+            t.idle = 0;
+            t.extension = t.extension.saturating_add(ms).min(t.activate_ms);
+        } else {
+            let wait = if t.powered {
+                t.delay_ms.saturating_sub(t.idle)
+            } else {
+                0
+            };
+            t.idle = t.idle.saturating_add(ms);
+            t.extension = t.extension.saturating_sub(ms.saturating_sub(wait));
+        }
+        t.poll = t.poll.saturating_add(ms);
+        if t.poll >= t.think_ms {
+            t.poll %= t.think_ms;
+            due.push(id);
+        }
     }
-    h.turret_ms %= 128;
-    for id in h.turrets.keys().copied().collect::<Vec<_>>() {
+    for id in due {
         let t = h.turrets.get_mut(&id).unwrap();
         let data = t.data;
         t.valid.clear();

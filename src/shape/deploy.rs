@@ -165,6 +165,27 @@ impl Clip {
         }
         Err(invalid("missing rigid animation track"))
     }
+    // Nodes are decoded parent first. An unchanged local transform cancels
+    // against its inverse in the bind pose, including for mounted children.
+    pub(super) fn rigid_groups(&mut self, nodes: &[Node]) -> Vec<usize> {
+        let mut groups = Vec::with_capacity(nodes.len());
+        for (i, node) in nodes.iter().enumerate() {
+            let animated = self
+                .frames
+                .iter()
+                .any(|pose| pose[i].offset != node.offset || pose[i].q != node.q);
+            let group = if animated || node.parent >= i {
+                i
+            } else {
+                groups[node.parent]
+            };
+            groups.push(group);
+        }
+        for node in self.slots.values_mut() {
+            *node = groups[*node];
+        }
+        groups
+    }
     pub(super) fn bind(
         &self,
         shape: &Shape,
@@ -258,6 +279,10 @@ impl Track {
     }
     pub fn duration_ms(&self) -> u32 {
         (self.duration * 1000.).round().max(1.) as u32
+    }
+    #[cfg(test)]
+    pub fn start(&self) -> usize {
+        self.base
     }
     pub fn end(&self) -> usize {
         self.base + self.keys.len()

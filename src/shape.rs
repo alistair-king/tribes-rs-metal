@@ -138,6 +138,10 @@ impl Inventory {
         let data = self.asset(&format!("shapes/{}", shape.file))?;
         let model =
             Model::decode_mesh(data, false, None, Variant::Deployment(sequence.as_bytes()))?;
+        let mut clip = model
+            .deployment
+            .ok_or_else(|| invalid("missing fixture animation"))?;
+        let groups = clip.rigid_groups(&model.nodes);
         let mut joints = BTreeMap::new();
         let vertices = mesh
             .vertices
@@ -145,12 +149,9 @@ impl Inventory {
             .ok_or_else(|| invalid("incomplete fixture geometry"))?;
         for (dst, v) in vertices.iter_mut().zip(&model.vertices) {
             let index = joints.len();
-            dst[7] = (2 + base + *joints.entry(v.node).or_insert(index)) as f32;
+            dst[7] = (2 + base + *joints.entry(groups[v.node]).or_insert(index)) as f32;
         }
-        model
-            .deployment
-            .ok_or_else(|| invalid("missing fixture animation"))?
-            .bind(shape, &model.nodes, &joints, base)
+        clip.bind(shape, &model.nodes, &joints, base)
     }
     pub(crate) fn append_deployments(
         &self,

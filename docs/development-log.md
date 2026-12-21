@@ -2076,3 +2076,11 @@ Track turret mission group membership alongside stations. Include turret-only br
 Archipelago exercises friendly filtering, acquisition, wall occlusion, full outage and restoration. A Katabatic sentry distinguishes a stationary target from a moving target. Tests isolate line of sight on an empty scene with a deliberate wall. Limitations include a provisional 128 ms polling cadence, static muzzle positions and native validity checks limited to the turret's own sensor and line of sight. Team sensor sharing, vehicle targets and barrel-specific native restrictions need further evidence.
 
 Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+## CTF turret deployment
+
+Use each mounted image’s thinkTimeMS, activationMS and deactivateDelayMS. Play the supplied Activate and Deploy sequences together, parenting the barrel to Mount0. On power loss skip the idle delay. Timing between polls and the immediate power response are engine assumptions pending comparison.
+
+Binding every rigid node independently exceeded 120 transforms. Unchanged local channels now share the parent delta. The all-map test isolates flag stand tracks so nearby moving turrets cannot count as stands. Archipelago checks intermediate extension, full extension, delayed retraction and power loss.
+
+Formatting, strict Clippy, Objective-C syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.

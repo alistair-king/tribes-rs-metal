@@ -49,7 +49,7 @@ pub(crate) struct Live {
     scripts: Arc<Scripts>,
     flags: Vec<Flag>,
     pub stands: Vec<crate::Shape>,
-    turrets: Vec<crate::Shape>,
+    turrets: Vec<turret::Model>,
     tracks: Vec<(u32, Arc<crate::shape::deploy::Track>, u32)>,
     host: Host,
     fields: Fields,
@@ -290,7 +290,9 @@ impl Live {
         mesh: &mut crate::Mesh,
         mut next: usize,
     ) -> std::io::Result<usize> {
-        inv.append_shapes(mesh, &self.turrets)?;
+        for gun in &mut self.turrets {
+            next = gun.bind(inv, mesh, next)?;
+        }
         self.tracks.clear();
         for (&id, shape) in self.host.clips.keys().zip(&self.stands) {
             let track = inv.bind_fixture(mesh, shape, &self.host.clips[&id], next)?;
@@ -299,7 +301,17 @@ impl Live {
         }
         Ok(next)
     }
+    #[cfg(test)]
+    pub(crate) fn stand_range(&self) -> std::ops::Range<usize> {
+        match (self.tracks.first(), self.tracks.last()) {
+            (Some(first), Some(last)) => first.1.start()..last.1.end(),
+            _ => 0..0,
+        }
+    }
     pub fn stand_poses(&self, out: &mut [[f32; 8]; 120], mut count: usize) -> usize {
+        for gun in &self.turrets {
+            count = gun.sample(&self.host, out, count);
+        }
         for (_, track, elapsed) in &self.tracks {
             track.sample(*elapsed, false, out);
             count = track.end();
@@ -734,6 +746,17 @@ fn ctf_live() {
     let mut grid = crate::station::Stations::new(&t, &mesh, c.settings.station.as_ref());
     let mut live = t.ctf.unwrap();
     let mut powered = live.clone();
+    let mut guns = crate::Mesh::default();
+    let mut next = 0;
+    for gun in &mut powered.turrets {
+        next = gun.bind(&inv, &mut guns, next).unwrap();
+    }
+    let poses = |l: &Live| {
+        let mut out = [[0.; 8]; 120];
+        assert_eq!(l.stand_poses(&mut out, 0), next);
+        out
+    };
+    let rest = poses(&powered);
     let test = |l: &mut Live, grid: &mut crate::station::Stations, team: u32, blocked: bool| {
         grid.sync_power(&c).unwrap();
         l.update_power(grid);
@@ -753,7 +776,7 @@ fn ctf_live() {
             t.muzzle + V(0., 16., 0.),
             V(3., 0., 0.),
             false,
-            128,
+            200,
         )
         .unwrap();
         let t = &l.host.turrets[&id];
@@ -764,9 +787,23 @@ fn ctf_live() {
         test(&mut powered, &mut grid, 2, false),
         (true, Some(PLAYER))
     );
+    assert_eq!(poses(&powered), rest);
+    assert_eq!(
+        test(&mut powered, &mut grid, 2, false),
+        (true, Some(PLAYER))
+    );
+    let partial = poses(&powered);
+    assert_ne!(partial, rest);
     assert_eq!(test(&mut powered, &mut grid, 2, true), (true, None));
+    let full = poses(&powered);
+    assert_ne!(full, partial);
+    assert_eq!(test(&mut powered, &mut grid, 2, true), (true, None));
+    assert_eq!(poses(&powered), full);
     grid.outage = u8::MAX;
     assert_eq!(test(&mut powered, &mut grid, 2, false), (false, None));
+    assert_ne!(poses(&powered), full);
+    assert_eq!(test(&mut powered, &mut grid, 2, false), (false, None));
+    assert_eq!(poses(&powered), rest);
     grid.outage = 0;
     assert_eq!(
         test(&mut powered, &mut grid, 2, false),
@@ -1675,7 +1712,7 @@ fn ctf_defend() {
             let scene = crate::collision::World::empty();
             for (speed, expected) in [(0., None), (3., Some(PLAYER)), (0., None)] {
                 motion
-                    .tick(&c, &scene, at, V(speed, 0., 0.), false, 128)
+                    .tick(&c, &scene, at, V(speed, 0., 0.), false, 200)
                     .unwrap();
                 assert_eq!(motion.host.turrets[&id].target, expected);
             }

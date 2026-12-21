@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted turret targeting and grid power follow the mission models in b2c3118. Next is turret animation and combat, including AIEngageTurretTask. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted targeting drives turret deployment. Next is barrel tracking and combat, including AIEngageTurretTask. The latest build passed 219 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- Turrets animate their original Activate and Deploy clips. The mounted barrel supplies polling, extension and idle times.
 
 - TurretData::selectTarget now receives line-of-sight and sensor results. GameBase::isPowered reads the turret’s actual mission group.
 
