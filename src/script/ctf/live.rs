@@ -465,6 +465,7 @@ impl Live {
     }
     pub(crate) fn leave_objectives(&mut self, c: &mut Combat) {
         c.range.restore_range_kits(&c.settings);
+        c.range.hold_fire.fill(false);
         let count = c.range.roster().len();
         for i in 0..count {
             c.resupply_runner(i, true);
@@ -478,6 +479,12 @@ impl Live {
     }
     pub(crate) fn purchases(&mut self, c: &mut Combat) -> Result<(), String> {
         for (i, peer) in self.host.actors.iter_mut().enumerate() {
+            // Practice guns can currently aim only at the local player.
+            // Never redirect a task's fire from another client to that player.
+            let id = PEER + i as u32;
+            c.range.hold_fire[i] = c.range.objectives()
+                && matches!(self.fields.get(id, "objectiveTask"), Some(Object(_)))
+                && self.host.ai.targets.get(&id) != Some(&CLIENT);
             if std::mem::take(&mut peer.purchased) {
                 let armor = peer.suit.take().unwrap_or(peer.state.armour);
                 let pack = inventory::pack(&self.fields, BODY + i as u32);
@@ -519,6 +526,10 @@ impl Live {
         self.scripts
             .actors
             .sync(&mut self.host, &mut self.fields, c, pos)?;
+        if self.host.dead && c.status.health > 0. {
+            self.fields
+                .put(CLIENT, "spawnTime", Num(self.host.timers.now_ms() as f32));
+        }
         self.host.dead = c.status.health <= 0.;
         for (bit, state) in self.host.generator_states.values_mut() {
             *state = c.generators.condition(*bit);
@@ -907,6 +918,36 @@ fn ctf_live() {
         assert_eq!(life.fields.get(BODY, "weaponSlotCount"), Some(&Num(4.)));
     };
     spawn(&mut life, &mut fresh);
+    let mut encounter = life.clone();
+    let scene = crate::collision::World::empty();
+    let origin = encounter.host.actors[0].state.center;
+    let approach = |l: &mut Live, fresh: &mut Combat, distance| {
+        l.tick(
+            fresh,
+            &scene,
+            origin + V(0., distance, 0.),
+            V::default(),
+            false,
+            500,
+        )
+        .unwrap();
+        l.purchases(fresh).unwrap();
+    };
+    approach(&mut encounter, &mut fresh, 12.);
+    assert!(!fresh.range.hold_fire[0]);
+    assert_eq!(encounter.host.ai.targets.get(&PEER), Some(&CLIENT));
+    let Some(Object(task)) = encounter.fields.get(PEER, "objectiveTask") else {
+        panic!("no runner task")
+    };
+    assert_eq!(
+        encounter.fields.get(*task, "taskWeight"),
+        encounter.fields.get(PEER, "objectiveWeight")
+    );
+    approach(&mut encounter, &mut fresh, 55.);
+    assert_eq!(encounter.host.ai.targets.get(&PEER), Some(&CLIENT));
+    approach(&mut encounter, &mut fresh, 85.);
+    assert!(fresh.range.hold_fire[0]);
+    assert!(!encounter.host.ai.targets.contains_key(&PEER));
     life.fields.put(BODY, "inv[DiscAmmo]", Num(3.));
     tick(&mut life, &fresh);
     assert_eq!(life.fields.get(BODY, "inv[DiscAmmo]"), Some(&Num(3.)));
@@ -919,6 +960,7 @@ fn ctf_live() {
     fresh.range.cycle_practice(true);
     fresh.range.cycle_practice(true);
     life.leave_objectives(&mut fresh);
+    assert!(!fresh.range.hold_fire[0]);
     assert_eq!(
         fresh.range.equipment(0),
         (crate::combat::TARGET_WEAPONS[0], None)
@@ -1442,6 +1484,32 @@ fn ctf_defend() {
         live.tick(&c, &world, V::default(), V::default(), false, 500)
             .unwrap();
     }
+    // Let the local client approach the equipped guard from the opposing team.
+    live.host.team = 2;
+    live.fields.put(CLIENT, "team", Num(2.));
+    let mut scene = crate::collision::World::empty();
+    let eye = live.host.actors[0].state.center;
+    let intruder = eye + V(0., 12., -1.);
+    let advance = |l: &mut Live, scene: &crate::collision::World| {
+        l.tick(&c, scene, intruder, V::default(), false, 500)
+            .unwrap();
+    };
+    advance(&mut live, &scene);
+    assert_eq!(live.host.ai.targets.get(&PEER), Some(&CLIENT));
+    assert!(live.host.ai.engaging.contains(&PEER));
+    let at = eye + V(0., 6., 0.);
+    scene.insert(
+        at + V(-4., 0., -2.),
+        at + V(4., 0., -2.),
+        at + V(0., 0., 4.),
+    );
+    advance(&mut live, &scene);
+    assert!(!live.host.ai.visible.contains(&(PEER, CLIENT)));
+    for _ in 0..54 {
+        advance(&mut live, &scene);
+    }
+    assert!(!live.host.ai.targets.contains_key(&PEER));
+    assert!(live.host.ai.idle.contains(&PEER));
     for map in [
         "katabatic",
         "riverdance",

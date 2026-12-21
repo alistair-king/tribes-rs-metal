@@ -2002,3 +2002,11 @@ Run DefaultGame::playerSpawned and equip once per living practice actor on entry
 The first full installer run caught a Raindance range regression. The CTF blaster persisted in stationary practice, breaking the expected disc report. Leaving objective mode now restores the originally placed suit, clears purchases and resets the gun cursor. The local player's chosen kit is unchanged. AI HUD notifications have no display.
 
 Formatting, strict Clippy, Objective-C syntax, 218 portable tests, 124 separate installer tests, release build and diff checks passed.
+
+### CTF objective task weights and engagement
+
+Link AITouchObject::weight and AIDefendLocation::weight before their monitors. Supply the mission client list, line of sight and time since last sighting, script timeout globals, client spawn times, numeric client receivers and a native engagement step. Retain task weights for later comparison with independent AI tasks. Assigned practice clients hold fire when their objective selects no target or another bot.
+
+An Archipelago encounter exercises acquisition at 12 m, retention at 55 m and release at 85 m. The BeggarsRun guard test starts after a real inventory trip and verifies engagement, loss of sight behind cover and eventual idle patrol. The synthetic queue test now supplies sensor targets just like the live roster. Practice assumes midpoint skill, half-second sampling and an empty AI vehicle set. A guard stops to engage. Pursuit, dodging and independent task arbitration remain open.
+
+Formatting, strict Clippy, native syntax, 218 portable tests, 124 separate installer tests, release compilation and diff checks passed.

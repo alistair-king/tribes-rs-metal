@@ -317,6 +317,12 @@ impl Native for Host {
                 _ => {}
             }
         }
+        if id >= ai::FIRST && name == "setweight" {
+            if let [weight] = args {
+                fields.put(id, "taskWeight", weight.clone());
+                return Ok(Empty);
+            }
+        }
         if id >= ai::FIRST && name == "delete" {
             fields.take_object(id);
         }
@@ -348,12 +354,33 @@ impl Native for Host {
                     return Ok(Empty);
                 }
                 ("clearbackpackicon", []) | ("setinventoryhuditem", [_, _, _]) => return Ok(Empty),
-                ("getengagetarget", []) => return Ok(Num(-1.)),
+                // Offline practice has no difficulty selector. Use midpoint skill.
+                ("getskilllevel", []) => return Ok(Num(0.5)),
+                ("getengagetarget", []) => {
+                    return Ok(self.ai.targets.get(&id).copied().map_or(Num(-1.), Object))
+                }
+                ("setengagetarget" | "stepengage", [target]) => {
+                    let other = target.number()? as u32;
+                    if other == CLIENT || (PEER..PEER + self.actors.len() as u32).contains(&other) {
+                        self.ai.targets.insert(id, other);
+                        if name == "stepengage" {
+                            self.ai.idle.remove(&id);
+                            self.ai.goals.remove(&id);
+                            self.ai.engaging.insert(id);
+                        }
+                    } else {
+                        self.ai.targets.remove(&id);
+                        self.ai.engaging.remove(&id);
+                    }
+                    return Ok(Empty);
+                }
                 ("isaicontrolled", []) => return Ok(Num(1.)),
                 ("aimat", [_, _]) => return Ok(Num(0.)),
                 ("getstepname", []) => {
                     return Ok(Text(
-                        if self.ai.idle.contains(&id) {
+                        if self.ai.engaging.contains(&id) {
+                            "AIStepEngage"
+                        } else if self.ai.idle.contains(&id) {
                             "AIStepIdlePatrol"
                         } else {
                             "AIStepMove"
@@ -362,6 +389,7 @@ impl Native for Host {
                     ))
                 }
                 ("steprangeobject", [station, _, low, high]) => {
+                    self.ai.engaging.remove(&id);
                     let at = self
                         .stations
                         .get(&(station.number()? as u32))
@@ -381,6 +409,14 @@ impl Native for Host {
                         .insert(id, (at + axis * ((min + max) * 0.5), (max - min) * 0.5));
                     return Ok(Empty);
                 }
+                ("getstepstatus", []) if self.ai.engaging.contains(&id) => {
+                    let active = self
+                        .ai
+                        .targets
+                        .get(&id)
+                        .is_some_and(|other| self.ai.visible.contains(&(id, *other)));
+                    return Ok(Text(if active { "InProgress" } else { "Finished" }.into()));
+                }
                 ("getstepstatus", []) => {
                     let actor = self.actors[(id - PEER) as usize].state;
                     let done = self.ai.goals.get(&id).is_none_or(|(p, r)| {
@@ -390,15 +426,18 @@ impl Native for Host {
                     return Ok(Text(if done { "Finished" } else { "InProgress" }.into()));
                 }
                 ("stop", []) => {
+                    self.ai.engaging.remove(&id);
                     self.ai.goals.remove(&id);
                     return Ok(Empty);
                 }
                 ("stepidle", [_]) => {
+                    self.ai.engaging.remove(&id);
                     self.ai.idle.insert(id);
                     self.ai.goals.remove(&id);
                     return Ok(Empty);
                 }
                 ("stepmove", [pos, tolerance]) => {
+                    self.ai.engaging.remove(&id);
                     self.ai.idle.remove(&id);
                     self.ai.goals.insert(
                         id,
@@ -445,8 +484,10 @@ impl Native for Host {
             return Some(id);
         }
         let id = name.parse().ok()?;
-        ((PEER..PEER + self.actors.len() as u32).contains(&id) || self.stations.contains_key(&id))
-            .then_some(id)
+        (id == CLIENT
+            || (PEER..PEER + self.actors.len() as u32).contains(&id)
+            || self.stations.contains_key(&id))
+        .then_some(id)
     }
     fn method_table(&self, id: u32) -> u32 {
         if (BODY..BODY + self.actors.len() as u32).contains(&id) {
@@ -1152,6 +1193,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         "practiceWeights",
         |k| {
             k.to_ascii_lowercase().starts_with("$aiweight")
+                || k.eq_ignore_ascii_case("$AIClientMinLOSTime")
                 || k.eq_ignore_ascii_case("$AIClientLOSTimeout")
         },
     )?;
@@ -1171,6 +1213,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIInitObjectives",
                 "AIClientIsAlive",
                 "AIFindClosestEnemy",
+                "AIFindClosestEnemyPilot",
                 "AIFindClosestEnemyToLoc",
                 "SimGroup::AIMissionInit",
                 "GameBase::AIMissionInit",
@@ -1228,6 +1271,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIDefendLocation::initFromObjective",
                 "AIDefendLocation::assume",
                 "AIDefendLocation::monitor",
+                "AIDefendLocation::weight",
                 "AIAddTableObjective",
                 "AIOTouchObject::weight",
                 "AIODefault::QuickWeight",
@@ -1238,6 +1282,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AITouchObject::initFromObjective",
                 "AITouchObject::assume",
                 "AITouchObject::monitor",
+                "AITouchObject::weight",
                 "AIClearObjective",
                 "AIUnassignClient",
             ],

@@ -218,6 +218,7 @@ impl Rules {
             // Keep the separate stationary and lane targets on their range kits.
             // A CTF participant receives its scripted loadout once per life.
             if actor.death.is_none() && c.range.objectives() && !h.actors[i].spawned {
+                f.put(PEER + i as u32, "spawnTime", Num(h.timers.now_ms() as f32));
                 let body = Object(BODY + i as u32);
                 self.clear_inventory
                     .run(h, f, std::slice::from_ref(&body))?;
@@ -303,6 +304,7 @@ pub(super) fn check_selection(
             timeout: None,
             overlap: vec![],
         });
+        f.put(PEER + i, "target", Object(BODY + i));
         f.put(PEER + i, "player", Object(BODY + i));
         f.put(PEER + i, "team", Num(team as f32));
         f.put(PEER + i, "name", Text(format!("Runner {i}")));

@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted spawn equipment follows weapon choice in d2db93e. Next is scripted task weighting and engagement targets for runners and defenders. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted runner and defender task weights and target tracking follow spawn equipment in d1be71f. Next is combat between opposing practice clients. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- AITouchObject and AIDefendLocation run their supplied weight and monitor callbacks, with line of sight, recent sightings, cloaking and engagement target state. The J toggle enables firing. Independent AIEngageTask arbitration is outstanding.
 
 - Entering objective practice equips runners and guards through DefaultGame::playerSpawned and equip. Death and reset reissue the kit. Returning to stationary practice restores the range armour and weapon.
 

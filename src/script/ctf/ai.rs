@@ -6,6 +6,8 @@ pub(super) const FIRST: u32 = 30000;
 pub(super) struct Scene {
     pub enabled: bool,
     pub defending: bool,
+    pub targets: BTreeMap<u32, u32>,
+    pub engaging: std::collections::BTreeSet<u32>,
     pub engagement_ms: u32,
     pub concealed: bool,
     pub visible: std::collections::BTreeSet<(u32, u32)>,
@@ -199,6 +201,8 @@ pub(super) fn prepare(
             authored |= !h.ai.sets[&id].is_empty();
         }
     }
+    // Practice vehicles are not registered as AI clients yet.
+    f.global("$AIVehicleSet", Object(h.ai.insert("SimSet", "")?));
     Program::objects(defs, "practiceWeights", &[])?.run(h, f, &[])?;
     if !authored {
         let build = Program::objects(defs, "Flag::AIobjectiveInit", &[])?;
@@ -273,6 +277,8 @@ pub(super) struct Selection {
     assume: Program,
     monitor: Program,
     defend: Program,
+    touch_weight: Program,
+    guard_weight: Program,
     guard: Program,
     choose: Program,
     pub engagement: inventory::Engagement,
@@ -295,6 +301,8 @@ impl Selection {
         Ok(Self {
             assume: link("AITouchObject::assume")?,
             defend: link("AIDefendLocation::assume")?,
+            touch_weight: link("AITouchObject::weight")?,
+            guard_weight: link("AIDefendLocation::weight")?,
             guard: link("AIDefendLocation::monitor")?,
             monitor: link("AITouchObject::monitor")?,
             choose: link("AIChooseObjective")?,
@@ -306,12 +314,13 @@ impl Selection {
         if matches!(f.get(id, "objective"), Some(Object(_))) {
             self.unassign.run(h, f, &[Object(id)])?;
         }
+        h.ai.targets.remove(&id);
+        h.ai.engaging.remove(&id);
         h.ai.roster = 0;
         Ok(())
     }
     pub fn sight(&self, h: &mut Host, world: &crate::collision::World, ms: u32, concealed: bool) {
-        if !h.ai.defending
-            || (h.ai.roster == h.actors.len() && h.ai.elapsed.saturating_add(ms) < 500)
+        if !h.ai.enabled || (h.ai.roster == h.actors.len() && h.ai.elapsed.saturating_add(ms) < 500)
         {
             return;
         }
@@ -359,12 +368,14 @@ impl Selection {
         Ok(())
     }
     fn monitor(&self, h: &mut Host, f: &mut Fields, task: u32, id: u32) -> Result<(), String> {
-        let p = if h.ai.table(task) == GUARD {
-            &self.guard
+        let (weight, monitor) = if h.ai.table(task) == GUARD {
+            (&self.guard_weight, &self.guard)
         } else {
-            &self.monitor
+            (&self.touch_weight, &self.monitor)
         };
-        p.run(h, f, &[Object(task), Object(id)])?;
+        let args = [Object(task), Object(id)];
+        weight.run(h, f, &args)?;
+        monitor.run(h, f, &args)?;
         Ok(())
     }
     pub fn update(&self, h: &mut Host, f: &mut Fields, ms: u32) -> Result<(), String> {

@@ -466,6 +466,7 @@ pub(crate) struct Range {
     mode: u32,
     pub armed: bool,
     pub disarmed: [bool; LIMIT],
+    pub hold_fire: [bool; LIMIT],
     pub whiteout: [f32; LIMIT],
     pub motion_sensors: bool,
     pub rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
@@ -611,6 +612,7 @@ impl Range {
     }
     pub fn reset(&mut self) {
         self.disarmed.fill(false);
+        self.hold_fire.fill(false);
         self.whiteout.fill(0.);
         self.shot_volume = [0.; crate::combat::REPORTS];
         for t in &mut self.targets {
