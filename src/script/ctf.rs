@@ -394,7 +394,7 @@ impl Native for Host {
                 _ => {}
             }
         }
-        if (inventory::SUIT..=12).contains(&id) && name == "oninventory" {
+        if (id == ARMOUR || (inventory::SUIT..=12).contains(&id)) && name == "oninventory" {
             return Ok(Empty);
         }
         if (BODY..BODY + self.actors.len() as u32).contains(&id) {
@@ -419,6 +419,11 @@ impl Native for Host {
                     );
                     return Ok(Empty);
                 }
+                _ => {}
+            }
+        }
+        if id == PLAYER || (BODY..BODY + self.actors.len() as u32).contains(&id) {
+            match (name, args) {
                 ("getclassname", []) => return Ok(Text("Player".into())),
                 ("setimageammo", [slot, amount]) => {
                     fields.put(id, &format!("imageAmmo[{}]", slot.text()?), amount.clone());
@@ -472,11 +477,19 @@ impl Native for Host {
         if id >= ai::FIRST && name == "delete" {
             fields.take_object(id);
         }
-        if (PEER..PEER + self.actors.len() as u32).contains(&id) {
+        // Equip publishes the local panels together once the script has
+        // finished assigning slots, amounts and the mounted image.
+        if id == CLIENT || (PEER..PEER + self.actors.len() as u32).contains(&id) {
             match (name, args) {
+                ("clearbackpackicon", []) | ("setinventoryhuditem", [_, _, _]) => return Ok(Empty),
                 ("setbackpackhuditem" | "setweaponshudammo" | "setinventoryhudamount", [_, _])
                 | ("setammohudcount", [_]) => return Ok(Empty),
                 ("setweaponshuditem", [_, _, _]) => return Ok(Empty),
+                _ => {}
+            }
+        }
+        if (PEER..PEER + self.actors.len() as u32).contains(&id) {
+            match (name, args) {
                 ("settargetobject", [Object(asset), range, Text(action)])
                     if action.eq_ignore_ascii_case("Repair")
                         && self.repair_points.contains_key(asset) =>
@@ -528,7 +541,7 @@ impl Native for Host {
                     fields.put(id, "weaponRange", range.clone());
                     return Ok(Empty);
                 }
-                ("clearbackpackicon", []) | ("setinventoryhuditem", [_, _, _]) => return Ok(Empty),
+
                 // Offline practice has no difficulty selector. Use midpoint skill.
                 ("getskilllevel", []) => return Ok(Num(0.5)),
                 ("getvictimcorpse", []) => {

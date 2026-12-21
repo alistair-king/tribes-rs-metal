@@ -2292,3 +2292,9 @@ See [movement evidence](move-evidence.md) M1–M6 for the base executable, 32 ms
 The headless control binding executes supplied controlDefaults callbacks per player with script globals for field of view and keyboard turn speed. The installer test feeds two independent input streams through the codec, including a sub-tick fire tap, held jump and jet, camera movement, and a separate throw command. These are in-memory tests. The desktop, full packet framing, command transport, authoritative state, remote player presentation and actual TribesNext connection remain open.
 
 Formatting, strict Clippy, native syntax, 226 portable and 138 separate installer tests, release build and diff checks passed. Next address the practice order overriding scripted equipment on a CTF life.
+
+## Direct CTF human spawn equipment
+
+Direct matches now execute ShapeBase::clearInventory and DefaultGame::playerSpawned for the local human through the mission VM. The supplied equip, setInventory, capacity and use callbacks decide the kit, order, ammunition and mount. The script asks for 20 discs and light armour admits 15. The resulting weapon slots, hand stock and HUD come from the completed inventory. The initial weapon is the Blaster. Practice placement retains the existing test kit. A death in direct CTF no longer rewinds other actors or clears dropped pickups. Some shared combat effects and projectiles still reset with the player.
+
+The two-side installer regression changes to a heavy order, drops the pack and checks the drop, original light armour, restored kit, queued favourite and score through respawn. All 226 portable and 138 local tests passed separately with formatting, strict Clippy, native syntax, release build and diff checks. Next connect the original weapon selection controls. Live server and desktop checks remain open.

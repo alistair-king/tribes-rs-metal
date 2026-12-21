@@ -481,11 +481,15 @@ impl Combat {
             .unwrap_or(self.settings.damage.profiles[self.player_profile].size)
     }
     pub fn new(water: Water, settings: Settings) -> Self {
+        Self::new_life(water, settings, false)
+    }
+    pub(crate) fn new_life(water: Water, settings: Settings, ctf: bool) -> Self {
         let ammo = settings.tuning.guns.map(|gun| gun.ammo);
-        let practice_repair = settings.repair.is_some();
+        let practice_repair = !ctf && settings.repair.is_some();
         let (stock, inventory_panel) = settings
             .equipment
             .as_ref()
+            .filter(|_| !ctf)
             .map(|s| s.weapons.hand.spawn().expect("validated default equipment"))
             .unwrap_or_default();
         let mut combat = Self {
@@ -591,8 +595,14 @@ impl Combat {
             callback_error: false,
             trigger: false,
         };
-        combat.exchange_weapon_hud(None);
-        combat.sync_weapon_hud(true);
+        if ctf {
+            combat.weapons.clear();
+            combat.ammo.fill(0);
+            combat.unarmed = true;
+        } else {
+            combat.exchange_weapon_hud(None);
+            combat.sync_weapon_hud(true);
+        }
         combat
     }
     // The repair tool and station can temporarily unmount a weapon without

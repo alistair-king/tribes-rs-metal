@@ -68,6 +68,9 @@ pub(super) fn init(defs: &Definitions, f: &mut Fields) -> Result<(), String> {
                 if key.starts_with("max[") && f.get(id, key).is_none() {
                     if let super::super::Value::Number(n) = val {
                         f.put(id, key, Num(*n as f32));
+                        if id == SUIT {
+                            f.put(ARMOUR, key, Num(*n as f32));
+                        }
                     }
                 }
             }

@@ -4,7 +4,7 @@
 
 Human CTF is the priority. Run `cargo run --release -- ctf dangerouscrossing --solo --team 2` for bot-free offline play. Use either side. Omitting --solo retains the existing 2v2 practice mode. Only one human can currently play. Bot navigation is paused in a separate local stash after b773822. Preserve the user edit in AGENTS.md.
 
-Base client movement evidence and a headless move codec are in docs/move-evidence.md and src/network.rs. Original controls feed test connections. No live transport yet. Next fix direct CTF spawn equipment and separate remote human participation from practice actors. Verify TribesNext separately. Original visual parity remains unverified.
+Base client movement evidence and a headless move codec are in docs/move-evidence.md and src/network.rs. Original controls feed test connections. No live transport yet. Direct CTF now runs playerSpawned and inventory scripts for the local kit. Next connect original slot and wheel selection, then separate remote human participation from practice actors. Verify TribesNext separately. Original visual parity remains unverified.
 
 ## Capture the Flag
 

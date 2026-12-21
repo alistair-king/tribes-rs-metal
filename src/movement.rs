@@ -167,6 +167,8 @@ impl Exhaust {
 
 pub struct Simulation {
     ctf: Option<crate::script::ctf::Live>,
+    spawn_armour: crate::settings::Armour,
+    direct_ctf: bool,
     tr2: Option<crate::script::tr2::Live>,
     deployment_tracks: Vec<(usize, Option<u32>, crate::shape::deploy::Track)>,
     playback: Playback,
@@ -479,6 +481,8 @@ impl Simulation {
             observer_buttons: 0,
             consumed_buttons: 0,
             wait_for_release: false,
+            spawn_armour: settings.tuning.armour,
+            direct_ctf: false,
             combat: crate::combat::Combat::new(Default::default(), settings),
             spawn: V::default(),
             spawn_yaw: None,
@@ -968,7 +972,8 @@ impl Simulation {
         let (point, yaw) = self.ctf.as_mut().unwrap().respawn(&self.combat)?;
         self.spawn = point;
         self.spawn_yaw = Some(yaw);
-        self.reset();
+        self.direct_ctf = true;
+        self.reset_life(false)?;
         let live = self.ctf.as_mut().unwrap();
         let roster = [side as u8, side.opponent(), side.opponent()];
         for &team in if solo { &[][..] } else { &roster[..] } {
@@ -1402,6 +1407,15 @@ impl Simulation {
         self.spawn_yaw.take()
     }
     pub fn reset(&mut self) {
+        self.restart(false);
+    }
+    fn restart(&mut self, continuing: bool) {
+        if let Err(error) = self.reset_life(continuing) {
+            eprintln!("CTF spawn equipment failed {error}");
+            self.combat.callback_error = true;
+        }
+    }
+    fn reset_life(&mut self, continuing: bool) -> Result<(), String> {
         if let Some(live) = &mut self.ctf {
             live.reset_beams(&mut self.combat);
         }
@@ -1409,9 +1423,11 @@ impl Simulation {
         self.cancel_deployment();
         self.deploy_requested = false;
         self.pickup_notice = Default::default();
-        self.dropped.clear();
-        self.loose.clear();
-        self.stations.clear_placed();
+        if !continuing {
+            self.dropped.clear();
+            self.loose.clear();
+            self.stations.clear_placed();
+        }
         self.stations.clear();
         self.repair = Default::default();
         let fragments = std::mem::take(&mut self.combat.fragments);
@@ -1419,7 +1435,9 @@ impl Simulation {
         self.combat.stop_elf();
         self.combat.stop_targeter();
         let mut range = std::mem::take(&mut self.combat.range);
-        range.reset();
+        if !continuing {
+            range.reset();
+        }
         self.observer_buttons = 0;
         self.consumed_buttons = 0;
         self.wait_for_release = false;
@@ -1428,20 +1446,33 @@ impl Simulation {
         let (active, queued) = self.loadout_indices();
         let (active_repair, queued_repair) = self.repair_orders();
         self.combat.unmount_energy_pack();
-        let mut fresh = crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
+        let mut settings = self.combat.settings.clone();
+        if self.direct_ctf {
+            settings.tuning.armour = self.spawn_armour;
+        }
+        let mut fresh =
+            crate::combat::Combat::new_life(self.combat.water, settings, self.direct_ctf);
         fresh.take_mission_vehicles(&mut self.combat);
         fresh.fixtures = std::mem::take(&mut self.combat.fixtures);
         self.combat = fresh;
-        self.combat.queued_repair = active_repair;
-        self.combat.queued_loadout = active;
-        self.combat.queued_client = active_client;
-        self.combat.resupply();
+        self.combat.range = range;
+        let equipment = if self.direct_ctf {
+            self.ctf
+                .as_mut()
+                .ok_or_else(|| "missing CTF session".to_string())
+                .and_then(|live| live.equip_local(&mut self.combat))
+        } else {
+            self.combat.queued_repair = active_repair;
+            self.combat.queued_loadout = active;
+            self.combat.queued_client = active_client;
+            self.combat.resupply();
+            Ok(())
+        };
         self.combat.queued_repair = queued_repair;
         self.combat.queued_loadout = queued;
         self.combat.queued_client = queued_client;
         self.combat.fragments = fragments;
         self.combat.generators = generators;
-        self.combat.range = range;
         self.playback = Playback::default();
         self.previous_pose = Playback::default();
         self.aim_weight = 0.;
@@ -1462,6 +1493,7 @@ impl Simulation {
         self.jet_time = 0.;
         self.jet_release = 0.;
         self.exhausted = false;
+        equipment
     }
     // Torque camera trigger indices for fire, jump and jet. Capture transitions
     // at input rate so a tap between simulation ticks reaches the observer.
@@ -1884,7 +1916,7 @@ impl Simulation {
                         Err(error) => eprintln!("CTF respawn failed {error}"),
                     }
                 }
-                self.reset();
+                self.restart(self.direct_ctf);
                 self.observer_buttons = held;
                 self.consumed_buttons = held;
                 self.stations.placed = placed;
@@ -2049,6 +2081,18 @@ mod tests {
                 let mut sim = Simulation::new(&t, &mesh, settings.clone());
                 sim.start_ctf_on(side, true).unwrap();
                 let team = side as u8;
+                let check_kit = |sim: &Simulation| {
+                    use crate::combat::Weapon::*;
+                    assert_eq!(sim.combat.status.weapon, Blaster);
+                    assert_eq!(sim.combat.weapons, [Blaster, Disc, Chain, Targeter]);
+                    assert_eq!(sim.combat.ammo[Disc as usize], 15);
+                    assert_eq!(sim.combat.ammo[Chain as usize], 100);
+                    assert_eq!(sim.worn_pack(), None);
+                    assert!(!sim.combat.active_repair);
+                    assert_eq!(sim.combat.player_profile, 0);
+                    assert_eq!(sim.combat.weapon_hud.list().count(), 4);
+                };
+                check_kit(&sim);
                 assert_eq!(sim.combat.range.roster().len(), 0);
                 assert_eq!(sim.combat.range.team(None), team);
                 assert!(sim.take_spawn_yaw().unwrap().is_finite());
@@ -2071,10 +2115,29 @@ mod tests {
                 sim.toggle_score().unwrap();
                 assert!(sim.score_pixels().is_some());
                 sim.toggle_score().unwrap();
+                let heavy = sim
+                    .combat
+                    .settings
+                    .loadouts
+                    .iter()
+                    .position(|l| l.profile == 2)
+                    .unwrap();
+                sim.combat.queued_loadout = heavy;
+                sim.combat.resupply();
+                assert_eq!(sim.combat.player_profile, 2);
+                assert!(sim.throw_pack(0., 0.));
+                assert_eq!(sim.dropped_packs().count(), 1);
                 sim.combat.status.health = 0.;
                 sim.combat.status.respawn = 0.;
                 sim.step(Input::default());
                 assert!(sim.combat.status.health > 0. && !sim.combat.callback_error);
+                check_kit(&sim);
+                assert_eq!(sim.dropped_packs().count(), 1);
+                assert_eq!(sim.combat.queued_loadout, heavy);
+                assert_eq!(
+                    sim.combat.settings.tuning.armour.mass,
+                    settings.tuning.armour.mass
+                );
                 assert!(sim.take_spawn_yaw().unwrap().is_finite());
                 assert_eq!(sim.combat.range.team(None), team);
                 assert_eq!(sim.ctf.as_ref().unwrap().local_stat("flagCaps"), 1.);

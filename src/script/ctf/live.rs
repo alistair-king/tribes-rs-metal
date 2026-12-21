@@ -354,6 +354,63 @@ impl Live {
     pub(crate) fn practice_spawn(&mut self, c: &Combat, team: u8) -> Result<V, String> {
         self.spawns.for_team(c, team).map(|s| s.0)
     }
+    pub(crate) fn equip_local(&mut self, c: &mut Combat) -> Result<(), String> {
+        use crate::combat::Weapon;
+        let h = &mut self.host;
+        let f = &mut self.fields;
+        f.put(CLIENT, "team", Num(c.range.team(None).into()));
+        self.scripts
+            .actors
+            .clear_inventory
+            .run(h, f, &[Object(PLAYER)])?;
+        self.scripts
+            .actors
+            .spawn
+            .run(h, f, &[Object(GAME), Object(PLAYER)])?;
+        let (mounted, _) = h.items.weapon(f, PLAYER)?.ok_or("missing spawn weapon")?;
+        let count = f
+            .get(PLAYER, "weaponSlotCount")
+            .ok_or("missing spawn slots")?
+            .number()? as usize;
+        let mut weapons = Vec::new();
+        let mut ammo = [0; Weapon::ALL.len()];
+        let amount = |item: &str| -> Result<u32, String> {
+            Ok(f.get(PLAYER, &format!("inv[{item}]"))
+                .unwrap_or(&Empty)
+                .number()? as u32)
+        };
+        for i in 0..count {
+            let name = f
+                .get(PLAYER, &format!("weaponSlot[{i}]"))
+                .ok_or("missing spawn slot")?
+                .text()?;
+            let weapon =
+                Weapon::from_item(&name).ok_or_else(|| format!("unknown spawn weapon {name}"))?;
+            if let Text(resource) = h.items.field(weapon.image(), "ammo") {
+                ammo[weapon as usize] = amount(&resource)?;
+            }
+            weapons.push(weapon);
+        }
+        if !weapons.contains(&mounted) {
+            return Err("unissued spawn weapon".into());
+        }
+        let hand = &c
+            .settings
+            .equipment
+            .as_ref()
+            .ok_or("missing spawn HUD")?
+            .weapons
+            .hand;
+        let mut items = hand.counts(&BTreeMap::new());
+        for (item, n) in &mut items {
+            *n = amount(item)?;
+        }
+        c.inventory_panel = hand.purchase(&items)?;
+        c.stock.items = items;
+        c.role_weapons(weapons, ammo, mounted);
+        c.sync_weapon_hud(true);
+        Ok(())
+    }
     pub(crate) fn select_side(&self, team: u8) -> Result<(), String> {
         if self.host.team != 0 && self.host.team != u32::from(team) {
             return Err("Select a team before joining the match".into());
