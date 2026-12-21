@@ -1786,7 +1786,22 @@ impl LandGrenade {
     }
 }
 
+fn default_gravity(defs: &Definitions) -> Result<f32, String> {
+    match defs.globals.get("$defaultgravity") {
+        Some(Value::Number(v)) if (-1000. ..0.).contains(v) => Ok(-*v as f32),
+        _ => Err("missing or invalid $DefaultGravity".into()),
+    }
+}
+
 impl Burst {
+    pub(crate) fn continuous(defs: &Definitions, name: &str) -> Result<Self, String> {
+        let gravity = default_gravity(defs)?;
+        let e = Data(defs, name);
+        if e.number("lifetimeMS", 0., 10000.)? != 0. {
+            return Err(format!("expected continuous emitter {name}"));
+        }
+        Self::particle_data(e, gravity, 0.)
+    }
     fn read(
         explosion: &Data,
         index: usize,
@@ -1797,6 +1812,13 @@ impl Burst {
         Self::emitter(e, gravity, fallback)
     }
     fn emitter(e: Data, gravity: f32, fallback: Option<f32>) -> Result<Self, String> {
+        let duration = match fallback {
+            Some(life) if e.0.survey.field(e.1, "lifetimeMS").is_err() => life,
+            _ => e.number("lifetimeMS", 1., 10000.)? as f32 / 1000.,
+        };
+        Self::particle_data(e, gravity, duration)
+    }
+    fn particle_data(e: Data, gravity: f32, duration: f32) -> Result<Self, String> {
         let p = Data(e.0, e.text("particles")?);
         let oriented = matches!(e.0.survey.field(e.1,"orientParticles"),Ok(Value::Symbol(v)) if v.eq_ignore_ascii_case("true"))
             || matches!(
@@ -1806,10 +1828,7 @@ impl Burst {
 
         Ok(Self {
             particles: Trail::emitter(&e, gravity, String::new())?,
-            duration: match fallback {
-                Some(life) if e.0.survey.field(e.1, "lifetimeMS").is_err() => life,
-                _ => e.number("lifetimeMS", 1., 10000.)? as f32 / 1000.,
-            },
+            duration,
             drag: p.drag()?,
             oriented,
         })
@@ -2121,10 +2140,7 @@ impl Settings {
         }
         let a = Data(defs, "LightMaleHumanArmor");
         let armour = Armour::read(&a)?;
-        let gravity = match defs.globals.get("$defaultgravity") {
-            Some(Value::Number(v)) if (-1000. ..0.).contains(v) => -*v as f32,
-            _ => return Err("missing or invalid $DefaultGravity".into()),
-        };
+        let gravity = default_gravity(defs)?;
         let disc = Data(defs, Weapon::Disc.image());
         let chain = Data(defs, Weapon::Chain.image());
         let mortar = Data(defs, Weapon::Mortar.image());

@@ -1254,6 +1254,13 @@ impl Simulation {
     pub fn throw_target_flare(&mut self) -> Result<(), String> {
         self.combat.throw_target_flare()
     }
+    pub fn nexus_sparks(&mut self) -> [&[[f32; 12]]; 2] {
+        if let Some(mode) = &mut self.hunters {
+            mode.spark_frames()
+        } else {
+            [&[], &[]]
+        }
+    }
     pub fn flare_sparks(&mut self) -> &[[f32; 12]] {
         let Some(r) = self.combat.settings.seeker.as_ref() else {
             return &[];

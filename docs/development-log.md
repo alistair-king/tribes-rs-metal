@@ -2580,3 +2580,13 @@ F2 runs toggleScoreScreen and the server HUD commands. HuntersGame::updateScoreH
 The installer fixture opens the board, gives the bot a scripted lead, checks no update before 3000 ms, verifies both rows, the six displayed flags, leader colour and changed pixels, then closes and checks cancellation. There are only two local competitors. The observer and two-column displays remain untested.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 147 installer tests, release build and diff checks passed.
+
+### Nexus particle emission
+
+HuntersGame::NexusSparkEmitter now creates ParticleEmissionDummy objects and schedules deletion. Emitter choice, world position and timing come from the callback. The existing particle renderer uses the supplied NexusParticleCapEmitter and NexusParticleDeniedEmitter datablocks and particleTest texture. Simulation advances emission up to the exact timer boundary and then ages existing particles independently. Added a native compile-time check matching the batch count to the frame slots.
+
+Coverage includes a blocked repeat within the script cooldown, replacing a previous emitter, green emission from the Nexus, red denial at the player, a 200 ms cap, a 400 ms larger cap and expiry of the remaining particles. The original engine's random distribution, blending and acceleration are visually unverified.
+
+Inspected the installed DTS 22 shapes. All three Nexus components have a four-second Ambient rotation with 120 keys, a one-second Transition visibility track with 31 frames and a half-second Flash with 16 frames. The cap and base also animate eight power lights. The central effect has four IFL material channels. Next route the three script threads to the DTS poses, keeping render-only changes out of collision.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 147 installer tests, release build and diff checks passed. The Dust to Dust release preview started and was closed after startup. No visual return timing comparison yet.

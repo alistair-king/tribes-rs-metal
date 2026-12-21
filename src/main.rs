@@ -40,8 +40,8 @@ struct PlayerFrame {
     casing_count: usize,
     tracers: [[f32; 8]; 51],
     targets: tribes::TargetFrame,
-    smoke: [*const f32; 20 + 8 * 4 + 4 + 7 + 2 + 2],
-    smoke_count: [usize; 20 + 8 * 4 + 4 + 7 + 2 + 2],
+    smoke: [*const f32; 20 + 8 * 4 + 4 + 7 + 2 + 2 + 2],
+    smoke_count: [usize; 20 + 8 * 4 + 4 + 7 + 2 + 2 + 2],
     launcher_poses: [[[f32; 8]; 3]; 13],
     mortar_phases: [f32; 2],
     state_sound: u32,
@@ -558,6 +558,10 @@ fn render_player(
     for (i, cloud) in sim.hand_grenade_bursts().into_iter().enumerate() {
         out.smoke[56 + i] = cloud.as_ptr().cast();
         out.smoke_count[56 + i] = cloud.len();
+    }
+    for (i, cloud) in sim.nexus_sparks().into_iter().enumerate() {
+        out.smoke[67 + i] = cloud.as_ptr().cast();
+        out.smoke_count[67 + i] = cloud.len();
     }
     let sparks = sim.flare_sparks();
     out.smoke[55] = sparks.as_ptr().cast();

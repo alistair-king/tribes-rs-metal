@@ -4,6 +4,7 @@ mod flags;
 mod flight;
 mod gear;
 mod pickups;
+mod sparks;
 mod stations;
 mod zone;
 pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 2;
@@ -47,6 +48,7 @@ const DATA: u32 = 9;
 
 #[derive(Clone, Default)]
 struct World {
+    sparks: sparks::Sparks,
     now: f32,
     clock_sent: u64,
     pickup: Option<u32>,
@@ -111,13 +113,18 @@ impl Native for World {
         class: Val,
         fields: std::collections::BTreeMap<&str, Val>,
     ) -> Result<Val, String> {
-        let pos = as_vector(fields.get("position").ok_or("missing flag position")?)?;
+        let pos = as_vector(
+            fields
+                .get("position")
+                .ok_or("missing mission object position")?,
+        )?;
         let id = FIRST_ITEM + self.next;
         self.next += 1;
         match class.text()?.to_ascii_lowercase().as_str() {
             "item" => {
                 self.drops.insert(id, flags::Drop::new(&fields)?);
             }
+            "particleemissiondummy" => self.sparks.create(id, pos, &fields)?,
             "waypoint" => {}
             _ => return Err(format!("unknown Hunters class {class:?}")),
         }
@@ -142,7 +149,12 @@ impl Native for World {
             return Ok(Num(mask as f32));
         }
         Ok(match key {
-            "hunters" | "itempickupsound" | "repairpatchsound" => Text(key.into()),
+            "defaultemissiondummy"
+            | "nexusparticlecapemitter"
+            | "nexusparticledeniedemitter"
+            | "hunters"
+            | "itempickupsound"
+            | "repairpatchsound" => Text(key.into()),
             "clientgroup" => Object(GROUP),
             "audioclosest3d" => Text(key.into()),
             item if BLOCKS.iter().any(|(_, name)| *name == item) => {
@@ -641,7 +653,16 @@ impl Native for World {
             }
             (Some(GROUP), "getcount") => Num(2.),
             (Some(GROUP), "getobject") => Object(if args[0].number()? < 1. { CLIENT } else { BOT }),
+            (Some(id), "schedule")
+                if self.sparks.has(id) && args[1].text()?.eq_ignore_ascii_case("delete") =>
+            {
+                return self
+                    .timers
+                    .schedule(args[0].number()?, Action::HunterEmitter(id))
+            }
             (Some(id @ FIRST_ITEM..), "delete") => {
+                self.timers.cancel_action(Action::HunterEmitter(id));
+                self.sparks.remove(id);
                 self.timers.cancel_action(Action::HunterFade(id));
                 self.timers.cancel_action(Action::HunterDelete(id));
                 self.sales.retain(|&x| x != id);
@@ -652,7 +673,6 @@ impl Native for World {
                 self.drops.remove(&id);
                 Empty
             }
-            (Some(GAME), "nexussparkemitter") => Empty,
             (Some(BOT), "addtask") => {
                 self.tasks.push(args[0].text()?);
                 Object(100 + self.tasks.len() as u32)
@@ -777,6 +797,7 @@ impl Match {
                     "HuntersGame::playerTouchFlag",
                     "HuntersGame::updateFlagHoarder",
                     "Nexus::onCollision",
+                    "HuntersGame::NexusSparkEmitter",
                     "HuntersGame::recalcScore",
                     "HuntersGame::hoardModeActive",
                     "HuntersGame::checkScoreLimit",
@@ -1053,6 +1074,7 @@ impl Match {
             };
             m.fields.global(key, Num(*v as f32));
         }
+        m.world.sparks.load(&stock)?;
         m.world.items = super::ctf::inventory::Items::load(&stock, &mut m.fields)?;
         for item in stock.survey.blocks.keys() {
             let key = format!("max[{item}]");
@@ -1341,6 +1363,7 @@ impl Match {
         let mut elapsed = ms;
         while let Some(delay) = self.world.timers.remaining().filter(|d| *d <= elapsed) {
             elapsed -= delay;
+            self.world.sparks.advance(delay);
             self.world.now += delay as f32;
             let pending = self.world.timers.advance(delay).collect::<Vec<_>>();
             for action in pending {
@@ -1389,6 +1412,11 @@ impl Match {
                     Action::HunterYardSale(id) => {
                         self.run("HuntersYardSaleTimeOut", &[Object(id)])?
                     }
+                    Action::HunterEmitter(id) => {
+                        self.world.sparks.remove(id);
+                        self.world.positions.remove(&id);
+                        self.fields.take_object(id);
+                    }
                     Action::HunterFade(id) => self.run("HuntersStartFlagTimeOut", &[Object(id)])?,
                     Action::HunterDelete(id) => self.run("HuntersEndFlagTimeOut", &[Object(id)])?,
                     _ => return Err("unexpected Hunters timer".into()),
@@ -1398,6 +1426,7 @@ impl Match {
                 return Ok(());
             }
         }
+        self.world.sparks.advance(elapsed);
         drop(self.world.timers.advance(elapsed));
         self.world.now += elapsed as f32;
         Ok(())
@@ -1744,11 +1773,36 @@ fn hunters_round() -> Result<(), String> {
         .messages
         .iter()
         .any(|s| matches!(s.first(),Some(Text(tag)) if tag=="MsgHuntYouScored")));
+    let first = m.number(CLIENT, "nexusEmitter")? as u32;
     m.fields.put(CLIENT, "flagCount", Num(3.));
     m.deposit(PLAYER, 10999.)?;
+    assert!(m.world.sparks.has(first));
     assert_eq!(m.number(CLIENT, "score")?, 10.);
     m.deposit(PLAYER, 11000.)?;
     assert_eq!(m.number(CLIENT, "score")?, 13.);
+    let emitter = m.number(CLIENT, "nexusEmitter")? as u32;
+    assert_ne!(emitter, first);
+    assert!(!m.world.sparks.has(first));
+    assert_eq!(m.world.positions[&emitter], m.world.positions[&NEXUS]);
+    m.advance(199)?;
+    let [cap, denied] = m.world.sparks.frames();
+    assert!(denied.is_empty());
+    assert!(cap.len() > 70 && cap.iter().all(|v| v[5] > v[4]));
+    assert!(m.world.sparks.has(emitter));
+    m.advance(1)?;
+    assert!(!m.world.positions.contains_key(&emitter));
+    assert!(!m.world.sparks.frames()[0].is_empty());
+    m.advance(1601)?;
+    assert!(m.world.sparks.frames()[0].is_empty());
+    m.run(
+        "HuntersGame::NexusSparkEmitter",
+        &[Object(GAME), Object(CLIENT), Num(1.), Num(20.)],
+    )?;
+    let longer = m.number(CLIENT, "nexusEmitter")? as u32;
+    m.advance(399)?;
+    assert!(m.world.sparks.has(longer));
+    m.advance(1)?;
+    assert!(!m.world.sparks.has(longer));
     let mut hoard = Match::start(
         &inv,
         &Scene {
@@ -1762,7 +1816,16 @@ fn hunters_round() -> Result<(), String> {
     hoard.deposit(PLAYER, 60000.)?;
     assert!(hoard.world.impulses.contains_key(&PLAYER));
     assert_eq!(hoard.number(CLIENT, "score")?, 0.);
-    hoard.advance(180000)?;
+    let dummy = hoard.number(CLIENT, "nexusEmitter")? as u32;
+    assert_eq!(
+        hoard.world.positions[&dummy],
+        hoard.world.positions[&PLAYER]
+    );
+    hoard.advance(32)?;
+    let [cap, denied] = hoard.world.sparks.frames();
+    assert!(cap.is_empty());
+    assert!(!denied.is_empty() && denied.iter().all(|v| v[4] > 0. && v[5] == 0.));
+    hoard.advance(180000 - 32)?;
     hoard.deposit(PLAYER, 240000.)?;
     assert_eq!(hoard.number(CLIENT, "score")?, 3.);
     let mut camp = Match::start(&inv, &scene)?;

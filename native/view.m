@@ -1602,7 +1602,9 @@ typedef struct {
         {smokePipeline,0,16,YES},{grenadeBurstPipeline,0,17,YES},{bubblePipeline,0,18,YES},
         {grenadeBurstPipeline,0,19,NO},{grenadeBurstPipeline,0,20,NO},
         {smokePipeline,0,21,NO},{smokePipeline,0,21,YES},
-        {grenadeBurstPipeline,0,22,NO},{grenadeBurstPipeline,0,22,YES}};
+        {grenadeBurstPipeline,0,22,NO},{grenadeBurstPipeline,0,22,YES},
+        {grenadeBurstPipeline,0,1,NO},{grenadeBurstPipeline,0,1,NO}}; // Nexus cap and denial
+    _Static_assert(52 + sizeof(missileTrails)/sizeof(*missileTrails) == sizeof(player.smoke)/sizeof(*player.smoke), "particle batches");
     const struct Batch rifleSpray={dropletPipeline,0,1,NO};
     for (unsigned k=0;k<sizeof(player.smoke)/sizeof(player.smoke[0]);k++) {
         if (!player.smokeCount[k]) continue;

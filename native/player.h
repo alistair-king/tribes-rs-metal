@@ -47,8 +47,8 @@ typedef struct {
     struct { float bones[36][8]; unsigned count; } poses[12];
     float muzzles[12][8];
     float targetJets[12][2][11][4], targetRepairs[12][8];
-    const float *smoke[20+8*4+4+7+2+2];
-    size_t smokeCount[20+8*4+4+7+2+2];
+    const float *smoke[20+8*4+4+7+2+2+2];
+    size_t smokeCount[20+8*4+4+7+2+2+2];
     float launcherPoses[13][3][8];
     float mortarPhases[2];
     unsigned stateSound, weaponKey, elfSound; float elfEnergy, targetRange; unsigned missileStatus, clientTones;

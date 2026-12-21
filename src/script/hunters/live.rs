@@ -332,6 +332,9 @@ impl Live {
     pub(crate) fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
         self.hud.clock_panel()
     }
+    pub(crate) fn spark_frames(&mut self) -> [&[[f32; 12]]; 2] {
+        self.game.world.sparks.frames()
+    }
     pub(crate) fn toggle_score(&mut self) -> Result<(), String> {
         let g = &mut self.game;
         self.board.request(&mut g.world, &mut g.fields, CLIENT)?;

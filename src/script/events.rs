@@ -17,6 +17,7 @@ pub(crate) enum Action {
     HunterCamp(u32, bool),
     HunterHoard(bool, u32),
     HunterFade(u32),
+    HunterEmitter(u32),
     PickupVisibility(u32, bool),
     HunterDelete(u32),
     HunterYardSale(u32),

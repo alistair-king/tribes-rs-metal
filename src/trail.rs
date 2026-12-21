@@ -5,6 +5,7 @@ use crate::{
 };
 
 const LIMIT: usize = 2048;
+#[derive(Clone)]
 struct Puff {
     position: V,
     velocity: V,
@@ -13,7 +14,7 @@ struct Puff {
     spin: f32,
     incoming: bool,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Smoke {
     particles: Vec<Puff>,
     render: Vec<[f32; 12]>,
