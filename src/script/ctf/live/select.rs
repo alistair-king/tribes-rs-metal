@@ -48,6 +48,15 @@ impl Selection {
 
 impl Live {
     pub(crate) fn weapon_input(&mut self, c: &Combat, key: u32) -> Result<Option<Weapon>, String> {
+        self.player_weapon_input(c, key, false)
+    }
+    pub(crate) fn player_weapon_input(
+        &mut self,
+        c: &Combat,
+        key: u32,
+        peer: bool,
+    ) -> Result<Option<Weapon>, String> {
+        let (body, client) = if peer { (BODY, PEER) } else { (PLAYER, CLIENT) };
         if c.status.health <= 0. {
             return Ok(None);
         }
@@ -72,31 +81,31 @@ impl Live {
         let h = &mut self.host;
         // Station exchanges, pickups, throws and firing can change the slots
         // and ammunition between two key presses.
-        f.put(PLAYER, "weaponSlotCount", Num(c.weapons.len() as f32));
+        f.put(body, "weaponSlotCount", Num(c.weapons.len() as f32));
         for (slot, w) in c.weapons.iter().enumerate() {
             f.put(
-                PLAYER,
+                body,
                 &format!("weaponSlot[{slot}]"),
                 Text(w.item().to_ascii_lowercase()),
             );
         }
-        f.put(PLAYER, &format!("weaponSlot[{}]", c.weapons.len()), Empty);
+        f.put(body, &format!("weaponSlot[{}]", c.weapons.len()), Empty);
         for w in Weapon::ALL {
             f.put(
-                PLAYER,
+                body,
                 &format!("inv[{}]", w.item()),
                 Num(c.carries(w) as u8 as f32),
             );
             if let Text(resource) = h.items.field(w.image(), "ammo") {
                 f.put(
-                    PLAYER,
+                    body,
                     &format!("inv[{resource}]"),
                     Num(c.ammo[w as usize] as f32),
                 );
             }
         }
         f.put(
-            PLAYER,
+            body,
             "inv[EnergyPack]",
             Num((c.worn_pack == Some(crate::settings::Pack::Energy)) as u8 as f32),
         );
@@ -105,12 +114,12 @@ impl Live {
         } else {
             Text(c.status.weapon.item().to_ascii_lowercase())
         };
-        f.put(PLAYER, "selectedWeapon", current);
-        h.weapon_requested = false;
-        server.run(h, f, &[Object(CLIENT), value])?;
-        if !h.weapon_requested {
+        f.put(body, "selectedWeapon", current);
+        h.weapon_requested = None;
+        server.run(h, f, &[Object(client), value])?;
+        if h.weapon_requested != Some(body) {
             return Ok(None);
         }
-        Ok(h.items.weapon(f, PLAYER)?.map(|(w, _)| w))
+        Ok(h.items.weapon(f, body)?.map(|(w, _)| w))
     }
 }

@@ -497,6 +497,9 @@ pub(crate) struct Range {
     pub side: crate::movement::CtfTeam,
     targets: Vec<Target>,
     pub human: Option<String>,
+    // Deliver hits to the other player's armour callbacks after both fire.
+    pub incoming: Vec<crate::combat::Hit>,
+    pub impulse: V,
     last: Option<(usize, f32)>,
     mode: u32,
     pub armed: bool,
@@ -625,8 +628,19 @@ impl Range {
         self.human = Some(name);
         self.insert(profile, 0, feet + UP * (profile.size.2 * 0.5), -yaw, team);
     }
-    pub(crate) fn human_pose(&mut self, feet: V, velocity: V, yaw: f32, jetting: bool) {
+    pub(crate) fn human_pose(
+        &mut self,
+        feet: V,
+        velocity: V,
+        yaw: f32,
+        jetting: bool,
+        player: &crate::combat::Combat,
+    ) {
         let t = &mut self.targets[0];
+        t.fraction = player.status.health / player.settings.tuning.armour.health;
+        t.death = player
+            .death_score()
+            .map(|(kind, owner)| (kind, crate::combat::Hit::other_perspective(owner)));
         t.center = feet + UP * t.half.2;
         t.velocity = velocity;
         t.facing = [yaw.cos(), -yaw.sin()];
@@ -1073,6 +1087,10 @@ impl Range {
         if t.fraction <= 0. {
             return;
         }
+        if self.human.is_some() {
+            self.incoming.push(hit);
+            return;
+        }
         let health = damage.profiles[t.armour].health;
         let amount = match damage.practice_hit(self, i, t.armour, t.fraction * health, hit, time) {
             Ok(n) => n,
@@ -1206,6 +1224,10 @@ impl Range {
         (&mut t.power, t.center, t.fraction <= 0.)
     }
     pub fn apply_impulse(&mut self, damage: &Damage, i: usize, impulse: V) {
+        if self.human.is_some() {
+            self.impulse = self.impulse + impulse;
+            return;
+        }
         let t = &mut self.targets[i];
         t.recoil = t.recoil + impulse * (1. / damage.profiles[t.armour].mass);
     }

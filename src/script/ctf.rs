@@ -65,7 +65,7 @@ const CLIENT: u32 = 6;
 const ARMOUR: u32 = 7;
 #[derive(Default, Clone)]
 struct Host {
-    weapon_requested: bool,
+    weapon_requested: Option<u32>,
     items: Arc<inventory::Items>,
     chat: chat::Queue,
     power: Vec<crate::station::PowerStartup>,
@@ -444,8 +444,8 @@ impl Native for Host {
                         return Ok(Num(0.));
                     };
                     let item = Text(self.items.field(image, "item").text()?.to_ascii_lowercase());
-                    if id == PLAYER && key == "selectedWeapon" {
-                        self.weapon_requested = true;
+                    if key == "selectedWeapon" {
+                        self.weapon_requested = Some(id);
                     }
                     fields.put(id, key, item);
                     return Ok(Num(1.));
@@ -966,6 +966,11 @@ impl Native for Host {
                 })
             }
             (Some(CLIENT), "getcontrolobject", []) => return Ok(Object(PLAYER)),
+            (Some(id), "getcontrolobject", [])
+                if (PEER..PEER + self.actors.len() as u32).contains(&id) =>
+            {
+                return Ok(Object(BODY + id - PEER))
+            }
             (Some(CLIENT), "isaicontrolled", []) => return Ok(Num(0.)),
             (None, "addtaggedstring", [Text(tag)]) if tag.starts_with("Chat") => {
                 return Ok(self.chat.intern(tag))

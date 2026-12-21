@@ -2320,3 +2320,9 @@ Evidence M7–M8 in docs/move-evidence.md records the client camera flag, opaque
 The temporary local probe target/test-local-moves.rs sent 100 iterations from two clients through ephemeral UDP sockets bound exclusively to 127.0.0.1. It checked sender association, axes, trigger parity and 200 acknowledgements. The sandbox denied the socket bind and the approved standalone test then passed. Only the input sections travelled through the sockets. This did not exercise a real server or a full packet. No credentials, external host or original files were changed.
 
 Formatting, strict Clippy, native syntax, 228 portable tests, 139 separate installer tests, release build and diff checks passed. Next connect both sides to weapon and damage callbacks in the shared simulation.
+
+## Human CTF combat and respawns
+
+Both headless participants use playerSpawned, independent weapon selection and the CTF scoring callbacks. Both advance before incoming hits and impulses are applied. Respawn preserves projectile flight and the other participant. Installer coverage on Dangerous Crossing, Archipelago and Katabatic checks both team assignments, captures, lethal blaster fire, early and delayed respawn inputs, survivor height continuity, score retention and independent slot changes. Firing positions are test fixtures.
+
+Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, release build and diff checks passed. Only one desktop player is supported. Shared stations, defenses, deployables, vehicle authority, remote presentation, pitch convention and real network synchronization remain open. Next bring script-controlled base and flag markers into the human HUD.

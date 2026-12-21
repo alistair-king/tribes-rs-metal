@@ -777,6 +777,9 @@ impl Combat {
                 Effect::Impulse(Target::Player, v) => {
                     *velocity = *velocity + v * (1. / self.settings.tuning.armour.mass)
                 }
+                Effect::Impulse(Target::Practice(i), v) if self.range.human.is_some() => {
+                    self.range.apply_impulse(&self.settings.damage, i, v)
+                }
                 // Stationary and patrolling practice targets have no dynamic body.
                 Effect::Concussion(target, dist, radius, own) => {
                     let index = match target {

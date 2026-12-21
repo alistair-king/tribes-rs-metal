@@ -35,6 +35,14 @@ pub(crate) struct Hit {
 }
 
 impl Hit {
+    // Two-player headless match. Its other view has the opposite local slot.
+    pub(crate) fn other_perspective(owner: Option<usize>) -> Option<usize> {
+        match owner {
+            None => Some(0),
+            Some(0) => None,
+            other => other,
+        }
+    }
     // The offline roster reserves None for the local player and 0..LIMIT
     // for peers. Unowned turrets must never award a kill to either.
     pub(crate) fn turret_owner(team: u8) -> usize {
@@ -482,6 +490,16 @@ impl Combat {
     }
     pub fn new(water: Water, settings: Settings) -> Self {
         Self::new_life(water, settings, false)
+    }
+    // A new life must not delete other players, their contacts, or
+    // projectiles that are already in flight.
+    pub(crate) fn retain_flight(&mut self, previous: &mut Self) {
+        self.shots = previous.shots;
+        self.tracking.turret = previous.tracking.turret;
+        self.tracking.guidance = previous.tracking.guidance;
+        self.tracking.flares = std::mem::take(&mut previous.tracking.flares);
+        self.time_ms = previous.time_ms;
+        self.seed = previous.seed;
     }
     pub(crate) fn new_life(water: Water, settings: Settings, ctf: bool) -> Self {
         let ammo = settings.tuning.guns.map(|gun| gun.ammo);

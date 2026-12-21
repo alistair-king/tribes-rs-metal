@@ -376,10 +376,10 @@ impl Live {
             .unwrap()
             .is_some());
     }
-    pub(crate) fn human_caps(&self) -> [u32; 2] {
+    pub(crate) fn human_stat(&self, key: &str) -> [u32; 2] {
         [CLIENT, PEER].map(|id| {
             self.fields
-                .get(id, "flagCaps")
+                .get(id, key)
                 .and_then(|n| n.number().ok())
                 .unwrap_or(0.) as u32
         })
@@ -388,7 +388,6 @@ impl Live {
         self.spawns.for_team(c, team).map(|s| s.0)
     }
     pub(crate) fn equip_local(&mut self, c: &mut Combat) -> Result<(), String> {
-        use crate::combat::Weapon;
         let h = &mut self.host;
         let f = &mut self.fields;
         f.put(CLIENT, "team", Num(c.range.team(None).into()));
@@ -400,21 +399,30 @@ impl Live {
             .actors
             .spawn
             .run(h, f, &[Object(GAME), Object(PLAYER)])?;
-        let (mounted, _) = h.items.weapon(f, PLAYER)?.ok_or("missing spawn weapon")?;
+        self.issue(c, PLAYER)
+    }
+    pub(crate) fn equip_peer(&self, c: &mut Combat) -> Result<(), String> {
+        self.issue(c, BODY)
+    }
+    fn issue(&self, c: &mut Combat, body: u32) -> Result<(), String> {
+        use crate::combat::Weapon;
+        let f = &self.fields;
+        let h = &self.host;
+        let (mounted, _) = h.items.weapon(f, body)?.ok_or("missing spawn weapon")?;
         let count = f
-            .get(PLAYER, "weaponSlotCount")
+            .get(body, "weaponSlotCount")
             .ok_or("missing spawn slots")?
             .number()? as usize;
         let mut weapons = Vec::new();
         let mut ammo = [0; Weapon::ALL.len()];
         let amount = |item: &str| -> Result<u32, String> {
-            Ok(f.get(PLAYER, &format!("inv[{item}]"))
+            Ok(f.get(body, &format!("inv[{item}]"))
                 .unwrap_or(&Empty)
                 .number()? as u32)
         };
         for i in 0..count {
             let name = f
-                .get(PLAYER, &format!("weaponSlot[{i}]"))
+                .get(body, &format!("weaponSlot[{i}]"))
                 .ok_or("missing spawn slot")?
                 .text()?;
             let weapon =

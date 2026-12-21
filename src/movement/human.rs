@@ -11,7 +11,9 @@ pub struct HumanMatch {
     other: Combat,
     bodies: [Body; 2],
     yaw: [f32; 2],
+    pitch: [f32; 2],
     jump: [bool; 2],
+    observer: [ObserverInput; 2],
 }
 
 impl HumanMatch {
@@ -61,30 +63,70 @@ impl HumanMatch {
             side.opponent(),
         );
         live.tick(c, &scene.world, scene.pos, scene.velocity, false, 0)?;
+        live.equip_peer(&mut other)?;
+        other.range.join_human(
+            "Local".into(),
+            c.settings.damage.profiles[c.player_profile],
+            scene.pos,
+            first,
+            side as u8,
+        );
         Ok(Self {
             scene,
             other,
             bodies,
             yaw: [first, second],
+            pitch: [0.; 2],
             jump: [false; 2],
+            observer: Default::default(),
         })
+    }
+    /// Control actions are delivered separately from the periodic moves.
+    pub fn weapon_key(&mut self, player: usize, key: u32) -> Result<(), String> {
+        let c = match player {
+            0 => &mut self.scene.combat,
+            1 => &mut self.other,
+            _ => return Err("unknown player".into()),
+        };
+        if let Some(weapon) =
+            self.scene
+                .ctf
+                .as_mut()
+                .unwrap()
+                .player_weapon_input(c, key, player == 1)?
+        {
+            c.select(weapon);
+        }
+        Ok(())
+    }
+    pub fn weapons(&self) -> [crate::combat::Weapon; 2] {
+        [self.scene.combat.status.weapon, self.other.status.weapon]
     }
     pub fn positions(&self) -> [[f32; 3]; 2] {
         self.bodies.each_ref().map(|b| [b.pos.0, b.pos.1, b.pos.2])
     }
     pub fn captures(&self) -> [u32; 2] {
-        self.scene.ctf.as_ref().unwrap().human_caps()
+        self.scene.ctf.as_ref().unwrap().human_stat("flagCaps")
+    }
+    pub fn kills(&self) -> [u32; 2] {
+        self.scene.ctf.as_ref().unwrap().human_stat("kills")
+    }
+    pub fn health(&self) -> [f32; 2] {
+        [self.scene.combat.status.health, self.other.status.health]
     }
     /// Advance one input interval with four existing solver substeps.
     pub fn advance(&mut self, moves: [Move; 2]) -> Result<(), String> {
-        let inputs = std::array::from_fn::<_, 2, _>(|i| {
+        let mut inputs = std::array::from_fn::<_, 2, _>(|i| {
             let s = moves[i].expand();
             self.yaw[i] += s.rotation[0];
+            let limit = std::f32::consts::FRAC_PI_2;
+            self.pitch[i] = (self.pitch[i] - s.rotation[1]).clamp(-limit, limit);
             let jump = s.triggers[2];
-            self.bodies[i].pending_jump = jump && !self.jump[i];
-            self.jump[i] = jump;
+
             Input {
                 yaw: self.yaw[i],
+                pitch: self.pitch[i],
+                fire: s.triggers[0],
                 forward: s.axes[1],
                 right: s.axes[0],
                 jump,
@@ -95,21 +137,98 @@ impl HumanMatch {
         let scene = &mut self.scene;
         let live = scene.ctf.as_mut().unwrap();
         let ms = (DT * 1000.).round() as u32;
+        for (i, c) in [&mut scene.combat, &mut self.other].into_iter().enumerate() {
+            self.observer[i].update(c, &mut inputs[i]);
+            self.bodies[i].pending_jump = inputs[i].jump && !self.jump[i];
+            self.jump[i] = inputs[i].jump;
+        }
         for _ in 0..MOVE_MS / ms {
+            let mut spawned = [false; 2];
             for (i, c) in [&mut scene.combat, &mut self.other].into_iter().enumerate() {
-                self.bodies[i].step(
+                if c.status.health > 0. || !c.advance_death(ms) {
+                    continue;
+                }
+                let (pos, yaw) = live.respawn(c)?;
+                let mut fresh = Combat::new_life(c.water, c.settings.clone(), true);
+                fresh.take_mission_vehicles(c);
+                fresh.retain_flight(c);
+                fresh.range = std::mem::take(&mut c.range);
+                fresh.fixtures = std::mem::take(&mut c.fixtures);
+                fresh.generators = c.generators;
+                *c = fresh;
+                if i == 0 {
+                    live.equip_local(c)?;
+                }
+                self.yaw[i] = yaw;
+                self.pitch[i] = 0.;
+                inputs[i] = Input {
+                    yaw,
+                    ..Default::default()
+                };
+                self.bodies[i] = Body {
+                    pos: pos - UP * 0.001,
+                    ..Default::default()
+                };
+                let b = &mut self.bodies[i];
+                b.support = scene.world.resolve(&mut b.pos, &mut b.velocity);
+                spawned[i] = true;
+            }
+            let first = &mut scene.combat;
+            let second = &mut self.other;
+            let sync = |a: &mut Combat, b: &Combat, i: usize, bodies: &[Body; 2]| {
+                let body = &bodies[i];
+                a.range
+                    .human_pose(body.pos, body.velocity, self.yaw[i], body.jetting, b)
+            };
+            sync(first, second, 1, &self.bodies);
+            sync(second, first, 0, &self.bodies);
+            if spawned[1] {
+                let local = &self.bodies[0];
+                live.tick(first, &scene.world, local.pos, local.velocity, false, 0)?;
+                live.equip_peer(second)?;
+            }
+            for (i, c) in [&mut *first, &mut *second].into_iter().enumerate() {
+                let input = inputs[i];
+                let body = &mut self.bodies[i];
+                let (sin, cos) = input.yaw.sin_cos();
+                let (up, flat) = input.pitch.sin_cos();
+                let aim = V(sin * flat, cos * flat, up);
+                c.input(input.fire && c.status.health > 0.);
+                c.tick(
+                    DT,
                     &scene.world,
-                    c,
-                    inputs[i],
-                    (scene.liquid_density, scene.viscosity),
-                    &mut GroundAudio::default(),
+                    body.pos + UP * c.eye_height(),
+                    &mut body.velocity,
+                    aim,
                 );
             }
-            let peer = &self.bodies[1];
-            scene
-                .combat
-                .range
-                .human_pose(peer.pos, peer.velocity, self.yaw[1], peer.jetting);
+            // Both advances see the same starting poses. Apply incoming damage
+            // through the victim's own callbacks, preserving simultaneous shots.
+            let deliver = |shooter: &mut Combat, victim: &mut Combat, body: &mut Body| {
+                for mut hit in shooter.range.incoming.drain(..) {
+                    hit.owner = crate::combat::Hit::other_perspective(hit.owner);
+                    victim.armour_hit(hit, None);
+                }
+                let impulse = std::mem::take(&mut shooter.range.impulse);
+                body.velocity = body.velocity + impulse * (1. / victim.settings.tuning.armour.mass);
+            };
+            deliver(first, second, &mut self.bodies[1]);
+            deliver(second, first, &mut self.bodies[0]);
+            for (i, c) in [&mut *first, &mut *second].into_iter().enumerate() {
+                if c.callback_error {
+                    return Err(format!("human {} combat callback failed", i + 1));
+                }
+                if c.status.health > 0. {
+                    self.bodies[i].step(
+                        &scene.world,
+                        c,
+                        inputs[i],
+                        (scene.liquid_density, scene.viscosity),
+                        &mut GroundAudio::default(),
+                    );
+                }
+            }
+            sync(first, second, 1, &self.bodies);
             let local = &self.bodies[0];
             live.tick(
                 &scene.combat,
@@ -202,6 +321,63 @@ fn shared_human_match() {
             game.scene.toggle_score().unwrap();
             assert!(game.scene.score_pixels().is_some());
             game.scene.ctf.as_mut().unwrap().check_human("Visitor");
+            let shooter = ((side as usize) - 1) ^ usize::from(map == "archipelago");
+            let victim = 1 - shooter;
+            let [x, y, z] = homes[0];
+            for (i, body) in game.bodies.iter_mut().enumerate() {
+                *body = Body {
+                    pos: V(x, y + 10. * i as f32, z + 400.),
+                    ..Default::default()
+                };
+            }
+            game.yaw = [0., std::f32::consts::PI];
+            let mut fire = [idle; 2];
+            fire[shooter] = Sample {
+                triggers: [true, false, false, false, false, false],
+                ..Default::default()
+            }
+            .quantize()
+            .unwrap();
+            for _ in 0..300 {
+                game.advance(fire).unwrap();
+                if game.health()[victim] <= 0. {
+                    break;
+                }
+            }
+            assert_eq!(game.health()[victim], 0., "{map} {side:?}");
+            assert_eq!(game.kills()[shooter], 1, "{map} {side:?}");
+            let dead = game.positions()[victim];
+            let mut respawn = [idle; 2];
+            respawn[victim] = fire[shooter];
+            game.advance(respawn).unwrap();
+            assert_eq!(game.health()[victim], 0.);
+            for _ in 0..150 {
+                game.advance([idle; 2]).unwrap();
+                if game.scene.combat.status.respawn <= 0. && game.other.status.respawn <= 0. {
+                    break;
+                }
+            }
+            let before = game.positions()[shooter];
+            game.advance(respawn).unwrap();
+            assert!(game.health()[victim] > 0., "{map} {side:?}");
+            assert_ne!(game.positions()[victim], dead);
+            assert!((game.positions()[shooter][2] - before[2]).abs() < 5.);
+            assert_eq!(game.kills()[shooter], 1);
+            assert_eq!(game.captures(), [1, 1]);
+            assert_eq!(
+                game.scene.combat.status.weapon,
+                crate::combat::Weapon::Blaster
+            );
+            assert_eq!(game.other.status.weapon, crate::combat::Weapon::Blaster);
+            game.weapon_key(0, 2).unwrap();
+            game.weapon_key(1, 3).unwrap();
+            for _ in 0..18 {
+                game.advance([idle; 2]).unwrap();
+            }
+            assert_eq!(
+                game.weapons(),
+                [crate::combat::Weapon::Disc, crate::combat::Weapon::Chain]
+            );
         }
     }
 }

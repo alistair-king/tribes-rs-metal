@@ -283,6 +283,37 @@ impl Body {
     }
 }
 
+#[derive(Default)]
+struct ObserverInput {
+    buttons: u8,
+    consumed_buttons: u8,
+}
+impl ObserverInput {
+    // Torque camera trigger indices for fire, jump and jet. Capture transitions
+    // at input rate so a tap between simulation ticks reaches the observer.
+    fn update(&mut self, combat: &mut crate::combat::Combat, input: &mut Input) {
+        let buttons =
+            u8::from(input.fire) | (u8::from(input.jump) << 2) | (u8::from(input.jet) << 3);
+        let changed = self.buttons ^ buttons;
+        self.buttons = buttons;
+        if combat.status.health <= 0. {
+            for index in [0, 2, 3] {
+                let bit = 1 << index;
+                if changed & bit != 0 {
+                    if let Err(e) = combat.observer_trigger(index, buttons & bit != 0) {
+                        eprintln!("observer trigger: {e}")
+                    }
+                }
+            }
+            self.consumed_buttons = buttons;
+        }
+        self.consumed_buttons &= buttons;
+        input.fire &= self.consumed_buttons & 1 == 0;
+        input.jump &= self.consumed_buttons & 4 == 0;
+        input.jet &= self.consumed_buttons & 8 == 0;
+    }
+}
+
 pub struct Simulation {
     ctf: Option<crate::script::ctf::Live>,
     spawn_armour: crate::settings::Armour,
@@ -305,8 +336,7 @@ pub struct Simulation {
     picked_up_pack: bool,
     pickup_notice: crate::settings::equipment::Notice,
     repair: RepairTool,
-    observer_buttons: u8,
-    consumed_buttons: u8,
+    observer: ObserverInput,
     wait_for_release: bool,
     launcher: Option<crate::shape::launcher::Tracks>,
     sensor_clips: Option<[crate::shape::sensor::Clip; 6]>,
@@ -596,8 +626,7 @@ impl Simulation {
             picked_up_pack: false,
             pickup_notice: Default::default(),
             repair: Default::default(),
-            observer_buttons: 0,
-            consumed_buttons: 0,
+            observer: Default::default(),
             wait_for_release: false,
             spawn_armour: settings.tuning.armour,
             direct_ctf: false,
@@ -1568,8 +1597,8 @@ impl Simulation {
         if !continuing {
             range.reset();
         }
-        self.observer_buttons = 0;
-        self.consumed_buttons = 0;
+        self.observer.buttons = 0;
+        self.observer.consumed_buttons = 0;
         self.wait_for_release = false;
         let active_client = self.combat.active_client.take();
         let queued_client = self.combat.queued_client.take();
@@ -1582,6 +1611,9 @@ impl Simulation {
         }
         let mut fresh =
             crate::combat::Combat::new_life(self.combat.water, settings, self.direct_ctf);
+        if continuing {
+            fresh.retain_flight(&mut self.combat);
+        }
         fresh.take_mission_vehicles(&mut self.combat);
         fresh.fixtures = std::mem::take(&mut self.combat.fixtures);
         self.combat = fresh;
@@ -1625,29 +1657,6 @@ impl Simulation {
         self.exhausted = false;
         equipment
     }
-    // Torque camera trigger indices for fire, jump and jet. Capture transitions
-    // at input rate so a tap between simulation ticks reaches the observer.
-    fn observer_input(&mut self, input: &mut Input) {
-        let buttons =
-            u8::from(input.fire) | (u8::from(input.jump) << 2) | (u8::from(input.jet) << 3);
-        let changed = self.observer_buttons ^ buttons;
-        self.observer_buttons = buttons;
-        if self.combat.status.health <= 0. {
-            for index in [0, 2, 3] {
-                let bit = 1 << index;
-                if changed & bit != 0 {
-                    if let Err(e) = self.combat.observer_trigger(index, buttons & bit != 0) {
-                        eprintln!("observer trigger: {e}")
-                    }
-                }
-            }
-            self.consumed_buttons = buttons;
-        }
-        self.consumed_buttons &= buttons;
-        input.fire &= self.consumed_buttons & 1 == 0;
-        input.jump &= self.consumed_buttons & 4 == 0;
-        input.jet &= self.consumed_buttons & 8 == 0;
-    }
     pub fn advance(&mut self, seconds: f64, mut input: Input) -> State {
         if self.combat.remote.index.is_some() {
             input = Input {
@@ -1659,7 +1668,7 @@ impl Simulation {
         if self.pilot_view().is_some() {
             input.select = None;
         }
-        self.observer_input(&mut input);
+        self.observer.update(&mut self.combat, &mut input);
         self.picked_up_pack = false;
         self.stations.activated = false;
         self.ground_audio.landing = 0;
@@ -2033,7 +2042,7 @@ impl Simulation {
                 let deployed = self.combat.deployed_network;
                 let sensors = std::mem::take(&mut self.combat.sensors);
                 let placed = std::mem::take(&mut self.stations.placed);
-                let held = self.observer_buttons;
+                let held = self.observer.buttons;
                 // P and manual reset still support practice placement. Death uses
                 // the active game mode's team spawn without resetting the match.
                 if let Some(live) = &mut self.ctf {
@@ -2046,8 +2055,8 @@ impl Simulation {
                     }
                 }
                 self.restart(self.direct_ctf);
-                self.observer_buttons = held;
-                self.consumed_buttons = held;
+                self.observer.buttons = held;
+                self.observer.consumed_buttons = held;
                 self.stations.placed = placed;
                 self.combat.sensors = sensors;
                 self.combat.deployed_network = deployed;
