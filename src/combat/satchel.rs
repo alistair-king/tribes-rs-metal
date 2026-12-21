@@ -776,6 +776,7 @@ pub(crate) fn check_liquids(settings: &crate::settings::Settings, edited: bool) 
             height: 10.,
             z: 0.4,
             bottom: Some(-1.),
+            ..Default::default()
         };
         let mut c = Combat::new(water, settings.clone());
         c.queued_loadout = c

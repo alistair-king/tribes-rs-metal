@@ -2,11 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Eleven CTF missions follow runner flight in 9f36c6d. Next is water coverage on Sanctuary. The latest build passed 216 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Sanctuary water coverage follows the eleven-map expansion in 0156acb. Next is AI station access. The latest build passed 217 portable and 121 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
-- Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan Katabatic, RiverDance, Minotaur, Tombstone, DustToDust, BeggarsRun and Sanctuary.
+- Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan, Katabatic, RiverDance, Minotaur, Tombstone, DustToDust, BeggarsRun and Sanctuary.
 - Live — `cargo run --release -- view dangerouscrossing` or use katabatic, archipelago, titan, raindance, riverdance, minotaur, tombstone, dusttodust, beggarsrun or sanctuary. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.
 - Completed — CTF team spawn selection uses the original mission spheres and terrain .spn records on death. P still places the player manually. Indoor facing and vehicle occupancy are approximate.
 - Completed — the CTF objective HUD displays live team scores and flag status from original client callbacks, PlayGui controls and font assets.
@@ -29,7 +29,8 @@ Capture the Flag is the current priority. Eleven CTF missions follow runner flig
 - Completed — scripted match time limits, countdown messages and the original PlayGui clock control.
 - Completed — CTF runner jumps, jet poses, falls, landings and animated nozzle exhaust.
 - Completed — six more CTF missions with authored navigation graphs.
-- Next — Sanctuary water volumes and AI station access for equipment-dependent runners.
+- Completed — Sanctuary’s ten water volumes, including terrain and rain GPU checks.
+- Next — AI station access for equipment-dependent runners.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue
@@ -84,7 +85,7 @@ Capture the Flag is the current priority. Eleven CTF missions follow runner flig
 - Completed — mission mesh contacts, TR2 goal validation, scoring and reset callbacks. Scoring tests seed the jackpot.
 - Completed — indexed ScriptObject constructor fields, bonus table execution and scripted category registration.
 - Completed — script-driven catch bonuses, jackpot changes, history reset binding and timed client sound requests.
-- Deferred — present TR2 bonus audio and preserve scores across respawn. Multiple liquid blocks remain open.
+- Deferred — present TR2 bonus audio and preserve scores across respawn. Mixed liquid types and distinct textures in one mission remain open.
 - TorqueScript — audit native gameplay decisions, missing callbacks, package activation, scheduling and inventory. Open weapon work includes TR2 match integration, team damage and role transitions.
 - Interface — expand the original GUI loader beyond the selected PlayGui elements. Replace temporary menus and controls with supplied GUI definitions, scripts and assets. Verify layout, input, audio and presentation on Apple Silicon.
 - World and gameplay — track movement and collision evidence, missing maps and effects, vehicles, mounted weapons, turrets, game modes, team systems and bots. Preserve tested movement and firing feel.

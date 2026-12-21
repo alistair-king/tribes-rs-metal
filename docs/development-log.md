@@ -1914,3 +1914,11 @@ Added RiverDance, Minotaur, Tombstone, DustToDust, BeggarsRun and Sanctuary. Eac
 BeggarsRun uses 1.2 horizontal scale for both flag stands. Transform animated deltas in local space and reject rotations that would require shear. Its FlagGrab objective requires an energy pack. The AI test now proves both refusal without one and assignment with one via inventory fields. Practice clients still need station acquisition. Sanctuary has ten separate pools and only the first is active at this checkpoint.
 
 Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed. The new maps have headless coverage. Desktop verification remains open.
+
+### Sanctuary water volumes
+
+The environment carries up to ten pools sharing the primary liquid type, surface texture, density and viscosity. CPU volume queries test each horizontal footprint, box coverage uses its floor and a projectile segment picks the first intersected surface. Rendering culls pools separately. Keep one half-resolution reflection at the nearest visible level and use the sky texture elsewhere. Additional liquid types and textures remain open for mixed missions. Player depth still assumes solid terrain beneath a pool. Camera behaviour and reflection transitions need visual verification.
+
+The portable regression sweeps two different elevations in both directions. The installer test checks all ten Sanctuary surfaces, item coverage and immersion. The offscreen Metal rain test initially caught an upper-edge inclusion error. Restored half-open rain bounds and verified both edges and the secondary elevation. Terrain and rain probes passed on the Mac GPU.
+
+Formatting, strict Clippy, native syntax, 217 portable tests, 121 installer tests, release build and diff checks passed.

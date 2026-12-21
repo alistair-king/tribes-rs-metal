@@ -4,7 +4,20 @@
 
 typedef struct {
     simd_float4 fog, direction, sun, ambient, cloudHeight, cloudSpeed, wind, water, extent, tile, oceanFog;
+    simd_float4 pools[9][3];
 } Environment;
+_Static_assert(sizeof(Environment)==608, "Environment ABI");
+
+static BOOL submergedPoint(const Environment *env, const float *point) {
+    for (int i=0;i<10;i++) {
+        simd_float4 water=i ? env->pools[i-1][0] : env->water;
+        simd_float4 extent=i ? env->pools[i-1][1] : env->extent;
+        if (!extent.x) break;
+        if (point[2]<water.z && point[0]>=water.x && point[0]<=water.x+extent.x &&
+            point[1]>=water.y && point[1]<=water.y+extent.y) return YES;
+    }
+    return NO;
+}
 
 typedef struct {
     simd_float4 originSpacing, eyeAspect, right, up, forward;
@@ -1279,12 +1292,12 @@ typedef struct {
 }
 
 // Reject the river only when its entire rectangle lies outside a view plane.
-- (BOOL)waterInView {
+- (BOOL)waterInView:(simd_float4)water extent:(simd_float4)extent {
     unsigned outside = 31;
     for (int i = 0; i < 4; ++i) {
-        simd_float3 p = frame.environment.water.xyz;
-        if (i & 1) p.x += frame.environment.extent.x;
-        if (i & 2) p.y += frame.environment.extent.y;
+        simd_float3 p = water.xyz;
+        if (i & 1) p.x += extent.x;
+        if (i & 2) p.y += extent.y;
         simd_float3 d = p - frame.eyeAspect.xyz;
         float z = simd_dot(d,frame.forward.xyz);
         float x = simd_dot(d,frame.right.xyz)*frame.forward.w/frame.eyeAspect.w;
@@ -1295,7 +1308,7 @@ typedef struct {
 }
 
 // Render the mirrored camera at half resolution. Allocate only on size changes.
-- (BOOL)drawReflection:(id<MTLCommandBuffer>)cmd {
+- (BOOL)drawReflection:(id<MTLCommandBuffer>)cmd height:(float)surfaceZ {
     NSUInteger width = MAX(1, (NSUInteger)self.drawableSize.width/2);
     NSUInteger height = MAX(1, (NSUInteger)self.drawableSize.height/2);
     id<MTLTexture> old = mirrorPass.colorAttachments[0].texture;
@@ -1319,7 +1332,8 @@ typedef struct {
         mirrorPass.depthAttachment.storeAction = MTLStoreActionDontCare;
     }
     Frame mirrored = frame;
-    mirrored.eyeAspect.z = 2*frame.environment.water.z - frame.eyeAspect.z;
+    mirrored.environment.water.z=surfaceZ;
+    mirrored.eyeAspect.z = 2*surfaceZ - frame.eyeAspect.z;
     mirrored.up.z *= -1;
     mirrored.forward.z *= -1;
     mirrored.options.z = 1;
@@ -1351,11 +1365,10 @@ typedef struct {
         // Both grenade explosions consist entirely of particle emitters.
         if (i>=32 && shot[7]==2) continue;
         BOOL wetImpact=i>=32 && shot[7]==3 && shot[3]<0 && shot[5]>0;
-        simd_float4 water=frame.environment.water;
+
         // Mortar impacts use the script depth tolerance. Other effects use the surface.
-        BOOL submerged=(i<32 || shot[7]!=3) && waterPipeline && shot[2]<water.z &&
-            shot[0]>=water.x && shot[0]<=water.x+frame.environment.extent.x &&
-            shot[1]>=water.y && shot[1]<=water.y+frame.environment.extent.y;
+        BOOL submerged=(i<32 || shot[7]!=3) && waterPipeline &&
+            submergedPoint(&frame.environment,shot);
         if ((wetImpact || submerged)!=underwater) continue;
         if (i<32 && shot[3]>0 && shot[7]==9) {
             unsigned phase=shot[3]<=missileRelease;
@@ -1597,7 +1610,22 @@ typedef struct {
     MTLRenderPassDescriptor *pass = self.currentRenderPassDescriptor;
     if (!pass) return;
     id<MTLCommandBuffer> cmd = [queue commandBuffer];
-    BOOL reflectWater = waterPipeline && [self waterInView] && [self drawReflection:cmd];
+    // Keep one half-resolution reflection pass. Other visible planes
+    // use the mission environment map unless they share this elevation.
+    unsigned visible=0;
+    float nearest=INFINITY, mirrorHeight=0;
+    for (unsigned i=0;waterPipeline && i<10;i++) {
+        simd_float4 water=i ? frame.environment.pools[i-1][0] : frame.environment.water;
+        simd_float4 extent=i ? frame.environment.pools[i-1][1] : frame.environment.extent;
+        if (!extent.x) break;
+        if (![self waterInView:water extent:extent]) continue;
+        visible |= 1u<<i;
+        simd_float3 point=water.xyz;
+        point.xy=simd_clamp(frame.eyeAspect.xy,water.xy,water.xy+extent.xy);
+        float distance=simd_distance_squared(point,frame.eyeAspect.xyz);
+        if (distance<nearest) { nearest=distance; mirrorHeight=water.z; }
+    }
+    BOOL reflectWater=visible && [self drawReflection:cmd height:mirrorHeight];
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
     [self drawScene:enc camera:frame];
     // Blend the river over submerged effects before it writes depth.
@@ -1608,7 +1636,21 @@ typedef struct {
         // Armour draws can replace the sky array at slot 1.
         [enc setFragmentTexture:skyTiles atIndex:1];
         [enc setFragmentTexture:mirrorPass.colorAttachments[0].texture atIndex:2];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+        for (unsigned i=0;i<10;i++) {
+            if (!(visible & (1u<<i))) continue;
+            Frame surface=frame;
+            if (i) {
+                surface.environment.water=frame.environment.pools[i-1][0];
+                surface.environment.extent=frame.environment.pools[i-1][1];
+            }
+            unsigned useMirror=surface.environment.water.z==mirrorHeight;
+            [enc setVertexBytes:&surface length:sizeof(surface) atIndex:1];
+            [enc setFragmentBytes:&surface length:sizeof(surface) atIndex:1];
+            [enc setFragmentBytes:&useMirror length:sizeof(useMirror) atIndex:2];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+        }
+        [enc setVertexBytes:&frame length:sizeof(frame) atIndex:1];
+        [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     }
     if (rainCount) {
         [enc setDepthStencilState:effectDepth];

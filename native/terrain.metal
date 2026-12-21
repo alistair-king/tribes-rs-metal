@@ -8,6 +8,7 @@ struct Frame {
     float4 up;
     float4 forward; // xyz direction, w vertical projection scale
     float4 fog, direction, sun, ambient, cloudHeight, cloudSpeed, wind, water, extent, tile, oceanFog;
+    float4 pools[9][3];
     float4 options; // elapsed seconds, overview, reflection pass, equipped weapon
 };
 
@@ -259,9 +260,19 @@ fragment float4 buildingFragment(BuildingVertex v [[stage_in]],
     return float4(haze(oceanHaze(color, v.delta, f), length(v.delta), f), 1);
 }
 
+float waterHeight(float2 xy, constant Frame &f) {
+    float surface = -INFINITY;
+    if (f.extent.x>0 && all(xy>=f.water.xy) && all(xy<f.water.xy+f.extent.xy))
+        surface=f.water.z;
+    for (uint i=0; i<9 && f.pools[i][1].x>0; i++) {
+        float3 pool=f.pools[i][0].xyz;
+        if (all(xy>=pool.xy) && all(xy<pool.xy+f.pools[i][1].xy))
+            surface=max(surface,pool.z);
+    }
+    return surface;
+}
 bool inWater(float3 world, constant Frame &f) {
-    return f.water.w>0 && world.z<f.water.z &&
-        all(world.xy>=f.water.xy) && all(world.xy<=f.water.xy+f.extent.xy);
+    return f.water.w>0 && world.z<waterHeight(world.xy,f);
 }
 
 vertex BuildingVertex casingVertex(uint id [[vertex_id]], uint instance [[instance_id]],
@@ -344,7 +355,7 @@ vertex WaterVertex waterVertex(uint id [[vertex_id]], constant Frame &f [[buffer
 
 fragment float4 waterFragment(WaterVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
                               texture2d_array<float> sky [[texture(1)]],
-                              texture2d<float> reflected [[texture(2)]]) {
+                              texture2d<float> reflected [[texture(2)]], constant uint &useMirror [[buffer(2)]]) {
     constexpr sampler tiled(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler edge(coord::normalized,address::clamp_to_edge,filter::linear);
     float2 uv = (v.delta.xy+f.eyeAspect.xy-f.water.xy)/f.tile.xy;
@@ -358,7 +369,7 @@ fragment float4 waterFragment(WaterVertex v [[stage_in]], constant Frame &f [[bu
     float3 env = sky.sample(tiled,0.5 + ray.xy*0.45 + offset,6u).rgb;
     float fresnel = pow(saturate(1.0-abs(ray.z)),5.0);
     float amount = saturate(f.extent.z + 0.65*fresnel);
-    float3 surface = mix((base+ripple)*0.5,mix(mirror,env,0.15),amount);
+    float3 surface = mix((base+ripple)*0.5,useMirror ? mix(mirror,env,0.15) : env,amount);
     return float4(oceanHaze(haze(surface,length(v.delta),f),v.delta,f),mix(f.water.w,1.0,fresnel));
 }
 
@@ -994,7 +1005,7 @@ vertex SmokeVertex smokeVertex(uint id [[vertex_id]], uint instance [[instance_i
     color.a*=smoothstep(1.5*fadeScale,5.0*fadeScale,clip.w);
     color.rgb=haze(pow(color.rgb,float3(2.2)),length(d),f);
     // Feather player mist where the camera-facing quad intersects the water.
-    float height=puff.z+offset.y*f.up.z-f.water.z;
+    float height=puff.z+offset.y*f.up.z-waterHeight(puff.xy,f);
     float surfaceFade=fadeScale<1.0 ? height/max(0.01,0.2*puff.w) : 1.0;
     return {surfaceFade,clip,0.5+p*float2(0.5,-0.5),color};
 }
@@ -1080,8 +1091,7 @@ vertex WaveVertex waveVertex(uint id [[vertex_id]], uint instance [[instance_id]
     float4 impact=impacts[instance];
     float2 center=(impact.xy-f.originSpacing.xy)/f.originSpacing.w;
     float ground=f.originSpacing.z+waveGround(h,center);
-    float2 river=impact.xy-f.water.xy;
-    bool submerged=all(river>=0.0) && all(river<f.extent.xy) && impact.z<f.water.z;
+    bool submerged=impact.z<waterHeight(impact.xy,f);
     // Only the underwater wave can originate below the river surface.
     center=fract(center/256.0)*256.0;
     if (submerged!=(w.underwater!=0) ||
@@ -1171,8 +1181,8 @@ RainSurface rainSurface(float2 xy, constant Frame &f, device const float *roofs,
     float land=holes[cell.y*256+cell.x] ? -INFINITY : waveGround(heights,grid)+f.originSpacing.z;
     int2 roof=int2(floor(xy+1024.0));
     if (all(roof>=0) && all(roof<2048)) land=max(land,roofs[roof.y*2048+roof.x]);
-    float2 river=xy-f.water.xy;
-    if (all(river>=0.0) && all(river<f.extent.xy) && f.water.z>land) return {f.water.z,true};
+    float surface=waterHeight(xy,f);
+    if (surface>land) return {surface,true};
     return {land,false};
 }
 
@@ -1254,7 +1264,7 @@ vertex RainHit rainHitVertex(uint id [[vertex_id]], uint index [[instance_id]],
         offset=params[1].x*(p.x*f.right.xyz+float3(0,0,(p.y+1.0)*0.43));
     }
     float opacity=fade*params[0].a*(1.0-t);
-    float2 river=center.xy+offset.xy+f.eyeAspect.xy-f.water.xy;
+    float2 river=center.xy+offset.xy+f.eyeAspect.xy;
     return {projectWorld(center+offset,f),p,float4(params[0].rgb,opacity),t,uint(hit.water),river};
 }
 
@@ -1264,7 +1274,7 @@ fragment float4 rainHitFragment(RainHit v [[stage_in]], constant Frame &f [[buff
     if (v.water) {
         float r=length(v.uv);
         float width=max(0.055,fwidth(r));
-        if (any(v.river<0.0) || any(v.river>=f.extent.xy)) discard_fragment();
+        if (!isfinite(waterHeight(v.river,f))) discard_fragment();
         // Pair a bright crest with a darker trough. The secondary crest
         // follows after the initial impact and fades into the river.
         float crest=1.0-smoothstep(0.0,width,abs(r-0.84));

@@ -263,6 +263,7 @@ fn volume(kind: LiquidType) -> super::Water {
         bottom: Some(-1.),
         z: 1.,
         kind,
+        ..Default::default()
     }
 }
 

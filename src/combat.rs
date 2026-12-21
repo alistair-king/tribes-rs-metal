@@ -51,6 +51,7 @@ pub const WET_IMPACT: u32 = 64;
 pub(crate) struct Water {
     pub kind: crate::LiquidType,
     pub bottom: Option<f32>,
+    pools: [[f32; 6]; 9],
     x: f32,
     y: f32,
     z: f32,
@@ -66,16 +67,41 @@ impl Water {
             z,
             width: env.extent[0],
             height: env.extent[1],
+            pools: env
+                .pools
+                .map(|[p, e, b]| [p[0], p[1], p[2], e[0], e[1], b[0]]),
             ..Default::default()
         }
     }
+    fn volumes(&self) -> impl Iterator<Item = [f32; 6]> + '_ {
+        std::iter::once([
+            self.x,
+            self.y,
+            self.z,
+            self.width,
+            self.height,
+            self.bottom.unwrap_or(f32::NEG_INFINITY),
+        ])
+        .chain(self.pools.iter().copied())
+        .take_while(|v| v[3] > 0.)
+    }
+    fn column(&self, p: V) -> Option<(f32, f32)> {
+        self.volumes()
+            .filter_map(|[x, y, z, w, h, base]| {
+                ((x..=x + w).contains(&p.0) && (y..=y + h).contains(&p.1)).then_some((z, base))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+    }
     // Approximate coverage by vertical overlap at the item's box centre.
-    fn coverage(self, center: V, half_height: f32) -> f32 {
-        if !self.covers(center) || half_height <= 0. {
+    fn coverage(&self, center: V, half_height: f32) -> f32 {
+        let Some((surface, bottom)) = self.column(center) else {
+            return 0.;
+        };
+        if half_height <= 0. {
             return 0.;
         }
-        let lo = (center.2 - half_height).max(self.bottom.unwrap_or(f32::NEG_INFINITY));
-        let hi = (center.2 + half_height).min(self.z);
+        let lo = (center.2 - half_height).max(bottom);
+        let hi = (center.2 + half_height).min(surface);
         ((hi - lo) / (2. * half_height)).clamp(0., 1.)
     }
     pub(crate) fn item_coverage(self, position: V, yaw: f32, (offset, half): (V, V)) -> f32 {
@@ -91,28 +117,31 @@ impl Water {
             );
         self.coverage(center, half.2)
     }
-    fn covers(self, p: V) -> bool {
-        self.width > 0.
-            && (self.x..=self.x + self.width).contains(&p.0)
-            && (self.y..=self.y + self.height).contains(&p.1)
+    fn on_surface(&self, p: V) -> bool {
+        self.column(p).is_some_and(|(z, _)| z == p.2)
     }
-    pub(crate) fn depth(self, p: V) -> f32 {
-        if self.submerged(p) {
-            self.z - p.2
-        } else {
-            0.
-        }
+    pub(crate) fn depth(&self, p: V) -> f32 {
+        self.column(p).map_or(0., |(z, _)| (z - p.2).max(0.))
     }
-    pub(crate) fn submerged(self, p: V) -> bool {
-        self.covers(p) && p.2 < self.z
+    pub(crate) fn submerged(&self, p: V) -> bool {
+        self.depth(p) > 0.
     }
-    pub(crate) fn crossing(self, p: V, delta: V) -> Option<V> {
-        if self.width <= 0. || delta.2.abs() < 1e-6 {
+    pub(crate) fn crossing(&self, p: V, delta: V) -> Option<V> {
+        if delta.2.abs() < 1e-6 {
             return None;
         }
-        let t = (self.z - p.2) / delta.2;
-        let q = p + delta * t;
-        ((0.0..=1.).contains(&t) && self.covers(q)).then_some(q)
+        self.volumes()
+            .filter_map(|[x, y, z, w, h, _]| {
+                let t = (z - p.2) / delta.2;
+                let mut q = p + delta * t;
+                q.2 = z;
+                ((0. ..=1.).contains(&t)
+                    && (x..=x + w).contains(&q.0)
+                    && (y..=y + h).contains(&q.1))
+                .then_some((t, q))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, q)| q)
     }
 }
 
@@ -1314,7 +1343,7 @@ impl Combat {
                     .eject(c, shot.origin, aim, velocity, owner.is_none());
             }
         }
-        let wet = self.water.covers(shot.origin) && shot.origin.2 < self.water.z;
+        let wet = self.water.submerged(shot.origin);
         self.tracers[slot] = TracerSegment::default();
         self.tracking.guidance[slot] = context.guidance;
         self.shots[slot] = Some(Shot {
@@ -1342,7 +1371,7 @@ impl Combat {
                 self.mortar_smoke.start(slot, t);
             }
         }
-        if wet || shot.origin.2 == self.water.z {
+        if wet || self.water.on_surface(shot.origin) {
             if let Some(entry) = self
                 .settings
                 .water_entry
@@ -1727,7 +1756,7 @@ impl Combat {
                 // Downward contact includes a disc skip. Ignore the departing tick
                 // when a previous sweep ended exactly on the surface.
                 if let (Some(q), Some(entries)) = (
-                    water.filter(|_| from.2 > self.water.z && delta.2 < 0.),
+                    water.filter(|q| from.2 > q.2 && delta.2 < 0.),
                     &self.settings.water_entry,
                 ) {
                     let index = d.weapon as usize;
@@ -1744,7 +1773,7 @@ impl Combat {
                     } else {
                         gun.dry / gun.wet
                     };
-                    if (d.position.2 - self.water.z) * delta.2 < 0. {
+                    if (d.position.2 - q.2) * delta.2 < 0. {
                         remaining -= (q - d.position).length() / d.velocity.length();
                         delta = (d.position + delta - q) * ratio;
                         d.velocity = d.velocity * ratio;
@@ -1870,8 +1899,8 @@ impl Combat {
                 // An endpoint on the plane belongs to the arriving segment only.
                 let mut start = from;
                 let mut remaining = dt;
-                if let Some(q) = water.filter(|_| from.2 != self.water.z) {
-                    let elapsed = dt * ((self.water.z - from.2) / delta.2).clamp(0., 1.);
+                if let Some(q) = water.filter(|q| from.2 != q.2) {
+                    let elapsed = dt * ((q.2 - from.2) / delta.2).clamp(0., 1.);
                     self.shell_segment(d.weapon, i, from, q, elapsed, incoming);
                     start = q;
                     remaining -= elapsed;
@@ -1895,8 +1924,7 @@ impl Combat {
                 self.tracking.flares.consume(index);
             }
             let deep = d.weapon == Weapon::Mortar
-                && self.water.covers(d.position)
-                && z < self.water.z - self.settings.tuning.mortar_depth;
+                && self.water.depth(d.position) > self.settings.tuning.mortar_depth;
             let wet_grenade = d.weapon == Weapon::Grenade && self.water.submerged(d.position);
             self.impact_sound(d.weapon, wet || wet_grenade || deep, d.position, eye);
             // Bullet emitters and marks have independent lifetimes. Keep the
@@ -3883,5 +3911,43 @@ mod target_tests {
                 assert!(c.shots[0].is_none());
             }
         }
+    }
+}
+
+#[test]
+fn distinct_water_surfaces() {
+    let mut env = crate::Environment {
+        water: [0., 0., 4., 1.],
+        extent: [5., 5., 0., 0.],
+        ..Default::default()
+    };
+    env.pools[0] = [[10., 0., 2., 1.], [5., 5., 0., 0.], [1., 0., 0., 0.]];
+    let w = Water::from_environment(env);
+    assert_eq!(w.depth(V(12., 2., 1.5)), 0.5);
+    assert_eq!(w.coverage(V(12., 2., 1.), 0.5), 0.5);
+    assert_eq!(w.coverage(V(12., 2., 0.), 0.5), 0.);
+    assert_eq!(w.depth(V(7., 2., 1.)), 0.);
+    let start = V(-4., 2., 5.);
+    let delta = V(24., 0., -4.);
+    assert_eq!(w.crossing(start, delta), Some(V(2., 2., 4.)));
+    assert_eq!(w.crossing(start + delta, delta * -1.), Some(V(14., 2., 2.)));
+    assert!(w.crossing(V(7., 2., 10.), V(0., 0., -15.)).is_none());
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn sanctuary_water_blocks() {
+    let inv = crate::Inventory::load(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let sky = inv.sky("sanctuary").unwrap();
+    let mut water = Water::from_environment(sky.settings);
+    water.bottom = sky.liquid_bottom;
+    assert_eq!(water.volumes().count(), 10);
+    for [x, y, z, w, h, bottom] in water.volumes() {
+        let p = V(x + 0.5 * w, y + 0.5 * h, z);
+        assert!(water.on_surface(p), "{p:?}");
+        assert_eq!(water.crossing(p + V(0., 0., 2.), V(0., 0., -4.)), Some(p));
+        assert_eq!(water.coverage(p, 0.5), 0.5);
+        assert_eq!(water.coverage(V(p.0, p.1, bottom - 1.), 0.5), 0.);
+        assert_eq!(water.depth(p - V(0., 0., 2.)), 2.);
     }
 }

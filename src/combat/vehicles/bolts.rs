@@ -14,15 +14,14 @@ pub(in crate::combat) struct Bolt {
 }
 
 fn travel(water: Water, p: V, dir: V, inherited: V, dt: f32, spec: Spec) -> V {
-    let wet = water.submerged(p)
-        || (p.2 == water.z && (dir.2 * spec.dry + inherited.2) < 0. && water.covers(p));
+    let wet = water.submerged(p) || (water.on_surface(p) && (dir.2 * spec.dry + inherited.2) < 0.);
     let (speed, next) = if wet {
         (spec.wet, spec.dry)
     } else {
         (spec.dry, spec.wet)
     };
     let delta = (dir * speed + inherited) * dt;
-    if let Some(q) = water.crossing(p, delta).filter(|_| p.2 != water.z) {
+    if let Some(q) = water.crossing(p, delta).filter(|q| p.2 != q.2) {
         let left = dt * (1. - (q.2 - p.2) / delta.2);
         return (q - p) + (dir * next + inherited) * left;
     }

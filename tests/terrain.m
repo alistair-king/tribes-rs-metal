@@ -39,7 +39,7 @@ int main(void) {
         id<MTLBuffer> weights=[device newBufferWithLength:65536*8 options:MTLResourceStorageModeShared];
         id<MTLBuffer> holes=[device newBufferWithLength:65536 options:MTLResourceStorageModeShared];
         // Look straight down at local cell (128,128), over two tiles west and one north.
-        float frame[17][4]={
+        float frame[44][4]={
             {-1024,-1024,0,8},{-4092,2052,32,1},{1,0,0,0.1},{0,1,0,0},
             {0,0,-1,1},{0,0,0,200},{0,0,-1,400},{0},{1,1,1,0}
         };

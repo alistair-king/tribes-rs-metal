@@ -17,7 +17,7 @@ int main(void) {
             " device const float *heights [[buffer(3)]], device const uchar *holes [[buffer(4)]],"
             " uint i [[thread_position_in_grid]]) {"
             " const float2 points[]={float2(1,1),float2(2,1),float2(12,1),"
-            " float2(16,1),float2(26,2),float2(30,6),float2(33,1),float2(1,8)};"
+            " float2(16,1),float2(26,2),float2(30,6),float2(33,1),float2(1,8),float2(45,1),float2(48,1)};"
             " RainSurface hit=rainSurface(points[i],f,roofs,heights,holes);"
             " out[i]=float2(hit.height,float(hit.water)); }";
         id<MTLLibrary> lib=[device newLibraryWithSource:[shader stringByAppendingString:probe]
@@ -26,7 +26,7 @@ int main(void) {
         id<MTLComputePipelineState> pipeline=[device newComputePipelineStateWithFunction:
             [lib newFunctionWithName:@"probe"] error:&error];
         if (!pipeline) { NSLog(@"%@",error); return 4; }
-        const float expected[]={5,12,8,14,6,12,-INFINITY,0};
+        const float expected[]={5,12,8,14,6,12,-INFINITY,0,21,0};
         const NSUInteger count=sizeof(expected)/sizeof(expected[0]);
         id<MTLBuffer> out=[device newBufferWithLength:count*2*sizeof(float) options:MTLResourceStorageModeShared];
         id<MTLBuffer> roofs=[device newBufferWithLength:2048*2048*sizeof(float) options:MTLResourceStorageModeShared];
@@ -39,10 +39,12 @@ int main(void) {
         h[2]=16;
         h[3]=4; h[4]=8; h[259]=8; h[260]=16;
         ((uint8_t *)holes.contents)[4]=1;
-        float frame[17][4]={0};
+        float frame[44][4]={0};
         frame[0][3]=8;
         frame[12][2]=5;
         frame[13][0]=16; frame[13][1]=8;
+        frame[16][0]=40; frame[16][2]=21;
+        frame[17][0]=8; frame[17][1]=8;
         id<MTLCommandQueue> queue=[device newCommandQueue];
         id<MTLCommandBuffer> cmd=[queue commandBuffer];
         id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
@@ -60,7 +62,7 @@ int main(void) {
         const float *result=out.contents;
         for (unsigned i=0;i<count;i++) {
             printf("sample %u height %g water %g\n",i,result[i*2],result[i*2+1]);
-            if (result[i*2]!=expected[i] || result[i*2+1]!=(i==0)) return 6;
+            if (result[i*2]!=expected[i] || result[i*2+1]!=(i==0 || i==8)) return 6;
         }
     }
 }

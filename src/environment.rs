@@ -19,9 +19,12 @@ pub struct Environment {
     pub extent: [f32; 4],    // width, length, reflection intensity, wave magnitude
     pub tile: [f32; 4],      // texture repeat XY, liquid density and viscosity
     pub ocean_fog: [f32; 4], // RGB and submerged visibility distance
+    // Additional volumes sharing the primary material. Each record carries
+    // water, extent and the vertical bounds. Zero width terminates the list.
+    pub pools: [[[f32; 4]; 3]; 9],
 }
 
-const _: () = assert!(std::mem::size_of::<Environment>() == 176);
+const _: () = assert!(std::mem::size_of::<Environment>() == 608);
 
 // Numeric callback argument documented by ItemData::onEnterLiquid in item.cs.
 // Keep the mission fields outside the Metal frame layout.
@@ -74,7 +77,8 @@ impl<'a> Block<'a> {
     fn optional(&self, key: &str) -> Option<&str> {
         self.0.lines().find_map(|line| {
             let (name, value) = line.split_once('=')?;
-            (name.trim() == key).then(|| value.trim().trim_end_matches(';').trim_matches('"'))
+            (name.trim().eq_ignore_ascii_case(key))
+                .then(|| value.trim().trim_end_matches(';').trim_matches('"'))
         })
     }
     fn field(&self, key: &str) -> io::Result<&str> {
@@ -209,6 +213,39 @@ impl Inventory {
                     let [r, g, b, _] = sky.vector("fogVolumeColor1")?;
                     settings.ocean_fog = [r, g, b, distance];
                 }
+            }
+            let mut extra = settings.pools.iter_mut();
+            for part in mission.split("new WaterBlock(").skip(2) {
+                let other = Block(
+                    part.split_once('}')
+                        .ok_or_else(|| invalid("incomplete water block"))?
+                        .0,
+                );
+                if !other.field("surfaceTexture")?.eq_ignore_ascii_case(surface)
+                    || LiquidType::parse(other.optional("liquidType").unwrap_or("Water"))?
+                        != liquid_type
+                    || other.number("density")? != density
+                    || other.number("viscosity")? != viscosity
+                {
+                    continue;
+                }
+                let [x, y, z] = other.vector("position")?;
+                let [w, h, depth] = other.vector("scale")?;
+                if w <= 0. || h <= 0. || depth <= 0. {
+                    return Err(invalid("invalid pool dimensions"));
+                }
+                *extra
+                    .next()
+                    .ok_or_else(|| invalid("too many water blocks"))? = [
+                    [x, y, z + depth, other.number("surfaceOpacity")?],
+                    [
+                        w,
+                        h,
+                        other.number("envMapIntensity")?,
+                        other.number("waveMagnitude")?,
+                    ],
+                    [z, 0., 0., 0.],
+                ];
             }
             paths.push(texture(surface));
         }
