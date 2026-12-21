@@ -2044,3 +2044,11 @@ The supplied base executable registers getDetectPeriod at 0x478651 with callback
 VectorLen registration at 0x55190e points to 0x550bc0. The callback clears three floats and scans with the three-float format at 0x78579c. Accept scalar and short numeric inputs with missing coordinates set to zero. AIDetectMineTask passes the result of a comparison to VectorLen. The regression verifies this case and two-component text. Invalid numeric components still produce interpreter errors.
 
 Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+### CTF mine detection and destruction
+
+Expose live deployed mine bounds with stable thrown-item serials in the SimSet created by ai.cs. Link AIDetectMineTask and AIChooseObjectWeapon. The task decides whether to stop, enter range and request destruction. The existing gun cursor, projectile sweep and mine callbacks handle firing and detonation. The simulation checks that the same mine is still present before aiming.
+
+Two Archipelago cases use a real mine throw and a moving light runner. Near the flag the scripted flag priority of 5140 beats the mine priority of 4500. Farther away the mine task wins, the actor stops, spends disc ammo, clears the mine and survives. The test now follows the scripted stop during fire. Keeping a previous approach command in the fixture caused an accidental contact detonation. The original comparison inside VectorLen tests the leading coordinate and is left intact. Only local mine deployments are currently available.
+
+Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.

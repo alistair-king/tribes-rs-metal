@@ -315,6 +315,10 @@ fn mine_search_distinguishes_self_and_neighbours_and_uses_player_bounds() {
 }
 
 impl Combat {
+    pub(crate) fn deployed_mines(&self) -> impl Iterator<Item = (u32, V)> + '_ {
+        self.mine_boxes()
+            .map(|(i, center, _)| (self.grenades.items[i].serial, center))
+    }
     pub(in crate::combat) fn mine_boxes(&self) -> impl Iterator<Item = (usize, V, V)> + '_ {
         let bounds = self
             .settings

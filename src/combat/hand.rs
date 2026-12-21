@@ -226,6 +226,7 @@ const LIMIT: usize = 32;
 #[derive(Default)]
 pub(crate) struct Grenades {
     items: Vec<Thrown>,
+    serial: u32,
     pub whiteout: f32,
     pub mine_report: Option<(V, u32)>,
     mine_count: f32,
@@ -272,6 +273,7 @@ impl Kind {
     }
 }
 struct Thrown {
+    serial: u32,
     immersed: Option<crate::LiquidType>,
     pending: std::collections::VecDeque<mine::Trigger>,
     events: crate::script::events::Events,
@@ -344,7 +346,11 @@ impl Grenades {
         v: V,
         remaining: u32,
     ) -> &mut crate::script::runtime::Fields {
+        // IDs survive compaction of the thrown item list. Keep them exact
+        // when TorqueScript treats an object handle as a single precision number.
+        self.serial = (self.serial + 1) & 0x7fffff;
         self.items.push(Thrown {
+            serial: self.serial,
             immersed: None,
             pending: Default::default(),
             events: Default::default(),

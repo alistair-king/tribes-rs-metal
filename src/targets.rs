@@ -464,6 +464,7 @@ pub(crate) enum AimTarget {
     #[default]
     Local,
     Peer(usize),
+    Mine(u32),
     Hold,
 }
 

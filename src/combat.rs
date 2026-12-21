@@ -1479,7 +1479,15 @@ impl Combat {
             if self.range.disarmed[i] {
                 continue;
             }
+            let mine = matches!(self.range.aim_targets[i], AimTarget::Mine(_));
             let (victim, center, speed) = match self.range.aim_targets[i] {
+                AimTarget::Mine(serial) => {
+                    let Some((_, center)) = self.deployed_mines().find(|(id, _)| *id == serial)
+                    else {
+                        continue;
+                    };
+                    (None, center, 0.)
+                }
                 AimTarget::Hold => continue,
                 AimTarget::Local => (None, center, speed),
                 AimTarget::Peer(j) => {
@@ -1492,7 +1500,7 @@ impl Combat {
                     (Some(j), actor.center, actor.velocity.length())
                 }
             };
-            if self.range.team(Some(i)) == self.range.team(victim) {
+            if !mine && self.range.team(Some(i)) == self.range.team(victim) {
                 continue;
             }
             let Some((kind, origin, velocity)) = self.range.shooter(i) else {
@@ -1522,22 +1530,24 @@ impl Combat {
             let distance = offset.length();
             // A practice gunner uses PlayerSensor unless explicitly given a
             // motion sensor. Both still require a clear shot below.
-            let detected = remote.filter(|_| victim.is_none()).unwrap_or_else(|| {
-                let detector = if self.range.motion_sensors {
-                    self.settings.sensor_packs[SensorKind::Motion as usize]
-                        .as_ref()
-                        .map(|p| &p.detector)
-                } else {
-                    self.settings.jammer.as_ref().map(|cfg| &cfg.player)
-                };
-                let concealed = victim.is_none() && self.concealed();
-                detector.map_or(!concealed, |sensor| {
-                    sensor.detects(distance, speed, concealed, victim.is_none() && jammed)
-                })
-            });
+            let blocker = (mine || victim.is_some()).then_some(player);
+            let detected = mine
+                || remote.filter(|_| victim.is_none()).unwrap_or_else(|| {
+                    let detector = if self.range.motion_sensors {
+                        self.settings.sensor_packs[SensorKind::Motion as usize]
+                            .as_ref()
+                            .map(|p| &p.detector)
+                    } else {
+                        self.settings.jammer.as_ref().map(|cfg| &cfg.player)
+                    };
+                    let concealed = victim.is_none() && self.concealed();
+                    detector.map_or(!concealed, |sensor| {
+                        sensor.detects(distance, speed, concealed, victim.is_none() && jammed)
+                    })
+                });
             let clear = |range: &crate::targets::Range, start, delta| {
                 range
-                    .sweep(world, start, delta, Some(i), victim.map(|_| player))
+                    .sweep(world, start, delta, Some(i), blocker)
                     .is_none_or(|hit| victim.is_some() && hit.target == victim)
             };
             let mut visible = detected
@@ -1586,13 +1596,7 @@ impl Combat {
                     visible &= (center - origin).dot(offset) > 0.
                         && self
                             .range
-                            .sweep(
-                                world,
-                                anchor,
-                                origin - anchor,
-                                Some(i),
-                                victim.map(|_| player),
-                            )
+                            .sweep(world, anchor, origin - anchor, Some(i), blocker)
                             .is_none()
                         && clear(&self.range, origin, center - origin);
                 }

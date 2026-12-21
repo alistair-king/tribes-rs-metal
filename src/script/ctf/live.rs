@@ -890,6 +890,8 @@ fn ctf_live() {
     let tick = |l: &mut Live, c: &Combat| {
         l.tick(c, &world, enemy, V::default(), false, 8).unwrap();
     };
+    check_mine_task(clock.clone(), sim.settings(), own, true);
+    check_mine_task(clock.clone(), sim.settings(), own, false);
     check_taunt(clock.clone(), sim.settings(), own);
     check_duel(clock.clone(), sim.settings(), own);
     let mut life = clock.clone();
@@ -1710,6 +1712,112 @@ fn ctf_defend() {
             assert!(h.ai.seen.is_empty());
         }
     }
+}
+
+#[cfg(test)]
+fn check_mine_task(mut live: Live, settings: &crate::settings::Settings, home: V, near_flag: bool) {
+    let mut scene = crate::collision::World::empty();
+    scene.insert(
+        home + V(-120., -100., 0.),
+        home + V(120., -100., 0.),
+        home + V(0., 160., 0.),
+    );
+    let at = home + V(if near_flag { 12. } else { -50. }, 0., 0.);
+    let player = home + V(110., 0., 0.);
+    let mut c = Combat::new(Default::default(), settings.clone());
+    c.queued_loadout = 1;
+    c.resupply();
+    let advance = |c: &mut Combat| {
+        c.tick(
+            0.008,
+            &scene,
+            player + V(0., 0., 1.5),
+            &mut V::default(),
+            V(0., 1., 0.),
+        )
+    };
+    for _ in 0..190 {
+        advance(&mut c);
+    }
+    for down in [true, false] {
+        c.hand_input(true, down, at, V(0., 0., -1.), V::default())
+            .unwrap();
+        for _ in 0..13 {
+            advance(&mut c);
+        }
+    }
+    for _ in 0..260 {
+        advance(&mut c);
+    }
+    let (serial, center) = c.deployed_mines().next().unwrap();
+    assert!(c.range.place(
+        &scene,
+        &settings.damage,
+        center + V(-11., 0., 8.),
+        V(0., 0., -1.),
+        0
+    ));
+    for _ in 0..3 {
+        c.range.cycle_practice(true);
+    }
+    c.toggle_return_fire();
+    let step = |l: &mut Live, c: &mut Combat| {
+        l.tick(c, &scene, player, V::default(), false, 500).unwrap();
+        l.purchases(c).unwrap();
+    };
+    step(&mut live, &mut c);
+    let task = live.host.ai.defaults[&PEER]["aidetectminetask"];
+    assert_eq!(live.fields.get(task, "taskWeight"), Some(&Num(0.)));
+    c.range.follow_goals(|_| Some((center, 0.25)));
+    for _ in 0..35 {
+        c.range.tick(&scene, 0.008);
+    }
+    step(&mut live, &mut c);
+    assert_eq!(
+        live.fields.get(task, "taskWeight"),
+        live.fields.global_value("$AIWeightDetectMine")
+    );
+    if near_flag {
+        assert!(
+            live.fields
+                .get(PEER, "objectiveWeight")
+                .unwrap()
+                .number()
+                .unwrap()
+                > live
+                    .fields
+                    .get(task, "taskWeight")
+                    .unwrap()
+                    .number()
+                    .unwrap()
+        );
+        assert!(live.goal(0).is_some());
+        assert!(live.host.ai.objects.is_empty());
+        return;
+    }
+    step(&mut live, &mut c);
+    assert_eq!(
+        c.range.aim_targets[0],
+        crate::targets::AimTarget::Mine(serial)
+    );
+    assert_eq!(c.range.equipment(0).0, crate::combat::Weapon::Disc);
+    let rounds = c.range.equipment(0).1.unwrap();
+    for _ in 0..360 {
+        c.range.follow_goals(|i| live.goal(i));
+        advance(&mut c);
+        live.tick(&c, &scene, player, V::default(), false, 8)
+            .unwrap();
+        live.purchases(&mut c).unwrap();
+        if c.deployed_mines().next().is_none() {
+            break;
+        }
+    }
+    assert!(c.deployed_mines().next().is_none());
+    assert!(c.runner_ammo(0).is_some_and(|n| n < rounds));
+    assert!(c.range.roster().next().unwrap().death.is_none());
+    step(&mut live, &mut c);
+    assert_eq!(live.fields.get(task, "taskWeight"), Some(&Num(0.)));
+    assert!(live.host.ai.objects.is_empty());
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) const POLL_MS: u32 = 500;
+pub(super) const MINE: u32 = 1_000_000;
 pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
@@ -11,6 +12,8 @@ pub(super) struct Scene {
     pub victims: BTreeMap<u32, (u32, u64)>,
     active: BTreeMap<u32, usize>,
     pub defaults: BTreeMap<u32, BTreeMap<String, u32>>,
+    pub mines: BTreeMap<u32, V>,
+    pub objects: BTreeMap<u32, u32>,
     pub targets: BTreeMap<u32, u32>,
     pub engaging: std::collections::BTreeSet<u32>,
     pub engagement_ms: u32,
@@ -34,6 +37,13 @@ pub(super) struct Scene {
 impl Scene {
     pub fn aim(&self, id: u32, f: &Fields) -> crate::targets::AimTarget {
         use crate::targets::AimTarget;
+        if let Some(&mine) = self.objects.get(&id) {
+            return if self.mines.contains_key(&mine) {
+                AimTarget::Mine(mine - MINE)
+            } else {
+                AimTarget::Hold
+            };
+        }
         match self.targets.get(&id).copied() {
             Some(CLIENT) => AimTarget::Local,
             Some(other) if other >= PEER => AimTarget::Peer((other - PEER) as usize),
@@ -329,7 +339,7 @@ impl Selection {
         Ok(Self {
             assume: link("AITouchObject::assume")?,
             defend: link("AIDefendLocation::assume")?,
-            tasks: ["AIEngageTask", "AITauntCorpseTask"]
+            tasks: ["AIEngageTask", "AITauntCorpseTask", "AIDetectMineTask"]
                 .into_iter()
                 .map(|name| {
                     Ok::<_, String>(Task {
@@ -379,6 +389,18 @@ impl Selection {
         }
         if !weigh {
             return Ok(());
+        }
+        let ai = &mut h.ai;
+        ai.mines.clear();
+        let Some(Object(set_id)) = f.global_value("$AIDeployedMineSet") else {
+            return Err("missing scripted mine set".into());
+        };
+        let set = ai.sets.get_mut(set_id).ok_or("missing deployed mine set")?;
+        set.clear();
+        for (serial, center) in c.deployed_mines() {
+            let id = MINE + serial;
+            ai.mines.insert(id, center);
+            set.push(id);
         }
         let suit = inventory::SUIT + c.player_profile as u32;
         for gun in crate::combat::Weapon::ALL {

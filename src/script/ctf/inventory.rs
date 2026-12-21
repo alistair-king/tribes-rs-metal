@@ -317,12 +317,14 @@ pub(super) fn check_cycle(
 
 pub(super) struct Engagement {
     choose: Program,
+    object: Program,
     set: Program,
 }
 impl Engagement {
     pub fn new(defs: &Definitions) -> Result<Self, String> {
         Ok(Self {
             choose: link(defs, "AIChooseEngageWeapon", &[])?,
+            object: link(defs, "AIChooseObjectWeapon", &[])?,
             set: link(defs, "ShapeBase::setInventory", &[])?,
         })
     }
@@ -403,6 +405,10 @@ impl Engagement {
             };
             let body = BODY + i as u32;
             let (target, position) = match h.ai.aim(PEER + i as u32, f) {
+                crate::targets::AimTarget::Mine(serial) => {
+                    let id = ai::MINE + serial;
+                    (id, h.ai.mines[&id])
+                }
                 crate::targets::AimTarget::Hold => continue,
                 crate::targets::AimTarget::Local if actor.team as u32 != h.team => {
                     (CLIENT, h.center)
@@ -425,17 +431,18 @@ impl Engagement {
                 "outdoors"
             };
             let distance = (actor.center - position).length();
-            self.choose.run(
-                h,
-                f,
-                &[
-                    Object(PEER + i as u32),
-                    Object(target),
-                    Num(distance),
-                    Text((!c.range.jetting(i)).to_string()),
-                    Text(environment.into()),
-                ],
-            )?;
+            let mut args = vec![Object(PEER + i as u32), Object(target), Num(distance)];
+            let choose = if h.ai.mines.contains_key(&target) {
+                args.push(Text("Destroy".into()));
+                &self.object
+            } else {
+                &self.choose
+            };
+            args.extend([
+                Text((!c.range.jetting(i)).to_string()),
+                Text(environment.into()),
+            ]);
+            choose.run(h, f, &args)?;
             h.actors[i].switched = h
                 .items
                 .weapon(f, body)?

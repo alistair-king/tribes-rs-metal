@@ -242,6 +242,9 @@ impl Native for Host {
         }
         if let Some(item) = self.items.name(id) {
             match name {
+                "getclassname" if item.eq_ignore_ascii_case("MineDeployed") => {
+                    return Ok(Text("ItemData".into()))
+                }
                 "getname" => return Ok(Text(item.into())),
                 "getid" => return Ok(Object(id)),
                 "oninventory" => return Ok(Empty),
@@ -331,7 +334,14 @@ impl Native for Host {
                 ("setbackpackhuditem" | "setweaponshudammo" | "setinventoryhudamount", [_, _])
                 | ("setammohudcount", [_]) => return Ok(Empty),
                 ("setweaponshuditem", [_, _, _]) => return Ok(Empty),
-                ("settargetobject", [Num(-1.)]) => return Ok(Empty),
+                ("settargetobject", [Num(-1.)]) => {
+                    self.ai.objects.remove(&id);
+                    return Ok(Empty);
+                }
+                ("settargetobject", [Object(mine)]) if self.ai.mines.contains_key(mine) => {
+                    self.ai.objects.insert(id, *mine);
+                    return Ok(Empty);
+                }
                 ("getsensorgroup", []) => {
                     return Ok(Num(self.actors[(id - PEER) as usize].state.team as f32))
                 }
@@ -417,11 +427,14 @@ impl Native for Host {
                 }
                 ("steprangeobject", [station, _, low, high]) => {
                     self.ai.engaging.remove(&id);
+                    let target = station.number()? as u32;
                     let at = self
-                        .stations
-                        .get(&(station.number()? as u32))
-                        .ok_or("missing station")?
-                        .trigger;
+                        .ai
+                        .mines
+                        .get(&target)
+                        .copied()
+                        .or_else(|| self.stations.get(&target).map(|s| s.trigger))
+                        .ok_or("missing range object")?;
                     let actor = self.actors[(id - PEER) as usize].state;
                     let d = actor.center - at;
                     let flat = V(d.0, d.1, 0.);
@@ -619,6 +632,7 @@ impl Native for Host {
             {
                 Ok(Empty)
             }
+            (Object(id), "sourceobject") if self.ai.mines.contains_key(id) => Ok(Object(PLAYER)),
             (Object(id), _) if *id >= ai::FIRST => Ok(self.ai.field(*id, k)),
             (Object(id), "resetpos" | "respawntime")
                 if self.blocks.contains_key(id) || self.children.contains_key(id) =>
@@ -648,6 +662,7 @@ impl Native for Host {
             (Object(inventory::SUIT..=12), "classname") => Ok(Text("Armor".into())),
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
             (Object(id), _) if (*id >= PEER && *id < PEER + self.actors.len() as u32) => Ok(Empty),
+            (Object(PLAYER), "team") => Ok(Num(self.team as f32)),
             (Object(CLIENT), _)
             | (Object(PLAYER | BODY..=LAST_BODY), "holdingflag")
             | (Object(GAME), "stalemateschedule") => Ok(Empty),
@@ -694,6 +709,19 @@ impl Native for Host {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            (None, "isobject", [Object(id @ ai::MINE..)]) => {
+                return Ok(Num(self.ai.mines.contains_key(id) as u8 as f32))
+            }
+            (Some(id), "getworldboxcenter", []) if self.ai.mines.contains_key(&id) => {
+                return Ok(Vector(self.ai.mines[&id]))
+            }
+            (Some(id), "getdatablock", []) if self.ai.mines.contains_key(&id) => {
+                return Ok(Object(
+                    self.items
+                        .id("MineDeployed")
+                        .ok_or("missing mine datablock")?,
+                ))
+            }
             (Some(id @ ai::FIRST..), key, args) => return self.ai.call(id, key, args),
             (Some(CLIENT), "isaicontrolled", []) => return Ok(Num(0.)),
             (None, "addtaggedstring", [Text(tag)]) if tag.starts_with("Chat") => {
@@ -1257,6 +1285,10 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIEngageTask::monitor",
                 "AIEngageTask::retire",
                 "AIEngageWhoWillWin",
+                "AIDetectMineTask::weight",
+                "AIDetectMineTask::monitor",
+                "AIDetectMineTask::assume",
+                "AIDetectMineTask::retire",
                 "AITauntCorpseTask::weight",
                 "AITauntCorpseTask::assume",
                 "AITauntCorpseTask::monitor",
@@ -1380,6 +1412,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AINeedEquipment",
                 "AIBuyInventory",
                 "AIProcessBuyInventory",
+                "AIChooseObjectWeapon",
                 "AIChooseEngageWeapon",
                 "AIEngageOutofAmmo",
                 "AIEngageWeaponRating",
