@@ -1129,6 +1129,14 @@ impl Match {
         m.fields.put(22, "gameType", Text("HuntersGame".into()));
         m.fields.global("$HuntersYardSaleSet", Object(SALES));
         m.fields.global("$FlagGroup", Object(FLAGS));
+        for (setting, enabled) in [
+            ("$Host::HuntersGreedMode", scene.host.greed),
+            ("$Host::HuntersHoardMode", scene.host.hoard),
+        ] {
+            if enabled {
+                m.fields.global(setting, Num(1.));
+            }
+        }
         if let Some(minutes) = scene.minutes {
             m.fields.global("$Host::TimeLimit", Num(minutes));
         }
@@ -1492,6 +1500,13 @@ impl Match {
         self.run("HuntersGame::throwFlags", &[Object(GAME), Object(body)])
     }
 }
+/// Opt in to host settings. Unspecified preferences keep the installed defaults.
+#[derive(Default, Copy, Clone, Debug)]
+pub struct HostOptions {
+    pub greed: bool,
+    pub hoard: bool,
+}
+
 #[derive(Clone)]
 struct Scene<'a> {
     mission: &'a [u8],
@@ -1500,6 +1515,7 @@ struct Scene<'a> {
     nexus: V,
     scale: [f32; 3],
     rotation: [f32; 4],
+    host: HostOptions,
     minutes: Option<f32>,
     spawns: Vec<V>,
 }
@@ -1543,6 +1559,7 @@ impl<'a> Scene<'a> {
             .transpose()
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            host: HostOptions::default(),
             mission: bytes,
             zone: zone::Zone::read(&tokens)?,
             area,
@@ -1835,14 +1852,47 @@ fn hunters_round() -> Result<(), String> {
     assert!(m.world.sparks.has(longer));
     m.advance(1)?;
     assert!(!m.world.sparks.has(longer));
+    let mut greed = Match::start(
+        &inv,
+        &Scene {
+            host: HostOptions {
+                greed: true,
+                hoard: true,
+            },
+            minutes: Some(4.),
+            ..scene.clone()
+        },
+    )?;
+    assert_eq!(greed.number(GAME, "greedMode")?, 1.);
+    assert_eq!(greed.number(GAME, "hoardMode")?, 0.);
+    let threshold = greed.number(GAME, "greedMinFlags")?;
+    greed.fields.put(CLIENT, "flagCount", Num(threshold));
+    greed.advance(6000)?;
+    greed.deposit(PLAYER, 6000.)?;
+    assert_eq!(greed.number(CLIENT, "score")?, 0.);
+    assert!(greed.world.impulses.contains_key(&PLAYER));
+    assert!(greed
+        .world
+        .messages
+        .iter()
+        .any(|m| matches!(m.first(),Some(Text(tag)) if tag=="MsgHuntNeedGreed")));
+    assert!(greed.world.threads[0][1].sequence == crate::shape::nexus::Sequence::Flash);
+    greed.fields.put(CLIENT, "flagCount", Num(threshold + 1.));
+    greed.advance(6000)?;
+    greed.deposit(PLAYER, 12000.)?;
+    assert!(greed.number(CLIENT, "score")? > 0.);
     let mut hoard = Match::start(
         &inv,
         &Scene {
+            host: HostOptions {
+                hoard: true,
+                ..Default::default()
+            },
             minutes: Some(6.),
             ..scene.clone()
         },
     )?;
-    hoard.fields.put(GAME, "hoardMode", Num(1.));
+    assert_eq!(hoard.number(GAME, "hoardMode")?, 1.);
     hoard.fields.put(CLIENT, "flagCount", Num(3.));
     hoard.advance(60000)?;
     hoard.deposit(PLAYER, 60000.)?;

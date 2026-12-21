@@ -2598,3 +2598,11 @@ The supplied objective initializers and playThread/setThreadDir calls now select
 An initial live-round regression showed the stationary pickups and animated Nexus consumed the rigid poses used by dropped flags. Static pickups now have their own eight-word hide mask. The installer checks include collection after a kill, all map scenes, rotation, light changes, forward and reverse transitions, flash direction and image list wrap. Hidden render geometry is appended only after collision construction. Building shaders compiled on the Apple M1 Pro.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 148 separate installer tests, release build and diff checks passed. The release Dust to Dust session started and was closed after the startup check. No side-by-side visual comparison yet.
+
+### Local Hunters host preferences and audio
+
+The local launch accepts --greed and --hoard in either order with an optional map. These set host globals before HuntersGame::initGameVars. Omitted settings keep the loaded defaults. No Rust scoring threshold or countdown was added. The original AIHuntersTask::weight also reads the active game settings. The original message audio lookup now includes the powered Nexus denial and announcer game-over clips. Checked all five message audio cases through the client callbacks including successful return, Hoard start and end.
+
+A four-minute combined fixture shows the script rejecting Hoard on a short map while Greed still rejects a return below its threshold and accepts one at the threshold. A six-minute fixture uses the host preference and actual scheduled start and end. Local options are temporary until the host GUI is connected. Remote voting and Team Hunters remain separate.
+
+Formatting, strict Clippy, native syntax, 237 portable tests, 148 installer tests, release build and diff checks passed. The new audio assertions verify clip dispatch, not speaker output.

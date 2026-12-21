@@ -101,13 +101,15 @@ impl Live {
     pub(crate) fn load(
         inv: &Inventory,
         mission: &[u8],
+        host: HostOptions,
         t: &mut crate::Terrain,
     ) -> Result<(Self, Vec<Shape>), String> {
         use crate::script::{
             mission::{enabled, field, object_bodies},
             Value,
         };
-        let scene = Scene::read(mission)?;
+        let mut scene = Scene::read(mission)?;
+        scene.host = host;
         let mut game = Match::start(inv, &scene)?;
         game.pads(&t.stations);
         let mut defs = Definitions::load(&inv.resources)?;

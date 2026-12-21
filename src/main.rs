@@ -823,9 +823,48 @@ impl CtfOptions {
         ))
     }
 }
+fn hunters_options(args: &[String]) -> io::Result<(&str, tribes::script::hunters::HostOptions)> {
+    let mut host = tribes::script::hunters::HostOptions::default();
+    let mut map = None;
+    for arg in args.iter().map(String::as_str) {
+        match arg {
+            "--greed" if !host.greed => host.greed = true,
+            "--hoard" if !host.hoard => host.hoard = true,
+            name if map.is_none() && !name.starts_with('-') => map = Some(name),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "usage: tribes hunters [map] [--greed] [--hoard]",
+                ))
+            }
+        }
+    }
+    Ok((map.unwrap_or("dusttodust"), host))
+}
+#[test]
+fn hunters_host_flags() {
+    let parse = |args: &[&str]| {
+        hunters_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            .map(|(map, host)| (map.to_owned(), host))
+    };
+    let (map, host) = parse(&["--greed", "escalade", "--hoard"]).unwrap();
+    assert!(host.greed && host.hoard);
+    assert_eq!(map, "escalade");
+    let (map, host) = parse(&[]).unwrap();
+    assert_eq!(map, "dusttodust");
+    assert!(!host.greed && !host.hoard);
+    for args in [
+        &["--hoard", "--hoard"][..],
+        &["--other"],
+        &["talus", "fracas"],
+    ] {
+        assert!(parse(args).is_err());
+    }
+}
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let mut hunters = false;
+    let mut host = Default::default();
     let mut ctf = None;
     let (map, preview) = match args.as_slice() {
         [cmd] if cmd == "check-shrike" => {
@@ -866,9 +905,11 @@ fn main() -> io::Result<()> {
             ctf=Some(opts);
             (Some(map),None)
         }
-        [cmd, options@..] if cmd=="hunters"&&options.len()<=1=>{
+        [cmd, options@..] if cmd=="hunters"=>{
             hunters=true;
-            (Some(options.first().map_or("dusttodust",String::as_str)),None)
+            let (map,opts)=hunters_options(options)?;
+            host=opts;
+            (Some(map),None)
         }
         [cmd] if cmd == "view" => (Some("raindance"), None),
         [cmd, map] if cmd == "view" => (Some(map.as_str()), None),
@@ -879,7 +920,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] [--greed] [--hoard] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
@@ -897,7 +938,7 @@ fn main() -> io::Result<()> {
     );
     if let (Some(map), Some(mut settings)) = (map, settings) {
         let (t, mut sky, hunt) = if hunters {
-            let (t, sky, live) = inv.hunters(map)?;
+            let (t, sky, live) = inv.hunters_with_options(map, host)?;
             (t, sky, Some(live))
         } else {
             (inv.terrain(map)?, inv.sky(map)?, None)

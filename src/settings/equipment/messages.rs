@@ -361,6 +361,15 @@ mod tests {
         let stock = Feedback::read(&Definitions::messages(&files).unwrap(), &inv).unwrap();
         let sound = "~wfx/misc/misc.error.wav";
         assert_eq!(send(&stock, sound).as_deref(), Some(&sound[2..]));
+        for clip in [
+            "fx/powered/nexus_deny.wav",
+            "fx/misc/nexus_cap.wav",
+            "fx/misc/hunters_horde.wav",
+            "fx/misc/hunters_greed.wav",
+            "voice/announcer/ann.gameover.wav",
+        ] {
+            assert_eq!(send(&stock, &format!("~w{clip}")).as_deref(), Some(clip));
+        }
         assert_eq!(send(&stock, "~wfx/misc/missing.wav"), None);
         assert_eq!(send(&stock, ""), None);
         let source = files.get_mut("scripts/message.cs").unwrap();

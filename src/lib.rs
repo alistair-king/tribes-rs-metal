@@ -119,6 +119,8 @@ impl Inventory {
                 }
                 if name.starts_with("audio/voice/male1/") && ext == "wav"
                     || name == "audio/fx/powered/station_denied.wav"
+                    || name == "audio/fx/powered/nexus_deny.wav"
+                    || name == "audio/voice/announcer/ann.gameover.wav"
                     || name.starts_with("audio/fx/vehicles/mount") && ext == "wav"
                 {
                     std::sync::Arc::make_mut(&mut self.message_audio)
@@ -306,6 +308,13 @@ impl Inventory {
         self.terrain_for(self.mission(map)?, false)
     }
     pub fn hunters(&self, map: &str) -> io::Result<(Terrain, Sky, script::hunters::Live)> {
+        self.hunters_with_options(map, Default::default())
+    }
+    pub fn hunters_with_options(
+        &self,
+        map: &str,
+        host: script::hunters::HostOptions,
+    ) -> io::Result<(Terrain, Sky, script::hunters::Live)> {
         let mission = self
             .resources
             .get(&format!("missions/{}.mis", map.to_ascii_lowercase()))
@@ -313,7 +322,7 @@ impl Inventory {
             .ok_or_else(|| invalid("expected a Hunters map from check-hunters"))?;
         let mut t = self.terrain_for(mission, true)?;
         let (live, fixtures) =
-            script::hunters::Live::load(self, mission, &mut t).map_err(|e| invalid(&e))?;
+            script::hunters::Live::load(self, mission, host, &mut t).map_err(|e| invalid(&e))?;
         t.fixtures = fixtures;
         t.pickups = live.pickups().to_vec();
         t.flag = Some(live.flag_model().clone());
