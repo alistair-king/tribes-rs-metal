@@ -451,7 +451,7 @@ pub struct TargetFrame {
     pub friendly: u32,
     pub packs: [u32; LIMIT],
     pub weapons: [u32; LIMIT],
-    pub shot_volume: [f32; 3],
+    pub shot_volume: [f32; crate::combat::REPORTS],
     pub travel: [f32; LIMIT],
     pub poses: [crate::TargetPose; LIMIT],
     pub muzzles: [crate::combat::Effect; LIMIT],
@@ -468,7 +468,7 @@ pub(crate) struct Range {
     pub whiteout: [f32; LIMIT],
     pub motion_sensors: bool,
     pub rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
-    pub shot_volume: [f32; 3],
+    pub shot_volume: [f32; crate::combat::REPORTS],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -610,7 +610,7 @@ impl Range {
     pub fn reset(&mut self) {
         self.disarmed.fill(false);
         self.whiteout.fill(0.);
-        self.shot_volume = [0.; 3];
+        self.shot_volume = [0.; crate::combat::REPORTS];
         for t in &mut self.targets {
             t.rewind();
             t.power.reset();

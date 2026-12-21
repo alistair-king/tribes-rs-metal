@@ -234,6 +234,8 @@ impl Weapon {
         (1. - elapsed / duration).clamp(0., 1.)
     }
 }
+// The report channels share the weapon ID order through Blaster.
+pub(crate) const REPORTS: usize = Weapon::Blaster as usize + 1;
 pub const TARGET_WEAPONS: [Weapon; 3] = [Weapon::Disc, Weapon::Chain, Weapon::Grenade];
 
 #[derive(Clone, Copy)]
@@ -314,7 +316,7 @@ pub struct Status {
 pub struct SpatialAudio {
     pub gain: [f32; 18],
     pub pan: [f32; 18],
-    pub report_pan: [f32; 3],
+    pub report_pan: [f32; REPORTS],
     pub generator_gain: f32,
     pub generator_pan: f32,
     pub sensor_gain: f32,
@@ -415,7 +417,7 @@ pub(crate) struct Combat {
     pub water: Water,
     impact_gain: [f32; 11],
     impact_positions: [Option<V>; 11],
-    report_positions: [Option<V>; 3],
+    report_positions: [Option<V>; REPORTS],
     shots: [Option<Shot>; 32],
     gunners: [Option<Gunner>; crate::targets::LIMIT],
     pub(crate) ammo: WeaponTable<u32>,
@@ -532,7 +534,7 @@ impl Combat {
             settings,
             impact_gain: [0.; 11],
             impact_positions: [None; 11],
-            report_positions: [None; 3],
+            report_positions: [None; REPORTS],
             shots: [None; 32],
             gunners: [None; crate::targets::LIMIT],
             ammo,
@@ -927,7 +929,7 @@ impl Combat {
         self.impact_gain.fill(0.);
         self.generators.gain = 0.;
         self.sensor_gain = 0.;
-        self.range.shot_volume = [0.; 3];
+        self.range.shot_volume = [0.; REPORTS];
         self.hold(fire);
     }
     pub fn release_trigger(&mut self) {
@@ -1384,7 +1386,7 @@ impl Combat {
     pub fn toggle_return_fire(&mut self) {
         self.range.armed = !self.range.armed;
         if !self.range.armed {
-            self.range.shot_volume = [0.; 3];
+            self.range.shot_volume = [0.; REPORTS];
             self.range.clear_flashes();
             self.smoke.clear_incoming();
             for splash in &mut self.splash {
@@ -1476,8 +1478,8 @@ impl Combat {
                 continue;
             };
             let (weapon, bought) = self.range.equipment(i);
-            // The practice projectile and sound paths only support these three guns.
-            if !TARGET_WEAPONS.contains(&weapon) {
+            // Beam weapons and seeker targeting need per-client state.
+            if weapon as usize >= REPORTS {
                 continue;
             }
             let graph = &self.settings.graphs[weapon as usize];
@@ -1488,7 +1490,8 @@ impl Combat {
                 last_shot: None,
                 light_start: 0.,
             });
-            if g.ammo == 0 {
+            let energy = self.range.power(i).0.level;
+            if !self.settings.callbacks[weapon as usize].available(g.ammo, energy) {
                 graph.advance(&mut g.image, dt, false, false, false);
                 self.gunners[i] = Some(g);
                 continue;
@@ -1519,7 +1522,7 @@ impl Combat {
                     .is_none();
             let gun = self.settings.tuning.guns[weapon as usize];
             let launch_vector = |delta: V| -> Option<V> {
-                if weapon != Weapon::Grenade {
+                if !weapon.ballistic() {
                     return Some(delta);
                 }
                 let gravity = self.settings.tuning.gravity;
@@ -1581,7 +1584,7 @@ impl Combat {
                     time_ms: self.time_ms,
                     previous: self.previous(g.last_shot, Some(i)),
                     cloaked: false,
-                    energy: 0.,
+                    energy,
                 };
                 let Some((slot, shot)) = self.launch(Some(i), weapon, velocity, input, None) else {
                     continue;
@@ -1592,6 +1595,9 @@ impl Combat {
                 } else {
                     0.
                 };
+                if self.settings.callbacks[weapon as usize].uses_energy() {
+                    self.range.power(i).0.level = shot.energy;
+                }
                 self.range.fired(i, weapon, shot.origin, angle);
                 // Combine simultaneous reports of the same weapon, keeping the nearest.
                 let volume = &mut self.range.shot_volume[weapon as usize];
@@ -3779,6 +3785,58 @@ mod target_tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires the local base game installer"]
+    fn equipped_practice_projectiles() {
+        let (_, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        for (armour, weapon, ammo) in [
+            (2, Weapon::Mortar, 2),
+            (1, Weapon::Plasma, 3),
+            (0, Weapon::Blaster, 0),
+        ] {
+            let (mut c, world) = practice(settings.clone(), &[armour], 50.);
+            c.range
+                .equip_runner(0, armour, Some((weapon, ammo)), None, &settings)
+                .unwrap();
+            c.resupply_runner(0, true);
+            c.toggle_return_fire();
+            let before = c.range.power(0).0.level;
+            for _ in 0..600 {
+                advance(&mut c, &world, 1);
+                if c.shots.iter().any(Option::is_some) {
+                    break;
+                }
+            }
+            let shot = c
+                .shots
+                .iter()
+                .flatten()
+                .next()
+                .unwrap_or_else(|| panic!("no shot for {weapon:?}"));
+            assert_eq!(shot.weapon, weapon);
+            assert_eq!(shot.owner, Some(0));
+            if weapon == Weapon::Blaster {
+                assert!(c.range.power(0).0.level < before);
+            } else {
+                assert_eq!(c.gunners[0].unwrap().ammo, ammo - 1);
+            }
+            if weapon.ballistic() {
+                assert!(shot.velocity.2 > 0.);
+            }
+            assert!(c.range.shot_volume[weapon as usize] > 0., "{weapon:?}");
+            assert!(
+                settings
+                    .sounds
+                    .iter()
+                    .any(|s| s.weapon == weapon && s.event == FIRE),
+                "{weapon:?}"
+            );
+            let turn = std::f32::consts::FRAC_PI_2;
+            assert!(c.spatial_audio(V::default(), turn).report_pan[weapon as usize] < -0.99);
+            assert!(c.spatial_audio(V::default(), -turn).report_pan[weapon as usize] > 0.99);
+        }
+    }
     #[test]
     #[ignore = "requires the local base game installer"]
     fn moving_shots_leave_the_rendered_muzzle_and_respect_partial_cover() {

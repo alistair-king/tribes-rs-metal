@@ -2,6 +2,7 @@
 #import "room.h"
 
 // Vertical focal length in half-screen heights, shared by Metal and the HUD.
+enum { TargetReports=6 };
 static const float eyeScale = 1.45f, chaseScale = 1.18f;
 
 typedef struct {
@@ -34,7 +35,7 @@ typedef struct {
     unsigned targetCount, placed, lastClass;
     float lastDamage, lastHealth;
     unsigned targetMode, returnFire, motionSensors, disarmed, friendly, targetPacks[12], targetWeapons[12];
-    float shotVolume[3], travel[12];
+    float shotVolume[TargetReports], travel[12];
     struct { float bones[36][8]; unsigned count; } poses[12];
     float muzzles[12][8];
     float targetJets[12][2][11][4];
@@ -50,7 +51,7 @@ typedef struct {
     float whiteout; unsigned flashVoice; float flashGain, flashPan;
     unsigned handCount; float handItems[32][8];
     unsigned concussionCount; float concussionWaves[32][4];
-    float projectileAudio[18], projectilePan[18], reportPan[3], generatorGain, generatorPan, sensorGain, sensorPan;
+    float projectileAudio[18], projectilePan[18], reportPan[TargetReports], generatorGain, generatorPan, sensorGain, sensorPan;
     unsigned stepPair, landing, splash;
     float rooms[2], immersion;
     unsigned ambientSlot;
@@ -117,7 +118,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
-    GameVoice *sounds[FixedSounds], *targetSounds[3];
+    GameVoice *sounds[FixedSounds], *targetSounds[TargetReports];
     GameVoice *voices[MaxStateSounds+1], *spinDown;
     unsigned voiceEvents[MaxStateSounds+1];
     PlayerFrame status;
@@ -182,7 +183,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
             if (assets[i].looping) player.numberOfLoops=-1;
             player.volume=assets[i].volume*(assets[i].looping && !assets[i].event ? 0.24 : 0.55);
             if (assets[i].event==256 && !spinDown) spinDown=player;
-            if (assets[i].event==1 && assets[i].weapon<3) {
+            if (assets[i].event==1 && assets[i].weapon<TargetReports) {
                 // Remote shots remain independent one-shots with distance gain.
                 unsigned weapon=assets[i].weapon;
                 targetSounds[weapon]=[[GameVoice alloc] initWithData:data engine:room.engine bus:room.bus];
@@ -206,7 +207,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     for (int i=0;i<FixedSounds;i++) [sounds[i] stop];
     for (int i=0;i<8;i++) [hum[i] stop];
     for (int i=1;i<=MaxStateSounds;i++) [voices[i] stop];
-    for (int i=0;i<3;i++) [targetSounds[i] stop];
+    for (int i=0;i<TargetReports;i++) [targetSounds[i] stop];
 }
 - (void)play:(int)i {
     [sounds[i] play];
@@ -272,7 +273,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
         ambientLoop.volume=0.24f*s.ambientGain;
         if (!ambientLoop.playing) [ambientLoop play];
     }
-    for (int i=0;i<3;i++) {
+    for (int i=0;i<TargetReports;i++) {
         if (!s.returnFire && status.returnFire) [targetSounds[i] stop];
         if (s.shotVolume[i]>0 || targetSounds[i].playing)
             targetSounds[i].pan=s.reportPan[i];

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted mounts and inventory notifications follow weapon cycling in a401176. Next is equipped runner fire for additional projectile weapons. The latest build passed 217 portable and 122 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Equipped runner fire follows inventory callbacks in 3b10b14. Next is CTF flag defence. The latest build passed 217 portable and 123 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -32,7 +32,7 @@ Capture the Flag is the current priority. Scripted mounts and inventory notifica
 - Completed — Sanctuary’s ten water volumes, including terrain and rain GPU checks.
 - Completed — scripted AI purchases at fixed inventory stations, with equipment fields, armour and Energy Pack recharge.
 - Completed — a BeggarsRun light runner descends from the home flag deck, buys its Energy Pack and returns the enemy flag for 101 points in a single simulation. Other approaches and weight classes still need coverage.
-- Completed — practice packs, scripted inventory clearing, item limits, weapon slots and ammunition checks. The light BeggarsRun runner equips a chaingun from the actual purchase. Practice return fire supports the original three practice guns.
+- Completed — practice packs, scripted inventory clearing, item limits, weapon slots and ammunition checks. The light BeggarsRun runner equips a chaingun from the actual purchase. Practice return fire also supports purchased plasma, mortar and blaster projectiles.
 - Completed — ShapeBase use, game weapon permission, weapon, ammo, hand item and pack inventory callbacks now run for CTF practice clients. Pack visibility and recharge consume the mounted item.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 

@@ -1962,3 +1962,11 @@ Linked ShapeBase::use, Weapon::onUse, DefaultGame::WeaponOnUse and WeaponOnInven
 The installer test changes only the weapon permission callback in a separate program. Denial leaves the chaingun attached while the unmodified callback mounts the requested disc. The test also checks clearing a mounted Ammo Pack and zeroing and restoring ammunition on the mounted disc. The BeggarsRun equipped capture still passes.
 
 Formatting, strict Clippy, Objective-C syntax, 217 portable tests, 122 installer tests, release compilation and diff checks passed.
+
+### Additional projectile weapons on CTF actors
+
+Stock HeavyAmmoSet, HeavyShieldSet, HeavyEnergySet, MediumRepairSet, MediumShieldSet, LightShieldSet and LightCloakSet list Plasma first. A runner could hold the purchased gun without shooting it. The existing return fire system now drives all six ordinary projectile weapons from the selected graph and onFire callback. The blaster uses the runner's actual energy, including the jet drain and pack recharge. Mortar aim uses the ballistic solution with the supplied projectile speed and gravity. Beam tools and guided shots need independent actor state.
+
+The local installer regression checks shot type, owner and ammunition or energy consumption, an upward mortar trajectory, fire event voice, distance gain and both stereo pan directions. Native playback and visual alignment still need observation.
+
+Formatting, strict Clippy, Objective-C syntax, 217 portable tests, 123 installer tests, release compilation and diff checks passed.
