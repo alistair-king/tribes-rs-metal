@@ -25,6 +25,7 @@ impl Bank {
         let old = self.states[index];
         let condition = self.condition(bit);
         let state = State {
+            last_team: old.last_team,
             last_client: old.last_client,
             damage: old.damage,
             energy: g.energy - old.spent,
@@ -43,6 +44,7 @@ impl Bank {
             self.destroyed |= bit;
         }
         self.states[index] = super::State {
+            last_team: next.last_team,
             last_client: next.last_client,
             damage: next.damage,
             spent: if next.condition == Condition::Enabled {

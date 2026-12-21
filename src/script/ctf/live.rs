@@ -7,6 +7,9 @@ struct Scripts {
     select_turret: Program,
     destroy_turret: BTreeMap<u32, Program>,
     destroy_generator: Program,
+    repair: crate::settings::Repair,
+    repaired: Program,
+    disabled: Program,
     chat: chat::Scripts,
     actors: super::actors::Rules,
     start: Program,
@@ -167,6 +170,17 @@ impl Live {
             .transpose()?;
         let scripts = Arc::new(Scripts {
             select_turret: link("TurretData::selectTarget")?,
+            repair: crate::settings::Repair::read(&defs)?,
+            repaired: Program::objects(
+                &defs,
+                "CTFGame::objectRepaired",
+                &[("Game", GAME, "CTFGame DefaultGame")],
+            )?,
+            disabled: Program::objects(
+                &defs,
+                "ShapeBaseData::onDisabled",
+                &[("", STAND_DATA, "ShapeBaseData")],
+            )?,
             destroy_generator: Program::datablock_with_objects(
                 &defs,
                 GENERATOR,
@@ -521,7 +535,43 @@ impl Live {
                 .map(|n| n as u32);
         }
     }
+    #[cfg(test)]
+    pub(crate) fn local_stat(&self, key: &str) -> f32 {
+        self.fields
+            .get(CLIENT, key)
+            .map_or(0., |v| v.number().unwrap())
+    }
+    pub(crate) fn repair_asset(
+        &mut self,
+        id: u32,
+        local: bool,
+        soiled: bool,
+        done: Option<Val>,
+    ) -> Result<(), String> {
+        if local {
+            self.fields.put(id, "repairedBy", Object(CLIENT));
+        }
+        if soiled {
+            self.fields.put(id, "soiledByEnemyRepair", Num(1.));
+        }
+        if let Some(name) = done {
+            self.scripts.repaired.run(
+                &mut self.host,
+                &mut self.fields,
+                &[Object(GAME), Object(id), name],
+            )?;
+        }
+        Ok(())
+    }
+    pub(crate) fn generator_id(&self, bit: u8) -> Option<u32> {
+        self.host
+            .generator_states
+            .iter()
+            .find(|(_, v)| v.0 == bit)
+            .map(|(&id, _)| id)
+    }
     pub(crate) fn install_turrets(&self, c: &mut Combat) {
+        c.settings.repair = Some(self.scripts.repair.clone());
         c.turrets = self
             .host
             .turrets
@@ -554,6 +604,19 @@ impl Live {
         dt: f32,
     ) -> Result<(), String> {
         for t in &mut c.turrets {
+            if std::mem::take(&mut t.disabled) {
+                self.fields.put(
+                    t.id,
+                    "lastDamagedByTeam",
+                    t.state.last_team.map_or(Empty, |x| Num(x as f32)),
+                );
+                let data = self.host.turrets[&t.id].data;
+                self.scripts.disabled.forward(
+                    &mut self.host,
+                    &mut self.fields,
+                    &[Object(data), Object(t.id)],
+                )?;
+            }
             let Some(old) = t.destroyed_from.take() else {
                 continue;
             };
@@ -655,13 +718,31 @@ impl Live {
                 .put(CLIENT, "spawnTime", Num(self.host.timers.now_ms() as f32));
         }
         self.host.dead = c.status.health <= 0.;
+        let mut disabled = Vec::new();
         let mut destroyed = Vec::new();
         for (&id, (bit, state)) in &mut self.host.generator_states {
             let next = c.generators.condition(*bit);
+            if *state != next && next == crate::settings::static_damage::Condition::Disabled {
+                self.fields.put(
+                    id,
+                    "lastDamagedByTeam",
+                    c.generators
+                        .last_team(*bit)
+                        .map_or(Empty, |t| Num(t as f32)),
+                );
+                disabled.push(id);
+            }
             if *state != next && next == crate::settings::static_damage::Condition::Destroyed {
                 destroyed.push((id, *state, c.generators.last_client(*bit)));
             }
             *state = next;
+        }
+        for id in disabled {
+            self.scripts.disabled.forward(
+                &mut self.host,
+                &mut self.fields,
+                &[Object(GENERATOR), Object(id)],
+            )?;
         }
         for (id, old, by) in destroyed {
             let client = self.attacker(by);

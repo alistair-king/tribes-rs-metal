@@ -160,6 +160,7 @@ struct Host<'a> {
     aim: V,
     image: &'a mut Image,
     contact: Option<(u32, f32)>,
+    done: Option<(u32, Val)>,
     output: crate::settings::equipment::PackOutput,
 }
 fn sensor(id: u32) -> (usize, usize) {
@@ -243,6 +244,19 @@ impl Native for Host<'_> {
             (Object(GUN), "repairfactorplayer") => Ok(Num(self.config.player)),
             (Object(GUN), "repairfactorobject") => Ok(Num(self.config.object)),
             (Object(BEAM), "beamrange") => Ok(Num(self.config.range)),
+            (Object(PLAYER), "team") => Ok(Num(self.combat.range.team(None) as f32)),
+            (Object(id @ TURRET..=TURRET_END), "team") => {
+                Ok(Num(self.combat.turrets[(*id - TURRET) as usize].team as f32))
+            }
+            (Object(id @ GENERATOR..=GENERATOR_END), "team") => Ok(Num(
+                self.combat.generators.teams[(*id - GENERATOR) as usize].unwrap_or(0) as f32,
+            )),
+            (Object(id @ PRACTICE..=PRACTICE_END), "team") => {
+                Ok(Num(
+                    self.combat.range.team(Some((*id - PRACTICE) as usize)) as f32
+                ))
+            }
+            (Object(SENSOR..=SENSOR_END), "team") => Ok(Num(self.combat.range.team(None) as f32)),
             (Object(PLAYER), "client") => Ok(Object(CLIENT)),
             (
                 Object(PLAYER),
@@ -367,7 +381,9 @@ impl Native for Host<'_> {
             (None, "messageclient", [Object(CLIENT), Text(_), ..]) => {
                 self.output.messages.push(args.to_vec());
             }
-            (Some(GAME), "objectrepaired", [Object(_), _]) => {}
+            (Some(GAME), "objectrepaired", [Object(id), name]) => {
+                self.done = Some((*id, name.clone()))
+            }
             (None, "commandtoclient", [Object(CLIENT), Text(cmd)]) => {
                 self.output.commands.push(cmd.clone());
             }
@@ -512,6 +528,7 @@ impl Simulation {
             aim: UP,
             image: &mut next.image,
             contact: None,
+            done: None,
             output: Default::default(),
         };
         if let Err(e) = host.change(change, &mut next.fields, pack) {
@@ -553,6 +570,7 @@ impl Simulation {
             aim,
             image: &mut next.image,
             contact: None,
+            done: None,
             output: Default::default(),
         };
         let cost = match host.advance(&mut next.fields, &mut next.cursor, fire) {
@@ -563,8 +581,45 @@ impl Simulation {
                 return;
             }
         };
-        let contact = host.contact;
-        self.combat.publish_pack_output(host.output);
+        let Host {
+            done,
+            contact,
+            output,
+            ..
+        } = host;
+        if let Some(live) = &mut self.ctf {
+            let id = done
+                .as_ref()
+                .map(|v| v.0)
+                .or_else(|| next.image.rate.map(|v| v.0));
+            if let Some(id) = id {
+                let object = match id {
+                    TURRET..=TURRET_END => self
+                        .combat
+                        .turrets
+                        .get((id - TURRET) as usize)
+                        .map(|t| t.id),
+                    GENERATOR..=GENERATOR_END => live.generator_id(generator(id)),
+                    _ => None,
+                };
+                if let Some(object) = object {
+                    let soiled = next
+                        .fields
+                        .get(id, "soiledByEnemyRepair")
+                        .is_some_and(Val::truth);
+                    if let Err(e) = live.repair_asset(
+                        object,
+                        next.fields.get(id, "repairedBy") == Some(&Val::Object(CLIENT)),
+                        soiled,
+                        done.map(|v| v.1),
+                    ) {
+                        eprintln!("CTF repair failed {e}");
+                        self.combat.callback_error = true;
+                    }
+                }
+            }
+        }
+        self.combat.publish_pack_output(output);
         tool.session = next;
         tool.held = fire;
         let image = &tool.session.image;
@@ -898,10 +953,34 @@ fn fixed_turret_repair() {
         crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
     let terrain = inv.terrain("titan").unwrap();
     let mut sim = Simulation::from_world(World::empty(), settings);
-    terrain.ctf.unwrap().install_turrets(&mut sim.combat);
+    sim.ctf = terrain.ctf;
+    sim.ctf.as_ref().unwrap().install_turrets(&mut sim.combat);
     let index = sim.combat.turrets.iter().position(|t| t.team == 1).unwrap();
+    sim.ctf_tick();
+    let origin = sim.combat.turrets[index].center;
+    for _ in 0..80 {
+        sim.combat.hit_turret(
+            index,
+            crate::combat::Hit {
+                slot: crate::combat::Weapon::Disc as usize,
+                owner: Some(0),
+                amount: 0.2,
+                point: origin,
+                momentum: V::default(),
+            },
+        );
+        if !sim.combat.turrets[index].enabled() {
+            break;
+        }
+    }
+    assert!(sim.combat.turrets[index].intact() && !sim.combat.turrets[index].enabled());
+    sim.ctf
+        .as_mut()
+        .unwrap()
+        .fire_turrets(&mut sim.combat, &sim.world, 0.008)
+        .unwrap();
     let t = &mut sim.combat.turrets[index];
-    t.state.damage = 0.5;
+    let before = t.state.damage;
     sim.pos = t.center - UP * (sim.combat.eye_height() + 6.);
     sim.combat.worn_pack = Some(crate::settings::Pack::Repair);
     sim.equip_repair();
@@ -912,5 +991,46 @@ fn fixed_turret_repair() {
         sim.repair_step(true, UP);
     }
     assert_eq!(sim.repair.frame.target, 12);
-    assert!(sim.combat.turrets[index].state.damage < 0.5);
+    assert!(sim.combat.turrets[index].state.damage < before);
+    for _ in 0..1600 {
+        sim.combat.energy = sim.combat.settings.tuning.armour.capacity;
+        sim.repair_step(true, UP);
+        if sim.ctf.as_ref().unwrap().local_stat("turretRepairs") > 0. {
+            break;
+        }
+    }
+    assert!(!sim.combat.callback_error);
+    assert_eq!(sim.combat.turrets[index].state.damage, 0.);
+    assert_eq!(sim.ctf.as_ref().unwrap().local_stat("turretRepairs"), 1.);
+    // A partial repair of an opposing asset suppresses a later destruction bonus.
+    sim.repair_step(false, UP);
+    let enemy = sim.combat.turrets.iter().position(|t| t.team == 2).unwrap();
+    let center = sim.combat.turrets[enemy].center;
+    sim.combat.turrets[enemy].state.damage = 0.5;
+    sim.pos = center - UP * (sim.combat.eye_height() + 6.);
+    for _ in 0..50 {
+        sim.repair_step(false, UP);
+    }
+    for _ in 0..50 {
+        sim.repair_step(true, UP);
+    }
+    assert!(sim.combat.turrets[enemy].state.damage < 0.5);
+    sim.repair_step(false, UP);
+    sim.combat.hit_turret(
+        enemy,
+        crate::combat::Hit {
+            slot: crate::combat::Weapon::Disc as usize,
+            owner: None,
+            amount: 100.,
+            point: center,
+            momentum: V::default(),
+        },
+    );
+    assert!(!sim.combat.turrets[enemy].intact());
+    sim.ctf
+        .as_mut()
+        .unwrap()
+        .fire_turrets(&mut sim.combat, &sim.world, 0.008)
+        .unwrap();
+    assert_eq!(sim.ctf.as_ref().unwrap().local_stat("turretDestroys"), 0.);
 }

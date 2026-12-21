@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. CTF destruction scoring is wired. Next is repair scoring and destruction effects. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
+Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. CTF destruction scoring is wired. Repair scoring now runs through CTF callbacks. Next are turret wrecks and destruction effects. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
 
 ## Capture the Flag
+
+- The CTF repair image package records enemy repairs. A completed friendly turret repair reaches objectRepaired, the original team checks and score refresh.
 
 - CTF package callbacks award turret and generator destruction credit. A disabled turret keeps the previous attacker when the supplied damage callback leaves lastDamagedBy unchanged.
 

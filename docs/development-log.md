@@ -2164,3 +2164,9 @@ A Titan test uses disc splash while enabled, then a teammate's finishing shot af
 The full installer run exposed a free-placement regression on Archipelago when both generator banks were assigned to mission teams. Restrict team assignment to CTF objectives and preserve the manual range. Archipelago passes again. The supplied static damage callback caps friendly damage below disablement, so the Titan regression checks 0.8 damage and Enabled, alongside destruction of the opposing bank.
 
 Final rerun passed formatting, strict Clippy, native syntax, 220 portable and 130 installer tests, release compilation and diff checks.
+
+## CTF repair credit
+
+Use the active package's RepairGunImage callbacks in CTF. Carry the script's repairedBy, soiledByEnemyRepair, lastDamagedByTeam and disabled transitions into the mission object. Route Game.objectRepaired back to the CTF instance with DefaultGame inherited methods for team ranks. The Titan test disables a friendly turret with an enemy shot, completes a repair with repeated energy refills, and checks one turretRepairs award. It then partially repairs an opposing turret and verifies no destruction bonus when that turret is destroyed. Generator callbacks use the mission bit mapping. A dedicated generator award check and original team message delivery to remote clients remain outstanding.
+
+Formatting, strict Clippy, native syntax, 220 portable and 130 installer tests, release build and diff checks passed.

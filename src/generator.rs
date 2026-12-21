@@ -11,6 +11,7 @@ use crate::{
 
 #[derive(Clone, Copy, Default)]
 struct State {
+    last_team: Option<u8>,
     last_client: Option<crate::settings::static_damage::Attacker>,
     spent: f32,
     damage: f32,
@@ -98,6 +99,9 @@ impl Bank {
         if let Err(e) = self.change(g, bit, center, Change::TeamHit(hit, team), time) {
             eprintln!("generator hit: {e}");
         }
+    }
+    pub fn last_team(&self, bit: u8) -> Option<u8> {
+        self.states[bit.trailing_zeros() as usize].last_team
     }
     pub fn last_client(&self, bit: u8) -> Option<crate::settings::static_damage::Attacker> {
         self.states[bit.trailing_zeros() as usize].last_client

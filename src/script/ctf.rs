@@ -189,6 +189,11 @@ impl Host {
                     crate::interior::vector(field(body, "position")?).map_err(|e| e.to_string())?;
                 let id = self.alloc();
                 self.generators.insert(id, V(x, y, z));
+                f.put(
+                    id,
+                    "nameTag",
+                    Text(field(body, "nameTag").unwrap_or("").into()),
+                );
                 self.ai.name(id, object_name);
                 f.put(id, "team", Num(team as f32));
                 continue;
@@ -619,7 +624,22 @@ impl Native for Host {
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
             _ if k.starts_with("$chattable[") || k.starts_with("$aimsgthread") => Ok(Empty),
             "$host::floodprotectionenabled" | "$aidisablechatresponse" => Ok(Empty),
-            "audioclosest3d"
+            "generatorlarge"
+            | "sensormediumpulse"
+            | "sensorlargepulse"
+            | "stationinventory"
+            | "turretbaselarge"
+            | "stationvehicle"
+            | "solarpanel"
+            | "sentryturret"
+            | "turretdeployedwallindoor"
+            | "turretdeployedfloorindoor"
+            | "turretdeployedceilingindoor"
+            | "turretdeployedoutdoor"
+            | "deployedstationinventory"
+            | "deployedmotionsensor"
+            | "deployedpulsesensor"
+            | "audioclosest3d"
             | "scoutvehicle"
             | "assaultvehicle"
             | "mobilebasevehicle"
@@ -723,11 +743,10 @@ impl Native for Host {
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
             (Object(id), _) if (*id >= PEER && *id < PEER + self.actors.len() as u32) => Ok(Empty),
             (Object(PLAYER), "team") => Ok(Num(self.team as f32)),
-            (Object(id), "lastprojectile" | "soiledbyenemyrepair")
-                if self.turrets.contains_key(id) || self.generators.contains_key(id) =>
-            {
-                Ok(Empty)
-            }
+            (
+                Object(id),
+                "lastprojectile" | "soiledbyenemyrepair" | "wasdisabled" | "lastdamagedbyteam",
+            ) if self.turrets.contains_key(id) || self.generators.contains_key(id) => Ok(Empty),
             (Object(CLIENT), _)
             | (Object(PLAYER | BODY..=LAST_BODY), "holdingflag")
             | (Object(GAME), "stalemateschedule") => Ok(Empty),
@@ -969,6 +988,7 @@ impl Native for Host {
             (None, "containersearchnext", []) => {
                 return Ok(self.search.pop().map_or(Num(0.), Object))
             }
+            (None, "clientgroup.getobject", [Empty]) => return Ok(Object(CLIENT)),
             (None, "clientgroup.getobject", [Num(i)])
                 if *i >= 0. && *i <= self.actors.len() as f32 =>
             {
@@ -1464,6 +1484,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "cannedChatMessageAll",
                 "cannedChatMessageClient",
                 "spamAlert",
+                "teamRepairMessage",
             ],
         ),
         (

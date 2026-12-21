@@ -9,6 +9,7 @@ pub(crate) struct Turret {
     pub id: u32,
     pub team: u32,
     pub state: State,
+    pub disabled: bool,
     pub destroyed_from: Option<Condition>,
     pub center: V,
     pub half: V,
@@ -32,6 +33,7 @@ impl Turret {
         Self {
             id,
             team,
+            disabled: false,
             destroyed_from: None,
             state: State {
                 energy,
@@ -72,10 +74,12 @@ impl Turret {
         })
     }
     fn change(&mut self, change: Change, time: u32) -> Result<(), String> {
+        let old = self.state.condition;
         self.state =
             self.hull
                 .rules
                 .update(self.state, self.center, Some(self.team), change, time)?;
+        self.disabled |= old != self.state.condition && self.state.condition == Condition::Disabled;
         Ok(())
     }
     pub fn repair(&mut self, amount: f32) -> Option<f32> {

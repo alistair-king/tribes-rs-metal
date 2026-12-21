@@ -57,6 +57,7 @@ impl Condition {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct State {
+    pub last_team: Option<u8>,
     pub last_client: Option<Attacker>,
     pub damage: f32,
     pub energy: f32,
@@ -344,6 +345,9 @@ impl Rules {
                     ],
                 )?;
                 // The script can keep the earlier attacker across disabled hits.
+                if let Some(team) = fields.get(OBJECT, "lastDamagedByTeam") {
+                    host.state.last_team = Some(team.number()? as u8);
+                }
                 if let Some(by) = fields.get(OBJECT, "lastDamagedBy") {
                     host.state.last_client = if *by == Object(CLIENT) {
                         Some(hit.owner.map_or(Attacker::Local, Attacker::Peer))
