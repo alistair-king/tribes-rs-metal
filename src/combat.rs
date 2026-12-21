@@ -836,7 +836,7 @@ impl Combat {
                 .filter(|c| c.index == self.queued_loadout);
             let receipt = if let Some(shop) = &self.settings.purchases {
                 if client.is_none() {
-                    client = shop.validate(self.queued_loadout, None)?;
+                    client = shop.validate(self.queued_loadout, None, self.range.team(None))?;
                 }
                 client
                     .as_ref()

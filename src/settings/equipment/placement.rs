@@ -17,6 +17,7 @@ pub(crate) struct Scene<'a> {
     pub pitch: f32,
 }
 pub(crate) struct PlacedItem {
+    pub team: u8,
     pub charges: u32,
     pub removed: bool,
     pub point: V,
@@ -105,6 +106,7 @@ impl Scripts {
         activate: bool,
     ) -> Result<Option<Result<PlacedItem, DeployError>>, String> {
         let c = scene.combat;
+        let team = c.range.team(None);
         let mut fields = Fields::default();
         let (deployment, reach, min, slope, count) = match kind {
             Some(k) => {
@@ -118,7 +120,10 @@ impl Scripts {
                     cfg.reach,
                     cfg.clearance,
                     cfg.slope,
-                    c.sensors[i].iter().filter(|s| s.intact()).count(),
+                    c.sensors[i]
+                        .iter()
+                        .filter(|s| s.team == team && s.intact())
+                        .count(),
                 )
             }
             None => {
@@ -135,7 +140,7 @@ impl Scripts {
                     cfg.reach,
                     cfg.clearance[1],
                     cfg.slope,
-                    scene.stations.len(),
+                    scene.stations.iter().filter(|s| s.team == team).count(),
                 )
             }
         };
@@ -149,8 +154,8 @@ impl Scripts {
         fields.put(DEPLOYED, "rechargeRate", Val::Num(deployment.recharge));
         fields.put(PLAYER, "client", Val::Object(CLIENT));
         fields.put(PLAYER, "deploySensors", Val::Num(c.sensor_charges as f32));
-        fields.put(PLAYER, "team", Val::Num(1.));
-        fields.put(CLIENT, "team", Val::Num(1.));
+        fields.put(PLAYER, "team", Val::Num(team.into()));
+        fields.put(CLIENT, "team", Val::Num(team.into()));
         fields.put(
             CLIENT,
             "deployPack",
@@ -225,6 +230,7 @@ impl Scripts {
         }
         let (charges, removed, point, axis) = attempt.host.finish(kind, &fields)?;
         Ok(Some(Ok(PlacedItem {
+            team: quantity(&fields, SHAPE, "team")? as u8,
             charges,
             removed,
             point,

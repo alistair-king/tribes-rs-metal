@@ -4039,6 +4039,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         assert_eq!(user.energy, energy - cost);
     }
     let mut station = crate::station::Placed {
+        team: 2,
         center: V::default(),
         forward: V(1., 0., 0.),
         trigger: None,
@@ -4094,6 +4095,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         preview.notice.sound.as_deref(),
         Some("fx/misc/diagnostic_beep.wav")
     );
+    player.range.side = crate::movement::CtfTeam::Two;
     let place = |kind, x| {
         scripts
             .place(
@@ -4114,8 +4116,11 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
         place(None, 9.).err(),
         Some(crate::movement::DeployError::Obstructed)
     );
-    assert!(place(None, 11.).unwrap().removed);
-    let mut deletion = scripts.deleted(1, 1).unwrap();
+    let placed = place(None, 11.).unwrap();
+    assert!(placed.removed);
+    assert_eq!(placed.team, 2);
+    assert_eq!(place(Some(SensorKind::Pulse), 11.).unwrap().team, 2);
+    let mut deletion = scripts.deleted(1, 1, 2).unwrap();
     assert_eq!(deletion.remaining(), Some(123));
     assert_eq!(deletion.advance(123).count(), 1);
     assert_eq!(deletion.remaining(), Some(255 - 123));
@@ -4148,7 +4153,7 @@ fn edited_stock_scripts_control_orders_equipment_and_hud() {
     let shop = combat.settings.purchases.as_ref().unwrap();
     let client = combat.active_client.as_deref().unwrap();
     assert_eq!(client.rows[&4].split('\t').next(), Some("EMPTY"));
-    let scout = shop.validate(2, Some(client)).unwrap().unwrap();
+    let scout = shop.validate(2, Some(client), 2).unwrap().unwrap();
     assert_eq!(scout.rows[&0].split('\t').next(), Some("Scout"));
     assert_eq!(scout.rows.len(), 7);
     assert_eq!(client.rows.len(), 8);

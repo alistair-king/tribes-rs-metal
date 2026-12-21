@@ -1513,7 +1513,11 @@ impl Simulation {
             return false;
         }
         if let Some(shop) = &self.combat.settings.purchases {
-            match shop.validate(index, self.combat.queued_client.as_deref()) {
+            match shop.validate(
+                index,
+                self.combat.queued_client.as_deref(),
+                self.combat.range.team(None),
+            ) {
                 Ok(client) => self.combat.queued_client = client,
                 Err(e) => {
                     eprintln!("Favourite validation failed: {e}");

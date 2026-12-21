@@ -271,9 +271,9 @@ pub(super) fn jammer_profile(defs: &Definitions) -> Result<String, String> {
     .profile
     .ok_or("missing jammer sensor profile".into())
 }
-fn destroy(code: &Program, count: u32) -> Result<Events, String> {
+fn destroy(code: &Program, count: u32, team: u8) -> Result<Events, String> {
     let mut fields = Fields::default();
-    fields.put(SHAPE, "team", Val::Num(1.));
+    fields.put(SHAPE, "team", Val::Num(team.into()));
     let mut host = Host {
         count,
         ..Default::default()
@@ -293,9 +293,13 @@ fn destroy(code: &Program, count: u32) -> Result<Events, String> {
     Ok(host.events)
 }
 pub(super) fn deletion_delay(defs: &Definitions, name: &str) -> Result<u32, String> {
-    destroy(&Program::datablock(defs, DEPLOYED, name, "onDestroyed")?, 1)?
-        .remaining()
-        .ok_or("missing sensor deadline".into())
+    destroy(
+        &Program::datablock(defs, DEPLOYED, name, "onDestroyed")?,
+        1,
+        1,
+    )?
+    .remaining()
+    .ok_or("missing sensor deadline".into())
 }
 // Direct scalar properties preceding any child controls in a serialized GUI object.
 pub(crate) fn gui_fields<'a>(
@@ -394,8 +398,8 @@ impl Scripts {
             0
         })
     }
-    pub fn deleted(&self, kind: usize, count: u32) -> Result<Events, String> {
-        destroy(&self.sensors[kind].destroy, count)
+    pub fn deleted(&self, kind: usize, count: u32, team: u8) -> Result<Events, String> {
+        destroy(&self.sensors[kind].destroy, count, team)
     }
     pub fn equip(&self, kind: SensorKind, n: u32) -> Result<u32, String> {
         let k = kind as usize;
@@ -478,10 +482,10 @@ fn vector(V(x, y, z): V) -> Val {
 fn quantity(f: &Fields, obj: u32, key: &str) -> Result<u32, String> {
     let n = f
         .get(obj, key)
-        .ok_or("missing sensor charge count")?
+        .ok_or_else(|| format!("missing {key}"))?
         .number()?;
     if !(0. ..=255.).contains(&n) || n.fract() != 0. {
-        return Err("invalid sensor count".into());
+        return Err(format!("invalid {key}"));
     }
     Ok(n as u32)
 }
@@ -583,7 +587,7 @@ impl Native for Host {
     }
 }
 
-// The offline range has one team. Other static shapes cannot match a
+// Other static shapes cannot match a
 // deployed inventory datablock, so only index the stations for this query.
 struct StationSearch<'a> {
     stations: &'a [crate::station::Placed],
@@ -599,7 +603,11 @@ impl Native for StationSearch<'_> {
     }
     fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
         match (obj, key) {
-            (Val::Object(id), "team") if *id >= FIRST_STATION => Ok(Val::Num(1.)),
+            (Val::Object(id), "team") if *id >= FIRST_STATION => self
+                .stations
+                .get((*id - FIRST_STATION) as usize)
+                .map(|s| Val::Num(s.team.into()))
+                .ok_or("unknown station".into()),
             _ => Err(format!("unsupported search field {key}")),
         }
     }

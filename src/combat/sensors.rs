@@ -8,6 +8,7 @@ use crate::{
 };
 
 pub(crate) struct Sensor {
+    pub team: u8,
     pub point: V,
     pub normal: V,
     pub age: u64,
@@ -31,6 +32,7 @@ impl Sensor {
         let turn =
             |v: V| v * normal.2 + axis.cross(v) * sine + axis * (axis.dot(v) * (1. - normal.2));
         Self {
+            team: 0,
             point,
             normal,
             hull,
@@ -305,14 +307,21 @@ impl Combat {
 
     pub(super) fn sensor_explosions(&mut self, eye: V) {
         for (kind, group) in self.sensors.iter_mut().enumerate() {
-            let count = group.len() as u32;
+            let mut counts = [0u32; 256];
+            for sensor in group.iter().filter(|s| s.events.next().is_none()) {
+                counts[sensor.team as usize] += 1;
+            }
             for s in group {
                 if s.intact() || s.events.next().is_some() {
                     continue;
                 }
                 if let Some(scripts) = &self.settings.equipment {
-                    match scripts.deleted(kind, count) {
-                        Ok(events) => s.events = events,
+                    let count = &mut counts[s.team as usize];
+                    match scripts.deleted(kind, *count, s.team) {
+                        Ok(events) => {
+                            s.events = events;
+                            *count -= 1;
+                        }
                         Err(e) => {
                             eprintln!("Sensor destruction failed: {e}");
                         }

@@ -2332,3 +2332,9 @@ Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, 
 Load markers.cs and the supplied small_triangle and com_flag_grey images. The overlay uses Flag and FlagMarker HUD fields, CTF target render and visibility masks, scripted team colours and names, and the active Metal view. Tests cover both teams, stealing, capture and dropping a flag outside the mission area. An offscreen Cocoa probe using the supplied flag image measured 413 green pixels in front of the camera and zero behind. Label typography and spacing remain approximate. No offscreen arrows, player carrier markers or live desktop visual review yet.
 
 Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, release build and diff checks passed. Next remove fixed team inputs to deployment and station scripts.
+
+## Human CTF field equipment ownership
+
+Favourite validation, deployment and station proximity queries now expose the player's and station's actual team to the supplied scripts. Keep the team assigned by deployables.cs on the returned shape, scope deployed counts by team, and use the saved team for sensor destruction and field station access. The edited-script installer fixture verifies Team 2 station and sensor results. The service test deploys as Team 2, verifies resupply, denies Team 1 and admits Team 2 again. The team switches are a test fixture. HumanMatch still needs shared station and sensor state.
+
+Formatting, strict Clippy, native syntax, 228 portable and 139 installer tests, release build and diff checks passed. Next verify simultaneous steals and throws from both players.

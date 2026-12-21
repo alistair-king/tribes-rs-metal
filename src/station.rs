@@ -104,6 +104,7 @@ struct Pad {
     right: V,
 }
 pub(crate) struct Placed {
+    pub team: u8,
     pub center: V,
     pub forward: V,
     pub age_ms: u64,
@@ -391,7 +392,9 @@ impl Stations {
             }
             self.denied = None;
             let mut access = service::Access::offline(self.field_index.is_some());
-            access.team = combat.range.team(None);
+            access.team = self
+                .field_index
+                .map_or_else(|| combat.range.team(None), |i| self.placed[i].team);
             access.mobile = self.mobile.map(|(index, _)| index);
             if let Contact::Base(index, _) = contact {
                 if let Some(t) = combat.fixtures.iter().find(|f| f.station() == Some(index)) {

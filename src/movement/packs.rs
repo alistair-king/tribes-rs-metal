@@ -546,6 +546,7 @@ impl Simulation {
             .map_err(script_error)?
             .ok_or(DeployError::Unavailable)??;
         self.stations.placed.push(crate::station::Placed {
+            team: deployed.team,
             center: deployed.point,
             forward: deployed.axis,
             trigger: None,
@@ -585,7 +586,7 @@ impl Simulation {
         if c.sensors[kind].len() >= 32 {
             return Err(DeployError::Limit);
         }
-        let (remaining, removed, point, normal) = match &c.settings.equipment {
+        let (remaining, removed, point, normal, team) = match &c.settings.equipment {
             Some(scripts) => {
                 let deployed = scripts
                     .check(
@@ -609,6 +610,7 @@ impl Simulation {
                     deployed.removed,
                     deployed.point,
                     deployed.axis,
+                    deployed.team,
                 )
             }
             #[cfg(test)]
@@ -633,16 +635,20 @@ impl Simulation {
                 {
                     return Err(DeployError::Obstructed);
                 }
-                (c.sensor_charges - 1, c.sensor_charges == 1, p, n)
+                (
+                    c.sensor_charges - 1,
+                    c.sensor_charges == 1,
+                    p,
+                    n,
+                    c.range.team(None),
+                )
             }
             #[cfg(not(test))]
             None => return Err(DeployError::Unavailable),
         };
-        c.sensors[kind].push(crate::combat::sensors::Sensor::new(
-            point,
-            normal,
-            config.hull.clone(),
-        ));
+        let mut sensor = crate::combat::sensors::Sensor::new(point, normal, config.hull.clone());
+        sensor.team = team;
+        c.sensors[kind].push(sensor);
         c.deployed_network = true;
         c.sensor_charges = remaining;
         if removed {
@@ -1090,6 +1096,7 @@ mod tests {
         let mut world = World::empty();
         world.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
         let mut sim = Simulation::from_world(world, settings);
+        sim.combat.range.side = crate::movement::CtfTeam::Two;
         assert!(sim.queue_loadout(deployer));
         sim.combat.resupply();
         sim.pack_key(true, 0., 0.).unwrap();
@@ -1124,6 +1131,7 @@ mod tests {
         assert!(sim.throw_pack(-yaw, 0.));
         assert!(sim.preview.remaining().is_none());
         assert_eq!(sim.preview.color, None);
+        assert_eq!(sim.stations.placed[0].team, 2);
         let center = sim.stations.placed[0].center;
         sim.pos = center - V(1., 0., 0.);
         sim.set_station_outage(255);
@@ -1150,6 +1158,14 @@ mod tests {
         sim.pos = V::default();
         tick(&mut sim, 2);
         assert!(!sim.field_active());
+        sim.combat.range.side = crate::movement::CtfTeam::One;
+        sim.pos = center - V(1., 0., 0.);
+        tick(&mut sim, 10);
+        assert!(!sim.field_active());
+        assert_eq!(sim.combat.active_loadout, deployer);
+        sim.pos = V::default();
+        tick(&mut sim, 2);
+        sim.combat.range.side = crate::movement::CtfTeam::Two;
         sim.pos = center - V(1., 0., 0.);
         tick(&mut sim, 10);
         assert_eq!(sim.combat.active_loadout, heavy);

@@ -219,6 +219,7 @@ impl Purchases {
         &self,
         index: usize,
         previous: Option<&Client>,
+        team: u8,
     ) -> Result<Option<Arc<Client>>, String> {
         let Some(order) = self.orders.get(index).filter(|o| !o.0.is_empty()) else {
             return Ok(None);
@@ -235,9 +236,10 @@ impl Purchases {
             rows: client.rows,
         };
         let fields = &mut client.fields;
+        fields.put(PLAYER, "team", Val::Num(team.into()));
+        fields.put(CLIENT, "team", Val::Num(team.into()));
         if previous.is_none() {
             fields.put(CLIENT, "player", Val::Object(PLAYER));
-            fields.put(PLAYER, "team", Val::Num(1.));
             fields.put(CLIENT, "sex", Val::Text("Male".into()));
             fields.put(CLIENT, "race", Val::Text("Human".into()));
             self.counts.run(&mut host, fields, &[])?;
@@ -259,7 +261,7 @@ impl Purchases {
         field: &mut [Vec<Loadout>; 3],
     ) -> Result<(), String> {
         for (i, kit) in kits.iter_mut().enumerate().take(self.orders.len()).skip(1) {
-            let client = self.validate(i, None)?.ok_or("missing favourite")?;
+            let client = self.validate(i, None, 1)?.ok_or("missing favourite")?;
             for (is_field, order) in
                 std::iter::once((false, kit)).chain(field.iter_mut().map(|v| (true, &mut v[i])))
             {
