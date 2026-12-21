@@ -841,6 +841,18 @@ impl Range {
             _ => Objectives::Flags,
         }
     }
+    pub(crate) fn start_jump(&mut self, index: usize, velocity: V, burn: f32, energy: f32) -> bool {
+        let t = &mut self.targets[index];
+        if t.recoil != V::default() || t.power.level < energy {
+            return false;
+        }
+        t.recoil = velocity;
+        t.lift = burn;
+        true
+    }
+    pub(crate) fn at_rest(&self, index: usize) -> bool {
+        self.targets[index].recoil == V::default()
+    }
     pub fn follow_goals(&mut self, mut goal: impl FnMut(usize) -> Option<(V, f32)>) {
         if self.mode < 3 {
             return;

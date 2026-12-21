@@ -21,6 +21,8 @@ pub struct Live {
     flags: flags::Rules,
     keys: WeaponKeys,
     next_think: f32,
+    approach: Option<V>,
+    next_plan: f32,
     graph: Option<Graph>,
     route: Route,
     ammo: [Option<String>; Weapon::ALL.len()],
@@ -61,6 +63,21 @@ impl Live {
             g.world.impulses.remove(&id);
             g.world.drops.get_mut(&id).unwrap().resting = true;
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn valley_fixture(&mut self, c: &mut Combat, world: &crate::collision::World) {
+        use crate::collision::UP;
+        self.replay();
+        let p = self.nexus() - V(8., 0., 0.);
+        let feet = world.cast(p, UP * -100.).unwrap();
+        c.clear_targets();
+        let profile = c.settings.damage.profiles[0];
+        c.range
+            .join_bot(profile, feet, 0., self.game.world.bot_team);
+        self.equip_bot(c).unwrap();
+        self.game.fields.put(BOT, "flagCount", Num(5.));
+        self.next_think = 0.;
+        self.game.advance(6000).unwrap();
     }
     #[cfg(test)]
     pub(crate) fn bot_result(&self) -> (f32, f32, Option<V>) {
@@ -146,6 +163,8 @@ impl Live {
                 flags: flags::Rules::read(&defs)?,
                 hud,
                 next_think: 0.,
+                approach: None,
+                next_plan: 0.,
                 graph,
                 route: Route::default(),
                 ammo,
@@ -166,6 +185,29 @@ impl Live {
     pub(crate) fn local_spawn(&mut self) -> Result<(V, f32), String> {
         self.spawn(CLIENT)
     }
+    fn equip_bot(&mut self, c: &mut Combat) -> Result<(), String> {
+        let weapon =
+            Weapon::from_item(&self.game.world.bot_weapon).ok_or("unrecognized bot weapon")?;
+        let count = |item: &str| {
+            self.game
+                .fields
+                .get(BOT_BODY, &format!("inv[{item}]"))
+                .and_then(|v| v.number().ok())
+                .unwrap_or_default() as u32
+        };
+        let rounds = self.ammo[weapon as usize].as_deref().map_or(0, count);
+        let pack = crate::settings::purchase::PACKS
+            .into_iter()
+            .find_map(|(name, kind)| (count(name) > 0).then_some(kind));
+        c.range
+            .equip_runner(0, 0, Some((weapon, rounds)), pack, &c.settings)?;
+        c.resupply_runner(0, true);
+        c.range.start_match();
+        c.range.armed = true;
+        c.range.aim_targets[0] = crate::targets::AimTarget::Hold;
+        self.game.world.hidden_ms = Some(f32::MAX);
+        Ok(())
+    }
     pub(crate) fn join_bot(
         &mut self,
         c: &mut Combat,
@@ -185,27 +227,7 @@ impl Live {
             };
             if normal.2 >= 0.75 && world.cast(base + UP * 0.02, UP * profile.size.2).is_none() {
                 c.range.join_bot(profile, base, yaw, team);
-                let weapon = Weapon::from_item(&self.game.world.bot_weapon)
-                    .ok_or("unrecognized bot weapon")?;
-                let count = |item: &str| {
-                    self.game
-                        .fields
-                        .get(BOT_BODY, &format!("inv[{item}]"))
-                        .and_then(|v| v.number().ok())
-                        .unwrap_or_default() as u32
-                };
-                let rounds = self.ammo[weapon as usize].as_deref().map_or(0, count);
-                let pack = crate::settings::purchase::PACKS
-                    .into_iter()
-                    .find_map(|(name, kind)| (count(name) > 0).then_some(kind));
-                c.range
-                    .equip_runner(0, 0, Some((weapon, rounds)), pack, &c.settings)?;
-                c.resupply_runner(0, true);
-                c.range.start_match();
-                c.range.armed = true;
-                c.range.aim_targets[0] = crate::targets::AimTarget::Hold;
-                self.game.world.hidden_ms = Some(f32::MAX);
-                return Ok(());
+                return self.equip_bot(c);
             }
         }
         Err("no clear Hunters bot spawn".into())
@@ -231,6 +253,8 @@ impl Live {
         self.game.fields = self.initial.fields.clone();
         self.hud = self.initial.hud.clone();
         self.next_think = 0.;
+        self.approach = None;
+        self.next_plan = 0.;
         self.route = Route::default();
         self.flags.touching = [false; 2];
     }
@@ -286,6 +310,8 @@ impl Live {
         if actor.death.is_some() {
             if g.number(BOT, "waitRespawn")? == 0. {
                 g.revive(BOT, BOT_BODY)?;
+                self.approach = None;
+                self.next_plan = 0.;
                 self.route = Route::default();
                 self.next_think = 0.;
                 self.join_bot(c, world, feet)?;
@@ -315,7 +341,31 @@ impl Live {
                 crate::targets::AimTarget::Hold
             };
         }
-        let goal = g.world.destination.map(|p| {
+        let mut destination = g.world.destination;
+        let nexus = g.world.positions[&NEXUS];
+        if destination != Some(nexus) || nexus.2 - actor.center.2 <= g.world.nexus_half.2 {
+            self.approach = None;
+        } else if c.range.at_rest(0) {
+            let profile = &c.settings.damage.profiles[actor.armour];
+            let feet = actor.center - crate::collision::UP * actor.half.2;
+            if self.approach.is_none_or(|p| (feet - p).length() < 1.)
+                && g.world.now >= self.next_plan
+            {
+                if let Some(jump) = flight::plan(world, profile, actor.center, nexus) {
+                    let started = c.range.start_jump(0, jump.velocity, jump.burn, jump.energy);
+                    self.approach = None;
+                    c.range
+                        .follow_goals(|_| started.then_some((nexus, g.world.tolerance)));
+                    return Ok(());
+                }
+                self.next_plan = g.world.now + crate::script::ctf::POLL_MS as f32;
+                self.approach = flight::approach(world, profile, actor.center, nexus);
+            }
+            if let Some(p) = self.approach {
+                destination = Some(p);
+            }
+        }
+        let goal = destination.map(|p| {
             let goal = (p, g.world.tolerance);
             self.graph.as_ref().map_or(goal, |graph| {
                 self.route

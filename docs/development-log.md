@@ -2470,3 +2470,11 @@ Dust to Dust has a suspended Nexus. Its origin is at 167.348 m and the centre of
 Long approach still open. A separate probe started eight metres west of the Nexus on the valley floor around 105 m. A direct jump peaked around 146 m, below the platform. Terrain roughly 50 m west-northwest reaches 140 m. Investigate a staged approach using real jump, jet and energy limits. Keep CTF bot changes out of this work.
 
 Formatting, strict Clippy, Objective-C syntax, all 236 portable and 143 installer tests, release build and diff checks passed. The two-session simulation test verifies a fresh clock and objective counters following the scripted end.
+
+### Hunters elevated return route
+
+AIHuntersTask chooses whether to return. The steering layer can now search for higher launch sites on the way to an elevated Nexus. It checks ballistic arcs against collision, uses the armour running speed, jump impulse, jet acceleration and drain, and waits for the required energy. Launch velocity and burn feed existing target movement and power. The approach search is bounded and local to Hunters. The motion is approximate, particularly instantaneous running speed at takeoff and collision clearance samples.
+
+The Dust to Dust installer test also starts a fresh round with four flags on a bot equipped through the usual spawn path, on the valley floor eight metres west of the Nexus. The original task chooses a return. The bot detours more than 30 m horizontally, uses over half its energy while jetting, and earns 10 points. Testing exposed that a vertical ray under the centre misses support where the foot capsule rests on the side of a steep slope. The launch check now probes the movement collider. This tests one difficult route, not general route coverage.
+
+Formatting, strict Clippy, Objective-C syntax, 236 portable tests, 143 installer tests, release build and diff checks passed.

@@ -3006,6 +3006,26 @@ mod tests {
         }
         let (score, flags, _) = sim.hunters.as_ref().unwrap().bot_result();
         assert_eq!((score, flags), (10., 1.));
+        sim.hunters
+            .as_mut()
+            .unwrap()
+            .valley_fixture(&mut sim.combat, &sim.world);
+        let start = sim.combat.range.roster().next().unwrap().center;
+        assert!(nexus.2 - start.2 > 60.);
+        let mut detour = false;
+        let mut climbing = false;
+        for _ in 0..60 {
+            run(&mut sim, 62, Input::default());
+            let actor = sim.combat.range.roster().next().unwrap();
+            detour |= (actor.center.0 - nexus.0).hypot(actor.center.1 - nexus.1) > 30.;
+            climbing |= sim.combat.range.jetting(0) && sim.combat.range.energy_fraction(0) < 0.5;
+            if sim.hunters.as_ref().unwrap().bot_result().0 > 0. {
+                break;
+            }
+        }
+        assert!(detour && climbing);
+        let (score, flags, _) = sim.hunters.as_ref().unwrap().bot_result();
+        assert_eq!((score, flags), (10., 1.));
         assert!(!sim.combat.callback_error);
     }
 

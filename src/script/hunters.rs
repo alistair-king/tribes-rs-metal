@@ -1,5 +1,6 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod flags;
+mod flight;
 pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY;
 mod live;
 const BLOCKS: [(u32, &str); 4] = [
