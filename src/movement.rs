@@ -2038,6 +2038,28 @@ mod tests {
             }
             sim.deployment_pose(&mut out);
             let raised = out;
+            sim.ctf
+                .as_ref()
+                .unwrap()
+                .check_dishes(name, &initial, &raised, true);
+            // Archipelago's sensors have permanent feeds. Titan's use generators.
+            if matches!(name, "archipelago" | "titan") {
+                for outage in [u8::MAX, 0] {
+                    let before = out;
+                    sim.stations.outage = outage;
+                    sim.stations.sync_power(&sim.combat).unwrap();
+                    for _ in 0..32 {
+                        sim.ctf_tick();
+                    }
+                    sim.deployment_pose(&mut out);
+                    sim.ctf.as_ref().unwrap().check_dishes(
+                        name,
+                        &before,
+                        &out,
+                        outage == 0 || name == "archipelago",
+                    );
+                }
+            }
             sim.ctf.as_ref().unwrap().check_turret_aim();
             let stands = sim.ctf.as_ref().unwrap().stand_range();
             if !t.fixtures.is_empty() {

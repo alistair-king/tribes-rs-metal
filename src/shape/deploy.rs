@@ -84,7 +84,8 @@ impl Clip {
                 .u32()?
                 .checked_sub(first)
                 .ok_or_else(|| invalid("deployment name"))?;
-            let additive = tail.u32()? & 8 != 0;
+            let flags = tail.u32()?;
+            let additive = flags & 8 != 0;
             let frames = tail.u32()?;
             let [duration] = tail.floats()?;
             tail.skip(3)?;
@@ -152,6 +153,11 @@ impl Clip {
                         *n = compose(bind, *n)?;
                     }
                 }
+            }
+            // Cyclic ambient clips include the interval from the final key
+            // back to the first. Keep the ordinary one-shot track sampler.
+            if flags & 16 != 0 && sequence.eq_ignore_ascii_case(b"ambient") {
+                poses.push(poses[0].clone());
             }
             let names: Vec<_> = strings[start..].split(|b| *b == 0).collect();
             let mut slots = BTreeMap::new();

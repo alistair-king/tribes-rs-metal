@@ -62,6 +62,7 @@ pub(crate) struct SupplyGroup {
 pub(crate) struct Layout {
     pub groups: Vec<(usize, SupplyGroup)>,
     pub stations: Vec<usize>,
+    pub sensors: Vec<([f32; 3], usize, bool)>,
     pub turrets: Vec<([f32; 3], usize)>,
     pub interiors: Vec<usize>,
 }
@@ -119,21 +120,32 @@ pub(crate) fn read(
                 }
                 turret = obj.starts_with("Turret(");
                 if obj.starts_with("StaticShape(") {
-                    shape = Some((None, false))
+                    shape = Some((None, None::<&str>))
                 }
                 stack.push(parent);
             }
         } else if line.starts_with('}') {
             turret = false;
-            if let Some((pos, true)) = shape.take() {
-                if generators.len() >= 8 {
-                    return Err(invalid("too many power sources"));
+            if let Some((pos, Some(block))) = shape.take() {
+                if block.eq_ignore_ascii_case("SensorLargePulse")
+                    || block.eq_ignore_ascii_case("SensorMediumPulse")
+                {
+                    layout.sensors.push((
+                        vector(pos.ok_or_else(|| invalid("missing sensor position"))?)?,
+                        parent,
+                        block.eq_ignore_ascii_case("SensorLargePulse"),
+                    ));
                 }
-                groups[parent].sources |= 1 << generators.len();
-                generators.push((
-                    parent,
-                    vector::<3>(pos.ok_or_else(|| invalid("missing generator position"))?)?,
-                ));
+                if block.eq_ignore_ascii_case("GeneratorLarge") {
+                    if generators.len() >= 8 {
+                        return Err(invalid("too many power sources"));
+                    }
+                    groups[parent].sources |= 1 << generators.len();
+                    generators.push((
+                        parent,
+                        vector::<3>(pos.ok_or_else(|| invalid("missing generator position"))?)?,
+                    ));
+                }
             }
             if stack.len() > 1 {
                 stack.pop();
@@ -148,7 +160,7 @@ pub(crate) fn read(
             {
                 groups[parent].permanent = true;
             }
-            if let Some((pos, generator)) = &mut shape {
+            if let Some((pos, block)) = &mut shape {
                 if key.trim().eq_ignore_ascii_case("position") {
                     *pos = Some(value)
                 }
@@ -156,7 +168,7 @@ pub(crate) fn read(
                     if value.eq_ignore_ascii_case("StationInventory") {
                         station_groups.push(parent);
                     }
-                    *generator = value.eq_ignore_ascii_case("GeneratorLarge")
+                    *block = Some(value)
                 }
             }
         }

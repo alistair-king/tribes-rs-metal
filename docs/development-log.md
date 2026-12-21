@@ -2196,3 +2196,11 @@ The supplied executable names Projectile::calculateAim as a virtual function. Th
 Before the change the Beggars Run gun fired but missed the player crossing at 12 m/s. Both stationary and crossing runs now produce one hit report, damage, impulse and fire and impact sounds. A third run keeps the sensor target but inserts cover before the trigger check. No shot or damage occurs. Portable tests cover lifetime, equal speed, infeasible lateral speed and invalid wet speed.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer tests, release build and diff checks passed. Repeated ctf_defend with the additional late-cover case.
+
+## CTF fixed pulse sensor power and motion
+
+Loaded the 24 medium and large pulse sensors in the active CTF groups across 11 missions. Keep each sensor in its source power group and out of the station light bitset. Sensor::onGainPowerEnabled assigns its sensorData to its target and calls the inherited callback. The first scene pass hid an unbound target error. The power host now handles setTargetSensorData, audio-independent ambient thread selection and pause. Deployment sampling closes the final-to-first key interval for cyclic ambient tracks. Each dish uses two transforms.
+
+The all-map scene test checks the actual mesh transforms and counts. A first attempt to test generator loss on Archipelago found all four still moving. Its source groups have permanent feeds. Generators instead supply Titan. The test now exercises both maps, checking stopped and resumed motion on Titan and uninterrupted movement on Archipelago. The grid test assertion also checks that detection profile registration tracks the ambient thread. Visibility propagation, damage, audio, collision and live visual comparison remain open.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer tests, release build and diff checks passed.

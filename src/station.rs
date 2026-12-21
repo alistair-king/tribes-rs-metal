@@ -238,6 +238,9 @@ impl Stations {
     pub fn unmounted(&self) -> bool {
         self.session.running && self.session.mounted.is_none()
     }
+    pub(crate) fn sensor_ambient(&self, position: [f32; 3]) -> bool {
+        self.grid.sensor_ambient(position)
+    }
     pub(crate) fn turret_power(&self, position: [f32; 3]) -> Option<bool> {
         self.grid.turret_power(position)
     }
@@ -600,6 +603,7 @@ mod tests {
                     stations: vec![0],
                     interiors: vec![],
                     turrets: vec![],
+                    sensors: vec![],
                 },
                 &combat.settings.station.as_ref().unwrap().grid,
             ),

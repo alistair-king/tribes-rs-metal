@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 const GENERATOR_DATA: u32 = 1;
 const STATION_DATA: u32 = 2;
+const MEDIUM: u32 = 4;
+const LARGE: u32 = 5;
 const GROUP: u32 = 8;
 const DEVICE: u32 = 9;
 const INTERIOR: u32 = 7;
@@ -35,6 +37,8 @@ impl Scripts {
         let blocks = [
             (GENERATOR_DATA, "GeneratorLarge"),
             (STATION_DATA, "StationInventory"),
+            (MEDIUM, "SensorMediumPulse"),
+            (LARGE, "SensorLargePulse"),
         ];
         let link = |entry| {
             Program::scene_deferred(
@@ -58,6 +62,14 @@ impl Scripts {
                 _ => return Err(format!("missing class for {name}")),
             };
             fields.put(id, "className", Val::Text(class));
+            if matches!(id, MEDIUM | LARGE) {
+                let Some(crate::script::Value::Symbol(profile)) =
+                    defs.survey.optional_field(name, "sensorData")?
+                else {
+                    return Err(format!("missing sensorData for {name}"));
+                };
+                fields.put(id, "sensorData", Val::Text(profile.clone()));
+            }
         }
         Ok(Arc::new(Self {
             clear: link("SimGroup::clearPower")?,
@@ -75,6 +87,7 @@ struct Tree {
     children: Vec<Vec<u32>>,
     owners: [Option<u32>; 8],
     stations: Vec<u32>,
+    sensors: Vec<([f32; 3], u32, u32)>,
     turrets: Vec<([f32; 3], u32)>,
     interiors: Vec<u32>,
 }
@@ -99,6 +112,15 @@ impl Tree {
         for (i, &group) in layout.interiors.iter().enumerate() {
             tree.interiors.push(FIRST_GROUP + group as u32);
             tree.children[group].push(FIRST_INTERIOR + i as u32);
+        }
+        for &(position, group, large) in &layout.sensors {
+            let index = tree.stations.len() + tree.sensors.len();
+            tree.children[group].push(FIRST_PAD + index as u32);
+            tree.sensors.push((
+                position,
+                FIRST_GROUP + group as u32,
+                if large { LARGE } else { MEDIUM },
+            ));
         }
         tree.turrets = layout
             .turrets
@@ -126,6 +148,8 @@ struct State {
 }
 #[derive(Clone, Default)]
 struct Device {
+    ambient: Option<f32>,
+    profile: Option<String>,
     recharge: f32,
     powered: bool,
 }
@@ -148,7 +172,7 @@ impl Grid {
                 Val::Num(u8::from(group.permanent) as f32),
             );
         }
-        let count = 8 + tree.stations.len();
+        let count = 8 + tree.stations.len() + tree.sensors.len();
         for i in 0..tree.turrets.len() {
             fields.put(
                 FIRST_GENERATOR + (count + i) as u32,
@@ -160,6 +184,9 @@ impl Grid {
             let id = FIRST_GENERATOR + i as u32;
             fields.put(id, "selfPower", Val::Empty);
             fields.put(id, "initDeploy", Val::Empty);
+            if i >= 8 + tree.stations.len() {
+                fields.put(id, "target", Val::Object(id));
+            }
         }
         Self {
             startup: vec![PowerStartup::Init(0.)],
@@ -180,6 +207,18 @@ impl Grid {
     }
     pub fn lights(&self) -> &[u32] {
         &self.state.lights
+    }
+    pub(super) fn sensor_ambient(&self, position: [f32; 3]) -> bool {
+        self.tree
+            .sensors
+            .iter()
+            .position(|(p, _, _)| *p == position)
+            .is_some_and(|i| {
+                let sensor = &self.state.devices[8 + self.tree.stations.len() + i];
+                #[cfg(test)]
+                assert_eq!(sensor.ambient.is_some(), sensor.profile.is_some());
+                sensor.ambient.is_some()
+            })
     }
     pub(super) fn turret_power(&self, position: [f32; 3]) -> Option<bool> {
         let i = self.tree.turrets.iter().position(|(p, _)| *p == position)?;
@@ -276,7 +315,7 @@ impl Grid {
         // the propagation walk. Query the same scripted GameBase method as pads.
         next.turrets.clear();
         for i in 0..self.tree.turrets.len() {
-            let id = FIRST_PAD + (self.tree.stations.len() + i) as u32;
+            let id = FIRST_PAD + (self.tree.stations.len() + self.tree.sensors.len() + i) as u32;
             next.turrets.push(
                 code.powered
                     .run(&mut host, &mut next.fields, &[Val::Object(id)])?
@@ -290,7 +329,7 @@ impl Grid {
             host.occupant.filter(|_| !attached).map(|h| h.session)
         });
         next.lights.clear();
-        for devices in next.devices[8..].chunks(32) {
+        for devices in next.devices[8..8 + self.tree.stations.len()].chunks(32) {
             next.lights.push(
                 devices
                     .iter()
@@ -332,6 +371,18 @@ impl Native for Host<'_> {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         use Val::*;
+        if let (None, "settargetsensordata", [Object(target), profile]) = (id, name, args) {
+            let index = target
+                .checked_sub(FIRST_GENERATOR)
+                .ok_or("invalid sensor target")? as usize;
+            let device = self.devices.get_mut(index).ok_or("unknown sensor target")?;
+            device.profile = match profile {
+                Text(name) => Some(name.clone()),
+                Num(0.) => None,
+                _ => return Err("invalid sensor profile".into()),
+            };
+            return Ok(Empty);
+        }
         if matches!(id, None | Some(service::PLAYER)) {
             if let Some(h) = &mut self.occupant {
                 return h.call(id, name, args);
@@ -380,21 +431,32 @@ impl Native for Host<'_> {
             };
         }
         let i = (id - FIRST_GENERATOR) as usize;
-        if let Some(index) = i.checked_sub(8 + self.tree.stations.len()) {
+        if let Some(index) = i.checked_sub(self.devices.len()) {
             return match (name, args) {
                 ("getgroup", []) => Ok(Object(self.tree.turrets.get(index).ok_or_else(err)?.1)),
                 _ => Err(err()),
             };
         }
         let device = self.devices.get_mut(i).ok_or_else(err)?;
+        let sensor = i
+            .checked_sub(8 + self.tree.stations.len())
+            .and_then(|j| self.tree.sensors.get(j));
         let disabled = i < 8 && self.disabled & (1 << i) != 0;
         match (name, args) {
             ("getgroup", []) => Ok(Object(if i < 8 {
                 self.tree.owners[i].ok_or_else(err)?
+            } else if let Some(s) = sensor {
+                s.1
             } else {
                 self.tree.stations[i - 8]
             })),
-            ("getdatablock", []) => Ok(Object(if i < 8 { GENERATOR_DATA } else { STATION_DATA })),
+            ("getdatablock", []) => Ok(Object(if i < 8 {
+                GENERATOR_DATA
+            } else if let Some(s) = sensor {
+                s.2
+            } else {
+                STATION_DATA
+            })),
             ("isdisabled", []) => Ok(Num(u8::from(disabled) as f32)),
             ("isenabled", []) => Ok(Num(u8::from(!disabled) as f32)),
             ("getcontrollingclient", []) => Ok(Num(0.)),
@@ -405,6 +467,14 @@ impl Native for Host<'_> {
             }
             ("setpoweredstate", [v]) => {
                 device.powered = v.truth();
+                Ok(Empty)
+            }
+            ("playthread", [Num(slot), Text(name)]) if name.eq_ignore_ascii_case("ambient") => {
+                device.ambient = Some(*slot);
+                Ok(Empty)
+            }
+            ("pausethread" | "stopthread", [Num(slot)]) if device.ambient == Some(*slot) => {
+                device.ambient = None;
                 Ok(Empty)
             }
             // Combat owns shield depletion. Existing renderer/audio clocks own playback.
@@ -425,6 +495,8 @@ pub(super) fn fixture() -> Arc<Scripts> {
             br#"
         datablock StaticShapeData(GeneratorLarge){className=Generator;};
         datablock StaticShapeData(StationInventory){className=Station;};
+        datablock StaticShapeData(SensorLargePulse){className=Sensor; sensorData=SensorLgPulseObj;};
+        datablock StaticShapeData(SensorMediumPulse){className=Sensor; sensorData=SensorMedPulseObj;};
     "#,
         )
         .unwrap();
@@ -611,6 +683,7 @@ mod tests {
             stations: vec![],
             interiors: vec![0; 35],
             turrets: vec![],
+            sensors: vec![],
         };
         let mut live = Grid::new(&shared, &modified);
         for i in 0..35 {
@@ -636,6 +709,7 @@ mod tests {
             stations: vec![0, 0],
             interiors: vec![0],
             turrets: vec![],
+            sensors: vec![],
         };
         let mut grid = Grid::new(&layout, &edited);
         grid.sync(&edited, 0, None).unwrap();

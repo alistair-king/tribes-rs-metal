@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. CTF destruction scoring is wired. Repair scoring now runs through CTF callbacks. Original turret wreck meshes and explosion effects are wired. Players and bots collide with the original turret base hulls. A live Archipelago generator repair now verifies scripted credit. Unguided turrets lead moving targets. Next is powered mission pulse sensors. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
+Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. CTF destruction scoring is wired. Repair scoring now runs through CTF callbacks. Original turret wreck meshes and explosion effects are wired. Players and bots collide with the original turret base hulls. A live Archipelago generator repair now verifies scripted credit. Unguided turrets lead moving targets. The 24 CTF mission pulse sensors now animate on scripted power. Next is sensor hum, then collision and damage. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
 
 ## Capture the Flag
+
+- StaticShapeData and Sensor callbacks register detection profiles and start or pause the stock ambient clips. Titan stops and resumes on generator outages. Archipelago stays powered. Sensor targeting and visibility propagation remain open.
 
 - Beggars Run plasma fire now hits stationary and crossing players in the installer test. Cover appearing after target selection prevents fire. Native lead uses constant velocity and speed in the starting medium. Comparison with the original remains open.
 

@@ -71,6 +71,7 @@ struct Host {
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
     stations: BTreeMap<u32, inventory::Pad>,
+    sensors: Vec<crate::Shape>,
     turrets: BTreeMap<u32, turret::Mount>,
     generators: BTreeMap<u32, V>,
     generator_states: BTreeMap<u32, (u8, crate::settings::static_damage::Condition)>,
@@ -182,6 +183,21 @@ impl Host {
                     Text(field(body, "nameTag").unwrap_or("").into()),
                 );
                 self.ai.name(id, object_name);
+                continue;
+            }
+            if class.eq_ignore_ascii_case("StaticShape")
+                && (block.eq_ignore_ascii_case("SensorLargePulse")
+                    || block.eq_ignore_ascii_case("SensorMediumPulse"))
+            {
+                let vector =
+                    |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
+                self.sensors.push(crate::Shape {
+                    file: block.into(),
+                    position: vector("position")?,
+                    scale: vector("scale")?,
+                    rotation: crate::shape::mission_rotation(field(body, "rotation")?)
+                        .map_err(|e| e.to_string())?,
+                });
                 continue;
             }
             if block.eq_ignore_ascii_case("GeneratorLarge") {

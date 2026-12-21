@@ -46,7 +46,14 @@ struct Flag {
     wet: bool,
 }
 #[derive(Clone)]
+struct Dish {
+    track: Arc<crate::shape::deploy::Track>,
+    playing: bool,
+    elapsed: u32,
+}
+#[derive(Clone)]
 pub(crate) struct Live {
+    dishes: Vec<Dish>,
     spawns: super::spawn::Spawns,
     hud: super::hud::Hud,
     score: super::score::Board,
@@ -101,6 +108,13 @@ impl Live {
         let super::super::Value::Number(radius) = defs.survey.field("Flag", "pickupRadius")? else {
             return Err("missing flag pickupRadius".into());
         };
+        for sensor in &mut host.sensors {
+            let super::super::Value::Text(file) = defs.survey.field(&sensor.file, "shapeFile")?
+            else {
+                return Err("missing sensor model".into());
+            };
+            sensor.file = file.to_ascii_lowercase();
+        }
         let mut flags = Vec::new();
         let mut stands = Vec::new();
         for (&id, &block) in &host.blocks {
@@ -263,6 +277,7 @@ impl Live {
             turrets: turret::models(&mut host, &defs, inv)?,
             score: super::score::Board::new(&defs, files)?,
             tracks: Vec::new(),
+            dishes: vec![],
             spawns,
             initial: Arc::new((host.clone(), fields.clone(), hud.clone())),
             hud,
@@ -337,6 +352,17 @@ impl Live {
         for gun in &mut self.turrets {
             next = gun.bind(inv, mesh, next)?;
         }
+        self.dishes.clear();
+        inv.append_shapes(mesh, &self.host.sensors)?;
+        for shape in &self.host.sensors {
+            let track = inv.bind_fixture(mesh, shape, "Ambient", next)?;
+            next = track.end();
+            self.dishes.push(Dish {
+                track: Arc::new(track),
+                playing: false,
+                elapsed: 0,
+            });
+        }
         self.tracks.clear();
         for (&id, shape) in self.host.clips.keys().zip(&self.stands) {
             let track = inv.bind_fixture(mesh, shape, &self.host.clips[&id], next)?;
@@ -344,6 +370,20 @@ impl Live {
             self.tracks.push((id, Arc::new(track), 0));
         }
         Ok(next)
+    }
+    #[cfg(test)]
+    pub(crate) fn check_dishes(&self, name: &str, a: &[[f32; 8]], b: &[[f32; 8]], active: bool) {
+        let count = match name {
+            "titan" | "dangerouscrossing" | "archipelago" => 4,
+            "riverdance" | "minotaur" => 0,
+            _ => 2,
+        };
+        assert_eq!(self.dishes.len(), count, "{name}");
+        for d in &self.dishes {
+            assert_eq!(d.playing, active, "{name}");
+            let range = d.track.start()..d.track.end();
+            assert_eq!(a[range.clone()] != b[range], active, "{name}");
+        }
     }
     #[cfg(test)]
     pub(crate) fn check_turret_aim(&self) {
@@ -361,6 +401,10 @@ impl Live {
     pub fn stand_poses(&self, out: &mut [[f32; 8]; 120], mut count: usize) -> usize {
         for gun in &self.turrets {
             count = gun.sample(&self.host, out, count);
+        }
+        for dish in &self.dishes {
+            dish.track.sample(dish.elapsed, false, out);
+            count = dish.track.end();
         }
         for (_, track, elapsed) in &self.tracks {
             track.sample(*elapsed, false, out);
@@ -654,6 +698,9 @@ impl Live {
     }
     pub(crate) fn update_power(&mut self, stations: &crate::station::Stations) {
         turret::power(&mut self.host, stations);
+        for (dish, shape) in self.dishes.iter_mut().zip(&self.host.sensors) {
+            dish.playing = stations.sensor_ambient(shape.position);
+        }
     }
     pub(crate) fn update_stations(&mut self, stations: &crate::station::Stations, c: &Combat) {
         if let Some(config) = &c.settings.station {
@@ -890,6 +937,11 @@ impl Live {
         selection.update(h, f, ms)?;
         if c.range.objectives() {
             selection.engagement.update(h, f, c, ms)?;
+        }
+        for dish in &mut self.dishes {
+            if dish.playing {
+                dish.elapsed = (dish.elapsed + ms) % dish.track.duration_ms();
+            }
         }
         for (id, track, elapsed) in &mut self.tracks {
             *elapsed = if h.threads[id].1 {
