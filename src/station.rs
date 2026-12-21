@@ -238,6 +238,9 @@ impl Stations {
     pub fn unmounted(&self) -> bool {
         self.session.running && self.session.mounted.is_none()
     }
+    pub(crate) fn charge_sensors(&mut self, combat: &mut crate::combat::Combat, dt: f32) {
+        self.grid.charge_sensors(combat, dt);
+    }
     pub(crate) fn sensor_profile(&self, position: [f32; 3]) -> Option<&str> {
         self.grid.sensor_profile(position)
     }
@@ -263,7 +266,10 @@ impl Stations {
             .current
             .filter(|_| self.session.running)
             .map(|index| (index, &self.session, combat));
-        if let Some(released) = self.grid.sync(&c.grid, disabled, visitor)? {
+        if let Some(released) =
+            self.grid
+                .sync_devices(&c.grid, disabled, visitor, &combat.fixtures)?
+        {
             self.remount = released.mounted;
             self.clear();
         }

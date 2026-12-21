@@ -119,6 +119,7 @@ enum Target {
     Vehicle(usize, Class),
     Sensor(usize, usize),
     Turret(usize),
+    Pulse(usize),
     Camera(usize),
     Item(DamageableItem),
     Generator(u8, V),
@@ -133,7 +134,7 @@ impl Target {
             Self::Vehicle(_, Class::Wheeled) => WHEELED,
             Self::Turret(_) => TURRET,
             Self::Camera(_) => CAMERA,
-            Self::Sensor(..) => SENSOR,
+            Self::Pulse(_) | Self::Sensor(..) => SENSOR,
             Self::Generator(..) => GENERATOR,
             _ => ARMOR,
         }
@@ -143,7 +144,7 @@ impl Target {
             Self::Item(_) => crate::collision::ITEM_MASK | crate::collision::DAMAGEABLE_ITEM_MASK,
             Self::Vehicle(..) => crate::collision::VEHICLE_MASK,
             Self::Turret(_) | Self::Camera(_) => crate::collision::TURRET_MASK,
-            Self::Sensor(..) | Self::Generator(..) => STATIC,
+            Self::Pulse(_) | Self::Sensor(..) | Self::Generator(..) => STATIC,
             _ => PLAYER_MASK,
         }
     }
@@ -443,9 +444,13 @@ impl Combat {
         for (i, center, half) in self.item_boxes() {
             scene.add(Target::Item(i), center, center - point, half);
         }
-        for (i, t) in self.turrets.iter().enumerate().filter(|(_, t)| t.intact()) {
+        for (i, t) in self.fixtures.iter().enumerate().filter(|(_, t)| t.intact()) {
             scene.add(
-                Target::Turret(i),
+                if t.sensor {
+                    Target::Pulse(i)
+                } else {
+                    Target::Turret(i)
+                },
                 t.center,
                 t.local(t.center - point),
                 t.half,
@@ -736,7 +741,9 @@ impl Combat {
                     self.hit_vehicle(i, hit(amount, v))
                 }
                 Effect::Damage(Target::Item(i), amount, v) => self.hit_item(i, hit(amount, v)),
-                Effect::Damage(Target::Turret(i), amount, v) => self.hit_turret(i, hit(amount, v)),
+                Effect::Damage(Target::Turret(i) | Target::Pulse(i), amount, v) => {
+                    self.hit_fixture(i, hit(amount, v))
+                }
                 Effect::Damage(Target::Camera(i), amount, v) => self.grenades.cameras[i]
                     .body
                     .hit(hit(amount, v), self.time_ms),

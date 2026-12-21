@@ -166,7 +166,7 @@ impl Combat {
                             player: false,
                             target: None,
                             sensor: None,
-                            turret: None,
+                            fixture: None,
                             camera: None,
                             item: None,
                         });
@@ -174,14 +174,22 @@ impl Combat {
                 }
             }
         }
-        if mask & crate::collision::TURRET_MASK != 0 {
-            for (i, body) in self.turrets.iter().enumerate() {
+        {
+            for (i, body) in self.fixtures.iter().enumerate() {
+                let kind = if body.sensor {
+                    crate::collision::STATIC
+                } else {
+                    crate::collision::TURRET_MASK
+                };
+                if mask & kind == 0 {
+                    continue;
+                }
                 if let Some((t, normal)) = body.cast(origin, delta) {
                     let distance = t * delta.length();
                     if distance < nearest {
                         nearest = distance;
                         hit = Some(Contact {
-                            turret: Some(i),
+                            fixture: Some(i),
                             vehicle: None,
                             point: origin + delta * t,
                             normal,
@@ -235,7 +243,7 @@ impl Combat {
                         player: false,
                         target: None,
                         sensor,
-                        turret: None,
+                        fixture: None,
                         camera,
                         item: None,
                     });
@@ -256,7 +264,7 @@ impl Combat {
                             player: false,
                             target: None,
                             sensor: None,
-                            turret: None,
+                            fixture: None,
                             camera: None,
                             item: Some(i),
                         });

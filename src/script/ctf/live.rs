@@ -8,7 +8,7 @@ pub(crate) use pulse::Contact as PulseContact;
 struct Scripts {
     sensors: Vec<pulse::Pulse>,
     select_turret: Program,
-    destroy_turret: BTreeMap<u32, Program>,
+    destroy_fixture: BTreeMap<u32, Program>,
     destroy_generator: Program,
     repair: crate::settings::Repair,
     repaired: Program,
@@ -52,6 +52,7 @@ struct Flag {
 struct Dish {
     track: Arc<crate::shape::deploy::Track>,
     playing: bool,
+    destroyed: bool,
     elapsed: u32,
 }
 #[derive(Clone)]
@@ -113,7 +114,7 @@ impl Live {
         };
         let sensors = std::mem::take(&mut host.sensors)
             .into_iter()
-            .map(|(team, shape)| pulse::Pulse::read(inv, &defs, team, shape))
+            .map(|(id, team, shape)| pulse::Pulse::read(inv, &defs, id, team, shape))
             .collect::<Result<Vec<_>, _>>()?;
         let mut flags = Vec::new();
         let mut stands = Vec::new();
@@ -204,16 +205,22 @@ impl Live {
                 &[("Game", GAME, "CTFGame DefaultGame")],
                 &[],
             )?,
-            destroy_turret: host
+            destroy_fixture: host
                 .turrets
                 .values()
-                .map(|t| {
+                .map(|t| (t.data, &t.block))
+                .chain(
+                    host.sensor_data
+                        .values()
+                        .map(|(data, block)| (*data, block)),
+                )
+                .map(|(data, block)| {
                     Ok((
-                        t.data,
+                        data,
                         Program::datablock_with_objects(
                             &defs,
-                            t.data,
-                            &t.block,
+                            data,
+                            block,
                             "onDestroyed",
                             &[("Game", GAME, "CTFGame DefaultGame")],
                             &[],
@@ -358,10 +365,12 @@ impl Live {
         for s in &self.scripts.sensors {
             let shape = &s.shape;
             let track = inv.bind_fixture(mesh, shape, "Ambient", next)?;
+            inv.append_fixture_wreck(mesh, shape, next)?;
             next = track.end();
             self.dishes.push(Dish {
                 track: Arc::new(track),
                 playing: false,
+                destroyed: false,
                 elapsed: 0,
             });
         }
@@ -432,6 +441,11 @@ impl Live {
         }
         for dish in &self.dishes {
             dish.track.sample(dish.elapsed, false, out);
+            if dish.destroyed {
+                for key in &mut out[dish.track.start()..dish.track.end()] {
+                    key[7] = 2.;
+                }
+            }
             count = dish.track.end();
         }
         for (_, track, elapsed) in &self.tracks {
@@ -656,15 +670,23 @@ impl Live {
     }
     pub(crate) fn install_turrets(&self, c: &mut Combat) {
         c.settings.repair = Some(self.scripts.repair.clone());
-        c.turrets = self
+        c.fixtures = self
             .host
             .turrets
             .iter()
             .map(|(&id, t)| {
-                let hull = c.settings.turret_hulls[&t.block.to_ascii_lowercase()].clone();
-                crate::combat::turrets::Turret::new(id, t.team, &t.base, hull, t.capacity)
+                let hull = c.settings.fixture_hulls[&t.block.to_ascii_lowercase()].clone();
+                crate::combat::turrets::Fixture::new(id, t.team, &t.base, hull, t.capacity)
             })
             .collect();
+        for s in &self.scripts.sensors {
+            let block = &self.host.sensor_data[&s.id].1;
+            let hull = c.settings.fixture_hulls[&block.to_ascii_lowercase()].clone();
+            let mut body =
+                crate::combat::turrets::Fixture::new(s.id, s.team, &s.shape, hull, s.capacity);
+            body.sensor = true;
+            c.fixtures.push(body);
+        }
     }
     pub(crate) fn reset_beams(&mut self, c: &mut Combat) {
         for t in self.host.turrets.values_mut() {
@@ -687,14 +709,22 @@ impl Live {
         world: &crate::collision::World,
         dt: f32,
     ) -> Result<(), String> {
-        for t in &mut c.turrets {
+        for (dish, s) in self.dishes.iter_mut().zip(&self.scripts.sensors) {
+            dish.destroyed = c.fixtures.iter().any(|t| t.id == s.id && !t.intact());
+        }
+        for t in &mut c.fixtures {
+            let data = if t.sensor {
+                self.host.sensor_data[&t.id].0
+            } else {
+                self.host.turrets[&t.id].data
+            };
             if std::mem::take(&mut t.disabled) {
                 self.fields.put(
                     t.id,
                     "lastDamagedByTeam",
                     t.state.last_team.map_or(Empty, |x| Num(x as f32)),
                 );
-                let data = self.host.turrets[&t.id].data;
+
                 self.scripts.disabled.forward(
                     &mut self.host,
                     &mut self.fields,
@@ -705,9 +735,9 @@ impl Live {
                 continue;
             };
             let client = self.attacker(t.state.last_client);
-            let data = self.host.turrets[&t.id].data;
+
             self.fields.put(t.id, "lastDamagedBy", client);
-            self.scripts.destroy_turret[&data].run(
+            self.scripts.destroy_fixture[&data].forward(
                 &mut self.host,
                 &mut self.fields,
                 &[Object(data), Object(t.id), old.value()],
@@ -1121,8 +1151,8 @@ fn turret_credit() {
     live.install_turrets(&mut c);
     live.assign_generator_teams(&mut c);
     let mut world = crate::collision::World::empty();
-    let i = c.turrets.iter().position(|t| t.team == 2).unwrap();
-    let at = c.turrets[i].center;
+    let i = c.fixtures.iter().position(|t| t.team == 2).unwrap();
+    let at = c.fixtures[i].center;
     let away = at + V(0., 250., 0.);
     world.insert_terrain(
         away + V(-20., -20., 0.),
@@ -1145,11 +1175,11 @@ fn turret_credit() {
             at,
             c.settings.tuning.disc,
         );
-        if !c.turrets[i].enabled() {
+        if !c.fixtures[i].enabled() {
             break;
         }
     }
-    assert!(c.turrets[i].intact() && !c.turrets[i].enabled());
+    assert!(c.fixtures[i].intact() && !c.fixtures[i].enabled());
     let finish = crate::combat::Hit {
         slot: crate::combat::Weapon::Disc as usize,
         owner: Some(0),
@@ -1157,14 +1187,18 @@ fn turret_credit() {
         point: at,
         momentum: V::default(),
     };
-    c.hit_turret(i, finish);
-    assert!(!c.turrets[i].intact());
+    c.hit_fixture(i, finish);
+    assert!(!c.fixtures[i].intact());
     live.fire_turrets(&mut c, &world, 0.008).unwrap();
     live.fire_turrets(&mut c, &world, 0.008).unwrap();
     assert_eq!(live.fields.get(CLIENT, "turretDestroys"), Some(&Num(1.)));
-    let j = c.turrets.iter().rposition(|t| t.team == 2).unwrap();
+    let j = c
+        .fixtures
+        .iter()
+        .rposition(|t| !t.sensor && t.team == 2)
+        .unwrap();
     assert_ne!(i, j);
-    c.hit_turret(j, finish);
+    c.hit_fixture(j, finish);
     live.fire_turrets(&mut c, &world, 0.008).unwrap();
     assert_eq!(live.fields.get(PEER, "turretDestroys"), Some(&Num(1.)));
     let (&friendly, &(own, _)) = live
@@ -1293,19 +1327,19 @@ fn elf_turret() {
     live.fire_turrets(&mut c, &scene, 0.008).unwrap();
     assert!((c.range.power(0).0.rate - base).abs() < 1e-6);
     live.host.turrets.get_mut(&id).unwrap().powered = true;
-    let i = c.turrets.iter().position(|t| t.id == id).unwrap();
-    c.turrets[i].state.condition = crate::settings::static_damage::Condition::Disabled;
-    c.turrets[i].state.energy = 0.;
+    let i = c.fixtures.iter().position(|t| t.id == id).unwrap();
+    c.fixtures[i].state.condition = crate::settings::static_damage::Condition::Disabled;
+    c.fixtures[i].state.energy = 0.;
     for _ in 0..160 {
         live.tick(&c, &scene, away, V::default(), false, 8).unwrap();
         live.fire_turrets(&mut c, &scene, 0.008).unwrap();
         assert!(live.host.turrets[&id].target.is_none());
     }
-    assert_eq!(c.turrets[i].state.energy, 0.);
-    c.turrets[i].state.condition = crate::settings::static_damage::Condition::Enabled;
+    assert_eq!(c.fixtures[i].state.energy, 0.);
+    c.fixtures[i].state.condition = crate::settings::static_damage::Condition::Enabled;
     live.tick(&c, &scene, away, V::default(), false, 8).unwrap();
     live.fire_turrets(&mut c, &scene, 0.008).unwrap();
-    assert!(c.turrets[i].state.energy > 0.);
+    assert!(c.fixtures[i].state.energy > 0.);
 }
 #[test]
 #[ignore = "requires local installer"]

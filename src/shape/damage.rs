@@ -24,7 +24,7 @@ pub(super) struct Damage<'a> {
 
 // Both fixed turret bases and their mounted barrels use a separate
 // Visibility sequence. Preserve objects not animated by that sequence.
-pub(super) fn turret_visibility(
+pub(super) fn fixture_visibility(
     strings: &[u8],
     mut tail: Stream,
     states: Stream,

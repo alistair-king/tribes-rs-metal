@@ -1393,7 +1393,7 @@ impl Simulation {
         self.combat.unmount_energy_pack();
         let mut fresh = crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
         fresh.take_mission_vehicles(&mut self.combat);
-        fresh.turrets = std::mem::take(&mut self.combat.turrets);
+        fresh.fixtures = std::mem::take(&mut self.combat.fixtures);
         self.combat = fresh;
         self.combat.queued_repair = active_repair;
         self.combat.queued_loadout = active;
@@ -1691,6 +1691,7 @@ impl Simulation {
             },
             DT,
         );
+        self.stations.charge_sensors(&mut self.combat, DT);
         live.update_power(&self.stations);
         if self.combat.range.roster().len() > 0 {
             live.update_stations(&self.stations, &self.combat);
@@ -2055,7 +2056,7 @@ mod tests {
                 .filter(|v| v[6] == 0. && (2.0..122.).contains(&v[7]) && v[7].fract() == 0.5)
                 .map(|v| v[7] as usize - 2)
                 .collect::<std::collections::BTreeSet<_>>();
-            assert!(wreck_joints.len() >= sim.combat.turrets.len(), "{name}");
+            assert!(wreck_joints.len() >= sim.combat.fixtures.len(), "{name}");
             let initial = out;
             for _ in 0..70 {
                 sim.ctf_tick();
@@ -2153,7 +2154,7 @@ mod tests {
                 crate::settings::static_damage::Condition::Destroyed,
                 crate::settings::static_damage::Condition::Enabled,
             ] {
-                for t in &mut sim.combat.turrets {
+                for t in &mut sim.combat.fixtures {
                     t.state.condition = condition;
                 }
                 sim.ctf_tick();

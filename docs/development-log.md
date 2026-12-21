@@ -2218,3 +2218,11 @@ The sensor models end with negative-size collision details. The medium has one a
 Tests exercise just inside and outside the 175 and 300 metre limits, power loss, wrong team, cloak, active jammer and intervening cover. A Titan CTF respawn test verifies the player warning near a real opposing sensor, then jamming and power loss. The LOS origin currently uses the transformed DTS bounds centre. This position and continuous polling have not been compared with the original engine. Peer cloak and jammer inventory and the original GUI indicator remain open.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer tests, release build and diff checks passed.
+
+## Fixed sensor combat
+
+Turrets and mission sensors now use a common fixed body. Keep their original type masks for direct hits, radius damage and repair. Sensor damage and shield settings come from the supplied static shape blocks. Visibility selects each sensor wreck and the original ShapeExplosion supplies its blast presentation. The grid dispatches the StaticShapeData disable and enable callbacks alongside generator changes. Slot playback, sensor registration, energy reset and recharge follow the script calls. The power snapshot matches sensors by mission position.
+
+The inherited ShapeBaseData destruction callback accepts fewer arguments than the turret override. The first test caught an arity failure. Use the existing TorqueScript forwarding call to match the declared arguments. Titan and Raindance now check loss and restoration of only the affected sensor, registration, sound, recharge cap and one sensorDestroys credit. The Titan repair beam test also earns one sensorRepairs entry. The four-map combat test now includes both sizes and checks shields, destruction and repair. The all-map scene switches all visible wrecks. Damage decals, debris and geometry changes to movement hulls remain open.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 134 installer tests, release build and diff checks passed.

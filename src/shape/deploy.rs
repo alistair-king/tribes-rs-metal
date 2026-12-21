@@ -291,7 +291,6 @@ impl Track {
     pub fn duration_ms(&self) -> u32 {
         (self.duration * 1000.).round().max(1.) as u32
     }
-    #[cfg(test)]
     pub fn start(&self) -> usize {
         self.base
     }

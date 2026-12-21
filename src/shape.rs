@@ -510,7 +510,7 @@ enum Variant<'a> {
     Standard,
     Deployment(&'a [u8]),
     GeneratorWreck,
-    TurretWreck,
+    FixtureWreck,
     FixtureCollision,
     InventoryStation,
     Sensor,
@@ -747,8 +747,8 @@ impl Model {
             (None, recoil)
         };
         let wreck_objects = damage.as_ref().map_or(0, |d| d.wreck_objects);
-        let turret = if variant == Variant::TurretWreck {
-            Some(damage::turret_visibility(
+        let turret = if variant == Variant::FixtureWreck {
+            Some(damage::fixture_visibility(
                 strings,
                 Stream(src.0),
                 Stream(w.0),
@@ -1031,14 +1031,14 @@ impl Inventory {
         self.append_variant(mesh, shapes, Variant::Standard)
             .map(drop)
     }
-    pub(crate) fn append_turret_wreck(
+    pub(crate) fn append_fixture_wreck(
         &self,
         mesh: &mut Mesh,
         shape: &Shape,
         joint: usize,
     ) -> io::Result<()> {
         let first = mesh.vertices.len();
-        self.append_variant(mesh, [shape], Variant::TurretWreck)?;
+        self.append_variant(mesh, [shape], Variant::FixtureWreck)?;
         // Reuse an intact joint as the visibility switch. The hulk is authored
         // in the rest pose, so it needs no additional transform slots.
         for v in &mut mesh.vertices[first..] {

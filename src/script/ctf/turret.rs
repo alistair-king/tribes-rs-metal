@@ -174,7 +174,7 @@ impl Model {
             inv.append_shapes(mesh, [shape])?;
             let first = next;
             next = rig.bind(mesh, start, next)?;
-            inv.append_turret_wreck(mesh, shape, first)?;
+            inv.append_fixture_wreck(mesh, shape, first)?;
         }
         Ok(next)
     }
@@ -463,9 +463,9 @@ pub(super) fn fire_turrets(
             lock: 0.,
             cursor: spec.graph.start(false),
         });
-        let hull = c.turrets.iter().position(|body| body.id == id);
+        let hull = c.fixtures.iter().position(|body| body.id == id);
         if let Some(i) = hull {
-            gun.energy = c.turrets[i].state.energy;
+            gun.energy = c.fixtures[i].state.energy;
         }
         let operational = t.powered && t.enabled;
         if operational {
@@ -644,7 +644,7 @@ pub(super) fn fire_turrets(
             }
         }
         if let Some(i) = hull {
-            c.turrets[i].state.energy = gun.energy;
+            c.fixtures[i].state.energy = gun.energy;
         }
         let voice = std::mem::take(&mut gun.cursor.pending_sound);
         if voice != 0 && !c.settings.sounds[voice as usize - 1].looping {
@@ -675,7 +675,7 @@ pub(super) fn select(
     for model in models {
         let id = model.id;
         let t = h.turrets.get_mut(&id).unwrap();
-        let hull = c.turrets.iter().find(|body| body.id == id);
+        let hull = c.fixtures.iter().find(|body| body.id == id);
         t.enabled = hull.is_none_or(|body| body.enabled());
         t.destroyed = hull.is_some_and(|body| !body.intact());
         if !t.enabled {

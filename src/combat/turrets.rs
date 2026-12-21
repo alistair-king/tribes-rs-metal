@@ -1,11 +1,14 @@
-//! Fixed mission turrets. Keep the damage state and image capacitor together.
+//! Fixed turrets and pulse sensors. Keep the damage state and image capacitor together.
 use super::{Combat, Hit, UP, V};
 use crate::settings::{
     static_damage::{Change, Condition, State},
     turret::Base,
 };
 
-pub(crate) struct Turret {
+pub(crate) struct Fixture {
+    pub sensor: bool,
+    pub capacity: f32,
+    pub position: [f32; 3],
     pub id: u32,
     pub team: u32,
     pub state: State,
@@ -16,7 +19,7 @@ pub(crate) struct Turret {
     axes: [V; 3],
     base: Base,
 }
-impl Turret {
+impl Fixture {
     pub fn new(id: u32, team: u32, shape: &crate::Shape, base: Base, energy: f32) -> Self {
         let rotate = |V(a, b, c)| {
             let [x, y, z] = crate::shape::rotate(shape.rotation, [a, b, c]);
@@ -31,6 +34,9 @@ impl Turret {
             )
         };
         Self {
+            sensor: false,
+            capacity: energy,
+            position: shape.position,
             id,
             team,
             disabled: false,
@@ -88,14 +94,14 @@ impl Turret {
             return None;
         }
         self.change(Change::Repair(amount), 0)
-            .map_err(|e| eprintln!("Turret repair failed {e}"))
+            .map_err(|e| eprintln!("Fixture repair failed {e}"))
             .ok()?;
         Some(1. - self.state.damage / self.base.hull.destroyed)
     }
 }
 impl Combat {
-    pub(super) fn turret_explosion(&mut self, i: usize) {
-        let t = &self.turrets[i];
+    pub(super) fn fixture_explosion(&mut self, i: usize) {
+        let t = &self.fixtures[i];
         let V(x, y, z) = t.center;
         let duration = t.base.duration;
         let [a, b, kind] = t.base.plasma.map_or([0.; 3], |[a, b]| [a, b, 7.]);
@@ -108,8 +114,8 @@ impl Combat {
             .unwrap() = [x, y, z, -duration, duration, a, b, kind];
         self.turret_sound(t.id, t.base.voice, t.center);
     }
-    pub(crate) fn hit_turret(&mut self, i: usize, hit: Hit) {
-        let turret = &mut self.turrets[i];
+    pub(crate) fn hit_fixture(&mut self, i: usize, hit: Hit) {
+        let turret = &mut self.fixtures[i];
         if turret.intact() && hit.amount > 0. {
             let old = turret.state.condition;
             if let Err(e) = turret.change(
@@ -117,7 +123,7 @@ impl Combat {
                 self.time_ms,
             ) {
                 self.callback_error = true;
-                eprintln!("Turret damage failed {e}");
+                eprintln!("Fixture damage failed {e}");
             } else if !turret.intact() {
                 turret.destroyed_from = Some(old);
             }
@@ -136,12 +142,13 @@ fn fixed_turret() {
         let live = terrain.ctf.unwrap();
         live.install_turrets(&mut c);
         let world = crate::collision::World::empty();
-        for i in 0..c.turrets.len() {
-            let t = &c.turrets[i];
+        for i in 0..c.fixtures.len() {
+            let t = &c.fixtures[i];
+            let sensor = t.sensor;
             let at = t.center;
             let start = at + t.axes[0] * (t.half.0 + 4.);
             let hit = c.sweep(&world, start, at - start, None, None).unwrap();
-            assert_eq!(hit.turret, Some(i));
+            assert_eq!(hit.fixture, Some(i));
             let energy = t.state.energy;
             let bullet = Hit {
                 owner: (t.team == 1).then_some(0),
@@ -161,36 +168,44 @@ fn fixed_turret() {
                 c.direct_hit(&world, &hit, bullet);
             }
             assert!(!c.callback_error);
-            assert!(c.turrets[i].state.energy < energy);
-            assert_eq!(c.turrets[i].state.damage, 0.);
+            assert!(c.fixtures[i].state.energy < energy);
+            assert_eq!(c.fixtures[i].state.damage, 0.);
             for _ in 0..40 {
                 c.direct_hit(&world, &hit, bullet);
-                if !c.turrets[i].intact() {
+                if !c.fixtures[i].intact() {
                     break;
                 }
             }
-            let t = &mut c.turrets[i];
+            let t = &mut c.fixtures[i];
             assert!(!t.intact() && !t.enabled());
             assert!(t.state.blast.is_some());
             c.tick(0.008, &world, at + UP * 100., &mut V::default(), UP);
             assert!(!c.callback_error);
-            assert_eq!(c.turret_waves.is_empty(), map == "dusttodust");
+            assert_eq!(c.turret_waves.is_empty(), sensor || map == "dusttodust");
             let effect = c.status.effects[32..]
                 .iter()
                 .find(|e| e[..3] == [at.0, at.1, at.2] && e[3] < 0.)
                 .unwrap();
-            assert_eq!(effect[7], if map == "dusttodust" { 0. } else { 7. });
+            assert_eq!(
+                effect[7],
+                if sensor || map == "dusttodust" {
+                    0.
+                } else {
+                    7.
+                }
+            );
             let audio = c.vehicle_audio(at, V(1., 0., 0.)).0;
             assert!(audio.iter().any(|&v| v != 0
                 && c.settings.sounds[v as usize - 1]
                     .path
                     .ends_with("explosion.xpl03.wav")));
-            let t = &mut c.turrets[i];
+            let t = &mut c.fixtures[i];
             assert!(t.state.blast.is_none());
             assert!(t.repair(0.01).unwrap() > 0.);
             assert!(t.intact() && !t.enabled());
             assert_eq!(t.repair(10.), Some(1.));
             assert!(t.enabled());
+            c.turret_waves.clear();
         }
     }
 }

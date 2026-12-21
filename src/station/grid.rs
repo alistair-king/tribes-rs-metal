@@ -29,6 +29,8 @@ pub(super) struct Scripts {
     init: Program,
     disable: Program,
     enable: Program,
+    sensor_disable: Program,
+    sensor_enable: Program,
     powered: Program,
     fields: Fields,
 }
@@ -76,6 +78,8 @@ impl Scripts {
             init: link("SimGroup::powerInit")?,
             disable: link("Generator::onDisabled")?,
             enable: link("Generator::onEnabled")?,
+            sensor_disable: link("StaticShapeData::onDisabled")?,
+            sensor_enable: link("StaticShapeData::onEnabled")?,
             powered: link("GameBase::isPowered")?,
             fields,
         }))
@@ -148,6 +152,8 @@ struct State {
 }
 #[derive(Clone, Default)]
 struct Device {
+    clear_energy: bool,
+    disabled: bool,
     ambient: Option<f32>,
     sound: Option<(f32, String)>,
     profile: Option<String>,
@@ -209,6 +215,31 @@ impl Grid {
     pub fn lights(&self) -> &[u32] {
         &self.state.lights
     }
+    pub(super) fn charge_sensors(&mut self, combat: &mut crate::combat::Combat, dt: f32) {
+        let start = 8 + self.tree.stations.len();
+        for ((pos, _, _), device) in self
+            .tree
+            .sensors
+            .iter()
+            .zip(self.state.devices.iter_mut().skip(start))
+        {
+            let Some(body) = combat
+                .fixtures
+                .iter_mut()
+                .find(|t| t.sensor && t.position == *pos)
+            else {
+                continue;
+            };
+            if std::mem::take(&mut device.clear_energy) {
+                body.state.energy = 0.;
+            }
+            if body.enabled() {
+                body.state.energy = (body.state.energy
+                    + device.recharge * dt / crate::movement::ENERGY_INTERVAL)
+                    .min(body.capacity);
+            }
+        }
+    }
     fn sensor(&self, position: [f32; 3]) -> Option<&Device> {
         let i = self
             .tree
@@ -239,13 +270,38 @@ impl Grid {
     pub fn pad(&self, index: usize) -> (Feed, bool) {
         self.state.pads[index]
     }
+    #[cfg(test)]
     pub fn sync(
         &mut self,
         code: &Scripts,
         disabled: u8,
         visitor: Option<(usize, &service::Session, &crate::combat::Combat)>,
     ) -> Result<Option<service::Session>, String> {
-        if self.tree.children.is_empty() || (self.initialized && self.state.disabled == disabled) {
+        self.sync_devices(code, disabled, visitor, &[])
+    }
+    pub fn sync_devices(
+        &mut self,
+        code: &Scripts,
+        disabled: u8,
+        visitor: Option<(usize, &service::Session, &crate::combat::Combat)>,
+        fixtures: &[crate::combat::turrets::Fixture],
+    ) -> Result<Option<service::Session>, String> {
+        let first = 8 + self.tree.stations.len();
+        let sensor_changes = self
+            .tree
+            .sensors
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (pos, _, data))| {
+                let off = fixtures
+                    .iter()
+                    .any(|t| t.sensor && t.position == *pos && !t.enabled());
+                (self.state.devices[first + i].disabled != off).then_some((first + i, *data, off))
+            })
+            .collect::<Vec<_>>();
+        if self.tree.children.is_empty()
+            || (self.initialized && self.state.disabled == disabled && sensor_changes.is_empty())
+        {
             return Ok(None);
         }
         // One transaction per set of changed bits. Failed callbacks must not
@@ -299,6 +355,23 @@ impl Grid {
                 &[
                     Val::Object(GENERATOR_DATA),
                     Val::Object(FIRST_GENERATOR + i as u32),
+                    Val::Text(prev.into()),
+                ],
+            )?;
+        }
+        for (index, data, off) in sensor_changes {
+            host.devices[index].disabled = off;
+            let (callback, prev) = if off {
+                (&code.sensor_disable, "Enabled")
+            } else {
+                (&code.sensor_enable, "Disabled")
+            };
+            callback.run(
+                &mut host,
+                &mut next.fields,
+                &[
+                    Val::Object(data),
+                    Val::Object(FIRST_GENERATOR + index as u32),
                     Val::Text(prev.into()),
                 ],
             )?;
@@ -450,7 +523,7 @@ impl Native for Host<'_> {
         let sensor = i
             .checked_sub(8 + self.tree.stations.len())
             .and_then(|j| self.tree.sensors.get(j));
-        let disabled = i < 8 && self.disabled & (1 << i) != 0;
+        let disabled = device.disabled || (i < 8 && self.disabled & (1 << i) != 0);
         match (name, args) {
             ("getgroup", []) => Ok(Object(if i < 8 {
                 self.tree.owners[i].ok_or_else(err)?
@@ -494,9 +567,11 @@ impl Native for Host<'_> {
                 device.ambient = None;
                 Ok(Empty)
             }
-            // Combat owns shield depletion. Existing renderer/audio clocks own playback.
-            ("setenergylevel", [Num(0.)])
-            | ("playthread" | "playaudio", [_, _])
+            ("setenergylevel", [Num(0.)]) => {
+                device.clear_energy = true;
+                Ok(Empty)
+            }
+            ("playthread" | "playaudio", [_, _])
             | ("stopthread" | "pausethread" | "stopaudio", [_]) => Ok(Empty),
             _ => Err(err()),
         }
@@ -521,6 +596,8 @@ pub(super) fn fixture() -> Arc<Scripts> {
         r#"
         function SimGroup::clearPower(%g){%g.powerCount=0;}
         function SimGroup::powerInit(%g,%n){%g.powerCount=%n+2;}
+        function StaticShapeData::onDisabled(%d,%o,%p){}
+        function StaticShapeData::onEnabled(%d,%o,%p){}
         function Generator::onDisabled(%d,%o,%p){%o.getGroup().powerCount--;}
         function Generator::onEnabled(%d,%o,%p){%o.getGroup().powerCount++;}
         function GameBase::isPowered(%o){return %o.getGroup().powerCount>0;}

@@ -29,8 +29,8 @@ const GENERATOR_END: u32 = GENERATOR + u8::BITS - 1;
 const SENSORS_PER_KIND: u32 = 32;
 const SENSOR_END: u32 = SENSOR + 2 * SENSORS_PER_KIND - 1;
 const PRACTICE_END: u32 = PRACTICE + crate::targets::LIMIT as u32 - 1;
-const TURRET: u32 = 96;
-const TURRET_END: u32 = PRACTICE - 1;
+const FIXTURE: u32 = 96;
+const FIXTURE_END: u32 = PRACTICE - 1;
 const SENSOR: u32 = 32;
 const PRACTICE: u32 = 128;
 const TARGET_CLIENT: u32 = 160;
@@ -176,7 +176,7 @@ fn kind(id: u32) -> u32 {
     match id {
         PLAYER | PRACTICE..=PRACTICE_END => PLAYER_MASK,
         GENERATOR..=GENERATOR_END | SENSOR..=SENSOR_END => STATIC,
-        TURRET..=TURRET_END => collision::TURRET_MASK,
+        FIXTURE..=FIXTURE_END => collision::TURRET_MASK,
         WALL => INTERIOR,
         _ => 0,
     }
@@ -185,9 +185,9 @@ impl Host<'_> {
     fn damage(&self, id: u32) -> Option<f32> {
         let c = self.combat;
         match id {
-            TURRET..=TURRET_END => c
-                .turrets
-                .get((id - TURRET) as usize)
+            FIXTURE..=FIXTURE_END => c
+                .fixtures
+                .get((id - FIXTURE) as usize)
                 .map(|t| t.state.damage),
             PLAYER => Some((c.settings.tuning.armour.health - c.status.health).max(0.)),
             GENERATOR..=GENERATOR_END => Some(c.generators.damage_level(generator(id))),
@@ -209,8 +209,8 @@ impl Host<'_> {
         let Some(h) = self.combat.ray_cast(self.world, start, end - start, mask) else {
             return Val::Num(0.);
         };
-        let id = if let Some(i) = h.turret {
-            TURRET + i as u32
+        let id = if let Some(i) = h.fixture {
+            FIXTURE + i as u32
         } else if let Some((k, i)) = h.sensor {
             SENSOR + k as u32 * SENSORS_PER_KIND + i as u32
         } else if let Some(i) = h.target {
@@ -245,9 +245,9 @@ impl Native for Host<'_> {
             (Object(GUN), "repairfactorobject") => Ok(Num(self.config.object)),
             (Object(BEAM), "beamrange") => Ok(Num(self.config.range)),
             (Object(PLAYER), "team") => Ok(Num(self.combat.range.team(None) as f32)),
-            (Object(id @ TURRET..=TURRET_END), "team") => {
-                Ok(Num(self.combat.turrets[(*id - TURRET) as usize].team as f32))
-            }
+            (Object(id @ FIXTURE..=FIXTURE_END), "team") => Ok(Num(self.combat.fixtures
+                [(*id - FIXTURE) as usize]
+                .team as f32)),
             (Object(id @ GENERATOR..=GENERATOR_END), "team") => Ok(Num(
                 self.combat.generators.teams[(*id - GENERATOR) as usize].unwrap_or(0) as f32,
             )),
@@ -333,6 +333,11 @@ impl Native for Host<'_> {
             (None, "containerraycast", [from, to, Num(mask), Object(PLAYER)]) => {
                 return Ok(self.cast(as_vector(from)?, as_vector(to)?, *mask as u32))
             }
+            (Some(id @ FIXTURE..=FIXTURE_END), "gettype", [])
+                if self.combat.fixtures[(id - FIXTURE) as usize].sensor =>
+            {
+                return Ok(Num(STATIC as f32))
+            }
             (Some(id), "gettype", []) => return Ok(Num(kind(id) as f32)),
             (Some(id), "getdamagelevel", []) => {
                 return self
@@ -340,8 +345,18 @@ impl Native for Host<'_> {
                     .map(Num)
                     .ok_or("invalid repair object".into())
             }
-            (Some(TURRET..=TURRET_END), "getgamename" | "getclassname", []) => {
-                return Ok(Text("Turret".into()))
+            (Some(id @ FIXTURE..=FIXTURE_END), "getgamename" | "getclassname", []) => {
+                if self.combat.fixtures[(id - FIXTURE) as usize].sensor {
+                    return Ok(Text(
+                        if name == "getgamename" {
+                            "Sensor"
+                        } else {
+                            "StaticShape"
+                        }
+                        .into(),
+                    ));
+                }
+                return Ok(Text("Turret".into()));
             }
             (Some(id), "getclassname", []) => {
                 return Ok(Text(
@@ -594,10 +609,10 @@ impl Simulation {
                 .or_else(|| next.image.rate.map(|v| v.0));
             if let Some(id) = id {
                 let object = match id {
-                    TURRET..=TURRET_END => self
+                    FIXTURE..=FIXTURE_END => self
                         .combat
-                        .turrets
-                        .get((id - TURRET) as usize)
+                        .fixtures
+                        .get((id - FIXTURE) as usize)
                         .map(|t| t.id),
                     GENERATOR..=GENERATOR_END => live.generator_id(generator(id)),
                     _ => None,
@@ -667,10 +682,14 @@ impl Simulation {
                     c.sensors[k].get_mut(i).and_then(|s| s.repair(amount)),
                 )
             }
-            TURRET..=TURRET_END => (
-                12,
-                c.turrets
-                    .get_mut((id - TURRET) as usize)
+            FIXTURE..=FIXTURE_END => (
+                if c.fixtures[(id - FIXTURE) as usize].sensor {
+                    10
+                } else {
+                    12
+                },
+                c.fixtures
+                    .get_mut((id - FIXTURE) as usize)
                     .and_then(|t| t.repair(amount)),
             ),
             PRACTICE..=PRACTICE_END => (
@@ -955,11 +974,16 @@ fn fixed_turret_repair() {
     let mut sim = Simulation::from_world(World::empty(), settings);
     sim.ctf = terrain.ctf;
     sim.ctf.as_ref().unwrap().install_turrets(&mut sim.combat);
-    let index = sim.combat.turrets.iter().position(|t| t.team == 1).unwrap();
+    let index = sim
+        .combat
+        .fixtures
+        .iter()
+        .position(|t| t.team == 1)
+        .unwrap();
     sim.ctf_tick();
-    let origin = sim.combat.turrets[index].center;
+    let origin = sim.combat.fixtures[index].center;
     for _ in 0..80 {
-        sim.combat.hit_turret(
+        sim.combat.hit_fixture(
             index,
             crate::combat::Hit {
                 slot: crate::combat::Weapon::Disc as usize,
@@ -969,17 +993,17 @@ fn fixed_turret_repair() {
                 momentum: V::default(),
             },
         );
-        if !sim.combat.turrets[index].enabled() {
+        if !sim.combat.fixtures[index].enabled() {
             break;
         }
     }
-    assert!(sim.combat.turrets[index].intact() && !sim.combat.turrets[index].enabled());
+    assert!(sim.combat.fixtures[index].intact() && !sim.combat.fixtures[index].enabled());
     sim.ctf
         .as_mut()
         .unwrap()
         .fire_turrets(&mut sim.combat, &sim.world, 0.008)
         .unwrap();
-    let t = &mut sim.combat.turrets[index];
+    let t = &mut sim.combat.fixtures[index];
     let before = t.state.damage;
     sim.pos = t.center - UP * (sim.combat.eye_height() + 6.);
     sim.combat.worn_pack = Some(crate::settings::Pack::Repair);
@@ -991,7 +1015,7 @@ fn fixed_turret_repair() {
         sim.repair_step(true, UP);
     }
     assert_eq!(sim.repair.frame.target, 12);
-    assert!(sim.combat.turrets[index].state.damage < before);
+    assert!(sim.combat.fixtures[index].state.damage < before);
     for _ in 0..1600 {
         sim.combat.energy = sim.combat.settings.tuning.armour.capacity;
         sim.repair_step(true, UP);
@@ -1000,13 +1024,18 @@ fn fixed_turret_repair() {
         }
     }
     assert!(!sim.combat.callback_error);
-    assert_eq!(sim.combat.turrets[index].state.damage, 0.);
+    assert_eq!(sim.combat.fixtures[index].state.damage, 0.);
     assert_eq!(sim.ctf.as_ref().unwrap().local_stat("turretRepairs"), 1.);
     // A partial repair of an opposing asset suppresses a later destruction bonus.
     sim.repair_step(false, UP);
-    let enemy = sim.combat.turrets.iter().position(|t| t.team == 2).unwrap();
-    let center = sim.combat.turrets[enemy].center;
-    sim.combat.turrets[enemy].state.damage = 0.5;
+    let enemy = sim
+        .combat
+        .fixtures
+        .iter()
+        .position(|t| t.team == 2)
+        .unwrap();
+    let center = sim.combat.fixtures[enemy].center;
+    sim.combat.fixtures[enemy].state.damage = 0.5;
     sim.pos = center - UP * (sim.combat.eye_height() + 6.);
     for _ in 0..50 {
         sim.repair_step(false, UP);
@@ -1014,9 +1043,9 @@ fn fixed_turret_repair() {
     for _ in 0..50 {
         sim.repair_step(true, UP);
     }
-    assert!(sim.combat.turrets[enemy].state.damage < 0.5);
+    assert!(sim.combat.fixtures[enemy].state.damage < 0.5);
     sim.repair_step(false, UP);
-    sim.combat.hit_turret(
+    sim.combat.hit_fixture(
         enemy,
         crate::combat::Hit {
             slot: crate::combat::Weapon::Disc as usize,
@@ -1026,7 +1055,7 @@ fn fixed_turret_repair() {
             momentum: V::default(),
         },
     );
-    assert!(!sim.combat.turrets[enemy].intact());
+    assert!(!sim.combat.fixtures[enemy].intact());
     sim.ctf
         .as_mut()
         .unwrap()
@@ -1120,4 +1149,55 @@ fn ctf_generator_repair() {
         assert_eq!(sim.combat.generators.damage_level(bit), 0.);
         assert_eq!(sim.ctf.as_ref().unwrap().local_stat("genRepairs"), 1.);
     }
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn ctf_pulse_repair() {
+    let (inv, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let t = inv.terrain("titan").unwrap();
+    let mut sim = Simulation::new(&t, &crate::Mesh::default(), settings);
+    let i = sim
+        .combat
+        .fixtures
+        .iter()
+        .position(|s| s.sensor && s.team == 1)
+        .unwrap();
+    let center = sim.combat.fixtures[i].center;
+    for _ in 0..100 {
+        sim.combat.hit_fixture(
+            i,
+            crate::combat::Hit {
+                owner: Some(0),
+                slot: crate::combat::Weapon::Disc as usize,
+                point: center,
+                amount: 0.1,
+                momentum: V::default(),
+            },
+        );
+        if !sim.combat.fixtures[i].enabled() {
+            break;
+        }
+    }
+    assert!(sim.combat.fixtures[i].intact() && !sim.combat.fixtures[i].enabled());
+    sim.stations.sync_power(&sim.combat).unwrap();
+    sim.ctf_tick();
+    let aim = V(0., 1., 0.);
+    sim.pos = center - aim * 7. - UP * sim.combat.eye_height();
+    sim.combat.worn_pack = Some(crate::settings::Pack::Repair);
+    sim.equip_repair();
+    for _ in 0..35 {
+        sim.repair_step(false, aim);
+    }
+    for _ in 0..1600 {
+        sim.combat.energy = sim.combat.settings.tuning.armour.capacity;
+        sim.repair_step(true, aim);
+        if sim.ctf.as_ref().unwrap().local_stat("sensorRepairs") > 0. {
+            break;
+        }
+    }
+    assert!(!sim.combat.callback_error);
+    assert_eq!(sim.combat.fixtures[i].state.damage, 0.);
+    assert_eq!(sim.ctf.as_ref().unwrap().local_stat("sensorRepairs"), 1.);
 }

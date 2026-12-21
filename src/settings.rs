@@ -1090,7 +1090,7 @@ pub struct Settings {
     pub tracer: Tracer,
     pub shrike_tracer: Tracer,
     pub sentry_flare: Tracer,
-    pub(crate) turret_hulls: BTreeMap<String, turret::Base>,
+    pub(crate) fixture_hulls: BTreeMap<String, turret::Base>,
     pub turret_wave: Wave,
     pub(crate) turret_images: Vec<std::sync::Arc<turret::Barrel>>,
     pub aa_tracer: Tracer,
@@ -2501,16 +2501,21 @@ impl Settings {
                 Tracer::read(&aa)?
             },
             turret_wave: Wave::read(&turret_wave, false)?,
-            turret_hulls: ["TurretBaseLarge", "SentryTurret"]
-                .into_iter()
-                .map(|name| {
-                    let data = Data(defs, name);
-                    Ok((
-                        name.to_ascii_lowercase(),
-                        turret::Base::read(data, inv, sensor_types, &mut sounds)?,
-                    ))
-                })
-                .collect::<Result<_, String>>()?,
+            fixture_hulls: [
+                "TurretBaseLarge",
+                "SentryTurret",
+                "SensorMediumPulse",
+                "SensorLargePulse",
+            ]
+            .into_iter()
+            .map(|name| {
+                let data = Data(defs, name);
+                Ok((
+                    name.to_ascii_lowercase(),
+                    turret::Base::read(data, inv, sensor_types, &mut sounds)?,
+                ))
+            })
+            .collect::<Result<_, String>>()?,
             turret_images: [
                 (turret::SENTRY, shield::SENTRY),
                 (turret::AA, shield::AA),
@@ -2682,7 +2687,7 @@ pub(crate) fn baseline() -> Settings {
     Settings {
         trail: None,
         tracer: Default::default(),
-        turret_hulls: Default::default(),
+        fixture_hulls: Default::default(),
         turret_wave: Wave::default(),
         turret_images: Vec::new(),
         aa_tracer: Default::default(),

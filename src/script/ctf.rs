@@ -71,7 +71,8 @@ struct Host {
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
     stations: BTreeMap<u32, inventory::Pad>,
-    sensors: Vec<(u32, crate::Shape)>,
+    sensors: Vec<(u32, u32, crate::Shape)>,
+    sensor_data: BTreeMap<u32, (u32, String)>,
     turrets: BTreeMap<u32, turret::Mount>,
     generators: BTreeMap<u32, V>,
     generator_states: BTreeMap<u32, (u8, crate::settings::static_damage::Condition)>,
@@ -191,7 +192,17 @@ impl Host {
             {
                 let vector =
                     |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
+                let id = self.alloc();
+                let data = self.alloc();
+                self.sensor_data.insert(id, (data, block.into()));
+                f.put(id, "team", Num(team as f32));
+                f.put(
+                    id,
+                    "nameTag",
+                    Text(field(body, "nameTag").unwrap_or("").into()),
+                );
                 self.sensors.push((
+                    id,
                     team,
                     crate::Shape {
                         file: block.into(),
@@ -285,6 +296,14 @@ impl Native for Host {
                 return Ok(value.clone());
             }
         }
+        if let Some((data, _)) = self.sensor_data.get(&id) {
+            match (name, args) {
+                ("getdatablock", []) => return Ok(Object(*data)),
+                ("getclassname", []) => return Ok(Text("StaticShape".into())),
+                ("getcontrollingclient", []) => return Ok(Num(0.)),
+                _ => {}
+            }
+        }
         if let Some(turret) = self.turrets.get_mut(&id) {
             match (name, args) {
                 ("getdatablock", []) => return Ok(Object(turret.data)),
@@ -313,6 +332,13 @@ impl Native for Host {
             }
         }
         if matches!(name, "getclassname" | "getname") && args.is_empty() {
+            if let Some((_, block)) = self.sensor_data.values().find(|(data, _)| *data == id) {
+                return Ok(Text(if name == "getclassname" {
+                    "StaticShapeData".into()
+                } else {
+                    block.clone()
+                }));
+            }
             if let Some(t) = self.turrets.values().find(|t| t.data == id) {
                 return Ok(Text(if name == "getclassname" {
                     "TurretData".into()
@@ -765,7 +791,12 @@ impl Native for Host {
             (
                 Object(id),
                 "lastprojectile" | "soiledbyenemyrepair" | "wasdisabled" | "lastdamagedbyteam",
-            ) if self.turrets.contains_key(id) || self.generators.contains_key(id) => Ok(Empty),
+            ) if self.sensor_data.contains_key(id)
+                || self.turrets.contains_key(id)
+                || self.generators.contains_key(id) =>
+            {
+                Ok(Empty)
+            }
             (Object(CLIENT), _)
             | (Object(PLAYER | BODY..=LAST_BODY), "holdingflag")
             | (Object(GAME), "stalemateschedule") => Ok(Empty),
