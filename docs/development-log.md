@@ -2378,3 +2378,9 @@ Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, 
 HumanMatch samples the other participant through peer_frame and emits flag_transforms. The desktop and match harness share the player animation state machine, stride, jet timing and pose blending. Both perspectives sync visible armour, weapon, muzzle, pack and orientation. Installer checks load the original rigs and verify motion, exhaust, heavy resupply and independent flag mount translation. No second desktop, remote interpolation or live renderer comparison yet. Rig installation is optional for resource-only callers.
 
 Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. Next decode the base server targeting and correction header.
+
+## Human CTF server feedback
+
+Recovered the targeting, control reference, correction header and visibility fields from the supplied base game (move evidence M12–14). Both headless player streams now test receipt through FOV with reference positions. A partial field or unsupported correction cannot drain pending moves in the combined reader. Visibility is an XOR delta, so packet ordering and deduplication still belong to transport. No class correction payload, live server or prediction model has been verified.
+
+Formatting, strict Clippy, native syntax, 233 portable and 139 installer tests, release build and diff checks passed. Next share damage and power across both human players.

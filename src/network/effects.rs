@@ -57,23 +57,27 @@ impl Inbox {
 impl MoveQueue {
     /// Consume the acknowledgement only once both groups have decoded.
     pub fn read_effects(&mut self, bytes: &[u8], offset: usize) -> Option<(PlayerEffects, usize)> {
-        let mut bits = Reader { bytes, pos: offset };
-        let next = bits.get(32)?;
-        let mut effects = PlayerEffects::default();
-        if bits.get(1)? != 0 {
-            if bits.get(1)? != 0 {
-                effects.damage_flash = bits.get(7)? as f32 / 127.;
-            }
-            if bits.get(1)? != 0 {
-                effects.whiteout = (f64::from(bits.get(7)?) * 1.5 / 127.) as f32;
-            }
-        }
-        if bits.get(1)? != 0 {
-            effects.lock_warning = bits.get(1)? != 0;
-            effects.home_warning = bits.get(1)? != 0;
-        }
-        self.acknowledge(next).then_some((effects, bits.pos))
+        let (next, effects, end) = decode_effects(bytes, offset)?;
+        self.acknowledge(next).then_some((effects, end))
     }
+}
+pub(super) fn decode_effects(bytes: &[u8], offset: usize) -> Option<(u32, PlayerEffects, usize)> {
+    let mut bits = Reader { bytes, pos: offset };
+    let next = bits.get(32)?;
+    let mut effects = PlayerEffects::default();
+    if bits.get(1)? != 0 {
+        if bits.get(1)? != 0 {
+            effects.damage_flash = bits.get(7)? as f32 / 127.;
+        }
+        if bits.get(1)? != 0 {
+            effects.whiteout = (f64::from(bits.get(7)?) * 1.5 / 127.) as f32;
+        }
+    }
+    if bits.get(1)? != 0 {
+        effects.lock_warning = bits.get(1)? != 0;
+        effects.home_warning = bits.get(1)? != 0;
+    }
+    Some((next, effects, bits.pos))
 }
 
 #[test]

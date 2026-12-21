@@ -3,8 +3,10 @@
 use std::collections::VecDeque;
 mod effects;
 mod game;
+mod view;
 pub use effects::PlayerEffects;
 pub use game::{ClientFields, Inbox};
+pub use view::{ControlUpdate, LockTarget, ServerView, VisibilityDelta};
 const MAX_PENDING: usize = 46;
 
 pub const MOVE_MS: u32 = 32;

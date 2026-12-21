@@ -451,7 +451,9 @@ impl HumanMatch {
 #[test]
 #[ignore = "local installer"]
 fn shared_human_match() {
-    use crate::network::{ClientFields, Inbox, MoveQueue, Sample};
+    use crate::network::{
+        ClientFields, ControlUpdate, Inbox, MoveQueue, Sample, ServerView, VisibilityDelta,
+    };
     let (inv, settings) =
         crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
     let rigs = inv.armour(&settings).unwrap();
@@ -494,10 +496,26 @@ fn shared_human_match() {
                 });
                 game.advance(moves).unwrap();
                 for i in 0..2 {
-                    let mut ack = [0; 5];
+                    let mut ack = [0; 24];
                     let effects = game.effects(i).unwrap();
                     let end = receivers[i].write_effects(&mut ack, i, effects).unwrap();
-                    assert_eq!(queues[i].read_effects(&ack, i), Some((effects, end)));
+                    let view = ServerView {
+                        control: ControlUpdate::Reference(game.positions()[i]),
+                        ..Default::default()
+                    };
+                    let end = view.write(&mut ack, end).unwrap();
+                    let delta = VisibilityDelta {
+                        fov: Some(90),
+                        ..Default::default()
+                    };
+                    let end = delta.write(&mut ack, end).unwrap();
+                    assert!(queues[i]
+                        .read_uncorrected(&ack[..(end - 1) / 8], i)
+                        .is_none());
+                    assert_eq!(
+                        queues[i].read_uncorrected(&ack, i),
+                        Some((effects, view, delta, end))
+                    );
                 }
             }
             assert!(game.bodies[1].jetting && !game.bodies[0].jetting);
