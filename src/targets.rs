@@ -1001,6 +1001,47 @@ impl Range {
     pub fn shield_flash(&mut self, i: usize) {
         self.targets[i].flash = 1.;
     }
+    pub(crate) fn equip_runner(
+        &mut self,
+        i: usize,
+        armor: usize,
+        pack: bool,
+        settings: &crate::settings::Settings,
+    ) -> Result<(), String> {
+        let t = self.targets.get_mut(i).ok_or("absent practice client")?;
+        let profile = settings
+            .damage
+            .profiles
+            .get(armor)
+            .ok_or("bad practice armour")?;
+        let mut recharge = crate::settings::energy::Recharge::new(profile.recharge);
+        if pack {
+            recharge.change(
+                settings
+                    .energy_pack
+                    .as_ref()
+                    .ok_or("missing energy pack script")?,
+                true,
+                profile.recharge,
+                t.power.level,
+            )?;
+        }
+        let level = t.power.level.min(profile.capacity);
+        t.power = crate::settings::elf::Power::new(profile.capacity, recharge.rate);
+        t.power.level = level;
+        if armor != t.armour {
+            let half = profile.size * 0.5;
+            t.center = t.center + UP * (half.2 - t.half.2);
+            t.home = t.home + UP * (half.2 - t.half.2);
+            t.half = half;
+            t.armour = armor;
+            t.braking = profile.braking;
+            t.movement = profile.movement;
+            t.gravity = profile.gravity;
+            t.pose.count = 0;
+        }
+        Ok(())
+    }
     pub fn power(&mut self, i: usize) -> (&mut crate::settings::elf::Power, V, bool) {
         let t = &mut self.targets[i];
         (&mut t.power, t.center, t.fraction <= 0.)

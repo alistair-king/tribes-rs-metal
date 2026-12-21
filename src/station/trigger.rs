@@ -89,6 +89,10 @@ impl Trigger {
         }
     }
 
+    pub(super) fn center(&self) -> V {
+        let V(x, y, z) = (self.low + self.high) * 0.5;
+        self.origin + self.axes[0] * x + self.axes[1] * y + self.axes[2] * z
+    }
     pub fn overlaps(&self, pos: V, radius: f32) -> bool {
         let offset = pos - self.origin;
         let [x, y, z] = self.axes.map(|axis| axis.dot(offset));

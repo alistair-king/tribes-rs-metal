@@ -167,6 +167,9 @@ impl Grid {
     pub fn lights(&self) -> &[u32] {
         &self.state.lights
     }
+    pub(super) fn powered(&self, index: usize) -> bool {
+        self.state.pads.get(index).is_some_and(|p| p.1)
+    }
     pub fn pad(&self, index: usize) -> (Feed, bool) {
         self.state.pads[index]
     }

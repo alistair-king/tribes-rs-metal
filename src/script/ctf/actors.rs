@@ -2,6 +2,8 @@
 use super::*;
 #[derive(Clone)]
 pub(super) struct Peer {
+    pub purchased: bool,
+    pub suit: Option<usize>,
     pub route: super::nav::Route,
     pub state: crate::targets::Actor,
     pub timeout: Option<u32>,
@@ -13,11 +15,6 @@ impl Peer {
         let V(x, y, z) = self.state.center;
         let V(w, d, h) = self.state.half;
         match (key, args) {
-            ("getarmorsize", []) => {
-                return Ok(Text(["Light", "Medium", "Heavy"][self.state.armour].into()))
-            }
-
-            ("getdatablock", []) => return Ok(Object(ARMOUR)),
             ("ismounted", []) => return Ok(Num(0.)),
             ("getstate", []) => {
                 return Ok(Text(
@@ -67,6 +64,16 @@ impl Host {
     pub(super) fn radius(&mut self, point: &Val, radius: f32, mask: u32) -> Result<(), String> {
         let center = crate::script::runtime::position_operand(point)?;
         self.search.clear();
+        if mask & crate::collision::PLAYER_MASK != 0 {
+            if !self.dead && (self.center - center).length() <= radius {
+                self.search.push(PLAYER);
+            }
+            for (i, p) in self.actors.iter().enumerate() {
+                if p.state.death.is_none() && (p.state.center - center).length() <= radius {
+                    self.search.push(BODY + i as u32);
+                }
+            }
+        }
         if mask & crate::collision::STATIC != 0 {
             self.search.extend(
                 self.generators
@@ -168,6 +175,8 @@ impl Rules {
         for (i, actor) in roster().enumerate().skip(h.actors.len()) {
             let id = PEER + i as u32;
             h.actors.push(Peer {
+                purchased: false,
+                suit: None,
                 route: Default::default(),
                 state: crate::targets::Actor {
                     death: None,
@@ -255,6 +264,8 @@ pub(super) fn check_selection(
     for i in 0..4 {
         let team = 1 + i % 2;
         h.actors.push(Peer {
+            purchased: false,
+            suit: None,
             route: Default::default(),
             state: crate::targets::Actor {
                 armour: i as usize % 3,

@@ -174,6 +174,17 @@ impl Stations {
         }
         self.session.sweep.map(|start| self.elapsed - start)
     }
+    pub(crate) fn ai_pad(&self, config: &Config, origin: [f32; 3]) -> Option<(V, bool)> {
+        let [x, y, z] = origin;
+        let (index, pad) = self
+            .pads
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.center == V(x, y, z))?;
+        let V(a, b, c) = config.trigger.center();
+        let [a, b, c] = crate::shape::rotate(pad.rotation, [a, b, c]);
+        Some((pad.center + V(a, b, c), self.grid.powered(index)))
+    }
     pub fn alarms(&self) -> &[u32] {
         self.grid.alarms()
     }

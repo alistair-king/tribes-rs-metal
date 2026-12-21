@@ -441,6 +441,24 @@ impl Live {
         }
         Ok(())
     }
+    pub(crate) fn update_stations(&mut self, stations: &crate::station::Stations, c: &Combat) {
+        if let Some(config) = &c.settings.station {
+            self.host.sync_stations(stations, config);
+        }
+    }
+    pub(crate) fn purchases(&mut self, c: &mut Combat) -> Result<(), String> {
+        for (i, peer) in self.host.actors.iter_mut().enumerate() {
+            if std::mem::take(&mut peer.purchased) {
+                let armor = peer.suit.take().unwrap_or(peer.state.armour);
+                let pack = self
+                    .fields
+                    .get(BODY + i as u32, "inv[energypack]")
+                    .is_some_and(Val::truth);
+                c.range.equip_runner(i, armor, pack, &c.settings)?;
+            }
+        }
+        Ok(())
+    }
     pub fn tick(
         &mut self,
         c: &Combat,
@@ -1135,4 +1153,124 @@ fn ctf_live() {
         .unwrap();
     assert_eq!(live.flags[1].position, enemy);
     assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
+}
+#[test]
+#[ignore = "requires local installer"]
+fn ctf_buy() {
+    let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+    let t = inv.terrain("beggarsrun").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+    let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+    let config = settings.station.as_ref().unwrap();
+    let mut stations = crate::station::Stations::new(&t, &mesh, Some(config));
+    let mut c = Combat::new(Default::default(), settings.clone());
+    stations.sync_power(&c).unwrap();
+    let mut live = t.ctf.unwrap();
+    live.host.sync_stations(&stations, config);
+    assert!(live.host.stations.values().any(|s| s.powered));
+    let mut start = None;
+    'pads: for (&id, pad) in &live.host.stations {
+        if live.fields.get(id, "team") != Some(&Num(1.)) {
+            continue;
+        }
+        let home = pad.trigger;
+        for offset in [V(4., 0., 0.), V(-4., 0., 0.), V(0., 4., 0.), V(0., -4., 0.)] {
+            let eye = home + offset + V(0., 0., 3.5);
+            if world
+                .cast(eye, V(0., 0., -6.))
+                .is_some_and(|p| (home.2 - p.2).abs() < 2.)
+                && world.cast(home, offset).is_none()
+                && c.range
+                    .place_on_team(&world, &settings.damage, eye, V(0., 0., -1.), 0, 1)
+            {
+                start = Some((home, offset));
+                break 'pads;
+            }
+        }
+    }
+    let home = start.unwrap();
+    for _ in 0..3 {
+        c.range.cycle_practice(true);
+    }
+    for _ in 0..4 {
+        live.tick(&c, &world, V::default(), V::default(), false, 500)
+            .unwrap();
+    }
+    let (pos, _) = live.goal(0).expect("no station goal");
+    assert!(
+        live.host
+            .stations
+            .values()
+            .any(|s| (s.trigger - pos).length() < 0.001),
+        "{pos:?}"
+    );
+    let mut busy = live.clone();
+    for _ in 0..2 {
+        busy.tick(
+            &c,
+            &world,
+            pos - V(0., 0., c.player_size().2 * 0.5),
+            V::default(),
+            false,
+            500,
+        )
+        .unwrap();
+    }
+    assert!(busy.fields.get(BODY, "inv[energypack]").is_none());
+    assert!(busy.goal(0).is_some_and(|(p, _)| (p - pos).length() >= 5.));
+    busy.tick(&c, &world, V::default(), V::default(), false, 500)
+        .unwrap();
+    busy.tick(&c, &world, V::default(), V::default(), false, 500)
+        .unwrap();
+    assert_eq!(busy.goal(0), live.goal(0));
+    // BeggarsRun has no generators. Simulate all stations losing power separately.
+    let mut lost = live.clone();
+    stations.outage = u8::MAX;
+    stations.sync_power(&c).unwrap();
+    lost.host.sync_stations(&stations, config);
+    assert!(lost.host.stations.values().any(|s| s.powered));
+    for s in lost.host.stations.values_mut() {
+        s.powered = false;
+    }
+    lost.tick(&c, &world, V::default(), V::default(), false, 500)
+        .unwrap();
+    assert!(lost.fields.get(BODY, "inv[energypack]").is_none());
+    let mut walk = live.clone();
+    for _ in 0..6000 {
+        let goal = walk.steer(0, &world, &settings.damage);
+        c.range.follow_goals(|_| goal);
+        c.range.tick(&world, 0.008);
+        walk.tick(&c, &world, V::default(), V::default(), false, 8)
+            .unwrap();
+        if walk.fields.get(BODY, "inv[energypack]").is_some() {
+            break;
+        }
+    }
+    assert_eq!(
+        walk.fields.get(BODY, "inv[energypack]").cloned(),
+        Some(Num(1.)),
+        "from {home:?}, now {:?}, to {pos:?}, goal {:?}, steer {:?}",
+        c.range.roster().next().unwrap().center,
+        walk.goal(0),
+        walk.steer(0, &world, &settings.damage)
+    );
+    assert_eq!(walk.goal(0), Some((walk.flags[1].position, 0.25)));
+    let before = c.range.power(0).0.rate;
+    walk.purchases(&mut c).unwrap();
+    let after = c.range.power(0).0.rate;
+    assert!(after > before);
+    walk.purchases(&mut c).unwrap();
+    assert_eq!(c.range.power(0).0.rate, after);
+    let t = inv.terrain("katabatic").unwrap();
+    let mut stations = crate::station::Stations::new(&t, &crate::Mesh::default(), Some(config));
+    let mut powered = t.ctf.unwrap();
+    stations.sync_power(&c).unwrap();
+    powered.update_stations(&stations, &c);
+    let online = powered.host.stations.values().filter(|s| s.powered).count();
+    assert!(online > 0);
+    stations.outage = u8::MAX;
+    stations.sync_power(&c).unwrap();
+    powered.update_stations(&stations, &c);
+    assert!(powered.host.stations.values().filter(|s| s.powered).count() < online);
 }

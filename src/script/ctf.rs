@@ -16,6 +16,7 @@ mod actors;
 mod ai;
 mod chat;
 mod hud;
+mod inventory;
 mod live;
 mod nav;
 mod score;
@@ -48,6 +49,8 @@ pub(crate) fn observer(bytes: &[u8]) -> Result<([f32; 3], f32), String> {
     }
     Err("missing observer camera".into())
 }
+const INVENTORY: u32 = 9;
+const TRIGGER: u32 = 7000;
 const GENERATOR: u32 = 8;
 const BODY: u32 = 6000;
 const LAST_BODY: u32 = BODY + crate::targets::LIMIT as u32 - 1;
@@ -65,6 +68,7 @@ struct Host {
     power: Vec<crate::station::PowerStartup>,
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
+    stations: BTreeMap<u32, inventory::Pad>,
     generators: BTreeMap<u32, V>,
     search: Vec<u32>,
     groups: spawn::Groups,
@@ -101,6 +105,23 @@ struct Host {
     team: u32,
 }
 impl Host {
+    fn path_distance(&self, feet: V, target: V) -> f32 {
+        let path = self.ai.graph.as_ref().and_then(|g| g.route(feet, target));
+        let mut last = feet;
+        path.map_or_else(
+            || (target - feet).length(),
+            |points| {
+                points
+                    .into_iter()
+                    .map(|p| {
+                        let length = (p - last).length();
+                        last = p;
+                        length
+                    })
+                    .sum()
+            },
+        )
+    }
     fn alloc(&mut self) -> u32 {
         self.next += 1;
         self.next
@@ -151,9 +172,14 @@ impl Host {
             let data = match block.to_ascii_lowercase().as_str() {
                 "flag" if class.eq_ignore_ascii_case("item") => DATA,
                 "exteriorflagstand" => STAND_DATA,
+                "stationinventory" => INVENTORY,
                 _ => continue,
             };
             let id = self.alloc();
+            if data == INVENTORY {
+                self.stations.insert(id, Default::default());
+                f.put(id, "trigger", Object(TRIGGER + id));
+            }
             self.ai.name(id, object_name);
             self.parent.insert(id, parent);
             self.children.entry(parent).or_default().push(id);
@@ -194,11 +220,47 @@ impl Native for Host {
         fields: &mut Fields,
     ) -> Result<Val, String> {
         if (BODY..BODY + self.actors.len() as u32).contains(&id) {
-            if let ("getinventory", [Text(item)]) = (name, args) {
-                return Ok(fields
-                    .get(id, &format!("inv[{}]", item.to_ascii_lowercase()))
-                    .cloned()
-                    .unwrap_or(Num(0.)));
+            let actor = &mut self.actors[(id - BODY) as usize];
+            match (name, args) {
+                ("getinventory", [item]) => {
+                    return Ok(fields
+                        .get(id, &format!("inv[{}]", item.text()?.to_ascii_lowercase()))
+                        .cloned()
+                        .unwrap_or(Num(0.)))
+                }
+                ("getdatablock", []) => {
+                    return Ok(Object(
+                        inventory::SUIT + actor.suit.unwrap_or(actor.state.armour) as u32,
+                    ))
+                }
+                ("getarmorsize", []) => {
+                    return Ok(Text(
+                        inventory::SIZES[actor.suit.unwrap_or(actor.state.armour)].into(),
+                    ))
+                }
+                ("setarmor", [Text(size)]) => {
+                    actor.suit = Some(
+                        inventory::SIZES
+                            .iter()
+                            .position(|s| s.eq_ignore_ascii_case(size))
+                            .ok_or("invalid AI armour")?,
+                    );
+                    return Ok(Empty);
+                }
+                ("clearinventory", []) => {
+                    fields.clear_inventory(id);
+                    return Ok(Empty);
+                }
+                ("setinventory", [Text(item), qty]) => {
+                    fields.put(id, &format!("inv[{item}]"), qty.clone());
+                    return Ok(Empty);
+                }
+                ("cycleweapon", []) => {
+                    // The scripted purchase has finished updating the body.
+                    actor.purchased = true;
+                    return Ok(Empty);
+                }
+                _ => {}
             }
         }
         if id >= ai::FIRST && name == "delete" {
@@ -219,6 +281,38 @@ impl Native for Host {
                         .into(),
                     ))
                 }
+                ("steprangeobject", [station, _, low, high]) => {
+                    let at = self
+                        .stations
+                        .get(&(station.number()? as u32))
+                        .ok_or("missing station")?
+                        .trigger;
+                    let actor = self.actors[(id - PEER) as usize].state;
+                    let d = actor.center - at;
+                    let flat = V(d.0, d.1, 0.);
+                    let axis = if flat.length() > 0. {
+                        flat * (1. / flat.length())
+                    } else {
+                        V(1., 0., 0.)
+                    };
+                    let (min, max) = (low.number()?, high.number()?);
+                    self.ai
+                        .goals
+                        .insert(id, (at + axis * ((min + max) * 0.5), (max - min) * 0.5));
+                    return Ok(Empty);
+                }
+                ("getstepstatus", []) => {
+                    let actor = self.actors[(id - PEER) as usize].state;
+                    let done = self.ai.goals.get(&id).is_none_or(|(p, r)| {
+                        let d = *p - actor.center;
+                        d.0.hypot(d.1) <= *r
+                    });
+                    return Ok(Text(if done { "Finished" } else { "InProgress" }.into()));
+                }
+                ("stop", []) => {
+                    self.ai.goals.remove(&id);
+                    return Ok(Empty);
+                }
                 ("stepidle", [_]) => {
                     self.ai.idle.insert(id);
                     self.ai.goals.remove(&id);
@@ -233,28 +327,17 @@ impl Native for Host {
                     return Ok(Empty);
                 }
                 ("getpathdistance", [pos]) => {
-                    let target = super::runtime::position_operand(pos)?;
+                    if matches!(pos, Empty) || matches!(pos,Text(s) if s.is_empty()) {
+                        return Ok(Num(-1.));
+                    }
+                    let target = super::runtime::position_operand(pos)
+                        .map_err(|e| format!("{e} for path to {pos:?}"))?;
                     let actor = self.actors[(id - PEER) as usize].state;
                     if target == actor.center {
                         return Ok(Num(0.));
                     }
                     let feet = actor.center - V(0., 0., actor.half.2);
-                    let path = self.ai.graph.as_ref().and_then(|g| g.route(feet, target));
-                    let mut last = feet;
-                    let distance = path.map_or_else(
-                        || (target - feet).length(),
-                        |points| {
-                            points
-                                .into_iter()
-                                .map(|p| {
-                                    let length = (p - last).length();
-                                    last = p;
-                                    length
-                                })
-                                .sum()
-                        },
-                    );
-                    return Ok(Num(distance));
+                    return Ok(Num(self.path_distance(feet, target)));
                 }
                 ("addtask", [Text(task)]) if task.eq_ignore_ascii_case("AITouchObject") => {
                     return Ok(Object(self.ai.task(task)?))
@@ -276,8 +359,7 @@ impl Native for Host {
     }
     fn named_receiver(&self, name: &str) -> Option<u32> {
         let id = name.parse().ok()?;
-        (PEER..PEER + self.actors.len() as u32)
-            .contains(&id)
+        ((PEER..PEER + self.actors.len() as u32).contains(&id) || self.stations.contains_key(&id))
             .then_some(id)
     }
     fn method_table(&self, id: u32) -> u32 {
@@ -334,6 +416,9 @@ impl Native for Host {
             | "$typemasks::itemobjecttype"
             | "$typemasks::staticshapeobjecttype"
             | "$typemasks::vehicleobjecttype" => self.groups.lookup(k),
+            "ammopack" => Ok(Object(inventory::AMMO)),
+            "$typemasks::playerobjecttype" => Ok(Num(crate::collision::PLAYER_MASK as f32)),
+            _ if k.starts_with("$aiequipmentset[") || k.starts_with("$invbanlist[") => Ok(Empty),
             "$currentmissiontype" => Ok(Text("CTF".into())),
             "$missiontypedisplayname" => Ok(Text("Capture the Flag".into())),
             "$missiondisplayname" | "$servername" => Ok(Empty),
@@ -367,6 +452,10 @@ impl Native for Host {
                         .join(" "),
                 ))
             }
+            (Object(inventory::SUIT..=inventory::AMMO), key) if key.starts_with("max[") => {
+                Ok(Num(0.))
+            }
+            (Object(inventory::SUIT..=12), "classname") => Ok(Text("Armor".into())),
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
             (Object(id), _) if (*id >= PEER && *id < PEER + self.actors.len() as u32) => Ok(Empty),
             (Object(CLIENT), _)
@@ -461,6 +550,12 @@ impl Native for Host {
             {
                 self.ai.pending.push(*id)
             }
+            (None, "aigetpathdistance", [from, to]) => {
+                return Ok(Num(self.path_distance(
+                    super::runtime::position_operand(from)?,
+                    super::runtime::position_operand(to)?,
+                )))
+            }
             (None, "aihumanhascontrol", _) => return Ok(Num(0.)),
             (None, "aireleasehumancontrol", _) => {}
             (None, "missioncleanup.add", [Object(ai::FIRST..)]) => {}
@@ -468,7 +563,22 @@ impl Native for Host {
                 return Ok(Object(self.ai.find(path).unwrap()))
             }
             (None, "isobject", [Text(name)]) => {
-                return Ok(Num(self.ai.find(name).is_some() as u8 as f32))
+                return Ok(Num(
+                    (self.ai.find(name).is_some() || self.named_receiver(name).is_some()) as u8
+                        as f32,
+                ))
+            }
+            (Some(INVENTORY), "getname", []) => return Ok(Text("StationInventory".into())),
+            (Some(id), "isdisabled", []) if self.stations.contains_key(&id) => return Ok(Num(0.)),
+            (Some(id), "ispowered" | "isenabled", []) if self.stations.contains_key(&id) => {
+                return Ok(Num(self.stations[&id].powered as u8 as f32))
+            }
+            (Some(id), "getworldboxcenter", [])
+                if id >= TRIGGER && self.stations.contains_key(&(id - TRIGGER)) =>
+            {
+                return Ok(super::runtime::vector_text(
+                    self.stations[&(id - TRIGGER)].trigger,
+                ))
             }
             (Some(id), "getname", []) if self.blocks.contains_key(&id) => {
                 return Ok(self.ai.label(id))
@@ -848,6 +958,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         ("MissionGroup", ROOT, "SimGroup"),
         ("", DATA, "Flag"),
         ("", STAND_DATA, "SimObject"),
+        ("", INVENTORY, "StationInventory SimObject"),
     ];
     objects.extend(
         h.children
@@ -874,10 +985,16 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
     .run_with_budget(&mut h, &mut f, &[Object(GAME)], 100_000)?;
     h.loading = false;
     chat::install(defs, &mut h, &mut f)?;
+    inventory::init(defs, &mut f)?;
     Ok((h, f))
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
+    defs.table_assignments(
+        &String::from_utf8_lossy(&files["scripts/aiinventory.cs"]),
+        "ctfEquipment",
+        |k| matches!(k, "$EquipConfigIndex" | "$AIEquipmentSet"),
+    )?;
     defs.table_assignments(
         &String::from_utf8_lossy(
             files
@@ -911,6 +1028,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "GameBase::AIMissionInit",
                 "SimObject::AIMissionInit",
                 "Flag::AIMissionInit",
+                "StationInventory::AIMissionInit",
             ],
         ),
         ("scripts/server.cs", vec!["EndCountdown"]),
@@ -975,6 +1093,9 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             vec![
                 "AIMustUseRegularInvStation",
                 "AINeedEquipment",
+                "AIBuyInventory",
+                "AIProcessBuyInventory",
+                "AIFindSameArmorEquipSet",
                 "AIFindClosestInventories",
                 "AIFindClosestInventory",
             ],

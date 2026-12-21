@@ -1922,3 +1922,13 @@ The environment carries up to ten pools sharing the primary liquid type, surface
 The portable regression sweeps two different elevations in both directions. The installer test checks all ten Sanctuary surfaces, item coverage and immersion. The offscreen Metal rain test initially caught an upper-edge inclusion error. Restored half-open rain bounds and verified both edges and the secondary elevation. Terrain and rain probes passed on the Mac GPU.
 
 Formatting, strict Clippy, native syntax, 217 portable tests, 121 installer tests, release build and diff checks passed.
+
+### CTF practice inventory
+
+StationInventory::AIMissionInit now fills the supplied station set. Live pads expose power and trigger centres from the same grid and trigger transforms as the player. AITouchObject runs AIBuyInventory and AIProcessBuyInventory. The equipment table comes from aiinventory.cs, including its index operations. Server fields hold quantities and the practice body applies changed armour and the Energy Pack mount callback. Fixed-pad waiting uses an approximate range step. Weapon cycling is still a purchase notification for practice clients. Their existing return fire, additional pack effects, remote inventories and station presentation need further work.
+
+A BeggarsRun runner walks from the station room to a trigger, buys the pack, gains the scripted recharge boost once and selects the enemy flag. A local visitor causes it to wait, then return. BeggarsRun has no generators. Both a simulated loss of every pad and a real Katabatic grid outage are checked. The first integration run found a blank path argument on Raindance. Stock initFromObjective explicitly clears location for FlagGrab, so an absent destination now yields the unavailable path result. The original base_game regression passed after the fix.
+
+A separate run from the upper BeggarsRun platform stalled above the pad. Inspection of the supplied graph shows interior pairs among links previously considered only for indoor to terrain connections. Their last word is still under investigation.
+
+Formatting, strict Clippy, native syntax, 217 portable tests, 122 installer tests, release build and diff checks passed.

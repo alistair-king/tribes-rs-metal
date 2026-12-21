@@ -1581,14 +1581,22 @@ impl Simulation {
     }
     fn ctf_tick(&mut self) {
         let Some(live) = &mut self.ctf else { return };
-        match live.tick(
-            &self.combat,
-            &self.world,
-            self.pos,
-            self.velocity,
-            self.cockpit.mounted.is_some(),
-            (DT * 1000.).round() as u32,
-        ) {
+        if self.combat.range.roster().len() > 0 {
+            live.update_stations(&self.stations, &self.combat);
+        }
+        match live
+            .tick(
+                &self.combat,
+                &self.world,
+                self.pos,
+                self.velocity,
+                self.cockpit.mounted.is_some(),
+                (DT * 1000.).round() as u32,
+            )
+            .and_then(|notice| {
+                live.purchases(&mut self.combat)?;
+                Ok(notice)
+            }) {
             Ok(notice) => {
                 if let Some(notice) = notice {
                     self.pickup_notice = notice;

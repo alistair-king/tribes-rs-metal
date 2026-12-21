@@ -98,6 +98,10 @@ pub(crate) struct Fields {
     globals: BTreeMap<String, Val>,
 }
 impl Fields {
+    pub fn clear_inventory(&mut self, id: u32) {
+        self.objects
+            .retain(|(key, name), _| *key != id || !name.starts_with("inv["));
+    }
     // A spawned object outlives its creating callback. Move only its dynamic
     // fields so reusing the host's temporary ID cannot share timers or counters.
     pub fn take_object(&mut self, id: u32) -> Self {
@@ -654,10 +658,10 @@ impl Frame<'_, '_> {
             .ok_or("script instruction limit exceeded")?;
         Ok(())
     }
-    fn receiver(&self, key: &str) -> Result<u32, String> {
-        match self.read(key) {
-            Ok(Val::Object(id) | Val::Ray(id, ..)) => Ok(id),
-            Ok(Val::Text(name)) => self
+    fn receiver(&self, key: &str, value: Val) -> Result<u32, String> {
+        match value {
+            Val::Object(id) | Val::Ray(id, ..) => Ok(id),
+            Val::Text(name) => self
                 .ctx
                 .native
                 .named_receiver(&name)
@@ -667,7 +671,7 @@ impl Frame<'_, '_> {
     }
     fn member(&self, obj: &Val, key: &str) -> Result<Val, String> {
         // An unassigned local has no object to supply a dynamic field.
-        if matches!(obj, Val::Empty) || matches!(obj,Val::Text(s) if s.is_empty()) {
+        if matches!(obj, Val::Empty | Val::Num(0.)) || matches!(obj,Val::Text(s) if s.is_empty()) {
             return Ok(Val::Empty);
         }
         // getWord returns object IDs as text. Datablock names still use
@@ -701,7 +705,7 @@ impl Frame<'_, '_> {
             Expr::Member(object, key, index) => {
                 let dest = match self.eval(object)? {
                     Val::Object(id) => Destination::Field(id),
-                    Val::Empty => Destination::Missing,
+                    Val::Empty | Val::Num(0.) => Destination::Missing,
                     Val::Text(s) if s.is_empty() => Destination::Missing,
                     _ => return Err("invalid update receiver".into()),
                 };
@@ -716,10 +720,10 @@ impl Frame<'_, '_> {
         let (id, key) = match base.rsplit_once('.') {
             Some((object, field)) => {
                 let dest = match self.read(object)? {
-                    Val::Empty => Destination::Missing,
+                    Val::Empty | Val::Num(0.) => Destination::Missing,
                     Val::Text(s) if s.is_empty() => Destination::Missing,
                     Val::Object(id) | Val::Ray(id, ..) => Destination::Field(id),
-                    _ => Destination::Field(self.receiver(object)?),
+                    v => Destination::Field(self.receiver(object, v)?),
                 };
                 (dest, field)
             }
@@ -948,7 +952,12 @@ impl Frame<'_, '_> {
                             .named
                             .contains_key(obj.split('.').next().unwrap())
                 }) {
-                    self.method(self.receiver(obj)?, method, args)
+                    // A zero object reference is the empty objective in AIChooseObjective.
+                    let receiver = self.read(obj)?;
+                    if matches!(receiver, Val::Num(0.)) {
+                        return Ok(Val::Empty);
+                    }
+                    self.method(self.receiver(obj, receiver)?, method, args)
                 } else {
                     match (name.as_str(), args.as_slice()) {
                         ("call", [Val::Text(callback), args @ ..]) => {
