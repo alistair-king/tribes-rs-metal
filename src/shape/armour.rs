@@ -305,7 +305,7 @@ pub(crate) enum Motion {
     Land,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Playback {
     pub motion: Motion,
     pub seconds: f32,
@@ -450,11 +450,14 @@ impl AimRig {
         let mut out = TargetPose::default();
         // Leave the authored torso swing visible until aiming or firing.
         let look = [pitch, 0., aim.max((pitch.abs() * 1.5).min(1.))];
+        self.sample_motion(play, look, &mut out);
+        out
+    }
+    pub(crate) fn sample_motion(&self, play: Playback, look: [f32; 3], out: &mut TargetPose) -> V {
         let clip = match play.motion {
             Motion::Run => {
                 let (clip, _) = self.gait(play.velocity);
-                self.pose(clip, play.stride_phase, true, look, &mut out);
-                return out;
+                return self.pose(clip, play.stride_phase, true, look, out);
             }
             Motion::Idle => &self.root,
             Motion::Ski => &self.ski,
@@ -471,9 +474,8 @@ impl AimRig {
             if cycle { phase.fract() } else { phase.min(1.) },
             cycle,
             look,
-            &mut out,
-        );
-        out
+            out,
+        )
     }
 
     fn pose(

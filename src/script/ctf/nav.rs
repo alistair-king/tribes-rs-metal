@@ -323,6 +323,7 @@ mod tests {
             (end.0 - finish.0).hypot(end.1 - finish.1) < 0.3,
             "{begin:?} to {finish:?} ended {end:?} path {path:?}"
         );
+        let rigs = std::sync::Arc::new(inv.armour(&settings).unwrap().map(|a| a.aim));
         for (start, team, home, full) in [
             (start, 1, a, true),
             (g.nodes[675].center, 2, b, true),
@@ -331,6 +332,7 @@ mod tests {
         ] {
             let mut live = t.ctf.clone().unwrap();
             let mut c = crate::combat::Combat::new(Default::default(), settings.clone());
+            c.range.rigs = Some(rigs.clone());
             assert!(c.range.place_on_team(
                 &world,
                 &c.settings.damage,
@@ -377,18 +379,37 @@ mod tests {
             if full {
                 assert_eq!(radio, team == 1);
                 let mut jets = false;
+                let mut released = false;
+                let mut expired = false;
                 for _ in 0..32000 {
                     let goal = live.steer(0, &world, &settings.damage);
                     c.range.follow_goals(|_| goal);
                     c.range.tick(&world, 0.008);
-                    jets |= c.range.jetting(0) && c.range.energy_fraction(0) < 0.99;
+                    if !expired && (c.range.jetting(0) || jets) {
+                        let frame = c.range.render(settings.jets.as_deref());
+                        let plume = frame.jets[0][0];
+                        if c.range.jetting(0) {
+                            assert!(frame.poses[0].count > 0);
+                            let [x, y, z, count] = plume[0];
+                            assert!(count > 0. && plume[1][3] > 0.);
+                            let center = c.range.roster().next().unwrap().center;
+                            assert!((V(x, y, z) - center).length() < 2.);
+                            assert_eq!(plume[2][3], 0.);
+                            jets |= c.range.energy_fraction(0) < 0.99;
+                        } else if plume[0][3] > 0. {
+                            assert!(plume[2][3] > 0.);
+                            released = true;
+                        } else {
+                            expired = true;
+                        }
+                    }
                     live.tick(&c, &world, (a + b) * 0.5, V::default(), false, 8)
                         .unwrap();
                     if live.captured(team) {
                         break;
                     }
                 }
-                assert!(jets);
+                assert!(jets && released && expired);
                 assert!(
                     live.captured(team),
                     "team {team} at {:?} goal {:?}",

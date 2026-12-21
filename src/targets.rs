@@ -2,6 +2,7 @@
 use crate::{
     collision::{World, UP, V},
     combat::Weapon,
+    shape::armour::{Motion, Playback},
 };
 
 pub(crate) const LIMIT: usize = 12;
@@ -153,6 +154,9 @@ struct Target {
     movement: Option<crate::settings::Armour>,
     lift: f32,
     jetting: bool,
+    air: Playback,
+    burn: f32,
+    release: f32,
     gravity: f32,
     home: V,
     goal: Option<(V, f32)>,
@@ -169,17 +173,19 @@ impl Target {
         let local = [c * v.0 + s * v.1, -s * v.0 + c * v.1];
         let travel = if self.moving { self.distance } else { seconds };
         let phase = (self.home.0 * 0.317 + self.home.1 * 0.593).rem_euclid(1.);
-        let [x, y, z] = rig.sample(
-            travel,
-            local,
-            phase,
-            [turn.pitch, angle_delta(turn.hips, turn.yaw), turn.weight],
-            &mut self.pose,
-        );
+        let look = [turn.pitch, angle_delta(turn.hips, turn.yaw), turn.weight];
+        let [x, y, z] = if self.air.motion != Motion::Idle {
+            rig.sample_motion(self.air, look, &mut self.pose)
+        } else {
+            rig.sample(travel, local, phase, look, &mut self.pose)
+        };
         self.muzzle = self.center + V(c * x - s * y, s * x + c * y, z - self.half.2);
         self.muzzle
     }
     fn rewind(&mut self) {
+        self.air = Default::default();
+        self.burn = 0.;
+        self.release = 0.;
         self.jetting = false;
         self.lift = 0.;
         self.goal = None;
@@ -240,6 +246,43 @@ impl Target {
             };
             let horizontal = V(goal.0 - feet.0, goal.1 - feet.1, 0.);
             self.recoil = UP * a.jump + horizontal.limited(speed * flight) * (1. / flight);
+        }
+    }
+    fn animate_flight(&mut self, dt: f32, rig: &crate::shape::armour::AimRig) {
+        if self.jetting {
+            if self.release > 0. {
+                self.burn = 0.;
+            }
+            self.burn += dt;
+            self.release = 0.;
+        } else if self.burn > 0. {
+            self.release += dt;
+        }
+        let motion = if self.jetting {
+            Motion::Jet
+        } else if self.recoil.2 > 0. {
+            Motion::Jump
+        } else if self.recoil.2 < 0. {
+            Motion::Fall
+        } else if matches!(self.air.motion, Motion::Jump | Motion::Jet | Motion::Fall)
+            || (self.air.motion == Motion::Land && self.air.seconds < rig.landing_duration())
+        {
+            Motion::Land
+        } else {
+            Motion::Idle
+        };
+        if self.air.motion != motion {
+            self.air.motion = motion;
+            self.air.seconds = 0.;
+        }
+        self.air.seconds += dt;
+    }
+    // Preserve the tracking pass's empty-pose sentinel until rendering.
+    fn display_pose(&self, rig: &crate::shape::armour::AimRig) -> crate::TargetPose {
+        if self.pose.count > 0 {
+            self.pose
+        } else {
+            rig.player_pose(self.air, 0., 0.)
         }
     }
     fn update_power(&mut self, dt: f32) {
@@ -399,6 +442,7 @@ pub struct TargetFrame {
     pub travel: [f32; LIMIT],
     pub poses: [crate::TargetPose; LIMIT],
     pub muzzles: [crate::combat::Effect; LIMIT],
+    pub jets: [crate::movement::JetFrames; LIMIT],
 }
 
 #[derive(Default)]
@@ -525,6 +569,9 @@ impl Range {
             movement: profile.movement,
             lift: 0.,
             jetting: false,
+            air: Default::default(),
+            burn: 0.,
+            release: 0.,
             gravity: profile.gravity,
             home: center,
             goal: None,
@@ -558,7 +605,11 @@ impl Range {
         }
         self.last = None;
     }
+    #[cfg(test)]
     pub fn frame(&self) -> TargetFrame {
+        self.render(None)
+    }
+    pub fn render(&self, jets: Option<&[crate::settings::jet::Jet; 3]>) -> TargetFrame {
         let mut frame = TargetFrame {
             placed: self.targets.len() as u32,
             mode: self.mode,
@@ -602,7 +653,32 @@ impl Range {
                 // Keep the per-target phase constant as the target moves.
                 (t.home.0 * 0.317 + t.home.1 * 0.593).rem_euclid(1.),
             ];
-            frame.poses[frame.count as usize] = t.pose;
+            let slot = frame.count as usize;
+            frame.poses[slot] = t.pose;
+            if let Some(rigs) = &self.rigs {
+                let rig = &rigs[t.armour];
+                if t.air.motion != Motion::Idle {
+                    frame.poses[slot] = t.display_pose(rig);
+                }
+                if let Some(jets) = jets.filter(|_| t.burn > 0.) {
+                    let j = &jets[t.armour];
+                    if t.release < j.release_duration() {
+                        let pose = if frame.poses[slot].count == 0 {
+                            t.display_pose(rig)
+                        } else {
+                            frame.poses[slot]
+                        };
+                        frame.jets[slot] = crate::movement::Exhaust {
+                            feet: t.center - UP * t.half.2,
+                            velocity: t.velocity,
+                            facing,
+                            jet_time: t.burn,
+                            jet_release: t.release,
+                        }
+                        .draw(j, rig, &pose);
+                    }
+                }
+            }
             if let Some(flash) = &t.fire_flash {
                 let V(x, y, z) = t.muzzle;
                 frame.muzzles[frame.count as usize] = [
@@ -650,6 +726,8 @@ impl Range {
         if self.mode == 0 {
             for t in &mut self.targets {
                 t.goal = None;
+                t.air = Default::default();
+                t.burn = 0.;
                 t.pause = 0.;
                 t.moving = false;
                 t.facing = [t.lane.0, t.lane.1];
@@ -672,6 +750,11 @@ impl Range {
                     speed
                 },
             );
+            if self.mode == 3 && t.fraction > 0. {
+                if let Some(rigs) = &self.rigs {
+                    t.animate_flight(dt, &rigs[t.armour]);
+                }
+            }
         }
     }
     // The first pass estimates the muzzle without advancing the turn.
@@ -759,11 +842,7 @@ impl Range {
             t.facing
         };
         view.body[9..11].copy_from_slice(&facing);
-        view.pose = if t.pose.count > 0 {
-            t.pose
-        } else {
-            rig.player_pose(Default::default(), 0., 0.)
-        };
+        view.pose = t.display_pose(rig);
         mount.pose(rig, &view)
     }
     pub fn roster(&self) -> impl ExactSizeIterator<Item = Actor> + '_ {

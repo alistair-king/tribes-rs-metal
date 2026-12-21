@@ -23,6 +23,10 @@ pub(crate) struct Plume {
 }
 
 impl Jet {
+    pub(crate) fn release_duration(&self) -> f32 {
+        self.life.max(self.plume.as_ref().map_or(0., |p| p.fall))
+    }
+
     pub(super) fn read(defs: &Definitions, name: &str) -> Result<Self, String> {
         let armour = Data(defs, name);
         let emitter = Data(defs, armour.symbol("jetEmitter")?);

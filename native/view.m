@@ -1418,12 +1418,14 @@ typedef struct {
         }
     }
     [enc setDepthStencilState:effectDepth];
-    for (int i=0; i<2; i++) {
-        unsigned particles=(unsigned)player.chase.jets[i][0][3];
+    const unsigned runners = showHitboxes ? 0 : player.targetCount;
+    for (unsigned n=0;n<=runners;n++) for (int i=0; i<2; i++) {
+        const float (*jet)[4]=n ? player.targetJets[n-1][i] : player.chase.jets[i];
+        unsigned particles=(unsigned)jet[0][3];
         if (!particles) continue;
         unsigned wet=underwater;
         [enc setRenderPipelineState:jetPipeline];
-        [enc setVertexBytes:player.chase.jets[i] length:sizeof(player.chase.jets[i]) atIndex:2];
+        [enc setVertexBytes:jet length:sizeof(player.chase.jets[i]) atIndex:2];
         [enc setFragmentTexture:weaponTiles atIndex:0];
         [enc setFragmentBytes:&wet length:sizeof(wet) atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:particles+1];

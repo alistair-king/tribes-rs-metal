@@ -92,6 +92,62 @@ pub struct ChaseView {
     pub jets: [[[f32; 4]; 11]; 2],
 }
 
+pub(crate) type JetFrames = [[[f32; 4]; 11]; 2];
+#[derive(Debug, Default)]
+pub(crate) struct Exhaust {
+    pub feet: V,
+    pub velocity: V,
+    pub facing: [f32; 2],
+    pub jet_time: f32,
+    pub jet_release: f32,
+}
+impl Exhaust {
+    pub fn draw(
+        &self,
+        j: &crate::settings::jet::Jet,
+        rig: &crate::shape::armour::AimRig,
+        pose: &crate::TargetPose,
+    ) -> JetFrames {
+        if self.jet_time <= 0. || self.jet_release >= j.release_duration() {
+            return Default::default();
+        }
+        let V(vx, vy, vz) = self.velocity;
+        let V(x, y, z) = self.feet;
+        let [c, neg_s] = self.facing;
+        let s = -neg_s;
+        let mut jets = JetFrames::default();
+        for (i, slot) in rig.nozzles.iter().enumerate() {
+            let Some(slot) = slot else { continue };
+            let bone = pose.bones[*slot];
+            let [a, b, d] = crate::shape::rotate(bone[..4].try_into().unwrap(), [0., 1., 0.]);
+            let origin = V(
+                x + c * bone[4] + s * bone[5],
+                y - s * bone[4] + c * bone[5],
+                z + bone[6],
+            );
+            let axis = V(c * a + s * b, -s * a + c * b, d);
+            let jet = &mut jets[i];
+            jet[0] = [origin.0, origin.1, origin.2, (j.life / j.period).ceil()];
+            jet[1] = [axis.0, axis.1, axis.2, self.jet_time + self.jet_release];
+            jet[2] = [vx, vy, vz, self.jet_release];
+            jet[3] = [j.period, j.life, j.sizes[0], j.sizes[1]];
+            jet[4] = j.spray;
+            jet[5..7].copy_from_slice(&j.colors);
+            if let Some(effect) = &j.plume {
+                let heat = ((self.jet_time / effect.rise).min(1.) - self.jet_release / effect.fall)
+                    .max(0.);
+                jet[7] = effect.shape;
+                jet[8..10].copy_from_slice(&effect.colors);
+                // Apply the authored rearward clearance in player space.
+                jet[10] = [heat, -s * effect.offset, -c * effect.offset, 0.];
+            }
+            jet[10][3] = i as f32;
+        }
+
+        jets
+    }
+}
+
 pub struct Simulation {
     ctf: Option<crate::script::ctf::Live>,
     tr2: Option<crate::script::tr2::Live>,
@@ -960,36 +1016,14 @@ impl Simulation {
                 .filter(|_| self.jet_time > 0.)
             {
                 let j = &config[profile];
-                let [vx, vy, vz] = state.velocity;
-                for (i, slot) in rig.nozzles.iter().enumerate() {
-                    let Some(slot) = slot else { continue };
-                    let bone = pose.bones[*slot];
-                    let [a, b, d] =
-                        crate::shape::rotate(bone[..4].try_into().unwrap(), [0., 1., 0.]);
-                    let origin = V(
-                        x + c * bone[4] + s * bone[5],
-                        y - s * bone[4] + c * bone[5],
-                        z - self.combat.eye_height() + bone[6],
-                    );
-                    let axis = V(c * a + s * b, -s * a + c * b, d);
-                    let jet = &mut jets[i];
-                    jet[0] = [origin.0, origin.1, origin.2, (j.life / j.period).ceil()];
-                    jet[1] = [axis.0, axis.1, axis.2, self.jet_time + self.jet_release];
-                    jet[2] = [vx, vy, vz, self.jet_release];
-                    jet[3] = [j.period, j.life, j.sizes[0], j.sizes[1]];
-                    jet[4] = j.spray;
-                    jet[5..7].copy_from_slice(&j.colors);
-                    if let Some(effect) = &j.plume {
-                        let heat = ((self.jet_time / effect.rise).min(1.)
-                            - self.jet_release / effect.fall)
-                            .max(0.);
-                        jet[7] = effect.shape;
-                        jet[8..10].copy_from_slice(&effect.colors);
-                        // Apply the authored rearward clearance in player space.
-                        jet[10] = [heat, -s * effect.offset, -c * effect.offset, 0.];
-                    }
-                    jet[10][3] = i as f32;
+                jets = Exhaust {
+                    feet: V(x, y, z - self.combat.eye_height()),
+                    velocity: V(state.velocity[0], state.velocity[1], state.velocity[2]),
+                    facing: [c, -s],
+                    jet_time: self.jet_time,
+                    jet_release: self.jet_release,
                 }
+                .draw(j, rig, &pose);
             }
             let slot = if self.repair.equipped() {
                 4
@@ -1043,7 +1077,9 @@ impl Simulation {
     }
 
     pub fn targets(&self) -> crate::TargetFrame {
-        self.combat.range.frame()
+        self.combat
+            .range
+            .render(self.combat.settings.jets.as_deref())
     }
     pub fn take_close_inventory(&mut self) -> bool {
         std::mem::take(&mut self.combat.close_inventory)
@@ -1398,7 +1434,7 @@ impl Simulation {
             self.jet_release += DT;
             if let Some(jets) = &self.combat.settings.jets {
                 let j = &jets[self.combat.player_profile];
-                if self.jet_release >= j.life.max(j.plume.as_ref().map_or(0., |p| p.fall)) {
+                if self.jet_release >= j.release_duration() {
                     self.jet_time = 0.;
                 }
             }

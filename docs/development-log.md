@@ -1898,3 +1898,11 @@ Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer test
 Read TimeLimit from serverdefaults.cs (30 minutes). DefaultGame::startMatch runs EndCountdown. The timer host permits the long delays and immediate warnings used by this function. notifyMatchEnd and UpdateClientTimes send the local text, audio and clock packets. The original setSystemClock drives HudClock, with its PlayGui rectangle, font profile and hud_mistimer bitmap. The display uses ceiling seconds and MM:SS pending a reference capture.
 
 A shortened 30-second test checks bitmap changes, the 10-second WAV, five milliseconds of elapsed time after a sync and the scripted extra millisecond at expiry before same-map cycling. Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed. Dangerous Crossing launched on the desktop and was stopped after startup. Clock appearance in player mode and audible warnings remain unverified.
+
+### Flight presentation for CTF runners
+
+Runner flight selects armour jump, jet, fall and landing sequences from movement and actual thrust. The tracking pass still controls torso twist and the muzzle. A carried flag uses the displayed pose. Player and practice models share nozzle transforms, emitter properties, particle lifetime and plume falloff. The renderer consumes compacted live actor slots and skips target effects in hitbox view. No simulation impulse or movement tuning changed.
+
+The Katabatic two-team regression loads the real rigs, checks active plume locations, pose availability, energy draw, release and expiry while retaining the full-route capture assertions. Visual blending, landing contact under knockback and sound for remote jets remain open.
+
+Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.

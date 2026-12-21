@@ -203,7 +203,7 @@ pub(crate) mod elf;
 pub(crate) mod energy;
 mod favourites;
 pub(crate) mod ground;
-mod jet;
+pub(crate) mod jet;
 pub(crate) mod shield;
 #[derive(Debug)]
 pub(crate) struct HandGrenade {

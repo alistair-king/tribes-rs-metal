@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. CTF match clock follows team radio in 8c6d04b. Next is runner flight presentation. The latest build passed 216 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Runner flight presentation follows the CTF match clock in fcef2ad. Next is expanding CTF map coverage. The latest build passed 216 portable and 120 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 
@@ -27,7 +27,8 @@ Capture the Flag is the current priority. CTF match clock follows team radio in 
 - Completed — vehicle total resets, marker traversal and AI activation execute at startup.
 - Completed — AI flag capture events, spatial voice playback and scripted team radio. Desktop listening remains open.
 - Completed — scripted match time limits, countdown messages and the original PlayGui clock control.
-- Next — CTF runner jumps, jet poses and exhaust.
+- Completed — CTF runner jumps, jet poses, falls, landings and animated nozzle exhaust.
+- Next — CTF missions with original navigation graphs beyond Katabatic, including RiverDance and Minotaur.
 - TR2 is paused by request. Unfinished bonus audio wiring is preserved in the local Git stash named `Paused TR2 bonus audio wiring after f15c0ba`. Do not apply automatically over CTF changes.
 
 ## Work queue
