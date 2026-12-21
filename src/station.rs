@@ -151,6 +151,11 @@ pub(crate) struct BotVisit {
     elapsed: f32,
     repair: Option<f32>,
 }
+impl BotVisit {
+    pub(crate) fn occupied(&self) -> bool {
+        self.pad.is_some()
+    }
+}
 impl Visit {
     pub fn occupied(&self) -> bool {
         self.current.is_some() || self.field_index.is_some() || self.mobile.is_some()

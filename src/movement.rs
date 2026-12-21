@@ -2145,7 +2145,13 @@ impl Simulation {
                 .stations
                 .service_bot(&mut mode.visit, &mut self.combat, DT)
                 .and_then(|_| {
-                    mode.step(&mut self.combat, &self.world, self.pos, &mut self.velocity)
+                    mode.step(
+                        &mut self.combat,
+                        &self.world,
+                        self.pos,
+                        &mut self.velocity,
+                        self.stations.occupied() || self.cockpit.mounted.is_some(),
+                    )
                 })
             {
                 eprintln!("Hunters update failed {error}");

@@ -13,6 +13,7 @@ pub(super) struct Items {
     pub data: Vec<u32>,
     pub pickup: Option<V>,
     pub checking_pack: bool,
+    pub mounted: [bool; 2],
     pub bonus: std::collections::BTreeMap<String, Val>,
     pub hidden: Vec<bool>,
     pub blocked: Vec<V>,
@@ -35,10 +36,15 @@ pub(super) struct Pickups {
     pub item: Sound,
 }
 struct Entry {
+    action: ActionKind,
     name: String,
     radius: f32,
-    weapon: Option<Weapon>,
-    callback: &'static str,
+}
+enum ActionKind {
+    Gear(gear::Gear),
+    Patch,
+    Hand,
+    Ammo(Weapon),
 }
 pub(super) struct Sound {
     clip: Vec<u8>,
@@ -72,11 +78,25 @@ impl Pickups {
                 .field(&name, "classname")
                 .text()?
                 .to_ascii_lowercase();
-            let callback = match class.as_str() {
-                _ if name == "repairpatch" => "RepairPatch::onCollision",
-                "handinventory" => "HandInventory::onCollision",
-                "ammo" if weapon.is_some() => "Ammo::onCollision",
-                _ => continue,
+            let action = match class.as_str() {
+                _ if name == "repairpatch" => ActionKind::Patch,
+                "handinventory" => ActionKind::Hand,
+                "ammo" => {
+                    if let Some(w) = weapon {
+                        ActionKind::Ammo(w)
+                    } else {
+                        continue;
+                    }
+                }
+                _ => {
+                    let Some(gear) = gear::Gear::resolve(&class, &name) else {
+                        continue;
+                    };
+                    if field(body, "static")? != "1" {
+                        continue;
+                    }
+                    ActionKind::Gear(gear)
+                }
             };
             let Value::Text(file) = defs.survey.field(&name, "shapeFile")? else {
                 return Err(format!("missing {name} shape"));
@@ -103,10 +123,9 @@ impl Pickups {
             }
             g.world.pickups.data.push(data);
             entries.push(Entry {
+                action,
                 name,
                 radius: *radius as f32,
-                weapon,
-                callback,
             });
             let position =
                 crate::interior::vector(field(body, "position")?).map_err(|e| e.to_string())?;
@@ -201,17 +220,29 @@ impl Pickups {
                 {
                     continue;
                 }
+                let (callback, weapon) = match entry.action {
+                    ActionKind::Patch => ("RepairPatch::onCollision", None),
+                    ActionKind::Ammo(w) => ("Ammo::onCollision", Some(w)),
+                    ActionKind::Hand => ("HandInventory::onCollision", None),
+                    ActionKind::Gear(gear) => {
+                        gear.contact(g, c, body, id, actor)?;
+                        if g.world.pickups.hidden[i] {
+                            break;
+                        }
+                        continue;
+                    }
+                };
                 let data = g.world.pickups.data[i];
                 let key = format!("inv[{}]", entry.name);
                 let (gun, initial) = c.range.equipment(0);
                 // HandInventory checks the whole grenade family, including ammunition spent since spawn.
-                if human && entry.weapon.is_none() && entry.name != "repairpatch" {
+                if human && matches!(entry.action, ActionKind::Hand) {
                     for (item, count) in &c.stock.items {
                         g.fields
                             .put(body, &format!("inv[{item}]"), Num(*count as f32));
                     }
                 }
-                let current = match entry.weapon {
+                let current = match weapon {
                     Some(w) if human => Some(c.ammo[w as usize]),
                     Some(w) if w == gun => c.runner_ammo(0).or(initial),
                     _ => None,
@@ -229,13 +260,13 @@ impl Pickups {
                     }
                 }
                 g.world.pickups.checking_pack = true;
-                let result = g.run(entry.callback, &[Object(data), Object(id), Object(body)]);
+                let result = g.run(callback, &[Object(data), Object(id), Object(body)]);
                 g.world.pickups.checking_pack = false;
                 result?;
                 if g.world.pickups.hidden[i] {
-                    if entry.name != "repairpatch" {
+                    if !matches!(entry.action, ActionKind::Patch) {
                         let n = g.number(body, &key)? as u32;
-                        match entry.weapon {
+                        match weapon {
                             Some(w) if human => {
                                 c.ammo[w as usize] = n;
                                 if !c.unarmed && c.status.weapon == w {

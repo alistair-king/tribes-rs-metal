@@ -28,6 +28,7 @@ const IMAGE: u32 = 7;
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Contact {
+    pub fixed: bool,
     pub profile: usize,
     pub feet: V,
     pub occupied: bool,
@@ -76,6 +77,7 @@ struct Inventory<'a> {
     contact: Contact,
     messages: Vec<Vec<Val>>,
     deleted: bool,
+    respawn: bool,
     equipped: bool,
     slot: f32,
     yaw: Option<f32>,
@@ -90,6 +92,15 @@ struct Inventory<'a> {
     delete: Option<f32>,
 }
 const RESOURCE: u32 = 64;
+impl Inventory<'_> {
+    fn collected(&self) -> bool {
+        if self.contact.fixed {
+            self.respawn
+        } else {
+            self.deleted
+        }
+    }
+}
 impl Native for Inventory<'_> {
     fn create(
         &mut self,
@@ -268,9 +279,9 @@ impl Native for Inventory<'_> {
             (Some(PLAYER), "ismounted", []) => {
                 return Ok(Num(u8::from(self.contact.mounted) as f32))
             }
-            (Some(PLAYER), "getobjectmount", []) | (Some(DROP), "isstatic", []) => {
-                return Ok(Num(0.))
-            }
+            (Some(DROP), "isstatic", []) => return Ok(Num(self.contact.fixed as u8 as f32)),
+            (Some(DROP), "respawn", []) if self.contact.fixed => self.respawn = true,
+            (Some(PLAYER), "getobjectmount", []) => return Ok(Num(0.)),
             (Some(DROP), "delete", []) => self.deleted = true,
             (Some(PLAYER), "mountimage", [Object(IMAGE), _]) => self.equipped = true,
             (Some(id), "onpickup", _) if id == self.data => {} // Optional datablock hook.
@@ -428,7 +439,13 @@ impl Transfer {
         Ok(Self {
             throw: Program::scene(defs, "serverCmdThrowPack", &blocks, &classes)?,
             slot: super::pack::backpack_slot(defs)?,
-            collision: Program::scene(defs, "Pack::onCollision", &blocks, &classes)?,
+            collision: Program::scene_deferred(
+                defs,
+                "Pack::onCollision",
+                &blocks,
+                &classes,
+                &[".respawn"],
+            )?,
             packs: std::array::from_fn(|_| PackData::default()),
             resources,
             extra: Default::default(),
@@ -718,7 +735,7 @@ impl Transfer {
             &mut fields,
             &[Object(data), Object(DROP), Object(PLAYER)],
         )?;
-        if !host.deleted {
+        if !host.collected() {
             return Ok(None);
         }
         if !host.equipped

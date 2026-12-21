@@ -2554,3 +2554,11 @@ Dust to Dust now has 36 script-backed pickups including the twelve repair patche
 The installer fixture checks full and partly depleted discs, a kit, bot rounds, the ammo pack bonus, mines and incompatible grenade types. Collision still uses a centre distance and obstruction test and the respawn fade is binary. Static weapons and packs need the ItemData path, which calls respawn for static objects and delete for thrown ones.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 146 installer tests, release build and diff checks passed. The release preview reached Dust to Dust with 28439 triangles and 63 textures and was closed after startup.
+
+### Hunters static weapons and packs
+
+The shared transfer interpreter now exposes isStatic and captures respawn requests for fixed mission equipment. Pack::onCollision and ItemData::onCollision still delete loose items and now request Item::respawn for the original fixed object. Hunters runs that request against its mission scheduler and copies the resulting equipment order and inventory back to the simulation. The player and bot expose station occupancy, and the human exposes cockpit occupancy. The supported individual missions supply repair, cloak, energy and shield packs, with no static ammo pack found.
+
+The Dust to Dust fixture checks rejection with an occupied backpack, a full weapon set or a mounted player, followed by a successful pickup, slot selection of the plasma gun, scheduled respawn and a bot taking a repair pack. The script's eligibility checks still apply to bot weapons. No new bot weapon discard strategy was added.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 146 installer tests, release build and diff checks passed. The release Dust to Dust preview reached 35835 triangles and 82 textures before closing.

@@ -1,6 +1,7 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod flags;
 mod flight;
+mod gear;
 mod pickups;
 mod stations;
 mod zone;

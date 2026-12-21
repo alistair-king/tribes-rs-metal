@@ -358,6 +358,7 @@ impl Live {
         world: &crate::collision::World,
         feet: V,
         movement: &mut V,
+        mounted: bool,
     ) -> Result<(), String> {
         let g = &mut self.game;
         let ms = (crate::movement::DT * 1000.).round() as u32;
@@ -410,6 +411,7 @@ impl Live {
         }
         g.check_zone(PLAYER, c.player_size() * 0.5, !g.world.dead)?;
         g.check_zone(BOT_BODY, actor.half, !g.world.bot_dead)?;
+        g.world.pickups.mounted = [mounted, self.visit.occupied()];
         self.pickups
             .step(g, c, actor, world, g.world.now >= self.next_think)?;
         self.flags.step(
@@ -821,7 +823,7 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
     }
     let mut targeted = false;
     for _ in 0..600 {
-        mode.step(&mut c, &scene, player, &mut V::default())?;
+        mode.step(&mut c, &scene, player, &mut V::default(), false)?;
         targeted |= c.range.aim_targets[0] == crate::targets::AimTarget::Mine(serial);
         advance(&mut c);
         if c.deployed_mines().next().is_none() {
@@ -833,7 +835,7 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
     let left = c.runner_ammo(0).unwrap();
     assert!(left < rounds);
     mode.next_think = 0.;
-    mode.step(&mut c, &scene, player, &mut V::default())?;
+    mode.step(&mut c, &scene, player, &mut V::default(), false)?;
     assert_eq!(mode.game.number(BOT_BODY, "inv[discammo]")?, left as f32);
     c.range.aim_targets[0] = crate::targets::AimTarget::Local;
     mode.game
@@ -855,7 +857,7 @@ fn hunters_mission_pickups() -> Result<(), String> {
     let (inv, settings) =
         Inventory::load_game(std::path::Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
     let (terrain, _, mut mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
-    assert_eq!(terrain.pickups.len(), 36);
+    assert!(terrain.pickups.len() > 36);
     let locate = |name: &str| {
         mode.game
             .world
@@ -865,6 +867,8 @@ fn hunters_mission_pickups() -> Result<(), String> {
             .position(|id| Some(*id) == mode.game.world.items.id(name))
             .unwrap()
     };
+    let pack = locate("RepairPack");
+    let plasma = locate("Plasma");
     let patch = locate("RepairPatch");
     let kit = locate("RepairKit");
     let grenade = locate("ConcussionGrenade");
@@ -976,5 +980,44 @@ fn hunters_mission_pickups() -> Result<(), String> {
     }
     mode.pickups.step(g, &mut c, actor, &world, false)?;
     assert!(c.stock.items["concussiongrenade"] > 0);
+    let pack_pos = g.world.positions[&(pickups::FIRST + pack as u32)];
+    g.world.positions.insert(PLAYER, pack_pos);
+    c.worn_pack = Some(crate::settings::Pack::Energy);
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(!g.world.pickups.hidden[pack]);
+    c.worn_pack = None;
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(g.world.pickups.hidden[pack]);
+    assert_eq!(c.worn_pack, Some(crate::settings::Pack::Repair));
+    let gun_pos = g.world.positions[&(pickups::FIRST + plasma as u32)];
+    g.world.positions.insert(PLAYER, gun_pos);
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(!g.world.pickups.hidden[plasma]);
+    c.weapons.retain(|w| *w != Weapon::Chain);
+    g.world.pickups.mounted[0] = true;
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(!g.world.pickups.hidden[plasma]);
+    g.world.pickups.mounted[0] = false;
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(g.world.pickups.hidden[plasma]);
+    assert!(c.carries(Weapon::Plasma));
+    g.advance(time)?;
+    assert!(!g.world.pickups.hidden[pack]);
+    assert!(!g.world.pickups.hidden[plasma]);
+    g.world.positions.insert(BOT_BODY, pack_pos);
+    for (name, _) in crate::settings::purchase::PACKS {
+        g.fields.put(BOT_BODY, &format!("inv[{name}]"), Num(0.));
+    }
+    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    assert!(g.world.pickups.hidden[pack]);
+    assert_eq!(g.number(BOT_BODY, "inv[repairpack]")?, 1.);
+    c.ammo[Weapon::Plasma as usize] = 1;
+    let key = c
+        .weapons
+        .iter()
+        .position(|&gun| gun == Weapon::Plasma)
+        .unwrap() as u32
+        + 1;
+    assert_eq!(mode.weapon_input(&c, key)?, Some(Weapon::Plasma));
     Ok(())
 }

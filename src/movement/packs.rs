@@ -883,6 +883,7 @@ impl Simulation {
                 feet: self.pos,
                 profile: c.player_profile,
                 sensors: p.sensors,
+                fixed: false,
             };
             let mut ammo = c.ammo;
             let pickup = match t.scripts.pickup_stock(

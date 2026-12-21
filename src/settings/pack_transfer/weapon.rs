@@ -72,7 +72,7 @@ impl Scripts {
                 &blocks,
                 &classes,
                 &[("Game", GAME, "DefaultGame")],
-                &[".oninventory"],
+                &[".oninventory", ".respawn"],
             )?,
             physics: physics.try_into().unwrap(),
             names: names.try_into().unwrap(),
@@ -171,7 +171,7 @@ impl Scripts {
             &mut f,
             &[Object(DATA + w as u32), Object(DROP), Object(PLAYER)],
         )?;
-        if !host.deleted {
+        if !host.collected() {
             return Ok(None);
         }
         let n = f
