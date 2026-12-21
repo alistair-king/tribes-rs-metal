@@ -148,6 +148,7 @@ struct Target {
     // Scripted aim point and current visible repair contact, in world space.
     repair: Option<(V, Option<V>)>,
     death: Option<(f32, Option<usize>)>,
+    local_hit: Option<f32>,
     team: u8,
     center: V,
     half: V,
@@ -664,6 +665,7 @@ impl Range {
             bought: None,
             pack: None,
             death: None,
+            local_hit: None,
             team,
             facing: [yaw.cos(), yaw.sin()],
             turn: None,
@@ -709,6 +711,7 @@ impl Range {
             t.power.reset();
             t.fraction = 1.;
             t.death = None;
+            t.local_hit = None;
             t.flash = 0.;
         }
         self.last = None;
@@ -1153,6 +1156,9 @@ impl Range {
             damage.practice_hit(self, i, t.armour, t.fraction * health, hit, (time, kind))?;
         if amount > 0. {
             let t = &mut self.targets[i];
+            if hit.owner.is_none() {
+                t.local_hit = Some(kind);
+            }
             t.fraction = (t.fraction - amount / health).max(0.);
             if t.fraction == 0. {
                 t.death = Some((kind, hit.owner));
@@ -1161,6 +1167,9 @@ impl Range {
             self.last = Some((i, amount));
         }
         Ok(())
+    }
+    pub(crate) fn take_local_hit(&mut self, index: usize) -> Option<f32> {
+        self.targets.get_mut(index)?.local_hit.take()
     }
     pub fn damage_level(&self, d: &Damage, i: usize) -> Option<f32> {
         let t = self.targets.get(i)?;
@@ -1538,6 +1547,8 @@ mod tests {
             let mut r = Range::default();
             assert!(place(&mut r, &w, d, 10., kind));
             r.bullet(d, 0);
+            assert!(r.take_local_hit(0).is_some());
+            assert!(r.take_local_hit(0).is_none());
             assert_eq!(r.frame().last_damage, 0.0825 * d.profiles[kind].scale[1]);
             for (weapon, blast) in [
                 (Weapon::Disc, settings.tuning.disc),

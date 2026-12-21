@@ -2504,3 +2504,9 @@ Formatting, strict Clippy, native syntax, 236 portable tests, 143 installer test
 Replaced the two temporary vertical bars with the supplied status artwork, horizontal damage, energy and heat controls, compass font and sensor overlays. The cluster and clock follow script visibility. Local jet heat also advances outside CTF. Verified offscreen bitmap placement and state changes. The pulse curve and compass layout are provisional. See docs/hud-parity.md for capture checks and remaining custom overlays. No matched original frames yet.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release build and diff checks passed. Dust to Dust started and was interrupted after startup. Resume Hunters bot task coverage with AIEngageTask.
+
+### Hunters engagement callbacks
+
+The single bot compares AIEngageTask, AIHuntersTask and AIPatrolTask using the weights returned by the original callbacks. Numeric client IDs from getWord resolve in both chained method calls and stepEngage. A local damaging hit reaches DefaultGame::onClientDamaged and clientDetected. The stock script records attacker and timestamp, and AIClientIsAlive checks the attacker's time since spawning. Tested return fire after a hit, close engagement and transition back to dropped flags and Nexus scoring. Multiple hits in a tick currently deliver only the last local damage type to this bot. Detection memory uses the provisional CTF value and task polling remains provisional.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release and diff checks passed. Next check AITauntCorpseTask.

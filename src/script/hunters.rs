@@ -56,7 +56,7 @@ struct World {
     velocity: [V; 2],
     bot_dead: bool,
     tolerance: f32,
-    patrol: bool,
+    active_task: Option<u32>,
     pool: Option<super::ctf::spawn::Spawns>,
     bot_weapon: String,
     bot_team: u8,
@@ -108,7 +108,7 @@ impl Native for World {
     fn named_receiver(&self, name: &str) -> Option<u32> {
         name.parse()
             .ok()
-            .filter(|id| self.positions.contains_key(id))
+            .filter(|id| matches!(*id, CLIENT | BOT) || self.positions.contains_key(id))
             .or_else(|| self.items.id(name))
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
@@ -194,7 +194,8 @@ impl Native for World {
             }
             (Some(BOT), "getclientlostime") => Num(self.hidden_ms.unwrap_or_default()),
             (Some(BOT), "getsensorgroup") => Num(self.bot_team.into()),
-            (Some(BOT), "stepidle") => {
+            (Some(BOT), "getdetectperiod") => Num(super::ctf::DETECT_MS),
+            (Some(BOT), "stepidle" | "stop" | "clearstep") => {
                 self.destination = None;
                 Empty
             }
@@ -218,6 +219,12 @@ impl Native for World {
                 Num(-1.)
             }
 
+            (Some(ARMOR), "getclassname") => Text("PlayerData".into()),
+            (Some(ARMOR), "getname") => Text("LightMaleHumanArmor".into()),
+            (Some(BOT), "clientdetected") if args.first() == Some(&Object(CLIENT)) => {
+                self.hidden_ms = None;
+                Empty
+            }
             (Some(id), "getname") => Text(self.items.name(id).ok_or("unknown item")?.into()),
             (Some(_), "oninventory") => Empty,
             (Some(BOT), "getengagetarget") => self.enemy.map_or(Num(-1.), Object),
@@ -227,10 +234,10 @@ impl Native for World {
                 Empty
             }
             (Some(BOT), "stepengage" | "setengagetarget") => {
-                self.enemy = match args[0] {
-                    Object(id) => Some(id),
-                    _ => None,
-                };
+                // getWord returns a textual client ID in AIEngageTask.
+                self.enemy = self
+                    .named_receiver(&args[0].text()?)
+                    .filter(|id| matches!(*id, CLIENT | BOT));
                 Empty
             }
             (Some(CLEANUP), "add") => Empty,
@@ -515,6 +522,9 @@ impl Match {
                     "DefaultGame::clearDeployableMaxes",
                     "DefaultGame::playerSpawned",
                     "DefaultGame::setUpTeams",
+                    "DefaultGame::onClientDamaged",
+                    "DefaultGame::onAIDamaged",
+                    "DefaultGame::onAIFriendlyFire",
                     "DefaultGame::onClientKilled",
                     "DefaultGame::clientMissionDropReady",
                     "DefaultGame::clearWaitRespawn",
@@ -574,6 +584,10 @@ impl Match {
                 "scripts/aidefaulttasks.cs",
                 &[
                     "AIEngageWhoWillWin",
+                    "AIEngageTask::weight",
+                    "AIEngageTask::assume",
+                    "AIEngageTask::monitor",
+                    "AIEngageTask::retire",
                     "AIPatrolTask::assume",
                     "AIPatrolTask::monitor",
                     "AIPatrolTask::weight",
@@ -614,7 +628,13 @@ impl Match {
                 |key| {
                     let key = key.to_ascii_lowercase();
                     key.starts_with("$aihunters")
-                        || key == "$aiweightpatrolling"
+                        || matches!(
+                            key.as_str(),
+                            "$aiweightpatrolling"
+                                | "$aiweightreturnfire"
+                                | "$aiweightfoundenemy"
+                                | "$aiweightfoundtoughenemy"
+                        )
                         || matches!(
                             key.as_str(),
                             "$host::timelimit"
@@ -749,30 +769,57 @@ impl Match {
             .clone();
         self.run(name, &[task, Object(BOT)])
     }
+    fn bot_hit(&mut self, kind: f32) -> Result<(), String> {
+        self.run(
+            "DefaultGame::onClientDamaged",
+            &[
+                Object(GAME),
+                Object(BOT),
+                Object(CLIENT),
+                Num(kind),
+                Object(PLAYER),
+            ],
+        )
+    }
     fn decide(&mut self) -> Result<(), String> {
         self.world.destination = None;
-        self.task("AIHuntersTask::weight")?;
-        let priority = self.world.weight;
-        let id = self
-            .world
-            .tasks
-            .iter()
-            .position(|t| t == "aipatroltask")
-            .ok_or("missing patrol task")?;
-        let args = [Object(101 + id as u32), Object(BOT)];
-        self.run("AIPatrolTask::weight", &args)?;
-        if self.world.weight > priority && self.world.weight > 0. {
-            if !self.world.patrol {
-                self.run("AIPatrolTask::assume", &args)?;
+        // Hunters::assume initializes the task at spawn. Its weight callback
+        // selects a destination and target that must survive until monitor.
+        let mut best = 0.;
+        let mut winner = None;
+        for task in ["AIHuntersTask", "AIEngageTask", "AIPatrolTask"] {
+            let index = self
+                .world
+                .tasks
+                .iter()
+                .position(|t| t.eq_ignore_ascii_case(task))
+                .ok_or_else(|| format!("missing {task}"))?;
+            let id = 101 + index as u32;
+            self.world.weight = 0.;
+            self.run(&format!("{task}::weight"), &[Object(id), Object(BOT)])?;
+            if self.world.weight > best {
+                best = self.world.weight;
+                winner = Some((id, task));
             }
-            self.world.patrol = true;
-            self.run("AIPatrolTask::monitor", &args)?;
-        } else {
-            self.world.patrol = false;
-            self.world.weight = priority;
-            if priority > 0. {
-                self.task("AIHuntersTask::monitor")?;
+        }
+        self.world.weight = best;
+        let next = winner.map(|(id, _)| id);
+        let previous = self.world.active_task;
+        if previous != next {
+            if let Some(id) = previous {
+                if self.world.tasks[(id - 101) as usize] == "aiengagetask" {
+                    self.run("AIEngageTask::retire", &[Object(id), Object(BOT)])?;
+                }
             }
+            self.world.active_task = next;
+            self.world.enemy = None;
+        }
+        if let Some((id, task)) = winner {
+            let args = [Object(id), Object(BOT)];
+            if previous != next && task != "AIHuntersTask" {
+                self.run(&format!("{task}::assume"), &args)?;
+            }
+            self.run(&format!("{task}::monitor"), &args)?;
         }
         Ok(())
     }
@@ -908,7 +955,7 @@ impl Match {
         if client == BOT {
             self.world.bot_dead = false;
             self.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
-            self.world.patrol = false;
+            self.world.active_task = None;
             self.world.enemy = None;
             self.world.destination = None;
             self.task("AIHuntersTask::assume")?;
@@ -1097,6 +1144,39 @@ fn hunters_round() -> Result<(), String> {
     assert_eq!(m.world.tasks.len(), 8);
     m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
     assert_eq!(m.world.tasks.len(), 8);
+    let mut attacked = Match::start(&inv, &scene)?;
+    attacked.advance(30000)?;
+    attacked.world.hidden_ms = Some(10000.);
+    attacked.bot_hit(1.)?;
+    assert_eq!(attacked.world.hidden_ms, None);
+    assert_eq!(
+        attacked.fields.get(BOT, "lastDamageClient"),
+        Some(&Object(CLIENT))
+    );
+    attacked.decide()?;
+    assert_eq!(attacked.world.enemy, Some(CLIENT));
+    assert_eq!(
+        Some(&Num(attacked.world.weight)),
+        attacked.fields.global_value("$AIWeightReturnFire")
+    );
+    let player = m.world.positions[&PLAYER];
+    let near = V(10., 0., 0.);
+    m.world.positions.insert(PLAYER, near);
+    m.fields.put(PLAYER, "position", Vector(near));
+    m.decide()?;
+    assert_eq!(
+        m.world
+            .active_task
+            .map(|id| m.world.tasks[(id - 101) as usize].as_str()),
+        Some("aiengagetask")
+    );
+    assert_eq!(m.world.enemy, Some(CLIENT));
+    assert_eq!(
+        Some(&Num(m.world.weight)),
+        m.fields.global_value("$AIWeightReturnFire")
+    );
+    m.world.positions.insert(PLAYER, player);
+    m.fields.put(PLAYER, "position", Vector(player));
     m.decide()?;
     assert_eq!(m.world.enemy, Some(CLIENT));
     m.fields.put(CLIENT, "flagCount", Num(5.));

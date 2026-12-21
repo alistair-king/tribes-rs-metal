@@ -15,6 +15,8 @@ use Val::*;
 mod actors;
 mod ai;
 pub(super) use ai::POLL_MS;
+// Provisional native detection memory shared by offline AI clients.
+pub(super) const DETECT_MS: f32 = 6000.;
 mod chat;
 pub(super) mod hud;
 pub(super) mod inventory;
@@ -517,7 +519,7 @@ impl Native for Host {
                     return Ok(Num(self.actors[(id - PEER) as usize].state.team as f32))
                 }
                 // Stock AI client constructor at 0x46c967 initialises +0x89cc.
-                ("getdetectperiod", []) => return Ok(Num(6000.)),
+                ("getdetectperiod", []) => return Ok(Num(DETECT_MS)),
                 ("clearstep", []) => {
                     self.ai.goals.remove(&id);
                     self.ai.idle.remove(&id);

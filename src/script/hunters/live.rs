@@ -343,6 +343,9 @@ impl Live {
                 g.kill(CLIENT, if owner == Some(0) { BOT } else { CLIENT }, kind)?;
             }
         }
+        if let Some(kind) = c.range.take_local_hit(0) {
+            g.bot_hit(kind)?;
+        }
         if let Some((kind, owner)) = actor.death {
             if !g.world.bot_dead {
                 g.kill(BOT, if owner.is_none() { CLIENT } else { BOT }, kind)?;
