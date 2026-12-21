@@ -2488,3 +2488,13 @@ Nexus::onCollision calls %game.sendFlagCountMessage despite no assignment to %ga
 The script mount and unmount calls drive two additional render slots via HuntersFlagImage and the animated player or opponent skeleton. The platform test verifies a visible flag near the bot when the script mounts it and removal at the Nexus. Ctrl-K runs through a shared controls module including serverCmdSuicide, Player::scriptKill and ShapeBase::damage. The human test checks the death drop, lockout on early fire, respawn with a disc and retention of the opponent.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 143 installer tests, release build and diff checks passed.
+
+### Hunters mission areas, camping and hoard mode
+
+HuntersGame::startMatch calls the parent start and setupHoardCountdown. The game schedule now handles notifyHoardStart and notifyHoardEnd as well as the zone timers. A six-minute test enables hoarding, checks denial and a physical impulse at the start, and verifies scoring after the end. Thread requests for Nexus base and cap remain visual work.
+
+MissionArea crossings for either actor execute enterMissionArea or leaveMissionArea. The test returns before the first three-second penalty and then stays outside long enough to lose all three flags toward the Nexus. All 12 game triggers load from their corner and edge vectors, including the two alternative edge orders. The no-camping test checks the first warning after ten seconds, the first damage five seconds later and cancellation on exit. A separate live test submits both actors to the original damage callbacks and checks both health changes.
+
+The one-bot individual match reaches a playable checkpoint here. Stock matchmaking, multiple bots, six additional registered AI tasks, full route coverage, intermission, remaining effects and Team Hunters are outside this checkpoint. Next address the original HUD per user priority. The installer contains PlayGui but no supplied screenshots of gameplay on the reference engine.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 143 installer tests, release build and diff checks passed.

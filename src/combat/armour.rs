@@ -327,9 +327,11 @@ impl Damage {
         profile: usize,
         health: f32,
         hit: Hit,
-        time: u32,
+        event: (u32, f32),
     ) -> Result<f32, String> {
+        let (time, kind) = event;
         let mut frame = Frame::new(self, profile, health, hit, time);
+        frame.kind = kind;
         frame.run(self, range, Some(index), false, None)?;
         Ok(frame.applied)
     }

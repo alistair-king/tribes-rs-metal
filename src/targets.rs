@@ -1115,24 +1115,52 @@ impl Range {
             self.incoming.push(hit);
             return;
         }
-        let health = damage.profiles[t.armour].health;
-        let amount = match damage.practice_hit(self, i, t.armour, t.fraction * health, hit, time) {
-            Ok(n) => n,
-            Err(e) => {
-                eprintln!("practice damage: {e}");
-                return;
-            }
+        if let Err(e) = self.apply_damage(damage, i, hit, time, damage.armour.kinds[hit.slot]) {
+            eprintln!("practice damage: {e}");
+        }
+    }
+    pub(crate) fn environment_damage(
+        &mut self,
+        damage: &Damage,
+        i: usize,
+        amount: f32,
+        kind: f32,
+        time: u32,
+    ) -> Result<(), String> {
+        let hit = crate::combat::Hit {
+            slot: crate::settings::shield::GROUND,
+            owner: Some(i),
+            amount,
+            point: self.targets[i].center,
+            momentum: V::default(),
         };
-        if amount <= 0. {
-            return;
+        self.apply_damage(damage, i, hit, time, kind)
+    }
+    fn apply_damage(
+        &mut self,
+        damage: &Damage,
+        i: usize,
+        hit: crate::combat::Hit,
+        time: u32,
+        kind: f32,
+    ) -> Result<(), String> {
+        let t = &self.targets[i];
+        if t.fraction <= 0. {
+            return Ok(());
         }
-        let t = &mut self.targets[i];
-        t.fraction = (t.fraction - amount / health).max(0.);
-        if t.fraction == 0. {
-            t.death = Some((damage.armour.kinds[hit.slot], hit.owner));
+        let health = damage.profiles[t.armour].health;
+        let amount =
+            damage.practice_hit(self, i, t.armour, t.fraction * health, hit, (time, kind))?;
+        if amount > 0. {
+            let t = &mut self.targets[i];
+            t.fraction = (t.fraction - amount / health).max(0.);
+            if t.fraction == 0. {
+                t.death = Some((kind, hit.owner));
+            }
+            t.flash = 1.;
+            self.last = Some((i, amount));
         }
-        t.flash = 1.;
-        self.last = Some((i, amount));
+        Ok(())
     }
     pub fn damage_level(&self, d: &Damage, i: usize) -> Option<f32> {
         let t = self.targets.get(i)?;

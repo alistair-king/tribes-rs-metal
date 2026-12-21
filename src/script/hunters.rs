@@ -1,6 +1,7 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod flags;
 mod flight;
+mod zone;
 pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 2;
 mod live;
 const BLOCKS: [(u32, &str); 4] = [
@@ -26,6 +27,8 @@ const CLIENT: u32 = 2;
 const PLAYER: u32 = 3;
 const FIRST_ITEM: u32 = 100000;
 const NEXUS: u32 = 5;
+const BASE: u32 = 25;
+const CAP: u32 = 26;
 const BOT: u32 = 6;
 const GROUP: u32 = 7;
 const ARMOR: u32 = 8;
@@ -40,6 +43,10 @@ struct World {
     now: f32,
     clock_sent: u64,
     pickup: Option<u32>,
+    harm: Vec<(u32, V, f32, f32)>,
+    flash: f32,
+    area: [f32; 4],
+    zone: zone::Zone,
     nexus_half: V,
     cycle: bool,
     hidden_ms: Option<f32>,
@@ -143,8 +150,20 @@ impl Native for World {
                 self.cycle = true;
                 Empty
             }
-            (Some(GAME), "schedule") if args[1].text()?.eq_ignore_ascii_case("checkTimeLimit") => {
-                return self.timers.schedule(args[0].number()?, Action::MatchClock)
+            (Some(GAME), "schedule") => {
+                let action = match args[1].text()?.to_ascii_lowercase().as_str() {
+                    "checktimelimit" => Action::MatchClock,
+                    "campingdamage" => {
+                        Action::HunterCamp(args[2].number()? as u32, args[3].truth())
+                    }
+                    "notifyhoardstart" => Action::HunterHoard(true, args[2].number()? as u32),
+                    "notifyhoardend" => Action::HunterHoard(false, args[2].number()? as u32),
+                    "outofboundsthrowflags" => Action::HunterBoundary(args[2].number()? as u32),
+                    "clearwaitrespawn" => Action::HunterRespawn(args[2].number()? as u32),
+                    "sendflagcountmessage" => Action::HunterCount(args[2].number()? as u32),
+                    _ => return Ok(Empty),
+                };
+                return self.timers.schedule(args[0].number()?, action);
             }
 
             (Some(CLIENT), "getcontrolobject") => Object(PLAYER),
@@ -160,7 +179,11 @@ impl Native for World {
             (Some(body), "getworldboxcenter") => {
                 super::runtime::vector_text(*self.positions.get(&body).ok_or("missing position")?)
             }
-            (Some(NEXUS), "playthread" | "setthreaddir") => Empty,
+            (Some(NEXUS | BASE | CAP), "playthread" | "setthreaddir") => Empty,
+            (Some(id @ (PLAYER | BOT_BODY)), "applyimpulse") => {
+                self.impulses.insert(id, as_vector(&args[1])?);
+                Empty
+            }
             (Some(NEXUS), "getid") => Object(NEXUS),
             (Some(BOT), "getpathdistance") => Num((super::runtime::position_operand(&args[0])?
                 - self.positions[&BOT_BODY])
@@ -220,14 +243,6 @@ impl Native for World {
                     super::runtime::position_operand(&args[0])?;
                 Empty
             }
-            (Some(GAME), "schedule")
-                if args[1].text()?.eq_ignore_ascii_case("sendFlagCountMessage") =>
-            {
-                return self.timers.schedule(
-                    args[0].number()?,
-                    Action::HunterCount(args[2].number()? as u32),
-                );
-            }
             (Some(FLAGS), "getcount") => Num(self.flags.len() as f32),
             (Some(FLAGS), "add") => {
                 self.flags.push(args[0].number()? as u32);
@@ -244,14 +259,6 @@ impl Native for World {
                     other => return Err(format!("unexpected flag timer {other}")),
                 };
                 return self.timers.schedule(args[0].number()?, action);
-            }
-            (Some(GAME), "schedule")
-                if args[1].text()?.eq_ignore_ascii_case("clearWaitRespawn") =>
-            {
-                return self.timers.schedule(
-                    args[0].number()?,
-                    Action::HunterRespawn(args[2].number()? as u32),
-                );
             }
             (Some(FIRST_ITEM..), "startfade") => Empty,
             (Some(BOT_BODY), "getstate") if self.bot_dead => Text("Dead".into()),
@@ -336,6 +343,21 @@ impl Native for World {
             (Some(CLIENT | BOT), "clearbackpackicon" | "setinventoryhuditem") => Empty,
             (Some(PLAYER), "getstate") if self.dead => Text("Dead".into()),
             (Some(PLAYER | BOT_BODY), "getstate") => Text("Move".into()),
+            (Some(body @ (PLAYER | BOT_BODY)), "setdamageflash") => {
+                if body == PLAYER {
+                    self.flash = args[0].number()?;
+                }
+                Empty
+            }
+            (Some(ARMOR), "damageobject") => {
+                let [Object(body @ (PLAYER | BOT_BODY)), Num(0.), point, Num(amount), Num(kind)] =
+                    args
+                else {
+                    return Err("unexpected trigger damage".into());
+                };
+                self.harm.push((*body, as_vector(point)?, *amount, *kind));
+                Empty
+            }
             (Some(PLAYER | BOT_BODY), "getdatablock") => Object(ARMOR),
             (Some(body @ (PLAYER | BOT_BODY)), "playaudio")
                 if args[1]
@@ -371,7 +393,7 @@ impl Native for World {
                 self.drops.remove(&id);
                 Empty
             }
-            (Some(GAME), "schedule" | "recalcteamranks" | "nexussparkemitter") => Empty,
+            (Some(GAME), "recalcteamranks" | "nexussparkemitter") => Empty,
             (Some(BOT), "addtask") => {
                 self.tasks.push(args[0].text()?);
                 Object(100 + self.tasks.len() as u32)
@@ -462,6 +484,19 @@ impl Match {
                     "HuntersGame::recalcScore",
                     "HuntersGame::hoardModeActive",
                     "HuntersGame::checkScoreLimit",
+                    "HuntersGame::onEnterTrigger",
+                    "HuntersGame::onLeaveTrigger",
+                    "HuntersGame::CampingDamage",
+                    "HuntersGame::startMatch",
+                    "HuntersGame::setupHoardCountdown",
+                    "HuntersGame::notifyHoardStart",
+                    "HuntersGame::notifyHoardEnd",
+                    "HuntersGame::setNexusDisabled",
+                    "HuntersGame::setNexusEnabled",
+                    "HuntersGame::flashNexus",
+                    "HuntersGame::enterMissionArea",
+                    "HuntersGame::leaveMissionArea",
+                    "HuntersGame::outOfBoundsThrowFlags",
                     "HuntersGame::checkTimeLimit",
                     "HuntersGame::sendFlagCountMessage",
                     "HuntersGame::timeLimitReached",
@@ -602,6 +637,7 @@ impl Match {
             "$flagslot",
             "$damagetype::suicide",
             "$damagetype::ground",
+            "$damagetype::nexuscamping",
             "$host::playerrespawntimeout",
         ] {
             let Some(super::Value::Number(v)) = stock.globals.get(key) else {
@@ -642,6 +678,10 @@ impl Match {
         m.fields.put(PLAYER, "client", Object(CLIENT));
         m.fields.put(CLIENT, "player", Object(PLAYER));
         m.fields.put(ARMOR, "className", Text("armor".into()));
+        m.world.area = scene.area;
+        m.world.zone = scene.zone;
+        m.fields.put(GAME, "nexusBase", Object(BASE));
+        m.fields.put(GAME, "nexusCap", Object(CAP));
         m.run("Nexus::objectiveInit", &[Object(DATA), Object(NEXUS)])?;
         m.run("HuntersGame::initGameVars", &[Object(GAME)])?;
         for (client, body, pos) in [
@@ -696,7 +736,7 @@ impl Match {
             "HuntersGame::clientMissionDropReady",
             &[Object(GAME), Object(CLIENT)],
         )?;
-        m.run("DefaultGame::startMatch", &[Object(GAME)])?;
+        m.run("HuntersGame::startMatch", &[Object(GAME)])?;
         m.world.bot_team = m.number(BOT, "team")? as u8;
         m.task("AIHuntersTask::assume")?;
         Ok(m)
@@ -733,6 +773,27 @@ impl Match {
             if priority > 0. {
                 self.task("AIHuntersTask::monitor")?;
             }
+        }
+        Ok(())
+    }
+    fn boundary(&mut self, body: u32, client: u32) -> Result<(), String> {
+        let [x, y, w, h] = self.world.area;
+        let p = self.world.positions[&body];
+        let outside = !(x..=x + w).contains(&p.0) || !(y..=y + h).contains(&p.1);
+        if outside
+            != self
+                .fields
+                .get(client, "outofbounds")
+                .is_some_and(Val::truth)
+        {
+            self.run(
+                if outside {
+                    "HuntersGame::leaveMissionArea"
+                } else {
+                    "HuntersGame::enterMissionArea"
+                },
+                &[Object(GAME), Object(ARMOR), Object(body)],
+            )?;
         }
         Ok(())
     }
@@ -794,6 +855,22 @@ impl Match {
                         self.run("HuntersGame::checkTimeLimit", &[Object(GAME)])?
                     }
                     Action::MatchWarning(ms) => self.run("notifyMatchEnd", &[Num(ms as f32)])?,
+                    Action::HunterCamp(client, warn) => self.run(
+                        "HuntersGame::CampingDamage",
+                        &[Object(GAME), Object(client), Num(warn as u8 as f32)],
+                    )?,
+                    Action::HunterBoundary(client) => self.run(
+                        "HuntersGame::outOfBoundsThrowFlags",
+                        &[Object(GAME), Object(client)],
+                    )?,
+                    Action::HunterHoard(start, sec) => self.run(
+                        if start {
+                            "HuntersGame::notifyHoardStart"
+                        } else {
+                            "HuntersGame::notifyHoardEnd"
+                        },
+                        &[Object(GAME), Num(sec as f32)],
+                    )?,
                     Action::HunterCount(client) => self.run(
                         "HuntersGame::sendFlagCountMessage",
                         &[Object(GAME), Object(client)],
@@ -846,6 +923,8 @@ impl Match {
 }
 #[derive(Clone)]
 struct Scene {
+    area: [f32; 4],
+    zone: zone::Zone,
     nexus: V,
     scale: [f32; 3],
     rotation: [f32; 4],
@@ -867,6 +946,13 @@ impl Scene {
             active(t) && field(t, "dataBlock").is_ok_and(|v| v.eq_ignore_ascii_case("Nexus"))
         });
         let item = objects.next().ok_or("no Nexus")?;
+        let area = crate::interior::vector(field(
+            object_bodies(&tokens, "MissionArea")?
+                .first()
+                .ok_or("missing mission area")?,
+            "area",
+        )?)
+        .map_err(|e| e.to_string())?;
         let nexus = position(item)?;
         let scale = crate::interior::vector(field(item, "scale")?).map_err(|e| e.to_string())?;
         let rotation =
@@ -885,6 +971,8 @@ impl Scene {
             .transpose()
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            zone: zone::Zone::read(&tokens)?,
+            area,
             nexus,
             scale,
             rotation,
@@ -1041,6 +1129,64 @@ fn hunters_round() -> Result<(), String> {
     assert_eq!(m.number(CLIENT, "score")?, 10.);
     m.deposit(PLAYER, 11000.)?;
     assert_eq!(m.number(CLIENT, "score")?, 13.);
+    let mut hoard = Match::start(
+        &inv,
+        &Scene {
+            minutes: Some(6.),
+            ..scene.clone()
+        },
+    )?;
+    hoard.fields.put(GAME, "hoardMode", Num(1.));
+    hoard.fields.put(CLIENT, "flagCount", Num(3.));
+    hoard.advance(60000)?;
+    hoard.deposit(PLAYER, 60000.)?;
+    assert!(hoard.world.impulses.contains_key(&PLAYER));
+    assert_eq!(hoard.number(CLIENT, "score")?, 0.);
+    hoard.advance(180000)?;
+    hoard.deposit(PLAYER, 240000.)?;
+    assert_eq!(hoard.number(CLIENT, "score")?, 3.);
+    let mut camp = Match::start(&inv, &scene)?;
+    camp.world
+        .positions
+        .insert(PLAYER, camp.world.positions[&NEXUS]);
+    camp.check_zone(PLAYER, V::default(), true)?;
+    camp.advance(9999)?;
+    let warned = |m: &Match| {
+        m.world
+            .messages
+            .iter()
+            .any(|p| matches!(p.first(),Some(Text(name)) if name=="MsgHuntersNoCampZone"))
+    };
+    assert!(!warned(&camp));
+    camp.advance(1)?;
+    assert!(warned(&camp));
+    camp.advance(4999)?;
+    assert!(camp.world.harm.is_empty());
+    camp.advance(1)?;
+    assert_eq!(camp.world.harm.len(), 1);
+    camp.world.positions.insert(PLAYER, V::default());
+    camp.check_zone(PLAYER, V::default(), true)?;
+    camp.advance(2000)?;
+    assert_eq!(camp.world.harm.len(), 1);
+    let mut edge = Match::start(&inv, &scene)?;
+    let [x, y, _, _] = edge.world.area;
+    let cross = |edge: &mut Match, dx: f32| -> Result<(), String> {
+        let p = V(x + dx, y + 10., 100.);
+        edge.world.positions.insert(PLAYER, p);
+        edge.fields.put(PLAYER, "position", Vector(p));
+        edge.boundary(PLAYER, CLIENT)
+    };
+    edge.fields.put(CLIENT, "flagCount", Num(4.));
+    cross(&mut edge, -1.)?;
+    edge.advance(2999)?;
+    cross(&mut edge, 1.)?;
+    edge.advance(10)?;
+    assert!(edge.world.flags.is_empty());
+    cross(&mut edge, -1.)?;
+    edge.advance(3000)?;
+    assert_eq!(edge.world.flags.len(), 3);
+    assert_eq!(edge.number(CLIENT, "flagCount")?, 1.);
+    assert!(edge.world.impulses.values().all(|v| v.0 > 0.));
     let source = inv.resources.get_mut("scripts/huntersgame.cs").unwrap();
     *source = String::from_utf8_lossy(source)
         .replace(

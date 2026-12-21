@@ -2096,7 +2096,9 @@ impl Simulation {
     fn step(&mut self, input: Input) {
         self.ctf_tick();
         if let Some(mode) = &mut self.hunters {
-            if let Err(error) = mode.step(&mut self.combat, &self.world, self.pos, self.velocity) {
+            if let Err(error) =
+                mode.step(&mut self.combat, &self.world, self.pos, &mut self.velocity)
+            {
                 eprintln!("Hunters update failed {error}");
                 self.combat.callback_error = true;
                 self.combat.range.armed = false;
@@ -3087,6 +3089,12 @@ mod tests {
         assert!(sim.combat.status.health > 0.);
         assert_eq!(sim.combat.status.weapon, crate::combat::Weapon::Disc);
         assert_eq!(sim.targets().count, 1);
+        sim.hunters.as_mut().unwrap().camp_for_test();
+        let health = sim.combat.status.health;
+        let damage = sim.combat.range.damage_fraction(0);
+        run(&mut sim, 1, Input::default());
+        assert!(sim.combat.status.health < health);
+        assert!(sim.combat.range.damage_fraction(0) > damage);
         assert!(!sim.combat.callback_error);
     }
 

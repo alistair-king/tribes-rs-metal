@@ -258,6 +258,16 @@ impl Live {
         Err("no clear Hunters bot spawn".into())
     }
     #[cfg(test)]
+    pub(crate) fn camp_for_test(&mut self) {
+        for body in [PLAYER, BOT_BODY] {
+            self.game.world.positions.insert(body, self.nexus());
+            self.game.fields.put(body, "position", Vector(self.nexus()));
+            self.game.check_zone(body, V::default(), true).unwrap();
+        }
+        self.game.advance(15000).unwrap();
+        assert_eq!(self.game.world.harm.len(), 2);
+    }
+    #[cfg(test)]
     pub(crate) fn expire_for_test(&mut self) {
         let left = self.hud.clock_ms();
         self.game.advance(left + 1).unwrap();
@@ -296,7 +306,7 @@ impl Live {
         c: &mut Combat,
         world: &crate::collision::World,
         feet: V,
-        velocity: V,
+        movement: &mut V,
     ) -> Result<(), String> {
         let g = &mut self.game;
         let ms = (crate::movement::DT * 1000.).round() as u32;
@@ -306,11 +316,24 @@ impl Live {
             return Ok(());
         }
         self.hud.advance(ms);
+        for (body, point, amount, kind) in g.world.harm.drain(..) {
+            if body == PLAYER {
+                c.sourceless_damage(point, amount, kind, g.world.flash);
+            } else {
+                c.range.environment_damage(
+                    &c.settings.damage,
+                    0,
+                    amount,
+                    kind,
+                    g.world.now as u32,
+                )?;
+            }
+        }
         let Some(actor) = c.range.roster().next() else {
             return Ok(());
         };
         let center = feet + crate::collision::UP * (c.player_size().2 * 0.5);
-        g.world.velocity = [velocity, actor.velocity];
+        g.world.velocity = [*movement, actor.velocity];
         for (id, p) in [(PLAYER, center), (BOT_BODY, actor.center)] {
             g.world.positions.insert(id, p);
             g.fields.put(id, "position", Vector(p));
@@ -325,12 +348,26 @@ impl Live {
                 g.kill(BOT, if owner.is_none() { CLIENT } else { BOT }, kind)?;
             }
         }
+        if !g.world.dead {
+            g.boundary(PLAYER, CLIENT)?;
+        }
+        if !g.world.bot_dead {
+            g.boundary(BOT_BODY, BOT)?;
+        }
+        g.check_zone(PLAYER, c.player_size() * 0.5, !g.world.dead)?;
+        g.check_zone(BOT_BODY, actor.half, !g.world.bot_dead)?;
         self.flags.step(
             g,
             world,
             c.settings.tuning.gravity,
             [c.player_size() * 0.5, actor.half],
         )?;
+        if let Some(impulse) = g.world.impulses.remove(&BOT_BODY) {
+            c.range.apply_impulse(&c.settings.damage, 0, impulse);
+        }
+        if let Some(impulse) = g.world.impulses.remove(&PLAYER) {
+            *movement = *movement + impulse * (1. / c.settings.tuning.armour.mass);
+        }
         self.hud.receive(
             g.world.messages.iter().map(Vec::as_slice),
             g.world.timers.now_ms().saturating_sub(g.world.clock_sent),
