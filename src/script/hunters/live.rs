@@ -1,6 +1,7 @@
 //! Mission and player bindings for individual Hunters.
 use super::*;
 use crate::script::controls::weapon::WeaponKeys;
+use crate::script::ctf::nav::{Graph, Route};
 use crate::{
     combat::{Combat, Weapon},
     Shape,
@@ -10,17 +11,23 @@ use std::collections::BTreeMap;
 pub struct Live {
     game: Match,
     keys: WeaponKeys,
-    pool: crate::script::ctf::spawn::Spawns,
+    next_think: f32,
+    graph: Option<Graph>,
+    route: Route,
     ammo: [Option<String>; Weapon::ALL.len()],
 }
 impl Live {
-    pub(crate) fn load(inv: &Inventory, mission: &[u8]) -> Result<(Self, Vec<Shape>), String> {
+    pub(crate) fn load(
+        inv: &Inventory,
+        mission: &[u8],
+        t: &crate::Terrain,
+    ) -> Result<(Self, Vec<Shape>), String> {
         use crate::script::{
             mission::{enabled, field, object_bodies},
             Value,
         };
         let scene = Scene::read(mission)?;
-        let game = Match::start(inv, &scene)?;
+        let mut game = Match::start(inv, &scene)?;
         let pool = crate::script::ctf::spawn::Spawns::hunters(&game.defs, &inv.resources, mission)?;
         let defs = Definitions::load(&inv.resources)?;
         let ammo = Weapon::ALL.map(|w| match defs.survey.field(w.image(), "ammo") {
@@ -29,6 +36,13 @@ impl Live {
         });
         let source = String::from_utf8_lossy(mission);
         let tokens = crate::script::lex(&source)?;
+        let terrain = field(&tokens, "terrainFile")?.to_lowercase();
+        let path = format!("terrains/{}.nav", terrain.trim_end_matches(".ter"));
+        let graph = inv
+            .resources
+            .get(&path)
+            .map(|data| Graph::read(data, t.spacing, &t.heights))
+            .transpose()?;
         let mut shapes = vec![];
         for class in ["Item", "StaticShape"] {
             for body in object_bodies(&tokens, class)? {
@@ -56,11 +70,14 @@ impl Live {
                 });
             }
         }
+        game.world.pool = Some(pool);
         let keys = WeaponKeys::new(&game.defs)?;
         Ok((
             Self {
                 game,
-                pool,
+                next_think: 0.,
+                graph,
+                route: Route::default(),
                 ammo,
                 keys,
             },
@@ -68,10 +85,113 @@ impl Live {
         ))
     }
     pub(crate) fn spawn(&mut self, client: u32) -> Result<(V, f32), String> {
-        self.pool.pick(self.game.number(client, "team")? as u32)
+        let team = self.game.number(client, "team")? as u32;
+        self.game
+            .world
+            .pool
+            .as_mut()
+            .ok_or("missing spawns")?
+            .pick(team)
     }
     pub(crate) fn local_spawn(&mut self) -> Result<(V, f32), String> {
         self.spawn(CLIENT)
+    }
+    pub(crate) fn join_bot(
+        &mut self,
+        c: &mut Combat,
+        world: &crate::collision::World,
+        feet: V,
+    ) -> Result<(), String> {
+        use crate::collision::UP;
+        let team = self.game.world.bot_team;
+        for _ in 0..32 {
+            let (point, yaw) = self.spawn(BOT)?;
+            if (point - feet).length() < 3. {
+                continue;
+            }
+            let profile = c.settings.damage.profiles[0];
+            let Some((base, normal)) = world.cast_normal(point + UP, UP * (-3.)) else {
+                continue;
+            };
+            if normal.2 >= 0.75 && world.cast(base + UP * 0.02, UP * profile.size.2).is_none() {
+                c.range.join_bot(profile, base, yaw, team);
+                let weapon = Weapon::from_item(&self.game.world.bot_weapon)
+                    .ok_or("unrecognized bot weapon")?;
+                let count = |item: &str| {
+                    self.game
+                        .fields
+                        .get(BOT_BODY, &format!("inv[{item}]"))
+                        .and_then(|v| v.number().ok())
+                        .unwrap_or_default() as u32
+                };
+                let rounds = self.ammo[weapon as usize].as_deref().map_or(0, count);
+                let pack = crate::settings::purchase::PACKS
+                    .into_iter()
+                    .find_map(|(name, kind)| (count(name) > 0).then_some(kind));
+                c.range
+                    .equip_runner(0, 0, Some((weapon, rounds)), pack, &c.settings)?;
+                c.range.start_match();
+                c.range.armed = true;
+                c.range.aim_targets[0] = crate::targets::AimTarget::Hold;
+                self.game.world.hidden_ms = Some(f32::MAX);
+                return Ok(());
+            }
+        }
+        Err("no clear Hunters bot spawn".into())
+    }
+    pub(crate) fn step(
+        &mut self,
+        c: &mut Combat,
+        world: &crate::collision::World,
+        feet: V,
+    ) -> Result<(), String> {
+        let g = &mut self.game;
+        let dt = crate::movement::DT * 1000.;
+        g.world.now += dt;
+        let Some(actor) = c.range.roster().next() else {
+            return Ok(());
+        };
+        if actor.death.is_some() {
+            return Ok(());
+        }
+        if g.world.now >= self.next_think {
+            // Provisional polling cadence, shared with the existing offline AI.
+            let interval = crate::script::ctf::POLL_MS as f32;
+            self.next_think = g.world.now + interval;
+            let center = feet + crate::collision::UP * (c.player_size().2 * 0.5);
+            for (id, p) in [(PLAYER, center), (BOT_BODY, actor.center)] {
+                g.world.positions.insert(id, p);
+                g.fields.put(id, "position", Vector(p));
+            }
+            g.world.dead = c.status.health <= 0.;
+            g.world.damage = [
+                1. - c.status.health / c.settings.tuning.armour.health,
+                c.range.damage_fraction(0),
+            ];
+            g.world.hidden_ms =
+                if c.concealed() || world.cast(actor.center, center - actor.center).is_some() {
+                    Some(g.world.hidden_ms.unwrap_or_default() + interval)
+                } else {
+                    None
+                };
+            g.decide()?;
+            let engage = g.world.enemy == Some(CLIENT) && !g.world.dead;
+
+            c.range.aim_targets[0] = if engage {
+                crate::targets::AimTarget::Local
+            } else {
+                crate::targets::AimTarget::Hold
+            };
+        }
+        let goal = g.world.destination.map(|p| {
+            let goal = (p, g.world.tolerance);
+            self.graph.as_ref().map_or(goal, |graph| {
+                self.route
+                    .steer(graph, actor, goal, world, &c.settings.damage)
+            })
+        });
+        c.range.follow_goals(|_| goal);
+        Ok(())
     }
     pub(crate) fn weapon_input(&mut self, c: &Combat, key: u32) -> Result<Option<Weapon>, String> {
         if c.status.health <= 0. {
@@ -193,5 +313,21 @@ fn desktop_map(
     assert_eq!(sim.ctf_weapon_key(24)?, Some(Weapon::Chain));
     assert_eq!(sim.ctf_weapon_key(25)?, Some(Weapon::Blaster));
     assert!(state.combat.health > 0.);
+    assert_eq!(sim.targets().count, 1, "{name}");
+    assert_eq!(sim.targets().friendly, 0, "{name}");
+    assert_eq!(sim.targets().return_fire, 1, "{name}");
+    let start = sim.targets().instances[0];
+    let mut fired = false;
+    for _ in 0..50 {
+        sim.advance(0.032, Default::default());
+        fired |=
+            sim.targets().shot_volume.iter().any(|&v| v > 0.) || sim.targets().muzzles[0][3] > 0.;
+    }
+    assert_eq!(sim.targets().return_fire, 1, "{name}");
+    let end = sim.targets().instances[0];
+    assert!(
+        fired || start[..3] != end[..3],
+        "{name}: no patrol or attack"
+    );
     Ok(())
 }

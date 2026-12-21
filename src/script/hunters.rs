@@ -26,6 +26,14 @@ const DATA: u32 = 9;
 #[derive(Default)]
 struct World {
     now: f32,
+    hidden_ms: Option<f32>,
+    damage: [f32; 2],
+    dead: bool,
+    tolerance: f32,
+    patrol: bool,
+    pool: Option<super::ctf::spawn::Spawns>,
+    bot_weapon: String,
+    bot_team: u8,
     tasks: Vec<String>,
     seed: u32,
     next: u32,
@@ -105,17 +113,45 @@ impl Native for World {
             }
             (Some(NEXUS), "playthread" | "setthreaddir") => Empty,
             (Some(NEXUS), "getid") => Object(NEXUS),
-            (Some(BOT), "getpathdistance") => {
-                Num((as_vector(&args[0])? - self.positions[&BOT_BODY]).length())
-            }
+            (Some(BOT), "getpathdistance") => Num((super::runtime::position_operand(&args[0])?
+                - self.positions[&BOT_BODY])
+                .length()),
             (Some(BOT), "getskilllevel") => Num(0.7),
-            (Some(BOT), "haslostoclient") => Num(1.),
-            (Some(BOT), "getclientlostime") | (Some(BOT_BODY), "getdamagepercent") => Num(0.),
+            (Some(BOT), "haslostoclient") | (None, "istargetvisible") => {
+                Num(self.hidden_ms.is_none() as u8 as f32)
+            }
+            (Some(BOT), "getclientlostime") => Num(self.hidden_ms.unwrap_or_default()),
+            (Some(BOT), "getsensorgroup") => Num(self.bot_team.into()),
+            (Some(BOT), "stepidle") => {
+                self.destination = None;
+                Empty
+            }
+            (Some(BOT | CLIENT), "isaicontrolled") => Num((id == Some(BOT)) as u8 as f32),
+            (Some(PLAYER), "getdamagepercent") => Num(self.damage[0]),
+            (Some(BOT_BODY), "getdamagepercent") => Num(self.damage[1]),
+            (Some(GAME), "pickplayerspawn") => {
+                let (V(x, y, z), angle) = self
+                    .pool
+                    .as_mut()
+                    .ok_or("missing patrol spawns")?
+                    .pick(self.bot_team.into())?;
+                Text(format!("{x} {y} {z} 0 0 1 {angle}"))
+            }
+            (Some(16..=18), "getcount") => Num(0.),
+            (None, "nametoid")
+                if args[0]
+                    .text()?
+                    .eq_ignore_ascii_case("missioncleanup/deployables") =>
+            {
+                Num(-1.)
+            }
+
             (Some(id), "getname") => Text(self.items.name(id).ok_or("unknown item")?.into()),
             (Some(_), "oninventory") => Empty,
             (Some(BOT), "getengagetarget") => self.enemy.map_or(Num(-1.), Object),
             (Some(BOT), "stepmove") => {
-                self.destination = Some(as_vector(&args[0])?);
+                self.destination = Some(super::runtime::position_operand(&args[0])?);
+                self.tolerance = args[1].number()?;
                 Empty
             }
             (Some(BOT), "stepengage" | "setengagetarget") => {
@@ -161,17 +197,18 @@ impl Native for World {
             (Some(body @ (PLAYER | BOT_BODY)), "use") => {
                 if body == PLAYER {
                     self.selected = args[0].text()?;
+                } else {
+                    self.bot_weapon = args[0].text()?;
                 }
                 Empty
             }
             (Some(CLIENT | BOT), "clearbackpackicon" | "setinventoryhuditem") => Empty,
+            (Some(PLAYER), "getstate") if self.dead => Text("Dead".into()),
             (Some(PLAYER | BOT_BODY), "getstate") => Text("Move".into()),
             (Some(PLAYER | BOT_BODY), "getdatablock") => Object(ARMOR),
             (Some(PLAYER | BOT_BODY), "mountimage" | "unmountimage" | "playaudio") => Empty,
             (Some(GROUP), "getcount") => Num(2.),
-            (Some(GROUP), "getobject") => {
-                Object(if args[0].number()? == 0. { CLIENT } else { BOT })
-            }
+            (Some(GROUP), "getobject") => Object(if args[0].number()? < 1. { CLIENT } else { BOT }),
             (Some(id @ FIRST_ITEM..), "delete") => {
                 self.flags.retain(|&x| x != id);
                 self.positions.remove(&id);
@@ -188,23 +225,29 @@ impl Native for World {
     }
 }
 struct Match {
+    programs: std::collections::BTreeMap<String, Program>,
     defs: Definitions,
     world: World,
     fields: Fields,
 }
 impl Match {
     fn run(&mut self, name: &str, args: &[Val]) -> Result<(), String> {
-        let p = Program::objects(
-            &self.defs,
-            name,
-            &[
-                ("Game", GAME, "HuntersGame"),
-                ("ClientGroup", GROUP, "SimGroup"),
-                ("", PLAYER, "Player ShapeBase"),
-                ("", BOT_BODY, "Player ShapeBase"),
-            ],
-        )?;
-        p.run(&mut self.world, &mut self.fields, args)
+        if !self.programs.contains_key(name) {
+            let p = Program::objects_with_deferred(
+                &self.defs,
+                name,
+                &[
+                    ("Game", GAME, "HuntersGame"),
+                    ("ClientGroup", GROUP, "SimGroup"),
+                    ("", PLAYER, "Player ShapeBase"),
+                    ("", BOT_BODY, "Player ShapeBase"),
+                ],
+                &[".pickplayerspawn"],
+            )?;
+            self.programs.insert(name.into(), p);
+        }
+        self.programs[name]
+            .run(&mut self.world, &mut self.fields, args)
             .map_err(|e| format!("{name}: {e}"))?;
         Ok(())
     }
@@ -277,7 +320,32 @@ impl Match {
                 ][..],
             ),
             ("scripts/player.cs", &["Player::maxInventory"][..]),
-            ("scripts/ai.cs", &["AIClientIsAlive"][..]),
+            (
+                "scripts/ai.cs",
+                &[
+                    "AIClientIsAlive",
+                    "AIFindClosestEnemy",
+                    "AIFindClosestEnemyToLoc",
+                ][..],
+            ),
+            (
+                "scripts/aidefaulttasks.cs",
+                &[
+                    "AIEngageWhoWillWin",
+                    "AIPatrolTask::assume",
+                    "AIPatrolTask::monitor",
+                    "AIPatrolTask::weight",
+                ][..],
+            ),
+            (
+                "scripts/aiinventory.cs",
+                &[
+                    "AIEngageWeaponRating",
+                    "AIEngageOutOfAmmo",
+                    "AIFindSafeItem",
+                    "AIFindClosestInventory",
+                ][..],
+            ),
         ] {
             defs.selected_callbacks(
                 &String::from_utf8_lossy(inv.resources.get(file).ok_or(file)?),
@@ -304,6 +372,7 @@ impl Match {
                 |key| {
                     let key = key.to_ascii_lowercase();
                     key.starts_with("$aihunters")
+                        || key == "$aiweightpatrolling"
                         || matches!(
                             key.as_str(),
                             "$host::timelimit"
@@ -318,6 +387,7 @@ impl Match {
         let mut m = Self {
             defs,
             world: World::default(),
+            programs: Default::default(),
             fields: Fields::default(),
         };
         let stock = Definitions::load(&inv.resources)?;
@@ -332,6 +402,13 @@ impl Match {
         }
         for (_, name) in tables {
             m.run(name, &[])?;
+        }
+        for (key, id) in [
+            ("$AIItemSet", 16),
+            ("$AIWeaponSet", 17),
+            ("$AIInvStationSet", 18),
+        ] {
+            m.fields.global(key, Object(id));
         }
         m.fields.global("$FlagGroup", Object(FLAGS));
         if let Some(minutes) = scene.minutes {
@@ -366,6 +443,7 @@ impl Match {
         m.world.positions.insert(NEXUS, scene.nexus);
         m.fields.put(NEXUS, "position", Vector(scene.nexus));
         m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
+        m.world.bot_team = m.number(BOT, "team")? as u8;
         m.task("AIHuntersTask::assume")?;
         Ok(m)
     }
@@ -380,8 +458,27 @@ impl Match {
     fn decide(&mut self) -> Result<(), String> {
         self.world.destination = None;
         self.task("AIHuntersTask::weight")?;
-        if self.world.weight > 0. {
-            self.task("AIHuntersTask::monitor")?;
+        let priority = self.world.weight;
+        let id = self
+            .world
+            .tasks
+            .iter()
+            .position(|t| t == "aipatroltask")
+            .ok_or("missing patrol task")?;
+        let args = [Object(101 + id as u32), Object(BOT)];
+        self.run("AIPatrolTask::weight", &args)?;
+        if self.world.weight > priority && self.world.weight > 0. {
+            if !self.world.patrol {
+                self.run("AIPatrolTask::assume", &args)?;
+            }
+            self.world.patrol = true;
+            self.run("AIPatrolTask::monitor", &args)?;
+        } else {
+            self.world.patrol = false;
+            self.world.weight = priority;
+            if priority > 0. {
+                self.task("AIHuntersTask::monitor")?;
+            }
         }
         Ok(())
     }

@@ -616,6 +616,12 @@ impl Range {
         self.insert(*profile, armour, center, yaw, team);
         true
     }
+    /// A mission spawn is already a feet transform. Unlike range placement
+    /// it has no camera ray or minimum camera distance.
+    pub(crate) fn join_bot(&mut self, profile: Profile, feet: V, yaw: f32, team: u8) {
+        debug_assert!(self.targets.is_empty());
+        self.insert(profile, 0, feet + UP * (profile.size.2 * 0.5), -yaw, team);
+    }
     pub(crate) fn join_human(
         &mut self,
         name: String,

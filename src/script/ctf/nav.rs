@@ -39,7 +39,7 @@ struct Node {
     links: Vec<(usize, V)>,
     bridges: Vec<(usize, V)>,
 }
-pub(super) struct Graph {
+pub(in crate::script) struct Graph {
     nodes: Vec<Node>,
     grid: grid::Grid,
     bridges: Vec<grid::Bridge>,
@@ -238,7 +238,7 @@ impl Graph {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Route {
+pub(in crate::script) struct Route {
     destination: Option<V>,
     origin: V,
     points: Vec<V>,

@@ -1277,7 +1277,11 @@ impl Simulation {
         self.spawn = pos;
         self.spawn_yaw = Some(yaw);
         self.hunters = Some(mode);
-        self.reset_life(false)
+        self.reset_life(false)?;
+        self.hunters
+            .as_mut()
+            .unwrap()
+            .join_bot(&mut self.combat, &self.world, self.pos)
     }
     /// Start a fresh offline two-a-side practice session on mission team drops.
     pub fn start_ctf(&mut self) -> Result<(), String> {
@@ -2060,6 +2064,14 @@ impl Simulation {
     }
     fn step(&mut self, input: Input) {
         self.ctf_tick();
+        if let Some(mode) = &mut self.hunters {
+            if let Err(error) = mode.step(&mut self.combat, &self.world, self.pos) {
+                eprintln!("Hunters update failed {error}");
+                self.combat.callback_error = true;
+                self.combat.range.armed = false;
+                self.hunters = None;
+            }
+        }
         if self.combat.status.health > 0. && self.tr2.is_some() {
             let (s, c) = input.yaw.sin_cos();
             let (z, h) = input.pitch.sin_cos();

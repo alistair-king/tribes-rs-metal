@@ -2438,3 +2438,13 @@ Run `target/release/tribes hunters dusttodust`. The new route skips CTF and TR2 
 The initial preview recorded inventory requests verbatim. That would issue 20 discs. Hunters now runs ShapeBase::setInventory and Player::maxInventory against light armour, yielding 15 discs. Client controls are shared with CTF. Server commands select slots and cycle weapons using the original inventory methods. Checks cover slots, designator and both wheel directions on all maps. The test scene still supplies the AI positions, so desktop objective play and bot navigation are next.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 142 installer tests, release build and diff checks passed. Rebuilt and passed the terrain, rain and turret Metal probes. The Dust to Dust release window reached Hunters startup before the final kit adjustments.
+
+### First live Hunters opponent
+
+One bot starts from the mission node table and receives the weapon, ammunition and pack assigned by HuntersGame::playerSpawned. Patrol and Hunters tasks run their original weight and monitor scripts using current damage, positions, line of sight and elapsed time. The higher weight controls the native movement and aim requests. Ground steering uses the supplied navigation graph when available. Programs are cached per match. The bot and human are assigned separate teams by the game scripts. The patrol script calls the same player spawn selector when its item sets are empty.
+
+Talus has two indoor spawn spheres. The range placement camera-distance check rejected its spawn points. The new mission join path uses the supplied node and facing with local ground and head clearance checks. All twelve maps exercised both players. Over the first 1.6 seconds ten showed movement and the two stationary starts (Fracas, Myrkwood) selected the human and fired. The installer test requires movement or a weapon report on each map.
+
+Limitations include one light opponent, only two tasks in arbitration, unpopulated AI pickup sets, provisional 500 ms polling, straight-line cost estimates for script queries and no guarantee of traversal on longer routes. Next bind deaths, drops, respawn delays and Nexus interaction.
+
+Formatting, strict Clippy, native syntax, 236 portable and 142 installer tests, release build and diff checks passed.

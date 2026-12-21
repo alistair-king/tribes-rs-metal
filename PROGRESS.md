@@ -8,7 +8,7 @@ Base client movement evidence and a headless move codec are in docs/move-evidenc
 
 ## Current mode
 
-After human CTF, prioritise Hunters including bot support (interpreting the user's “bit support” as bots). Run `cargo run --release -- check-hunters` for an isolated script and mission check. Loaded 12 individual Hunters missions with their Nexus, spawn spheres and node tables. The original scripts control role equipment, team assignment, task registration, movement requests, throws, pickups, Nexus cooldown and scoring. The bot check uses unobstructed test positions. Desktop preview via `cargo run --release -- hunters dusttodust` or another map listed by check-hunters. All 12 load with Nexus fixtures and a script-selected human spawn and kit. Next connect the bot to movement, drops and scoring, plus the score HUD, timing and respawns. Keep CTF bot navigation paused.
+After human CTF, prioritise Hunters including bot support (interpreting the user's “bit support” as bots). Run `cargo run --release -- check-hunters` for an isolated script and mission check. Loaded 12 individual Hunters missions with their Nexus, spawn spheres and node tables. The original scripts control role equipment, team assignment, task registration, movement requests, throws, pickups, Nexus cooldown and scoring. The bot check uses unobstructed test positions. Desktop preview via `cargo run --release -- hunters dusttodust` or another map listed by check-hunters. All 12 load with Nexus fixtures and a script-selected human spawn and kit. One opposing bot now patrols or engages via script-selected tasks and shared navigation. Next connect kills, respawns, physical drops and Nexus returns, then the HUD and timing. Keep CTF bot navigation paused.
 
 ## Capture the Flag
 

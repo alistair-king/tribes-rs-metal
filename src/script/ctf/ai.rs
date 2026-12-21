@@ -2,7 +2,7 @@
 use super::*;
 use crate::targets::Objectives;
 
-pub(super) const POLL_MS: u32 = 500;
+pub(in crate::script) const POLL_MS: u32 = 500;
 pub(super) const LOOT: u32 = 100_000;
 pub(super) const MINE: u32 = 1_000_000;
 pub(super) const FIRST: u32 = 30000;

@@ -299,9 +299,9 @@ impl Inventory {
             .get(&format!("missions/{}.mis", map.to_ascii_lowercase()))
             .filter(|b| script::mission::supports(b, "Hunters"))
             .ok_or_else(|| invalid("expected a Hunters map from check-hunters"))?;
-        let (live, fixtures) =
-            script::hunters::Live::load(self, mission).map_err(|e| invalid(&e))?;
         let mut t = self.terrain_for(mission, true)?;
+        let (live, fixtures) =
+            script::hunters::Live::load(self, mission, &t).map_err(|e| invalid(&e))?;
         t.fixtures = fixtures;
         Ok((t, self.mission_sky(mission)?, live))
     }
