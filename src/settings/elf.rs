@@ -25,9 +25,10 @@ pub(crate) struct Rules {
     zap: Program,
     unzap: Program,
     check: Program,
+    pub range: f32,
     pub end: crate::fire::Deconstruct,
     fields: Fields,
-    sounds: [(String, u32); 3],
+    sounds: Vec<(String, u32)>,
 }
 impl Rules {
     pub(super) fn read(
@@ -52,17 +53,23 @@ impl Rules {
             sounds.push(StateSound::read(defs, name, 0, Weapon::Elf)?);
             Ok((name.to_ascii_lowercase(), sounds.len() as u32))
         };
+        let mut profiles = vec![bind(arc.symbol("fireSound")?)?];
+        if defs.survey.optional_field(arc.1, "wetFireSound")?.is_some() {
+            profiles.push(bind(arc.symbol("wetFireSound")?)?);
+        }
+        for name in ["ELFGunFireSound", "ELFHitTargetSound"] {
+            if !profiles.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                profiles.push(bind(name)?);
+            }
+        }
         Ok(Self {
+            range: arc.positive("beamRange")?,
             zap: scene("ELFProjectileData::zapTarget")?,
             unzap: scene("ELFProjectileData::unzapTarget")?,
             check: scene("ELFProjectile::checkELFStatus")?,
             end: crate::fire::Deconstruct::read(defs, graph)?,
             fields,
-            sounds: [
-                bind(arc.symbol("fireSound")?)?,
-                bind(arc.symbol("wetFireSound")?)?,
-                bind("ELFHitTargetSound")?,
-            ],
+            sounds: profiles,
         })
     }
     pub fn sound(&self, name: &str) -> Result<u32, String> {
@@ -136,6 +143,10 @@ impl Projector {
             fields: rules.fields.clone(),
             ..Self::default()
         };
+    }
+    pub fn start_turret(&mut self, rules: &Rules, team: u8) {
+        self.start(rules);
+        self.fields.put(LOCAL_CLIENT, "team", Val::Num(team.into()));
     }
     pub fn end(&mut self, rules: &Rules, delete_last: bool) -> Result<(), String> {
         rules.end.run(&mut self.active, delete_last)?;

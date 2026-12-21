@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Paused for the requested Capture the Flag review. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Next after review is ELF turret fire, then turret collision, damage and repair. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
+Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Next is turret collision, damage and repair. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
 
 ## Capture the Flag
+
+- Titan ELF turret callbacks drive recharge changes and scheduled health damage for the local player and bots. Power loss releases the beam and both sound loops.
 
 - Direct practice launch picks team drops, starts objective runners, and keeps combat enabled through CTF respawns. The roster size and light practice actors are review defaults.
 - MissileBarrelLarge uses scripted target selection and projectile configuration. Raindance coverage checks short-range exclusion and a guided hit on the local player.

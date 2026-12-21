@@ -2138,3 +2138,11 @@ MissileBarrelLarge executes the supplied fire callback with getControllingClient
 Pause at user request for play review. After review, resume with sustained ELF turret fire and turret destruction and repair. Networking is unverified.
 
 Formatting, strict Clippy, native syntax, 220 portable tests, 126 separate installer tests, release compilation and diff checks passed. Reran the 11-map CTF scene test with the respawn combat assertion after the full installer run started. The release process reported the Dangerous Crossing roster and stayed active. Desktop visuals await user review.
+
+## Titan sustained ELF turrets
+
+Resumed CTF after review. ELFBarrelLarge uses the supplied image graph, onFire and deconstruct. The turret and handheld projector share the zapTarget, scheduled checkELFStatus and unzapTarget interpreter bindings. Each mounted projectile has its own callback state, source team and schedule. Local rate deltas are applied separately from pack recharge so a pack change cannot cancel the beam. The damage type comes from ELFTurretBolt. The original static sensor scale for this type is zero.
+
+The Titan installer test isolates one powered turret. Verify a shield flash and both loop voices, then health damage on the next scheduled 32 ms check. Disconnect power, verify silence, reacquire a peer and verify restoration of the peer's recharge rate. The display uses the existing handheld ELF tracer style. Beam motion, mixing and damage timing still need a side-by-side original-engine check. Next is mission turret hulls with damage, disruption and repair.
+
+Passed formatting, strict Clippy, native syntax, 220 portable tests, 127 installer tests, release build and whitespace checks.

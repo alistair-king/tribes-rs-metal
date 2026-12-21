@@ -241,6 +241,7 @@ impl Definitions {
                     | "scripts/turrets/aabarrellarge.cs"
                     | "scripts/turrets/plasmabarrellarge.cs"
                     | "scripts/turrets/missilebarrellarge.cs"
+                    | "scripts/turrets/elfbarrellarge.cs"
                     | "scripts/commandermap.cs"
                     | "scripts/servercommandermap.cs"
                     | "scripts/camera.cs"
@@ -458,6 +459,7 @@ impl Definitions {
             "scripts/turrets/aabarrellarge.cs",
             "scripts/turrets/plasmabarrellarge.cs",
             "scripts/turrets/missilebarrellarge.cs",
+            "scripts/turrets/elfbarrellarge.cs",
         ] {
             if files.contains_key(file) && !defs.order.iter().any(|f| f == file) {
                 defs.visit(file, files)?;

@@ -7,6 +7,38 @@ use crate::{
 
 const SLOT: usize = Weapon::Elf as usize;
 impl Combat {
+    pub(crate) fn beam_audio(&self, eye: V, right: V) -> ([u32; 2], [[f32; 2]; 2]) {
+        let mut voices = [0; 2];
+        let mut mix = [[0.; 2]; 2];
+        for (segment, sounds) in &self.turret_beams {
+            for (i, &voice) in sounds.iter().enumerate() {
+                if voice == 0 {
+                    continue;
+                }
+                let k = if i == 0 { 4 } else { 0 };
+                let d = V(segment[k], segment[k + 1], segment[k + 2]) - eye;
+                let gain = self.settings.sounds[voice as usize - 1].gain(d.length());
+                if gain > mix[i][0] {
+                    voices[i] = voice;
+                    mix[i] = [gain, super::stereo_pan(d, right)];
+                }
+            }
+        }
+        (voices, mix)
+    }
+    pub(crate) fn turret_elf_hit(&mut self, id: u32, peer: Option<usize>, hit: super::Hit) {
+        let health = |c: &Combat| peer.map_or(c.status.health, |i| 1. - c.range.damage_fraction(i));
+        let before = health(self);
+        if let Some(i) = peer {
+            self.range.hit(&self.settings.damage, i, hit, self.time_ms)
+        } else {
+            self.armour_hit(hit, None);
+        }
+        if health(self) < before {
+            self.turret_hits
+                .push((id, peer, self.settings.damage.armour.kinds[hit.slot]));
+        }
+    }
     fn elf_contact(&mut self, rules: &Rules, i: usize, event: Contact) -> Result<(), String> {
         let team = self.range.team(Some(i));
         let (power, position, destroyed) = self.range.power(i);

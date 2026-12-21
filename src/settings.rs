@@ -184,6 +184,7 @@ fn damage_profile(
         aa: optional_scale(kinds[shield::AA])?,
         turret_plasma: optional_scale(kinds[shield::TURRET_PLASMA])?,
         turret_missile: optional_scale(kinds[shield::TURRET_MISSILE])?,
+        turret_elf: optional_scale(kinds[shield::TURRET_ELF])?,
         explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
         scale,
     })
@@ -2177,6 +2178,8 @@ impl Settings {
         let aa = Data(defs, Data(defs, turret::AA).symbol("projectile")?);
         let turret_plasma = Data(defs, Data(defs, turret::PLASMA).symbol("projectile")?);
         let turret_missile = Data(defs, Data(defs, turret::MISSILE).symbol("projectile")?);
+        let turret_elf = Data(defs, Data(defs, turret::ELF).symbol("projectile")?);
+        let turret_elf_id = turret_elf.number("directDamageType", 0., 65535.)?;
         let turret_missile_id = turret_missile.number("radiusDamageType", 0., 65535.)?;
         let turret_plasma_id = turret_plasma.number("radiusDamageType", 0., 65535.)?;
         let aa_id = aa.number("directDamageType", 0., 65535.)?;
@@ -2229,6 +2232,7 @@ impl Settings {
             aa_id,
             turret_plasma_id,
             turret_missile_id,
+            turret_elf_id,
         ];
         let kinds = [
             types[0],
@@ -2249,6 +2253,7 @@ impl Settings {
             aa_id,
             turret_plasma_id,
             turret_missile_id,
+            turret_elf_id,
             *ground_id,
             *crash_id,
             *lava_id,
@@ -2485,6 +2490,7 @@ impl Settings {
                 (turret::AA, shield::AA),
                 (turret::PLASMA, shield::TURRET_PLASMA),
                 (turret::MISSILE, shield::TURRET_MISSILE),
+                (turret::ELF, shield::TURRET_ELF),
             ]
             .into_iter()
             .map(|(name, slot)| {

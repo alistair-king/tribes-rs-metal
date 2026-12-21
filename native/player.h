@@ -47,7 +47,7 @@ typedef struct {
     float throwGain, throwPan, burnGain, burnPan; unsigned flareVoice;
     float deployment[120][8];
     unsigned vehicleVoices[4]; float vehicleMix[4][2];
-    unsigned flightVoices[3]; float flightMix[3][2];
+    unsigned flightVoices[5]; float flightMix[5][2];
     float whiteout; unsigned flashVoice; float flashGain, flashPan;
     unsigned handCount; float handItems[32][8];
     unsigned concussionCount; float concussionWaves[32][4];
@@ -322,8 +322,10 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
         voice.pan=s.vehicleMix[i][1];
         [voice play];
     }
-    for (unsigned i=0;i<3;i++) {
+    for (unsigned i=0;i<5;i++) {
         unsigned slot=s.flightVoices[i];
+        unsigned previous=status.flightVoices[i];
+        if (previous && previous<=MaxStateSounds && previous!=slot) [voices[previous] stop];
         if (!slot || slot>MaxStateSounds) continue;
         GameVoice *voice=voices[slot];
         if (s.flightMix[i][0]>0) {

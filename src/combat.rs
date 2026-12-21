@@ -46,6 +46,7 @@ impl Hit {
                 | crate::settings::shield::AA
                 | crate::settings::shield::TURRET_PLASMA
                 | crate::settings::shield::TURRET_MISSILE
+                | crate::settings::shield::TURRET_ELF
         ) {
             return None;
         }
@@ -416,6 +417,8 @@ pub(crate) struct Combat {
     pub casings: crate::casing::Casings,
     pub tracers: [TracerSegment; 32],
     pub pilot_seat: Option<(usize, u32)>,
+    pub(crate) elf_modifier: f32,
+    pub(crate) turret_beams: Vec<([f32; 8], [u32; 2])>,
     pub(crate) turret_hits: Vec<(u32, Option<usize>, f32)>,
     turret_sounds: std::collections::BTreeMap<u32, (u32, V)>,
     bolts: Vec<vehicles::Bolt>,
@@ -537,6 +540,8 @@ impl Combat {
             casings: Default::default(),
             tracers: Default::default(),
             pilot_seat: None,
+            elf_modifier: 0.,
+            turret_beams: Vec::new(),
             turret_hits: Vec::new(),
             turret_sounds: Default::default(),
             bolts: Vec::new(),
@@ -2442,6 +2447,7 @@ mod tests {
                     crate::settings::shield::AA => p.aa.unwrap_or(1.),
                     crate::settings::shield::TURRET_PLASMA => p.turret_plasma.unwrap_or(1.),
                     crate::settings::shield::TURRET_MISSILE => p.turret_missile.unwrap_or(1.),
+                    crate::settings::shield::TURRET_ELF => p.turret_elf.unwrap_or(1.),
                     _ => p.scale[source],
                 };
                 // A lethal satchel hit removes the previous case's shield pack.

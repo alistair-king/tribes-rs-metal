@@ -499,7 +499,13 @@ impl Simulation {
             32 => self.combat.beam.segment,
             33 => self.combat.elf.segment,
             34 => self.combat.designator.segment,
-            35.. => self.combat.bolt_segment(i - 35),
+            35.. => self.combat.turret_beams.get(i - 35).map_or_else(
+                || {
+                    self.combat
+                        .bolt_segment(i - 35 - self.combat.turret_beams.len())
+                },
+                |b| b.0,
+            ),
             _ => self.combat.tracers[i].0,
         })
     }
@@ -730,6 +736,9 @@ impl Simulation {
         } else {
             V(yaw.cos(), -yaw.sin(), 0.)
         }
+    }
+    pub fn beam_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> ([u32; 2], [[f32; 2]; 2]) {
+        self.combat.beam_audio(V(x, y, z), self.listener_right(yaw))
     }
     pub fn flight_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> ([u32; 2], [[f32; 2]; 2]) {
         self.combat
@@ -1011,6 +1020,9 @@ impl Simulation {
         self.combat.toggle_return_fire();
     }
     pub fn clear_targets(&mut self) {
+        if let Some(live) = &mut self.ctf {
+            live.reset_beams(&mut self.combat);
+        }
         self.combat.clear_targets();
         self.stations.clear_placed();
         self.combat.sensors.iter_mut().for_each(Vec::clear);
@@ -1324,6 +1336,9 @@ impl Simulation {
         self.spawn_yaw.take()
     }
     pub fn reset(&mut self) {
+        if let Some(live) = &mut self.ctf {
+            live.reset_beams(&mut self.combat);
+        }
         self.clear_pilot();
         self.cancel_deployment();
         self.deploy_requested = false;
@@ -1885,6 +1900,8 @@ impl Simulation {
                 + self.combat.recharge.rate * DT / ENERGY_INTERVAL)
                 .min(a.capacity);
         }
+        self.combat.energy = (self.combat.energy + self.combat.elf_modifier * DT / ENERGY_INTERVAL)
+            .clamp(0., a.capacity);
         self.combat.advance_pack(DT, None);
         let horizontal = V(v.0, v.1, 0.);
         let speed = horizontal.length();

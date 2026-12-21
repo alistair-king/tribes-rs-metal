@@ -51,8 +51,8 @@ struct PlayerFrame {
     deployment: [[f32; 8]; 120],
     vehicle_voices: [u32; 4],
     vehicle_mix: [[f32; 2]; 4],
-    flight_voices: [u32; 3],
-    flight_mix: [[f32; 2]; 3],
+    flight_voices: [u32; 5],
+    flight_mix: [[f32; 2]; 5],
     whiteout: f32,
     flash_voice: u32,
     flash_audio: [f32; 2],
@@ -417,8 +417,9 @@ unsafe extern "C" fn move_player(
     sim.scene_pose(&mut out.deployment, &out.chase);
     let ([engine, boost], [engine_mix, boost_mix]) = sim.flight_audio(state.eye, yaw);
     let (bolt, bolt_mix) = sim.bolt_audio(state.eye, yaw);
-    out.flight_voices = [engine, boost, bolt];
-    out.flight_mix = [engine_mix, boost_mix, bolt_mix];
+    let ([beam, zap], [beam_mix, zap_mix]) = sim.beam_audio(state.eye, yaw);
+    out.flight_voices = [engine, boost, bolt, beam, zap];
+    out.flight_mix = [engine_mix, boost_mix, bolt_mix, beam_mix, zap_mix];
     (out.vehicle_voices, out.vehicle_mix) = sim.vehicle_audio(state.eye, yaw);
     (out.flare_voice, out.flare_audio) = sim.flare_audio(state.eye, yaw);
     out.client_tones = sim.client_tone_mask();

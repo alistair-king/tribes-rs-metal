@@ -485,6 +485,13 @@ impl Live {
         }
         Ok(())
     }
+    pub(crate) fn reset_beams(&mut self, c: &mut Combat) {
+        for t in self.host.turrets.values_mut() {
+            t.reset_beam();
+        }
+        c.turret_beams.clear();
+        c.elf_modifier = 0.;
+    }
     pub(crate) fn fire_turrets(
         &mut self,
         c: &mut Combat,
@@ -818,6 +825,95 @@ fn check_aa(mut live: Live, settings: &crate::settings::Settings) {
     assert!((43..=44).contains(&(fired[1] - fired[0])));
     assert_eq!(impacts, 2);
     assert!(traced && victim.status.health < start && !victim.callback_error);
+}
+#[test]
+#[ignore = "requires local installer"]
+fn elf_turret() {
+    let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+    let t = inv.terrain("titan").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+    let mut c = Combat::new(Default::default(), settings);
+    let mut grid = crate::station::Stations::new(&t, &mesh, c.settings.station.as_ref());
+    grid.sync_power(&c).unwrap();
+    let mut live = t.ctf.unwrap();
+    live.update_power(&grid);
+    let (&id, t) = live
+        .host
+        .turrets
+        .iter()
+        .find(|(_, t)| t.team == 2 && t.barrel.eq_ignore_ascii_case("ELFBarrelLarge"))
+        .unwrap();
+    assert!(t.powered);
+    let origin = t.muzzle;
+    for (&key, t) in &mut live.host.turrets {
+        t.powered &= key == id;
+    }
+    let scene = crate::collision::World::empty();
+
+    let at = origin + V(0., 25., 4.);
+    let health = c.status.health;
+    let mut contact = 0;
+    for _ in 0..330 {
+        live.tick(&c, &scene, at, V::default(), false, 8).unwrap();
+        live.fire_turrets(&mut c, &scene, 0.008).unwrap();
+        if !c.turret_beams.is_empty() {
+            assert_eq!(c.turret_beams.len(), 1);
+            assert!(c.turret_beams[0].1.iter().all(|v| *v != 0));
+            assert_eq!(c.elf_modifier, -1.);
+            if contact == 0 {
+                let (voices, mix) = c.beam_audio(at, V(1., 0., 0.));
+                assert!(voices
+                    .iter()
+                    .all(|&v| v > 0 && c.settings.sounds[v as usize - 1].looping));
+                assert!(mix[1][0] > 0.);
+                assert_eq!(c.shield_flash, 1.);
+                assert_eq!(c.status.health, health);
+                c.energy = 0.;
+            }
+            contact += 1;
+            if contact == 5 {
+                break;
+            }
+        }
+    }
+    assert_eq!(contact, 5);
+    assert!(c.status.health < health);
+    assert_eq!(c.turret_hits.len(), 1);
+    live.host.turrets.get_mut(&id).unwrap().powered = false;
+    live.fire_turrets(&mut c, &scene, 0.008).unwrap();
+    assert!(c.turret_beams.is_empty());
+    assert_eq!(c.elf_modifier, 0.);
+    assert_eq!(c.beam_audio(at, V(1., 0., 0.)).0, [0, 0]);
+    let mut scene = scene;
+    scene.insert_terrain(
+        at + V(-4., -4., 0.),
+        at + V(4., -4., 0.),
+        at + V(0., 4., 0.),
+    );
+    assert!(c.range.place_on_team(
+        &scene,
+        &c.settings.damage,
+        at + V(0., 0., 6.),
+        V(0., 0., -1.),
+        0,
+        1
+    ));
+    let base = c.range.power(0).0.rate;
+    live.host.turrets.get_mut(&id).unwrap().powered = true;
+    let away = at + V(0., 150., 0.);
+    for _ in 0..360 {
+        live.tick(&c, &scene, away, V::default(), false, 8).unwrap();
+        live.fire_turrets(&mut c, &scene, 0.008).unwrap();
+        if !c.turret_beams.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(c.elf_modifier, 0.);
+    assert_eq!(c.range.power(0).0.rate, base - 1.);
+    live.host.turrets.get_mut(&id).unwrap().powered = false;
+    live.fire_turrets(&mut c, &scene, 0.008).unwrap();
+    assert!((c.range.power(0).0.rate - base).abs() < 1e-6);
 }
 #[test]
 #[ignore = "requires local installer"]

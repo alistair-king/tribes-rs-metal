@@ -6,9 +6,11 @@ use std::collections::BTreeMap;
 pub(super) const SENTRY: &str = "SentryTurretBarrel";
 pub(super) const PLASMA: &str = "PlasmaBarrelLarge";
 pub(super) const MISSILE: &str = "MissileBarrelLarge";
+pub(super) const ELF: &str = "ELFBarrelLarge";
 pub(super) const AA: &str = "AABarrelLarge";
 #[derive(Debug)]
 pub(crate) struct Barrel {
+    pub elf: Option<super::elf::Rules>,
     pub graph: Graph,
     pub fire: BTreeMap<usize, Binding>,
     pub bolt: Bolt,
@@ -41,7 +43,7 @@ impl Barrel {
         let class = data.symbol("projectileType")?;
         if !matches!(
             class,
-            "LinearFlareProjectile" | "TracerProjectile" | "SeekerProjectile"
+            "LinearFlareProjectile" | "TracerProjectile" | "SeekerProjectile" | "ELFProjectile"
         ) {
             return Err(format!("unsupported direct turret projectile {class}"));
         }
@@ -51,6 +53,19 @@ impl Barrel {
         }
         if fire.is_empty() {
             return Err(format!("missing {image} fire callback"));
+        }
+        if class == "ELFProjectile" {
+            let elf = super::elf::Rules::read(&projectile, &graph, sounds)?;
+            return Ok(Self {
+                graph,
+                fire,
+                slot,
+                elf: Some(elf),
+                bolt: Default::default(),
+                flight: None,
+                explosion: None,
+                seek: None,
+            });
         }
         // The base game declares AAActivateReady and AAReady without defining
         // them. Allow absent optional callbacks, but never ignore script bodies.
@@ -116,6 +131,7 @@ impl Barrel {
             projectile.positive("dryVelocity")?
         };
         Ok(Self {
+            elf: None,
             explosion,
             flight,
             graph,

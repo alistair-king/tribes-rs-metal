@@ -295,18 +295,91 @@ pub(super) fn models(
 
 #[derive(Clone)]
 struct Gun {
+    beam: Option<Beam>,
     energy: f32,
     cursor: crate::image_state::Cursor,
     candidate: Option<u32>,
     lock: f32,
 }
 
+#[derive(Clone)]
+struct Beam {
+    id: u32,
+    team: u8,
+    projector: crate::settings::elf::Projector,
+    target: Option<u32>,
+    modifier: f32,
+    delete_last: bool,
+}
+impl Mount {
+    pub(super) fn reset_beam(&mut self) {
+        if self.gun.as_ref().is_some_and(|g| g.beam.is_some()) {
+            self.gun = None;
+        }
+    }
+}
+use crate::settings::elf::{Contact as BeamEvent, Power, Rules as BeamRules};
+impl Beam {
+    fn contact(
+        &mut self,
+        c: &mut crate::combat::Combat,
+        rules: &BeamRules,
+        who: u32,
+        center: V,
+        event: BeamEvent,
+    ) -> Result<(), String> {
+        let peer = (who != PLAYER).then(|| (who - BODY) as usize);
+        let team = c.range.team(peer);
+        let mut local = Power::new(
+            c.settings.tuning.armour.capacity,
+            c.recharge.rate + self.modifier,
+        );
+        local.level = c.energy;
+        let (power, pos, dead) = if let Some(i) = peer {
+            c.range.power(i)
+        } else {
+            (&mut local, center, c.status.health <= 0.)
+        };
+        let result = self
+            .projector
+            .contact(rules, power, pos, dead, team, event)?;
+        if peer.is_none() {
+            self.modifier = local.rate - c.recharge.rate;
+        }
+        if result.shield {
+            if let Some(i) = peer {
+                c.range.shield_flash(i)
+            } else {
+                c.shield_flash = 1.;
+            }
+        }
+        if let Some(mut hit) = result.hit {
+            hit.slot = crate::settings::shield::TURRET_ELF;
+            hit.owner = Some(crate::combat::Hit::turret_owner(self.team));
+            c.turret_elf_hit(self.id, peer, hit);
+        }
+        Ok(())
+    }
+    fn release(
+        &mut self,
+        c: &mut crate::combat::Combat,
+        rules: &BeamRules,
+        center: V,
+    ) -> Result<(), String> {
+        if let Some(old) = self.target.take() {
+            self.contact(c, rules, old, center, BeamEvent::Release)?;
+        }
+        Ok(())
+    }
+}
 pub(super) fn fire_turrets(
     h: &mut Host,
     c: &mut crate::combat::Combat,
     world: &crate::collision::World,
     dt: f32,
 ) -> Result<(), String> {
+    c.turret_beams.clear();
+    c.elf_modifier = 0.;
     let player = (!h.dead).then_some((h.center, c.player_size() * 0.5));
     for (&id, t) in &mut h.turrets {
         let Some(spec) = c
@@ -319,6 +392,7 @@ pub(super) fn fire_turrets(
             continue;
         };
         let gun = t.gun.get_or_insert_with(|| Gun {
+            beam: None,
             energy: t.capacity,
             candidate: None,
             lock: 0.,
@@ -341,6 +415,9 @@ pub(super) fn fire_turrets(
                     return false;
                 };
                 let delta = center - t.muzzle;
+                if spec.elf.as_ref().is_some_and(|r| delta.length() > r.range) {
+                    return false;
+                }
                 if let Some(seek) = &spec.seek {
                     let heat = c
                         .tracking
@@ -377,6 +454,12 @@ pub(super) fn fire_turrets(
         let ammo = spec.fire.values().all(|fire| fire.available(0, gun.energy));
         spec.graph
             .advance_scripted(&mut gun.cursor, dt, ammo, t.powered, down, |slot| {
+                if let Some(rules) = spec.elf.as_ref().filter(|r| r.end.slot == slot) {
+                    if let Some(mut beam) = gun.beam.take() {
+                        beam.release(c, rules, h.center)?;
+                        beam.projector.end(rules, beam.delete_last)?;
+                    }
+                }
                 if let Some(fire) = spec.fire.get(&slot).filter(|_| t.powered) {
                     let mut context = crate::fire::FireContext::default();
                     if spec.flight.is_some() {
@@ -403,7 +486,18 @@ pub(super) fn fire_turrets(
                         &mut context,
                     )? {
                         gun.energy = shot.energy;
-                        if spec.flight.is_some() {
+                        if let Some(rules) = &spec.elf {
+                            let mut projector = crate::settings::elf::Projector::default();
+                            projector.start_turret(rules, t.team as u8);
+                            gun.beam = Some(Beam {
+                                id,
+                                team: t.team as u8,
+                                projector,
+                                target: None,
+                                modifier: 0.,
+                                delete_last: fire.delete_last(),
+                            });
+                        } else if spec.flight.is_some() {
                             c.turret_missile(id, t.team as u8, shot, context.guidance, &spec);
                         } else {
                             c.turret_bolt(id, t.team as u8, shot.origin, shot.direction, &spec);
@@ -412,8 +506,36 @@ pub(super) fn fire_turrets(
                 }
                 Ok((t.powered, down))
             })?;
+        if let (Some(beam), Some(rules)) = (&mut gun.beam, &spec.elf) {
+            let target = t.target.filter(|_| down);
+            if target != beam.target {
+                beam.release(c, rules, h.center)?;
+            }
+            if let Some(who) = target {
+                let event = if beam.target.is_none() {
+                    BeamEvent::Acquire
+                } else {
+                    BeamEvent::Elapsed((dt * 1000.).round() as u32)
+                };
+                beam.target = target;
+                beam.contact(c, rules, who, h.center, event)?;
+                if beam.projector.active {
+                    let V(x, y, z) = if who == PLAYER {
+                        c.elf_modifier += beam.modifier;
+                        h.center
+                    } else {
+                        h.actors[(who - BODY) as usize].state.center
+                    };
+                    let V(a, b, d) = t.muzzle;
+                    c.turret_beams.push((
+                        [x, y, z, 1., a, b, d, 3.],
+                        [beam.projector.sound(), beam.projector.hit_sound()],
+                    ));
+                }
+            }
+        }
         let voice = std::mem::take(&mut gun.cursor.pending_sound);
-        if voice != 0 {
+        if voice != 0 && !c.settings.sounds[voice as usize - 1].looping {
             c.turret_sound(id, voice, t.muzzle);
         }
     }
