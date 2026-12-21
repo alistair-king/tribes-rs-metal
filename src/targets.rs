@@ -1057,6 +1057,15 @@ impl Range {
         self.targets[i].bought = Some(weapon);
         self.targets[i].fire_flash = None;
     }
+    pub(crate) fn repair_power(&self, i: usize) -> Option<f32> {
+        let t = self.targets.get(i)?;
+        (t.pack == Some(crate::settings::Pack::Repair) && t.death.is_none())
+            .then_some(t.power.level)
+    }
+    pub(crate) fn drain_repair(&mut self, i: usize, cost: f32) {
+        let power = &mut self.targets[i].power;
+        power.level = (power.level - cost).max(0.);
+    }
     pub fn energy_fraction(&self, i: usize) -> f32 {
         self.targets[i].power.fraction()
     }

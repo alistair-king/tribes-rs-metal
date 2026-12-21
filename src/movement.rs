@@ -1730,6 +1730,7 @@ impl Simulation {
                         &mut self.loose,
                     )?;
                     live.purchases(&mut self.combat)?;
+                    live.repairs(&mut self.combat, &self.world)?;
                 }
                 Ok(notice)
             }) {

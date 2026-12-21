@@ -123,9 +123,19 @@ impl Combat {
         delta: V,
         mask: u32,
     ) -> Option<Contact> {
+        self.ray_cast_from(world, origin, delta, mask, None)
+    }
+    pub(crate) fn ray_cast_from(
+        &self,
+        world: &World,
+        origin: V,
+        delta: V,
+        mask: u32,
+        source: Option<usize>,
+    ) -> Option<Contact> {
         let hit = self
             .range
-            .sweep_masked(world, origin, delta, None, None, mask);
+            .sweep_masked(world, origin, delta, source, None, mask);
         self.sensor_sweep(origin, delta, hit, mask, None)
     }
     pub(super) fn mounted_sweep(

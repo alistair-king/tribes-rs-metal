@@ -16,6 +16,8 @@ pub(super) struct Scene {
     pub drops: BTreeMap<u32, (V, &'static str)>,
     pub blocked: Vec<(V, V)>,
     pub mines: BTreeMap<u32, V>,
+    retire_repair: Option<Arc<Program>>,
+    pub repair_ranges: BTreeMap<u32, f32>,
     pub objects: BTreeMap<u32, u32>,
     pub targets: BTreeMap<u32, u32>,
     pub engaging: std::collections::BTreeSet<u32>,
@@ -74,10 +76,19 @@ impl Scene {
     pub fn task(&mut self, name: &str) -> Result<u32, String> {
         self.insert("AITask", name)
     }
+    pub fn on_remove(&self, task: u32) -> Option<Arc<Program>> {
+        if self.table(task) == TECH {
+            self.retire_repair.clone()
+        } else {
+            None
+        }
+    }
     pub fn table(&self, id: u32) -> u32 {
         match self.labels.get(&id).map(String::as_str) {
             Some(n) if n.eq_ignore_ascii_case("AIOTouchObject") => TOUCH,
             Some(n) if n.eq_ignore_ascii_case("AITouchObject") => TASK,
+            Some(n) if n.eq_ignore_ascii_case("AIORepairObject") => REPAIR,
+            Some(n) if n.eq_ignore_ascii_case("AIRepairObject") => TECH,
             Some(n) if n.eq_ignore_ascii_case("AIODefendLocation") => DEFEND,
             Some(n) if n.eq_ignore_ascii_case("AIDefendLocation") => GUARD,
             _ => id,
@@ -222,6 +233,11 @@ pub(super) fn prepare(
     f: &mut Fields,
     teams: &[&str],
 ) -> Result<(), String> {
+    h.ai.retire_repair = Some(Arc::new(inventory::link(
+        defs,
+        "AIRepairObject::retire",
+        &[],
+    )?));
     h.ai.name(ROOT, "MissionGroup");
     let mut authored = false;
     for team in 1..=2 {
@@ -306,10 +322,15 @@ const TOUCH: u32 = 9000;
 const TASK: u32 = 9001;
 const DEFEND: u32 = 9010;
 const GUARD: u32 = 9011;
+const REPAIR: u32 = 9020;
+const TECH: u32 = 9021;
 pub(super) struct Selection {
     assume: Program,
     monitor: Program,
     defend: Program,
+    repair_assume: Program,
+    repair_weight: Program,
+    repair_monitor: Program,
     tasks: Vec<Task>,
     touch_weight: Program,
     guard_weight: Program,
@@ -336,11 +357,16 @@ impl Selection {
                     ("", TASK, "AITouchObject"),
                     ("", DEFEND, "AIODefendLocation"),
                     ("", GUARD, "AIDefendLocation"),
+                    ("", REPAIR, "AIORepairObject"),
+                    ("", TECH, "AIRepairObject"),
                 ],
             )
         };
         Ok(Self {
             assume: link("AITouchObject::assume")?,
+            repair_assume: link("AIRepairObject::assume")?,
+            repair_weight: link("AIRepairObject::weight")?,
+            repair_monitor: link("AIRepairObject::monitor")?,
             defend: link("AIDefendLocation::assume")?,
             tasks: [
                 "AIEngageTask",
@@ -519,6 +545,21 @@ impl Selection {
         Ok(())
     }
     #[cfg(test)]
+    pub fn focus_repair(&self, h: &mut Host, f: &mut Fields, target: u32) {
+        let q = h.ai.queues[1];
+        let goals =
+            h.ai.queue(q)
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    h.ai.table(id) == REPAIR && f.get(id, "targetObjectId") == Some(&Object(target))
+                })
+                .collect::<Vec<_>>();
+        assert_eq!(goals.len(), 1);
+        self.clear(h, f, PEER).unwrap();
+        h.ai.sets.insert(q, goals);
+    }
+    #[cfg(test)]
     pub fn check_retaliation(&self, h: &mut Host, f: &mut Fields, task: u32, id: u32) {
         let t = self
             .tasks
@@ -578,6 +619,11 @@ impl Selection {
         let task = &self.tasks[index];
         if h.ai.active.get(&id) != Some(&index) {
             self.retire(h, f, id)?;
+            if let Some(handle) = objective {
+                if let Some(callback) = h.ai.on_remove(handle) {
+                    callback.run(h, f, &[Object(handle), Object(id)])?;
+                }
+            }
             task.assume.run(h, f, &args)?;
             h.ai.active.insert(id, index);
         }
@@ -585,7 +631,9 @@ impl Selection {
         Ok(true)
     }
     fn monitor(&self, h: &mut Host, f: &mut Fields, task: u32, id: u32) -> Result<(), String> {
-        let (weight, monitor) = if h.ai.table(task) == GUARD {
+        let (weight, monitor) = if h.ai.table(task) == TECH {
+            (&self.repair_weight, &self.repair_monitor)
+        } else if h.ai.table(task) == GUARD {
             (&self.guard_weight, &self.guard)
         } else {
             (&self.touch_weight, &self.monitor)
@@ -642,6 +690,9 @@ impl Selection {
                                 .get(id, "targetObjectId")
                                 .cloned()
                                 .unwrap_or_else(|| h.ai.field(id, "targetObjectId"));
+                            if h.ai.table(id) == REPAIR {
+                                return matches!(target, Object(t) if h.repair_points.contains_key(&t));
+                            }
                             h.ai.table(id) == DEFEND
                                 && matches!(target,Object(t) if h.blocks.get(&t)==Some(&DATA)||h.generators.contains_key(&t))
                         })
@@ -660,7 +711,9 @@ impl Selection {
             self.choose.run(h, f, &[Object(id), Object(queue)])?;
             if let Some(Object(task)) = f.get(id, "objectiveTask").cloned() {
                 if f.get(task, "buyInvTime").is_none() {
-                    let assume = if h.ai.table(task) == GUARD {
+                    let assume = if h.ai.table(task) == TECH {
+                        &self.repair_assume
+                    } else if h.ai.table(task) == GUARD {
                         &self.defend
                     } else {
                         &self.assume

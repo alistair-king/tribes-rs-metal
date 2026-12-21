@@ -665,12 +665,17 @@ impl Live {
     pub(crate) fn repair_asset(
         &mut self,
         id: u32,
+        source: Option<usize>,
         local: bool,
         soiled: bool,
         done: Option<Val>,
     ) -> Result<(), String> {
         if local {
-            self.fields.put(id, "repairedBy", Object(CLIENT));
+            self.fields.put(
+                id,
+                "repairedBy",
+                Object(source.map_or(CLIENT, |i| PEER + i as u32)),
+            );
         }
         if soiled {
             self.fields.put(id, "soiledByEnemyRepair", Num(1.));
@@ -898,6 +903,38 @@ impl Live {
             peer.suit = None;
         }
     }
+    pub(crate) fn repairs(
+        &mut self,
+        c: &mut Combat,
+        world: &crate::collision::World,
+    ) -> Result<(), String> {
+        for i in 0..self.host.actors.len() {
+            let id = PEER + i as u32;
+            let peer = &self.host.actors[i];
+            let eye = peer.state.center + V(0., 0., peer.state.half.2 * 0.75);
+            let mut session = std::mem::take(&mut self.host.actors[i].repair);
+            let Some(&range) = self.host.ai.repair_ranges.get(&id) else {
+                continue;
+            };
+            let Some(at) = self
+                .host
+                .ai
+                .objects
+                .get(&id)
+                .and_then(|t| self.host.repair_points.get(t))
+            else {
+                continue;
+            };
+            let delta = *at - eye;
+            let distance = delta.length();
+            if distance > range || distance <= 0. || c.range.repair_power(i).is_none() {
+                continue;
+            }
+            session.service(self, c, world, i, eye, delta * (1. / distance))?;
+            self.host.actors[i].repair = session;
+        }
+        Ok(())
+    }
     pub(crate) fn purchases(&mut self, c: &mut Combat) -> Result<(), String> {
         for (i, peer) in self.host.actors.iter_mut().enumerate() {
             if c.range.objectives() {
@@ -949,9 +986,32 @@ impl Live {
                 .put(CLIENT, "spawnTime", Num(self.host.timers.now_ms() as f32));
         }
         self.host.dead = c.status.health <= 0.;
+        for t in &c.fixtures {
+            self.host.damage_fraction.insert(t.id, t.damage_fraction());
+            let [x, y, z] = t.position;
+            self.host.repair_points.insert(
+                t.id,
+                if t.station().is_some() {
+                    V(x, y, z)
+                } else {
+                    t.center
+                },
+            );
+        }
         let mut disabled = Vec::new();
         let mut destroyed = Vec::new();
         for (&id, (bit, state)) in &mut self.host.generator_states {
+            if let Some(g) = &c.settings.generator {
+                self.host
+                    .damage_fraction
+                    .insert(id, c.generators.damage_level(*bit) / g.maximum);
+            }
+            let center = world
+                .generators
+                .iter()
+                .find(|g| g.0 == *bit)
+                .map_or(self.host.generators[&id], |g| g.1);
+            self.host.repair_points.insert(id, center);
             let next = c.generators.condition(*bit);
             if *state != next && next == crate::settings::static_damage::Condition::Disabled {
                 self.fields.put(
@@ -3027,4 +3087,108 @@ fn check_engagement(mut live: Live, settings: &crate::settings::Settings) {
     assert_eq!(choose(&mut live, &mut c, V::default()).0, Weapon::Disc);
     assert_eq!(choose(&mut live, &mut c, fast), (Weapon::Chain, Some(left)));
     assert_eq!(c.range.power(0).0.rate, rate);
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn ctf_repair_walk() {
+    let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+    let t = inv.terrain("katabatic").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+    inv.append_generators(&mut mesh, &t, &settings).unwrap();
+    inv.append_stations(&mut mesh, &t, &settings).unwrap();
+    let mut blocked = crate::collision::World::new(&t, &mesh, &settings.ground);
+    let mut world = crate::collision::World::new(&t, &mesh, &settings.ground);
+    let config = settings.station.as_ref().unwrap();
+    let mut stations = crate::station::Stations::new(&t, &mesh, Some(config));
+    let mut c = Combat::new(Default::default(), settings.clone());
+    let mut live = t.ctf.unwrap();
+    live.assign_generator_teams(&mut c);
+    live.install_turrets(&mut c);
+    live.install_stations(&mut c, &mut world, &t.stations);
+    live.install_fixture_collision(&mut world);
+    let id = live.host.ai.find("Team2GeneratorLarge1").unwrap();
+    let bit = live.host.generator_states[&id].0;
+    let pos = live.host.generators[&id];
+    let pad = live.host.ai.find("Team2StationInventory4").unwrap();
+    let [x, y, z] = live.host.models[&pad].position;
+    assert!(c.range.place_on_team(
+        &world,
+        &settings.damage,
+        V(x + 4., y, z + 5.),
+        V(0., 0., -1.),
+        0,
+        2
+    ));
+    for _ in 0..4 {
+        c.range.cycle_practice(true);
+    }
+    for _ in 0..100 {
+        c.generators
+            .hit(&settings, bit, pos, crate::combat::Weapon::Disc, 0.1);
+        if c.generators.condition(bit) != crate::settings::static_damage::Condition::Enabled {
+            break;
+        }
+    }
+    assert_eq!(
+        c.generators.condition(bit),
+        crate::settings::static_damage::Condition::Disabled
+    );
+    stations.sync_power(&c).unwrap();
+    live.update_stations(&stations, &c);
+    live.tick(&c, &world, V::default(), V::default(), false, 8)
+        .unwrap();
+    // Observe the disable callback before the finishing hit.
+    c.generators
+        .hit(&settings, bit, pos, crate::combat::Weapon::Disc, 100.);
+    assert_eq!(c.generators.destroyed, bit);
+    blocked.destroyed = bit;
+    // Isolate one authored objective from the higher priority flag defence.
+    live.scripts
+        .actors
+        .selection
+        .focus_repair(&mut live.host, &mut live.fields, id);
+    let start = c.generators.damage_level(bit);
+    let mut covered = None;
+    for step in 0..7500 {
+        world.destroyed = c.generators.destroyed;
+        live.tick(&c, &world, V::default(), V::default(), false, 8)
+            .unwrap();
+        live.purchases(&mut c).unwrap();
+        if covered.is_none() && live.host.ai.objects.get(&PEER) == Some(&id) {
+            let actor = live.host.actors[0].state;
+            assert!((actor.center - V(x, y, z)).length() > 10.);
+            assert_eq!(
+                inventory::pack(&live.fields, BODY),
+                Some(crate::settings::Pack::Repair)
+            );
+            let mid = (actor.center + live.host.repair_points[&id]) * 0.5;
+            let d = actor.center - mid;
+            let side = V(-d.1, d.0, 0.) * 4.;
+            let up = V(0., 0., 5.);
+            blocked.insert(mid - side - up, mid + side - up, mid + up);
+            covered = Some(step + 80);
+        }
+        if covered.is_some_and(|end| step < end) {
+            live.repairs(&mut c, &blocked).unwrap();
+            assert_eq!(c.generators.damage_level(bit), start);
+        } else {
+            live.repairs(&mut c, &world).unwrap();
+        }
+        if live.fields.get(PEER, "genRepairs") == Some(&Num(1.))
+            && !live.host.ai.repair_ranges.contains_key(&PEER)
+        {
+            break;
+        }
+        let goal = live.steer(0, &world, &settings.damage);
+        c.range.follow_goals(|_| goal);
+        c.range.tick(&world, crate::movement::DT);
+    }
+    assert!(covered.is_some());
+    assert_eq!(c.generators.damage_level(bit), 0.);
+    assert_eq!(live.fields.get(PEER, "genRepairs"), Some(&Num(1.)));
+    assert_eq!(live.local_stat("genRepairs"), 0.);
+    assert!(!live.host.ai.repair_ranges.contains_key(&PEER));
+    assert_eq!(live.fields.get(PEER, "repairObject"), Some(&Num(-1.)));
 }

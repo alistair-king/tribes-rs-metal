@@ -75,6 +75,8 @@ struct Host {
     sensor_data: BTreeMap<u32, (u32, String)>,
     turrets: BTreeMap<u32, turret::Mount>,
     generators: BTreeMap<u32, V>,
+    repair_points: BTreeMap<u32, V>,
+    damage_fraction: BTreeMap<u32, f32>,
     generator_states: BTreeMap<u32, (u8, crate::settings::static_damage::Condition)>,
     search: Vec<u32>,
     groups: spawn::Groups,
@@ -194,6 +196,7 @@ impl Host {
                     |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
                 let id = self.alloc();
                 let data = self.alloc();
+                self.ai.name(id, object_name);
                 self.sensor_data.insert(id, (data, block.into()));
                 f.put(id, "team", Num(team as f32));
                 f.put(
@@ -446,7 +449,16 @@ impl Native for Host {
                 ("setbackpackhuditem" | "setweaponshudammo" | "setinventoryhudamount", [_, _])
                 | ("setammohudcount", [_]) => return Ok(Empty),
                 ("setweaponshuditem", [_, _, _]) => return Ok(Empty),
+                ("settargetobject", [Object(asset), range, Text(action)])
+                    if action.eq_ignore_ascii_case("Repair")
+                        && self.repair_points.contains_key(asset) =>
+                {
+                    self.ai.objects.insert(id, *asset);
+                    self.ai.repair_ranges.insert(id, range.number()?);
+                    return Ok(Empty);
+                }
                 ("settargetobject", [Num(-1.)]) => {
+                    self.ai.repair_ranges.remove(&id);
                     self.ai.objects.remove(&id);
                     return Ok(Empty);
                 }
@@ -546,6 +558,7 @@ impl Native for Host {
                         .get(&target)
                         .copied()
                         .or_else(|| self.stations.get(&target).map(|s| s.trigger))
+                        .or_else(|| self.repair_points.get(&target).copied())
                         .ok_or("missing range object")?;
                     let actor = self.actors[(id - PEER) as usize].state;
                     let d = actor.center - at;
@@ -621,11 +634,15 @@ impl Native for Host {
                 }
                 ("addtask", [Text(task)])
                     if task.eq_ignore_ascii_case("AITouchObject")
-                        || task.eq_ignore_ascii_case("AIDefendLocation") =>
+                        || task.eq_ignore_ascii_case("AIDefendLocation")
+                        || task.eq_ignore_ascii_case("AIRepairObject") =>
                 {
                     return Ok(Object(self.ai.task(task)?))
                 }
                 ("removetask", [Object(task)]) if *task >= ai::FIRST => {
+                    if let Some(callback) = self.ai.on_remove(*task) {
+                        callback.run(self, fields, &[Object(*task), Object(id)])?;
+                    }
                     self.ai.idle.remove(&id);
                     self.ai.goals.remove(&id);
                     fields.take_object(*task);
@@ -701,6 +718,7 @@ impl Native for Host {
             | "bump"
             | "objective"
             | "aidefendlocation"
+            | "airepairobject"
             | "itemdataname"
             | "aitouchobject"
             | "armor"
@@ -1059,7 +1077,18 @@ impl Native for Host {
                     PEER + *i as u32 - 1
                 }))
             }
-            (Some(id), "ishidden", []) if self.generators.contains_key(&id) => return Ok(Num(0.)),
+            (Some(id), "ishidden" | "getdamagepercent", [])
+                if self.generators.contains_key(&id)
+                    || self.turrets.contains_key(&id)
+                    || self.sensor_data.contains_key(&id)
+                    || self.stations.contains_key(&id) =>
+            {
+                return Ok(Num(if name == "ishidden" {
+                    0.
+                } else {
+                    self.damage_fraction.get(&id).copied().unwrap_or_default()
+                }))
+            }
             (Some(id), "getdamagestate", []) if self.generators.contains_key(&id) => {
                 return Ok(self
                     .generator_states
@@ -1577,6 +1606,14 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             "scripts/aiobjectives.cs",
             vec![
                 "AIChooseObjective",
+                "AIORepairObject::weight",
+                "AIORepairObject::assignClient",
+                "AIORepairObject::unassignClient",
+                "AIRepairObject::initFromObjective",
+                "AIRepairObject::weight",
+                "AIRepairObject::assume",
+                "AIRepairObject::monitor",
+                "AIRepairObject::retire",
                 "AIODefendLocation::weight",
                 "AIODefendLocation::assignClient",
                 "AIODefendLocation::unassignClient",

@@ -2,6 +2,7 @@
 use super::*;
 #[derive(Clone)]
 pub(super) struct Peer {
+    pub repair: crate::movement::repair::Session,
     pub purchased: bool,
     pub switched: bool,
     pub spawned: bool,
@@ -195,6 +196,7 @@ impl Rules {
         for (i, actor) in roster().enumerate().skip(h.actors.len()) {
             let id = PEER + i as u32;
             h.actors.push(Peer {
+                repair: Default::default(),
                 purchased: false,
                 switched: false,
                 spawned: false,
@@ -312,6 +314,7 @@ pub(super) fn check_selection(
     for i in 0..4 {
         let team = 1 + i % 2;
         h.actors.push(Peer {
+            repair: Default::default(),
             purchased: false,
             switched: false,
             spawned: false,

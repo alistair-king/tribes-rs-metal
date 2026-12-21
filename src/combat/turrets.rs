@@ -108,6 +108,9 @@ impl Fixture {
         self.disabled |= old != self.state.condition && self.state.condition == Condition::Disabled;
         Ok(())
     }
+    pub fn damage_fraction(&self) -> f32 {
+        self.state.damage / self.base.hull.destroyed
+    }
     pub fn repair(&mut self, amount: f32) -> Option<f32> {
         if self.state.damage <= 0. {
             return None;
@@ -115,7 +118,7 @@ impl Fixture {
         self.change(Change::Repair(amount), 0)
             .map_err(|e| eprintln!("Fixture repair failed {e}"))
             .ok()?;
-        Some(1. - self.state.damage / self.base.hull.destroyed)
+        Some(1. - self.damage_fraction())
     }
 }
 impl Combat {

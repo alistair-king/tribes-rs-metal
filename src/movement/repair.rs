@@ -130,7 +130,7 @@ impl Scripts {
 }
 
 #[derive(Default, Clone)]
-pub(super) struct Session {
+pub(crate) struct Session {
     fields: Fields,
     image: Image,
     cursor: Cursor,
@@ -153,6 +153,7 @@ struct Image {
     serial: u32,
 }
 struct Host<'a> {
+    source: Option<usize>,
     config: &'a Repair,
     combat: &'a Combat,
     world: &'a World,
@@ -182,6 +183,11 @@ fn kind(id: u32) -> u32 {
     }
 }
 impl Host<'_> {
+    fn energy(&self) -> f32 {
+        self.source
+            .and_then(|i| self.combat.range.repair_power(i))
+            .unwrap_or(self.combat.energy)
+    }
     fn damage(&self, id: u32) -> Option<f32> {
         let c = self.combat;
         match id {
@@ -189,7 +195,10 @@ impl Host<'_> {
                 .fixtures
                 .get((id - FIXTURE) as usize)
                 .map(|t| t.state.damage),
-            PLAYER => Some((c.settings.tuning.armour.health - c.status.health).max(0.)),
+            PLAYER => match self.source {
+                Some(i) => c.range.damage_level(&c.settings.damage, i),
+                None => Some((c.settings.tuning.armour.health - c.status.health).max(0.)),
+            },
             GENERATOR..=GENERATOR_END => Some(c.generators.damage_level(generator(id))),
             SENSOR..=SENSOR_END => {
                 let (k, i) = sensor(id);
@@ -206,7 +215,10 @@ impl Host<'_> {
     }
     fn cast(&mut self, start: V, end: V, mask: u32) -> Val {
         self.image.mask |= mask;
-        let Some(h) = self.combat.ray_cast(self.world, start, end - start, mask) else {
+        let Some(h) = self
+            .combat
+            .ray_cast_from(self.world, start, end - start, mask, self.source)
+        else {
             return Val::Num(0.);
         };
         let id = if let Some(i) = h.fixture {
@@ -244,7 +256,7 @@ impl Native for Host<'_> {
             (Object(GUN), "repairfactorplayer") => Ok(Num(self.config.player)),
             (Object(GUN), "repairfactorobject") => Ok(Num(self.config.object)),
             (Object(BEAM), "beamrange") => Ok(Num(self.config.range)),
-            (Object(PLAYER), "team") => Ok(Num(self.combat.range.team(None) as f32)),
+            (Object(PLAYER), "team") => Ok(Num(self.combat.range.team(self.source) as f32)),
             (Object(id @ FIXTURE..=FIXTURE_END), "team") => Ok(Num(self.combat.fixtures
                 [(*id - FIXTURE) as usize]
                 .team as f32)),
@@ -256,7 +268,9 @@ impl Native for Host<'_> {
                     self.combat.range.team(Some((*id - PRACTICE) as usize)) as f32
                 ))
             }
-            (Object(SENSOR..=SENSOR_END), "team") => Ok(Num(self.combat.range.team(None) as f32)),
+            (Object(SENSOR..=SENSOR_END), "team") => {
+                Ok(Num(self.combat.range.team(self.source) as f32))
+            }
             (Object(PLAYER), "client") => Ok(Object(CLIENT)),
             (
                 Object(PLAYER),
@@ -301,7 +315,7 @@ impl Native for Host<'_> {
                     _ => false,
                 }) as f32))
             }
-            (Some(PLAYER), "getenergylevel", []) => return Ok(Num(self.combat.energy)),
+            (Some(PLAYER), "getenergylevel", []) => return Ok(Num(self.energy())),
             (Some(PLAYER), "ispilot", []) => return Ok(Num(0.)),
             (Some(PLAYER), "setarmthread", [Text(_)]) => {}
             (Some(PLAYER), "getmountedimage", [Num(0.)]) => {
@@ -434,7 +448,7 @@ impl Host<'_> {
         let cost = scripts.graph.advance_scripted(
             cursor,
             DT,
-            self.combat.energy >= self.config.minimum,
+            self.energy() >= self.config.minimum,
             self.image.loaded,
             fire,
             |slot| {
@@ -503,6 +517,98 @@ impl Host<'_> {
         Ok(())
     }
 }
+fn repair_asset(c: &mut Combat, world: &World, id: u32, amount: f32) -> Option<f32> {
+    match id {
+        FIXTURE..=FIXTURE_END => c.fixtures.get_mut((id - FIXTURE) as usize)?.repair(amount),
+        GENERATOR..=GENERATOR_END => {
+            let bit = generator(id);
+            let (_, center, _) = world.generators.iter().find(|g| g.0 == bit)?;
+            c.generators
+                .repair(c.settings.generator.as_ref()?, bit, *center, amount)
+        }
+        _ => None,
+    }
+}
+impl Session {
+    fn credit(
+        &self,
+        live: &mut crate::script::ctf::Live,
+        c: &Combat,
+        source: Option<usize>,
+        done: Option<(u32, Val)>,
+    ) -> Result<(), String> {
+        let id = done
+            .as_ref()
+            .map(|v| v.0)
+            .or_else(|| self.image.rate.map(|v| v.0));
+        if let Some(id) = id {
+            let object = match id {
+                FIXTURE..=FIXTURE_END => c.fixtures.get((id - FIXTURE) as usize).map(|t| t.id),
+                GENERATOR..=GENERATOR_END => live.generator_id(generator(id)),
+                _ => None,
+            };
+            if let Some(object) = object {
+                let soiled = self
+                    .fields
+                    .get(id, "soiledByEnemyRepair")
+                    .is_some_and(Val::truth);
+                live.repair_asset(
+                    object,
+                    source,
+                    self.fields.get(id, "repairedBy") == Some(&Val::Object(CLIENT)),
+                    soiled,
+                    done.map(|v| v.1),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    // Use the same pack trigger, image graph, script callbacks and contact check as local fire.
+    pub(crate) fn service(
+        &mut self,
+        live: &mut crate::script::ctf::Live,
+        c: &mut Combat,
+        world: &World,
+        i: usize,
+        eye: V,
+        aim: V,
+    ) -> Result<(), String> {
+        let config = c.settings.repair.as_ref().ok_or("missing repair image")?;
+        let mut host = Host {
+            source: Some(i),
+            config,
+            combat: c,
+            world,
+            eye,
+            aim,
+            image: &mut self.image,
+            contact: None,
+            done: None,
+            output: Default::default(),
+        };
+        if !host.image.mounted {
+            let pack = self
+                .pack
+                .get_or_insert_with(|| config.scripts.pack.start(false));
+            host.change(Change::Trigger(true), &mut self.fields, pack)?;
+            if !host.image.mounted {
+                return Ok(());
+            }
+            self.cursor = config.scripts.graph.start(false);
+        }
+        let cost = host.advance(&mut self.fields, &mut self.cursor, true)?;
+        let Host { done, contact, .. } = host;
+        self.credit(live, c, Some(i), done)?;
+        c.range.drain_repair(i, cost);
+        if let Some((id, rate)) = self.image.rate {
+            if self.image.beam == Some(id) && contact.is_some_and(|(hit, _)| hit == id) {
+                repair_asset(c, world, id, rate * DT / ENERGY_INTERVAL);
+            }
+        }
+        Ok(())
+    }
+}
 impl Simulation {
     pub fn toggle_repair(&mut self) {
         if self.worn_pack() == Some(crate::settings::Pack::Repair) {
@@ -542,6 +648,7 @@ impl Simulation {
             .pack
             .get_or_insert_with(|| config.scripts.pack.start(false));
         let mut host = Host {
+            source: None,
             config,
             combat: &self.combat,
             world: &self.world,
@@ -584,6 +691,7 @@ impl Simulation {
         };
         let mut next = tool.session.clone();
         let mut host = Host {
+            source: None,
             config,
             combat: &self.combat,
             world: &self.world,
@@ -609,35 +717,9 @@ impl Simulation {
             ..
         } = host;
         if let Some(live) = &mut self.ctf {
-            let id = done
-                .as_ref()
-                .map(|v| v.0)
-                .or_else(|| next.image.rate.map(|v| v.0));
-            if let Some(id) = id {
-                let object = match id {
-                    FIXTURE..=FIXTURE_END => self
-                        .combat
-                        .fixtures
-                        .get((id - FIXTURE) as usize)
-                        .map(|t| t.id),
-                    GENERATOR..=GENERATOR_END => live.generator_id(generator(id)),
-                    _ => None,
-                };
-                if let Some(object) = object {
-                    let soiled = next
-                        .fields
-                        .get(id, "soiledByEnemyRepair")
-                        .is_some_and(Val::truth);
-                    if let Err(e) = live.repair_asset(
-                        object,
-                        next.fields.get(id, "repairedBy") == Some(&Val::Object(CLIENT)),
-                        soiled,
-                        done.map(|v| v.1),
-                    ) {
-                        eprintln!("CTF repair failed {e}");
-                        self.combat.callback_error = true;
-                    }
-                }
+            if let Err(e) = next.credit(live, &self.combat, None, done) {
+                eprintln!("CTF repair failed {e}");
+                self.combat.callback_error = true;
             }
         }
         self.combat.publish_pack_output(output);
@@ -667,20 +749,10 @@ impl Simulation {
                 c.status.health = (c.status.health + amount).min(maximum);
                 (-1, Some(c.status.health / maximum))
             }
-            GENERATOR..=GENERATOR_END => {
-                let bit = generator(id);
-                let Some(g) = &c.settings.generator else {
-                    return;
-                };
-                let Some(&(_, center, _)) = self.world.generators.iter().find(|g| g.0 == bit)
-                else {
-                    return;
-                };
-                (
-                    1 + (id - GENERATOR) as i32,
-                    c.generators.repair(g, bit, center, amount),
-                )
-            }
+            GENERATOR..=GENERATOR_END => (
+                1 + (id - GENERATOR) as i32,
+                repair_asset(c, &self.world, id, amount),
+            ),
             SENSOR..=SENSOR_END => {
                 let (k, i) = sensor(id);
                 (
@@ -696,9 +768,7 @@ impl Simulation {
                 } else {
                     12
                 },
-                c.fixtures
-                    .get_mut((id - FIXTURE) as usize)
-                    .and_then(|t| t.repair(amount)),
+                repair_asset(c, &self.world, id, amount),
             ),
             PRACTICE..=PRACTICE_END => (
                 11,
