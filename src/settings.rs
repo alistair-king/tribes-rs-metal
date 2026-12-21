@@ -180,6 +180,7 @@ fn damage_profile(
         crash: optional_scale(kinds[CRASH])?,
         lava: optional_scale(kinds[LAVA])?,
         shrike: optional_scale(kinds[SHRIKE])?,
+        sentry: optional_scale(kinds[shield::SENTRY])?,
         explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
         scale,
     })
@@ -204,6 +205,7 @@ pub(crate) mod energy;
 mod favourites;
 pub(crate) mod ground;
 pub(crate) mod jet;
+pub(crate) mod sentry;
 pub(crate) mod shield;
 #[derive(Debug)]
 pub(crate) struct HandGrenade {
@@ -1064,10 +1066,12 @@ pub struct Settings {
     pub sounds: std::sync::Arc<Vec<StateSound>>,
     pub tracer: Tracer,
     pub shrike_tracer: Tracer,
+    pub sentry_flare: Tracer,
+    pub(crate) sentry: Option<std::sync::Arc<sentry::Sentry>>,
     pub(crate) shrike: Bolt,
     pub(crate) shrike_burst: Option<std::sync::Arc<Burst>>,
     pub bolt_tracer: Tracer,
-    tracer_textures: [String; 15],
+    tracer_textures: [String; 17],
     pub mortar_wave: [Wave; 2],
     pub(crate) wave_textures: [String; 2],
     pub(crate) debris: Option<std::sync::Arc<ShapeDebris>>,
@@ -2138,6 +2142,8 @@ impl Settings {
         ];
         let bullet = Data(defs, chain.symbol("projectile")?);
         let scout = Data(defs, Data(defs, "ScoutChaingunImage").symbol("projectile")?);
+        let sentry = Data(defs, Data(defs, sentry::IMAGE).symbol("projectile")?);
+        let sentry_id = sentry.number("directDamageType", 0., 65535.)?;
         let scout_id = scout.number("directDamageType", 0., 65535.)?;
         let types = [
             d.number("radiusDamageType", 0., 65535.)?,
@@ -2182,6 +2188,7 @@ impl Settings {
             mine_id,
             *satchel_id,
             scout_id,
+            sentry_id,
         ];
         let kinds = [
             types[0],
@@ -2198,6 +2205,7 @@ impl Settings {
             mine_id,
             *satchel_id,
             scout_id,
+            sentry_id,
             *ground_id,
             *crash_id,
             *lava_id,
@@ -2384,11 +2392,26 @@ impl Settings {
             },
             tracer: Tracer::read(&bullet)?,
             shrike_tracer: Tracer::read(&scout)?,
+            sentry_flare: {
+                let [r, g, b] = crate::interior::vector(sentry.text("flareColor")?)
+                    .map_err(|e| e.to_string())?;
+                Tracer {
+                    color: [r, g, b, 1.],
+                    width: sentry.positive("size")?,
+                    render_cross: sentry.number("numFlares", 1., 128.)? as u32,
+                    ..Default::default()
+                }
+            },
             shrike_burst: Some(std::sync::Arc::new(Burst::read(
                 &Data(defs, scout.text("explosion")?),
                 0,
                 gravity,
                 None,
+            )?)),
+            sentry: Some(std::sync::Arc::new(sentry::Sentry::read(
+                defs,
+                inv,
+                &mut sounds,
             )?)),
             shrike: Bolt {
                 inherit: scout.fraction("velInheritFactor")?,
@@ -2420,6 +2443,8 @@ impl Settings {
                 marker.text("textureName[1]")?.to_ascii_lowercase(),
                 scout.text("tracerTex[0]")?.to_ascii_lowercase(),
                 scout.text("tracerTex[1]")?.to_ascii_lowercase(),
+                sentry.text("flareBaseTexture")?.to_ascii_lowercase(),
+                sentry.text("flareModTexture")?.to_ascii_lowercase(),
             ],
             mortar_wave,
             wave_textures: [
@@ -2547,9 +2572,11 @@ pub(crate) fn baseline() -> Settings {
     Settings {
         trail: None,
         tracer: Default::default(),
+        sentry: None,
         shrike: Default::default(),
         shrike_burst: None,
         shrike_tracer: Default::default(),
+        sentry_flare: Default::default(),
         bolt_tracer: Default::default(),
         tracer_textures: Default::default(),
         mortar_wave: [Wave::default(); 2],

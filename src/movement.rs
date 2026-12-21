@@ -1605,6 +1605,7 @@ impl Simulation {
                 (DT * 1000.).round() as u32,
             )
             .and_then(|notice| {
+                live.fire_sentries(&mut self.combat, &self.world, DT)?;
                 if self.combat.range.objectives() {
                     live.pickups(
                         &self.combat,

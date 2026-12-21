@@ -33,6 +33,23 @@ pub(crate) struct Hit {
     pub momentum: V,
 }
 
+impl Hit {
+    // The offline roster reserves None for the local player and 0..LIMIT
+    // for peers. Unowned turrets must never award a kill to either.
+    pub(crate) fn turret_owner(team: u8) -> usize {
+        crate::targets::LIMIT + usize::from(team)
+    }
+    pub(crate) fn turret_team(self) -> Option<u8> {
+        if self.slot != crate::settings::shield::SENTRY {
+            return None;
+        }
+        self.owner?
+            .checked_sub(crate::targets::LIMIT)?
+            .try_into()
+            .ok()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Detection {
     pub detected: bool,
@@ -393,6 +410,7 @@ pub(crate) struct Combat {
     pub casings: crate::casing::Casings,
     pub tracers: [TracerSegment; 32],
     pub pilot_seat: Option<(usize, u32)>,
+    sentry_sounds: std::collections::BTreeMap<u32, (u32, V)>,
     bolts: Vec<vehicles::Bolt>,
     pub bolt_hits: [crate::trail::Smoke; 2],
     pub beam: rifle::Beam,
@@ -512,6 +530,7 @@ impl Combat {
             casings: Default::default(),
             tracers: Default::default(),
             pilot_seat: None,
+            sentry_sounds: Default::default(),
             bolts: Vec::new(),
             bolt_hits: Default::default(),
             smoke: Default::default(),
@@ -1756,11 +1775,11 @@ impl Combat {
             self.callback_error = true;
             eprintln!("Vehicle callback failed {e}");
         }
-        self.step_bolts(world, dt);
-        self.track_missiles(world, eye, aim, dt);
-        self.fire(world, dt, eye, *velocity, aim);
         let half = self.player_size() * 0.5;
         let center = eye + UP * (half.2 - self.eye_height());
+        self.step_bolts(world, dt, (center, half));
+        self.track_missiles(world, eye, aim, dt);
+        self.fire(world, dt, eye, *velocity, aim);
         self.return_fire(dt, world, center, eye, velocity.length());
         self.range.finish_tracking(dt, self.time_ms as f32 * 0.001);
         for effect in &mut self.status.effects[32..] {
@@ -2373,6 +2392,7 @@ mod tests {
                     crate::settings::shield::CRASH => p.crash.unwrap_or(1.),
                     crate::settings::shield::LAVA => p.lava.unwrap_or(1.),
                     crate::settings::shield::SHRIKE => p.shrike.unwrap_or(1.),
+                    crate::settings::shield::SENTRY => p.sentry.unwrap_or(1.),
                     _ => p.scale[source],
                 };
                 // A lethal satchel hit removes the previous case's shield pack.

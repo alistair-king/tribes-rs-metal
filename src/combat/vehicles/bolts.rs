@@ -1,10 +1,15 @@
-//! World simulation for the paired ScoutFlyer guns.
+//! Linear projectiles from mounted weapons.
 use super::{rotated, Combat, V};
 use crate::combat::{Hit, TracerSegment, Water, World};
 use crate::settings::{shield::SHRIKE, Bolt as Spec};
 
+enum Source {
+    Vehicle(usize),
+    Sentry(u8),
+}
 pub(in crate::combat) struct Bolt {
-    source: usize,
+    source: Source,
+    pub(super) spec: Spec,
     pub(super) impact: bool,
     pub(super) position: V,
     direction: V,
@@ -28,13 +33,29 @@ fn travel(water: Water, p: V, dir: V, inherited: V, dt: f32, spec: Spec) -> V {
     delta
 }
 impl Combat {
+    pub(crate) fn sentry_sound(&mut self, id: u32, voice: u32, at: V) {
+        self.sentry_sounds.insert(id, (voice, at));
+    }
+    pub(crate) fn sentry_bolt(&mut self, team: u8, position: V, direction: V, spec: Spec) {
+        self.bolts.push(Bolt {
+            source: Source::Sentry(team),
+            spec,
+            impact: false,
+            position,
+            direction,
+            inherited: V::default(),
+            life: spec.life,
+            segment: Default::default(),
+        });
+    }
     pub(crate) fn bolt_audio(&self, eye: V, right: V) -> (u32, [f32; 2]) {
-        let voice = self.settings.shrike.flight;
+        let mut voice = self.settings.shrike.flight;
         let mut mix = [0.; 2];
         for b in self.bolts.iter().filter(|b| b.life > 0.) {
             let d = b.position - eye;
-            let gain = self.settings.sounds[voice as usize - 1].gain(d.length());
+            let gain = self.settings.sounds[b.spec.flight as usize - 1].gain(d.length());
             if gain > mix[0] {
+                voice = b.spec.flight;
                 mix = [gain, crate::combat::stereo_pan(d, right)];
             }
         }
@@ -44,7 +65,7 @@ impl Combat {
     pub(crate) fn bolt_segment(&self, i: usize) -> [f32; 8] {
         self.bolts.get(i).map_or([0.; 8], |b| b.segment.0)
     }
-    pub(in crate::combat) fn step_bolts(&mut self, world: &World, dt: f32) {
+    pub(in crate::combat) fn step_bolts(&mut self, world: &World, dt: f32, player: (V, V)) {
         let spec = self.settings.shrike;
         for smoke in &mut self.bolt_hits {
             smoke.age(dt);
@@ -54,7 +75,8 @@ impl Combat {
             for shot in body.shots.drain(..) {
                 let world_vector = |[x, y, z]: [f32; 3]| rotated(body.rotation, V(x, y, z));
                 bolts.push(Bolt {
-                    source,
+                    source: Source::Vehicle(source),
+                    spec,
                     impact: false,
                     position: body.origin + world_vector(shot.offset),
                     direction: world_vector(shot.direction),
@@ -69,13 +91,32 @@ impl Combat {
                 b.segment.fade(dt);
                 return b.segment.0[3] > 0.;
             }
+            let spec = b.spec;
             let from = b.position;
             let elapsed = dt.min(b.life);
             let delta = travel(self.water, from, b.direction, b.inherited, elapsed, spec);
-            if let Some(hit) = self.mounted_sweep(world, from, delta, b.source) {
+            let (hit, slot) = match b.source {
+                Source::Vehicle(source) => (self.mounted_sweep(world, from, delta, source), SHRIKE),
+                Source::Sentry(_) => (
+                    self.sweep(
+                        world,
+                        from,
+                        delta,
+                        None,
+                        (self.status.health > 0.).then_some(player),
+                    ),
+                    crate::settings::shield::SENTRY,
+                ),
+            };
+            if let Some(hit) = hit {
                 b.position = hit.point;
                 b.impact = true;
-                if let Some(fx) = &self.settings.shrike_burst {
+                if let Some(fx) = self
+                    .settings
+                    .shrike_burst
+                    .as_ref()
+                    .filter(|_| slot == SHRIKE)
+                {
                     self.bolt_hits[self.water.submerged(hit.point) as usize]
                         .burst(fx, hit.point, hit.normal);
                 }
@@ -89,8 +130,11 @@ impl Combat {
                     world,
                     &hit,
                     Hit {
-                        slot: SHRIKE,
-                        owner: None,
+                        slot,
+                        owner: match b.source {
+                            Source::Sentry(team) => Some(Hit::turret_owner(team)),
+                            Source::Vehicle(_) => None,
+                        },
                         point: b.position,
                         amount: spec.damage,
                         momentum: b.direction * speed + b.inherited,
@@ -102,7 +146,7 @@ impl Combat {
             }
             b.segment
                 .advance(from, b.position, self.settings.shrike_tracer.length);
-            b.segment.0[7] = 6.;
+            b.segment.0[7] = if slot == SHRIKE { 6. } else { 7. };
             true
         });
         self.bolts = bolts;

@@ -544,6 +544,18 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     float span=length(path);
     float front=dot(head,f.forward.xyz), back=dot(tail,f.forward.xyz);
     TracerVertex hidden={float4(0,0,-1,1),float2(0),float3(0),float4(0),0u};
+    if (style==7u) {
+        if (front<=0.15) return hidden;
+        float4 clip=projectWorld(head,f);
+        float2 offset=p;
+        if (endOn) {
+            float angle=6.2831853*float(id/6-1)/float(t.renderCross)+f.options.x;
+            float2 axis=float2(cos(angle),sin(angle));
+            offset=axis*(p.y+1.0)+float2(-axis.y,axis.x)*(p.x*0.5);
+        }
+        clip.xy+=offset*t.width/float2(f.eyeAspect.w,1);
+        return {clip,0.5+p*0.5,tip.xyz,float4(t.color.rgb,tip.w),15u+uint(endOn)};
+    }
     if (span<0.00001 || max(front,back)<=0.15) return hidden;
     float alignment=abs(dot(path/span,head/max(length(head),0.001)));
     if (endOn && style==5u) {
@@ -585,6 +597,10 @@ fragment float4 tracerFragment(TracerVertex v [[stage_in]], constant Frame &f [[
     // A single tracer can span both passes when the bullet enters water.
     if (inWater(v.world,f)!=(wet!=0)) discard_fragment();
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+    if (v.layer>=15u) {
+        float4 flare=images.sample(s,v.uv,v.layer);
+        return float4(v.tint.rgb*(flare.rgb*flare.a)*v.tint.a,0);
+    }
     if (v.layer==12u) {
         float4 flare=images.sample(s,v.uv,12u);
         return float4(v.tint.rgb*flare.r*flare.a,0);

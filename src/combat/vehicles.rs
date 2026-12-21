@@ -234,9 +234,12 @@ impl Combat {
                 }
             }
         };
+        for (_, (voice, at)) in std::mem::take(&mut self.sentry_sounds) {
+            play(voice, at);
+        }
         for b in &mut self.bolts {
             if std::mem::take(&mut b.impact) {
-                play(self.settings.shrike.impact, b.position);
+                play(b.spec.impact, b.position);
             }
         }
         for body in &mut self.tracking.vehicles {
@@ -821,7 +824,7 @@ mod tests {
                 round.offset = [0.; 3];
                 round.direction = [dx, dy, dz];
                 c.tracking.vehicles[0].shots.push(round);
-                c.step_bolts(&world, 0.032);
+                c.step_bolts(&world, 0.032, Default::default());
                 let expected =
                     settings.shrike.damage * settings.damage.profiles[0].shrike.unwrap_or(1.);
                 assert!(
@@ -834,7 +837,7 @@ mod tests {
                     settings.shrike.impact
                 );
                 assert_eq!(c.vehicle_audio(ground, V(1., 0., 0.)).0, [0; 4]);
-                c.step_bolts(&world, 0.04);
+                c.step_bolts(&world, 0.04, Default::default());
                 assert!(c.bolts.is_empty());
                 let vehicle = &settings.vehicles[model];
                 let impact = |speed| {

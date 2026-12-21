@@ -117,7 +117,7 @@ typedef struct {
     const float *casingVertices;
     size_t casingVertexCount;
     const unsigned char *casingPixels;
-    Tracer tracer[7];
+    Tracer tracer[8];
     const unsigned char *tracerPixels;
     Wave wavesByMedium[3];
     float startEye[3], startYaw;
@@ -206,7 +206,7 @@ typedef struct {
     float spinDuration[2], grenadeLife;
     size_t weaponStarts[13];
     float repairParams[8];
-    Tracer tracer[7];
+    Tracer tracer[8];
     id<MTLBuffer> debrisMesh;
     id<MTLTexture> debrisTiles;
     size_t debrisVertexCount, debrisPieces;
@@ -332,7 +332,7 @@ typedef struct {
     casingTiles=[self textureArray:mesh->casingPixels layers:1 edge:256];
     if (!casingMesh || !casingTiles) return NO;
     memcpy(tracer,mesh->tracer,sizeof(tracer));
-    tracerTiles=[self textureArray:mesh->tracerPixels layers:15 edge:256];
+    tracerTiles=[self textureArray:mesh->tracerPixels layers:17 edge:256];
     if (!tracerTiles) return NO;
     memcpy(sensorModel,mesh->sensorModel,sizeof(sensorModel));
     memcpy(repairPack,mesh->repairPack,sizeof(repairPack));
@@ -1463,7 +1463,17 @@ typedef struct {
         [enc setVertexBytes:&tracer length:sizeof(tracer) atIndex:3];
         [enc setFragmentBytes:&wet length:sizeof(wet) atIndex:2];
         [enc setFragmentTexture:tracerTiles atIndex:0];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:12 instanceCount:segmentCount];
+        // The sentry uses one core billboard plus numFlares radial sprites.
+        unsigned first=0;
+        while (first<segmentCount) {
+            BOOL flare=segments[first][7]==7;
+            unsigned end=first+1;
+            while (end<segmentCount && (segments[end][7]==7)==flare) ++end;
+            unsigned vertices=flare ? 6*(1+tracer[7].renderCross) : 12;
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices
+                  instanceCount:end-first baseInstance:first];
+            first=end;
+        }
     }
     for (int pass=0;pass<2;pass++) {
         if (pass) {

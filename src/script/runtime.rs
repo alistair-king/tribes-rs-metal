@@ -363,6 +363,9 @@ impl Program {
         ) {
             chain.push("projectiledata".into());
         }
+        if native == "turretimagedata" {
+            chain.push("shapebaseimagedata".into());
+        }
         if native == "turretdata" {
             chain.push("staticshapedata".into());
         }

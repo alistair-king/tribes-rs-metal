@@ -4,6 +4,7 @@ use crate::{script::Value, Shape};
 
 #[derive(Clone)]
 pub(super) struct Mount {
+    gun: Option<Gun>,
     block: String,
     pub barrel: String,
     base: Shape,
@@ -46,6 +47,7 @@ impl Mount {
     pub fn read(block: &str, body: &[&str]) -> Result<Self, String> {
         let vector = |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
         Ok(Self {
+            gun: None,
             activate_ms: 0,
             delay_ms: 0,
             think_ms: 0,
@@ -283,6 +285,88 @@ pub(super) fn models(
         out.push(model);
     }
     Ok(out)
+}
+
+#[derive(Clone)]
+struct Gun {
+    energy: f32,
+    cursor: crate::image_state::Cursor,
+}
+
+pub(super) fn fire_sentries(
+    h: &mut Host,
+    c: &mut crate::combat::Combat,
+    world: &crate::collision::World,
+    dt: f32,
+) -> Result<(), String> {
+    let Some(spec) = c.settings.sentry.clone() else {
+        return Ok(());
+    };
+
+    let player = (!h.dead).then_some((h.center, c.player_size() * 0.5));
+    for (&id, t) in &mut h.turrets {
+        if !spec.graph.name.eq_ignore_ascii_case(&t.barrel) {
+            continue;
+        }
+        let gun = t.gun.get_or_insert_with(|| Gun {
+            energy: spec.capacity,
+            cursor: spec.graph.start(false),
+        });
+        if t.powered {
+            gun.energy = (gun.energy + dt * spec.recharge / crate::movement::ENERGY_INTERVAL)
+                .min(spec.capacity);
+        }
+        let down = t.powered
+            && t.extension == t.activate_ms
+            && t.target.is_some_and(|who| {
+                // Fire only when the animated muzzle line reaches the selected body.
+                let center = if who == PLAYER {
+                    h.center
+                } else if let Some(p) = who.checked_sub(BODY).and_then(|i| h.actors.get(i as usize))
+                {
+                    p.state.center
+                } else {
+                    return false;
+                };
+                let ray = t.forward * (center - t.muzzle).length();
+                c.sweep(world, t.muzzle, ray, None, player)
+                    .is_some_and(|hit| {
+                        if who == PLAYER {
+                            hit.player
+                        } else {
+                            hit.target == Some((who - BODY) as usize)
+                        }
+                    })
+            });
+        let events = spec.graph.advance(
+            &mut gun.cursor,
+            dt,
+            spec.fire.available(0, gun.energy),
+            down,
+            false,
+        );
+        let voice = std::mem::take(&mut gun.cursor.pending_sound);
+        if voice != 0 {
+            c.sentry_sound(id, voice, t.muzzle);
+        }
+        if events & crate::combat::FIRE == 0 {
+            continue;
+        }
+        if let Some(shot) = spec.fire.invoke(crate::fire::Input {
+            origin: t.muzzle,
+            aim: t.forward,
+            ammo: 0,
+            seed: id,
+            time_ms: h.timers.now_ms() as u32,
+            previous: false,
+            cloaked: false,
+            energy: gun.energy,
+        })? {
+            gun.energy = shot.energy;
+            c.sentry_bolt(t.team as u8, shot.origin, shot.direction, spec.bolt);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn power(h: &mut Host, stations: &crate::station::Stations) {

@@ -296,7 +296,9 @@ impl Rules {
                     return Err("invalid hit".into());
                 }
                 let generator = hit.slot == super::shield::EXPLOSION;
-                let source_team = if generator {
+                let source_team = if let Some(team) = hit.turret_team() {
+                    f32::from(team)
+                } else if generator {
                     0.
                 } else if hit.owner.is_some() {
                     2.
@@ -308,7 +310,11 @@ impl Rules {
                 fields.put(
                     SOURCE,
                     "client",
-                    if generator { Empty } else { Object(CLIENT) },
+                    if generator || hit.turret_team().is_some() {
+                        Empty
+                    } else {
+                        Object(CLIENT)
+                    },
                 );
                 fields.put(SOURCE, "team", Num(source_team));
                 fields.put(CLIENT, "team", Num(source_team));

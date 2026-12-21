@@ -119,19 +119,29 @@ impl Native for Frame<'_> {
             }
             (Some(TARGET), "ismounted", []) => return Ok(Num(0.)),
             (Some(TARGET), "getownerclient", []) => return Ok(Object(CLIENT)),
-            (Some(OTHER), "getownerclient", []) if self.hit.slot == EXPLOSION => {
+            (Some(OTHER), "getownerclient", [])
+                if self.hit.slot == EXPLOSION || self.hit.turret_team().is_some() =>
+            {
                 return Ok(Num(0.))
             }
             (Some(OTHER), "getownerclient", []) => return Ok(Object(OTHER_CLIENT)),
             (Some(OTHER), "getclassname", []) => {
                 return Ok(Text(
-                    if self.hit.slot == EXPLOSION {
+                    if self.hit.turret_team().is_some() {
+                        "Turret"
+                    } else if self.hit.slot == EXPLOSION {
                         "StaticShape"
                     } else {
                         "Player"
                     }
                     .into(),
                 ))
+            }
+            (Some(OTHER), "gettarget", []) if self.hit.turret_team().is_some() => {
+                return Ok(Num(OTHER as f32))
+            }
+            (None, "gettargetsensorgroup", [Num(id)]) if *id == OTHER as f32 => {
+                return Ok(Num(self.teams[1] as f32))
             }
             (Some(OTHER), "gettarget", []) => return Ok(Num(-1.)),
             (Some(CLIENT), "getsensorgroup", []) => return Ok(Num(self.teams[0].into())),
@@ -216,6 +226,7 @@ impl<'a> Frame<'a> {
             crate::settings::shield::CRASH => profile.crash,
             LAVA => profile.lava,
             crate::settings::shield::SHRIKE => profile.shrike,
+            crate::settings::shield::SENTRY => profile.sentry,
             EXPLOSION => Some(profile.explosion),
             slot => Some(profile.scale[slot]),
         };
@@ -248,7 +259,14 @@ impl<'a> Frame<'a> {
                 Empty
             },
         );
-        self.teams = [range.team(target), range.team(self.hit.owner)];
+        self.teams = [
+            range.team(target),
+            self.hit
+                .turret_team()
+                .unwrap_or_else(|| range.team(self.hit.owner)),
+        ];
+        fields.put(OTHER, "team", Num(self.teams[1] as f32));
+        fields.put(OTHER, "owner", Empty);
         fields.put(CLIENT, "team", Num(self.teams[0].into()));
         fields.put(OTHER_CLIENT, "team", Num(self.teams[1].into()));
         let h = self.hit;
@@ -438,7 +456,7 @@ mod tests {
             damage.armour = Scripts::load(
                 &defs,
                 [
-                    0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., id, 15., 16.,
+                    0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., id, 16., 17.,
                 ],
             )
             .unwrap();

@@ -180,6 +180,8 @@ impl Inventory {
                     || name == "textures/special/smoke/bigsmoke.png"
                     || name == "textures/special/smoke/smoke_001.png"
                     || name == "textures/special/shockwave4.png"
+                    || name == "textures/flarebase.png"
+                    || name == "textures/flaremod.png"
                     || name == "textures/special/flarespark.png"
                     || name == "textures/special/redflare.png"
                     || name == "textures/special/redbump2.png"

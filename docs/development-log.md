@@ -2092,3 +2092,13 @@ Sample the original Turn and Elevate channels over Activate and attach Deploy at
 Target the current centre from the deployed elevation pivot. Read thetaMin and thetaMax from TurretData and degPerSecTheta and degPerSecPhi from the mounted image. Tests check local-to-world travel at both stops and arbitrary angles, short-path turns through zero, speed caps, muzzle displacement and alignment across the eleven missions. Sentry uses its base Mount0 for the node-only image. The measured sentry forward vector deviates from ideal by about 0.0045 in length. Lead, active fire, damage attribution and visual desktop comparison remain open.
 
 Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+## CTF sentry fire
+
+Link TurretImageData to ShapeBaseImageData in the interpreter. Visit the original sentry file with server globals so damage types resolve in gameplay and in the script override harness. SentryTurretBarrel now advances its original graph while powered targets are tracked. The native trigger requires the animated muzzle line to reach the selected target. The supplied onFire creates the projectile and spends energy. Use the same energy interval as existing equipment. The new damage slot is part of shield, armour and static damage tables. Uncontrolled turret sources use a team handle outside the practice roster to avoid awarding a kill to the player.
+
+Use dry and wet velocities with swept collision and the original flight, shot and impact sounds. Render flarebase and flaremod with the authored size, colour and count. Sprite arrangement and spin are approximations. The live test holds an isolated target at a fixed position with synthetic motion input. A low target is detected but outside the firing arc. Raising it produces two damaging impacts, audible flight and a shot interval within one 8 ms step of the 530 ms graph cycle. Offscreen Metal terrain and rain checks passed. They compile the shared shader but do not compare sentry pixels with stock.
+
+The original DefaultGame::onClientDamaged sets lastDamageTurret only for deployed turret types. Fixed mission sentries and large bases must not force the AI return-fire task. Remaining gaps include hit reporting to the game mode, lead, impact particles, firing for other barrel types and destructible turret bodies.
+
+Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed. The Dangerous Crossing release viewer started on the desktop without diagnostics. This was a startup check only.

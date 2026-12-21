@@ -482,6 +482,14 @@ impl Live {
         }
         Ok(())
     }
+    pub(crate) fn fire_sentries(
+        &mut self,
+        c: &mut Combat,
+        world: &crate::collision::World,
+        dt: f32,
+    ) -> Result<(), String> {
+        turret::fire_sentries(&mut self.host, c, world, dt)
+    }
     pub(crate) fn update_power(&mut self, stations: &crate::station::Stations) {
         turret::power(&mut self.host, stations);
     }
@@ -1730,6 +1738,49 @@ fn ctf_defend() {
                     .unwrap();
                 assert_eq!(motion.host.turrets[&id].target, expected);
             }
+            let mut victim = Combat::new(Default::default(), settings.clone());
+            // Katabatic mounts this sentry upside down. It detects the low
+            // target, but thetaMin prevents the muzzle reaching that far down.
+            let mut low = motion.clone();
+            for _ in 0..120 {
+                low.tick(&victim, &scene, at, V(3., 0., 0.), false, 8)
+                    .unwrap();
+                low.fire_sentries(&mut victim, &scene, 0.008).unwrap();
+            }
+            assert_eq!(low.host.turrets[&id].target, Some(PLAYER));
+            assert_eq!(victim.vehicle_audio(at, V(1., 0., 0.)).0, [0; 4]);
+            let at = at + V(0., 0., 4.);
+            let start = victim.status.health;
+            let eye = at + V(0., 0., victim.eye_height());
+            let mut flight = false;
+            let mut hits = 0;
+
+            let mut fired = Vec::new();
+            for tick in 0..160 {
+                let speed = V(3., 0., 0.);
+                motion.tick(&victim, &scene, at, speed, false, 8).unwrap();
+                motion.fire_sentries(&mut victim, &scene, 0.008).unwrap();
+                victim.tick(0.008, &scene, eye, &mut V::default(), V(0., 1., 0.));
+                let (voices, _) = victim.vehicle_audio(eye, V(1., 0., 0.));
+                for voice in voices.into_iter().filter(|v| *v != 0) {
+                    let path = &victim.settings.sounds[voice as usize - 1].path;
+                    if path.ends_with("sentry_fire.wav") {
+                        fired.push(tick);
+                    }
+                    if path.ends_with("sentry_impact.wav") {
+                        hits += 1;
+                    }
+                }
+                if victim.bolt_segment(0)[3] > 0. {
+                    assert_eq!(victim.bolt_segment(0)[7], 7.);
+                    flight |= victim.bolt_audio(eye, V(1., 0., 0.)).1[0] > 0.;
+                }
+            }
+            assert_eq!(fired.len(), 2, "{fired:?} {hits}");
+            assert!(flight);
+            assert_eq!(hits, 2);
+            assert!((66..=67).contains(&(fired[1] - fired[0])));
+            assert!(victim.status.health < start && !victim.callback_error);
             let mut patrol = guard.clone();
             let mut squad = Combat::new(Default::default(), settings.clone());
             for i in 0..2 {

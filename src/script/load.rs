@@ -237,6 +237,7 @@ impl Definitions {
                     | "scripts/dmgame.cs"
                     | "scripts/weapturretcode.cs"
                     | "scripts/turret.cs"
+                    | "scripts/turrets/sentryturret.cs"
                     | "scripts/commandermap.cs"
                     | "scripts/servercommandermap.cs"
                     | "scripts/camera.cs"
@@ -446,6 +447,12 @@ impl Definitions {
                 }
                 defs.selected_callbacks(&text, names)?;
             }
+        }
+        // Native mission turrets also need the image and projectile definitions
+        // resolved against the server damage type globals.
+        let sentry = "scripts/turrets/sentryturret.cs";
+        if files.contains_key(sentry) && !defs.order.iter().any(|f| f == sentry) {
+            defs.visit(sentry, files)?;
         }
         Ok(defs)
     }
