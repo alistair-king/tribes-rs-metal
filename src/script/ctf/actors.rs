@@ -365,7 +365,7 @@ pub(super) fn check_selection(
             f.global_value(&format!("$TeamFlag[{}]", 2 - i))
         );
     }
-    selection.roles(&mut h, &mut f, true)?;
+    selection.roles(&mut h, &mut f, crate::targets::Objectives::Defence)?;
     for _ in 0..4 {
         selection.update(&mut h, &mut f, 500)?;
     }
@@ -379,7 +379,48 @@ pub(super) fn check_selection(
         });
         assert!(assigned, "no defenders {map} {team}");
     }
-    selection.roles(&mut h, &mut f, false)?;
+    // The direct CTF match spawns light armour. Beggars Run requires LIGHT for team one flag defence.
+    for actor in &mut h.actors {
+        actor.state.armour = 0;
+    }
+    selection.roles(&mut h, &mut f, crate::targets::Objectives::Match)?;
+    for _ in 0..4 {
+        selection.update(&mut h, &mut f, 500)?;
+    }
+    // Selection order differs by mission. Each team should send a runner
+    // and keep a defender, including location-only defence objectives.
+    for team in 1..=2 {
+        let enemy = f.global_value(&format!("$TeamFlag[{}]", 3 - team)).unwrap();
+        let tasks = h
+            .actors
+            .iter()
+            .enumerate()
+            .filter(|(_, actor)| actor.state.team == team)
+            .filter_map(|(i, _)| {
+                let Object(task) = f.get(PEER + i as u32, "objectiveTask")? else {
+                    return None;
+                };
+                Some(*task)
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            tasks
+                .iter()
+                .any(|&t| f.get(t, "mode") == Some(&Text("FlagGrab".into()))
+                    && f.get(t, "targetObject") == Some(enemy)),
+            "missing runner {map} team {team}"
+        );
+        assert!(
+            tasks.iter().any(|&t| h
+                .ai
+                .label(t)
+                .text()
+                .unwrap()
+                .eq_ignore_ascii_case("AIDefendLocation")),
+            "missing defender {map} team {team}"
+        );
+    }
+    selection.roles(&mut h, &mut f, crate::targets::Objectives::Flags)?;
     for i in 0..4 {
         selection.clear(&mut h, &mut f, PEER + i)?;
     }

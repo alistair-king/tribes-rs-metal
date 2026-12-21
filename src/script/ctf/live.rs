@@ -1218,7 +1218,7 @@ impl Live {
             }
         }
         let selection = &self.scripts.actors.selection;
-        selection.roles(h, f, c.range.defending())?;
+        selection.roles(h, f, c.range.objective_mode())?;
         selection.sight(h, world, ms, c.concealed());
         selection.prepare(h, f, c, ms)?;
         selection.update(h, f, ms)?;
@@ -1964,6 +1964,7 @@ fn ctf_live() {
     fresh.range.reset();
     spawn(&mut life, &mut fresh);
     assert_eq!(life.host.ai.defaults[&PEER], tasks);
+    fresh.range.cycle_practice(true);
     fresh.range.cycle_practice(true);
     fresh.range.cycle_practice(true);
     life.leave_objectives(&mut fresh);
@@ -2828,7 +2829,9 @@ fn ctf_defend() {
             selection.sight(h, &scene, 500, false);
             assert!(!h.ai.visible.contains(&(PEER, CLIENT)));
             assert!(h.ai.seen.contains_key(&(PEER, CLIENT)));
-            selection.roles(h, &mut guard.fields, false).unwrap();
+            selection
+                .roles(h, &mut guard.fields, crate::targets::Objectives::Flags)
+                .unwrap();
             assert!(h.ai.seen.is_empty());
         }
     }

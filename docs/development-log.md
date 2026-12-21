@@ -2266,3 +2266,11 @@ Run the supplied editor builder in memory on flags, generators, sensors, turrets
 Generated objectives originally treated an empty issuer as matching an uncontrolled client and received the human command priority. This diverted both defenders to the same generator. All 351 AIObjective records from the seven supplied maps with authored queues use -1 for issuedByClientId. Use that as the native default before constructor overrides. Installer tests verify issuer fields, asset membership, initial flag assignments, defence and captures on all eleven maps.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer tests, release build and diff checks passed.
+
+## CTF match role selection
+
+Direct CTF now offers supported flag, defence and repair objectives to AIChooseObjective. M cycles through still, walk, run, flag runs, defence, combined CTF and back to still. The roster and weights are unchanged. With two light bots per team the stock scripts chose a defender and a runner per team across all eleven maps. Beggars Run specifically requires light armour on the first team’s flag defence. Direct launch and respawn checks now allow multiple task polls.
+
+A separate 5000-step Dangerous Crossing probe with a stationary player showed that all three bots chose inventory stations but approached exterior walls and failed to reach them. This map has no supplied navigation graph. Next test local route planning from collision geometry on maps lacking NAV files. Retain the seven supplied graphs. The temporary probe can be recreated with target/probematch.py against this checkpoint.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer tests, release build and diff checks passed.

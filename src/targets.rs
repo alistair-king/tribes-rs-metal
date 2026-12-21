@@ -485,6 +485,13 @@ pub(crate) enum AimTarget {
     Hold,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Objectives {
+    #[default]
+    Flags,
+    Defence,
+    Match,
+}
 #[derive(Default)]
 pub(crate) struct Range {
     targets: Vec<Target>,
@@ -768,14 +775,18 @@ impl Range {
     pub fn cycle_motion(&mut self) {
         self.cycle_practice(false);
     }
-    pub(crate) fn start_runners(&mut self) {
-        self.mode = 3;
+    pub(crate) fn start_match(&mut self) {
+        self.mode = 5;
     }
     pub(crate) fn objectives(&self) -> bool {
         self.mode >= 3
     }
-    pub(crate) fn defending(&self) -> bool {
-        self.mode == 4
+    pub(crate) fn objective_mode(&self) -> Objectives {
+        match self.mode {
+            4 => Objectives::Defence,
+            5 => Objectives::Match,
+            _ => Objectives::Flags,
+        }
     }
     pub fn follow_goals(&mut self, mut goal: impl FnMut(usize) -> Option<(V, f32)>) {
         if self.mode < 3 {
@@ -786,7 +797,7 @@ impl Range {
         }
     }
     pub fn cycle_practice(&mut self, ctf: bool) {
-        self.mode = if self.mode >= 2 + 2 * u32::from(ctf) {
+        self.mode = if self.mode >= if ctf { 5 } else { 2 } {
             0
         } else {
             self.mode + 1
@@ -1304,7 +1315,9 @@ mod tests {
                 assert!((19.75..=20.).contains(&t.center.1));
             }
             range.cycle_practice(true);
-            assert!(range.defending());
+            assert_eq!(range.objective_mode(), Objectives::Defence);
+            range.cycle_practice(true);
+            assert_eq!(range.objective_mode(), Objectives::Match);
             range.cycle_practice(true);
             assert_eq!(range.mode, 0);
             assert!(range.targets[0].goal.is_none());

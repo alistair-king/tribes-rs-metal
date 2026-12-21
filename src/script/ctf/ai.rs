@@ -1,5 +1,6 @@
 //! AI objective groups from mission files and the optional stock editor builder.
 use super::*;
+use crate::targets::Objectives;
 
 pub(super) const POLL_MS: u32 = 500;
 pub(super) const LOOT: u32 = 100_000;
@@ -8,7 +9,7 @@ pub(super) const FIRST: u32 = 30000;
 #[derive(Clone, Default)]
 pub(super) struct Scene {
     pub enabled: bool,
-    pub defending: bool,
+    roles: Objectives,
     combat: bool,
     pub victims: BTreeMap<u32, (u32, u64)>,
     active: BTreeMap<u32, usize>,
@@ -578,12 +579,12 @@ impl Selection {
             }
         }
     }
-    pub fn roles(&self, h: &mut Host, f: &mut Fields, defend: bool) -> Result<(), String> {
-        if h.ai.defending != defend {
+    pub fn roles(&self, h: &mut Host, f: &mut Fields, roles: Objectives) -> Result<(), String> {
+        if h.ai.roles != roles {
             for id in PEER..PEER + h.actors.len() as u32 {
                 self.clear(h, f, id)?;
             }
-            h.ai.defending = defend;
+            h.ai.roles = roles;
             for queue in h.ai.queues {
                 if queue != 0 {
                     h.ai.call(queue, "delete", &[])?;
@@ -747,18 +748,25 @@ impl Selection {
                         .iter()
                         .copied()
                         .filter(|&id| {
-                            if !h.ai.defending {
-                                return h.ai.table(id) == TOUCH;
+                            let class = h.ai.table(id);
+                            if class == TOUCH {
+                                return h.ai.roles != Objectives::Defence;
+                            }
+                            if h.ai.roles == Objectives::Flags {
+                                return false;
                             }
                             let target = f
                                 .get(id, "targetObjectId")
                                 .cloned()
                                 .unwrap_or_else(|| h.ai.field(id, "targetObjectId"));
-                            if h.ai.table(id) == REPAIR {
-                                return matches!(target, Object(t) if h.repair_points.contains_key(&t));
+                            let Object(t) = target else { return false };
+                            match class {
+                                REPAIR => h.repair_points.contains_key(&t),
+                                DEFEND => {
+                                    h.blocks.get(&t) == Some(&DATA) || h.generators.contains_key(&t)
+                                }
+                                _ => false,
                             }
-                            h.ai.table(id) == DEFEND
-                                && matches!(target,Object(t) if h.blocks.get(&t)==Some(&DATA)||h.generators.contains_key(&t))
                         })
                         .collect();
                 let id = h.ai.insert("AIObjectiveQ", "")?;

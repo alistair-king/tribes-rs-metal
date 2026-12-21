@@ -974,7 +974,7 @@ impl Simulation {
             }
         }
         live.assign_generator_teams(&mut self.combat);
-        self.combat.range.start_runners();
+        self.combat.range.start_match();
         self.combat.range.armed = true;
         Ok(())
     }
@@ -2218,7 +2218,11 @@ mod tests {
             sim.start_ctf().unwrap();
             assert_eq!(sim.combat.range.live_boxes().count(), 3);
             assert!(sim.combat.range.armed && sim.combat.range.objectives());
-            for _ in 0..16 {
+            assert_eq!(
+                sim.combat.range.objective_mode(),
+                crate::targets::Objectives::Match
+            );
+            for _ in 0..160 {
                 sim.step(Input::default());
             }
             assert!(!sim.combat.callback_error);
