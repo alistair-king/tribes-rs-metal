@@ -909,6 +909,44 @@ impl Simulation {
         self.reset();
         true
     }
+    /// Start a fresh offline two-a-side practice session on mission team drops.
+    pub fn start_ctf(&mut self) -> Result<(), String> {
+        let (point, yaw) = self
+            .ctf
+            .as_mut()
+            .ok_or("This mission has no CTF session")?
+            .respawn(&self.combat)?;
+        self.spawn = point;
+        self.spawn_yaw = Some(yaw);
+        self.reset();
+        let live = self.ctf.as_mut().unwrap();
+        for team in [1, 2, 2] {
+            let mut placed = false;
+            for _ in 0..32 {
+                let feet = live.practice_spawn(&self.combat, team)?;
+                if (feet - self.pos).length() < 3. {
+                    continue;
+                }
+                if self.combat.range.place_on_team(
+                    &self.world,
+                    &self.combat.settings.damage,
+                    feet + UP * 4.,
+                    UP * (-1.),
+                    0,
+                    team,
+                ) {
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                return Err(format!("No clear CTF spawn for team {team}"));
+            }
+        }
+        self.combat.range.start_runners();
+        self.combat.range.armed = true;
+        Ok(())
+    }
     pub fn place_target(&mut self, yaw: f32, pitch: f32, armour: usize) -> bool {
         self.place_practice_actor(yaw, pitch, armour, false)
     }
@@ -1728,8 +1766,11 @@ impl Simulation {
             self.jetting = false;
             self.stations.clear();
             if already_dead && self.combat.advance_death((DT * 1000.).round() as u32) {
-                // Leave time to reposition after a lethal volley.
-                self.combat.range.armed = false;
+                // Pause the firing range after a lethal volley. CTF opponents
+                // keep playing through team respawns.
+                if !self.combat.range.objectives() {
+                    self.combat.range.armed = false;
+                }
                 let deployed = self.combat.deployed_network;
                 let sensors = std::mem::take(&mut self.combat.sensors);
                 let placed = std::mem::take(&mut self.stations.placed);
@@ -2018,6 +2059,18 @@ mod tests {
             assert!(sim.take_spawn_yaw().unwrap().is_finite());
             assert!(sim.combat.status.health > 0.);
             assert!((sim.pos - sim.spawn).length() < 2.);
+            sim.clear_targets();
+            sim.start_ctf().unwrap();
+            assert_eq!(sim.combat.range.live_boxes().count(), 3);
+            assert!(sim.combat.range.armed && sim.combat.range.objectives());
+            for _ in 0..16 {
+                sim.step(Input::default());
+            }
+            assert!(!sim.combat.callback_error);
+            sim.combat.status.health = 0.;
+            sim.combat.status.respawn = 0.;
+            sim.step(Input::default());
+            assert!(sim.combat.status.health > 0. && sim.combat.range.armed);
         }
     }
 

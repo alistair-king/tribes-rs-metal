@@ -121,6 +121,7 @@ typedef struct {
     const unsigned char *tracerPixels;
     Wave wavesByMedium[3];
     float startEye[3], startYaw;
+    unsigned startCTF;
     const CounterFont *font;
     const unsigned char *atlas;
     size_t atlasLen;
@@ -744,7 +745,7 @@ typedef struct {
     player = state;
     [overlay update:state skiing:(buttons & Jump)!=0];
     eye = (simd_float3){state.eye[0], state.eye[1], state.eye[2]};
-    if (buttons & (Place | Respawn)) {
+    if ((buttons & (Place | Respawn)) || (!playing && state.spawnLook[1])) {
         playing = YES;
         pitch = -0.12;
         overlay.hidden = NO;
@@ -1760,6 +1761,7 @@ int show_terrain(const Buildings *mesh, const float *heights, const unsigned cha
         [window makeKeyAndOrderFront:nil];
         [window makeFirstResponder:view];
         [NSApp activate];
+        if (mesh->startCTF) [view advancePlayer:0 action:0];
         [NSApp run];
     }
     return 0;

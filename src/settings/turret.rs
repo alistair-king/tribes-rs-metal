@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 
 pub(super) const SENTRY: &str = "SentryTurretBarrel";
 pub(super) const PLASMA: &str = "PlasmaBarrelLarge";
+pub(super) const MISSILE: &str = "MissileBarrelLarge";
 pub(super) const AA: &str = "AABarrelLarge";
 #[derive(Debug)]
 pub(crate) struct Barrel {
     pub graph: Graph,
     pub fire: BTreeMap<usize, Binding>,
     pub bolt: Bolt,
+    pub flight: Option<super::Flight>,
     pub explosion: Option<(crate::combat::radius::Projectile, super::Blast)>,
     pub slot: usize,
     pub seek: Option<Seek>,
@@ -21,6 +23,7 @@ pub(crate) struct Seek {
     pub seconds: f32,
     pub cosine: f32,
     pub radius: f32,
+    pub near: f32,
 }
 
 impl Barrel {
@@ -36,7 +39,10 @@ impl Barrel {
         let mut sound = |name: &str| StateSound::vehicle(inv, defs, name, sounds);
         let graph = Graph::sustained(&defs.survey, image, |name, _| sound(name))?;
         let class = data.symbol("projectileType")?;
-        if !matches!(class, "LinearFlareProjectile" | "TracerProjectile") {
+        if !matches!(
+            class,
+            "LinearFlareProjectile" | "TracerProjectile" | "SeekerProjectile"
+        ) {
             return Err(format!("unsupported direct turret projectile {class}"));
         }
         let mut fire = BTreeMap::new();
@@ -68,6 +74,15 @@ impl Barrel {
                 seconds: data.positive("seekTime")?,
                 cosine: data.positive("maxSeekAngle")?.to_radians().cos(),
                 radius: data.positive("seekRadius")?,
+                near: if defs
+                    .survey
+                    .optional_field(image, "minTargetingDistance")?
+                    .is_some()
+                {
+                    data.positive("minTargetingDistance")?
+                } else {
+                    0.
+                },
             })
         } else {
             None
@@ -91,8 +106,18 @@ impl Barrel {
             None
         };
         let radial = explosion.is_some();
+        let guided = class == "SeekerProjectile";
+        let flight = guided
+            .then(|| super::Flight::read(&projectile))
+            .transpose()?;
+        let speed = if guided {
+            projectile.positive("muzzleVelocity")?
+        } else {
+            projectile.positive("dryVelocity")?
+        };
         Ok(Self {
             explosion,
+            flight,
             graph,
             fire,
             slot,
@@ -107,14 +132,20 @@ impl Barrel {
                 impact: sound(
                     Data(defs, projectile.reference("explosion")?).reference("soundProfile")?,
                 )?,
-                dry: projectile.positive("dryVelocity")?,
-                wet: if radial && projectile.flag("explodeOnWaterImpact")? != 0 {
+                dry: speed,
+                wet: if guided {
+                    speed
+                } else if radial && projectile.flag("explodeOnWaterImpact")? != 0 {
                     projectile.number("wetVelocity", -1., -1.)? as f32
                 } else {
                     projectile.positive("wetVelocity")?
                 },
                 life: projectile.positive("lifetimeMS")? / 1000.,
-                damage: projectile.number("directDamage", 0., 1e6)? as f32,
+                damage: if guided {
+                    0.
+                } else {
+                    projectile.number("directDamage", 0., 1e6)? as f32
+                },
             },
         })
     }

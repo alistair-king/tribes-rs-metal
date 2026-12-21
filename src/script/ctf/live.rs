@@ -277,6 +277,9 @@ impl Live {
     pub fn panel(&self) -> Option<([u32; 4], &[u8])> {
         (!self.hud.state_empty()).then_some((self.hud.rect, &self.hud.pixels))
     }
+    pub(crate) fn practice_spawn(&mut self, c: &Combat, team: u8) -> Result<V, String> {
+        self.spawns.for_team(c, team).map(|s| s.0)
+    }
     pub fn respawn(&mut self, c: &Combat) -> Result<(V, f32), String> {
         let spawn = self.spawns.respawn(c)?;
         for flag in &mut self.flags {
@@ -815,6 +818,53 @@ fn check_aa(mut live: Live, settings: &crate::settings::Settings) {
     assert!((43..=44).contains(&(fired[1] - fired[0])));
     assert_eq!(impacts, 2);
     assert!(traced && victim.status.health < start && !victim.callback_error);
+}
+#[test]
+#[ignore = "requires local installer"]
+fn missile_turret() {
+    let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+    let t = inv.terrain("raindance").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+    let mut c = Combat::new(Default::default(), settings);
+    let mut grid = crate::station::Stations::new(&t, &mesh, c.settings.station.as_ref());
+    grid.sync_power(&c).unwrap();
+    let mut live = t.ctf.unwrap();
+    live.update_power(&grid);
+    let (&id, t) = live
+        .host
+        .turrets
+        .iter()
+        .find(|(_, t)| t.team == 2 && t.barrel.eq_ignore_ascii_case("MissileBarrelLarge"))
+        .unwrap();
+    assert!(t.powered);
+    let origin = t.muzzle;
+    for (&key, t) in &mut live.host.turrets {
+        t.powered &= key == id;
+    }
+    let scene = crate::collision::World::empty();
+    c.tracking.local_jets(1., 1.);
+    let mut launched = false;
+    for (range, ticks) in [(20., 220), (80., 430)] {
+        for _ in 0..ticks {
+            let at = origin + V(if launched { 2. } else { 0. }, range, 5.);
+            let eye = at + V(0., 0., c.eye_height());
+            live.tick(&c, &scene, at, V::default(), false, 8).unwrap();
+            live.fire_turrets(&mut c, &scene, 0.008).unwrap();
+            c.tick(0.008, &scene, eye, &mut V::default(), V(0., 1., 0.));
+            for lock in c.tracking.guidance.iter().flatten() {
+                assert!(range > 40.);
+                assert_eq!(*lock, crate::fire::Lock::Object(crate::fire::Target::Local));
+                launched = true;
+            }
+            if !c.turret_hits.is_empty() {
+                break;
+            }
+        }
+    }
+    assert!(launched);
+    assert_eq!(c.turret_hits.len(), 1);
+    assert!(!c.callback_error);
 }
 #[test]
 #[ignore = "requires local installer"]

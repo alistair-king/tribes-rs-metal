@@ -45,6 +45,7 @@ impl Hit {
             crate::settings::shield::SENTRY
                 | crate::settings::shield::AA
                 | crate::settings::shield::TURRET_PLASMA
+                | crate::settings::shield::TURRET_MISSILE
         ) {
             return None;
         }
@@ -673,7 +674,12 @@ impl Combat {
         let mut audio = SpatialAudio::default();
         if let Some(bank) = &self.settings.projectile_sounds {
             let mut nearest = [f32::INFINITY; Weapon::ALL.len()];
-            for shot in self.shots.iter().flatten() {
+            for (index, shot) in self.shots.iter().enumerate() {
+                let Some(shot) = shot else { continue };
+                // TurretMissile has no looping sound.
+                if self.tracking.turret[index].is_some() {
+                    continue;
+                }
                 let i = if shot.weapon == Weapon::Missile {
                     6
                 } else {
@@ -1370,6 +1376,7 @@ impl Combat {
         }
         let wet = self.water.submerged(shot.origin);
         self.tracers[slot] = TracerSegment::default();
+        self.tracking.turret[slot] = None;
         self.tracking.guidance[slot] = context.guidance;
         self.shots[slot] = Some(Shot {
             reflected: false,
@@ -1784,6 +1791,7 @@ impl Combat {
         }
         let half = self.player_size() * 0.5;
         let center = eye + UP * (half.2 - self.eye_height());
+        self.tracking.local_center = center;
         self.step_bolts(world, dt, eye, velocity);
         self.track_missiles(world, eye, aim, dt);
         self.fire(world, dt, eye, *velocity, aim);
@@ -1804,7 +1812,11 @@ impl Combat {
             if d.weapon.ballistic() {
                 d.velocity.2 -= self.settings.tuning.gravity * dt;
             }
-            let gun = self.settings.tuning.guns[d.weapon as usize];
+            let mut gun = self.settings.tuning.guns[d.weapon as usize];
+            let turret = self.tracking.turret[i];
+            if let Some(t) = turret {
+                gun.life = t.life;
+            }
             let mut remaining = if impact { 0. } else { dt.min(d.life) };
             // Bound work if a bolt gets trapped between overlapping faces.
             const MAX_REFLECTIONS_PER_STEP: usize = 8;
@@ -1951,7 +1963,8 @@ impl Combat {
             }
             if d.weapon == Weapon::Missile && !self.water.submerged(d.position) {
                 if let Some(r) = &self.settings.seeker {
-                    let powered = gun.life - d.life >= r.delay;
+                    let powered =
+                        gun.life - d.life >= turret.map_or(r.flight.delay, |t| t.flight.delay);
                     for (n, (cloud, t)) in
                         self.tracking.trails.iter_mut().zip(&r.trails).enumerate()
                     {
@@ -1979,10 +1992,25 @@ impl Combat {
             let V(a, b, c) = d.velocity;
             if !impact && d.life > 0. {
                 self.shots[i] = Some(d);
-                self.status.effects[i] = [x, y, z, d.life, a, b, c, d.weapon as u32 as f32];
+                // The mesh phase is selected by the shoulder missile release
+                // threshold. Normalize only the renderer's clock.
+                let display = if let Some(t) = turret {
+                    let player = self.settings.tuning.guns[Weapon::Missile as usize].life;
+                    let elapsed = t.life - d.life;
+                    let split = player - self.settings.seeker.as_ref().unwrap().flight.delay;
+                    if elapsed < t.flight.delay {
+                        player
+                    } else {
+                        split.min(d.life)
+                    }
+                } else {
+                    d.life
+                };
+                self.status.effects[i] = [x, y, z, display, a, b, c, d.weapon as u32 as f32];
                 continue;
             }
             self.shots[i] = None;
+            self.tracking.turret[i] = None;
             let lock = self.tracking.guidance[i].take();
             self.status.effects[i] = [0.; 8];
             if !impact && !gun.explode_on_expiry {
@@ -2031,6 +2059,17 @@ impl Combat {
                 0.,
                 d.weapon as u32 as f32,
             ];
+            if let Some(t) = turret {
+                self.turret_blast(
+                    world,
+                    eye,
+                    velocity,
+                    (t.id, t.team, crate::settings::shield::TURRET_MISSILE),
+                    d.position,
+                    cover_offset,
+                );
+                continue;
+            }
             let blast = match d.weapon {
                 Weapon::Blaster
                 | Weapon::Rifle
@@ -2402,6 +2441,7 @@ mod tests {
                     crate::settings::shield::SENTRY => p.sentry.unwrap_or(1.),
                     crate::settings::shield::AA => p.aa.unwrap_or(1.),
                     crate::settings::shield::TURRET_PLASMA => p.turret_plasma.unwrap_or(1.),
+                    crate::settings::shield::TURRET_MISSILE => p.turret_missile.unwrap_or(1.),
                     _ => p.scale[source],
                 };
                 // A lethal satchel hit removes the previous case's shield pack.

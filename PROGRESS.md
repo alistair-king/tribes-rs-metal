@@ -2,9 +2,12 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted targeting drives turret deployment. Barrel tracking uses the original DTS channels. Sentries now fire via the original image state graph. Sentry damage reaches DefaultGame::onClientDamaged. AA paired fire uses the supplied image graph. Plasma turrets now fire with scripted radius damage. Next is missile turret guidance. The latest build passed 220 portable and 125 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Paused for the requested Capture the Flag review. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Next after review is ELF turret fire, then turret collision, damage and repair. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
 
 ## Capture the Flag
+
+- Direct practice launch picks team drops, starts objective runners, and keeps combat enabled through CTF respawns. The roster size and light practice actors are review defaults.
+- MissileBarrelLarge uses scripted target selection and projectile configuration. Raindance coverage checks short-range exclusion and a guided hit on the local player.
 
 - PlasmaBarrelLarge fires on Beggars Run. The bolt explodes at water contact and dispatches onExplode for damage, cover checks and impulse.
 

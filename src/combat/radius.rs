@@ -531,11 +531,10 @@ impl Combat {
         world: &World,
         eye: V,
         velocity: &mut V,
-        (id, team): (u32, u8),
+        (id, team, slot): (u32, u8, usize),
         point: V,
         cover_offset: V,
     ) {
-        let slot = crate::settings::shield::TURRET_PLASMA;
         let Some((_, blast)) = self
             .settings
             .turret_images

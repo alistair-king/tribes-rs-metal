@@ -2128,3 +2128,13 @@ Resolve quoted and unquoted explosion and audio description references. PlasmaBa
 An isolated Beggars Run base test checks fire and explosion sounds, player damage, impulse and source ID. An additional water fixture verifies a surface hit and compares victims at 3 and 13 m against the script’s 10 m radius. The original damage table specifies a 2x static sensor scale. Render the supplied blue flare with its 30 sprites. The size estimate uses the projectile scale because this bolt lacks the sentry size field. Impact particles and original visual comparison remain open. Offscreen Metal terrain and rain checks passed.
 
 Formatting, strict Clippy, native syntax, 220 portable tests, 125 separate installer tests, release compilation and diff checks passed.
+
+## CTF review and missile turrets
+
+Run `cargo run --release -- ctf [map]` with the optional map omitted for Dangerous Crossing. The native window enters player mode with the original team spawn picker, one friendly runner and two opponents. This offline 2v2 roster is a review preset. Bot placement projects the chosen drop onto clear ground using the range placement checks. The script still controls objective selection, equipment and scoring. Preserve the combat toggle across objective respawns. The stationary range still pauses after a lethal volley. Tab changes view, F2 shows scores, Ctrl-F throws the flag, J toggles combat and M switches runners to defence.
+
+MissileBarrelLarge executes the supplied fire callback with getControllingClient and getTargetObject. The seeker binding accepts the selected local player or practice actor. TurretMissile uses its own flight, heat, fuse, lifetime and damage data with the shared seeker, flare, casing and explosion paths. No shoulder launcher flight loop plays for the turret. The isolated Raindance test keeps a hot player inside minimum range, then moves them to 80 m and shifts them sideways after acquisition. The test requires a local lock and damage notification. Original flight and particle timing still need visual comparison.
+
+Pause at user request for play review. After review, resume with sustained ELF turret fire and turret destruction and repair. Networking is unverified.
+
+Formatting, strict Clippy, native syntax, 220 portable tests, 126 separate installer tests, release compilation and diff checks passed. Reran the 11-map CTF scene test with the respawn combat assertion after the full installer run started. The release process reported the Dangerous Crossing roster and stayed active. Desktop visuals await user review.

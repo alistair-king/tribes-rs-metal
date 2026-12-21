@@ -1680,7 +1680,7 @@ impl Inventory {
         Ok((
             mesh,
             split,
-            settings.tuning.guns[crate::combat::Weapon::Missile as usize].life - rules.delay,
+            settings.tuning.guns[crate::combat::Weapon::Missile as usize].life - rules.flight.delay,
         ))
     }
     pub fn append_missile(

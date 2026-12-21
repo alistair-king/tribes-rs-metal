@@ -36,6 +36,7 @@ struct LanceFields {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Target {
+    Local,
     Armour(usize),
     Vehicle(usize),
 }
@@ -376,7 +377,7 @@ impl Binding {
             target_team: None,
             lock: context.lock,
             guidance: None,
-            missile: false,
+            missile: self.class.eq_ignore_ascii_case("SeekerProjectile"),
             sound: None,
             damage_factor: None,
             energy_percentage: None,
@@ -515,7 +516,8 @@ impl Native for Frame<'_> {
                 self.missile = true;
                 return Ok(Val::Empty);
             }
-            (Some(PLAYER), "getlockedtarget", []) => {
+            (Some(PLAYER), "getcontrollingclient", []) if self.missile => return Ok(Val::Num(0.)),
+            (Some(PLAYER), "getlockedtarget" | "gettargetobject", []) => {
                 return Ok(if matches!(self.lock, Some(Lock::Object(_))) {
                     Val::Object(TARGET)
                 } else {

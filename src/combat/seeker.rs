@@ -3,7 +3,7 @@
 use super::{Combat, Weapon, World, UP, V};
 use crate::{
     fire::{Lock, Target},
-    settings::{Seeker, TerrainAvoidance},
+    settings::{Flight, TerrainAvoidance},
     targets::LIMIT,
 };
 
@@ -18,11 +18,21 @@ pub(crate) struct Tracking {
     pub(super) vehicles: Vec<super::vehicles::Body>,
     heat: [f32; LIMIT],
     local_heat: f32,
+    pub(super) local_center: V,
+    pub(super) turret: [Option<Launch>; 32],
     candidate: Option<Lock>,
     time: f32,
     pub locked: Option<Lock>,
     pub beacon: Option<V>,
     pub guidance: [Option<Lock>; 32],
+}
+#[derive(Clone, Copy)]
+pub(super) struct Launch {
+    pub id: u32,
+    pub team: u8,
+    pub life: f32,
+    pub heat: f32,
+    pub flight: Flight,
 }
 impl Tracking {
     pub(crate) fn target_heat(&self, peer: Option<usize>) -> f32 {
@@ -129,6 +139,42 @@ impl Combat {
         }
         self.tracking.acquire(best, dt, r.time);
     }
+    pub(crate) fn turret_missile(
+        &mut self,
+        id: u32,
+        team: u8,
+        shot: crate::fire::Fired,
+        lock: Option<Lock>,
+        barrel: &crate::settings::turret::Barrel,
+    ) {
+        let Some(slot) = self.shots.iter().position(Option::is_none) else {
+            return;
+        };
+        let Some(r) = &self.settings.seeker else {
+            return;
+        };
+        let Some(flight) = barrel.flight else { return };
+        self.tracking.turret[slot] = Some(Launch {
+            id,
+            team,
+            life: barrel.bolt.life,
+            heat: barrel.seek.as_ref().map_or(0., |s| s.min_heat),
+            flight,
+        });
+        self.tracking.guidance[slot] = lock;
+        self.tracers[slot] = Default::default();
+        self.shots[slot] = Some(super::Shot {
+            owner: Some(super::Hit::turret_owner(team)),
+            weapon: Weapon::Missile,
+            life: barrel.bolt.life,
+            position: shot.origin,
+            velocity: shot.direction * barrel.bolt.dry,
+            reflected: false,
+        });
+        for (cloud, t) in self.tracking.trails.iter_mut().zip(&r.trails) {
+            cloud.start(slot, t);
+        }
+    }
     pub(super) fn guide(
         &mut self,
         slot: usize,
@@ -139,19 +185,28 @@ impl Combat {
         let Some(r) = self.settings.seeker.as_deref() else {
             return false;
         };
-        let age = self.settings.tuning.guns[Weapon::Missile as usize].life - shot.life;
-        if age < r.delay {
+        let (flight, life, heat) = self.tracking.turret[slot].map_or(
+            (
+                r.flight,
+                self.settings.tuning.guns[Weapon::Missile as usize].life,
+                r.heat,
+            ),
+            |t| (t.flight, t.life, t.heat),
+        );
+        let age = life - shot.life;
+        if age < flight.delay {
             return false;
         }
         let flares = &self.tracking.flares;
         if let Some(Lock::Object(original)) = self.tracking.guidance[slot] {
             if match original {
+                Target::Local => self.status.health > 0.,
                 Target::Armour(i) => self.range.shooter(i).is_some(),
                 Target::Vehicle(i) => self.tracking.vehicles.get(i).is_some(),
             } {
                 if let Some(index) = flares.divert(
                     &self.tracking.guidance,
-                    &r.flare,
+                    &flight,
                     shot.position,
                     shot.velocity,
                 ) {
@@ -168,10 +223,13 @@ impl Combat {
                 .get(i)
                 .filter(|v| v.state.meets_seek_heat(&self.settings))
                 .map(|v| v.center),
+            Some(Lock::Object(Target::Local)) => (self.status.health > 0.
+                && self.tracking.local_heat >= heat)
+                .then_some(self.tracking.local_center),
             Some(Lock::Object(Target::Armour(i))) => self
                 .range
                 .shooter(i)
-                .filter(|_| r.meets_heat(self.tracking.heat[i]))
+                .filter(|_| self.tracking.heat[i] >= heat)
                 .map(|_| self.range.orientation(i).0),
             None => None,
         };
@@ -180,7 +238,7 @@ impl Combat {
         }
         let offset = goal.map(|p| p - shot.position);
         if let Some(delta) = offset {
-            if delta.length() <= r.fuse
+            if delta.length() <= flight.fuse
                 && self
                     .sweep(world, shot.position, delta, None, None)
                     .is_none_or(|hit| {
@@ -191,11 +249,11 @@ impl Combat {
                 return true;
             }
         }
-        shot.velocity = steer(world, shot.position, shot.velocity, offset, r, dt);
+        shot.velocity = steer(world, shot.position, shot.velocity, offset, &flight, dt);
         false
     }
 }
-fn steer(world: &World, position: V, v: V, offset: Option<V>, rules: &Seeker, dt: f32) -> V {
+fn steer(world: &World, position: V, v: V, offset: Option<V>, rules: &Flight, dt: f32) -> V {
     let speed = v.length();
     let unit = if speed > 1e-6 { v * (1. / speed) } else { UP };
     let aim = offset
@@ -490,7 +548,7 @@ impl Combat {
         let mut c = Combat::new(Default::default(), s.clone());
         let mut floor = World::empty();
         floor.insert_terrain(V(-500., -500., 0.), V(500., -500., 0.), V(0., 500., 0.));
-        let rules = s.seeker.as_deref().unwrap();
+        let rules = &s.seeker.as_deref().unwrap().flight;
         let mut p = UP * 4.;
         let mut velocity = V(0., 60., 0.);
         let goal = V(0., 220., 4.);

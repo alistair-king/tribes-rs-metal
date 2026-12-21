@@ -643,6 +643,7 @@ struct Buildings {
     wave: [tribes::settings::Wave; 3],
     start_eye: [f32; 3],
     start_yaw: f32,
+    start_ctf: u32,
     font: *const tribes::settings::CounterFont,
     atlas: *const u8,
     atlas_len: usize,
@@ -717,6 +718,8 @@ fn main() -> io::Result<()> {
             return Ok(());
         }
         [cmd] if cmd == "inventory" => (None, None),
+        [cmd] if cmd == "ctf" => (Some("dangerouscrossing"),Some("--ctf")),
+        [cmd,map] if cmd == "ctf" => (Some(map.as_str()),Some("--ctf")),
         [cmd] if cmd == "view" => (Some("raindance"), None),
         [cmd, map] if cmd == "view" => (Some(map.as_str()), None),
         [cmd, map, flag] if cmd == "view" && map == "raindance" && matches!(flag.as_str(),"--deep-water"|"--lava") => {
@@ -726,7 +729,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes ctf [map] | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
@@ -885,6 +888,11 @@ fn main() -> io::Result<()> {
         weapon_starts[11] = target_start;
         weapon_starts[12] = weapon.vertices.len();
         simulation.set_mission_water(&sky);
+        let start_ctf = preview == Some("--ctf");
+        if start_ctf {
+            simulation.start_ctf().map_err(io::Error::other)?;
+            println!("Offline CTF on {map} with one teammate and two opponents");
+        }
         // Keep image-state sound indices independent of mission ambience.
         let asset_count = clips.len();
         for path in simulation.ambient_paths() {
@@ -971,6 +979,7 @@ fn main() -> io::Result<()> {
             wave,
             start_eye: t.start_eye,
             start_yaw: t.start_yaw,
+            start_ctf: start_ctf.into(),
             font: &font,
             atlas: atlas.as_ptr(),
             atlas_len: atlas.len(),
@@ -1015,9 +1024,11 @@ fn main() -> io::Result<()> {
             update: move_player,
         };
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
-        let title = CString::new(format!(
+        let title = CString::new(if start_ctf {
+            format!("Tribes  •  {map}  •  Offline CTF    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · P camera mode · Esc exit")
+        } else {format!(
             "Tribes  •  {map}    |    P player · WASD · Q/E · drag to look · L labels · B buildings · I lighting · O power · V plants · G fog · F uncap · R reset · Esc exit"
-        ))
+        )})
         .unwrap();
         // The native view copies all 256² samples and the origin on the main thread.
         assert_eq!(t.heights.len(), 65536);

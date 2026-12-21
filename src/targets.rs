@@ -30,6 +30,7 @@ pub(crate) struct Profile {
     pub sentry: Option<f32>,
     pub aa: Option<f32>,
     pub turret_plasma: Option<f32>,
+    pub turret_missile: Option<f32>,
     pub mine: f32,
     pub satchel: f32,
 }
@@ -70,6 +71,7 @@ impl Damage {
                 sentry: None,
                 aa: None,
                 turret_plasma: None,
+                turret_missile: None,
                 mine: 1.,
                 satchel: 1.,
             }; 3],
@@ -746,6 +748,9 @@ impl Range {
     #[cfg(test)]
     pub fn cycle_motion(&mut self) {
         self.cycle_practice(false);
+    }
+    pub(crate) fn start_runners(&mut self) {
+        self.mode = 3;
     }
     pub(crate) fn objectives(&self) -> bool {
         self.mode >= 3

@@ -229,6 +229,7 @@ impl<'a> Frame<'a> {
             crate::settings::shield::SENTRY => profile.sentry,
             crate::settings::shield::AA => profile.aa,
             crate::settings::shield::TURRET_PLASMA => profile.turret_plasma,
+            crate::settings::shield::TURRET_MISSILE => profile.turret_missile,
             EXPLOSION => Some(profile.explosion),
             slot => Some(profile.scale[slot]),
         };

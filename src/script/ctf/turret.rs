@@ -345,7 +345,8 @@ pub(super) fn fire_turrets(
                     let heat = c
                         .tracking
                         .target_heat((who != PLAYER).then(|| (who - BODY) as usize));
-                    if heat < seek.min_heat
+                    if delta.length() < seek.near
+                        || heat < seek.min_heat
                         || delta.length() > seek.radius
                         || t.forward.dot(delta) < seek.cosine * delta.length()
                     {
@@ -377,18 +378,36 @@ pub(super) fn fire_turrets(
         spec.graph
             .advance_scripted(&mut gun.cursor, dt, ammo, t.powered, down, |slot| {
                 if let Some(fire) = spec.fire.get(&slot).filter(|_| t.powered) {
-                    if let Some(shot) = fire.invoke(crate::fire::Input {
-                        origin: t.muzzle,
-                        aim: t.forward,
-                        ammo: 0,
-                        seed: id,
-                        time_ms: h.timers.now_ms() as u32,
-                        previous: false,
-                        cloaked: false,
-                        energy: gun.energy,
-                    })? {
+                    let mut context = crate::fire::FireContext::default();
+                    if spec.flight.is_some() {
+                        use crate::fire::{Lock, Target};
+                        context.lock = t.target.map(|who| {
+                            Lock::Object(if who == PLAYER {
+                                Target::Local
+                            } else {
+                                Target::Armour((who - BODY) as usize)
+                            })
+                        });
+                    }
+                    if let Some(shot) = fire.invoke_with(
+                        crate::fire::Input {
+                            origin: t.muzzle,
+                            aim: t.forward,
+                            ammo: 0,
+                            seed: id,
+                            time_ms: h.timers.now_ms() as u32,
+                            previous: false,
+                            cloaked: false,
+                            energy: gun.energy,
+                        },
+                        &mut context,
+                    )? {
                         gun.energy = shot.energy;
-                        c.turret_bolt(id, t.team as u8, shot.origin, shot.direction, &spec);
+                        if spec.flight.is_some() {
+                            c.turret_missile(id, t.team as u8, shot, context.guidance, &spec);
+                        } else {
+                            c.turret_bolt(id, t.team as u8, shot.origin, shot.direction, &spec);
+                        }
                     }
                 }
                 Ok((t.powered, down))

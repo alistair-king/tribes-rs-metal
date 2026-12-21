@@ -3,7 +3,6 @@ use super::{Combat, World, UP, V};
 use crate::{
     fire::Lock,
     script::runtime::{as_vector, Fields, Native, Val},
-    settings::Flare,
     targets::LIMIT,
     trail::Smoke,
 };
@@ -488,7 +487,7 @@ impl Flares {
     pub(super) fn divert(
         &self,
         guidance: &[Option<Lock>],
-        cfg: &Flare,
+        cfg: &crate::settings::Flight,
         p: V,
         v: V,
     ) -> Option<usize> {

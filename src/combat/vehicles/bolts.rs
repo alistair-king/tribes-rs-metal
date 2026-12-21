@@ -150,7 +150,7 @@ impl Combat {
                     b.life = 0.;
                     b.impact = true;
                     let cover = hit.as_ref().map_or(V::default(), |h| h.normal * 0.01);
-                    self.turret_blast(world, eye, velocity, (id, team), point, cover);
+                    self.turret_blast(world, eye, velocity, (id, team, slot), point, cover);
                 } else {
                     b.position = from + delta;
                     b.life -= dt;

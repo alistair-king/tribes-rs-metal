@@ -286,6 +286,13 @@ impl Spawns {
         })
     }
     pub fn respawn(&mut self, combat: &crate::combat::Combat) -> Result<(V, f32), String> {
+        self.for_team(combat, combat.range.team(None))
+    }
+    pub(super) fn for_team(
+        &mut self,
+        combat: &crate::combat::Combat,
+        team: u8,
+    ) -> Result<(V, f32), String> {
         self.groups.occupied.clear();
         self.groups.occupied.extend(
             combat
@@ -293,7 +300,7 @@ impl Spawns {
                 .live_boxes()
                 .map(|(_, center, half)| (center, half)),
         );
-        self.pick(combat.range.team(None).into())
+        self.pick(team.into())
     }
     fn pick(&mut self, team: u32) -> Result<(V, f32), String> {
         self.fields.put(CLIENT, "team", Num(team as f32));

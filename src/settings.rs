@@ -183,6 +183,7 @@ fn damage_profile(
         sentry: optional_scale(kinds[shield::SENTRY])?,
         aa: optional_scale(kinds[shield::AA])?,
         turret_plasma: optional_scale(kinds[shield::TURRET_PLASMA])?,
+        turret_missile: optional_scale(kinds[shield::TURRET_MISSILE])?,
         explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
         scale,
     })
@@ -498,8 +499,6 @@ pub(crate) struct Flare {
     pub drag: f32,
     pub elasticity: f32,
     pub friction: f32,
-    pub range: f32,
-    pub cosine: f32,
     pub trail: Trail,
 }
 impl Flare {
@@ -537,10 +536,6 @@ impl Flare {
             drag: p.fraction("drag")?,
             elasticity: p.fraction("grenadeElasticity")?,
             friction: p.fraction("grenadeFriction")?,
-            range: missile.number("flareDistance", 0., f32::MAX as f64)? as f32,
-            cosine: (missile.number("flareAngle", 0., 180.)? as f32)
-                .to_radians()
-                .cos(),
             trail: Trail::read(&p, gravity)?,
         })
     }
@@ -602,7 +597,7 @@ impl TerrainAvoidance {
 }
 #[derive(Debug)]
 pub(crate) struct Seeker {
-    pub terrain: TerrainAvoidance,
+    pub flight: Flight,
     pub tones: [ClientTone; 2],
     pub callbacks: [crate::script::runtime::Program; 2],
     pub flare: Flare,
@@ -617,11 +612,45 @@ pub(crate) struct Seeker {
     pub cosine: f32,
     pub heat: f32,
     pub time: f32,
+}
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Flight {
+    pub terrain: TerrainAvoidance,
+    pub range: f32,
+    pub cosine: f32,
     pub speed: f32,
     pub acceleration: f32,
     pub turn: f32,
     pub fuse: f32,
     pub delay: f32,
+}
+impl Flight {
+    fn read(p: &Data) -> Result<Self, String> {
+        Ok(Self {
+            terrain: TerrainAvoidance::read(p)?,
+            speed: if p.0.survey.optional_field(p.1, "maxVelocity")?.is_some() {
+                p.positive("maxVelocity")?
+            } else {
+                p.positive("muzzleVelocity")?
+            },
+            acceleration: if p.0.survey.optional_field(p.1, "acceleration")?.is_some() {
+                p.positive("acceleration")?
+            } else {
+                0.
+            },
+            turn: p.positive("turningSpeed")?.to_radians(),
+            fuse: p.positive("proximityRadius")?,
+            delay: if p.flag("useFlechette")? != 0 {
+                p.positive("flechetteDelayMs")? / 1000.
+            } else {
+                0.
+            },
+            range: p.number("flareDistance", 0., f32::MAX as f64)? as f32,
+            cosine: (p.number("flareAngle", 0., 180.)? as f32)
+                .to_radians()
+                .cos(),
+        })
+    }
 }
 impl Seeker {
     pub(crate) fn meets_heat(&self, heat: f32) -> bool {
@@ -649,7 +678,7 @@ impl Seeker {
                 crate::script::runtime::Program::load(p.0, "GameConnection::onTrackingTarget")?,
                 crate::script::runtime::Program::load(p.0, "GameConnection::onTargetLocked")?,
             ],
-            terrain: TerrainAvoidance::read(p)?,
+            flight: Flight::read(p)?,
             flare: Flare::read(p, gravity)?,
             trails: [
                 Trail::read(p, gravity)?,
@@ -673,15 +702,6 @@ impl Seeker {
             cosine: image.positive("maxSeekAngle")?.to_radians().cos(),
             heat: image.fraction("minSeekHeat")?,
             time: image.positive("seekTime")?,
-            speed: p.positive("maxVelocity")?,
-            acceleration: p.positive("acceleration")?,
-            turn: p.positive("turningSpeed")?.to_radians(),
-            fuse: p.positive("proximityRadius")?,
-            delay: if p.flag("useFlechette")? != 0 {
-                p.positive("flechetteDelayMs")? / 1000.
-            } else {
-                0.
-            },
         })
     }
 }
@@ -2156,6 +2176,8 @@ impl Settings {
         let sentry = Data(defs, Data(defs, turret::SENTRY).symbol("projectile")?);
         let aa = Data(defs, Data(defs, turret::AA).symbol("projectile")?);
         let turret_plasma = Data(defs, Data(defs, turret::PLASMA).symbol("projectile")?);
+        let turret_missile = Data(defs, Data(defs, turret::MISSILE).symbol("projectile")?);
+        let turret_missile_id = turret_missile.number("radiusDamageType", 0., 65535.)?;
         let turret_plasma_id = turret_plasma.number("radiusDamageType", 0., 65535.)?;
         let aa_id = aa.number("directDamageType", 0., 65535.)?;
         let sentry_id = sentry.number("directDamageType", 0., 65535.)?;
@@ -2206,6 +2228,7 @@ impl Settings {
             sentry_id,
             aa_id,
             turret_plasma_id,
+            turret_missile_id,
         ];
         let kinds = [
             types[0],
@@ -2225,6 +2248,7 @@ impl Settings {
             sentry_id,
             aa_id,
             turret_plasma_id,
+            turret_missile_id,
             *ground_id,
             *crash_id,
             *lava_id,
@@ -2460,6 +2484,7 @@ impl Settings {
                 (turret::SENTRY, shield::SENTRY),
                 (turret::AA, shield::AA),
                 (turret::PLASMA, shield::TURRET_PLASMA),
+                (turret::MISSILE, shield::TURRET_MISSILE),
             ]
             .into_iter()
             .map(|(name, slot)| {
