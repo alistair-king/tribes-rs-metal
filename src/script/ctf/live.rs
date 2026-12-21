@@ -2111,7 +2111,8 @@ fn ctf_defend() {
     let mut live = t.ctf.unwrap();
     live.host.sync_stations(&stations, config);
     assert!(live.host.stations.values().any(|s| s.powered));
-    {
+    let across = V(12., 0., 0.);
+    for (motion, covered) in [(V::default(), false), (across, false), (across, true)] {
         let mut plasma = live.clone();
         plasma.update_power(&stations);
         let (&id, t) = plasma
@@ -2121,19 +2122,27 @@ fn ctf_defend() {
             .find(|(_, t)| t.team == 2 && t.barrel.eq_ignore_ascii_case("PlasmaBarrelLarge"))
             .unwrap();
         assert!(t.powered);
-        let at = t.muzzle + V(0., 20., 3.);
+        let start_at = t.muzzle + V(0., 20., 3.) - motion;
+        // Cover appears between the sensor poll and the gun's trigger check.
+        let mut path = crate::collision::World::empty();
+        if covered {
+            path.insert(
+                t.muzzle + V(-40., 10., -20.),
+                t.muzzle + V(40., 10., -20.),
+                t.muzzle + V(0., 10., 30.),
+            );
+        }
         let scene = crate::collision::World::empty();
         let mut victim = Combat::new(Default::default(), settings.clone());
         let start = victim.status.health;
-        let eye = at + V(0., 0., victim.eye_height());
         let mut velocity = V::default();
         let mut heard = vec![];
         let mut reports = 0;
-        for _ in 0..240 {
-            plasma
-                .tick(&victim, &scene, at, V::default(), false, 8)
-                .unwrap();
-            plasma.fire_turrets(&mut victim, &scene, 0.008).unwrap();
+        for step in 0..240 {
+            let at = start_at + motion * (step as f32 * 0.008);
+            let eye = at + V(0., 0., victim.eye_height());
+            plasma.tick(&victim, &scene, at, motion, false, 8).unwrap();
+            plasma.fire_turrets(&mut victim, &path, 0.008).unwrap();
             victim.tick(0.008, &scene, eye, &mut velocity, V(0., 1., 0.));
             for v in victim
                 .vehicle_audio(eye, V(1., 0., 0.))
@@ -2148,6 +2157,13 @@ fn ctf_defend() {
                 .iter()
                 .filter(|(source, peer, _)| *source == id && peer.is_none())
                 .count();
+        }
+        if covered {
+            assert_eq!(plasma.host.turrets[&id].target, Some(PLAYER));
+            assert!(!heard.iter().any(|p| p.ends_with("turret_plasma_fire.wav")));
+            assert_eq!(reports, 0);
+            assert_eq!(victim.status.health, start);
+            continue;
         }
         assert!(
             heard.iter().any(|p| p.ends_with("turret_plasma_fire.wav")),

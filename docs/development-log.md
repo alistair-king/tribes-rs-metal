@@ -2188,3 +2188,11 @@ The local rotated-base test checks triangle counts, floor heights, landing, side
 The Archipelago repair regression uses mission team ownership, generator damage and the actual repair gun against the generator geometry. Holding until the original repairpack.cs callback recognises a fully repaired target awards one genRepairs entry. Repairing subsequent chip damage leaves that count at one. Releasing immediately on the simulation tick that reaches zero damage precedes the script completion check and earned no credit, so the regression holds until the image clears the rate. No native award rule was added.
 
 Formatting, strict Clippy, native syntax, 220 portable tests, 131 installer tests plus the separate generator regression, release build and diff checks passed.
+
+## CTF moving-target aim
+
+The supplied executable names Projectile::calculateAim as a virtual function. The linear turret scripts supply dryVelocity, wetVelocity and lifetimeMS. They select targets and execute fire callbacks. The exact original native aiming algorithm is unverified. For straight shots solve constant-velocity interception using the starting medium. Keep missile guidance and ELF acquisition independent. Test alignment against the moving armour in relative coordinates, then trace the world to first contact, excluding only that body. Acceleration, sudden direction changes and crossing a waterline during flight are not predicted.
+
+Before the change the Beggars Run gun fired but missed the player crossing at 12 m/s. Both stationary and crossing runs now produce one hit report, damage, impulse and fire and impact sounds. A third run keeps the sensor target but inserts cover before the trigger check. No shot or damage occurs. Portable tests cover lifetime, equal speed, infeasible lateral speed and invalid wet speed.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer tests, release build and diff checks passed. Repeated ctf_defend with the additional late-cover case.

@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. CTF destruction scoring is wired. Repair scoring now runs through CTF callbacks. Original turret wreck meshes and explosion effects are wired. Players and bots collide with the original turret base hulls. A live Archipelago generator repair now verifies scripted credit. Next is moving-target aim for unguided turret shots. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
+Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. CTF destruction scoring is wired. Repair scoring now runs through CTF callbacks. Original turret wreck meshes and explosion effects are wired. Players and bots collide with the original turret base hulls. A live Archipelago generator repair now verifies scripted credit. Unguided turrets lead moving targets. Next is powered mission pulse sensors. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
 
 ## Capture the Flag
+
+- Beggars Run plasma fire now hits stationary and crossing players in the installer test. Cover appearing after target selection prevents fire. Native lead uses constant velocity and speed in the starting medium. Comparison with the original remains open.
 
 - CTF movement uses the negative-size DTS details of both stationary turret bases. Weapon sweeps retain combat object identity. Animated barrel and changing wreck collision remain open.
 
@@ -14,7 +16,7 @@ Capture the Flag review complete. CTF remains the current priority. Run `cargo r
 
 - CTF package callbacks award turret and generator destruction credit. A disabled turret keeps the previous attacker when the supplied damage callback leaves lastDamagedBy unchanged.
 
-- Fixed turret bases use oriented DTS bounds, shared shield and firing energy, scripted damage, radius explosions and repair. Player movement collision and separate barrel bounds are outstanding.
+- Fixed turret bases use oriented DTS bounds, shared shield and firing energy, scripted damage, radius explosions and repair. Separate barrel bounds are outstanding.
 
 - Titan ELF turret callbacks drive recharge changes and scheduled health damage for the local player and bots. Power loss releases the beam and both sound loops.
 
@@ -27,7 +29,7 @@ Capture the Flag review complete. CTF remains the current priority. Run `cargo r
 
 - AA barrels shoot paired tracers after heat acquisition. Shot two follows the original graph even after a target cools.
 
-- SentryTurretBarrel dispatches ShapeBaseImageData::onFire. Its bolts use the supplied damage type, armour and shield rules, flare assets and spatial sounds. Missile and ELF turrets still track without firing.
+- SentryTurretBarrel dispatches ShapeBaseImageData::onFire. Its bolts use the supplied damage type, armour and shield rules, flare assets and spatial sounds.
 
 - Live and headless CTF share animated Mount0 and Muzzlepoint transforms. The all-map test checks travel limits, rate limits and world aim for all 50 turrets.
 

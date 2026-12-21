@@ -389,6 +389,54 @@ impl Beam {
         Ok(())
     }
 }
+// For straight shots solve |delta + velocity*t| = speed*t. Express
+// the positive closing speed along the line of sight to avoid a
+// singularity when target and projectile speeds coincide.
+fn intercept(delta: V, velocity: V, speed: f32, life: f32) -> Option<f32> {
+    let distance = delta.length();
+    if distance == 0. || speed <= 0. {
+        return None;
+    }
+    let axis = delta * distance.recip();
+    let lateral = velocity.planar(axis);
+    let square = speed * speed - lateral.dot(lateral);
+    if square < 0. {
+        return None;
+    }
+    let closing = square.sqrt() - velocity.dot(axis);
+    if closing <= 0. {
+        return None;
+    }
+    let time = distance / closing;
+    (time <= life).then_some(time)
+}
+
+fn linear_speed(
+    c: &crate::combat::Combat,
+    spec: &crate::settings::turret::Barrel,
+    at: V,
+) -> Option<f32> {
+    if spec.elf.is_some() || spec.flight.is_some() {
+        None
+    } else if c.water.submerged(at) {
+        Some(spec.bolt.wet)
+    } else {
+        Some(spec.bolt.dry)
+    }
+}
+
+#[test]
+fn linear_intercept() {
+    let d = V(0., 40., 0.);
+    let lateral = V(30., 0., 0.);
+    assert_eq!(intercept(d, lateral, 50., 1.), Some(1.));
+    assert_eq!(intercept(d, lateral, 50., 0.99), None);
+    assert_eq!(intercept(d, V(0., -50., 0.), 50., 1.), Some(0.4));
+    assert_eq!(intercept(d, V(0., 50., 0.), 50., 10.), None);
+    assert_eq!(intercept(d, lateral, 20., 10.), None);
+    assert_eq!(intercept(d, lateral, -1., 10.), None);
+}
+
 pub(super) fn fire_turrets(
     h: &mut Host,
     c: &mut crate::combat::Combat,
@@ -428,11 +476,11 @@ pub(super) fn fire_turrets(
             && t.extension == t.activate_ms
             && t.target.is_some_and(|who| {
                 // Fire only when the animated muzzle line reaches the selected body.
-                let center = if who == PLAYER {
-                    h.center
+                let (center, velocity) = if who == PLAYER {
+                    (h.center, h.velocity)
                 } else if let Some(p) = who.checked_sub(BODY).and_then(|i| h.actors.get(i as usize))
                 {
-                    p.state.center
+                    (p.state.center, p.state.velocity)
                 } else {
                     return false;
                 };
@@ -450,6 +498,45 @@ pub(super) fn fire_turrets(
                         || t.forward.dot(delta) < seek.cosine * delta.length()
                     {
                         return false;
+                    }
+                }
+                if let Some(speed) = linear_speed(c, &spec, t.muzzle) {
+                    let Some(time) = intercept(delta, velocity, speed, spec.bolt.life) else {
+                        return false;
+                    };
+                    if velocity != V::default() {
+                        // Sweep in the moving target's frame, then check cover
+                        // in world space up to the first point of contact.
+                        let (peer, half) = if who == PLAYER {
+                            let Some((_, half)) = player else {
+                                return false;
+                            };
+                            (None, half)
+                        } else {
+                            let i = (who - BODY) as usize;
+                            let Some((_, _, half)) = c.range.live_boxes().find(|b| b.0 == i) else {
+                                return false;
+                            };
+                            (Some(i), half)
+                        };
+                        let shot = t.forward * (speed * time);
+                        let Some((fraction, _)) = crate::targets::intersect(
+                            center,
+                            half,
+                            t.muzzle,
+                            shot - velocity * time,
+                        ) else {
+                            return false;
+                        };
+                        return c
+                            .sweep(
+                                world,
+                                t.muzzle,
+                                shot * fraction,
+                                peer,
+                                player.filter(|_| peer.is_some()),
+                            )
+                            .is_none();
                     }
                 }
                 let ray = t.forward * delta.length();
@@ -608,16 +695,27 @@ pub(super) fn select(
             t.extension = t.extension.saturating_sub(ms.saturating_sub(wait));
         }
         let at = match t.target {
-            Some(PLAYER) => Some(h.center),
-            Some(body) if body >= BODY => {
-                h.actors.get((body - BODY) as usize).map(|p| p.state.center)
-            }
+            Some(PLAYER) => Some((h.center, h.velocity)),
+            Some(body) if body >= BODY => h
+                .actors
+                .get((body - BODY) as usize)
+                .map(|p| (p.state.center, p.state.velocity)),
             _ => None,
         };
         if t.extension == t.activate_ms {
-            if let Some(at) = at {
+            if let Some((at, velocity)) = at {
+                let time = c
+                    .settings
+                    .turret_images
+                    .iter()
+                    .find(|b| b.graph.name.eq_ignore_ascii_case(&t.barrel))
+                    .and_then(|spec| {
+                        let speed = linear_speed(c, spec, t.muzzle)?;
+                        intercept(at - t.muzzle, velocity, speed, spec.bolt.life)
+                    })
+                    .unwrap_or_default();
                 t.track(
-                    at - model.pivot,
+                    at + velocity * time - model.pivot,
                     ms.saturating_sub(t.activate_ms - previous.0),
                 );
             }
