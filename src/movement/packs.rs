@@ -170,7 +170,7 @@ impl Simulation {
         if !self.preview.notice.line.is_empty() || self.preview.notice.sound.is_some() {
             return self.take_deployment_notice();
         }
-        if let Some(notice) = self.stations.notice.take() {
+        if let Some(notice) = self.stations.visit.notice.take() {
             return self.resolve_notice(notice);
         }
         if self.combat.pack_notice != Default::default() {
@@ -485,7 +485,7 @@ impl Simulation {
     }
 
     pub fn field_active(&self) -> bool {
-        self.stations.field_index.is_some()
+        self.stations.visit.field_index.is_some()
     }
     pub fn field_stations(&self) -> impl ExactSizeIterator<Item = [f32; 12]> + '_ {
         self.stations.placed.iter().enumerate().map(|(i, p)| {

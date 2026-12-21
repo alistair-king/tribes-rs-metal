@@ -9,6 +9,7 @@ use crate::{
 pub struct HumanMatch {
     scene: Simulation,
     other: Combat,
+    visitor: crate::station::Visit,
     bodies: [Body; 2],
     yaw: [f32; 2],
     pitch: [f32; 2],
@@ -65,6 +66,7 @@ impl HumanMatch {
         live.tick(c, &scene.world, scene.pos, scene.velocity, false, 0)?;
         live.equip_peer(&mut other)?;
         other.initial_favourite()?;
+        other.range.start_match();
         other.range.join_human(
             "Local".into(),
             c.settings.damage.profiles[c.player_profile],
@@ -75,6 +77,7 @@ impl HumanMatch {
         Ok(Self {
             scene,
             other,
+            visitor: Default::default(),
             bodies,
             yaw: [first, second],
             pitch: [0.; 2],
@@ -148,6 +151,16 @@ impl HumanMatch {
                 .objectives(c.range.team(None).into()),
         )
     }
+    pub fn order_loadout(&mut self, player: usize, index: usize) -> bool {
+        match player {
+            0 => self.scene.order_loadout(index, false),
+            1 => Simulation::select_order(&mut self.other, true, index, false),
+            _ => false,
+        }
+    }
+    pub fn loadouts(&self) -> [usize; 2] {
+        [self.scene.combat.active_loadout, self.other.active_loadout]
+    }
     pub fn weapons(&self) -> [crate::combat::Weapon; 2] {
         [self.scene.combat.status.weapon, self.other.status.weapon]
     }
@@ -198,7 +211,9 @@ impl HumanMatch {
                     continue;
                 }
                 let (pos, yaw) = live.respawn(c)?;
-                let mut fresh = Combat::new_life(c.water, c.settings.clone(), true);
+                let mut settings = c.settings.clone();
+                settings.tuning.armour = scene.spawn_armour;
+                let mut fresh = Combat::new_life(c.water, settings, true);
                 fresh.take_mission_vehicles(c);
                 fresh.retain_flight(c);
                 fresh.range = std::mem::take(&mut c.range);
@@ -245,7 +260,13 @@ impl HumanMatch {
                 let (sin, cos) = input.yaw.sin_cos();
                 let (up, flat) = input.pitch.sin_cos();
                 let aim = V(sin * flat, cos * flat, up);
-                c.input(input.fire && c.status.health > 0.);
+                let visit = if i == 0 {
+                    &scene.stations.visit
+                } else {
+                    &self.visitor
+                };
+                c.in_station = visit.occupied();
+                c.input(input.fire && c.status.health > 0. && !visit.unmounted());
                 c.tick(
                     DT,
                     &scene.world,
@@ -271,12 +292,51 @@ impl HumanMatch {
             second.incoming_warnings(lock, home)?;
             let (lock, home) = second.warnings_for(target);
             first.incoming_warnings(lock, home)?;
-            for (i, c) in [&mut *first, &mut *second].into_iter().enumerate() {
+            let service = |stations: &mut crate::station::Stations,
+                           visit: &crate::station::Visit,
+                           body: &Body,
+                           c: &mut Combat| {
+                if c.status.health <= 0. {
+                    stations.clear();
+                    Service::Free
+                } else {
+                    stations.tick_with_visitor(body.pos, body.velocity, c, DT, Some(visit))
+                }
+            };
+            let local_service = service(&mut scene.stations, &self.visitor, &self.bodies[0], first);
+            // Run the other visit against the same power grid and fixtures.
+            scene.stations.exchange_visitor(&mut self.visitor);
+            std::mem::swap(&mut first.fixtures, &mut second.fixtures);
+            std::mem::swap(&mut first.generators, &mut second.generators);
+            let peer_service = service(&mut scene.stations, &self.visitor, &self.bodies[1], second);
+            std::mem::swap(&mut first.fixtures, &mut second.fixtures);
+            std::mem::swap(&mut first.generators, &mut second.generators);
+            scene.stations.exchange_visitor(&mut self.visitor);
+            for (i, (c, service)) in [(&mut *first, local_service), (&mut *second, peer_service)]
+                .into_iter()
+                .enumerate()
+            {
                 if c.callback_error {
                     return Err(format!("human {} combat callback failed", i + 1));
                 }
-                if c.status.health > 0. {
-                    self.bodies[i].step(
+                let body = &mut self.bodies[i];
+                if service != Service::Free {
+                    body.velocity = V::default();
+                    body.jetting = false;
+                    body.pending_jump = false;
+                    if service != Service::Hold {
+                        c.advance_pack(0., Some(false));
+                    }
+                    match service {
+                        Service::Enter { origin, lift } => {
+                            (body.pos, body.support) =
+                                station_position(&scene.world, origin, lift, &mut body.velocity)
+                        }
+                        Service::EnterField(at) => body.pos = at,
+                        _ => {}
+                    }
+                } else if c.status.health > 0. {
+                    body.step(
                         &scene.world,
                         c,
                         inputs[i],
@@ -310,6 +370,9 @@ fn shared_human_match() {
         let terrain = inv.terrain(map).unwrap();
         let mut mesh = inv.interiors(&terrain.instances).unwrap();
         inv.append_shapes(&mut mesh, &terrain.fixtures).unwrap();
+        inv.append_generators(&mut mesh, &terrain, &settings)
+            .unwrap();
+        inv.append_stations(&mut mesh, &terrain, &settings).unwrap();
         for side in [CtfTeam::One, CtfTeam::Two] {
             let scene = Simulation::new(&terrain, &mesh, settings.clone());
             let mut game = HumanMatch::new(scene, side, "Visitor").unwrap();
@@ -497,6 +560,61 @@ fn shared_human_match() {
                 assert!(if i == 0 { dy > 0. } else { dy < 0. }, "{map} {i} {dy}");
             }
             assert!(game.throw_flag(2).is_err());
+            let pads = [side as u8, side.opponent()].map(|team| {
+                let fixture = game
+                    .scene
+                    .combat
+                    .fixtures
+                    .iter()
+                    .find(|f| f.station().is_some() && f.team == team.into())
+                    .unwrap();
+                game.scene
+                    .stations
+                    .ai_pad(settings.station.as_ref().unwrap(), fixture.position)
+                    .unwrap()
+                    .0
+            });
+            let heavy = settings
+                .loadouts
+                .iter()
+                .position(|k| k.profile == 2)
+                .unwrap();
+            assert!(game.order_loadout(1, heavy));
+            assert!(!game.order_loadout(0, 0));
+            for (i, pos) in pads.into_iter().rev().enumerate() {
+                game.bodies[i] = Body {
+                    pos,
+                    ..Default::default()
+                };
+            }
+            game.advance([idle; 2]).unwrap();
+            assert!(
+                !game.scene.stations.occupied() && !game.visitor.occupied(),
+                "{map}"
+            );
+            for visit in [&game.scene.stations.visit, &game.visitor] {
+                assert_eq!(
+                    visit.notice.as_ref().unwrap().line,
+                    "Access Denied -- Wrong team."
+                );
+            }
+            for (i, pos) in pads.into_iter().enumerate() {
+                game.bodies[i] = Body {
+                    pos,
+                    ..Default::default()
+                };
+            }
+            for _ in 0..48 {
+                game.advance([idle; 2]).unwrap();
+            }
+            assert_eq!(game.loadouts(), [1, heavy], "{map} {side:?}");
+            assert_eq!(game.other.player_profile, 2);
+            assert_eq!(game.scene.combat.range.roster().next().unwrap().armour, 2);
+            assert_eq!(game.scene.combat.player_profile, 0);
+            assert!(game.scene.stations.occupied() && game.visitor.occupied());
+            game.bodies[0].pos.2 += 10.;
+            game.advance([idle; 2]).unwrap();
+            assert!(!game.scene.stations.occupied() && game.visitor.occupied());
         }
     }
 }

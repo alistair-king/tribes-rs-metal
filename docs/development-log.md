@@ -2364,3 +2364,11 @@ Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, 
 Run setUpFavPrefs and loadFavorite using the supplied stock lists. Each human queues the resulting setClientFav selection for station service and retains it across death. The temporary direct CTF menu now excludes the two local test orders and omits the misleading practice weapon keys. Practice view still has those options. Spawn equipment continues to come from playerSpawned. The edited-script fixture changes the selected index in memory and checks the resulting queued order. No persistent Mac preferences yet.
 
 Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. Next handle two simultaneous station visits.
+
+## Shared human CTF station service
+
+Separated per-player trigger, service, timer and remount state from mission station resources. HumanMatch runs each visit against the same pads, fixture states and grid, with a running session reserving its pad. The second human was still using practice mode, which bypassed the team check. Both now enter objective mode. Armour changes refresh the peer collision box and the next life restores the spawn tuning.
+
+Both sides on Dangerous Crossing, Archipelago and Katabatic receive the original wrong-team denial, then visit their own stations simultaneously, receiving different light and heavy orders. Leaving one station preserves the other session. Station access uses shared fixture state, but peer weapon damage to fixtures and running the entire mission defense simulation against both actors remain open.
+
+Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, release build and diff checks passed. Next reuse player animation for each human perspective.

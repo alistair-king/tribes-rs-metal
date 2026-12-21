@@ -176,6 +176,20 @@ struct Body {
     jetting: bool,
     exhausted: bool,
 }
+fn station_position(
+    world: &World,
+    origin: V,
+    lift: f32,
+    velocity: &mut V,
+) -> (V, Option<(V, Surface)>) {
+    // The script centres above the pad. Settle on its collision
+    // surface before locking movement, even for airborne entries.
+    let center = origin + UP * lift;
+    let mut feet = world.cast(center, origin - center).unwrap_or(origin) - UP * 0.001;
+    let support = world.resolve(&mut feet, velocity);
+    // Keep the exact scripted XY even on the bevelled centre cap.
+    (V(origin.0, origin.1, feet.2), support)
+}
 impl Body {
     fn step(
         &mut self,
@@ -1499,10 +1513,18 @@ impl Simulation {
         self.order_loadout(index, index == 0)
     }
     pub fn order_loadout(&mut self, index: usize, repair: bool) -> bool {
-        if self.direct_ctf && !self.combat.settings.favourite_indices().contains(&index) {
+        Self::select_order(&mut self.combat, self.direct_ctf, index, repair)
+    }
+    fn select_order(
+        combat: &mut crate::combat::Combat,
+        ctf: bool,
+        index: usize,
+        repair: bool,
+    ) -> bool {
+        if ctf && !combat.settings.favourite_indices().contains(&index) {
             return false;
         }
-        let index = if let Some(shop) = &self.combat.settings.purchases {
+        let index = if let Some(shop) = &combat.settings.purchases {
             match shop.select(index) {
                 Ok(index) => index,
                 Err(e) => {
@@ -1513,27 +1535,27 @@ impl Simulation {
         } else {
             index
         };
-        let Some(kit) = self.combat.settings.loadouts.get(index) else {
+        let Some(kit) = combat.settings.loadouts.get(index) else {
             return false;
         };
-        if repair && (!kit.allows_repair || self.combat.settings.repair.is_none()) {
+        if repair && (!kit.allows_repair || combat.settings.repair.is_none()) {
             return false;
         }
-        if let Some(shop) = &self.combat.settings.purchases {
+        if let Some(shop) = &combat.settings.purchases {
             match shop.validate(
                 index,
-                self.combat.queued_client.as_deref(),
-                self.combat.range.team(None),
+                combat.queued_client.as_deref(),
+                combat.range.team(None),
             ) {
-                Ok(client) => self.combat.queued_client = client,
+                Ok(client) => combat.queued_client = client,
                 Err(e) => {
                     eprintln!("Favourite validation failed: {e}");
                     return false;
                 }
             }
         }
-        self.combat.queued_repair = repair;
-        self.combat.queued_loadout = index;
+        combat.queued_repair = repair;
+        combat.queued_loadout = index;
         true
     }
     pub fn repair_orders(&self) -> (bool, bool) {
@@ -1577,7 +1599,7 @@ impl Simulation {
         self.stations.lights()
     }
     pub fn station_status(&self) -> (u32, bool) {
-        (self.stations.status, self.stations.activated)
+        (self.stations.visit.status, self.stations.visit.activated)
     }
     pub fn take_spawn_yaw(&mut self) -> Option<f32> {
         self.spawn_yaw.take()
@@ -1687,7 +1709,7 @@ impl Simulation {
         }
         self.observer.update(&mut self.combat, &mut input);
         self.picked_up_pack = false;
-        self.stations.activated = false;
+        self.stations.visit.activated = false;
         self.ground_audio.landing = 0;
         self.ground_audio.splash = 0;
         if input.select.is_some_and(|w| self.combat.carries(w)) {
@@ -2098,14 +2120,8 @@ impl Simulation {
                 self.pos = position;
             }
             if let Service::Enter { origin, lift } = service {
-                // The script centres above the pad. Settle on its collision
-                // surface before locking movement, even for airborne entries.
-                let center = origin + UP * lift;
-                let mut feet =
-                    self.world.cast(center, origin - center).unwrap_or(origin) - UP * 0.001;
-                self.support = self.world.resolve(&mut feet, &mut self.velocity);
-                // Keep the exact scripted XY even on the bevelled centre cap.
-                self.pos = V(origin.0, origin.1, feet.2);
+                (self.pos, self.support) =
+                    station_position(&self.world, origin, lift, &mut self.velocity);
                 self.playback = Playback::default();
                 self.previous_pose = Playback::default();
             }

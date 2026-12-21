@@ -615,12 +615,12 @@ mod tests {
         for _ in 0..2 {
             stations.tick(pad, V::default(), &mut combat, 0.008);
             assert_eq!(
-                stations.notice.take().unwrap().line,
+                stations.visit.notice.take().unwrap().line,
                 "Station is not powered."
             );
             assert!(!stations.occupied());
             stations.tick(pad, V::default(), &mut combat, 0.008);
-            assert!(stations.notice.is_none());
+            assert!(stations.visit.notice.is_none());
             stations.tick(V(x, y, z + 10.), V::default(), &mut combat, 0.008);
         }
     }

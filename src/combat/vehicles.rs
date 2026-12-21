@@ -1026,7 +1026,7 @@ mod tests {
         else {
             panic!("no station entry")
         };
-        assert!(!stations.activated);
+        assert!(!stations.visit.activated);
         assert_eq!(
             user.vehicle_audio(pad, right).0,
             [voices["mobilebaseinventoryactivatesound"], 0, 0, 0]

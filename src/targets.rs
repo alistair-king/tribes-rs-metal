@@ -637,6 +637,8 @@ impl Range {
         player: &crate::combat::Combat,
     ) {
         let t = &mut self.targets[0];
+        t.armour = player.player_profile;
+        t.half = player.player_size() * 0.5;
         t.fraction = player.status.health / player.settings.tuning.armour.health;
         t.death = player
             .death_score()
