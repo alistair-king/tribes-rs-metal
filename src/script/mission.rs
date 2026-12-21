@@ -116,3 +116,12 @@ pub(super) fn object_bodies<'a>(
     }
     Ok(bodies)
 }
+
+pub(super) fn enabled(t: &[&str], mode: &str) -> bool {
+    field(t, "missionTypesList").map_or(true, |types| {
+        types.is_empty()
+            || types
+                .split_whitespace()
+                .any(|v| v.eq_ignore_ascii_case(mode))
+    })
+}

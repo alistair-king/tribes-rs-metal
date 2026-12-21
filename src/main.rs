@@ -819,6 +819,10 @@ fn main() -> io::Result<()> {
             println!("Dismounted at {:?}, remount after {} ms",trace.exit,trace.remount_ms);
             return Ok(());
         }
+        [cmd] if cmd == "check-hunters" => {
+            for line in tribes::script::hunters::check(Path::new(INSTALLER)).map_err(io::Error::other)? {println!("{line}");}
+            return Ok(());
+        }
         [cmd] if cmd == "check-ctf" => {
             for line in tribes::script::ctf::check(Path::new(INSTALLER)).map_err(io::Error::other)? {println!("{line}");}
             return Ok(());
@@ -851,7 +855,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))

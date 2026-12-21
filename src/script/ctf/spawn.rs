@@ -95,6 +95,14 @@ impl Groups {
         self.children.keys().map(|&id| ("", id, "SimGroup"))
     }
     pub(super) fn index(&mut self, body: &[&str], f: &mut Fields) -> Result<(), String> {
+        self.index_for(body, f, None)
+    }
+    fn index_for(
+        &mut self,
+        body: &[&str],
+        f: &mut Fields,
+        mode: Option<&str>,
+    ) -> Result<(), String> {
         let teams = group(body, "Teams")?;
         let root = self.add("missiongroup/teams".into())?;
         for team in 0..=2 {
@@ -122,6 +130,9 @@ impl Groups {
                     .ok_or("missing sphere body")?;
                 let t = &t[start..];
                 let t = &t[..body_end(t)?];
+                if mode.is_some_and(|mode| !super::super::mission::enabled(t, mode)) {
+                    continue;
+                }
                 let id = 20000 + self.transforms.len() as u32;
                 let pos = field(t, "position")?;
                 let [x, y, z, angle] =
@@ -174,6 +185,8 @@ impl Native for Groups {
                 .get(&path.to_lowercase())
                 .copied()
                 .map_or(Num(-1.), Object)),
+            (Some(_), "setteam", _)
+            | (None, "setsensorgrouplistenmask" | "clearvehiclecount", _) => Ok(Empty),
             (None, "missioncleanup.add" | "setsensorgroupcount" | "echo", _) => Ok(Empty),
             (Some(id), "add", [Object(child)]) => {
                 let set = self.children.get_mut(&id).ok_or("missing spawn group")?;
@@ -253,18 +266,65 @@ impl Native for Groups {
     }
 }
 #[derive(Clone)]
-pub(super) struct Spawns {
+pub(in crate::script) struct Spawns {
     groups: Groups,
     fields: Fields,
     pick: Arc<Program>,
 }
 impl Spawns {
-    pub fn read(
+    pub(super) fn read(
+        defs: &Definitions,
+        files: &BTreeMap<String, Vec<u8>>,
+        mission: &[u8],
+        groups: Groups,
+        fields: Fields,
+    ) -> Result<Self, String> {
+        Self::link(
+            defs,
+            files,
+            mission,
+            groups,
+            fields,
+            "CTFGame DefaultGame",
+            "DefaultGame::pickPlayerSpawn",
+        )
+    }
+    pub(in crate::script) fn hunters(
+        defs: &Definitions,
+        files: &BTreeMap<String, Vec<u8>>,
+        mission: &[u8],
+    ) -> Result<Self, String> {
+        let mut groups = Groups::default();
+        let mut fields = Fields::default();
+        groups.index_for(
+            &lex(&String::from_utf8_lossy(mission))?,
+            &mut fields,
+            Some("Hunters"),
+        )?;
+        let class = "HuntersGame DefaultGame";
+        Program::objects(defs, "HuntersGame::setUpTeams", &[("Game", GAME, class)])?.run(
+            &mut groups,
+            &mut fields,
+            &[Object(GAME)],
+        )?;
+        Self::link(
+            defs,
+            files,
+            mission,
+            groups,
+            fields,
+            class,
+            "HuntersGame::pickPlayerSpawn",
+        )
+    }
+    fn link(
         defs: &Definitions,
         files: &BTreeMap<String, Vec<u8>>,
         mission: &[u8],
         mut groups: Groups,
         fields: Fields,
+        class: &'static str,
+        entry: &str,
     ) -> Result<Self, String> {
         let source = String::from_utf8_lossy(mission);
         let tokens = lex(&source)?;
@@ -276,9 +336,9 @@ impl Spawns {
         groups.nodes = Arc::new(Nodes::read(
             files.get(&path).ok_or_else(|| format!("missing {path}"))?,
         )?);
-        let mut receivers = vec![("Game", GAME, "CTFGame DefaultGame")];
+        let mut receivers = vec![("Game", GAME, class)];
         receivers.extend(groups.receivers());
-        let pick = Program::objects(defs, "DefaultGame::pickPlayerSpawn", &receivers)?;
+        let pick = Program::objects(defs, entry, &receivers)?;
         Ok(Self {
             groups,
             fields,
@@ -302,7 +362,7 @@ impl Spawns {
         );
         self.pick(team.into())
     }
-    fn pick(&mut self, team: u32) -> Result<(V, f32), String> {
+    pub(in crate::script) fn pick(&mut self, team: u32) -> Result<(V, f32), String> {
         self.fields.put(CLIENT, "team", Num(team as f32));
         let result = self
             .pick

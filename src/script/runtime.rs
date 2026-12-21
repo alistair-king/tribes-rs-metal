@@ -1080,12 +1080,20 @@ impl Frame<'_, '_> {
                             let length = v.length();
                             Ok(vector_text(if length > 0. { v * (1. / length) } else { v }))
                         }
-                        ("matrixmulpoint", [Val::Text(matrix), point]) => {
+                        ("matrixmulpoint" | "matrixmulvector", [Val::Text(matrix), point])
+                            if name == "matrixmulpoint"
+                                || matrix.split_whitespace().count() == 7 =>
+                        {
                             let [x, y, z, a, b, c, r] =
                                 crate::interior::vector(matrix).map_err(|_| "invalid transform")?;
                             let [i, j, k] = basis(V(a, b, c), r)?;
                             let V(dx, dy, dz) = as_vector(point)?;
-                            Ok(vector_text(V(x, y, z) + i * dx + j * dy + k * dz))
+                            let origin = if name == "matrixmulpoint" {
+                                V(x, y, z)
+                            } else {
+                                V::default()
+                            };
+                            Ok(vector_text(origin + i * dx + j * dy + k * dz))
                         }
                         ("vectorlen", [v]) => {
                             // The original VectorLen zeroes all components before
@@ -1675,6 +1683,16 @@ mod tests {
         assert_eq!(run("PLASMA"), Some(Val::Text("ok".into())));
         assert_eq!(run("disc"), Some(Val::Text("ok".into())));
         assert_eq!(run("x"), Some(Val::Text("other".into())));
+    }
+
+    #[test]
+    fn matrix_vector_ignores_translation() {
+        let p = Program::test(r#"(){return MatrixMulVector("10 20 30 0 0 1 1.5707963","2 0 3");}"#);
+        let v = p
+            .run(&mut (), &mut Fields::default(), &[])
+            .unwrap()
+            .unwrap();
+        assert!((as_vector(&v).unwrap() - V(0., -2., 3.)).length() < 1e-5);
     }
 
     #[test]

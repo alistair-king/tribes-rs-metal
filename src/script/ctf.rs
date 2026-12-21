@@ -21,7 +21,7 @@ mod live;
 pub use live::markers::Objective;
 mod nav;
 mod score;
-mod spawn;
+pub(super) mod spawn;
 mod turret;
 pub(crate) use live::{Live, PulseContact};
 pub(crate) const NAV_MAPS: &[&str] = &[

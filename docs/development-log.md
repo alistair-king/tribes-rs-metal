@@ -2420,3 +2420,13 @@ Paired desktop inputs include R, Ctrl-R and L. Both players execute pack callbac
 Three-map tests exercise both perspectives, including the visiting player taking a discarded repair pack and switching tools. Beggars Run covers fixed plasma fire against both player slots. Formatting, strict Clippy, native syntax, 235 portable and 140 installer tests, optimized build and diff checks passed. Both release windows reached step 100 on Dangerous Crossing with no state mismatch before test shutdown. This covers the local core loop. Human playtesting, simultaneous remote players, vehicle and audio parity and TribesNext remain open.
 
 Next work on individual Hunters with bots per user priority. Keep CTF bot navigation paused.
+
+### Individual Hunters headless callbacks
+
+Run `tribes check-hunters`. The scanner retains huntersGame.cs and aiHunters.cs separately from Team Hunters. DefaultGame activates the Hunters package before Nexus initialization. The mission reader checks the exact Hunters type, filters spawn spheres, reads Nexus coordinates and uses the server time limit when the mission omits it. Both player IDs exercise HuntersGame::pickPlayerSpawn via the shared .spn reader on all twelve maps.
+
+The test scene gives a human four flags and runs throwFlags and createDroppedFlag, then the bot collects and throws them. The human scores 10 at the Dust to Dust Nexus. The next visit at 4,999 ms leaves the score alone and 5,000 ms accepts the next return. Editing the score expression in memory changes the result to 37. The unchanged onAIRespawn registers eight tasks once. The Hunters task uses its script weights and monitor to request the opponent, dropped flags and then the Nexus. Positions, clear sight, health and straight-line distances are test inputs. No path following, task arbitration, collision timer, visual effects, live combat or score HUD is implied.
+
+The first MatrixMulVector implementation incorrectly consumed a pilot binding's shorter transform, breaking four vehicle tests. Shared rotation now handles complete seven-component transforms and leaves the pilot and weapon representations to their native bindings.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 141 local installer tests, release build and diff checks passed on rerun. Next connect the desktop mission and kit.

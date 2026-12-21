@@ -6,6 +6,7 @@ pub mod controls;
 pub mod ctf;
 pub(crate) mod events;
 pub(crate) mod function;
+pub mod hunters;
 mod load;
 pub(crate) mod mission;
 mod packages;

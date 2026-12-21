@@ -1,0 +1,553 @@
+//! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
+use super::{
+    runtime::{
+        Fields, Native, Program,
+        Val::{self, *},
+    },
+    Definitions,
+};
+use crate::{collision::V, script::runtime::as_vector, Inventory};
+use std::path::Path;
+
+const GAME: u32 = 1;
+const CLIENT: u32 = 2;
+const PLAYER: u32 = 3;
+const FIRST_ITEM: u32 = 1000;
+const NEXUS: u32 = 5;
+const BOT: u32 = 6;
+const GROUP: u32 = 7;
+const ARMOR: u32 = 8;
+const BOT_BODY: u32 = 14;
+const FLAGS: u32 = 15;
+const DATA: u32 = 9;
+
+#[derive(Default)]
+struct World {
+    now: f32,
+    tasks: Vec<String>,
+    seed: u32,
+    next: u32,
+    flags: Vec<u32>,
+    impulses: std::collections::BTreeMap<u32, V>,
+    kit: std::collections::BTreeMap<(u32, String), f32>,
+    positions: std::collections::BTreeMap<u32, V>,
+    weight: f32,
+    destination: Option<V>,
+    enemy: Option<u32>,
+    selected: String,
+    messages: Vec<String>,
+}
+impl Native for World {
+    fn create(
+        &mut self,
+        class: Val,
+        fields: std::collections::BTreeMap<&str, Val>,
+    ) -> Result<Val, String> {
+        if !class.text()?.eq_ignore_ascii_case("item") {
+            return Err(format!("unknown Hunters class {class:?}"));
+        }
+        let pos = as_vector(fields.get("position").ok_or("missing flag position")?)?;
+        let id = FIRST_ITEM + self.next;
+        self.next += 1;
+        self.positions.insert(id, pos);
+        Ok(Object(id))
+    }
+    fn named_receiver(&self, name: &str) -> Option<u32> {
+        name.parse()
+            .ok()
+            .filter(|id| self.positions.contains_key(id))
+    }
+    fn lookup(&self, key: &str) -> Result<Val, String> {
+        Ok(match key {
+            "clientgroup" => Object(GROUP),
+            "huntersflag1" => Object(10),
+            "huntersflag2" => Object(11),
+            "huntersflag4" => Object(12),
+            "huntersflag8" => Object(13),
+            "repairkit"
+            | "grenade"
+            | "blaster"
+            | "chaingun"
+            | "chaingunammo"
+            | "disc"
+            | "discammo"
+            | "energypack"
+            | "targetinglaser"
+            | "armor"
+            | "huntersflagimage"
+            | "huntersflagpickupsound" => Text(key.into()),
+            k if k.starts_with("ai") && k.ends_with("task") => Text(k.into()),
+            k if k.starts_with('$') => Empty,
+            _ => return Err(format!("unknown Hunters symbol {key}")),
+        })
+    }
+    fn field(&self, _: &Val, _: &str) -> Result<Val, String> {
+        Ok(Empty)
+    }
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        Ok(match (id, name) {
+            (None, "isdemo" | "iseventpending") => Num(0.),
+
+            (None, "getsimtime") => Num(self.now),
+            (None, "isobject") => Num(match &args[0] {
+                Object(_) => 1.,
+                Text(s) if self.named_receiver(s).is_some() => 1.,
+                _ => 0.,
+            }),
+            (None, "settargetskin" | "updatecanlistenstate" | "setsensorgroupcount") => Empty,
+            (Some(body), "getworldboxcenter") => {
+                Vector(*self.positions.get(&body).ok_or("missing position")?)
+            }
+            (Some(NEXUS), "playthread" | "setthreaddir") => Empty,
+            (Some(NEXUS), "getid") => Object(NEXUS),
+            (Some(BOT), "getpathdistance") => {
+                Num((as_vector(&args[0])? - self.positions[&BOT_BODY]).length())
+            }
+            (Some(BOT), "getskilllevel") => Num(0.7),
+            (Some(BOT), "haslostoclient") => Num(1.),
+            (Some(BOT), "getclientlostime") | (Some(BOT_BODY), "getdamagepercent") => Num(0.),
+            (Some(PLAYER), "getinventory") => Num(self
+                .kit
+                .get(&(PLAYER, args[0].text()?.to_lowercase()))
+                .copied()
+                .unwrap_or_default()),
+            (Some(BOT), "getengagetarget") => self.enemy.map_or(Num(-1.), Object),
+            (Some(BOT), "stepmove") => {
+                self.destination = Some(as_vector(&args[0])?);
+                Empty
+            }
+            (Some(BOT), "stepengage" | "setengagetarget") => {
+                self.enemy = match args[0] {
+                    Object(id) => Some(id),
+                    _ => None,
+                };
+                Empty
+            }
+            (Some(FLAGS), "getcount") => Num(self.flags.len() as f32),
+            (Some(FLAGS), "add") => {
+                self.flags.push(args[0].number()? as u32);
+                Empty
+            }
+            (None, "getrandom") => super::runtime::random_unit(&mut self.seed),
+            (None, "schedule") => Empty,
+            (Some(PLAYER | BOT_BODY), "getvelocity") => Vector(V::default()),
+            (Some(id @ (PLAYER | BOT_BODY)), "gettransform") => {
+                let V(x, y, z) = self.positions[&id];
+                Text(format!("{x} {y} {z} 0 0 1 0"))
+            }
+            (Some(id @ FIRST_ITEM..), "applyimpulse") => {
+                self.impulses.insert(id, as_vector(&args[1])?);
+                Empty
+            }
+            (Some(FIRST_ITEM..), "settarget" | "setcollisiontimeout") => Empty,
+            (Some(FLAGS), "getobject") => Object(self.flags[args[0].number()? as usize]),
+            (Some(100..), "setweightfreq" | "setmonitorfreq") => Empty,
+            (Some(100..), "setweight") => {
+                self.weight = args[0].number()?;
+                Empty
+            }
+            (None, "alloctarget") => Num(-1.),
+            (None, "cancel" | "logecho") => Empty,
+            (None, "messageclient" | "messageall" | "messageallexcept") => {
+                self.messages.push(
+                    args[usize::from(name == "messageclient")
+                        + 2 * usize::from(name == "messageallexcept")]
+                    .text()?,
+                );
+                Empty
+            }
+            (Some(body @ (PLAYER | BOT_BODY)), "setinventory") => {
+                self.kit
+                    .insert((body, args[0].text()?.to_lowercase()), args[1].number()?);
+                Empty
+            }
+            (Some(PLAYER | BOT_BODY), "use") => {
+                self.selected = args[0].text()?;
+                Empty
+            }
+            (Some(CLIENT | BOT), "clearbackpackicon" | "setinventoryhuditem") => Empty,
+            (Some(PLAYER | BOT_BODY), "getstate") => Text("Move".into()),
+            (Some(PLAYER | BOT_BODY), "getdatablock") => Object(ARMOR),
+            (Some(PLAYER | BOT_BODY), "mountimage" | "unmountimage" | "playaudio") => Empty,
+            (Some(GROUP), "getcount") => Num(2.),
+            (Some(GROUP), "getobject") => {
+                Object(if args[0].number()? == 0. { CLIENT } else { BOT })
+            }
+            (Some(id @ FIRST_ITEM..), "delete") => {
+                self.flags.retain(|&x| x != id);
+                self.positions.remove(&id);
+                self.impulses.remove(&id);
+                Empty
+            }
+            (Some(GAME), "schedule" | "recalcteamranks" | "nexussparkemitter") => Empty,
+            (Some(BOT), "addtask") => {
+                self.tasks.push(args[0].text()?);
+                Object(100 + self.tasks.len() as u32)
+            }
+            _ => return Err(format!("unsupported Hunters call {id:?} {name} {args:?}")),
+        })
+    }
+}
+struct Match {
+    defs: Definitions,
+    world: World,
+    fields: Fields,
+}
+impl Match {
+    fn run(&mut self, name: &str, args: &[Val]) -> Result<(), String> {
+        let p = Program::objects(
+            &self.defs,
+            name,
+            &[
+                ("Game", GAME, "HuntersGame"),
+                ("ClientGroup", GROUP, "SimGroup"),
+            ],
+        )?;
+        p.run(&mut self.world, &mut self.fields, args)
+            .map_err(|e| format!("{name}: {e}"))?;
+        Ok(())
+    }
+    fn start(inv: &Inventory, scene: &Scene) -> Result<Self, String> {
+        let mut defs = Definitions::default();
+        for (file, names) in [
+            (
+                "scripts/huntersgame.cs",
+                &[
+                    "HuntersGame::initGameVars",
+                    "HuntersGame::assignClientTeam",
+                    "HuntersGame::playerSpawned",
+                    "HuntersGame::equip",
+                    "HuntersGame::setUpTeams",
+                    "HuntersGame::pickPlayerSpawn",
+                    "HuntersGame::throwFlags",
+                    "createDroppedFlag",
+                    "HuntersGame::resetScore",
+                    "HuntersGame::playerTouchFlag",
+                    "HuntersGame::updateFlagHoarder",
+                    "Nexus::onCollision",
+                    "HuntersGame::recalcScore",
+                    "HuntersGame::hoardModeActive",
+                    "HuntersGame::checkScoreLimit",
+                ][..],
+            ),
+            (
+                "scripts/defaultgame.cs",
+                &[
+                    "DefaultGame::playerSpawned",
+                    "DefaultGame::setUpTeams",
+                    "DefaultGame::pickTeamSpawn",
+                    "DefaultGame::selectSpawnSphere",
+                    "DefaultGame::selectSpawnZone",
+                    "DefaultGame::selectSpawnFacing",
+                    "DefaultGame::activatePackages",
+                ][..],
+            ),
+            (
+                "scripts/aihunters.cs",
+                &[
+                    "HuntersGame::onAIRespawn",
+                    "AIHuntersTask::weight",
+                    "AIHuntersTask::assume",
+                    "AIHuntersTask::monitor",
+                    "AIFindClosestFlag",
+                    "AICheckEnemyDanger",
+                    "findClientWithMostFlags",
+                ][..],
+            ),
+            ("scripts/ai.cs", &["AIClientIsAlive"][..]),
+        ] {
+            defs.selected_callbacks(
+                &String::from_utf8_lossy(inv.resources.get(file).ok_or(file)?),
+                names,
+            )?;
+        }
+        defs.packages.collect(&String::from_utf8_lossy(
+            &inv.resources["scripts/huntersgame.cs"],
+        ))?;
+        defs.packages.collect(&String::from_utf8_lossy(
+            &inv.resources["scripts/defaultgame.cs"],
+        ))?;
+        defs.select_packages("HuntersGame", "DefaultGame::activatePackages")?;
+        let tables = [
+            ("scripts/serverdefaults.cs", "ServerDefaults"),
+            ("scripts/ai.cs", "Sight"),
+            ("scripts/aihunters.cs", "Ranges"),
+            ("scripts/aidefaulttasks.cs", "Weights"),
+        ];
+        for (file, name) in tables {
+            defs.table_assignments(
+                &String::from_utf8_lossy(inv.resources.get(file).ok_or(file)?),
+                name,
+                |key| {
+                    let key = key.to_ascii_lowercase();
+                    key.starts_with("$aihunters")
+                        || matches!(
+                            key.as_str(),
+                            "$host::timelimit"
+                                | "$host::huntersgreedmode"
+                                | "$host::huntershoardmode"
+                                | "$aiclientminlostime"
+                                | "$aiclientlostimeout"
+                        )
+                },
+            )?;
+        }
+        let mut m = Self {
+            defs,
+            world: World::default(),
+            fields: Fields::default(),
+        };
+        for (_, name) in tables {
+            m.run(name, &[])?;
+        }
+        m.fields.global("$FlagGroup", Object(FLAGS));
+        if let Some(minutes) = scene.minutes {
+            m.fields.global("$Host::TimeLimit", Num(minutes));
+        }
+        m.fields.global("$MissionStartTime", Num(0.));
+        m.fields.put(BOT, "player", Object(BOT_BODY));
+        m.fields.put(BOT_BODY, "client", Object(BOT));
+        m.fields.put(CLIENT, "camera", Object(20));
+        m.fields.put(BOT, "camera", Object(21));
+        m.fields.put(PLAYER, "client", Object(CLIENT));
+        m.fields.put(CLIENT, "player", Object(PLAYER));
+        m.fields.put(ARMOR, "className", Text("armor".into()));
+        m.run("Nexus::objectiveInit", &[Object(DATA), Object(NEXUS)])?;
+        m.run("HuntersGame::initGameVars", &[Object(GAME)])?;
+        for (client, body, pos) in [
+            (CLIENT, PLAYER, V(40., 0., 0.)),
+            (BOT, BOT_BODY, V(0., 0., 0.)),
+        ] {
+            m.world.positions.insert(body, pos);
+            m.fields.put(body, "position", Vector(pos));
+            m.run(
+                "HuntersGame::assignClientTeam",
+                &[Object(GAME), Object(client)],
+            )?;
+            m.run("HuntersGame::resetScore", &[Object(GAME), Object(client)])?;
+            m.run(
+                "HuntersGame::playerSpawned",
+                &[Object(GAME), Object(body), Object(ARMOR)],
+            )?;
+        }
+        m.world.positions.insert(NEXUS, scene.nexus);
+        m.fields.put(NEXUS, "position", Vector(scene.nexus));
+        m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
+        m.task("AIHuntersTask::assume")?;
+        Ok(m)
+    }
+    fn task(&mut self, name: &str) -> Result<(), String> {
+        let task = self
+            .fields
+            .get(BOT, "huntersTask")
+            .ok_or("missing bot task")?
+            .clone();
+        self.run(name, &[task, Object(BOT)])
+    }
+    fn decide(&mut self) -> Result<(), String> {
+        self.world.destination = None;
+        self.task("AIHuntersTask::weight")?;
+        if self.world.weight > 0. {
+            self.task("AIHuntersTask::monitor")?;
+        }
+        Ok(())
+    }
+    fn pickup(&mut self, body: u32, id: u32) -> Result<(), String> {
+        if !self.world.flags.contains(&id) {
+            return Err("flag already taken".into());
+        }
+        self.run(
+            "HuntersGame::playerTouchFlag",
+            &[Object(GAME), Object(body), Object(id)],
+        )
+    }
+    fn deposit(&mut self, body: u32, ms: f32) -> Result<(), String> {
+        self.world.now = ms;
+        self.run(
+            "Nexus::onCollision",
+            &[Object(DATA), Object(NEXUS), Object(body)],
+        )
+    }
+    fn number(&self, id: u32, key: &str) -> Result<f32, String> {
+        self.fields
+            .get(id, key)
+            .ok_or_else(|| format!("missing {id}.{key}"))?
+            .number()
+    }
+    fn release(&mut self, body: u32) -> Result<(), String> {
+        self.run("HuntersGame::throwFlags", &[Object(GAME), Object(body)])
+    }
+}
+struct Scene {
+    nexus: V,
+    minutes: Option<f32>,
+    spawns: Vec<V>,
+}
+impl Scene {
+    fn read(bytes: &[u8]) -> Result<Self, String> {
+        use super::mission::{field, object_bodies};
+        let source = String::from_utf8_lossy(bytes);
+        let tokens = super::lex(&source)?;
+        let active = |t: &[&str]| super::mission::enabled(t, "Hunters");
+        let position = |t: &[&str]| -> Result<V, String> {
+            let [x, y, z] =
+                crate::interior::vector(field(t, "position")?).map_err(|e| e.to_string())?;
+            Ok(V(x, y, z))
+        };
+        let mut objects = object_bodies(&tokens, "Item")?.into_iter().filter(|t| {
+            active(t) && field(t, "dataBlock").is_ok_and(|v| v.eq_ignore_ascii_case("Nexus"))
+        });
+        let nexus = position(objects.next().ok_or("no Nexus")?)?;
+        if objects.next().is_some() {
+            return Err("multiple Nexus items".into());
+        }
+        let spawns = object_bodies(&tokens, "SpawnSphere")?
+            .into_iter()
+            .filter(|t| active(t))
+            .map(position)
+            .collect::<Result<Vec<_>, _>>()?;
+        let minutes = field(&tokens, "Hunters_timeLimit")
+            .ok()
+            .map(str::parse::<f32>)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            nexus,
+            minutes,
+            spawns,
+        })
+    }
+}
+fn scenes(inv: &Inventory) -> Result<std::collections::BTreeMap<&str, Scene>, String> {
+    let mut maps = std::collections::BTreeMap::new();
+    for (path, bytes) in &inv.resources {
+        let Some(map) = path
+            .strip_prefix("missions/")
+            .and_then(|s| s.strip_suffix(".mis"))
+        else {
+            continue;
+        };
+        if super::mission::supports(bytes, "Hunters") {
+            maps.insert(map, Scene::read(bytes).map_err(|e| format!("{map}: {e}"))?);
+        }
+    }
+    Ok(maps)
+}
+fn check_spawns(inv: &Inventory, defs: &Definitions, maps: &[&str]) -> Result<(), String> {
+    for map in maps {
+        let mut pool = super::ctf::spawn::Spawns::hunters(
+            defs,
+            &inv.resources,
+            &inv.resources[&format!("missions/{map}.mis")],
+        )
+        .map_err(|e| format!("{map}: {e}"))?;
+        for team in [1, 2] {
+            let (position, yaw) = pool.pick(team).map_err(|e| format!("{map}: {e}"))?;
+            if !position.length().is_finite() || !yaw.is_finite() {
+                return Err(format!("invalid spawn on {map}"));
+            }
+        }
+    }
+    Ok(())
+}
+pub fn check(path: &Path) -> Result<Vec<String>, String> {
+    let inv = Inventory::load(path).map_err(|e| e.to_string())?;
+    let scenes = scenes(&inv)?;
+    let maps = scenes.keys().copied().collect::<Vec<_>>();
+    let scene = scenes.get("dusttodust").ok_or("missing Dust to Dust")?;
+    let mut m = Match::start(&inv, scene)?;
+    check_spawns(&inv, &m.defs, &maps)?;
+    m.decide()?;
+    let opponent = m.world.enemy;
+    // Fixture with four carried flags, dropped through the live script.
+    m.fields.put(CLIENT, "flagCount", Num(5.));
+    m.release(PLAYER)?;
+    m.decide()?;
+    let destination = m.world.destination;
+    for id in m.world.flags.clone() {
+        m.pickup(BOT_BODY, id)?;
+    }
+    m.decide()?;
+    let nexus = m.world.destination;
+    m.release(BOT_BODY)?;
+    for id in m.world.flags.clone() {
+        m.pickup(PLAYER, id)?;
+    }
+    m.deposit(PLAYER, 6000.)?;
+    Ok(vec![
+        format!("Hunters maps: {}", maps.join(", ")),
+        format!(
+            "Dust to Dust: {} spawn spheres, {} minutes",
+            scene.spawns.len(),
+            m.fields
+                .global_value("$Host::TimeLimit")
+                .ok_or("missing time limit")?
+                .number()?
+        ),
+        format!("Nexus score for four flags: {}", m.number(CLIENT, "score")?),
+        format!("Bot tasks: {}", m.world.tasks.join(", ")),
+        format!("Bot target {opponent:?}, pickup {destination:?}, return {nexus:?}"),
+    ])
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_round() -> Result<(), String> {
+    let mut inv = Inventory::load(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let mut maps = scenes(&inv)?;
+    assert_eq!(maps.len(), 12);
+    for (name, scene) in &maps {
+        assert!(!scene.spawns.is_empty(), "{name}");
+    }
+    let names = maps.keys().copied().collect::<Vec<_>>();
+    let scene = maps.remove("dusttodust").unwrap();
+    let mut m = Match::start(&inv, &scene)?;
+    check_spawns(&inv, &m.defs, &names)?;
+    assert_eq!(m.world.kit[&(PLAYER, "disc".into())], 1.);
+    assert!(m.world.selected.eq_ignore_ascii_case("Disc"));
+    assert_ne!(m.number(CLIENT, "team")?, m.number(BOT, "team")?);
+    assert_eq!(m.number(CLIENT, "flagCount")?, 1.);
+    assert_eq!(m.world.tasks.len(), 8);
+    m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
+    assert_eq!(m.world.tasks.len(), 8);
+    m.decide()?;
+    assert_eq!(m.world.enemy, Some(CLIENT));
+    m.fields.put(CLIENT, "flagCount", Num(5.));
+    m.release(PLAYER)?;
+    assert_eq!(m.world.flags.len(), 4);
+    assert!(m.world.impulses.values().all(|v| v.1 > 0.));
+    m.decide()?;
+    assert_eq!(m.world.destination, Some(m.world.positions[&PLAYER]));
+    for id in m.world.flags.clone() {
+        m.pickup(BOT_BODY, id)?;
+        assert!(m.pickup(PLAYER, id).is_err());
+    }
+    m.decide()?;
+    assert_eq!(m.world.destination, Some(scene.nexus));
+    m.release(BOT_BODY)?;
+    for id in m.world.flags.clone() {
+        m.pickup(PLAYER, id)?;
+    }
+    m.deposit(PLAYER, 6000.)?;
+    assert_eq!(m.number(CLIENT, "score")?, 10.);
+    assert_eq!(m.number(CLIENT, "flagCount")?, 1.);
+    assert_eq!(m.number(BOT, "score")?, 0.);
+    assert!(m.world.messages.iter().any(|s| s == "MsgHuntYouScored"));
+    m.fields.put(CLIENT, "flagCount", Num(3.));
+    m.deposit(PLAYER, 10999.)?;
+    assert_eq!(m.number(CLIENT, "score")?, 10.);
+    m.deposit(PLAYER, 11000.)?;
+    assert_eq!(m.number(CLIENT, "score")?, 13.);
+    let source = inv.resources.get_mut("scripts/huntersgame.cs").unwrap();
+    *source = String::from_utf8_lossy(source)
+        .replace(
+            "%totalScore = (%numToScore * (%numToScore + 1)) / 2;",
+            "%totalScore = 37;",
+        )
+        .into_bytes();
+    let mut edited = Match::start(&inv, &scene)?;
+    edited.fields.put(CLIENT, "flagCount", Num(5.));
+    edited.deposit(PLAYER, 6000.)?;
+    assert_eq!(edited.number(CLIENT, "score")?, 37.);
+    Ok(())
+}
