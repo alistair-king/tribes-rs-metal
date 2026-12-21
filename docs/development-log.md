@@ -2120,3 +2120,11 @@ Use TurretData energy and recharge for both barrels. Sample local jet heat using
 The portable test covers two scripted firing slots after trigger release. Archipelago holds a cold target through deployment, then raises heat through the threshold. After one second of acquisition the first shot fires. Cooling immediately still produces the second round after 350 ms within a simulation step. Both rounds hit. Terrain and rain offscreen Metal checks passed.
 
 Formatting, strict Clippy, native syntax, 220 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+## CTF plasma turret projectiles
+
+Resolve quoted and unquoted explosion and audio description references. PlasmaBarrelLarge uses its original image graph and damage type. Its projectile has no direct damage. A negative wet speed with explodeOnWaterImpact sends the bolt to the first water crossing. The existing projectile onExplode and radiusDamage path receives the installed barrel’s blast data and the actual shooter team. Collect damage reports for each affected player and peer.
+
+An isolated Beggars Run base test checks fire and explosion sounds, player damage, impulse and source ID. An additional water fixture verifies a surface hit and compares victims at 3 and 13 m against the script’s 10 m radius. The original damage table specifies a 2x static sensor scale. Render the supplied blue flare with its 30 sprites. The size estimate uses the projectile scale because this bolt lacks the sentry size field. Impact particles and original visual comparison remain open. Offscreen Metal terrain and rain checks passed.
+
+Formatting, strict Clippy, native syntax, 220 portable tests, 125 separate installer tests, release compilation and diff checks passed.

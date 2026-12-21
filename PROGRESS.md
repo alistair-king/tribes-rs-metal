@@ -2,15 +2,17 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted targeting drives turret deployment. Barrel tracking uses the original DTS channels. Sentries now fire via the original image state graph. Sentry damage reaches DefaultGame::onClientDamaged. AA paired fire uses the supplied image graph. Next is plasma turret splash damage. The latest build passed 220 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted targeting drives turret deployment. Barrel tracking uses the original DTS channels. Sentries now fire via the original image state graph. Sentry damage reaches DefaultGame::onClientDamaged. AA paired fire uses the supplied image graph. Plasma turrets now fire with scripted radius damage. Next is missile turret guidance. The latest build passed 220 portable and 125 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- PlasmaBarrelLarge fires on Beggars Run. The bolt explodes at water contact and dispatches onExplode for damage, cover checks and impulse.
 
 - The stock turret retaliation task now participates in weight evaluation. Only deployed turrets set its damage fields. Actual deployable placement, cover movement and return fire remain open.
 
 - AA barrels shoot paired tracers after heat acquisition. Shot two follows the original graph even after a target cools.
 
-- SentryTurretBarrel dispatches ShapeBaseImageData::onFire. Its bolts use the supplied damage type, armour and shield rules, flare assets and spatial sounds. Plasma, missile and ELF turrets still track without firing.
+- SentryTurretBarrel dispatches ShapeBaseImageData::onFire. Its bolts use the supplied damage type, armour and shield rules, flare assets and spatial sounds. Missile and ELF turrets still track without firing.
 
 - Live and headless CTF share animated Mount0 and Muzzlepoint transforms. The all-map test checks travel limits, rate limits and world aim for all 50 turrets.
 

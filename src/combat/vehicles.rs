@@ -824,7 +824,7 @@ mod tests {
                 round.offset = [0.; 3];
                 round.direction = [dx, dy, dz];
                 c.tracking.vehicles[0].shots.push(round);
-                c.step_bolts(&world, 0.032, Default::default());
+                c.step_bolts(&world, 0.032, V::default(), &mut V::default());
                 let expected =
                     settings.shrike.damage * settings.damage.profiles[0].shrike.unwrap_or(1.);
                 assert!(
@@ -837,7 +837,7 @@ mod tests {
                     settings.shrike.impact
                 );
                 assert_eq!(c.vehicle_audio(ground, V(1., 0., 0.)).0, [0; 4]);
-                c.step_bolts(&world, 0.04, Default::default());
+                c.step_bolts(&world, 0.04, V::default(), &mut V::default());
                 assert!(c.bolts.is_empty());
                 let vehicle = &settings.vehicles[model];
                 let impact = |speed| {

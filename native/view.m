@@ -117,7 +117,7 @@ typedef struct {
     const float *casingVertices;
     size_t casingVertexCount;
     const unsigned char *casingPixels;
-    Tracer tracer[9];
+    Tracer tracer[10];
     const unsigned char *tracerPixels;
     Wave wavesByMedium[3];
     float startEye[3], startYaw;
@@ -206,7 +206,7 @@ typedef struct {
     float spinDuration[2], grenadeLife;
     size_t weaponStarts[13];
     float repairParams[8];
-    Tracer tracer[9];
+    Tracer tracer[10];
     id<MTLBuffer> debrisMesh;
     id<MTLTexture> debrisTiles;
     size_t debrisVertexCount, debrisPieces;
@@ -1463,13 +1463,14 @@ typedef struct {
         [enc setVertexBytes:&tracer length:sizeof(tracer) atIndex:3];
         [enc setFragmentBytes:&wet length:sizeof(wet) atIndex:2];
         [enc setFragmentTexture:tracerTiles atIndex:0];
-        // The sentry uses one core billboard plus numFlares radial sprites.
+        // A flare uses one core billboard plus numFlares radial sprites.
         unsigned first=0;
         while (first<segmentCount) {
-            BOOL flare=segments[first][7]==7;
+            unsigned style=(unsigned)segments[first][7];
+            BOOL flare=style==7 || style==9;
             unsigned end=first+1;
-            while (end<segmentCount && (segments[end][7]==7)==flare) ++end;
-            unsigned vertices=flare ? 6*(1+tracer[7].renderCross) : 12;
+            while (end<segmentCount && segments[end][7]==style) ++end;
+            unsigned vertices=flare ? 6*(1+tracer[style].renderCross) : 12;
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices
                   instanceCount:end-first baseInstance:first];
             first=end;

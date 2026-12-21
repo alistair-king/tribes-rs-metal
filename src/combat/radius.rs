@@ -99,7 +99,7 @@ impl Projectile {
     }
 }
 pub(super) struct Impact {
-    pub weapon: Weapon,
+    pub slot: usize,
     pub owner: Option<usize>,
     pub point: V,
     pub cover_offset: V,
@@ -480,7 +480,7 @@ impl Combat {
         data: &'a Projectile,
     ) -> Scene<'a> {
         let Impact {
-            weapon: _,
+            slot: _,
             owner,
             point,
             cover_offset,
@@ -513,7 +513,7 @@ impl Combat {
     ) -> Result<(bool, u32), String> {
         let (data, blast) = cfg.detonate.as_ref().ok_or("missing radius callback")?;
         let impact = Impact {
-            weapon: Weapon::Grenade,
+            slot: Weapon::Grenade as usize,
             owner: None,
             point,
             cover_offset: V::default(),
@@ -526,6 +526,49 @@ impl Combat {
         self.apply_explosion(scene.effects, Some(&impact), point, velocity);
         Ok((destroyed, delay))
     }
+    pub(in crate::combat) fn turret_blast(
+        &mut self,
+        world: &World,
+        eye: V,
+        velocity: &mut V,
+        (id, team): (u32, u8),
+        point: V,
+        cover_offset: V,
+    ) {
+        let slot = crate::settings::shield::TURRET_PLASMA;
+        let Some((_, blast)) = self
+            .settings
+            .turret_images
+            .iter()
+            .find(|b| b.slot == slot)
+            .and_then(|b| b.explosion.as_ref())
+        else {
+            return;
+        };
+        let impact = Impact {
+            slot,
+            point,
+            cover_offset,
+            owner: Some(super::Hit::turret_owner(team)),
+            blast: *blast,
+        };
+        let before = self.status.health;
+        let peers: Vec<_> = self
+            .range
+            .live_ids()
+            .map(|i| (i, self.range.damage_fraction(i)))
+            .collect();
+        self.projectile_blast(world, eye, velocity, impact);
+        let kind = self.settings.damage.armour.kinds[slot];
+        if self.status.health < before {
+            self.turret_hits.push((id, None, kind))
+        }
+        for (i, damage) in peers {
+            if self.range.damage_fraction(i) > damage {
+                self.turret_hits.push((id, Some(i), kind))
+            }
+        }
+    }
     pub(super) fn projectile_blast(
         &mut self,
         world: &World,
@@ -534,7 +577,22 @@ impl Combat {
         impact: Impact,
     ) {
         let point = impact.point;
-        let Some(data) = &self.settings.damage.projectiles[impact.weapon as usize] else {
+        let Some(data) = self
+            .settings
+            .damage
+            .projectiles
+            .get(impact.slot)
+            .and_then(Option::as_ref)
+            .or_else(|| {
+                self.settings
+                    .turret_images
+                    .iter()
+                    .find(|b| b.slot == impact.slot)?
+                    .explosion
+                    .as_ref()
+                    .map(|(p, _)| p)
+            })
+        else {
             return;
         };
         let scene = self.shot_scene(world, eye, &impact, data);
@@ -546,7 +604,10 @@ impl Combat {
         ];
         match scene.run(&data.program, &args) {
             Ok(effects) => self.apply_explosion(effects, Some(&impact), point, velocity),
-            Err(e) => eprintln!("projectile blast: {e}"),
+            Err(e) => {
+                self.callback_error = true;
+                eprintln!("projectile blast: {e}")
+            }
         }
     }
     #[cfg(test)]
@@ -556,7 +617,7 @@ impl Combat {
             UP * 500.,
             &mut V::default(),
             Impact {
-                weapon,
+                slot: weapon as usize,
                 point,
                 blast,
                 cover_offset: V::default(),
@@ -630,7 +691,7 @@ impl Combat {
         point: V,
         velocity: &mut V,
     ) {
-        let source = impact.map_or(crate::settings::shield::EXPLOSION, |i| i.weapon as usize);
+        let source = impact.map_or(crate::settings::shield::EXPLOSION, |i| i.slot);
         self.apply_damage(
             effects,
             source,

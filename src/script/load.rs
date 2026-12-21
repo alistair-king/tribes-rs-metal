@@ -239,6 +239,7 @@ impl Definitions {
                     | "scripts/turret.cs"
                     | "scripts/turrets/sentryturret.cs"
                     | "scripts/turrets/aabarrellarge.cs"
+                    | "scripts/turrets/plasmabarrellarge.cs"
                     | "scripts/commandermap.cs"
                     | "scripts/servercommandermap.cs"
                     | "scripts/camera.cs"
@@ -454,6 +455,7 @@ impl Definitions {
         for file in [
             "scripts/turrets/sentryturret.cs",
             "scripts/turrets/aabarrellarge.cs",
+            "scripts/turrets/plasmabarrellarge.cs",
         ] {
             if files.contains_key(file) && !defs.order.iter().any(|f| f == file) {
                 defs.visit(file, files)?;

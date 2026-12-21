@@ -544,7 +544,7 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     float span=length(path);
     float front=dot(head,f.forward.xyz), back=dot(tail,f.forward.xyz);
     TracerVertex hidden={float4(0,0,-1,1),float2(0),float3(0),float4(0),0u};
-    if (style==7u) {
+    if (style==7u || style==9u) {
         if (front<=0.15) return hidden;
         float4 clip=projectWorld(head,f);
         float2 offset=p;

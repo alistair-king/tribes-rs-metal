@@ -228,6 +228,7 @@ impl<'a> Frame<'a> {
             crate::settings::shield::SHRIKE => profile.shrike,
             crate::settings::shield::SENTRY => profile.sentry,
             crate::settings::shield::AA => profile.aa,
+            crate::settings::shield::TURRET_PLASMA => profile.turret_plasma,
             EXPLOSION => Some(profile.explosion),
             slot => Some(profile.scale[slot]),
         };
@@ -454,14 +455,9 @@ mod tests {
             let crate::script::Value::Number(id) = defs.globals["$damagetype::ground"] else {
                 panic!()
             };
-            damage.armour = Scripts::load(
-                &defs,
-                [
-                    0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., id, 17.,
-                    18.,
-                ],
-            )
-            .unwrap();
+            let mut kinds = std::array::from_fn(|i| i as f64);
+            kinds[GROUND] = id;
+            damage.armour = Scripts::load(&defs, kinds).unwrap();
             c
         };
         let mut c = make(source.clone());

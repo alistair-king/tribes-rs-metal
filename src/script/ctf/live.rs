@@ -1688,6 +1688,55 @@ fn ctf_defend() {
     let mut live = t.ctf.unwrap();
     live.host.sync_stations(&stations, config);
     assert!(live.host.stations.values().any(|s| s.powered));
+    {
+        let mut plasma = live.clone();
+        plasma.update_power(&stations);
+        let (&id, t) = plasma
+            .host
+            .turrets
+            .iter()
+            .find(|(_, t)| t.team == 2 && t.barrel.eq_ignore_ascii_case("PlasmaBarrelLarge"))
+            .unwrap();
+        assert!(t.powered);
+        let at = t.muzzle + V(0., 20., 3.);
+        let scene = crate::collision::World::empty();
+        let mut victim = Combat::new(Default::default(), settings.clone());
+        let start = victim.status.health;
+        let eye = at + V(0., 0., victim.eye_height());
+        let mut velocity = V::default();
+        let mut heard = vec![];
+        let mut reports = 0;
+        for _ in 0..240 {
+            plasma
+                .tick(&victim, &scene, at, V::default(), false, 8)
+                .unwrap();
+            plasma.fire_turrets(&mut victim, &scene, 0.008).unwrap();
+            victim.tick(0.008, &scene, eye, &mut velocity, V(0., 1., 0.));
+            for v in victim
+                .vehicle_audio(eye, V(1., 0., 0.))
+                .0
+                .into_iter()
+                .filter(|v| *v != 0)
+            {
+                heard.push(&settings.sounds[v as usize - 1].path);
+            }
+            reports += victim
+                .turret_hits
+                .iter()
+                .filter(|(source, peer, _)| *source == id && peer.is_none())
+                .count();
+        }
+        assert!(
+            heard.iter().any(|p| p.ends_with("turret_plasma_fire.wav")),
+            "{heard:?} {:?}",
+            plasma.host.turrets[&id].target
+        );
+        assert!(heard
+            .iter()
+            .any(|p| p.ends_with("turret_plasma_explode.wav")));
+        assert_eq!(reports, 1);
+        assert!(victim.status.health < start && velocity.length() > 0. && !victim.callback_error);
+    }
     let home = live.flags[0].position;
     assert!(c.range.place_on_team(
         &world,

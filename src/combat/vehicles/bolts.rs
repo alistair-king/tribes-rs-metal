@@ -77,7 +77,18 @@ impl Combat {
     pub(crate) fn bolt_segment(&self, i: usize) -> [f32; 8] {
         self.bolts.get(i).map_or([0.; 8], |b| b.segment.0)
     }
-    pub(in crate::combat) fn step_bolts(&mut self, world: &World, dt: f32, player: (V, V)) {
+    pub(in crate::combat) fn step_bolts(
+        &mut self,
+        world: &World,
+        dt: f32,
+        eye: V,
+        velocity: &mut V,
+    ) {
+        let half = self.player_size() * 0.5;
+        let player = (
+            eye + crate::collision::UP * (half.2 - self.eye_height()),
+            half,
+        );
         let spec = self.settings.shrike;
         for smoke in &mut self.bolt_hits {
             smoke.age(dt);
@@ -106,7 +117,20 @@ impl Combat {
             let spec = b.spec;
             let from = b.position;
             let elapsed = dt.min(b.life);
-            let delta = travel(self.water, from, b.direction, b.inherited, elapsed, spec);
+            let mut surface = None;
+            let delta = if spec.wet < 0. {
+                let delta = b.direction * (spec.dry * elapsed);
+                surface = if self.water.submerged(from) {
+                    Some(from)
+                } else if delta.2 < 0. {
+                    self.water.crossing(from, delta)
+                } else {
+                    None
+                };
+                surface.map_or(delta, |p| p - from)
+            } else {
+                travel(self.water, from, b.direction, b.inherited, elapsed, spec)
+            };
             let (hit, slot) = match b.source {
                 Source::Vehicle(source) => (self.mounted_sweep(world, from, delta, source), SHRIKE),
                 Source::Turret(_, _, slot) => (
@@ -120,7 +144,18 @@ impl Combat {
                     slot,
                 ),
             };
-            if let Some(hit) = hit {
+            if let Source::Turret(id, team, crate::settings::shield::TURRET_PLASMA) = b.source {
+                if let Some(point) = hit.as_ref().map(|h| h.point).or(surface) {
+                    b.position = point;
+                    b.life = 0.;
+                    b.impact = true;
+                    let cover = hit.as_ref().map_or(V::default(), |h| h.normal * 0.01);
+                    self.turret_blast(world, eye, velocity, (id, team), point, cover);
+                } else {
+                    b.position = from + delta;
+                    b.life -= dt;
+                }
+            } else if let Some(hit) = hit {
                 b.position = hit.point;
                 b.impact = true;
                 if let Some(fx) = self
@@ -172,6 +207,7 @@ impl Combat {
             }
             let (style, length) = match slot {
                 SHRIKE => (6., self.settings.shrike_tracer.length),
+                crate::settings::shield::TURRET_PLASMA => (9., self.settings.turret_plasma.width),
                 crate::settings::shield::AA => (8., self.settings.aa_tracer.length),
                 _ => (7., self.settings.sentry_flare.width),
             };
@@ -210,4 +246,45 @@ fn crossing_uses_only_remaining_time_in_second_medium() {
         travel(w, V::default(), up * (-1.), V::default(), 1., spec).2,
         -5.
     );
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn turret_plasma() {
+    use crate::collision::UP;
+    let (_, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let barrel = settings
+        .turret_images
+        .iter()
+        .find(|b| b.slot == crate::settings::shield::TURRET_PLASMA)
+        .unwrap();
+    let (_, blast) = barrel.explosion.as_ref().unwrap();
+    assert_eq!((blast.radius, blast.damage, blast.kick), (10., 0.5, 500.));
+    let scene = World::empty();
+    for distance in [3., 13.] {
+        let mut c = Combat::new(
+            Water {
+                width: 50.,
+                height: 50.,
+                ..Default::default()
+            },
+            settings.clone(),
+        );
+        let origin = V(10., 10., 1.);
+        let eye = V(10. + distance, 10., c.eye_height());
+        let start = c.status.health;
+        let mut velocity = V::default();
+        c.turret_bolt(99, 2, origin, UP * -1., barrel);
+        c.step_bolts(&scene, 0.008, eye, &mut velocity);
+        assert_eq!(c.bolt_segment(0)[7], 9.);
+        assert!(!c.bolts[0].impact);
+        c.step_bolts(&scene, 0.032, eye, &mut velocity);
+        assert_eq!(c.bolts[0].position, V(10., 10., 0.));
+        assert!(c.bolts[0].impact);
+        assert_eq!(c.status.health < start, distance < blast.radius);
+        assert_eq!(velocity.0 > 0., distance < blast.radius);
+        assert_eq!(c.turret_hits.len(), usize::from(distance < blast.radius));
+        assert!(!c.callback_error);
+    }
 }

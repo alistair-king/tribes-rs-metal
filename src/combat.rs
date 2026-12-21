@@ -42,7 +42,9 @@ impl Hit {
     pub(crate) fn turret_team(self) -> Option<u8> {
         if !matches!(
             self.slot,
-            crate::settings::shield::SENTRY | crate::settings::shield::AA
+            crate::settings::shield::SENTRY
+                | crate::settings::shield::AA
+                | crate::settings::shield::TURRET_PLASMA
         ) {
             return None;
         }
@@ -1782,7 +1784,7 @@ impl Combat {
         }
         let half = self.player_size() * 0.5;
         let center = eye + UP * (half.2 - self.eye_height());
-        self.step_bolts(world, dt, (center, half));
+        self.step_bolts(world, dt, eye, velocity);
         self.track_missiles(world, eye, aim, dt);
         self.fire(world, dt, eye, *velocity, aim);
         self.return_fire(dt, world, center, eye, velocity.length());
@@ -2079,7 +2081,7 @@ impl Combat {
                 eye,
                 velocity,
                 radius::Impact {
-                    weapon: d.weapon,
+                    slot: d.weapon as usize,
                     owner: d.owner,
                     point: d.position,
                     cover_offset,
@@ -2399,6 +2401,7 @@ mod tests {
                     crate::settings::shield::SHRIKE => p.shrike.unwrap_or(1.),
                     crate::settings::shield::SENTRY => p.sentry.unwrap_or(1.),
                     crate::settings::shield::AA => p.aa.unwrap_or(1.),
+                    crate::settings::shield::TURRET_PLASMA => p.turret_plasma.unwrap_or(1.),
                     _ => p.scale[source],
                 };
                 // A lethal satchel hit removes the previous case's shield pack.

@@ -182,6 +182,7 @@ fn damage_profile(
         shrike: optional_scale(kinds[SHRIKE])?,
         sentry: optional_scale(kinds[shield::SENTRY])?,
         aa: optional_scale(kinds[shield::AA])?,
+        turret_plasma: optional_scale(kinds[shield::TURRET_PLASMA])?,
         explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
         scale,
     })
@@ -913,7 +914,7 @@ impl StateSound {
         {
             return Err(format!("unsupported spatial sound {path}"));
         }
-        Self::from_description(defs, profile.symbol("description")?, path, event, weapon)
+        Self::from_description(defs, profile.reference("description")?, path, event, weapon)
     }
     pub(crate) fn from_description(
         defs: &Definitions,
@@ -1070,6 +1071,7 @@ pub struct Settings {
     pub sentry_flare: Tracer,
     pub(crate) turret_images: Vec<std::sync::Arc<turret::Barrel>>,
     pub aa_tracer: Tracer,
+    pub turret_plasma: Tracer,
     pub(crate) shrike: Bolt,
     pub(crate) shrike_burst: Option<std::sync::Arc<Burst>>,
     pub bolt_tracer: Tracer,
@@ -1346,6 +1348,13 @@ impl<'a> Data<'a> {
         match self.0.survey.field(self.1, key)? {
             Value::Text(s) => Ok(s),
             _ => Err(format!("expected text in {}.{key}", self.1)),
+        }
+    }
+    // Torque accepts both a bare datablock name and a quoted name.
+    fn reference(&self, key: &str) -> Result<&'a str, String> {
+        match self.0.survey.field(self.1, key)? {
+            Value::Symbol(name) | Value::Text(name) => Ok(name),
+            _ => Err(format!("expected named reference in {}.{key}", self.1)),
         }
     }
     fn symbol(&self, key: &str) -> Result<&'a str, String> {
@@ -2146,6 +2155,8 @@ impl Settings {
         let scout = Data(defs, Data(defs, "ScoutChaingunImage").symbol("projectile")?);
         let sentry = Data(defs, Data(defs, turret::SENTRY).symbol("projectile")?);
         let aa = Data(defs, Data(defs, turret::AA).symbol("projectile")?);
+        let turret_plasma = Data(defs, Data(defs, turret::PLASMA).symbol("projectile")?);
+        let turret_plasma_id = turret_plasma.number("radiusDamageType", 0., 65535.)?;
         let aa_id = aa.number("directDamageType", 0., 65535.)?;
         let sentry_id = sentry.number("directDamageType", 0., 65535.)?;
         let scout_id = scout.number("directDamageType", 0., 65535.)?;
@@ -2194,6 +2205,7 @@ impl Settings {
             scout_id,
             sentry_id,
             aa_id,
+            turret_plasma_id,
         ];
         let kinds = [
             types[0],
@@ -2212,6 +2224,7 @@ impl Settings {
             scout_id,
             sentry_id,
             aa_id,
+            turret_plasma_id,
             *ground_id,
             *crash_id,
             *lava_id,
@@ -2414,6 +2427,26 @@ impl Settings {
                 gravity,
                 None,
             )?)),
+            turret_plasma: {
+                for key in ["flareBaseTexture", "flareModTexture"] {
+                    if !turret_plasma
+                        .text(key)?
+                        .eq_ignore_ascii_case(sentry.text(key)?)
+                    {
+                        return Err("turret plasma requires separate flare textures".into());
+                    }
+                }
+                let [r, g, b] = crate::interior::vector(turret_plasma.text("flareColor")?)
+                    .map_err(|e| e.to_string())?;
+                let [scale, _, _] = crate::interior::vector(turret_plasma.text("scale")?)
+                    .map_err(|e| e.to_string())?;
+                Tracer {
+                    color: [r, g, b, 1.],
+                    width: scale * 0.5,
+                    render_cross: turret_plasma.number("numFlares", 1., 128.)? as u32,
+                    ..Default::default()
+                }
+            },
             aa_tracer: {
                 // The original AA and Shrike rounds share the same two layers.
                 for key in ["tracerTex[0]", "tracerTex[1]"] {
@@ -2423,13 +2456,16 @@ impl Settings {
                 }
                 Tracer::read(&aa)?
             },
-            turret_images: [(turret::SENTRY, shield::SENTRY), (turret::AA, shield::AA)]
-                .into_iter()
-                .map(|(name, slot)| {
-                    turret::Barrel::read(defs, inv, &mut sounds, name, slot)
-                        .map(std::sync::Arc::new)
-                })
-                .collect::<Result<_, _>>()?,
+            turret_images: [
+                (turret::SENTRY, shield::SENTRY),
+                (turret::AA, shield::AA),
+                (turret::PLASMA, shield::TURRET_PLASMA),
+            ]
+            .into_iter()
+            .map(|(name, slot)| {
+                turret::Barrel::read(defs, inv, &mut sounds, name, slot).map(std::sync::Arc::new)
+            })
+            .collect::<Result<_, _>>()?,
             shrike: Bolt {
                 inherit: scout.fraction("velInheritFactor")?,
                 flight: StateSound::vehicle(inv, defs, scout.symbol("sound")?, &mut sounds)?,
@@ -2591,6 +2627,7 @@ pub(crate) fn baseline() -> Settings {
         tracer: Default::default(),
         turret_images: Vec::new(),
         aa_tracer: Default::default(),
+        turret_plasma: Default::default(),
         shrike: Default::default(),
         shrike_burst: None,
         shrike_tracer: Default::default(),

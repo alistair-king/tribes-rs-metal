@@ -1,15 +1,17 @@
-//! Scripted turret images with directly damaging projectiles.
+//! Scripted turret images and their projectile datablocks.
 use super::{Bolt, Data, Definitions, Inventory, StateSound};
 use crate::{fire::Binding, image_state::Graph};
 use std::collections::BTreeMap;
 
 pub(super) const SENTRY: &str = "SentryTurretBarrel";
+pub(super) const PLASMA: &str = "PlasmaBarrelLarge";
 pub(super) const AA: &str = "AABarrelLarge";
 #[derive(Debug)]
 pub(crate) struct Barrel {
     pub graph: Graph,
     pub fire: BTreeMap<usize, Binding>,
     pub bolt: Bolt,
+    pub explosion: Option<(crate::combat::radius::Projectile, super::Blast)>,
     pub slot: usize,
     pub seek: Option<Seek>,
 }
@@ -70,7 +72,27 @@ impl Barrel {
         } else {
             None
         };
+        let explosion = if defs
+            .survey
+            .optional_field(projectile.1, "hasDamageRadius")?
+            .is_some()
+            && projectile.flag("hasDamageRadius")? != 0
+        {
+            Some((
+                crate::combat::radius::Projectile::load(
+                    defs,
+                    projectile.1,
+                    true,
+                    projectile.number("radiusDamageType", 0., 65535.)? as f32,
+                )?,
+                projectile.blast()?,
+            ))
+        } else {
+            None
+        };
+        let radial = explosion.is_some();
         Ok(Self {
+            explosion,
             graph,
             fire,
             slot,
@@ -82,11 +104,17 @@ impl Barrel {
                 } else {
                     0
                 },
-                impact: sound(Data(defs, projectile.text("explosion")?).symbol("soundProfile")?)?,
+                impact: sound(
+                    Data(defs, projectile.reference("explosion")?).reference("soundProfile")?,
+                )?,
                 dry: projectile.positive("dryVelocity")?,
-                wet: projectile.positive("wetVelocity")?,
+                wet: if radial && projectile.flag("explodeOnWaterImpact")? != 0 {
+                    projectile.number("wetVelocity", -1., -1.)? as f32
+                } else {
+                    projectile.positive("wetVelocity")?
+                },
                 life: projectile.positive("lifetimeMS")? / 1000.,
-                damage: projectile.positive("directDamage")?,
+                damage: projectile.number("directDamage", 0., 1e6)? as f32,
             },
         })
     }
