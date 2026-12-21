@@ -403,10 +403,13 @@ impl Live {
                 } else {
                     None
                 };
+            g.sync_mines(c.deployed_mines());
             g.decide()?;
             let engage = g.world.enemy == Some(CLIENT) && !g.world.dead;
 
-            c.range.aim_targets[0] = if engage {
+            c.range.aim_targets[0] = if let Some(serial) = g.world.mine_target {
+                crate::targets::AimTarget::Mine(serial)
+            } else if engage {
                 crate::targets::AimTarget::Local
             } else {
                 crate::targets::AimTarget::Hold
@@ -593,6 +596,8 @@ impl Live {
 fn hunters_desktop() -> Result<(), String> {
     let (inv, settings) =
         Inventory::load_game(std::path::Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let (_, _, mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
+    mine_encounter(mode, settings.clone())?;
     let mut failures = vec![];
     for name in scenes(&inv)?.keys() {
         if let Err(error) = desktop_map(&inv, settings.clone(), name) {
@@ -670,5 +675,58 @@ fn collect(
             }
         }
     }
+    Ok(())
+}
+
+#[cfg(test)]
+fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result<(), String> {
+    let at = mode.nexus() + V(60., 0., -10.);
+    let player = at + V(120., 0., 0.);
+    let mut scene = crate::collision::World::empty();
+    scene.insert(
+        at + V(-200., -100., 0.),
+        at + V(200., -100., 0.),
+        at + V(0., 160., 0.),
+    );
+    let mut c = Combat::new(Default::default(), settings);
+    c.queued_loadout = 1;
+    c.resupply();
+    let advance = |c: &mut Combat| {
+        c.tick(
+            crate::movement::DT,
+            &scene,
+            player + V(0., 0., 1.5),
+            &mut V::default(),
+            V(0., 1., 0.),
+        );
+    };
+    c.deploy_test_mine(at, advance);
+    let (serial, center) = c.deployed_mines().next().ok_or("no mine")?;
+    let feet = V(center.0 - 12., center.1, at.2);
+    c.range.join_bot(
+        c.settings.damage.profiles[0],
+        feet,
+        0.,
+        mode.game.world.bot_team,
+    );
+    mode.equip_bot(&mut c)?;
+    let rounds = c.range.equipment(0).1.unwrap();
+    c.range.follow_goals(|_| Some((center, 0.25)));
+    for _ in 0..35 {
+        c.range.tick(&scene, crate::movement::DT);
+    }
+    let mut targeted = false;
+    for _ in 0..600 {
+        mode.step(&mut c, &scene, player, &mut V::default())?;
+        targeted |= c.range.aim_targets[0] == crate::targets::AimTarget::Mine(serial);
+        advance(&mut c);
+        if c.deployed_mines().next().is_none() {
+            break;
+        }
+    }
+    assert!(targeted);
+    assert!(c.deployed_mines().next().is_none());
+    assert!(c.runner_ammo(0).is_some_and(|n| n < rounds));
+    assert!(c.range.roster().next().unwrap().death.is_none());
     Ok(())
 }

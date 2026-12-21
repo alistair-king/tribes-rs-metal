@@ -3085,19 +3085,7 @@ fn check_mine_task(mut live: Live, settings: &crate::settings::Settings, home: V
             V(0., 1., 0.),
         )
     };
-    for _ in 0..190 {
-        advance(&mut c);
-    }
-    for down in [true, false] {
-        c.hand_input(true, down, at, V(0., 0., -1.), V::default())
-            .unwrap();
-        for _ in 0..13 {
-            advance(&mut c);
-        }
-    }
-    for _ in 0..260 {
-        advance(&mut c);
-    }
+    c.deploy_test_mine(at, advance);
     let (serial, center) = c.deployed_mines().next().unwrap();
     assert!(c.range.place(
         &scene,

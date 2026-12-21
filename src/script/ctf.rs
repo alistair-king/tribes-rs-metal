@@ -15,7 +15,17 @@ use Val::*;
 mod actors;
 mod ai;
 pub(super) use ai::POLL_MS;
-// Provisional native detection memory shared by offline AI clients.
+pub(super) fn range_goal(center: V, at: V, min: f32, max: f32) -> (V, f32) {
+    let d = center - at;
+    let flat = V(d.0, d.1, 0.);
+    let axis = if flat.length() > 0. {
+        flat * (1. / flat.length())
+    } else {
+        V(1., 0., 0.)
+    };
+    (at + axis * ((min + max) * 0.5), (max - min) * 0.5)
+}
+// AI client constructor at 0x46c967 initializes +0x89cc.
 pub(super) const DETECT_MS: f32 = 6000.;
 pub(super) mod chat;
 pub(super) mod hud;
@@ -614,17 +624,10 @@ impl Native for Host {
                         .or_else(|| self.repair_points.get(&target).copied())
                         .ok_or("missing range object")?;
                     let actor = self.actors[(id - PEER) as usize].state;
-                    let d = actor.center - at;
-                    let flat = V(d.0, d.1, 0.);
-                    let axis = if flat.length() > 0. {
-                        flat * (1. / flat.length())
-                    } else {
-                        V(1., 0., 0.)
-                    };
-                    let (min, max) = (low.number()?, high.number()?);
-                    self.ai
-                        .goals
-                        .insert(id, (at + axis * ((min + max) * 0.5), (max - min) * 0.5));
+                    self.ai.goals.insert(
+                        id,
+                        range_goal(actor.center, at, low.number()?, high.number()?),
+                    );
                     return Ok(Empty);
                 }
                 ("getstepstatus", []) if self.ai.engaging.contains(&id) => {

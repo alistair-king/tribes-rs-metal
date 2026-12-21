@@ -2516,3 +2516,9 @@ Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer test
 The bot remembers the location and time of its last player kill independently of respawn. AITauntCorpseTask controls the approach, selection, expiry and schedule. AIPlayAnimSound takes the voice-only path because aimAt does not have gesture support yet. AIPlay3DSound uses the same original male1 clips and AudioClosest3d mixer as CTF. Death cancels queued voice callbacks. Tests move the human elsewhere, check the bot still approaches the kill location and verify that the selected clip becomes available at 1000 ms, with panning and distance attenuation. Gesture animation, voice selection by character and visual corpses remain open.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release and diff checks passed. Next check AIDetectMineTask.
+
+### Hunters mine detection
+
+The bot now evaluates AIDetectMineTask with deployed mine IDs and live velocity. The script selects the object, range and timing. CTF and Hunters share the range goal calculation. Retiring the task releases its target. A script test covers movement, selection and removal. A flat-ground encounter using the Dust to Dust mode and a deployed mine verified that the bot targeted the mine, spent ammunition, destroyed it and survived. The mine source binding assumes the one local thrower in this mode. The shared detection period has stock constructor evidence at 0x46c967, while the polling interval is still provisional.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release and diff checks passed.

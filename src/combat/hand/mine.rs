@@ -397,3 +397,22 @@ impl Combat {
         }
     }
 }
+
+#[cfg(test)]
+impl Combat {
+    pub(crate) fn deploy_test_mine(&mut self, at: V, advance: impl Fn(&mut Self)) {
+        for _ in 0..190 {
+            advance(self);
+        }
+        for down in [true, false] {
+            self.hand_input(true, down, at, V(0., 0., -1.), V::default())
+                .unwrap();
+            for _ in 0..13 {
+                advance(self);
+            }
+        }
+        for _ in 0..260 {
+            advance(self);
+        }
+    }
+}

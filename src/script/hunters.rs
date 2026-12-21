@@ -36,6 +36,8 @@ const BOT_BODY: u32 = 14;
 const CLEANUP: u32 = 23;
 const SALES: u32 = 24;
 const CORPSE: u32 = 27;
+const MINES: u32 = 28;
+const MINE_BASE: u32 = 1_000_000;
 const FLAGS: u32 = 15;
 const DATA: u32 = 9;
 
@@ -58,6 +60,9 @@ struct World {
     bot_dead: bool,
     tolerance: f32,
     active_task: Option<u32>,
+    mines: Vec<u32>,
+    mine_target: Option<u32>,
+    range_goal: Option<(V, f32)>,
     victim_ms: Option<f32>,
     chat: super::ctf::chat::Queue,
     pool: Option<super::ctf::spawn::Spawns>,
@@ -138,6 +143,9 @@ impl Native for World {
             return Ok(self.items.field(name, key));
         }
         if let Object(id) = o {
+            if key == "sourceobject" && self.mines.contains(id) {
+                return Ok(Object(PLAYER));
+            }
             if let Some(name) = self.items.name(*id) {
                 return Ok(self.items.field(name, key));
             }
@@ -206,6 +214,39 @@ impl Native for World {
                     .insert(BOT_BODY, args[1].text()?.to_lowercase());
                 Empty
             }
+            (Some(MINES), "getcount") => Num(self.mines.len() as f32),
+            (Some(MINES), "getobject") => Object(
+                *self
+                    .mines
+                    .get(args[0].number()? as usize)
+                    .ok_or("invalid mine index")?,
+            ),
+            (Some(BOT), "steprangeobject") => {
+                let id = args[0].number()? as u32;
+                let point = *self.positions.get(&id).ok_or("missing range object")?;
+                self.range_goal = Some(super::ctf::range_goal(
+                    self.positions[&BOT_BODY],
+                    point,
+                    args[2].number()?,
+                    args[3].number()?,
+                ));
+                Empty
+            }
+            (Some(BOT), "getstepstatus") => {
+                let done = self.range_goal.is_none_or(|(point, radius)| {
+                    let d = point - self.positions[&BOT_BODY];
+                    d.0.hypot(d.1) <= radius
+                });
+                Text(if done { "Finished" } else { "InProgress" }.into())
+            }
+            (Some(BOT), "settargetobject") => {
+                self.mine_target = match args[0] {
+                    Object(id) if self.mines.contains(&id) => Some(id - MINE_BASE),
+                    Num(-1.) => None,
+                    _ => return Err("unknown Hunters object target".into()),
+                };
+                Empty
+            }
             (Some(BOT), "getskilllevel") => Num(0.7),
             (Some(BOT), "haslostoclient") | (None, "istargetvisible") => {
                 Num(self.hidden_ms.is_none() as u8 as f32)
@@ -214,6 +255,7 @@ impl Native for World {
             (Some(BOT), "getsensorgroup") => Num(self.bot_team.into()),
             (Some(BOT), "getdetectperiod") => Num(super::ctf::DETECT_MS),
             (Some(BOT), "stepidle" | "stop" | "clearstep") => {
+                self.range_goal = None;
                 self.destination = None;
                 Empty
             }
@@ -615,6 +657,10 @@ impl Match {
                     "AIEngageTask::assume",
                     "AIEngageTask::monitor",
                     "AIEngageTask::retire",
+                    "AIDetectMineTask::weight",
+                    "AIDetectMineTask::assume",
+                    "AIDetectMineTask::monitor",
+                    "AIDetectMineTask::retire",
                     "AITauntCorpseTask::weight",
                     "AITauntCorpseTask::assume",
                     "AITauntCorpseTask::retire",
@@ -666,6 +712,7 @@ impl Match {
                         || matches!(
                             key.as_str(),
                             "$aiweightpatrolling"
+                                | "$aiweightdetectmine"
                                 | "$aiweighttauntvictim"
                                 | "$aitauntchat"
                                 | "$aiweightreturnfire"
@@ -715,6 +762,7 @@ impl Match {
             m.run(name, &[])?;
         }
         for (key, id) in [
+            ("$AIDeployedMineSet", MINES),
             ("$AIItemSet", 16),
             ("$AIWeaponSet", 17),
             ("$AIInvStationSet", 18),
@@ -819,6 +867,17 @@ impl Match {
             ],
         )
     }
+    fn sync_mines(&mut self, mines: impl Iterator<Item = (u32, V)>) {
+        let w = &mut self.world;
+        for id in w.mines.drain(..) {
+            w.positions.remove(&id);
+        }
+        for (serial, center) in mines {
+            let id = MINE_BASE + serial;
+            w.positions.insert(id, center);
+            w.mines.push(id);
+        }
+    }
     fn decide(&mut self) -> Result<(), String> {
         self.world.destination = None;
         // Hunters::assume initializes the task at spawn. Its weight callback
@@ -828,6 +887,7 @@ impl Match {
         for task in [
             "AIHuntersTask",
             "AIEngageTask",
+            "AIDetectMineTask",
             "AITauntCorpseTask",
             "AIPatrolTask",
         ] {
@@ -851,10 +911,14 @@ impl Match {
         if previous != next {
             if let Some(id) = previous {
                 let old = &self.world.tasks[(id - 101) as usize];
-                if matches!(old.as_str(), "aiengagetask" | "aitauntcorpsetask") {
+                if matches!(
+                    old.as_str(),
+                    "aiengagetask" | "aitauntcorpsetask" | "aidetectminetask"
+                ) {
                     self.run(&format!("{old}::retire"), &[Object(id), Object(BOT)])?;
                 }
             }
+            self.world.range_goal = None;
             self.world.active_task = next;
             self.world.enemy = None;
         }
@@ -864,6 +928,10 @@ impl Match {
                 self.run(&format!("{task}::assume"), &args)?;
             }
             self.run(&format!("{task}::monitor"), &args)?;
+            if let Some((point, tolerance)) = self.world.range_goal {
+                self.world.destination = Some(point);
+                self.world.tolerance = tolerance;
+            }
         }
         Ok(())
     }
@@ -1015,6 +1083,8 @@ impl Match {
         if client == BOT {
             self.world.bot_dead = false;
             self.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
+            self.world.mine_target = None;
+            self.world.range_goal = None;
             self.world.active_task = None;
             self.world.enemy = None;
             self.world.destination = None;
@@ -1204,6 +1274,20 @@ fn hunters_round() -> Result<(), String> {
     assert_eq!(m.world.tasks.len(), 8);
     m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
     assert_eq!(m.world.tasks.len(), 8);
+    let mut mines = Match::start(&inv, &scene)?;
+    let at = V(11., 0., 0.);
+    mines.sync_mines(std::iter::once((34, at)));
+    mines.decide()?;
+    assert_eq!(mines.world.mine_target, None);
+    mines.world.velocity[1] = V(7., 0., 0.);
+    mines.decide()?;
+    assert_eq!(mines.world.destination, Some(V(2., 0., 0.)));
+    mines.decide()?;
+    assert_eq!(mines.world.mine_target, Some(34));
+    mines.sync_mines(std::iter::empty());
+    mines.decide()?;
+    assert_eq!(mines.world.mine_target, None);
+    assert_eq!(mines.world.enemy, Some(CLIENT));
     let mut taunt = Match::start(&inv, &scene)?;
     taunt.world.pool = Some(super::ctf::spawn::Spawns::hunters(
         &taunt.defs,
