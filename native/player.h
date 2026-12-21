@@ -51,6 +51,7 @@ typedef struct {
     float whiteout; unsigned flashVoice; float flashGain, flashPan;
     unsigned handCount; float handItems[32][8];
     unsigned concussionCount; float concussionWaves[32][4];
+    unsigned turretCount; float turretWaves[32][4];
     float projectileAudio[18], projectilePan[18], reportPan[TargetReports], generatorGain, generatorPan, sensorGain, sensorPan;
     unsigned stepPair, landing, splash;
     float rooms[2], immersion;

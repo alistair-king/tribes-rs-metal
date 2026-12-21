@@ -485,6 +485,7 @@ enum Variant<'a> {
     Standard,
     Deployment(&'a [u8]),
     GeneratorWreck,
+    TurretWreck,
     InventoryStation,
     Sensor,
 }
@@ -718,10 +719,28 @@ impl Model {
             (None, recoil)
         };
         let wreck_objects = damage.as_ref().map_or(0, |d| d.wreck_objects);
+        let turret = if variant == Variant::TurretWreck {
+            Some(damage::turret_visibility(
+                strings,
+                Stream(src.0),
+                Stream(w.0),
+                nodes[0].name_index,
+                objects,
+                states,
+            )?)
+        } else {
+            None
+        };
         let mut visible = BTreeMap::new();
         for (i, (first, node)) in parts.iter().copied().enumerate() {
             let initial = w.floats::<1>()?[0] > 0.;
-            let shown = if wreck {
+            let shown = if let Some((mask, visible)) = turret {
+                if mask & (1 << i) == 0 {
+                    initial
+                } else {
+                    visible & (1 << i) != 0
+                }
+            } else if wreck {
                 wreck_objects & (1 << i) != 0
             } else {
                 initial || disc.as_ref().is_some_and(|d| d.joint == node)
@@ -954,6 +973,21 @@ impl Inventory {
     ) -> io::Result<()> {
         self.append_variant(mesh, shapes, Variant::Standard)
             .map(drop)
+    }
+    pub(crate) fn append_turret_wreck(
+        &self,
+        mesh: &mut Mesh,
+        shape: &Shape,
+        joint: usize,
+    ) -> io::Result<()> {
+        let first = mesh.vertices.len();
+        self.append_variant(mesh, [shape], Variant::TurretWreck)?;
+        // Reuse an intact joint as the visibility switch. The hulk is authored
+        // in the rest pose, so it needs no additional transform slots.
+        for v in &mut mesh.vertices[first..] {
+            v[7] = (2 + joint) as f32 + 0.5;
+        }
+        Ok(())
     }
     pub(crate) fn append_flag(&self, mesh: &mut Mesh, shape: &Shape, skin: &str) -> io::Result<()> {
         self.append_skinned(mesh, [shape], Variant::Standard, Some(skin))

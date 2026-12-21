@@ -27,6 +27,7 @@ pub(super) struct Mount {
     pub data: u32,
     pub image: u32,
     pub team: u32,
+    pub destroyed: bool,
     pub enabled: bool,
     pub powered: bool,
     pub muzzle: V,
@@ -70,6 +71,7 @@ impl Mount {
             data: 0,
             image: 0,
             team: 0,
+            destroyed: false,
             enabled: true,
             powered: false,
             muzzle: V::default(),
@@ -169,7 +171,9 @@ impl Model {
         for (shape, rig) in &self.parts {
             let start = mesh.vertices.len();
             inv.append_shapes(mesh, [shape])?;
+            let first = next;
             next = rig.bind(mesh, start, next)?;
+            inv.append_turret_wreck(mesh, shape, first)?;
         }
         Ok(next)
     }
@@ -180,6 +184,11 @@ impl Model {
         let keys = &h.turrets[&self.id].pose;
         let end = start + keys.len();
         out[start..end].copy_from_slice(keys);
+        if h.turrets[&self.id].destroyed {
+            for key in &mut out[start..end] {
+                key[7] = 2.;
+            }
+        }
         end
     }
     #[cfg(test)]
@@ -573,11 +582,9 @@ pub(super) fn select(
     for model in models {
         let id = model.id;
         let t = h.turrets.get_mut(&id).unwrap();
-        t.enabled = c
-            .turrets
-            .iter()
-            .find(|body| body.id == id)
-            .is_none_or(|body| body.enabled());
+        let hull = c.turrets.iter().find(|body| body.id == id);
+        t.enabled = hull.is_none_or(|body| body.enabled());
+        t.destroyed = hull.is_some_and(|body| !body.intact());
         if !t.enabled {
             t.target = None;
         }

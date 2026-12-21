@@ -1,8 +1,8 @@
 //! Fixed mission turrets. Keep the damage state and image capacitor together.
 use super::{Combat, Hit, UP, V};
 use crate::settings::{
-    sensor::Hull,
     static_damage::{Change, Condition, State},
+    turret::Base,
 };
 
 pub(crate) struct Turret {
@@ -14,10 +14,10 @@ pub(crate) struct Turret {
     pub center: V,
     pub half: V,
     axes: [V; 3],
-    hull: Hull,
+    base: Base,
 }
 impl Turret {
-    pub fn new(id: u32, team: u32, shape: &crate::Shape, hull: Hull, energy: f32) -> Self {
+    pub fn new(id: u32, team: u32, shape: &crate::Shape, base: Base, energy: f32) -> Self {
         let rotate = |V(a, b, c)| {
             let [x, y, z] = crate::shape::rotate(shape.rotation, [a, b, c]);
             V(x, y, z)
@@ -39,10 +39,10 @@ impl Turret {
                 energy,
                 ..Default::default()
             },
-            center: V(x, y, z) + rotate(scale(hull.center)),
-            half: scale(hull.half),
+            center: V(x, y, z) + rotate(scale(base.hull.center)),
+            half: scale(base.hull.half),
             axes: [rotate(V(1., 0., 0.)), rotate(V(0., 1., 0.)), rotate(UP)],
-            hull,
+            base,
         }
     }
     pub fn enabled(&self) -> bool {
@@ -76,7 +76,8 @@ impl Turret {
     fn change(&mut self, change: Change, time: u32) -> Result<(), String> {
         let old = self.state.condition;
         self.state =
-            self.hull
+            self.base
+                .hull
                 .rules
                 .update(self.state, self.center, Some(self.team), change, time)?;
         self.disabled |= old != self.state.condition && self.state.condition == Condition::Disabled;
@@ -89,10 +90,24 @@ impl Turret {
         self.change(Change::Repair(amount), 0)
             .map_err(|e| eprintln!("Turret repair failed {e}"))
             .ok()?;
-        Some(1. - self.state.damage / self.hull.destroyed)
+        Some(1. - self.state.damage / self.base.hull.destroyed)
     }
 }
 impl Combat {
+    pub(super) fn turret_explosion(&mut self, i: usize) {
+        let t = &self.turrets[i];
+        let V(x, y, z) = t.center;
+        let duration = t.base.duration;
+        let [a, b, kind] = t.base.plasma.map_or([0.; 3], |[a, b]| [a, b, 7.]);
+        if t.base.shockwave && self.turret_waves.len() < 32 {
+            self.turret_waves.push([x, y, z, 0.]);
+        }
+        *self.status.effects[32..]
+            .iter_mut()
+            .max_by(|a, b| a[3].total_cmp(&b[3]))
+            .unwrap() = [x, y, z, -duration, duration, a, b, kind];
+        self.turret_sound(t.id, t.base.voice, t.center);
+    }
     pub(crate) fn hit_turret(&mut self, i: usize, hit: Hit) {
         let turret = &mut self.turrets[i];
         if turret.intact() && hit.amount > 0. {
@@ -115,7 +130,7 @@ impl Combat {
 fn fixed_turret() {
     let (inv, settings) =
         crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
-    for map in ["titan", "dangerouscrossing", "raindance"] {
+    for map in ["titan", "dusttodust", "raindance", "archipelago"] {
         let terrain = inv.terrain(map).unwrap();
         let mut c = Combat::new(Default::default(), settings.clone());
         let live = terrain.ctf.unwrap();
@@ -156,7 +171,22 @@ fn fixed_turret() {
             }
             let t = &mut c.turrets[i];
             assert!(!t.intact() && !t.enabled());
-            assert!(t.state.blast.take().is_some());
+            assert!(t.state.blast.is_some());
+            c.tick(0.008, &world, at + UP * 100., &mut V::default(), UP);
+            assert!(!c.callback_error);
+            assert_eq!(c.turret_waves.is_empty(), map == "dusttodust");
+            let effect = c.status.effects[32..]
+                .iter()
+                .find(|e| e[..3] == [at.0, at.1, at.2] && e[3] < 0.)
+                .unwrap();
+            assert_eq!(effect[7], if map == "dusttodust" { 0. } else { 7. });
+            let audio = c.vehicle_audio(at, V(1., 0., 0.)).0;
+            assert!(audio.iter().any(|&v| v != 0
+                && c.settings.sounds[v as usize - 1]
+                    .path
+                    .ends_with("explosion.xpl03.wav")));
+            let t = &mut c.turrets[i];
+            assert!(t.state.blast.is_none());
             assert!(t.repair(0.01).unwrap() > 0.);
             assert!(t.intact() && !t.enabled());
             assert_eq!(t.repair(10.), Some(1.));

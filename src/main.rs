@@ -60,6 +60,8 @@ struct PlayerFrame {
     hand_items: [[f32; 8]; 32],
     concussion_count: u32,
     concussion_waves: [[f32; 4]; 32],
+    turret_count: u32,
+    turret_waves: [[f32; 4]; 32],
     audio: tribes::combat::SpatialAudio,
     ground_audio: tribes::movement::GroundAudio,
     emitters: *const tribes::EmitterFrame,
@@ -482,6 +484,9 @@ unsafe extern "C" fn move_player(
         out.smoke_count[48 + i] = cloud.len();
     }
     out.hand_count = 0;
+    let waves = sim.turret_waves();
+    out.turret_count = waves.len() as u32;
+    out.turret_waves[..waves.len()].copy_from_slice(waves);
     let waves = sim.concussion_waves();
     out.concussion_count = waves.len() as u32;
     out.concussion_waves[..waves.len()].copy_from_slice(waves);
@@ -641,7 +646,7 @@ struct Buildings {
     casing_pixels: *const u8,
     tracer: [tribes::settings::Tracer; 10],
     tracer_pixels: *const u8,
-    wave: [tribes::settings::Wave; 3],
+    wave: [tribes::settings::Wave; 4],
     start_eye: [f32; 3],
     start_yaw: f32,
     start_ctf: u32,
@@ -801,7 +806,7 @@ fn main() -> io::Result<()> {
         ];
         let tracer_pixels = inv.tracer_tiles(&settings)?;
         let [dry, wet] = settings.mortar_wave;
-        let wave = [dry, wet, settings.concussion_wave()];
+        let wave = [dry, wet, settings.concussion_wave(), settings.turret_wave];
         let mut armour = inv.armour(&settings)?;
         let mut clips = tribes::player_assets(&inv, &settings)?;
         let tones = settings

@@ -602,6 +602,9 @@ impl Simulation {
     pub fn hand_grenades(&self) -> impl Iterator<Item = [f32; 8]> + '_ {
         self.combat.grenades.instances(self.combat.water)
     }
+    pub fn turret_waves(&self) -> &[[f32; 4]] {
+        &self.combat.turret_waves
+    }
     pub fn concussion_waves(&self) -> &[[f32; 4]] {
         &self.combat.grenades.waves
     }
@@ -2021,6 +2024,13 @@ mod tests {
                 assert!(snow.pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 100));
                 assert!(sim.rain.is_none());
             }
+            let wreck_joints = mesh
+                .vertices
+                .iter()
+                .filter(|v| v[6] == 0. && (2.0..122.).contains(&v[7]) && v[7].fract() == 0.5)
+                .map(|v| v[7] as usize - 2)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert!(wreck_joints.len() >= sim.combat.turrets.len(), "{name}");
             let initial = out;
             for _ in 0..70 {
                 sim.ctf_tick();
@@ -2083,6 +2093,23 @@ mod tests {
             }
             sim.deployment_pose(&mut out);
             assert_eq!(raised[stands.clone()], out[stands], "{name}");
+            for condition in [
+                crate::settings::static_damage::Condition::Destroyed,
+                crate::settings::static_damage::Condition::Enabled,
+            ] {
+                for t in &mut sim.combat.turrets {
+                    t.state.condition = condition;
+                }
+                sim.ctf_tick();
+                sim.deployment_pose(&mut out);
+                for &joint in &wreck_joints {
+                    assert_eq!(
+                        out[joint][7] == 2.,
+                        condition == crate::settings::static_damage::Condition::Destroyed,
+                        "{name} {joint}"
+                    );
+                }
+            }
             assert!(!sim.combat.callback_error);
             let old = sim.spawn;
             sim.combat.status.health = 0.;

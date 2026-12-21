@@ -145,8 +145,9 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
     if (normal.w == 0 && material.z == 0 && material.w >= 2 && material.w < 122) {
         uint joint=2*(uint(material.w)-2);
         float4 q=deploy[joint], shift=deploy[joint+1];
-        if (shift.w<0) d=float3(0);
-        if (shift.w>0) {
+        bool wreck = fract(material.w)>0.25;
+        if (shift.w<0 || wreck!=(shift.w==2.0)) d=float3(0);
+        else if (!wreck && shift.w>0) {
             d=boneRotate(q,point.xyz)+shift.xyz-f.eyeAspect.xyz;
             illumination=lighting(boneRotate(q,normal.xyz),f);
         }
@@ -1091,7 +1092,7 @@ struct Wave {
     uint segments, rows;
     float life, middle, velocity, acceleration, width, height, wrap, curve;
     uint underwater;
-    uint is2D;
+    uint geometry;
     float4 colors[3];
 };
 struct WaveVertex {
@@ -1104,6 +1105,9 @@ vertex WaveVertex waveVertex(uint id [[vertex_id]], uint instance [[instance_id]
         device const float *h [[buffer(0)]], constant Frame &f [[buffer(1)]],
         constant float4 *impacts [[buffer(2)]], constant Wave &w [[buffer(3)]],
         device const uchar *holes [[buffer(4)]]) {
+    uint surface=6*w.segments*w.rows;
+    bool bottom=id>=surface;
+    id%=surface;
     float4 impact=impacts[instance];
     float2 center=(impact.xy-f.originSpacing.xy)/f.originSpacing.w;
     float ground=f.originSpacing.z+waveGround(h,center);
@@ -1111,7 +1115,7 @@ vertex WaveVertex waveVertex(uint id [[vertex_id]], uint instance [[instance_id]
     // Only the underwater wave can originate below the river surface.
     center=fract(center/256.0)*256.0;
     if (submerged!=(w.underwater!=0) ||
-        (!w.is2D && (abs(ground-impact.z)>0.1 || holes[uint(center.y)*256+uint(center.x)])))
+        (w.geometry==0 && (abs(ground-impact.z)>0.1 || holes[uint(center.y)*256+uint(center.x)])))
         return {float4(0,0,-1,1),float2(0),float2(0),float4(0)};
     const float2 corners[]={float2(0,0),float2(1,0),float2(0,1),
                             float2(1,0),float2(1,1),float2(0,1)};
@@ -1124,12 +1128,13 @@ vertex WaveVertex waveVertex(uint id [[vertex_id]], uint instance [[instance_id]
     float2 xy=impact.xy+radius*float2(cos(angle),sin(angle));
     float2 grid=(xy-f.originSpacing.xy)/f.originSpacing.w;
     float ridge=pow(max(0.0,sin(3.14159265*uv.y)),w.curve);
-    float z=w.is2D ? impact.z+0.04 : f.originSpacing.z+waveGround(h,grid)+0.04+w.height*ridge;
+    float z=w.geometry==2 ? impact.z+(bottom ? -1.0 : 1.0)*w.height*ridge :
+            w.geometry==1 ? impact.z+0.04 : f.originSpacing.z+waveGround(h,grid)+0.04+w.height*ridge;
     float4 color=t<w.middle ? mix(w.colors[0],w.colors[1],t/w.middle)
                            : mix(w.colors[1],w.colors[2],(t-w.middle)/(1.0-w.middle));
     float3 delta=float3(xy,z)-f.eyeAspect.xyz;
     color.a*=1.0-smoothstep(f.fog.w,f.direction.w,length(delta));
-    return {projectWorld(delta,f),uv*float2(w.wrap,1),w.is2D ? float2(-2) : grid,color};
+    return {projectWorld(delta,f),uv*float2(w.wrap,1),w.geometry!=0 ? float2(-2) : grid,color};
 }
 
 fragment float4 waveFragment(WaveVertex v [[stage_in]],

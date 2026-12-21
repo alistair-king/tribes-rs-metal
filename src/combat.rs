@@ -421,6 +421,7 @@ pub(crate) struct Combat {
     pub(crate) elf_modifier: f32,
     pub(crate) turret_beams: Vec<([f32; 8], [u32; 2])>,
     pub(crate) turrets: Vec<turrets::Turret>,
+    pub(crate) turret_waves: Vec<[f32; 4]>,
     pub(crate) turret_hits: Vec<(u32, Option<usize>, f32)>,
     turret_sounds: std::collections::BTreeMap<u32, (u32, V)>,
     bolts: Vec<vehicles::Bolt>,
@@ -545,6 +546,7 @@ impl Combat {
             elf_modifier: 0.,
             turret_beams: Vec::new(),
             turrets: Vec::new(),
+            turret_waves: Vec::new(),
             turret_hits: Vec::new(),
             turret_sounds: Default::default(),
             bolts: Vec::new(),
@@ -2147,8 +2149,13 @@ impl Combat {
                 self.resolve_item_hits(world, eye, velocity);
             }
         }
+        self.turret_waves.retain_mut(|wave| {
+            wave[3] += dt;
+            wave[3] < self.settings.turret_wave.life
+        });
         for i in 0..self.turrets.len() {
             if let Some(blast) = self.turrets[i].state.blast.take() {
+                self.turret_explosion(i);
                 self.generator_blast(world, 0, self.turrets[i].center, eye, velocity, blast);
                 self.resolve_item_hits(world, eye, velocity);
             }

@@ -52,7 +52,7 @@ typedef struct {
     uint32_t segments, rows;
     float life, middle, velocity, acceleration, width, height, wrap, curve;
     uint32_t underwater;
-    unsigned is2D;
+    unsigned geometry;
     float colors[3][4];
 } Wave;
 _Static_assert(sizeof(Wave)==96, "Wave layout");
@@ -119,7 +119,7 @@ typedef struct {
     const unsigned char *casingPixels;
     Tracer tracer[10];
     const unsigned char *tracerPixels;
-    Wave wavesByMedium[3];
+    Wave wavesByMedium[4];
     float startEye[3], startYaw;
     unsigned startCTF;
     const CounterFont *font;
@@ -202,7 +202,7 @@ typedef struct {
     size_t missileStarts[4];
     float missileRelease;
     id<MTLRenderPipelineState> grenadePipeline, smokePipeline, wavePipeline, crescentPipeline, bubblePipeline, dropletPipeline, splashPipeline, grenadeBurstPipeline, decalPipeline;
-    Wave wavesByMedium[3];
+    Wave wavesByMedium[4];
     unsigned grenadeCount[2], spinKeys[2];
     float spinDuration[2], grenadeLife;
     size_t weaponStarts[13];
@@ -1479,8 +1479,12 @@ typedef struct {
             first=end;
         }
     }
-    for (int pass=0;pass<2;pass++) {
-        if (pass) {
+    for (int pass=0;pass<3;pass++) {
+        if (pass==2) {
+            wave=wavesByMedium[3];
+            waveCount=player.turretCount;
+            wave.underwater=underwater;
+        } else if (pass) {
             wave=wavesByMedium[2];
             waveCount=player.concussionCount;
             wave.underwater=underwater;
@@ -1488,12 +1492,12 @@ typedef struct {
         if (!waveCount) continue;
         [enc setRenderPipelineState:wavePipeline];
         [enc setVertexBuffer:samples offset:0 atIndex:0];
-        [enc setVertexBytes:(pass ? (const void *)player.concussionWaves : (const void *)waves) length:waveCount*sizeof(simd_float4) atIndex:2];
+        [enc setVertexBytes:(pass==2 ? (const void *)player.turretWaves : pass ? (const void *)player.concussionWaves : (const void *)waves) length:waveCount*sizeof(simd_float4) atIndex:2];
         [enc setVertexBytes:&wave length:sizeof(wave) atIndex:3];
         [enc setVertexBuffer:holes offset:0 atIndex:4];
         [enc setFragmentBuffer:holes offset:0 atIndex:0];
         [enc setFragmentTexture:grenadeTiles[1] atIndex:0];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6*wave.segments*wave.rows instanceCount:waveCount];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:(wave.geometry==2 ? 12 : 6)*wave.segments*wave.rows instanceCount:waveCount];
     }
     // Batch order matches updatePlayer. Layers are local to each shell's texture array.
     const struct Batch {

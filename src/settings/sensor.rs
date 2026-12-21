@@ -125,8 +125,16 @@ impl Explosion {
         if !(0.01..=10.).contains(&duration) {
             return Err("invalid sensor explosion duration".into());
         }
-        let mut size = [0.; 2];
+        let mut size = [half.0; 2];
         for (i, s) in size.iter_mut().enumerate() {
+            if fx
+                .0
+                .survey
+                .optional_field(fx.1, &format!("sizes[{i}]"))?
+                .is_none()
+            {
+                continue;
+            }
             let value = fx
                 .text(&format!("sizes[{i}]"))?
                 .split_whitespace()

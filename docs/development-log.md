@@ -2170,3 +2170,11 @@ Final rerun passed formatting, strict Clippy, native syntax, 220 portable and 13
 Use the active package's RepairGunImage callbacks in CTF. Carry the script's repairedBy, soiledByEnemyRepair, lastDamagedByTeam and disabled transitions into the mission object. Route Game.objectRepaired back to the CTF instance with DefaultGame inherited methods for team ranks. The Titan test disables a friendly turret with an enemy shot, completes a repair with repeated energy refills, and checks one turretRepairs award. It then partially repairs an opposing turret and verifies no destruction bonus when that turret is destroyed. Generator callbacks use the mission bit mapping. A dedicated generator award check and original team message delivery to remote clients remain outstanding.
 
 Formatting, strict Clippy, native syntax, 220 portable and 130 installer tests, release build and diff checks passed.
+
+## CTF turret wrecks and explosion presentation
+
+Decode the two-frame Visibility tracks on both bases and the mounted barrel models. Reuse a joint from each intact assembly as a visibility flag for its rest-pose wreck. No added transforms are needed. On all 11 CTF maps the installer test exercises intact to destroyed to enabled. tests/turret.m runs the production building vertex shader with additive red and green triangles. The Mac GPU returned red, green, red, with neither overlap nor missing geometry. Offscreen terrain and rain regressions passed too.
+
+Read TurretExplosion and ShapeExplosion. Use the existing plasma and disc billboard textures with DTS timing and the stock sound. Large turrets also use TurretShockwave width, rows, segments, velocity, acceleration, lifetime, curve, texture wrap and colors. Render the upper and lower surfaces around the source height. The four-map damage test checks the appropriate flash and wave and the spatial audio clip. Shape alignment, wave appearance, damage decals, debris and live original comparisons remain open.
+
+Formatting, strict Clippy, native syntax, 220 portable tests and 130 separate installer tests, release build, diff checks and a Dangerous Crossing startup smoke test passed. Startup is not a pixel comparison.

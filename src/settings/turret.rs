@@ -166,3 +166,45 @@ impl Barrel {
         })
     }
 }
+
+#[derive(Debug, Clone)]
+pub(crate) struct Base {
+    pub hull: super::sensor::Hull,
+    pub voice: u32,
+    pub duration: f32,
+    pub plasma: Option<[f32; 2]>,
+    pub shockwave: bool,
+}
+impl Base {
+    pub(super) fn read(
+        data: Data,
+        inv: &Inventory,
+        types: [f64; super::shield::GROUND],
+        sounds: &mut Vec<StateSound>,
+    ) -> Result<Self, String> {
+        let destroyed = data.positive("destroyedLevel")?;
+        let fx = Data(data.0, data.symbol("explosion")?);
+        let voice = StateSound::vehicle(inv, data.0, fx.symbol("soundProfile")?, sounds)?;
+        let shockwave = data.0.survey.optional_field(fx.1, "shockwave")?.is_some();
+        let (duration, plasma) = match fx.text("explosionShape")? {
+            "effect_plasma_explosion.dts" => {
+                let e = super::sensor::Explosion::from_data(inv, fx)?;
+                (e.duration, Some(e.size))
+            }
+            "disc_explosion.dts" => (
+                inv.asset("shapes/disc_explosion.dts")
+                    .and_then(crate::shape::explosion_clip_duration)
+                    .map_err(|e| e.to_string())?,
+                None,
+            ),
+            name => return Err(format!("unmapped turret explosion {name}")),
+        };
+        Ok(Self {
+            voice,
+            duration,
+            plasma,
+            shockwave,
+            hull: super::sensor::Hull::from_shape(data, inv, types, destroyed, 0)?,
+        })
+    }
+}

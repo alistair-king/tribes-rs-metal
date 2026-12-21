@@ -22,6 +22,80 @@ pub(super) struct Damage<'a> {
     pub receivers: Receivers,
 }
 
+// Both fixed turret bases and their mounted barrels use a separate
+// Visibility sequence. Preserve objects not animated by that sequence.
+pub(super) fn turret_visibility(
+    strings: &[u8],
+    mut tail: Stream,
+    states: Stream,
+    first: usize,
+    objects: usize,
+    count: usize,
+) -> io::Result<(u32, u32)> {
+    let start = strings
+        .windows(12)
+        .position(|s| s == b"Shape\0Start\0")
+        .ok_or_else(|| invalid("missing turret names"))?;
+    let sequences = tail.u32()?;
+    if sequences > 64 || objects > 32 {
+        return Err(invalid("unsupported turret sequence table"));
+    }
+    for _ in 0..sequences {
+        let name = tail
+            .u32()?
+            .checked_sub(first)
+            .ok_or_else(|| invalid("turret sequence name"))?;
+        tail.skip(1)?;
+        let frames = tail.u32()?;
+        tail.skip(7)?;
+        let base = tail.u32()?;
+        tail.skip(4)?;
+        let mut mask = 0u32;
+        for track in 0..8 {
+            tail.skip(1)?;
+            let words = tail.u32()?;
+            if words > 8 {
+                return Err(invalid("oversized turret sequence mask"));
+            }
+            if track == 5 && words == 1 {
+                mask = tail.u32()? as u32;
+            } else {
+                tail.skip(words)?;
+            }
+        }
+        if !strings[start..]
+            .split(|&v| v == 0)
+            .nth(name)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"Visibility"))
+        {
+            continue;
+        }
+        if frames != 2
+            || mask == 0
+            || base < objects
+            || u64::from(mask) >> objects != 0
+            || base + frames * mask.count_ones() as usize > count
+        {
+            return Err(invalid("invalid turret visibility track"));
+        }
+        let mut keys = Stream(states.0);
+        keys.skip(base * 3)?;
+        let mut visible = 0;
+        for i in 0..objects {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            keys.skip(3)?;
+            if keys.floats::<1>()?[0] > 0.5 {
+                visible |= 1 << i;
+            }
+            keys.skip(2)?;
+        }
+        return Ok((mask, visible));
+    }
+    Err(invalid("missing turret visibility"))
+}
+
 // The generator's two-key Visibility sequence hides the intact assembly
 // and reveals the hulk. Power and Damage have their own independent tracks.
 pub(super) fn sequences(

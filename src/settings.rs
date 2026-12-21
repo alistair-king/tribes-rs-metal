@@ -1090,7 +1090,8 @@ pub struct Settings {
     pub tracer: Tracer,
     pub shrike_tracer: Tracer,
     pub sentry_flare: Tracer,
-    pub(crate) turret_hulls: BTreeMap<String, sensor::Hull>,
+    pub(crate) turret_hulls: BTreeMap<String, turret::Base>,
+    pub turret_wave: Wave,
     pub(crate) turret_images: Vec<std::sync::Arc<turret::Barrel>>,
     pub aa_tracer: Tracer,
     pub turret_plasma: Tracer,
@@ -1944,7 +1945,7 @@ pub struct Wave {
     pub wrap: f32,
     pub curve: f32,
     underwater: u32,
-    is_2d: u32,
+    geometry: u32,
     pub colors: [[f32; 4]; 3],
 }
 impl Wave {
@@ -1973,7 +1974,13 @@ impl Wave {
                 0.
             },
             underwater: u32::from(underwater),
-            is_2d: d.flag("is2D")?,
+            geometry: if d.0.survey.optional_field(d.1, "is2D")?.is_some() {
+                d.flag("is2D")?
+            } else if d.flag("mapToTerrain")? == 0 && d.flag("renderBottom")? != 0 {
+                2
+            } else {
+                return Err("unsupported wave projection".into());
+            },
             colors,
         })
     }
@@ -2151,6 +2158,13 @@ impl Settings {
         let submerged_grenade = Some(std::sync::Arc::new([dust, smoke, sparks, bubbles]));
         let wave = Data(defs, explosion.symbol("shockwave")?);
         let wet_wave = Data(defs, underwater.symbol("shockwave")?);
+        let turret_fx = Data(defs, Data(defs, "TurretBaseLarge").symbol("explosion")?);
+        let turret_wave = Data(defs, turret_fx.symbol("shockwave")?);
+        for key in ["texture[0]", "texture[1]"] {
+            if !wave.text(key)?.eq_ignore_ascii_case(turret_wave.text(key)?) {
+                return Err("unmapped turret shockwave textures".into());
+            }
+        }
         let mortar_wave = [Wave::read(&wave, false)?, Wave::read(&wet_wave, true)?];
         for key in ["texture[0]", "texture[1]"] {
             if !wave.text(key)?.eq_ignore_ascii_case(wet_wave.text(key)?) {
@@ -2486,14 +2500,14 @@ impl Settings {
                 }
                 Tracer::read(&aa)?
             },
+            turret_wave: Wave::read(&turret_wave, false)?,
             turret_hulls: ["TurretBaseLarge", "SentryTurret"]
                 .into_iter()
                 .map(|name| {
                     let data = Data(defs, name);
-                    let destroyed = data.positive("destroyedLevel")?;
                     Ok((
                         name.to_ascii_lowercase(),
-                        sensor::Hull::from_shape(data, inv, sensor_types, destroyed, 0)?,
+                        turret::Base::read(data, inv, sensor_types, &mut sounds)?,
                     ))
                 })
                 .collect::<Result<_, String>>()?,
@@ -2669,6 +2683,7 @@ pub(crate) fn baseline() -> Settings {
         trail: None,
         tracer: Default::default(),
         turret_hulls: Default::default(),
+        turret_wave: Wave::default(),
         turret_images: Vec::new(),
         aa_tracer: Default::default(),
         turret_plasma: Default::default(),
