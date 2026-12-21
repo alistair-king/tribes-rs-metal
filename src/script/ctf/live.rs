@@ -894,6 +894,7 @@ impl Live {
         c.range.aim_targets.fill(crate::targets::AimTarget::Local);
         let count = c.range.roster().len();
         for i in 0..count {
+            c.range.repair_pose(i, None);
             c.resupply_runner(i, true);
         }
         for peer in &mut self.host.actors {
@@ -912,6 +913,7 @@ impl Live {
             let id = PEER + i as u32;
             let peer = &self.host.actors[i];
             let eye = peer.state.center + V(0., 0., peer.state.half.2 * 0.75);
+            c.range.repair_pose(i, None);
             let mut session = std::mem::take(&mut self.host.actors[i].repair);
             let Some(&range) = self.host.ai.repair_ranges.get(&id) else {
                 continue;
@@ -925,12 +927,14 @@ impl Live {
             else {
                 continue;
             };
-            let delta = *at - eye;
+            let point = *at;
+            let delta = point - eye;
             let distance = delta.length();
             if distance > range || distance <= 0. || c.range.repair_power(i).is_none() {
                 continue;
             }
-            session.service(self, c, world, i, eye, delta * (1. / distance))?;
+            let contact = session.service(self, c, world, i, eye, delta * (1. / distance))?;
+            c.range.repair_pose(i, Some((point, contact)));
             self.host.actors[i].repair = session;
         }
         Ok(())
@@ -3150,6 +3154,14 @@ fn ctf_repair_walk() {
         .selection
         .focus_repair(&mut live.host, &mut live.fields, id);
     let start = c.generators.damage_level(bit);
+    let mut armour = inv.armour(&settings).unwrap();
+    let mut arsenal = inv.arsenal().unwrap();
+    inv.append_repair(&mut arsenal, &settings).unwrap();
+    for a in &mut armour {
+        a.append_player_weapons(&arsenal);
+    }
+    c.range.rigs = Some(Arc::new(armour.each_ref().map(|a| a.aim.clone())));
+    let mut visible = false;
     let mut covered = None;
     for step in 0..7500 {
         world.destroyed = c.generators.destroyed;
@@ -3184,7 +3196,24 @@ fn ctf_repair_walk() {
         let goal = live.steer(0, &world, &settings.damage);
         c.range.follow_goals(|_| goal);
         c.range.tick(&world, crate::movement::DT);
+        c.range
+            .track_repairs(crate::movement::DT, step as f32 * crate::movement::DT);
+        let frame = c.range.render(None);
+        let beam = frame.repairs[0];
+        if covered.is_some_and(|end| step < end) {
+            assert_eq!(beam, [0.; 8]);
+        }
+        if beam[3] > 0. {
+            assert_eq!(frame.weapons[0], 5);
+            assert!(frame.poses[0].count > 0);
+            assert!(beam[7] > 0. && beam[7].is_finite());
+            let contact = V(beam[4], beam[5], beam[6]);
+            assert!((contact - pos).length() < 5.);
+            visible = true;
+        }
     }
+    assert!(visible);
+    assert_eq!(c.range.render(None).repairs[0], [0.; 8]);
     assert!(covered.is_some());
     assert_eq!(c.generators.damage_level(bit), 0.);
     assert_eq!(live.fields.get(PEER, "genRepairs"), Some(&Num(1.)));

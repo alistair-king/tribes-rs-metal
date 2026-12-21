@@ -573,7 +573,7 @@ impl Session {
         i: usize,
         eye: V,
         aim: V,
-    ) -> Result<(), String> {
+    ) -> Result<Option<V>, String> {
         let config = c.settings.repair.as_ref().ok_or("missing repair image")?;
         let mut host = Host {
             source: Some(i),
@@ -593,7 +593,7 @@ impl Session {
                 .get_or_insert_with(|| config.scripts.pack.start(false));
             host.change(Change::Trigger(true), &mut self.fields, pack)?;
             if !host.image.mounted {
-                return Ok(());
+                return Ok(None);
             }
             self.cursor = config.scripts.graph.start(false);
         }
@@ -602,11 +602,14 @@ impl Session {
         self.credit(live, c, Some(i), done)?;
         c.range.drain_repair(i, cost);
         if let Some((id, rate)) = self.image.rate {
-            if self.image.beam == Some(id) && contact.is_some_and(|(hit, _)| hit == id) {
-                repair_asset(c, world, id, rate * DT / ENERGY_INTERVAL);
+            if self.image.beam == Some(id)
+                && contact.is_some_and(|(hit, _)| hit == id)
+                && repair_asset(c, world, id, rate * DT / ENERGY_INTERVAL).is_some()
+            {
+                return Ok(contact.map(|(_, distance)| eye + aim * distance));
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 impl Simulation {

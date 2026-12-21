@@ -1806,6 +1806,7 @@ impl Combat {
         self.track_missiles(world, eye, aim, dt);
         self.fire(world, dt, eye, *velocity, aim);
         self.return_fire(dt, world, center, eye, velocity.length());
+        self.range.track_repairs(dt, self.time_ms as f32 * 0.001);
         self.range.finish_tracking(dt, self.time_ms as f32 * 0.001);
         for effect in &mut self.status.effects[32..] {
             effect[3] = (effect[3] + dt).min(0.);

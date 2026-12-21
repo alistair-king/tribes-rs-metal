@@ -145,6 +145,8 @@ struct FireFlash {
 }
 #[derive(Debug)]
 struct Target {
+    // Scripted aim point and current visible repair contact, in world space.
+    repair: Option<(V, Option<V>)>,
     death: Option<(f32, Option<usize>)>,
     team: u8,
     center: V,
@@ -192,9 +194,13 @@ impl Target {
         } else {
             rig.sample(travel, local, phase, look, &mut self.pose)
         };
-        let [x, y, z] = match self.bought {
-            Some((weapon, _)) => rig.player_tip(&self.pose, weapon.model_slot()),
-            None => tip,
+        let [x, y, z] = if self.repair.is_some() {
+            rig.player_tip(&self.pose, 4)
+        } else {
+            match self.bought {
+                Some((weapon, _)) => rig.player_tip(&self.pose, weapon.model_slot()),
+                None => tip,
+            }
         };
         self.muzzle = self.center + V(c * x - s * y, s * x + c * y, z - self.half.2);
         self.muzzle
@@ -467,6 +473,7 @@ pub struct TargetFrame {
     pub poses: [crate::TargetPose; LIMIT],
     pub muzzles: [crate::combat::Effect; LIMIT],
     pub jets: [crate::movement::JetFrames; LIMIT],
+    pub repairs: [[f32; 8]; LIMIT],
 }
 
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
@@ -624,6 +631,7 @@ impl Range {
             power: crate::settings::elf::Power::new(profile.capacity, profile.recharge),
             fraction: 1.,
             flash: 0.,
+            repair: None,
             muzzle: V::default(),
             fire_flash: None,
         });
@@ -636,6 +644,7 @@ impl Range {
         self.whiteout.fill(0.);
         self.shot_volume = [0.; crate::combat::REPORTS];
         for t in &mut self.targets {
+            t.repair = None;
             t.rewind();
             t.power.reset();
             t.fraction = 1.;
@@ -698,6 +707,13 @@ impl Range {
             ];
             let slot = frame.count as usize;
             frame.poses[slot] = t.pose;
+            if let Some((_, contact)) = t.repair {
+                frame.weapons[slot] = 5;
+                if let Some(V(x, y, z)) = contact.filter(|_| t.pose.count != 0) {
+                    let V(a, b, c) = t.muzzle;
+                    frame.repairs[slot] = [a, b, c, 1., x, y, z, (V(x, y, z) - t.muzzle).length()];
+                }
+            }
             if let Some(rigs) = &self.rigs {
                 let rig = &rigs[t.armour];
                 if t.air.motion != Motion::Idle {
@@ -1057,6 +1073,20 @@ impl Range {
         self.targets[i].bought = Some(weapon);
         self.targets[i].fire_flash = None;
     }
+    pub(crate) fn repair_pose(&mut self, i: usize, pose: Option<(V, Option<V>)>) {
+        self.targets[i].repair = pose;
+    }
+    pub(crate) fn track_repairs(&mut self, dt: f32, seconds: f32) {
+        for i in 0..self.targets.len() {
+            let t = &self.targets[i];
+            if let Some((point, _)) = t.repair.filter(|_| t.fraction > 0.) {
+                let offset = point - t.center;
+                if let Some((tip, _)) = self.track(i, offset, seconds, dt, false) {
+                    self.track(i, point - tip, seconds, dt, true);
+                }
+            }
+        }
+    }
     pub(crate) fn repair_power(&self, i: usize) -> Option<f32> {
         let t = self.targets.get(i)?;
         (t.pack == Some(crate::settings::Pack::Repair) && t.death.is_none())
@@ -1112,6 +1142,7 @@ impl Range {
             )?;
         }
         t.bought = bought;
+        t.repair = None;
         t.pack = pack;
         let level = t.power.level.min(profile.capacity);
         t.power = crate::settings::elf::Power::new(profile.capacity, recharge.rate);

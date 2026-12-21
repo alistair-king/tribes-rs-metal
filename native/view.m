@@ -1561,6 +1561,21 @@ typedef struct {
         [enc setVertexBytes:effects length:count*sizeof(effects[0]) atIndex:2];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count];
     }
+    for (unsigned i=0; !underwater && i<player.targetCount; i++) {
+        const float *beamEnds=player.targetRepairs[i];
+        if (!beamEnds[3]) continue;
+        simd_float3 start=simd_make_float3(beamEnds[0],beamEnds[1],beamEnds[2]);
+        simd_float3 end=simd_make_float3(beamEnds[4],beamEnds[5],beamEnds[6]);
+        if (simd_dot(start-frame.eyeAspect.xyz,frame.forward.xyz)<=0 ||
+            simd_dot(end-frame.eyeAspect.xyz,frame.forward.xyz)<=0) continue;
+        simd_float4 beam={0,beamEnds[7],0,0};
+        [enc setDepthStencilState:effectDepth];
+        [enc setRenderPipelineState:repairPipeline];
+        [enc setVertexBytes:&beam length:sizeof(beam) atIndex:2];
+        [enc setVertexBytes:repairParams length:sizeof(repairParams) atIndex:3];
+        [enc setVertexBytes:beamEnds length:sizeof(player.targetRepairs[i]) atIndex:4];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:(NSUInteger)repairParams[5]+2];
+    }
     if (underwater || player.health<=0 || player.remote || player.pilot || player.unarmed) return;
     unsigned slot=player.weapon;
     simd_float4 gun = {player.cooldown,player.ammo,player.grounded ? player.speed : 0,

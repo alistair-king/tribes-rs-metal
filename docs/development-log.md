@@ -2246,3 +2246,9 @@ The defensive practice queue includes mission AIORepairObject entries with linke
 Katabatic ctf_repair_walk starts one light defender near Team2StationInventory4, disables and destroys Team2GeneratorLarge1, and isolates the authored repair entry from the defensive queue. With the complete queue this lone defender preferred flag defence. The test runs real movement and inventory purchase, checks an intervening wall stops repair, then verifies full restoration, one bot credit, no local credit and retirement. No priority values changed. Other routes, mixed squads and the visible gun and beam remain to check.
 
 Formatting, strict Clippy, native syntax, 221 portable and 136 installer tests, release build and diff checks passed.
+
+## CTF bot repair presentation
+
+Track the repair point with the existing two-pass upper body pose and draw the supplied repair gun. Use the animated weapon tip and actual ray contact as endpoints. The Katabatic walk checks a live pose, beam, occlusion and removal. Offscreen Metal verified both world-space flares and the shaft using solid test layers with the production shaders. Restricted to endpoints in front of the camera. Third-person alignment during live play remains unreviewed.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 136 installer tests, release build and diff checks passed. The Dangerous Crossing release viewer started and was interrupted after eight seconds.
