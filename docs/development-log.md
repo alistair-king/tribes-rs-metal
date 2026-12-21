@@ -1954,3 +1954,11 @@ The AI selection programs now link ShapeBase::clearInventory, getInventory, setI
 Installer checks cover two purchases, Ammo Pack lookup by object, limit clamping, skipping a dry disc, cycling back after ammunition arrives and retaining the targeting laser at the end. The actual BeggarsRun purchase selects a chaingun on a light runner. The practice renderer, launcher animation, concussion, ammunition and return fire use that selection. A separate firing test checks a fresh gun cursor and three rounds falling to two, and compares the animated muzzle to the shot origin within 0.0001 metres. Practice projectile audio and return fire remain limited to disc, chaingun and grenade launcher. No claim of full bot combat or network parity.
 
 Formatting, strict Clippy, native syntax, 217 portable tests, 122 installer tests, release build and diff checks passed. Visual weapon and pack placement still need desktop inspection.
+
+### CTF inventory callback dispatch
+
+Linked ShapeBase::use, Weapon::onUse, DefaultGame::WeaponOnUse and WeaponOnInventory, the four inventory class callbacks and their shared ItemData removal handler. The host exposes weapon and backpack image slots from the script globals, ammo state and the actors' item and image datablocks. AI clients have no local HUD, so their HUD notifications are acknowledged. Individual item overrides such as dropping ammo from an Ammo Pack remain outside this class-level implementation. Objective reassignment still queues work for the restricted offline objective list when the Game object invokes AIChooseGameObjective.
+
+The installer test changes only the weapon permission callback in a separate program. Denial leaves the chaingun attached while the unmodified callback mounts the requested disc. The test also checks clearing a mounted Ammo Pack and zeroing and restoring ammunition on the mounted disc. The BeggarsRun equipped capture still passes.
+
+Formatting, strict Clippy, Objective-C syntax, 217 portable tests, 122 installer tests, release compilation and diff checks passed.

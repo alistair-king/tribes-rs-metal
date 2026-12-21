@@ -269,14 +269,10 @@ pub(super) struct Selection {
 impl Selection {
     pub fn new(defs: &Definitions) -> Result<Self, String> {
         let link = |name| {
-            Program::objects(
+            inventory::link(
                 defs,
                 name,
-                &[
-                    ("", TOUCH, "AIOTouchObject"),
-                    ("", TASK, "AITouchObject"),
-                    ("", PLAYER, "ShapeBase"),
-                ],
+                &[("", TOUCH, "AIOTouchObject"), ("", TASK, "AITouchObject")],
             )
         };
         Ok(Self {

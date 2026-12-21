@@ -69,17 +69,52 @@ pub(super) fn init(defs: &Definitions, f: &mut Fields) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn pack(fields: &Fields, body: u32) -> Option<(&'static str, crate::settings::Pack)> {
+pub(super) fn pack(fields: &Fields, body: u32) -> Option<crate::settings::Pack> {
+    let Text(item) = fields.get(body, "selectedPack")? else {
+        return None;
+    };
     crate::settings::purchase::PACKS
         .into_iter()
-        .find(|(name, _)| {
-            fields
-                .get(body, &format!("inv[{name}]"))
-                .is_some_and(Val::truth)
-        })
+        .find_map(|(name, pack)| name.eq_ignore_ascii_case(item).then_some(pack))
 }
 
-// Resolve equipment names independently of the mission's object namespace.
+pub(super) const SLOTS: [(&str, &str); 2] = [
+    ("selectedWeapon", "$WeaponSlot"),
+    ("selectedPack", "$BackpackSlot"),
+];
+pub(super) fn mount_key(fields: &Fields, slot: &Val) -> Option<&'static str> {
+    SLOTS
+        .into_iter()
+        .find_map(|(key, name)| (fields.global_value(name) == Some(slot)).then_some(key))
+}
+
+// ItemData subclasses share the callback tables but retain the original object ID.
+const CLASSES: [&str; 4] = ["Weapon", "Ammo", "Pack", "HandInventory"];
+const FIRST_CLASS: u32 = 9002;
+pub(super) fn class(name: &str) -> Option<u32> {
+    CLASSES
+        .iter()
+        .position(|n| n.eq_ignore_ascii_case(name))
+        .map(|i| i as u32 + FIRST_CLASS)
+}
+pub(super) fn link(
+    defs: &Definitions,
+    name: &str,
+    extra: &[(&str, u32, &str)],
+) -> Result<Program, String> {
+    let mut classes = vec![
+        ("", PLAYER, "ShapeBase"),
+        ("Game", GAME, "CTFGame DefaultGame"),
+    ];
+    classes.extend(
+        CLASSES
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ("", FIRST_CLASS + i as u32, *name)),
+    );
+    classes.extend_from_slice(extra);
+    Program::objects(defs, name, &classes)
+}
 const FIRST_ITEM: u32 = 20000;
 #[derive(Default)]
 pub(super) struct Items {
@@ -108,7 +143,7 @@ impl Items {
                 continue;
             }
             items.names.push(name.clone());
-            for key in ["classname", "image", "ammo"] {
+            for key in ["classname", "image", "ammo", "item"] {
                 if let Some(Value::Text(v) | Value::Symbol(v)) =
                     defs.survey.optional_field(name, key)?
                 {
@@ -178,12 +213,18 @@ pub(super) fn check_cycle(
     mut host: Host,
     mut fields: Fields,
 ) -> Result<(), String> {
-    let link = |name| Program::objects(defs, name, &[("", PLAYER, "ShapeBase")]);
+    let link = |name| link(defs, name, &[]);
+    fields.put(BODY, "client", Object(PEER));
     let set = link("ShapeBase::setInventory")?;
     let cycle = link("ShapeBase::cycleWeapon")?;
     let clear = link("ShapeBase::clearInventory")?;
     let get = link("ShapeBase::getInventory")?;
-    fields.put(BODY, "inv[AmmoPack]", Num(1.));
+    set.forward(
+        &mut host,
+        &mut fields,
+        &[Object(BODY), Text("AmmoPack".into()), Num(1.)],
+    )?;
+    assert_eq!(pack(&fields, BODY), Some(crate::settings::Pack::Ammo));
     assert_eq!(
         get.run(&mut host, &mut fields, &[Object(BODY), Object(AMMO)])?,
         Some(Num(1.))
@@ -191,7 +232,9 @@ pub(super) fn check_cycle(
     let selected = |f: &Fields| f.get(BODY, "selectedWeapon").cloned();
     for _ in 0..2 {
         clear.run(&mut host, &mut fields, &[Object(BODY)])?;
+        assert!(!matches!(selected(&fields), Some(Text(_))));
         assert!(!fields.get(BODY, "inv[AmmoPack]").is_some_and(Val::truth));
+        assert_eq!(pack(&fields, BODY), None);
         for item in ["Disc", "TargetingLaser", "Chaingun", "ChaingunAmmo"] {
             set.forward(
                 &mut host,
@@ -210,8 +253,32 @@ pub(super) fn check_cycle(
         )?;
         cycle.forward(&mut host, &mut fields, &[Object(BODY), Text("prev".into())])?;
         assert_eq!(selected(&fields), Some(Text("disc".into())));
+        let slot = fields.global_value("$WeaponSlot").unwrap().text()?;
+        for amount in [0., 1.] {
+            set.forward(
+                &mut host,
+                &mut fields,
+                &[Object(BODY), Text("DiscAmmo".into()), Num(amount)],
+            )?;
+            assert_eq!(
+                fields
+                    .get(BODY, &format!("imageAmmo[{slot}]"))
+                    .map(Val::truth),
+                Some(amount > 0.)
+            );
+        }
         cycle.forward(&mut host, &mut fields, &[Object(BODY)])?;
         assert_eq!(selected(&fields), Some(Text("chaingun".into())));
     }
+    // Replace only the permission callback in a private test program.
+    let mut denied = Definitions::default();
+    denied.functions.clone_from(&defs.functions);
+    denied.functions.remove("defaultgame::weapononuse");
+    denied.callbacks("function DefaultGame::WeaponOnUse(%game,%data,%obj) { return false; }")?;
+    let blocked = super::inventory::link(&denied, "ShapeBase::use", &[])?;
+    blocked.run(&mut host, &mut fields, &[Object(BODY), Text("Disc".into())])?;
+    assert_eq!(selected(&fields), Some(Text("chaingun".into())));
+    link("ShapeBase::use")?.run(&mut host, &mut fields, &[Object(BODY), Text("Disc".into())])?;
+    assert_eq!(selected(&fields), Some(Text("disc".into())));
     Ok(())
 }

@@ -450,7 +450,7 @@ impl Live {
         for (i, peer) in self.host.actors.iter_mut().enumerate() {
             if std::mem::take(&mut peer.purchased) {
                 let armor = peer.suit.take().unwrap_or(peer.state.armour);
-                let pack = inventory::pack(&self.fields, BODY + i as u32).map(|(_, kind)| kind);
+                let pack = inventory::pack(&self.fields, BODY + i as u32);
                 let bought = self.host.items.weapon(&self.fields, BODY + i as u32)?;
                 c.range.equip_runner(i, armor, bought, pack, &c.settings)?;
                 c.resupply_runner(i, bought.is_some());

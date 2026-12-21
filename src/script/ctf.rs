@@ -230,17 +230,8 @@ impl Native for Host {
         if let Some(item) = self.items.name(id) {
             match name {
                 "getname" => return Ok(Text(item.into())),
-                // Effects are applied once the batch completes in Live::purchases.
-                "oninventory" => {
-                    if let [Object(body), qty] = args {
-                        if !qty.truth()
-                            && fields.get(*body, "selectedWeapon") == Some(&Text(item.into()))
-                        {
-                            fields.put(*body, "selectedWeapon", Empty);
-                        }
-                    }
-                    return Ok(Empty);
-                }
+                "getid" => return Ok(Object(id)),
+                "oninventory" => return Ok(Empty),
                 _ => {}
             }
         }
@@ -269,29 +260,46 @@ impl Native for Host {
                     );
                     return Ok(Empty);
                 }
-                ("getmountedimage", [slot])
-                    if Some(slot) == fields.global_value("$BackpackSlot") =>
-                {
-                    if let Some((name, _)) = inventory::pack(fields, id) {
-                        if let Some(Object(image)) = self.items.image(&Text(name.into())) {
-                            fields.put(image, "item", Text(name.into()));
-                            return Ok(Object(image));
-                        }
-                    }
-                    return Ok(Num(0.));
+                ("getclassname", []) => return Ok(Text("Player".into())),
+                ("setimageammo", [slot, amount]) => {
+                    fields.put(id, &format!("imageAmmo[{}]", slot.text()?), amount.clone());
+                    return Ok(Empty);
                 }
-                ("getmountedimage", [slot]) if Some(slot) == fields.global_value("$WeaponSlot") => {
+                ("getmountedimage", [slot]) => {
+                    let Some(key) = inventory::mount_key(fields, slot) else {
+                        return Ok(Num(0.));
+                    };
                     return Ok(fields
-                        .get(id, "selectedWeapon")
+                        .get(id, key)
                         .and_then(|v| self.items.image(v))
                         .unwrap_or(Num(0.)));
                 }
-                ("use", [Text(item)]) => {
-                    if let Some(Object(image)) = self.items.image(&Text(item.clone())) {
-                        fields.put(image, "item", Text(item.clone()));
+                ("mountimage", [Text(image), slot]) => {
+                    let Some(key) = inventory::mount_key(fields, slot) else {
+                        return Ok(Num(0.));
+                    };
+                    let item = Text(self.items.field(image, "item").text()?.to_ascii_lowercase());
+                    fields.put(id, key, item);
+                    return Ok(Num(1.));
+                }
+                ("getmountslot", [image]) => {
+                    for (key, slot) in inventory::SLOTS {
+                        if let Some(Text(item)) = fields.get(id, key) {
+                            if self.items.field(item, "image") == *image {
+                                return fields
+                                    .global_value(slot)
+                                    .cloned()
+                                    .ok_or("missing inventory slot".into());
+                            }
+                        }
                     }
-                    fields.put(id, "selectedWeapon", Text(item.clone()));
-                    return Ok(Empty);
+                    return Ok(Num(-1.));
+                }
+                ("unmountimage", [slot]) => {
+                    if let Some(key) = inventory::mount_key(fields, slot) {
+                        fields.put(id, key, Empty);
+                        return Ok(Num(1.));
+                    }
                 }
                 _ => {}
             }
@@ -301,6 +309,9 @@ impl Native for Host {
         }
         if (PEER..PEER + self.actors.len() as u32).contains(&id) {
             match (name, args) {
+                ("setbackpackhuditem" | "setweaponshudammo" | "setinventoryhudamount", [_, _])
+                | ("setammohudcount", [_]) => return Ok(Empty),
+                ("setweaponshuditem", [_, _, _]) => return Ok(Empty),
                 ("getengagetarget", []) => return Ok(Num(-1.)),
                 ("isaicontrolled", []) => return Ok(Num(1.)),
                 ("aimat", [_, _]) => return Ok(Num(0.)),
@@ -401,6 +412,13 @@ impl Native for Host {
     fn method_table(&self, id: u32) -> u32 {
         if (BODY..BODY + self.actors.len() as u32).contains(&id) {
             PLAYER
+        } else if let Some(item) = self.items.name(id) {
+            self.items
+                .field(item, "classname")
+                .text()
+                .ok()
+                .and_then(|name| inventory::class(&name))
+                .unwrap_or(id)
         } else if id >= ai::FIRST {
             self.ai.table(id)
         } else {
@@ -469,8 +487,14 @@ impl Native for Host {
         }
     }
     fn field(&self, o: &Val, k: &str) -> Result<Val, String> {
+        if let Object(id) = o {
+            if let Some(name) = self.items.name(*id) {
+                return Ok(self.items.field(name, k));
+            }
+        }
         match (o, k) {
             (Text(item), key) if self.items.id(item).is_some() => Ok(self.items.field(item, key)),
+            (Object(BODY..=LAST_BODY), "thrownchargeid") => Ok(Empty),
             (Object(BODY..=LAST_BODY), key)
                 if key.starts_with("inv[") || key.starts_with("weaponslot") =>
             {
@@ -590,7 +614,7 @@ impl Native for Host {
                     .chat
                     .schedule(&mut self.timers, *ms, *client, command, args)
             }
-            (None, "game.aichoosegameobjective", [Object(id)])
+            (Some(GAME), "aichoosegameobjective", [Object(id)])
                 if (PEER..PEER + self.actors.len() as u32).contains(id) =>
             {
                 self.ai.pending.push(*id)
@@ -1136,6 +1160,21 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             ],
         ),
         (
+            "scripts/weapons.cs",
+            vec![
+                "Weapon::onUse",
+                "Weapon::onInventory",
+                "Ammo::onInventory",
+                "HandInventory::onInventory",
+            ],
+        ),
+        ("scripts/item.cs", vec!["ItemData::onInventory"]),
+        ("scripts/pack.cs", vec!["Pack::onInventory"]),
+        (
+            "scripts/defaultgame.cs",
+            vec!["DefaultGame::WeaponOnUse", "DefaultGame::WeaponOnInventory"],
+        ),
+        (
             "scripts/aiinventory.cs",
             vec![
                 "AIMustUseRegularInvStation",
@@ -1215,6 +1254,7 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
             vec![
                 "serverCmdThrowFlag",
                 "ShapeBase::throwObject",
+                "ShapeBase::use",
                 "ShapeBase::clearInventory",
                 "ShapeBase::getInventory",
                 "ShapeBase::setInventory",
