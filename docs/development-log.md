@@ -1892,3 +1892,9 @@ Removed the temporary AI chat override. The host now installs the original canne
 The first run caught a regression in ammo pack transfers. Resolve numeric text IDs from getWord only when the host recognises the ID, preserving named datablock field handling. Both targeted regressions passed. Concurrent chat handles, default key labels, gesture playback and listening on hardware remain open.
 
 Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed.
+
+### CTF time limit and PlayGui clock
+
+Read TimeLimit from serverdefaults.cs (30 minutes). DefaultGame::startMatch runs EndCountdown. The timer host permits the long delays and immediate warnings used by this function. notifyMatchEnd and UpdateClientTimes send the local text, audio and clock packets. The original setSystemClock drives HudClock, with its PlayGui rectangle, font profile and hud_mistimer bitmap. The display uses ceiling seconds and MM:SS pending a reference capture.
+
+A shortened 30-second test checks bitmap changes, the 10-second WAV, five milliseconds of elapsed time after a sync and the scripted extra millisecond at expiry before same-map cycling. Formatting, strict Clippy, native syntax, 216 portable tests, 120 installer tests, release build and diff checks passed. Dangerous Crossing launched on the desktop and was stopped after startup. Clock appearance in player mode and audible warnings remain unverified.

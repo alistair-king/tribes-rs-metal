@@ -98,6 +98,7 @@ typedef struct {
     char hudLine[256];
     float flagGauge[5];
     float spawnLook[2];
+    unsigned clockRect[4]; const unsigned char *clockPixels;
     unsigned objectiveRect[4]; const unsigned char *objectivePixels, *scorePixels;
 } PlayerFrame;
 
@@ -112,7 +113,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
     NSImage *images[PlayerImages], *deploymentMarker;
     AVAudioPlayer *messageSound;
     NSMutableArray<AVAudioPlayer *> *ctfVoices;
-    NSBitmapImageRep *objectiveBitmap, *scoreBitmap;
+    NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
     GameVoice *sounds[FixedSounds], *targetSounds[3];
@@ -209,17 +210,23 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
 - (void)play:(int)i {
     [sounds[i] play];
 }
-- (void)update:(PlayerFrame)s skiing:(BOOL)ski {
-    // Snapshot the Rust-owned pixels before another simulation update.
-    const unsigned w=s.objectiveRect[2], h=s.objectiveRect[3];
-    if (s.objectivePixels && w && w<=1024 && h && h<=256) {
-        if (!objectiveBitmap || objectiveBitmap.pixelsWide!=w || objectiveBitmap.pixelsHigh!=h)
-            objectiveBitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+- (NSBitmapImageRep *)snapshot:(NSBitmapImageRep *)bitmap rect:(const unsigned *)rect pixels:(const unsigned char *)pixels {
+    const unsigned w=rect[2], h=rect[3];
+    if (pixels && w && w<=1024 && h && h<=256) {
+        if (!bitmap || bitmap.pixelsWide!=w || bitmap.pixelsHigh!=h)
+            bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
                 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
                 bytesPerRow:4*w bitsPerPixel:32];
-        if (objectiveBitmap && memcmp(objectiveBitmap.bitmapData,s.objectivePixels,4*w*h))
-            memcpy(objectiveBitmap.bitmapData,s.objectivePixels,4*w*h);
-    } else objectiveBitmap=nil;
+        if (bitmap && memcmp(bitmap.bitmapData,pixels,4*w*h))
+            memcpy(bitmap.bitmapData,pixels,4*w*h);
+    } else bitmap=nil;
+    return bitmap;
+}
+- (void)update:(PlayerFrame)s skiing:(BOOL)ski {
+    // Snapshot the Rust-owned pixels before another simulation update.
+    objectiveBitmap=[self snapshot:objectiveBitmap rect:s.objectiveRect pixels:s.objectivePixels];
+    clockBitmap=[self snapshot:clockBitmap rect:s.clockRect pixels:s.clockPixels];
+    s.clockPixels=NULL;
     s.objectivePixels=NULL;
     if (s.scorePixels) {
         const unsigned width=640, height=480;
@@ -588,6 +595,10 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
             [NSColor.whiteColor setStroke];
             [NSBezierPath strokeRect:NSInsetRect(bar,0.5,0.5)];
         }
+    }
+    if (clockBitmap) {
+        const unsigned *r=status.clockRect;
+        [clockBitmap drawInRect:NSMakeRect(NSWidth(self.bounds)-r[0]-r[2],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
     }
     if (objectiveBitmap) {
         const unsigned *r=status.objectiveRect;

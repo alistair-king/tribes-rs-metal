@@ -6,6 +6,7 @@ struct Scripts {
     chat: chat::Scripts,
     actors: super::actors::Rules,
     start: Program,
+    warning: Program,
     clock: Program,
     camp: Program,
     enter: Program,
@@ -152,6 +153,7 @@ impl Live {
             begin: link("CTFGame::beginStalemate")?,
             show: link("CTFGame::showStalemateTargets")?,
             hide: link("CTFGame::hideStalemateTargets")?,
+            warning: link("notifyMatchEnd")?,
             clock: Program::objects_with_deferred(
                 &defs,
                 "DefaultGame::checkTimeLimit",
@@ -247,6 +249,9 @@ impl Live {
     pub fn score_pixels(&self) -> Option<&[u8]> {
         (self.score.open && !self.score.pixels.is_empty()).then_some(self.score.pixels.as_slice())
     }
+    pub fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
+        self.hud.clock_panel()
+    }
     pub fn panel(&self) -> Option<([u32; 4], &[u8])> {
         (!self.hud.state_empty()).then_some((self.hud.rect, &self.hud.pixels))
     }
@@ -325,6 +330,9 @@ impl Live {
                         s.chat.process.run(h, f, &[Num(thread as f32)])?;
                     }
                     Action::CtfVoice(slot) => s.chat.run(h, f, slot)?,
+                    Action::CtfWarning(left) => {
+                        s.warning.run(h, f, &[Num(left as f32)])?;
+                    }
                     Action::CtfClock => s.clock.forward(h, f, &[Object(GAME)])?,
                     Action::CtfScores => self.score.refresh(h, f)?,
                     Action::CtfCamp(team) => {
@@ -581,12 +589,14 @@ impl Live {
                 elapsed.saturating_sub(ms)
             };
         }
+        self.hud.advance(ms);
         self.hud.deliver(h)?;
+
         let packets: Vec<_> = h
             .requests
             .drain(..)
             .filter_map(|(_,name,mut args)|{
-                if name=="messageall" && matches!(args.first(),Some(Text(key)) if key.eq_ignore_ascii_case("MsgGameOver")){
+                if name=="messageall" && matches!(args.first(),Some(Text(key)) if key.eq_ignore_ascii_case("MsgGameOver") || key.eq_ignore_ascii_case("MsgMissionEnd")){
                     args.insert(0,Object(CLIENT));
                     return Some(args)
                 }
@@ -642,6 +652,35 @@ fn ctf_live() {
     let mut c = Combat::new(Default::default(), sim.settings().clone());
     let mut live = t.ctf.unwrap();
     let mut clock = live.clone();
+    let mut timed = clock.clone();
+    assert_eq!(
+        timed.fields.global_value("$Host::TimeLimit"),
+        Some(&Num(30.))
+    );
+    timed.fields.global("$Host::TimeLimit", Num(0.5));
+    let middle = (live.flags[0].position + live.flags[1].position) * 0.5;
+    let advance = |t: &mut Live, dt| t.tick(&c, &world, middle, V::default(), false, dt).unwrap();
+    advance(&mut timed, 8);
+    assert_eq!(timed.hud.clock_ms(), 29992);
+    let (rect, initial_clock) = timed.clock_panel().unwrap();
+    assert_eq!(rect, [16, 419, 65, 23]);
+    let initial_clock = initial_clock.to_vec();
+    advance(&mut timed, 1000);
+    assert_ne!(timed.clock_panel().unwrap().1, initial_clock);
+    assert_eq!(timed.hud.clock_ms(), 28992);
+    let n = advance(&mut timed, 18997).unwrap();
+    assert!(n.line.contains("10 seconds"), "{n:?}");
+    assert_eq!(n.sound.as_deref(), Some("fx/misc/hunters_10.wav"));
+    assert_eq!(timed.hud.clock_ms(), 9995);
+    advance(&mut timed, 8995);
+    assert_eq!(timed.hud.clock_ms(), 1000);
+    advance(&mut timed, 1000);
+    assert!(!timed.host.cycle);
+    advance(&mut timed, 1);
+    assert!(timed.host.cycle);
+    advance(&mut timed, 8);
+    assert!(!timed.host.cycle);
+    assert_eq!(timed.hud.clock_ms(), 1799992);
     let handles = |l: &Live| {
         [1, 2].map(|team| {
             l.fields

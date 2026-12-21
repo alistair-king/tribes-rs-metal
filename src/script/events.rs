@@ -13,6 +13,7 @@ pub(crate) enum Action {
     DynamicUpdate,
     CtfRadio(u32),
     CtfVoice(u8),
+    CtfWarning(u32),
     CtfClock,
     CtfScores,
     CtfCamp(u32),
@@ -61,9 +62,13 @@ pub(crate) struct Events {
 
 impl Events {
     pub fn schedule(&mut self, ms: f32, action: Action) -> Result<Val, String> {
-        if (!(1. ..=60000.).contains(&ms) || ms.fract() != 0.)
-            && !(matches!(action, Action::DynamicUpdate | Action::BonusEffect(..)) && ms == 0.)
-        {
+        let range = match action {
+            // EndCountdown queues warnings at match start, possibly immediately.
+            Action::CtfWarning(_) => 0. ..=(1u32 << 24) as f32,
+            Action::DynamicUpdate | Action::BonusEffect(..) => 0. ..=60000.,
+            _ => 1. ..=60000.,
+        };
+        if !range.contains(&ms) || ms.fract() != 0. {
             return Err("invalid schedule delay".into());
         }
         // IDs must remain exactly representable as TorqueScript numbers.

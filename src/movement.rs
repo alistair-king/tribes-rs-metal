@@ -561,6 +561,9 @@ impl Simulation {
     pub fn score_pixels(&self) -> Option<&[u8]> {
         self.ctf.as_ref()?.score_pixels()
     }
+    pub fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
+        self.ctf.as_ref()?.clock_panel()
+    }
     pub fn objective_panel(&self) -> Option<([u32; 4], &[u8])> {
         self.ctf.as_ref()?.panel()
     }

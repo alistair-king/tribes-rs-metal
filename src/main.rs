@@ -129,6 +129,8 @@ struct PlayerFrame {
     hud_line: [u8; 256],
     flag_gauge: [f32; 5],
     spawn_look: [f32; 2],
+    clock_rect: [u32; 4],
+    clock_pixels: *const u8,
     objective_rect: [u32; 4],
     objective_pixels: *const u8,
     score_pixels: *const u8,
@@ -401,6 +403,10 @@ unsafe extern "C" fn move_player(
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
     out.score_pixels = sim.score_pixels().map_or(std::ptr::null(), |v| v.as_ptr());
+    if let Some((rect, pixels)) = sim.clock_panel() {
+        out.clock_rect = rect;
+        out.clock_pixels = pixels.as_ptr();
+    }
     if let Some((rect, pixels)) = sim.objective_panel() {
         out.objective_rect = rect;
         out.objective_pixels = pixels.as_ptr();

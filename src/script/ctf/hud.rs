@@ -3,6 +3,7 @@ use super::*;
 pub(super) mod panel;
 const HUD: u32 = 1;
 const PAGE: u32 = 2;
+const CLOCK: u32 = 3;
 #[derive(Clone, Default)]
 struct Controls {
     handlers: BTreeMap<String, String>,
@@ -10,6 +11,7 @@ struct Controls {
     controls: BTreeMap<u32, BTreeMap<String, Val>>,
     separators: String,
     horizontal: bool,
+    clock_ms: u32,
     next: u32,
 }
 impl Native for Controls {
@@ -44,6 +46,9 @@ impl Native for Controls {
                     .insert(tag.to_ascii_lowercase(), handler.to_ascii_lowercase());
             }
             (None, "detag", [v]) => return Ok(v.clone()),
+            (Some(CLOCK), "settime", [minutes]) => {
+                self.clock_ms = (minutes.number()? * 60000.).round() as u32
+            }
             (Some(HUD), "setseparators", [v]) => self.separators = v.text()?,
             (Some(HUD), "enablehorzseparator", []) => self.horizontal = true,
             (Some(HUD), "disablehorzseparator", []) => self.horizontal = false,
@@ -73,6 +78,9 @@ impl Native for Controls {
 }
 #[derive(Clone)]
 pub(super) struct Hud {
+    clock: Arc<panel::Clock>,
+    clock_pixels: Arc<Vec<u8>>,
+    seconds: Option<u32>,
     layout: Option<Arc<panel::Layout>>,
     pub pixels: Arc<Vec<u8>>,
     pub rect: [u32; 4],
@@ -94,6 +102,7 @@ impl Hud {
         client.selected_callbacks(
             &String::from_utf8_lossy(source),
             &[
+                "setSystemClock",
                 "clientReadyMSG",
                 "clearObjHudMSG",
                 "setupObjHud",
@@ -114,6 +123,7 @@ impl Hud {
                 &client,
                 name,
                 &[
+                    ("clockHud", CLOCK, "HudClock"),
                     ("objectiveHud", HUD, "HudScoreCtrl"),
                     ("chatPageDown", PAGE, "GuiControl"),
                 ],
@@ -122,6 +132,9 @@ impl Hud {
         }
         let mut hud = Self {
             callbacks: Arc::new(callbacks),
+            clock: Arc::new(panel::Clock::read(files)?),
+            clock_pixels: Default::default(),
+            seconds: None,
             layout: None,
             pixels: Default::default(),
             rect: [0; 4],
@@ -150,11 +163,30 @@ impl Hud {
         hud.layout = Some(Arc::new(layout));
         Ok(hud)
     }
+    #[cfg(test)]
+    pub fn clock_ms(&self) -> u32 {
+        self.state.clock_ms
+    }
     pub fn state_empty(&self) -> bool {
         self.state.children.is_empty()
     }
+    pub fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
+        self.seconds
+            .map(|_| (self.clock.rect, self.clock_pixels.as_slice()))
+    }
+    pub fn advance(&mut self, ms: u32) {
+        self.state.clock_ms = self.state.clock_ms.saturating_sub(ms);
+    }
+    fn draw_clock(&mut self) {
+        let seconds = self.state.clock_ms.div_ceil(1000);
+        if self.seconds != Some(seconds) {
+            self.seconds = Some(seconds);
+            self.clock_pixels = Arc::new(self.clock.draw(seconds));
+        }
+    }
     pub fn deliver(&mut self, h: &Host) -> Result<(), String> {
         let mut changed = false;
+        let mut sync = false;
         for (_, name, args) in &h.requests {
             let packet = match (name.as_str(), args.as_slice()) {
                 ("messageclient", [Object(CLIENT), args @ ..]) => args,
@@ -164,11 +196,23 @@ impl Hud {
             };
             if let Some(Text(key)) = packet.first() {
                 if let Some(callback) = self.callbacks.get(&key.to_ascii_lowercase()) {
-                    changed = true;
+                    if key.eq_ignore_ascii_case("MsgSystemClock") {
+                        sync = true;
+                    } else {
+                        changed = true;
+                    }
                     callback.forward(&mut self.state, &mut self.fields, packet)?;
                 }
             }
         }
+        if sync {
+            let age = h.timers.now_ms().saturating_sub(h.clock_sent);
+            self.state.clock_ms = self
+                .state
+                .clock_ms
+                .saturating_sub(age.try_into().unwrap_or(u32::MAX));
+        }
+        self.draw_clock();
         if changed {
             if let Some(layout) = &self.layout {
                 self.pixels = Arc::new(layout.draw(&self.state)?);

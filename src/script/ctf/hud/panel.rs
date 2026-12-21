@@ -246,3 +246,90 @@ impl Typeface {
         }
     }
 }
+
+pub(super) struct Clock {
+    pub rect: [u32; 4],
+    base: Vec<u8>,
+    region: [usize; 4],
+    font: Typeface,
+    color: [u8; 3],
+}
+impl Clock {
+    pub fn read(files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
+        let gui = String::from_utf8_lossy(files.get("gui/playgui.gui").ok_or("missing play GUI")?);
+        let gui = lex(&gui)?;
+        let profiles =
+            String::from_utf8_lossy(files.get("gui/guiprofiles.cs").ok_or("missing profiles")?);
+        let profiles = lex(&profiles)?;
+        let root = gui_fields(&gui, "GameTSCtrl", "PlayGui")?;
+        let clock = gui_fields(&gui, "HudClock", "clockHUD")?;
+        let profile = gui_fields(&profiles, "GuiControlProfile", clock("profile")?)?;
+        let [x, y] = pair(clock("position")?)?;
+        let [w, h] = pair(clock("extent")?)?;
+        let [width, height] = pair(root("extent")?)?;
+        if !(1..=1024).contains(&w)
+            || !(1..=256).contains(&h)
+            || x + w > width
+            || y + h > height
+            || clock("horizSizing")? != "left"
+            || clock("vertSizing")? != "bottom"
+        {
+            return Err("invalid clock layout".into());
+        }
+        let region = clock("subRegion")?
+            .split_whitespace()
+            .map(str::parse::<usize>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "invalid clock region")?;
+        let [left, top, rw, rh]: [usize; 4] = region
+            .try_into()
+            .map_err(|_| "clock region needs four dimensions")?;
+        if left > w || top > h || rw > w - left || rh > h - top {
+            return Err("clock text outside control".into());
+        }
+        let path = format!("textures/{}.png", clock("bitmap")?.to_ascii_lowercase());
+        let png = files.get(&path).ok_or_else(|| format!("missing {path}"))?;
+        let mut base = vec![0; 4 * w * h];
+        if unsafe { decode_rgba(png.as_ptr(), png.len(), base.as_mut_ptr(), w, h, 4 * w) } != 1 {
+            return Err("invalid clock bitmap".into());
+        }
+        let size = profile("fontSize")?
+            .parse::<u8>()
+            .map_err(|_| "invalid clock font")?;
+        let font = Typeface::read(
+            files,
+            &format!(
+                "fonts/{}_{size}.gft",
+                profile("fontType")?.to_ascii_lowercase()
+            ),
+            size,
+        )?;
+        let color = profile("fontColor")?
+            .split_whitespace()
+            .map(str::parse::<u8>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "invalid clock color")?
+            .try_into()
+            .map_err(|_| "missing clock RGB")?;
+        Ok(Self {
+            rect: [width - x - w, height - y - h, w, h].map(|v| v as u32),
+            base,
+            region: [left, top, rw, rh],
+            font,
+            color,
+        })
+    }
+    pub fn draw(&self, seconds: u32) -> Vec<u8> {
+        let mut result = self.base.clone();
+        let text = format!("{:02}:{:02}", seconds / 60, seconds % 60);
+        self.font.draw(
+            &mut result,
+            self.rect[2] as usize,
+            self.region,
+            &text,
+            self.color,
+            1,
+        );
+        result
+    }
+}

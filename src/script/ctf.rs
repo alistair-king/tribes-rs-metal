@@ -87,6 +87,7 @@ struct Host {
     hidden: BTreeMap<u32, bool>,
     threads: BTreeMap<u32, (Val, bool)>,
     clips: BTreeMap<u32, String>,
+    clock_sent: u64,
     requests: Vec<(Option<u32>, String, Vec<Val>)>,
     team: u32,
 }
@@ -409,6 +410,11 @@ impl Native for Host {
             (None, "removetaggedstring", [_])
             | (None, "cannedchatitems.add", [_])
             | (None, "servercmdplayanim", _) => {}
+            (None, "schedule", [Num(ms), Object(GAME), Text(method), Num(left)])
+                if method.eq_ignore_ascii_case("notifyMatchEnd") =>
+            {
+                return self.timers.schedule(*ms, Action::CtfWarning(*left as u32));
+            }
             (None, "schedule", [ms, Num(0.), Text(method), thread])
                 if method.eq_ignore_ascii_case("AIProcessMessageTable") =>
             {
@@ -664,6 +670,12 @@ impl Native for Host {
                 _,
             )
             | (Some(_), "startfade" | "setvelocity", _) => {
+                // Packets are consumed after stepping all timers in the frame.
+                // The last local clock sync supersedes any earlier one.
+                if matches!((name,args),("messageclient",[Object(CLIENT),Text(tag),..])|("messageall",[Text(tag),..]) if tag.eq_ignore_ascii_case("MsgSystemClock"))
+                {
+                    self.clock_sent = self.timers.now_ms();
+                }
                 self.requests.push((id, name.into(), args.to_vec()))
             }
             (None, "isdemo", []) => return Ok(Num(0.)),
@@ -781,6 +793,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         }
     }
 
+    Program::objects(defs, "ctfPreferences", &[])?.run(&mut h, &mut f, &[])?;
     h.groups.index(&tokens, &mut f)?;
     f.put(GAME, "class", Text("CTFGame".into()));
     f.put(PLAYER, "client", Object(CLIENT));
@@ -849,6 +862,15 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
     defs.table_assignments(
+        &String::from_utf8_lossy(
+            files
+                .get("scripts/serverdefaults.cs")
+                .ok_or("missing server defaults")?,
+        ),
+        "ctfPreferences",
+        |k| k.eq_ignore_ascii_case("$Host::TimeLimit"),
+    )?;
+    defs.table_assignments(
         &String::from_utf8_lossy(files.get("scripts/ai.cs").ok_or("missing ai.cs")?),
         "practiceWeights",
         |k| k.to_ascii_lowercase().starts_with("$aiweight"),
@@ -873,6 +895,11 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "SimObject::AIMissionInit",
                 "Flag::AIMissionInit",
             ],
+        ),
+        ("scripts/server.cs", vec!["EndCountdown"]),
+        (
+            "scripts/defaultgame.cs",
+            vec!["notifyMatchEnd", "UpdateClientTimes"],
         ),
         ("scripts/cannedchatitems.cs", vec!["installChatItem"]),
         ("scripts/chatmenuhud.cs", vec!["serverCmdCannedChat"]),
