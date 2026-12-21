@@ -149,6 +149,7 @@ struct State {
 #[derive(Clone, Default)]
 struct Device {
     ambient: Option<f32>,
+    sound: Option<(f32, String)>,
     profile: Option<String>,
     recharge: f32,
     powered: bool,
@@ -207,6 +208,17 @@ impl Grid {
     }
     pub fn lights(&self) -> &[u32] {
         &self.state.lights
+    }
+    pub(super) fn sensor_sound(&self, position: [f32; 3]) -> Option<&str> {
+        let i = self
+            .tree
+            .sensors
+            .iter()
+            .position(|(p, _, _)| *p == position)?;
+        self.state.devices[8 + self.tree.stations.len() + i]
+            .sound
+            .as_ref()
+            .map(|(_, name)| name.as_str())
     }
     pub(super) fn sensor_ambient(&self, position: [f32; 3]) -> bool {
         self.tree
@@ -467,6 +479,14 @@ impl Native for Host<'_> {
             }
             ("setpoweredstate", [v]) => {
                 device.powered = v.truth();
+                Ok(Empty)
+            }
+            ("playaudio", [Num(slot), Text(clip)]) if sensor.is_some() => {
+                device.sound = Some((*slot, clip.clone()));
+                Ok(Empty)
+            }
+            ("stopaudio", [Num(slot)]) if device.sound.as_ref().is_some_and(|(s, _)| s == slot) => {
+                device.sound = None;
                 Ok(Empty)
             }
             ("playthread", [Num(slot), Text(name)]) if name.eq_ignore_ascii_case("ambient") => {

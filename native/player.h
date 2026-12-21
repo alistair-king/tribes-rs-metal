@@ -256,6 +256,7 @@ enum { PlayerImages=50, MaxStateSounds = 11*32 };
             if (source.playing) [source stop];
             continue;
         }
+        if (f.looping && !f.start && f.volume==0 && source.playing) [source stop];
         source.volume=0.24f*f.volume;
         source.pan=f.pan;
         if (f.start && (f.looping ? !source.playing : f.volume>0)) {

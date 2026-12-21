@@ -2204,3 +2204,9 @@ Loaded the 24 medium and large pulse sensors in the active CTF groups across 11 
 The all-map scene test checks the actual mesh transforms and counts. A first attempt to test generator loss on Archipelago found all four still moving. Its source groups have permanent feeds. Generators instead supply Titan. The test now exercises both maps, checking stopped and resumed motion on Titan and uninterrupted movement on Archipelago. The grid test assertion also checks that detection profile registration tracks the ambient thread. Visibility propagation, damage, audio, collision and live visual comparison remain open.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer tests, release build and diff checks passed.
+
+## Fixed pulse sensor audio
+
+The power host handles playAudio and stopAudio per sensor slot. Resolve humSound through the original AudioProfile and AudioDescription and append independent looping voices after the mission AudioEmitters. Use the current listener for gain and pan and silence and stop inaudible loops. The all-map test checks clip path, registration, left and right pan, cutoff and the contrasting outage cases.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer tests, release build and diff checks passed. Dangerous Crossing startup reported 53,864 triangles and 58 textures and was interrupted after the smoke test. Live listening and original comparison remain open.

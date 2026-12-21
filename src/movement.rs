@@ -368,8 +368,10 @@ impl Simulation {
         );
         sim.sync_station_power();
         sim.emitters = terrain.emitters.clone();
-        sim.emitter_frames
-            .resize(sim.emitters.len(), Default::default());
+        sim.emitter_frames.resize(
+            sim.emitters.len() + sim.ctf.iter().flat_map(|c| c.sensor_paths()).count(),
+            Default::default(),
+        );
         let settings = &sim.combat.settings;
         for room in &structures.rooms {
             let effects = room
@@ -413,6 +415,14 @@ impl Simulation {
         self.emitters.iter().map(|source| source.path.as_str())
     }
     pub fn emitter_frames(&self) -> &[crate::EmitterFrame] {
+        &self.emitter_frames[..self.emitters.len()]
+    }
+    /// Native audio appends powered devices after the mission AudioEmitter records.
+    pub fn scene_emitter_paths(&self) -> impl Iterator<Item = &str> {
+        self.emitter_paths()
+            .chain(self.ctf.iter().flat_map(|c| c.sensor_paths()))
+    }
+    pub fn scene_emitter_frames(&self) -> &[crate::EmitterFrame] {
         &self.emitter_frames
     }
     pub fn ambient_paths(&self) -> &[String] {
@@ -1491,6 +1501,14 @@ impl Simulation {
         for (source, frame) in self.emitters.iter_mut().zip(&mut self.emitter_frames) {
             *frame = source.advance(elapsed, eye, V(cos, -sin, 0.), self.outside_gain);
         }
+        if let Some(live) = &self.ctf {
+            live.sensor_audio(
+                &self.stations,
+                eye,
+                V(cos, -sin, 0.),
+                &mut self.emitter_frames[self.emitters.len()..],
+            );
+        }
         let V(x, y, z) = self.velocity;
         State {
             eye: [eye.0, eye.1, eye.2],
@@ -1711,6 +1729,12 @@ impl Simulation {
             Err(e) => {
                 eprintln!("CTF update failed {e}");
                 self.combat.callback_error = true;
+                for frame in &mut self.emitter_frames[self.emitters.len()..] {
+                    *frame = crate::EmitterFrame {
+                        looping: 1,
+                        ..Default::default()
+                    };
+                }
                 self.ctf = None;
             }
         }
@@ -2042,12 +2066,24 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .check_dishes(name, &initial, &raised, true);
+            assert_eq!(
+                sim.scene_emitter_paths().count(),
+                sim.scene_emitter_frames().len()
+            );
+            sim.ctf
+                .as_ref()
+                .unwrap()
+                .check_sensor_audio(&sim.stations, true);
             // Archipelago's sensors have permanent feeds. Titan's use generators.
             if matches!(name, "archipelago" | "titan") {
                 for outage in [u8::MAX, 0] {
                     let before = out;
                     sim.stations.outage = outage;
                     sim.stations.sync_power(&sim.combat).unwrap();
+                    sim.ctf
+                        .as_ref()
+                        .unwrap()
+                        .check_sensor_audio(&sim.stations, outage == 0 || name == "archipelago");
                     for _ in 0..32 {
                         sim.ctf_tick();
                     }

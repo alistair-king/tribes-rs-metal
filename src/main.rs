@@ -437,7 +437,7 @@ unsafe extern "C" fn move_player(
     out.generator_damage_frames = sim.generator_damage_frames();
     out.generator_hum = sim.generator_hum(state.eye, yaw);
     out.ground_audio = sim.ground_audio();
-    out.emitters = sim.emitter_frames().as_ptr();
+    out.emitters = sim.scene_emitter_frames().as_ptr();
     // AppKit copies the instances to Metal before the next synchronous update.
     let smoke = sim.grenade_smoke();
     out.smoke[0] = smoke.as_ptr().cast();
@@ -904,7 +904,7 @@ fn main() -> io::Result<()> {
         for path in simulation.ambient_paths() {
             clips.push(inv.asset(path)?);
         }
-        for path in simulation.emitter_paths() {
+        for path in simulation.scene_emitter_paths() {
             clips.push(inv.asset(path)?);
         }
         let media = clips
@@ -992,7 +992,7 @@ fn main() -> io::Result<()> {
             assets: assets.as_ptr(),
             asset_count,
             ambient_count: simulation.ambient_paths().len(),
-            emitter_count: simulation.emitter_frames().len(),
+            emitter_count: simulation.scene_emitter_frames().len(),
             water_effect,
             indoor_audio: simulation.has_rooms().into(),
             rain_count: rain.as_ref().map_or(0, |r| r.count),

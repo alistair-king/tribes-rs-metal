@@ -4,6 +4,7 @@ use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
 struct Scripts {
+    hum: Vec<(String, crate::settings::StateSound)>,
     select_turret: Program,
     destroy_turret: BTreeMap<u32, Program>,
     destroy_generator: Program,
@@ -108,7 +109,19 @@ impl Live {
         let super::super::Value::Number(radius) = defs.survey.field("Flag", "pickupRadius")? else {
             return Err("missing flag pickupRadius".into());
         };
+        let mut hum = vec![];
         for sensor in &mut host.sensors {
+            let super::super::Value::Symbol(profile) =
+                defs.survey.field(&sensor.file, "humSound")?
+            else {
+                return Err("missing sensor hum".into());
+            };
+            let sound =
+                crate::settings::StateSound::read(&defs, profile, 0, crate::combat::Weapon::Disc)?;
+            if !sound.looping || !files.contains_key(&sound.path) {
+                return Err(format!("invalid sensor loop {}", sound.path));
+            }
+            hum.push((profile.clone(), sound));
             let super::super::Value::Text(file) = defs.survey.field(&sensor.file, "shapeFile")?
             else {
                 return Err("missing sensor model".into());
@@ -183,6 +196,7 @@ impl Live {
             .map(|data| nav::Graph::read(data, spacing, heights).map(Arc::new))
             .transpose()?;
         let scripts = Arc::new(Scripts {
+            hum,
             select_turret: link("TurretData::selectTarget")?,
             repair: crate::settings::Repair::read(&defs)?,
             repaired: Program::objects(
@@ -383,6 +397,27 @@ impl Live {
             assert_eq!(d.playing, active, "{name}");
             let range = d.track.start()..d.track.end();
             assert_eq!(a[range.clone()] != b[range], active, "{name}");
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn check_sensor_audio(&self, stations: &crate::station::Stations, active: bool) {
+        let mut frames = vec![crate::EmitterFrame::default(); self.host.sensors.len()];
+        let right = V(1., 0., 0.);
+        for (i, s) in self.host.sensors.iter().enumerate() {
+            let [x, y, z] = s.position;
+            let at = V(x, y, z);
+            let sound = &self.scripts.hum[i].1;
+            assert!(sound.path.ends_with("sensor_hum.wav"));
+            for side in [-1., 1.] {
+                self.sensor_audio(stations, at - right * side, right, &mut frames);
+                assert_eq!(frames[i].looping, 1);
+                assert_eq!(frames[i].start, u32::from(active));
+                assert_eq!(frames[i].pan, side);
+                assert_eq!(frames[i].volume, if active { sound.gain(1.) } else { 0. });
+            }
+            self.sensor_audio(stations, at + right * (sound.far + 1.), right, &mut frames);
+            assert_eq!(frames[i].start, 0);
+            assert_eq!(frames[i].volume, 0.);
         }
     }
     #[cfg(test)]
@@ -695,6 +730,40 @@ impl Live {
             )?;
         }
         turret::fire_turrets(&mut self.host, c, world, dt)
+    }
+    pub(crate) fn sensor_paths(&self) -> impl Iterator<Item = &str> {
+        self.scripts
+            .hum
+            .iter()
+            .map(|(_, sound)| sound.path.as_str())
+    }
+    pub(crate) fn sensor_audio(
+        &self,
+        stations: &crate::station::Stations,
+        eye: V,
+        right: V,
+        out: &mut [crate::EmitterFrame],
+    ) {
+        for ((sensor, (name, clip)), frame) in
+            self.host.sensors.iter().zip(&self.scripts.hum).zip(out)
+        {
+            let [x, y, z] = sensor.position;
+            let delta = V(x, y, z) - eye;
+            let active = stations
+                .sensor_sound(sensor.position)
+                .is_some_and(|s| s.eq_ignore_ascii_case(name));
+            let volume = if active {
+                clip.gain(delta.length())
+            } else {
+                0.
+            };
+            *frame = crate::EmitterFrame {
+                volume,
+                pan: crate::combat::stereo_pan(delta, right),
+                looping: 1,
+                start: u32::from(volume > 0.),
+            };
+        }
     }
     pub(crate) fn update_power(&mut self, stations: &crate::station::Stations) {
         turret::power(&mut self.host, stations);
