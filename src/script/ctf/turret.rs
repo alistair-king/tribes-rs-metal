@@ -154,6 +154,7 @@ pub(super) fn init(defs: &Definitions, h: &mut Host, f: &mut Fields) -> Result<(
 }
 #[derive(Clone)]
 pub(super) struct Model {
+    pub(super) collision: Arc<[[V; 3]]>,
     id: u32,
     parts: Vec<(Shape, Arc<crate::shape::deploy::rig::Rig>)>,
     tip: Shape,
@@ -282,6 +283,10 @@ pub(super) fn models(
             inv.shape_node(&base.file, "Mount0")
                 .map_err(|e| e.to_string())?
         };
+        let collision = inv
+            .turret_collision(&base)
+            .map_err(|e| format!("{} collision: {e}", base.file))?
+            .into();
         let tip = base.mounted(&tip).map_err(|e| e.to_string())?;
         let mut parts = vec![];
         for (i, shape) in std::iter::once(base).chain(gun).enumerate() {
@@ -292,6 +297,7 @@ pub(super) fn models(
         }
         let [x, y, z] = parts[0].1.pivot().map_err(|e| e.to_string())?;
         let model = Model {
+            collision,
             pivot: V(x, y, z),
             id,
             parts,

@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. CTF destruction scoring is wired. Repair scoring now runs through CTF callbacks. Original turret wreck meshes and explosion effects are wired. Next is movement collision using the authored DTS collision details. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
+Capture the Flag review complete. CTF remains the current priority. Run `cargo run --release -- ctf dangerouscrossing` for offline 2v2. The free camera workflow remains available with `view`. Titan ELF turrets now execute sustained firing and shutdown. Mission turret bases now accept weapon hits and repair. CTF destruction scoring is wired. Repair scoring now runs through CTF callbacks. Original turret wreck meshes and explosion effects are wired. Players and bots collide with the original turret base hulls. A live Archipelago generator repair now verifies scripted credit. Next is moving-target aim for unguided turret shots. TribesNext and original visual parity remain unverified. Preserve the separate user edit in AGENTS.md.
 
 ## Capture the Flag
+
+- CTF movement uses the negative-size DTS details of both stationary turret bases. Weapon sweeps retain combat object identity. Animated barrel and changing wreck collision remain open.
 
 - Turret bases and barrels use DTS Visibility tracks. Large turret destruction adds a plasma burst and a shockwave at the impact height. Sentries use the disc burst. Both play ShapeExplosionSound.
 

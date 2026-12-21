@@ -346,6 +346,7 @@ impl Simulation {
         sim.ctf = terrain.ctf.clone();
         if let Some(live) = &sim.ctf {
             live.install_turrets(&mut sim.combat);
+            live.install_turret_collision(&mut sim.world);
         }
         sim.cockpit.bodies = terrain
             .vehicles

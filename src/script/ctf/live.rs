@@ -570,6 +570,13 @@ impl Live {
             .find(|(_, v)| v.0 == bit)
             .map(|(&id, _)| id)
     }
+    pub(crate) fn install_turret_collision(&self, world: &mut crate::collision::World) {
+        for model in &self.turrets {
+            for &tri in model.collision.iter() {
+                world.insert_turret(tri);
+            }
+        }
+    }
     pub(crate) fn install_turrets(&self, c: &mut Combat) {
         c.settings.repair = Some(self.scripts.repair.clone());
         c.turrets = self

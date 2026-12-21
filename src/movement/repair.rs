@@ -1034,3 +1034,90 @@ fn fixed_turret_repair() {
         .unwrap();
     assert_eq!(sim.ctf.as_ref().unwrap().local_stat("turretDestroys"), 0.);
 }
+
+#[test]
+#[ignore = "requires local installer"]
+fn ctf_generator_repair() {
+    use crate::settings::static_damage::Condition;
+    let (inv, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let terrain = inv.terrain("archipelago").unwrap();
+    let mut mesh = inv.interiors(&terrain.instances).unwrap();
+    inv.append_generators(&mut mesh, &terrain, &settings)
+        .unwrap();
+    let mut sim = Simulation::new(&terrain, &mesh, settings);
+    let assign = |s: &mut Simulation| {
+        s.ctf
+            .as_ref()
+            .unwrap()
+            .assign_generator_teams(&mut s.combat)
+    };
+    assign(&mut sim);
+    let i = sim
+        .combat
+        .generators
+        .teams
+        .iter()
+        .position(|t| *t == Some(1))
+        .unwrap();
+    let bit = 1 << i;
+    let [x, y, z, _] = terrain.generators[i];
+    assert!(sim.place([x, y - 6., z + 1.5]));
+    assign(&mut sim);
+    let aim = V(0., 1., 0.);
+    sim.combat.worn_pack = Some(crate::settings::Pack::Repair);
+    sim.equip_repair();
+    sim.ctf_tick();
+    for _ in 0..35 {
+        sim.repair_step(false, aim);
+    }
+    // The second repair restores chip damage without another disable.
+    for disable in [true, false] {
+        let center = V(x, y, z);
+        for time in 0..100 {
+            sim.combat.generators.receive(
+                &sim.combat.settings,
+                bit,
+                center,
+                crate::combat::Hit {
+                    slot: crate::combat::Weapon::Disc as usize,
+                    owner: Some(0),
+                    amount: 0.1,
+                    point: center,
+                    momentum: V::default(),
+                },
+                2,
+                time,
+            );
+            if !disable || sim.combat.generators.condition(bit) != Condition::Enabled {
+                break;
+            }
+        }
+        assert!(sim.combat.generators.damage_level(bit) > 0.);
+        assert_eq!(
+            sim.combat.generators.condition(bit),
+            if disable {
+                Condition::Disabled
+            } else {
+                Condition::Enabled
+            }
+        );
+        sim.ctf_tick();
+        for _ in 0..1800 {
+            sim.combat.energy = sim.combat.settings.tuning.armour.capacity;
+            sim.repair_step(true, aim);
+            if sim.combat.generators.damage_level(bit) == 0.
+                && sim.repair.session.image.rate.is_none()
+            {
+                break;
+            }
+        }
+        for _ in 0..35 {
+            sim.repair_step(false, aim);
+        }
+        sim.ctf_tick();
+        assert!(!sim.combat.callback_error);
+        assert_eq!(sim.combat.generators.damage_level(bit), 0.);
+        assert_eq!(sim.ctf.as_ref().unwrap().local_stat("genRepairs"), 1.);
+    }
+}

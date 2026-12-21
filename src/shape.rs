@@ -111,6 +111,31 @@ impl VehicleSpawn {
     }
 }
 impl Inventory {
+    pub(crate) fn turret_collision(
+        &self,
+        shape: &Shape,
+    ) -> io::Result<Vec<[crate::collision::V; 3]>> {
+        let path = format!("shapes/{}", shape.file);
+        let data = self.resources.get(&path).ok_or_else(|| invalid(&path))?;
+        let model = Model::decode_mesh(data, false, None, Variant::TurretCollision)?;
+        Ok(model
+            .vertices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| {
+                std::array::from_fn(|i| {
+                    let p = rotate(
+                        shape.rotation,
+                        std::array::from_fn(|j| tri[i].position[j] * shape.scale[j]),
+                    );
+                    let [x, y, z] = std::array::from_fn(|j| shape.position[j] + p[j]);
+                    crate::collision::V(x, y, z)
+                })
+            })
+            .collect())
+    }
+
     pub fn append_vehicles(
         &self,
         mesh: &mut Mesh,
@@ -486,6 +511,7 @@ enum Variant<'a> {
     Deployment(&'a [u8]),
     GeneratorWreck,
     TurretWreck,
+    TurretCollision,
     InventoryStation,
     Sensor,
 }
@@ -588,8 +614,10 @@ impl Model {
         }
         w.skip(1)?;
         let mut parts = Vec::new();
+        let mut counts = Vec::new();
         for _ in 0..objects {
-            w.skip(2)?;
+            w.skip(1)?;
+            counts.push(w.u32()?);
             let first = w.u32()?;
             let node = w.u32()?;
             w.skip(2)?;
@@ -769,7 +797,30 @@ impl Model {
                 }
             }
         }
-        w.skip(3 * (states - objects) + decal_states + triggers * 3 + details * 7 + 4)?;
+        w.skip(3 * (states - objects) + decal_states + triggers * 3 + 3)?;
+        let collision = variant == Variant::TurretCollision;
+        if collision {
+            // Both fixed turret bases end their single subshape with Collision-1
+            // (and Collision-2 on the large base). Empty slots are null meshes.
+            visible.clear();
+            for _ in 0..details {
+                w.skip(1)?;
+                let subshape = w.u32()?;
+                let slot = w.u32()?;
+                let [size] = w.floats()?;
+                w.skip(3)?;
+                if subshape == 0 && size < 0. {
+                    for (&(start, node), count) in parts.iter().zip(&counts) {
+                        if slot < *count {
+                            visible.insert(start + slot, node);
+                        }
+                    }
+                }
+            }
+        } else {
+            w.skip(details * 7)?;
+        }
+        w.skip(1)?;
         let h_keys = h.take(8 * rotations)?;
         h.take(if version >= 22 { 12 } else { 10 })?;
         if version >= 24 {
@@ -896,7 +947,9 @@ impl Model {
                     continue;
                 }
                 let layer = flag & 0x0fff_ffff;
-                item(&model.names, layer)?;
+                if !collision {
+                    item(&model.names, layer)?;
+                }
                 let strip = indices
                     .as_chunks::<2>()
                     .0
@@ -924,7 +977,11 @@ impl Model {
                         let mut position =
                             Stream(item(positions.as_chunks::<12>().0, k)?).floats()?;
                         let mut normal = Stream(item(normals.as_chunks::<12>().0, k)?).floats()?;
-                        let uv = Stream(item(uv.as_chunks::<8>().0, k)?).floats()?;
+                        let uv = if collision {
+                            [0.; 2]
+                        } else {
+                            Stream(item(uv.as_chunks::<8>().0, k)?).floats()?
+                        };
                         let local_position = position;
                         let mut parent = if local { u32::MAX as usize } else { node };
                         while parent != u32::MAX as usize {

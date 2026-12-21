@@ -2178,3 +2178,13 @@ Decode the two-frame Visibility tracks on both bases and the mounted barrel mode
 Read TurretExplosion and ShapeExplosion. Use the existing plasma and disc billboard textures with DTS timing and the stock sound. Large turrets also use TurretShockwave width, rows, segments, velocity, acceleration, lifetime, curve, texture wrap and colors. Render the upper and lower surfaces around the source height. The four-map damage test checks the appropriate flash and wave and the spatial audio clip. Shape alignment, wave appearance, damage decals, debris and live original comparisons remain open.
 
 Formatting, strict Clippy, native syntax, 220 portable tests and 130 separate installer tests, release build, diff checks and a Dangerous Crossing startup smoke test passed. Startup is not a pixel comparison.
+
+## CTF turret movement collision
+
+The large turret base has two negative-size DTS details in slots 5 and 6. Its 24 triangles form a tapered base and a raised offset hull. The sentry has 12 triangles in slot 4. Decode these through the existing rigid mesh reader, transform by mission scale, rotation and position and index once per simulation. Floor queries and player and bot resolution use the resulting triangles. Ray casts skip them to preserve the combat turret ID, hit and repair callbacks and muzzle clearance. The fixed hull persists through destruction. Original wreck and barrel collision behaviour remains unverified.
+
+The local rotated-base test checks triangle counts, floor heights, landing, side contacts and ray exclusion. The first landing probe hit a slope as the upper hull is off-centre. Moving the test to the measured horizontal top produced an upward normal and stopped downward velocity for both models. All 11 CTF scenes loaded.
+
+The Archipelago repair regression uses mission team ownership, generator damage and the actual repair gun against the generator geometry. Holding until the original repairpack.cs callback recognises a fully repaired target awards one genRepairs entry. Repairing subsequent chip damage leaves that count at one. Releasing immediately on the simulation tick that reaches zero damage precedes the script completion check and earned no credit, so the regression holds until the image clears the rate. No native award rule was added.
+
+Formatting, strict Clippy, native syntax, 220 portable tests, 131 installer tests plus the separate generator regression, release build and diff checks passed.

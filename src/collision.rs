@@ -1,4 +1,4 @@
-// Offline collision against the same triangles used for drawing. Vegetation
+// Offline collision against terrain, rendered structures and fixed turret hulls. Vegetation
 // and animated collision details are deliberately excluded from this index.
 use crate::{
     settings::ground::{Ground, Surface},
@@ -54,8 +54,14 @@ const CELL: f32 = 8.;
 const WIDTH: usize = 256;
 
 #[derive(Clone, Copy)]
+enum Body {
+    Geometry,
+    Static,
+    Turret,
+}
+#[derive(Clone, Copy)]
 struct Triangle {
-    static_shape: bool,
+    body: Body,
     wreck: bool,
     generator: u8,
     surface: Surface,
@@ -226,7 +232,11 @@ impl World {
                 c,
                 structures.get(layer).copied().unwrap_or(Surface::Metal),
                 tag,
-                tri[0][11] == 0.,
+                if tri[0][11] == 0. {
+                    Body::Static
+                } else {
+                    Body::Geometry
+                },
             );
         }
         for (i, b) in bounds.into_iter().enumerate() {
@@ -265,9 +275,12 @@ impl World {
         self.terrain_faces = self.faces.len();
     }
     pub fn insert_surface(&mut self, a: V, b: V, c: V, surface: Surface) {
-        self.insert_tagged(a, b, c, surface, 0, false)
+        self.insert_tagged(a, b, c, surface, 0, Body::Geometry)
     }
-    fn insert_tagged(&mut self, a: V, b: V, c: V, surface: Surface, tag: i16, static_shape: bool) {
+    pub fn insert_turret(&mut self, [a, b, c]: [V; 3]) {
+        self.insert_tagged(a, b, c, Surface::Metal, 0, Body::Turret)
+    }
+    fn insert_tagged(&mut self, a: V, b: V, c: V, surface: Surface, tag: i16, body: Body) {
         let n = (b - a).cross(c - a);
         let length = n.length();
         if length < 1e-6 {
@@ -275,7 +288,7 @@ impl World {
         }
         let index = self.faces.len() as u32;
         self.faces.push(Triangle {
-            static_shape,
+            body,
             generator: tag.unsigned_abs() as u8,
             wreck: tag < 0,
             surface,
@@ -380,8 +393,12 @@ impl World {
                             break;
                         }
                         let face = self.faces[index as usize];
+                        // Weapon sweeps and repair rays use the combat turret ID.
+                        if matches!(face.body, Body::Turret) {
+                            continue;
+                        }
                         if mask != u32::MAX {
-                            let kind = if face.static_shape {
+                            let kind = if matches!(face.body, Body::Static) {
                                 STATIC
                             } else if (index as usize) < self.terrain_faces {
                                 TERRAIN
@@ -478,6 +495,42 @@ impl World {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires local installer"]
+    fn turret_hulls() {
+        let (inv, _) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        // The large base has a second, raised hull offset along local -Y.
+        for (file, faces, x, height, left, side_z) in [
+            ("turret_base_large.dts", 24, 40.55, 12.513, 38.88, 10.65),
+            ("turret_sentry.dts", 12, 40., 9.967, 39.553, 9.68),
+        ] {
+            let shape = crate::Shape {
+                file: file.into(),
+                position: [40., 20., 10.],
+                scale: [1.; 3],
+                rotation: crate::shape::mission_rotation("0 0 1 90").unwrap(),
+            };
+            let mut world = World::empty();
+            for tri in inv.turret_collision(&shape).unwrap() {
+                world.insert_turret(tri);
+            }
+            assert_eq!(world.faces.len(), faces);
+            let above = V(x, 20., 30.);
+            let top = world.floor(above).unwrap();
+            assert!((top - height).abs() < 0.001);
+            assert!(world.cast(above, UP * -40.).is_none());
+            let mut feet = V(x, 20., top - 0.05);
+            let mut velocity = UP * -4.;
+            let (normal, surface) = world.resolve(&mut feet, &mut velocity).unwrap();
+            assert!(matches!(surface, Surface::Metal) && normal.2 > 0.99 && feet.2 >= top);
+            assert!(velocity.length() < 0.001);
+            let mut feet = V(left - RADIUS + 0.1, 20., side_z - RADIUS);
+            let mut velocity = V(4., 0., 0.);
+            world.resolve(&mut feet, &mut velocity);
+            assert!((feet.0 + RADIUS - left).abs() < 0.001);
+            assert!(velocity.length() < 0.001);
+        }
+    }
+    #[test]
     fn role_radius_reaches_across_cell_boundary() {
         let mut world = World::empty();
         world.pad = 3.1;
@@ -522,7 +575,7 @@ mod tests {
                 V(0., 2., height),
                 Surface::Metal,
                 tag,
-                true,
+                Body::Static,
             );
         }
         let eye = UP * 4.;
@@ -553,7 +606,7 @@ mod tests {
                 V(0., 1., z),
                 Surface::Metal,
                 0,
-                shape,
+                if shape { Body::Static } else { Body::Geometry },
             );
         }
         let cast = |mask| world.cast_masked(UP * 2., UP * -3., 0, mask).unwrap().0;
