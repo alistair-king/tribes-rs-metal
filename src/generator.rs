@@ -11,6 +11,7 @@ use crate::{
 
 #[derive(Clone, Copy, Default)]
 struct State {
+    last_client: Option<crate::settings::static_damage::Attacker>,
     spent: f32,
     damage: f32,
     pending: Option<Blast>,
@@ -19,6 +20,7 @@ struct State {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Bank {
     states: [State; 8],
+    pub teams: [Option<u32>; 8],
     disabled: u8,
     pub destroyed: u8,
     pub gain: f32,
@@ -71,10 +73,19 @@ impl Bank {
                 owner: None,
                 momentum: V::default(),
             },
+            1,
             0,
         );
     }
-    pub fn receive(&mut self, settings: &Settings, bit: u8, center: V, hit: Hit, time: u32) {
+    pub fn receive(
+        &mut self,
+        settings: &Settings,
+        bit: u8,
+        center: V,
+        hit: Hit,
+        team: u8,
+        time: u32,
+    ) {
         let Some(g) = &settings.generator else { return };
         if !bit.is_power_of_two() {
             return;
@@ -84,9 +95,12 @@ impl Bank {
             self.timer = 2.;
             return;
         }
-        if let Err(e) = self.change(g, bit, center, Change::Hit(hit), time) {
+        if let Err(e) = self.change(g, bit, center, Change::TeamHit(hit, team), time) {
             eprintln!("generator hit: {e}");
         }
+    }
+    pub fn last_client(&self, bit: u8) -> Option<crate::settings::static_damage::Attacker> {
+        self.states[bit.trailing_zeros() as usize].last_client
     }
     pub fn damage_level(&self, bit: u8) -> f32 {
         self.states[bit.trailing_zeros() as usize].damage

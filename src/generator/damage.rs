@@ -25,13 +25,15 @@ impl Bank {
         let old = self.states[index];
         let condition = self.condition(bit);
         let state = State {
+            last_client: old.last_client,
             damage: old.damage,
             energy: g.energy - old.spent,
             condition,
             blast: old.pending,
         };
-        // The practice range has no team assignment for mission generators.
-        let next = g.rules.update(state, center, None, change, time)?;
+        let next = g
+            .rules
+            .update(state, center, self.teams[index], change, time)?;
         self.disabled &= !bit;
         self.destroyed &= !bit;
         if next.condition != Condition::Enabled {
@@ -41,6 +43,7 @@ impl Bank {
             self.destroyed |= bit;
         }
         self.states[index] = super::State {
+            last_client: next.last_client,
             damage: next.damage,
             spent: if next.condition == Condition::Enabled {
                 g.energy - next.energy

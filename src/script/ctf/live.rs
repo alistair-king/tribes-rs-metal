@@ -5,6 +5,8 @@ use crate::{
 };
 struct Scripts {
     select_turret: Program,
+    destroy_turret: BTreeMap<u32, Program>,
+    destroy_generator: Program,
     chat: chat::Scripts,
     actors: super::actors::Rules,
     start: Program,
@@ -165,6 +167,31 @@ impl Live {
             .transpose()?;
         let scripts = Arc::new(Scripts {
             select_turret: link("TurretData::selectTarget")?,
+            destroy_generator: Program::datablock_with_objects(
+                &defs,
+                GENERATOR,
+                "GeneratorLarge",
+                "onDestroyed",
+                &[("Game", GAME, "CTFGame DefaultGame")],
+                &[],
+            )?,
+            destroy_turret: host
+                .turrets
+                .values()
+                .map(|t| {
+                    Ok((
+                        t.data,
+                        Program::datablock_with_objects(
+                            &defs,
+                            t.data,
+                            &t.block,
+                            "onDestroyed",
+                            &[("Game", GAME, "CTFGame DefaultGame")],
+                            &[],
+                        )?,
+                    ))
+                })
+                .collect::<Result<_, String>>()?,
             chat: chat::Scripts::new(&defs, files)?,
             actors: super::actors::Rules::new(&defs)?,
             mass,
@@ -485,6 +512,15 @@ impl Live {
         }
         Ok(())
     }
+    pub(crate) fn assign_generator_teams(&self, c: &mut Combat) {
+        for (&id, &(bit, _)) in &self.host.generator_states {
+            c.generators.teams[bit.trailing_zeros() as usize] = self
+                .fields
+                .get(id, "team")
+                .and_then(|v| v.number().ok())
+                .map(|n| n as u32);
+        }
+    }
     pub(crate) fn install_turrets(&self, c: &mut Combat) {
         c.turrets = self
             .host
@@ -503,12 +539,33 @@ impl Live {
         c.turret_beams.clear();
         c.elf_modifier = 0.;
     }
+    fn attacker(&self, by: Option<crate::settings::static_damage::Attacker>) -> Val {
+        use crate::settings::static_damage::Attacker;
+        match by {
+            Some(Attacker::Local) => Object(CLIENT),
+            Some(Attacker::Peer(i)) if i < self.host.actors.len() => Object(PEER + i as u32),
+            _ => Empty,
+        }
+    }
     pub(crate) fn fire_turrets(
         &mut self,
         c: &mut Combat,
         world: &crate::collision::World,
         dt: f32,
     ) -> Result<(), String> {
+        for t in &mut c.turrets {
+            let Some(old) = t.destroyed_from.take() else {
+                continue;
+            };
+            let client = self.attacker(t.state.last_client);
+            let data = self.host.turrets[&t.id].data;
+            self.fields.put(t.id, "lastDamagedBy", client);
+            self.scripts.destroy_turret[&data].run(
+                &mut self.host,
+                &mut self.fields,
+                &[Object(data), Object(t.id), old.value()],
+            )?;
+        }
         for (source, peer, kind) in c.turret_hits.drain(..) {
             let victim = peer.map_or(CLIENT, |i| PEER + i as u32);
             self.scripts.actors.damaged.run(
@@ -598,8 +655,22 @@ impl Live {
                 .put(CLIENT, "spawnTime", Num(self.host.timers.now_ms() as f32));
         }
         self.host.dead = c.status.health <= 0.;
-        for (bit, state) in self.host.generator_states.values_mut() {
-            *state = c.generators.condition(*bit);
+        let mut destroyed = Vec::new();
+        for (&id, (bit, state)) in &mut self.host.generator_states {
+            let next = c.generators.condition(*bit);
+            if *state != next && next == crate::settings::static_damage::Condition::Destroyed {
+                destroyed.push((id, *state, c.generators.last_client(*bit)));
+            }
+            *state = next;
+        }
+        for (id, old, by) in destroyed {
+            let client = self.attacker(by);
+            self.fields.put(id, "lastDamagedBy", client);
+            self.scripts.destroy_generator.forward(
+                &mut self.host,
+                &mut self.fields,
+                &[Object(GENERATOR), Object(id), old.value()],
+            )?;
         }
         let center = pos + V(0., 0., c.player_size().2 * 0.5);
         self.host.center = center;
@@ -836,6 +907,97 @@ fn check_aa(mut live: Live, settings: &crate::settings::Settings) {
     assert!((43..=44).contains(&(fired[1] - fired[0])));
     assert_eq!(impacts, 2);
     assert!(traced && victim.status.health < start && !victim.callback_error);
+}
+#[test]
+#[ignore = "requires local installer"]
+fn turret_credit() {
+    let (inv, settings) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+    let mut live = inv.terrain("titan").unwrap().ctf.unwrap();
+    let mut c = Combat::new(Default::default(), settings);
+    live.install_turrets(&mut c);
+    live.assign_generator_teams(&mut c);
+    let mut world = crate::collision::World::empty();
+    let i = c.turrets.iter().position(|t| t.team == 2).unwrap();
+    let at = c.turrets[i].center;
+    let away = at + V(0., 250., 0.);
+    world.insert_terrain(
+        away + V(-20., -20., 0.),
+        away + V(20., -20., 0.),
+        away + V(0., 20., 0.),
+    );
+    assert!(c.range.place_on_team(
+        &world,
+        &c.settings.damage,
+        away + V(0., 0., 8.),
+        V(0., 0., -1.),
+        0,
+        1
+    ));
+    live.tick(&c, &world, away, V::default(), false, 8).unwrap();
+    for _ in 0..40 {
+        c.test_blast(
+            &world,
+            crate::combat::Weapon::Disc,
+            at,
+            c.settings.tuning.disc,
+        );
+        if !c.turrets[i].enabled() {
+            break;
+        }
+    }
+    assert!(c.turrets[i].intact() && !c.turrets[i].enabled());
+    let finish = crate::combat::Hit {
+        slot: crate::combat::Weapon::Disc as usize,
+        owner: Some(0),
+        amount: 100.,
+        point: at,
+        momentum: V::default(),
+    };
+    c.hit_turret(i, finish);
+    assert!(!c.turrets[i].intact());
+    live.fire_turrets(&mut c, &world, 0.008).unwrap();
+    live.fire_turrets(&mut c, &world, 0.008).unwrap();
+    assert_eq!(live.fields.get(CLIENT, "turretDestroys"), Some(&Num(1.)));
+    let j = c.turrets.iter().rposition(|t| t.team == 2).unwrap();
+    assert_ne!(i, j);
+    c.hit_turret(j, finish);
+    live.fire_turrets(&mut c, &world, 0.008).unwrap();
+    assert_eq!(live.fields.get(PEER, "turretDestroys"), Some(&Num(1.)));
+    let (&friendly, &(own, _)) = live
+        .host
+        .generator_states
+        .iter()
+        .find(|(id, _)| live.fields.get(**id, "team") == Some(&Num(1.)))
+        .unwrap();
+    c.generators.hit(
+        &c.settings,
+        own,
+        live.host.generators[&friendly],
+        crate::combat::Weapon::Disc,
+        100.,
+    );
+    assert!((c.generators.damage_level(own) - 0.8).abs() < 1e-5);
+    assert_eq!(
+        c.generators.condition(own),
+        crate::settings::static_damage::Condition::Enabled
+    );
+    let (&generator, &(bit, _)) = live
+        .host
+        .generator_states
+        .iter()
+        .find(|(id, _)| live.fields.get(**id, "team") == Some(&Num(2.)))
+        .unwrap();
+    c.generators.hit(
+        &c.settings,
+        bit,
+        live.host.generators[&generator],
+        crate::combat::Weapon::Disc,
+        100.,
+    );
+    for _ in 0..2 {
+        live.tick(&c, &world, away, V::default(), false, 8).unwrap();
+    }
+    assert_eq!(live.fields.get(CLIENT, "genDestroys"), Some(&Num(1.)));
 }
 #[test]
 #[ignore = "requires local installer"]

@@ -9,6 +9,7 @@ pub(crate) struct Turret {
     pub id: u32,
     pub team: u32,
     pub state: State,
+    pub destroyed_from: Option<Condition>,
     pub center: V,
     pub half: V,
     axes: [V; 3],
@@ -31,6 +32,7 @@ impl Turret {
         Self {
             id,
             team,
+            destroyed_from: None,
             state: State {
                 energy,
                 ..Default::default()
@@ -87,12 +89,18 @@ impl Turret {
     }
 }
 impl Combat {
-    pub(super) fn hit_turret(&mut self, i: usize, hit: Hit) {
+    pub(crate) fn hit_turret(&mut self, i: usize, hit: Hit) {
         let turret = &mut self.turrets[i];
         if turret.intact() && hit.amount > 0. {
-            if let Err(e) = turret.change(Change::Hit(hit), self.time_ms) {
+            let old = turret.state.condition;
+            if let Err(e) = turret.change(
+                Change::TeamHit(hit, self.range.team(hit.owner)),
+                self.time_ms,
+            ) {
                 self.callback_error = true;
                 eprintln!("Turret damage failed {e}");
+            } else if !turret.intact() {
+                turret.destroyed_from = Some(old);
             }
         }
     }

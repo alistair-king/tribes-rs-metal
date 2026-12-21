@@ -743,9 +743,16 @@ impl Combat {
                 Effect::Damage(Target::Sensor(k, i), amount, v) => {
                     self.sensors[k][i].hit(hit(amount, v), self.time_ms)
                 }
-                Effect::Damage(Target::Generator(bit, center), amount, v) => self
-                    .generators
-                    .receive(&self.settings, bit, center, hit(amount, v), self.time_ms),
+                Effect::Damage(Target::Generator(bit, center), amount, v) => {
+                    self.generators.receive(
+                        &self.settings,
+                        bit,
+                        center,
+                        hit(amount, v),
+                        self.range.team(owner),
+                        self.time_ms,
+                    )
+                }
                 Effect::Damage(Target::Practice(i), amount, v) => {
                     self.range
                         .hit(&self.settings.damage, i, hit(amount, v), self.time_ms)

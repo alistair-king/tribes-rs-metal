@@ -955,6 +955,7 @@ impl Simulation {
                 return Err(format!("No clear CTF spawn for team {team}"));
             }
         }
+        live.assign_generator_teams(&mut self.combat);
         self.combat.range.start_runners();
         self.combat.range.armed = true;
         Ok(())
@@ -1007,8 +1008,16 @@ impl Simulation {
     pub fn cycle_target_motion(&mut self) {
         let objectives = self.combat.range.objectives();
         self.combat.range.cycle_practice(self.ctf.is_some());
+        // The free placement range allows testing both power banks. Joining
+        // CTF objectives enables the mission team checks in damageObject.
+        if !objectives && self.combat.range.objectives() {
+            if let Some(live) = &self.ctf {
+                live.assign_generator_teams(&mut self.combat);
+            }
+        }
         if objectives && !self.combat.range.objectives() {
             if let Some(live) = &mut self.ctf {
+                self.combat.generators.teams.fill(None);
                 live.leave_objectives(&mut self.combat);
             }
         }
@@ -1026,6 +1035,7 @@ impl Simulation {
         if let Some(live) = &mut self.ctf {
             live.reset_beams(&mut self.combat);
         }
+        self.combat.generators.teams.fill(None);
         self.combat.clear_targets();
         self.stations.clear_placed();
         self.combat.sensors.iter_mut().for_each(Vec::clear);
@@ -1251,7 +1261,9 @@ impl Simulation {
     }
     pub fn restore_generators(&mut self) {
         self.world.destroyed = 0;
+        let teams = self.combat.generators.teams;
         self.combat.generators = Default::default();
+        self.combat.generators.teams = teams;
         self.sync_station_power();
         self.combat.fragments = Default::default();
     }

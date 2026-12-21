@@ -2154,3 +2154,13 @@ Use original DTS bounds with the mission rotation and scale for weapon and repai
 Installer checks cover direct shots, disc splash, shield depletion, destruction and two-stage repair. The Titan repair pack test uses real repair image callbacks. Titan ELF and Raindance missile tests now include mission hulls. The Titan test also covers powered but disabled target suppression and recharge after recovery. The current bounds cover the base shape only and do not block player movement. Still needed are CTF destruction scoring, original debris and visual feedback, and comparisons against original collision geometry.
 
 Passed formatting, strict Clippy, native syntax, 220 portable tests, 129 installer tests, release compilation and diff checks.
+
+## CTF destruction credit
+
+Retain lastDamagedBy when the supplied damage callback assigns a client, including hits from peers with real team membership. Turret destruction now runs the datablock method and its CTF parent callback. Generators use their mission team associations, with a transition check against the existing generator bank. Forward the engine callback arguments to the active package because the CTF ShapeBaseData override takes fewer arguments. The package checks the source team, chooses the award and recalculates the score.
+
+A Titan test uses disc splash while enabled, then a teammate's finishing shot after disablement. The original client still gets the destruction. A separate turret destroyed outright by the peer credits that peer. A generator destruction increments genDestroys exactly once over two simulation updates. Remaining work includes propagating the CTF repair package and enemy repair exclusion, dropped-client attribution and vehicle sharing.
+
+The full installer run exposed a free-placement regression on Archipelago when both generator banks were assigned to mission teams. Restrict team assignment to CTF objectives and preserve the manual range. Archipelago passes again. The supplied static damage callback caps friendly damage below disablement, so the Titan regression checks 0.8 damage and Enabled, alongside destruction of the opposing bank.
+
+Final rerun passed formatting, strict Clippy, native syntax, 220 portable and 130 installer tests, release compilation and diff checks.

@@ -57,12 +57,18 @@ impl Condition {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct State {
+    pub last_client: Option<Attacker>,
     pub damage: f32,
     pub energy: f32,
     pub condition: Condition,
     pub blast: Option<Blast>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Attacker {
+    Local,
+    Peer(usize),
+}
 struct Frame {
     state: State,
     center: V,
@@ -287,7 +293,7 @@ impl Rules {
                     ],
                 )?;
             }
-            Change::Hit(hit) => {
+            Change::Hit(hit) | Change::TeamHit(hit, _) => {
                 let kind = *self
                     .kinds
                     .get(hit.slot)
@@ -300,6 +306,8 @@ impl Rules {
                     f32::from(team)
                 } else if generator {
                     0.
+                } else if let Change::TeamHit(_, team) = action {
+                    f32::from(team)
                 } else if hit.owner.is_some() {
                     2.
                 } else {
@@ -335,6 +343,14 @@ impl Rules {
                         Num(kind),
                     ],
                 )?;
+                // The script can keep the earlier attacker across disabled hits.
+                if let Some(by) = fields.get(OBJECT, "lastDamagedBy") {
+                    host.state.last_client = if *by == Object(CLIENT) {
+                        Some(hit.owner.map_or(Attacker::Local, Attacker::Peer))
+                    } else {
+                        None
+                    };
+                }
             }
             Change::Repair(amount) if amount.is_finite() && amount > 0. => {
                 host.state.damage = (state.damage - amount).max(0.)
@@ -350,6 +366,7 @@ impl Rules {
 }
 pub(crate) enum Change {
     Hit(Hit),
+    TeamHit(Hit, u8),
     Impact { origin: V, delta: V },
     Repair(f32),
 }

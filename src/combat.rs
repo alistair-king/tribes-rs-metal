@@ -2172,8 +2172,14 @@ impl Combat {
             self.sensors[k][i].hit(bullet, self.time_ms);
         }
         if let Some(&(_, center, _)) = world.generators.iter().find(|g| g.0 == hit.generator) {
-            self.generators
-                .receive(&self.settings, hit.generator, center, bullet, self.time_ms);
+            self.generators.receive(
+                &self.settings,
+                hit.generator,
+                center,
+                bullet,
+                self.range.team(bullet.owner),
+                self.time_ms,
+            );
         }
         if let Some(index) = hit.vehicle {
             self.hit_vehicle(index, bullet);

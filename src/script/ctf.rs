@@ -723,6 +723,11 @@ impl Native for Host {
             (Object(ARMOUR), "classname") => Ok(Text("Armor".into())),
             (Object(id), _) if (*id >= PEER && *id < PEER + self.actors.len() as u32) => Ok(Empty),
             (Object(PLAYER), "team") => Ok(Num(self.team as f32)),
+            (Object(id), "lastprojectile" | "soiledbyenemyrepair")
+                if self.turrets.contains_key(id) || self.generators.contains_key(id) =>
+            {
+                Ok(Empty)
+            }
             (Object(CLIENT), _)
             | (Object(PLAYER | BODY..=LAST_BODY), "holdingflag")
             | (Object(GAME), "stalemateschedule") => Ok(Empty),
@@ -807,6 +812,15 @@ impl Native for Host {
                 return Ok(Num(self.ai.blocked.contains(&ray) as u8 as f32));
             }
             (Some(id @ ai::FIRST..), key, args) => return self.ai.call(id, key, args),
+            (Some(id), "gettype" | "getclassname", [])
+                if id == CLIENT || (PEER..PEER + self.actors.len() as u32).contains(&id) =>
+            {
+                return Ok(if name == "gettype" {
+                    Num(0.)
+                } else {
+                    Text("GameConnection".into())
+                })
+            }
             (Some(CLIENT), "isaicontrolled", []) => return Ok(Num(0.)),
             (None, "addtaggedstring", [Text(tag)]) if tag.starts_with("Chat") => {
                 return Ok(self.chat.intern(tag))
