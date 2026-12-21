@@ -2572,3 +2572,11 @@ The client runs the message registrations and four supplied DebriefGui handlers.
 This is the results portion of the screen. The full shell background, scrolling/chat, loading progress, disconnect control, action map lifecycle and real mission rotation remain open. The button atlas slicing and inline rich-text styling are provisional. The test drives the local transition through simulation ticks and the same Continue handler, without native UI events.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 146 installer tests, release build and diff checks passed. The timed victory test also checks the client winner text, ordered rows and transition to LoadingGui.
+
+### Live Hunters scoreboard
+
+F2 runs toggleScoreScreen and the server HUD commands. HuntersGame::updateScoreHud uses the shared ranking, carried flags and the original ScoreHudMaxVisible table. Client controls and the ScoreScreen renderer are shared with CTF. The registration includes ClientGroup so the original observer loop can run. The supplied updateScoreHudThread owns the refresh and cancellation timing.
+
+The installer fixture opens the board, gives the bot a scripted lead, checks no update before 3000 ms, verifies both rows, the six displayed flags, leader colour and changed pixels, then closes and checks cancellation. There are only two local competitors. The observer and two-column displays remain untested.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 147 installer tests, release build and diff checks passed.

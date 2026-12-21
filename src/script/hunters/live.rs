@@ -17,6 +17,7 @@ struct Initial {
 use crate::settings::{equipment::Notice, StateSound};
 pub struct Live {
     debrief: debrief::Debrief,
+    board: crate::script::ctf::score::Board,
     pub(crate) visit: crate::station::BotVisit,
     voices: crate::script::ctf::chat::Voices,
     pickup: StateSound,
@@ -179,6 +180,11 @@ impl Live {
         Ok((
             Self {
                 debrief: debrief::Debrief::read(inv)?,
+                board: crate::script::ctf::score::Board::with_objects(
+                    &game.defs,
+                    &inv.resources,
+                    OBJECTS,
+                )?,
                 visit: Default::default(),
                 voices: crate::script::ctf::chat::Voices::new(&defs, &inv.resources)?,
                 pickup,
@@ -326,6 +332,19 @@ impl Live {
     pub(crate) fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
         self.hud.clock_panel()
     }
+    pub(crate) fn toggle_score(&mut self) -> Result<(), String> {
+        let g = &mut self.game;
+        self.board.request(&mut g.world, &mut g.fields, CLIENT)?;
+        self.board.receive(g.world.scores.drain(..))
+    }
+    pub(crate) fn score_pixels(&self) -> Option<&[u8]> {
+        self.results().or_else(|| {
+            self.board
+                .open
+                .then_some(self.board.pixels.as_slice())
+                .filter(|p| !p.is_empty())
+        })
+    }
     pub(crate) fn continue_button(&self) -> Option<[u32; 4]> {
         self.debrief.button()
     }
@@ -375,9 +394,13 @@ impl Live {
             g.advance(ms)?;
         }
         if g.world.cycle {
+            self.board.close();
             self.debrief.show(&g.world.messages)?;
             collect(&mut self.notices, c, &mut g.world)?;
             return Ok(());
+        }
+        if !g.world.scores.is_empty() {
+            self.board.receive(g.world.scores.drain(..))?;
         }
         self.hud.advance(ms);
         for (body, point, amount, kind) in g.world.harm.drain(..) {
@@ -1031,5 +1054,45 @@ fn hunters_mission_pickups() -> Result<(), String> {
         .unwrap() as u32
         + 1;
     assert_eq!(mode.weapon_input(&c, key)?, Some(Weapon::Plasma));
+    Ok(())
+}
+#[test]
+#[ignore = "local installer"]
+fn hunters_scoreboard() -> Result<(), String> {
+    let inv = Inventory::load(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let (_, _, mut mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
+    mode.toggle_score()?;
+    assert!(mode.board.open);
+    assert_eq!(mode.board.updates, 1);
+    let board = mode
+        .score_pixels()
+        .ok_or("missing Hunters scoreboard")?
+        .to_vec();
+    assert_eq!(board.len(), 640 * 480 * 4);
+    mode.game.fields.put(BOT, "flagCount", Num(7.));
+    mode.game.fields.put(BOT, "flagPoints", Num(17.));
+    mode.game
+        .run("HuntersGame::recalcScore", &[Object(GAME), Object(BOT)])?;
+    mode.game.advance(2999)?;
+    assert!(mode.game.world.scores.is_empty());
+    mode.game.advance(1)?;
+    let rows = mode
+        .game
+        .world
+        .scores
+        .iter()
+        .filter(|p| matches!(p.first(),Some(Text(k)) if k=="SetLineHud"))
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][5].text()?, "Bot");
+    assert_eq!(rows[0][6].number()?, 17.);
+    assert_eq!(rows[0][7].number()?, 6.);
+    assert_eq!(rows[0][8].text()?, "<color:00dc00>");
+    mode.board.receive(mode.game.world.scores.drain(..))?;
+    assert_ne!(mode.score_pixels().unwrap(), board);
+    mode.toggle_score()?;
+    assert!(mode.score_pixels().is_none());
+    mode.game.advance(3000)?;
+    assert!(mode.game.world.scores.is_empty());
     Ok(())
 }

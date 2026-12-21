@@ -76,7 +76,7 @@ struct Callbacks {
     toggle: Program,
 }
 #[derive(Clone)]
-pub(super) struct Board {
+pub(in crate::script) struct Board {
     callbacks: Arc<Callbacks>,
     pub open: bool,
     pub pixels: Arc<Vec<u8>>,
@@ -97,14 +97,25 @@ impl Native for Toggle {
 }
 impl Board {
     pub fn new(defs: &Definitions, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
+        Self::with_objects(
+            defs,
+            files,
+            &[
+                ("Game", GAME, "CTFGame DefaultGame"),
+                ("MissionGroup", ROOT, "SimGroup"),
+            ],
+        )
+    }
+    pub(in crate::script) fn with_objects(
+        defs: &Definitions,
+        files: &BTreeMap<String, Vec<u8>>,
+        objects: &[(&str, u32, &str)],
+    ) -> Result<Self, String> {
         let link = |name| {
             Program::objects_with_deferred(
                 defs,
                 name,
-                &[
-                    ("Game", GAME, "CTFGame DefaultGame"),
-                    ("MissionGroup", ROOT, "SimGroup"),
-                ],
+                objects,
                 &[
                     "inventoryscreen::updatehud",
                     "vehiclehud::updatehud",
@@ -147,7 +158,12 @@ impl Board {
     pub fn close(&mut self) {
         self.open = false;
     }
-    pub fn toggle(&mut self, h: &mut Host, f: &mut Fields) -> Result<(), String> {
+    pub(in crate::script) fn request(
+        &self,
+        host: &mut dyn Native,
+        fields: &mut Fields,
+        client: u32,
+    ) -> Result<(), String> {
         let mut input = Toggle::default();
         self.callbacks
             .toggle
@@ -158,11 +174,15 @@ impl Board {
         } else {
             &self.callbacks.show
         };
+        p.run(host, fields, &[Object(client), tag])?;
+        Ok(())
+    }
+    pub(super) fn toggle(&mut self, h: &mut Host, f: &mut Fields) -> Result<(), String> {
         let start = h.requests.len();
-        p.run(h, f, &[Object(CLIENT), tag])?;
+        self.request(h, f, CLIENT)?;
         self.consume(h, start)
     }
-    pub fn refresh(&mut self, h: &mut Host, f: &mut Fields) -> Result<(), String> {
+    pub(super) fn refresh(&mut self, h: &mut Host, f: &mut Fields) -> Result<(), String> {
         let start = h.requests.len();
         self.callbacks
             .update
@@ -170,6 +190,19 @@ impl Board {
         self.consume(h, start)
     }
     fn consume(&mut self, h: &mut Host, start: usize) -> Result<(), String> {
+        let packets = h.requests.drain(start..).filter_map(|(_, _, mut packet)| {
+            if packet.first() != Some(&Object(CLIENT)) {
+                return None;
+            }
+            packet.remove(0);
+            Some(packet)
+        });
+        self.receive(packets)
+    }
+    pub(in crate::script) fn receive(
+        &mut self,
+        packets: impl Iterator<Item = Vec<Val>>,
+    ) -> Result<(), String> {
         let mut client = Client::default();
         let mut f = Fields::default();
         let cb = &self.callbacks;
@@ -178,8 +211,8 @@ impl Board {
             &mut f,
             &[Object(SCREEN), Text("scoreScreen".into())],
         )?;
-        for (_, _, packet) in h.requests.drain(start..) {
-            let [Object(CLIENT), Text(key), msg, args @ ..] = packet.as_slice() else {
+        for packet in packets {
+            let [Text(key), msg, args @ ..] = packet.as_slice() else {
                 continue;
             };
             match (key.to_ascii_lowercase().as_str(), args) {

@@ -985,6 +985,9 @@ impl Simulation {
             }
             return Ok(());
         }
+        if let Some(mode) = &mut self.hunters {
+            return mode.toggle_score();
+        }
         if let Some(ctf) = &mut self.ctf {
             ctf.toggle_score()?;
         }
@@ -1001,7 +1004,7 @@ impl Simulation {
     }
     pub fn score_pixels(&self) -> Option<&[u8]> {
         if let Some(mode) = &self.hunters {
-            return mode.results();
+            return mode.score_pixels();
         }
         self.ctf.as_ref()?.score_pixels()
     }

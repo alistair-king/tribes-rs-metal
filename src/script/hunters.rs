@@ -98,6 +98,7 @@ struct World {
     carriers: [Option<u32>; 2],
 
     messages: Vec<Vec<Val>>,
+    scores: Vec<Vec<Val>>,
 }
 impl Native for World {
     // Nexus::onCollision cancels the pending event then invokes %game
@@ -490,6 +491,13 @@ impl Native for World {
                             &args[3..],
                         )
                     }
+                    "updatescorehudthread"
+                        if id == CLIENT
+                            && args[3] == Object(CLIENT)
+                            && args[4].text()?.eq_ignore_ascii_case("scoreScreen") =>
+                    {
+                        Action::CtfScores
+                    }
                     "notifymatchend" => Action::MatchWarning(args[3].number()? as u32),
                     "huntersyardsaletimeout" => Action::HunterYardSale(id),
                     "huntersstartflagtimeout" => Action::HunterFade(id),
@@ -569,7 +577,11 @@ impl Native for World {
                 }
                 match (name, args) {
                     ("messageclient", [Object(CLIENT), args @ ..]) | ("messageall", args) => {
-                        self.messages.push(args.to_vec())
+                        if matches!(args.first(),Some(Text(tag)) if is_score_message(tag)) {
+                            self.scores.push(args.to_vec());
+                        } else {
+                            self.messages.push(args.to_vec())
+                        }
                     }
                     ("messageallexcept", [Object(id), _, args @ ..]) if *id != CLIENT => {
                         self.messages.push(args.to_vec())
@@ -649,6 +661,27 @@ impl Native for World {
         })
     }
 }
+const OBJECTS: &[(&str, u32, &str)] = &[
+    ("Game", GAME, "HuntersGame DefaultGame"),
+    ("ClientGroup", GROUP, "SimGroup"),
+    ("MissionCleanup", CLEANUP, "SimGroup"),
+    ("objectiveHud", 22, "GuiControl"),
+    ("", PLAYER, "Player ShapeBase"),
+    ("", BOT_BODY, "Player ShapeBase"),
+    ("", pickups::TABLE, "Item"),
+];
+fn is_score_message(tag: &str) -> bool {
+    [
+        "OpenHud",
+        "CloseHud",
+        "SetScoreHudHeader",
+        "SetScoreHudSubheader",
+        "SetLineHud",
+        "ClearHud",
+    ]
+    .iter()
+    .any(|key| tag.eq_ignore_ascii_case(key))
+}
 struct Match {
     programs: std::collections::BTreeMap<String, Program>,
     defs: Definitions,
@@ -661,16 +694,8 @@ impl Match {
             let p = Program::objects_with_deferred(
                 &self.defs,
                 name,
-                &[
-                    ("Game", GAME, "HuntersGame DefaultGame"),
-                    ("ClientGroup", GROUP, "SimGroup"),
-                    ("MissionCleanup", CLEANUP, "SimGroup"),
-                    ("objectiveHud", 22, "GuiControl"),
-                    ("", PLAYER, "Player ShapeBase"),
-                    ("", BOT_BODY, "Player ShapeBase"),
-                    ("", pickups::TABLE, "Item"),
-                ],
-                &[".pickplayerspawn", "cyclemissions"],
+                OBJECTS,
+                &[".pickplayerspawn", "cyclemissions", ".formattime"],
             )?;
             self.programs.insert(name.into(), p);
         }
@@ -693,6 +718,7 @@ impl Match {
         defs.selected_callbacks(
             &controls,
             &[
+                "toggleScoreScreen",
                 "cycleWeaponAxis",
                 "useTargetingLaser",
                 "throwFlag",
@@ -700,6 +726,23 @@ impl Match {
             ],
         )?;
         for (file, names) in [
+            (
+                "scripts/hud.cs",
+                &[
+                    "serverCmdShowHud",
+                    "serverCmdHideHud",
+                    "updateScoreHudThread",
+                ][..],
+            ),
+            (
+                "scripts/scorescreen.cs",
+                &[
+                    "ScoreScreen::loadHud",
+                    "ScoreScreen::addLine",
+                    "setScoreHudHeader",
+                    "setScoreHudSubheader",
+                ][..],
+            ),
             ("scripts/staticshape.cs", &["ShapeBase::damage"][..]),
             (
                 "scripts/server.cs",
@@ -755,6 +798,7 @@ impl Match {
                     "HuntersGame::timeLimitReached",
                     "HuntersGame::gameOver",
                     "HuntersGame::sendDebriefing",
+                    "HuntersGame::updateScoreHud",
                 ][..],
             ),
             (
@@ -934,6 +978,7 @@ impl Match {
             },
         )?;
         let tables = [
+            ("scripts/defaultgame.cs", "ScoreLimits"),
             ("scripts/item.cs", "ItemTiming"),
             ("scripts/huntersgame.cs", "HunterBans"),
             ("scripts/serverdefaults.cs", "ServerDefaults"),
@@ -947,7 +992,8 @@ impl Match {
                 name,
                 |key| {
                     let key = key.to_ascii_lowercase();
-                    key == "$itemrespawntime"
+                    key == "$scorehudmaxvisible"
+                        || key == "$itemrespawntime"
                         || key == "$invbanlist"
                         || key.starts_with("$aihunters")
                         || matches!(
@@ -1299,6 +1345,10 @@ impl Match {
             let pending = self.world.timers.advance(delay).collect::<Vec<_>>();
             for action in pending {
                 match action {
+                    Action::CtfScores => self.run(
+                        "updateScoreHudThread",
+                        &[Object(CLIENT), Text("scoreScreen".into())],
+                    )?,
                     Action::PickupVisibility(id, hidden) => {
                         let i = self.world.pickups.index(id);
                         self.world.pickups.hidden[i] = hidden;
