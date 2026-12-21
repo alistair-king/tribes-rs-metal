@@ -463,6 +463,19 @@ impl Live {
             self.host.sync_stations(stations, config);
         }
     }
+    pub(crate) fn leave_objectives(&mut self, c: &mut Combat) {
+        c.range.restore_range_kits(&c.settings);
+        let count = c.range.roster().len();
+        for i in 0..count {
+            c.resupply_runner(i, true);
+        }
+        for peer in &mut self.host.actors {
+            peer.spawned = false;
+            peer.switched = false;
+            peer.purchased = false;
+            peer.suit = None;
+        }
+    }
     pub(crate) fn purchases(&mut self, c: &mut Combat) -> Result<(), String> {
         for (i, peer) in self.host.actors.iter_mut().enumerate() {
             if std::mem::take(&mut peer.purchased) {
@@ -872,6 +885,48 @@ fn ctf_live() {
     for _ in 0..3 {
         runner.range.cycle_practice(true);
     }
+    let tick = |l: &mut Live, c: &Combat| {
+        l.tick(c, &world, enemy, V::default(), false, 8).unwrap();
+    };
+    let mut life = clock.clone();
+    let mut fresh = Combat::new(Default::default(), sim.settings().clone());
+    assert!(fresh
+        .range
+        .place(&world, &damage, own + V(4., 0., 8.), V(0., 0., -1.), 0));
+    tick(&mut life, &fresh);
+    assert!(life.fields.get(BODY, "selectedWeapon").is_none());
+    for _ in 0..3 {
+        fresh.range.cycle_practice(true);
+    }
+    let spawn = |life: &mut Live, c: &mut Combat| {
+        tick(life, c);
+        life.purchases(c).unwrap();
+        assert_eq!(c.range.equipment(0).0, crate::combat::Weapon::Blaster);
+        assert_eq!(life.fields.get(BODY, "inv[DiscAmmo]"), Some(&Num(15.)));
+        assert_eq!(life.fields.get(BODY, "inv[ChaingunAmmo]"), Some(&Num(100.)));
+        assert_eq!(life.fields.get(BODY, "weaponSlotCount"), Some(&Num(4.)));
+    };
+    spawn(&mut life, &mut fresh);
+    life.fields.put(BODY, "inv[DiscAmmo]", Num(3.));
+    tick(&mut life, &fresh);
+    assert_eq!(life.fields.get(BODY, "inv[DiscAmmo]"), Some(&Num(3.)));
+    for _ in 0..100 {
+        fresh.range.bullet(&damage, 0);
+    }
+    tick(&mut life, &fresh);
+    fresh.range.reset();
+    spawn(&mut life, &mut fresh);
+    fresh.range.cycle_practice(true);
+    fresh.range.cycle_practice(true);
+    life.leave_objectives(&mut fresh);
+    assert_eq!(
+        fresh.range.equipment(0),
+        (crate::combat::TARGET_WEAPONS[0], None)
+    );
+    for _ in 0..3 {
+        fresh.range.cycle_practice(true);
+    }
+    spawn(&mut life, &mut fresh);
     let mut squad = Combat::new(Default::default(), sim.settings().clone());
     for (i, team) in [1, 2].into_iter().enumerate() {
         assert!(squad.range.place_on_team(
@@ -940,9 +995,6 @@ fn ctf_live() {
     assert!(range
         .range
         .place(&world, &damage, own + V(0., 0., 8.), V(0., 0., -1.), 0));
-    let tick = |l: &mut Live, c: &Combat| {
-        l.tick(c, &world, enemy, V::default(), false, 8).unwrap();
-    };
     let armour = inv.armour(sim.settings()).unwrap();
     range.range.rigs = Some(Arc::new(armour.each_ref().map(|a| a.aim.clone())));
     let alert = practice

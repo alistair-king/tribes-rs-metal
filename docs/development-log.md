@@ -1994,3 +1994,11 @@ AIChooseEngageWeapon in aiinventory.cs now runs for equipped practice enemies wh
 At 20 metres, the script picks a disc against a still player and a chaingun against a fast player. The installer regression fires one round, switches twice and checks the reduced count and unchanged recharge. This is still single-opponent practice. Reassessment is an approximate half-second interval, energy use assumes no jet thrust and the environment distinguishes water from dry ground. Weapon metadata is recorded but steering still follows the flag objective. Per-client beams, lock-on weapons, grenades and repair remain outstanding.
 
 Formatting, strict Clippy, native syntax, 218 portable tests, 124 installer tests, release compilation and diff checks passed.
+
+### CTF practice spawn inventory
+
+Run DefaultGame::playerSpawned and equip once per living practice actor on entry to CTF and on respawn. The supplied inventory HUD table supports the callbacks. The light suit receives a blaster, 100 chaingun rounds and 15 discs after the scripted inventory cap on the requested 20. The regression spends ammo, ticks, kills, resets and re-enters CTF.
+
+The first full installer run caught a Raindance range regression. The CTF blaster persisted in stationary practice, breaking the expected disc report. Leaving objective mode now restores the originally placed suit, clears purchases and resets the gun cursor. The local player's chosen kit is unchanged. AI HUD notifications have no display.
+
+Formatting, strict Clippy, Objective-C syntax, 218 portable tests, 124 separate installer tests, release build and diff checks passed.

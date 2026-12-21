@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. Scripted engagement weapon choice follows generator defence in 7f76d9c. Next is CTF spawn equipment. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. Scripted spawn equipment follows weapon choice in d2db93e. Next is scripted task weighting and engagement targets for runners and defenders. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- Entering objective practice equips runners and guards through DefaultGame::playerSpawned and equip. Death and reset reissue the kit. Returning to stationary practice restores the range armour and weapon.
 
 - Run `cargo run -- check-ctf` to exercise the original CTF flag objective, collision, team skin, pickup, capture, score and reset callbacks for both teams. The offline check covers Archipelago, Dangerous Crossing, Raindance, Titan, Katabatic, RiverDance, Minotaur, Tombstone, DustToDust, BeggarsRun and Sanctuary.
 - Live — `cargo run --release -- view dangerouscrossing` or use katabatic, archipelago, titan, raindance, riverdance, minotaur, tombstone, dusttodust, beggarsrun or sanctuary. Press P to place the player. Touch the enemy flag and bring it to your home flag. Tab shows the carried flag. Ctrl-F throws it. Captures, death drops, returns, cooldowns and score-limit resets use the CTF scripts. Offline practice repeats the current map.

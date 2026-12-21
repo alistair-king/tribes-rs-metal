@@ -139,6 +139,7 @@ struct Target {
     team: u8,
     center: V,
     half: V,
+    range_armour: usize,
     armour: usize,
     bought: Option<(Weapon, u32)>,
     pack: Option<crate::settings::Pack>,
@@ -597,6 +598,7 @@ impl Range {
             moving: false,
             center,
             half,
+            range_armour: armour,
             armour,
             power: crate::settings::elf::Power::new(profile.capacity, profile.recharge),
             fraction: 1.,
@@ -727,6 +729,9 @@ impl Range {
     #[cfg(test)]
     pub fn cycle_motion(&mut self) {
         self.cycle_practice(false);
+    }
+    pub(crate) fn objectives(&self) -> bool {
+        self.mode >= 3
     }
     pub(crate) fn defending(&self) -> bool {
         self.mode == 4
@@ -1036,6 +1041,12 @@ impl Range {
             .map_or((crate::combat::TARGET_WEAPONS[t.armour], None), |(w, n)| {
                 (w, Some(n))
             })
+    }
+    pub(crate) fn restore_range_kits(&mut self, settings: &crate::settings::Settings) {
+        for i in 0..self.targets.len() {
+            self.equip_runner(i, self.targets[i].range_armour, None, None, settings)
+                .expect("placed target has a valid armour profile and no pack");
+        }
     }
     pub(crate) fn equip_runner(
         &mut self,

@@ -347,6 +347,7 @@ impl Native for Host {
                     fields.put(id, "weaponRange", range.clone());
                     return Ok(Empty);
                 }
+                ("clearbackpackicon", []) | ("setinventoryhuditem", [_, _, _]) => return Ok(Empty),
                 ("getengagetarget", []) => return Ok(Num(-1.)),
                 ("isaicontrolled", []) => return Ok(Num(1.)),
                 ("aimat", [_, _]) => return Ok(Num(0.)),
@@ -482,6 +483,7 @@ impl Native for Host {
             | "bump"
             | "objective"
             | "aidefendlocation"
+            | "itemdataname"
             | "aitouchobject"
             | "armor"
             | "flagimage"
@@ -1126,6 +1128,11 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
+    defs.hud_table(
+        &String::from_utf8_lossy(&files["scripts/hud.cs"]),
+        "Inventory",
+        "ctfInventoryHud",
+    )?;
     defs.table_assignments(
         &String::from_utf8_lossy(&files["scripts/aiinventory.cs"]),
         "ctfEquipment",
@@ -1248,7 +1255,12 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         ("scripts/pack.cs", vec!["Pack::onInventory"]),
         (
             "scripts/defaultgame.cs",
-            vec!["DefaultGame::WeaponOnUse", "DefaultGame::WeaponOnInventory"],
+            vec![
+                "DefaultGame::WeaponOnUse",
+                "DefaultGame::WeaponOnInventory",
+                "DefaultGame::playerSpawned",
+                "DefaultGame::equip",
+            ],
         ),
         (
             "scripts/aiinventory.cs",

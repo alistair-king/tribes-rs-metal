@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct Peer {
     pub purchased: bool,
     pub switched: bool,
+    pub spawned: bool,
     pub suit: Option<usize>,
     pub route: super::nav::Route,
     pub state: crate::targets::Actor,
@@ -54,6 +55,8 @@ impl Peer {
 pub(super) struct Rules {
     end_thread: Program,
     pub selection: ai::Selection,
+    spawn: Program,
+    clear_inventory: Program,
     drop: Program,
     reset_flag: Program,
     reset: Program,
@@ -112,6 +115,9 @@ impl Rules {
         Ok(Self {
             end_thread: link("AIEndMessageThread")?,
             selection: ai::Selection::new(defs)?,
+            spawn: inventory::link(defs, "DefaultGame::playerSpawned", &[])?,
+            clear_inventory: inventory::link(defs, "ShapeBase::clearInventory", &[])?,
+
             reset: link("CTFGame::resetScore")?,
             reset_flag: Program::objects(
                 defs,
@@ -180,6 +186,7 @@ impl Rules {
             h.actors.push(Peer {
                 purchased: false,
                 switched: false,
+                spawned: false,
                 suit: None,
                 route: Default::default(),
                 state: crate::targets::Actor {
@@ -208,8 +215,19 @@ impl Rules {
             let prior = std::mem::replace(&mut h.actors[i].state, actor)
                 .death
                 .is_some();
+            // Keep the separate stationary and lane targets on their range kits.
+            // A CTF participant receives its scripted loadout once per life.
+            if actor.death.is_none() && c.range.objectives() && !h.actors[i].spawned {
+                let body = Object(BODY + i as u32);
+                self.clear_inventory
+                    .run(h, f, std::slice::from_ref(&body))?;
+                self.spawn.run(h, f, &[Object(GAME), body])?;
+                h.actors[i].spawned = true;
+                h.actors[i].purchased = true;
+            }
             if !prior {
                 if let Some(hit) = actor.death {
+                    h.actors[i].spawned = false;
                     self.selection.clear(h, f, PEER + i as u32)?;
                     self.score(h, f, PEER + i as u32, actor.center, hit)?;
                     if h.actors[i].image.is_some() {
@@ -270,6 +288,7 @@ pub(super) fn check_selection(
         h.actors.push(Peer {
             purchased: false,
             switched: false,
+            spawned: false,
             suit: None,
             route: Default::default(),
             state: crate::targets::Actor {

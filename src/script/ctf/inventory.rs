@@ -33,6 +33,7 @@ pub(super) fn init(defs: &Definitions, f: &mut Fields) -> Result<(), String> {
             Ok(Text(name.into()))
         }
     }
+    Program::load(defs, "ctfInventoryHud")?.run(&mut Table, f, &[])?;
     Program::objects(defs, "ctfEquipment", &[])?.run_with_budget(&mut Table, f, &[], 40000)?;
     for (i, armor) in [
         "LightMaleHumanArmor",
