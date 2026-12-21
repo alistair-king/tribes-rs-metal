@@ -1168,6 +1168,10 @@ impl Range {
         }
         Ok(())
     }
+    pub(crate) fn facing(&self, index: usize) -> V {
+        let [cos, sin] = self.targets[index].facing;
+        V(sin, cos, 0.)
+    }
     pub(crate) fn take_local_hit(&mut self, index: usize) -> Option<f32> {
         self.targets.get_mut(index)?.local_hit.take()
     }

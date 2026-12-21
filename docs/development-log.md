@@ -2530,3 +2530,11 @@ AIChooseEngageWeapon and AIChooseObjectWeapon now execute against current invent
 Mission audit using the individual Hunters filter found 81 StationInventory objects across eleven maps and none on Dust to Dust. Its two sentries are CTF-only. All individual maps lack eligible fixed turrets, and the mode bans deployable turrets. Next prioritize stock inventory and pickup support over hypothetical turret encounters.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release and diff checks passed.
+
+### Hunters bot inventory and repair
+
+AIUseInventoryTask, AIFindClosestInventory, AIBuyInventory and AIProcessBuyInventory see the shared station grid and triggers. The client uses the original equipment sets, Hunters ban table and inventory callbacks. The Escalade test covers nine pads, outage rejection, waiting for a human, purchasing, the mine ban and delayed repair via Station::onEndSequence. Tests use controlled positions. Full path and animation parity remain open. The bot currently accepts light sets and fixed stations. Remote purchases, effects and busy-pad audio need follow-up.
+
+Exposing the backpack slot uncovered an unsupported throw in DefaultGame::onClientKilled. Both failing Hunters round tests now pass and the live round checks that an energy pack enters the loose item pool. Bot drops share throw physics but currently have no spare ammo payload. This milestone leaves the user's AGENTS.md change unstaged.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 145 installer tests, release and diff checks passed. Next exercise AIPickupItemTask and RepairPatch::onCollision.

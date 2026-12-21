@@ -1,6 +1,7 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod flags;
 mod flight;
+mod stations;
 mod zone;
 pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 2;
 mod live;
@@ -62,6 +63,7 @@ struct World {
     bot_dead: bool,
     tolerance: f32,
     active_task: Option<u32>,
+    pads: stations::Pads,
     mines: Vec<u32>,
     mine_target: Option<u32>,
     range_goal: Option<(V, f32)>,
@@ -69,6 +71,7 @@ struct World {
     chat: super::ctf::chat::Queue,
     pool: Option<super::ctf::spawn::Spawns>,
     bot_weapon: String,
+    drop_pack: Option<crate::settings::Pack>,
     bot_team: u8,
     tasks: Vec<String>,
     seed: u32,
@@ -123,6 +126,7 @@ impl Native for World {
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
         Ok(match key {
+            "hunters" => Text(key.into()),
             "clientgroup" => Object(GROUP),
             "audioclosest3d" => Text(key.into()),
             item if BLOCKS.iter().any(|(_, name)| *name == item) => {
@@ -154,8 +158,52 @@ impl Native for World {
         }
         Ok(Empty)
     }
+    fn script_call(&mut self, name: &str, args: &[Val]) {
+        if name == "shapebase::cycleweapon" && args.first() == Some(&Object(BOT_BODY)) {
+            self.pads.purchased = true;
+        }
+    }
+    fn call_method(
+        &mut self,
+        id: u32,
+        name: &str,
+        args: &[Val],
+        fields: &mut Fields,
+    ) -> Result<Val, String> {
+        if id == BOT_BODY
+            && name == "getmountedimage"
+            && fields.global_value("$BackpackSlot") == args.first()
+        {
+            for (item, _) in crate::settings::purchase::PACKS {
+                if fields
+                    .get(BOT_BODY, &format!("inv[{item}]"))
+                    .is_some_and(Val::truth)
+                {
+                    return Ok(self.items.image(&Text(item.into())).unwrap_or(Num(0.)));
+                }
+            }
+        }
+        self.call(Some(id), name, args)
+    }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        if let Some(value) = id.and_then(|id| self.pads.call(id, name, args)) {
+            return Ok(value);
+        }
         Ok(match (id, name) {
+            (Some(stations::DATA), "getname") => Text("StationInventory".into()),
+            (Some(id), "gettransform") if self.pads.contains(id) => Vector(self.positions[&id]),
+            (Some(BOT_BODY), "setarmor") if args[0].text()?.eq_ignore_ascii_case("Light") => Empty,
+            (Some(BOT_BODY), "getarmorsize") => Text("Light".into()),
+            (None, "initcontainerradiussearch")
+                if args[2].number()? as u32 == crate::collision::PLAYER_MASK =>
+            {
+                let point = super::runtime::position_operand(&args[0])?;
+                self.pads.visitor = (!self.dead
+                    && (point - self.positions[&PLAYER]).length() <= args[1].number()?)
+                .then_some(PLAYER);
+                Empty
+            }
+            (None, "containersearchnext") => self.pads.visitor.take().map_or(Num(0.), Object),
             (None, "isdemo") => Num(0.),
             (None, "iseventpending") => Num(self.timers.is_pending(&args[0])? as u8 as f32),
             (Some(GAME), "getid") => Object(GAME),
@@ -286,7 +334,7 @@ impl Native for World {
                     .pick(self.bot_team.into())?;
                 Text(format!("{x} {y} {z} 0 0 1 {angle}"))
             }
-            (Some(16..=18), "getcount") => Num(0.),
+            (Some(16..=17), "getcount") => Num(0.),
             (None, "nametoid")
                 if args[0]
                     .text()?
@@ -355,6 +403,15 @@ impl Native for World {
             (Some(FIRST_ITEM..), "startfade") => Empty,
             (Some(BOT_BODY), "getstate") if self.bot_dead => Text("Dead".into()),
             (Some(PLAYER | BOT_BODY), "ismounted") => Num(0.),
+            (Some(BOT_BODY), "throw") => {
+                let item = args[0].text()?;
+                let pack = crate::settings::purchase::PACKS
+                    .into_iter()
+                    .find_map(|(name, kind)| name.eq_ignore_ascii_case(&item).then_some(kind))
+                    .ok_or_else(|| format!("unknown bot drop {item}"))?;
+                self.drop_pack = Some(pack);
+                Empty
+            }
             (Some(BOT_BODY), "getmountedimage") => Num(0.),
             (
                 Some(CLIENT | BOT),
@@ -647,6 +704,10 @@ impl Match {
                     "serverCmdSelectWeaponSlot",
                     "serverCmdCycleWeapon",
                     "serverCmdThrowFlag",
+                    "ShapeBase::clearInventory",
+                    "ShapeBase::cycleWeapon",
+                    "ShapeBase::hasInventory",
+                    "ShapeBase::hasAmmo",
                     "ShapeBase::maxInventory",
                     "ShapeBase::setInventory",
                     "ShapeBase::getInventory",
@@ -673,6 +734,10 @@ impl Match {
                     "AIEngageTask::assume",
                     "AIEngageTask::monitor",
                     "AIEngageTask::retire",
+                    "AIUseInventoryTask::weight",
+                    "AIUseInventoryTask::assume",
+                    "AIUseInventoryTask::retire",
+                    "AIUseInventoryTask::monitor",
                     "AIDetectMineTask::weight",
                     "AIDetectMineTask::assume",
                     "AIDetectMineTask::monitor",
@@ -693,6 +758,10 @@ impl Match {
             (
                 "scripts/aiinventory.cs",
                 &[
+                    "AIBuyInventory",
+                    "AIMustUseRegularInvStation",
+                    "AIFindSameArmorEquipSet",
+                    "AIProcessBuyInventory",
                     "AIChooseEngageWeapon",
                     "AIChooseObjectWeapon",
                     "AIEngageWeaponRating",
@@ -714,7 +783,13 @@ impl Match {
             &inv.resources["scripts/defaultgame.cs"],
         ))?;
         defs.select_packages("HuntersGame", "DefaultGame::activatePackages")?;
+        defs.table_assignments(
+            &String::from_utf8_lossy(&inv.resources["scripts/aiinventory.cs"]),
+            "ctfEquipment",
+            |k| matches!(k, "$EquipConfigIndex" | "$AIEquipmentSet"),
+        )?;
         let tables = [
+            ("scripts/huntersgame.cs", "HunterBans"),
             ("scripts/serverdefaults.cs", "ServerDefaults"),
             ("scripts/ai.cs", "Sight"),
             ("scripts/aihunters.cs", "Ranges"),
@@ -726,10 +801,14 @@ impl Match {
                 name,
                 |key| {
                     let key = key.to_ascii_lowercase();
-                    key.starts_with("$aihunters")
+                    key == "$invbanlist"
+                        || key.starts_with("$aihunters")
                         || matches!(
                             key.as_str(),
                             "$aiweightpatrolling"
+                                | "$aiweightneeditem"
+                                | "$aiweightneeditembadly"
+                                | "$aiweightfounditem"
                                 | "$aiweightdetectmine"
                                 | "$aiweighttauntvictim"
                                 | "$aitauntchat"
@@ -754,6 +833,13 @@ impl Match {
             programs: Default::default(),
             fields: Fields::default(),
         };
+        super::ctf::inventory::equipment_table(&m.defs, &mut m.fields)?;
+        m.fields.global(
+            "$TypeMasks::PlayerObjectType",
+            Num(crate::collision::PLAYER_MASK as f32),
+        );
+        m.fields
+            .global("$CurrentMissionType", Text("Hunters".into()));
         let stock = Definitions::load(&inv.resources)?;
         for key in [
             "$flagslot",
@@ -783,7 +869,7 @@ impl Match {
             ("$AIDeployedMineSet", MINES),
             ("$AIItemSet", 16),
             ("$AIWeaponSet", 17),
-            ("$AIInvStationSet", 18),
+            ("$AIInvStationSet", stations::SET),
         ] {
             m.fields.global(key, Object(id));
         }
@@ -905,10 +991,14 @@ impl Match {
         for task in [
             "AIHuntersTask",
             "AIEngageTask",
+            "AIUseInventoryTask",
             "AIDetectMineTask",
             "AITauntCorpseTask",
             "AIPatrolTask",
         ] {
+            if task == "AIUseInventoryTask" && self.world.pads.is_empty() {
+                continue;
+            }
             let index = self
                 .world
                 .tasks
@@ -931,7 +1021,10 @@ impl Match {
                 let old = &self.world.tasks[(id - 101) as usize];
                 if matches!(
                     old.as_str(),
-                    "aiengagetask" | "aitauntcorpsetask" | "aidetectminetask"
+                    "aiengagetask"
+                        | "aitauntcorpsetask"
+                        | "aidetectminetask"
+                        | "aiuseinventorytask"
                 ) {
                     self.run(&format!("{old}::retire"), &[Object(id), Object(BOT)])?;
                 }

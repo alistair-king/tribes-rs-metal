@@ -225,6 +225,30 @@ impl Scripts {
         )?;
         Ok(host.session.mounted)
     }
+    // AIProcessBuyInventory owns equipment. Only the station activation
+    // callback can begin repairs. Keep its writes separate from our human.
+    pub(super) fn bot_repair(&self, c: &Combat, index: usize, armor: usize) -> Result<f32, String> {
+        use Val::*;
+        let mut fields = Fields::default();
+        fields.put(DATA, "doesRepair", Num(self.repair[0] as u8 as f32));
+        fields.put(STATION, "inUse", Text("Up".into()));
+        fields.put(STATION, "triggeredBy", Object(PLAYER));
+        fields.put(PLAYER, "client", Object(CLIENT));
+        fields.put(PLAYER, "stationRepairing", Empty);
+        let profile = c.settings.damage.profiles[armor];
+        let mut host = Host::new(c, self.thread, Session::default());
+        host.bot = Some((
+            profile.health * c.range.damage_fraction(index),
+            profile.capacity,
+        ));
+        host.energy = profile.capacity * c.range.energy_fraction(index);
+        self.activation[0].run(
+            &mut host,
+            &mut fields,
+            &[Object(DATA), Object(STATION), Num(self.thread)],
+        )?;
+        Ok(host.session.repair)
+    }
     pub fn activate(&self, combat: &mut Combat, mut session: Session) -> Result<Session, String> {
         let i = session.kind;
         let mut fields = std::mem::take(&mut session.fields);
@@ -320,6 +344,7 @@ fn sync_weapons(combat: &Combat, fields: &mut Fields) {
 }
 pub(super) struct Host<'a> {
     combat: &'a Combat,
+    bot: Option<(f32, f32)>,
     disabled: bool,
     messages: Vec<Vec<Val>>,
     motion: Option<super::callback::Host>,
@@ -341,6 +366,7 @@ impl<'a> Host<'a> {
     fn new(combat: &'a Combat, thread: f32, session: Session) -> Self {
         Self {
             combat,
+            bot: None,
             disabled: false,
             messages: Vec::new(),
             motion: None,
@@ -349,6 +375,10 @@ impl<'a> Host<'a> {
             session,
             thread,
         }
+    }
+    fn capacity(&self) -> f32 {
+        self.bot
+            .map_or_else(|| self.armour().capacity, |(_, cap)| cap)
     }
     fn armour(&self) -> crate::settings::Armour {
         self.order
@@ -367,7 +397,7 @@ impl Native for Host<'_> {
     fn field(&self, obj: &Val, key: &str) -> Result<Val, String> {
         match (obj, key) {
             (Val::Object(IMAGE), "item") => Ok(Val::Text(self.combat.status.weapon.item().into())),
-            (Val::Object(ARMOUR), "maxenergy") => Ok(Val::Num(self.armour().capacity)),
+            (Val::Object(ARMOUR), "maxenergy") => Ok(Val::Num(self.capacity())),
             _ => Err(format!("unknown station field {obj:?}.{key}")),
         }
     }
@@ -444,9 +474,9 @@ impl Native for Host<'_> {
                 self.session.sound = Some(profile.to_ascii_lowercase());
                 Ok(Empty)
             }
-            (Some(CLIENT), "isaicontrolled", []) => Ok(Num(0.)),
+            (Some(CLIENT), "isaicontrolled", []) => Ok(Num(self.bot.is_some() as u8 as f32)),
             (None, "buyfavorites" | "buydeployablefavorites", [Object(CLIENT)])
-                if self.order.is_none() =>
+                if self.order.is_none() && self.bot.is_none() =>
             {
                 self.order = Some(
                     self.combat
@@ -458,10 +488,13 @@ impl Native for Host<'_> {
             (Some(PLAYER), "getdatablock", []) => Ok(Object(ARMOUR)),
             (Some(PLAYER), "getenergylevel", []) => Ok(Num(self.energy)),
             (Some(PLAYER), "setenergylevel", [Num(level)]) if level.is_finite() => {
-                self.energy = level.clamp(0., self.armour().capacity);
+                self.energy = level.clamp(0., self.capacity());
                 Ok(Empty)
             }
             (Some(PLAYER), "getdamagelevel", []) => {
+                if let Some((amount, _)) = self.bot {
+                    return Ok(Num(amount));
+                }
                 let health = self
                     .order
                     .as_ref()

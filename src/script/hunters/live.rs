@@ -16,18 +16,19 @@ struct Initial {
 }
 use crate::settings::{equipment::Notice, StateSound};
 pub struct Live {
+    pub(crate) visit: crate::station::BotVisit,
     voices: crate::script::ctf::chat::Voices,
     pickup: StateSound,
     clip: Vec<u8>,
     notices: std::collections::VecDeque<Notice>,
     initial: Box<Initial>,
-    game: Match,
+    pub(super) game: Match,
     hud: Hud,
     flags: flags::Rules,
     mount: crate::script::mission::FlagMount,
     keys: WeaponKeys,
     respawn_command: RespawnCommand,
-    next_think: f32,
+    pub(super) next_think: f32,
     approach: Option<V>,
     next_plan: f32,
     graph: Option<Graph>,
@@ -105,6 +106,7 @@ impl Live {
         };
         let scene = Scene::read(mission)?;
         let mut game = Match::start(inv, &scene)?;
+        game.pads(&t.stations);
         let pool = crate::script::ctf::spawn::Spawns::hunters(&game.defs, &inv.resources, mission)?;
         let mut defs = Definitions::load(&inv.resources)?;
         defs.visit("scripts/huntersgame.cs", &inv.resources)?;
@@ -175,6 +177,7 @@ impl Live {
         )?;
         Ok((
             Self {
+                visit: Default::default(),
                 voices: crate::script::ctf::chat::Voices::new(&defs, &inv.resources)?,
                 pickup,
                 clip,
@@ -334,6 +337,7 @@ impl Live {
         self.next_think = 0.;
         self.approach = None;
         self.next_plan = 0.;
+        self.visit = Default::default();
         self.route = Route::default();
         self.flags.touching = [false; 2];
     }
@@ -473,6 +477,9 @@ impl Live {
             };
         }
         if thinking {
+            if std::mem::take(&mut g.world.pads.purchased) {
+                self.equip_bot(c)?;
+            }
             self.choose_weapon(c)?;
         }
         let g = &mut self.game;
@@ -512,6 +519,9 @@ impl Live {
     }
     pub(crate) fn take_notice(&mut self) -> Option<Notice> {
         self.notices.pop_front()
+    }
+    pub(crate) fn take_pack_drop(&mut self) -> Option<crate::settings::Pack> {
+        self.game.world.drop_pack.take()
     }
     pub(crate) fn pickup_sound(&mut self, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
         let w = &mut self.game.world;

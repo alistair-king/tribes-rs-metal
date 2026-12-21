@@ -31,17 +31,30 @@ pub(super) const SUIT: u32 = 10;
 pub(super) const AMMO: u32 = 13;
 
 pub(super) fn init(defs: &Definitions, f: &mut Fields) -> Result<(), String> {
-    struct Table;
-    impl Native for Table {
-        fn lookup(&self, name: &str) -> Result<Val, String> {
-            if name.starts_with('$') {
-                return Err(format!("unexpected AI equipment variable {name}"));
-            }
-            Ok(Text(name.into()))
+    Program::load(defs, "ctfInventoryHud")?.run(&mut EquipmentTable, f, &[])?;
+    equipment_table(defs, f)?;
+    armor_limits(defs, f)
+}
+struct EquipmentTable;
+impl Native for EquipmentTable {
+    fn lookup(&self, name: &str) -> Result<Val, String> {
+        if name.starts_with('$') {
+            return Err(format!("unexpected AI equipment variable {name}"));
         }
+        Ok(Text(name.into()))
     }
-    Program::load(defs, "ctfInventoryHud")?.run(&mut Table, f, &[])?;
-    Program::objects(defs, "ctfEquipment", &[])?.run_with_budget(&mut Table, f, &[], 40000)?;
+}
+
+pub(in crate::script) fn equipment_table(defs: &Definitions, f: &mut Fields) -> Result<(), String> {
+    Program::objects(defs, "ctfEquipment", &[])?.run_with_budget(
+        &mut EquipmentTable,
+        f,
+        &[],
+        40000,
+    )?;
+    Ok(())
+}
+fn armor_limits(defs: &Definitions, f: &mut Fields) -> Result<(), String> {
     for (i, armor) in [
         "LightMaleHumanArmor",
         "MediumMaleHumanArmor",

@@ -145,6 +145,12 @@ pub(crate) struct Visit {
     pub status: u32,
     pub activated: bool,
 }
+#[derive(Default)]
+pub(crate) struct BotVisit {
+    pad: Option<usize>,
+    elapsed: f32,
+    repair: Option<f32>,
+}
 impl Visit {
     pub fn occupied(&self) -> bool {
         self.current.is_some() || self.field_index.is_some() || self.mobile.is_some()
@@ -317,6 +323,50 @@ impl Stations {
         }
         Ok(())
     }
+    fn pad_contact(&self, pos: V, c: &Config) -> Option<usize> {
+        self.pads.iter().position(|pad| {
+            let p = pos - pad.center;
+            c.trigger
+                .overlaps(V(p.dot(pad.right), p.dot(UP.cross(pad.right)), p.2), 0.)
+        })
+    }
+    pub(crate) fn service_bot(
+        &self,
+        visit: &mut BotVisit,
+        combat: &mut crate::combat::Combat,
+        dt: f32,
+    ) -> Result<(), String> {
+        let Some(c) = combat.settings.station.as_ref() else {
+            return Ok(());
+        };
+        let actor = combat.range.roster().next();
+        let contact = actor
+            .filter(|a| a.death.is_none())
+            .and_then(|a| self.pad_contact(a.center - UP * a.half.2, c))
+            .filter(|&i| self.visit.current != Some(i) && self.grid.pad(i).1);
+        if contact.is_none() || visit.pad != contact {
+            *visit = BotVisit {
+                pad: contact,
+                ..Default::default()
+            };
+        }
+        if let (Some(actor), Some(_)) = (actor, contact) {
+            visit.elapsed += dt;
+            if visit.elapsed >= c.ready {
+                if visit.repair.is_none() {
+                    visit.repair = Some(c.scripts.bot_repair(combat, 0, actor.armour)?);
+                }
+                if let Some(rate) = visit.repair {
+                    combat.range.repair(
+                        &combat.settings.damage,
+                        0,
+                        rate * dt / crate::movement::ENERGY_INTERVAL,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
     fn service_tick(
         &mut self,
         pos: V,
@@ -336,11 +386,7 @@ impl Stations {
             self.visit.status = 1;
             return Service::Free;
         }
-        let base = self.pads.iter().position(|pad| {
-            let p = pos - pad.center;
-            c.trigger
-                .overlaps(V(p.dot(pad.right), p.dot(UP.cross(pad.right)), p.2), 0.)
-        });
+        let base = self.pad_contact(pos, c);
         let radius = combat.settings.damage.profiles[combat.player_profile]
             .size
             .0

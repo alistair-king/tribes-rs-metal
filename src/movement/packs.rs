@@ -707,7 +707,7 @@ impl Simulation {
             velocity: self.velocity,
             sensors: c.sensor_charges,
         };
-        let drop = match t
+        let mut drop = match t
             .scripts
             .throw_stock(kind, input, kit, &mut c.ammo, &c.stock)
         {
@@ -717,28 +717,13 @@ impl Simulation {
                 return false;
             }
         };
-        c.sync_stock(drop.stock);
+        c.sync_stock(std::mem::take(&mut drop.stock));
         c.sensor_charges = drop.remaining_sensors;
         self.throw_sound |= drop.play_sound;
         self.pack_seed = drop.seed;
         self.drop_serial = (self.drop_serial + 1) % 800_000;
-        self.dropped.push(Drop {
-            serial: self.drop_serial,
-            immersed: None,
-            fields: Default::default(),
-            yaw: drop.yaw,
-            kind,
-            pos: drop.position,
-            velocity: drop.impulse * (1. / mass),
-            sensors: drop.sensors,
-            ammo: drop.ammo,
-            contents: drop.contents,
-            life: drop.life,
-            fade: drop.fade,
-            timeout: drop.timeout,
-            age: 0.,
-            resting: false,
-        });
+        self.dropped
+            .push(Drop::thrown(self.drop_serial, kind, mass, drop));
         c.unmount_energy_pack();
         c.worn_pack = None;
         c.status.ammo = c.ammo[c.status.weapon as usize];
@@ -973,6 +958,70 @@ impl Simulation {
                 assert!(sim.dropped.is_empty());
             }
         }
+    }
+}
+
+impl Drop {
+    fn thrown(
+        serial: u32,
+        kind: Pack,
+        mass: f32,
+        drop: crate::settings::pack_transfer::Thrown,
+    ) -> Self {
+        Self {
+            serial,
+            immersed: None,
+            fields: Default::default(),
+            yaw: drop.yaw,
+            kind,
+            pos: drop.position,
+            velocity: drop.impulse * (1. / mass),
+            sensors: drop.sensors,
+            ammo: drop.ammo,
+            contents: drop.contents,
+            life: drop.life,
+            fade: drop.fade,
+            timeout: drop.timeout,
+            age: 0.,
+            resting: false,
+        }
+    }
+}
+impl Simulation {
+    pub(super) fn drop_bot_pack(&mut self, kind: Pack) -> Result<(), String> {
+        let c = &self.combat;
+        let Some(t) = c.settings.toss.as_ref() else {
+            return Ok(());
+        };
+        if self.dropped.len() >= 16 {
+            return Ok(());
+        }
+        let actor = c.range.roster().next().ok_or("missing pack carrier")?;
+        let input = crate::settings::pack_transfer::ThrowInput {
+            seed: self.pack_seed,
+            feet: actor.center - UP * actor.half.2,
+            size: actor.half * 2.,
+            aim: c.range.facing(0),
+            velocity: actor.velocity,
+            sensors: 0,
+        };
+        let kit = &c.settings.field_orders[actor.armour][0];
+        let drop = t.scripts.throw_stock(
+            kind,
+            input,
+            kit,
+            &mut [0; Weapon::ALL.len()],
+            &Default::default(),
+        )?;
+        self.pack_seed = drop.seed;
+        self.drop_serial = (self.drop_serial + 1) % 800_000;
+        self.dropped.push(Drop::thrown(
+            self.drop_serial,
+            kind,
+            t.physics[kind as usize].mass,
+            drop,
+        ));
+        Ok(())
     }
 }
 

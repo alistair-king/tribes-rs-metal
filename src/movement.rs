@@ -2128,13 +2128,25 @@ impl Simulation {
     fn step(&mut self, input: Input) {
         self.ctf_tick();
         if let Some(mode) = &mut self.hunters {
-            if let Err(error) =
-                mode.step(&mut self.combat, &self.world, self.pos, &mut self.velocity)
+            if let Some(config) = self.combat.settings.station.as_ref() {
+                mode.refresh_pads(&self.stations, config);
+            }
+            if let Err(error) = self
+                .stations
+                .service_bot(&mut mode.visit, &mut self.combat, DT)
+                .and_then(|_| {
+                    mode.step(&mut self.combat, &self.world, self.pos, &mut self.velocity)
+                })
             {
                 eprintln!("Hunters update failed {error}");
                 self.combat.callback_error = true;
                 self.combat.range.armed = false;
                 self.hunters = None;
+            } else if let Some(kind) = mode.take_pack_drop() {
+                if let Err(error) = self.drop_bot_pack(kind) {
+                    eprintln!("Hunters pack drop failed {error}");
+                    self.combat.callback_error = true;
+                }
             } else if mode.cycle_requested() {
                 let mut mode = self.hunters.take().unwrap();
                 mode.replay();
@@ -3010,6 +3022,11 @@ mod tests {
         }
         run(&mut sim, 1, Input::default());
         assert_eq!(counters(&sim), ("1".into(), "0".into()));
+        assert!(!sim.combat.callback_error);
+        assert_eq!(
+            sim.dropped_packs().next().map(|p| p.0),
+            Some(crate::settings::Pack::Energy)
+        );
         let p = drop_pos(&sim).unwrap();
         touch(&mut sim, p);
         assert_eq!(counters(&sim), ("1".into(), "1".into()));
