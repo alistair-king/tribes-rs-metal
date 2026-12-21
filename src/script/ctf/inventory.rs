@@ -127,7 +127,7 @@ pub(super) fn link(
     Program::objects(defs, name, &classes)
 }
 const FIRST_ITEM: u32 = 20000;
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::script) struct Items {
     names: Vec<String>,
     fields: BTreeMap<(String, String), Val>,

@@ -672,10 +672,10 @@ impl Live {
                         s.chat.process.run(h, f, &[Num(thread as f32)])?;
                     }
                     Action::CtfVoice(slot) => s.chat.run(h, f, slot)?,
-                    Action::CtfWarning(left) => {
+                    Action::MatchWarning(left) => {
                         s.warning.run(h, f, &[Num(left as f32)])?;
                     }
-                    Action::CtfClock => s.clock.forward(h, f, &[Object(GAME)])?,
+                    Action::MatchClock => s.clock.forward(h, f, &[Object(GAME)])?,
                     Action::CtfScores => self.score.refresh(h, f)?,
                     Action::CtfCamp(team) => {
                         s.camp.run(h, f, &[Num(team as f32)])?;

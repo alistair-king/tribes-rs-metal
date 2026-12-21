@@ -8,9 +8,16 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+use crate::script::ctf::hud::Hud;
+struct Initial {
+    world: World,
+    fields: Fields,
+    hud: Hud,
+}
 pub struct Live {
+    initial: Box<Initial>,
     game: Match,
-    hud: crate::script::ctf::hud::Hud,
+    hud: Hud,
     flags: flags::Rules,
     keys: WeaponKeys,
     next_think: f32,
@@ -27,10 +34,46 @@ impl Live {
     pub(crate) fn nexus(&self) -> V {
         self.game.world.positions[&NEXUS]
     }
+    #[cfg(test)]
+    pub(crate) fn bot_return_fixture(&mut self, c: &mut Combat, world: &crate::collision::World) {
+        use crate::collision::UP;
+        let nexus = self.nexus();
+        let g = &mut self.game;
+        g.advance(6000).unwrap();
+        let point = |x: f32| {
+            world
+                .cast_normal(nexus + V(x, 0., 0.), UP * -10.)
+                .unwrap()
+                .0
+        };
+        c.clear_targets();
+        c.range.join_bot(
+            c.settings.damage.profiles[0],
+            point(-3.8),
+            0.,
+            g.world.bot_team,
+        );
+        c.range.start_match();
+        g.fields.put(CLIENT, "flagCount", Num(5.));
+        g.release(PLAYER).unwrap();
+        for &id in &g.world.flags {
+            g.world.positions.insert(id, point(-2.5) + UP * 0.1);
+            g.world.impulses.remove(&id);
+            g.world.drops.get_mut(&id).unwrap().resting = true;
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn bot_result(&self) -> (f32, f32, Option<V>) {
+        (
+            self.game.number(BOT, "score").unwrap(),
+            self.game.number(BOT, "flagCount").unwrap(),
+            self.game.world.destination,
+        )
+    }
     pub(crate) fn load(
         inv: &Inventory,
         mission: &[u8],
-        t: &crate::Terrain,
+        t: &mut crate::Terrain,
     ) -> Result<(Self, Vec<Shape>), String> {
         use crate::script::{
             mission::{enabled, field, object_bodies},
@@ -69,7 +112,7 @@ impl Live {
                 let Value::Text(file) = defs.survey.field(name, "shapeFile")? else {
                     return Err(format!("missing Nexus model {name}"));
                 };
-                shapes.push(Shape {
+                let shape = Shape {
                     file: file.to_ascii_lowercase(),
                     position: crate::interior::vector(field(body, "position")?)
                         .map_err(|e| e.to_string())?,
@@ -77,15 +120,28 @@ impl Live {
                         .map_err(|e| e.to_string())?,
                     scale: crate::interior::vector(field(body, "scale")?)
                         .map_err(|e| e.to_string())?,
-                });
+                };
+                if class == "Item"
+                    && field(body, "collideable")
+                        .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+                {
+                    t.visuals.push(shape);
+                } else {
+                    shapes.push(shape);
+                }
             }
         }
         game.world.pool = Some(pool);
-        let hud = crate::script::ctf::hud::Hud::hunters(&inv.resources, &game.world.messages)?;
+        let hud = Hud::hunters(&inv.resources, &game.world.messages)?;
         game.world.messages.clear();
         let keys = WeaponKeys::new(&game.defs)?;
         Ok((
             Self {
+                initial: Box::new(Initial {
+                    world: game.world.clone(),
+                    fields: game.fields.clone(),
+                    hud: hud.clone(),
+                }),
                 game,
                 flags: flags::Rules::read(&defs)?,
                 hud,
@@ -154,6 +210,30 @@ impl Live {
         }
         Err("no clear Hunters bot spawn".into())
     }
+    #[cfg(test)]
+    pub(crate) fn expire_for_test(&mut self) {
+        let left = self.hud.clock_ms();
+        self.game.advance(left + 1).unwrap();
+        assert!(self.cycle_requested());
+    }
+    pub(crate) fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
+        self.hud.clock_panel()
+    }
+    pub(crate) fn cycle_requested(&self) -> bool {
+        self.game.world.cycle
+    }
+    pub(crate) fn replay(&mut self) {
+        // The desktop session owns a single mission. Keep the spawn generator
+        // moving while resetting the two clients and all scheduled events.
+        let pool = self.game.world.pool.take();
+        self.game.world = self.initial.world.clone();
+        self.game.world.pool = pool;
+        self.game.fields = self.initial.fields.clone();
+        self.hud = self.initial.hud.clone();
+        self.next_think = 0.;
+        self.route = Route::default();
+        self.flags.touching = [false; 2];
+    }
     pub(crate) fn respawn(&mut self) -> Result<(V, f32), String> {
         let spawn = self.local_spawn()?;
         self.game.revive(CLIENT, PLAYER)?;
@@ -167,7 +247,12 @@ impl Live {
         velocity: V,
     ) -> Result<(), String> {
         let g = &mut self.game;
-        g.advance((crate::movement::DT * 1000.).round() as u32)?;
+        let ms = (crate::movement::DT * 1000.).round() as u32;
+        g.advance(ms)?;
+        if g.world.cycle {
+            return Ok(());
+        }
+        self.hud.advance(ms);
         let Some(actor) = c.range.roster().next() else {
             return Ok(());
         };
@@ -187,12 +272,17 @@ impl Live {
                 g.kill(BOT, if owner.is_none() { CLIENT } else { BOT }, kind)?;
             }
         }
-        self.flags.step(g, world, c.settings.tuning.gravity)?;
-        if !g.world.messages.is_empty() {
-            self.hud
-                .receive(g.world.messages.iter().map(Vec::as_slice), 0)?;
-            g.world.messages.clear();
-        }
+        self.flags.step(
+            g,
+            world,
+            c.settings.tuning.gravity,
+            [c.player_size() * 0.5, actor.half],
+        )?;
+        self.hud.receive(
+            g.world.messages.iter().map(Vec::as_slice),
+            g.world.timers.now_ms().saturating_sub(g.world.clock_sent),
+        )?;
+        g.world.messages.clear();
         if actor.death.is_some() {
             if g.number(BOT, "waitRespawn")? == 0. {
                 g.revive(BOT, BOT_BODY)?;
@@ -367,7 +457,7 @@ fn desktop_map(
     let (t, sky, mode) = inv.hunters(name).map_err(|e| e.to_string())?;
     inv.tiles(&t.materials).map_err(|e| e.to_string())?;
     assert!(t.ctf.is_none() && t.tr2.is_none());
-    assert!(t.fixtures.len() >= 3, "{name}");
+    assert!(t.fixtures.len() + t.visuals.len() >= 3, "{name}");
     let mut mesh = inv.interiors(&t.instances).map_err(|e| e.to_string())?;
     inv.append_shapes(&mut mesh, &t.fixtures)
         .map_err(|e| e.to_string())?;

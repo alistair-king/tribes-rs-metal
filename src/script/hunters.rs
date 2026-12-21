@@ -34,9 +34,12 @@ const SALES: u32 = 24;
 const FLAGS: u32 = 15;
 const DATA: u32 = 9;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct World {
     now: f32,
+    clock_sent: u64,
+    nexus_half: V,
+    cycle: bool,
     hidden_ms: Option<f32>,
     damage: [f32; 2],
     dead: bool,
@@ -99,8 +102,13 @@ impl Native for World {
             item if BLOCKS.iter().any(|(_, name)| *name == item) => {
                 Object(BLOCKS.iter().find(|(_, name)| *name == item).unwrap().0)
             }
-            item if item == "laserrifle" || self.items.id(item).is_some() => Text(item.into()),
-            "armor" | "huntersflagimage" | "huntersflagpickupsound" => Text(key.into()),
+            item if super::ctf::deployment_key(item)
+                || item == "laserrifle"
+                || self.items.id(item).is_some() =>
+            {
+                Text(item.into())
+            }
+            "count" | "armor" | "huntersflagimage" | "huntersflagpickupsound" => Text(key.into()),
             k if k.starts_with("ai") && k.ends_with("task") => Text(k.into()),
             k if k.starts_with('$') => Empty,
             _ => return Err(format!("unknown Hunters symbol {key}")),
@@ -119,7 +127,17 @@ impl Native for World {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         Ok(match (id, name) {
-            (None, "isdemo" | "iseventpending") => Num(0.),
+            (None, "isdemo") => Num(0.),
+            (None, "iseventpending") => Num(self.timers.is_pending(&args[0])? as u8 as f32),
+            (Some(GAME), "getid") => Object(GAME),
+            (None, "aisystemenabled" | "defaultgame::gameover") => Empty,
+            (None, "cyclemissions") => {
+                self.cycle = true;
+                Empty
+            }
+            (Some(GAME), "schedule") if args[1].text()?.eq_ignore_ascii_case("checkTimeLimit") => {
+                return self.timers.schedule(args[0].number()?, Action::MatchClock)
+            }
 
             (Some(CLIENT), "getcontrolobject") => Object(PLAYER),
             (Some(PLAYER), "getmountedimage") => self.mounted.map_or(Num(0.), Object),
@@ -203,6 +221,7 @@ impl Native for World {
             (None, "schedule") => {
                 let id = args[1].number()? as u32;
                 let action = match args[2].text()?.to_lowercase().as_str() {
+                    "notifymatchend" => Action::MatchWarning(args[3].number()? as u32),
                     "huntersyardsaletimeout" => Action::HunterYardSale(id),
                     "huntersstartflagtimeout" => Action::HunterFade(id),
                     "huntersendflagtimeout" => Action::HunterDelete(id),
@@ -271,8 +290,13 @@ impl Native for World {
                 Empty
             }
             (None, "alloctarget") => Num(-1.),
-            (None, "cancel" | "logecho") => Empty,
+            (None, "cancel") => return self.timers.cancel(&args[0]),
+            (None, "logecho") => Empty,
             (None, "messageclient" | "messageall" | "messageallexcept") => {
+                if matches!((name,args),("messageclient",[Object(CLIENT),Text(tag),..])|("messageall",[Text(tag),..]) if tag.eq_ignore_ascii_case("MsgSystemClock"))
+                {
+                    self.clock_sent = self.timers.now_ms();
+                }
                 match (name, args) {
                     ("messageclient", [Object(CLIENT), args @ ..]) | ("messageall", args) => {
                         self.messages.push(args.to_vec())
@@ -340,7 +364,7 @@ impl Match {
                     ("", PLAYER, "Player ShapeBase"),
                     ("", BOT_BODY, "Player ShapeBase"),
                 ],
-                &[".pickplayerspawn"],
+                &[".pickplayerspawn", "defaultgame::gameover", "cyclemissions"],
             )?;
             self.programs.insert(name.into(), p);
         }
@@ -365,6 +389,7 @@ impl Match {
             &["cycleWeaponAxis", "useTargetingLaser", "throwFlag"],
         )?;
         for (file, names) in [
+            ("scripts/server.cs", &["EndCountdown"][..]),
             (
                 "scripts/huntersgame.cs",
                 &[
@@ -392,11 +417,20 @@ impl Match {
                     "HuntersGame::recalcScore",
                     "HuntersGame::hoardModeActive",
                     "HuntersGame::checkScoreLimit",
+                    "HuntersGame::timeLimitReached",
+                    "HuntersGame::gameOver",
                 ][..],
             ),
             (
                 "scripts/defaultgame.cs",
                 &[
+                    "notifyMatchEnd",
+                    "UpdateClientTimes",
+                    "DefaultGame::startMatch",
+                    "DefaultGame::checkTimeLimit",
+                    "DefaultGame::clearTeamRankArray",
+                    "DefaultGame::populateTeamRankArray",
+                    "DefaultGame::clearDeployableMaxes",
                     "DefaultGame::playerSpawned",
                     "DefaultGame::setUpTeams",
                     "DefaultGame::onClientKilled",
@@ -575,15 +609,40 @@ impl Match {
                 &[Object(GAME), Object(body), Object(ARMOR)],
             )?;
         }
-        m.world.positions.insert(NEXUS, scene.nexus);
+        // The item origin is at the foot of the effect. Script world box
+        // queries use its transformed DTS centre, not the mission origin.
+        let super::Value::Text(file) = stock.survey.field("Nexus", "shapeFile")? else {
+            return Err("missing Nexus shape".into());
+        };
+        let (center, half) = crate::settings::sensor::bounds(
+            inv.asset(&format!("shapes/{}", file.to_lowercase()))
+                .map_err(|e| e.to_string())?,
+        )?;
+        let transform = |V(x, y, z): V| {
+            let [x, y, z] = crate::shape::rotate(
+                scene.rotation,
+                std::array::from_fn(|i| [x, y, z][i] * scene.scale[i]),
+            );
+            V(x, y, z)
+        };
+        let mut extent = V::default();
+        for axis in [V(half.0, 0., 0.), V(0., half.1, 0.), V(0., 0., half.2)] {
+            let V(x, y, z) = transform(axis);
+            extent = extent + V(x.abs(), y.abs(), z.abs());
+        }
+        m.world.nexus_half = extent;
+        m.world
+            .positions
+            .insert(NEXUS, scene.nexus + transform(center));
         m.fields.put(NEXUS, "position", Vector(scene.nexus));
         m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
         m.fields.put(GAME, "class", Text("HuntersGame".into()));
-        m.fields.global("$MatchStarted", Num(1.));
+
         m.run(
             "HuntersGame::clientMissionDropReady",
             &[Object(GAME), Object(CLIENT)],
         )?;
+        m.run("DefaultGame::startMatch", &[Object(GAME)])?;
         m.world.bot_team = m.number(BOT, "team")? as u8;
         m.task("AIHuntersTask::assume")?;
         Ok(m)
@@ -670,20 +729,35 @@ impl Match {
         Ok(())
     }
     fn advance(&mut self, ms: u32) -> Result<(), String> {
-        self.world.now += ms as f32;
-        let pending = self.world.timers.advance(ms).collect::<Vec<_>>();
-        for action in pending {
-            match action {
-                Action::HunterRespawn(client) => self.run(
-                    "DefaultGame::clearWaitRespawn",
-                    &[Object(GAME), Object(client)],
-                )?,
-                Action::HunterYardSale(id) => self.run("HuntersYardSaleTimeOut", &[Object(id)])?,
-                Action::HunterFade(id) => self.run("HuntersStartFlagTimeOut", &[Object(id)])?,
-                Action::HunterDelete(id) => self.run("HuntersEndFlagTimeOut", &[Object(id)])?,
-                _ => return Err("unexpected Hunters timer".into()),
+        let mut elapsed = ms;
+        while let Some(delay) = self.world.timers.remaining().filter(|d| *d <= elapsed) {
+            elapsed -= delay;
+            self.world.now += delay as f32;
+            let pending = self.world.timers.advance(delay).collect::<Vec<_>>();
+            for action in pending {
+                match action {
+                    Action::MatchClock => {
+                        self.run("DefaultGame::checkTimeLimit", &[Object(GAME), Empty])?
+                    }
+                    Action::MatchWarning(ms) => self.run("notifyMatchEnd", &[Num(ms as f32)])?,
+                    Action::HunterRespawn(client) => self.run(
+                        "DefaultGame::clearWaitRespawn",
+                        &[Object(GAME), Object(client)],
+                    )?,
+                    Action::HunterYardSale(id) => {
+                        self.run("HuntersYardSaleTimeOut", &[Object(id)])?
+                    }
+                    Action::HunterFade(id) => self.run("HuntersStartFlagTimeOut", &[Object(id)])?,
+                    Action::HunterDelete(id) => self.run("HuntersEndFlagTimeOut", &[Object(id)])?,
+                    _ => return Err("unexpected Hunters timer".into()),
+                }
+            }
+            if self.world.cycle {
+                return Ok(());
             }
         }
+        drop(self.world.timers.advance(elapsed));
+        self.world.now += elapsed as f32;
         Ok(())
     }
     fn revive(&mut self, client: u32, body: u32) -> Result<(), String> {
@@ -712,8 +786,11 @@ impl Match {
         self.run("HuntersGame::throwFlags", &[Object(GAME), Object(body)])
     }
 }
+#[derive(Clone)]
 struct Scene {
     nexus: V,
+    scale: [f32; 3],
+    rotation: [f32; 4],
     minutes: Option<f32>,
     spawns: Vec<V>,
 }
@@ -731,7 +808,11 @@ impl Scene {
         let mut objects = object_bodies(&tokens, "Item")?.into_iter().filter(|t| {
             active(t) && field(t, "dataBlock").is_ok_and(|v| v.eq_ignore_ascii_case("Nexus"))
         });
-        let nexus = position(objects.next().ok_or("no Nexus")?)?;
+        let item = objects.next().ok_or("no Nexus")?;
+        let nexus = position(item)?;
+        let scale = crate::interior::vector(field(item, "scale")?).map_err(|e| e.to_string())?;
+        let rotation =
+            crate::shape::mission_rotation(field(item, "rotation")?).map_err(|e| e.to_string())?;
         if objects.next().is_some() {
             return Err("multiple Nexus items".into());
         }
@@ -747,6 +828,8 @@ impl Scene {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             nexus,
+            scale,
+            rotation,
             minutes,
             spawns,
         })
@@ -835,6 +918,24 @@ fn hunters_round() -> Result<(), String> {
     }
     let names = maps.keys().copied().collect::<Vec<_>>();
     let scene = maps.remove("dusttodust").unwrap();
+    let mut timed = Match::start(
+        &inv,
+        &Scene {
+            minutes: Some(0.5),
+            ..scene.clone()
+        },
+    )?;
+    timed.advance(20000)?;
+    assert!(!timed.world.cycle);
+    timed.advance(10000)?;
+    assert!(!timed.world.cycle);
+    timed.advance(1)?;
+    assert!(timed.world.cycle);
+    assert!(timed
+        .world
+        .messages
+        .iter()
+        .any(|p| matches!(p.first(),Some(Text(key)) if key=="MsgGameOver")));
     let mut m = Match::start(&inv, &scene)?;
     check_spawns(&inv, &m.defs, &names)?;
     assert_eq!(m.number(PLAYER, "inv[disc]")?, 1.);
@@ -858,7 +959,7 @@ fn hunters_round() -> Result<(), String> {
         assert!(m.pickup(PLAYER, id).is_err());
     }
     m.decide()?;
-    assert_eq!(m.world.destination, Some(scene.nexus));
+    assert_eq!(m.world.destination, Some(m.world.positions[&NEXUS]));
     m.release(BOT_BODY)?;
     for id in m.world.flags.clone() {
         m.pickup(PLAYER, id)?;

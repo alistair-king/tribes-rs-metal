@@ -2458,3 +2458,15 @@ The Dust to Dust installer test kills a live opponent, touches the resulting mes
 The scene displays at most 32 loose flags. Contact and owner exclusion are provisional. The waypoint objects exist in simulation only. Carried visuals, per-value lighting, audio, animated fading and Nexus effects are still open. Clock and end-of-round handling are next.
 
 Formatting, strict Clippy, Objective-C syntax, 236 portable tests, 143 separate installer tests, release build and diff checks passed. The release Dust to Dust desktop smoke reached the live preview and was stopped after 12 seconds.
+
+### Hunters clock, mission replay and elevated Nexus
+
+The next user priority after Hunters and its bots is original in-game HUD parity. Preserve that ordering. Use the original GUI definitions and HUD scripts, compare matched gameplay states and viewport sizes against original captures, and document any unavailable reference states. A panel that merely shows the right values does not establish visual parity.
+
+DefaultGame::startMatch now initialises ranks, deployable counters, EndCountdown and the clock. Scheduled checkTimeLimit, notifyMatchEnd and UpdateClientTimes run at their due times even across longer simulation advances. The 30-second fixture checks HuntersGame::timeLimitReached and gameOver at 30001 ms. The desktop maps cycleMissions to a fresh round of the selected map, retaining the spawn generator. DefaultGame::gameOver housekeeping, intermission screens, rotation to other missions and countdown sound playback remain open.
+
+Dust to Dust has a suspended Nexus. Its origin is at 167.348 m and the centre of nexus_effect.dts is 4.079 m higher. The original item is explicitly noncollideable. It now renders after collision construction. getWorldBoxCenter returns the transformed shape centre. Physical contact uses vertical overlap with the transformed bounds and horizontal pickupRadius to the player's box. The script controls eligibility and points. The regression test starts a bot at the edge of the actual platform with four loose flags nearby. It acquires them and the original task sends it to the Nexus for ten points.
+
+Long approach still open. A separate probe started eight metres west of the Nexus on the valley floor around 105 m. A direct jump peaked around 146 m, below the platform. Terrain roughly 50 m west-northwest reaches 140 m. Investigate a staged approach using real jump, jet and energy limits. Keep CTF bot changes out of this work.
+
+Formatting, strict Clippy, Objective-C syntax, all 236 portable and 143 installer tests, release build and diff checks passed. The two-session simulation test verifies a fresh clock and objective counters following the scripted end.

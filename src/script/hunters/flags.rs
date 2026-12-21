@@ -4,6 +4,7 @@ use super::*;
 use crate::{collision::World as Collision, Shape};
 use std::collections::BTreeMap;
 pub(super) const DISPLAY: usize = 32;
+#[derive(Clone)]
 pub(super) struct Drop {
     pub block: u32,
     pub rotation: [f32; 4],
@@ -43,7 +44,7 @@ pub(super) struct Rules {
     values: BTreeMap<u32, Physics>,
     nexus: f32,
     pub model: Shape,
-    touching: [bool; 2],
+    pub touching: [bool; 2],
 }
 impl Rules {
     pub fn read(defs: &Definitions) -> Result<Self, String> {
@@ -85,7 +86,13 @@ impl Rules {
             touching: [false; 2],
         })
     }
-    pub fn step(&mut self, g: &mut Match, world: &Collision, gravity: f32) -> Result<(), String> {
+    pub fn step(
+        &mut self,
+        g: &mut Match,
+        world: &Collision,
+        gravity: f32,
+        actor_half: [V; 2],
+    ) -> Result<(), String> {
         let dt = crate::movement::DT;
         let actors = [(PLAYER, !g.world.dead), (BOT_BODY, !g.world.bot_dead)];
         for id in g.world.flags.clone() {
@@ -127,8 +134,14 @@ impl Rules {
             }
         }
         for (index, (body, alive)) in actors.into_iter().enumerate() {
-            let contact = alive
-                && (g.world.positions[&body] - g.world.positions[&NEXUS]).length() <= self.nexus;
+            let V(x, y, z) = g.world.positions[&body] - g.world.positions[&NEXUS];
+            let half = g.world.nexus_half;
+            // Measure pickup reach to the nearest point on the player's
+            // box and accept vertical overlap along the entire effect.
+            let body_half = actor_half[index];
+            let dx = (x.abs() - body_half.0).max(0.);
+            let dy = (y.abs() - body_half.1).max(0.);
+            let contact = alive && dx.hypot(dy) <= self.nexus && z.abs() <= half.2 + body_half.2;
             if contact && !self.touching[index] {
                 g.deposit(body, g.world.now)?;
             }

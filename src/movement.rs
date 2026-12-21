@@ -497,6 +497,7 @@ impl Simulation {
         mesh: &mut Mesh,
         terrain: &Terrain,
     ) -> std::io::Result<()> {
+        inv.append_shapes(mesh, &terrain.visuals)?;
         let mut stationary = Vec::new();
         let mut objects = Vec::new();
         let mut shapes = Vec::new();
@@ -977,6 +978,9 @@ impl Simulation {
         self.ctf.as_ref()?.score_pixels()
     }
     pub fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
+        if let Some(mode) = &self.hunters {
+            return mode.clock_panel();
+        }
         self.ctf.as_ref()?.clock_panel()
     }
     pub fn objective_panel(&self) -> Option<([u32; 4], &[u8])> {
@@ -2091,6 +2095,14 @@ impl Simulation {
                 self.combat.callback_error = true;
                 self.combat.range.armed = false;
                 self.hunters = None;
+            } else if mode.cycle_requested() {
+                let mut mode = self.hunters.take().unwrap();
+                mode.replay();
+                if let Err(error) = self.start_hunters(mode) {
+                    eprintln!("Hunters restart failed {error}");
+                    self.combat.callback_error = true;
+                }
+                return;
             }
         }
         if self.combat.status.health > 0. && self.tr2.is_some() {
@@ -2932,6 +2944,7 @@ mod tests {
         sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
         sim.set_mission_water(&sky);
         sim.start_hunters(mode).unwrap();
+        let initial_clock = sim.clock_panel().unwrap().1.to_vec();
         let counters = |s: &Simulation| s.hunters.as_ref().unwrap().counters();
         let drop_pos = |s: &Simulation| {
             let mut poses = [[0.; 8]; 120];
@@ -2967,6 +2980,33 @@ mod tests {
         let nexus = sim.hunters.as_ref().unwrap().nexus();
         touch(&mut sim, nexus);
         assert_eq!(counters(&sim), ("2".into(), "0".into()));
+        assert_ne!(initial_clock, sim.clock_panel().unwrap().1);
+        sim.hunters.as_mut().unwrap().expire_for_test();
+        run(&mut sim, 1, Input::default());
+        assert_eq!(initial_clock, sim.clock_panel().unwrap().1);
+        assert_eq!(counters(&sim), ("0".into(), "0".into()));
+        assert_eq!(sim.targets().return_fire, 1);
+        assert!(!sim.combat.callback_error);
+        sim.hunters
+            .as_mut()
+            .unwrap()
+            .bot_return_fixture(&mut sim.combat, &sim.world);
+        // The bot starts on the outer lip of the platform with four
+        // loose flags nearby. Only the task scripts control its return.
+        run(&mut sim, 1, Input::default());
+        assert_eq!(
+            sim.hunters.as_ref().unwrap().bot_result(),
+            (0., 5., Some(nexus))
+        );
+        for _ in 0..24 {
+            run(&mut sim, 62, Input::default());
+            if sim.hunters.as_ref().unwrap().bot_result().0 > 0. {
+                break;
+            }
+        }
+        let (score, flags, _) = sim.hunters.as_ref().unwrap().bot_result();
+        assert_eq!((score, flags), (10., 1.));
+        assert!(!sim.combat.callback_error);
     }
 
     fn run(s: &mut Simulation, steps: usize, input: Input) {

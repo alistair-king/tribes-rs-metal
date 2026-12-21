@@ -780,15 +780,7 @@ impl Native for Host {
             | "beginstalemate"
             | "hidestalematetargets"
             | "eval" => Ok(Text(k.into())),
-            "turretindoordeployable"
-            | "turretoutdoordeployable"
-            | "pulsesensordeployable"
-            | "motionsensordeployable"
-            | "inventorydeployable"
-            | "deployedcamera"
-            | "minedeployed"
-            | "targetbeacon"
-            | "markerbeacon" => Ok(Text(k.into())),
+            k if deployment_key(k) => Ok(Text(k.into())),
             "$host::timelimit" | "$countdownstarted" | "$previousmissiontype" => Ok(Empty),
             "count" => Ok(Text(k.into())),
             "spawnsphere"
@@ -987,7 +979,9 @@ impl Native for Host {
             (None, "schedule", [Num(ms), Object(GAME), Text(method), Num(left)])
                 if method.eq_ignore_ascii_case("notifyMatchEnd") =>
             {
-                return self.timers.schedule(*ms, Action::CtfWarning(*left as u32));
+                return self
+                    .timers
+                    .schedule(*ms, Action::MatchWarning(*left as u32));
             }
             (None, "schedule", [ms, Num(0.), Text(method), thread])
                 if method.eq_ignore_ascii_case("AIProcessMessageTable") =>
@@ -1257,7 +1251,7 @@ impl Native for Host {
                     ("hidestalematetargets", []) => Action::CtfHide,
                     ("boundaryloseflag", [Object(player)]) => Action::CtfBoundary(*player),
                     ("beginstalemate", []) => Action::CtfBegin,
-                    ("checktimelimit", []) => Action::CtfClock,
+                    ("checktimelimit", []) => Action::MatchClock,
                     ("flagreturnfade", [Object(flag)]) => Action::CtfFade(*flag),
                     ("flagreturn", [Object(flag)]) => Action::CtfReturn(*flag),
                     _ => return Err(format!("unsupported CTF schedule {method:?} {args:?}")),
@@ -2114,4 +2108,19 @@ fn ctf_scripted_captures() {
         exercise(&collision(&defs).unwrap(), host, fields, 2).unwrap(),
         301.
     );
+}
+
+pub(super) fn deployment_key(key: &str) -> bool {
+    matches!(
+        key,
+        "turretindoordeployable"
+            | "turretoutdoordeployable"
+            | "pulsesensordeployable"
+            | "motionsensordeployable"
+            | "inventorydeployable"
+            | "deployedcamera"
+            | "minedeployed"
+            | "targetbeacon"
+            | "markerbeacon"
+    )
 }

@@ -301,7 +301,7 @@ impl Inventory {
             .ok_or_else(|| invalid("expected a Hunters map from check-hunters"))?;
         let mut t = self.terrain_for(mission, true)?;
         let (live, fixtures) =
-            script::hunters::Live::load(self, mission, &t).map_err(|e| invalid(&e))?;
+            script::hunters::Live::load(self, mission, &mut t).map_err(|e| invalid(&e))?;
         t.fixtures = fixtures;
         t.flag = Some(live.flag_model().clone());
         Ok((t, self.mission_sky(mission)?, live))
@@ -424,6 +424,7 @@ impl Inventory {
             _ => ([-343., -55., 227.], 0.),
         };
         Ok(Terrain {
+            visuals: Vec::new(),
             vehicles: shape::VehicleSpawn::parse(&text)?,
             rain: environment::rain::MissionRain::read(&text)?,
             emitters: environment::emitter::read(&text, self)?,
@@ -463,6 +464,7 @@ impl Terrain {
     }
 }
 pub struct Terrain {
+    pub(crate) visuals: Vec<Shape>,
     pub(crate) flag: Option<Shape>,
     pub(crate) ctf: Option<script::ctf::Live>,
     pub(crate) tr2: Option<script::tr2::Live>,
