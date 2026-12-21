@@ -8,7 +8,8 @@ pub(super) struct Scene {
     pub enabled: bool,
     pub defending: bool,
     combat: bool,
-    fighting: std::collections::BTreeSet<u32>,
+    pub victims: BTreeMap<u32, (u32, u64)>,
+    active: BTreeMap<u32, usize>,
     pub defaults: BTreeMap<u32, BTreeMap<String, u32>>,
     pub targets: BTreeMap<u32, u32>,
     pub engaging: std::collections::BTreeSet<u32>,
@@ -296,10 +297,7 @@ pub(super) struct Selection {
     assume: Program,
     monitor: Program,
     defend: Program,
-    engage_weight: Program,
-    engage_assume: Program,
-    engage_monitor: Program,
-    engage_retire: Program,
+    tasks: Vec<Task>,
     touch_weight: Program,
     guard_weight: Program,
     guard: Program,
@@ -307,9 +305,16 @@ pub(super) struct Selection {
     pub engagement: inventory::Engagement,
     unassign: Program,
 }
+struct Task {
+    name: String,
+    weight: Program,
+    assume: Program,
+    monitor: Program,
+    retire: Program,
+}
 impl Selection {
     pub fn new(defs: &Definitions) -> Result<Self, String> {
-        let link = |name| {
+        let link = |name: &str| {
             inventory::link(
                 defs,
                 name,
@@ -324,10 +329,18 @@ impl Selection {
         Ok(Self {
             assume: link("AITouchObject::assume")?,
             defend: link("AIDefendLocation::assume")?,
-            engage_weight: link("AIEngageTask::weight")?,
-            engage_assume: link("AIEngageTask::assume")?,
-            engage_monitor: link("AIEngageTask::monitor")?,
-            engage_retire: link("AIEngageTask::retire")?,
+            tasks: ["AIEngageTask", "AITauntCorpseTask"]
+                .into_iter()
+                .map(|name| {
+                    Ok::<_, String>(Task {
+                        name: name.to_ascii_lowercase(),
+                        weight: link(&format!("{name}::weight"))?,
+                        assume: link(&format!("{name}::assume"))?,
+                        monitor: link(&format!("{name}::monitor"))?,
+                        retire: link(&format!("{name}::retire"))?,
+                    })
+                })
+                .collect::<Result<_, _>>()?,
             touch_weight: link("AITouchObject::weight")?,
             guard_weight: link("AIDefendLocation::weight")?,
             guard: link("AIDefendLocation::monitor")?,
@@ -341,7 +354,8 @@ impl Selection {
         if matches!(f.get(id, "objective"), Some(Object(_))) {
             self.unassign.run(h, f, &[Object(id)])?;
         }
-        h.ai.fighting.remove(&id);
+        self.retire(h, f, id)?;
+        h.ai.victims.remove(&id);
         f.put(id, "shouldEngage", Num(-1.));
         h.ai.targets.remove(&id);
         h.ai.engaging.remove(&id);
@@ -441,45 +455,60 @@ impl Selection {
         }
         Ok(())
     }
-    fn fight(
+    fn retire(&self, h: &mut Host, f: &mut Fields, id: u32) -> Result<(), String> {
+        if let Some(index) = h.ai.active.remove(&id) {
+            let task = &self.tasks[index];
+            let handle = h.ai.defaults[&id][&task.name];
+            task.retire.run(h, f, &[Object(handle), Object(id)])?;
+            h.ai.engaging.remove(&id);
+            h.ai.targets.remove(&id);
+            h.ai.idle.remove(&id);
+            h.ai.goals.remove(&id);
+        }
+        Ok(())
+    }
+    fn run_default(
         &self,
         h: &mut Host,
         f: &mut Fields,
         id: u32,
         objective: Option<u32>,
     ) -> Result<bool, String> {
-        let Some(task) =
-            h.ai.defaults
-                .get(&id)
-                .and_then(|m| m.get("aiengagetask"))
-                .copied()
-        else {
-            return Ok(false);
+        let weight = |f: &Fields, t| {
+            f.get(t, "taskWeight")
+                .and_then(|v| v.number().ok())
+                .unwrap_or(0.)
         };
-        let args = [Object(task), Object(id)];
+        let mut best = objective.map_or(0., |t| weight(f, t));
+        let mut winner = None;
         if h.ai.combat {
-            self.engage_weight.run(h, f, &args)?;
-            let weight = |t| {
-                f.get(t, "taskWeight")
-                    .and_then(|v| v.number().ok())
-                    .unwrap_or(0.)
-            };
-            if weight(task) > objective.map_or(0., weight) {
-                if h.ai.fighting.insert(id) {
-                    self.engage_assume.run(h, f, &args)?;
+            for (index, task) in self.tasks.iter().enumerate() {
+                let Some(&handle) = h.ai.defaults.get(&id).and_then(|m| m.get(&task.name)) else {
+                    continue;
+                };
+                let args = [Object(handle), Object(id)];
+                task.weight.run(h, f, &args)?;
+                let value = weight(f, handle);
+                if value > best {
+                    best = value;
+                    winner = Some((index, args));
                 }
-                self.engage_monitor.run(h, f, &args)?;
-                return Ok(true);
             }
         } else {
             f.put(id, "shouldEngage", Num(-1.));
         }
-        if h.ai.fighting.remove(&id) {
-            self.engage_retire.run(h, f, &args)?;
-            h.ai.engaging.remove(&id);
-            h.ai.targets.remove(&id);
+        let Some((index, args)) = winner else {
+            self.retire(h, f, id)?;
+            return Ok(false);
+        };
+        let task = &self.tasks[index];
+        if h.ai.active.get(&id) != Some(&index) {
+            self.retire(h, f, id)?;
+            task.assume.run(h, f, &args)?;
+            h.ai.active.insert(id, index);
         }
-        Ok(false)
+        task.monitor.run(h, f, &args)?;
+        Ok(true)
     }
     fn monitor(&self, h: &mut Host, f: &mut Fields, task: u32, id: u32) -> Result<(), String> {
         let (weight, monitor) = if h.ai.table(task) == GUARD {
@@ -489,7 +518,7 @@ impl Selection {
         };
         let args = [Object(task), Object(id)];
         weight.run(h, f, &args)?;
-        if !self.fight(h, f, id, Some(task))? {
+        if !self.run_default(h, f, id, Some(task))? {
             monitor.run(h, f, &args)?;
         }
         Ok(())
@@ -566,7 +595,7 @@ impl Selection {
                     self.monitor(h, f, task, id)?;
                 }
             } else {
-                self.fight(h, f, id, None)?;
+                self.run_default(h, f, id, None)?;
             }
         }
         Ok(())

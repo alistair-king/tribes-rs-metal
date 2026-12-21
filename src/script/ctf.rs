@@ -368,6 +368,20 @@ impl Native for Host {
                 ("clearbackpackicon", []) | ("setinventoryhuditem", [_, _, _]) => return Ok(Empty),
                 // Offline practice has no difficulty selector. Use midpoint skill.
                 ("getskilllevel", []) => return Ok(Num(0.5)),
+                ("getvictimcorpse", []) => {
+                    return Ok(self
+                        .ai
+                        .victims
+                        .get(&id)
+                        .map_or(Num(-1.), |(body, _)| Object(*body)))
+                }
+                ("getvictimtime", []) => {
+                    return Ok(Num(self
+                        .ai
+                        .victims
+                        .get(&id)
+                        .map_or(0., |(_, ms)| *ms as f32)))
+                }
                 ("getengagetarget", []) => {
                     return Ok(self.ai.targets.get(&id).copied().map_or(Num(-1.), Object))
                 }
@@ -1228,7 +1242,10 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 .ok_or("missing aidefaulttasks.cs")?,
         ),
         "practiceTaskWeights",
-        |k| k.to_ascii_lowercase().starts_with("$aiweight"),
+        |k| {
+            k.to_ascii_lowercase().starts_with("$aiweight")
+                || k.eq_ignore_ascii_case("$AITauntChat")
+        },
     )?;
     for (file, names) in [
         (
@@ -1239,6 +1256,10 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
                 "AIEngageTask::monitor",
                 "AIEngageTask::retire",
                 "AIEngageWhoWillWin",
+                "AITauntCorpseTask::weight",
+                "AITauntCorpseTask::assume",
+                "AITauntCorpseTask::monitor",
+                "AITauntCorpseTask::retire",
             ],
         ),
         (

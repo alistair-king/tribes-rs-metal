@@ -158,6 +158,7 @@ impl Rules {
                 .zip(&h.actors)
                 .any(|(a, old)| a.team != old.state.team)
         {
+            h.ai.victims.clear();
             h.ai.seen.clear();
             h.ai.visible.clear();
             // Rebuilding the roster reuses client IDs. Retire any pending speakers first.
@@ -223,6 +224,9 @@ impl Rules {
             let prior = std::mem::replace(&mut h.actors[i].state, actor)
                 .death
                 .is_some();
+            if prior && actor.death.is_none() {
+                h.ai.victims.retain(|_, (body, _)| *body != BODY + i as u32);
+            }
             // Keep the separate stationary and lane targets on their range kits.
             // A CTF participant receives its scripted loadout once per life.
             if actor.death.is_none() && c.range.objectives() && !h.actors[i].spawned {
@@ -248,6 +252,9 @@ impl Rules {
                 }
             }
         }
+        if h.dead && c.status.health > 0. {
+            h.ai.victims.retain(|_, (body, _)| *body != PLAYER);
+        }
         if !h.dead && c.status.health <= 0. {
             if let Some(hit) = c.death_score() {
                 self.score(h, f, CLIENT, pos, hit)?;
@@ -268,7 +275,13 @@ impl Rules {
             Some(i) if i < h.actors.len() => Object(PEER + i as u32),
             _ => Num(0.),
         };
+        h.ai.targets.retain(|_, target| *target != victim);
         let flag = if let Some(Object(body)) = f.get(victim, "player") {
+            if let Object(id) = killer {
+                if id != CLIENT && id != victim {
+                    h.ai.victims.insert(id, (*body, h.timers.now_ms()));
+                }
+            }
             f.get(*body, "holdingflag").cloned().unwrap_or(Empty)
         } else {
             Empty

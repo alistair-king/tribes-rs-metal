@@ -2028,3 +2028,11 @@ Read aidefaulttasks.cs from the installer. Execute AIEngageTask weight, assume, 
 The native detect period currently uses the same 500 ms as the practice poll. Weight and monitor frequency hints are accepted but their original tick timing is unverified. Last-damage source tracking and full combat steering remain open.
 
 Formatting, strict Clippy, native syntax, 218 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+### CTF practice post-kill behaviour
+
+AITauntCorpseTask uses the same scheduler as AIEngageTask. The engine records victim handles and time from actual kill ownership and invalidates references on respawn and roster teardown. The supplied script controls priority, approach, nearby threat checks, taunt selection and scheduling.
+
+A headless Archipelago test kills a practice enemy 1.8 m away. A nearby hostile client suppresses the taunt. With no threat the task emits spatial voice audio after the script's 250 ms and 750 ms delays, verified at 999 and 1000 ms, then releases the objective after its scripted window. Practice still reports aimAt as unsuccessful, so the audio path runs without a celebration animation. Desktop listening remains unverified.
+
+Formatting, strict Clippy, native syntax, 218 portable tests, 124 separate installer tests, release compilation and diff checks passed.

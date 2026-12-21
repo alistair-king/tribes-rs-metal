@@ -890,6 +890,7 @@ fn ctf_live() {
     let tick = |l: &mut Live, c: &Combat| {
         l.tick(c, &world, enemy, V::default(), false, 8).unwrap();
     };
+    check_taunt(clock.clone(), sim.settings(), own);
     check_duel(clock.clone(), sim.settings(), own);
     let mut life = clock.clone();
     let mut fresh = Combat::new(Default::default(), sim.settings().clone());
@@ -1694,6 +1695,80 @@ fn ctf_defend() {
             assert!(h.ai.seen.is_empty());
         }
     }
+}
+
+#[cfg(test)]
+fn check_taunt(mut live: Live, settings: &crate::settings::Settings, home: V) {
+    let mut scene = crate::collision::World::empty();
+    scene.insert(
+        home + V(-120., -100., 0.),
+        home + V(120., -100., 0.),
+        home + V(0., 160., 0.),
+    );
+    let mut c = Combat::new(Default::default(), settings.clone());
+    let at = home + V(12., 0., 0.);
+    for team in [1, 2] {
+        assert!(c.range.place_on_team(
+            &scene,
+            &settings.damage,
+            at + V(0., (team - 1) as f32 * 1.8, 8.),
+            V(0., 0., -1.),
+            0,
+            team
+        ));
+    }
+    for _ in 0..3 {
+        c.range.cycle_practice(true);
+    }
+    c.toggle_return_fire();
+    let step = |l: &mut Live, c: &mut Combat| {
+        l.tick(c, &scene, home + V(110., 0., 0.), V::default(), false, 500)
+            .unwrap();
+        l.purchases(c).unwrap();
+    };
+    step(&mut live, &mut c);
+    let point = c.range.roster().nth(1).unwrap().center;
+    for _ in 0..100 {
+        c.range.hit(
+            &settings.damage,
+            1,
+            crate::combat::Hit {
+                slot: crate::combat::Weapon::Chain as usize,
+                owner: Some(0),
+                amount: settings.damage.bullet,
+                point,
+                momentum: V::default(),
+            },
+            500,
+        );
+    }
+    let task = live.host.ai.defaults[&PEER]["aitauntcorpsetask"];
+    let mut threatened = live.clone();
+    threatened.host.team = 2;
+    threatened.fields.put(CLIENT, "team", Num(2.));
+    threatened
+        .tick(&c, &scene, at + V(10., 0., 0.), V::default(), false, 500)
+        .unwrap();
+    assert_eq!(threatened.fields.get(task, "taskWeight"), Some(&Num(0.)));
+    assert_eq!(threatened.host.ai.targets.get(&PEER), Some(&CLIENT));
+    step(&mut live, &mut c);
+    assert_eq!(
+        live.fields.get(task, "taskWeight"),
+        live.fields.global_value("$AIWeightTauntVictim")
+    );
+    assert!(live.fields.get(task, "tauntTime").is_some_and(Val::truth));
+    live.host.chat.audio.clear();
+    live.timers(999).unwrap();
+    assert!(live.host.chat.audio.is_empty());
+    live.timers(1).unwrap();
+    assert!(live.voice(at, V(1., 0., 0.)).is_some());
+    for _ in 0..12 {
+        step(&mut live, &mut c);
+    }
+    assert_eq!(live.fields.get(task, "taskWeight"), Some(&Num(0.)));
+    c.range.reset();
+    step(&mut live, &mut c);
+    assert!(live.host.ai.victims.is_empty());
 }
 
 #[cfg(test)]

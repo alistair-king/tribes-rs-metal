@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. AIEngageTask now competes with CTF objectives following opposing client combat in 79716dd. Next is the supplied taunt task and remaining default tasks. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. AITauntCorpseTask joins the combat task from 7bb0a06. Next is original detection timing and the remaining default tasks. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
+
+- The original taunt task can interrupt an objective after a kill. A nearby enemy suppresses it. The existing scheduled voice path plays the selected clip.
 
 - J enables fire between opposing objective actors as well as against the player. The CTF respawn script registers five default AI tasks and retains them for each client.
 
