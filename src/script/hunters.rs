@@ -35,6 +35,7 @@ const ARMOR: u32 = 8;
 const BOT_BODY: u32 = 14;
 const CLEANUP: u32 = 23;
 const SALES: u32 = 24;
+const CORPSE: u32 = 27;
 const FLAGS: u32 = 15;
 const DATA: u32 = 9;
 
@@ -57,6 +58,8 @@ struct World {
     bot_dead: bool,
     tolerance: f32,
     active_task: Option<u32>,
+    victim_ms: Option<f32>,
+    chat: super::ctf::chat::Queue,
     pool: Option<super::ctf::spawn::Spawns>,
     bot_weapon: String,
     bot_team: u8,
@@ -114,6 +117,7 @@ impl Native for World {
     fn lookup(&self, key: &str) -> Result<Val, String> {
         Ok(match key {
             "clientgroup" => Object(GROUP),
+            "audioclosest3d" => Text(key.into()),
             item if BLOCKS.iter().any(|(_, name)| *name == item) => {
                 Object(BLOCKS.iter().find(|(_, name)| *name == item).unwrap().0)
             }
@@ -188,6 +192,20 @@ impl Native for World {
             (Some(BOT), "getpathdistance") => Num((super::runtime::position_operand(&args[0])?
                 - self.positions[&BOT_BODY])
                 .length()),
+            (Some(BOT), "getvictimcorpse") => self.victim_ms.map_or(Num(-1.), |_| Object(CORPSE)),
+            (Some(BOT), "getvictimtime") => Num(self.victim_ms.unwrap_or_default()),
+            // No independent aim-at animation yet. Use the stock voice-only branch.
+            (Some(BOT), "aimat") => Num(0.),
+            (None, "addtaggedstring") => args[0].clone(),
+            (None, "playtargetaudio")
+                if args.first() == Some(&Object(BOT_BODY))
+                    && args[2].text()?.eq_ignore_ascii_case("AudioClosest3d") =>
+            {
+                self.chat
+                    .audio
+                    .insert(BOT_BODY, args[1].text()?.to_lowercase());
+                Empty
+            }
             (Some(BOT), "getskilllevel") => Num(0.7),
             (Some(BOT), "haslostoclient") | (None, "istargetvisible") => {
                 Num(self.hidden_ms.is_none() as u8 as f32)
@@ -259,6 +277,15 @@ impl Native for World {
             (None, "schedule") => {
                 let id = args[1].number()? as u32;
                 let action = match args[2].text()?.to_lowercase().as_str() {
+                    name @ ("aiplayanimsound" | "aiplay3dsound") if id == BOT => {
+                        return self.chat.schedule(
+                            &mut self.timers,
+                            args[0].number()?,
+                            id,
+                            name,
+                            &args[3..],
+                        )
+                    }
                     "notifymatchend" => Action::MatchWarning(args[3].number()? as u32),
                     "huntersyardsaletimeout" => Action::HunterYardSale(id),
                     "huntersstartflagtimeout" => Action::HunterFade(id),
@@ -588,10 +615,18 @@ impl Match {
                     "AIEngageTask::assume",
                     "AIEngageTask::monitor",
                     "AIEngageTask::retire",
+                    "AITauntCorpseTask::weight",
+                    "AITauntCorpseTask::assume",
+                    "AITauntCorpseTask::retire",
+                    "AITauntCorpseTask::monitor",
                     "AIPatrolTask::assume",
                     "AIPatrolTask::monitor",
                     "AIPatrolTask::weight",
                 ][..],
+            ),
+            (
+                "scripts/aichat.cs",
+                &["AIPlayAnimSound", "AIPlay3DSound"][..],
             ),
             (
                 "scripts/aiinventory.cs",
@@ -631,6 +666,8 @@ impl Match {
                         || matches!(
                             key.as_str(),
                             "$aiweightpatrolling"
+                                | "$aiweighttauntvictim"
+                                | "$aitauntchat"
                                 | "$aiweightreturnfire"
                                 | "$aiweightfoundenemy"
                                 | "$aiweightfoundtoughenemy"
@@ -691,6 +728,7 @@ impl Match {
             m.fields.global("$Host::TimeLimit", Num(minutes));
         }
         m.fields.global("$MissionStartTime", Num(0.));
+        m.fields.put(BOT, "target", Object(BOT_BODY));
         m.fields.put(BOT, "player", Object(BOT_BODY));
         m.fields.put(BOT_BODY, "client", Object(BOT));
         m.fields.put(CLIENT, "camera", Object(20));
@@ -787,7 +825,12 @@ impl Match {
         // selects a destination and target that must survive until monitor.
         let mut best = 0.;
         let mut winner = None;
-        for task in ["AIHuntersTask", "AIEngageTask", "AIPatrolTask"] {
+        for task in [
+            "AIHuntersTask",
+            "AIEngageTask",
+            "AITauntCorpseTask",
+            "AIPatrolTask",
+        ] {
             let index = self
                 .world
                 .tasks
@@ -807,8 +850,9 @@ impl Match {
         let previous = self.world.active_task;
         if previous != next {
             if let Some(id) = previous {
-                if self.world.tasks[(id - 101) as usize] == "aiengagetask" {
-                    self.run("AIEngageTask::retire", &[Object(id), Object(BOT)])?;
+                let old = &self.world.tasks[(id - 101) as usize];
+                if matches!(old.as_str(), "aiengagetask" | "aitauntcorpsetask") {
+                    self.run(&format!("{old}::retire"), &[Object(id), Object(BOT)])?;
                 }
             }
             self.world.active_task = next;
@@ -884,8 +928,19 @@ impl Match {
             ],
         )?;
         if victim == BOT {
+            self.world
+                .chat
+                .cancel(&mut self.world.timers, BOT, BOT_BODY);
+            self.world.victim_ms = None;
+            self.world.positions.remove(&CORPSE);
             self.world.bot_dead = true;
         } else {
+            if killer == BOT {
+                self.world.victim_ms = Some(self.world.now);
+                self.world
+                    .positions
+                    .insert(CORPSE, self.world.positions[&PLAYER]);
+            }
             self.world.dead = true;
         }
         Ok(())
@@ -898,6 +953,11 @@ impl Match {
             let pending = self.world.timers.advance(delay).collect::<Vec<_>>();
             for action in pending {
                 match action {
+                    Action::CtfVoice(slot) => {
+                        if let Some((method, args)) = self.world.chat.take_scheduled(slot) {
+                            self.run(method, &args)?;
+                        }
+                    }
                     Action::MatchClock => {
                         self.run("HuntersGame::checkTimeLimit", &[Object(GAME)])?
                     }
@@ -1144,6 +1204,45 @@ fn hunters_round() -> Result<(), String> {
     assert_eq!(m.world.tasks.len(), 8);
     m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
     assert_eq!(m.world.tasks.len(), 8);
+    let mut taunt = Match::start(&inv, &scene)?;
+    taunt.world.pool = Some(super::ctf::spawn::Spawns::hunters(
+        &taunt.defs,
+        &inv.resources,
+        &inv.resources["missions/dusttodust.mis"],
+    )?);
+    taunt.advance(30000)?;
+    taunt.kill(CLIENT, BOT, 1.)?;
+    taunt.decide()?;
+    let corpse = taunt.world.positions[&CORPSE];
+    assert_eq!(taunt.world.destination, Some(corpse));
+    taunt.advance(5000)?;
+    let respawn = V(400., 0., 0.);
+    taunt.world.positions.insert(PLAYER, respawn);
+    taunt.revive(CLIENT, PLAYER)?;
+    taunt.world.hidden_ms = Some(30000.);
+    taunt.decide()?;
+    assert_eq!(taunt.world.destination, Some(corpse));
+    taunt.world.positions.insert(BOT_BODY, corpse);
+    taunt.advance(500)?;
+    taunt.decide()?;
+    taunt.advance(999)?;
+    assert!(taunt.world.chat.audio.is_empty());
+    taunt.advance(1)?;
+    let clip = &taunt.world.chat.audio[&BOT_BODY];
+    assert!(
+        inv.resources
+            .contains_key(&format!("audio/voice/male1/{clip}.wav")),
+        "{clip}"
+    );
+    let voices =
+        super::ctf::chat::Voices::new(&Definitions::load(&inv.resources)?, &inv.resources)?;
+    let right = V(1., 0., 0.);
+    let (wav, [gain, pan]) = voices.mix(clip, right, right).ok_or("inaudible taunt")?;
+    assert!(!wav.is_empty() && gain > 0. && pan > 0.);
+    assert!(voices.mix(clip, right * 10000., right).is_none());
+    taunt.advance(15000)?;
+    taunt.decide()?;
+    assert_ne!(taunt.world.destination, Some(corpse));
     let mut attacked = Match::start(&inv, &scene)?;
     attacked.advance(30000)?;
     attacked.world.hidden_ms = Some(10000.);

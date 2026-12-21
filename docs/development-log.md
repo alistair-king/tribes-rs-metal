@@ -2510,3 +2510,9 @@ Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer test
 The single bot compares AIEngageTask, AIHuntersTask and AIPatrolTask using the weights returned by the original callbacks. Numeric client IDs from getWord resolve in both chained method calls and stepEngage. A local damaging hit reaches DefaultGame::onClientDamaged and clientDetected. The stock script records attacker and timestamp, and AIClientIsAlive checks the attacker's time since spawning. Tested return fire after a hit, close engagement and transition back to dropped flags and Nexus scoring. Multiple hits in a tick currently deliver only the last local damage type to this bot. Detection memory uses the provisional CTF value and task polling remains provisional.
 
 Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release and diff checks passed. Next check AITauntCorpseTask.
+
+### Hunters taunt task and spatial voice
+
+The bot remembers the location and time of its last player kill independently of respawn. AITauntCorpseTask controls the approach, selection, expiry and schedule. AIPlayAnimSound takes the voice-only path because aimAt does not have gesture support yet. AIPlay3DSound uses the same original male1 clips and AudioClosest3d mixer as CTF. Death cancels queued voice callbacks. Tests move the human elsewhere, check the bot still approaches the kill location and verify that the selected clip becomes available at 1000 ms, with panning and distance attenuation. Gesture animation, voice selection by character and visual corpses remain open.
+
+Formatting, strict Clippy, native syntax, 236 portable tests, 144 installer tests, release and diff checks passed. Next check AIDetectMineTask.

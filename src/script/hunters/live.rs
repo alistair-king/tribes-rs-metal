@@ -16,6 +16,7 @@ struct Initial {
 }
 use crate::settings::{equipment::Notice, StateSound};
 pub struct Live {
+    voices: crate::script::ctf::chat::Voices,
     pickup: StateSound,
     clip: Vec<u8>,
     notices: std::collections::VecDeque<Notice>,
@@ -174,6 +175,7 @@ impl Live {
         )?;
         Ok((
             Self {
+                voices: crate::script::ctf::chat::Voices::new(&defs, &inv.resources)?,
                 pickup,
                 clip,
                 notices: Default::default(),
@@ -449,6 +451,10 @@ impl Live {
     }
     pub(crate) fn pickup_sound(&mut self, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
         let w = &mut self.game.world;
+        if w.pickup.is_none() {
+            let (body, key) = w.chat.audio.pop_first()?;
+            return self.voices.mix(&key, w.positions[&body] - eye, right);
+        }
         let body = w.pickup.take()?;
         let offset = w.positions[&body] - eye;
         let gain = self.pickup.gain(offset.length());

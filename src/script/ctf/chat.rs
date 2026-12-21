@@ -1,13 +1,25 @@
 //! Scheduled AI chat responses and spatial voice playback for offline clients.
 use super::*;
 #[derive(Clone, Default)]
-pub(super) struct Queue {
+pub(in crate::script) struct Queue {
     tags: Vec<String>,
     pub radio: Vec<Vec<Val>>,
     slots: Vec<Option<(u32, bool, Vec<Val>)>>,
     pub audio: BTreeMap<u32, String>,
 }
 impl Queue {
+    pub fn take_scheduled(&mut self, slot: u8) -> Option<(&'static str, Vec<Val>)> {
+        let (_, animation, args) = self.slots.get_mut(slot as usize)?.take()?;
+        Some((
+            if animation {
+                "AIPlayAnimSound"
+            } else {
+                "AIPlay3DSound"
+            },
+            args,
+        ))
+    }
+
     pub fn schedule(
         &mut self,
         timers: &mut Events,
@@ -50,10 +62,13 @@ pub(super) struct Scripts {
     pub process: Program,
     animation: Program,
     play: Program,
+    voices: Voices,
+}
+pub(in crate::script) struct Voices {
     profile: crate::settings::StateSound,
     clips: BTreeMap<String, Vec<u8>>,
 }
-impl Scripts {
+impl Voices {
     pub fn new(defs: &Definitions, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
         let mut clips = BTreeMap::new();
         for (path, bytes) in files {
@@ -77,10 +92,19 @@ impl Scripts {
             0,
             crate::combat::Weapon::Disc,
         )?;
+        Ok(Self { profile, clips })
+    }
+    pub fn mix(&self, key: &str, offset: V, right: V) -> Option<(&[u8], [f32; 2])> {
+        let gain = self.profile.gain(offset.length());
+        let clip = self.clips.get(key)?;
+        (gain > 0.).then_some((clip, [gain, crate::combat::stereo_pan(offset, right)]))
+    }
+}
+impl Scripts {
+    pub fn new(defs: &Definitions, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
         Ok(Self {
             process: Program::objects(defs, "AIProcessMessageTable", &[])?,
-            profile,
-            clips,
+            voices: Voices::new(defs, files)?,
             animation: Program::objects(defs, "AIPlayAnimSound", &[])?,
             play: Program::objects(defs, "AIPlay3DSound", &[])?,
         })
@@ -88,14 +112,9 @@ impl Scripts {
     pub fn take(&self, h: &mut Host, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
         while let Some((body, key)) = h.chat.audio.pop_first() {
             let offset = h.actors.get(body.checked_sub(BODY)? as usize)?.state.center - eye;
-            let gain = self.profile.gain(offset.length());
-            if gain <= 0. {
-                continue;
+            if let Some(voice) = self.voices.mix(&key, offset, right) {
+                return Some(voice);
             }
-            let Some(clip) = self.clips.get(&key) else {
-                continue;
-            };
-            return Some((clip, [gain, crate::combat::stereo_pan(offset, right)]));
         }
         None
     }

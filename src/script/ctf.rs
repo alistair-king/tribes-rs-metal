@@ -17,7 +17,7 @@ mod ai;
 pub(super) use ai::POLL_MS;
 // Provisional native detection memory shared by offline AI clients.
 pub(super) const DETECT_MS: f32 = 6000.;
-mod chat;
+pub(super) mod chat;
 pub(super) mod hud;
 pub(super) mod inventory;
 mod live;
