@@ -924,6 +924,10 @@ impl Live {
         world: &crate::collision::World,
         dt: f32,
     ) -> Result<(), String> {
+        self.fixture_callbacks(c)?;
+        turret::fire_turrets(&mut self.host, c, world, dt)
+    }
+    pub(crate) fn fixture_callbacks(&mut self, c: &mut Combat) -> Result<(), String> {
         for (dish, s) in self.dishes.iter_mut().zip(&self.scripts.sensors) {
             dish.destroyed = c.fixtures.iter().any(|t| t.id == s.id && !t.intact());
         }
@@ -974,7 +978,7 @@ impl Live {
                 ],
             )?;
         }
-        turret::fire_turrets(&mut self.host, c, world, dt)
+        Ok(())
     }
     pub(crate) fn scene_paths(&self) -> impl Iterator<Item = &str> {
         self.fixture_paths()

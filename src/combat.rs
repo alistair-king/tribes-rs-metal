@@ -1376,6 +1376,18 @@ impl Combat {
         slot.is_some_and(|i| self.shots[i].is_some_and(|s| s.owner == owner))
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_incoming_disc(&mut self, position: V, velocity: V) {
+        self.shots[0] = Some(Shot {
+            position,
+            velocity,
+            owner: None,
+            weapon: Weapon::Disc,
+            life: 1.,
+            reflected: false,
+        });
+    }
+
     fn launch(
         &mut self,
         owner: Option<usize>,
@@ -1774,6 +1786,12 @@ impl Combat {
     }
 
     pub fn tick(&mut self, dt: f32, world: &World, eye: V, velocity: &mut V, aim: V) {
+        self.generators.tick(self.settings.generator.as_ref(), dt);
+        self.tick_actor(dt, world, eye, velocity, aim);
+    }
+
+    // The shared power grid recharges once per simulation step.
+    pub(crate) fn tick_actor(&mut self, dt: f32, world: &World, eye: V, velocity: &mut V, aim: V) {
         let elapsed = (dt * 1000.).round() as u32;
         self.time_ms = self.time_ms.wrapping_add(elapsed);
         if let Err(e) = self.step_liquid(eye - UP * self.eye_height(), elapsed) {
@@ -1825,7 +1843,6 @@ impl Combat {
             burst.age(dt);
         }
         let previous_wrecks = self.generators.destroyed;
-        self.generators.tick(self.settings.generator.as_ref(), dt);
         self.range.tick(world, dt);
         self.beam.age(dt);
         self.step_flares(world, dt, elapsed);

@@ -31,6 +31,12 @@ pub(crate) struct Bank {
 }
 
 impl Bank {
+    pub(crate) fn reverse_players(&mut self) {
+        for state in &mut self.states {
+            state.last_client = state.last_client.map(|a| a.other_perspective());
+        }
+    }
+
     // One four-bit Damage sequence frame per generator. Only hull damage
     // contributes, even when the shield is exhausted or power is forced off.
     pub fn damage_frames(&self, g: Option<&Generator>) -> u32 {

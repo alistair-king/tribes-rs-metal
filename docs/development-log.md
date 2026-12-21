@@ -2384,3 +2384,9 @@ Formatting, strict Clippy, native syntax, 229 portable and 139 installer tests, 
 Recovered the targeting, control reference, correction header and visibility fields from the supplied base game (move evidence M12–14). Both headless player streams now test receipt through FOV with reference positions. A partial field or unsupported correction cannot drain pending moves in the combined reader. Visibility is an XOR delta, so packet ordering and deduplication still belong to transport. No class correction payload, live server or prediction model has been verified.
 
 Formatting, strict Clippy, native syntax, 233 portable and 139 installer tests, release build and diff checks passed. Next share damage and power across both human players.
+
+## Shared CTF base damage
+
+Both human weapon simulations now use the same generator bank and mission fixtures. Damage credit follows the original attacker when switching player perspective. Generator and fixture recharge run once per simulation step. Station power and disabled/destruction callbacks reach the shared CTF scripts. Autonomous turret fire remains separate. The installer test injects incoming discs just above a station on Dangerous Crossing, Katabatic and Archipelago, then a generator on Archipelago, from both visitor teams. It checks destruction, team and attacker retention and fixture callback consumption. This tests collision onward, without requiring a human to aim.
+
+Formatting, strict Clippy, native syntax, 233 portable and 139 installer tests, release build and diff checks passed. Next connect hand triggers for both players.

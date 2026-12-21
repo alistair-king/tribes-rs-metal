@@ -18,6 +18,18 @@ pub struct HumanMatch {
     observer: [ObserverInput; 2],
 }
 
+// Fixtures have stable mission teams, but damage callbacks record a client
+// relative to the Combat that processed the hit. Restore the host perspective
+// before script scoring, even when a previous tick did the damage.
+fn exchange_bases(a: &mut Combat, b: &mut Combat) {
+    for fixture in &mut a.fixtures {
+        fixture.state.last_client = fixture.state.last_client.map(|x| x.other_perspective());
+    }
+    a.generators.reverse_players();
+    std::mem::swap(&mut a.fixtures, &mut b.fixtures);
+    std::mem::swap(&mut a.generators, &mut b.generators);
+}
+
 impl HumanMatch {
     /// Take an unstarted scene with collision and mission liquids installed.
     pub fn new(mut scene: Simulation, side: CtfTeam, name: &str) -> Result<Self, String> {
@@ -321,7 +333,14 @@ impl HumanMatch {
                 live.tick(first, &scene.world, local.pos, local.velocity, false, 0)?;
                 live.equip_peer(second)?;
             }
-            for (i, c) in [&mut *first, &mut *second].into_iter().enumerate() {
+            first.generators.tick(first.settings.generator.as_ref(), DT);
+            for i in 0..2 {
+                let c = if i == 0 {
+                    &mut *first
+                } else {
+                    exchange_bases(first, second);
+                    &mut *second
+                };
                 let input = inputs[i];
                 let body = &mut self.bodies[i];
                 let (sin, cos) = input.yaw.sin_cos();
@@ -334,7 +353,7 @@ impl HumanMatch {
                 };
                 c.in_station = visit.occupied();
                 c.input(input.fire && c.status.health > 0. && !visit.unmounted());
-                c.tick(
+                c.tick_actor(
                     DT,
                     &scene.world,
                     body.pos + UP * c.eye_height(),
@@ -342,6 +361,7 @@ impl HumanMatch {
                     aim,
                 );
             }
+            exchange_bases(second, first);
             // Both advances see the same starting poses. Apply incoming damage
             // through the victim's own callbacks, preserving simultaneous shots.
             let deliver = |shooter: &mut Combat, victim: &mut Combat, body: &mut Body| {
@@ -373,11 +393,9 @@ impl HumanMatch {
             let local_service = service(&mut scene.stations, &self.visitor, &self.bodies[0], first);
             // Run the other visit against the same power grid and fixtures.
             scene.stations.exchange_visitor(&mut self.visitor);
-            std::mem::swap(&mut first.fixtures, &mut second.fixtures);
-            std::mem::swap(&mut first.generators, &mut second.generators);
+            exchange_bases(first, second);
             let peer_service = service(&mut scene.stations, &self.visitor, &self.bodies[1], second);
-            std::mem::swap(&mut first.fixtures, &mut second.fixtures);
-            std::mem::swap(&mut first.generators, &mut second.generators);
+            exchange_bases(second, first);
             scene.stations.exchange_visitor(&mut self.visitor);
             for (i, (c, service)) in [(&mut *first, local_service), (&mut *second, peer_service)]
                 .into_iter()
@@ -434,6 +452,9 @@ impl HumanMatch {
             }
             sync(first, second, 1, &self.bodies);
             sync(second, first, 0, &self.bodies);
+            scene.stations.charge_fixtures(first, DT);
+            live.update_power(&scene.stations);
+            live.update_stations(&scene.stations, first);
             let local = &self.bodies[0];
             live.tick(
                 &scene.combat,
@@ -443,6 +464,7 @@ impl HumanMatch {
                 false,
                 ms,
             )?;
+            live.fixture_callbacks(&mut scene.combat)?;
         }
         Ok(())
     }
@@ -748,6 +770,61 @@ fn shared_human_match() {
             game.bodies[0].pos.2 += 10.;
             game.advance([idle; 2]).unwrap();
             assert!(!game.scene.stations.occupied() && game.visitor.occupied());
+            // The visitor attacks the host's station. Let both players run
+            // several more steps before checking script ownership.
+            let i = game
+                .scene
+                .combat
+                .fixtures
+                .iter()
+                .position(|f| f.station().is_some() && f.team == side as u32)
+                .unwrap();
+            let target = &game.scene.combat.fixtures[i];
+            let origin = target.center + UP * (target.half.2 + 0.2);
+            for _ in 0..40 {
+                game.other.test_incoming_disc(origin, UP * -100.);
+                game.advance([idle; 2]).unwrap();
+                if !game.scene.combat.fixtures[i].intact() {
+                    break;
+                }
+            }
+            assert!(!game.scene.combat.fixtures[i].intact(), "{map} {side:?}");
+            game.advance([idle; 2]).unwrap();
+            let station = &game.scene.combat.fixtures[i];
+            assert_eq!(station.state.last_team, Some(side.opponent()));
+            assert!(matches!(
+                station.state.last_client,
+                Some(crate::settings::static_damage::Attacker::Peer(0))
+            ));
+            assert!(station.destroyed_from.is_none());
+            assert!(game.other.fixtures.is_empty());
+            if map == "archipelago" {
+                let &(bit, center, half) = game
+                    .scene
+                    .world
+                    .generators
+                    .iter()
+                    .find(|(bit, _, _)| {
+                        game.scene.combat.generators.teams[bit.trailing_zeros() as usize]
+                            == Some(side as u32)
+                    })
+                    .unwrap();
+                for _ in 0..40 {
+                    game.other
+                        .test_incoming_disc(center + UP * (half.2 + 0.2), UP * -100.);
+                    game.advance([idle; 2]).unwrap();
+                    if game.scene.combat.generators.destroyed & bit != 0 {
+                        break;
+                    }
+                }
+                let bank = &game.scene.combat.generators;
+                assert_ne!(bank.destroyed & bit, 0);
+                assert_eq!(bank.last_team(bit), Some(side.opponent()));
+                assert!(matches!(
+                    bank.last_client(bit),
+                    Some(crate::settings::static_damage::Attacker::Peer(0))
+                ));
+            }
         }
     }
 }

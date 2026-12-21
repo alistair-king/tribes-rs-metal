@@ -70,6 +70,15 @@ pub(crate) enum Attacker {
     Local,
     Peer(usize),
 }
+impl Attacker {
+    pub(crate) fn other_perspective(self) -> Self {
+        match self {
+            Self::Local => Self::Peer(0),
+            Self::Peer(0) => Self::Local,
+            other => other,
+        }
+    }
+}
 struct Frame {
     state: State,
     center: V,
