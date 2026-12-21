@@ -1085,7 +1085,21 @@ impl Frame<'_, '_> {
                             Ok(vector_text(V(x, y, z) + i * dx + j * dy + k * dz))
                         }
                         ("vectorlen", [v]) => {
-                            let length = vector_operand(v)?.length();
+                            // The original VectorLen zeroes all components before
+                            // scanning up to three floats, including scalar comparisons.
+                            let vector = match v {
+                                Val::Num(n) => V(*n, 0., 0.),
+                                Val::Text(text) => {
+                                    let mut xyz = [0.; 3];
+                                    for (n, word) in xyz.iter_mut().zip(text.split_whitespace()) {
+                                        *n =
+                                            word.parse().map_err(|_| "invalid vector component")?;
+                                    }
+                                    V(xyz[0], xyz[1], xyz[2])
+                                }
+                                _ => vector_operand(v)?,
+                            };
+                            let length = vector.length();
                             if !length.is_finite() {
                                 return Err("invalid vector length".into());
                             }
@@ -1723,6 +1737,16 @@ mod tests {
             assert_eq!(
                 p.run(&mut (), &mut Fields::default(), &[v]).unwrap(),
                 Some(Val::Text("0.5 -3 4".into()))
+            );
+        }
+    }
+    #[test]
+    fn vector_length_zero_fills_missing_components() {
+        let p = Program::test(r#"(%v){ return VectorLen(%v > 2) SPC VectorLen(%v); }"#);
+        for (value, expected) in [(Val::Text("3 4".into()), "1 5"), (Val::Num(-3.), "0 3")] {
+            assert_eq!(
+                p.run(&mut (), &mut Fields::default(), &[value]).unwrap(),
+                Some(Val::Text(expected.into()))
             );
         }
     }

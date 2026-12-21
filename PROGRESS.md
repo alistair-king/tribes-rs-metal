@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Capture the Flag is the current priority. AITauntCorpseTask joins the combat task from 7bb0a06. Next is original detection timing and the remaining default tasks. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
+Capture the Flag is the current priority. The original AI detection period and scalar VectorLen follow taunts in 23d4c61. Next is deployed mine detection and the remaining default tasks. The latest build passed 218 portable and 124 installer tests, strict Clippy, native syntax, formatting and release compilation. The active branch has a user edit to AGENTS.md. Preserve it separately from implementation commits.
 
 ## Capture the Flag
 

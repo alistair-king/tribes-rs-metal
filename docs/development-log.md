@@ -2036,3 +2036,11 @@ AITauntCorpseTask uses the same scheduler as AIEngageTask. The engine records vi
 A headless Archipelago test kills a practice enemy 1.8 m away. A nearby hostile client suppresses the taunt. With no threat the task emits spatial voice audio after the script's 250 ms and 750 ms delays, verified at 999 and 1000 ms, then releases the objective after its scripted window. Practice still reports aimAt as unsuccessful, so the audio path runs without a celebration animation. Desktop listening remains unverified.
 
 Formatting, strict Clippy, native syntax, 218 portable tests, 124 separate installer tests, release compilation and diff checks passed.
+
+### AI native timing and vector evidence
+
+The supplied base executable registers getDetectPeriod at 0x478651 with callback 0x477a80. It reads the integer at AI client offset 0x89cc. The initialisation at 0x46c967 writes 0x1770 (6000). The setter at 0x477a50 writes the parsed integer, but no supplied script calls it. AIEngageTask compares this to elapsed simulation milliseconds. The cover regression now retains the target through 5500 ms and tests search at 6000 ms. This replaces the earlier half-second placeholder. The controller poll still runs at 500 ms. The native weight frequency setter at 0x47cee0 stores max(1, input times three), while monitor frequency at 0x47cf80 stores max(1, input). Their scheduler time base still needs verification.
+
+VectorLen registration at 0x55190e points to 0x550bc0. The callback clears three floats and scans with the three-float format at 0x78579c. Accept scalar and short numeric inputs with missing coordinates set to zero. AIDetectMineTask passes the result of a comparison to VectorLen. The regression verifies this case and two-component text. Invalid numeric components still produce interpreter errors.
+
+Formatting, strict Clippy, native syntax, 219 portable tests, 124 separate installer tests, release compilation and diff checks passed.

@@ -955,6 +955,21 @@ fn ctf_live() {
         at + V(4., 0., -2.),
         at + V(0., 0., 4.),
     );
+    // getDetectPeriod is independent of the practice polling interval.
+    for _ in 0..11 {
+        search
+            .tick(
+                &fresh,
+                &cover,
+                origin + V(0., 12., 0.),
+                V::default(),
+                false,
+                500,
+            )
+            .unwrap();
+        assert!(!search.host.ai.visible.contains(&(PEER, CLIENT)));
+        assert_eq!(search.host.ai.targets.get(&PEER), Some(&CLIENT));
+    }
     let seen = search.host.center;
     search
         .tick(

@@ -335,7 +335,8 @@ impl Native for Host {
                 ("getsensorgroup", []) => {
                     return Ok(Num(self.actors[(id - PEER) as usize].state.team as f32))
                 }
-                ("getdetectperiod", []) => return Ok(Num(ai::POLL_MS as f32)),
+                // Stock AI client constructor at 0x46c967 initialises +0x89cc.
+                ("getdetectperiod", []) => return Ok(Num(6000.)),
                 ("clearstep", []) => {
                     self.ai.goals.remove(&id);
                     self.ai.idle.remove(&id);
