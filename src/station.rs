@@ -238,6 +238,9 @@ impl Stations {
     pub fn unmounted(&self) -> bool {
         self.session.running && self.session.mounted.is_none()
     }
+    pub(crate) fn sensor_profile(&self, position: [f32; 3]) -> Option<&str> {
+        self.grid.sensor_profile(position)
+    }
     pub(crate) fn sensor_sound(&self, position: [f32; 3]) -> Option<&str> {
         self.grid.sensor_sound(position)
     }

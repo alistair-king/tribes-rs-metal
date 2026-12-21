@@ -57,7 +57,7 @@ const WIDTH: usize = 256;
 enum Body {
     Geometry,
     Static,
-    Turret,
+    MovementOnly,
 }
 #[derive(Clone, Copy)]
 struct Triangle {
@@ -277,8 +277,8 @@ impl World {
     pub fn insert_surface(&mut self, a: V, b: V, c: V, surface: Surface) {
         self.insert_tagged(a, b, c, surface, 0, Body::Geometry)
     }
-    pub fn insert_turret(&mut self, [a, b, c]: [V; 3]) {
-        self.insert_tagged(a, b, c, Surface::Metal, 0, Body::Turret)
+    pub fn insert_body(&mut self, [a, b, c]: [V; 3]) {
+        self.insert_tagged(a, b, c, Surface::Metal, 0, Body::MovementOnly)
     }
     fn insert_tagged(&mut self, a: V, b: V, c: V, surface: Surface, tag: i16, body: Body) {
         let n = (b - a).cross(c - a);
@@ -393,8 +393,8 @@ impl World {
                             break;
                         }
                         let face = self.faces[index as usize];
-                        // Weapon sweeps and repair rays use the combat turret ID.
-                        if matches!(face.body, Body::Turret) {
+                        // Weapon sweeps and repair rays use the combat object ID.
+                        if matches!(face.body, Body::MovementOnly) {
                             continue;
                         }
                         if mask != u32::MAX {
@@ -510,8 +510,8 @@ mod tests {
                 rotation: crate::shape::mission_rotation("0 0 1 90").unwrap(),
             };
             let mut world = World::empty();
-            for tri in inv.turret_collision(&shape).unwrap() {
-                world.insert_turret(tri);
+            for tri in inv.fixture_collision(&shape).unwrap() {
+                world.insert_body(tri);
             }
             assert_eq!(world.faces.len(), faces);
             let above = V(x, 20., 30.);

@@ -352,18 +352,31 @@ impl Simulation {
 
     pub fn sensor_ping(&self) -> bool {
         let c = &self.combat;
-        if !c.range.motion_sensors || c.status.health <= 0. {
+        if c.status.health <= 0. {
             return false;
         }
         let center = self.pos + UP * (c.settings.damage.profiles[c.player_profile].size.2 * 0.5);
-        c.sensor_contact(
-            &self.world,
-            center,
-            self.velocity.length(),
-            c.concealed(),
-            c.jamming,
-        )
-        .ping
+        let speed = self.velocity.length();
+        let cloaked = c.concealed();
+        let jammed = c.jamming;
+        (c.range.motion_sensors
+            && c.sensor_contact(&self.world, center, speed, cloaked, jammed)
+                .ping)
+            || (c.range.objectives()
+                && self.ctf.as_ref().is_some_and(|live| {
+                    live.pulse_contact(
+                        &self.stations,
+                        &self.world,
+                        crate::script::ctf::PulseContact {
+                            team: c.range.team(None),
+                            point: center,
+                            speed,
+                            cloaked,
+                            jammed,
+                        },
+                    )
+                    .ping
+                }))
     }
 
     pub fn set_sensor_animation(&mut self, packs: &crate::shape::armour::Packs) {
@@ -434,14 +447,39 @@ impl Simulation {
 
     pub fn sensor_contacts(&self) -> usize {
         let c = &self.combat;
-        if c.range.motion_sensors || c.sensors.iter().all(Vec::is_empty) {
+        let deployed = !c.range.motion_sensors && c.sensors.iter().any(|group| !group.is_empty());
+        let fixed = self.ctf.as_ref().filter(|_| c.range.objectives());
+        if !deployed && fixed.is_none() {
             return 0;
         }
-        (0..crate::targets::LIMIT)
-            .filter_map(|i| c.range.shooter(i))
-            .filter(|&(_, pos, v)| {
-                c.sensor_contact(&self.world, pos, v.length(), false, false)
-                    .detected
+        let team = c.range.team(None);
+        c.range
+            .live_boxes()
+            .filter(|&(i, point, _)| {
+                if c.range.team(Some(i)) == team {
+                    return false;
+                }
+                let Some((_, eye, v)) = c.range.shooter(i) else {
+                    return false;
+                };
+                let speed = v.length();
+                (deployed
+                    && c.sensor_contact(&self.world, eye, speed, false, false)
+                        .detected)
+                    || fixed.is_some_and(|live| {
+                        live.pulse_contact(
+                            &self.stations,
+                            &self.world,
+                            crate::script::ctf::PulseContact {
+                                team: c.range.team(Some(i)),
+                                point,
+                                speed,
+                                cloaked: false,
+                                jammed: false,
+                            },
+                        )
+                        .detected
+                    })
             })
             .count()
     }

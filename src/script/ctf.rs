@@ -22,7 +22,7 @@ mod nav;
 mod score;
 mod spawn;
 mod turret;
-pub(crate) use live::Live;
+pub(crate) use live::{Live, PulseContact};
 pub(crate) const NAV_MAPS: &[&str] = &[
     "katabatic",
     "riverdance",
@@ -71,7 +71,7 @@ struct Host {
     ai: ai::Scene,
     actors: Vec<actors::Peer>,
     stations: BTreeMap<u32, inventory::Pad>,
-    sensors: Vec<crate::Shape>,
+    sensors: Vec<(u32, crate::Shape)>,
     turrets: BTreeMap<u32, turret::Mount>,
     generators: BTreeMap<u32, V>,
     generator_states: BTreeMap<u32, (u8, crate::settings::static_damage::Condition)>,
@@ -191,13 +191,16 @@ impl Host {
             {
                 let vector =
                     |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
-                self.sensors.push(crate::Shape {
-                    file: block.into(),
-                    position: vector("position")?,
-                    scale: vector("scale")?,
-                    rotation: crate::shape::mission_rotation(field(body, "rotation")?)
-                        .map_err(|e| e.to_string())?,
-                });
+                self.sensors.push((
+                    team,
+                    crate::Shape {
+                        file: block.into(),
+                        position: vector("position")?,
+                        scale: vector("scale")?,
+                        rotation: crate::shape::mission_rotation(field(body, "rotation")?)
+                            .map_err(|e| e.to_string())?,
+                    },
+                ));
                 continue;
             }
             if block.eq_ignore_ascii_case("GeneratorLarge") {

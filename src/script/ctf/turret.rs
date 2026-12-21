@@ -284,7 +284,7 @@ pub(super) fn models(
                 .map_err(|e| e.to_string())?
         };
         let collision = inv
-            .turret_collision(&base)
+            .fixture_collision(&base)
             .map_err(|e| format!("{} collision: {e}", base.file))?
             .into();
         let tip = base.mounted(&tip).map_err(|e| e.to_string())?;

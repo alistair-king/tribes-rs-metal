@@ -1,10 +1,12 @@
 use super::*;
 mod loot;
+mod pulse;
 use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
 };
+pub(crate) use pulse::Contact as PulseContact;
 struct Scripts {
-    hum: Vec<(String, crate::settings::StateSound)>,
+    sensors: Vec<pulse::Pulse>,
     select_turret: Program,
     destroy_turret: BTreeMap<u32, Program>,
     destroy_generator: Program,
@@ -109,25 +111,10 @@ impl Live {
         let super::super::Value::Number(radius) = defs.survey.field("Flag", "pickupRadius")? else {
             return Err("missing flag pickupRadius".into());
         };
-        let mut hum = vec![];
-        for sensor in &mut host.sensors {
-            let super::super::Value::Symbol(profile) =
-                defs.survey.field(&sensor.file, "humSound")?
-            else {
-                return Err("missing sensor hum".into());
-            };
-            let sound =
-                crate::settings::StateSound::read(&defs, profile, 0, crate::combat::Weapon::Disc)?;
-            if !sound.looping || !files.contains_key(&sound.path) {
-                return Err(format!("invalid sensor loop {}", sound.path));
-            }
-            hum.push((profile.clone(), sound));
-            let super::super::Value::Text(file) = defs.survey.field(&sensor.file, "shapeFile")?
-            else {
-                return Err("missing sensor model".into());
-            };
-            sensor.file = file.to_ascii_lowercase();
-        }
+        let sensors = std::mem::take(&mut host.sensors)
+            .into_iter()
+            .map(|(team, shape)| pulse::Pulse::read(inv, &defs, team, shape))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut flags = Vec::new();
         let mut stands = Vec::new();
         for (&id, &block) in &host.blocks {
@@ -196,7 +183,7 @@ impl Live {
             .map(|data| nav::Graph::read(data, spacing, heights).map(Arc::new))
             .transpose()?;
         let scripts = Arc::new(Scripts {
-            hum,
+            sensors,
             select_turret: link("TurretData::selectTarget")?,
             repair: crate::settings::Repair::read(&defs)?,
             repaired: Program::objects(
@@ -367,8 +354,9 @@ impl Live {
             next = gun.bind(inv, mesh, next)?;
         }
         self.dishes.clear();
-        inv.append_shapes(mesh, &self.host.sensors)?;
-        for shape in &self.host.sensors {
+        inv.append_shapes(mesh, self.scripts.sensors.iter().map(|s| &s.shape))?;
+        for s in &self.scripts.sensors {
+            let shape = &s.shape;
             let track = inv.bind_fixture(mesh, shape, "Ambient", next)?;
             next = track.end();
             self.dishes.push(Dish {
@@ -400,13 +388,18 @@ impl Live {
         }
     }
     #[cfg(test)]
-    pub(crate) fn check_sensor_audio(&self, stations: &crate::station::Stations, active: bool) {
-        let mut frames = vec![crate::EmitterFrame::default(); self.host.sensors.len()];
+    pub(crate) fn check_sensors(&self, stations: &crate::station::Stations, active: bool) {
+        let mut frames = vec![crate::EmitterFrame::default(); self.scripts.sensors.len()];
         let right = V(1., 0., 0.);
-        for (i, s) in self.host.sensors.iter().enumerate() {
-            let [x, y, z] = s.position;
+        for (i, s) in self.scripts.sensors.iter().enumerate() {
+            let [x, y, z] = s.shape.position;
             let at = V(x, y, z);
-            let sound = &self.scripts.hum[i].1;
+            s.check(stations, active);
+            let sound = &s.sound;
+            assert_eq!(
+                stations.sensor_profile(s.shape.position),
+                active.then_some(s.profile.as_str())
+            );
             assert!(sound.path.ends_with("sensor_hum.wav"));
             for side in [-1., 1.] {
                 self.sensor_audio(stations, at - right * side, right, &mut frames);
@@ -649,10 +642,15 @@ impl Live {
             .find(|(_, v)| v.0 == bit)
             .map(|(&id, _)| id)
     }
-    pub(crate) fn install_turret_collision(&self, world: &mut crate::collision::World) {
+    pub(crate) fn install_fixture_collision(&self, world: &mut crate::collision::World) {
+        for sensor in &self.scripts.sensors {
+            for &tri in &sensor.faces {
+                world.insert_body(tri);
+            }
+        }
         for model in &self.turrets {
             for &tri in model.collision.iter() {
-                world.insert_turret(tri);
+                world.insert_body(tri);
             }
         }
     }
@@ -732,10 +730,7 @@ impl Live {
         turret::fire_turrets(&mut self.host, c, world, dt)
     }
     pub(crate) fn sensor_paths(&self) -> impl Iterator<Item = &str> {
-        self.scripts
-            .hum
-            .iter()
-            .map(|(_, sound)| sound.path.as_str())
+        self.scripts.sensors.iter().map(|s| s.sound.path.as_str())
     }
     pub(crate) fn sensor_audio(
         &self,
@@ -744,13 +739,13 @@ impl Live {
         right: V,
         out: &mut [crate::EmitterFrame],
     ) {
-        for ((sensor, (name, clip)), frame) in
-            self.host.sensors.iter().zip(&self.scripts.hum).zip(out)
-        {
-            let [x, y, z] = sensor.position;
+        for (sensor, frame) in self.scripts.sensors.iter().zip(out) {
+            let name = &sensor.hum;
+            let clip = &sensor.sound;
+            let [x, y, z] = sensor.shape.position;
             let delta = V(x, y, z) - eye;
             let active = stations
-                .sensor_sound(sensor.position)
+                .sensor_sound(sensor.shape.position)
                 .is_some_and(|s| s.eq_ignore_ascii_case(name));
             let volume = if active {
                 clip.gain(delta.length())
@@ -767,8 +762,8 @@ impl Live {
     }
     pub(crate) fn update_power(&mut self, stations: &crate::station::Stations) {
         turret::power(&mut self.host, stations);
-        for (dish, shape) in self.dishes.iter_mut().zip(&self.host.sensors) {
-            dish.playing = stations.sensor_ambient(shape.position);
+        for (dish, sensor) in self.dishes.iter_mut().zip(&self.scripts.sensors) {
+            dish.playing = stations.sensor_ambient(sensor.shape.position);
         }
     }
     pub(crate) fn update_stations(&mut self, stations: &crate::station::Stations, c: &Combat) {

@@ -209,28 +209,25 @@ impl Grid {
     pub fn lights(&self) -> &[u32] {
         &self.state.lights
     }
-    pub(super) fn sensor_sound(&self, position: [f32; 3]) -> Option<&str> {
+    fn sensor(&self, position: [f32; 3]) -> Option<&Device> {
         let i = self
             .tree
             .sensors
             .iter()
             .position(|(p, _, _)| *p == position)?;
-        self.state.devices[8 + self.tree.stations.len() + i]
+        self.state.devices.get(8 + self.tree.stations.len() + i)
+    }
+    pub(super) fn sensor_profile(&self, position: [f32; 3]) -> Option<&str> {
+        self.sensor(position)?.profile.as_deref()
+    }
+    pub(super) fn sensor_sound(&self, position: [f32; 3]) -> Option<&str> {
+        self.sensor(position)?
             .sound
             .as_ref()
             .map(|(_, name)| name.as_str())
     }
     pub(super) fn sensor_ambient(&self, position: [f32; 3]) -> bool {
-        self.tree
-            .sensors
-            .iter()
-            .position(|(p, _, _)| *p == position)
-            .is_some_and(|i| {
-                let sensor = &self.state.devices[8 + self.tree.stations.len() + i];
-                #[cfg(test)]
-                assert_eq!(sensor.ambient.is_some(), sensor.profile.is_some());
-                sensor.ambient.is_some()
-            })
+        self.sensor(position).is_some_and(|d| d.ambient.is_some())
     }
     pub(super) fn turret_power(&self, position: [f32; 3]) -> Option<bool> {
         let i = self.tree.turrets.iter().position(|(p, _)| *p == position)?;

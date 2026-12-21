@@ -843,6 +843,8 @@ typedef struct {
             detail=[detail stringByAppendingFormat:@"    %u deployed    %@",state.sensorCount[0]+state.sensorCount[1],
                 state.motionSensors ? @"Enemy sensors" :
                 [NSString stringWithFormat:@"%u contacts",state.contacts]];
+        else if (state.contacts)
+            detail=[detail stringByAppendingFormat:@"    %u sensor contacts",state.contacts];
         switch (state.stationStatus) {
             case 1: detail = @"Inventory station    No power"; break;
             case 2: detail = @"Inventory station    Activating"; break;

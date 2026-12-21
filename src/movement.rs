@@ -346,7 +346,7 @@ impl Simulation {
         sim.ctf = terrain.ctf.clone();
         if let Some(live) = &sim.ctf {
             live.install_turrets(&mut sim.combat);
-            live.install_turret_collision(&mut sim.world);
+            live.install_fixture_collision(&mut sim.world);
         }
         sim.cockpit.bodies = terrain
             .vehicles
@@ -2070,10 +2070,7 @@ mod tests {
                 sim.scene_emitter_paths().count(),
                 sim.scene_emitter_frames().len()
             );
-            sim.ctf
-                .as_ref()
-                .unwrap()
-                .check_sensor_audio(&sim.stations, true);
+            sim.ctf.as_ref().unwrap().check_sensors(&sim.stations, true);
             // Archipelago's sensors have permanent feeds. Titan's use generators.
             if matches!(name, "archipelago" | "titan") {
                 for outage in [u8::MAX, 0] {
@@ -2083,7 +2080,7 @@ mod tests {
                     sim.ctf
                         .as_ref()
                         .unwrap()
-                        .check_sensor_audio(&sim.stations, outage == 0 || name == "archipelago");
+                        .check_sensors(&sim.stations, outage == 0 || name == "archipelago");
                     for _ in 0..32 {
                         sim.ctf_tick();
                     }
@@ -2190,6 +2187,17 @@ mod tests {
             sim.combat.status.respawn = 0.;
             sim.step(Input::default());
             assert!(sim.combat.status.health > 0. && sim.combat.range.armed);
+            if name == "titan" {
+                let center = sim.ctf.as_ref().unwrap().sensor_center(2).unwrap();
+                sim.pos = center + UP * 10.;
+                assert!(sim.sensor_ping());
+                sim.combat.jamming = true;
+                assert!(!sim.sensor_ping());
+                sim.combat.jamming = false;
+                sim.stations.outage = u8::MAX;
+                sim.stations.sync_power(&sim.combat).unwrap();
+                assert!(!sim.sensor_ping());
+            }
         }
     }
 

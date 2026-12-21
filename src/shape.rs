@@ -111,13 +111,13 @@ impl VehicleSpawn {
     }
 }
 impl Inventory {
-    pub(crate) fn turret_collision(
+    pub(crate) fn fixture_collision(
         &self,
         shape: &Shape,
     ) -> io::Result<Vec<[crate::collision::V; 3]>> {
         let path = format!("shapes/{}", shape.file);
         let data = self.resources.get(&path).ok_or_else(|| invalid(&path))?;
-        let model = Model::decode_mesh(data, false, None, Variant::TurretCollision)?;
+        let model = Model::decode_mesh(data, false, None, Variant::FixtureCollision)?;
         Ok(model
             .vertices
             .as_chunks::<3>()
@@ -511,7 +511,7 @@ enum Variant<'a> {
     Deployment(&'a [u8]),
     GeneratorWreck,
     TurretWreck,
-    TurretCollision,
+    FixtureCollision,
     InventoryStation,
     Sensor,
 }
@@ -798,10 +798,10 @@ impl Model {
             }
         }
         w.skip(3 * (states - objects) + decal_states + triggers * 3 + 3)?;
-        let collision = variant == Variant::TurretCollision;
+        let collision = variant == Variant::FixtureCollision;
         if collision {
-            // Both fixed turret bases end their single subshape with Collision-1
-            // (and Collision-2 on the large base). Empty slots are null meshes.
+            // Turrets and pulse sensors end their single subshape with negative
+            // collision details. Empty slots are null meshes.
             visible.clear();
             for _ in 0..details {
                 w.skip(1)?;

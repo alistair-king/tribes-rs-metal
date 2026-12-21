@@ -2210,3 +2210,11 @@ Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer test
 The power host handles playAudio and stopAudio per sensor slot. Resolve humSound through the original AudioProfile and AudioDescription and append independent looping voices after the mission AudioEmitters. Use the current listener for gain and pan and silence and stop inaudible loops. The all-map test checks clip path, registration, left and right pan, cutoff and the contrasting outage cases.
 
 Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer tests, release build and diff checks passed. Dangerous Crossing startup reported 53,864 triangles and 58 textures and was interrupted after the smoke test. Live listening and original comparison remain open.
+
+## CTF fixed sensor detection and collision
+
+The sensor models end with negative-size collision details. The medium has one and the large has three. Reuse the existing movement grid and verify support above each mission placement. Use SensorMedPulseObj and SensorLgPulseObj as registered by setTargetSensorData. In objective practice, compare each live opponent once against the local network and check the local player against opposing sensors. The existing temporary status display now includes mission contacts without requiring a deployed pack.
+
+Tests exercise just inside and outside the 175 and 300 metre limits, power loss, wrong team, cloak, active jammer and intervening cover. A Titan CTF respawn test verifies the player warning near a real opposing sensor, then jamming and power loss. The LOS origin currently uses the transformed DTS bounds centre. This position and continuous polling have not been compared with the original engine. Peer cloak and jammer inventory and the original GUI indicator remain open.
+
+Formatting, strict Clippy, native syntax, 221 portable tests, 132 installer tests, release build and diff checks passed.
