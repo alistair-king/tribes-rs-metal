@@ -69,7 +69,7 @@ typedef struct {
 
 typedef struct {
     float pose[3][8], effects[40][8], cooldown, flash;
-    unsigned sound, nextShot, slot;
+    unsigned sound, switchSound, switchEvent, nextShot, slot;
     float tracers[33][8], mortar[2], gain[18], pan[18];
 } ReplayWeapon;
 typedef struct {
@@ -151,7 +151,7 @@ typedef struct {
     float replayStep, replayHeight;
     const void *recording;
     ReplayAudio replayAudio;
-    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *);
+    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *,PlayerFrame *);
     unsigned startCTF;
     const CounterFont *font;
     const unsigned char *atlas;
@@ -207,11 +207,11 @@ typedef struct {
     float replayStep, replayHeight;
     const void *recording;
     ReplayAudio replayAudio;
-    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *);
+    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *,PlayerFrame *);
     BOOL replayPaused, replaySilent;
     NSString *replayTitle;
     int replaySecond;
-    unsigned nextShot, shotSound, remoteReport[12];
+    unsigned nextShot, shotSound, switchEvent, remoteReport[12];
     double lastReplayTick;
     NSUInteger vertexCount, structureCount;
     simd_float4 generators[8];
@@ -1417,15 +1417,16 @@ typedef struct {
         simd_float4 origins[8]={0};
         for (NSUInteger i=0;i<generatorCount;i++) {
             if (supply.x & (1u<<i)) powerStart[i]=camera.options.x;
-            float elapsed=camera.options.x-powerStart[i];
+            // Rewinding past a replay outage restores full power immediately.
+            float elapsed=replayCount && !(supply.x & (1u<<i)) ? powerDuration : camera.options.x-powerStart[i];
             origins[i]=simd_make_float4(generators[i].xyz,elapsed/powerDuration);
         }
         [enc setVertexBuffer:powerKeys ?: buildings offset:0 atIndex:4];
         [enc setVertexBytes:origins length:sizeof(origins) atIndex:5];
         // Player mode follows live setPoweredState notifications. Before
         // simulation starts the free camera can still preview any outage.
-        uint32_t liveWords = playing ? player.stationLightWords : 0;
-        uint32_t alarmWords = playing ? player.alarmWords : 0;
+        uint32_t liveWords = (playing || replayCount) ? player.stationLightWords : 0;
+        uint32_t alarmWords = (playing || replayCount) ? player.alarmWords : 0;
         simd_uint4 blink = {0, (uint32_t)(stationPower.length / (8 * sizeof(uint32_t))), liveWords, alarmWords};
         if (stationLights.length) {
             NSUInteger index=(NSUInteger)(camera.options.x*30.0f)%stationLights.length;
@@ -1440,7 +1441,7 @@ typedef struct {
         [enc setVertexBytes:player.nexusLayers length:sizeof(player.nexusLayers) atIndex:12];
         [enc setVertexBytes:player.hiddenPickups length:sizeof(player.hiddenPickups) atIndex:11];
         static const float rest[120][8]={0};
-        [enc setVertexBytes:playing ? (const void *)player.deployment : (const void *)rest length:sizeof(rest) atIndex:10];
+        [enc setVertexBytes:(playing || replayCount) ? (const void *)player.deployment : (const void *)rest length:sizeof(rest) atIndex:10];
         float idle[5][4]={0};
         [enc setVertexBytes:(playing || replayCount) ? player.stationPose : idle length:sizeof(idle) atIndex:7];
         unsigned baked = !hideLightmaps;
@@ -1919,7 +1920,7 @@ typedef struct {
     ReplayActor remoteActors[12]={0};
     ReplayWeapon weapon={0};
     ReplayStation station={0};
-    player.targetCount=actors(recording,tick,remoteActors,&weapon,&station);
+    player.targetCount=actors(recording,tick,remoteActors,&weapon,&station,&player);
     memcpy(player.stationPose,station.pose,sizeof(station.pose));
     player.stationFX=station.fx;
     player.stationCount=station.count;
@@ -1949,6 +1950,11 @@ typedef struct {
             if (continuous) [overlay remoteShot:slot gain:shot.gain pan:shot.pan];
         }
     }
+    if (continuous && !replayPaused && weapon.switchEvent && weapon.switchEvent!=switchEvent)
+        [overlay replayShot:weapon.switchSound];
+    switchEvent=weapon.switchEvent;
+    if (newTick && player.generatorGain>0)
+        [overlay generatorBlast:player.generatorGain pan:player.generatorPan];
     player.stationActivated=station.sound;
     nextShot=weapon.nextShot;
     if (!replayPaused && weapon.sound && weapon.sound!=shotSound) [overlay replayShot:weapon.sound];

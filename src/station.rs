@@ -373,7 +373,7 @@ impl Stations {
         }
         Ok(())
     }
-    fn service_tick(
+    pub(crate) fn service_tick(
         &mut self,
         pos: V,
         vel: V,

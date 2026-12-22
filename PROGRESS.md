@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Replay plays scripted weapon activation clips and reconstructs fixed equipment damage from the camera player's shots. Katabatic has a mortar switch near 1:12 and station wrecks near 1:19 and 1:22. Metal and audio probes verified both demos, including restoring the pads and their hum on rewind. The installer test covers generator damage across a life change. Next decode authoritative equipment damage, repairs and remote shot trajectories from ghost updates. Keep reconstructed state as a fallback.
+
 Replay audio now includes distance-filtered remote fire independent of the visible actor list, mission emitters, interior ambience, generator hum, breath, ski and jet loops and local and nearby footfalls. Both demos passed Metal playback, pause, resume and seek checks. Listen for Katabatic's generator at the opening and the outdoor loop at 0:13. Surreal has no generator placements. The longer weapon falloff is an estimate for replays. Next verify actual remote fire events and fixture state changes against the ghost stream.
 
 Replay smoothing committed in f90a94d. Both demos now show multiple armour classes and backpack models, play directional weapon and projectile audio and animate fixed inventory stations along the recorded camera player's path. Original station callbacks run offline. The current decoder still misses updates and uses an eight-bit ghost hint for matching. Next decode variable-width ghost creation, changes and removal from a proper packet cursor. Check identity through crossings, death and station visits. Surreal has 134 estimated deaths.

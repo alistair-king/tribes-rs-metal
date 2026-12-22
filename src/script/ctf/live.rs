@@ -972,7 +972,7 @@ impl Live {
         }
         Ok(warnings)
     }
-    fn fixture_callbacks(&mut self, c: &mut Combat) -> Result<(), String> {
+    pub(crate) fn fixture_callbacks(&mut self, c: &mut Combat) -> Result<(), String> {
         for (dish, s) in self.dishes.iter_mut().zip(&self.scripts.sensors) {
             dish.destroyed = c.fixtures.iter().any(|t| t.id == s.id && !t.intact());
         }
@@ -1082,14 +1082,11 @@ impl Live {
                     .map(|_| self.scripts.station_hum.1.path.as_str()),
             )
     }
-    pub(crate) fn fixture_audio(
-        &self,
-        stations: &crate::station::Stations,
-        eye: V,
-        right: V,
-        out: &mut [crate::EmitterFrame],
-    ) {
-        let sensors = self.scripts.sensors.iter().map(|s| {
+    pub(crate) fn fixture_sources<'a>(
+        &'a self,
+        stations: &'a crate::station::Stations,
+    ) -> impl Iterator<Item = ([f32; 3], &'a crate::settings::StateSound, bool)> + 'a {
+        let sensors = self.scripts.sensors.iter().map(move |s| {
             (
                 s.shape.position,
                 &s.hum,
@@ -1097,14 +1094,28 @@ impl Live {
                 stations.sensor_sound(s.shape.position),
             )
         });
-        let pads = self.host.stations.keys().map(|id| {
+        let pads = self.host.stations.keys().map(move |id| {
             let at = self.host.models[id].position;
             let (name, clip) = &self.scripts.station_hum;
             (at, name, clip, stations.station_sound(at))
         });
-        for (([x, y, z], name, clip, playing), frame) in sensors.chain(pads).zip(out) {
+        sensors.chain(pads).map(|(at, name, clip, playing)| {
+            (
+                at,
+                clip,
+                playing.is_some_and(|s| s.eq_ignore_ascii_case(name)),
+            )
+        })
+    }
+    pub(crate) fn fixture_audio(
+        &self,
+        stations: &crate::station::Stations,
+        eye: V,
+        right: V,
+        out: &mut [crate::EmitterFrame],
+    ) {
+        for (([x, y, z], clip, active), frame) in self.fixture_sources(stations).zip(out) {
             let delta = V(x, y, z) - eye;
-            let active = playing.is_some_and(|s| s.eq_ignore_ascii_case(name));
             let volume = if active {
                 clip.gain(delta.length())
             } else {

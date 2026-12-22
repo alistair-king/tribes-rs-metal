@@ -64,7 +64,6 @@ pub struct StationFrame {
 }
 
 pub struct Recording {
-    pub(crate) stations: std::collections::BTreeMap<usize, StationFrame>,
     pub protocol: Protocol,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
@@ -322,7 +321,6 @@ impl Recording {
             fire,
             held,
             movement,
-            stations: Default::default(),
             weapon: Default::default(),
             packets,
             positions: keys.len(),
@@ -393,8 +391,12 @@ impl Recording {
         (d * 1000. / MOVE_MS as f32, ski, jet)
     }
 
+    pub fn equipment_frame(&self, tick: usize) -> Option<&crate::combat::replay::EquipmentFrame> {
+        self.weapon.equipment(tick)
+    }
+
     pub fn station_frame(&self, tick: usize) -> Option<&StationFrame> {
-        self.stations.get(&tick)
+        self.weapon.station(tick)
     }
 
     pub fn weapon_frame(&self, tick: f32) -> Option<crate::combat::replay::WeaponFrame> {

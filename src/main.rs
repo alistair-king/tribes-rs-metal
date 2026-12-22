@@ -874,6 +874,7 @@ struct Buildings {
         &mut [tribes::network::recording::Actor; 12],
         &mut tribes::combat::replay::WeaponFrame,
         &mut ReplayStation,
+        &mut PlayerFrame,
     ) -> u32,
     start_ctf: u32,
     font: *const tribes::settings::CounterFont,
@@ -1072,9 +1073,15 @@ unsafe extern "C" fn replay_audio(
     };
     mix.shots = rec.shot_mix(tick, out.eye, yaw);
     mix.step = sim.remote_step(rec, tick, out.eye, yaw);
-    let (ground, contact) = sim.replay_listener(out.eye, [x, y, z], yaw, elapsed);
+    let (ground, contact) =
+        sim.replay_listener(out.eye, [x, y, z], yaw, elapsed, rec.equipment_frame(tick));
     out.ground_audio = ground;
     out.generator_hum = sim.generator_hum(out.eye, yaw);
+    for (i, hum) in out.generator_hum.iter_mut().enumerate() {
+        if out.disabled_generators & (1 << i) != 0 {
+            hum[0] = 0.;
+        }
+    }
     out.emitters = sim.scene_emitter_frames().as_ptr();
     let (speed, ski, jet) = rec.movement_audio(tick);
     out.speed = speed;
@@ -1089,9 +1096,23 @@ unsafe extern "C" fn replay_actors(
     out: &mut [tribes::network::recording::Actor; 12],
     weapon: &mut tribes::combat::replay::WeaponFrame,
     station: &mut ReplayStation,
+    player: &mut PlayerFrame,
 ) -> u32 {
     // The viewer calls synchronously while the borrowed recording is alive.
     let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
+    if let Some(f) = rec.equipment_frame(tick as usize) {
+        player.disabled_generators = f.disabled;
+        player.destroyed_generators = f.destroyed;
+        player.generator_damage_frames = f.damage;
+        [player.audio.generator_gain, player.audio.generator_pan] = f.blast;
+        if let Some(grid) = &f.grid {
+            player.deployment = grid.poses;
+            player.station_light_words = (grid.lights.len() / 2) as u32;
+            player.station_lights[..grid.lights.len()].copy_from_slice(&grid.lights);
+            player.alarm_words = grid.alarms.len() as u32;
+            player.interior_alarms[..grid.alarms.len()].copy_from_slice(&grid.alarms);
+        }
+    }
     if let Some(f) = rec.station_frame(tick as usize) {
         *station = ReplayStation {
             pose: f.pose,

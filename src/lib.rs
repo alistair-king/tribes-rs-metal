@@ -384,7 +384,17 @@ impl Inventory {
             .resources
             .get(&format!("missions/{}.mis", map.to_ascii_lowercase()))
             .ok_or_else(|| invalid("recorded mission is not installed"))?;
-        Ok((self.terrain_for(mission, true)?, self.mission_sky(mission)?))
+        // Bind fixed CTF equipment and its collision hulls without starting a
+        // match. Keep the static scene available for unsupported missions.
+        let terrain = if script::ctf::is_mission(mission) {
+            self.terrain_for(mission, false).or_else(|err| {
+                eprintln!("Replay using static equipment: {err}");
+                self.terrain_for(mission, true)
+            })?
+        } else {
+            self.terrain_for(mission, true)?
+        };
+        Ok((terrain, self.mission_sky(mission)?))
     }
     pub fn terrain(&self, map: &str) -> io::Result<Terrain> {
         self.terrain_for(self.mission(map)?, false)

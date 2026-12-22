@@ -1,10 +1,13 @@
 //! Reconstruct local effects from recorded mounts and trigger input.
 //! Keep this isolated from the recorded camera and actors.
+mod scene;
 use super::{Combat, Effect, Weapon, World, FIRE, V};
 use crate::{
     network::MOVE_MS,
     shape::launcher::{Pose, Tracks},
 };
+pub use scene::EquipmentFrame;
+pub(crate) use scene::Scene;
 
 #[repr(C)]
 pub struct WeaponFrame {
@@ -13,6 +16,8 @@ pub struct WeaponFrame {
     pub cooldown: f32,
     pub flash: f32,
     pub sound: u32,
+    pub switch_sound: u32,
+    pub switch_event: u32,
     pub next_shot: u32,
     pub slot: u32,
     pub tracers: [[f32; 8]; 33],
@@ -22,6 +27,9 @@ pub struct WeaponFrame {
 }
 
 struct Key {
+    equipment: EquipmentFrame,
+    station: Option<Box<crate::network::recording::StationFrame>>,
+    switch_sound: u32,
     audio: Vec<(usize, f32, f32)>,
     mortar: [f32; 2],
     weapon: Weapon,
@@ -49,7 +57,7 @@ impl Track {
         held: &[bool],
         equipment: Equipment,
         source: &Combat,
-        world: &World,
+        mut scene: Scene,
         animation: &Tracks,
         height: f32,
     ) -> Self {
@@ -59,15 +67,24 @@ impl Track {
         let mut keys = Vec::with_capacity(camera.len());
         let mut preview = Combat::new(source.water, source.settings.clone());
         preview.clear_targets();
+        preview.fixtures = source.fixtures.clone();
+        let original = scene.world.destroyed;
+        scene.world.destroyed = 0;
+        scene.capture(&mut preview);
         let mut shot = None;
         let mut sound = 0;
         let mut previous = None;
         for (tick, &[x, y, z, yaw, pitch, _, body]) in camera.iter().enumerate() {
+            let mut switch_sound = 0;
             let eye = V(x, y, z + height * body);
             let delta = eye - previous.unwrap_or(eye);
             if body == 0. || delta.length() > 20. {
                 if previous.is_some() {
-                    preview = Combat::new(source.water, source.settings.clone());
+                    let mut fresh = Combat::new(source.water, source.settings.clone());
+                    fresh.generators = preview.generators;
+                    fresh.fixtures = std::mem::take(&mut preview.fixtures);
+                    fresh.time_ms = preview.time_ms;
+                    preview = fresh;
                     preview.clear_targets();
                     shot = None;
                     sound = 0;
@@ -93,23 +110,35 @@ impl Track {
                         preview.change_recharge(true);
                     }
                     preview.mount_weapon(weapon);
+                    // Read Activate before advancing to Ready. The recorded
+                    // mount already permits firing on this very tick.
+                    let graph = &preview.settings.graphs[weapon as usize];
+                    let mut activation = preview.image;
+                    if graph.sound(activation) == 0 {
+                        graph.advance(&mut activation, 0., true, false, false);
+                    }
+                    switch_sound = graph.sound(activation);
                     // A mount packet reports the equipped image. The preceding
                     // activation interval is not recoverable from this update.
                     preview.image = preview.settings.graphs[weapon as usize].start(true);
                     shot = None;
                 }
             }
+            if let Some(stations) = &mut scene.stations {
+                stations.charge_fixtures(&mut preview, STEP);
+            }
+            let mut velocity = if previous.is_some() {
+                delta * (1. / STEP)
+            } else {
+                V::default()
+            };
+            let station = scene.visit(&mut preview, V(x, y, z), velocity, body != 0.);
             if body != 0. {
                 let aim = V(
                     yaw.sin() * pitch.cos(),
                     yaw.cos() * pitch.cos(),
                     pitch.sin(),
                 );
-                let mut velocity = if previous.is_some() {
-                    delta * (1. / STEP)
-                } else {
-                    V::default()
-                };
                 previous = Some(eye);
                 // Inventory and damage aren't known. Don't let an invented empty
                 // magazine or self-hit suppress later recorded inputs.
@@ -117,8 +146,11 @@ impl Track {
                 let index = preview.status.weapon as usize;
                 preview.ammo[index] = preview.settings.tuning.guns[index].ammo;
                 preview.energy = preview.settings.tuning.armour.capacity;
-                preview.input(held.get(tick).copied().unwrap_or(false));
-                preview.tick(STEP, world, eye, &mut velocity, aim);
+                preview.input(
+                    held.get(tick).copied().unwrap_or(false)
+                        && !station.as_ref().is_some_and(|s| s.unarmed),
+                );
+                preview.tick(STEP, scene.world, eye, &mut velocity, aim);
                 if preview.status.events & FIRE != 0 {
                     shot = Some(tick);
                     sound = if preview.beam.sound != 0 {
@@ -127,11 +159,21 @@ impl Track {
                         preview.state_sound()
                     };
                 }
+            } else {
+                preview.input(false);
+                preview
+                    .generators
+                    .tick(preview.settings.generator.as_ref(), STEP);
             }
+            let mut equipment = scene.capture(&mut preview);
             let status = &preview.status;
             let pose = preview.launcher_poses(animation, false)[0];
             let audio = preview.spatial_audio(eye, yaw);
+            equipment.blast = [audio.generator_gain, audio.generator_pan];
             keys.push(Key {
+                equipment,
+                station,
+                switch_sound,
                 audio: audio
                     .gain
                     .into_iter()
@@ -165,6 +207,7 @@ impl Track {
                     .collect(),
             });
         }
+        scene.world.destroyed = original;
         let mut next = 0;
         for (i, key) in keys.iter_mut().enumerate().rev() {
             key.next_shot = next;
@@ -173,6 +216,13 @@ impl Track {
             }
         }
         Self(keys)
+    }
+
+    pub(crate) fn equipment(&self, tick: usize) -> Option<&EquipmentFrame> {
+        self.0.get(tick).map(|k| &k.equipment)
+    }
+    pub(crate) fn station(&self, tick: usize) -> Option<&crate::network::recording::StationFrame> {
+        self.0.get(tick)?.station.as_deref()
     }
 
     pub(crate) fn sample(&self, time: f32) -> Option<WeaponFrame> {
@@ -210,7 +260,16 @@ impl Track {
             gain[slot] = volume;
             pan[slot] = direction;
         }
+        let (switch_event, switch_sound) = (i.saturating_sub(2)..=i)
+            .rev()
+            .find_map(|j| {
+                let sound = self.0[j].switch_sound;
+                (sound != 0).then_some((j as u32 + 1, sound))
+            })
+            .unwrap_or_default();
         Some(WeaponFrame {
+            switch_event,
+            switch_sound,
             gain,
             pan,
             tracers,
@@ -237,6 +296,9 @@ mod tests {
     #[test]
     fn interpolate_flight_without_blending_through_an_impact() {
         let key = |x, life| Key {
+            station: None,
+            equipment: Default::default(),
+            switch_sound: 0,
             audio: vec![(7, 0.4, -0.75)],
             weapon: Weapon::Disc,
             mortar: [0.; 2],
@@ -277,7 +339,7 @@ mod tests {
             &held,
             (&[], &[]),
             &source,
-            &World::empty(),
+            Scene::new(&mut World::empty()),
             &animation,
             1.,
         );
@@ -295,16 +357,34 @@ mod tests {
         assert_eq!(track.sample(4.).unwrap().effects, shot.effects);
         assert!(source.status.effects.iter().all(|fx| fx[3] == 0.));
 
-        let changes = [(3, Weapon::Rifle), (25, Weapon::Lance), (50, Weapon::Chain)];
+        let changes = [
+            (3, Weapon::Rifle),
+            (25, Weapon::Lance),
+            (50, Weapon::Chain),
+            (70, Weapon::Disc),
+        ];
         let track = Track::build(
             &frames,
             &held,
             (&changes, &[]),
             &source,
-            &World::empty(),
+            Scene::new(&mut World::empty()),
             &animation,
             1.,
         );
+        for (at, clip) in [
+            (3, "sniper_activate"),
+            (50, "chaingun_activate"),
+            (70, "blaster_activate"),
+        ] {
+            let switched = track.sample(at as f32).unwrap();
+            assert_eq!(switched.switch_event, at + 1, "{clip}");
+            let sound = &source.settings.sounds[switched.switch_sound as usize - 1];
+            assert_eq!(sound.path, format!("audio/fx/weapons/{clip}.wav"));
+            assert!(!sound.looping);
+            assert_eq!(track.sample(at as f32 + 1.5).unwrap().switch_event, at + 1);
+            assert_eq!(track.sample(at as f32 + 3.).unwrap().switch_sound, 0);
+        }
         let rifle = track.sample(4.).unwrap();
         assert_eq!(rifle.slot, Weapon::Rifle.model_slot() as u32);
         assert!(rifle.tracers[32][3] > 0.);
@@ -321,5 +401,38 @@ mod tests {
             track.sample(2.).unwrap().slot,
             Weapon::Disc.model_slot() as u32
         );
+    }
+
+    #[test]
+    #[ignore = "requires the local installer"]
+    fn replay_projectiles_damage_equipment_across_respawns_and_seeks() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let animation = inv.arsenal().unwrap().animation;
+        let source = Combat::new(Default::default(), settings);
+        let mut world = World::empty();
+        // A wall directly behind the generator catches the shot. Apply
+        // the real projectile explosion and generator damage callbacks.
+        world.generators.push((1, V(0., 20., 101.), V(2., 2., 2.)));
+        world.insert(V(-10., 21., 91.), V(10., 21., 91.), V(0., 21., 111.));
+        let mut frames = vec![[0., 0., 100., 0., 0., 110., 1.]; 700];
+        frames[680][6] = 0.;
+        let track = Track::build(
+            &frames,
+            &[true; 700],
+            (&[], &[]),
+            &source,
+            Scene::new(&mut world),
+            &animation,
+            1.,
+        );
+        assert_eq!(track.equipment(0).unwrap().damage, 0);
+        assert!(track.0.iter().any(|k| k.equipment.damage != 0));
+        assert_eq!(track.equipment(699).unwrap().destroyed, 1);
+        assert_eq!(track.equipment(680).unwrap().disabled, 1);
+        assert_eq!(track.equipment(0).unwrap().destroyed, 0);
+        assert!(track.0.iter().any(|k| k.equipment.blast[0] > 0.));
+        assert_eq!(source.generators.destroyed, 0);
+        assert_eq!(world.destroyed, 0);
     }
 }

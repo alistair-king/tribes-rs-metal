@@ -11,6 +11,7 @@ pub(crate) enum Kind {
     Sensor,
     Station(usize),
 }
+#[derive(Clone)]
 pub(crate) struct Fixture {
     pub kind: Kind,
     pub capacity: f32,

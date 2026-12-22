@@ -158,6 +158,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 - (void)projectObjectives:(const Frame *)frame;
 - (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger;
 - (void)replayShot:(unsigned)slot;
+- (void)generatorBlast:(float)gain pan:(float)pan;
 - (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)remoteStep:(unsigned)event gain:(float)gain pan:(float)pan;
 - (void)silence;
@@ -257,6 +258,14 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         } else if (loop && sounds[i].playing) {
             [sounds[i] stop];
         }
+    }
+}
+- (void)generatorBlast:(float)gain pan:(float)pan {
+    if (gain>0 || sounds[GeneratorBlast].playing)
+        sounds[GeneratorBlast].pan=pan;
+    if (gain>0) {
+        sounds[GeneratorBlast].volume=gain*0.55f;
+        [self play:GeneratorBlast];
     }
 }
 - (void)replayShot:(unsigned)slot {
@@ -524,12 +533,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         sounds[SensorBlast].volume=s.sensorGain*0.55f;
         [self play:SensorBlast];
     }
-    if (s.generatorGain>0 || sounds[GeneratorBlast].playing)
-        sounds[GeneratorBlast].pan=s.generatorPan;
-    if (s.generatorGain>0) {
-        sounds[GeneratorBlast].volume=s.generatorGain*0.55f;
-        [self play:GeneratorBlast];
-    }
+    [self generatorBlast:s.generatorGain pan:s.generatorPan];
     [self projectiles:s.projectileAudio pan:s.projectilePan trigger:YES];
     [self movementAudio:&s skiing:ski time:CACurrentMediaTime()];
     if (memcmp(s.deployIndicator,status.deployIndicator,sizeof(s.deployIndicator))) {

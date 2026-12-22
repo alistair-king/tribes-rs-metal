@@ -1508,61 +1508,6 @@ impl Simulation {
         recording: &mut crate::network::recording::Recording,
         height: f32,
     ) {
-        // Run the supplied station callbacks once along the recorded path.
-        // Keep the replay visitor and weapon inputs isolated from live play.
-        let mut held = recording.held.clone();
-        recording.stations.clear();
-        if let Some(config) = self.combat.settings.station.as_ref() {
-            let mut visitor = crate::station::Visit::default();
-            self.stations.exchange_visitor(&mut visitor);
-            let mut preview =
-                crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
-            let mut last = None;
-            let dt = crate::network::MOVE_MS as f32 / 1000.;
-            let mut budget = 1_000_000usize;
-            for tick in 0..recording.frames().len() {
-                let [x, y, z, _, _, _, body] = recording.frames()[tick];
-                let pos = V(x, y, z);
-                let velocity = (pos - last.unwrap_or(pos)) * (1. / dt);
-                last = (body != 0.).then_some(pos);
-                if body == 0. {
-                    self.stations.visit = Default::default();
-                    continue;
-                }
-                if !self.stations.occupied() && self.stations.pad_contact(pos, config, 0.).is_none()
-                {
-                    continue;
-                }
-                self.stations.visit.activated = false;
-                self.stations.tick(pos, velocity, &mut preview, dt);
-                let sound = self.stations.visit.activated;
-                let unarmed = self.stations.unmounted();
-                if unarmed {
-                    if let Some(trigger) = held.get_mut(tick) {
-                        *trigger = false
-                    }
-                }
-                let (pose, fx) = self.stations.frame(Some(config));
-                if pose[0][3] != 0. || sound || unarmed {
-                    let fx = if fx.len() <= budget {
-                        budget -= fx.len();
-                        fx.to_vec()
-                    } else {
-                        Vec::new()
-                    };
-                    recording.stations.insert(
-                        tick,
-                        crate::network::recording::StationFrame {
-                            pose,
-                            fx,
-                            sound,
-                            unarmed,
-                        },
-                    );
-                }
-            }
-            self.stations.exchange_visitor(&mut visitor);
-        }
         if let Some(animation) = &self.launcher {
             for weapon in crate::combat::Weapon::ALL {
                 recording.players.exclusive[weapon.model_slot()] = self
@@ -1586,15 +1531,25 @@ impl Simulation {
             }
             recording.players.rigs = self.combat.range.rigs.clone();
             recording.apply_heights(height);
+            let mut poses = [[0.; 8]; 120];
+            self.deployment_pose(&mut poses);
+            let mut visitor = crate::station::Visit::default();
+            self.stations.exchange_visitor(&mut visitor);
+            let mut scene = crate::combat::replay::Scene::new(&mut self.world);
+            scene.poses = poses;
+            scene.stations = Some(&mut self.stations);
+            scene.live = self.ctf.clone().map(Box::new);
             recording.weapon = crate::combat::replay::Track::build(
                 recording.frames(),
-                &held,
+                &recording.held,
                 (recording.weapon_changes(), &recording.players.gear_changes),
                 &self.combat,
-                &self.world,
+                scene,
                 animation,
                 height,
             );
+            self.stations.exchange_visitor(&mut visitor);
+            self.sync_station_power();
         }
     }
 
@@ -2359,6 +2314,7 @@ impl Simulation {
         feet: [f32; 3],
         yaw: f32,
         elapsed: f32,
+        equipment: Option<&crate::combat::replay::EquipmentFrame>,
     ) -> (GroundAudio, bool) {
         let eye = V(eye[0], eye[1], eye[2]);
         let feet = V(feet[0], feet[1], feet[2]);
@@ -2368,6 +2324,15 @@ impl Simulation {
         }
         self.listener_at(eye, if elapsed < 0. { 1. } else { elapsed }, true);
         self.advance_emitters(elapsed.max(0.) as f64, eye, yaw);
+        // advance_emitters refreshes the live mix each frame, including on rewind.
+        if let Some(grid) = equipment.and_then(|f| f.grid.as_ref()) {
+            for &i in &grid.muted {
+                if let Some(frame) = self.emitter_frames.get_mut(self.emitters.len() + i) {
+                    frame.volume = 0.;
+                    frame.start = 0;
+                }
+            }
+        }
         let surface = self.world.foot_surface(feet);
         let ground = &self.combat.settings.ground;
         (
@@ -4109,10 +4074,13 @@ mod tests {
             V(0., 5., 2.),
             Surface::Metal,
         );
-        let (audio, contact) = s.replay_listener([0., 0., 4.], [0., 0., 2.08], 0., 0.032);
+        let (audio, contact) = s.replay_listener([0., 0., 4.], [0., 0., 2.08], 0., 0.032, None);
         assert!(contact);
         assert_eq!(audio.steps, Surface::Metal as u32);
-        assert!(!s.replay_listener([0., 0., 6.], [0., 0., 4.], 0., -1.).1);
+        assert!(
+            !s.replay_listener([0., 0., 6.], [0., 0., 4.], 0., -1., None)
+                .1
+        );
         assert_eq!(s.pos, start);
     }
 

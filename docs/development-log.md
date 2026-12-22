@@ -3040,3 +3040,13 @@ Reuse the live presentation code for generator hum, mission emitters, room and w
 Temporary native probes verified an active Katabatic generator, room loop and local footstep at the opening. At 0:13 one outdoor source was active on Katabatic and five sources on Surreal. Pausing silenced them, resuming restored them and restarting Katabatic restored its indoor mix. Surreal has no generator placements. Checked remote steps at tick 122 on Katabatic (pan -0.732) and 81 on Surreal (+0.598). The Katabatic mortar at tick 30809 played at gain 0.059 and the Surreal disc at tick 514 at gain 0.037. These checks inspect the audio players and their gain and pan, without a subjective loudness comparison. No recordings, assets or probes are staged.
 
 Passed cargo fmt --check, strict all-target Clippy, Objective-C syntax checks, 271 portable tests, 171 separate installer tests, debug and release builds and git diff --check.
+
+## 2026-12-23 — Recording weapon changes and equipment damage
+
+Read the installed weapon image's activation sound before replay moves the newly mounted image to Ready. Follow zero-time transitions for images such as the disc, which uses blaster_activate. Deduplicate the short event window by mount tick. The two supplied demos produced 48 switch events in Katabatic and 413 in Surreal. Temporary Metal probes confirmed audio players started for the mortar at 72.13 seconds in Katabatic and for the chaingun, rifle and shocklance in Surreal.
+
+Load CTF collision and models when available and run station service, projectile impacts and power callbacks together on the recorded path. Retain damage across life changes. Share grid snapshots until the next change and select lights, wrecks, alarms, poses and muted fixtures by replay tick. Recorded mounts take precedence over station remount guesses. The static scene remains a fallback. A synthetic installer test covers generator damage, destruction, blast audio, respawn and rewind.
+
+Katabatic tick 2477 destroys pad 16 and disables pad 17. Tick 2565 destroys pad 17. Metal completed frames with 0, 1, 2 and then 0 wrecks on rewind. At the two pads, both hums and lights turned off after the first hit and returned on rewind to tick 2475. Other emitters stayed audible. Surreal had no reconstructed station wrecks. Neither demo showed a reconstructed generator destruction. These are local estimates from camera aim, input and the installed scripts. Remote trajectories, repairs and server damage still need authoritative ghost data. No recordings, installers or test probes are included.
+
+Passed formatting, strict all-target Clippy, Objective-C syntax checks, 271 portable tests, 172 separate installer tests, debug and release builds and git diff --check.
