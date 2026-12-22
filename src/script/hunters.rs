@@ -77,6 +77,7 @@ struct World {
     timers: Events,
     velocity: [V; 2],
     bot_dead: bool,
+    death_action: Option<(String, f32)>,
     tolerance: f32,
     active_task: Option<u32>,
     pads: stations::Pads,
@@ -449,6 +450,12 @@ impl Native for World {
             // No independent aim-at animation yet. Use the stock voice-only branch.
             (Some(BOT), "aimat") => Num(0.),
             (None, "addtaggedstring") => args[0].clone(),
+            (Some(id @ (PLAYER | BOT_BODY)), "setactionthread") if args.len() == 1 => {
+                if id == BOT_BODY {
+                    self.death_action = Some((args[0].text()?.to_lowercase(), self.now));
+                }
+                Empty
+            }
             (None, "playtargetaudio")
                 if matches!(args, [Object(PLAYER | BOT_BODY), _, _, _])
                     && args[2].text()?.eq_ignore_ascii_case("AudioClosest3d") =>
@@ -622,7 +629,6 @@ impl Native for World {
             | (
                 None,
                 "commandtoclient"
-                | "playdeathanimation"
                 | "settargetdatablock"
                 | "settargetsensordata"
                 | "deactivatedeploysensor"
@@ -832,6 +838,11 @@ impl Match {
     ) -> Result<(Self, T), String> {
         let mut defs = Definitions::default();
         defs.death_messages(&inv.resources)?;
+        defs.table_assignments(
+            &String::from_utf8_lossy(&inv.resources["scripts/player.cs"]),
+            "deathActions",
+            |k| k.to_ascii_lowercase().starts_with("$playerdeathanim::"),
+        )?;
         let controls = String::from_utf8_lossy(
             inv.resources
                 .get("scripts/controldefaults.cs")
@@ -1016,7 +1027,12 @@ impl Match {
             ),
             (
                 "scripts/player.cs",
-                &["Player::maxInventory", "Player::scriptKill", "playDeathCry"][..],
+                &[
+                    "Player::maxInventory",
+                    "Player::scriptKill",
+                    "playDeathCry",
+                    "playDeathAnimation",
+                ][..],
             ),
             ("scripts/aiobjectives.cs", &["AIUnassignClient"][..]),
             (
@@ -1180,6 +1196,7 @@ impl Match {
             fields: Fields::default(),
         };
         m.defs.init_death_messages(&mut m.fields)?;
+        m.run("deathActions", &[])?;
         super::ctf::inventory::equipment_table(&m.defs, &mut m.fields)?;
         for name in ["AmmoIncrements", "PickupNames"] {
             Program::load(&m.defs, name)?.run(
@@ -1448,7 +1465,13 @@ impl Match {
             .ok_or_else(|| format!("missing {id}.{key}"))?
             .number()
     }
-    fn kill(&mut self, victim: u32, killer: u32, kind: f32) -> Result<(), String> {
+    fn kill(
+        &mut self,
+        victim: u32,
+        killer: u32,
+        kind: f32,
+        location: String,
+    ) -> Result<(), String> {
         if victim == BOT {
             self.world
                 .chat
@@ -1463,7 +1486,7 @@ impl Match {
                 Object(killer),
                 Num(kind),
                 Empty,
-                Empty,
+                Text(location),
             ],
         )?;
         if victim == BOT {
@@ -1565,6 +1588,7 @@ impl Match {
         )?;
         if client == BOT {
             self.world.bot_dead = false;
+            self.world.death_action = None;
             self.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
             self.world.mine_target = None;
             self.world.range_goal = None;
@@ -1830,7 +1854,7 @@ fn hunters_round() -> Result<(), String> {
     assert_eq!(mines.world.enemy, Some(CLIENT));
     let mut taunt = Match::start(&inv, &scene)?;
     taunt.advance(30000)?;
-    taunt.kill(CLIENT, BOT, 1.)?;
+    taunt.kill(CLIENT, BOT, 1., String::new())?;
     let cry = taunt.world.chat.audio.remove(&PLAYER).unwrap();
     assert!(cry.starts_with("avo.deathcry_"));
     assert!(inv
@@ -2105,7 +2129,7 @@ fn hunters_round() -> Result<(), String> {
         .global_value("$DamageType::Ground")
         .unwrap()
         .number()?;
-    m.kill(BOT, CLIENT, kind)?;
+    m.kill(BOT, CLIENT, kind, String::new())?;
     assert_eq!(m.number(CLIENT, "score")?, 14.);
     assert_eq!(m.number(BOT, "deaths")?, 1.);
     assert_eq!(m.world.flags.len(), 1);

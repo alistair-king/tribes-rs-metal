@@ -254,30 +254,15 @@ impl Scripts {
     }
 }
 impl Combat {
-    // Express the contact in the standing player box. A contact at the
-    // centre has no incoming quadrant, so leave it unset for the script.
     fn damage_location(&self, point: crate::collision::V) -> String {
         let Some((feet, aim)) = self.hit_frame else {
             return String::new();
         };
-        let delta = point - feet;
-        let profile = &self.settings.damage.profiles[self.player_profile];
-        let height = delta.2 / self.player_size().2;
-        let vertical = if height >= profile.head {
-            "head"
-        } else if height >= profile.torso {
-            "torso"
-        } else {
-            "legs"
-        };
-        let front = delta.0 * aim.0 + delta.1 * aim.1;
-        let right = delta.0 * aim.1 - delta.1 * aim.0;
-        if front.abs() + right.abs() < 0.0001 {
-            return vertical.into();
-        }
-        let depth = if front >= 0. { "front" } else { "back" };
-        let side = if right >= 0. { "right" } else { "left" };
-        format!("{vertical} {depth}_{side}")
+        self.settings.damage.profiles[self.player_profile].location(
+            point - feet,
+            aim,
+            self.player_size().2,
+        )
     }
     pub(crate) fn death_view(&self) -> Option<(&str, f32, f32)> {
         let wait = self.death.as_ref()?;

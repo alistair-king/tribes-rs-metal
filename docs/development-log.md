@@ -2776,3 +2776,11 @@ Both match modes run playDeathCry from player.cs with the original DeathCry tabl
 Focused checks cover human and bot voice selection, delivery through a paired frame, pickup and cry ordering, and continued delayed taunting. The new calls consume script random draws. Neither an audible comparison nor original-engine random sequence matching has been done.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 156 separate installer tests, release build and diff checks passed.
+
+### Hunters bot action threads
+
+Retain the lethal contact on the target and classify it in the same armour frame as player hits. The match now loads the animation globals from player.cs and executes playDeathAnimation through DefaultGame::onClientKilled. The bot action starts on the match clock and ends when the body is replaced. Hunters and paired CTF use the same presentation helper for fallen bodies. The live hit list stays empty for a dead opponent.
+
+The focused installer round verifies a changing pose, no live hitbox, the cry, the dropped Energy Pack and collection of the dropped flag. The local pair and standalone Hunters script tests passed. Next address the fixed two-entry ClientGroup before extending opponent counts. The running match still has one bot.
+
+Formatting, strict Clippy, native syntax, 243 portable tests, 156 local installer tests, release build and diff checks passed. Dust to Dust started successfully and the paired Dangerous Crossing release windows passed tick 100. Desktop play and audio comparison remain unverified.

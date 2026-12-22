@@ -276,12 +276,8 @@ impl HumanMatch {
                 .as_ref()
                 .and_then(|r| r[profile].death_pose(seq, elapsed))
             {
-                let V(x, y, z) = self.bodies[i].pos;
                 let (sin, cos) = self.animations[i].facing.sin_cos();
-                frame.instances[0] = [x, y, z, 0., 0., 0., 0., profile as f32, 0., cos, -sin, 0.];
-                frame.count = 1;
-                frame.poses[0] = pose;
-                frame.disarmed |= 1;
+                frame.fallen(self.bodies[i].pos, V(sin, cos, 0.), profile, pose);
             }
             return Some(frame);
         }

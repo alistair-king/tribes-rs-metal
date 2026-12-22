@@ -516,7 +516,12 @@ impl Live {
         }
         if !g.world.dead {
             if let Some((kind, owner)) = c.death_score() {
-                g.kill(CLIENT, if owner == Some(0) { BOT } else { CLIENT }, kind)?;
+                g.kill(
+                    CLIENT,
+                    if owner == Some(0) { BOT } else { CLIENT },
+                    kind,
+                    String::new(),
+                )?;
             }
         }
         if let Some(kind) = c.range.take_local_hit(0) {
@@ -524,7 +529,12 @@ impl Live {
         }
         if let Some((kind, owner)) = actor.death {
             if !g.world.bot_dead {
-                g.kill(BOT, if owner.is_none() { CLIENT } else { BOT }, kind)?;
+                g.kill(
+                    BOT,
+                    if owner.is_none() { CLIENT } else { BOT },
+                    kind,
+                    c.range.death_location(&c.settings.damage, 0),
+                )?;
             }
         }
         if !g.world.dead {
@@ -656,6 +666,25 @@ impl Live {
         let goal = self.steering.steer(&g.world, c, actor, world, destination);
         c.range.follow_goals(|_| goal);
         Ok(())
+    }
+    pub(crate) fn death_pose(&self, c: &Combat, frame: &mut crate::TargetFrame) {
+        let w = &self.game.world;
+        let Some((seq, start)) = &w.death_action else {
+            return;
+        };
+        let Some(actor) = c.range.roster().next().filter(|a| a.death.is_some()) else {
+            return;
+        };
+        let Some(rigs) = &c.range.rigs else { return };
+        if let Some(pose) = rigs[actor.armour].death_pose(seq, (w.now - start) / 1000.) {
+            let (center, forward) = c.range.orientation(0);
+            frame.fallen(
+                center - crate::collision::UP * actor.half.2,
+                forward,
+                actor.armour,
+                pose,
+            );
+        }
     }
     pub(crate) fn take_notice(&mut self) -> Option<Notice> {
         self.notices.pop_front()

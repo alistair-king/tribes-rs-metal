@@ -7,6 +7,28 @@ use crate::{
 
 pub(crate) const LIMIT: usize = 12;
 
+impl Profile {
+    // Express the contact in the standing player box. A contact at the
+    // centre has no incoming quadrant, so leave it unset for the script.
+    pub(crate) fn location(&self, delta: V, aim: V, box_height: f32) -> String {
+        let height = delta.2 / box_height;
+        let vertical = if height >= self.head {
+            "head"
+        } else if height >= self.torso {
+            "torso"
+        } else {
+            "legs"
+        };
+        let front = delta.0 * aim.0 + delta.1 * aim.1;
+        let right = delta.0 * aim.1 - delta.1 * aim.0;
+        if front.abs() + right.abs() < 0.0001 {
+            return vertical.into();
+        }
+        let depth = if front >= 0. { "front" } else { "back" };
+        let side = if right >= 0. { "right" } else { "left" };
+        format!("{vertical} {depth}_{side}")
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Profile {
     pub size: V,
@@ -151,6 +173,7 @@ struct Target {
     repair: Option<(V, Option<V>)>,
     death: Option<(f32, Option<usize>)>,
     local_hit: Option<f32>,
+    death_point: Option<V>,
     team: u8,
     center: V,
     half: V,
@@ -479,6 +502,33 @@ pub struct TargetFrame {
     pub repairs: [[f32; 8]; LIMIT],
 }
 
+impl TargetFrame {
+    // Presentation only. A dead player stays out of every live hit test.
+    pub(crate) fn fallen(&mut self, feet: V, forward: V, profile: usize, pose: crate::TargetPose) {
+        let i = self.count as usize;
+        if i >= LIMIT {
+            return;
+        }
+        self.instances[i] = [
+            feet.0,
+            feet.1,
+            feet.2,
+            0.,
+            0.,
+            0.,
+            0.,
+            profile as f32,
+            0.,
+            forward.1,
+            -forward.0,
+            0.,
+        ];
+        self.poses[i] = pose;
+        self.disarmed |= 1 << i;
+        self.count += 1;
+    }
+}
+
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
 pub(crate) enum AimTarget {
     #[default]
@@ -668,6 +718,7 @@ impl Range {
             pack: None,
             death: None,
             local_hit: None,
+            death_point: None,
             team,
             facing: [yaw.cos(), yaw.sin()],
             turn: None,
@@ -713,6 +764,7 @@ impl Range {
             t.power.reset();
             t.fraction = 1.;
             t.death = None;
+            t.death_point = None;
             t.local_hit = None;
             t.flash = 0.;
         }
@@ -1191,6 +1243,7 @@ impl Range {
             t.fraction = (t.fraction - amount / health).max(0.);
             if t.fraction == 0. {
                 t.death = Some((kind, hit.owner));
+                t.death_point = Some(hit.point);
             }
             t.flash = 1.;
             self.last = Some((i, amount));
@@ -1332,6 +1385,14 @@ impl Range {
             .filter(|_| t.pose.count > 0)
             .map_or(t.facing, |turn| [turn.hips.cos(), turn.hips.sin()]);
         (t.center, V(-s, c, 0.))
+    }
+    pub(crate) fn death_location(&self, damage: &Damage, i: usize) -> String {
+        let t = &self.targets[i];
+        let Some(point) = t.death_point else {
+            return String::new();
+        };
+        let (center, aim) = self.orientation(i);
+        damage.profiles[t.armour].location(point - center + UP * t.half.2, aim, 2. * t.half.2)
     }
     pub fn head_hit(&self, damage: &Damage, index: usize, point: V) -> bool {
         let t = &self.targets[index];

@@ -1800,9 +1800,14 @@ impl Simulation {
     }
 
     pub fn targets(&self) -> crate::TargetFrame {
-        self.combat
+        let mut frame = self
+            .combat
             .range
-            .render(self.combat.settings.jets.as_deref())
+            .render(self.combat.settings.jets.as_deref());
+        if let Some(mode) = &self.hunters {
+            mode.death_pose(&self.combat, &mut frame);
+        }
+        frame
     }
     pub fn take_close_inventory(&mut self) -> bool {
         std::mem::take(&mut self.combat.close_inventory)
@@ -3322,6 +3327,11 @@ mod tests {
             Some(crate::settings::Pack::Energy)
         );
         let p = drop_pos(&sim).unwrap();
+        let body = sim.targets();
+        assert_eq!(body.count, 1);
+        assert_ne!(body.poses[0].count, 0);
+        assert_eq!(body.instances[0][3], 0.);
+        assert_eq!(sim.combat.range.live_ids().count(), 0);
         let (cry, mix) = sim.ctf_voice([p.0, p.1, p.2], 0.).unwrap();
         assert!(cry.starts_with(b"RIFF") && mix[0] > 0.);
         let cry = cry.to_vec();
@@ -3329,6 +3339,7 @@ mod tests {
         touch(&mut sim, p);
         assert_eq!(counters(&sim), ("1".into(), "1".into()));
         assert!(drop_pos(&sim).is_none());
+        assert_ne!(sim.targets().poses[0].bones, body.poses[0].bones);
         let (clip, mix) = sim.ctf_voice([p.0, p.1, p.2], 0.).unwrap();
         assert!(clip.starts_with(b"RIFF") && mix[0] > 0.);
         assert!(clip != cry);
