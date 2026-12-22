@@ -3088,7 +3088,7 @@ mod tests {
     fn hunters_station_routes() {
         let (inv, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
-        for name in ["agentsoffortune", "fracas"] {
+        for name in ["agentsoffortune", "fracas", "talus"] {
             let (terrain, sky, mode) = inv.hunters(name).unwrap();
             let mut mesh = inv.interiors(&terrain.instances).unwrap();
             inv.append_shapes(&mut mesh, &terrain.fixtures).unwrap();
@@ -3097,7 +3097,9 @@ mod tests {
             sim.set_mission_water(&sky);
             sim.start_hunters(mode).unwrap();
             let mut jets = false;
-            for _ in 0..1000 {
+            let mut ticks = 0;
+            while ticks < 1000 {
+                ticks += 1;
                 sim.advance(0.032, Default::default());
                 assert!(!sim.combat.callback_error, "{name}");
                 jets |= sim.combat.range.jetting(0);
@@ -3108,7 +3110,29 @@ mod tests {
             assert!(sim.hunters.as_ref().unwrap().bought_at_station(), "{name}");
             if name == "agentsoffortune" {
                 assert!(jets);
+                let station = sim.combat.range.roster().next().unwrap().center;
+                let mut descended = false;
+                while ticks < 1875 {
+                    sim.advance(0.032, Default::default());
+                    ticks += 1;
+                    let delta = sim.combat.range.roster().next().unwrap().center - station;
+                    descended |= delta.2 < -20. && delta.0.hypot(delta.1) > 25.;
+                }
+                assert!(descended, "did not leave the inventory deck");
+                assert!(
+                    sim.combat.range.roster().next().unwrap().center.2 > station.2 + 30.,
+                    "stuck below the ridge"
+                );
+            } else if name == "talus" {
+                // After the scripted wait, cross both lips of the lower corridor.
+                while ticks < 1875 {
+                    sim.advance(0.032, Default::default());
+                    ticks += 1;
+                }
+                let end = sim.combat.range.roster().next().unwrap().center;
+                assert!(end.0 < 210. && end.1 < -105., "stopped at {end:?}");
             }
+            assert!(!sim.combat.callback_error, "{name}");
         }
     }
     #[test]

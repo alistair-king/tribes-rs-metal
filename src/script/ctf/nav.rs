@@ -117,26 +117,32 @@ impl Graph {
             bridges,
         })
     }
-    // Candidate terrain-to-interior transitions for a jet-assisted climb.
-    pub(in crate::script) fn climb(
+    // Rank the mapped transitions between terrain and interior floors.
+    pub(in crate::script) fn jet_crossing(
         &self,
         feet: V,
         goal: V,
+        exiting: bool,
         mut can_fly: impl FnMut(V, V) -> bool,
     ) -> Option<(V, V)> {
         let mut options = self
             .bridges
             .iter()
             .filter_map(|bridge| {
-                let start = bridge.outside;
-                let end = self.nodes[bridge.node].center;
+                let inside = self.nodes[bridge.node].center;
+                let (start, end) = if exiting {
+                    (inside, bridge.outside)
+                } else {
+                    (bridge.outside, inside)
+                };
                 let walk = (feet - start).length();
                 let remaining = (goal - end).length();
-                if walk > 60.
-                    || remaining > 50.
-                    || end.2 < goal.2 - 6.
-                    || (feet.2 - start.2).abs() > 8.
-                {
+                let height = (feet.2 - start.2).abs();
+                if exiting {
+                    if walk > 40. || height > 6. || end.2 > start.2 - 4. {
+                        return None;
+                    }
+                } else if walk > 60. || remaining > 50. || end.2 < goal.2 - 6. || height > 8. {
                     return None;
                 }
                 Some((walk + (end - start).length() + remaining, start, end))
@@ -144,7 +150,7 @@ impl Graph {
             .collect::<Vec<_>>();
         options.sort_by_key(|item| item.0.to_bits());
         options.into_iter().take(64).find_map(|(_, start, end)| {
-            (can_fly(start, end) && self.indoor_path(end, goal, true).is_some())
+            (can_fly(start, end) && (exiting || self.indoor_path(end, goal, true).is_some()))
                 .then_some((start, end))
         })
     }

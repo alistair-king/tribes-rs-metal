@@ -13,13 +13,24 @@ pub(super) struct Flight {
     pub burn: f32,
     pub energy: f32,
 }
+#[derive(PartialEq)]
+enum Arrival {
+    PassThrough,
+    Landing,
+    ShortHop,
+}
 pub(super) fn plan(world: &World, profile: &Profile, center: V, goal: V) -> Option<Flight> {
-    arc(world, profile, center, goal, false)
+    arc(world, profile, center, goal, Arrival::PassThrough)
 }
 pub(super) fn landing(world: &World, profile: &Profile, center: V, goal: V) -> Option<Flight> {
-    arc(world, profile, center, goal, true)
+    arc(world, profile, center, goal, Arrival::Landing)
 }
-fn arc(world: &World, profile: &Profile, center: V, goal: V, descending: bool) -> Option<Flight> {
+// Bound simulation cost when probing several points along a blocked link.
+// Try only the first unobstructed descending arc at each point.
+pub(super) fn short_hop(world: &World, profile: &Profile, center: V, goal: V) -> Option<Flight> {
+    arc(world, profile, center, goal, Arrival::ShortHop)
+}
+fn arc(world: &World, profile: &Profile, center: V, goal: V, arrival: Arrival) -> Option<Flight> {
     let a = profile.movement?;
     let g = profile.gravity;
     let d = goal - center;
@@ -47,7 +58,7 @@ fn arc(world: &World, profile: &Profile, center: V, goal: V, descending: bool) -
         let h = d.2 - a.jump * time + 0.5 * g * time * time;
         let burn = time - (time * time - 2. * h / a.jet).sqrt();
         if (0. ..=max_burn).contains(&burn)
-            && (!descending || a.jump + a.jet * burn - g * time <= 0.)
+            && (arrival == Arrival::PassThrough || a.jump + a.jet * burn - g * time <= 0.)
         {
             let horizontal = span * (1. / time);
             let pos = |t: f32| {
@@ -71,7 +82,7 @@ fn arc(world: &World, profile: &Profile, center: V, goal: V, descending: bool) -
                     burn,
                     energy: burn * a.drain / ENERGY_INTERVAL + a.min_jet,
                 };
-                if !descending
+                if arrival == Arrival::PassThrough
                     || crate::targets::Range::landing(
                         world,
                         *profile,
@@ -84,6 +95,9 @@ fn arc(world: &World, profile: &Profile, center: V, goal: V, descending: bool) -
                     .is_some_and(|p| (p - goal).length() < 1.5)
                 {
                     return Some(jump);
+                }
+                if arrival == Arrival::ShortHop {
+                    return None;
                 }
                 time += DT * 12.;
             }

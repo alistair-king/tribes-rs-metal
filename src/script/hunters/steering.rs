@@ -9,7 +9,7 @@ pub(super) struct Steering {
     route: Route,
     waypoint: Option<V>,
     via: Option<V>,
-    climb: Option<(V, V, V)>,
+    crossing: Option<(V, V, V)>,
     anchor: V,
     since: f32,
 }
@@ -24,7 +24,9 @@ impl Steering {
         if self.via.is_some_and(|p| (p - feet).length() < 0.4) {
             self.via = None;
         }
-        if (feet - self.anchor).length() > 0.5 || (point - feet).length() <= tolerance {
+        if (point - self.anchor).length() - (point - feet).length() > 0.5
+            || (point - feet).length() <= tolerance
+        {
             self.anchor = feet;
             self.since = now;
         }
@@ -44,18 +46,23 @@ impl Steering {
         destination: Option<V>,
     ) -> Option<(V, f32)> {
         if let (Some(p), Some(graph)) = (destination, &state.graph) {
-            let goal = (p, state.tolerance);
+            let goal = match self.crossing {
+                Some((target, start, end)) if target == p && end.2 < start.2 => (start, 0.2),
+                _ => (p, state.tolerance),
+            };
             let up = crate::collision::UP * actor.half.2;
             let feet = actor.center - up;
             let profile = &c.settings.damage.profiles[actor.armour];
             let mut next = self
                 .route
                 .steer(graph, actor, goal, world, &c.settings.damage);
-            if let Some((target, start, end)) = self.climb {
+            if let Some((target, start, end)) = self.crossing {
                 if target != p || (feet - end).length() < 2. {
                     *self = Default::default();
                 } else if (feet - start).length() > 1. {
-                    next = (start, 0.2);
+                    if end.2 >= start.2 {
+                        next = (start, 0.2);
+                    }
                 } else if let Some(jump) = flight::landing(world, profile, actor.center, end + up) {
                     if c.range.start_jump(0, jump.velocity, jump.burn, jump.energy) {
                         *self = Default::default();
@@ -64,17 +71,45 @@ impl Steering {
                         return None;
                     }
                 } else {
-                    self.climb = None;
+                    self.crossing = None;
                 }
             }
-            if self.stalled(state.now, feet, next) && c.range.at_rest(0) {
+            if c.range.at_rest(0) && self.stalled(state.now, feet, next) {
+                // A long link can have several lips. Try a shorter landing
+                // along it when a single flight cannot reach the next node.
+                let delta = next.0 - feet;
+                let level_link = delta.length() > 4. && delta.2.abs() < 2.;
+                let fractions: &[f32] = if level_link {
+                    &[1., 0.75, 0.5, 0.25]
+                } else {
+                    &[1.]
+                };
+                if let Some(jump) = fractions.iter().find_map(|&fraction| {
+                    let preview = if level_link {
+                        flight::short_hop
+                    } else {
+                        flight::landing
+                    };
+                    preview(
+                        world,
+                        profile,
+                        actor.center,
+                        actor.center + delta * fraction,
+                    )
+                }) {
+                    if c.range.start_jump(0, jump.velocity, jump.burn, jump.energy) {
+                        return Some(next);
+                    }
+                    return None;
+                }
                 self.route = Route::default();
                 next = self
                     .route
                     .steer(graph, actor, goal, world, &c.settings.damage);
-                if p.2 - feet.2 > 6. {
-                    self.climb = graph
-                        .climb(feet, p, |start, end| {
+                let exiting = next.0 .2 < feet.2 - 6.;
+                if exiting || p.2 - feet.2 > 6. {
+                    self.crossing = graph
+                        .jet_crossing(feet, p, exiting, |start, end| {
                             flight::landing(world, profile, start + up, end + up).is_some()
                         })
                         .map(|(start, end)| (p, start, end));

@@ -2680,3 +2680,11 @@ A one-minute trace showed that Agents of Fortune reached the horizontal coordina
 A first pass reached deck height and fell off. The regression now requires the script to complete a purchase during ordinary simulation from spawn on both missions. The Agents of Fortune check also requires jet use. Both passed in the installed fixture. The 1,800-step headless release probe observed worst steps of 3.47 ms on Agents of Fortune, 3.23 ms on Fracas and 4.76 ms on Talus. Patrol on Talus and departure from the raised station on Agents of Fortune still need separate checks.
 
 Formatting, strict Clippy, native syntax, 242 portable tests, 154 installer tests, release build and diff checks passed.
+
+### Hunters departure and patrol recovery
+
+A bot on the Agents of Fortune deck kept approaching a wall above a terrain waypoint. Use the graph in the reverse direction to walk through the interior to a launch point and validate the descent. Track progress towards the waypoint so bouncing in place can trigger recovery. A checked hop can also clear a steep face or part of a corridor. These are offline steering heuristics. The active script task still controls the destination.
+
+The installer regression now checks departure, ridge progress and the Talus corridor. In one-minute stationary-player probes all twelve maps ran. Talus also has a 20.9 s stationary period while AIHuntersTask has no movement destination. Repeated arc previews on one corridor step took 28 ms. Checking only the first unobstructed arc per candidate on long level links reduced the worst observed step to 7.31 ms over 1,800 moves. The same limit on climbs failed the ridge test and was removed there. Worst steps on Agents of Fortune and Fracas were 3.67 ms and 6.74 ms.
+
+Formatting, strict Clippy, native syntax, portable and installer suites, release build and diff checks passed during development. Rechecked the three-map installer regression, portable tests, Clippy, formatting and release build after limiting the previews. Next work is debrief interaction.
