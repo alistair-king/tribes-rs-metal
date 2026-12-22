@@ -2,13 +2,99 @@
 //! The full ghost/event stream is not decoded. Require both a recognisable
 //! movement payload and a spatially consistent sample in a different packet.
 use super::super::{Move, Reader};
+use crate::combat::Weapon;
 use std::f32::consts::{PI, TAU};
+
+// Candidate slot-zero ShapeBase image indices in the supplied base protocol-51
+// demo. These are wire IDs, not weapon stats. Do not use them to index game
+// arrays directly. Unknown images leave the last known equipment unchanged.
+fn image(id: u32) -> Option<Weapon> {
+    Some(match id {
+        250 => Weapon::Blaster,
+        281 => Weapon::Plasma,
+        321 => Weapon::Chain,
+        350 => Weapon::Disc,
+        393 => Weapon::Grenade,
+        411 => Weapon::Rifle,
+        466 => Weapon::Mortar,
+        505 => Weapon::Missile,
+        526 => Weapon::Lance,
+        _ => return None,
+    })
+}
+
+fn mounted(bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Weapon> {
+    let mut b = Reader { bytes, pos };
+    // No deletion or GameBase change, ShapeBase present, only image
+    // group present, slot 0 changed and nonempty. 5ef5ba reads 11 bits.
+    if b.get(10)? != 0x388 {
+        return None;
+    }
+    let weapon = image(b.get(11)?)?;
+    b.pos += 9; // skin flag, image flags and fire count
+    if let Some(ghost) = control {
+        // Control object stops before the remote movement payload.
+        if ghost == 0 || b.get(14)? != 0x3000 {
+            return None;
+        }
+        if !(6..=10).any(|w| {
+            pos > w
+                && (Reader {
+                    bytes,
+                    pos: pos - w - 1,
+                })
+                .get(w + 1)
+                    == Some(1 + 2 * u32::from(ghost))
+        }) {
+            return None;
+        }
+    } else if b.get(18)? != 0x6000 {
+        return None;
+    }
+    Some(weapon)
+}
+
+fn death(bytes: &[u8], point: usize) -> Option<u8> {
+    // Common unmounted death update. Require full six-bit damage, Disabled,
+    // damage direction, cleared images and a non-looping action thread.
+    let mut b = Reader {
+        bytes,
+        pos: point.checked_sub(102)?,
+    };
+    if b.get(5)? != 0b11000 || b.get(6)? != 63 || b.get(2)? != 1 {
+        return None;
+    }
+    // Unblown, centred damage vector and cleared primary image.
+    if b.get(18)? != 0x3fdfe || b.get(11)? != 0xc {
+        return None;
+    }
+    b.pos += 20;
+    if b.get(11)? != 0x423 {
+        return None;
+    }
+    let action = b.get(8)? as u8;
+    if b.get(19)? != 0xc154 || !(15..=29).contains(&action) {
+        return None;
+    }
+    Some(action)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Actor {
+    pub motion: [f32; 6],
+    pub slot: u32,
+    pub death: crate::TargetPose,
+    pub launcher: crate::shape::launcher::Pose,
+}
 
 #[derive(Clone, Copy)]
 struct Sample {
     point: [f32; 3],
     yaw: f32,
     trigger: bool,
+    weapon: Option<Weapon>,
+    death: Option<(usize, u8)>,
 }
 
 fn read_update(mut b: Reader, reference: [f32; 3]) -> Option<Sample> {
@@ -50,6 +136,8 @@ fn read_update(mut b: Reader, reference: [f32; 3]) -> Option<Sample> {
         point,
         yaw,
         trigger: input.triggers[0],
+        weapon: None,
+        death: None,
     })
 }
 
@@ -76,7 +164,11 @@ struct Segment {
     flash: Option<usize>,
 }
 #[derive(Default)]
-pub(super) struct Players {
+pub(crate) struct Players {
+    pub(super) control: Option<u16>,
+    pub(super) mounts: Vec<(usize, Weapon)>,
+    pub(crate) launchers: [crate::shape::launcher::Pose; 12],
+    pub(crate) rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
     active: Vec<Track>,
     segments: Vec<Segment>,
 }
@@ -90,16 +182,40 @@ impl Players {
             let word = u32::from_le_bytes([window[0], window[1], window[2], 0]);
             for shift in 0..8 {
                 let pos = i * 8 + shift;
-                if pos < offset || (word >> shift) & 0x7ff != 0xc0 {
+                if pos < offset {
                     continue;
                 }
-                if let Some(sample) = read_update(
+                let pattern = (word >> shift) & 0x7ff;
+                if pattern & 1023 == 0x388 && self.control.is_some() {
+                    if let Some(w) = mounted(bytes, pos, self.control) {
+                        if self.mounts.last().is_none_or(|&(_, last)| last != w) {
+                            self.mounts.push((tick, w));
+                        }
+                    }
+                }
+                if !matches!(pattern, 0xc0 | 0xc1) {
+                    continue;
+                }
+                let point = pos + 13;
+                let action = if pattern == 0xc1 {
+                    death(bytes, point)
+                } else {
+                    None
+                };
+                if pattern == 0xc1 && action.is_none() {
+                    continue;
+                }
+                if let Some(mut sample) = read_update(
                     Reader {
                         bytes,
                         pos: pos + 11,
                     },
                     reference,
                 ) {
+                    sample.weapon = point
+                        .checked_sub(50)
+                        .and_then(|start| mounted(bytes, start, None));
+                    sample.death = action.map(|code| (tick, code));
                     if squared(reference, sample.point) > 0.25
                         && !samples
                             .iter()
@@ -121,7 +237,7 @@ impl Players {
 
     fn link(&mut self, tick: usize, samples: Vec<Sample>) {
         self.active.retain(|t| t.tick + GAP >= tick);
-        for sample in samples {
+        for mut sample in samples {
             let nearest = self
                 .active
                 .iter_mut()
@@ -149,6 +265,12 @@ impl Players {
                 if sample.trigger && !t.last.trigger {
                     t.flash = Some(tick)
                 }
+                // A new mount is evidence of a living player even if a ghost
+                // was reused or the nearest neighbour changed at a crossing.
+                if sample.weapon.is_none() {
+                    sample.weapon = t.last.weapon;
+                    sample.death = t.last.death.or(sample.death);
+                }
                 t.travel += distance;
                 t.tick = tick;
                 t.last = sample;
@@ -167,10 +289,16 @@ impl Players {
             }
         }
     }
+    pub fn deaths(&self) -> usize {
+        self.segments
+            .iter()
+            .filter(|s| s.from.death.is_some_and(|(tick, _)| tick == s.start))
+            .count()
+    }
     pub fn count(&self) -> usize {
         self.segments.len()
     }
-    pub fn sample(&self, time: f32, frame: [f32; 7], out: &mut [[f32; 6]; 12]) -> usize {
+    pub fn sample(&self, time: f32, frame: [f32; 7], out: &mut [Actor; 12]) -> usize {
         let [x, y, z, yaw, pitch, _, _] = frame;
         let eye = [x, y, z];
         let (sin, cos) = yaw.sin_cos();
@@ -205,14 +333,39 @@ impl Players {
             } else {
                 s.travel + s.distance * t
             };
-            out[i] = [
-                point[0],
-                point[1],
-                point[2],
-                yaw,
-                travel,
-                flash(time, s.flash),
-            ];
+            let weapon = s.from.weapon.unwrap_or_default();
+            let death = s
+                .from
+                .death
+                .and_then(|(start, action)| {
+                    // Action table offsets vary with the model. Approximate with
+                    // the central observed range until player datablocks are known.
+                    let label = format!("death{}", action.saturating_sub(16).clamp(1, 11));
+                    self.rigs.as_ref()?[0].death_pose(
+                        &label,
+                        (time - start as f32) * super::MOVE_MS as f32 / 1000.,
+                    )
+                })
+                .unwrap_or_default();
+            out[i] = Actor {
+                slot: weapon.model_slot() as u32,
+                launcher: self.launchers[weapon.model_slot()],
+                death,
+                motion: [
+                    point[0],
+                    point[1],
+                    point[2],
+                    yaw,
+                    travel,
+                    if s.from.death.is_none() {
+                        s.flash.map_or(0., |e| {
+                            weapon.muzzle_flash((time - e as f32) * super::MOVE_MS as f32 / 1000.)
+                        })
+                    } else {
+                        0.
+                    },
+                ],
+            };
             n = (n + 1).min(out.len());
         }
         n
@@ -263,10 +416,80 @@ mod tests {
     }
 
     #[test]
+    fn slot_zero_mount_is_scoped_to_the_control_ghost() {
+        let mut bytes = [0u8; 12];
+        let mut w = Writer {
+            bytes: &mut bytes,
+            pos: 5,
+        };
+        w.put(1, 1);
+        w.put(23, 7);
+        let start = w.pos;
+        w.put(0x388, 10);
+        w.put(411, 11);
+        w.put(0, 9);
+        w.put(0x3000, 14);
+        assert_eq!(mounted(&bytes, start, Some(23)), Some(Weapon::Rifle));
+        assert_eq!(mounted(&bytes, start, Some(24)), None);
+        assert_eq!(mounted(&bytes, start, None), None);
+        assert_eq!(mounted(&bytes[..6], start, Some(23)), None);
+        let mut p = Players {
+            control: Some(23),
+            ..Default::default()
+        };
+        p.observe(&bytes, 0, 5, [0.; 3]);
+        p.observe(&bytes, 0, 6, [0.; 3]);
+        assert_eq!(p.mounts, [(5, Weapon::Rifle)]);
+        assert_eq!(image(2047), None);
+    }
+
+    #[test]
+    fn remote_image_and_disabled_action_require_separate_fields() {
+        let mut bytes = [0u8; 40];
+        let mut b = Writer {
+            bytes: &mut bytes,
+            pos: 3,
+        };
+        b.put(0x388, 10);
+        b.put(321, 11);
+        b.put(0, 9);
+        b.put(0x6000, 18);
+        assert_eq!(mounted(&bytes, 3, None), Some(Weapon::Chain));
+        assert_eq!(mounted(&bytes, 3, Some(23)), None);
+        let mut b = Writer {
+            bytes: &mut bytes,
+            pos: 0,
+        };
+        // Observed full damage and disabled state followed by action 23.
+        b.put(0x7fbfcff8, 31);
+        b.put(12, 11);
+        b.put(0, 20);
+        b.put(0x423, 11);
+        b.put(23, 8);
+        b.put(0xc154, 19);
+        let mut m = Reader {
+            bytes: &remote(1000, 0, false),
+            pos: 16,
+        };
+        for _ in 0..180 {
+            b.put(m.get(1).unwrap(), 1);
+        }
+        let mut p = Players::default();
+        p.observe(&remote(1000, 0, false), 0, 1, [0.; 3]);
+        p.observe(&bytes, 0, 2, [0.; 3]);
+        p.observe(&remote(1000, 0, false), 0, 3, [0.; 3]);
+        assert_eq!(p.deaths(), 1);
+        assert_eq!(p.segments.last().unwrap().from.death, Some((2, 23)));
+        bytes[1] ^= 8;
+        assert_eq!(death(&bytes, 102), None);
+        assert_eq!(death(&bytes[..5], 102), None);
+    }
+
+    #[test]
     fn unaligned_relative_updates_require_continuity_and_rewind() {
         let mut players = Players::default();
         let origin = [-30., 50., 100.];
-        let mut out = [[0.; 6]; 12];
+        let mut out = [Actor::default(); 12];
         let sample = remote(1000, 126, false);
         players.observe(&sample, 5, 1, origin);
         assert_eq!(players.count(), 0);
@@ -274,11 +497,11 @@ mod tests {
         players.observe(&remote(1400, 2, true), 5, 5, origin);
         assert_eq!(players.count(), 2);
         assert_eq!(players.sample(3., [0.; 7], &mut out), 1);
-        assert_eq!(out[0][5], 1.);
+        assert_eq!(out[0].motion[5], 1.);
         assert_eq!(players.sample(2., [0.; 7], &mut out), 1);
-        assert_eq!(out[0][..3], [-19., 49., 100.25]);
-        assert!(out[0][3].cos() > 0.999);
-        assert_eq!(out[0][5], 0.);
+        assert_eq!(out[0].motion[..3], [-19., 49., 100.25]);
+        assert!(out[0].motion[3].cos() > 0.999);
+        assert_eq!(out[0].motion[5], 0.);
         assert_eq!(players.sample(6., [0.; 7], &mut out), 0);
     }
 

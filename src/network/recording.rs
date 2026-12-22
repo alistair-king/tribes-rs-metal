@@ -2,6 +2,7 @@
 mod players;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
 use crate::{archive::inflate, invalid};
+pub use players::Actor;
 use std::{
     f32::consts::TAU,
     io::{self, Read},
@@ -12,7 +13,7 @@ const LIMIT: usize = 128 << 20;
 const MAX_TICKS: usize = 1_000_000;
 
 pub struct Recording {
-    players: players::Players,
+    pub(crate) players: players::Players,
     fire: Vec<usize>,
     pub(crate) held: Vec<bool>,
     pub(crate) weapon: crate::combat::replay::Track,
@@ -24,6 +25,7 @@ pub struct Recording {
 }
 
 struct Key {
+    ghost: Option<u16>,
     offset: usize,
     tick: usize,
     point: [f32; 3],
@@ -68,6 +70,11 @@ fn packet(bytes: &[u8]) -> Option<(u32, Key)> {
     point.iter().all(|v| v.abs() < 32768.).then_some((
         cursor,
         Key {
+            ghost: if let ControlUpdate::Correction(id) = view.control {
+                Some(id)
+            } else {
+                None
+            },
             offset: if angles.is_none() {
                 end
             } else if observer {
@@ -144,6 +151,9 @@ impl Recording {
                         || keys.last().is_some_and(|last| last.tick > key.tick)
                     {
                         continue;
+                    }
+                    if let Some(id) = key.ghost {
+                        players.control = Some(id)
                     }
                     players.observe(block, key.offset, key.tick, key.point);
                     if let Some(last) = keys.last_mut().filter(|last| last.tick == key.tick) {
@@ -234,6 +244,12 @@ impl Recording {
             frames,
         })
     }
+    pub fn deaths(&self) -> usize {
+        self.players.deaths()
+    }
+    pub fn weapon_changes(&self) -> &[(usize, crate::combat::Weapon)] {
+        &self.players.mounts
+    }
     pub fn player_segments(&self) -> usize {
         self.players.count()
     }
@@ -241,7 +257,7 @@ impl Recording {
         self.fire.len()
     }
     /// Remote XYZ, heading, animation travel and trigger pulse. Stateless for seeks.
-    pub fn actors(&self, tick: f32, out: &mut [[f32; 6]; 12]) -> (usize, f32) {
+    pub fn actors(&self, tick: f32, out: &mut [Actor; 12]) -> (usize, f32) {
         let time = tick.clamp(0., (self.frames.len() - 1) as f32);
         let frame = self.frames[time as usize];
         let i = self.fire.partition_point(|&t| t <= time as usize);
@@ -346,7 +362,7 @@ mod tests {
         let r = Recording::decode(&demo(&raw)).unwrap();
         assert_eq!(r.duration_ms(), 128);
         assert_eq!(r.fire_presses(), 1);
-        let mut out = [[0.; 6]; 12];
+        let mut out = [Actor::default(); 12];
         assert_eq!(r.actors(4., &mut out).1, 0.);
         assert_eq!(r.actors(0., &mut out).1, 1.);
         assert!((0.4..0.6).contains(&r.actors(1.5, &mut out).1));

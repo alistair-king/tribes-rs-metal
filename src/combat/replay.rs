@@ -1,5 +1,5 @@
-//! Provisional first-person presentation when the demo does not yet supply
-//! mounted image IDs. Keep this isolated from the recorded camera and actors.
+//! Reconstruct local effects from recorded mounts and trigger input.
+//! Keep this isolated from the recorded camera and actors.
 use super::{Combat, Effect, Weapon, World, FIRE, V};
 use crate::{
     network::MOVE_MS,
@@ -14,9 +14,13 @@ pub struct WeaponFrame {
     pub flash: f32,
     pub sound: u32,
     pub next_shot: u32,
+    pub slot: u32,
+    pub tracers: [[f32; 8]; 33],
 }
 
 struct Key {
+    weapon: Weapon,
+    tracers: Vec<(usize, Effect)>,
     pose: Pose,
     effects: Vec<(usize, Effect)>,
     cooldown: f32,
@@ -34,11 +38,13 @@ impl Track {
     pub(crate) fn build(
         camera: &[[f32; 7]],
         held: &[bool],
+        mounts: &[(usize, Weapon)],
         source: &Combat,
         world: &World,
         animation: &Tracks,
         height: f32,
     ) -> Self {
+        let mut changes = mounts.iter().copied().peekable();
         let mut keys = Vec::with_capacity(camera.len());
         let mut preview = Combat::new(source.water, source.settings.clone());
         preview.clear_targets();
@@ -57,6 +63,21 @@ impl Track {
                 }
                 previous = None;
             }
+            while let Some(&(_, weapon)) = changes.peek().filter(|(at, _)| *at <= tick) {
+                changes.next();
+                if body != 0. && preview.status.weapon != weapon {
+                    // The rifle callback requires an energy pack. Until the pack
+                    // slot is decoded, assume it for recorded rifle users only.
+                    if weapon == Weapon::Rifle && !preview.recharge.mounted() {
+                        preview.change_recharge(true);
+                    }
+                    preview.mount_weapon(weapon);
+                    // A mount packet reports the equipped image. The preceding
+                    // activation interval is not recoverable from this update.
+                    preview.image = preview.settings.graphs[weapon as usize].start(true);
+                    shot = None;
+                }
+            }
             if body != 0. {
                 let aim = V(
                     yaw.sin() * pitch.cos(),
@@ -72,18 +93,32 @@ impl Track {
                 // Inventory and damage aren't known. Don't let an invented empty
                 // magazine or self-hit suppress later recorded inputs.
                 preview.status.health = preview.settings.tuning.armour.health;
-                preview.ammo[Weapon::Disc as usize] =
-                    preview.settings.tuning.guns[Weapon::Disc as usize].ammo;
+                let index = preview.status.weapon as usize;
+                preview.ammo[index] = preview.settings.tuning.guns[index].ammo;
+                preview.energy = preview.settings.tuning.armour.capacity;
                 preview.input(held.get(tick).copied().unwrap_or(false));
                 preview.tick(STEP, world, eye, &mut velocity, aim);
                 if preview.status.events & FIRE != 0 {
                     shot = Some(tick);
-                    sound = preview.state_sound();
+                    sound = if preview.beam.sound != 0 {
+                        preview.beam.sound
+                    } else {
+                        preview.state_sound()
+                    };
                 }
             }
             let status = &preview.status;
             let pose = preview.launcher_poses(animation, false)[0];
             keys.push(Key {
+                weapon: status.weapon,
+                tracers: preview
+                    .tracers
+                    .iter()
+                    .map(|t| t.0)
+                    .chain([preview.beam.segment])
+                    .enumerate()
+                    .filter(|(_, v)| v[3] > 0.)
+                    .collect(),
                 pose,
                 cooldown: status.cooldown,
                 shot,
@@ -132,14 +167,24 @@ impl Track {
         }
         let flash = key
             .shot
-            .map_or(0., |s| Weapon::Disc.muzzle_flash((time - s as f32) * STEP));
+            .map_or(0., |s| key.weapon.muzzle_flash((time - s as f32) * STEP));
+        let mut tracers = [[0.; 8]; 33];
+        for &(slot, segment) in &key.tracers {
+            tracers[slot] = segment;
+        }
         Some(WeaponFrame {
+            tracers,
+            slot: key.weapon.model_slot() as u32,
             pose: key.pose,
             effects,
             cooldown: (key.cooldown - frac * STEP).max(0.),
             flash,
             next_shot: key.next_shot,
-            sound: if flash > 0. { key.sound } else { 0 },
+            sound: if key.shot.is_some_and(|s| i.saturating_sub(s) < 3) {
+                key.sound
+            } else {
+                0
+            },
         })
     }
 }
@@ -151,6 +196,8 @@ mod tests {
     #[test]
     fn interpolate_flight_without_blending_through_an_impact() {
         let key = |x, life| Key {
+            weapon: Weapon::Disc,
+            tracers: Vec::new(),
             pose: crate::shape::launcher::REST,
             effects: vec![
                 (0, [x, 0., 0., life, 0., 0., 0., 0.]),
@@ -181,7 +228,15 @@ mod tests {
         frames[90][6] = 0.;
         let mut held = [true; 100];
         held[..4].fill(false);
-        let track = Track::build(&frames, &held, &source, &World::empty(), &animation, 1.);
+        let track = Track::build(
+            &frames,
+            &held,
+            &[],
+            &source,
+            &World::empty(),
+            &animation,
+            1.,
+        );
         assert_eq!(track.sample(0.).unwrap().next_shot, 4);
         let shot = track.sample(4.).unwrap();
         assert!(shot.cooldown > 0. && shot.flash > 0. && shot.sound != 0);
@@ -195,5 +250,32 @@ mod tests {
         assert!(observer.effects.iter().all(|fx| fx[3] == 0.));
         assert_eq!(track.sample(4.).unwrap().effects, shot.effects);
         assert!(source.status.effects.iter().all(|fx| fx[3] == 0.));
+
+        let changes = [(3, Weapon::Rifle), (25, Weapon::Lance), (50, Weapon::Chain)];
+        let track = Track::build(
+            &frames,
+            &held,
+            &changes,
+            &source,
+            &World::empty(),
+            &animation,
+            1.,
+        );
+        let rifle = track.sample(4.).unwrap();
+        assert_eq!(rifle.slot, Weapon::Rifle.model_slot() as u32);
+        assert!(rifle.tracers[32][3] > 0.);
+        assert!(rifle.sound > 0);
+        assert_eq!(
+            track.sample(25.).unwrap().slot,
+            Weapon::Lance.model_slot() as u32
+        );
+        assert_eq!(
+            track.sample(50.).unwrap().slot,
+            Weapon::Chain.model_slot() as u32
+        );
+        assert_eq!(
+            track.sample(2.).unwrap().slot,
+            Weapon::Disc.model_slot() as u32
+        );
     }
 }

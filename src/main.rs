@@ -862,10 +862,9 @@ struct Buildings {
     actors: unsafe extern "C" fn(
         *const c_void,
         f32,
-        &mut [[f32; 6]; 12],
+        &mut [tribes::network::recording::Actor; 12],
         &mut tribes::combat::replay::WeaponFrame,
     ) -> u32,
-    idle_launcher: [[f32; 8]; 3],
     start_ctf: u32,
     font: *const tribes::settings::CounterFont,
     atlas: *const u8,
@@ -1030,7 +1029,7 @@ fn hunters_host_flags() {
 unsafe extern "C" fn replay_actors(
     data: *const c_void,
     tick: f32,
-    out: &mut [[f32; 6]; 12],
+    out: &mut [tribes::network::recording::Actor; 12],
     weapon: &mut tribes::combat::replay::WeaponFrame,
 ) -> u32 {
     // The viewer calls synchronously while the borrowed recording is alive.
@@ -1055,6 +1054,13 @@ fn main() -> io::Result<()> {
             let rec=tribes::network::recording::Recording::read(Path::new(path))?;
             println!("Camera replay · {:.3}s · {} moves · {} packets · {} position keys · {} corrections",rec.duration_ms() as f64/1000.,rec.frames().len()-1,rec.packets,rec.positions,rec.corrections);
             println!("{} remote movement segments · {} local trigger presses",rec.player_segments(),rec.fire_presses());
+            let names=Weapon::ALL.into_iter().filter(|w|rec.weapon_changes().iter().any(|(_,v)|v==w)).map(|w|match w{
+                Weapon::Disc=>"Spinfusor",Weapon::Chain=>"Chaingun",Weapon::Grenade=>"Grenade Launcher",
+                Weapon::Blaster=>"Blaster", Weapon::Rifle=>"Sniper Rifle",Weapon::Lance=>"Shocklance",
+                Weapon::Mortar=>"Mortar",Weapon::Plasma=>"Plasma Rifle",Weapon::Missile=>"Missile Launcher",
+                Weapon::Elf=>"ELF Gun", Weapon::Targeter=>"Targeting Laser",
+            }).collect::<Vec<_>>();
+            println!("{} remote death sequences · {} local mount changes · {}",rec.deaths(),rec.weapon_changes().len(),names.join(", "));
             if cmd=="inspect-rec"{return Ok(())}
             recording=Some(rec);
             (Some(rest.first().map_or("",String::as_str)),None)
@@ -1290,7 +1296,6 @@ fn main() -> io::Result<()> {
         simulation.set_sensor_animation(&packs);
         simulation.set_target_armour(&armour);
         simulation.set_launcher_animation(&arsenal);
-        let idle_launcher = simulation.launcher_poses(&Default::default())[0];
         let weapon = arsenal.mesh;
         let mut weapon_starts = [0; 13];
         weapon_starts[..5].copy_from_slice(&arsenal.starts);
@@ -1305,7 +1310,7 @@ fn main() -> io::Result<()> {
         simulation.set_mission_water(&sky);
         if let Some(rec) = &mut recording {
             simulation.prepare_replay_weapon(rec, armour[0].eye_height());
-            println!("Spinfusor reconstruction · N next shot");
+            println!("Weapon replay · N next shot");
         }
         let start_ctf = ctf.is_some();
         let mut session = String::new();
@@ -1440,7 +1445,6 @@ fn main() -> io::Result<()> {
                 .as_ref()
                 .map_or(std::ptr::null(), |r| std::ptr::from_ref(r).cast()),
             actors: replay_actors,
-            idle_launcher,
             start_ctf: if let Some(e) = endpoint {
                 2 + u32::from(e.join)
             } else {
@@ -1491,7 +1495,7 @@ fn main() -> io::Result<()> {
         };
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
         let title = CString::new(if recording.is_some(){
-            format!("Tribes  •  {map}  •  Spinfusor reconstruction")
+            format!("Tribes  •  {map}  •  Weapon replay")
         }else if endpoint.is_some(){
             format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · Esc exit")
         }else if hunters{

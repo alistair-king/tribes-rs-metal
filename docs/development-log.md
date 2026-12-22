@@ -2980,3 +2980,17 @@ N starts playback just before the next reconstructed shot. Verified the key in a
 Added a portable interpolation test and an installer test for held fire, script-backed launch, reload, seeking, observer reset and simulation isolation.
 
 Passed formatting, strict all-target Clippy, native syntax, 257 portable tests, 171 separate installer tests, debug and release builds and whitespace checks.
+
+## 2026-12-22 — Recorded weapon changes and death animations
+
+Added decoding for the common slot-zero ShapeBase image update. Base client 5ef523–5ef878 reads the slot presence, image and flags. 5ef5ba calls 436d10 for an 11-bit datablock index. The control path ends before the remote movement fields. Require a matching control ghost from a preceding correction for local changes. For other players, associate a mount with its following position and carry it forward on the matched track. Unrecognised or missing changes can leave the previous model in place. The default until a recognised mount remains a Spinfusor.
+
+Candidate IDs in this v4/protocol 51 demo follow the supplied weapons.cs execution order. The first six weapon image declarations are spaced at offsets 16, 47, 87, 116, 159 and 177 among weapon datablocks. The corresponding IDs are 250, 281, 321, 350, 393 and 411. Later candidates include 466, 505 and 526. This is a provisional wire mapping for this content set. Check the initial snapshot before generalising to mods or other versions.
+
+The local track shows 414 changes among Blaster, Chaingun, Spinfusor, Grenade Launcher, Sniper Rifle and Shocklance. These are equipment observations. Fire still comes from recorded held input through the installed image graph and script callbacks. Reconstruct beams and tracer segments alongside projectile effects. Assume available energy and ammo and an energy pack for the rifle callback until the actual inventory is known. Estimated shots interact with static geometry. Remote players use mounted ready poses and trigger flashes.
+
+The damage reader at 5ef17b–5ef255 supplies damage, state and direction. The player action update at 5db367–5db489 supplies an eight-bit action and thread flags. Recognise the common full damage, disabled, disarmed and death-action layout adjacent to a matching movement update. Retain its start tick across the tracked body and use the existing non-looping death clip sampler. Missing packets alone never trigger death. Observed action IDs 15–29 overlap across character models. Select an approximate death1–death11 clip using the provisional light rig. Stable identity, other update variants and exact clip mapping remain open. Counted 135 linked sequences in this demo, which can differ from the match kill count.
+
+Temporary Metal viewer checks on the supplied file showed a scoped rifle beam at 27.94 s, Shocklance at 44.26 s, the visible player alive at 47.71 s and in death poses at 47.91 and 48.29 s, followed by a Spinfusor at 81.39 s. Added synthetic control-ID, image, truncation and death tests plus installed rifle, lance, chaingun and rewind checks. No recording, extracted content or probes staged.
+
+Passed formatting, strict all-target Clippy, native syntax check, 259 portable and 171 separate installer tests, debug and release builds and whitespace checks.

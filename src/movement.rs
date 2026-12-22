@@ -1509,9 +1509,16 @@ impl Simulation {
         height: f32,
     ) {
         if let Some(animation) = &self.launcher {
+            for weapon in crate::combat::Weapon::ALL {
+                let ready = self.combat.settings.graphs[weapon as usize].start(true);
+                recording.players.launchers[weapon.model_slot()] =
+                    self.combat.weapon_pose(animation, weapon, ready, true);
+            }
+            recording.players.rigs = self.combat.range.rigs.clone();
             recording.weapon = crate::combat::replay::Track::build(
                 recording.frames(),
                 &recording.held,
+                recording.weapon_changes(),
                 &self.combat,
                 &self.world,
                 animation,

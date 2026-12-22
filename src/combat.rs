@@ -774,14 +774,15 @@ impl Combat {
         }
         self.settings.graphs[self.status.weapon as usize].sound(self.image)
     }
-    pub fn launcher_poses(
+    pub(crate) fn weapon_pose(
         &self,
         animation: &crate::shape::launcher::Tracks,
-        player_mounted: bool,
-    ) -> [crate::shape::launcher::Pose; 13] {
-        let mut out = [crate::shape::launcher::REST; 13];
+        weapon: Weapon,
+        image: crate::image_state::Cursor,
+        mounted: bool,
+    ) -> crate::shape::launcher::Pose {
         let graph = &self.settings.graphs[Weapon::Grenade as usize];
-        let pose = |weapon, image: crate::image_state::Cursor, mounted| match weapon {
+        match weapon {
             Weapon::Disc => {
                 let state = self.settings.graphs[Weapon::Disc as usize].sequence(image);
                 let mut disc = animation.disc.sample(state, image.loop_time, mounted);
@@ -791,7 +792,15 @@ impl Combat {
             Weapon::Grenade => animation.grenade.sample(graph.sequence(image), mounted),
             Weapon::Chain => animation.chain.sample(image.spin_time, mounted),
             _ => crate::shape::launcher::REST,
-        };
+        }
+    }
+    pub fn launcher_poses(
+        &self,
+        animation: &crate::shape::launcher::Tracks,
+        player_mounted: bool,
+    ) -> [crate::shape::launcher::Pose; 13] {
+        let mut out = [crate::shape::launcher::REST; 13];
+        let pose = |weapon, image, mounted| self.weapon_pose(animation, weapon, image, mounted);
         out[0] = pose(self.status.weapon, self.image, player_mounted);
         for (dst, id) in out[1..].iter_mut().zip(self.range.live_ids()) {
             let (weapon, _) = self.range.equipment(id);

@@ -69,8 +69,15 @@ typedef struct {
 
 typedef struct {
     float pose[3][8], effects[40][8], cooldown, flash;
-    unsigned sound, nextShot;
+    unsigned sound, nextShot, slot;
+    float tracers[33][8];
 } ReplayWeapon;
+typedef struct {
+    float motion[6];
+    unsigned slot;
+    struct { float bones[36][8]; unsigned count; } death;
+    float launcher[3][8];
+} ReplayActor;
 
 typedef struct {
     const LoadoutInfo *loadouts;
@@ -133,8 +140,7 @@ typedef struct {
     size_t replayCount;
     float replayStep, replayHeight;
     const void *recording;
-    unsigned (*actors)(const void *,float,float (*)[6],ReplayWeapon *);
-    float idleLauncher[3][8];
+    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *);
     unsigned startCTF;
     const CounterFont *font;
     const unsigned char *atlas;
@@ -189,7 +195,7 @@ typedef struct {
     double replayTime, replayEnd;
     float replayStep, replayHeight;
     const void *recording;
-    unsigned (*actors)(const void *,float,float (*)[6],ReplayWeapon *);
+    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *);
     BOOL replayPaused;
     NSString *replayTitle;
     int replaySecond;
@@ -324,9 +330,6 @@ typedef struct {
     replayHeight=mesh->replayHeight;
     recording=mesh->recording;
     actors=mesh->actors;
-    if (replayCount) {
-        for (unsigned i=0;i<13;i++) memcpy(player.launcherPoses[i],mesh->idleLauncher,sizeof(mesh->idleLauncher));
-    }
     if (replayCount) replayEnd=(replayCount-1)*(double)replayStep;
     replaySecond=-1;
     startYaw=mesh->startYaw;
@@ -1522,8 +1525,13 @@ typedef struct {
             [enc setFragmentTexture:armourTextures[k] atIndex:0];
             const uint32_t *pack=packModel[local ? player.wornPack : player.targetPacks[i]];
             if (replayCount) {
-                // Weapon, team and health are not established by the movement update.
-                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:armourCounts[k]];
+                // Hide markers and drop the mounted image on the death thread.
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:bodyCounts[k]];
+                if (body[3]>0) {
+                    unsigned slot=player.targetWeapons[i]-1;
+                    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6+armourCounts[k]+weaponStarts[slot]
+                           vertexCount:weaponStarts[slot+1]-weaponStarts[slot]];
+                }
                 continue;
             }
             if ((local && player.health<=0) || (!local && body[3]<=0)) {
@@ -1892,7 +1900,7 @@ typedef struct {
     yaw=a[3]+remainderf(b[3]-a[3],2*M_PI)*t;
     pitch=a[4]+(b[4]-a[4])*t;
     float fov=a[5]+(b[5]-a[5])*t;
-    float remoteActors[12][6]={0};
+    ReplayActor remoteActors[12]={0};
     ReplayWeapon weapon={0};
     player.targetCount=actors(recording,tick,remoteActors,&weapon);
     nextShot=weapon.nextShot;
@@ -1900,18 +1908,24 @@ typedef struct {
     shotSound=weapon.sound;
     player.flashStrength=weapon.flash;
     player.cooldown=weapon.cooldown;
+    player.weapon=weapon.slot;
+    memcpy(player.tracers,weapon.tracers,sizeof(weapon.tracers));
     memcpy(player.launcherPoses[0],weapon.pose,sizeof(weapon.pose));
     memcpy(player.effects,weapon.effects,sizeof(weapon.effects));
     // Light armour and the Spinfusor are temporary visuals for unknown loadouts.
     player.health=a[6];
     player.unarmed=fov<80;
     for (unsigned n=0;n<player.targetCount;n++) {
-        const float *p=remoteActors[n];
+        const float *p=remoteActors[n].motion;
+        player.targetWeapons[n]=remoteActors[n].slot+1;
+        memcpy(player.launcherPoses[n+1],remoteActors[n].launcher,sizeof(remoteActors[n].launcher));
+        memcpy(&player.poses[n],&remoteActors[n].death,sizeof(player.poses[n]));
         float c=cosf(p[3]),s=sinf(p[3]);
         float body[12]={p[0],p[1],p[2]+replayHeight,1,0,0,replayHeight,0,0,c,-s,0};
+        if (player.poses[n].count) body[3]=0;
         memcpy(player.targets[n],body,sizeof(body));
         player.travel[n]=p[4];
-        float flash[8]={p[0]+s,p[1]+c,p[2]+replayHeight,p[5],0,0,0,4};
+        float flash[8]={p[0]+s,p[1]+c,p[2]+replayHeight,p[5],remoteActors[n].slot,0,0,4};
         memcpy(player.muzzles[n],flash,sizeof(flash));
     }
     return fov;
