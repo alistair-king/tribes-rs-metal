@@ -19,3 +19,15 @@ The Rimehold route test supplies the initial destination, starting position and 
 
 
 After tracing the repeated collisions with the outer wall, search outwards from the entrance to find an approach with open sky. Reverse the approach up to any one-way drop and search from that lower point to the hall. In the subsequent Rimehold four-bot run Bot 4 collected three flags and returned them for six points at tick 9535. The stock debrief at tick 46874 showed seven points and one kill. This verifies one unassisted route under the offline simulation. Repeat from other directions and investigate the quiet second half.
+
+## Approaches to fixed stations
+
+AIFindClosestInventory queries a station origin. AIProcessBuyInventory then issues stepMove to its trigger, which can be at a different height. Once committed, the monitor repeatedly calls AIProcessBuyInventory. Reporting a positive straight-line distance through a floor could occupy a bot for the entire round.
+
+Before arbitration, test the segment to each trigger. When blocked, withhold the direct fallback if either endpoint has overhead cover within 32 m or an authored graph is present and elevation differs by at least 40 m. A route can still supply a distance. For a covered approach, check short indoor segments (up to 4 m, height change up to 2 m) at the current body's centre height. A solid wall there makes that approach unavailable. Recompute after 2 m of movement. These are provisional native navigation heuristics. They can miss alternate entrances and do not establish the original search or timing. The installed tasks still choose the goal, purchase and loadout.
+
+The installer regression exercises the distance binding from below Hidden Chute Room and then at its trigger on Rasp. It checks that the obstructed Rockpile approach on Escalade fails while Bridge Tower remains available. A separate side-entry test verifies repairs using the runner's body width. Human station contact is unchanged.
+
+A release trace over 3,100 steps at 32 ms on each map showed Escalade's third runner leaving the earlier bunker loop. The first runner recovered from 37% to 88% and left. Rasp resumed combat. A separate 3,750-step run on each of the twelve individual maps kept four opponent slots and scripted weapon selection active, including opening and closing the scoreboard. These short runs check playability, not successful deposits from every spawn.
+
+During development a four-opponent Rimehold run with an idle human recorded 8, 30 and 14 flags delivered for 36, 465 and 105 points. It reached the results at step 46,874 and restarted successfully. This run preceded the final probe cache and indoor portal check.

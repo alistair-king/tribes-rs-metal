@@ -781,6 +781,7 @@ impl Live {
                 continue;
             }
             if thinking {
+                self.game.world.probe_pads(client, actor, world);
                 self.game.arbitrate(client, false)?;
                 Self::aim(&self.game.world, client, c);
                 if self.game.world.pads.purchased.remove(&body) {

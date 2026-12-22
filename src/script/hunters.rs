@@ -92,6 +92,9 @@ struct Agent {
     weight: f32,
     destination: Option<V>,
     travel: steering::Travel,
+    blocked_pads: Vec<V>,
+    inaccessible_pads: Vec<V>,
+    probe_position: Option<V>,
     enemy: Option<u32>,
 }
 #[derive(Clone, Default)]
@@ -572,12 +575,19 @@ impl Native for World {
                     return Ok(Num(0.));
                 }
                 let feet = center - crate::collision::UP * agent.bot_half;
-                if agent.travel.failed(self.now, feet, target) {
+                if agent.inaccessible_pads.contains(&target)
+                    || agent.travel.failed(self.now, feet, target)
+                {
                     return Ok(Num(-1.));
                 }
                 let key = [feet.0, feet.1, feet.2, target.0, target.1, target.2].map(f32::to_bits);
                 let distance = self.paths.entry(key).or_insert_with(|| {
-                    self.distances.distance(self.graph.as_deref(), feet, target)
+                    self.distances.distance(
+                        self.graph.as_deref(),
+                        feet,
+                        target,
+                        !agent.blocked_pads.contains(&target),
+                    )
                 });
                 Num(*distance)
             }

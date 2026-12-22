@@ -328,11 +328,11 @@ impl Stations {
         }
         Ok(())
     }
-    fn pad_contact(&self, pos: V, c: &Config) -> Option<usize> {
+    fn pad_contact(&self, pos: V, c: &Config, radius: f32) -> Option<usize> {
         self.pads.iter().position(|pad| {
             let p = pos - pad.center;
             c.trigger
-                .overlaps(V(p.dot(pad.right), p.dot(UP.cross(pad.right)), p.2), 0.)
+                .overlaps(V(p.dot(pad.right), p.dot(UP.cross(pad.right)), p.2), radius)
         })
     }
     pub(crate) fn service_bot(
@@ -348,7 +348,7 @@ impl Stations {
         let actor = combat.range.roster().nth(slot);
         let contact = actor
             .filter(|a| a.death.is_none())
-            .and_then(|a| self.pad_contact(a.center - UP * a.half.2, c))
+            .and_then(|a| self.pad_contact(a.center - UP * a.half.2, c, a.half.0.min(a.half.1)))
             .filter(|&i| self.visit.current != Some(i) && self.grid.pad(i).1);
         if contact.is_none() || visit.pad != contact {
             *visit = BotVisit {
@@ -392,7 +392,7 @@ impl Stations {
             self.visit.status = 1;
             return Service::Free;
         }
-        let base = self.pad_contact(pos, c);
+        let base = self.pad_contact(pos, c, 0.);
         let radius = combat.settings.damage.profiles[combat.player_profile]
             .size
             .0

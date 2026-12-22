@@ -69,8 +69,17 @@ fn length(path: Option<Vec<V>>, feet: V, target: V) -> f32 {
 #[derive(Clone, Default)]
 pub(in crate::script) struct Distances(grid::Search);
 impl Distances {
-    pub fn distance(&mut self, graph: Option<&Graph>, feet: V, target: V) -> f32 {
+    pub fn distance(
+        &mut self,
+        graph: Option<&Graph>,
+        feet: V,
+        target: V,
+        direct_fallback: bool,
+    ) -> f32 {
         let path = graph.and_then(|g| g.plan(feet, target, Some(&mut self.0), |_, _| true));
+        if path.is_none() && !direct_fallback {
+            return -1.;
+        }
         length(path, feet, target)
     }
 }
@@ -115,6 +124,27 @@ impl Graph {
             nodes,
             grid,
             bridges,
+        })
+    }
+    // Inspect the indoor end of the proposed route, in travel order.
+    // The nearest portal can be separated from the landing by a wall.
+    pub(in crate::script) fn pad_entry(
+        &self,
+        feet: V,
+        pad: V,
+        mut clear: impl FnMut(V, V) -> bool,
+    ) -> bool {
+        if self.grid.vertex(pad).is_some() || self.interior(feet, pad).is_some() {
+            return true;
+        }
+        let Some(mut path) = self.approach(pad, feet, true, |_, _| true) else {
+            return true;
+        };
+        path.pop();
+        path.reverse();
+        path.windows(2).all(|p| {
+            let delta = p[1] - p[0];
+            delta.length() > 4. || delta.2.abs() > 2. || clear(p[0], p[1])
         })
     }
     // Rank the mapped transitions between terrain and interior floors.

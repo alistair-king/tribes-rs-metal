@@ -151,5 +151,121 @@ fn hunters_station() -> Result<(), String> {
     }
     assert_eq!(c.range.damage_fraction(0), 0.);
     assert_eq!(c.status.health, hp);
+    // Bridge Tower entry from the side. The scripted purchase succeeds
+    // here while a point probe under the runner misses the repair trigger.
+    c.clear_targets();
+    let profile = c.settings.damage.profiles[0];
+    let center = V(729.19586, -72.20839, 114.1825);
+    assert!((center - g.world.positions[&(FIRST + 7)]).length() < 1.5);
+    c.range.join_bot(
+        profile,
+        center - crate::collision::UP * (profile.size.2 * 0.5),
+        0.,
+        g.world.bot_team,
+    );
+    c.range.bullet(&c.settings.damage, 0);
+    assert!(c.range.damage_fraction(0) > 0.);
+    let mut visit = Default::default();
+    for _ in 0..600 {
+        stations.service_bot(0, &mut visit, &mut c, crate::movement::DT)?;
+    }
+    assert_eq!(c.range.damage_fraction(0), 0.);
+    Ok(())
+}
+
+impl World {
+    // A straight-line estimate through solid floors cannot establish a route.
+    // Without a graph accept a clear approach or an exposed landing. Recheck
+    // from the actor's current position before the scripts query distances.
+    pub(super) fn probe_pads(
+        &mut self,
+        client: u32,
+        actor: crate::targets::Actor,
+        world: &crate::collision::World,
+    ) {
+        let agent = self.ai_clients.get_mut(&client).unwrap();
+        // Static approaches need a new visibility query only after movement.
+        if agent
+            .probe_position
+            .is_some_and(|p| (actor.center - p).length() < 2.)
+        {
+            return;
+        }
+        agent.probe_position = Some(actor.center);
+        agent.blocked_pads.clear();
+        agent.inaccessible_pads.clear();
+        let up = crate::collision::UP;
+        for (i, &[x, y, z]) in self.pads.origins.iter().enumerate() {
+            let id = FIRST + 2 * i as u32;
+            let Some(&trigger) = self.positions.get(&(id + 1)) else {
+                continue;
+            };
+            let origin = V(x, y, z);
+            let offset = trigger - actor.center;
+            if !world.obstructed(actor.center, offset, u32::MAX) {
+                continue;
+            }
+            let covered = world.obstructed(trigger, up * 32., u32::MAX);
+            if let Some(graph) = self.graph.as_ref().filter(|_| covered) {
+                let height = up * actor.half.2;
+                if !graph.pad_entry(actor.center - height, origin, |a, b| {
+                    !world.obstructed(a + height, b - a, u32::MAX)
+                }) {
+                    agent.inaccessible_pads.push(origin);
+                }
+            }
+            if covered
+                || world.obstructed(actor.center, up * 32., u32::MAX)
+                || (self.graph.is_some() && offset.2.abs() >= 40.)
+            {
+                agent.blocked_pads.push(origin);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_station_approaches() -> Result<(), String> {
+    let (inv, settings) = Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    for (name, start) in [
+        ("escalade", V(365., 233., 84.)),
+        ("rasp", V(-638.6, -466.7, 54.13)),
+    ] {
+        let (t, _, mut mode) = inv.hunters(name).unwrap();
+        let mut mesh = inv.interiors(&t.instances).unwrap();
+        inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+        let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+        let config = settings.station.as_ref().unwrap();
+        let stations = crate::station::Stations::new(&t, &mesh, Some(config));
+        mode.refresh_pads(&stations, config);
+        let mut c = crate::combat::Combat::new(Default::default(), settings.clone());
+        let w = &mut mode.game.world;
+        c.range
+            .join_bot(c.settings.damage.profiles[0], start, 0., w.bot_team);
+        let mut actor = c.range.roster().next().unwrap();
+        let chute = w
+            .pads
+            .status
+            .keys()
+            .copied()
+            .find(|id| (w.positions[id] - V(-642.397, -466.703, 110.135)).length() < 2.);
+        let mut distance = |actor: crate::targets::Actor, id: u32| -> Result<f32, String> {
+            w.positions.insert(BOT_BODY, actor.center);
+            w.ai_clients.get_mut(&BOT).unwrap().bot_half = actor.half.2;
+            w.probe_pads(BOT, actor, &world);
+            w.call(Some(BOT), "getpathdistance", &[Vector(w.positions[&id])])?
+                .number()
+        };
+        if name == "escalade" {
+            assert_eq!(distance(actor, FIRST + 2)?, -1.);
+            assert!(distance(actor, FIRST + 6)? > 0.);
+        } else {
+            let id = chute.unwrap();
+            assert_eq!(distance(actor, id)?, -1.);
+            actor.center = V(-642.397, -466.703, 111.385);
+            assert!(distance(actor, id)? > 0.);
+        }
+    }
     Ok(())
 }

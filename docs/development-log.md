@@ -2848,3 +2848,9 @@ The exterior routing build passed formatting, strict Clippy, Objective-C syntax,
 GameConnection::sensorPing, GameConnection::sensorJammed and SensorHud::update now run from the installed hud.cs. The warning hides the idle green backing while active. An in-memory script change confirms both visibility and tint are script-controlled. The sensor pulse now follows the original triangular bitmap phase with integer half-period. Compare the source clock and separate bar renderer against stock frames. The paired Dangerous Crossing release smoke connected both teams through input tick 100 and closed both clients. This tests local startup only.
 
 Final sensor build passed cargo fmt --check, strict Clippy, Objective-C syntax, 247 portable tests, 161 separate installer tests, release build and diff checks.
+
+## Hunters station routes and service
+
+Fixed two observed reasons for stalled station visits. The native path query now accounts for blocked trigger approaches and short indoor links. Bot repair contact includes body width. Station choice, orders and purchases remain in the supplied TorqueScript. See docs/hunters-ai-evidence.md for the assumptions, map checks and the full Rimehold match. The short all-map test and separate Escalade and Rasp traces ran against the revised bot logic.
+
+Verification for the Hunters changes passed formatting, strict Clippy, native syntax, 248 portable tests, 163 separate installer tests, the release build, check-hunters and whitespace checks. The release preview opened Dust to Dust with four opponents and was stopped after startup. This checks launching only.
