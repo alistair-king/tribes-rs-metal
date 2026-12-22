@@ -113,6 +113,8 @@ struct World {
     carriers: [Option<u32>; 2],
 
     messages: Vec<Vec<Val>>,
+    chat_packet: Option<Vec<Val>>,
+    chat_events: Events,
     scores: Vec<Vec<Val>>,
 }
 impl Native for World {
@@ -178,6 +180,7 @@ impl Native for World {
             | "itempickupsound"
             | "repairpatchsound" => Text(key.into()),
             "clientgroup" => Object(GROUP),
+            "spamreset" | "spammessagetimeout" => Text(key.into()),
             "audioclosest3d" => Text(key.into()),
             item if BLOCKS.iter().any(|(_, name)| *name == item) => {
                 Object(BLOCKS.iter().find(|(_, name)| *name == item).unwrap().0)
@@ -247,6 +250,19 @@ impl Native for World {
             return Ok(value);
         }
         Ok(match (id, name) {
+            (Some(CLIENT), "schedule") if args.len() == 2 => {
+                let action = match args[1].text()?.to_lowercase().as_str() {
+                    "spamreset" => Action::SpamReset,
+                    "spammessagetimeout" => Action::SpamTimeout,
+                    other => return Err(format!("unsupported client schedule {other}")),
+                };
+                return self.chat_events.schedule(args[0].number()?, action);
+            }
+            (None, "commandtoclient") if matches!(args,[Object(CLIENT),Text(key),..] if key.eq_ignore_ascii_case("ChatMessage")) =>
+            {
+                self.chat_packet = Some(args[2..].to_vec());
+                Empty
+            }
             (Some(sets::MISSION), "getcount") => Num(self.mission.len() as f32),
             (Some(sets::MISSION), "getobject") => Object(
                 *self
@@ -832,6 +848,7 @@ impl Match {
             (
                 "scripts/hud.cs",
                 &[
+                    "serverCmdMessageSent",
                     "serverCmdShowHud",
                     "serverCmdHideHud",
                     "updateScoreHudThread",
@@ -844,6 +861,16 @@ impl Match {
                     "ScoreScreen::addLine",
                     "setScoreHudHeader",
                     "setScoreHudSubheader",
+                ][..],
+            ),
+            (
+                "scripts/message.cs",
+                &[
+                    "chatMessageAll",
+                    "chatMessageClient",
+                    "spamAlert",
+                    "GameConnection::spamReset",
+                    "GameConnection::spamMessageTimeout",
                 ][..],
             ),
             ("scripts/staticshape.cs", &["ShapeBase::damage"][..]),
@@ -1098,6 +1125,7 @@ impl Match {
             ("scripts/item.cs", "ItemTiming"),
             ("scripts/huntersgame.cs", "HunterBans"),
             ("scripts/serverdefaults.cs", "ServerDefaults"),
+            ("scripts/message.cs", "ChatLimits"),
             ("scripts/ai.cs", "Sight"),
             ("scripts/aihunters.cs", "Ranges"),
             ("scripts/aidefaulttasks.cs", "Weights"),
@@ -1108,7 +1136,8 @@ impl Match {
                 name,
                 |key| {
                     let key = key.to_ascii_lowercase();
-                    key == "$scorehudmaxvisible"
+                    key.starts_with("$spam_")
+                        || key == "$scorehudmaxvisible"
                         || key == "$itemrespawntime"
                         || key == "$invbanlist"
                         || key.starts_with("$aihunters")
@@ -1129,7 +1158,9 @@ impl Match {
                         )
                         || matches!(
                             key.as_str(),
-                            "$host::timelimit"
+                            "$host::maxmessagelen"
+                                | "$host::floodprotectionenabled"
+                                | "$host::timelimit"
                                 | "$host::huntersgreedmode"
                                 | "$host::huntershoardmode"
                                 | "$aiclientminlostime"

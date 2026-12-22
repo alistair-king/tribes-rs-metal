@@ -115,6 +115,7 @@ typedef struct {
     unsigned clockRect[4]; const unsigned char *clockPixels;
     unsigned objectiveRect[4]; const unsigned char *objectivePixels, *scorePixels;
     unsigned continueButton[4];
+    unsigned short debriefKey[16]; // UTF-16 keyboard event, zero padded
     int debriefScroll[3]; // canvas x, y, signed rows toward the top
     Objective objectives[4];
 } PlayerFrame;

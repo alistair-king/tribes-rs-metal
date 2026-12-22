@@ -21,6 +21,8 @@ pub(crate) enum Action {
     PickupVisibility(u32, bool),
     HunterDelete(u32),
     HunterYardSale(u32),
+    SpamReset,
+    SpamTimeout,
     CtfRadio(u32),
     CtfVoice(u8),
     MatchWarning(u32),

@@ -170,6 +170,7 @@ impl Inventory {
                     || name == "gui/debriefgui.gui"
                     || (name.starts_with("textures/gui/shll_field_") && ext == "png")
                     || name == "textures/gui/shll_button.png"
+                    || name == "textures/gui/shll_entryfield.png"
                     || name == "gui/huddlgs.gui"
                     || matches!(
                         name.as_str(),

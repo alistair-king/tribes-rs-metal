@@ -1009,6 +1009,9 @@ impl Simulation {
     pub fn toggle_score(&mut self) -> Result<(), String> {
         if self.hunters.as_ref().is_some_and(|m| m.results().is_some()) {
             let mode = self.hunters.as_mut().unwrap();
+            if mode.editing() {
+                return mode.chat_key(&self.combat, "\u{1b}");
+            }
             mode.proceed()?;
             if mode.results().is_none() {
                 let mut mode = self.hunters.take().unwrap();
@@ -1030,6 +1033,12 @@ impl Simulation {
             .as_ref()
             .map(|l| l.objectives(self.combat.range.team(None).into()))
             .unwrap_or_default()
+    }
+    pub fn debrief_key(&mut self, key: &str) -> Result<(), String> {
+        if let Some(mode) = &mut self.hunters {
+            mode.chat_key(&self.combat, key)?;
+        }
+        Ok(())
     }
     pub fn scroll_debrief(&mut self, point: [usize; 2], rows: isize) -> Result<(), String> {
         if let Some(mode) = self.hunters.as_mut().filter(|m| m.results().is_some()) {
@@ -2234,6 +2243,10 @@ impl Simulation {
         self.ctf_tick();
         if let Some(mode) = &mut self.hunters {
             if mode.results().is_some() {
+                if let Err(e) = mode.tick_chat() {
+                    self.combat.callback_error = true;
+                    eprintln!("Debrief timer failed {e}");
+                }
                 return;
             }
             if let Some(config) = self.combat.settings.station.as_ref() {
@@ -3229,6 +3242,29 @@ mod tests {
         assert_eq!(results.len(), 640 * 480 * 4);
         assert!(results.iter().any(|v| *v != 0));
         assert_eq!(sim.continue_button(), Some([478, 417, 115, 38]));
+        while sim.hunters.as_mut().unwrap().take_notice().is_some() {}
+        let original = sim.score_pixels().unwrap().to_vec();
+        sim.debrief_key("u").unwrap();
+        assert_ne!(sim.score_pixels().unwrap(), original);
+        sim.debrief_key("discard").unwrap();
+        sim.toggle_score().unwrap();
+        assert_eq!(sim.score_pixels().unwrap(), original);
+        let say = |s: &mut Simulation, text: &str| {
+            s.debrief_key("u").unwrap();
+            s.debrief_key(text).unwrap();
+            s.debrief_key("\r").unwrap();
+            s.hunters.as_mut().unwrap().take_notice()
+        };
+        assert!(say(&mut sim, "").is_none());
+        for _ in 0..4 {
+            assert_eq!(say(&mut sim, "hi %2").unwrap().line, "Player: hi %2");
+        }
+        assert!(say(&mut sim, "too soon")
+            .unwrap()
+            .line
+            .contains("FLOOD PROTECTION"));
+        run(&mut sim, (10.0 / STEP) as usize, Input::default());
+        assert_eq!(say(&mut sim, "after").unwrap().line, "Player: after");
         run(&mut sim, 2, Input::default());
         assert!(sim.score_pixels().is_some());
         sim.toggle_score().unwrap();

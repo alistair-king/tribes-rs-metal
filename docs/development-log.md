@@ -2698,3 +2698,11 @@ The two focused installer tests passed for hit testing, clamping, scrolling back
 ### Debrief loading control
 
 Read DB_LoadingProgress and DB_LoadingProgressTxt from the GUI and draw the border, fill, label and justification from their profiles. An in-memory script variant set a different label and a half-full bar. The installer regression checks these pixels independently of the stock empty bar. The 46,875-move Rimehold release probe reached the results, rendered chat and the loading caption at 640 × 480, then replayed. The offline mission is resident, so there is no fabricated download animation. The root uses $ShellBackground and a local search of the installer script files did not establish its value. Keep the backdrop unresolved until verified.
+
+### Hunters debrief chat
+
+The loaded moveMap binding opens DB_ChatDlg using toggleDebriefChat. The edit field uses its atlas, font, cursor colour and maxLength. Return and Escape call the original entry methods. MessageSent runs serverCmdMessageSent, the chat broadcast and client selection scripts, and clientCmdChatMessage. Chat schedules use a separate clock queue while match simulation is frozen. The stock scripts accept four immediate lines and apply a ten-second flood penalty. The regression checks that messages resume at expiry, an empty submission sends nothing, and cancelling leaves the report open. Input is local to the offline client, with basic keyboard editing. Composition, selection, clipboard and remote delivery are open.
+
+The initial timeout test used 320 physics steps, just 2.56 s. Using ten seconds at the 8 ms physics interval passed. The release Rimehold probe ran a complete round, sent a message, opened a new draft, rendered both to an offscreen frame, cancelled and replayed. The loading control and scroll changes also passed formatting, strict Clippy, native syntax, portable and separate installer tests and release builds.
+
+The chat milestone passed formatting, strict Clippy, native syntax, 242 portable tests, 154 installer tests, release build and diff checks.

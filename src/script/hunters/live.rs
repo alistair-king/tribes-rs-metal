@@ -381,6 +381,47 @@ impl Live {
     pub(crate) fn results(&self) -> Option<&[u8]> {
         self.debrief.pixels.as_deref()
     }
+    // Match timers are frozen behind the debrief, but chat callbacks still run.
+    pub(crate) fn tick_chat(&mut self) -> Result<(), String> {
+        let g = &mut self.game;
+        let ms = (crate::movement::DT * 1000.).round() as u32;
+        g.world.now += ms as f32;
+        let events = g.world.chat_events.advance(ms).collect::<Vec<_>>();
+        for event in events {
+            let method = match event {
+                Action::SpamReset => "GameConnection::spamReset",
+                Action::SpamTimeout => "GameConnection::spamMessageTimeout",
+                _ => return Err("unexpected chat timer".into()),
+            };
+            g.run(method, &[Object(CLIENT)])?;
+        }
+        Ok(())
+    }
+    pub(crate) fn chat_key(&mut self, c: &Combat, key: &str) -> Result<(), String> {
+        if let Some(text) = self.debrief.key(key)? {
+            self.send_chat(c, text)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn editing(&self) -> bool {
+        self.debrief.editing()
+    }
+    fn send_chat(&mut self, c: &Combat, text: String) -> Result<(), String> {
+        if self.results().is_none() {
+            return Ok(());
+        }
+        let g = &mut self.game;
+        g.run("serverCmdMessageSent", &[Object(CLIENT), Text(text)])?;
+        if let Some(packet) = g.world.chat_packet.take() {
+            let feedback = c
+                .settings
+                .equipment
+                .as_ref()
+                .ok_or("missing chat receiver")?;
+            self.notices.push_back(feedback.chat_notice(&packet)?);
+        }
+        collect(&mut self.notices, c, &mut g.world)
+    }
     pub(crate) fn scroll_results(&mut self, point: [usize; 2], rows: isize) -> Result<(), String> {
         self.debrief.scroll(point, rows)
     }

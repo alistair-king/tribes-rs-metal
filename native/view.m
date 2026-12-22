@@ -223,6 +223,7 @@ typedef struct {
     BOOL playing, thirdPerson, mouseJet, queuedJump, captured, directCTF, pairedCTF;
     CGFloat weaponScroll, resultScroll;
     int scrollRequest[3];
+    NSString *debriefKey;
     double lastHUD, equippedAt;
     CFTimeInterval fpsStart;
     NSUInteger sampledFrames, timingGeneration;
@@ -733,6 +734,10 @@ typedef struct {
     PlayerFrame state = { .eye = {eye.x, eye.y, eye.z}, .weaponKey=key };
     float forward = [keys containsObject:@"w"] - [keys containsObject:@"s"];
     float right = [keys containsObject:@"d"] - [keys containsObject:@"a"];
+    if (debriefKey) {
+        [debriefKey getCharacters:state.debriefKey range:NSMakeRange(0,MIN(debriefKey.length,16))];
+        debriefKey=nil;
+    }
     memcpy(state.debriefScroll,scrollRequest,sizeof scrollRequest);
     memset(scrollRequest,0,sizeof scrollRequest);
     state.viewportWidth=(unsigned)NSWidth(self.bounds);
@@ -928,7 +933,12 @@ typedef struct {
 - (void)keyDown:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (playing && player.continueButton[2]) {
-        if (event.keyCode==53 && !event.isARepeat) [self advancePlayer:0 action:0 weaponKey:23];
+        if (event.keyCode==53) {
+            if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:23];
+        } else if (!(event.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagFunction))) {
+            debriefKey=event.characters;
+            [self advancePlayer:0 action:0];
+        }
         return;
     }
     if (playing && menu.hidden && (event.keyCode==120 || (event.keyCode==53 && player.scorePixels))) {

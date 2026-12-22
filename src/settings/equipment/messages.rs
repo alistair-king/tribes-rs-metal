@@ -54,6 +54,7 @@ impl Notice {
 pub(super) struct Feedback {
     send: Program,
     radio: Program,
+    chat: Program,
     receive: Program,
     registered: Fields,
     clips: std::sync::Arc<Clips>,
@@ -89,6 +90,31 @@ impl super::Scripts {
                 .deliver(args, &mut None, &mut notice, &mut Dialogs::default())?;
         }
         Ok(notice)
+    }
+    pub fn chat_notice(&self, packet: &[Val]) -> Result<Notice, String> {
+        let [sender, voice, pitch, Val::Text(template), params @ ..] = packet else {
+            return Err("invalid chat command".into());
+        };
+        let message = expand(template, params)?;
+        let mut host = Host {
+            clips: Some(&self.feedback.clips),
+            ..Default::default()
+        };
+        let mut fields = self.feedback.registered.clone();
+        let id = sender.number()? as u32;
+        fields.global(&format!("$PlayerList[{id}]"), Val::Object(id));
+        fields.put(id, "chatMuted", Val::Num(0.));
+        self.feedback.chat.forward(
+            &mut host,
+            &mut fields,
+            &[
+                sender.clone(),
+                Val::Text(voice.text()?),
+                pitch.clone(),
+                Val::Text(message),
+            ],
+        )?;
+        Ok(host.notice)
     }
     pub fn radio_notice(&self, packet: &[Val]) -> Result<Notice, String> {
         let [sender, Val::Text(template), name, message, keys, voice, pitch] = packet else {
@@ -147,6 +173,7 @@ impl Feedback {
             clips: inv.message_audio.clone(),
             send: Program::load(defs, "messageClient")?,
             radio: Program::load(defs, "clientCmdCannedChatMessage")?,
+            chat: Program::load(defs, "clientCmdChatMessage")?,
             receive: Program::with_callbacks(
                 defs,
                 "clientCmdServerMessage",

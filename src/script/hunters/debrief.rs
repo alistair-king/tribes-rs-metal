@@ -12,6 +12,8 @@ use crate::script::{
     mission::{field, object_bodies},
 };
 use std::collections::BTreeMap;
+const DIALOG: u32 = 19;
+const ENTRY: u32 = 20;
 const RESULT: u32 = 1;
 const ROWS: u32 = 2;
 const CANVAS: u32 = 3;
@@ -42,6 +44,9 @@ struct Controls {
     attached: bool,
     bottom: bool,
     loading: BTreeMap<u32, Val>,
+    dialog: bool,
+    draft: String,
+    sent: Option<String>,
 }
 impl Native for Controls {
     fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
@@ -66,6 +71,15 @@ impl Native for Controls {
             (Some(ROWS), "gettext", []) => return Ok(Text(self.rows.clone())),
             (Some(RESULT), "settext", [v]) => self.result = v.text()?,
             (Some(ROWS), "settext", [v]) => self.rows = v.text()?,
+            (Some(CANVAS), "pushdialog", [Object(DIALOG)]) => self.dialog = true,
+            (Some(CANVAS), "popdialog", [Object(DIALOG)]) => self.dialog = false,
+            (Some(ENTRY), "setvalue", [v]) => self.draft = v.text()?,
+            (Some(ENTRY), "getvalue", []) => return Ok(Text(self.draft.clone())),
+            (None, "commandtoserver", [Text(name), Text(text)])
+                if name.eq_ignore_ascii_case("MessageSent") =>
+            {
+                self.sent = Some(text.clone())
+            }
             (Some(CANVAS), "setcontent", [Object(page)]) => self.content = Some(*page),
             (Some(6 | 7), "clearall", []) => {}
             (None, "isobject", [Object(ACTIONS)]) => return Ok(Num(self.map_exists as u8 as f32)),
@@ -132,6 +146,10 @@ impl Native for Controls {
 }
 pub(super) struct Debrief {
     programs: BTreeMap<String, Program>,
+    toggle: Program,
+    open: Program,
+    escape: Program,
+    submit: Program,
     resume: Program,
     resize: Program,
     wake: Program,
@@ -152,6 +170,10 @@ impl Debrief {
                 "handleDebriefResultMessage",
                 "handleDebriefLineMessage",
                 "debriefContinue",
+                "toggleDebriefChat",
+                "DB_ChatDlg::onWake",
+                "DB_ChatEntry::onEscape",
+                "DB_ChatEntry::sendChat",
                 "DebriefResultText::onResize",
                 "DebriefGui::onWake",
                 "DebriefGui::onSleep",
@@ -187,6 +209,8 @@ impl Debrief {
                     ("DB_ResultScroll", SCROLL, "ShellScrollCtrl"),
                     ("moveMap", MOVE, "ActionMap"),
                     ("debriefMap", ACTIONS, "ActionMap"),
+                    ("DB_ChatDlg", DIALOG, "GuiControl"),
+                    ("DB_ChatEntry", ENTRY, "ShellTextEditCtrl"),
                     ("DB_ChatVector", CHAT, "GuiMessageVectorCtrl"),
                     ("HudMessageVector", HISTORY, "MessageVector"),
                     ("DB_ChatScroll", CHAT_SCROLL, "ShellScrollCtrl"),
@@ -211,6 +235,10 @@ impl Debrief {
         fields.put(LOADING, "gotLoadInfo", Num(1.));
         Ok(Self {
             programs,
+            toggle: link("toggleDebriefChat")?,
+            open: link("DB_ChatDlg::onWake")?,
+            escape: link("DB_ChatEntry::onEscape")?,
+            submit: link("DB_ChatEntry::sendChat")?,
             resume: link("debriefContinue")?,
             resize: link("DebriefResultText::onResize")?,
             wake: link("DebriefGui::onWake")?,
@@ -278,7 +306,62 @@ impl Debrief {
         }
         Ok(())
     }
+    pub fn key(&mut self, key: &str) -> Result<Option<String>, String> {
+        if self.pixels.is_none() || !self.controls.active {
+            return Ok(None);
+        }
+        if !self.controls.dialog {
+            let binding = format!("keyboard\t{}", key.to_lowercase());
+            if !self
+                .controls
+                .bindings
+                .get(&binding)
+                .is_some_and(|s| s.eq_ignore_ascii_case("toggleDebriefChat"))
+            {
+                return Ok(None);
+            }
+            self.toggle.run(&mut self.controls, &mut self.fields, &[])?;
+            if self.controls.dialog {
+                self.open
+                    .run(&mut self.controls, &mut self.fields, &[Object(DIALOG)])?;
+            }
+        } else {
+            match key {
+                "\u{1b}" => {
+                    self.escape
+                        .run(&mut self.controls, &mut self.fields, &[Object(ENTRY)])?;
+                }
+                "\r" | "\n" => {
+                    self.submit
+                        .run(&mut self.controls, &mut self.fields, &[Object(ENTRY)])?;
+                }
+                "\u{7f}" | "\u{8}" => {
+                    self.controls.draft.pop();
+                }
+                _ => {
+                    let draft = &mut self.controls.draft;
+                    let remaining = self
+                        .layout
+                        .entry
+                        .limit
+                        .saturating_sub(draft.chars().count());
+                    draft.extend(key.chars().filter(|c| !c.is_control()).take(remaining));
+                }
+            }
+        }
+        self.pixels = Some(
+            self.layout
+                .draw(&mut self.controls, &self.resize, &mut self.fields)?,
+        );
+        Ok(self.controls.sent.take())
+    }
+    pub fn editing(&self) -> bool {
+        self.controls.dialog
+    }
     pub fn proceed(&mut self) -> Result<(), String> {
+        if self.controls.dialog {
+            self.key("\u{1b}")?;
+        }
         if self.pixels.is_some() {
             self.resume.run(&mut self.controls, &mut self.fields, &[])?;
             if self.controls.content == Some(LOADING) {
@@ -342,7 +425,48 @@ fn components<const N: usize>(text: &str) -> Result<[u8; N], String> {
         .try_into()
         .map_err(|_| "invalid colour component count".into())
 }
+struct Entry {
+    limit: usize,
+    bounds: Rect,
+    style: Style,
+    offset: [usize; 2],
+    background: Vec<u8>,
+    cursor: [u8; 3],
+}
+impl Entry {
+    fn draw(&self, pixels: &mut [u8], mut text: &str) {
+        let [x, y, w, h] = self.bounds;
+        for (row, source) in self.background.chunks_exact(4 * w).enumerate() {
+            let at = 4 * ((y + row) * WIDTH + x);
+            pixels[at..at + 4 * w].copy_from_slice(source);
+        }
+        let [dx, dy] = self.offset;
+        let width = w - 2 * dx;
+        let font = &self.style.face;
+        while font.advance_width(text) >= width {
+            let Some(c) = text.chars().next() else { break };
+            text = &text[c.len_utf8()..];
+        }
+        let height = self.style.size as usize;
+        let top = y + dy + (h - height) / 2;
+        font.draw(
+            pixels,
+            WIDTH,
+            [x + dx, top, width, height],
+            text,
+            self.style.color,
+            0,
+        );
+        let left = x + dx + font.advance_width(text);
+        for row in top..top + height {
+            let at = 4 * (row * WIDTH + left);
+            pixels[at..at + 3].copy_from_slice(&self.cursor);
+            pixels[at + 3] = 255;
+        }
+    }
+}
 struct Layout {
+    entry: Entry,
     loading: LoadingBar,
     base: Vec<u8>,
     headline: (Rect, Style),
@@ -407,6 +531,52 @@ impl Layout {
         ];
         let rows = child("GuiMLTextCtrl", "DebriefText")?;
         let style = |t: &[&str]| Style::read(files, &styles, field(t, "profile")?);
+        let edit = child("ShellTextEditCtrl", "DB_ChatEntry")?;
+        if field(edit, "altCommand")? != "DB_ChatEntry.sendChat();"
+            || field(edit, "escapeCommand")? != "DB_ChatEntry.onEscape();"
+        {
+            return Err("unsupported debrief edit commands".into());
+        }
+        let edit_profile = crate::settings::equipment::gui_fields(
+            &styles,
+            "GuiControlProfile",
+            field(edit, "profile")?,
+        )?;
+        let rect = bounds(edit, [0; 4])?;
+        let [_, _, w, h] = rect;
+        let offset = pair(edit_profile("textOffset")?)?;
+        let font = style(edit)?;
+        if offset[0] >= w / 2
+            || offset[1] + font.size as usize > h
+            || offset[1] > (h - font.size as usize) / 2
+        {
+            return Err("invalid chat edit geometry".into());
+        }
+        let bitmap = format!("textures/{}.png", edit_profile("bitmap")?);
+        let mut background = vec![0; 4 * w * h];
+        draw_strip(
+            files.get(&bitmap).ok_or("missing edit bitmap")?,
+            &mut background,
+            [0, 0, w, h],
+            w,
+            36,
+        )?;
+        let cursor = edit_profile("cursorColor")?;
+        let cursor = styles
+            .windows(4)
+            .find(|t| t[0] == cursor && t[1] == "=")
+            .map(|t| t[2].trim_matches('"'))
+            .unwrap_or(cursor);
+        let entry = Entry {
+            bounds: rect,
+            offset,
+            style: font,
+            background,
+            limit: field(edit, "maxLength")?
+                .parse()
+                .map_err(|_| "bad edit limit")?,
+            cursor: components(cursor)?,
+        };
         let progress = child("GuiProgressCtrl", "DB_LoadingProgress")?;
         let label = child("GuiTextCtrl", "DB_LoadingProgressTxt")?;
         let bar = bounds(progress, [0; 4])?;
@@ -440,7 +610,13 @@ impl Layout {
             return Err("unexpected continue command".into());
         }
         let rect = bounds(button, [0; 4])?;
-        draw_button(files, &mut base, rect)?;
+        draw_strip(
+            &files["textures/gui/shll_button.png"],
+            &mut base,
+            rect,
+            WIDTH,
+            54,
+        )?;
         style(button)?.draw(
             &mut base,
             {
@@ -461,6 +637,7 @@ impl Layout {
         )?;
         Ok(Self {
             base,
+            entry,
             loading,
             button: rect,
             headline: (bounds(title, pane)?, style(title)?),
@@ -482,6 +659,9 @@ impl Layout {
     ) -> Result<Vec<u8>, String> {
         let mut pixels = self.base.clone();
         self.loading.draw(&mut pixels, &state.loading)?;
+        if state.dialog {
+            self.entry.draw(&mut pixels, &state.draft);
+        }
         let mut area = self.headline.0;
         for (i, line) in state.result.lines().enumerate() {
             let style = if i == 0 {
@@ -526,22 +706,23 @@ impl Layout {
         Ok(pixels)
     }
 }
-// The supplied button atlas has three horizontal pieces per state.
-fn draw_button(
-    files: &BTreeMap<String, Vec<u8>>,
+// Both shell atlases stack the left, middle and right slices vertically.
+fn draw_strip(
+    png: &[u8],
     base: &mut [u8],
     [x, y, w, h]: Rect,
+    stride: usize,
+    atlas_width: usize,
 ) -> Result<(), String> {
-    let png = &files["textures/gui/shll_button.png"];
-    let mut atlas = vec![0; 54 * 123 * 4];
+    let mut atlas = vec![0; atlas_width * 123 * 4];
     if unsafe {
         crate::script::ctf::hud::panel::decode_rgba(
             png.as_ptr(),
             png.len(),
             atlas.as_mut_ptr(),
-            54,
+            atlas_width,
             123,
-            54 * 4,
+            atlas_width * 4,
         )
     } != 1
     {
@@ -556,8 +737,8 @@ fn draw_button(
             } else {
                 (1, col % 18)
             };
-            let offset = 4 * ((41 * piece + row * 40 / h) * 54 + u);
-            let dst = 4 * ((y + row) * WIDTH + x + col);
+            let offset = 4 * ((41 * piece + row * 40 / h) * atlas_width + u);
+            let dst = 4 * ((y + row) * stride + x + col);
             base[dst..dst + 4].copy_from_slice(&atlas[offset..offset + 4]);
         }
     }
@@ -621,6 +802,27 @@ fn hunters_debrief_resize() -> Result<(), String> {
     assert!(label_pixels(&original) > label_pixels(changed));
     assert_eq!(variant.controls.loading[&PROGRESS_TEXT].text()?, "Second");
     assert_eq!(report.controls.bindings["keyboard\tu"], "toggledebriefchat");
+    report.key("x")?;
+    assert!(!report.editing());
+    report.key("U")?;
+    assert!(report.editing());
+    let open = report.pixels.clone();
+    report.key("tést")?;
+    assert_ne!(report.pixels, open);
+    report.key("\u{7f}")?;
+    assert_eq!(report.key("\r")?, Some("tés".into()));
+    assert!(!report.editing());
+    report.key("u")?;
+    report.key(&"x".repeat(130))?;
+    assert_eq!(report.key("\r")?.unwrap(), "x".repeat(120));
+    let defaults = inv.resources.get_mut("scripts/controldefaults.cs").unwrap();
+    defaults.extend_from_slice(b"\nmoveMap.bind(keyboard, i, toggleMessageHud);\n");
+    let mut rebound = Debrief::read(&inv)?;
+    rebound.show(&entries)?;
+    rebound.key("u")?;
+    assert!(!rebound.editing());
+    rebound.key("i")?;
+    assert!(rebound.editing());
     assert_eq!(
         report.controls.bindings["keyboard\tescape"],
         "debriefContinue();"
