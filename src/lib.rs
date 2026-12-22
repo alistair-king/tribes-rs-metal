@@ -512,6 +512,7 @@ impl Inventory {
             tr2,
             ctf,
             flag,
+            flag_skins: Vec::new(),
             holes,
         })
     }
@@ -534,6 +535,7 @@ pub struct Terrain {
     pub(crate) pickups: Vec<Shape>,
     pub(crate) nexus: Vec<(usize, Shape)>,
     pub(crate) flag: Option<Shape>,
+    pub(crate) flag_skins: Vec<String>,
     pub(crate) ctf: Option<script::ctf::Live>,
     pub(crate) tr2: Option<script::tr2::Live>,
     pub(crate) vehicles: Vec<shape::VehicleSpawn>,

@@ -210,6 +210,7 @@ impl Live {
         game.world.messages.clear();
         let keys = WeaponKeys::new(&game.defs)?;
         let flags = flags::Rules::read(&defs)?;
+        t.flag_skins.clone_from(&game.world.target_skins);
         let mount = crate::script::mission::FlagMount::read(
             &defs,
             "HuntersFlagImage",
@@ -956,7 +957,10 @@ impl Live {
             } else if let Some(id) = w.flags.get(index) {
                 let [a, b, c, d] = w.drops[id].rotation;
                 let V(x, y, z) = w.positions[id];
-                [a, b, c, d, x, y, z, 1.]
+                // 1 is the normal model and 2 is reserved for wrecks. Each
+                // allocated skin follows the base layer in the scene atlas.
+                let skin = w.drops[id].target.map_or(1., |index| 3. + index as f32);
+                [a, b, c, d, x, y, z, skin]
             } else {
                 hidden
             };
@@ -1803,4 +1807,58 @@ fn hunters_returns_flags_from_both_underground_entrances() {
         }
         assert!(scored, "no scripted Nexus deposit from {p:?}");
     }
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_flag_skins() -> Result<(), String> {
+    let (mut inv, settings) =
+        Inventory::load_game(std::path::Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let (t, _, mut mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
+    assert_eq!(t.flag_skins, ["blue", "yellow", "green"]);
+    let mut mesh = inv.interiors(&t.instances).map_err(|e| e.to_string())?;
+    inv.append_shapes(&mut mesh, &t.fixtures)
+        .map_err(|e| e.to_string())?;
+    let mut sim = crate::movement::Simulation::new(&t, &mesh, settings.clone());
+    sim.append_vehicle_scene(&inv, &mut mesh, &t)
+        .map_err(|e| e.to_string())?;
+    let base = mesh
+        .names
+        .iter()
+        .position(|s| s == "skins/base.hflag")
+        .unwrap();
+    assert!(mesh.vertices.iter().any(|v| v[3] == base as f32 + 0.875));
+    let combat = Combat::new(Default::default(), settings);
+    let mut poses = [[0.; 8]; FLAG_SLOTS];
+    mode.game.fields.put(CLIENT, "flagCount", Num(76.));
+    mode.game.release(PLAYER)?;
+    mode.flag_poses(&mut poses, &combat, &Default::default());
+    let mut seen = std::collections::BTreeSet::new();
+    for (&id, pose) in mode.game.world.flags.iter().zip(poses) {
+        let value = mode.game.number(id, "value")? as usize;
+        seen.insert(value);
+        let expected = match value {
+            1 => "base",
+            2 => "blue",
+            4 => "yellow",
+            8 => "green",
+            _ => panic!("unexpected value {value}"),
+        };
+        let layer = base + (pose[7] as usize).saturating_sub(2);
+        assert_eq!(mesh.names[layer], format!("skins/{expected}.hflag"));
+        let offset = layer * 256 * 256 * 4;
+        let pixel = &mesh.tiles[offset..offset + 4];
+        assert_eq!(pixel[3], 255);
+        assert!(pixel[0..3].iter().all(|&c| c > 0));
+        if value == 1 {
+            assert!(pixel[0] > pixel[1] && pixel[0] > pixel[2]);
+        }
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [1, 2, 4, 8]);
+    let source = inv.resources.get_mut("scripts/huntersgame.cs").unwrap();
+    let pos = source.windows(6).position(|s| s == b"'Blue'").unwrap();
+    source.splice(pos..pos + 6, b"'Green'".iter().copied());
+    let (changed, _, _) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
+    assert_eq!(changed.flag_skins[0], "green");
+    Ok(())
 }

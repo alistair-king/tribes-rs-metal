@@ -587,6 +587,9 @@ impl Simulation {
             crate::shape::deploy::Track::stationary(next)?;
             let start = mesh.vertices.len();
             inv.append_shapes(mesh, [flag])?;
+            if terrain.tr2.is_none() {
+                inv.bind_flag_skins(mesh, start, &terrain.flag_skins)?;
+            }
             let end = mesh.vertices.len();
             let count = if terrain.tr2.is_some() {
                 1

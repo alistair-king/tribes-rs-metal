@@ -3,6 +3,7 @@ pub(crate) mod armour;
 mod damage;
 pub(crate) mod deploy;
 mod grenade;
+mod hunters;
 pub(crate) mod launcher;
 pub(crate) mod nexus;
 mod power;

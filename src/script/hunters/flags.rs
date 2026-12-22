@@ -7,6 +7,7 @@ pub(super) const DISPLAY: usize = 32;
 #[derive(Clone)]
 pub(super) struct Drop {
     pub block: u32,
+    pub target: Option<usize>,
     pub rotation: [f32; 4],
     pub ignore: Option<u32>,
     pub velocity: V,
@@ -27,6 +28,7 @@ impl Drop {
         .map_err(|e| e.to_string())?;
         Ok(Self {
             block,
+            target: None,
             rotation,
             ignore: None,
             velocity: V::default(),

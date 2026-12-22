@@ -99,6 +99,7 @@ struct Agent {
 }
 #[derive(Clone, Default)]
 struct World {
+    target_skins: Vec<String>,
     avatars: std::collections::BTreeMap<u32, Avatar>,
     clients: Vec<u32>,
     cameras: std::collections::BTreeSet<u32>,
@@ -850,7 +851,15 @@ impl Native for World {
                     Some(args[0].number()? as u32);
                 Empty
             }
-            (Some(FIRST_ITEM..), "settarget") => Empty,
+            (Some(id @ FIRST_ITEM..), "settarget") => {
+                let target = args[0].number()? as i32;
+                if target < -1 || target >= self.target_skins.len() as i32 {
+                    return Err("unknown flag target".into());
+                }
+                self.drops.get_mut(&id).ok_or("unknown flag")?.target =
+                    usize::try_from(target).ok();
+                Empty
+            }
             (None, "commandtoserver") if args[0].text()?.eq_ignore_ascii_case("throwflag") => {
                 self.throw = true;
                 Empty
@@ -871,7 +880,16 @@ impl Native for World {
                 task.weight = Some(args[0].number()?);
                 Empty
             }
-            (None, "alloctarget") => Num(-1.),
+            (None, "alloctarget") => {
+                let skin = args
+                    .get(1)
+                    .ok_or("missing target skin")?
+                    .text()?
+                    .to_ascii_lowercase();
+                let target = self.target_skins.len();
+                self.target_skins.push(skin);
+                Num(target as f32)
+            }
             (None, "cancel") => return self.timers.cancel(&args[0]),
             (None, "gettaggedstring") => args[0].clone(),
             (None, "logecho") => Empty,

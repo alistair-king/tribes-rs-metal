@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Hunters dropped flags now show their scripted target skins. The installer test hunters_flag_skins covers values 1, 2, 4 and 8 and changes the script in memory to verify the binding. The mounted model retains the base cloth. Compare in-world lighting with an original client when available.
+
 The top-right clock now draws only digits over the sensor with explicit AppKit source-over blending. Both sensor arcs survived 1× and 2× checks. Hunters pack input tests verify shield, jammer and cloak icon changes plus the jammer’s compass feedback. Next compare the pulse and clock against matched original frames. Other work stays paused.
 
 Hunters follow-up fix — station loadout changes now reach the numbered weapon and wheel callbacks. The installer regression `hunters_station_weapon_keys` exercises a heavy favourite followed by a light one. Relaunch the game to use the rebuilt binary.

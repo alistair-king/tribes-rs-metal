@@ -2880,3 +2880,11 @@ Passed formatting, strict Clippy, native syntax, 249 portable tests, 165 separat
 Removed the inherited clock bitmap and matched the stock HudClock countdown, alignment and opacity. A manual software composite initially missed the missing lower sensor arc reported on desktop. Reproduced it with NSBitmapImageRep, changed the clock to source-over and verified both arcs with the desktop draw code in offscreen 1× and 2× contexts. The Hunters pack key regression checks the original backpack artwork for shield, jammer and cloak and the additional jammer response on the dial. See docs/hud-parity.md for evidence and next comparisons.
 
 Formatting, strict Clippy, native syntax, 250 portable tests, 166 separate local installer tests, debug and release builds and whitespace checks passed. Opened Dust to Dust Hunters with four bots. Matched Windows frames are still needed for exact pulse and placement comparisons.
+
+## Hunters flag cloth
+
+HuntersGame::initGameVars assigns skin targets to the flag datablocks. The original createDroppedFlag calls setTarget on the new item. The Hunters host previously returned -1 for every allocTarget and ignored setTarget. It now retains the skin names in allocation order and stores each dropped item's target. Metal selects the corresponding layer only for the cloth. The pole keeps its own material. Mounted flags and untargeted drops use the base model.
+
+The installer’s base.hflag.png has zero alpha throughout but contains the red artwork in RGB. ImageIO returned black. A narrow reader handles the supplied unfiltered RGBA8 cloth images, retaining RGB and making the cloth opaque. The original files remain untouched. The new installer test exercises all four values via a scripted throw and substitutes a different skin in memory. An offscreen Metal check using the actual cloth vertices, decoded tiles and building shaders showed red, blue, yellow and green with the emblem intact. This check used even lighting. A matched original match view is still needed for lighting comparison.
+
+Passed formatting, strict Clippy, native syntax, 250 portable tests, 167 separate installer tests, debug and release builds and whitespace checks. Dust to Dust opened with four bots and 119 textures.

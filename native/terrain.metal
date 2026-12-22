@@ -159,6 +159,8 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
             illumination=lighting(boneRotate(q,normal.xyz),f)*min(1.f,shift.w);
         }
         uint image=uint(fract(point.w)*8);
+        // Hunters tags only the cloth. The pole keeps its original material.
+        if (image==7 && shift.w>=3) point.w=floor(point.w)+shift.w-2;
         if (image>0 && image<=4 && shift.w>0) {
             point.w=float(nexusLayers[image-1]);
             illumination=float3(shift.w);
