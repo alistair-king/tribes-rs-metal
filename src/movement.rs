@@ -3296,6 +3296,7 @@ mod tests {
         sim.set_mission_water(&sky);
         sim.set_target_armour(&inv.armour(sim.settings()).unwrap());
         sim.start_hunters(mode).unwrap();
+        assert_ne!(sim.combat.range.team(None), sim.combat.range.team(Some(0)));
         let bot_mount = |s: &Simulation| {
             let mut poses = [[0.; 8]; 120];
             let count = s.deployment_pose(&mut poses);

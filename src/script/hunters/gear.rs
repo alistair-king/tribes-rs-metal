@@ -87,7 +87,7 @@ impl Gear {
                 contact.occupied = if human {
                     !c.unarmed
                 } else {
-                    !g.world.bot_weapon.is_empty()
+                    !g.world.avatars[&BOT_BODY].selected.is_empty()
                 };
                 let Some(result) = rules.pickup(w, &carried, contact)? else {
                     return Ok(());
@@ -112,7 +112,7 @@ impl Gear {
                     }
                     c.exchange_weapon_hud(None);
                 } else if result.equip {
-                    g.world.bot_weapon = w.item().into();
+                    g.world.avatars.get_mut(&BOT_BODY).unwrap().selected = w.item().into();
                 }
                 (result.sound, result.messages)
             }

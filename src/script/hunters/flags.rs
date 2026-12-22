@@ -44,7 +44,6 @@ pub(super) struct Rules {
     values: BTreeMap<u32, Physics>,
     nexus: f32,
     pub model: Shape,
-    pub touching: [bool; 2],
 }
 impl Rules {
     pub fn read(defs: &Definitions) -> Result<Self, String> {
@@ -83,18 +82,16 @@ impl Rules {
                 scale: [1.; 3],
                 rotation: [0., 0., 0., 1.],
             },
-            touching: [false; 2],
         })
     }
     pub fn step(
-        &mut self,
+        &self,
         g: &mut Match,
         world: &Collision,
         gravity: f32,
-        actor_half: [V; 2],
+        actors: &[(u32, bool, V)],
     ) -> Result<(), String> {
         let dt = crate::movement::DT;
-        let actors = [(PLAYER, !g.world.dead), (BOT_BODY, !g.world.bot_dead)];
         for id in g.world.flags.clone() {
             let drop = g.world.drops.get_mut(&id).ok_or("missing dropped item")?;
             let data = self.values.get(&drop.block).ok_or("unknown flag type")?;
@@ -119,7 +116,7 @@ impl Rules {
                 }
                 g.world.positions.insert(id, pos);
             }
-            for (body, alive) in actors {
+            for &(body, alive, _) in actors {
                 let close = (pos - g.world.positions[&body]).length() <= data.radius;
                 if drop.ignore == Some(body) {
                     if !close || drop.resting || !alive {
@@ -133,19 +130,18 @@ impl Rules {
                 }
             }
         }
-        for (index, (body, alive)) in actors.into_iter().enumerate() {
+        for &(body, alive, body_half) in actors {
             let V(x, y, z) = g.world.positions[&body] - g.world.positions[&NEXUS];
             let half = g.world.nexus_half;
             // Measure pickup reach to the nearest point on the player's
             // box and accept vertical overlap along the entire effect.
-            let body_half = actor_half[index];
             let dx = (x.abs() - body_half.0).max(0.);
             let dy = (y.abs() - body_half.1).max(0.);
             let contact = alive && dx.hypot(dy) <= self.nexus && z.abs() <= half.2 + body_half.2;
-            if contact && !self.touching[index] {
+            if contact && !g.world.avatars[&body].touching_nexus {
                 g.deposit(body, g.world.now)?;
             }
-            self.touching[index] = contact;
+            g.world.avatars.get_mut(&body).unwrap().touching_nexus = contact;
         }
         Ok(())
     }

@@ -50,7 +50,18 @@ const FLAGS: u32 = 15;
 const DATA: u32 = 9;
 
 #[derive(Clone, Default)]
+struct Avatar {
+    selected: String,
+    flag_slot: Option<u32>,
+    touching_nexus: bool,
+}
+
+#[derive(Clone, Default)]
 struct World {
+    avatars: std::collections::BTreeMap<u32, Avatar>,
+    clients: Vec<u32>,
+    ai_clients: std::collections::BTreeSet<u32>,
+    objectives: Vec<(u32, std::sync::Arc<Program>)>,
     sets: sets::Sets,
     mission: Vec<u32>,
     graph: Option<std::sync::Arc<super::ctf::nav::Graph>>,
@@ -88,7 +99,6 @@ struct World {
     victim_ms: Option<f32>,
     chat: super::ctf::chat::Queue,
     pool: Option<super::ctf::spawn::Spawns>,
-    bot_weapon: String,
     drop_pack: Option<crate::settings::Pack>,
     bot_team: u8,
     tasks: Vec<String>,
@@ -109,9 +119,7 @@ struct World {
     weights: std::collections::BTreeMap<u32, f32>,
     destination: Option<V>,
     enemy: Option<u32>,
-    selected: String,
     mounted: Option<u32>,
-    carriers: [Option<u32>; 2],
 
     messages: Vec<Vec<Val>>,
     chat_packet: Option<Vec<Val>>,
@@ -129,6 +137,18 @@ impl Native for World {
         class: Val,
         fields: std::collections::BTreeMap<&str, Val>,
     ) -> Result<Val, String> {
+        if let Some(Text(name)) = fields.get("__name") {
+            if class.text()?.eq_ignore_ascii_case("simgroup")
+                && name.eq_ignore_ascii_case("FlagGroup")
+            {
+                return self.sets.bind("MissionCleanup/FlagGroup", FLAGS);
+            }
+            if class.text()?.eq_ignore_ascii_case("simset")
+                && name.eq_ignore_ascii_case("HuntersYardSaleSet")
+            {
+                return self.sets.bind(name, SALES);
+            }
+        }
         if class.text()?.eq_ignore_ascii_case("simset") {
             return self
                 .sets
@@ -153,7 +173,9 @@ impl Native for World {
         Ok(Object(id))
     }
     fn method_table(&self, id: u32) -> u32 {
-        if self.pickups.has(id) {
+        if id != PLAYER && self.avatars.contains_key(&id) {
+            BOT_BODY
+        } else if self.pickups.has(id) {
             pickups::TABLE
         } else if self.pads.contains(id) {
             stations::TABLE
@@ -166,7 +188,7 @@ impl Native for World {
     fn named_receiver(&self, name: &str) -> Option<u32> {
         name.parse()
             .ok()
-            .filter(|id| matches!(*id, CLIENT | BOT) || self.positions.contains_key(id))
+            .filter(|id| self.clients.contains(id) || self.positions.contains_key(id))
             .or_else(|| self.items.id(name))
     }
     fn lookup(&self, key: &str) -> Result<Val, String> {
@@ -227,6 +249,24 @@ impl Native for World {
         args: &[Val],
         fields: &mut Fields,
     ) -> Result<Val, String> {
+        if id == sets::MISSION && name == "objectiveinit" {
+            for (object, program) in std::mem::take(&mut self.objectives) {
+                program.run(self, fields, &[Object(DATA), Object(object)])?;
+            }
+            return Ok(Empty);
+        }
+        if id == GAME && name == "setupteams" {
+            // The spawn pool runs HuntersGame::setUpTeams against its mission groups.
+            fields.put(
+                GAME,
+                "numTeams",
+                self.pool
+                    .as_ref()
+                    .ok_or("missing spawn groups")?
+                    .team_count()?,
+            );
+            return Ok(Empty);
+        }
         if (id == BOT_BODY || (id == PLAYER && self.pickups.checking_pack))
             && name == "getmountedimage"
             && fields.global_value("$BackpackSlot") == args.first()
@@ -264,6 +304,15 @@ impl Native for World {
                 self.chat_packet = Some(args[2..].to_vec());
                 Empty
             }
+            (Some(sets::MISSION), "clearpower" | "powerinit" | "setuppositionmarkers")
+            | (
+                None,
+                "setsensorgroupcolor"
+                | "setsensorgroupalwaysvismask"
+                | "setsensorgroupfriendlymask"
+                | "settargetalwaysvismask"
+                | "settargetfriendlymask",
+            ) => Empty,
             (Some(sets::MISSION), "getcount") => Num(self.mission.len() as f32),
             (Some(sets::MISSION), "getobject") => Object(
                 *self
@@ -503,7 +552,9 @@ impl Native for World {
                 self.destination = None;
                 Empty
             }
-            (Some(BOT | CLIENT), "isaicontrolled") => Num((id == Some(BOT)) as u8 as f32),
+            (Some(client), "isaicontrolled") if self.clients.contains(&client) => {
+                Num(self.ai_clients.contains(&client) as u8 as f32)
+            }
             (Some(PLAYER), "getenergypercent") => Num(self.energy[0]),
             (Some(BOT_BODY), "getenergypercent") => Num(self.energy[1]),
             (Some(BOT), "setweaponinfo") => {
@@ -605,7 +656,7 @@ impl Native for World {
             }
             (Some(FIRST_ITEM..), "startfade") => Empty,
             (Some(BOT_BODY), "getstate") if self.bot_dead => Text("Dead".into()),
-            (Some(PLAYER | BOT_BODY), "ismounted") => Num(0.),
+            (Some(body), "ismounted") if self.avatars.contains_key(&body) => Num(0.),
             (Some(BOT_BODY), "throw") => {
                 let item = args[0].text()?;
                 let pack = crate::settings::purchase::PACKS
@@ -699,17 +750,17 @@ impl Native for World {
                 Empty
             }
             (None, "echo") | (Some(GAME), "sendclientteamlist" | "setupclienthuds") => Empty,
-            (Some(body @ (PLAYER | BOT_BODY)), "use") => {
-                if body == PLAYER {
-                    self.selected = args[0].text()?;
-                } else {
-                    self.bot_weapon = args[0].text()?;
-                }
+            (Some(body), "use") if self.avatars.contains_key(&body) => {
+                self.avatars.get_mut(&body).unwrap().selected = args[0].text()?;
                 Empty
             }
-            (Some(CLIENT | BOT), "clearbackpackicon" | "setinventoryhuditem") => Empty,
+            (Some(client), "clearbackpackicon" | "setinventoryhuditem")
+                if self.clients.contains(&client) =>
+            {
+                Empty
+            }
             (Some(PLAYER), "getstate") if self.dead => Text("Dead".into()),
-            (Some(PLAYER | BOT_BODY), "getstate") => Text("Move".into()),
+            (Some(body), "getstate") if self.avatars.contains_key(&body) => Text("Move".into()),
             (Some(body @ (PLAYER | BOT_BODY)), "setdamageflash") => {
                 if body == PLAYER {
                     self.flash = args[0].number()?;
@@ -725,30 +776,33 @@ impl Native for World {
                 self.harm.push((*body, as_vector(point)?, *amount, *kind));
                 Empty
             }
-            (Some(PLAYER | BOT_BODY), "getdatablock") => Object(ARMOR),
-            (Some(body @ (PLAYER | BOT_BODY)), "playaudio")
-                if args[1]
-                    .text()?
-                    .eq_ignore_ascii_case("HuntersFlagPickupSound") =>
+            (Some(body), "getdatablock") if self.avatars.contains_key(&body) => Object(ARMOR),
+            (Some(body), "playaudio")
+                if self.avatars.contains_key(&body)
+                    && args[1]
+                        .text()?
+                        .eq_ignore_ascii_case("HuntersFlagPickupSound") =>
             {
                 self.pickup = Some(body);
                 Empty
             }
-            (Some(body @ (PLAYER | BOT_BODY)), "mountimage")
-                if args[0].text()?.eq_ignore_ascii_case("HuntersFlagImage") =>
+            (Some(body), "mountimage")
+                if self.avatars.contains_key(&body)
+                    && args[0].text()?.eq_ignore_ascii_case("HuntersFlagImage") =>
             {
-                self.carriers[usize::from(body == BOT_BODY)] = Some(args[1].number()? as u32);
+                self.avatars.get_mut(&body).unwrap().flag_slot = Some(args[1].number()? as u32);
                 Empty
             }
-            (Some(body @ (PLAYER | BOT_BODY)), "unmountimage") => {
-                let slot = &mut self.carriers[usize::from(body == BOT_BODY)];
+            (Some(body), "unmountimage") if self.avatars.contains_key(&body) => {
+                let slot = &mut self.avatars.get_mut(&body).unwrap().flag_slot;
                 if *slot == Some(args[0].number()? as u32) {
                     *slot = None;
                 }
                 Empty
             }
-            (Some(GROUP), "getcount") => Num(2.),
-            (Some(GROUP), "getobject") => Object(if args[0].number()? < 1. { CLIENT } else { BOT }),
+            (Some(GROUP), "getcount" | "getobject") => {
+                return super::runtime::sim_set(&mut self.clients, GROUP, name, args)
+            }
             (Some(id), "schedule")
                 if self.sparks.has(id) && args[1].text()?.eq_ignore_ascii_case("delete") =>
             {
@@ -810,6 +864,35 @@ struct Match {
     fields: Fields,
 }
 impl Match {
+    fn register_client(
+        &mut self,
+        client: u32,
+        body: u32,
+        camera: u32,
+        name: &str,
+        ai: bool,
+    ) -> Result<(), String> {
+        if self.world.clients.contains(&client) {
+            return Err(format!("duplicate Hunters client {client}"));
+        }
+        if self.world.avatars.contains_key(&body) {
+            return Err(format!("duplicate Hunters body {body}"));
+        }
+        self.world.avatars.insert(body, Avatar::default());
+        self.world.clients.push(client);
+        if ai {
+            self.world.ai_clients.insert(client);
+        }
+        for key in ["name", "nameBase"] {
+            self.fields.put(client, key, Text(name.into()));
+        }
+        self.fields.put(client, "sex", Text("Male".into()));
+        self.fields.put(client, "camera", Object(camera));
+        self.fields.put(client, "target", Object(body));
+        self.fields.put(client, "player", Object(body));
+        self.fields.put(body, "client", Object(client));
+        Ok(())
+    }
     fn run(&mut self, name: &str, args: &[Val]) -> Result<(), String> {
         if !self.programs.contains_key(name) {
             let p = Program::objects_with_deferred(
@@ -901,6 +984,7 @@ impl Match {
             (
                 "scripts/huntersgame.cs",
                 &[
+                    "HuntersGame::missionLoadDone",
                     "HuntersGame::initGameVars",
                     "HuntersGame::assignClientTeam",
                     "HuntersGame::playerSpawned",
@@ -952,6 +1036,7 @@ impl Match {
                 &[
                     "notifyMatchEnd",
                     "UpdateClientTimes",
+                    "DefaultGame::missionLoadDone",
                     "DefaultGame::startMatch",
                     "DefaultGame::gameOver",
                     "DefaultGame::recalcTeamRanks",
@@ -1235,10 +1320,7 @@ impl Match {
             m.run(name, &[])?;
         }
         let resources = load(&mut m)?;
-        m.run("HuntersGame::AIInit", &[Object(GAME)])?;
         m.fields.put(22, "gameType", Text("HuntersGame".into()));
-        m.fields.global("$HuntersYardSaleSet", Object(SALES));
-        m.fields.global("$FlagGroup", Object(FLAGS));
         for (setting, enabled) in [
             ("$Host::HuntersGreedMode", scene.host.greed),
             ("$Host::HuntersHoardMode", scene.host.hoard),
@@ -1251,43 +1333,44 @@ impl Match {
             m.fields.global("$Host::TimeLimit", Num(minutes));
         }
         m.fields.global("$MissionStartTime", Num(0.));
-        m.fields.put(CLIENT, "target", Object(PLAYER));
-        m.fields.put(BOT, "target", Object(BOT_BODY));
-        m.fields.put(BOT, "player", Object(BOT_BODY));
-        m.fields.put(BOT_BODY, "client", Object(BOT));
-        m.fields.put(CLIENT, "camera", Object(20));
-        m.fields.put(BOT, "camera", Object(21));
-        m.fields.put(PLAYER, "client", Object(CLIENT));
-        m.fields.put(CLIENT, "player", Object(PLAYER));
+        m.register_client(CLIENT, PLAYER, 20, "Player", false)?;
         m.fields.put(ARMOR, "className", Text("armor".into()));
         let pool = super::ctf::spawn::Spawns::hunters(&m.defs, &inv.resources, scene.mission)?;
-        m.fields.put(GAME, "numTeams", pool.team_count()?);
         m.world.pool = Some(pool);
         m.world.area = scene.area;
         m.world.zone = scene.zone;
-        for (name, id) in [("NexusBase", BASE), ("NexusCap", CAP)] {
-            m.run(
-                &format!("{name}::objectiveInit"),
-                &[Object(DATA), Object(id)],
-            )?;
+        for (name, id) in [("NexusBase", BASE), ("NexusCap", CAP), ("Nexus", NEXUS)] {
+            let program = Program::objects(&m.defs, &format!("{name}::objectiveInit"), OBJECTS)?;
+            m.world.objectives.push((id, std::sync::Arc::new(program)));
         }
-        m.run("Nexus::objectiveInit", &[Object(DATA), Object(NEXUS)])?;
-        m.run("HuntersGame::initGameVars", &[Object(GAME)])?;
-        for (client, body, pos) in [
-            (CLIENT, PLAYER, V(40., 0., 0.)),
-            (BOT, BOT_BODY, V(0., 0., 0.)),
-        ] {
-            let name = if client == BOT { "Bot" } else { "Player" };
-            m.fields.put(client, "sex", Text("Male".into()));
-            m.fields.put(client, "name", Text(name.into()));
-            m.fields.put(client, "nameBase", Text(name.into()));
+        m.fields
+            .global("$currentMissionType", Text("Hunters".into()));
+        Program::objects_with_deferred(
+            &m.defs,
+            "HuntersGame::missionLoadDone",
+            OBJECTS,
+            &[".setupteams", ".objectiveinit"],
+        )?
+        .run_with_budget(&mut m.world, &mut m.fields, &[Object(GAME)], 100_000)?;
+        // A fresh bot joins after mission loading. Only bots carried over from
+        // an earlier mission are reassigned by DefaultGame::missionLoadDone.
+        m.register_client(BOT, BOT_BODY, 21, "Bot", true)?;
+        m.run("HuntersGame::resetScore", &[Object(GAME), Object(BOT)])?;
+        for client in m.world.clients.clone() {
+            let body = m.number(client, "player")? as u32;
+            let pos = if client == CLIENT {
+                V(40., 0., 0.)
+            } else {
+                V::default()
+            };
             m.world.positions.insert(body, pos);
             m.fields.put(body, "position", Vector(pos));
-            m.run(
-                "HuntersGame::assignClientTeam",
-                &[Object(GAME), Object(client)],
-            )?;
-            m.run("HuntersGame::resetScore", &[Object(GAME), Object(client)])?;
+            if !m.fields.get(client, "team").is_some_and(Val::truth) {
+                m.run(
+                    "HuntersGame::assignClientTeam",
+                    &[Object(GAME), Object(client)],
+                )?;
+            }
             m.run(
                 "HuntersGame::playerSpawned",
                 &[Object(GAME), Object(body), Object(ARMOR)],
@@ -1752,6 +1835,115 @@ pub fn check(path: &Path) -> Result<Vec<String>, String> {
 
 #[test]
 #[ignore = "local installer"]
+fn hunters_roster() -> Result<(), String> {
+    let inv = Inventory::load(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let scene = scenes(&inv)?.remove("dusttodust").unwrap();
+    let mut roster = Match::start(&inv, &scene)?;
+    assert_eq!(roster.number(CLIENT, "playerTrackLine")?, -1.);
+    for id in [CLIENT, BOT] {
+        assert_eq!(roster.number(id, "flagCount")?, 1.);
+    }
+    assert_eq!(
+        roster.world.sets.lookup("MissionCleanup/FlagGroup"),
+        Object(FLAGS)
+    );
+    assert_eq!(
+        roster.world.sets.lookup("HuntersYardSaleSet"),
+        Object(SALES)
+    );
+    assert_eq!(
+        roster.fields.global_value("$previousMissionType"),
+        Some(&Text("Hunters".into()))
+    );
+    let extra = 500;
+    roster.register_client(extra, 501, 502, "Scout", true)?;
+    assert!(roster
+        .register_client(extra, 501, 502, "Duplicate", true)
+        .is_err());
+    roster.run(
+        "HuntersGame::assignClientTeam",
+        &[Object(GAME), Object(extra)],
+    )?;
+    roster.run("HuntersGame::resetScore", &[Object(GAME), Object(extra)])?;
+    let third = roster.number(extra, "team")?;
+    assert_ne!(third, roster.number(CLIENT, "team")?);
+    assert_ne!(third, roster.number(BOT, "team")?);
+    assert_eq!(
+        roster.world.call(Some(GROUP), "getobject", &[Num(2.)])?,
+        Object(extra)
+    );
+    assert_eq!(
+        roster.world.call(Some(GROUP), "getobject", &[Num(1.5)])?,
+        Object(BOT)
+    );
+    for index in [-1., 3.] {
+        assert!(roster
+            .world
+            .call(Some(GROUP), "getobject", &[Num(index)])
+            .is_err());
+    }
+    assert!(roster
+        .world
+        .call(Some(extra), "isaicontrolled", &[])?
+        .truth());
+    assert!(roster
+        .register_client(503, BOT_BODY, 504, "Duplicate body", true)
+        .is_err());
+    roster.run(
+        "HuntersGame::playerSpawned",
+        &[Object(GAME), Object(501), Object(ARMOR)],
+    )?;
+    assert_eq!(
+        roster.number(501, "inv[DiscAmmo]")?,
+        roster.number(BOT_BODY, "inv[DiscAmmo]")?
+    );
+    assert_eq!(
+        roster.world.avatars[&501].selected,
+        roster.world.avatars[&BOT_BODY].selected
+    );
+    roster
+        .world
+        .call(Some(501), "use", &[Text("Blaster".into())])?;
+    assert_ne!(
+        roster.world.avatars[&501].selected,
+        roster.world.avatars[&BOT_BODY].selected
+    );
+    roster.world.positions.insert(501, V::default());
+    roster.fields.put(CLIENT, "flagCount", Num(5.));
+    roster.release(PLAYER)?;
+    for flag in roster.world.flags.clone() {
+        roster.pickup(501, flag)?;
+    }
+    assert!(roster.world.avatars[&501].flag_slot.is_some());
+    assert!(roster.world.avatars[&BOT_BODY].flag_slot.is_none());
+    let args = [Object(GAME), Object(extra)];
+    roster.run("DefaultGame::populateTeamRankArray", &args)?;
+    roster.deposit(501, 6000.)?;
+    assert_eq!(roster.number(extra, "score")?, 10.);
+    assert_eq!(roster.number(BOT, "score")?, 0.);
+    assert!(roster.world.avatars[&501].flag_slot.is_none());
+    assert_eq!(
+        roster.fields.global_value("$TeamRank[0,count]"),
+        Some(&Num(3.))
+    );
+    assert_eq!(
+        roster.fields.global_value("$TeamRank[0,0]"),
+        Some(&Object(extra))
+    );
+    roster.run(
+        "HuntersGame::updateScoreHud",
+        &[Object(GAME), Object(CLIENT), Text("scoreScreen".into())],
+    )?;
+    assert!(roster
+        .world
+        .scores
+        .iter()
+        .any(|row| row.contains(&Text("Scout".into()))));
+    Ok(())
+}
+
+#[test]
+#[ignore = "local installer"]
 fn hunters_round() -> Result<(), String> {
     let mut inv = Inventory::load(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
     let mut maps = scenes(&inv)?;
@@ -1822,7 +2014,9 @@ fn hunters_round() -> Result<(), String> {
     check_spawns(&inv, &m.defs, &names)?;
     assert_eq!(m.number(PLAYER, "inv[disc]")?, 1.);
     assert_eq!(m.number(PLAYER, "inv[discammo]")?, 15.);
-    assert!(m.world.selected.eq_ignore_ascii_case("Disc"));
+    assert!(m.world.avatars[&PLAYER]
+        .selected
+        .eq_ignore_ascii_case("Disc"));
     assert_ne!(m.number(CLIENT, "team")?, m.number(BOT, "team")?);
     assert_eq!(m.number(CLIENT, "flagCount")?, 1.);
     assert_eq!(m.world.tasks.len(), 8);

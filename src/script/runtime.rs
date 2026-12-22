@@ -17,7 +17,7 @@ pub(super) fn sim_set(
     use Val::*;
     match (name, args) {
         ("getcount", []) => return Ok(Num(list.len() as f32)),
-        ("getobject", [Num(i)]) => {
+        ("getobject", [Num(i)]) if *i >= 0. => {
             return Ok(Object(
                 *list.get(*i as usize).ok_or("invalid SimSet index")?,
             ))

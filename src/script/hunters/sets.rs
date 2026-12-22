@@ -13,6 +13,14 @@ pub(super) struct Sets {
 }
 
 impl Sets {
+    pub fn bind(&mut self, name: &str, id: u32) -> Result<Val, String> {
+        let key = name.to_ascii_lowercase();
+        if self.names.contains_key(&key) {
+            return Err(format!("duplicate Hunters group {name}"));
+        }
+        self.names.insert(key, id);
+        Ok(Object(id))
+    }
     pub fn create(&mut self, name: &str) -> Result<Val, String> {
         let key = name.to_ascii_lowercase();
         if self.names.contains_key(&key) {

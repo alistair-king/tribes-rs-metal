@@ -241,8 +241,8 @@ impl Live {
         self.spawn(CLIENT)
     }
     fn equip_bot(&mut self, c: &mut Combat) -> Result<(), String> {
-        let weapon =
-            Weapon::from_item(&self.game.world.bot_weapon).ok_or("unrecognized bot weapon")?;
+        let weapon = Weapon::from_item(&self.game.world.avatars[&BOT_BODY].selected)
+            .ok_or("unrecognized bot weapon")?;
         let count = |item: &str| {
             self.game
                 .fields
@@ -293,7 +293,8 @@ impl Live {
         g.run(method, &args)?;
         let armed = !g.world.projectile.eq_ignore_ascii_case("NoAmmo");
         c.range.disarmed[0] = !armed;
-        let gun = Weapon::from_item(&g.world.bot_weapon).ok_or("unknown selected weapon")?;
+        let gun = Weapon::from_item(&g.world.avatars[&BOT_BODY].selected)
+            .ok_or("unknown selected weapon")?;
         if armed && gun != c.range.equipment(0).0 {
             let count = if let Some(ammo) = &self.ammo[gun as usize] {
                 g.number(BOT_BODY, &format!("inv[{ammo}]"))? as u32
@@ -458,7 +459,6 @@ impl Live {
         self.next_plan = 0.;
         self.visit = Default::default();
         self.steering = Default::default();
-        self.flags.touching = [false; 2];
     }
     pub(crate) fn request_respawn(&self, c: &mut Combat, pos: V) -> Result<(), String> {
         self.respawn_command.run(&self.game.fields, c, pos)
@@ -559,12 +559,12 @@ impl Live {
                 .zip(&g.world.clocks)
                 .any(|(name, clock)| name == "aipickupitemtask" && clock.due);
         self.pickups.step(g, c, actor, world, scan)?;
-        self.flags.step(
-            g,
-            world,
-            c.settings.tuning.gravity,
-            [c.player_size() * 0.5, actor.half],
-        )?;
+        let contacts = [
+            (PLAYER, !g.world.dead, c.player_size() * 0.5),
+            (BOT_BODY, !g.world.bot_dead, actor.half),
+        ];
+        self.flags
+            .step(g, world, c.settings.tuning.gravity, &contacts)?;
         if let Some(impulse) = g.world.impulses.remove(&BOT_BODY) {
             c.range.apply_impulse(&c.settings.damage, 0, impulse);
         }
@@ -742,13 +742,13 @@ impl Live {
             let hidden = [0., 0., 0., 1., 0., 0., 0., -1.];
             *pose = if index >= flags::DISPLAY {
                 match index - flags::DISPLAY {
-                    0 if w.carriers[0].is_some() => c
+                    0 if w.avatars[&PLAYER].flag_slot.is_some() => c
                         .range
                         .rigs
                         .as_ref()
                         .and_then(|rigs| self.mount.pose(&rigs[c.player_profile], view))
                         .unwrap_or(hidden),
-                    1 if w.carriers[1].is_some() => {
+                    1 if w.avatars[&BOT_BODY].flag_slot.is_some() => {
                         c.range.flag_pose(0, &self.mount).unwrap_or(hidden)
                     }
                     _ => hidden,
@@ -791,9 +791,12 @@ impl Live {
         } else {
             g.world.items.id(c.status.weapon.image())
         };
-        let spawn = std::mem::take(&mut g.world.selected);
+        let spawn = std::mem::take(&mut g.world.avatars.get_mut(&PLAYER).unwrap().selected);
         let result = g.run(name, &[Object(CLIENT), value]);
-        let requested = std::mem::replace(&mut g.world.selected, spawn);
+        let requested = std::mem::replace(
+            &mut g.world.avatars.get_mut(&PLAYER).unwrap().selected,
+            spawn,
+        );
         result?;
         Ok(Weapon::from_item(&requested).filter(|w| c.carries(*w)))
     }
@@ -818,7 +821,8 @@ impl Live {
                 Weapon::from_item(&item).ok_or_else(|| format!("unrecognized weapon {item}"))?,
             );
         }
-        let selected = Weapon::from_item(&w.selected).ok_or("missing Hunters weapon")?;
+        let selected =
+            Weapon::from_item(&w.avatars[&PLAYER].selected).ok_or("missing Hunters weapon")?;
         let ammo = std::array::from_fn(|i| self.ammo[i].as_deref().map_or(0, count));
         let hand = &c
             .settings

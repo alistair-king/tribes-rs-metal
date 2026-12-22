@@ -2784,3 +2784,13 @@ Retain the lethal contact on the target and classify it in the same armour frame
 The focused installer round verifies a changing pose, no live hitbox, the cry, the dropped Energy Pack and collection of the dropped flag. The local pair and standalone Hunters script tests passed. Next address the fixed two-entry ClientGroup before extending opponent counts. The running match still has one bot.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 156 local installer tests, release build and diff checks passed. Dust to Dust started successfully and the paired Dangerous Crossing release windows passed tick 100. Desktop play and audio comparison remain unverified.
+
+## Hunters mission loading and roster
+
+HuntersGame::missionLoadDone now runs DefaultGame::missionLoadDone, including the scripted AI and game variable setup, team rank reset, objective initialization and existing-client loop. The spawn pool executes setUpTeams on its own mission groups and supplies the resulting team count at the callback. The mission objective binding dispatches the three Nexus callbacks. FlagGroup and HuntersYardSaleSet now come from the script constructors and resolve through nameToID. Power, position marker and sensor mask/color bindings currently accept the calls without applying their effects in Hunters.
+
+A fresh bot joins after mission loading. Registering it before loading triggered the previous-mission reassignment branch, taking the local combat team and suppressing the first kill. The live test now checks opposing teams and the resulting score. ClientGroup indexes the registered clients, rejects invalid indices and reports AI ownership per client. The Dust to Dust installer test adds a third client and checks distinct teams, ranking and the score HUD using the supplied callbacks. This exercises a script roster, with one live opponent still.
+
+Weapon selection, flag slots and Nexus contact history are now keyed by body. The contacts loop accepts a slice of live actor bounds. The third scripted player runs playerSpawned and equip, switches weapons independently, picks up the first client's four thrown flags, mounts the flag, scores ten via Nexus::onCollision, unmounts and takes first place. The patrol script passes random fractional indices into getObject. Requiring integers broke live patrol, station routes and desktop checks. Truncate nonnegative values as before and reject negative or out-of-range indices.
+
+Formatting, strict Clippy, native syntax, 243 portable tests, 157 installer tests, release build and diff checks passed. Release check-hunters found all twelve maps, eight tasks and ten points for four flags.
