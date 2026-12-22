@@ -2926,3 +2926,11 @@ The black polygons around the orange branches reproduce on xorg5.dts. Static mes
 Compared the old and new marker on the same xorg5 model in the Metal building pipeline. The black faces disappeared, with the trunk and leaves intact. The local comparison is in ignored target/tree-before-after.png. Also rendered the four Dust to Dust models, deciduous and burnt trees. The installer test foliage_cutouts checks the a7branch1, porg2 and leafydome alpha channels, opaque cactus and the two material types on borg17. This uses the existing alpha threshold, with no changes to gameplay or the original files. Future comparisons can check thin foliage coverage at long range.
 
 Passed 250 portable and 169 separate installer tests, the extended foliage check, formatting, strict Clippy, native syntax, debug and release builds and whitespace checks.
+
+## Interior crate collision
+
+Interpreted the walk-through boxes as the stackable TSStatic models. Agents of Fortune has sixteen. The previous viewer grouped them with plants after Simulation::new. All thirteen stackable models in the local installer have a twelve-triangle collision detail. Read these with the existing fixture decoder and apply the mission scale, rotation and translation. Insert the resulting static faces after the repeating terrain and before the structures. Keep their render detail out of the simulation and group the visible boxes with buildings for the B and V switches.
+
+The installer test checks the Agents of Fortune crate count and exercises a rotated stackable3m side, landing and static versus interior mask queries without rendering. A separate local movement probe with interiors and stations loaded held walk for 90 updates of 32 ms. Three clear same-level approaches stopped 1.610 units from the centre, including two rotated boxes. Four candidate starts had no floor and four crossings were on lower floors. One start was obstructed. No manual playthrough. Compare the smaller props on Underhill and Fracas if further clipping is reported.
+
+Passed 250 portable and 170 separate installer tests, formatting, strict all-target Clippy, native syntax, debug and release builds and whitespace checks.

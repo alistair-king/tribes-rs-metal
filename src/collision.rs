@@ -201,6 +201,9 @@ impl World {
             }
         }
         world.terrain_faces = world.faces.len();
+        for &[a, b, c] in &t.crate_hulls {
+            world.insert_tagged(a, b, c, Surface::Metal, 0, Body::Static);
+        }
         let mut bounds = [None::<(V, V)>; 8];
         // Convert mesh offsets to face offsets while skipping degenerate triangles.
         let mut shapes = mesh.shape_starts.iter().peekable();
@@ -554,6 +557,43 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires local installer"]
+    fn interior_crates_block_motion_and_support_players() -> std::io::Result<()> {
+        let (inv, settings) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER))?;
+        let (t, _, _) = inv.hunters("agentsoffortune")?;
+        let crates: Vec<_> = t.shapes.iter().filter(|s| s.is_stackable()).collect();
+        assert_eq!(crates.len(), 16);
+        assert_eq!(t.crate_hulls.len(), 12 * crates.len());
+        // No render geometry. Test a rotated box from the actual mission.
+        let world = World::new(&t, &Mesh::default(), &settings.ground);
+        let shape = crates
+            .iter()
+            .find(|s| s.file == "stackable3m.dts" && s.rotation[2].abs() > 0.1)
+            .unwrap();
+        let [x, y, z] = shape.position;
+        let origin = V(x, y, z);
+        let [a, b, c] = crate::shape::rotate(shape.rotation, [0., 1., 0.]);
+        let outward = V(a, b, c);
+        let mut feet = origin + outward * 1.5;
+        let mut velocity = outward * (-6.);
+        world.resolve(&mut feet, &mut velocity);
+        assert!((feet - origin).dot(outward) > 1.59);
+        assert!(velocity.length() < 0.001);
+        let eye = origin + UP + outward * 1.8;
+        let hit = world.cast_masked(eye, outward * (-2.), 0, STATIC).unwrap();
+        assert!(((hit.0 - origin).dot(outward) - 1.01).abs() < 0.01);
+        assert!(world
+            .cast_masked(eye, outward * (-2.), 0, INTERIOR)
+            .is_none());
+        let mut feet = origin + UP * 2.;
+        let mut fall = UP * (-3.);
+        let (normal, _) = world.resolve(&mut feet, &mut fall).unwrap();
+        assert!(normal.2 > 0.999 && fall.length() < 0.001);
+        assert!((feet.2 - z - 2.036).abs() < 0.002);
+        Ok(())
+    }
+
     #[test]
     fn visibility_matches_full_ray() {
         let mut world = World::empty();

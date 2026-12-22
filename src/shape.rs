@@ -211,6 +211,9 @@ impl Inventory {
 }
 
 impl Shape {
+    pub fn is_stackable(&self) -> bool {
+        self.file.starts_with("stackable") && self.file.ends_with(".dts")
+    }
     pub(super) fn parse(text: &str, inv: &Inventory) -> io::Result<(Vec<Self>, Vec<Self>)> {
         let mut powered = Vec::new();
         let mut default_station = None;
@@ -828,7 +831,7 @@ impl Model {
         w.skip(3 * (states - objects) + decal_states + triggers * 3 + 3)?;
         let collision = variant == Variant::FixtureCollision;
         if collision {
-            // Turrets and pulse sensors end their single subshape with negative
+            // Fixtures and stackable props end their single subshape with negative
             // collision details. Empty slots are null meshes.
             visible.clear();
             for _ in 0..details {

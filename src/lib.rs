@@ -433,6 +433,12 @@ impl Inventory {
         let materials = Materials::parse(data, field("detailTexture")?)?;
         let holes = empty_squares(field("emptySquares").unwrap_or(""))?;
         let (shapes, powered) = Shape::parse(&text, self)?;
+        // These TSStatic props have authored collision details independent
+        // of their visual mesh, also needed in headless simulations.
+        let mut crate_hulls = Vec::new();
+        for shape in shapes.iter().filter(|s| s.is_stackable()) {
+            crate_hulls.extend(self.fixture_collision(shape)?);
+        }
         let (generator_shapes, stations): (Vec<_>, Vec<_>) = powered
             .into_iter()
             .partition(|s| s.file == "generatorlarge");
@@ -501,6 +507,7 @@ impl Inventory {
             _ => ([-343., -55., 227.], 0.),
         };
         Ok(Terrain {
+            crate_hulls,
             visuals: Vec::new(),
             pickups: Vec::new(),
             nexus: Vec::new(),
@@ -544,6 +551,7 @@ impl Terrain {
     }
 }
 pub struct Terrain {
+    pub(crate) crate_hulls: Vec<[collision::V; 3]>,
     pub(crate) visuals: Vec<Shape>,
     pub(crate) pickups: Vec<Shape>,
     pub(crate) nexus: Vec<(usize, Shape)>,

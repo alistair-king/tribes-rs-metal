@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Stackable crates now use the original DTS collision geometry in the shared simulation. Checked side contact, landing and static ray hits in Agents of Fortune. Other decorative TSStatic props remain outside this change.
+
 Static foliage now uses the DTS material flags for cutouts. Verified the orange xorg5 tree from Agents of Fortune and Talus with a side-by-side Metal render. See docs/development-log.md for the mixed-material and generator checks.
 
 The inventory shell now preserves the original bitmap colours and draws separate title caps, field layers and active tab joins. All twelve first-person models sit further back. The attached Juggernaut Deployer screenshot exposed a stepped panel edge. Fixed and checked with the weapon list open and closed. Compare weapon framing against matched footage when available. See docs/development-log.md for the measured change.

@@ -1129,7 +1129,6 @@ fn main() -> io::Result<()> {
         inv.append_shapes(&mut mesh, pads.into_iter().chain(&t.fixtures))?;
         inv.append_generators(&mut mesh, &t, &settings)?;
         inv.append_stations(&mut mesh, &t, &settings)?;
-        let structures = mesh.vertices.len();
         let rain = inv.rain(&t, &settings, &mesh)?;
         let grenade = inv.grenade_model(&settings)?;
         let mortar = inv.mortar_model(&settings)?;
@@ -1224,6 +1223,11 @@ fn main() -> io::Result<()> {
         )
         .map_err(io::Error::other)?;
         let mut simulation = Simulation::new(&t, &mesh, settings);
+        // The simulation already has the crates' collision detail. Keep
+        // their render meshes with structures when vegetation is toggled.
+        let (crates, plants): (Vec<_>, Vec<_>) = plants.into_iter().partition(|s| s.is_stackable());
+        inv.append_shapes(&mut mesh, crates)?;
+        let structures = mesh.vertices.len();
         inv.append_shapes(&mut mesh, plants)?;
         simulation.append_vehicle_scene(&inv, &mut mesh, &t)?;
         println!(
