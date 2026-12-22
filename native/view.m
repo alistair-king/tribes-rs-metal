@@ -70,7 +70,7 @@ typedef struct {
 typedef struct {
     float pose[3][8], effects[40][8], cooldown, flash;
     unsigned sound, nextShot, slot;
-    float tracers[33][8];
+    float tracers[33][8], mortar[2];
 } ReplayWeapon;
 typedef struct {
     float motion[6];
@@ -1909,6 +1909,7 @@ typedef struct {
     player.flashStrength=weapon.flash;
     player.cooldown=weapon.cooldown;
     player.weapon=weapon.slot;
+    memcpy(player.mortarPhases,weapon.mortar,sizeof(weapon.mortar));
     memcpy(player.tracers,weapon.tracers,sizeof(weapon.tracers));
     memcpy(player.launcherPoses[0],weapon.pose,sizeof(weapon.pose));
     memcpy(player.effects,weapon.effects,sizeof(weapon.effects));

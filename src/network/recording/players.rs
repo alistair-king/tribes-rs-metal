@@ -2,13 +2,18 @@
 //! The full ghost/event stream is not decoded. Require both a recognisable
 //! movement payload and a spatially consistent sample in a different packet.
 use super::super::{Move, Reader};
+use super::Protocol;
 use crate::combat::Weapon;
 use std::f32::consts::{PI, TAU};
 
-// Candidate slot-zero ShapeBase image indices in the supplied base protocol-51
-// demo. These are wire IDs, not weapon stats. Do not use them to index game
-// arrays directly. Unknown images leave the last known equipment unchanged.
-fn image(id: u32) -> Option<Weapon> {
+// Candidate slot-zero ShapeBase image indices in the supplied v4 recordings.
+// Unknown images leave the last known equipment unchanged.
+fn image(protocol: Protocol, id: u32) -> Option<Weapon> {
+    // The earlier weapon list has one fewer datablock after the rifle.
+    let late = match protocol {
+        Protocol::Timestamped => [465, 504, 525],
+        Protocol::Compact => [466, 505, 526],
+    };
     Some(match id {
         250 => Weapon::Blaster,
         281 => Weapon::Plasma,
@@ -16,21 +21,21 @@ fn image(id: u32) -> Option<Weapon> {
         350 => Weapon::Disc,
         393 => Weapon::Grenade,
         411 => Weapon::Rifle,
-        466 => Weapon::Mortar,
-        505 => Weapon::Missile,
-        526 => Weapon::Lance,
+        v if v == late[0] => Weapon::Mortar,
+        v if v == late[1] => Weapon::Missile,
+        v if v == late[2] => Weapon::Lance,
         _ => return None,
     })
 }
 
-fn mounted(bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Weapon> {
+fn mounted(protocol: Protocol, bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Weapon> {
     let mut b = Reader { bytes, pos };
     // No deletion or GameBase change, ShapeBase present, only image
     // group present, slot 0 changed and nonempty. 5ef5ba reads 11 bits.
     if b.get(10)? != 0x388 {
         return None;
     }
-    let weapon = image(b.get(11)?)?;
+    let weapon = image(protocol, b.get(11)?)?;
     b.pos += 9; // skin flag, image flags and fire count
     if let Some(ghost) = control {
         // Control object stops before the remote movement payload.
@@ -165,6 +170,7 @@ struct Segment {
 }
 #[derive(Default)]
 pub(crate) struct Players {
+    pub(super) protocol: Protocol,
     pub(super) control: Option<u16>,
     pub(super) mounts: Vec<(usize, Weapon)>,
     pub(crate) launchers: [crate::shape::launcher::Pose; 12],
@@ -187,7 +193,7 @@ impl Players {
                 }
                 let pattern = (word >> shift) & 0x7ff;
                 if pattern & 1023 == 0x388 && self.control.is_some() {
-                    if let Some(w) = mounted(bytes, pos, self.control) {
+                    if let Some(w) = mounted(self.protocol, bytes, pos, self.control) {
                         if self.mounts.last().is_none_or(|&(_, last)| last != w) {
                             self.mounts.push((tick, w));
                         }
@@ -214,7 +220,7 @@ impl Players {
                 ) {
                     sample.weapon = point
                         .checked_sub(50)
-                        .and_then(|start| mounted(bytes, start, None));
+                        .and_then(|start| mounted(self.protocol, bytes, start, None));
                     sample.death = action.map(|code| (tick, code));
                     if squared(reference, sample.point) > 0.25
                         && !samples
@@ -416,6 +422,19 @@ mod tests {
     }
 
     #[test]
+    fn weapon_indices_follow_the_recording_protocol() {
+        for (old, weapon) in [
+            (465, Weapon::Mortar),
+            (504, Weapon::Missile),
+            (525, Weapon::Lance),
+        ] {
+            assert_eq!(image(Protocol::Timestamped, old), Some(weapon));
+            assert_eq!(image(Protocol::Compact, old + 1), Some(weapon));
+            assert_eq!(image(Protocol::Compact, old), None);
+        }
+    }
+
+    #[test]
     fn slot_zero_mount_is_scoped_to_the_control_ghost() {
         let mut bytes = [0u8; 12];
         let mut w = Writer {
@@ -429,10 +448,16 @@ mod tests {
         w.put(411, 11);
         w.put(0, 9);
         w.put(0x3000, 14);
-        assert_eq!(mounted(&bytes, start, Some(23)), Some(Weapon::Rifle));
-        assert_eq!(mounted(&bytes, start, Some(24)), None);
-        assert_eq!(mounted(&bytes, start, None), None);
-        assert_eq!(mounted(&bytes[..6], start, Some(23)), None);
+        assert_eq!(
+            mounted(Protocol::Compact, &bytes, start, Some(23)),
+            Some(Weapon::Rifle)
+        );
+        assert_eq!(mounted(Protocol::Compact, &bytes, start, Some(24)), None);
+        assert_eq!(mounted(Protocol::Compact, &bytes, start, None), None);
+        assert_eq!(
+            mounted(Protocol::Compact, &bytes[..6], start, Some(23)),
+            None
+        );
         let mut p = Players {
             control: Some(23),
             ..Default::default()
@@ -440,7 +465,7 @@ mod tests {
         p.observe(&bytes, 0, 5, [0.; 3]);
         p.observe(&bytes, 0, 6, [0.; 3]);
         assert_eq!(p.mounts, [(5, Weapon::Rifle)]);
-        assert_eq!(image(2047), None);
+        assert_eq!(image(Protocol::Compact, 2047), None);
     }
 
     #[test]
@@ -454,8 +479,11 @@ mod tests {
         b.put(321, 11);
         b.put(0, 9);
         b.put(0x6000, 18);
-        assert_eq!(mounted(&bytes, 3, None), Some(Weapon::Chain));
-        assert_eq!(mounted(&bytes, 3, Some(23)), None);
+        assert_eq!(
+            mounted(Protocol::Compact, &bytes, 3, None),
+            Some(Weapon::Chain)
+        );
+        assert_eq!(mounted(Protocol::Compact, &bytes, 3, Some(23)), None);
         let mut b = Writer {
             bytes: &mut bytes,
             pos: 0,

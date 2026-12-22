@@ -1,4 +1,4 @@
-//! Offline Tribes 2 v4/protocol 51 demo camera. Never execute snapshot contents.
+//! Offline Tribes 2 v4 replay (protocols 48 and 51). Never execute snapshot contents.
 mod players;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
 use crate::{archive::inflate, invalid};
@@ -12,7 +12,51 @@ use std::{
 const LIMIT: usize = 128 << 20;
 const MAX_TICKS: usize = 1_000_000;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u16)]
+pub enum Protocol {
+    Timestamped = 48,
+    #[default]
+    Compact = 51,
+}
+
+// Both supplied v4 snapshots contain an unaligned cursor group following
+// a 10.0f field: acknowledged, next local move, acknowledged, 1. Only
+// accept a small pending queue consistent with the first server packet.
+fn snapshot_base(snapshot: &[u8], cursor: u32) -> Option<u32> {
+    for (byte, window) in snapshot.windows(20).enumerate() {
+        // The low 21 zero bits in the marker let us find its bit phase
+        // without trying every alignment at every byte in the snapshot.
+        let marker = 10f32.to_bits();
+        let word = u32::from_le_bytes(window[..4].try_into().unwrap()) & !0x7f;
+        let Some(shift) = word.trailing_zeros().checked_sub(marker.trailing_zeros()) else {
+            continue;
+        };
+        if shift >= 8 || word != marker << shift {
+            continue;
+        }
+        let mut bits = Reader {
+            bytes: snapshot,
+            pos: byte * 8 + shift as usize,
+        };
+        if bits.get(32)? != marker {
+            continue;
+        }
+        let ack = bits.get(32)?;
+        let next = bits.get(32)?;
+        if next.wrapping_sub(ack) <= super::MAX_PENDING as u32
+            && cursor.wrapping_sub(ack) <= super::MAX_PENDING as u32
+            && bits.get(32)? == ack
+            && bits.get(32)? == 1
+        {
+            return Some(next);
+        }
+    }
+    None
+}
+
 pub struct Recording {
+    pub protocol: Protocol,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
     pub(crate) held: Vec<bool>,
@@ -102,12 +146,21 @@ impl Recording {
     fn decode(bytes: &[u8]) -> io::Result<Self> {
         if bytes.len() > LIMIT
             || bytes.len() < 30
-            || !bytes.starts_with(b"\x11Tribes2 Recording\x04\0\x33\0")
+            || !bytes.starts_with(b"\x11Tribes2 Recording\x04\0")
         {
             return Err(invalid(
-                "expected a Tribes 2 v4 protocol 51 recording (maximum 128 MiB)",
+                "expected a Tribes 2 v4 recording (maximum 128 MiB)",
             ));
         }
+        let protocol = match u16::from_le_bytes([bytes[20], bytes[21]]) {
+            48 => Protocol::Timestamped,
+            51 => Protocol::Compact,
+            other => {
+                return Err(invalid(&format!(
+                    "unsupported Tribes 2 recording protocol {other} (supported: 48 and 51)"
+                )))
+            }
+        };
         let snapshot = u32::from_le_bytes(bytes[26..30].try_into().unwrap()) as usize;
         let stream = bytes[30..]
             .get(snapshot..)
@@ -116,11 +169,13 @@ impl Recording {
         if n != stream.len() {
             return Err(invalid("unexpected data after recording"));
         }
-        Self::blocks(&raw)
+        Self::blocks(&raw, protocol, &bytes[30..30 + snapshot])
     }
 
-    fn blocks(mut data: &[u8]) -> io::Result<Self> {
+    fn blocks(mut data: &[u8], protocol: Protocol, snapshot: &[u8]) -> io::Result<Self> {
         let mut players = players::Players::default();
+        players.protocol = protocol;
+        let mut previous_time = None;
         let mut fire = Vec::new();
         let mut held = Vec::new();
         let mut packets = 0;
@@ -130,6 +185,17 @@ impl Recording {
         let mut state = [0.; 3];
         let mut initial_fov = None;
         while !data.is_empty() {
+            if protocol == Protocol::Timestamped {
+                let (stamp, rest) = data
+                    .split_first_chunk::<4>()
+                    .ok_or_else(|| invalid("truncated recording timestamp"))?;
+                let time = u32::from_le_bytes(*stamp);
+                if previous_time.is_some_and(|prev| time < prev) {
+                    return Err(invalid("out-of-order recording timestamp"));
+                }
+                previous_time = Some(time);
+                data = rest;
+            }
             let Some((&[a, b], rest)) = data.split_first_chunk::<2>() else {
                 return Err(invalid("short recording header"));
             };
@@ -144,8 +210,9 @@ impl Recording {
                     let Some((cursor, mut key)) = packet(block) else {
                         continue;
                     };
-                    // First ack precedes the first local move in the supplied demo.
-                    let first = *base.get_or_insert(cursor.wrapping_add(1));
+                    let first = *base.get_or_insert_with(|| {
+                        snapshot_base(snapshot, cursor).unwrap_or_else(|| cursor.wrapping_add(1))
+                    });
                     key.tick = (cursor.wrapping_sub(first) as i32).max(0) as usize;
                     if key.tick > moves.len() + super::MAX_PENDING
                         || keys.last().is_some_and(|last| last.tick > key.tick)
@@ -234,6 +301,7 @@ impl Recording {
             ]);
         }
         Ok(Self {
+            protocol,
             players,
             fire,
             held,
@@ -333,6 +401,64 @@ mod tests {
         bytes.extend(raw);
         bytes
     }
+    fn snapshot(phase: usize) -> Vec<u8> {
+        let mut bytes = vec![0xff; 21];
+        let mut bits = Writer {
+            bytes: &mut bytes,
+            pos: phase,
+        };
+        for v in [10f32.to_bits(), 100, 108, 100, 1] {
+            bits.put(v, 32);
+        }
+        bytes
+    }
+
+    #[test]
+    fn snapshot_cursor_requires_consistent_ack_and_queue() {
+        for phase in 0..8 {
+            let mut bytes = snapshot(phase);
+            assert_eq!(snapshot_base(&bytes, 104), Some(108));
+            assert_eq!(snapshot_base(&bytes, 999), None);
+            bytes[13] ^= 1;
+            assert_eq!(snapshot_base(&bytes, 104), None);
+        }
+    }
+
+    #[test]
+    fn timestamped_recording_aligns_moves_and_rejects_broken_time() {
+        let mut raw = Vec::new();
+        let mut stamp = |ms: u32, kind, bytes: &[u8]| {
+            raw.extend(ms.to_le_bytes());
+            block(&mut raw, kind, bytes);
+        };
+        stamp(29, 2, &[0; 64]);
+        stamp(40, 0, &server(104, ControlUpdate::Correction(93)));
+        stamp(40, 3, &[0, 0, 0, 0, 0, 0, 180, 66]);
+        stamp(50, 1, &[]);
+        stamp(61, 2, &[0; 64]);
+        stamp(72, 0, &server(110, ControlUpdate::Reference([5., 4., 3.])));
+        let encode = |raw: &[u8]| {
+            let mut bytes = demo(raw);
+            bytes[20] = 48;
+            let snap = snapshot(5);
+            bytes[26..30].copy_from_slice(&(snap.len() as u32).to_le_bytes());
+            bytes.splice(30..32, snap);
+            bytes
+        };
+        let recording = Recording::decode(&encode(&raw)).unwrap();
+        assert_eq!(recording.protocol, Protocol::Timestamped);
+        assert_eq!(recording.duration_ms(), 64);
+        assert_eq!(recording.frames[1][..3], [3., 3., 3.]);
+        assert_eq!(recording.frames[2][5], 90.);
+        let n = raw.len();
+        raw.extend([0, 0, 0]);
+        assert!(Recording::decode(&encode(&raw)).is_err());
+        raw.truncate(n);
+        raw.extend(2u32.to_le_bytes());
+        block(&mut raw, 1, &[]);
+        assert!(Recording::decode(&encode(&raw)).is_err());
+    }
+
     #[test]
     fn camera_moves_zoom_and_teleport() {
         let mut raw = Vec::new();

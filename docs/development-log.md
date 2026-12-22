@@ -2994,3 +2994,15 @@ The damage reader at 5ef17b–5ef255 supplies damage, state and direction. The p
 Temporary Metal viewer checks on the supplied file showed a scoped rifle beam at 27.94 s, Shocklance at 44.26 s, the visible player alive at 47.71 s and in death poses at 47.91 and 48.29 s, followed by a Spinfusor at 81.39 s. Added synthetic control-ID, image, truncation and death tests plus installed rifle, lance, chaingun and rewind checks. No recording, extracted content or probes staged.
 
 Passed formatting, strict all-target Clippy, native syntax check, 259 portable and 171 separate installer tests, debug and release builds and whitespace checks.
+
+## 2026-12-22 — Protocol 48 Katabatic recording
+
+Reproduced the header rejection on the supplied TWL Katabatic demo. Both examples are v4. Protocol 48 carries a little-endian u32 timestamp before each block header, including empty markers. The 98,113-byte snapshot precedes raw DEFLATE. All 6,888,555 inflated bytes parsed into 14,491 packets, 31,802 markers, 56,269 moves and 14,491 FOV blocks. Timestamps allow ties and never decrease. Move timestamps run from 29 to 1,800,605 ms in exact 32 ms steps. Keep the move clock for playback. Protocol 51 remains untimestamped.
+
+In the Katabatic snapshot, byte 70427 plus five bits starts the sequence 12350, 12358, 12350, 1 following a 10.0f marker. In Surreal the same group at byte 80145 plus one bit reads 108862, 108863, 108862, 1. Locate the group dynamically with acknowledgement and pending-queue bounds. The first Katabatic packet acknowledges 12354. Using 12358 as move zero aligned 3,442 of 3,443 nearby correction heading differences within 0.0001 radians. First acknowledgement plus one only matched 1,380. If no validated snapshot group exists, retain the previous fallback.
+
+Resolve map names from match-title words after checking dotted components. Use the observed protocol 48 weapon indices 465, 504 and 525 for mortar, missile launcher and Shocklance. Carry the existing script-driven mortar phases into Metal replay. Weapon IDs are provisional for these two data sets. Unrecognised protocols are rejected with the actual number. The packet and actor limitations above still apply.
+
+Metal probes checked Katabatic at the opening, 0:44, 1:17 (mortar recoil), 15:00 and 29:55. Checked pause, both seek directions, restart and Surreal regression playback. Tests cover timestamp order, truncation, move alignment, eight possible bit phases, weapon maps and filename detection. Original recordings and probes stay outside Git.
+
+Passed formatting, strict all-target Clippy, native syntax, 263 portable tests, 171 separate local installer tests, debug and release builds and whitespace checks.

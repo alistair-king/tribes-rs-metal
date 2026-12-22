@@ -16,9 +16,11 @@ pub struct WeaponFrame {
     pub next_shot: u32,
     pub slot: u32,
     pub tracers: [[f32; 8]; 33],
+    pub mortar: [f32; 2],
 }
 
 struct Key {
+    mortar: [f32; 2],
     weapon: Weapon,
     tracers: Vec<(usize, Effect)>,
     pose: Pose,
@@ -111,6 +113,7 @@ impl Track {
             let pose = preview.launcher_poses(animation, false)[0];
             keys.push(Key {
                 weapon: status.weapon,
+                mortar: preview.mortar_phases(),
                 tracers: preview
                     .tracers
                     .iter()
@@ -175,6 +178,7 @@ impl Track {
         Some(WeaponFrame {
             tracers,
             slot: key.weapon.model_slot() as u32,
+            mortar: key.mortar,
             pose: key.pose,
             effects,
             cooldown: (key.cooldown - frac * STEP).max(0.),
@@ -197,6 +201,7 @@ mod tests {
     fn interpolate_flight_without_blending_through_an_impact() {
         let key = |x, life| Key {
             weapon: Weapon::Disc,
+            mortar: [0.; 2],
             tracers: Vec::new(),
             pose: crate::shape::launcher::REST,
             effects: vec![

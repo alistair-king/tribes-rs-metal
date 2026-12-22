@@ -1052,7 +1052,7 @@ fn main() -> io::Result<()> {
     let (map, preview) = match args.as_slice() {
         [cmd,path,rest @ ..] if (cmd=="play" && rest.len()<=1) || (cmd=="inspect-rec" && rest.is_empty())=>{
             let rec=tribes::network::recording::Recording::read(Path::new(path))?;
-            println!("Camera replay · {:.3}s · {} moves · {} packets · {} position keys · {} corrections",rec.duration_ms() as f64/1000.,rec.frames().len()-1,rec.packets,rec.positions,rec.corrections);
+            println!("Camera replay · protocol {} · {:.3}s · {} moves · {} packets · {} position keys · {} corrections",rec.protocol as u16,rec.duration_ms() as f64/1000.,rec.frames().len()-1,rec.packets,rec.positions,rec.corrections);
             println!("{} remote movement segments · {} local trigger presses",rec.player_segments(),rec.fire_presses());
             let names=Weapon::ALL.into_iter().filter(|w|rec.weapon_changes().iter().any(|(_,v)|v==w)).map(|w|match w{
                 Weapon::Disc=>"Spinfusor",Weapon::Chain=>"Chaingun",Weapon::Grenade=>"Grenade Launcher",

@@ -363,10 +363,15 @@ impl Inventory {
         path.file_stem()
             .and_then(|s| s.to_str())
             .and_then(|name| {
-                name.split('.').find(|part| {
-                    self.resources
-                        .contains_key(&format!("missions/{}.mis", part.to_ascii_lowercase()))
-                })
+                // Preserve exact dotted map components, then try match titles
+                // such as "TWL CTF - Team A vs Team B - Katabatic - Tower HO".
+                name.split('.')
+                    .chain(name.split(|c: char| !c.is_alphanumeric() && c != '_'))
+                    .filter(|part| !part.is_empty())
+                    .find(|part| {
+                        self.resources
+                            .contains_key(&format!("missions/{}.mis", part.to_ascii_lowercase()))
+                    })
             })
             .ok_or_else(|| {
                 invalid("no installed mission in filename, specify tribes play FILE MAP")
@@ -789,6 +794,25 @@ mod tests {
         assert!(stream(&data, 3).is_err());
         *data.last_mut().unwrap() ^= 1;
         assert!(stream(&data, 4).is_err());
+    }
+
+    #[test]
+    fn recording_names_match_installed_maps() {
+        let mut inv = Inventory::default();
+        for name in ["katabatic", "surreal", "raindance_nef"] {
+            inv.resources.insert(format!("missions/{name}.mis"), vec![]);
+        }
+        for (file, map) in [
+            (
+                "TWL CTF - SH vs OHM - Pepper - Katabatic - Tower HO.rec",
+                "Katabatic",
+            ),
+            ("example.surreal.LD.rec", "surreal"),
+            ("demo.raindance_nef.rec", "raindance_nef"),
+        ] {
+            assert_eq!(inv.recording_map(Path::new(file)).unwrap(), map);
+        }
+        assert!(inv.recording_map(Path::new("notkatabatic.rec")).is_err());
     }
 
     #[test]
