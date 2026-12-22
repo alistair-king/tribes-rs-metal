@@ -2918,3 +2918,11 @@ SAVE already exported the named presets, but the selected tab and current equipm
 Two isolated AppKit launches on Dust to Dust with four bots verified that a change to Blaster in Juggernaut Offense survived DONE and a process restart. Slot eight was queued before clicking and the two menu PNGs were byte-identical. The installer tests cover the second page, legacy preferences, preset preservation, paired isolation and a station issuing restored heavy armour and Blaster before the menu opens. No user preferences or installer resources changed.
 
 Passed formatting, strict all-target Clippy, native syntax, 250 portable and 168 separate installer tests, debug and release builds and whitespace checks.
+
+## Tree transparency
+
+The black polygons around the orange branches reproduce on xorg5.dts. Static meshes had enabled Metal cutouts only for names beginning with borg. Read the parallel DTS material flag words following the names and pass the cutout marker for ordinary translucent materials. The static path preserves the channel used for generator animation even on non-moving parts. The Archipelago generator test caught a collision between that channel and the cutout marker on damage decals during development.
+
+Compared the old and new marker on the same xorg5 model in the Metal building pipeline. The black faces disappeared, with the trunk and leaves intact. The local comparison is in ignored target/tree-before-after.png. Also rendered the four Dust to Dust models, deciduous and burnt trees. The installer test foliage_cutouts checks the a7branch1, porg2 and leafydome alpha channels, opaque cactus and the two material types on borg17. This uses the existing alpha threshold, with no changes to gameplay or the original files. Future comparisons can check thin foliage coverage at long range.
+
+Passed 250 portable and 169 separate installer tests, the extended foliage check, formatting, strict Clippy, native syntax, debug and release builds and whitespace checks.

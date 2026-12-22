@@ -164,7 +164,7 @@ impl Inventory {
     fn shell_model(&self, effect: &crate::settings::Trail) -> io::Result<GrenadeModel> {
         let bytes = self.asset(&format!("shapes/{}", effect.model))?;
         let mut model = decode(bytes)?;
-        let skins = materials(bytes, 18)?;
+        let (skins, _) = materials(bytes, 18)?;
         if skins.len() != 1 {
             return Err(invalid("unexpected grenade materials"));
         }

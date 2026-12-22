@@ -381,7 +381,7 @@ pub(crate) fn explosion_clip_duration(bytes: &[u8]) -> io::Result<f32> {
 
 // Sequences precede the versioned material list. Verify the candidate against
 // its exact end offset, including flags, auxiliary maps and reflection fields.
-fn materials(tail: &[u8], version: usize) -> io::Result<Vec<String>> {
+fn materials(tail: &[u8], version: usize) -> io::Result<(Vec<String>, Vec<bool>)> {
     for (i, header) in tail.windows(5).enumerate().rev() {
         if header[0] != 1 || header[1] == 0 || header[1] > 64 || header[2..] != [0, 0, 0] {
             continue;
@@ -413,7 +413,17 @@ fn materials(tail: &[u8], version: usize) -> io::Result<Vec<String>> {
             });
         }
         if names.len() == n && r.0.len() == n * if version == 19 { 20 } else { 24 } {
-            return Ok(names);
+            // DTS stores a parallel array of material flags before the map
+            // indices. Only ordinary translucent materials use alpha cutouts
+            // in the static pass. Additive and subtractive effects are separate.
+            const TRANSLUCENT: usize = 4;
+            const ADDITIVE: usize = 8;
+            const SUBTRACTIVE: usize = 16;
+            let mut cutouts = Vec::with_capacity(n);
+            for _ in 0..n {
+                cutouts.push(r.u32()? & (TRANSLUCENT | ADDITIVE | SUBTRACTIVE) == TRANSLUCENT);
+            }
+            return Ok((names, cutouts));
         }
     }
     Err(invalid("missing DTS materials"))
@@ -532,6 +542,7 @@ struct Model {
     nodes: Vec<Node>,
     vertices: Vec<Vertex>,
     names: Vec<String>,
+    cutouts: Vec<bool>,
 }
 
 impl Model {
@@ -563,7 +574,7 @@ impl Model {
         let mut w = Stream(src.take(halves * 4)?);
         let mut h = Stream(src.take((chars - halves) * 4)?);
         let strings = src.take((total - chars) * 4)?;
-        let names = materials(src.0, version)?;
+        let (names, cutouts) = materials(src.0, version)?;
         let n = w.u32()?;
         let objects = w.u32()?;
         let decals = w.u32()?;
@@ -876,6 +887,7 @@ impl Model {
             nodes: Vec::new(),
             vertices: Vec::new(),
             names,
+            cutouts,
         };
         let rigid_meshes = if damage.is_some() {
             damage::RIGID_MESHES
@@ -1222,7 +1234,10 @@ impl Inventory {
                     } else if channel != 0 {
                         let key = base + (channel.unsigned_abs() as usize - 1) * power::FRAMES;
                         (key + 1) as f32 * channel.signum() as f32
-                    } else if shape.file.starts_with("borg") {
+                    } else if variant == Variant::Standard
+                        && model.power.is_none()
+                        && model.cutouts[v.layer]
+                    {
                         1.
                     } else {
                         0.
@@ -2159,6 +2174,52 @@ mod tests {
             [[0.6, 0., 0.8], [0., 0., 1.], [0., 0., 1.]]
         );
     }
+    #[test]
+    #[ignore = "requires local installer"]
+    fn foliage_cutouts() -> io::Result<()> {
+        let (inv, _) = Inventory::load_game(std::path::Path::new(crate::INSTALLER))?;
+        let terrain = inv.terrain("dusttodust")?;
+        let mut mesh = Mesh::default();
+        inv.append_shapes(&mut mesh, &terrain.shapes)?;
+        // Mixed opaque trunk and translucent branches in a single DTS.
+        let mut tree = terrain.shapes[0].clone();
+        for file in ["borg17.dts", "xorg5.dts"] {
+            tree.file = file.into();
+            inv.append_shapes(&mut mesh, [&tree])?;
+        }
+        for (name, cutout) in [
+            ("porg2", true),
+            ("leafydome", true),
+            ("cactus", false),
+            ("oldwood", false),
+            ("oldwoodbranch", true),
+            ("a7branch1", true),
+        ] {
+            let layer = mesh
+                .names
+                .iter()
+                .position(|s| *s == format!("skins/{name}"))
+                .unwrap();
+            let mut vertices = mesh
+                .vertices
+                .iter()
+                .filter(|v| v[3] == layer as f32)
+                .peekable();
+            assert!(vertices.peek().is_some(), "{name}");
+            assert!(
+                vertices.all(|v| v[7] == if cutout { 1. } else { 0. }),
+                "{name}"
+            );
+            if cutout {
+                let tile = &mesh.tiles.as_chunks::<{ 256 * 256 * 4 }>().0[layer];
+                let pixels = tile.as_chunks::<4>().0;
+                assert!(pixels.iter().any(|p| p[3] == 0), "{name}");
+                assert!(pixels.iter().any(|p| p[3] > 102), "{name}");
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn pad_and_station_have_independent_transforms() {
         let (shapes, _) = Shape::parse(
