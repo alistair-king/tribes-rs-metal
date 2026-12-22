@@ -70,6 +70,7 @@ pub(super) struct Rules {
     leave: Program,
     killed: Program,
     announce: Program,
+    cry: Program,
 }
 impl Host {
     pub(super) fn radius(&mut self, point: &Val, radius: f32, mask: u32) -> Result<(), String> {
@@ -149,6 +150,7 @@ impl Rules {
             )?,
             join: link("DefaultGame::populateTeamRankArray")?,
             leave: link("DefaultGame::removeFromTeamRankArray")?,
+            cry: link("playDeathCry")?,
             announce: link("DefaultGame::displayDeathMessages")?,
             killed: link("CTFGame::updateKillScores")?,
         })
@@ -307,6 +309,9 @@ impl Rules {
         };
         f.put(victim, "plyrDiedHoldingFlag", flag);
         f.put(victim, "plyrPointOfDeath", Vector(pos));
+        if let Some(body @ Object(_)) = f.get(victim, "player").cloned() {
+            self.cry.run(h, f, &[body])?;
+        }
         let args = [Object(GAME), Object(victim), killer, Num(kind), Empty];
         let start = h.requests.len();
         self.announce.run(h, f, &args)?;

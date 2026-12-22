@@ -1206,6 +1206,9 @@ impl Native for Host {
                 return Ok(super::runtime::vector_text(self.center))
             }
             (Some(PLAYER), "getworldbox", []) => return Ok(Text(self.bounds.clone())),
+            (None, "getrandom", [Num(max)]) => {
+                return super::runtime::random_to(&mut self.seed, *max)
+            }
             (None, "getrandom", []) => return Ok(super::runtime::random_unit(&mut self.seed)),
             (Some(id), "applyimpulse", [_, v]) if self.blocks.get(&id) == Some(&DATA) => {
                 let impulse = self.releases.entry(id).or_default();

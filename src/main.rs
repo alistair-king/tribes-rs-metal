@@ -638,6 +638,11 @@ fn render_player(
     out.health = combat.health / sim.max_health();
     out.ammo = combat.ammo;
     out.events = combat.events;
+    // The installed game mode delivers the selected voice through target
+    // audio. Keep the fixed preview sound only in standalone fixtures.
+    if sim.match_voices() {
+        out.events &= !tribes::combat::DEATH;
+    }
     out.cooldown = combat.cooldown;
     out.respawn = combat.respawn;
     out.weapon = combat.weapon.model_slot() as u32;

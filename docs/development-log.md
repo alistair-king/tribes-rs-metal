@@ -2768,3 +2768,11 @@ TSShapeConstructor supplies 11 death labels per armour with file reuse on medium
 The installer tests cover six callback choices, 33 armour mappings, orbit rotation independent of facing, animation progress and cleanup, and agreement of paired poses. The selection test also checks the later of the two player.cs assignments to TorsoBackFallForward.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 156 local installer tests, release build and diff checks passed. No desktop motion comparison yet.
+
+### Death voice selection
+
+Both match modes run playDeathCry from player.cs with the original DeathCry table. The bounded getRandom form selects an inclusive integer using the existing deterministic generator. The human and AI target bindings use the same AudioClosest3d mix as taunts. The fixed preview sound is suppressed when a match owns voice playback. The Hunters adapter cancels scheduled bot speech before the death callback so the newly emitted cry survives.
+
+Focused checks cover human and bot voice selection, delivery through a paired frame, pickup and cry ordering, and continued delayed taunting. The new calls consume script random draws. Neither an audible comparison nor original-engine random sequence matching has been done.
+
+Formatting, strict Clippy, native syntax, 243 portable tests, 156 separate installer tests, release build and diff checks passed.

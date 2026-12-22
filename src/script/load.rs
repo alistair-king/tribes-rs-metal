@@ -139,6 +139,7 @@ impl Definitions {
         for (path, name, prefix) in [
             ("scripts/damagetypes.cs", "damageNames", "$damagetype"),
             ("scripts/deathmessages.cs", "deathLines", "$deathmessage"),
+            ("scripts/player.cs", "deathSounds", "$deathcry"),
         ] {
             self.table_assignments(
                 &String::from_utf8_lossy(files.get(path).ok_or(path)?),
@@ -159,7 +160,7 @@ impl Definitions {
         &self,
         fields: &mut super::runtime::Fields,
     ) -> Result<(), String> {
-        for name in ["damageNames", "deathLines"] {
+        for name in ["damageNames", "deathLines", "deathSounds"] {
             super::runtime::Program::load(self, name)?.run(&mut (), fields, &[])?;
         }
         Ok(())

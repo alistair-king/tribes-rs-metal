@@ -1322,6 +1322,9 @@ impl Simulation {
     pub fn bolt_audio(&self, [x, y, z]: [f32; 3], yaw: f32) -> (u32, [f32; 2]) {
         self.combat.bolt_audio(V(x, y, z), self.listener_right(yaw))
     }
+    pub fn match_voices(&self) -> bool {
+        self.ctf.is_some() || self.hunters.is_some()
+    }
     pub fn ctf_voice(&mut self, [x, y, z]: [f32; 3], yaw: f32) -> Option<(&[u8], [f32; 2])> {
         let right = self.listener_right(yaw);
         if let Some(mode) = &mut self.hunters {
@@ -3319,11 +3322,16 @@ mod tests {
             Some(crate::settings::Pack::Energy)
         );
         let p = drop_pos(&sim).unwrap();
+        let (cry, mix) = sim.ctf_voice([p.0, p.1, p.2], 0.).unwrap();
+        assert!(cry.starts_with(b"RIFF") && mix[0] > 0.);
+        let cry = cry.to_vec();
+        assert!(sim.ctf_voice([p.0, p.1, p.2], 0.).is_none());
         touch(&mut sim, p);
         assert_eq!(counters(&sim), ("1".into(), "1".into()));
         assert!(drop_pos(&sim).is_none());
         let (clip, mix) = sim.ctf_voice([p.0, p.1, p.2], 0.).unwrap();
         assert!(clip.starts_with(b"RIFF") && mix[0] > 0.);
+        assert!(clip != cry);
         assert!(sim.ctf_voice([p.0, p.1, p.2], 0.).is_none());
         sim.flag_key(true, 0., 0.).unwrap();
         sim.flag_key(false, 0., 0.).unwrap();
@@ -3452,6 +3460,8 @@ mod tests {
         let dead = sim.advance(0., Input::default());
         let view = sim.chase_view(&dead, 0., 0.);
         assert!(view.pose.count > 0, "{:?}", sim.combat.death_view());
+        let (clip, mix) = sim.ctf_voice(dead.eye, 0.).unwrap();
+        assert!(clip.starts_with(b"RIFF") && mix[0] > 0.);
         let turned = sim.chase_view(&dead, 1., 0.);
         assert_ne!(view.camera, turned.camera);
         assert_eq!(view.body, turned.body);

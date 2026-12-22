@@ -450,12 +450,12 @@ impl Native for World {
             (Some(BOT), "aimat") => Num(0.),
             (None, "addtaggedstring") => args[0].clone(),
             (None, "playtargetaudio")
-                if args.first() == Some(&Object(BOT_BODY))
+                if matches!(args, [Object(PLAYER | BOT_BODY), _, _, _])
                     && args[2].text()?.eq_ignore_ascii_case("AudioClosest3d") =>
             {
                 self.chat
                     .audio
-                    .insert(BOT_BODY, args[1].text()?.to_lowercase());
+                    .insert(args[0].number()? as u32, args[1].text()?.to_lowercase());
                 Empty
             }
             (Some(BOT), "steprangeobject") => {
@@ -565,6 +565,9 @@ impl Native for World {
                 self.flags.push(args[0].number()? as u32);
                 Empty
             }
+            (None, "getrandom") if args.len() == 1 => {
+                super::runtime::random_to(&mut self.seed, args[0].number()?)?
+            }
             (None, "getrandom") => super::runtime::random_unit(&mut self.seed),
             (None, "schedule") => {
                 let id = args[1].number()? as u32;
@@ -620,7 +623,6 @@ impl Native for World {
                 None,
                 "commandtoclient"
                 | "playdeathanimation"
-                | "playdeathcry"
                 | "settargetdatablock"
                 | "settargetsensordata"
                 | "deactivatedeploysensor"
@@ -1014,7 +1016,7 @@ impl Match {
             ),
             (
                 "scripts/player.cs",
-                &["Player::maxInventory", "Player::scriptKill"][..],
+                &["Player::maxInventory", "Player::scriptKill", "playDeathCry"][..],
             ),
             ("scripts/aiobjectives.cs", &["AIUnassignClient"][..]),
             (
@@ -1232,6 +1234,7 @@ impl Match {
             m.fields.global("$Host::TimeLimit", Num(minutes));
         }
         m.fields.global("$MissionStartTime", Num(0.));
+        m.fields.put(CLIENT, "target", Object(PLAYER));
         m.fields.put(BOT, "target", Object(BOT_BODY));
         m.fields.put(BOT, "player", Object(BOT_BODY));
         m.fields.put(BOT_BODY, "client", Object(BOT));
@@ -1446,6 +1449,11 @@ impl Match {
             .number()
     }
     fn kill(&mut self, victim: u32, killer: u32, kind: f32) -> Result<(), String> {
+        if victim == BOT {
+            self.world
+                .chat
+                .cancel(&mut self.world.timers, BOT, BOT_BODY);
+        }
         self.world.mounted = None;
         self.run(
             "HuntersGame::onClientKilled",
@@ -1459,9 +1467,6 @@ impl Match {
             ],
         )?;
         if victim == BOT {
-            self.world
-                .chat
-                .cancel(&mut self.world.timers, BOT, BOT_BODY);
             self.world.victim_ms = None;
             self.world.positions.remove(&CORPSE);
             self.world.bot_dead = true;
@@ -1826,6 +1831,11 @@ fn hunters_round() -> Result<(), String> {
     let mut taunt = Match::start(&inv, &scene)?;
     taunt.advance(30000)?;
     taunt.kill(CLIENT, BOT, 1.)?;
+    let cry = taunt.world.chat.audio.remove(&PLAYER).unwrap();
+    assert!(cry.starts_with("avo.deathcry_"));
+    assert!(inv
+        .resources
+        .contains_key(&format!("audio/voice/male1/{cry}.wav")));
     taunt.decide()?;
     let corpse = taunt.world.positions[&CORPSE];
     assert_eq!(taunt.world.destination, Some(corpse));

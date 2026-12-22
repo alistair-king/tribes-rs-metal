@@ -282,7 +282,9 @@ impl Inventory {
                     || (ext == "png" && name.starts_with("textures/skins/"))
                     || ext == "dif"
                     || ext == "nav"
-                    || (name.starts_with("audio/voice/male1/gbl.") && ext == "wav")
+                    || ((name.starts_with("audio/voice/male1/gbl.")
+                        || name.starts_with("audio/voice/male1/avo.deathcry_"))
+                        && ext == "wav")
                     || (ext == "png"
                         && (name.starts_with("textures/lava/")
                             || name.starts_with("textures/badlands/")

@@ -79,7 +79,7 @@ impl Voices {
             if let Some(key) = path
                 .strip_prefix("audio/voice/male1/")
                 .and_then(|p| p.strip_suffix(".wav"))
-                .filter(|k| k.starts_with("gbl."))
+                .filter(|k| k.starts_with("gbl.") || k.starts_with("avo.deathcry_"))
             {
                 clips.insert(
                     key.into(),
@@ -125,7 +125,17 @@ impl Scripts {
     }
     pub fn take(&self, h: &mut Host, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
         while let Some((body, key)) = h.chat.audio.pop_first() {
-            let offset = h.actors.get(body.checked_sub(BODY)? as usize)?.state.center - eye;
+            let source = if body == PLAYER {
+                h.center
+            } else if let Some(actor) = body
+                .checked_sub(BODY)
+                .and_then(|i| h.actors.get(i as usize))
+            {
+                actor.state.center
+            } else {
+                continue;
+            };
+            let offset = source - eye;
             if let Some(voice) = self.voices.mix(&key, offset, right) {
                 return Some(voice);
             }

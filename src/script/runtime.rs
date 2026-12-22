@@ -39,6 +39,14 @@ pub(crate) fn random_unit(seed: &mut u32) -> Val {
     *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
     Val::Num((*seed >> 8) as f32 / 16777216.)
 }
+// Torque getRandom(max) includes both endpoints.
+pub(crate) fn random_to(seed: &mut u32, max: f32) -> Result<Val, String> {
+    if !(0. ..=16777215.).contains(&max) || max.fract() != 0. {
+        return Err("invalid random upper bound".into());
+    }
+    Ok(Val::Num((random_unit(seed).number()? * (max + 1.)).floor()))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Val {
     Empty,

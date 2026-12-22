@@ -464,6 +464,7 @@ fn local_pair() {
             let mut global = [false; 2];
             let mut team = [false; 2];
             let mut flood = [false; 2];
+            let mut own_cry = false;
             let mut deaths = [String::new(), String::new()];
             for tick in 0..140 {
                 for i in [0, 1, 0] {
@@ -520,6 +521,10 @@ fn local_pair() {
                     let line = String::from_utf8_lossy(&frame.hud_line);
                     global[i] |= line.contains("public");
                     team[i] |= line.contains("private");
+                    if i == 1 && tick >= 104 && frame.ctf_voice_len > 0 {
+                        assert!(frame.ctf_mix[0] > 0.);
+                        own_cry = true;
+                    }
                     if tick >= 104 && line.contains("Visitor") {
                         deaths[i] = line.trim_end_matches('\0').to_string();
                     }
@@ -567,6 +572,7 @@ fn local_pair() {
             assert_eq!(flood, [true, false]);
             assert!(!deaths[0].is_empty(), "{deaths:?}");
             assert_eq!(deaths[0], deaths[1]);
+            assert!(own_cry);
             let mut packets = [[0; SIZE]; 2];
             packets[1][63] = 1;
             assert!(step(game, packets, 0).unwrap_err().contains("diverged"));
