@@ -72,6 +72,17 @@ struct Triangle {
     n: V,
 }
 impl Triangle {
+    // A ray can intersect a triangle's plane far outside the triangle,
+    // especially on long sight lines through a multi-storey interior.
+    #[inline]
+    fn near_bounds(&self, p: V, pad: f32) -> bool {
+        let overlaps = |v: f32, a: f32, b: f32, c: f32| {
+            v + pad >= a.min(b).min(c) && v - pad <= a.max(b).max(c)
+        };
+        overlaps(p.2, self.a.2, self.b.2, self.c.2)
+            && overlaps(p.0, self.a.0, self.b.0, self.c.0)
+            && overlaps(p.1, self.a.1, self.b.1, self.c.1)
+    }
     fn nearest(self, p: V) -> V {
         let mut best = f32::INFINITY;
         let mut closest = self.a;
@@ -126,6 +137,14 @@ pub(crate) fn type_mask(name: &str) -> Option<u32> {
     })
 }
 
+// Reject other floors in the same grid cell before fetching a full triangle.
+#[derive(Clone, Copy)]
+struct CellFace {
+    index: u32,
+    low: f32,
+    high: f32,
+}
+
 pub(crate) struct World {
     pub pad_fixtures: Vec<Option<usize>>,
     pad: f32,
@@ -136,7 +155,7 @@ pub(crate) struct World {
     object_starts: std::collections::BTreeMap<u32, Option<u32>>,
     repeat: Option<(V, f32)>,
     faces: Vec<Triangle>,
-    cells: Vec<Vec<u32>>,
+    cells: Vec<Vec<CellFace>>,
 }
 impl World {
     pub fn new(t: &Terrain, mesh: &Mesh, ground: &Ground) -> Self {
@@ -309,9 +328,14 @@ impl World {
         let range = |a: f32, b: f32, c: f32| {
             Self::index(a.min(b).min(c) - self.pad)..=Self::index(a.max(b).max(c) + self.pad)
         };
+        let entry = CellFace {
+            index,
+            low: a.2.min(b.2).min(c.2) - 0.001,
+            high: a.2.max(b.2).max(c.2) + 0.001,
+        };
         for y in range(a.1, b.1, c.1) {
             for x in range(a.0, b.0, c.0) {
-                self.cells[x + y * WIDTH].push(index);
+                self.cells[x + y * WIDTH].push(entry);
             }
         }
     }
@@ -339,12 +363,16 @@ impl World {
             })
         }))
     }
-    fn nearby(&self, p: V) -> impl Iterator<Item = Triangle> + '_ {
+    fn nearby(&self, p: V, bottom: f32, top: f32) -> impl Iterator<Item = Triangle> + '_ {
         self.offsets(p, p, self.pad).flat_map(move |offset| {
             let local = p - offset;
             self.cells[Self::index(local.0) + WIDTH * Self::index(local.1)]
                 .iter()
-                .filter_map(move |&i| {
+                .filter_map(move |entry| {
+                    if entry.high < bottom || entry.low > top {
+                        return None;
+                    }
+                    let i = entry.index;
                     let mut face = self.faces[i as usize];
                     if offset != V::default() {
                         if i as usize >= self.terrain_faces {
@@ -398,15 +426,15 @@ impl World {
         Some((p, n, id))
     }
     fn cast_face(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8, u32)> {
-        self.trace::<false>(origin, delta, ignore, mask)
+        self.trace::<false, true>(origin, delta, ignore, mask)
     }
 
     /// Visibility needs only an obstruction. Keep closest-hit queries independent.
     pub(crate) fn obstructed(&self, origin: V, delta: V, mask: u32) -> bool {
-        self.trace::<true>(origin, delta, 0, mask).is_some()
+        self.trace::<true, true>(origin, delta, 0, mask).is_some()
     }
 
-    fn trace<const ANY: bool>(
+    fn trace<const ANY: bool, const PRUNE: bool>(
         &self,
         origin: V,
         delta: V,
@@ -447,10 +475,16 @@ impl World {
                         ..=(*columns.end()).min(Self::index(a.max(b) + pad));
                 }
                 for x in columns {
-                    for &index in &self.cells[x + WIDTH * y] {
+                    for entry in &self.cells[x + WIDTH * y] {
+                        let index = entry.index;
                         if offset != V::default() && index as usize >= self.terrain_faces {
                             // Terrain indices precede every structure in this cell.
                             break;
+                        }
+                        if PRUNE
+                            && (entry.high < origin.2.min(end.2) || entry.low > origin.2.max(end.2))
+                        {
+                            continue;
                         }
                         let face = self.faces[index as usize];
                         // Weapon sweeps and repair rays use the combat object ID.
@@ -483,6 +517,9 @@ impl World {
                             continue;
                         }
                         let point = origin + delta * t;
+                        if PRUNE && !face.near_bounds(point, 0.001) {
+                            continue;
+                        }
                         if (face.nearest(point) - point).length() < 0.0005 {
                             if ANY {
                                 return Some((point + offset, face.n, face.generator, index));
@@ -499,7 +536,7 @@ impl World {
         (nearest <= 1.).then_some((origin + delta * nearest, normal, generator, hit))
     }
     pub fn floor(&self, p: V) -> Option<f32> {
-        self.nearby(p)
+        self.nearby(p, f32::NEG_INFINITY, p.2)
             .filter_map(|face| {
                 if face.n.2.abs() < 0.001 {
                     return None;
@@ -523,7 +560,11 @@ impl World {
             let mut depth = 0.;
             let mut normal = UP;
             let mut surface = Surface::Soft;
-            for face in self.nearby(*feet) {
+            for face in self.nearby(
+                *feet,
+                feet.2 + offsets[0].min(offsets[2]) - radius,
+                feet.2 + offsets[0].max(offsets[2]) + radius,
+            ) {
                 for offset in offsets {
                     let center = *feet + UP * offset;
                     if (center - face.a).dot(face.n).abs() >= radius {
@@ -595,6 +636,30 @@ mod tests {
     }
 
     #[test]
+    fn stacked_floors_keep_nearest_hit_and_sphere_contacts() {
+        let mut world = World::empty();
+        for z in [-20., 0., 4., 20.] {
+            world.insert(V(-5., -5., z), V(5., -5., z), V(0., 5., z));
+        }
+        assert_eq!(world.floor(V(0., 0., 3.)), Some(0.));
+        for (origin, delta) in [
+            (UP * 2., UP * 30.),
+            (UP * 6., UP * (-30.)),
+            (UP * 2., V(1., 1., 0.)),
+        ] {
+            assert_eq!(
+                world.cast_face(origin, delta, 0, u32::MAX),
+                world.trace::<false, false>(origin, delta, 0, u32::MAX)
+            );
+        }
+        let mut feet = UP * 1.8;
+        let mut velocity = UP;
+        world.resolve(&mut feet, &mut velocity);
+        assert!((feet.2 - 1.7).abs() < 0.001);
+        assert!(velocity.length() < 0.001);
+    }
+
+    #[test]
     fn visibility_matches_full_ray() {
         let mut world = World::empty();
         world.repeat = Some((V(-1024., -1024., 0.), 2048.));
@@ -608,6 +673,13 @@ mod tests {
             world.insert(V(-8., y, -10.), V(8., y, -10.), V(0., y, 10.));
         }
         let check = |a: V, b: V, mask| {
+            // Retain the exhaustive rectangle scan as a test oracle for
+            // closest-hit position, normal and object identity as well.
+            assert_eq!(
+                world.cast_face(a, b - a, 0, mask),
+                world.trace::<false, false>(a, b - a, 0, mask),
+                "{a:?} to {b:?}"
+            );
             assert_eq!(
                 world.obstructed(a, b - a, mask),
                 world.cast_masked(a, b - a, 0, mask).is_some(),
