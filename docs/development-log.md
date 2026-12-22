@@ -2842,3 +2842,9 @@ Added a reverse search for exterior approaches. From the north side of the east 
 Longer release traces on Rasp and Escalade showed repeated movement around inventory locations. Rasp lacks a shipped navigation file. Escalade has one. The installed AIProcessBuyInventory requests the trigger centre and continues an in-progress purchase without repeating the initial distance check. AIFindClosestInventory uses the station transform. The temporary route rejection alone cannot resolve every case. Investigate actual trigger access and transitions on both maps. Keep the purchase decision in the installed script.
 
 The exterior routing build passed formatting, strict Clippy, Objective-C syntax, 246 portable tests, 161 separate installer tests, release build and whitespace checks.
+
+## PlayGui sensor callbacks
+
+GameConnection::sensorPing, GameConnection::sensorJammed and SensorHud::update now run from the installed hud.cs. The warning hides the idle green backing while active. An in-memory script change confirms both visibility and tint are script-controlled. The sensor pulse now follows the original triangular bitmap phase with integer half-period. Compare the source clock and separate bar renderer against stock frames. The paired Dangerous Crossing release smoke connected both teams through input tick 100 and closed both clients. This tests local startup only.
+
+Final sensor build passed cargo fmt --check, strict Clippy, Objective-C syntax, 247 portable tests, 161 separate installer tests, release build and diff checks.

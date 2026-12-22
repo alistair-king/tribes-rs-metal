@@ -4,6 +4,7 @@ use super::ctf::hud::panel::{decode_rgba, pair, Typeface};
 use crate::settings::equipment::gui_fields;
 pub(crate) mod aim;
 pub(crate) mod chat;
+mod sensor;
 type Rect = [usize; 4];
 struct Bar {
     rect: Rect,
@@ -17,8 +18,9 @@ pub(crate) struct Cluster {
     pixels: Vec<u8>,
     sensor: Rect,
     ping: Vec<u8>,
-    ping_colors: [[u8; 3]; 2],
-    ping_rate: u32,
+    backdrop: Vec<u8>,
+    signal: sensor::Sensor,
+    ping_rate: Option<u32>,
     bars: [Bar; 3],
     heat_warning: f32,
     compass: Rect,
@@ -177,8 +179,9 @@ impl Cluster {
         );
         let sensor_bg = gui_fields(&tokens, "HudPulsingBitmap", "sensorHudBack")?;
         let region = bounds(&sensor_bg, [w, h])?;
+        let mut backdrop = base.clone();
         layer(
-            &mut base,
+            &mut backdrop,
             w,
             region,
             &image(sensor_bg("bitmap")?, region)?,
@@ -218,8 +221,11 @@ impl Cluster {
             base,
             sensor: ping_rect,
             ping,
-            ping_colors: [rgb(sensor("pingColor")?)?, rgb(sensor("jamColor")?)?],
-            ping_rate: period(sensor("pulseRate")?)?,
+            backdrop,
+            signal: sensor::Sensor::read(&source("scripts/hud.cs")?, &tokens)?,
+            ping_rate: (sensor("pulse")? == "1")
+                .then(|| period(sensor("pulseRate")?))
+                .transpose()?,
             bars: [
                 bar("HudDamage", "damageHud")?,
                 bar("HudEnergy", "energyHud")?,
@@ -235,18 +241,23 @@ impl Cluster {
 impl Cluster {
     pub fn draw(&mut self, values: [f32; 3], yaw: f32, ms: u32, ping: bool, jam: bool) -> &[u8] {
         let stride = self.rect[2] as usize;
-        self.pixels.copy_from_slice(&self.base);
+        if let Err(error) = self.signal.update([ping, jam]) {
+            eprintln!("sensor HUD update failed {error}");
+        }
+        let (back, tint) = self.signal.layers();
+        self.pixels
+            .copy_from_slice(if back { &self.backdrop } else { &self.base });
         let pulse = |period: u32| {
             0.5 + 0.5 * (std::f32::consts::TAU * (ms % period) as f32 / period as f32).cos()
         };
-        if ping || jam {
+        if let Some(color) = tint {
             layer(
                 &mut self.pixels,
                 stride,
                 self.sensor,
                 &self.ping,
-                self.ping_colors[usize::from(jam)],
-                pulse(self.ping_rate),
+                color,
+                self.ping_rate.map_or(1., |rate| sensor::pulse(ms, rate)),
             );
         }
         for (i, (bar, value)) in self.bars.iter().zip(values).enumerate() {
@@ -341,10 +352,14 @@ fn playgui_cluster() {
         assert_ne!(full[point..point + 4], hot[point..point + 4]);
     }
     assert_ne!(full, panel.draw([1., 1., 0.], 1., 0, false, false));
-    let ping = panel.draw([1., 1., 0.], 0., 0, true, false).to_vec();
+    let ping = panel.draw([1., 1., 0.], 0., 500, true, false).to_vec();
     assert_ne!(full, ping);
-    assert_ne!(ping, panel.draw([1., 1., 0.], 0., 0, true, true));
-    assert_eq!(full, panel.draw([1., 1., 0.], 0., 500, true, false));
+    assert_ne!(ping, panel.draw([1., 1., 0.], 0., 500, true, true));
+    assert_eq!(panel.signal.layers(), (false, Some([253, 255, 2])));
+    assert_ne!(full, panel.draw([1., 1., 0.], 0., 0, true, false));
+    assert_eq!(panel.signal.layers(), (false, Some([255, 22, 22])));
+    assert_eq!(full, panel.draw([1., 1., 0.], 0., 0, false, false));
+    assert_eq!(panel.signal.layers(), (true, None));
     let low = panel.draw([0.2, 0.2, 0.8], 0., 0, false, false).to_vec();
     let dim = panel.draw([0.2, 0.2, 0.8], 0., 250, false, false);
     for i in [sample(10, 8), sample(10, 25), sample(10, 31)] {
