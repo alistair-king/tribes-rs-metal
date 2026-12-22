@@ -727,6 +727,7 @@ impl Native for Host {
     }
     fn lookup(&self, k: &str) -> Result<Val, String> {
         match k {
+            _ if k.starts_with("$deathmessage") || k.starts_with("$damagetypetext[") => Ok(Empty),
             _ if k.starts_with("$objectiveq[") => Ok(Empty),
             _ if k.starts_with("ai") && k.ends_with("task") => Ok(Text(k.into())),
             _ if k.starts_with("aio") => Ok(Text(k.into())),
@@ -1428,18 +1429,14 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
         };
         f.global(key, Num(*n as f32));
     }
-    for k in ["$damagetype::ground", "$damagetype::suicide"] {
-        if let Some(super::Value::Number(n)) = defs.globals.get(k) {
-            f.global(k, Num(*n as f32));
-        }
-    }
-
+    defs.init_death_messages(&mut f)?;
     Program::objects(defs, "ctfPreferences", &[])?.run(&mut h, &mut f, &[])?;
     h.groups.index(&tokens, &mut f)?;
     f.put(GAME, "class", Text("CTFGame".into()));
     f.put(PLAYER, "client", Object(CLIENT));
     f.put(CLIENT, "player", Object(PLAYER));
     f.put(CLIENT, "target", Object(PLAYER));
+    f.put(CLIENT, "sex", Text("Male".into()));
     f.put(CLIENT, "name", Text("Local".into()));
     f.put(CLIENT, "nameBase", Text("Local".into()));
     f.put(
@@ -1507,6 +1504,7 @@ fn setup(defs: &Definitions, bytes: &[u8]) -> Result<(Host, Fields), String> {
 }
 fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String> {
     let mut defs = Definitions::load(files)?;
+    defs.death_messages(files)?;
     for (file, bytes) in files {
         if (file == "scripts/markers.cs" && !defs.survey.blocks.contains_key("flagmarker"))
             || (file.starts_with("scripts/turrets/") && !defs.order.contains(file))

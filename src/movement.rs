@@ -3221,8 +3221,14 @@ mod tests {
     #[test]
     #[ignore = "local installer"]
     fn hunters_live_round() {
-        let (inv, settings) =
+        let (mut inv, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        inv.resources
+            .get_mut("scripts/deathmessages.cs")
+            .unwrap()
+            .extend_from_slice(
+                b"\n$DeathMessageSuicideCount = 1; $DeathMessageSuicide[0] = 'test %1 / %8';\n",
+            );
         let (t, sky, mode) = inv.hunters("dusttodust").unwrap();
         let mut mesh = inv.interiors(&t.instances).unwrap();
         inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
@@ -3387,10 +3393,18 @@ mod tests {
         assert!(detour && climbing);
         let (score, flags, _) = sim.hunters.as_ref().unwrap().bot_result();
         assert_eq!((score, flags), (10., 1.));
+        while sim.hunters.as_mut().unwrap().take_notice().is_some() {}
         sim.request_ctf_respawn().unwrap();
         run(&mut sim, 1, Input::default());
         assert_eq!(sim.combat.status.health, 0.);
         assert!(sim.combat.status.respawn > 9.9);
+        let feed: Vec<_> = std::iter::from_fn(|| sim.hunters.as_mut().unwrap().take_notice())
+            .map(|n| n.line)
+            .collect();
+        assert!(
+            feed.iter().any(|s| s.contains("test Player / suicide")),
+            "{feed:?}"
+        );
         assert!(drop_pos(&sim).is_some());
         let trigger = Input {
             fire: true,

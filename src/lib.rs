@@ -147,6 +147,7 @@ impl Inventory {
                             || matches!(
                                 name.as_str(),
                                 "scripts/ctfgame.cs"
+                                    | "scripts/deathmessages.cs"
                                     | "scripts/huntersgame.cs"
                                     | "scripts/aihunters.cs"
                                     | "scripts/markers.cs"

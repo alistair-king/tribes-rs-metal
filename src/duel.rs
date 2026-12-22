@@ -464,6 +464,7 @@ fn local_pair() {
             let mut global = [false; 2];
             let mut team = [false; 2];
             let mut flood = [false; 2];
+            let mut deaths = [String::new(), String::new()];
             for tick in 0..140 {
                 for i in [0, 1, 0] {
                     let c = &mut clients[i];
@@ -519,6 +520,9 @@ fn local_pair() {
                     let line = String::from_utf8_lossy(&frame.hud_line);
                     global[i] |= line.contains("public");
                     team[i] |= line.contains("private");
+                    if tick >= 104 && line.contains("Visitor") {
+                        deaths[i] = line.trim_end_matches('\0').to_string();
+                    }
                     flood[i] |= line.contains("FLOOD PROTECTION");
                     assert_eq!(
                         (frame.chat_key, frame.team_chat_key),
@@ -551,6 +555,8 @@ fn local_pair() {
             assert_eq!(global, [true, true]);
             assert_eq!(team, [false, true]);
             assert_eq!(flood, [true, false]);
+            assert!(!deaths[0].is_empty(), "{deaths:?}");
+            assert_eq!(deaths[0], deaths[1]);
             let mut packets = [[0; SIZE]; 2];
             packets[1][63] = 1;
             assert!(step(game, packets, 0).unwrap_err().contains("diverged"));

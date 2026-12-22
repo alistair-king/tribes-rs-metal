@@ -1510,6 +1510,12 @@ impl Live {
                     {
                         collect(1, deliver(PEER, body)?)
                     }
+                    ("deathmessage", [_, Text(line), ..]) if !line.is_empty() => {
+                        collect(0, deliver(CLIENT, &args)?);
+                        if visitor.is_some() {
+                            collect(1, deliver(PEER, &args)?);
+                        }
+                    }
                     ("messageall", [Text(key), ..])
                         if key.eq_ignore_ascii_case("MsgGameOver")
                             || key.eq_ignore_ascii_case("MsgMissionEnd") =>

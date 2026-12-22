@@ -2750,3 +2750,11 @@ The two-window preview executes ToggleMessageHud or TeamMessageHud based on the 
 The private CTF4 handshake requires both windows to use this build. The original move section and pre-tick comparison remain unchanged. The extension carries one queued message per move with a channel and up to 512 UTF-8 bytes. Reject invalid channels, encoding, padding and control characters. No change to TribesNext packets. The installer tests exercise both senders on opposing teams, global and team delivery, private flood warning and continued movement agreement.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 155 local installer tests, release build and diff checks passed. Dangerous Crossing release windows connected and both passed tick 100. Message input was exercised by the automated frame test. No human keyboard or remote server check.
+
+### CTF and Hunters death announcements
+
+Execute the damage names and death message tables from damageTypes.cs and deathMessages.cs, including the multidimensional arrays indexed by damage type and random selection. Hunters now resolves the displayDeathMessages method within the original kill callback. CTF actors run the same method just before updateKillScores and route its broadcast to both local clients. The staged local combat callback still delegates the broadcast to the match to avoid duplicate messages.
+
+The paired window test asserts identical visitor death text. The Hunters round test overrides the suicide line in memory and checks substitutions for the name and damage label. Current armours are male. Implement objects and headshot flags remain incomplete, so turret, vehicle and headshot variants need more work. Offline random draws have no original-client timing comparison.
+
+Formatting, strict Clippy, native syntax, 243 portable tests, 155 local installer tests, release build and diff checks passed.

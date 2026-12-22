@@ -614,7 +614,7 @@ impl Native for World {
                 | "setcontrolobject",
             )
             | (Some(20 | 21), "settransform" | "setorbitmode")
-            | (Some(GAME), "displaydeathmessages" | "onaikilledclient" | "onaikilled")
+            | (Some(GAME), "onaikilledclient" | "onaikilled")
             | (Some(PLAYER | BOT_BODY), "setrepairrate" | "setimagetrigger")
             | (
                 None,
@@ -668,6 +668,7 @@ impl Native for World {
             }
             (None, "alloctarget") => Num(-1.),
             (None, "cancel") => return self.timers.cancel(&args[0]),
+            (None, "gettaggedstring") => args[0].clone(),
             (None, "logecho") => Empty,
             (None, "messageclient" | "messageall" | "messageallexcept") => {
                 if matches!((name,args),("messageclient",[Object(CLIENT),Text(tag),..])|("messageall",[Text(tag),..]) if tag.eq_ignore_ascii_case("MsgSystemClock"))
@@ -828,6 +829,7 @@ impl Match {
         load: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<(Self, T), String> {
         let mut defs = Definitions::default();
+        defs.death_messages(&inv.resources)?;
         let controls = String::from_utf8_lossy(
             inv.resources
                 .get("scripts/controldefaults.cs")
@@ -1175,6 +1177,7 @@ impl Match {
             programs: Default::default(),
             fields: Fields::default(),
         };
+        m.defs.init_death_messages(&mut m.fields)?;
         super::ctf::inventory::equipment_table(&m.defs, &mut m.fields)?;
         for name in ["AmmoIncrements", "PickupNames"] {
             Program::load(&m.defs, name)?.run(
@@ -1190,13 +1193,7 @@ impl Match {
         m.fields
             .global("$CurrentMissionType", Text("Hunters".into()));
         let stock = Definitions::load(&inv.resources)?;
-        for key in [
-            "$flagslot",
-            "$damagetype::suicide",
-            "$damagetype::ground",
-            "$damagetype::nexuscamping",
-            "$host::playerrespawntimeout",
-        ] {
+        for key in ["$flagslot", "$host::playerrespawntimeout"] {
             let Some(super::Value::Number(v)) = stock.globals.get(key) else {
                 return Err(format!("missing {key}"));
             };
@@ -1261,6 +1258,7 @@ impl Match {
             (BOT, BOT_BODY, V(0., 0., 0.)),
         ] {
             let name = if client == BOT { "Bot" } else { "Player" };
+            m.fields.put(client, "sex", Text("Male".into()));
             m.fields.put(client, "name", Text(name.into()));
             m.fields.put(client, "nameBase", Text(name.into()));
             m.world.positions.insert(body, pos);

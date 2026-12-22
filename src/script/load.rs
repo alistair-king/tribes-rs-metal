@@ -132,6 +132,38 @@ impl Definitions {
         self.register(entry, &body);
         Ok(())
     }
+    pub(super) fn death_messages(
+        &mut self,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
+        for (path, name, prefix) in [
+            ("scripts/damagetypes.cs", "damageNames", "$damagetype"),
+            ("scripts/deathmessages.cs", "deathLines", "$deathmessage"),
+        ] {
+            self.table_assignments(
+                &String::from_utf8_lossy(files.get(path).ok_or(path)?),
+                name,
+                |k| k.to_ascii_lowercase().starts_with(prefix),
+            )?;
+        }
+        self.selected_callbacks(
+            &String::from_utf8_lossy(
+                files
+                    .get("scripts/defaultgame.cs")
+                    .ok_or("missing DefaultGame")?,
+            ),
+            &["DefaultGame::displayDeathMessages"],
+        )
+    }
+    pub(super) fn init_death_messages(
+        &self,
+        fields: &mut super::runtime::Fields,
+    ) -> Result<(), String> {
+        for name in ["damageNames", "deathLines"] {
+            super::runtime::Program::load(self, name)?.run(&mut (), fields, &[])?;
+        }
+        Ok(())
+    }
     pub(crate) fn selected_callbacks(
         &mut self,
         source: &str,

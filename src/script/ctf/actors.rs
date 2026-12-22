@@ -69,6 +69,7 @@ pub(super) struct Rules {
     join: Program,
     leave: Program,
     killed: Program,
+    announce: Program,
 }
 impl Host {
     pub(super) fn radius(&mut self, point: &Val, radius: f32, mask: u32) -> Result<(), String> {
@@ -148,6 +149,7 @@ impl Rules {
             )?,
             join: link("DefaultGame::populateTeamRankArray")?,
             leave: link("DefaultGame::removeFromTeamRankArray")?,
+            announce: link("DefaultGame::displayDeathMessages")?,
             killed: link("CTFGame::updateKillScores")?,
         })
     }
@@ -228,6 +230,7 @@ impl Rules {
                     .clone()
                     .unwrap_or_else(|| format!("Practice {}", i + 1)),
             );
+            f.put(id, "sex", Text("Male".into()));
             f.put(id, "name", name.clone());
             f.put(id, "nameBase", name);
             for p in [&self.reset, &self.join] {
@@ -304,11 +307,15 @@ impl Rules {
         };
         f.put(victim, "plyrDiedHoldingFlag", flag);
         f.put(victim, "plyrPointOfDeath", Vector(pos));
-        self.killed.run(
-            h,
-            f,
-            &[Object(GAME), Object(victim), killer, Num(kind), Empty],
-        )?;
+        let args = [Object(GAME), Object(victim), killer, Num(kind), Empty];
+        let start = h.requests.len();
+        self.announce.run(h, f, &args)?;
+        for (_, name, _) in &mut h.requests[start..] {
+            if name == "messageall" {
+                *name = "deathmessage".into();
+            }
+        }
+        self.killed.run(h, f, &args)?;
         Ok(())
     }
 }
