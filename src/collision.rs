@@ -395,6 +395,21 @@ impl World {
         Some((p, n, id))
     }
     fn cast_face(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8, u32)> {
+        self.trace::<false>(origin, delta, ignore, mask)
+    }
+
+    /// Visibility needs only an obstruction. Keep closest-hit queries independent.
+    pub(crate) fn obstructed(&self, origin: V, delta: V, mask: u32) -> bool {
+        self.trace::<true>(origin, delta, 0, mask).is_some()
+    }
+
+    fn trace<const ANY: bool>(
+        &self,
+        origin: V,
+        delta: V,
+        ignore: u8,
+        mask: u32,
+    ) -> Option<(V, V, u8, u32)> {
         let mut hit = 0;
         let mut generator = 0;
         let mut normal = UP;
@@ -404,7 +419,31 @@ impl World {
             let origin = origin - offset;
             let end = origin + delta;
             for y in range(origin.1, end.1) {
-                for x in range(origin.0, end.0) {
+                let mut columns = range(origin.0, end.0);
+                if ANY && delta.1.abs() > CELL && delta.0.abs() > CELL {
+                    // Clip the segment to this row. Border cells also hold outlying
+                    // objects, so leave the outward edge unbounded. Expand for
+                    // floating point error at cell boundaries.
+                    let pad = 0.001
+                        + 8. * f32::EPSILON
+                            * (origin.0.abs()
+                                + origin.1.abs()
+                                + delta.0.abs()
+                                + delta.1.abs()
+                                + 1024.);
+                    let x_at =
+                        |y: f32| origin.0 + delta.0 * ((y - origin.1) / delta.1).clamp(0., 1.);
+                    let low = y as f32 * CELL - 1024.;
+                    let a = x_at(if y == 0 { f32::NEG_INFINITY } else { low - pad });
+                    let b = x_at(if y == WIDTH - 1 {
+                        f32::INFINITY
+                    } else {
+                        low + CELL + pad
+                    });
+                    columns = (*columns.start()).max(Self::index(a.min(b) - pad))
+                        ..=(*columns.end()).min(Self::index(a.max(b) + pad));
+                }
+                for x in columns {
                     for &index in &self.cells[x + WIDTH * y] {
                         if offset != V::default() && index as usize >= self.terrain_faces {
                             // Terrain indices precede every structure in this cell.
@@ -442,6 +481,9 @@ impl World {
                         }
                         let point = origin + delta * t;
                         if (face.nearest(point) - point).length() < 0.0005 {
+                            if ANY {
+                                return Some((point + offset, face.n, face.generator, index));
+                            }
                             hit = index;
                             generator = face.generator;
                             nearest = t;
@@ -512,6 +554,43 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visibility_matches_full_ray() {
+        let mut world = World::empty();
+        world.repeat = Some((V(-1024., -1024., 0.), 2048.));
+        for x in -6..=6 {
+            for y in -6..=6 {
+                let p = V(x as f32 * 16., y as f32 * 16., ((x * y) % 7) as f32);
+                world.insert_terrain(p, p + V(13., 0., 0.), p + V(0., 14., 2.));
+            }
+        }
+        for y in [-1120., 0., 1120.] {
+            world.insert(V(-8., y, -10.), V(8., y, -10.), V(0., y, 10.));
+        }
+        let check = |a: V, b: V, mask| {
+            assert_eq!(
+                world.obstructed(a, b - a, mask),
+                world.cast_masked(a, b - a, 0, mask).is_some(),
+                "{a:?} to {b:?}"
+            );
+        };
+        for i in -48..=48 {
+            let d = i as f32 * 2.;
+            for mask in [TERRAIN, INTERIOR, u32::MAX] {
+                let a = V(d, -100., 10.);
+                let b = V(-d, 100., -10.);
+                check(a, b, mask);
+                check(b, a, mask);
+                check(a, V(-100., d, -10.), mask);
+                check(a, a, mask);
+            }
+        }
+        for y in [-1120., 1120.] {
+            check(V(-55., y - 30., 0.), V(55., y + 30., 0.), INTERIOR);
+        }
+        check(V(2016., -32., 30.), V(2080., 32., -30.), TERRAIN);
+    }
+
     #[test]
     #[ignore = "requires local installer"]
     fn turret_hulls() {

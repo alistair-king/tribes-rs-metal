@@ -516,12 +516,13 @@ impl Live {
                 1. - c.status.health / c.settings.tuning.armour.health,
                 c.range.damage_fraction(0),
             ];
-            g.world.hidden_ms =
-                if c.concealed() || world.cast(actor.center, center - actor.center).is_some() {
-                    Some(g.world.hidden_ms.unwrap_or_default() + interval)
-                } else {
-                    None
-                };
+            g.world.hidden_ms = if c.concealed()
+                || world.obstructed(actor.center, center - actor.center, u32::MAX)
+            {
+                Some(g.world.hidden_ms.unwrap_or_default() + interval)
+            } else {
+                None
+            };
             let gun = c.range.equipment(0).0;
             if let (Some(rounds), Some(ammo)) = (c.runner_ammo(0), &self.ammo[gun as usize]) {
                 if g.fields.get(BOT_BODY, &format!("inv[{ammo}]")) != Some(&Num(rounds as f32)) {
@@ -779,6 +780,24 @@ fn desktop_map(
     let mut mesh = inv.interiors(&t.instances).map_err(|e| e.to_string())?;
     inv.append_shapes(&mut mesh, &t.fixtures)
         .map_err(|e| e.to_string())?;
+    if name == "rimehold" {
+        let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+        let mut pool = mode.game.world.pool.clone().unwrap();
+        for _ in 0..12 {
+            let start = pool.pick(1)?.0 + crate::collision::UP;
+            let end = pool.pick(2)?.0 + crate::collision::UP;
+            for mask in [
+                u32::MAX,
+                crate::collision::TERRAIN | crate::collision::INTERIOR,
+            ] {
+                assert_eq!(
+                    world.obstructed(start, end - start, mask),
+                    world.cast_masked(start, end - start, 0, mask).is_some(),
+                    "{start:?} to {end:?}"
+                );
+            }
+        }
+    }
     let mut sim = crate::movement::Simulation::new(&t, &mesh, settings);
     sim.append_vehicle_scene(inv, &mut mesh, &t)
         .map_err(|e| e.to_string())?;

@@ -209,14 +209,11 @@ impl Pickups {
                 let delta = point - from;
                 if think
                     && body == BOT_BODY
-                    && world
-                        .cast_masked(
-                            from,
-                            delta,
-                            0,
-                            crate::collision::TERRAIN | crate::collision::INTERIOR,
-                        )
-                        .is_some()
+                    && world.obstructed(
+                        from,
+                        delta,
+                        crate::collision::TERRAIN | crate::collision::INTERIOR,
+                    )
                 {
                     g.world.pickups.blocked.push(point);
                 }

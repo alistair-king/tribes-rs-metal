@@ -2654,3 +2654,11 @@ Formatting, strict Clippy, native syntax, 241 portable tests, 151 installer test
 HuntersGame::AIInit calls the supplied AIInit. Its named SimSets replace four globals previously installed by Rust. SimGroup and GameBase traverse a flat MissionGroup containing supported static pickups and inventory stations. ItemData and StationInventory decide membership in script. SimSet membership operations are shared with CTF. Mines are synchronized from combat. AIMissionEnd deletes sets and their names. The native threat and force-field routing hooks are still empty.
 
 All nine Escalade stations followed a changed registration callback in an in-memory copy of ai.cs. The test also checks independent item membership. Formatting, strict Clippy, native syntax, 241 portable tests, 152 installer tests, release build and diff checks passed. A local 3 s sample of the previous Rimehold release spent 2,424 of 2,456 samples at the Live::step line-of-sight call site. Investigate collision broad-phase work on long diagonals while preserving full cast results.
+
+### Hunters visibility cost
+
+Line of sight and item visibility now stop at the first obstruction. Long diagonals clip each grid row to a conservative segment interval, including unbounded edge cells for distant structures. Full closest-hit queries keep their traversal order. Synthetic comparisons cover 1,167 cases including reverse rays, zero movement, masks, border cells and repeated terrain. The desktop fixture checks an additional 24 casts between Rimehold spawns.
+
+In the same twelve-map headless release probe, Rimehold mean dropped from 1,036 to 20 microseconds per 32 ms move. Dust to Dust p99 dropped from 12.67 to 2.74 ms and Escalade from 10.53 to 2.39 ms. The highest p99 in the new run was 4.16 ms on Talus. These are single-machine samples with stationary player input, not rendered frame times.
+
+Formatting, strict Clippy, native syntax, 242 portable tests, 152 installer tests, release build and diff checks passed.
