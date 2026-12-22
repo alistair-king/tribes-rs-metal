@@ -90,12 +90,21 @@ pub(in crate::script) fn field_tiles(
     [x, y, w, h]: Rect,
     base: &mut [u8],
 ) -> Result<(), String> {
-    if w <= 16 || h <= 16 || x + w > WIDTH || y + h > HEIGHT || base.len() != WIDTH * HEIGHT * 4 {
-        return Err("invalid field bounds".into());
-    }
     let profile = gui_fields(gui, "ShellFieldCtrl", name)?("profile")?;
     let bitmap = gui_fields(styles, "GuiControlProfile", profile)?("bitmapbase")
         .or_else(|_| gui_fields(styles, "GuiControlProfile", profile)?("bitmapBase"))?;
+    field_base(files, bitmap, [x, y, w, h], base)
+}
+
+pub(in crate::script) fn field_base(
+    files: &BTreeMap<String, Vec<u8>>,
+    bitmap: &str,
+    [x, y, w, h]: Rect,
+    base: &mut [u8],
+) -> Result<(), String> {
+    if w <= 16 || h <= 16 || x + w > WIDTH || y + h > HEIGHT || base.len() != WIDTH * HEIGHT * 4 {
+        return Err("invalid field bounds".into());
+    }
     for (j, v) in ["t", "m", "b"].iter().enumerate() {
         for (i, u) in ["l", "m", "r"].iter().enumerate() {
             let path = format!("textures/{bitmap}_{v}{u}.png").to_ascii_lowercase();

@@ -5,7 +5,7 @@ use crate::script::{
         hud::panel::pair,
         score::{
             expand,
-            panel::{field_tiles, Style, HEIGHT, WIDTH},
+            panel::{field_base, field_tiles, Style, HEIGHT, WIDTH},
         },
     },
     lex,
@@ -17,14 +17,41 @@ const ROWS: u32 = 2;
 const CANVAS: u32 = 3;
 const GUI: u32 = 4;
 const LOADING: u32 = 5;
+const PANE: u32 = 8;
+const SCROLL: u32 = 9;
+const ACTIONS: u32 = 10;
+const CHAT: u32 = 11;
+const HISTORY: u32 = 12;
+const CHAT_SCROLL: u32 = 13;
+const MOVE: u32 = 14;
+const PROGRESS: u32 = 15;
+const PROGRESS_TEXT: u32 = 16;
 #[derive(Default)]
 struct Controls {
     handlers: BTreeMap<String, String>,
     result: String,
     rows: String,
     content: Option<u32>,
+    pane: Rect,
+    scroll: Rect,
+    movement: BTreeMap<String, String>,
+    bindings: BTreeMap<String, String>,
+    map_exists: bool,
+    active: bool,
+    attached: bool,
+    bottom: bool,
+    loading: BTreeMap<u32, Val>,
 }
 impl Native for Controls {
+    fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
+        if !class.text()?.eq_ignore_ascii_case("ActionMap")
+            || fields.get("__name") != Some(&Object(ACTIONS))
+        {
+            return Err(format!("unknown debrief object {class:?} {fields:?}"));
+        }
+        self.map_exists = true;
+        Ok(Object(ACTIONS))
+    }
     fn lookup(&self, name: &str) -> Result<Val, String> {
         Ok(Text(name.into()))
     }
@@ -40,6 +67,63 @@ impl Native for Controls {
             (Some(ROWS), "settext", [v]) => self.rows = v.text()?,
             (Some(CANVAS), "setcontent", [Object(page)]) => self.content = Some(*page),
             (Some(6 | 7), "clearall", []) => {}
+            (None, "isobject", [Object(ACTIONS)]) => return Ok(Num(self.map_exists as u8 as f32)),
+            (None, "isobject", [Text(_)]) => return Ok(Num(0.)),
+            (Some(MOVE), "pop", []) => {}
+            (Some(MOVE), "getbinding", [Text(name)]) => {
+                return Ok(Text(
+                    self.movement
+                        .get(&name.to_lowercase())
+                        .cloned()
+                        .unwrap_or_default(),
+                ))
+            }
+            (Some(ACTIONS), "bind", [Text(device), Text(key), Text(callback)]) => {
+                self.bindings
+                    .insert(format!("{device}\t{key}"), callback.clone());
+            }
+            (Some(ACTIONS), "bindcmd", [Text(device), Text(key), _, Text(release)]) => {
+                self.bindings
+                    .insert(format!("{device}\t{key}"), release.clone());
+            }
+            (Some(ACTIONS), "copybind", [Object(MOVE), Text(callback)]) => {
+                if let Some(binding) = self.movement.get(&callback.to_lowercase()) {
+                    self.bindings.insert(binding.clone(), callback.clone());
+                }
+            }
+            (Some(ACTIONS), "push", []) => self.active = true,
+            (Some(ACTIONS), "pop", []) => self.active = false,
+            (Some(ACTIONS), "delete", []) => {
+                self.map_exists = false;
+                self.bindings.clear();
+            }
+            (Some(CHAT), "attach", [Object(HISTORY)]) => self.attached = true,
+            (Some(CHAT_SCROLL), "scrolltobottom", []) => self.bottom = true,
+            (Some(id @ (PROGRESS | PROGRESS_TEXT | 17 | 18)), "setvalue", [v]) => {
+                self.loading.insert(id, v.clone());
+            }
+
+            (Some(PANE), "getextent", []) => {
+                return Ok(Text(format!("{} {}", self.pane[2], self.pane[3])))
+            }
+            (Some(SCROLL), "getextent", []) => {
+                return Ok(Text(format!("{} {}", self.scroll[2], self.scroll[3])))
+            }
+            (Some(SCROLL), "getposition", []) => {
+                return Ok(Text(format!("{} {}", self.scroll[0], self.scroll[1])))
+            }
+            (Some(SCROLL), "resize", [x, y, w, h]) => {
+                let [x, y, w, h] = [
+                    x.number()? as usize,
+                    y.number()? as usize,
+                    w.number()? as usize,
+                    h.number()? as usize,
+                ];
+                if x.saturating_add(w) > self.pane[2] || y.saturating_add(h) > self.pane[3] {
+                    return Err("invalid result scroll bounds".into());
+                }
+                self.scroll = [x, y, w, h];
+            }
             _ => return Err(format!("unsupported debrief control {id:?}.{key} {args:?}")),
         }
         Ok(Empty)
@@ -48,6 +132,9 @@ impl Native for Controls {
 pub(super) struct Debrief {
     programs: BTreeMap<String, Program>,
     resume: Program,
+    resize: Program,
+    wake: Program,
+    sleep: Program,
     controls: Controls,
     fields: Fields,
     layout: Layout,
@@ -64,6 +151,9 @@ impl Debrief {
                 "handleDebriefResultMessage",
                 "handleDebriefLineMessage",
                 "debriefContinue",
+                "DebriefResultText::onResize",
+                "DebriefGui::onWake",
+                "DebriefGui::onSleep",
             ],
         )?;
         defs.selected_callbacks(
@@ -71,6 +161,19 @@ impl Debrief {
             &["checkGotLoadInfo"],
         )?;
         let mut controls = Controls::default();
+        let defaults = String::from_utf8_lossy(&inv.resources["scripts/controldefaults.cs"]);
+        for row in lex(&defaults)?.windows(10) {
+            if row[..4] == ["moveMap", ".", "bind", "("]
+                && row[5] == ","
+                && row[7] == ","
+                && row[9] == ")"
+            {
+                controls.movement.insert(
+                    row[8].to_lowercase(),
+                    format!("{}\t{}", row[4], row[6].trim_matches('"')),
+                );
+            }
+        }
         let mut fields = Fields::default();
         defs.register_messages(&mut controls, &mut fields)?;
         let link = |name| {
@@ -79,6 +182,17 @@ impl Debrief {
                 name,
                 &[
                     ("DebriefResultText", RESULT, "GuiMLTextCtrl"),
+                    ("DB_ResultPane", PANE, "ShellFieldCtrl"),
+                    ("DB_ResultScroll", SCROLL, "ShellScrollCtrl"),
+                    ("moveMap", MOVE, "ActionMap"),
+                    ("debriefMap", ACTIONS, "ActionMap"),
+                    ("DB_ChatVector", CHAT, "GuiMessageVectorCtrl"),
+                    ("HudMessageVector", HISTORY, "MessageVector"),
+                    ("DB_ChatScroll", CHAT_SCROLL, "ShellScrollCtrl"),
+                    ("DB_LoadingProgress", PROGRESS, "GuiProgressCtrl"),
+                    ("DB_LoadingProgressTxt", PROGRESS_TEXT, "GuiTextCtrl"),
+                    ("LoadingProgress", 17, "GuiProgressCtrl"),
+                    ("LoadingProgressTxt", 18, "GuiTextCtrl"),
                     ("DebriefText", ROWS, "GuiMLTextCtrl"),
                     ("Canvas", CANVAS, "GuiCanvas"),
                     ("DebriefGui", GUI, "GuiChunkedBitmapCtrl"),
@@ -97,9 +211,12 @@ impl Debrief {
         Ok(Self {
             programs,
             resume: link("debriefContinue")?,
+            resize: link("DebriefResultText::onResize")?,
+            wake: link("DebriefGui::onWake")?,
+            sleep: link("DebriefGui::onSleep")?,
+            layout: Layout::read(inv, &mut controls)?,
             controls,
             fields,
-            layout: Layout::read(inv)?,
             pixels: None,
         })
     }
@@ -120,12 +237,22 @@ impl Debrief {
         if self.controls.content != Some(GUI) {
             return Err("missing Hunters debrief".into());
         }
-        self.pixels = Some(self.layout.draw(&self.controls)?);
+        if self.pixels.is_none() {
+            self.wake
+                .run(&mut self.controls, &mut self.fields, &[Object(GUI)])?;
+        }
+        self.pixels = Some(
+            self.layout
+                .draw(&mut self.controls, &self.resize, &mut self.fields)?,
+        );
         Ok(())
     }
     #[cfg(test)]
     pub fn text(&self) -> (&str, &str) {
         (&self.controls.result, &self.controls.rows)
+    }
+    pub fn chat_attached(&self) -> bool {
+        self.controls.attached && self.controls.bottom && self.controls.active
     }
     pub fn button(&self) -> Option<[u32; 4]> {
         self.pixels
@@ -136,6 +263,10 @@ impl Debrief {
         if self.pixels.is_some() {
             self.resume.run(&mut self.controls, &mut self.fields, &[])?;
             if self.controls.content == Some(LOADING) {
+                self.sleep
+                    .run(&mut self.controls, &mut self.fields, &[Object(GUI)])?;
+                self.controls.attached = false;
+                self.controls.bottom = false;
                 self.pixels = None;
             }
         }
@@ -148,6 +279,8 @@ struct Layout {
     headline: (Rect, Style),
     table: (Rect, Style),
     spacing: usize,
+    headline_spacing: usize,
+    margins: [usize; 2],
     button: Rect,
 }
 fn bounds(tokens: &[&str], parent: Rect) -> Result<Rect, String> {
@@ -160,7 +293,7 @@ fn bounds(tokens: &[&str], parent: Rect) -> Result<Rect, String> {
     Ok([x, y, w, h])
 }
 impl Layout {
-    fn read(inv: &Inventory) -> Result<Self, String> {
+    fn read(inv: &Inventory, controls: &mut Controls) -> Result<Self, String> {
         let files = &inv.resources;
         let src = String::from_utf8_lossy(&files["gui/debriefgui.gui"]);
         let gui = lex(&src)?;
@@ -183,13 +316,26 @@ impl Layout {
         )?;
         let mut base = vec![0; WIDTH * HEIGHT * 4];
         field_tiles(files, &gui, &styles, "DB_ResultPane", pane, &mut base)?;
+        let chat = child("ShellScrollCtrl", "DB_ChatScroll")?;
+        field_base(
+            files,
+            field(chat, "fieldBase")?,
+            bounds(chat, [0; 4])?,
+            &mut base,
+        )?;
         let title = child("GuiMLTextCtrl", "DebriefResultText")?;
         let scroll = child("ShellScrollCtrl", "DB_ResultScroll")?;
         let content = object_bodies(scroll, "GuiScrollContentCtrl")?
             .into_iter()
             .next()
             .ok_or("missing result scroll content")?;
-        let origin = bounds(content, bounds(scroll, pane)?)?;
+        controls.pane = pane;
+        controls.scroll = bounds(scroll, [0; 4])?;
+        let origin = bounds(content, [0; 4])?;
+        let margins = [
+            controls.scroll[2].saturating_sub(origin[2]),
+            controls.scroll[3].saturating_sub(origin[3]),
+        ];
         let rows = child("GuiMLTextCtrl", "DebriefText")?;
         let style = |t: &[&str]| Style::read(files, &styles, field(t, "profile")?);
         let button = object_bodies(&gui, "ShellBitmapButton")?
@@ -224,12 +370,21 @@ impl Layout {
             button: rect,
             headline: (bounds(title, pane)?, style(title)?),
             table: (bounds(rows, origin)?, style(rows)?),
+            margins,
+            headline_spacing: field(title, "lineSpacing")?
+                .parse()
+                .map_err(|_| "invalid headline spacing")?,
             spacing: field(rows, "lineSpacing")?
                 .parse()
                 .map_err(|_| "invalid debrief spacing")?,
         })
     }
-    fn draw(&self, state: &Controls) -> Result<Vec<u8>, String> {
+    fn draw(
+        &self,
+        state: &mut Controls,
+        resize: &Program,
+        fields: &mut Fields,
+    ) -> Result<Vec<u8>, String> {
         let mut pixels = self.base.clone();
         let mut area = self.headline.0;
         for (i, line) in state.result.lines().enumerate() {
@@ -240,17 +395,32 @@ impl Layout {
                 &self.table.1
             };
             for row in style.wrap(line, area[2])? {
+                if area[1] + area[3] > state.pane[1] + state.pane[3] {
+                    return Ok(pixels);
+                }
                 style.draw(&mut pixels, area, &row)?;
-                area[1] += area[3] + self.spacing;
+                area[1] += area[3] + self.headline_spacing;
             }
         }
-        area[1] = area[1].max(self.table.0[1]);
-        let [x, _, w, h] = self.table.0;
+        let height = area[1].saturating_sub(self.headline.0[1] + self.headline_spacing);
+        resize.run(
+            state,
+            fields,
+            &[Object(RESULT), Num(area[2] as f32), Num(height as f32)],
+        )?;
+        let [sx, sy, sw, sh] = state.scroll;
+        let [x, y, w, h] = self.table.0;
+        let x = state.pane[0] + sx + x;
+        area[1] = state.pane[1] + sy + y;
+        let bottom = area[1] + sh.saturating_sub(self.margins[1]);
+        let width = w.min(sw.saturating_sub(self.margins[0]));
         for line in state.rows.lines() {
-            if area[1] + h > HEIGHT {
+            if area[1] + h > bottom {
                 break;
             }
-            self.table.1.draw(&mut pixels, [x, area[1], w, h], line)?;
+            self.table
+                .1
+                .draw(&mut pixels, [x, area[1], width, h], line)?;
             area[1] += h + self.spacing;
         }
         Ok(pixels)
@@ -291,5 +461,50 @@ fn draw_button(
             base[dst..dst + 4].copy_from_slice(&atlas[offset..offset + 4]);
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_debrief_resize() -> Result<(), String> {
+    let mut inv = Inventory::load(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let mut report = Debrief::read(&inv)?;
+    let message = |tag: &str, text: &str| vec![Text(tag.into()), Empty, Text(text.into())];
+    let mut entries = vec![
+        vec![Text("MsgGameOver".into()), Empty],
+        vec![Text("MsgClearDebrief".into()), Empty],
+        message("MsgDebriefResult", "Winner"),
+    ];
+    report.show(&entries)?;
+    assert_eq!(report.controls.scroll, [2, 30, 276, 360]);
+    assert!(report.chat_attached());
+    assert_eq!(report.controls.bindings["keyboard\tu"], "toggledebriefchat");
+    assert_eq!(
+        report.controls.bindings["keyboard\tescape"],
+        "debriefContinue();"
+    );
+    entries.push(message("MsgDebriefResult", "Second line"));
+    report.show(&entries)?;
+    assert_eq!(report.controls.scroll, [2, 50, 276, 340]);
+    let before = report.pixels.clone().unwrap();
+    for _ in 0..32 {
+        entries.push(message("MsgDebriefAddLine", "Player"));
+    }
+    report.show(&entries)?;
+    let after = report.pixels.as_ref().unwrap();
+    assert_ne!(&before, after);
+    let bottom = 4 * WIDTH * (report.controls.pane[1] + report.controls.pane[3]);
+    assert_eq!(&before[bottom..], &after[bottom..]);
+    let script = inv.resources.get_mut("scripts/debriefgui.cs").unwrap();
+    *script = String::from_utf8_lossy(script)
+        .replace("%height + 2, %w, %h", "%height + 1, %w, %h")
+        .into_bytes();
+    let mut changed = Debrief::read(&inv)?;
+    changed.show(&entries)?;
+    assert_eq!(changed.controls.scroll, [2, 49, 276, 340]);
+    assert_ne!(changed.pixels, report.pixels);
+    report.proceed()?;
+    assert!(!report.chat_attached());
+    assert!(report.controls.bindings.is_empty());
     Ok(())
 }

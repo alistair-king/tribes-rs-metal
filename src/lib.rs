@@ -149,6 +149,7 @@ impl Inventory {
                                     | "scripts/hud.cs"
                                     | "scripts/scorescreen.cs"
                                     | "scripts/controldefaults.cs"
+                                    | "scripts/clientdefaults.cs"
                                     | "scripts/aictf.cs"
                                     | "scripts/aidefaulttasks.cs"
                                     | "scripts/aichat.cs"

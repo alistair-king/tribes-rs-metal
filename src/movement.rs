@@ -1047,6 +1047,12 @@ impl Simulation {
         Ok(())
     }
     pub fn chat_panel(&mut self, width: u32) -> Option<([u32; 4], &[u8])> {
+        if self.continue_button().is_some() {
+            if !self.hunters.as_ref()?.debrief_chat() {
+                return None;
+            }
+            return Some(self.chat.as_mut()?.draw_results());
+        }
         if !self.combat.visibility.visible("outerchathud") || width == 0 {
             return None;
         }

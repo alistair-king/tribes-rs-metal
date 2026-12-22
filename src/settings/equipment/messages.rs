@@ -263,7 +263,6 @@ impl Native for Host<'_> {
             k if k.starts_with("$msgcb[") => Ok(Val::Empty),
             "backpackframe" => Ok(Val::Object(BACKPACK)),
             "clientpackiconoff" | "closehud" => Ok(Val::Text(name.into())),
-            "$lasthudtarget" => Ok(Val::Num(0.)),
             k if k.starts_with("clientdeploysensor")
                 || matches!(k, "defaultmessagecallback" | "audiochat") =>
             {
@@ -336,11 +335,8 @@ impl Native for Host<'_> {
             (None, "alxplay", [Object(SOURCE)]) => self.notice.sound = self.created.take(),
             (None, "alxplay", [Num(0.)]) => {}
             (None, "error", [Text(_)]) => {}
-            (None, "chatpagedown.isvisible" | "hudmessagevector.getnumlines", []) => {
-                return Ok(Num(0.))
-            }
-            (None, "chatpagedown.setvisible", [v]) if !v.truth() => {}
-            (None, "hudmessagevector.pushbackline", [Text(line), _]) => {
+            // Queue the line until the receiving client drains the notice.
+            (None, "addmessagehudline", [Text(line)]) => {
                 let text = line
                     .strip_prefix("\\c")
                     .and_then(|s| s.strip_prefix(|c: char| c.is_ascii_digit()))

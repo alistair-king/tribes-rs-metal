@@ -364,6 +364,9 @@ impl Live {
                 .filter(|p| !p.is_empty())
         })
     }
+    pub(crate) fn debrief_chat(&self) -> bool {
+        self.debrief.chat_attached()
+    }
     pub(crate) fn continue_button(&self) -> Option<[u32; 4]> {
         self.debrief.button()
     }

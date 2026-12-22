@@ -189,7 +189,10 @@ impl Simulation {
     ) -> (String, Option<&[u8]>) {
         if let Some(chat) = self.chat.as_mut() {
             for (line, color) in notice.rows() {
-                chat.push(line, color);
+                if let Err(e) = chat.push(line, color) {
+                    eprintln!("chat message: {e}");
+                    self.combat.callback_error = true;
+                }
             }
         }
         (

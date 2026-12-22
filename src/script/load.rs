@@ -188,7 +188,7 @@ impl Definitions {
                 "clientDeploySensorGrn",
                 "clientDeploySensorOff",
                 "clientPackIconOff",
-                "addMessageHudLine",
+                // addMessageHudLine runs on delivery to the persistent client log.
                 "clientCmdRemoveReticle",
             ],
         )?;

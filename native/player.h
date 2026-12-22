@@ -630,10 +630,15 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     }
 }
 - (void)drawRect:(NSRect)rect {
-    if (!status.remote) [self drawPlayerHUD];
+    if (!status.remote && !status.continueButton[2]) [self drawPlayerHUD];
     if (scoreBitmap) {
         CGFloat scale=fmin(1,fmin(NSWidth(self.bounds)/640,NSHeight(self.bounds)/480));
-        [scoreBitmap drawInRect:NSMakeRect(NSMidX(self.bounds)-320*scale,NSMidY(self.bounds)-240*scale,640*scale,480*scale)];
+        NSRect canvas=NSMakeRect(NSMidX(self.bounds)-320*scale,NSMidY(self.bounds)-240*scale,640*scale,480*scale);
+        [scoreBitmap drawInRect:canvas];
+        if (status.continueButton[2] && chatBitmap) {
+            const unsigned *r=status.chatRect;
+            [chatBitmap drawInRect:NSMakeRect(NSMinX(canvas)+scale*r[0],NSMaxY(canvas)-scale*(r[1]+r[3]),scale*r[2],scale*r[3])];
+        }
     }
     if (status.whiteout>0 && status.health>0) {
         [[NSColor colorWithWhite:1 alpha:status.whiteout] setFill];

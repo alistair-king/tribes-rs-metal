@@ -2662,3 +2662,13 @@ Line of sight and item visibility now stop at the first obstruction. Long diagon
 In the same twelve-map headless release probe, Rimehold mean dropped from 1,036 to 20 microseconds per 32 ms move. Dust to Dust p99 dropped from 12.67 to 2.74 ms and Escalade from 10.53 to 2.39 ms. The highest p99 in the new run was 4.16 ms on Talus. These are single-machine samples with stationary player input, not rendered frame times.
 
 Formatting, strict Clippy, native syntax, 242 portable tests, 152 installer tests, release build and diff checks passed.
+
+### Client history and Hunters results layout
+
+The client now runs scripts/client.cs addMessageHudLine on the receiving history as staged notices are drained. This lets the stock callback manage eviction using clientdefaults.cs. The default retains 40 messages. PlayGui and the debrief use the same log and reflow it separately. Paging, target links, inline markup, input and customized chat length remain incomplete.
+
+DebriefGui::onWake attaches the vector, scrolls to the bottom, initializes loading values and creates the action map. onSleep removes it. The adapter records bindings for the supported map, with chat input and menus still pending. DebriefResultText::onResize sizes the results viewport. A modified script moved the rows by one pixel. Long results stop at the scroll boundary. The native overlay suppresses gameplay controls while the debrief is active. The shell background, full frame, scrollbar, loading display and disconnect flow remain outstanding.
+
+An accelerated headless Rimehold release match with stationary player input reached results after 46,875 moves (25 minutes). The rendered 640 × 480 offscreen composition showed the countdown, match end, draw and two zero scores. Replay restored the 256 × 72 chat at (8,8). This is an internal rendering check, not an original runtime comparison. A separate 60-second run over all maps found sustained stops on Agents of Fortune (52.2 s) and Fracas (42.2 s). Investigate before treating route coverage as complete.
+
+Formatting, strict Clippy, native syntax, 242 portable tests, 153 installer tests, release build and diff checks passed, including the two-line preference override.
