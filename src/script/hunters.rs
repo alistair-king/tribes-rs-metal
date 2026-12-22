@@ -10,7 +10,8 @@ mod sparks;
 mod stations;
 mod steering;
 mod zone;
-pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 2;
+pub const MAX_BOTS: usize = crate::targets::LIMIT;
+pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 1 + MAX_BOTS;
 mod live;
 const BLOCKS: [(u32, &str); 4] = [
     (10, "huntersflag1"),
@@ -51,6 +52,10 @@ const DATA: u32 = 9;
 
 #[derive(Clone, Default)]
 struct Avatar {
+    mounted: bool,
+    in_zone: bool,
+    damage_level: f32,
+    pending_repair: f32,
     dead: bool,
     death_action: Option<(String, f32)>,
     velocity: V,
@@ -76,6 +81,7 @@ struct Agent {
     body: u32,
     bot_half: f32,
     hidden_ms: Option<f32>,
+    peer_hidden: std::collections::BTreeMap<u32, f32>,
     projectile: String,
     tolerance: f32,
     active_task: Option<u32>,
@@ -118,7 +124,9 @@ struct World {
     chat: super::ctf::chat::Queue,
     pool: Option<super::ctf::spawn::Spawns>,
     drop_packs: std::collections::VecDeque<(usize, crate::settings::Pack)>,
+    #[cfg(test)]
     bot_team: u8,
+    sensor_groups: std::collections::BTreeMap<u32, u32>,
     tasks: std::collections::BTreeMap<u32, Task>,
     next_task: u32,
     budget: cadence::Slicer,
@@ -138,6 +146,20 @@ struct World {
     chat_packet: Option<Vec<Val>>,
     chat_events: Events,
     scores: Vec<Vec<Val>>,
+}
+impl Agent {
+    fn hidden(&self, args: &[Val]) -> Option<f32> {
+        let target = args
+            .first()
+            .and_then(|v| v.number().ok())
+            .map(|v| v as u32)
+            .unwrap_or(CLIENT);
+        if target == CLIENT {
+            self.hidden_ms
+        } else {
+            self.peer_hidden.get(&target).copied()
+        }
+    }
 }
 impl Native for World {
     // Nexus::onCollision cancels the pending event then invokes %game
@@ -251,8 +273,10 @@ impl Native for World {
         Ok(Empty)
     }
     fn script_call(&mut self, name: &str, args: &[Val]) {
-        if name == "shapebase::cycleweapon" && args.first() == Some(&Object(BOT_BODY)) {
-            self.pads.purchased = true;
+        if let ("shapebase::cycleweapon", Some(Object(body))) = (name, args.first()) {
+            if *body != PLAYER && self.avatars.contains_key(body) {
+                self.pads.purchased.insert(*body);
+            }
         }
     }
     fn call_method(
@@ -263,13 +287,31 @@ impl Native for World {
         fields: &mut Fields,
     ) -> Result<Val, String> {
         if self.ai_clients.contains_key(&id) && name == "getsensorgroup" {
-            return Ok(fields.get(id, "team").cloned().unwrap_or(Empty));
+            let team = fields
+                .get(id, "team")
+                .ok_or("missing Hunters sensor group")?
+                .clone();
+            self.sensor_groups.insert(team.number()? as u32, id);
+            return Ok(team);
         }
         if id == sets::MISSION && name == "objectiveinit" {
             for (object, program) in std::mem::take(&mut self.objectives) {
                 program.run(self, fields, &[Object(DATA), Object(object)])?;
             }
             return Ok(Empty);
+        }
+        if id == GAME && name == "pickplayerspawn" {
+            let client = args[0].number()? as u32;
+            let team = fields
+                .get(client, "team")
+                .ok_or("missing patrol team")?
+                .number()? as u32;
+            let (V(x, y, z), angle) = self
+                .pool
+                .as_mut()
+                .ok_or("missing patrol spawns")?
+                .pick(team)?;
+            return Ok(Text(format!("{x} {y} {z} 0 0 1 {angle}")));
         }
         if id == GAME && name == "setupteams" {
             // The spawn pool runs HuntersGame::setUpTeams against its mission groups.
@@ -372,21 +414,21 @@ impl Native for World {
                 if args[2].number()? as u32
                     == crate::collision::TERRAIN | crate::collision::INTERIOR =>
             {
-                Num(self
-                    .pickups
-                    .blocked
-                    .contains(&super::runtime::position_operand(&args[1])?)
-                    as u8 as f32)
+                Num(self.pickups.blocked.contains(&(
+                    super::runtime::position_operand(&args[0])?,
+                    super::runtime::position_operand(&args[1])?,
+                )) as u8 as f32)
             }
-            (Some(body @ (PLAYER | BOT_BODY)), "getdamagelevel") => {
-                Num(self.pickups.damage[usize::from(body == BOT_BODY)])
+            (Some(body), "getdamagelevel") if self.avatars.contains_key(&body) => {
+                Num(self.avatars[&body].damage_level)
             }
-            (Some(body @ (PLAYER | BOT_BODY)), "applyrepair") => {
-                self.pickups.pending[usize::from(body == BOT_BODY)] += args[0].number()?;
+            (Some(body), "applyrepair") if self.avatars.contains_key(&body) => {
+                self.avatars.get_mut(&body).unwrap().pending_repair += args[0].number()?;
                 Empty
             }
-            (Some(body @ (PLAYER | BOT_BODY)), "playaudio")
-                if args[1].text()?.eq_ignore_ascii_case("RepairPatchSound") =>
+            (Some(body), "playaudio")
+                if self.avatars.contains_key(&body)
+                    && args[1].text()?.eq_ignore_ascii_case("RepairPatchSound") =>
             {
                 self.pickups.sound = Some(body);
                 Empty
@@ -397,18 +439,35 @@ impl Native for World {
             }
             (Some(stations::DATA), "getname") => Text("StationInventory".into()),
             (Some(id), "gettransform") if self.pads.contains(id) => Vector(self.positions[&id]),
-            (Some(BOT_BODY), "setarmor") if args[0].text()?.eq_ignore_ascii_case("Light") => Empty,
-            (Some(BOT_BODY), "getarmorsize") => Text("Light".into()),
+            (Some(body), "setarmor")
+                if self.avatars.contains_key(&body)
+                    && args[0].text()?.eq_ignore_ascii_case("Light") =>
+            {
+                Empty
+            }
+            (Some(body), "getarmorsize") if self.avatars.contains_key(&body) => {
+                Text("Light".into())
+            }
             (None, "initcontainerradiussearch")
                 if args[2].number()? as u32 == crate::collision::PLAYER_MASK =>
             {
                 let point = super::runtime::position_operand(&args[0])?;
-                self.pads.visitor = (!self.dead
-                    && (point - self.positions[&PLAYER]).length() <= args[1].number()?)
-                .then_some(PLAYER);
+                let radius = args[1].number()?;
+                self.pads.visitors.clear();
+                for (&body, avatar) in &self.avatars {
+                    if !avatar.dead
+                        && !(body == PLAYER && self.dead)
+                        && self
+                            .positions
+                            .get(&body)
+                            .is_some_and(|pos| (point - *pos).length() <= radius)
+                    {
+                        self.pads.visitors.push_back(body);
+                    }
+                }
                 Empty
             }
-            (None, "containersearchnext") => self.pads.visitor.take().map_or(Num(0.), Object),
+            (None, "containersearchnext") => self.pads.visitors.pop_front().map_or(Num(0.), Object),
             (None, "isdemo") => Num(0.),
             (None, "iseventpending") => Num(self.timers.is_pending(&args[0])? as u8 as f32),
             (Some(GAME), "getid") => Object(GAME),
@@ -495,7 +554,7 @@ impl Native for World {
                 }
                 Empty
             }
-            (Some(id @ (PLAYER | BOT_BODY)), "applyimpulse") => {
+            (Some(id), "applyimpulse") if self.avatars.contains_key(&id) => {
                 self.impulses.insert(id, as_vector(&args[1])?);
                 Empty
             }
@@ -574,13 +633,27 @@ impl Native for World {
             }
             (Some(client), "getskilllevel") if self.ai_clients.contains_key(&client) => Num(0.7),
             (None, "istargetvisible") => {
-                Num(self.ai_clients[&BOT].hidden_ms.is_none() as u8 as f32)
+                let body = args[0].number()? as u32;
+                let group = args[1].number()? as u32;
+                let source = self
+                    .sensor_groups
+                    .get(&group)
+                    .ok_or("missing sensor group owner")?;
+                let observer = &self.ai_clients[source];
+                let visible = if body == PLAYER {
+                    observer.hidden_ms.is_none()
+                } else {
+                    self.ai_clients
+                        .iter()
+                        .any(|(id, a)| a.body == body && !observer.peer_hidden.contains_key(id))
+                };
+                Num(visible as u8 as f32)
             }
             (Some(client), "haslostoclient") if self.ai_clients.contains_key(&client) => {
-                Num(self.ai_clients[&client].hidden_ms.is_none() as u8 as f32)
+                Num(self.ai_clients[&client].hidden(args).is_none() as u8 as f32)
             }
             (Some(client), "getclientlostime") if self.ai_clients.contains_key(&client) => {
-                Num(self.ai_clients[&client].hidden_ms.unwrap_or_default())
+                Num(self.ai_clients[&client].hidden(args).unwrap_or_default())
             }
 
             (Some(client), "getdetectperiod") if self.ai_clients.contains_key(&client) => {
@@ -620,14 +693,6 @@ impl Native for World {
                     .as_mut()
                     .ok_or("missing patrol graph")?
                     .patrol(name, args)
-            }
-            (Some(GAME), "pickplayerspawn") => {
-                let (V(x, y, z), angle) = self
-                    .pool
-                    .as_mut()
-                    .ok_or("missing patrol spawns")?
-                    .pick(self.bot_team.into())?;
-                Text(format!("{x} {y} {z} 0 0 1 {angle}"))
             }
             (None, "nametoid") => self.sets.lookup(&args[0].text()?),
             (Some(ARMOR), "getclassname") => Text("PlayerData".into()),
@@ -681,7 +746,9 @@ impl Native for World {
             (None, "schedule") => {
                 let id = args[1].number()? as u32;
                 let action = match args[2].text()?.to_lowercase().as_str() {
-                    name @ ("aiplayanimsound" | "aiplay3dsound") if id == BOT => {
+                    name @ ("aiplayanimsound" | "aiplay3dsound")
+                        if self.ai_clients.contains_key(&id) =>
+                    {
                         return self.chat.schedule(
                             &mut self.timers,
                             args[0].number()?,
@@ -824,18 +891,19 @@ impl Native for World {
             }
             (Some(PLAYER), "getstate") if self.dead => Text("Dead".into()),
             (Some(body), "getstate") if self.avatars.contains_key(&body) => Text("Move".into()),
-            (Some(body @ (PLAYER | BOT_BODY)), "setdamageflash") => {
+            (Some(body), "setdamageflash") if self.avatars.contains_key(&body) => {
                 if body == PLAYER {
                     self.flash = args[0].number()?;
                 }
                 Empty
             }
             (Some(ARMOR), "damageobject") => {
-                let [Object(body @ (PLAYER | BOT_BODY)), Num(0.), point, Num(amount), Num(kind)] =
-                    args
-                else {
+                let [Object(body), Num(0.), point, Num(amount), Num(kind)] = args else {
                     return Err("unexpected trigger damage".into());
                 };
+                if !self.avatars.contains_key(body) {
+                    return Err("unknown trigger victim".into());
+                }
                 self.harm.push((*body, as_vector(point)?, *amount, *kind));
                 Empty
             }
@@ -989,8 +1057,11 @@ impl Match {
             )?;
             self.programs.insert(name.into(), p);
         }
+        // AIFindSafeItem compares candidates against each live opponent. Scale
+        // the bounded allowance with the registered roster for nested scans.
+        let budget = 8192 * self.world.clients.len().clamp(1, MAX_BOTS + 1);
         self.programs[name]
-            .run(&mut self.world, &mut self.fields, args)
+            .run_with_budget(&mut self.world, &mut self.fields, args, budget)
             .map_err(|e| format!("{name}: {e}"))?;
         for id in self.world.deleted.drain(..) {
             self.fields.take_object(id);
@@ -1440,8 +1511,21 @@ impl Match {
         .run_with_budget(&mut m.world, &mut m.fields, &[Object(GAME)], 100_000)?;
         // A fresh bot joins after mission loading. Only bots carried over from
         // an earlier mission are reassigned by DefaultGame::missionLoadDone.
-        m.register_client(BOT, BOT_BODY, 21, "Bot", true)?;
-        m.run("HuntersGame::resetScore", &[Object(GAME), Object(BOT)])?;
+        let count = scene.host.bots.unwrap_or(1);
+        if !(1..=MAX_BOTS).contains(&count) {
+            return Err(format!("expected 1 to {MAX_BOTS} Hunters bots"));
+        }
+        for slot in 0..count {
+            // The additional client, body and camera triples fit between mission objects and corpses.
+            let id = 34 + 3 * slot as u32;
+            let (client, body, camera, name) = if slot == 0 {
+                (BOT, BOT_BODY, 21, "Bot".to_owned())
+            } else {
+                (id, id + 1, id + 2, format!("Bot {}", slot + 1))
+            };
+            m.register_client(client, body, camera, &name, true)?;
+            m.run("HuntersGame::resetScore", &[Object(GAME), Object(client)])?;
+        }
         for client in m.world.clients.clone() {
             let body = m.number(client, "player")? as u32;
             let pos = if client == CLIENT {
@@ -1488,7 +1572,10 @@ impl Match {
             .positions
             .insert(NEXUS, scene.nexus + transform(center));
         m.fields.put(NEXUS, "position", Vector(scene.nexus));
-        m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
+        let bots: Vec<_> = m.world.ai_clients.keys().copied().collect();
+        for &client in &bots {
+            m.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(client)])?;
+        }
         m.fields.put(GAME, "class", Text("HuntersGame".into()));
 
         m.run(
@@ -1496,8 +1583,13 @@ impl Match {
             &[Object(GAME), Object(CLIENT)],
         )?;
         m.run("HuntersGame::startMatch", &[Object(GAME)])?;
-        m.world.bot_team = m.number(BOT, "team")? as u8;
-        m.task(BOT, "AIHuntersTask::assume")?;
+        #[cfg(test)]
+        {
+            m.world.bot_team = m.number(BOT, "team")? as u8;
+        }
+        for client in bots {
+            m.task(client, "AIHuntersTask::assume")?;
+        }
         Ok((m, resources))
     }
     fn task(&mut self, client: u32, name: &str) -> Result<(), String> {
@@ -1811,6 +1903,7 @@ impl Match {
 /// Opt in to host settings. Unspecified preferences keep the installed defaults.
 #[derive(Default, Copy, Clone, Debug)]
 pub struct HostOptions {
+    pub bots: Option<usize>,
     pub greed: bool,
     pub hoard: bool,
 }
@@ -2342,6 +2435,7 @@ fn hunters_round() -> Result<(), String> {
             host: HostOptions {
                 greed: true,
                 hoard: true,
+                ..Default::default()
             },
             minutes: Some(4.),
             ..scene.clone()

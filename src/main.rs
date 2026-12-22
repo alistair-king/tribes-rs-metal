@@ -891,15 +891,30 @@ impl CtfOptions {
 fn hunters_options(args: &[String]) -> io::Result<(&str, tribes::script::hunters::HostOptions)> {
     let mut host = tribes::script::hunters::HostOptions::default();
     let mut map = None;
-    for arg in args.iter().map(String::as_str) {
+    let mut options = args.iter().map(String::as_str);
+    while let Some(arg) = options.next() {
         match arg {
+            "--bots" if host.bots.is_none() => {
+                let max = tribes::script::hunters::MAX_BOTS;
+                let count = options
+                    .next()
+                    .and_then(|arg| arg.parse::<usize>().ok())
+                    .filter(|n| (1..=max).contains(n))
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!("expected --bots followed by a number from 1 to {max}"),
+                        )
+                    })?;
+                host.bots = Some(count);
+            }
             "--greed" if !host.greed => host.greed = true,
             "--hoard" if !host.hoard => host.hoard = true,
             name if map.is_none() && !name.starts_with('-') => map = Some(name),
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "usage: tribes hunters [map] [--greed] [--hoard]",
+                    "usage: tribes hunters [map] [--bots N] [--greed] [--hoard]",
                 ))
             }
         }
@@ -917,10 +932,19 @@ fn hunters_host_flags() {
     assert_eq!(map, "escalade");
     let (map, host) = parse(&[]).unwrap();
     assert_eq!(map, "dusttodust");
-    assert!(!host.greed && !host.hoard);
+    assert!(!host.greed && !host.hoard && host.bots.is_none());
+    let (map, opts) = parse(&["--bots", "4", "escalade", "--hoard"]).unwrap();
+    assert_eq!(map, "escalade");
+    assert_eq!(opts.bots, Some(4));
+    assert!(opts.hoard);
     for args in [
         &["--hoard", "--hoard"][..],
         &["--other"],
+        &["--bots"],
+        &["--bots", "0"],
+        &["--bots", "13"],
+        &["--bots", "two"],
+        &["--bots", "1", "--bots", "2"],
         &["talus", "fracas"],
     ] {
         assert!(parse(args).is_err());
@@ -985,7 +1009,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] [--greed] [--hoard] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] [--bots N] [--greed] [--hoard] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))

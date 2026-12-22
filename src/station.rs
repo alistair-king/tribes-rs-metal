@@ -337,6 +337,7 @@ impl Stations {
     }
     pub(crate) fn service_bot(
         &self,
+        slot: usize,
         visit: &mut BotVisit,
         combat: &mut crate::combat::Combat,
         dt: f32,
@@ -344,7 +345,7 @@ impl Stations {
         let Some(c) = combat.settings.station.as_ref() else {
             return Ok(());
         };
-        let actor = combat.range.roster().next();
+        let actor = combat.range.roster().nth(slot);
         let contact = actor
             .filter(|a| a.death.is_none())
             .and_then(|a| self.pad_contact(a.center - UP * a.half.2, c))
@@ -359,12 +360,12 @@ impl Stations {
             visit.elapsed += dt;
             if visit.elapsed >= c.ready {
                 if visit.repair.is_none() {
-                    visit.repair = Some(c.scripts.bot_repair(combat, 0, actor.armour)?);
+                    visit.repair = Some(c.scripts.bot_repair(combat, slot, actor.armour)?);
                 }
                 if let Some(rate) = visit.repair {
                     combat.range.repair(
                         &combat.settings.damage,
-                        0,
+                        slot,
                         rate * dt / crate::movement::ENERGY_INTERVAL,
                     );
                 }

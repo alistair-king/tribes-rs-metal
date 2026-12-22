@@ -7,8 +7,8 @@ pub(super) const FIRST: u32 = 500;
 pub(super) struct Pads {
     origins: Vec<[f32; 3]>,
     status: std::collections::BTreeMap<u32, (bool, bool)>,
-    pub visitor: Option<u32>,
-    pub purchased: bool,
+    pub visitors: std::collections::VecDeque<u32>,
+    pub purchased: std::collections::BTreeSet<u32>,
 }
 impl Match {
     pub(super) fn pads(&mut self, stations: &[crate::Shape]) {
@@ -116,12 +116,12 @@ fn hunters_station() -> Result<(), String> {
     g.advance(500)?;
     g.decide()?;
     assert!(g.world.ai_clients[&BOT].range_goal.is_some());
-    assert!(!g.world.pads.purchased);
+    assert!(!g.world.pads.purchased.contains(&BOT_BODY));
     g.world.positions.insert(PLAYER, trigger + V(150., 0., 0.));
     g.world.positions.insert(BOT_BODY, trigger);
     g.advance(500)?;
     g.decide()?;
-    assert!(g.world.pads.purchased);
+    assert!(g.world.pads.purchased.contains(&BOT_BODY));
     assert!(g
         .fields
         .global_value("$InvBanList[Hunters,Mine]")
@@ -144,10 +144,10 @@ fn hunters_station() -> Result<(), String> {
     c.range.bullet(&c.settings.damage, 0);
     let damage = c.range.damage_fraction(0);
     assert!(damage > 0.);
-    stations.service_bot(&mut live.visit, &mut c, crate::movement::DT)?;
+    stations.service_bot(0, &mut live.runners[0].visit, &mut c, crate::movement::DT)?;
     assert_eq!(c.range.damage_fraction(0), damage);
     for _ in 0..600 {
-        stations.service_bot(&mut live.visit, &mut c, crate::movement::DT)?;
+        stations.service_bot(0, &mut live.runners[0].visit, &mut c, crate::movement::DT)?;
     }
     assert_eq!(c.range.damage_fraction(0), 0.);
     assert_eq!(c.status.health, hp);

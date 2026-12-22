@@ -1575,7 +1575,7 @@ impl Combat {
     }
 
     fn return_fire(&mut self, dt: f32, world: &World, center: V, eye: V, speed: f32) {
-        if !self.range.armed || self.status.health <= 0. {
+        if !self.range.armed {
             return;
         }
         let jammed = self.jams(world, center, center, true);
@@ -1601,6 +1601,7 @@ impl Combat {
                     (None, center, 0.)
                 }
                 AimTarget::Hold => continue,
+                AimTarget::Local if self.status.health <= 0. => continue,
                 AimTarget::Local => (None, center, speed),
                 AimTarget::Peer(j) => {
                     let Some(actor) = self.range.roster().nth(j) else {
@@ -1642,7 +1643,7 @@ impl Combat {
             let distance = offset.length();
             // A practice gunner uses PlayerSensor unless explicitly given a
             // motion sensor. Both still require a clear shot below.
-            let blocker = (mine || victim.is_some()).then_some(player);
+            let blocker = (self.status.health > 0. && (mine || victim.is_some())).then_some(player);
             let detected = mine
                 || remote.filter(|_| victim.is_none()).unwrap_or_else(|| {
                     let detector = if self.range.motion_sensors {
@@ -1912,7 +1913,8 @@ impl Combat {
                 let from = d.position;
                 let mut delta = d.velocity * remaining;
                 let returning = d.weapon == Weapon::Blaster && d.reflected;
-                let player = (d.owner.is_some() || returning).then_some((center, half));
+                let player = (self.status.health > 0. && (d.owner.is_some() || returning))
+                    .then_some((center, half));
                 let ignore = if returning { None } else { d.owner };
                 let mut solid = self.sweep(world, d.position, delta, ignore, player);
                 let water = self.water.crossing(d.position, delta).filter(|q| {

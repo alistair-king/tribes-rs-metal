@@ -15,10 +15,18 @@ struct Initial {
     hud: Hud,
 }
 use crate::settings::{equipment::Notice, StateSound};
+#[derive(Default)]
+pub(super) struct Runner {
+    pub(super) visit: crate::station::BotVisit,
+    approach: Option<V>,
+    next_plan: f32,
+    steering: Steering,
+}
 pub struct Live {
     debrief: debrief::Debrief,
     board: crate::script::ctf::score::Board,
-    pub(crate) visit: crate::station::BotVisit,
+    pub(super) runners: Vec<Runner>,
+    bots: Vec<u32>,
     voices: crate::script::ctf::chat::Voices,
     pickup: StateSound,
     clip: Vec<u8>,
@@ -32,9 +40,6 @@ pub struct Live {
     keys: WeaponKeys,
     respawn_command: RespawnCommand,
     pub(super) next_think: f32,
-    approach: Option<V>,
-    next_plan: f32,
-    steering: Steering,
     ammo: [Option<String>; Weapon::ALL.len()],
 }
 use super::steering::Steering;
@@ -202,7 +207,19 @@ impl Live {
                     &inv.resources,
                     OBJECTS,
                 )?,
-                visit: Default::default(),
+                runners: game
+                    .world
+                    .ai_clients
+                    .keys()
+                    .map(|_| Runner::default())
+                    .collect(),
+                bots: game
+                    .world
+                    .clients
+                    .iter()
+                    .copied()
+                    .filter(|id| game.world.ai_clients.contains_key(id))
+                    .collect(),
                 voices: crate::script::ctf::chat::Voices::new(&defs, &inv.resources)?,
                 pickup,
                 clip,
@@ -219,9 +236,6 @@ impl Live {
                 mount,
                 hud,
                 next_think: 0.,
-                approach: None,
-                next_plan: 0.,
-                steering: Default::default(),
                 ammo,
                 keys,
             },
@@ -360,11 +374,39 @@ impl Live {
         world: &crate::collision::World,
         feet: V,
     ) -> Result<(), String> {
+        for index in 0..self.bots.len() {
+            self.spawn_runner(index, c, world, feet)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn service_bots(
+        &mut self,
+        stations: &crate::station::Stations,
+        c: &mut Combat,
+        dt: f32,
+    ) -> Result<(), String> {
+        for (slot, runner) in self.runners.iter_mut().enumerate() {
+            stations.service_bot(slot, &mut runner.visit, c, dt)?;
+        }
+        Ok(())
+    }
+    fn spawn_runner(
+        &mut self,
+        slot: usize,
+        c: &mut Combat,
+        world: &crate::collision::World,
+        feet: V,
+    ) -> Result<(), String> {
+        let client = self.bots[slot];
         use crate::collision::UP;
-        let team = self.game.world.bot_team;
+        let team = self.game.number(client, "team")? as u8;
         for _ in 0..32 {
-            let (point, yaw) = self.spawn(BOT)?;
-            if (point - feet).length() < 3. {
+            let (point, yaw) = self.spawn(client)?;
+            if (point - feet).length() < 3.
+                || c.range
+                    .roster()
+                    .any(|actor| actor.death.is_none() && (point - actor.center).length() < 3.)
+            {
                 continue;
             }
             let profile = c.settings.damage.profiles[0];
@@ -372,8 +414,8 @@ impl Live {
                 continue;
             };
             if normal.2 >= 0.75 && world.cast(base + UP * 0.02, UP * profile.size.2).is_none() {
-                c.range.spawn_bot(0, profile, base, yaw, team)?;
-                return self.equip_bot(BOT, c);
+                c.range.spawn_bot(slot, profile, base, yaw, team)?;
+                return self.equip_bot(client, c);
             }
         }
         Err("no clear Hunters bot spawn".into())
@@ -503,10 +545,7 @@ impl Live {
         self.game.fields = self.initial.fields.clone();
         self.hud = self.initial.hud.clone();
         self.next_think = 0.;
-        self.approach = None;
-        self.next_plan = 0.;
-        self.visit = Default::default();
-        self.steering = Default::default();
+        self.runners.fill_with(Runner::default);
     }
     pub(crate) fn request_respawn(&self, c: &mut Combat, pos: V) -> Result<(), String> {
         self.respawn_command.run(&self.game.fields, c, pos)
@@ -580,56 +619,83 @@ impl Live {
             if body == PLAYER {
                 c.sourceless_damage(point, amount, kind, g.world.flash);
             } else {
+                let slot = g
+                    .world
+                    .ai_clients
+                    .values()
+                    .find(|a| a.body == body)
+                    .ok_or("unknown trigger victim")?
+                    .slot;
                 c.range.environment_damage(
                     &c.settings.damage,
-                    0,
+                    slot,
                     amount,
                     kind,
                     g.world.now as u32,
                 )?;
             }
         }
-        let Some(actor) = c.range.roster().next() else {
+        let actors: Vec<_> = c
+            .range
+            .roster()
+            .zip(&self.bots)
+            .map(|(actor, client)| (g.world.ai_clients[client].body, actor))
+            .collect();
+        if actors.is_empty() {
             return Ok(());
-        };
+        }
         let center = feet + crate::collision::UP * (c.player_size().2 * 0.5);
         g.world.avatars.get_mut(&PLAYER).unwrap().velocity = *movement;
-        g.world.avatars.get_mut(&BOT_BODY).unwrap().velocity = actor.velocity;
-        g.world.ai_clients.get_mut(&BOT).unwrap().bot_half = actor.half.2;
-        for (id, p) in [(PLAYER, center), (BOT_BODY, actor.center)] {
-            g.world.positions.insert(id, p);
-            g.fields.put(id, "position", Vector(p));
+        g.world.positions.insert(PLAYER, center);
+        g.fields.put(PLAYER, "position", Vector(center));
+        for (slot, &(body, actor)) in actors.iter().enumerate() {
+            let avatar = g.world.avatars.get_mut(&body).unwrap();
+            avatar.velocity = actor.velocity;
+            avatar.mounted = self.runners[slot].visit.occupied();
+            g.world
+                .ai_clients
+                .get_mut(&self.bots[slot])
+                .unwrap()
+                .bot_half = actor.half.2;
+            g.world.positions.insert(body, actor.center);
+            g.fields.put(body, "position", Vector(actor.center));
         }
         Self::combat_events(g, c)?;
         if !g.world.dead {
             g.boundary(PLAYER, CLIENT)?;
         }
-        if !g.world.avatars[&BOT_BODY].dead {
-            g.boundary(BOT_BODY, BOT)?;
+        let mut contacts = vec![(PLAYER, !g.world.dead, c.player_size() * 0.5)];
+        for (slot, &(body, actor)) in actors.iter().enumerate() {
+            let alive = !g.world.avatars[&body].dead;
+            if alive {
+                g.boundary(body, self.bots[slot])?;
+            }
+            contacts.push((body, alive, actor.half));
         }
-        g.check_zone(PLAYER, c.player_size() * 0.5, !g.world.dead)?;
-        g.check_zone(BOT_BODY, actor.half, !g.world.avatars[&BOT_BODY].dead)?;
-        g.world.pickups.mounted = [mounted, self.visit.occupied()];
-        let thinking = actor.death.is_none() && g.world.now >= self.next_think;
+        for &(body, alive, half) in &contacts {
+            g.check_zone(body, half, alive)?;
+        }
+        g.world.avatars.get_mut(&PLAYER).unwrap().mounted = mounted;
+        let thinking = g.world.now >= self.next_think;
         if thinking {
-            for task in g.world.tasks.values_mut().filter(|t| t.owner == BOT) {
-                task.clock.schedule(&mut g.world.budget, g.world.now as u32);
+            for task in g.world.tasks.values_mut() {
+                if !g.world.avatars[&g.world.ai_clients[&task.owner].body].dead {
+                    task.clock.schedule(&mut g.world.budget, g.world.now as u32);
+                }
             }
         }
         let scan = thinking
             && g.world
                 .tasks
                 .values()
-                .any(|t| t.owner == BOT && t.name == "aipickupitemtask" && t.clock.due);
-        self.pickups.step(g, c, actor, world, scan)?;
-        let contacts = [
-            (PLAYER, !g.world.dead, c.player_size() * 0.5),
-            (BOT_BODY, !g.world.avatars[&BOT_BODY].dead, actor.half),
-        ];
+                .any(|t| t.name == "aipickupitemtask" && t.clock.due);
+        self.pickups.step(g, c, &actors, world, scan)?;
         self.flags
             .step(g, world, c.settings.tuning.gravity, &contacts)?;
-        if let Some(impulse) = g.world.impulses.remove(&BOT_BODY) {
-            c.range.apply_impulse(&c.settings.damage, 0, impulse);
+        for (slot, (body, _)) in actors.iter().enumerate() {
+            if let Some(impulse) = g.world.impulses.remove(body) {
+                c.range.apply_impulse(&c.settings.damage, slot, impulse);
+            }
         }
         if let Some(impulse) = g.world.impulses.remove(&PLAYER) {
             *movement = *movement + impulse * (1. / c.settings.tuning.armour.mass);
@@ -639,85 +705,116 @@ impl Live {
             g.world.timers.now_ms().saturating_sub(g.world.clock_sent),
         )?;
         collect(&mut self.notices, c, &mut g.world)?;
-        if actor.death.is_some() {
-            if g.number(BOT, "waitRespawn")? == 0. {
-                g.revive(BOT, BOT_BODY)?;
-                self.approach = None;
-                self.next_plan = 0.;
-                self.steering = Default::default();
-                self.next_think = 0.;
-                self.join_bot(c, world, feet)?;
-            }
-            return Ok(());
-        }
         if thinking {
-            // Provisionally count one AITask pass per move, across four physics steps.
             let interval = crate::network::MOVE_MS as f32;
             self.next_think = g.world.now + interval;
             g.world.avatars.get_mut(&PLAYER).unwrap().damage =
                 1. - c.status.health / c.settings.tuning.armour.health;
-            g.world.avatars.get_mut(&BOT_BODY).unwrap().damage = c.range.damage_fraction(0);
-            g.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = if c.concealed()
-                || world.obstructed(actor.center, center - actor.center, u32::MAX)
-            {
-                Some(g.world.ai_clients[&BOT].hidden_ms.unwrap_or_default() + interval)
-            } else {
-                None
-            };
-            let gun = c.range.equipment(0).0;
-            if let (Some(rounds), Some(ammo)) = (c.runner_ammo(0), &self.ammo[gun as usize]) {
-                if g.fields.get(BOT_BODY, &format!("inv[{ammo}]")) != Some(&Num(rounds as f32)) {
-                    g.run(
-                        "ShapeBase::setInventory",
-                        &[
-                            Object(BOT_BODY),
-                            Text(ammo.clone()),
-                            Num(rounds as f32),
-                            Empty,
-                        ],
-                    )?;
+            g.sync_mines(c.deployed_mines());
+            for (slot, &(body, actor)) in actors.iter().enumerate() {
+                if actor.death.is_some() {
+                    continue;
+                }
+                let client = self.bots[slot];
+                g.world.avatars.get_mut(&body).unwrap().damage = c.range.damage_fraction(slot);
+                let agent = g.world.ai_clients.get_mut(&client).unwrap();
+                agent.hidden_ms = if c.concealed()
+                    || world.obstructed(actor.center, center - actor.center, u32::MAX)
+                {
+                    Some(agent.hidden_ms.unwrap_or_default() + interval)
+                } else {
+                    None
+                };
+                for (peer, (_, other)) in actors.iter().enumerate() {
+                    if slot == peer {
+                        continue;
+                    }
+                    let target = self.bots[peer];
+                    if other.death.is_some()
+                        || world.obstructed(actor.center, other.center - actor.center, u32::MAX)
+                    {
+                        *agent.peer_hidden.entry(target).or_default() += interval;
+                    } else {
+                        agent.peer_hidden.remove(&target);
+                    }
+                }
+                let gun = c.range.equipment(slot).0;
+                if let (Some(rounds), Some(ammo)) = (c.runner_ammo(slot), &self.ammo[gun as usize])
+                {
+                    if g.fields.get(body, &format!("inv[{ammo}]")) != Some(&Num(rounds as f32)) {
+                        g.run(
+                            "ShapeBase::setInventory",
+                            &[Object(body), Text(ammo.clone()), Num(rounds as f32), Empty],
+                        )?;
+                    }
                 }
             }
-            g.sync_mines(c.deployed_mines());
-            g.arbitrate(BOT, false)?;
-            Self::aim(&g.world, BOT, c);
         }
-        if thinking {
-            if std::mem::take(&mut g.world.pads.purchased) {
-                self.equip_bot(BOT, c)?;
+        for (slot, &(body, actor)) in actors.iter().enumerate() {
+            let client = self.bots[slot];
+            if actor.death.is_some() {
+                if self.game.number(client, "waitRespawn")? == 0. {
+                    self.game.revive(client, body)?;
+                    self.runners[slot] = Runner::default();
+                    self.next_think = 0.;
+                    self.spawn_runner(slot, c, world, feet)?;
+                }
+                continue;
             }
-            self.choose_weapon(BOT, c)?;
+            if thinking {
+                self.game.arbitrate(client, false)?;
+                Self::aim(&self.game.world, client, c);
+                if self.game.world.pads.purchased.remove(&body) {
+                    self.equip_bot(client, c)?;
+                }
+                self.choose_weapon(client, c)?;
+            }
+            self.navigate(slot, actor, c, world);
         }
-        let g = &mut self.game;
-        let mut destination = g.world.ai_clients[&BOT].destination;
+        Ok(())
+    }
+    fn navigate(
+        &mut self,
+        slot: usize,
+        actor: crate::targets::Actor,
+        c: &mut Combat,
+        world: &crate::collision::World,
+    ) {
+        let g = &self.game;
+        let client = self.bots[slot];
+        let runner = &mut self.runners[slot];
+        let mut destination = g.world.ai_clients[&client].destination;
         let nexus = g.world.positions[&NEXUS];
         if destination != Some(nexus) || nexus.2 - actor.center.2 <= g.world.nexus_half.2 {
-            self.approach = None;
-        } else if c.range.at_rest(0) {
+            runner.approach = None;
+        } else if c.range.at_rest(slot) {
             let profile = &c.settings.damage.profiles[actor.armour];
             let feet = actor.center - crate::collision::UP * actor.half.2;
-            if self.approach.is_none_or(|p| (feet - p).length() < 1.)
-                && g.world.now >= self.next_plan
+            if runner.approach.is_none_or(|p| (feet - p).length() < 1.)
+                && g.world.now >= runner.next_plan
             {
                 if let Some(jump) = flight::plan(world, profile, actor.center, nexus) {
-                    let started = c.range.start_jump(0, jump.velocity, jump.burn, jump.energy);
-                    self.approach = None;
+                    let started = c
+                        .range
+                        .start_jump(slot, jump.velocity, jump.burn, jump.energy);
+                    runner.approach = None;
                     c.range.runner_goal(
-                        0,
-                        started.then_some((nexus, g.world.ai_clients[&BOT].tolerance)),
+                        slot,
+                        started.then_some((nexus, g.world.ai_clients[&client].tolerance)),
                     );
-                    return Ok(());
+                    return;
                 }
-                self.next_plan = g.world.now + crate::script::ctf::POLL_MS as f32;
-                self.approach = flight::approach(world, profile, actor.center, nexus);
+                runner.next_plan = g.world.now + crate::script::ctf::POLL_MS as f32;
+                runner.approach = flight::approach(world, profile, actor.center, nexus);
             }
-            if let Some(p) = self.approach {
+            if let Some(p) = runner.approach {
                 destination = Some(p);
             }
         }
-        let goal = self.steering.steer(&g.world, c, actor, world, destination);
-        c.range.runner_goal(0, goal);
-        Ok(())
+        let goal = runner
+            .steering
+            .steer(&g.world, client, c, actor, world, destination);
+        c.range.runner_goal(slot, goal);
     }
     pub(crate) fn death_pose(&self, c: &Combat, frame: &mut crate::TargetFrame) {
         let w = &self.game.world;
@@ -807,8 +904,12 @@ impl Live {
                         .as_ref()
                         .and_then(|rigs| self.mount.pose(&rigs[c.player_profile], view))
                         .unwrap_or(hidden),
-                    1 if w.avatars[&BOT_BODY].flag_slot.is_some() => {
-                        c.range.flag_pose(0, &self.mount).unwrap_or(hidden)
+                    n if n > 0 && n <= self.bots.len() => {
+                        let agent = &w.ai_clients[&self.bots[n - 1]];
+                        w.avatars[&agent.body]
+                            .flag_slot
+                            .and_then(|_| c.range.flag_pose(agent.slot, &self.mount))
+                            .unwrap_or(hidden)
                     }
                     _ => hidden,
                 }
@@ -1156,6 +1257,9 @@ fn hunters_peer_fire() -> Result<(), String> {
     for slot in 0..2 {
         assert_eq!(combat.range.equipment(slot).0, Weapon::Chain);
     }
+    // A dead local player waiting to respawn must not suspend peer combat.
+    let health = combat.status.health;
+    combat.status.health = 0.;
     for _ in 0..400 {
         combat.tick(
             crate::movement::DT,
@@ -1174,6 +1278,7 @@ fn hunters_peer_fire() -> Result<(), String> {
             "runner {slot} was not hit"
         );
     }
+    combat.status.health = health;
     combat.range.aim_targets[1] = AimTarget::Hold;
     for _ in 0..600 {
         combat.tick(
@@ -1254,11 +1359,13 @@ fn hunters_mission_pickups() -> Result<(), String> {
     let g = &mut mode.game;
     g.world.positions.insert(PLAYER, p);
     g.world.positions.insert(BOT_BODY, actor.center);
-    mode.pickups.step(g, &mut c, actor, &world, true)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, true)?;
     assert!(!g.world.pickups.hidden[patch]);
     c.status.health *= 0.5;
     let damaged = c.status.health;
-    mode.pickups.step(g, &mut c, actor, &world, true)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, true)?;
     assert!(g.world.pickups.hidden[patch]);
     assert_eq!(g.world.pickups.sound, Some(PLAYER));
     let time = g
@@ -1311,16 +1418,19 @@ fn hunters_mission_pickups() -> Result<(), String> {
     g.world.positions.insert(BOT_BODY, p);
     c.range.bullet(&c.settings.damage, 0);
     let before = c.range.damage_fraction(0);
-    mode.pickups.step(g, &mut c, actor, &world, true)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, true)?;
     assert_eq!(g.world.pickups.sound, Some(BOT_BODY));
     assert!(c.range.damage_fraction(0) < before);
     g.world.positions.insert(BOT_BODY, p + V(200., 0., 0.));
     let ammo = g.world.positions[&(pickups::FIRST + disc as u32)];
     g.world.positions.insert(PLAYER, ammo);
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(!g.world.pickups.hidden[disc]);
     c.ammo[Weapon::Disc as usize] = 12;
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(g.world.pickups.hidden[disc]);
     assert_eq!(c.status.ammo, 15);
     assert!(g.world.pickups.pickup.take().is_some());
@@ -1328,61 +1438,72 @@ fn hunters_mission_pickups() -> Result<(), String> {
         .positions
         .insert(PLAYER, g.world.positions[&(pickups::FIRST + kit as u32)]);
     c.stock.items.insert("repairkit".into(), 0);
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert_eq!(c.stock.items["repairkit"], 1);
     assert!(g.world.pickups.hidden[kit]);
     g.advance(time)?;
     g.world.positions.insert(BOT_BODY, ammo);
     c.range.change_weapon(0, (Weapon::Disc, 1));
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert_eq!(g.number(BOT_BODY, "inv[discammo]")?, 6.);
     assert_eq!(c.range.equipment(0).1, Some(6));
     g.advance(time)?;
     g.world.positions.insert(PLAYER, ammo);
     c.worn_pack = Some(crate::settings::Pack::Ammo);
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert_eq!(c.status.ammo, 20);
     c.worn_pack = None;
     g.world
         .positions
         .insert(PLAYER, g.world.positions[&(pickups::FIRST + mine as u32)]);
     c.stock.items.insert("mine".into(), 0);
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(c.stock.items["mine"] > 0);
     g.world.positions.insert(
         PLAYER,
         g.world.positions[&(pickups::FIRST + grenade as u32)],
     );
     c.stock.items.insert("grenade".into(), 1);
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(!g.world.pickups.hidden[grenade]);
     for (name, count) in &mut c.stock.items {
         if name.ends_with("grenade") {
             *count = 0;
         }
     }
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(c.stock.items["concussiongrenade"] > 0);
     let pack_pos = g.world.positions[&(pickups::FIRST + pack as u32)];
     g.world.positions.insert(PLAYER, pack_pos);
     c.worn_pack = Some(crate::settings::Pack::Energy);
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(!g.world.pickups.hidden[pack]);
     c.worn_pack = None;
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(g.world.pickups.hidden[pack]);
     assert_ne!(g.world.pickups.mask()[pack / 32] & (1 << (pack % 32)), 0);
     assert_eq!(c.worn_pack, Some(crate::settings::Pack::Repair));
     let gun_pos = g.world.positions[&(pickups::FIRST + plasma as u32)];
     g.world.positions.insert(PLAYER, gun_pos);
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(!g.world.pickups.hidden[plasma]);
     c.weapons.retain(|w| *w != Weapon::Chain);
-    g.world.pickups.mounted[0] = true;
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    g.world.avatars.get_mut(&PLAYER).unwrap().mounted = true;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(!g.world.pickups.hidden[plasma]);
-    g.world.pickups.mounted[0] = false;
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    g.world.avatars.get_mut(&PLAYER).unwrap().mounted = false;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(g.world.pickups.hidden[plasma]);
     assert!(c.carries(Weapon::Plasma));
     g.advance(time)?;
@@ -1392,7 +1513,8 @@ fn hunters_mission_pickups() -> Result<(), String> {
     for (name, _) in crate::settings::purchase::PACKS {
         g.fields.put(BOT_BODY, &format!("inv[{name}]"), Num(0.));
     }
-    mode.pickups.step(g, &mut c, actor, &world, false)?;
+    mode.pickups
+        .step(g, &mut c, &[(BOT_BODY, actor)], &world, false)?;
     assert!(g.world.pickups.hidden[pack]);
     assert_eq!(g.number(BOT_BODY, "inv[repairpack]")?, 1.);
     c.ammo[Weapon::Plasma as usize] = 1;

@@ -13,12 +13,9 @@ pub(super) struct Items {
     pub data: Vec<u32>,
     pub pickup: Option<V>,
     pub checking_pack: bool,
-    pub mounted: [bool; 2],
     pub bonus: std::collections::BTreeMap<String, Val>,
     pub hidden: Vec<bool>,
-    pub blocked: Vec<V>,
-    pub damage: [f32; 2],
-    pub pending: [f32; 2],
+    pub blocked: Vec<(V, V)>,
     pub sound: Option<u32>,
 }
 impl Items {
@@ -186,15 +183,19 @@ impl Pickups {
         &self,
         g: &mut Match,
         c: &mut Combat,
-        actor: crate::targets::Actor,
+        actors: &[(u32, crate::targets::Actor)],
         world: &crate::collision::World,
         think: bool,
     ) -> Result<(), String> {
-        let profile = c.settings.damage.profiles[actor.armour];
-        g.world.pickups.damage = [
-            (c.settings.tuning.armour.health - c.status.health).max(0.),
-            c.range.damage_fraction(0) * profile.health,
-        ];
+        let Some(&(_, first)) = actors.first() else {
+            return Err("missing pickup actor".into());
+        };
+        g.world.avatars.get_mut(&PLAYER).unwrap().damage_level =
+            (c.settings.tuning.armour.health - c.status.health).max(0.);
+        for (slot, &(body, actor)) in actors.iter().enumerate() {
+            g.world.avatars.get_mut(&body).unwrap().damage_level =
+                c.range.damage_fraction(slot) * c.settings.damage.profiles[actor.armour].health;
+        }
         if think {
             g.world.pickups.blocked.clear();
         }
@@ -204,24 +205,26 @@ impl Pickups {
             }
             let id = FIRST + i as u32;
             let point = g.world.positions[&id];
-            for body in [PLAYER, BOT_BODY] {
+            let contacts =
+                std::iter::once((0, (PLAYER, first))).chain(actors.iter().copied().enumerate());
+            for (slot, (body, actor)) in contacts {
                 let from = g.world.positions[&body];
                 let delta = point - from;
                 if think
-                    && body == BOT_BODY
+                    && body != PLAYER
                     && world.obstructed(
                         from,
                         delta,
                         crate::collision::TERRAIN | crate::collision::INTERIOR,
                     )
                 {
-                    g.world.pickups.blocked.push(point);
+                    g.world.pickups.blocked.push((from, point));
                 }
                 let human = body == PLAYER;
                 if (if human {
                     g.world.dead || c.status.health <= 0.
                 } else {
-                    g.world.avatars[&BOT_BODY].dead
+                    g.world.avatars[&body].dead
                 }) || delta.length() > entry.radius
                     || world.cast(from, delta).is_some()
                 {
@@ -232,7 +235,7 @@ impl Pickups {
                     ActionKind::Ammo(w) => ("Ammo::onCollision", Some(w)),
                     ActionKind::Hand => ("HandInventory::onCollision", None),
                     ActionKind::Gear(gear) => {
-                        gear.contact(g, c, body, id, actor)?;
+                        gear.contact(g, c, body, id, slot, actor)?;
                         if g.world.pickups.hidden[i] {
                             break;
                         }
@@ -241,7 +244,7 @@ impl Pickups {
                 };
                 let data = g.world.pickups.data[i];
                 let key = format!("inv[{}]", entry.name);
-                let (gun, initial) = c.range.equipment(0);
+                let (gun, initial) = c.range.equipment(slot);
                 // HandInventory checks the whole grenade family, including ammunition spent since spawn.
                 if human && matches!(entry.action, ActionKind::Hand) {
                     for (item, count) in &c.stock.items {
@@ -251,7 +254,7 @@ impl Pickups {
                 }
                 let current = match weapon {
                     Some(w) if human => Some(c.ammo[w as usize]),
-                    Some(w) if w == gun => c.runner_ammo(0).or(initial),
+                    Some(w) if w == gun => c.runner_ammo(slot).or(initial),
                     _ => None,
                 };
                 if let Some(n) = current {
@@ -281,7 +284,7 @@ impl Pickups {
                                 }
                                 c.sync_hud_ammo();
                             }
-                            Some(w) if gun == w => c.set_runner_ammo(0, n),
+                            Some(w) if gun == w => c.set_runner_ammo(slot, n),
                             None if human => {
                                 let mut stock = c.stock.clone();
                                 stock.items.insert(entry.name.clone(), n);
@@ -294,17 +297,24 @@ impl Pickups {
                 }
             }
         }
-        let p = &mut g.world.pickups;
-        c.queue_patch(std::mem::take(&mut p.pending[0]));
-        if g.world.avatars[&BOT_BODY].dead {
-            p.pending[1] = 0.;
-        }
-        if p.pending[1] > 0. {
-            let rate = profile.movement.ok_or("missing bot armour")?.repair_rate;
-            let step =
-                p.pending[1].min(rate * crate::movement::DT / crate::movement::ENERGY_INTERVAL);
-            c.range.repair(&c.settings.damage, 0, step);
-            p.pending[1] = (p.pending[1] - step).min((p.damage[1] - step).max(0.));
+        c.queue_patch(std::mem::take(
+            &mut g.world.avatars.get_mut(&PLAYER).unwrap().pending_repair,
+        ));
+        for (slot, &(body, actor)) in actors.iter().enumerate() {
+            let avatar = g.world.avatars.get_mut(&body).unwrap();
+            if avatar.dead {
+                avatar.pending_repair = 0.;
+            }
+            if avatar.pending_repair > 0. {
+                let profile = c.settings.damage.profiles[actor.armour];
+                let rate = profile.movement.ok_or("missing bot armour")?.repair_rate;
+                let step = avatar
+                    .pending_repair
+                    .min(rate * crate::movement::DT / crate::movement::ENERGY_INTERVAL);
+                c.range.repair(&c.settings.damage, slot, step);
+                avatar.pending_repair =
+                    (avatar.pending_repair - step).min((avatar.damage_level - step).max(0.));
+            }
         }
         Ok(())
     }

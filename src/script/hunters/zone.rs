@@ -1,10 +1,9 @@
-//! Mission-authored gameTrigger volume and transitions for the two actors.
+//! Mission-authored gameTrigger volume and transitions for each actor.
 use super::*;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Zone {
     center: V,
     half: V,
-    inside: [bool; 2],
 }
 impl Zone {
     pub fn read(tokens: &[&str]) -> Result<Self, String> {
@@ -49,11 +48,7 @@ impl Zone {
         if half.0.min(half.1).min(half.2) <= 0. {
             return Err("empty Hunters trigger".into());
         }
-        Ok(Self {
-            center,
-            half,
-            inside: [false; 2],
-        })
+        Ok(Self { center, half })
     }
 }
 impl Match {
@@ -62,7 +57,12 @@ impl Match {
         let V(x, y, z) = self.world.positions[&body] - zone.center;
         let h = zone.half + half;
         let contact = alive && x.abs() <= h.0 && y.abs() <= h.1 && z.abs() <= h.2;
-        let inside = &mut zone.inside[usize::from(body == BOT_BODY)];
+        let inside = &mut self
+            .world
+            .avatars
+            .get_mut(&body)
+            .ok_or("unknown trigger body")?
+            .in_zone;
         if contact != *inside {
             *inside = contact;
             self.run(

@@ -2372,9 +2372,8 @@ impl Simulation {
             if let Some(config) = self.combat.settings.station.as_ref() {
                 mode.refresh_pads(&self.stations, config);
             }
-            if let Err(error) = self
-                .stations
-                .service_bot(&mut mode.visit, &mut self.combat, DT)
+            if let Err(error) = mode
+                .service_bots(&self.stations, &mut self.combat, DT)
                 .and_then(|_| {
                     mode.step(
                         &mut self.combat,
@@ -3227,6 +3226,53 @@ mod tests {
     }
     #[test]
     #[ignore = "local installer"]
+    fn hunters_multiple_runners() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        for (name, count) in [
+            ("dusttodust", 3),
+            ("escalade", 4),
+            ("rimehold", crate::script::hunters::MAX_BOTS),
+        ] {
+            let host = crate::script::hunters::HostOptions {
+                bots: Some(count),
+                ..Default::default()
+            };
+            let (terrain, sky, mode) = inv.hunters_with_options(name, host).unwrap();
+            let mut mesh = inv.interiors(&terrain.instances).unwrap();
+            inv.append_shapes(&mut mesh, &terrain.fixtures).unwrap();
+            let mut sim = Simulation::new(&terrain, &mesh, settings.clone());
+            sim.append_vehicle_scene(&inv, &mut mesh, &terrain).unwrap();
+            sim.set_mission_water(&sky);
+            sim.start_hunters(mode).unwrap();
+            let actors: Vec<_> = sim.combat.range.roster().collect();
+            assert_eq!(actors.len(), count);
+            let mut moved = vec![false; count];
+            for (id, a) in actors.iter().enumerate() {
+                assert_ne!(a.team, sim.combat.range.team(None));
+                assert!(actors[..id].iter().all(|b| b.team != a.team));
+            }
+            for tick in 0..1200 {
+                sim.advance(0.032, Default::default());
+                assert!(!sim.combat.callback_error, "{name} tick {tick}");
+                assert_eq!(sim.combat.range.roster().len(), count);
+                for (slot, actor) in sim.combat.range.roster().enumerate() {
+                    moved[slot] |= (actor.center - actors[slot].center).length() > 2.;
+                }
+            }
+            assert!(moved.iter().all(|v| *v), "{name} movement {moved:?}");
+            for _ in 0..100 {
+                sim.combat.range.bullet(&sim.combat.settings.damage, 1);
+            }
+            for _ in 0..75 {
+                sim.advance(0.032, Default::default());
+            }
+            assert!(!sim.combat.callback_error, "{name} respawn");
+            assert!(sim.combat.range.roster().nth(1).unwrap().death.is_none());
+        }
+    }
+    #[test]
+    #[ignore = "local installer"]
     fn hunters_station_routes() {
         let (inv, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
@@ -3300,7 +3346,7 @@ mod tests {
         let bot_mount = |s: &Simulation| {
             let mut poses = [[0.; 8]; 120];
             let count = s.deployment_pose(&mut poses);
-            poses[count - 1]
+            poses[count - crate::script::hunters::MAX_BOTS]
         };
         let initial_clock = sim.clock_panel().unwrap().1.to_vec();
         let counters = |s: &Simulation| s.hunters.as_ref().unwrap().counters();

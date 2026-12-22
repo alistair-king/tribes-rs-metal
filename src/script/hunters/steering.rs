@@ -12,6 +12,8 @@ pub(super) struct Steering {
     crossing: Option<(V, V, V)>,
     anchor: V,
     since: f32,
+    next_probe: f32,
+    side: f32,
 }
 impl Steering {
     fn stalled(&mut self, now: f32, feet: V, (point, tolerance): (V, f32)) -> bool {
@@ -40,6 +42,7 @@ impl Steering {
     pub(super) fn steer(
         &mut self,
         state: &World,
+        client: u32,
         c: &mut Combat,
         actor: Actor,
         world: &crate::collision::World,
@@ -48,7 +51,7 @@ impl Steering {
         if let (Some(p), Some(graph)) = (destination, &state.graph) {
             let goal = match self.crossing {
                 Some((target, start, end)) if target == p && end.2 < start.2 => (start, 0.2),
-                _ => (p, state.ai_clients[&BOT].tolerance),
+                _ => (p, state.ai_clients[&client].tolerance),
             };
             let up = crate::collision::UP * actor.half.2;
             let feet = actor.center - up;
@@ -64,7 +67,12 @@ impl Steering {
                         next = (start, 0.2);
                     }
                 } else if let Some(jump) = flight::landing(world, profile, actor.center, end + up) {
-                    if c.range.start_jump(0, jump.velocity, jump.burn, jump.energy) {
+                    if c.range.start_jump(
+                        state.ai_clients[&client].slot,
+                        jump.velocity,
+                        jump.burn,
+                        jump.energy,
+                    ) {
                         *self = Default::default();
                         next = (end, 0.2);
                     } else {
@@ -74,7 +82,9 @@ impl Steering {
                     self.crossing = None;
                 }
             }
-            if c.range.at_rest(0) && self.stalled(state.now, feet, next) {
+            if c.range.at_rest(state.ai_clients[&client].slot)
+                && self.stalled(state.now, feet, next)
+            {
                 // A long link can have several lips. Try a shorter landing
                 // along it when a single flight cannot reach the next node.
                 let delta = next.0 - feet;
@@ -97,7 +107,12 @@ impl Steering {
                         actor.center + delta * fraction,
                     )
                 }) {
-                    if c.range.start_jump(0, jump.velocity, jump.burn, jump.energy) {
+                    if c.range.start_jump(
+                        state.ai_clients[&client].slot,
+                        jump.velocity,
+                        jump.burn,
+                        jump.energy,
+                    ) {
                         return Some(next);
                     }
                     return None;
@@ -126,7 +141,12 @@ impl Steering {
                             break;
                         }
                         if let Some(jump) = flight::plan(world, profile, actor.center, point + up) {
-                            if c.range.start_jump(0, jump.velocity, jump.burn, jump.energy) {
+                            if c.range.start_jump(
+                                state.ai_clients[&client].slot,
+                                jump.velocity,
+                                jump.burn,
+                                jump.energy,
+                            ) {
                                 self.via = Some(point);
                                 break;
                             }
@@ -135,9 +155,56 @@ impl Steering {
                 }
             }
             Some(self.via.map_or(next, |point| (point, 0.2)))
+        } else if let Some(point) = destination {
+            let agent = &state.ai_clients[&client];
+            let up = crate::collision::UP;
+            let feet = actor.center - up * actor.half.2;
+            let delta = point - feet;
+            let distance = delta.0.hypot(delta.1);
+            let rest = c.range.at_rest(agent.slot);
+            let blocked = rest && self.stalled(state.now, feet, (point, agent.tolerance));
+            // Without authored navigation, follow terrain instead of aiming
+            // at the final elevation from across a valley.
+            if rest
+                && state.now >= self.next_probe
+                && (blocked || (distance < 50. && delta.2 > 4. && self.via.is_none()))
+            {
+                self.next_probe = state.now + 1500.;
+                let profile = &c.settings.damage.profiles[actor.armour];
+                if let Some(jump) = flight::plan(world, profile, actor.center, point) {
+                    self.via = None;
+                    return c
+                        .range
+                        .start_jump(agent.slot, jump.velocity, jump.burn, jump.energy)
+                        .then_some((point, agent.tolerance));
+                }
+                if delta.2 > 4. && distance < 50. {
+                    self.via = flight::approach(world, profile, actor.center, point)
+                        .filter(|p| (*p - feet).length() > 1.);
+                }
+                if blocked && distance > 0.01 {
+                    self.side = if self.side == 0. { 1. } else { -self.side };
+                    if let Some(jump) =
+                        flight::depart(world, profile, actor.center, point, self.side)
+                    {
+                        self.via = None;
+                        return c
+                            .range
+                            .start_jump(agent.slot, jump.velocity, jump.burn, jump.energy)
+                            .then_some((point, agent.tolerance));
+                    }
+                }
+            }
+            if let Some(p) = self.via {
+                return Some((p, 0.3));
+            }
+            if distance > 8. && delta.2 > 6. {
+                return Some((V(point.0, point.1, feet.2), agent.tolerance));
+            }
+            Some((point, agent.tolerance))
         } else {
             *self = Default::default();
-            destination.map(|p| (p, state.ai_clients[&BOT].tolerance))
+            None
         }
     }
 }

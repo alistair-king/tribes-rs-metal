@@ -30,6 +30,7 @@ impl Gear {
         c: &mut Combat,
         body: u32,
         id: u32,
+        slot: usize,
         actor: crate::targets::Actor,
     ) -> Result<(), String> {
         let human = body == PLAYER;
@@ -61,7 +62,7 @@ impl Gear {
                     },
                 ),
             fixed: true,
-            mounted: g.world.pickups.mounted[usize::from(!human)],
+            mounted: g.world.avatars[&body].mounted,
             ..Default::default()
         };
         let (sound, messages) = match self {
@@ -87,7 +88,7 @@ impl Gear {
                 contact.occupied = if human {
                     !c.unarmed
                 } else {
-                    !g.world.avatars[&BOT_BODY].selected.is_empty()
+                    !g.world.avatars[&body].selected.is_empty()
                 };
                 let Some(result) = rules.pickup(w, &carried, contact)? else {
                     return Ok(());
@@ -112,7 +113,7 @@ impl Gear {
                     }
                     c.exchange_weapon_hud(None);
                 } else if result.equip {
-                    g.world.avatars.get_mut(&BOT_BODY).unwrap().selected = w.item().into();
+                    g.world.avatars.get_mut(&body).unwrap().selected = w.item().into();
                 }
                 (result.sound, result.messages)
             }
@@ -157,11 +158,11 @@ impl Gear {
                     c.sync_hud_ammo();
                     c.mount_energy_pack();
                 } else {
-                    let (gun, initial) = c.range.equipment(0);
+                    let (gun, initial) = c.range.equipment(slot);
                     c.range.equip_runner(
-                        0,
+                        slot,
                         actor.armour,
-                        Some((gun, c.runner_ammo(0).or(initial).unwrap_or_default())),
+                        Some((gun, c.runner_ammo(slot).or(initial).unwrap_or_default())),
                         Some(pack),
                         &c.settings,
                     )?;

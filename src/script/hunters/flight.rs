@@ -113,8 +113,7 @@ pub(super) fn approach(world: &World, profile: &Profile, center: V, goal: V) -> 
     let max_burn = (a.capacity - a.min_jet) * ENERGY_INTERVAL / a.drain;
     let peak = (a.jump + a.jet * max_burn).powi(2) / (2. * profile.gravity)
         - 0.5 * a.jet * max_burn.powi(2);
-    let mut best = None;
-    let mut cost = f32::INFINITY;
+    let mut candidates = Vec::new();
     for ring in 1..=16 {
         let r = ring as f32 * a.forward * 0.25;
         for step in 0..32 {
@@ -128,9 +127,66 @@ pub(super) fn approach(world: &World, profile: &Profile, center: V, goal: V) -> 
                 continue;
             }
             let distance = (candidate - center).length() + r;
-            if distance < cost && plan(world, profile, candidate, goal).is_some() {
-                best = Some(point);
+            candidates.push((distance, point));
+        }
+    }
+    // Each arc may test many times of flight against the interior. Try the
+    // cheapest launch points first and defer wider detours to steering.
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    candidates.into_iter().take(12).find_map(|(_, point)| {
+        let candidate = point + UP * (profile.size.2 * 0.5);
+        plan(world, profile, candidate, goal).map(|_| point)
+    })
+}
+
+// A steep face may support the capsule without permitting a ground jump.
+// Preview a powered departure using the runner's normal collision and energy
+// integration. A short lateral escape can open a route around a tower lip.
+pub(super) fn depart(
+    world: &World,
+    profile: &Profile,
+    center: V,
+    goal: V,
+    side: f32,
+) -> Option<Flight> {
+    let a = profile.movement?;
+    let delta = goal - center;
+    let forward = V(delta.0, delta.1, 0.);
+    if forward.length() < 0.01 {
+        return None;
+    }
+    let forward = forward * (1. / forward.length());
+    let right = V(forward.1, -forward.0, 0.) * side;
+    let feet = center - UP * (profile.size.2 * 0.5);
+    let maximum = (a.capacity - a.min_jet) * ENERGY_INTERVAL / a.drain;
+    let mut best = None;
+    let mut cost = f32::INFINITY;
+    for direction in [
+        forward,
+        forward + right,
+        forward - right,
+        right,
+        right * (-1.),
+        forward * (-1.),
+    ] {
+        let velocity = direction.limited(1.) * a.forward;
+        let burn = maximum * if delta.2 > 6. { 0.88 } else { 0.44 };
+        let energy = burn * a.drain / ENERGY_INTERVAL + a.min_jet;
+        let time = 2. * a.jet * burn / profile.gravity + 2.;
+        if let Some(end) =
+            crate::targets::Range::landing(world, *profile, feet, velocity, burn, energy, time)
+        {
+            let distance = (goal - end).length();
+            if (end - center).length() > 3. && distance < cost {
                 cost = distance;
+                best = Some(Flight {
+                    velocity,
+                    burn,
+                    energy,
+                });
+                if distance + 8. < delta.length() {
+                    break;
+                }
             }
         }
     }
