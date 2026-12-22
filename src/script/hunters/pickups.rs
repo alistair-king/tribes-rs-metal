@@ -221,7 +221,7 @@ impl Pickups {
                 if (if human {
                     g.world.dead || c.status.health <= 0.
                 } else {
-                    g.world.bot_dead
+                    g.world.avatars[&BOT_BODY].dead
                 }) || delta.length() > entry.radius
                     || world.cast(from, delta).is_some()
                 {
@@ -296,7 +296,7 @@ impl Pickups {
         }
         let p = &mut g.world.pickups;
         c.queue_patch(std::mem::take(&mut p.pending[0]));
-        if g.world.bot_dead {
+        if g.world.avatars[&BOT_BODY].dead {
             p.pending[1] = 0.;
         }
         if p.pending[1] > 0. {

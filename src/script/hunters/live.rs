@@ -85,7 +85,7 @@ impl Live {
         let profile = c.settings.damage.profiles[0];
         c.range
             .join_bot(profile, feet, 0., self.game.world.bot_team);
-        self.equip_bot(c).unwrap();
+        self.equip_bot(BOT, c).unwrap();
         self.game.fields.put(BOT, "flagCount", Num(5.));
         self.next_think = 0.;
         self.game.advance(6000).unwrap();
@@ -240,13 +240,14 @@ impl Live {
     pub(crate) fn local_spawn(&mut self) -> Result<(V, f32), String> {
         self.spawn(CLIENT)
     }
-    fn equip_bot(&mut self, c: &mut Combat) -> Result<(), String> {
-        let weapon = Weapon::from_item(&self.game.world.avatars[&BOT_BODY].selected)
+    fn equip_bot(&mut self, client: u32, c: &mut Combat) -> Result<(), String> {
+        let Agent { slot, body, .. } = self.game.world.ai_clients[&client];
+        let weapon = Weapon::from_item(&self.game.world.avatars[&body].selected)
             .ok_or("unrecognized bot weapon")?;
         let count = |item: &str| {
             self.game
                 .fields
-                .get(BOT_BODY, &format!("inv[{item}]"))
+                .get(body, &format!("inv[{item}]"))
                 .and_then(|v| v.number().ok())
                 .unwrap_or_default() as u32
         };
@@ -255,29 +256,75 @@ impl Live {
             .into_iter()
             .find_map(|(name, kind)| (count(name) > 0).then_some(kind));
         c.range
-            .equip_runner(0, 0, Some((weapon, rounds)), pack, &c.settings)?;
-        c.resupply_runner(0, true);
+            .equip_runner(slot, 0, Some((weapon, rounds)), pack, &c.settings)?;
+        c.resupply_runner(slot, true);
         c.range.start_match();
         c.range.armed = true;
-        c.range.aim_targets[0] = crate::targets::AimTarget::Hold;
-        self.game.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = Some(f32::MAX);
+        c.range.aim_targets[slot] = crate::targets::AimTarget::Hold;
+        self.game
+            .world
+            .ai_clients
+            .get_mut(&client)
+            .unwrap()
+            .hidden_ms = Some(f32::MAX);
         Ok(())
     }
-    fn choose_weapon(&mut self, c: &mut Combat) -> Result<(), String> {
+    fn aim(world: &World, client: u32, c: &mut Combat) {
+        use crate::targets::AimTarget;
+        let agent = &world.ai_clients[&client];
+        c.range.aim_targets[agent.slot] = if let Some(serial) = agent
+            .mine_target
+            .filter(|id| world.positions.contains_key(&(MINE_BASE + id)))
+        {
+            AimTarget::Mine(serial)
+        } else {
+            match agent.enemy {
+                Some(CLIENT) if !world.dead => AimTarget::Local,
+                Some(id) if id != client => world
+                    .ai_clients
+                    .get(&id)
+                    .filter(|other| {
+                        c.range
+                            .roster()
+                            .nth(other.slot)
+                            .is_some_and(|actor| actor.death.is_none())
+                    })
+                    .map_or(AimTarget::Hold, |other| AimTarget::Peer(other.slot)),
+                _ => AimTarget::Hold,
+            }
+        };
+    }
+    fn choose_weapon(&mut self, client: u32, c: &mut Combat) -> Result<(), String> {
         use crate::targets::AimTarget;
         let g = &mut self.game;
-        let (target, method) = match c.range.aim_targets[0] {
-            AimTarget::Mine(serial) => (MINE_BASE + serial, "AIChooseObjectWeapon"),
-            AimTarget::Local => (CLIENT, "AIChooseEngageWeapon"),
+        let Agent { slot, body, .. } = g.world.ai_clients[&client];
+        let (target, target_body, method) = match c.range.aim_targets[slot] {
+            AimTarget::Mine(serial) => (
+                MINE_BASE + serial,
+                MINE_BASE + serial,
+                "AIChooseObjectWeapon",
+            ),
+            AimTarget::Local => (CLIENT, PLAYER, "AIChooseEngageWeapon"),
+            AimTarget::Peer(index) => {
+                let (&other, peer) = g
+                    .world
+                    .ai_clients
+                    .iter()
+                    .find(|(_, a)| a.slot == index)
+                    .ok_or("unknown Hunters opponent")?;
+                g.world.avatars.get_mut(&peer.body).unwrap().energy =
+                    c.range.energy_fraction(index);
+                (other, peer.body, "AIChooseEngageWeapon")
+            }
             _ => return Ok(()),
         };
-        let from = g.world.positions[&BOT_BODY];
-        let to = g.world.positions[&if target == CLIENT { PLAYER } else { target }];
-        let mut args = vec![Object(BOT), Object(target), Num((to - from).length())];
-        if target != CLIENT {
+        let from = g.world.positions[&body];
+        let to = g.world.positions[&target_body];
+        let mut args = vec![Object(client), Object(target), Num((to - from).length())];
+        if target >= MINE_BASE {
             args.push(Text("Destroy".into()));
         }
-        args.push(Text((!c.range.jetting(0)).to_string()));
+        args.push(Text((!c.range.jetting(slot)).to_string()));
         args.push(Text(
             if c.water.submerged(from) {
                 "water"
@@ -288,22 +335,22 @@ impl Live {
         ));
         g.world.avatars.get_mut(&PLAYER).unwrap().energy =
             c.energy / c.settings.tuning.armour.capacity;
-        g.world.avatars.get_mut(&BOT_BODY).unwrap().energy = c.range.energy_fraction(0);
+        g.world.avatars.get_mut(&body).unwrap().energy = c.range.energy_fraction(slot);
         g.run(method, &args)?;
-        let armed = !g.world.ai_clients[&BOT]
+        let armed = !g.world.ai_clients[&client]
             .projectile
             .eq_ignore_ascii_case("NoAmmo");
-        c.range.disarmed[0] = !armed;
-        let gun = Weapon::from_item(&g.world.avatars[&BOT_BODY].selected)
-            .ok_or("unknown selected weapon")?;
-        if armed && gun != c.range.equipment(0).0 {
+        c.range.disarmed[slot] = !armed;
+        let gun =
+            Weapon::from_item(&g.world.avatars[&body].selected).ok_or("unknown selected weapon")?;
+        if armed && gun != c.range.equipment(slot).0 {
             let count = if let Some(ammo) = &self.ammo[gun as usize] {
-                g.number(BOT_BODY, &format!("inv[{ammo}]"))? as u32
+                g.number(body, &format!("inv[{ammo}]"))? as u32
             } else {
                 0
             };
-            c.range.change_weapon(0, (gun, count));
-            c.resupply_runner(0, true);
+            c.range.change_weapon(slot, (gun, count));
+            c.resupply_runner(slot, true);
         }
         Ok(())
     }
@@ -325,8 +372,8 @@ impl Live {
                 continue;
             };
             if normal.2 >= 0.75 && world.cast(base + UP * 0.02, UP * profile.size.2).is_none() {
-                c.range.join_bot(profile, base, yaw, team);
-                return self.equip_bot(c);
+                c.range.spawn_bot(0, profile, base, yaw, team)?;
+                return self.equip_bot(BOT, c);
             }
         }
         Err("no clear Hunters bot spawn".into())
@@ -469,6 +516,43 @@ impl Live {
         self.game.revive(CLIENT, PLAYER)?;
         Ok(spawn)
     }
+    fn combat_events(g: &mut Match, c: &mut Combat) -> Result<(), String> {
+        let client_for = |world: &World, owner: Option<usize>| -> Result<u32, String> {
+            let Some(index) = owner else {
+                return Ok(CLIENT);
+            };
+            world
+                .ai_clients
+                .iter()
+                .find_map(|(&id, agent)| (agent.slot == index).then_some(id))
+                .ok_or_else(|| format!("unregistered Hunters actor {index}"))
+        };
+        if !g.world.dead {
+            if let Some((kind, owner)) = c.death_score() {
+                g.kill(CLIENT, client_for(&g.world, owner)?, kind, String::new())?;
+            }
+        }
+        let count = c.range.roster().len();
+        for slot in 0..count {
+            let client = client_for(&g.world, Some(slot))?;
+            let body = g.world.ai_clients[&client].body;
+            if let Some(kind) = c.range.take_local_hit(slot) {
+                g.bot_hit(client, kind)?;
+            }
+            if g.world.avatars[&body].dead {
+                continue;
+            }
+            if let Some((kind, owner)) = c.range.roster().nth(slot).unwrap().death {
+                g.kill(
+                    client,
+                    client_for(&g.world, owner)?,
+                    kind,
+                    c.range.death_location(&c.settings.damage, slot),
+                )?;
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn step(
         &mut self,
         c: &mut Combat,
@@ -516,37 +600,15 @@ impl Live {
             g.world.positions.insert(id, p);
             g.fields.put(id, "position", Vector(p));
         }
-        if !g.world.dead {
-            if let Some((kind, owner)) = c.death_score() {
-                g.kill(
-                    CLIENT,
-                    if owner == Some(0) { BOT } else { CLIENT },
-                    kind,
-                    String::new(),
-                )?;
-            }
-        }
-        if let Some(kind) = c.range.take_local_hit(0) {
-            g.bot_hit(kind)?;
-        }
-        if let Some((kind, owner)) = actor.death {
-            if !g.world.bot_dead {
-                g.kill(
-                    BOT,
-                    if owner.is_none() { CLIENT } else { BOT },
-                    kind,
-                    c.range.death_location(&c.settings.damage, 0),
-                )?;
-            }
-        }
+        Self::combat_events(g, c)?;
         if !g.world.dead {
             g.boundary(PLAYER, CLIENT)?;
         }
-        if !g.world.bot_dead {
+        if !g.world.avatars[&BOT_BODY].dead {
             g.boundary(BOT_BODY, BOT)?;
         }
         g.check_zone(PLAYER, c.player_size() * 0.5, !g.world.dead)?;
-        g.check_zone(BOT_BODY, actor.half, !g.world.bot_dead)?;
+        g.check_zone(BOT_BODY, actor.half, !g.world.avatars[&BOT_BODY].dead)?;
         g.world.pickups.mounted = [mounted, self.visit.occupied()];
         let thinking = actor.death.is_none() && g.world.now >= self.next_think;
         if thinking {
@@ -562,7 +624,7 @@ impl Live {
         self.pickups.step(g, c, actor, world, scan)?;
         let contacts = [
             (PLAYER, !g.world.dead, c.player_size() * 0.5),
-            (BOT_BODY, !g.world.bot_dead, actor.half),
+            (BOT_BODY, !g.world.avatars[&BOT_BODY].dead, actor.half),
         ];
         self.flags
             .step(g, world, c.settings.tuning.gravity, &contacts)?;
@@ -618,24 +680,13 @@ impl Live {
             }
             g.sync_mines(c.deployed_mines());
             g.arbitrate(BOT, false)?;
-            let engage = g.world.ai_clients[&BOT].enemy == Some(CLIENT) && !g.world.dead;
-
-            c.range.aim_targets[0] = if let Some(serial) = g.world.ai_clients[&BOT]
-                .mine_target
-                .filter(|id| g.world.positions.contains_key(&(MINE_BASE + id)))
-            {
-                crate::targets::AimTarget::Mine(serial)
-            } else if engage {
-                crate::targets::AimTarget::Local
-            } else {
-                crate::targets::AimTarget::Hold
-            };
+            Self::aim(&g.world, BOT, c);
         }
         if thinking {
             if std::mem::take(&mut g.world.pads.purchased) {
-                self.equip_bot(c)?;
+                self.equip_bot(BOT, c)?;
             }
-            self.choose_weapon(c)?;
+            self.choose_weapon(BOT, c)?;
         }
         let g = &mut self.game;
         let mut destination = g.world.ai_clients[&BOT].destination;
@@ -651,9 +702,10 @@ impl Live {
                 if let Some(jump) = flight::plan(world, profile, actor.center, nexus) {
                     let started = c.range.start_jump(0, jump.velocity, jump.burn, jump.energy);
                     self.approach = None;
-                    c.range.follow_goals(|_| {
-                        started.then_some((nexus, g.world.ai_clients[&BOT].tolerance))
-                    });
+                    c.range.runner_goal(
+                        0,
+                        started.then_some((nexus, g.world.ai_clients[&BOT].tolerance)),
+                    );
                     return Ok(());
                 }
                 self.next_plan = g.world.now + crate::script::ctf::POLL_MS as f32;
@@ -664,33 +716,40 @@ impl Live {
             }
         }
         let goal = self.steering.steer(&g.world, c, actor, world, destination);
-        c.range.follow_goals(|_| goal);
+        c.range.runner_goal(0, goal);
         Ok(())
     }
     pub(crate) fn death_pose(&self, c: &Combat, frame: &mut crate::TargetFrame) {
         let w = &self.game.world;
-        let Some((seq, start)) = &w.death_action else {
-            return;
-        };
-        let Some(actor) = c.range.roster().next().filter(|a| a.death.is_some()) else {
-            return;
-        };
         let Some(rigs) = &c.range.rigs else { return };
-        if let Some(pose) = rigs[actor.armour].death_pose(seq, (w.now - start) / 1000.) {
-            let (center, forward) = c.range.orientation(0);
-            frame.fallen(
-                center - crate::collision::UP * actor.half.2,
-                forward,
-                actor.armour,
-                pose,
-            );
+        for agent in w.ai_clients.values() {
+            let Some((seq, start)) = &w.avatars[&agent.body].death_action else {
+                continue;
+            };
+            let Some(actor) = c
+                .range
+                .roster()
+                .nth(agent.slot)
+                .filter(|a| a.death.is_some())
+            else {
+                continue;
+            };
+            if let Some(pose) = rigs[actor.armour].death_pose(seq, (w.now - start) / 1000.) {
+                let (center, forward) = c.range.orientation(agent.slot);
+                frame.fallen(
+                    center - crate::collision::UP * actor.half.2,
+                    forward,
+                    actor.armour,
+                    pose,
+                );
+            }
         }
     }
     pub(crate) fn take_notice(&mut self) -> Option<Notice> {
         self.notices.pop_front()
     }
-    pub(crate) fn take_pack_drop(&mut self) -> Option<crate::settings::Pack> {
-        self.game.world.drop_pack.take()
+    pub(crate) fn take_pack_drop(&mut self) -> Option<(usize, crate::settings::Pack)> {
+        self.game.world.drop_packs.pop_front()
     }
     pub(crate) fn pickup_sound(&mut self, eye: V, right: V) -> Option<(&[u8], [f32; 2])> {
         let w = &mut self.game.world;
@@ -992,17 +1051,17 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
         0.,
         mode.game.world.bot_team,
     );
-    mode.equip_bot(&mut c)?;
+    mode.equip_bot(BOT, &mut c)?;
     mode.game.world.positions.insert(BOT_BODY, feet);
     mode.game
         .world
         .positions
         .insert(PLAYER, feet + V(7., 0., 0.));
     c.range.aim_targets[0] = crate::targets::AimTarget::Local;
-    mode.choose_weapon(&mut c)?;
+    mode.choose_weapon(BOT, &mut c)?;
     assert_eq!(c.range.equipment(0).0, Weapon::Chain);
     mode.game.world.positions.insert(PLAYER, player);
-    mode.choose_weapon(&mut c)?;
+    mode.choose_weapon(BOT, &mut c)?;
     assert_eq!(c.range.equipment(0).0, Weapon::Disc);
     c.range.aim_targets[0] = crate::targets::AimTarget::Hold;
     let rounds = c.range.equipment(0).1.unwrap();
@@ -1031,12 +1090,129 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
         .world
         .positions
         .insert(PLAYER, feet + V(7., 0., 0.));
-    mode.choose_weapon(&mut c)?;
+    mode.choose_weapon(BOT, &mut c)?;
     assert_eq!(c.range.equipment(0).0, Weapon::Chain);
     mode.game.world.positions.insert(PLAYER, player);
-    mode.choose_weapon(&mut c)?;
+    mode.choose_weapon(BOT, &mut c)?;
     assert_eq!(c.range.equipment(0), (Weapon::Disc, Some(left)));
     assert!(c.range.roster().next().unwrap().death.is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_peer_fire() -> Result<(), String> {
+    let (inv, settings) =
+        Inventory::load_game(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let (_, _, mut mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
+    let mut combat = Combat::new(Default::default(), settings);
+    let mut scene = crate::collision::World::empty();
+    scene.insert(V(-100., -100., 0.), V(100., -100., 0.), V(0., 100., 0.));
+    let extra = 50;
+    let g = &mut mode.game;
+    g.register_client(extra, 51, 52, "Scout", true)?;
+    for callback in [
+        "HuntersGame::assignClientTeam",
+        "HuntersGame::resetScore",
+        "HuntersGame::onAIRespawn",
+    ] {
+        g.run(callback, &[Object(GAME), Object(extra)])?;
+    }
+    g.run(
+        "HuntersGame::playerSpawned",
+        &[Object(GAME), Object(51), Object(ARMOR)],
+    )?;
+    let task = g.number(extra, "huntersTask")? as u32;
+    g.run("AIHuntersTask::assume", &[Object(task), Object(extra)])?;
+    for (client, x) in [(BOT, 0.), (extra, 7.)] {
+        let agent = &g.world.ai_clients[&client];
+        combat.range.spawn_bot(
+            agent.slot,
+            combat.settings.damage.profiles[0],
+            V(x, 0., 0.),
+            0.,
+            g.number(client, "team")? as u8,
+        )?;
+        let center = combat.range.roster().nth(agent.slot).unwrap().center;
+        g.world.positions.insert(agent.body, center);
+        g.fields.put(agent.body, "position", Vector(center));
+    }
+    let player = V(0., 60., 1.);
+    g.world.positions.insert(PLAYER, player);
+    g.fields.put(PLAYER, "position", Vector(player));
+    for client in [BOT, extra] {
+        mode.equip_bot(client, &mut combat)?;
+        let g = &mut mode.game;
+        g.world.ai_clients.get_mut(&client).unwrap().hidden_ms = None;
+        g.arbitrate(client, true)?;
+        Live::aim(&g.world, client, &mut combat);
+        mode.choose_weapon(client, &mut combat)?;
+    }
+    use crate::targets::AimTarget;
+    assert_eq!(
+        combat.range.aim_targets[..2],
+        [AimTarget::Peer(1), AimTarget::Peer(0)]
+    );
+    for slot in 0..2 {
+        assert_eq!(combat.range.equipment(slot).0, Weapon::Chain);
+    }
+    for _ in 0..400 {
+        combat.tick(
+            crate::movement::DT,
+            &scene,
+            player,
+            &mut V::default(),
+            V(0., 1., 0.),
+        );
+        if (0..2).all(|i| combat.range.damage_fraction(i) > 0.) {
+            break;
+        }
+    }
+    for slot in 0..2 {
+        assert!(
+            combat.range.damage_fraction(slot) > 0.,
+            "runner {slot} was not hit"
+        );
+    }
+    combat.range.aim_targets[1] = AimTarget::Hold;
+    for _ in 0..600 {
+        combat.tick(
+            crate::movement::DT,
+            &scene,
+            player,
+            &mut V::default(),
+            V(0., 1., 0.),
+        );
+        if combat.range.roster().nth(1).unwrap().death.is_some() {
+            break;
+        }
+    }
+    // A fallen actor can appear in multiple updates before respawn.
+    for _ in 0..2 {
+        Live::combat_events(&mut mode.game, &mut combat)?;
+    }
+    assert_eq!(mode.game.number(BOT, "kills")?, 1.);
+    assert_eq!(mode.game.number(extra, "deaths")?, 1.);
+    assert!(!mode.game.world.dead);
+    assert!(mode.game.world.avatars[&51].dead);
+    assert!(mode.game.world.avatars[&51].death_action.is_some());
+    assert_eq!(
+        mode.take_pack_drop(),
+        Some((1, crate::settings::Pack::Energy))
+    );
+    mode.game.advance(2000)?;
+    assert_eq!(mode.game.number(extra, "waitRespawn")?, 0.);
+    mode.game.revive(extra, 51)?;
+    combat.range.spawn_bot(
+        1,
+        combat.settings.damage.profiles[0],
+        V(14., 0., 0.),
+        0.,
+        mode.game.number(extra, "team")? as u8,
+    )?;
+    mode.equip_bot(extra, &mut combat)?;
+    assert_eq!(combat.range.live_ids().count(), 2);
+    assert!(!mode.game.world.avatars[&51].dead);
     Ok(())
 }
 
@@ -1072,7 +1248,7 @@ fn hunters_mission_pickups() -> Result<(), String> {
         0.,
         mode.game.world.bot_team,
     );
-    mode.equip_bot(&mut c)?;
+    mode.equip_bot(BOT, &mut c)?;
     mode.equip(&mut c)?;
     let actor = c.range.roster().next().unwrap();
     let g = &mut mode.game;

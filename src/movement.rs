@@ -2389,8 +2389,8 @@ impl Simulation {
                 self.combat.callback_error = true;
                 self.combat.range.armed = false;
                 self.hunters = None;
-            } else if let Some(kind) = mode.take_pack_drop() {
-                if let Err(error) = self.drop_bot_pack(kind) {
+            } else if let Some((slot, kind)) = mode.take_pack_drop() {
+                if let Err(error) = self.drop_bot_pack(slot, kind) {
                     eprintln!("Hunters pack drop failed {error}");
                     self.combat.callback_error = true;
                 }

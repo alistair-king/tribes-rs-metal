@@ -997,7 +997,7 @@ impl Drop {
     }
 }
 impl Simulation {
-    pub(super) fn drop_bot_pack(&mut self, kind: Pack) -> Result<(), String> {
+    pub(super) fn drop_bot_pack(&mut self, slot: usize, kind: Pack) -> Result<(), String> {
         let c = &self.combat;
         let Some(t) = c.settings.toss.as_ref() else {
             return Ok(());
@@ -1005,12 +1005,12 @@ impl Simulation {
         if self.dropped.len() >= 16 {
             return Ok(());
         }
-        let actor = c.range.roster().next().ok_or("missing pack carrier")?;
+        let actor = c.range.roster().nth(slot).ok_or("missing pack carrier")?;
         let input = crate::settings::pack_transfer::ThrowInput {
             seed: self.pack_seed,
             feet: actor.center - UP * actor.half.2,
             size: actor.half * 2.,
-            aim: c.range.facing(0),
+            aim: c.range.facing(slot),
             velocity: actor.velocity,
             sensors: 0,
         };

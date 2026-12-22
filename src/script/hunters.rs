@@ -43,7 +43,7 @@ const ARMOR: u32 = 8;
 const BOT_BODY: u32 = 14;
 const CLEANUP: u32 = 23;
 const SALES: u32 = 24;
-const CORPSE: u32 = 27;
+const CORPSE: u32 = 70;
 
 const MINE_BASE: u32 = 1_000_000;
 const FLAGS: u32 = 15;
@@ -51,6 +51,8 @@ const DATA: u32 = 9;
 
 #[derive(Clone, Default)]
 struct Avatar {
+    dead: bool,
+    death_action: Option<(String, f32)>,
     velocity: V,
     yaw: f32,
     damage: f32,
@@ -70,6 +72,7 @@ struct Task {
 
 #[derive(Clone, Default)]
 struct Agent {
+    slot: usize,
     body: u32,
     bot_half: f32,
     hidden_ms: Option<f32>,
@@ -87,6 +90,7 @@ struct Agent {
 struct World {
     avatars: std::collections::BTreeMap<u32, Avatar>,
     clients: Vec<u32>,
+    cameras: std::collections::BTreeSet<u32>,
     ai_clients: std::collections::BTreeMap<u32, Agent>,
     objectives: Vec<(u32, std::sync::Arc<Program>)>,
     sets: sets::Sets,
@@ -108,14 +112,12 @@ struct World {
     cycle: bool,
     dead: bool,
     timers: Events,
-    bot_dead: bool,
-    death_action: Option<(String, f32)>,
     pads: stations::Pads,
     pickups: pickups::Items,
     mines: Vec<u32>,
     chat: super::ctf::chat::Queue,
     pool: Option<super::ctf::spawn::Spawns>,
-    drop_pack: Option<crate::settings::Pack>,
+    drop_packs: std::collections::VecDeque<(usize, crate::settings::Pack)>,
     bot_team: u8,
     tasks: std::collections::BTreeMap<u32, Task>,
     next_task: u32,
@@ -281,7 +283,8 @@ impl Native for World {
             );
             return Ok(Empty);
         }
-        if (id == BOT_BODY || (id == PLAYER && self.pickups.checking_pack))
+        if self.avatars.contains_key(&id)
+            && (id != PLAYER || self.pickups.checking_pack)
             && name == "getmountedimage"
             && fields.global_value("$BackpackSlot") == args.first()
         {
@@ -513,24 +516,26 @@ impl Native for World {
                 });
                 Num(*distance)
             }
-            (Some(client), "getvictimcorpse") if self.ai_clients.contains_key(&client) => self
-                .ai_clients[&client]
-                .victim_ms
-                .map_or(Num(-1.), |_| Object(CORPSE)),
+            (Some(client), "getvictimcorpse") if self.ai_clients.contains_key(&client) => {
+                self.ai_clients[&client].victim_ms.map_or(Num(-1.), |_| {
+                    Object(CORPSE + self.ai_clients[&client].slot as u32)
+                })
+            }
             (Some(client), "getvictimtime") if self.ai_clients.contains_key(&client) => {
                 Num(self.ai_clients[&client].victim_ms.unwrap_or_default())
             }
             // No independent aim-at animation yet. Use the stock voice-only branch.
             (Some(client), "aimat") if self.ai_clients.contains_key(&client) => Num(0.),
             (None, "addtaggedstring") => args[0].clone(),
-            (Some(id @ (PLAYER | BOT_BODY)), "setactionthread") if args.len() == 1 => {
-                if id == BOT_BODY {
-                    self.death_action = Some((args[0].text()?.to_lowercase(), self.now));
+            (Some(id), "setactionthread") if args.len() == 1 && self.avatars.contains_key(&id) => {
+                if id != PLAYER {
+                    self.avatars.get_mut(&id).unwrap().death_action =
+                        Some((args[0].text()?.to_lowercase(), self.now));
                 }
                 Empty
             }
             (None, "playtargetaudio")
-                if matches!(args, [Object(PLAYER | BOT_BODY), _, _, _])
+                if matches!(args, [Object(body), _, _, _] if self.avatars.contains_key(body))
                     && args[2].text()?.eq_ignore_ascii_case("AudioClosest3d") =>
             {
                 self.chat
@@ -701,28 +706,41 @@ impl Native for World {
                 return self.timers.schedule(args[0].number()?, action);
             }
             (Some(FIRST_ITEM..), "startfade") => Empty,
-            (Some(BOT_BODY), "getstate") if self.bot_dead => Text("Dead".into()),
+            (Some(body), "getstate") if self.avatars.get(&body).is_some_and(|a| a.dead) => {
+                Text("Dead".into())
+            }
             (Some(body), "ismounted") if self.avatars.contains_key(&body) => Num(0.),
-            (Some(BOT_BODY), "throw") => {
+            (Some(body), "throw") if body != PLAYER && self.avatars.contains_key(&body) => {
                 let item = args[0].text()?;
                 let pack = crate::settings::purchase::PACKS
                     .into_iter()
                     .find_map(|(name, kind)| name.eq_ignore_ascii_case(&item).then_some(kind))
                     .ok_or_else(|| format!("unknown bot drop {item}"))?;
-                self.drop_pack = Some(pack);
+                let actor = self
+                    .ai_clients
+                    .values()
+                    .find(|a| a.body == body)
+                    .ok_or("unknown pack carrier")?;
+                self.drop_packs.push_back((actor.slot, pack));
                 Empty
             }
-            (Some(BOT_BODY), "getmountedimage") => Num(0.),
+            (Some(body), "getmountedimage") if self.avatars.contains_key(&body) => Num(0.),
             (
-                Some(CLIENT | BOT),
+                Some(client),
                 "setweaponshudclearall"
                 | "setinventoryhudclearall"
                 | "setammohudcount"
                 | "setcontrolobject",
-            )
-            | (Some(20 | 21), "settransform" | "setorbitmode")
-            | (Some(GAME), "onaikilledclient" | "onaikilled")
-            | (Some(PLAYER | BOT_BODY), "setrepairrate" | "setimagetrigger")
+            ) if self.clients.contains(&client) => Empty,
+            (Some(camera), "settransform" | "setorbitmode") if self.cameras.contains(&camera) => {
+                Empty
+            }
+            (Some(body), "setrepairrate" | "setimagetrigger")
+                if self.avatars.contains_key(&body) =>
+            {
+                Empty
+            }
+            (Some(GAME), "onaikilledclient" | "onaikilled")
             | (
                 None,
                 "commandtoclient"
@@ -936,12 +954,16 @@ impl Match {
         if self.world.avatars.contains_key(&body) {
             return Err(format!("duplicate Hunters body {body}"));
         }
+        if !self.world.cameras.insert(camera) {
+            return Err("duplicate Hunters camera".into());
+        }
         self.world.avatars.insert(body, Avatar::default());
         self.world.clients.push(client);
         if ai {
             self.world.ai_clients.insert(
                 client,
                 Agent {
+                    slot: self.world.ai_clients.len(),
                     body,
                     ..Default::default()
                 },
@@ -1475,23 +1497,23 @@ impl Match {
         )?;
         m.run("HuntersGame::startMatch", &[Object(GAME)])?;
         m.world.bot_team = m.number(BOT, "team")? as u8;
-        m.task("AIHuntersTask::assume")?;
+        m.task(BOT, "AIHuntersTask::assume")?;
         Ok((m, resources))
     }
-    fn task(&mut self, name: &str) -> Result<(), String> {
+    fn task(&mut self, client: u32, name: &str) -> Result<(), String> {
         let task = self
             .fields
-            .get(BOT, "huntersTask")
+            .get(client, "huntersTask")
             .ok_or("missing bot task")?
             .clone();
-        self.run(name, &[task, Object(BOT)])
+        self.run(name, &[task, Object(client)])
     }
-    fn bot_hit(&mut self, kind: f32) -> Result<(), String> {
+    fn bot_hit(&mut self, client: u32, kind: f32) -> Result<(), String> {
         self.run(
             "DefaultGame::onClientDamaged",
             &[
                 Object(GAME),
-                Object(BOT),
+                Object(client),
                 Object(CLIENT),
                 Num(kind),
                 Object(PLAYER),
@@ -1644,12 +1666,12 @@ impl Match {
         kind: f32,
         location: String,
     ) -> Result<(), String> {
-        if victim == BOT {
-            self.world
-                .chat
-                .cancel(&mut self.world.timers, BOT, BOT_BODY);
+        let body = self.number(victim, "player")? as u32;
+        if victim != CLIENT {
+            self.world.chat.cancel(&mut self.world.timers, victim, body);
+        } else {
+            self.world.mounted = None;
         }
-        self.world.mounted = None;
         self.run(
             "HuntersGame::onClientKilled",
             &[
@@ -1661,18 +1683,23 @@ impl Match {
                 Text(location),
             ],
         )?;
-        if victim == BOT {
-            self.world.ai_clients.get_mut(&BOT).unwrap().victim_ms = None;
-            self.world.positions.remove(&CORPSE);
-            self.world.bot_dead = true;
+        if let Some(agent) = self.world.ai_clients.get_mut(&victim) {
+            agent.victim_ms = None;
+            self.world.positions.remove(&(CORPSE + agent.slot as u32));
+            self.world.avatars.get_mut(&body).unwrap().dead = true;
         } else {
-            if killer == BOT {
-                self.world.ai_clients.get_mut(&BOT).unwrap().victim_ms = Some(self.world.now);
-                self.world
-                    .positions
-                    .insert(CORPSE, self.world.positions[&PLAYER]);
-            }
             self.world.dead = true;
+        }
+        if let Some(agent) = self
+            .world
+            .ai_clients
+            .get_mut(&killer)
+            .filter(|_| killer != victim)
+        {
+            agent.victim_ms = Some(self.world.now);
+            self.world
+                .positions
+                .insert(CORPSE + agent.slot as u32, self.world.positions[&body]);
         }
         Ok(())
     }
@@ -1749,6 +1776,7 @@ impl Match {
         Ok(())
     }
     fn revive(&mut self, client: u32, body: u32) -> Result<(), String> {
+        self.world.avatars.insert(body, Avatar::default());
         self.fields.take_object(body);
         self.fields
             .put(body, "position", Vector(self.world.positions[&body]));
@@ -1758,20 +1786,19 @@ impl Match {
             "HuntersGame::playerSpawned",
             &[Object(GAME), Object(body), Object(ARMOR)],
         )?;
-        if client == BOT {
-            self.world.bot_dead = false;
-            self.world.death_action = None;
-            self.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
-            self.world.ai_clients.get_mut(&BOT).unwrap().mine_target = None;
-            self.world.ai_clients.get_mut(&BOT).unwrap().range_goal = None;
+        if self.world.ai_clients.contains_key(&client) {
+            self.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(client)])?;
+            let agent = self.world.ai_clients.get_mut(&client).unwrap();
+            *agent = Agent {
+                slot: agent.slot,
+                body,
+                ..Default::default()
+            };
             for task in self.world.tasks.values_mut().filter(|t| t.owner == client) {
                 task.weight = None;
                 task.clock = Default::default();
             }
-            self.world.ai_clients.get_mut(&BOT).unwrap().active_task = None;
-            self.world.ai_clients.get_mut(&BOT).unwrap().enemy = None;
-            self.world.ai_clients.get_mut(&BOT).unwrap().destination = None;
-            self.task("AIHuntersTask::assume")?;
+            self.task(client, "AIHuntersTask::assume")?;
         } else {
             self.world.dead = false;
         }
@@ -2216,7 +2243,7 @@ fn hunters_round() -> Result<(), String> {
     let mut attacked = Match::start(&inv, &scene)?;
     attacked.advance(30000)?;
     attacked.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = Some(10000.);
-    attacked.bot_hit(1.)?;
+    attacked.bot_hit(BOT, 1.)?;
     assert_eq!(attacked.world.ai_clients[&BOT].hidden_ms, None);
     assert_eq!(
         attacked.fields.get(BOT, "lastDamageClient"),

@@ -2802,3 +2802,11 @@ Replace the shared task name, clock and weight arrays with task objects register
 The headless Dust to Dust roster test registers two full task sets. With the extra bot carrying four flags it chooses the Nexus and the first bot targets that carrier. Clearing the extra bot's tasks preserves the first eight. The live client still has one opponent. The next work is stable body slots, per-opponent visibility, combat, steering, station visits and respawn before enabling additional desktop opponents.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 157 installer tests, release build and diff checks passed.
+
+## Hunters peer combat and respawn slots
+
+Indexed spawns replace a dead actor in place and preserve the other actors, their movement orders, aim targets and weapon slots. Weapon selection maps the bot's scripted enemy to the local player or a peer, and calls AIChooseEngageWeapon with the actual client and positions. The existing Combat simulation handles aiming and shots. The live death event handler resolves the killer from the projectile's owner slot. Death action, corpse, dropped pack origin, respawn inventory and task reset now follow the correct body. Fallen actors cannot score another death on the next frame.
+
+The installer peer fire test places two bots seven metres apart on a flat collision fixture with the human away from the fight. Both choose chainguns and damage one another. One holds fire to get a predictable kill. Check script kills and deaths, death animation, dropped Energy Pack, two second wait, replacement body and both live slots. A portable range test covers independent goals and replacement in slot zero. This test exercises shared combat separately from the full desktop movement loop, which still starts one bot.
+
+Formatting, strict Clippy, native syntax, 244 portable tests, 158 installer tests, release build and diff checks passed.

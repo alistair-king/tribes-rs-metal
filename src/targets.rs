@@ -672,12 +672,41 @@ impl Range {
     /// A mission spawn is already a feet transform. Unlike range placement
     /// it has no camera ray or minimum camera distance.
     pub(crate) fn join_bot(&mut self, profile: Profile, feet: V, yaw: f32, team: u8) {
-        if self.targets.first().is_some_and(|p| p.death.is_some()) {
-            self.targets.remove(0);
-            self.whiteout[0] = 0.;
+        self.spawn_bot(0, profile, feet, yaw, team)
+            .expect("single bot slot");
+    }
+    // Keep indices stable. Projectiles and other runners refer to these slots.
+    pub(crate) fn spawn_bot(
+        &mut self,
+        slot: usize,
+        profile: Profile,
+        feet: V,
+        yaw: f32,
+        team: u8,
+    ) -> Result<(), String> {
+        if slot >= LIMIT || slot > self.targets.len() || self.human.is_some() {
+            return Err(format!("invalid runner slot {slot}"));
         }
-        debug_assert!(self.targets.is_empty());
-        self.insert(profile, 0, feet + UP * (profile.size.2 * 0.5), -yaw, team);
+        if self
+            .targets
+            .get(slot)
+            .is_some_and(|actor| actor.death.is_none())
+        {
+            return Err(format!("runner slot {slot} still alive"));
+        }
+        let actor = Self::new_target(profile, 0, feet + UP * (profile.size.2 * 0.5), -yaw, team);
+        if slot == self.targets.len() {
+            self.targets.push(actor);
+        } else {
+            self.targets[slot] = actor;
+        }
+        self.whiteout[slot] = 0.;
+        self.disarmed[slot] = false;
+        self.aim_targets[slot] = AimTarget::Hold;
+        if self.last.is_some_and(|(index, _)| index == slot) {
+            self.last = None;
+        }
+        Ok(())
     }
     pub(crate) fn join_human(
         &mut self,
@@ -712,8 +741,13 @@ impl Range {
         t.jetting = jetting;
     }
     fn insert(&mut self, profile: Profile, armour: usize, center: V, yaw: f32, team: u8) {
+        self.targets
+            .push(Self::new_target(profile, armour, center, yaw, team));
+        self.last = None;
+    }
+    fn new_target(profile: Profile, armour: usize, center: V, yaw: f32, team: u8) -> Target {
         let half = profile.size * 0.5;
-        self.targets.push(Target {
+        Target {
             bought: None,
             pack: None,
             death: None,
@@ -750,8 +784,7 @@ impl Range {
             repair: None,
             muzzle: V::default(),
             fire_flash: None,
-        });
-        self.last = None;
+        }
     }
     pub fn reset(&mut self) {
         self.disarmed.fill(false);
@@ -936,6 +969,11 @@ impl Range {
     }
     pub(crate) fn at_rest(&self, index: usize) -> bool {
         self.targets[index].recoil == V::default()
+    }
+    pub(crate) fn runner_goal(&mut self, index: usize, goal: Option<(V, f32)>) {
+        if self.mode >= 3 {
+            self.targets[index].goal = goal;
+        }
     }
     pub fn follow_goals(&mut self, mut goal: impl FnMut(usize) -> Option<(V, f32)>) {
         if self.mode < 3 {
@@ -1451,6 +1489,38 @@ mod tests {
     }
     fn place(range: &mut Range, w: &World, d: &Damage, y: f32, kind: usize) -> bool {
         range.place(w, d, V(0., y, 8.), UP * -1., kind)
+    }
+
+    #[test]
+    fn respawning_a_runner_preserves_other_slots() {
+        let mut r = Range::default();
+        let damage = Damage::fixture();
+        let profile = damage.profiles[0];
+        let spawn = |r: &mut Range, i, y, team| r.spawn_bot(i, profile, V(0., y, 0.), 0., team);
+        assert!(spawn(&mut r, 1, 8., 3).is_err());
+        spawn(&mut r, 0, 5., 2).unwrap();
+        spawn(&mut r, 1, 8., 3).unwrap();
+        r.start_match();
+        let goal = Some((V(4., 2., 0.), 1.));
+        r.runner_goal(1, goal);
+        r.runner_goal(0, Some((V(2., 4., 0.), 0.5)));
+        r.aim_targets[1] = AimTarget::Peer(0);
+        r.whiteout[1] = 0.25;
+        let other = r.targets[1].center;
+        assert!(spawn(&mut r, 0, 10., 2).is_err());
+        r.targets[0].death = Some((1., Some(1)));
+        r.whiteout[0] = 0.5;
+        r.aim_targets[0] = AimTarget::Peer(1);
+        spawn(&mut r, 0, 10., 2).unwrap();
+        assert_eq!(r.live_ids().collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(r.targets[0].goal, None);
+        assert_eq!(r.aim_targets[0], AimTarget::Hold);
+        assert_eq!(r.whiteout[0], 0.);
+        assert_eq!(r.targets[1].center, other);
+        assert_eq!(r.targets[1].goal, goal);
+        assert_eq!(r.aim_targets[1], AimTarget::Peer(0));
+        assert_eq!(r.whiteout[1], 0.25);
+        assert_eq!(r.team(Some(1)), 3);
     }
 
     #[test]
