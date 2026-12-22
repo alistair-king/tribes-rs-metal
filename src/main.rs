@@ -139,6 +139,7 @@ struct PlayerFrame {
     hud_line: [u8; 256],
     chat_action: u32,
     chat_key: u32,
+    team_chat_key: u32,
     chat_editing: u32,
     viewport_width: u32,
     chat_rect: [u32; 4],

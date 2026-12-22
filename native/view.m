@@ -952,7 +952,7 @@ typedef struct {
     }
     if (playing && (player.chatEditing ||
         (menu.hidden && !player.scorePixels && player.chatKey && key.length==1 &&
-         [key characterAtIndex:0]==player.chatKey &&
+         ([key characterAtIndex:0]==player.chatKey || [key characterAtIndex:0]==player.teamChatKey) &&
          !(event.modifierFlags & (NSEventModifierFlagShift|NSEventModifierFlagControl|NSEventModifierFlagCommand|NSEventModifierFlagOption))))) {
         if (event.keyCode==53) messageKey=@"\033";
         else if (event.keyCode==126 || event.keyCode==125) messageKey=key;

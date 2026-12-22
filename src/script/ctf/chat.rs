@@ -60,6 +60,10 @@ impl Queue {
 }
 pub(super) struct Scripts {
     pub process: Program,
+    pub defaults: [Program; 2],
+    pub submit: [Program; 2],
+    pub timeout: Program,
+    pub reset: Program,
     animation: Program,
     play: Program,
     voices: Voices,
@@ -103,6 +107,16 @@ impl Voices {
 impl Scripts {
     pub fn new(defs: &Definitions, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
         Ok(Self {
+            defaults: [
+                Program::load(defs, "chatDefaults")?,
+                Program::load(defs, "chatLimits")?,
+            ],
+            submit: [
+                Program::load(defs, "serverCmdMessageSent")?,
+                Program::load(defs, "serverCmdTeamMessageSent")?,
+            ],
+            timeout: Program::load(defs, "GameConnection::spamMessageTimeout")?,
+            reset: Program::load(defs, "GameConnection::spamReset")?,
             process: Program::objects(defs, "AIProcessMessageTable", &[])?,
             voices: Voices::new(defs, files)?,
             animation: Program::objects(defs, "AIPlayAnimSound", &[])?,

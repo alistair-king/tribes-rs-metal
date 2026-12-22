@@ -12,6 +12,7 @@ struct Dialog {
     caption: Style,
     draft: String,
     sent: Option<String>,
+    team: bool,
 }
 impl Native for Dialog {
     fn call_method(
@@ -40,8 +41,10 @@ impl Native for Dialog {
             (Some(EDIT), "getvalue", []) => return Ok(Text(self.draft.clone())),
             (Some(EDIT), "setvalue", [v]) => self.draft = v.text()?,
             (None, "commandtoserver", [Text(cmd), Text(text)])
-                if cmd.eq_ignore_ascii_case("MessageSent") =>
+                if cmd.eq_ignore_ascii_case("MessageSent")
+                    || cmd.eq_ignore_ascii_case("TeamMessageSent") =>
             {
+                self.team = cmd.eq_ignore_ascii_case("TeamMessageSent");
                 self.sent = Some(text.clone())
             }
             _ => return Err(format!("unsupported MessageHud call {id:?} {name}")),
@@ -53,6 +56,8 @@ impl Native for Dialog {
 pub(super) struct Editor {
     state: Dialog,
     toggle: Program,
+    team_toggle: Program,
+    team_key: u8,
     submit: Program,
     cancel: Program,
     key: u8,
@@ -106,24 +111,28 @@ impl Editor {
             "cursorColor",
         )?)?;
         let defaults = String::from_utf8_lossy(&files["scripts/controldefaults.cs"]);
-        let key = crate::script::lex(&defaults)?
-            .windows(10)
-            .rev()
-            .find(|w| {
-                w[..6] == ["moveMap", ".", "bind", "(", "keyboard", ","]
-                    && w[7] == ","
-                    && w[8].eq_ignore_ascii_case("toggleMessageHud")
-                    && w[9] == ")"
-            })
-            .map(|w| w[6].trim_matches('"'))
-            .filter(|s| s.len() == 1)
-            .ok_or("missing chat key")?
-            .as_bytes()[0];
+        let bindings = crate::script::lex(&defaults)?;
+        let binding = |name: &str| -> Result<u8, String> {
+            Ok(bindings
+                .windows(10)
+                .rev()
+                .find(|w| {
+                    w[..6] == ["moveMap", ".", "bind", "(", "keyboard", ","]
+                        && w[7] == ","
+                        && w[8].eq_ignore_ascii_case(name)
+                        && w[9] == ")"
+                })
+                .map(|w| w[6].trim_matches('"'))
+                .filter(|s| s.len() == 1)
+                .ok_or("missing chat key")?
+                .as_bytes()[0])
+        };
         let mut defs = Definitions::default();
         defs.selected_callbacks(
             &String::from_utf8_lossy(&files["scripts/hud.cs"]),
             &[
                 "ToggleMessageHud",
+                "TeamMessageHud",
                 "MessageHud::open",
                 "MessageHud::close",
                 "MessageHud::toggleState",
@@ -138,12 +147,15 @@ impl Editor {
                 label: String::new(),
                 draft: String::new(),
                 sent: None,
+                team: false,
                 caption: Style::read(files, profiles, label("profile")?)?,
             },
             toggle: link("ToggleMessageHud")?,
             submit: link("MessageHud_Edit::eval")?,
             cancel: link("MessageHud_Edit::onEscape")?,
-            key,
+            key: binding("ToggleMessageHud")?,
+            team_key: binding("TeamMessageHud")?,
+            team_toggle: link("TeamMessageHud")?,
             capacity: edit("historySize")?
                 .parse()
                 .map_err(|_| "invalid chat history size")?,
@@ -161,18 +173,28 @@ impl Editor {
 }
 
 impl Chat {
+    pub fn team_key(&self) -> u8 {
+        self.editor.team_key
+    }
+    pub fn team_message(&self) -> bool {
+        self.editor.state.team
+    }
     pub fn chat_input(&self) -> (u8, bool) {
         (self.editor.key, self.editor.state.visible)
     }
     pub fn key(&mut self, key: &str) -> Result<Option<String>, String> {
         let e = &mut self.editor;
         if !e.state.visible {
-            if !key.as_bytes().eq_ignore_ascii_case(&[e.key]) {
+            let program = if key.as_bytes().eq_ignore_ascii_case(&[e.key]) {
+                &e.toggle
+            } else if key.as_bytes().eq_ignore_ascii_case(&[e.team_key]) {
+                &e.team_toggle
+            } else {
                 return Ok(None);
-            }
+            };
             e.selection = e.history.len();
             e.unsent.clear();
-            e.toggle.run(&mut e.state, &mut self.fields, &[Num(1.)])?;
+            program.run(&mut e.state, &mut self.fields, &[Num(1.)])?;
         } else {
             match key {
                 "\u{f700}" | "\u{f701}" => {

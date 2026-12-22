@@ -2742,3 +2742,11 @@ MessageHud now runs ToggleMessageHud, toggleState, open, eval, onEscape and clos
 Focused installer coverage includes a rebound key, blank text, Backspace, recall, cancellation, layout after resizing, and trimmed delivery after a full match and replay. The entry uses the width of the scaled ChatDlg. Cursor animation, precise font positioning, input methods, vote and voice overlay interactions, and original-client comparison remain open.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 155 local installer tests, release build and diff checks passed.
+
+### Paired human CTF text chat
+
+The two-window preview executes ToggleMessageHud or TeamMessageHud based on the moveMap binding. U opens global chat, Y opens team chat. Both submissions pass through MessageHud_Edit::eval. The paired simulation runs the corresponding server command, recipient selection, muting checks, flood protection, scheduled resets and ChatMessage delivery. The two processes each simulate both clients. Team filtering controls HUD delivery only. The data crosses loopback in both cases.
+
+The private CTF4 handshake requires both windows to use this build. The original move section and pre-tick comparison remain unchanged. The extension carries one queued message per move with a channel and up to 512 UTF-8 bytes. Reject invalid channels, encoding, padding and control characters. No change to TribesNext packets. The installer tests exercise both senders on opposing teams, global and team delivery, private flood warning and continued movement agreement.
+
+Formatting, strict Clippy, native syntax, 243 portable tests, 155 local installer tests, release build and diff checks passed. Dangerous Crossing release windows connected and both passed tick 100. Message input was exercised by the automated frame test. No human keyboard or remote server check.

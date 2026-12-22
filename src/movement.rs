@@ -1069,6 +1069,9 @@ impl Simulation {
             if mode.results().is_some() {
                 mode.chat_key(&self.combat, key)?;
             } else if let Some(chat) = &mut self.chat {
+                if !chat.chat_input().1 && key.as_bytes().eq_ignore_ascii_case(&[chat.team_key()]) {
+                    return Ok(());
+                }
                 if let Some(text) = chat.key(key)? {
                     mode.send_chat(&self.combat, text)?;
                 }

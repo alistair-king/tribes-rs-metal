@@ -25,6 +25,7 @@ pub(crate) enum Action {
     SpamTimeout,
     CtfRadio(u32),
     CtfVoice(u8),
+    CtfChatTimer(u32, bool),
     MatchWarning(u32),
     MatchClock,
     CtfScores,

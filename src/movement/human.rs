@@ -342,6 +342,25 @@ impl HumanMatch {
     pub fn take_spawn(&mut self, viewer: usize) -> Option<f32> {
         std::mem::take(self.spawned.get_mut(viewer)?).then(|| self.yaw[viewer])
     }
+    pub fn chat_input(&self) -> (u8, u8, bool) {
+        self.scene.chat.as_ref().map_or((0, 0, false), |chat| {
+            let (global, open) = chat.chat_input();
+            (global, chat.team_key(), open)
+        })
+    }
+    pub fn message_key(&mut self, key: &str) -> Result<Option<(bool, String)>, String> {
+        let Some(chat) = self.scene.chat.as_mut() else {
+            return Ok(None);
+        };
+        Ok(chat.key(key)?.map(|text| (chat.team_message(), text)))
+    }
+    pub fn send_chat(&mut self, sender: usize, team: bool, text: String) -> Result<(), String> {
+        self.scene
+            .ctf
+            .as_mut()
+            .ok_or("missing CTF")?
+            .send_chat(sender, team, text)
+    }
     pub fn toggle_score(&mut self) -> Result<(), String> {
         self.scene.toggle_score()
     }
@@ -919,6 +938,19 @@ fn shared_human_match() {
                 .map(|(m, _)| m.position)
                 .collect::<Vec<_>>();
             let idle = Sample::default().quantize().unwrap();
+            for (sender, team, recipient) in [
+                (0, false, [true, true]),
+                (1, true, [false, true]),
+                (1, false, [true, true]),
+                (0, true, [true, false]),
+            ] {
+                game.send_chat(sender, team, "hello".into()).unwrap();
+                game.advance([idle; 2]).unwrap();
+                for (i, expected) in recipient.into_iter().enumerate() {
+                    let got = game.present(i, 0., |s, _| s.take_hud_notice().0).unwrap();
+                    assert_eq!(got.contains("hello"), expected, "{sender} {team} {i} {got}");
+                }
+            }
             for i in [1, 0] {
                 let team = if i == 0 {
                     side as usize

@@ -17,7 +17,28 @@ const STEP: f64 = MOVE_MS as f64 / 1000.;
 const COMMANDS: usize = 16;
 // Bytes 0..15 hold exactly one stock move section, then a favourite,
 // sixteen client actions and a comparison-only snapshot from before the tick.
-type Packet = [u8; 64];
+// Private loopback extension after the comparison bytes. Reserve enough
+// room for a full UTF-8 draft and reject malformed input before dispatch.
+const SIZE: usize = 64 + 1 + 512;
+type Packet = [u8; SIZE];
+fn message(buf: &Packet) -> Result<Option<(bool, &str)>, String> {
+    let body = &buf[65..];
+    let n = body.iter().position(|b| *b == 0).unwrap_or(body.len());
+    if body[n..].iter().any(|b| *b != 0) {
+        return Err("invalid chat padding".into());
+    }
+    match (buf[64], n) {
+        (0, 0) => Ok(None),
+        (1 | 2, 1..) => {
+            let text = std::str::from_utf8(&body[..n]).map_err(|_| "invalid chat text")?;
+            if text.chars().any(char::is_control) {
+                return Err("invalid chat characters".into());
+            }
+            Ok(Some((buf[64] == 2, text)))
+        }
+        _ => Err("invalid chat channel".into()),
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Endpoint {
     pub join: bool,
@@ -42,7 +63,7 @@ impl Endpoint {
         socket.set_nodelay(true)?;
         socket.set_read_timeout(Some(Duration::from_secs(20)))?;
         let mut hello = [0; 64];
-        hello[..4].copy_from_slice(b"CTF3");
+        hello[..4].copy_from_slice(b"CTF4");
         if map.len() > 60 {
             return Err(io::Error::other("mission name too long"));
         }
@@ -68,12 +89,12 @@ struct Exchange {
 impl Exchange {
     fn new(mut local: Packet, game: &HumanMatch) -> Self {
         let values = game.positions().into_iter().flatten().chain(game.health());
-        for (dst, val) in local[32..].as_chunks_mut::<4>().0.iter_mut().zip(values) {
+        for (dst, val) in local[32..64].as_chunks_mut::<4>().0.iter_mut().zip(values) {
             dst.copy_from_slice(&val.to_le_bytes());
         }
         Self {
             local,
-            remote: [0; 64],
+            remote: [0; SIZE],
             sent: 0,
             read: 0,
         }
@@ -106,6 +127,7 @@ struct Local {
     actions: Vec<u8>,
     taps: u32,
     order: u8,
+    messages: std::collections::VecDeque<(bool, String)>,
 }
 impl Local {
     fn new() -> io::Result<Self> {
@@ -122,6 +144,7 @@ impl Local {
             actions: vec![],
             taps: 0,
             order: 0,
+            messages: Default::default(),
         })
     }
     fn observe(&mut self, key: u32, buttons: u32) -> Result<(), String> {
@@ -176,13 +199,20 @@ impl Local {
             free_look: false,
         };
         self.queue.collect(sample, counts).ok_or("invalid move")?;
-        let mut buf = [0; 64];
+        let mut buf = [0; SIZE];
         self.queue
             .write_moves(&mut buf[..15], 0)
             .ok_or("move overflow")?;
         buf[15] = std::mem::take(&mut self.order);
         buf[16..16 + self.actions.len()].copy_from_slice(&self.actions);
         self.actions.clear();
+        if let Some((team, text)) = self.messages.pop_front() {
+            buf[64] = if team { 2 } else { 1 };
+            buf[65..]
+                .get_mut(..text.len())
+                .ok_or("chat too long")?
+                .copy_from_slice(text.as_bytes());
+        }
         Ok(buf)
     }
 }
@@ -200,11 +230,15 @@ fn decode(buf: &Packet, tick: u32) -> Result<Move, String> {
     Ok(moves[0])
 }
 fn step(game: &mut HumanMatch, packets: [Packet; 2], tick: u32) -> Result<(), String> {
-    if packets[0][32..] != packets[1][32..] {
+    if packets[0][32..64] != packets[1][32..64] {
         return Err("player positions or health diverged".into());
     }
     let moves = [decode(&packets[0], tick)?, decode(&packets[1], tick)?];
+    let messages = [message(&packets[0])?, message(&packets[1])?];
     for (i, packet) in packets.iter().enumerate() {
+        if let Some((team, text)) = messages[i] {
+            game.send_chat(i, team, text.into())?;
+        }
         if packet[15] != 0 {
             game.order_loadout(i, usize::from(packet[15] - 1));
         }
@@ -310,6 +344,21 @@ impl<S: Read + Write> Pair<S> {
         buttons: u32,
     ) -> i32 {
         if self.socket.is_some() {
+            if out.message_key[0] != 0 {
+                let units = out
+                    .message_key
+                    .split(|u| *u == 0)
+                    .next()
+                    .unwrap_or_default();
+                match self.game.message_key(&String::from_utf16_lossy(units)) {
+                    Ok(Some(msg)) if self.local.messages.len() < 32 => {
+                        self.local.messages.push_back(msg)
+                    }
+                    Ok(Some(_)) => eprintln!("Local chat queue full"),
+                    Ok(None) => {}
+                    Err(err) => eprintln!("Local chat failed {err}"),
+                }
+            }
             let key = if buttons >> 24 == 0 && buttons & 8192 != 0 {
                 if out.pack_down != 0 {
                     28
@@ -331,6 +380,10 @@ impl<S: Read + Write> Pair<S> {
                 render_player(sim, out, state, seconds, input.yaw, buttons, false)
             })
             .unwrap();
+        let (global, team, editing) = self.game.chat_input();
+        out.chat_key = global.into();
+        out.team_chat_key = team.into();
+        out.chat_editing = editing.into();
         if let Some(yaw) = self.game.take_spawn(i) {
             out.spawn_look = [yaw, 1.];
         }
@@ -350,7 +403,7 @@ impl<S: Read + Write> Pair<S> {
 
 #[test]
 fn packet_bounds() {
-    let mut frame = [0; 64];
+    let mut frame = [0; SIZE];
     let mut queue = MoveQueue::default();
     let m = queue
         .collect(
@@ -364,6 +417,12 @@ fn packet_bounds() {
     assert_eq!(queue.write_moves(&mut frame[..15], 0), Some(113));
     assert_eq!(decode(&frame, 0).unwrap(), m);
     assert!(decode(&frame, 1).is_err());
+    assert_eq!(message(&frame).unwrap(), None);
+    frame[64] = 2;
+    frame[65..68].copy_from_slice("hé".as_bytes());
+    assert_eq!(message(&frame).unwrap(), Some((true, "hé")));
+    frame[67] = 255;
+    assert!(message(&frame).is_err());
     frame[17] = 255;
     assert!(decode(&frame, 0).is_err());
 }
@@ -388,6 +447,7 @@ fn local_pair() {
                 socket.set_nonblocking(true).unwrap();
                 let mut scene = Simulation::new(&terrain, &mesh, settings.clone());
                 scene.set_target_armour(&rigs);
+                scene.load_cluster(&inv).unwrap();
                 Pair {
                     game: Box::new(HumanMatch::new(scene, CtfTeam::One, "Visitor").unwrap()),
                     viewer,
@@ -401,6 +461,9 @@ fn local_pair() {
             let mut clients = [setup(0, a), setup(1, b)];
             let before = clients[0].game.positions();
             let mut eyes = [[0.; 3]; 2];
+            let mut global = [false; 2];
+            let mut team = [false; 2];
+            let mut flood = [false; 2];
             for tick in 0..140 {
                 for i in [0, 1, 0] {
                     let c = &mut clients[i];
@@ -408,6 +471,19 @@ fn local_pair() {
                     // Same zero initialization as AppKit's C PlayerFrame.
                     let mut frame: PlayerFrame = unsafe { std::mem::zeroed() };
                     if first {
+                        let text = match (tick, i) {
+                            (9, 0) => "u",
+                            (10, 0) => "public",
+                            (11, 0) => "\r",
+                            (12..=23, 0) => ["u", "repeat", "\r"][tick as usize % 3],
+                            (15, 1) => "y",
+                            (16, 1) => "private",
+                            (17, 1) => "\r",
+                            _ => "",
+                        };
+                        for (unit, v) in frame.message_key.iter_mut().zip(text.encode_utf16()) {
+                            *unit = v;
+                        }
                         frame.weapon_key = match (tick, i) {
                             (2, 0) => 11,
                             (4, 0) => 2,
@@ -440,6 +516,14 @@ fn local_pair() {
                         buttons | 16384,
                     );
                     assert!(c.socket.is_some());
+                    let line = String::from_utf8_lossy(&frame.hud_line);
+                    global[i] |= line.contains("public");
+                    team[i] |= line.contains("private");
+                    flood[i] |= line.contains("FLOOD PROTECTION");
+                    assert_eq!(
+                        (frame.chat_key, frame.team_chat_key),
+                        (u32::from(b'u'), u32::from(b'y'))
+                    );
                     eyes[i] = frame.eye;
                     if tick == 42 {
                         assert_eq!(frame.hand_count, 1);
@@ -464,7 +548,10 @@ fn local_pair() {
             assert!(clients[0].game.health()[0] > 0.);
             let game = &mut clients[0].game;
             let before = game.positions();
-            let mut packets = [[0; 64]; 2];
+            assert_eq!(global, [true, true]);
+            assert_eq!(team, [false, true]);
+            assert_eq!(flood, [true, false]);
+            let mut packets = [[0; SIZE]; 2];
             packets[1][63] = 1;
             assert!(step(game, packets, 0).unwrap_err().contains("diverged"));
             assert_eq!(before, game.positions());
@@ -510,12 +597,12 @@ fn partial_exchange() {
         received: 0,
     };
     let mut exchange = Exchange {
-        local: [121; 64],
-        remote: [0; 64],
+        local: [121; SIZE],
+        remote: [0; SIZE],
         sent: 0,
         read: 0,
     };
-    for _ in 0..64 {
+    for _ in 0..SIZE {
         if exchange.poll(&mut stream).unwrap() {
             break;
         }

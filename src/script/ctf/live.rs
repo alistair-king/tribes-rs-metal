@@ -674,6 +674,14 @@ impl Live {
                     Action::CtfRadio(thread) => {
                         s.chat.process.run(h, f, &[Num(thread as f32)])?;
                     }
+                    Action::CtfChatTimer(id, reset) => {
+                        let program = if reset {
+                            &s.chat.reset
+                        } else {
+                            &s.chat.timeout
+                        };
+                        program.run(h, f, &[Object(id)])?;
+                    }
                     Action::CtfVoice(slot) => s.chat.run(h, f, slot)?,
                     Action::MatchWarning(left) => {
                         s.warning.run(h, f, &[Num(left as f32)])?;
@@ -1204,6 +1212,26 @@ impl Live {
         let [local, _] = self.tick_clients(c, world, pos, velocity, mounted, ms)?;
         Ok(local)
     }
+    pub(crate) fn send_chat(
+        &mut self,
+        sender: usize,
+        team: bool,
+        text: String,
+    ) -> Result<(), String> {
+        let client = *[CLIENT, PEER].get(sender).ok_or("unknown chat sender")?;
+        let scripts = &self.scripts.chat;
+        if self.fields.global_value("$Host::MaxMessageLen").is_none() {
+            for program in &scripts.defaults {
+                program.run(&mut self.host, &mut self.fields, &[])?;
+            }
+        }
+        scripts.submit[team as usize].run(
+            &mut self.host,
+            &mut self.fields,
+            &[Object(client), Text(text)],
+        )?;
+        Ok(())
+    }
     pub(crate) fn tick_clients(
         &mut self,
         c: &Combat,
@@ -1465,6 +1493,12 @@ impl Live {
                     ui.client_notice(&[packet])
                 };
                 match (name.as_str(), args.as_slice()) {
+                    ("chatmessage", [Object(CLIENT), _, packet @ ..]) => {
+                        collect(0, ui.chat_notice(packet)?)
+                    }
+                    ("chatmessage", [Object(PEER), _, packet @ ..]) if visitor.is_some() => {
+                        collect(1, ui.chat_notice(packet)?)
+                    }
                     ("messageclient", [Object(CLIENT), ..]) => {
                         collect(0, ui.client_notice(&[args])?)
                     }

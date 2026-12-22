@@ -733,6 +733,7 @@ impl Native for Host {
             "$host::tournamentmode" | "$host::usecustomskins" => Ok(Empty),
             _ if k.starts_with("$chattable[") || k.starts_with("$aimsgthread") => Ok(Empty),
             "$host::floodprotectionenabled" | "$aidisablechatresponse" => Ok(Empty),
+            "spamreset" | "spammessagetimeout" => Ok(Text(k.into())),
             "generatorlarge"
             | "sensormediumpulse"
             | "sensorlargepulse"
@@ -980,6 +981,20 @@ impl Native for Host {
                 return self
                     .timers
                     .schedule(ms.number()?, Action::CtfRadio(thread.number()? as u32))
+            }
+            (Some(id @ (CLIENT | PEER)), "schedule", [delay, Text(method)])
+                if matches!(method.as_str(), "spamreset" | "spammessagetimeout") =>
+            {
+                return self.timers.schedule(
+                    delay.number()?,
+                    Action::CtfChatTimer(id, method == "spamreset"),
+                );
+            }
+            (None, "commandtoclient", [Object(CLIENT | PEER), Text(cmd), ..])
+                if cmd.eq_ignore_ascii_case("ChatMessage") =>
+            {
+                self.requests
+                    .push((None, "chatmessage".into(), args.to_vec()));
             }
             (None, "commandtoclient", [Object(CLIENT), Text(cmd), args @ ..])
                 if cmd.eq_ignore_ascii_case("CannedChatMessage") =>
@@ -1513,6 +1528,19 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         "Inventory",
         "ctfInventoryHud",
     )?;
+    for (path, entry) in [
+        ("scripts/serverdefaults.cs", "chatDefaults"),
+        ("scripts/message.cs", "chatLimits"),
+    ] {
+        defs.table_assignments(&String::from_utf8_lossy(&files[path]), entry, |key| {
+            let key = key.to_ascii_lowercase();
+            key.starts_with("$spam_")
+                || matches!(
+                    key.as_str(),
+                    "$host::maxmessagelen" | "$host::floodprotectionenabled"
+                )
+        })?;
+    }
     defs.table_assignments(
         &String::from_utf8_lossy(&files["scripts/aiinventory.cs"]),
         "ctfEquipment",
@@ -1617,6 +1645,11 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         (
             "scripts/message.cs",
             vec![
+                "chatMessageAll",
+                "chatMessageTeam",
+                "chatMessageClient",
+                "GameConnection::spamReset",
+                "GameConnection::spamMessageTimeout",
                 "cannedChatMessageTeam",
                 "cannedChatMessageAll",
                 "cannedChatMessageClient",
@@ -1747,6 +1780,8 @@ fn definitions(files: &BTreeMap<String, Vec<u8>>) -> Result<Definitions, String>
         (
             "scripts/hud.cs",
             vec![
+                "serverCmdMessageSent",
+                "serverCmdTeamMessageSent",
                 "serverCmdShowHud",
                 "serverCmdHideHud",
                 "updateScoreHudThread",
