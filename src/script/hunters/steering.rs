@@ -48,7 +48,7 @@ impl Steering {
         if let (Some(p), Some(graph)) = (destination, &state.graph) {
             let goal = match self.crossing {
                 Some((target, start, end)) if target == p && end.2 < start.2 => (start, 0.2),
-                _ => (p, state.tolerance),
+                _ => (p, state.ai_clients[&BOT].tolerance),
             };
             let up = crate::collision::UP * actor.half.2;
             let feet = actor.center - up;
@@ -137,7 +137,7 @@ impl Steering {
             Some(self.via.map_or(next, |point| (point, 0.2)))
         } else {
             *self = Default::default();
-            destination.map(|p| (p, state.tolerance))
+            destination.map(|p| (p, state.ai_clients[&BOT].tolerance))
         }
     }
 }

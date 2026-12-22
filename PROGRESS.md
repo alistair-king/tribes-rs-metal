@@ -8,7 +8,7 @@ Base client movement evidence and a headless move codec are in docs/move-evidenc
 
 ## Current mode
 
-- Hunters now runs missionLoadDone and uses a registered ClientGroup. A third scripted client gets a separate team, kit and flag mount, returns flags and ranks in the score HUD. Live play still has one bot. Continue with per-player task state and combat before exposing more opponents.
+- Hunters now runs missionLoadDone and uses a registered ClientGroup. A third scripted client gets a separate team, kit and flag mount, returns flags and ranks in the score HUD. Live play still has one bot. Two scripted bots independently select a Nexus return and pursuit in the roster test. Continue with stable simulation slots and per-opponent combat before exposing more opponents.
 
 Finish individual Hunters and bot support, then prioritize matching the original in-game HUD across modes. Keep CTF bot navigation paused.
 

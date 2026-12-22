@@ -2,7 +2,7 @@
 use super::*;
 pub(super) const TABLE: u32 = 18;
 pub(super) const DATA: u32 = 30;
-const FIRST: u32 = 500;
+pub(super) const FIRST: u32 = 500;
 #[derive(Default, Clone)]
 pub(super) struct Pads {
     origins: Vec<[f32; 3]>,
@@ -88,35 +88,34 @@ fn hunters_station() -> Result<(), String> {
         .0;
     let trigger = g.world.positions[&(id + 1)];
     g.advance(30000)?;
-    g.world.damage[1] = 0.5;
-    g.world.hidden_ms = Some(60000.);
+    g.world.avatars.get_mut(&BOT_BODY).unwrap().damage = 0.5;
+    g.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = Some(60000.);
     g.world.positions.insert(PLAYER, trigger + V(150., 0., 0.));
     g.world.positions.insert(BOT_BODY, trigger + V(7., 0., 0.));
     let powered = g.world.pads.status.clone();
     for status in g.world.pads.status.values_mut() {
         *status = (false, false);
     }
-    let station_task = g
+    let (&station_task, _) = g
         .world
         .tasks
         .iter()
-        .position(|name| name == "aiuseinventorytask")
-        .unwrap() as u32
-        + 101;
+        .find(|(_, t)| t.name == "aiuseinventorytask")
+        .unwrap();
     g.fields.put(station_task, "buyInvTime", Num(1.));
     g.run(
         "AIUseInventoryTask::weight",
         &[Object(station_task), Object(BOT)],
     )?;
-    assert_eq!(g.world.weight, 0.);
+    assert_eq!(g.world.tasks[&station_task].weight.unwrap_or_default(), 0.);
     g.world.pads.status = powered;
     g.decide()?;
-    assert_eq!(g.world.destination, Some(trigger));
+    assert_eq!(g.world.ai_clients[&BOT].destination, Some(trigger));
     assert_eq!(g.fields.get(BOT, "invToUse").unwrap().number()?, id as f32);
     g.world.positions.insert(PLAYER, trigger);
     g.advance(500)?;
     g.decide()?;
-    assert!(g.world.range_goal.is_some());
+    assert!(g.world.ai_clients[&BOT].range_goal.is_some());
     assert!(!g.world.pads.purchased);
     g.world.positions.insert(PLAYER, trigger + V(150., 0., 0.));
     g.world.positions.insert(BOT_BODY, trigger);

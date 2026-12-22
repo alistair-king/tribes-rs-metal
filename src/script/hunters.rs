@@ -51,21 +51,47 @@ const DATA: u32 = 9;
 
 #[derive(Clone, Default)]
 struct Avatar {
+    velocity: V,
+    yaw: f32,
+    damage: f32,
+    energy: f32,
     selected: String,
     flag_slot: Option<u32>,
     touching_nexus: bool,
 }
 
+#[derive(Clone)]
+struct Task {
+    owner: u32,
+    name: String,
+    clock: cadence::Clock,
+    weight: Option<f32>,
+}
+
+#[derive(Clone, Default)]
+struct Agent {
+    body: u32,
+    bot_half: f32,
+    hidden_ms: Option<f32>,
+    projectile: String,
+    tolerance: f32,
+    active_task: Option<u32>,
+    mine_target: Option<u32>,
+    range_goal: Option<(V, f32)>,
+    victim_ms: Option<f32>,
+    weight: f32,
+    destination: Option<V>,
+    enemy: Option<u32>,
+}
 #[derive(Clone, Default)]
 struct World {
     avatars: std::collections::BTreeMap<u32, Avatar>,
     clients: Vec<u32>,
-    ai_clients: std::collections::BTreeSet<u32>,
+    ai_clients: std::collections::BTreeMap<u32, Agent>,
     objectives: Vec<(u32, std::sync::Arc<Program>)>,
     sets: sets::Sets,
     mission: Vec<u32>,
     graph: Option<std::sync::Arc<super::ctf::nav::Graph>>,
-    bot_half: f32,
     distances: super::ctf::nav::Distances,
     // Several task weights can ask about the same destination on one poll.
     paths: std::collections::BTreeMap<[u32; 6], f32>,
@@ -80,29 +106,19 @@ struct World {
     zone: zone::Zone,
     nexus_half: V,
     cycle: bool,
-    hidden_ms: Option<f32>,
-    damage: [f32; 2],
-    energy: [f32; 2],
-    projectile: String,
     dead: bool,
     timers: Events,
-    velocity: [V; 2],
     bot_dead: bool,
     death_action: Option<(String, f32)>,
-    tolerance: f32,
-    active_task: Option<u32>,
     pads: stations::Pads,
     pickups: pickups::Items,
     mines: Vec<u32>,
-    mine_target: Option<u32>,
-    range_goal: Option<(V, f32)>,
-    victim_ms: Option<f32>,
     chat: super::ctf::chat::Queue,
     pool: Option<super::ctf::spawn::Spawns>,
     drop_pack: Option<crate::settings::Pack>,
     bot_team: u8,
-    tasks: Vec<String>,
-    clocks: Vec<cadence::Clock>,
+    tasks: std::collections::BTreeMap<u32, Task>,
+    next_task: u32,
     budget: cadence::Slicer,
     seed: u32,
     next: u32,
@@ -110,15 +126,10 @@ struct World {
     sales: Vec<u32>,
     deleted: Vec<u32>,
     drops: std::collections::BTreeMap<u32, flags::Drop>,
-    yaw: f32,
     throw: bool,
     impulses: std::collections::BTreeMap<u32, V>,
     items: super::ctf::inventory::Items,
     positions: std::collections::BTreeMap<u32, V>,
-    weight: f32,
-    weights: std::collections::BTreeMap<u32, f32>,
-    destination: Option<V>,
-    enemy: Option<u32>,
     mounted: Option<u32>,
 
     messages: Vec<Vec<Val>>,
@@ -249,6 +260,9 @@ impl Native for World {
         args: &[Val],
         fields: &mut Fields,
     ) -> Result<Val, String> {
+        if self.ai_clients.contains_key(&id) && name == "getsensorgroup" {
+            return Ok(fields.get(id, "team").cloned().unwrap_or(Empty));
+        }
         if id == sets::MISSION && name == "objectiveinit" {
             for (object, program) in std::mem::take(&mut self.objectives) {
                 program.run(self, fields, &[Object(DATA), Object(object)])?;
@@ -400,16 +414,21 @@ impl Native for World {
                 self.mounted = None;
                 Empty
             }
-            (Some(BOT), "cleartasks") => {
-                self.tasks.clear();
-                self.clocks.clear();
-                self.weights.clear();
-                self.active_task = None;
+            (Some(client), "cleartasks") if self.ai_clients.contains_key(&client) => {
+                self.tasks.retain(|id, task| {
+                    if task.owner == client {
+                        self.deleted.push(*id);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                self.ai_clients.get_mut(&client).unwrap().active_task = None;
                 Empty
             }
-            (Some(BOT), "missioncyclecleanup") => {
-                self.hidden_ms = None;
-                self.victim_ms = None;
+            (Some(client), "missioncyclecleanup") if self.ai_clients.contains_key(&client) => {
+                self.ai_clients.get_mut(&client).unwrap().hidden_ms = None;
+                self.ai_clients.get_mut(&client).unwrap().victim_ms = None;
                 Empty
             }
             (None, "cyclemissions") => {
@@ -478,26 +497,31 @@ impl Native for World {
                 Empty
             }
             (Some(NEXUS), "getid") => Object(NEXUS),
-            (Some(BOT), "getpathdistance") => {
+            (Some(client), "getpathdistance") if self.ai_clients.contains_key(&client) => {
                 if matches!(&args[0], Empty) || matches!(&args[0],Text(s) if s.is_empty()) {
                     return Ok(Num(-1.));
                 }
                 let target = super::runtime::position_operand(&args[0])?;
-                let center = self.positions[&BOT_BODY];
+                let center = self.positions[&self.ai_clients[&client].body];
                 if target == center {
                     return Ok(Num(0.));
                 }
-                let feet = center - crate::collision::UP * self.bot_half;
+                let feet = center - crate::collision::UP * self.ai_clients[&client].bot_half;
                 let key = [feet.0, feet.1, feet.2, target.0, target.1, target.2].map(f32::to_bits);
                 let distance = self.paths.entry(key).or_insert_with(|| {
                     self.distances.distance(self.graph.as_deref(), feet, target)
                 });
                 Num(*distance)
             }
-            (Some(BOT), "getvictimcorpse") => self.victim_ms.map_or(Num(-1.), |_| Object(CORPSE)),
-            (Some(BOT), "getvictimtime") => Num(self.victim_ms.unwrap_or_default()),
+            (Some(client), "getvictimcorpse") if self.ai_clients.contains_key(&client) => self
+                .ai_clients[&client]
+                .victim_ms
+                .map_or(Num(-1.), |_| Object(CORPSE)),
+            (Some(client), "getvictimtime") if self.ai_clients.contains_key(&client) => {
+                Num(self.ai_clients[&client].victim_ms.unwrap_or_default())
+            }
             // No independent aim-at animation yet. Use the stock voice-only branch.
-            (Some(BOT), "aimat") => Num(0.),
+            (Some(client), "aimat") if self.ai_clients.contains_key(&client) => Num(0.),
             (None, "addtaggedstring") => args[0].clone(),
             (Some(id @ (PLAYER | BOT_BODY)), "setactionthread") if args.len() == 1 => {
                 if id == BOT_BODY {
@@ -514,51 +538,64 @@ impl Native for World {
                     .insert(args[0].number()? as u32, args[1].text()?.to_lowercase());
                 Empty
             }
-            (Some(BOT), "steprangeobject") => {
+            (Some(client), "steprangeobject") if self.ai_clients.contains_key(&client) => {
                 let id = args[0].number()? as u32;
                 let point = *self.positions.get(&id).ok_or("missing range object")?;
-                self.range_goal = Some(super::ctf::range_goal(
-                    self.positions[&BOT_BODY],
-                    point,
-                    args[2].number()?,
-                    args[3].number()?,
-                ));
+                self.ai_clients.get_mut(&client).unwrap().range_goal =
+                    Some(super::ctf::range_goal(
+                        self.positions[&self.ai_clients[&client].body],
+                        point,
+                        args[2].number()?,
+                        args[3].number()?,
+                    ));
                 Empty
             }
-            (Some(BOT), "getstepstatus") => {
-                let done = self.range_goal.is_none_or(|(point, radius)| {
-                    let d = point - self.positions[&BOT_BODY];
-                    d.0.hypot(d.1) <= radius
-                });
+            (Some(client), "getstepstatus") if self.ai_clients.contains_key(&client) => {
+                let done = self.ai_clients[&client]
+                    .range_goal
+                    .is_none_or(|(point, radius)| {
+                        let d = point - self.positions[&self.ai_clients[&client].body];
+                        d.0.hypot(d.1) <= radius
+                    });
                 Text(if done { "Finished" } else { "InProgress" }.into())
             }
-            (Some(BOT), "settargetobject") => {
-                self.mine_target = match args[0] {
+            (Some(client), "settargetobject") if self.ai_clients.contains_key(&client) => {
+                self.ai_clients.get_mut(&client).unwrap().mine_target = match args[0] {
                     Object(id) if self.mines.contains(&id) => Some(id - MINE_BASE),
                     Num(-1.) => None,
                     _ => return Err("unknown Hunters object target".into()),
                 };
                 Empty
             }
-            (Some(BOT), "getskilllevel") => Num(0.7),
-            (Some(BOT), "haslostoclient") | (None, "istargetvisible") => {
-                Num(self.hidden_ms.is_none() as u8 as f32)
+            (Some(client), "getskilllevel") if self.ai_clients.contains_key(&client) => Num(0.7),
+            (None, "istargetvisible") => {
+                Num(self.ai_clients[&BOT].hidden_ms.is_none() as u8 as f32)
             }
-            (Some(BOT), "getclientlostime") => Num(self.hidden_ms.unwrap_or_default()),
-            (Some(BOT), "getsensorgroup") => Num(self.bot_team.into()),
-            (Some(BOT), "getdetectperiod") => Num(super::ctf::DETECT_MS),
-            (Some(BOT), "stepidle" | "stop" | "clearstep") => {
-                self.range_goal = None;
-                self.destination = None;
+            (Some(client), "haslostoclient") if self.ai_clients.contains_key(&client) => {
+                Num(self.ai_clients[&client].hidden_ms.is_none() as u8 as f32)
+            }
+            (Some(client), "getclientlostime") if self.ai_clients.contains_key(&client) => {
+                Num(self.ai_clients[&client].hidden_ms.unwrap_or_default())
+            }
+
+            (Some(client), "getdetectperiod") if self.ai_clients.contains_key(&client) => {
+                Num(super::ctf::DETECT_MS)
+            }
+            (Some(client), "stepidle" | "stop" | "clearstep")
+                if self.ai_clients.contains_key(&client) =>
+            {
+                self.ai_clients.get_mut(&client).unwrap().range_goal = None;
+                self.ai_clients.get_mut(&client).unwrap().destination = None;
                 Empty
             }
             (Some(client), "isaicontrolled") if self.clients.contains(&client) => {
-                Num(self.ai_clients.contains(&client) as u8 as f32)
+                Num(self.ai_clients.contains_key(&client) as u8 as f32)
             }
-            (Some(PLAYER), "getenergypercent") => Num(self.energy[0]),
-            (Some(BOT_BODY), "getenergypercent") => Num(self.energy[1]),
-            (Some(BOT), "setweaponinfo") => {
-                self.projectile = args[0].text()?;
+            (Some(body), "getenergypercent") if self.avatars.contains_key(&body) => {
+                Num(self.avatars[&body].energy)
+            }
+            (Some(client), "setweaponinfo") if self.ai_clients.contains_key(&client) => {
+                self.ai_clients.get_mut(&client).unwrap().projectile = args[0].text()?;
                 Empty
             }
             (Some(id), "getdatablock") if self.mines.contains(&id) => Object(
@@ -569,8 +606,9 @@ impl Native for World {
             (Some(id), "getclassname") if self.items.id("MineDeployed") == Some(id) => {
                 Text("ItemData".into())
             }
-            (Some(PLAYER), "getdamagepercent") => Num(self.damage[0]),
-            (Some(BOT_BODY), "getdamagepercent") => Num(self.damage[1]),
+            (Some(body), "getdamagepercent") if self.avatars.contains_key(&body) => {
+                Num(self.avatars[&body].damage)
+            }
             (None, "navgraph.randnode" | "navgraph.randnodeloc") => {
                 return self
                     .pool
@@ -589,23 +627,31 @@ impl Native for World {
             (None, "nametoid") => self.sets.lookup(&args[0].text()?),
             (Some(ARMOR), "getclassname") => Text("PlayerData".into()),
             (Some(ARMOR), "getname") => Text("LightMaleHumanArmor".into()),
-            (Some(BOT), "clientdetected") if args.first() == Some(&Object(CLIENT)) => {
-                self.hidden_ms = None;
+            (Some(client), "clientdetected")
+                if self.ai_clients.contains_key(&client)
+                    && args.first() == Some(&Object(CLIENT)) =>
+            {
+                self.ai_clients.get_mut(&client).unwrap().hidden_ms = None;
                 Empty
             }
             (Some(id), "getname") => Text(self.items.name(id).ok_or("unknown item")?.into()),
             (Some(_), "oninventory" | "inccatagory") => Empty,
-            (Some(BOT), "getengagetarget") => self.enemy.map_or(Num(-1.), Object),
-            (Some(BOT), "stepmove") => {
-                self.destination = Some(super::runtime::position_operand(&args[0])?);
-                self.tolerance = args[1].number()?;
+            (Some(client), "getengagetarget") if self.ai_clients.contains_key(&client) => {
+                self.ai_clients[&client].enemy.map_or(Num(-1.), Object)
+            }
+            (Some(client), "stepmove") if self.ai_clients.contains_key(&client) => {
+                self.ai_clients.get_mut(&client).unwrap().destination =
+                    Some(super::runtime::position_operand(&args[0])?);
+                self.ai_clients.get_mut(&client).unwrap().tolerance = args[1].number()?;
                 Empty
             }
-            (Some(BOT), "stepengage" | "setengagetarget") => {
+            (Some(client), "stepengage" | "setengagetarget")
+                if self.ai_clients.contains_key(&client) =>
+            {
                 // getWord returns a textual client ID in AIEngageTask.
-                self.enemy = self
+                self.ai_clients.get_mut(&client).unwrap().enemy = self
                     .named_receiver(&args[0].text()?)
-                    .filter(|id| matches!(*id, CLIENT | BOT));
+                    .filter(|id| self.clients.contains(id));
                 Empty
             }
             (Some(CLEANUP), "add") => Empty,
@@ -687,11 +733,12 @@ impl Native for World {
                 | "aireleasehumancontrol"
                 | "aicorpseadded",
             ) => Empty,
-            (Some(PLAYER), "getvelocity") => Vector(self.velocity[0]),
-            (Some(BOT_BODY), "getvelocity") => Vector(self.velocity[1]),
-            (Some(id @ (PLAYER | BOT_BODY)), "gettransform") => {
+            (Some(body), "getvelocity") if self.avatars.contains_key(&body) => {
+                Vector(self.avatars[&body].velocity)
+            }
+            (Some(id), "gettransform") if self.avatars.contains_key(&id) => {
                 let V(x, y, z) = self.positions[&id];
-                Text(format!("{x} {y} {z} 0 0 1 {}", self.yaw))
+                Text(format!("{x} {y} {z} 0 0 1 {}", self.avatars[&id].yaw))
             }
             (Some(id @ FIRST_ITEM..), "applyimpulse") => {
                 self.impulses.insert(id, as_vector(&args[1])?);
@@ -708,11 +755,8 @@ impl Native for World {
                 Empty
             }
             (Some(FLAGS), "getobject") => Object(self.flags[args[0].number()? as usize]),
-            (Some(id @ 101..), "setweightfreq" | "setmonitorfreq") => {
-                let clock = self
-                    .clocks
-                    .get_mut((id - 101) as usize)
-                    .ok_or("unknown AI task")?;
+            (Some(id), "setweightfreq" | "setmonitorfreq") => {
+                let clock = &mut self.tasks.get_mut(&id).ok_or("unknown AI task")?.clock;
                 let value = args[0].number()? as i32;
                 if name == "setweightfreq" {
                     clock.set_weight_freq(value);
@@ -721,8 +765,9 @@ impl Native for World {
                 }
                 Empty
             }
-            (Some(100..), "setweight") => {
-                self.weight = args[0].number()?;
+            (Some(id), "setweight") => {
+                let task = self.tasks.get_mut(&id).ok_or("unknown AI task")?;
+                task.weight = Some(args[0].number()?);
                 Empty
             }
             (None, "alloctarget") => Num(-1.),
@@ -823,10 +868,23 @@ impl Native for World {
                 self.drops.remove(&id);
                 Empty
             }
-            (Some(BOT), "addtask") => {
-                self.tasks.push(args[0].text()?);
-                self.clocks.push(Default::default());
-                Object(100 + self.tasks.len() as u32)
+            (Some(client), "addtask") if self.ai_clients.contains_key(&client) => {
+                // Task objects occupy the gap below the mission station IDs.
+                let id = 101 + self.next_task;
+                if id >= stations::FIRST {
+                    return Err("too many Hunters task objects".into());
+                }
+                self.next_task += 1;
+                self.tasks.insert(
+                    id,
+                    Task {
+                        owner: client,
+                        name: args[0].text()?,
+                        clock: Default::default(),
+                        weight: None,
+                    },
+                );
+                Object(id)
             }
             _ => return Err(format!("unsupported Hunters call {id:?} {name} {args:?}")),
         })
@@ -881,7 +939,13 @@ impl Match {
         self.world.avatars.insert(body, Avatar::default());
         self.world.clients.push(client);
         if ai {
-            self.world.ai_clients.insert(client);
+            self.world.ai_clients.insert(
+                client,
+                Agent {
+                    body,
+                    ..Default::default()
+                },
+            );
         }
         for key in ["name", "nameBase"] {
             self.fields.put(client, key, Text(name.into()));
@@ -1448,55 +1512,80 @@ impl Match {
     }
     // The headless scenario probe requests immediate decisions without stepping time.
     fn decide(&mut self) -> Result<(), String> {
-        self.arbitrate(true)
+        self.arbitrate(BOT, true)
     }
-    fn arbitrate(&mut self, force: bool) -> Result<(), String> {
+    fn arbitrate(&mut self, client: u32, force: bool) -> Result<(), String> {
+        if !self.world.ai_clients.contains_key(&client) {
+            return Err(format!("unknown AI client {client}"));
+        }
         self.world.paths.clear();
         // Hunters::assume initializes the task at spawn. Its weight callback
         // selects a destination and target that must survive until monitor.
         let mut best = 0.;
         let mut winner = None;
         // addTask supplies the order. Keep a stable snapshot while calling scripts.
-        for (index, task) in self.world.tasks.clone().into_iter().enumerate() {
-            let id = 101 + index as u32;
-            // A callback can keep its current target and return without setWeight.
-            self.world.weight = self.world.weights.get(&id).copied().unwrap_or_default();
-            if force || self.world.clocks[index].due {
-                if task == "aipickupitemtask" && !self.world.weights.contains_key(&id) {
-                    self.run("AIPickupItemTask::assume", &[Object(id), Object(BOT)])?;
+        let order: Vec<_> = self
+            .world
+            .tasks
+            .iter()
+            .filter(|(_, t)| t.owner == client)
+            .map(|(&id, t)| (id, t.name.clone()))
+            .collect();
+        for (id, task) in order {
+            let state = &self.world.tasks[&id];
+            if force || state.clock.due {
+                if task == "aipickupitemtask" && state.weight.is_none() {
+                    self.run("AIPickupItemTask::assume", &[Object(id), Object(client)])?;
                 }
-                self.run(&format!("{task}::weight"), &[Object(id), Object(BOT)])?;
-                self.world.weights.insert(id, self.world.weight);
+                self.run(&format!("{task}::weight"), &[Object(id), Object(client)])?;
+                // A callback can keep its previous weight by returning early.
+                self.world
+                    .tasks
+                    .get_mut(&id)
+                    .ok_or("missing weighted task")?
+                    .weight
+                    .get_or_insert(0.);
             }
-            if winner.is_none() || self.world.weight > best {
-                best = self.world.weight;
+            let weight = self.world.tasks[&id].weight.unwrap_or_default();
+            if winner.is_none() || weight > best {
+                best = weight;
                 winner = Some((id, task));
             }
         }
-        self.world.weight = best;
+        self.world.ai_clients.get_mut(&client).unwrap().weight = best;
         let next = winner.as_ref().map(|(id, _)| *id);
-        let previous = self.world.active_task;
+        let previous = self.world.ai_clients[&client].active_task;
         if previous != next {
             if let Some(id) = previous {
-                let old = &self.world.tasks[(id - 101) as usize];
-                self.run(&format!("{old}::retire"), &[Object(id), Object(BOT)])?;
+                let old = &self.world.tasks[&id].name;
+                self.run(&format!("{old}::retire"), &[Object(id), Object(client)])?;
             }
-            self.world.range_goal = None;
-            self.world.active_task = next;
-            self.world.enemy = None;
+            let agent = self.world.ai_clients.get_mut(&client).unwrap();
+            agent.range_goal = None;
+            agent.active_task = next;
+            agent.enemy = None;
         }
         if let Some((id, task)) = winner {
-            let args = [Object(id), Object(BOT)];
+            let args = [Object(id), Object(client)];
             if previous != next && !matches!(task.as_str(), "aihunterstask" | "aipickupitemtask") {
                 self.run(&format!("{task}::assume"), &args)?;
             }
-            if force || self.world.clocks[(id - 101) as usize].monitor(previous != next) {
-                self.world.destination = None;
+            if force
+                || self
+                    .world
+                    .tasks
+                    .get_mut(&id)
+                    .ok_or("missing active task")?
+                    .clock
+                    .monitor(previous != next)
+            {
+                self.world.ai_clients.get_mut(&client).unwrap().destination = None;
                 self.run(&format!("{task}::monitor"), &args)?;
             }
-            if let Some((point, tolerance)) = self.world.range_goal {
-                self.world.destination = Some(point);
-                self.world.tolerance = tolerance;
+            let agent = self.world.ai_clients.get_mut(&client).unwrap();
+            if let Some((point, tolerance)) = agent.range_goal {
+                agent.destination = Some(point);
+                agent.tolerance = tolerance;
             }
         }
         Ok(())
@@ -1573,12 +1662,12 @@ impl Match {
             ],
         )?;
         if victim == BOT {
-            self.world.victim_ms = None;
+            self.world.ai_clients.get_mut(&BOT).unwrap().victim_ms = None;
             self.world.positions.remove(&CORPSE);
             self.world.bot_dead = true;
         } else {
             if killer == BOT {
-                self.world.victim_ms = Some(self.world.now);
+                self.world.ai_clients.get_mut(&BOT).unwrap().victim_ms = Some(self.world.now);
                 self.world
                     .positions
                     .insert(CORPSE, self.world.positions[&PLAYER]);
@@ -1673,13 +1762,15 @@ impl Match {
             self.world.bot_dead = false;
             self.world.death_action = None;
             self.run("HuntersGame::onAIRespawn", &[Object(GAME), Object(BOT)])?;
-            self.world.mine_target = None;
-            self.world.range_goal = None;
-            self.world.weights.clear();
-            self.world.clocks.fill(Default::default());
-            self.world.active_task = None;
-            self.world.enemy = None;
-            self.world.destination = None;
+            self.world.ai_clients.get_mut(&BOT).unwrap().mine_target = None;
+            self.world.ai_clients.get_mut(&BOT).unwrap().range_goal = None;
+            for task in self.world.tasks.values_mut().filter(|t| t.owner == client) {
+                task.weight = None;
+                task.clock = Default::default();
+            }
+            self.world.ai_clients.get_mut(&BOT).unwrap().active_task = None;
+            self.world.ai_clients.get_mut(&BOT).unwrap().enemy = None;
+            self.world.ai_clients.get_mut(&BOT).unwrap().destination = None;
             self.task("AIHuntersTask::assume")?;
         } else {
             self.world.dead = false;
@@ -1801,17 +1892,17 @@ pub fn check(path: &Path) -> Result<Vec<String>, String> {
     let mut m = Match::start(&inv, scene)?;
     check_spawns(&inv, &m.defs, &maps)?;
     m.decide()?;
-    let opponent = m.world.enemy;
+    let opponent = m.world.ai_clients[&BOT].enemy;
     // Fixture with four carried flags, dropped through the live script.
     m.fields.put(CLIENT, "flagCount", Num(5.));
     m.release(PLAYER)?;
     m.decide()?;
-    let destination = m.world.destination;
+    let destination = m.world.ai_clients[&BOT].destination;
     for id in m.world.flags.clone() {
         m.pickup(BOT_BODY, id)?;
     }
     m.decide()?;
-    let nexus = m.world.destination;
+    let nexus = m.world.ai_clients[&BOT].destination;
     m.release(BOT_BODY)?;
     for id in m.world.flags.clone() {
         m.pickup(PLAYER, id)?;
@@ -1828,7 +1919,15 @@ pub fn check(path: &Path) -> Result<Vec<String>, String> {
                 .number()?
         ),
         format!("Nexus score for four flags: {}", m.number(CLIENT, "score")?),
-        format!("Bot tasks: {}", m.world.tasks.join(", ")),
+        format!(
+            "Bot tasks: {}",
+            m.world
+                .tasks
+                .values()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         format!("Bot target {opponent:?}, pickup {destination:?}, return {nexus:?}"),
     ])
 }
@@ -1855,10 +1954,10 @@ fn hunters_roster() -> Result<(), String> {
         roster.fields.global_value("$previousMissionType"),
         Some(&Text("Hunters".into()))
     );
-    let extra = 500;
-    roster.register_client(extra, 501, 502, "Scout", true)?;
+    let extra = 50;
+    roster.register_client(extra, 51, 52, "Scout", true)?;
     assert!(roster
-        .register_client(extra, 501, 502, "Duplicate", true)
+        .register_client(extra, 51, 52, "Duplicate", true)
         .is_err());
     roster.run(
         "HuntersGame::assignClientTeam",
@@ -1887,41 +1986,68 @@ fn hunters_roster() -> Result<(), String> {
         .call(Some(extra), "isaicontrolled", &[])?
         .truth());
     assert!(roster
-        .register_client(503, BOT_BODY, 504, "Duplicate body", true)
+        .register_client(53, BOT_BODY, 54, "Duplicate body", true)
         .is_err());
     roster.run(
         "HuntersGame::playerSpawned",
-        &[Object(GAME), Object(501), Object(ARMOR)],
+        &[Object(GAME), Object(51), Object(ARMOR)],
     )?;
     assert_eq!(
-        roster.number(501, "inv[DiscAmmo]")?,
+        roster.number(51, "inv[DiscAmmo]")?,
         roster.number(BOT_BODY, "inv[DiscAmmo]")?
     );
     assert_eq!(
-        roster.world.avatars[&501].selected,
+        roster.world.avatars[&51].selected,
         roster.world.avatars[&BOT_BODY].selected
     );
     roster
         .world
-        .call(Some(501), "use", &[Text("Blaster".into())])?;
+        .call(Some(51), "use", &[Text("Blaster".into())])?;
     assert_ne!(
-        roster.world.avatars[&501].selected,
+        roster.world.avatars[&51].selected,
         roster.world.avatars[&BOT_BODY].selected
     );
-    roster.world.positions.insert(501, V::default());
+    roster.world.positions.insert(51, V(12., 0., 0.));
+    roster.fields.put(51, "position", Vector(V(12., 0., 0.)));
     roster.fields.put(CLIENT, "flagCount", Num(5.));
     roster.release(PLAYER)?;
     for flag in roster.world.flags.clone() {
-        roster.pickup(501, flag)?;
+        roster.pickup(51, flag)?;
     }
-    assert!(roster.world.avatars[&501].flag_slot.is_some());
+    assert!(roster.world.avatars[&51].flag_slot.is_some());
     assert!(roster.world.avatars[&BOT_BODY].flag_slot.is_none());
     let args = [Object(GAME), Object(extra)];
     roster.run("DefaultGame::populateTeamRankArray", &args)?;
-    roster.deposit(501, 6000.)?;
+    for _ in 0..2 {
+        roster.run("HuntersGame::onAIRespawn", &args)?;
+    }
+    let original = roster.number(BOT, "huntersTask")? as u32;
+    let added = roster.number(extra, "huntersTask")? as u32;
+    assert_ne!(original, added);
+    assert_eq!(roster.world.tasks.len(), 16);
+    roster.run("AIHuntersTask::assume", &[Object(added), Object(extra)])?;
+    roster.arbitrate(extra, true)?;
+    assert_eq!(roster.world.ai_clients[&extra].active_task, Some(added));
+    assert!(roster.world.tasks[&added].weight.is_some());
+    assert_eq!(
+        roster.world.ai_clients[&extra].destination,
+        Some(roster.world.positions[&NEXUS])
+    );
+    assert_eq!(roster.world.ai_clients[&BOT].destination, None);
+    assert_eq!(roster.world.tasks[&original].weight, None);
+    roster.arbitrate(BOT, true)?;
+    assert_eq!(roster.world.ai_clients[&BOT].enemy, Some(extra));
+    assert_eq!(
+        roster.world.ai_clients[&extra].destination,
+        Some(roster.world.positions[&NEXUS])
+    );
+    roster.world.call(Some(extra), "cleartasks", &[])?;
+    assert_eq!(roster.world.tasks.len(), 8);
+    assert!(roster.world.tasks.values().all(|t| t.owner == BOT));
+    roster.deposit(51, 6000.)?;
     assert_eq!(roster.number(extra, "score")?, 10.);
     assert_eq!(roster.number(BOT, "score")?, 0.);
-    assert!(roster.world.avatars[&501].flag_slot.is_none());
+    assert!(roster.world.avatars[&51].flag_slot.is_none());
     assert_eq!(
         roster.fields.global_value("$TeamRank[0,count]"),
         Some(&Num(3.))
@@ -2026,26 +2152,28 @@ fn hunters_round() -> Result<(), String> {
     let at = V(11., 0., 0.);
     mines.sync_mines(std::iter::once((34, at)));
     mines.decide()?;
-    assert_eq!(mines.world.mine_target, None);
-    assert_eq!(mines.world.weights.len(), mines.world.tasks.len());
-    let turret = 101
-        + mines
-            .world
-            .tasks
-            .iter()
-            .position(|t| t == "aiengageturrettask")
-            .unwrap() as u32;
-    assert_eq!(mines.world.weights[&turret], 0.);
+    assert_eq!(mines.world.ai_clients[&BOT].mine_target, None);
+    assert!(mines.world.tasks.values().all(|t| t.weight.is_some()));
+    let (&turret, task) = mines
+        .world
+        .tasks
+        .iter()
+        .find(|(_, t)| t.name == "aiengageturrettask")
+        .unwrap();
+    assert_eq!(task.weight, Some(0.));
     assert_eq!(mines.number(turret, "engageTurret")?, -1.);
-    mines.world.velocity[1] = V(7., 0., 0.);
+    mines.world.avatars.get_mut(&BOT_BODY).unwrap().velocity = V(7., 0., 0.);
     mines.decide()?;
-    assert_eq!(mines.world.destination, Some(V(2., 0., 0.)));
+    assert_eq!(
+        mines.world.ai_clients[&BOT].destination,
+        Some(V(2., 0., 0.))
+    );
     mines.decide()?;
-    assert_eq!(mines.world.mine_target, Some(34));
+    assert_eq!(mines.world.ai_clients[&BOT].mine_target, Some(34));
     mines.sync_mines(std::iter::empty());
     mines.decide()?;
-    assert_eq!(mines.world.mine_target, None);
-    assert_eq!(mines.world.enemy, Some(CLIENT));
+    assert_eq!(mines.world.ai_clients[&BOT].mine_target, None);
+    assert_eq!(mines.world.ai_clients[&BOT].enemy, Some(CLIENT));
     let mut taunt = Match::start(&inv, &scene)?;
     taunt.advance(30000)?;
     taunt.kill(CLIENT, BOT, 1., String::new())?;
@@ -2056,14 +2184,14 @@ fn hunters_round() -> Result<(), String> {
         .contains_key(&format!("audio/voice/male1/{cry}.wav")));
     taunt.decide()?;
     let corpse = taunt.world.positions[&CORPSE];
-    assert_eq!(taunt.world.destination, Some(corpse));
+    assert_eq!(taunt.world.ai_clients[&BOT].destination, Some(corpse));
     taunt.advance(5000)?;
     let respawn = V(400., 0., 0.);
     taunt.world.positions.insert(PLAYER, respawn);
     taunt.revive(CLIENT, PLAYER)?;
-    taunt.world.hidden_ms = Some(30000.);
+    taunt.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = Some(30000.);
     taunt.decide()?;
-    assert_eq!(taunt.world.destination, Some(corpse));
+    assert_eq!(taunt.world.ai_clients[&BOT].destination, Some(corpse));
     taunt.world.positions.insert(BOT_BODY, corpse);
     taunt.advance(500)?;
     taunt.decide()?;
@@ -2084,20 +2212,20 @@ fn hunters_round() -> Result<(), String> {
     assert!(voices.mix(clip, right * 10000., right).is_none());
     taunt.advance(15000)?;
     taunt.decide()?;
-    assert_ne!(taunt.world.destination, Some(corpse));
+    assert_ne!(taunt.world.ai_clients[&BOT].destination, Some(corpse));
     let mut attacked = Match::start(&inv, &scene)?;
     attacked.advance(30000)?;
-    attacked.world.hidden_ms = Some(10000.);
+    attacked.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = Some(10000.);
     attacked.bot_hit(1.)?;
-    assert_eq!(attacked.world.hidden_ms, None);
+    assert_eq!(attacked.world.ai_clients[&BOT].hidden_ms, None);
     assert_eq!(
         attacked.fields.get(BOT, "lastDamageClient"),
         Some(&Object(CLIENT))
     );
     attacked.decide()?;
-    assert_eq!(attacked.world.enemy, Some(CLIENT));
+    assert_eq!(attacked.world.ai_clients[&BOT].enemy, Some(CLIENT));
     assert_eq!(
-        Some(&Num(attacked.world.weight)),
+        Some(&Num(attacked.world.ai_clients[&BOT].weight)),
         attacked.fields.global_value("$AIWeightReturnFire")
     );
     let player = m.world.positions[&PLAYER];
@@ -2106,32 +2234,38 @@ fn hunters_round() -> Result<(), String> {
     m.fields.put(PLAYER, "position", Vector(near));
     m.decide()?;
     assert_eq!(
-        m.world
+        m.world.ai_clients[&BOT]
             .active_task
-            .map(|id| m.world.tasks[(id - 101) as usize].as_str()),
+            .map(|id| m.world.tasks[&id].name.as_str()),
         Some("aiengagetask")
     );
-    assert_eq!(m.world.enemy, Some(CLIENT));
+    assert_eq!(m.world.ai_clients[&BOT].enemy, Some(CLIENT));
     assert_eq!(
-        Some(&Num(m.world.weight)),
+        Some(&Num(m.world.ai_clients[&BOT].weight)),
         m.fields.global_value("$AIWeightReturnFire")
     );
     m.world.positions.insert(PLAYER, player);
     m.fields.put(PLAYER, "position", Vector(player));
     m.decide()?;
-    assert_eq!(m.world.enemy, Some(CLIENT));
+    assert_eq!(m.world.ai_clients[&BOT].enemy, Some(CLIENT));
     m.fields.put(CLIENT, "flagCount", Num(5.));
     m.release(PLAYER)?;
     assert_eq!(m.world.flags.len(), 4);
     assert!(m.world.impulses.values().all(|v| v.1 > 0.));
     m.decide()?;
-    assert_eq!(m.world.destination, Some(m.world.positions[&PLAYER]));
+    assert_eq!(
+        m.world.ai_clients[&BOT].destination,
+        Some(m.world.positions[&PLAYER])
+    );
     for id in m.world.flags.clone() {
         m.pickup(BOT_BODY, id)?;
         assert!(m.pickup(PLAYER, id).is_err());
     }
     m.decide()?;
-    assert_eq!(m.world.destination, Some(m.world.positions[&NEXUS]));
+    assert_eq!(
+        m.world.ai_clients[&BOT].destination,
+        Some(m.world.positions[&NEXUS])
+    );
     m.release(BOT_BODY)?;
     for id in m.world.flags.clone() {
         m.pickup(PLAYER, id)?;
@@ -2293,7 +2427,14 @@ fn hunters_round() -> Result<(), String> {
         &inv,
         &Scene::read(&inv.resources["missions/dusttodust.mis"])?,
     )?;
-    let mut clock = edited.world.clocks.last().unwrap().clone();
+    let mut clock = edited
+        .world
+        .tasks
+        .values()
+        .next_back()
+        .unwrap()
+        .clock
+        .clone();
     let mut budget = cadence::Slicer::default();
     let mut weights = Vec::new();
     let mut monitors = Vec::new();
@@ -2309,12 +2450,20 @@ fn hunters_round() -> Result<(), String> {
     assert_eq!(weights, [0, 7]);
     assert_eq!(monitors, [0, 3, 6]);
     edited.decide()?;
-    assert_eq!(edited.world.weights.len(), 7);
+    assert_eq!(
+        edited
+            .world
+            .tasks
+            .values()
+            .filter(|t| t.weight.is_some())
+            .count(),
+        7
+    );
     assert!(!edited
         .world
         .tasks
-        .iter()
-        .any(|task| task == "aiengageturrettask"));
+        .values()
+        .any(|task| task.name == "aiengageturrettask"));
     edited.fields.put(CLIENT, "flagCount", Num(5.));
     edited.deposit(PLAYER, 6000.)?;
     assert_eq!(edited.number(CLIENT, "score")?, 37.);

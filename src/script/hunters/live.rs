@@ -102,7 +102,7 @@ impl Live {
         (
             self.game.number(BOT, "score").unwrap(),
             self.game.number(BOT, "flagCount").unwrap(),
-            self.game.world.destination,
+            self.game.world.ai_clients[&BOT].destination,
         )
     }
     pub(crate) fn load(
@@ -260,7 +260,7 @@ impl Live {
         c.range.start_match();
         c.range.armed = true;
         c.range.aim_targets[0] = crate::targets::AimTarget::Hold;
-        self.game.world.hidden_ms = Some(f32::MAX);
+        self.game.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = Some(f32::MAX);
         Ok(())
     }
     fn choose_weapon(&mut self, c: &mut Combat) -> Result<(), String> {
@@ -286,12 +286,13 @@ impl Live {
             }
             .into(),
         ));
-        g.world.energy = [
-            c.energy / c.settings.tuning.armour.capacity,
-            c.range.energy_fraction(0),
-        ];
+        g.world.avatars.get_mut(&PLAYER).unwrap().energy =
+            c.energy / c.settings.tuning.armour.capacity;
+        g.world.avatars.get_mut(&BOT_BODY).unwrap().energy = c.range.energy_fraction(0);
         g.run(method, &args)?;
-        let armed = !g.world.projectile.eq_ignore_ascii_case("NoAmmo");
+        let armed = !g.world.ai_clients[&BOT]
+            .projectile
+            .eq_ignore_ascii_case("NoAmmo");
         c.range.disarmed[0] = !armed;
         let gun = Weapon::from_item(&g.world.avatars[&BOT_BODY].selected)
             .ok_or("unknown selected weapon")?;
@@ -508,8 +509,9 @@ impl Live {
             return Ok(());
         };
         let center = feet + crate::collision::UP * (c.player_size().2 * 0.5);
-        g.world.velocity = [*movement, actor.velocity];
-        g.world.bot_half = actor.half.2;
+        g.world.avatars.get_mut(&PLAYER).unwrap().velocity = *movement;
+        g.world.avatars.get_mut(&BOT_BODY).unwrap().velocity = actor.velocity;
+        g.world.ai_clients.get_mut(&BOT).unwrap().bot_half = actor.half.2;
         for (id, p) in [(PLAYER, center), (BOT_BODY, actor.center)] {
             g.world.positions.insert(id, p);
             g.fields.put(id, "position", Vector(p));
@@ -548,16 +550,15 @@ impl Live {
         g.world.pickups.mounted = [mounted, self.visit.occupied()];
         let thinking = actor.death.is_none() && g.world.now >= self.next_think;
         if thinking {
-            for clock in &mut g.world.clocks {
-                clock.schedule(&mut g.world.budget, g.world.now as u32);
+            for task in g.world.tasks.values_mut().filter(|t| t.owner == BOT) {
+                task.clock.schedule(&mut g.world.budget, g.world.now as u32);
             }
         }
         let scan = thinking
             && g.world
                 .tasks
-                .iter()
-                .zip(&g.world.clocks)
-                .any(|(name, clock)| name == "aipickupitemtask" && clock.due);
+                .values()
+                .any(|t| t.owner == BOT && t.name == "aipickupitemtask" && t.clock.due);
         self.pickups.step(g, c, actor, world, scan)?;
         let contacts = [
             (PLAYER, !g.world.dead, c.player_size() * 0.5),
@@ -591,14 +592,13 @@ impl Live {
             // Provisionally count one AITask pass per move, across four physics steps.
             let interval = crate::network::MOVE_MS as f32;
             self.next_think = g.world.now + interval;
-            g.world.damage = [
-                1. - c.status.health / c.settings.tuning.armour.health,
-                c.range.damage_fraction(0),
-            ];
-            g.world.hidden_ms = if c.concealed()
+            g.world.avatars.get_mut(&PLAYER).unwrap().damage =
+                1. - c.status.health / c.settings.tuning.armour.health;
+            g.world.avatars.get_mut(&BOT_BODY).unwrap().damage = c.range.damage_fraction(0);
+            g.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = if c.concealed()
                 || world.obstructed(actor.center, center - actor.center, u32::MAX)
             {
-                Some(g.world.hidden_ms.unwrap_or_default() + interval)
+                Some(g.world.ai_clients[&BOT].hidden_ms.unwrap_or_default() + interval)
             } else {
                 None
             };
@@ -617,11 +617,10 @@ impl Live {
                 }
             }
             g.sync_mines(c.deployed_mines());
-            g.arbitrate(false)?;
-            let engage = g.world.enemy == Some(CLIENT) && !g.world.dead;
+            g.arbitrate(BOT, false)?;
+            let engage = g.world.ai_clients[&BOT].enemy == Some(CLIENT) && !g.world.dead;
 
-            c.range.aim_targets[0] = if let Some(serial) = g
-                .world
+            c.range.aim_targets[0] = if let Some(serial) = g.world.ai_clients[&BOT]
                 .mine_target
                 .filter(|id| g.world.positions.contains_key(&(MINE_BASE + id)))
             {
@@ -639,7 +638,7 @@ impl Live {
             self.choose_weapon(c)?;
         }
         let g = &mut self.game;
-        let mut destination = g.world.destination;
+        let mut destination = g.world.ai_clients[&BOT].destination;
         let nexus = g.world.positions[&NEXUS];
         if destination != Some(nexus) || nexus.2 - actor.center.2 <= g.world.nexus_half.2 {
             self.approach = None;
@@ -652,8 +651,9 @@ impl Live {
                 if let Some(jump) = flight::plan(world, profile, actor.center, nexus) {
                     let started = c.range.start_jump(0, jump.velocity, jump.burn, jump.energy);
                     self.approach = None;
-                    c.range
-                        .follow_goals(|_| started.then_some((nexus, g.world.tolerance)));
+                    c.range.follow_goals(|_| {
+                        started.then_some((nexus, g.world.ai_clients[&BOT].tolerance))
+                    });
                     return Ok(());
                 }
                 self.next_plan = g.world.now + crate::script::ctf::POLL_MS as f32;
@@ -714,7 +714,7 @@ impl Live {
     }
     pub(crate) fn flag_key(&mut self, down: bool, yaw: f32) -> Result<(), String> {
         let g = &mut self.game;
-        g.world.yaw = yaw;
+        g.world.avatars.get_mut(&PLAYER).unwrap().yaw = yaw;
         g.run("throwFlag", &[Num(down as u8 as f32)])?;
         if std::mem::take(&mut g.world.throw) && !g.world.dead {
             g.run("serverCmdThrowFlag", &[Object(CLIENT)])?;
@@ -1103,10 +1103,10 @@ fn hunters_mission_pickups() -> Result<(), String> {
     );
     assert!(c.status.health > damaged);
     g.world.positions.insert(PLAYER, p + V(200., 0., 0.));
-    g.world.damage[1] = 0.55;
+    g.world.avatars.get_mut(&BOT_BODY).unwrap().damage = 0.55;
     g.fields.put(BOT_BODY, "inv[RepairKit]", Num(0.));
-    g.world.hidden_ms = Some(60000.);
-    g.world.bot_half = actor.half.2;
+    g.world.ai_clients.get_mut(&BOT).unwrap().hidden_ms = Some(60000.);
+    g.world.ai_clients.get_mut(&BOT).unwrap().bot_half = actor.half.2;
     // In the mission, the closest health item by walking distance can
     // differ from the closest by straight line in our empty collision scene.
     let old = (g.world.clone(), g.fields.clone());
@@ -1121,15 +1121,15 @@ fn hunters_mission_pickups() -> Result<(), String> {
         .number()?;
     g.decide()?;
     assert!(to_kit < to_patch, "{to_kit} {to_patch}");
-    assert_eq!(g.world.destination, Some(repair));
+    assert_eq!(g.world.ai_clients[&BOT].destination, Some(repair));
     (g.world, g.fields) = old;
     g.world.graph = None;
     g.decide()?;
-    assert_eq!(g.world.destination, Some(p));
+    assert_eq!(g.world.ai_clients[&BOT].destination, Some(p));
     assert_eq!(
-        g.world
+        g.world.ai_clients[&BOT]
             .active_task
-            .map(|id| g.world.tasks[(id - 101) as usize].as_str()),
+            .map(|id| g.world.tasks[&id].name.as_str()),
         Some("aipickupitemtask")
     );
     g.world.positions.insert(BOT_BODY, p);
@@ -1367,7 +1367,7 @@ fn hunters_navigation_distance() -> Result<(), String> {
         }
     }
     let (from, to, total) = example.ok_or("no routed item pair")?;
-    w.bot_half = 1.;
+    w.ai_clients.get_mut(&BOT).unwrap().bot_half = 1.;
     w.positions.insert(BOT_BODY, from + crate::collision::UP);
     for _ in 0..2 {
         assert_eq!(

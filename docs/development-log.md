@@ -2794,3 +2794,11 @@ A fresh bot joins after mission loading. Registering it before loading triggered
 Weapon selection, flag slots and Nexus contact history are now keyed by body. The contacts loop accepts a slice of live actor bounds. The third scripted player runs playerSpawned and equip, switches weapons independently, picks up the first client's four thrown flags, mounts the flag, scores ten via Nexus::onCollision, unmounts and takes first place. The patrol script passes random fractional indices into getObject. Requiring integers broke live patrol, station routes and desktop checks. Truncate nonnegative values as before and reject negative or out-of-range indices.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 157 installer tests, release build and diff checks passed. Release check-hunters found all twelve maps, eight tasks and ten points for four flags.
+
+## Hunters AI task ownership
+
+Replace the shared task name, clock and weight arrays with task objects registered by owner. Keep registration order when selecting among equal weights. The original onAIRespawn callback adds each client's tasks once. A task now writes its own weight and updates its own cadence. Per-client arbitration calls the original assume, weight, monitor and retire functions. The slicer stays shared. Each bot has its own destination, target, range request, path origin, weapon data and task selection. Health, energy, velocity and transform reads use the registered body.
+
+The headless Dust to Dust roster test registers two full task sets. With the extra bot carrying four flags it chooses the Nexus and the first bot targets that carrier. Clearing the extra bot's tasks preserves the first eight. The live client still has one opponent. The next work is stable body slots, per-opponent visibility, combat, steering, station visits and respawn before enabling additional desktop opponents.
+
+Formatting, strict Clippy, native syntax, 243 portable tests, 157 installer tests, release build and diff checks passed.
