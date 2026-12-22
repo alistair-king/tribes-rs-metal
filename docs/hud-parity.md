@@ -8,7 +8,7 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 | Objectives | Scripted Hunters and CTF counters and clock, CTF and Hunters scores and Hunters results | Compare clock over the compass on resize, finish DebriefGui and objective markers |
 | Aim | retCenterHud, weapon bitmap, scripted ring visibility, ammo text and deployment marker | Compare autoResize, opacity, text alignment and the third-person projection at multiple scales |
 | Equipment | Inventory, weapon and backpack panels | Active, depleted, cloaked and unavailable states. Compare placement and clipping |
-| Messages | ChatDlg background, scripted resizing, paging and client history, Hunters and paired CTF MessageHud input and history, DebriefGui chat entry and scrolling, profile colours, alerts, death announcements and scripted HUD mode during the orbit | Standalone CTF chat entry, saved preferences, inline markup, respawn display, input and menu visibility. Check for debug overlays |
+| Messages | ChatDlg background, scripted resizing, paging and client history, Hunters, standalone and paired CTF MessageHud input and history, DebriefGui chat entry and scrolling, profile colours, alerts, death announcements and scripted HUD mode during the orbit | Saved preferences, markup beyond numbered colour codes, respawn display, input and menu visibility |
 
 ## Acceptance checks
 
@@ -30,4 +30,16 @@ The local installer test checks the dial dimensions, segment count and selected 
 
 ## Sensor warning
 
-GameConnection::sensorPing and GameConnection::sensorJammed now run the supplied SensorHud::update when their inputs change. The control selects the warning colour and explicitly hides the green background during an alert. Previously the pulse faded back to green while the player was still detected. Exercise ping, jam, both, clearing jam and clearing ping. An in-memory edit of the callback changes both visibility and tint in the installer test. The stock HudPulsingBitmap draw at 0x503011–0x50305e uses elapsed time modulo pulseRate, divides by the integer half-period, folds around 1 and multiplies opacity. The local renderer follows this triangular pulse using simulation milliseconds. Verify the clock source and phase against an original client capture. The health, energy and heat bar code is separate and still needs comparison.
+GameConnection::sensorPing and GameConnection::sensorJammed now run the supplied SensorHud::update when their inputs change. The control selects the warning colour and explicitly hides the green background during an alert. Previously the pulse faded back to green while the player was still detected. Exercise ping, jam, both, clearing jam and clearing ping. An in-memory edit of the callback changes both visibility and tint in the installer test. The stock HudPulsingBitmap draw at 0x503011–0x50305e uses elapsed time modulo pulseRate, divides by the integer half-period, folds around 1 and multiplies opacity. The local renderer follows this triangular pulse using simulation milliseconds. Verify the clock source and phase against an original client capture. The bar controls use a separate draw routine.
+
+## Bars and warning colours
+
+The installed executable at 0x500f22–0x501057 scales the subRegion width, truncates to whole pixels and handles a one-pixel fill as two pixels. The local renderer clips to the control. Damage and energy use a 93-pixel span. Heat uses 100 in a 93-pixel control.
+
+The damage colour selection at 0x501580–0x501670 uses 0.6 and 0.25 (0x77b328 and 0x77b330). Remaining health at or above 60% keeps the GUI colour. Below that the tint becomes amber, then red at 25% or less. The low-health warning at 0x501941 pulses. Energy at 0x5011f0 does not enable the pulse. Heat at 0x501b70–0x501b86 tests strictly above heatWarning. The warning draw at 0x500fde–0x501054 negates the truncated product in a byte. At opacity 0.8 the 500 ms pulse gives alpha 0 at the start and 52 at the halfway point. Check phase and compositing on the original client.
+
+## Messages and practice hints
+
+Standalone CTF uses the installed global and team bindings and submission scripts. The installer test sends both messages from team two, checks the editor and drains the local player's notice. The paired test separately checks recipients. ChatDlg and DebriefGui share numbered profile colour changes within lines. Tests check UTF-8 offsets and wrapping boundaries, then compare prefix pixels and alpha coverage for a two-colour message.
+
+Direct Hunters and CTF suppress the development status strip and custom cloak and respawn hints. F still enables the benchmark counter. The free preview retains its practice hints. Check visibility during death orbit, score display, camera control and menu transitions against matched original footage. There is no matched Windows capture in this worktree.

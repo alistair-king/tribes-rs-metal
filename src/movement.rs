@@ -1081,6 +1081,12 @@ impl Simulation {
                     mode.send_chat(&self.combat, text)?;
                 }
             }
+        } else if self.direct_ctf {
+            if let (Some(mode), Some(chat)) = (&mut self.ctf, &mut self.chat) {
+                if let Some(text) = chat.key(key)? {
+                    mode.send_chat(0, chat.team_message(), text)?;
+                }
+            }
         }
         Ok(())
     }
@@ -1111,8 +1117,14 @@ impl Simulation {
         self.chat = Some(crate::script::cluster::chat::Chat::read(inv)?);
         Ok(())
     }
+    pub fn team_chat_key(&self) -> u8 {
+        self.chat
+            .as_ref()
+            .filter(|_| self.direct_ctf)
+            .map_or(0, |chat| chat.team_key())
+    }
     pub fn chat_input(&self) -> (u8, bool) {
-        if self.hunters.as_ref().is_some_and(|m| m.results().is_none()) {
+        if self.direct_ctf || self.hunters.as_ref().is_some_and(|m| m.results().is_none()) {
             if let Some(chat) = &self.chat {
                 return chat.chat_input();
             }
@@ -2581,6 +2593,36 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires local installer"]
+    fn standalone_ctf_chat() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let t = inv.terrain("dangerouscrossing").unwrap();
+        let mesh = inv.interiors(&t.instances).unwrap();
+        let mut sim = Simulation::new(&t, &mesh, settings);
+        sim.load_cluster(&inv).unwrap();
+        assert_eq!(sim.chat_input(), (0, false));
+        assert_eq!(sim.team_chat_key(), 0);
+        sim.start_ctf_on(CtfTeam::Two, true).unwrap();
+        sim.advance(0.032, Default::default());
+        while sim.take_hud_notice() != Default::default() {}
+        for (key, text) in [
+            (sim.chat_input().0, "hello"),
+            (sim.team_chat_key(), "defend"),
+        ] {
+            assert_ne!(key, 0);
+            sim.message_key(&char::from(key).to_string()).unwrap();
+            assert!(sim.chat_input().1);
+            sim.message_key(text).unwrap();
+            sim.message_key("\r").unwrap();
+            assert!(!sim.chat_input().1);
+            sim.advance(0.032, Default::default());
+            let line = sim.take_hud_notice().0;
+            assert!(line.contains(text), "{line}");
+        }
+    }
 
     #[test]
     #[ignore = "requires local installer"]

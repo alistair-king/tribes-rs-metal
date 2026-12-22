@@ -148,6 +148,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     double nextStep;
     int foot;
 }
+@property(nonatomic) BOOL practiceHints;
 - (void)loadCounter:(const CounterFont *)font atlas:(NSData *)data;
 - (void)loadAssets:(const Asset *)assets count:(size_t)count ambience:(size_t)loops sources:(size_t)sources generators:(size_t)generators effect:(float)effect indoors:(BOOL)indoors;
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
@@ -676,7 +677,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         const unsigned *r=status.chatRect;
         [chatBitmap drawInRect:NSMakeRect(r[0],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
     }
-    if (status.health<=0 && !status.chase.pose.count) {
+    if (self.practiceHints && status.health<=0 && !status.chase.pose.count) {
         [[NSColor colorWithRed:0.18 green:0.01 blue:0.01 alpha:0.55] setFill];
         NSRectFill(self.bounds);
         NSString *msg=status.respawn>0 ?
@@ -710,7 +711,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     }
     [self drawBackpack];
     [self drawPanel:&status.inventoryPanel horizontal:YES];
-    if (status.wornPack==CloakingPack && status.cloakActive && !status.cloaked)
+    if (self.practiceHints && status.wornPack==CloakingPack && status.cloakActive && !status.cloaked)
         [@"REVEALED" drawAtPoint:NSMakePoint(93,104) withAttributes:style];
     // Same vertical projection as projectWorld in the terrain shader.
     cy -= status.chase.reticleDrop * chaseScale * cy;

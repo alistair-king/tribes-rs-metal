@@ -388,6 +388,7 @@ fn render_player(
     }
     let (chat_key, editing) = sim.chat_input();
     out.chat_key = chat_key.into();
+    out.team_chat_key = sim.team_chat_key().into();
     out.chat_editing = editing.into();
     out.chat_pixels = std::ptr::null();
     if let Some((rect, pixels)) = sim.chat_panel(out.viewport_width) {

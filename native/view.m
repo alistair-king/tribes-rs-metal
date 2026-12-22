@@ -278,6 +278,7 @@ typedef struct {
     [self addSubview:overlay];
     menu=[[LoadoutPanel alloc] initWithFrame:self.bounds];
     directCTF=mesh->startCTF!=0;
+    overlay.practiceHints=!directCTF;
     pairedCTF=mesh->startCTF>=2;
     menu.directCTF=directCTF;
     menu.items=mesh->loadouts;
@@ -675,6 +676,7 @@ typedef struct {
 
 - (void)toggleBenchmark {
     BOOL uncapped = !benchmarkTimer;
+    fpsLabel.hidden = directCTF && playing && !uncapped;
     [benchmarkTimer invalidate];
     benchmarkTimer = nil;
     ++timingGeneration;
@@ -807,7 +809,9 @@ typedef struct {
         playing = YES;
         pitch = -0.12;
         overlay.hidden = NO;
-        playerLabel.hidden = NO;
+        // Direct matches already render notices in the scripted ChatHud.
+        playerLabel.hidden = directCTF;
+        fpsLabel.hidden = directCTF && !benchmarkTimer;
         [self captureMouse:YES];
         lastHUD = 0;
         equippedAt = CACurrentMediaTime();
@@ -1031,6 +1035,7 @@ typedef struct {
             [self captureMouse:NO];
             overlay.hidden = YES;
             playerLabel.hidden = YES;
+            fpsLabel.hidden = NO;
         } else {
             [self advancePlayer:0 action:Place];
         }

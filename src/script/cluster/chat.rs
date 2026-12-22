@@ -10,9 +10,66 @@ use crate::script::{
 };
 use std::collections::VecDeque;
 
+// Keep profile colour changes out of the measured text. Offsets refer
+// to visible UTF-8 bytes, so a wrap never consumes a colour change.
+#[derive(Debug, PartialEq)]
+struct Message {
+    text: String,
+    colors: Vec<(usize, usize)>,
+}
+impl Message {
+    fn parse(raw: &str, initial: usize) -> Self {
+        let mut text = String::with_capacity(raw.len());
+        let mut colors = vec![(0, initial)];
+        let mut chars = raw.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                if let [b'c', digit @ b'0'..=b'9', ..] = chars.as_str().as_bytes() {
+                    let index = (digit - b'0') as usize;
+                    chars.next();
+                    chars.next();
+                    if colors.last().unwrap().0 == text.len() {
+                        colors.pop();
+                    }
+                    if colors.last().is_none_or(|&(_, n)| n != index) {
+                        colors.push((text.len(), index));
+                    }
+                    continue;
+                }
+            }
+            text.push(c);
+        }
+        Self { text, colors }
+    }
+    fn runs(&self, start: usize, end: usize) -> impl Iterator<Item = (&str, usize)> {
+        let first = self.colors.partition_point(|&(offset, _)| offset <= start) - 1;
+        self.colors[first..]
+            .iter()
+            .enumerate()
+            .take_while(move |(_, (offset, _))| *offset < end)
+            .map(move |(i, &(offset, color))| {
+                let stop = self
+                    .colors
+                    .get(first + i + 1)
+                    .map_or(end, |&(next, _)| next.min(end));
+                (&self.text[offset.max(start)..stop], color)
+            })
+    }
+}
+#[test]
+fn chat_colour_runs() {
+    let msg = Message::parse(r"\c3ab \c4\c2éfg\c?\c1", 0);
+    assert_eq!(msg.text, r"ab éfg\c?");
+    assert_eq!(msg.runs(1, 6).collect::<Vec<_>>(), [("b ", 3), ("éf", 2)]);
+    assert_eq!(
+        msg.runs(6, msg.text.len()).collect::<Vec<_>>(),
+        [(r"g\c?", 2)]
+    );
+}
+
 #[derive(Default)]
 struct History {
-    lines: VecDeque<(String, usize)>,
+    lines: VecDeque<Message>,
     color: usize,
     paged: bool,
 }
@@ -34,7 +91,7 @@ impl Native for History {
                 Ok(Empty)
             }
             (None, "hudmessagevector.pushbackline", [Text(text), _]) => {
-                self.lines.push_back((text.clone(), self.color));
+                self.lines.push_back(Message::parse(text, self.color));
                 Ok(Empty)
             }
             _ => Err(format!("unsupported chat call {id:?} {name} {args:?}")),
@@ -353,10 +410,12 @@ impl Chat {
         let pinned = live && self.history.paged;
         self.wrapped = 0;
         let mut lines = VecDeque::new();
-        for (text, color) in &self.history.lines {
-            let tint = self.colors.get(*color).unwrap_or(&self.colors[0]);
-            for paragraph in text.lines() {
-                let mut rest = paragraph;
+        for message in &self.history.lines {
+            let mut offset = 0;
+            for paragraph in message.text.split_inclusive('\n') {
+                let mut rest = paragraph.trim_end_matches(['\r', '\n']);
+                let end_offset = offset + rest.len();
+                offset += paragraph.len();
                 let mut indent = 0;
                 while !rest.is_empty() {
                     let mut end = 0;
@@ -377,7 +436,8 @@ impl Chat {
                         lines.pop_front();
                     }
                     self.wrapped += 1;
-                    lines.push_back((indent, &rest[..end], *tint));
+                    let start = end_offset - rest.len();
+                    lines.push_back((indent, message, start, start + end));
                     rest = rest[end..].trim_start();
                     indent = self.indent;
                 }
@@ -409,25 +469,29 @@ impl Chat {
         } else {
             self.from_bottom = lines.len().saturating_sub(rows);
         }
-        for (row, (indent, text, color)) in lines
+        for (row, (mut indent, message, start, end)) in lines
             .into_iter()
             .skip(if pinned { first } else { 0 })
             .take(rows)
             .enumerate()
         {
-            self.style.face.draw(
-                &mut self.pixels,
-                width,
-                [
-                    x + indent,
-                    y + row * self.line,
-                    available.saturating_sub(indent),
-                    self.line,
-                ],
-                text,
-                color,
-                0,
-            );
+            for (text, index) in message.runs(start, end) {
+                let color = *self.colors.get(index).unwrap_or(&self.colors[0]);
+                self.style.face.draw(
+                    &mut self.pixels,
+                    width,
+                    [
+                        x + indent,
+                        y + row * self.line,
+                        available.saturating_sub(indent),
+                        self.line,
+                    ],
+                    text,
+                    color,
+                    0,
+                );
+                indent += self.style.face.advance_width(text);
+            }
         }
     }
 }
@@ -461,6 +525,26 @@ fn playgui_chat() {
     chat.push("Flag returned", 2).unwrap();
     let one = chat.draw(640).1.to_vec();
     assert_ne!(empty, one);
+    // Colour controls take no space, and the tinted prefix retains its pixels.
+    let mut mixed = Chat::read(&inv).unwrap();
+    mixed.push(r"Flag \c0returned", 2).unwrap();
+    let marked = mixed.draw(640).1.to_vec();
+    assert_ne!(one, marked);
+    let split = mixed.scroll[0] + mixed.style.face.advance_width("Flag ");
+    for (plain, tinted) in one
+        .as_chunks::<1024>()
+        .0
+        .iter()
+        .zip(marked.as_chunks::<1024>().0)
+    {
+        assert_eq!(&plain[..4 * split], &tinted[..4 * split]);
+        assert!(plain
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(tinted.as_chunks::<4>().0)
+            .all(|(a, b)| a[3] == b[3]));
+    }
     chat.push("Round over", 0).unwrap();
     let two = chat.draw(640).1.to_vec();
     assert_ne!(two, one);
@@ -490,7 +574,7 @@ fn playgui_chat() {
         chat.push(&format!("message {i}"), 0).unwrap();
     }
     assert_eq!(chat.history.lines.len(), 40);
-    assert_eq!(chat.history.lines.front().unwrap().0, "message 10");
+    assert_eq!(chat.history.lines.front().unwrap().text, "message 10");
     let recent = chat.draw(640).1.to_vec();
     chat.action(1).unwrap();
     let older = chat.draw(640).1.to_vec();
@@ -550,5 +634,5 @@ fn playgui_chat() {
         short.push(text, 0).unwrap();
     }
     assert_eq!(short.history.lines.len(), 2);
-    assert_eq!(short.history.lines.front().unwrap().0, "two");
+    assert_eq!(short.history.lines.front().unwrap().text, "two");
 }

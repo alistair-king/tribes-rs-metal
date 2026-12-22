@@ -10,7 +10,34 @@ struct Bar {
     rect: Rect,
     color: [f32; 4],
     pulse: u32,
-    threshold: f32,
+    span: usize,
+}
+impl Bar {
+    // The native bar draw truncates the scaled subregion before clipping.
+    fn width(&self, value: f32) -> usize {
+        match (value.clamp(0., 1.) * self.span as f32) as usize {
+            1 => 2,
+            n => n,
+        }
+    }
+    fn tint(&self, index: usize, value: f32, heat_warning: f32, ms: u32) -> [f32; 4] {
+        let [r, g, b, a] = self.color;
+        // HudDamage::getColor uses the remaining fraction. HudEnergy
+        // leaves the pulse flag clear. HudHeat uses its own warning field.
+        let [r, g, b] = match index {
+            0 if value <= 0.25 => [1., 0., 0.],
+            0 if value < 0.6 => [1., 178. / 255., 0.],
+            _ => [r, g, b],
+        };
+        let opacity = (a * 255.) as u8;
+        let alpha = if (index == 0 && value <= 0.25) || (index == 2 && value > heat_warning) {
+            // The stock x86 draw negates the truncated product as a byte.
+            ((opacity as f32 * sensor::pulse(ms, self.pulse)) as u8).wrapping_neg()
+        } else {
+            opacity
+        };
+        [r, g, b, alpha as f32 / 255.]
+    }
 }
 pub(crate) struct Cluster {
     pub rect: [u32; 4],
@@ -205,7 +232,12 @@ impl Cluster {
                 rect,
                 color,
                 pulse: period(field("pulseRate")?)?,
-                threshold: unit(field("pulseThreshold")?)?,
+                span: field("subRegion")?
+                    .split_whitespace()
+                    .nth(2)
+                    .and_then(|v| v.parse().ok())
+                    .filter(|w| *w > 0 && *w <= 1024)
+                    .ok_or("invalid bar subregion")?,
             })
         };
         let heat = gui_fields(&tokens, "HudHeat", "HeatHud")?;
@@ -247,9 +279,6 @@ impl Cluster {
         let (back, tint) = self.signal.layers();
         self.pixels
             .copy_from_slice(if back { &self.backdrop } else { &self.base });
-        let pulse = |period: u32| {
-            0.5 + 0.5 * (std::f32::consts::TAU * (ms % period) as f32 / period as f32).cos()
-        };
         if let Some(color) = tint {
             layer(
                 &mut self.pixels,
@@ -262,16 +291,8 @@ impl Cluster {
         }
         for (i, (bar, value)) in self.bars.iter().zip(values).enumerate() {
             let [x, y, w, h] = bar.rect;
-            let [r, g, b, mut a] = bar.color;
-            let warning = if i == 2 {
-                value >= self.heat_warning
-            } else {
-                value < bar.threshold
-            };
-            if warning {
-                a *= pulse(bar.pulse);
-            }
-            let length = (value.clamp(0., 1.) * w as f32).round() as usize;
+            let [r, g, b, a] = bar.tint(i, value, self.heat_warning, ms);
+            let length = bar.width(value).min(w);
             for row in y..y + h {
                 for col in x..x + length {
                     let start = (row * stride + col) * 4;
@@ -347,7 +368,7 @@ fn playgui_cluster() {
     assert_ne!(east[green(39, 6)], [0, 255, 0, 255]);
     assert!(full[sample(50, 8) + 1] > full[sample(50, 8)]);
     assert!(full[sample(50, 25) + 2] > full[sample(50, 25)]);
-    let hot = panel.draw([0.5, 0.25, 1.], 0., 0, false, false);
+    let hot = panel.draw([0.5, 0.25, 1.], 0., 125, false, false);
     for point in [sample(90, 8), sample(90, 25), sample(90, 31)] {
         assert_ne!(full[point..point + 4], hot[point..point + 4]);
     }
@@ -362,7 +383,26 @@ fn playgui_cluster() {
     assert_eq!(panel.signal.layers(), (true, None));
     let low = panel.draw([0.2, 0.2, 0.8], 0., 0, false, false).to_vec();
     let dim = panel.draw([0.2, 0.2, 0.8], 0., 250, false, false);
-    for i in [sample(10, 8), sample(10, 25), sample(10, 31)] {
+    let energy = sample(10, 25);
+    assert_eq!(low[energy..energy + 4], dim[energy..energy + 4]);
+    for i in [sample(10, 8), sample(10, 31)] {
         assert_ne!(low[i..i + 4], dim[i..i + 4]);
     }
+}
+
+#[test]
+fn status_bar_native_thresholds_and_subregion() {
+    let bar = Bar {
+        span: 93,
+        rect: [0, 0, 93, 8],
+        pulse: 500,
+        color: [0., 1., 0., 0.8],
+    };
+    assert_eq!([0., 0.015, 0.5, 1.].map(|v| bar.width(v)), [0, 2, 46, 93]);
+    assert_eq!(bar.tint(0, 0.6, 0.6, 0), bar.color);
+    assert_eq!(bar.tint(0, 0.5, 0.6, 0), [1., 178. / 255., 0., 0.8]);
+    assert_eq!(bar.tint(0, 0.25, 0.6, 250), [1., 0., 0., 52. / 255.]);
+    assert_eq!(bar.tint(1, 0.1, 0.6, 250), bar.color);
+    assert_eq!(bar.tint(2, 0.6, 0.6, 250), bar.color);
+    assert_eq!(bar.tint(2, 0.7, 0.6, 0)[3], 0.);
 }
