@@ -1,4 +1,5 @@
 //! One script-managed client log shared by ChatDlg and DebriefGui.
+mod editor;
 mod size;
 use super::*;
 use crate::script::ctf::score::panel::{field_tiles, Style, HEIGHT, WIDTH};
@@ -62,6 +63,7 @@ pub(crate) struct Chat {
     history: History,
     fields: Fields,
     append: Program,
+    editor: editor::Editor,
     actions: [Program; 3],
     marker: Vec<u8>,
     marker_size: [usize; 2],
@@ -199,6 +201,7 @@ impl Chat {
         let [height, sh] = size::heights(&fields, scroll[1], line)?;
         scroll[3] = sh;
         Ok(Self {
+            editor: editor::Editor::read(inv, &profiles, &mut fields)?,
             actions,
             marker,
             marker_size,
@@ -280,6 +283,7 @@ impl Chat {
                     self.pixels[dst..dst + 4].copy_from_slice(&self.base[src..src + 4]);
                 }
             }
+            self.draw_editor(width, h);
             let [x, y, sw, sh] = self.scroll;
             let available = width.saturating_sub(w - sw);
             self.draw_text(width, [x, y, available, sh], true);
@@ -305,7 +309,10 @@ impl Chat {
             }
         }
         let [x, y] = self.origin;
-        ([x, y, width, h].map(|v| v as u32), &self.pixels)
+        (
+            [x, y, width, self.pixels.len() / (width * 4)].map(|v| v as u32),
+            &self.pixels,
+        )
     }
     pub fn scroll_results(&mut self, [px, py]: [usize; 2], rows: isize) {
         let [x, y, w, h] = self.debrief;
@@ -432,6 +439,24 @@ fn playgui_chat() {
     let (rect, empty) = chat.draw(640);
     assert_eq!(rect, [8, 8, 256, 72]);
     let empty = empty.to_vec();
+    assert_eq!(chat.chat_input(), (b'u', false));
+    chat.key("u").unwrap();
+    assert!(chat.chat_input().1);
+    assert_eq!(chat.draw(640).0, [8, 8, 256, 97]);
+    let open = chat.draw(640).1.to_vec();
+    chat.key(" hello!").unwrap();
+    assert_ne!(chat.draw(640).1, open);
+    chat.key("\u{7f}").unwrap();
+    assert_eq!(chat.key("\r").unwrap().as_deref(), Some("hello"));
+    assert!(!chat.chat_input().1);
+    chat.action(0).unwrap();
+    chat.key("U").unwrap();
+    assert_eq!(chat.draw(1440).0, [8, 8, 631, 165]);
+    chat.key("discard").unwrap();
+    assert!(chat.key("\u{1b}").unwrap().is_none());
+    chat.action(0).unwrap();
+    chat.action(0).unwrap();
+    assert_eq!(chat.draw(640).1, empty);
     assert_eq!(chat.colors[2], [219, 200, 128]);
     chat.push("Flag returned", 2).unwrap();
     let one = chat.draw(640).1.to_vec();
@@ -500,7 +525,27 @@ fn playgui_chat() {
     chat.draw(320);
     let defaults = inv.resources.get_mut("scripts/clientdefaults.cs").unwrap();
     defaults.extend_from_slice(b"\n$pref::HudMessageLogSize = 2;\n");
+    inv.resources
+        .get_mut("scripts/controldefaults.cs")
+        .unwrap()
+        .extend_from_slice(b"\nmoveMap.bind(keyboard, i, toggleMessageHud);\n");
     let mut short = Chat::read(&inv).unwrap();
+    assert_eq!(short.chat_input(), (b'i', false));
+    for i in 0..6 {
+        short.key("i").unwrap();
+        short.key(&i.to_string().repeat(150)).unwrap();
+        assert_eq!(short.key("\r").unwrap().unwrap().len(), 120);
+    }
+    short.key("i").unwrap();
+    for _ in 0..7 {
+        short.key("\u{f700}").unwrap();
+    }
+    assert_eq!(short.key("\r").unwrap().unwrap(), "1".repeat(120));
+    short.key("i").unwrap();
+    short.key("draft").unwrap();
+    short.key("\u{f700}").unwrap();
+    short.key("\u{f701}").unwrap();
+    assert_eq!(short.key("\r").unwrap().unwrap(), "draft");
     for text in ["one", "two", "three"] {
         short.push(text, 0).unwrap();
     }

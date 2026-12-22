@@ -385,7 +385,9 @@ impl Live {
     pub(crate) fn tick_chat(&mut self) -> Result<(), String> {
         let g = &mut self.game;
         let ms = (crate::movement::DT * 1000.).round() as u32;
-        g.world.now += ms as f32;
+        if self.debrief.pixels.is_some() {
+            g.world.now += ms as f32;
+        }
         let events = g.world.chat_events.advance(ms).collect::<Vec<_>>();
         for event in events {
             let method = match event {
@@ -421,10 +423,7 @@ impl Live {
     pub(crate) fn editing(&self) -> bool {
         self.debrief.editing()
     }
-    fn send_chat(&mut self, c: &Combat, text: String) -> Result<(), String> {
-        if self.results().is_none() {
-            return Ok(());
-        }
+    pub(crate) fn send_chat(&mut self, c: &Combat, text: String) -> Result<(), String> {
         let g = &mut self.game;
         g.run("serverCmdMessageSent", &[Object(CLIENT), Text(text)])?;
         if let Some(packet) = g.world.chat_packet.take() {

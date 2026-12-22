@@ -2734,3 +2734,11 @@ The full suite passed during audio integration (243 portable and 155 local tests
 Run MainChatHud::onWake and the resize and paging callbacks from hud.cs, controlDefaults.cs and client.cs. The supplied tables and profile choose the height and line count. Page Up holds the visible rows as messages arrive. Page Down returns to following the log. The original marker uses the callback position and GUI bitmap. Shift-P temporarily avoids the preview P binding. Preference changes last for the session. The installer regression checks 72, 140 and 200 px heights at reference width, pixel recovery, paging under new traffic and the independent debrief view.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 155 installer tests, release build and diff checks passed. Desktop keyboard use still needs a manual check.
+
+### Hunters MessageHud
+
+MessageHud now runs ToggleMessageHud, toggleState, open, eval, onEscape and close from hud.cs over the shared GUI fields. The dialog, label, fonts, cursor colour, draft length and history capacity come from huddlgs.gui and its profiles. The new trim binding strips ASCII whitespace. AppKit supplies text and declares DirectInput unavailable. U opens chat, Shift-U retains the practice target shortcut. Return sends, Escape cancels and the vertical arrows recall sent messages. The server uses the existing message delivery scripts. Advance the spam timers in both phases and advance the world clock separately only when match simulation is frozen.
+
+Focused installer coverage includes a rebound key, blank text, Backspace, recall, cancellation, layout after resizing, and trimmed delivery after a full match and replay. The entry uses the width of the scaled ChatDlg. Cursor animation, precise font positioning, input methods, vote and voice overlay interactions, and original-client comparison remain open.
+
+Formatting, strict Clippy, native syntax, 243 portable tests, 155 local installer tests, release build and diff checks passed.

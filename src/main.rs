@@ -138,6 +138,8 @@ struct PlayerFrame {
     hud_sound_len: usize,
     hud_line: [u8; 256],
     chat_action: u32,
+    chat_key: u32,
+    chat_editing: u32,
     viewport_width: u32,
     chat_rect: [u32; 4],
     chat_pixels: *const u8,
@@ -155,7 +157,7 @@ struct PlayerFrame {
     button_sound_len: usize,
     button_volume: f32,
     debrief_click: [u32; 3],
-    debrief_key: [u16; 16],
+    message_key: [u16; 16],
     debrief_scroll: [i32; 3],
     objectives: [tribes::script::ctf::Objective; 4],
 }
@@ -248,14 +250,14 @@ unsafe extern "C" fn move_player(
             eprintln!("Debrief click failed {e}");
         }
     }
-    if out.debrief_key[0] != 0 {
+    if out.message_key[0] != 0 {
         let units = out
-            .debrief_key
+            .message_key
             .split(|u| *u == 0)
             .next()
             .unwrap_or_default();
-        if let Err(e) = sim.debrief_key(&String::from_utf16_lossy(units)) {
-            eprintln!("Debrief input failed {e}");
+        if let Err(e) = sim.message_key(&String::from_utf16_lossy(units)) {
+            eprintln!("Message input failed {e}");
         }
     }
     if sim.match_closed() {
@@ -383,6 +385,9 @@ fn render_player(
             eprintln!("Chat control failed {err}");
         }
     }
+    let (chat_key, editing) = sim.chat_input();
+    out.chat_key = chat_key.into();
+    out.chat_editing = editing.into();
     out.chat_pixels = std::ptr::null();
     if let Some((rect, pixels)) = sim.chat_panel(out.viewport_width) {
         out.chat_rect = rect;

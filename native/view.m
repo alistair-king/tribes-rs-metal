@@ -224,7 +224,7 @@ typedef struct {
     CGFloat weaponScroll, resultScroll;
     int scrollRequest[3];
     unsigned clickRequest[3],chatAction;
-    NSString *debriefKey;
+    NSString *messageKey;
     double lastHUD, equippedAt;
     CFTimeInterval fpsStart;
     NSUInteger sampledFrames, timingGeneration;
@@ -735,9 +735,9 @@ typedef struct {
     PlayerFrame state = { .eye = {eye.x, eye.y, eye.z}, .weaponKey=key };
     float forward = [keys containsObject:@"w"] - [keys containsObject:@"s"];
     float right = [keys containsObject:@"d"] - [keys containsObject:@"a"];
-    if (debriefKey) {
-        [debriefKey getCharacters:state.debriefKey range:NSMakeRange(0,MIN(debriefKey.length,16))];
-        debriefKey=nil;
+    if (messageKey) {
+        [messageKey getCharacters:state.messageKey range:NSMakeRange(0,MIN(messageKey.length,16))];
+        messageKey=nil;
     }
     memcpy(state.debriefClick,clickRequest,sizeof clickRequest);
     memset(clickRequest,0,sizeof clickRequest);
@@ -756,7 +756,7 @@ typedef struct {
     if (firing || queuedFire) buttons |= 16;
     queuedFire = NO;
     if (queuedJump || [keys containsObject:@" "]) buttons |= Jump;
-    if (menu.hidden && (fast || mouseJet)) buttons |= Jet;
+    if (menu.hidden && ((fast && !player.chatEditing) || mouseJet)) buttons |= Jet;
     queuedJump = NO;
     int result=updatePlayer(simulation, &state, seconds, yaw, forward, right, buttons, !menu.hidden);
     if (result==3) {
@@ -945,9 +945,21 @@ typedef struct {
         if (event.keyCode==53) {
             if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:23];
         } else if (!(event.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagFunction))) {
-            debriefKey=event.characters;
+            messageKey=event.characters;
             [self advancePlayer:0 action:0];
         }
+        return;
+    }
+    if (playing && (player.chatEditing ||
+        (menu.hidden && !player.scorePixels && player.chatKey && key.length==1 &&
+         [key characterAtIndex:0]==player.chatKey &&
+         !(event.modifierFlags & (NSEventModifierFlagShift|NSEventModifierFlagControl|NSEventModifierFlagCommand|NSEventModifierFlagOption))))) {
+        if (event.keyCode==53) messageKey=@"\033";
+        else if (event.keyCode==126 || event.keyCode==125) messageKey=key;
+        else if (!(event.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagFunction))) {
+            messageKey=event.characters;
+        }
+        if (messageKey) [self advancePlayer:0 action:0];
         return;
     }
     if (playing && menu.hidden && (event.keyCode==120 || (event.keyCode==53 && player.scorePixels))) {

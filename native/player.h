@@ -108,7 +108,7 @@ typedef struct {
     const unsigned char *hudSound;
     size_t hudSoundLen;
     char hudLine[256];
-    unsigned chatAction,viewportWidth,chatRect[4]; const unsigned char *chatPixels;
+    unsigned chatAction,chatKey,chatEditing,viewportWidth,chatRect[4]; const unsigned char *chatPixels;
     float flagGauge[5];
     float spawnLook[2];
     unsigned clusterRect[4]; const unsigned char *clusterPixels;
@@ -119,7 +119,7 @@ typedef struct {
     size_t buttonSoundLen;
     float buttonVolume;
     unsigned debriefClick[3]; // one-based canvas coordinates, 0 press, 1 drag, 2 hover
-    unsigned short debriefKey[16]; // UTF-16 keyboard event, zero padded
+    unsigned short messageKey[16]; // UTF-16 keyboard event, zero padded
     int debriefScroll[3]; // canvas x, y, signed rows toward the top
     Objective objectives[4];
 } PlayerFrame;

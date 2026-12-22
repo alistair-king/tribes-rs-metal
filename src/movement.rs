@@ -1064,9 +1064,15 @@ impl Simulation {
             .as_ref()
             .is_some_and(|mode| mode.match_closed())
     }
-    pub fn debrief_key(&mut self, key: &str) -> Result<(), String> {
+    pub fn message_key(&mut self, key: &str) -> Result<(), String> {
         if let Some(mode) = &mut self.hunters {
-            mode.chat_key(&self.combat, key)?;
+            if mode.results().is_some() {
+                mode.chat_key(&self.combat, key)?;
+            } else if let Some(chat) = &mut self.chat {
+                if let Some(text) = chat.key(key)? {
+                    mode.send_chat(&self.combat, text)?;
+                }
+            }
         }
         Ok(())
     }
@@ -1096,6 +1102,14 @@ impl Simulation {
         self.aim = Some(crate::script::cluster::aim::Aim::read(inv)?);
         self.chat = Some(crate::script::cluster::chat::Chat::read(inv)?);
         Ok(())
+    }
+    pub fn chat_input(&self) -> (u8, bool) {
+        if self.hunters.as_ref().is_some_and(|m| m.results().is_none()) {
+            if let Some(chat) = &self.chat {
+                return chat.chat_input();
+            }
+        }
+        (0, false)
     }
     pub fn chat_action(&mut self, index: usize) -> Result<(), String> {
         if let Some(chat) = self.chat.as_mut() {
@@ -2281,10 +2295,15 @@ impl Simulation {
     fn step(&mut self, input: Input) {
         self.ctf_tick();
         if let Some(mode) = &mut self.hunters {
+            if let Err(e) = mode.tick_chat() {
+                self.combat.callback_error = true;
+                eprintln!("Chat timer failed {e}");
+            }
             if mode.results().is_some() {
-                if let Err(e) = mode.tick_chat() {
-                    self.combat.callback_error = true;
-                    eprintln!("Debrief timer failed {e}");
+                if let Some(chat) = &mut self.chat {
+                    if chat.chat_input().1 && chat.key("\u{1b}").is_err() {
+                        self.combat.callback_error = true;
+                    }
                 }
                 return;
             }
@@ -3283,9 +3302,9 @@ mod tests {
         assert_eq!(sim.continue_button(), Some([478, 417, 115, 38]));
         while sim.hunters.as_mut().unwrap().take_notice().is_some() {}
         let original = sim.score_pixels().unwrap().to_vec();
-        sim.debrief_key("u").unwrap();
+        sim.message_key("u").unwrap();
         assert_ne!(sim.score_pixels().unwrap(), original);
-        sim.debrief_key("discard").unwrap();
+        sim.message_key("discard").unwrap();
         let draft = sim.score_pixels().unwrap().to_vec();
         sim.debrief_click([400, 430]).unwrap();
         assert_ne!(sim.score_pixels().unwrap(), draft);
@@ -3295,9 +3314,9 @@ mod tests {
         sim.toggle_score().unwrap();
         assert_eq!(sim.score_pixels().unwrap(), original);
         let say = |s: &mut Simulation, text: &str| {
-            s.debrief_key("u").unwrap();
-            s.debrief_key(text).unwrap();
-            s.debrief_key("\r").unwrap();
+            s.message_key("u").unwrap();
+            s.message_key(text).unwrap();
+            s.message_key("\r").unwrap();
             s.hunters.as_mut().unwrap().take_notice()
         };
         assert!(say(&mut sim, "").is_none());
@@ -3393,6 +3412,11 @@ mod tests {
         run(&mut sim, 1, Input::default());
         assert!(sim.combat.status.health < health);
         assert!(sim.combat.range.damage_fraction(0) > damage);
+        sim.load_cluster(&inv).unwrap();
+        while sim.hunters.as_mut().unwrap().take_notice().is_some() {}
+        assert_eq!(sim.chat_input(), (b'u', false));
+        assert!(say(&mut sim, "   ").is_none());
+        assert_eq!(say(&mut sim, "  Hello  ").unwrap().line, "Player: Hello");
         assert!(!sim.combat.callback_error);
     }
 

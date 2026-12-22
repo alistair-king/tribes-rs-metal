@@ -1038,6 +1038,7 @@ impl Frame<'_, '_> {
                                     .collect(),
                             ))
                         }
+                        ("trim", [s]) => Ok(Val::Text(s.text()?.trim_ascii().into())),
                         ("mceil", [n]) => Ok(Val::Num(n.number()?.ceil())),
                         ("mabs", [n]) => Ok(Val::Num(n.number()?.abs())),
                         ("mfloor", [n]) => Ok(Val::Num(n.number()?.floor())),
