@@ -123,17 +123,18 @@ impl Art {
         {
             over(dst, src);
         }
-        // Vertical ShellTabFrame (0x4f6470) stretches only the middle strip.
         let [x, y, w, h] = bounds(body("ShellTabFrame")?, root)?;
         let grad = Image::read(inv, "tabframegrad")?;
-        let edge = Image::read(inv, "tabframegradedge")?;
-        if grad.w > w || edge.w > w || 2 * edge.h > h {
+        // The first rows contain the rounded left corner. Mirror those at
+        // the bottom and extend only the straight final scanline in between.
+        let cap = grad.h - 1;
+        if grad.w != w || 2 * cap > h {
             return Err("invalid tab frame".into());
         }
-        edge.stretch(&mut base, [x, y, edge.w, edge.h]);
-        grad.stretch(&mut base, [x, y + edge.h, grad.w, h - 2 * edge.h]);
-        for j in 0..edge.h {
-            edge.blit(&mut base, [x, y + h - 1 - j, edge.w, 1], [0, j, edge.w, 1]);
+        grad.blit(&mut base, [x, y, w, cap], [0, 0, w, cap]);
+        grad.blit(&mut base, [x, y + cap, w, h - 2 * cap], [0, cap, w, 1]);
+        for j in 0..cap {
+            grad.blit(&mut base, [x, y + h - 1 - j, w, 1], [0, j, w, 1]);
         }
         let mut fonts = BTreeMap::new();
         for name in [

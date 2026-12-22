@@ -2904,3 +2904,9 @@ Reduced pitch, moved all first-person models back and down and adjusted the plas
 Inspected the AppKit inventory and dropdown bitmaps and verified opening, selecting favourite eight, changing slot one and queuing with DONE using isolated preferences. The probe lacked key-window focus. Check mouse recapture in a focused window and compare the rendered menu with a directly attached screenshot.
 
 Passed formatting, strict all-target Clippy, native C and Objective-C syntax checks, 250 portable tests, 168 separate installer tests, debug and release builds and whitespace checks.
+
+## Inventory panel edge
+
+The attached Juggernaut Deployer screenshot showed two square projections and a staircase on the equipment panel. The earlier interpretation of the frame textures was wrong. The 254 by 9 gradient contains its own rounded corner in the first eight rows. The separate 8 by 8 image is solid. Preserve those corner rows, mirror them at the bottom and repeat the final straight row through the centre. Removed the unused solid tile from resource selection. The installer regression checks the corner and every middle row just beyond the tabs. Inspected the rendered ninth favourite with the first weapon menu open and closed. Input and script behaviour are unchanged.
+
+Verified with 250 portable and 168 installer tests, formatting, strict Clippy, native syntax, debug and release builds and whitespace checks. The mirrored corner comparison checks RGB because the underlying pane opacity differs.

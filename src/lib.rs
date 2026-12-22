@@ -210,7 +210,6 @@ impl Inventory {
                         name.as_str(),
                         "textures/gui/shll_tabbutton.png"
                             | "textures/gui/shll_tabframegrad.png"
-                            | "textures/gui/shll_tabframegradedge.png"
                             | "textures/gui/shll_titletab.png"
                             | "textures/gui/shll_pulldown.png"
                             | "textures/gui/shll_pulldownbar_rol.png"

@@ -330,8 +330,13 @@ fn inventory_screen() -> Result<(), String> {
     assert_eq!(pixel(61, 12)[3], 0);
     assert!(pixel(170, 24)[1] > 120);
     assert!(pixel(275, 77)[1] > pixel(275, 107)[1] + 60);
-    assert_eq!(pixel(285, 58), pixel(285, 388));
-    assert!(pixel(290, 58)[1] < pixel(285, 58)[1]);
+    // The translucent corners overlay different pane opacities.
+    assert_eq!(&pixel(285, 58)[..3], &pixel(285, 388)[..3]);
+    assert!(pixel(281, 57)[1] < pixel(290, 57)[1]);
+    // Immediately past the favourite tabs the edge must stay straight.
+    for y in 65..382 {
+        assert_eq!(pixel(284, y), pixel(284, 381));
+    }
     s.input(Input::Click([425, 85]))?;
     assert!(s.pixels() != first);
     assert!(!s.input(Input::Escape)?);
