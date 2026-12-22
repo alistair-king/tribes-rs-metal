@@ -2301,7 +2301,7 @@ impl Simulation {
         let eye = self.pilot_eye().unwrap_or(eye);
         self.present_state(elapsed, eye, input.yaw)
     }
-    fn present_state(&mut self, elapsed: f64, eye: V, yaw: f32) -> State {
+    fn advance_emitters(&mut self, elapsed: f64, eye: V, yaw: f32) {
         let (sin, cos) = yaw.sin_cos();
         for (source, frame) in self.emitters.iter_mut().zip(&mut self.emitter_frames) {
             *frame = source.advance(elapsed, eye, V(cos, -sin, 0.), self.outside_gain);
@@ -2314,6 +2314,74 @@ impl Simulation {
                 &mut self.emitter_frames[self.emitters.len()..],
             );
         }
+    }
+
+    pub fn remote_step(
+        &self,
+        rec: &crate::network::recording::Recording,
+        tick: usize,
+        eye: [f32; 3],
+        yaw: f32,
+    ) -> crate::network::recording::Report {
+        let mut best = crate::network::recording::Report::default();
+        let settings = &self.combat.settings;
+        let ground = &settings.ground;
+        let (sin, cos) = yaw.sin_cos();
+        for ([x, y, z], side) in rec.players.steps(tick, settings.tuning.armour.forward) {
+            let feet = V(x, y, z);
+            let delta = feet - V(eye[0], eye[1], eye[2]);
+            let distance = delta.length();
+            if !ground.footsteps.iter().any(|s| s.far > distance) {
+                continue;
+            }
+            let Some(surface) = self.world.foot_surface(feet) else {
+                continue;
+            };
+            let pair = ground.step(surface, self.combat.water.depth(feet));
+            let slot = 2 * pair as usize + side;
+            let gain = 0.24 * ground.footsteps[slot].gain(distance);
+            if gain > best.gain {
+                best = crate::network::recording::Report {
+                    event: slot as u32 + 1,
+                    gain,
+                    pan: crate::combat::stereo_pan(delta, V(cos, -sin, 0.)),
+                };
+            }
+        }
+        best
+    }
+
+    /// Only advance the acoustic presentation during a recording. Never
+    /// run player physics or feed camera motion into the live controls.
+    pub fn replay_listener(
+        &mut self,
+        eye: [f32; 3],
+        feet: [f32; 3],
+        yaw: f32,
+        elapsed: f32,
+    ) -> (GroundAudio, bool) {
+        let eye = V(eye[0], eye[1], eye[2]);
+        let feet = V(feet[0], feet[1], feet[2]);
+        if elapsed < 0. {
+            self.ground_audio = Default::default();
+            self.outside_gain = 0.;
+        }
+        self.listener_at(eye, if elapsed < 0. { 1. } else { elapsed }, true);
+        self.advance_emitters(elapsed.max(0.) as f64, eye, yaw);
+        let surface = self.world.foot_surface(feet);
+        let ground = &self.combat.settings.ground;
+        (
+            GroundAudio {
+                steps: ground.step(surface.unwrap_or_default(), self.combat.water.depth(feet)),
+                breath: self.ground_audio.immersion * ground.breath_volume,
+                ..self.ground_audio
+            },
+            surface.is_some(),
+        )
+    }
+
+    fn present_state(&mut self, elapsed: f64, eye: V, yaw: f32) -> State {
+        self.advance_emitters(elapsed, eye, yaw);
         let V(x, y, z) = self.velocity;
         State {
             eye: [eye.0, eye.1, eye.2],
@@ -2343,24 +2411,31 @@ impl Simulation {
     }
 
     fn update_listener(&mut self) {
+        self.listener_at(
+            self.pos + UP * self.combat.eye_height(),
+            DT,
+            self.combat.status.health > 0.,
+        );
+    }
+
+    fn listener_at(&mut self, eye: V, dt: f32, alive: bool) {
         // Keep the loop phase through brief surface crossings. Only the
         // listener's head matters, even if the feet are already wading.
-        let change = DT / 0.12;
-        let eye = self.pos + UP * self.combat.eye_height();
+        let change = dt / 0.12;
         let submerged = self.combat.water.submerged(eye);
-        let room = if submerged || self.combat.status.health <= 0. {
+        let room = if submerged || !alive {
             None
         } else {
             self.rooms
                 .iter()
                 .find(|room| room.bounds.contains([eye.0, eye.1, eye.2]))
         };
-        let outside = if room.is_none() && !submerged && self.combat.status.health > 0. {
+        let outside = if room.is_none() && !submerged && alive {
             1.
         } else {
             0.
         };
-        self.outside_gain += (outside - self.outside_gain).clamp(-DT / 0.3, DT / 0.3);
+        self.outside_gain += (outside - self.outside_gain).clamp(-dt / 0.3, dt / 0.3);
         let target = room.map_or([0.; 2], |room| room.effects);
         // Fade out before changing clips. Adjacent rooms sharing a profile
         // keep the same voice and loop phase.
@@ -2376,10 +2451,10 @@ impl Simulation {
             .and_then(|room| room.ambient)
             .or(weather)
             .unwrap_or_default();
-        if self.combat.status.health <= 0. {
+        if !alive {
             audio.ambient_gain = 0.;
         }
-        let step = DT / 0.3;
+        let step = dt / 0.3;
         if slot != audio.ambient_slot && audio.ambient_gain > 0. {
             audio.ambient_gain = (audio.ambient_gain - step).max(0.);
         } else {
@@ -2390,7 +2465,7 @@ impl Simulation {
             *gain += (level - *gain).clamp(-change, change);
         }
         let gain = &mut self.ground_audio.immersion;
-        if self.combat.status.health <= 0. {
+        if !alive {
             *gain = 0.;
         } else if submerged {
             *gain = (*gain + change).min(1.);
@@ -4022,6 +4097,23 @@ mod tests {
         let river = drift(15.);
         assert!(0. < river.0 && river.0 < ocean.0 && ocean.0 < still.0);
         assert!(still.2 < ocean.2 && ocean.2 < river.2 && river.2 < 0.);
+    }
+
+    #[test]
+    fn replay_steps_probe_recorded_feet_without_moving_the_simulation() {
+        let mut s = ramp(0.);
+        let start = s.pos;
+        s.world.insert_surface(
+            V(-5., -5., 2.),
+            V(5., -5., 2.),
+            V(0., 5., 2.),
+            Surface::Metal,
+        );
+        let (audio, contact) = s.replay_listener([0., 0., 4.], [0., 0., 2.08], 0., 0.032);
+        assert!(contact);
+        assert_eq!(audio.steps, Surface::Metal as u32);
+        assert!(!s.replay_listener([0., 0., 6.], [0., 0., 4.], 0., -1.).1);
+        assert_eq!(s.pos, start);
     }
 
     #[test]

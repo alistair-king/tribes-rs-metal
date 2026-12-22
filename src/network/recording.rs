@@ -2,7 +2,7 @@
 mod players;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
 use crate::{archive::inflate, invalid};
-pub use players::Actor;
+pub use players::{Actor, Report};
 use std::{
     f32::consts::TAU,
     io::{self, Read},
@@ -69,6 +69,7 @@ pub struct Recording {
     pub(crate) players: players::Players,
     fire: Vec<usize>,
     pub(crate) held: Vec<bool>,
+    movement: Vec<[bool; 2]>,
     pub(crate) weapon: crate::combat::replay::Track,
     pub packets: usize,
     pub positions: usize,
@@ -187,6 +188,7 @@ impl Recording {
         let mut previous_time = None;
         let mut fire = Vec::new();
         let mut held = Vec::new();
+        let mut movement = Vec::new();
         let mut packets = 0;
         let mut base = None;
         let mut keys: Vec<Key> = Vec::new();
@@ -256,6 +258,8 @@ impl Recording {
                         fire.push(moves.len() - 1)
                     }
                     held.push(block[57] == 1);
+                    // Move triggers two and three are jump/ski and jet.
+                    movement.push([block[59] == 1, block[60] == 1]);
                     moves.push(state);
                 }
                 (3, 8) => {
@@ -317,6 +321,7 @@ impl Recording {
             players,
             fire,
             held,
+            movement,
             stations: Default::default(),
             weapon: Default::default(),
             packets,
@@ -367,6 +372,25 @@ impl Recording {
                 frame[6] = rigs[class].eye_height / height;
             }
         }
+    }
+
+    pub fn shot_mix(&self, tick: usize, eye: [f32; 3], yaw: f32) -> [Report; 12] {
+        self.players.shot_mix(tick, eye, yaw)
+    }
+
+    pub fn movement_audio(&self, tick: usize) -> (f32, bool, bool) {
+        let Some([a, b]) = self.frames.get(tick..).and_then(|s| s.first_chunk::<2>()) else {
+            return Default::default();
+        };
+        if a[6] == 0. || a[6] != b[6] || self.station_frame(tick).is_some() {
+            return Default::default();
+        }
+        let d = (a[0] - b[0]).hypot(a[1] - b[1]);
+        if d > 4. || (a[2] - b[2]).abs() > 4. {
+            return Default::default();
+        }
+        let [ski, jet] = self.movement.get(tick).copied().unwrap_or_default();
+        (d * 1000. / MOVE_MS as f32, ski, jet)
     }
 
     pub fn station_frame(&self, tick: usize) -> Option<&StationFrame> {
@@ -505,6 +529,8 @@ mod tests {
         block(&mut raw, 3, &zoom(110.));
         let mut input = [0; 64];
         input[57] = 1;
+        input[59] = 1;
+        input[60] = 1;
         input[12..14].copy_from_slice(&(-1024i16).to_le_bytes());
         input[16..18].copy_from_slice(&512i16.to_le_bytes());
         block(&mut raw, 2, &input);
@@ -524,6 +550,9 @@ mod tests {
         );
         let r = Recording::decode(&demo(&raw)).unwrap();
         assert_eq!(r.duration_ms(), 128);
+        let (speed, ski, jet) = r.movement_audio(0);
+        assert!(speed > 0. && ski && jet);
+        assert_eq!(r.movement_audio(3), (0., false, false));
         assert_eq!(r.fire_presses(), 1);
         let mut out = [Actor::default(); 12];
         assert_eq!(r.actors(4., &mut out).1, 0.);

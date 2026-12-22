@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Replay audio now includes distance-filtered remote fire independent of the visible actor list, mission emitters, interior ambience, generator hum, breath, ski and jet loops and local and nearby footfalls. Both demos passed Metal playback, pause, resume and seek checks. Listen for Katabatic's generator at the opening and the outdoor loop at 0:13. Surreal has no generator placements. The longer weapon falloff is an estimate for replays. Next verify actual remote fire events and fixture state changes against the ghost stream.
+
 Replay smoothing committed in f90a94d. Both demos now show multiple armour classes and backpack models, play directional weapon and projectile audio and animate fixed inventory stations along the recorded camera player's path. Original station callbacks run offline. The current decoder still misses updates and uses an eight-bit ghost hint for matching. Next decode variable-width ghost creation, changes and removal from a proper packet cursor. Check identity through crossings, death and station visits. Surreal has 134 estimated deaths.
 
 Verified v4 protocol 48 Katabatic and protocol 51 Surreal playback. The older file includes a 32-bit timestamp on every block. Use the snapshot cursor to align the recorded moves to server corrections. Dotted names and space-separated match titles now resolve installed maps automatically. The Katabatic demo has a mortar shot near 1:17. Untested protocols still get an explicit error.

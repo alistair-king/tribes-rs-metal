@@ -139,7 +139,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
     GameVoice *sounds[FixedSounds], *targetSounds[TargetReports];
-    GameVoice *remoteShots[12];
+    GameVoice *remoteShots[12], *remoteFeet[14];
     GameVoice *voices[MaxStateSounds+1], *spinDown;
     unsigned voiceEvents[MaxStateSounds+1];
     PlayerFrame status;
@@ -152,11 +152,14 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 @property(nonatomic) BOOL practiceHints;
 - (void)loadCounter:(const CounterFont *)font atlas:(NSData *)data;
 - (void)loadAssets:(const Asset *)assets count:(size_t)count ambience:(size_t)loops sources:(size_t)sources generators:(size_t)generators effect:(float)effect indoors:(BOOL)indoors;
+- (BOOL)environment:(const PlayerFrame *)s active:(BOOL)alive;
+- (void)movementAudio:(const PlayerFrame *)s skiing:(BOOL)ski time:(double)now;
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
 - (void)projectObjectives:(const Frame *)frame;
 - (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger;
 - (void)replayShot:(unsigned)slot;
 - (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan;
+- (void)remoteStep:(unsigned)event gain:(float)gain pan:(float)pan;
 - (void)silence;
 @end
 
@@ -190,6 +193,8 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
             player.numberOfLoops=-1;
             [ambience addObject:player];
         } else if (sound<FixedSounds) {
+            if (sound>=FootStart && sound<SplashStart)
+                remoteFeet[sound-FootStart]=[[GameVoice alloc] initWithData:data engine:room.engine bus:room.bus];
             player.volume = ((sound>=JetLoop && sound<=SkiLoop) || (sound>=FootStart && sound<SplashStart)) ? 0.24 : 0.55;
             if (sound==JammerLoop || sound==CloakLoop || sound==ShieldLoop || sound==RepairUse || sound==JetLoop || sound==SkiLoop || sound==BreathLoop || (sound>=FlightStart && sound<ImpactStart)) player.numberOfLoops=-1;
             if (tone) {
@@ -225,6 +230,13 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [self loadAssets:assets count:count ambience:loops sources:sources generators:generators effect:0 indoors:NO];
     }
 }
+- (void)remoteStep:(unsigned)event gain:(float)gain pan:(float)pan {
+    if (!event || event>14) return;
+    GameVoice *voice=remoteFeet[event-1];
+    voice.volume=gain;
+    voice.pan=pan;
+    [voice play];
+}
 - (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan {
     if (slot>=12 || gain<=0) return;
     GameVoice *voice=remoteShots[slot];
@@ -251,6 +263,8 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     if (slot && slot<=MaxStateSounds && voices[slot].numberOfLoops>=0) [voices[slot] play];
 }
 - (void)silence {
+    nextStep=0;
+    foot=0;
     [messageSound stop];
     [buttonPlayer stop];
     for (AVAudioPlayer *voice in ctfVoices) [voice stop];
@@ -263,6 +277,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     for (int i=0;i<8;i++) [hum[i] stop];
     for (int i=1;i<=MaxStateSounds;i++) [voices[i] stop];
     for (int i=0;i<12;i++) [remoteShots[i] stop];
+    for (int i=0;i<14;i++) [remoteFeet[i] stop];
 }
 - (void)play:(int)i {
     [sounds[i] play];
@@ -283,6 +298,71 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         bitmap=nil;
     }
     return bitmap;
+}
+- (BOOL)environment:(const PlayerFrame *)s active:(BOOL)alive {
+    // A change of output device can stop the engine and unschedule loops.
+    if (room && !room.engine.running) {
+        [self silence];
+        if (![room.engine startAndReturnError:NULL]) return NO;
+    }
+    [room setWater:s->immersion stone:s->rooms[0] hall:s->rooms[1]];
+    // Each mission source owns its timing and position, even for shared WAVs.
+    for (NSUInteger i=0;s->emitters && i<emitters.count;i++) {
+        EmitterFrame f=s->emitters[i];
+        GameVoice *source=emitters[i];
+        if (!alive) {
+            if (source.playing) [source stop];
+            continue;
+        }
+        if (f.looping && !f.start && f.volume==0 && source.playing) [source stop];
+        source.volume=0.24f*f.volume;
+        source.pan=f.pan;
+        if (f.start && (f.looping ? !source.playing : f.volume>0)) {
+            source.numberOfLoops=f.looping ? -1 : 0;
+            [source play];
+        }
+    }
+    // Interior AudioLooping2D profiles stay centered as the listener turns.
+    GameVoice *loop=alive && s->ambientGain>0 && s->ambientSlot && s->ambientSlot<=ambience.count
+        ? ambience[s->ambientSlot-1] : nil;
+    if (loop!=ambientLoop) {
+        [ambientLoop stop];
+        ambientLoop=loop;
+    }
+    if (ambientLoop) {
+        ambientLoop.volume=0.24f*s->ambientGain;
+        if (!ambientLoop.playing) [ambientLoop play];
+    }
+    for (int i=0;i<8;i++) {
+        float gain=s->generatorHum[i][0];
+        if (alive && gain>0) {
+            hum[i].volume=0.24f*gain;
+            hum[i].pan=s->generatorHum[i][1];
+            if (!hum[i].playing) [hum[i] play];
+        } else if (hum[i].playing) [hum[i] stop];
+    }
+    return YES;
+}
+- (void)movementAudio:(const PlayerFrame *)s skiing:(BOOL)ski time:(double)now {
+    BOOL alive=s->health>0;
+    GameVoice *breath=sounds[BreathLoop];
+    if (alive && s->breath>0) {
+        breath.volume=0.24f*s->breath;
+        if (!breath.playing) [self play:BreathLoop];
+    } else if (breath.playing) {
+        [breath stop];
+    }
+    BOOL sliding = ski && s->grounded && s->speed>3;
+    for (int i=JetLoop;i<=SkiLoop;i++) {
+        BOOL active = alive && (i==JetLoop ? s->jetting : sliding);
+        if (active && !sounds[i].playing) [sounds[i] play];
+        if (!active && sounds[i].playing) [sounds[i] stop];
+    }
+    if (alive && !sliding && s->grounded && s->speed>1 && now>=nextStep) {
+        [self play:FootStart+2*s->stepPair+foot];
+        foot ^= 1;
+        nextStep = now + fmax(0.19, fmin(0.5, 3.2/s->speed));
+    }
 }
 - (void)update:(PlayerFrame)s skiing:(BOOL)ski {
     // Snapshot the Rust-owned pixels before another simulation update.
@@ -311,40 +391,8 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         self.needsDisplay=YES;
     }
     s.scorePixels=NULL;
-    // A change of output device can stop the engine and unschedule loops.
-    if (room && !room.engine.running) {
-        [self silence];
-        if (![room.engine startAndReturnError:NULL]) return;
-    }
-    [room setWater:s.immersion stone:s.rooms[0] hall:s.rooms[1]];
     BOOL alive = s.health>0;
-    // Each mission source owns its timing and position, even for shared WAVs.
-    for (NSUInteger i=0;s.emitters && i<emitters.count;i++) {
-        EmitterFrame f=s.emitters[i];
-        GameVoice *source=emitters[i];
-        if (!alive) {
-            if (source.playing) [source stop];
-            continue;
-        }
-        if (f.looping && !f.start && f.volume==0 && source.playing) [source stop];
-        source.volume=0.24f*f.volume;
-        source.pan=f.pan;
-        if (f.start && (f.looping ? !source.playing : f.volume>0)) {
-            source.numberOfLoops=f.looping ? -1 : 0;
-            [source play];
-        }
-    }
-    // Interior AudioLooping2D profiles stay centered as the listener turns.
-    GameVoice *loop=alive && s.ambientGain>0 && s.ambientSlot && s.ambientSlot<=ambience.count
-        ? ambience[s.ambientSlot-1] : nil;
-    if (loop!=ambientLoop) {
-        [ambientLoop stop];
-        ambientLoop=loop;
-    }
-    if (ambientLoop) {
-        ambientLoop.volume=0.24f*s.ambientGain;
-        if (!ambientLoop.playing) [ambientLoop play];
-    }
+    if (![self environment:&s active:alive]) return;
     for (int i=0;i<TargetReports;i++) {
         if (!s.returnFire && status.returnFire) [targetSounds[i] stop];
         if (s.shotVolume[i]>0 || targetSounds[i].playing)
@@ -425,14 +473,6 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     if (!alive || s.elfSound>MaxStateSounds) s.elfSound=0;
     if (s.elfSound!=status.elfSound) [voices[status.elfSound] stop];
     if (s.elfSound && !voices[s.elfSound].playing) [voices[s.elfSound] play];
-    for (int i=0;i<8;i++) {
-        float gain=s.generatorHum[i][0];
-        if (alive && gain>0) {
-            hum[i].volume=0.24f*gain;
-            hum[i].pan=s.generatorHum[i][1];
-            if (!hum[i].playing) [hum[i] play];
-        } else if (hum[i].playing) [hum[i] stop];
-    }
     if (alive && s.weapon==4 && status.weapon!=4) [self play:RepairOn];
     if (alive && s.repairTarget) {
         if (!sounds[RepairUse].playing) [self play:RepairUse];
@@ -491,25 +531,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [self play:GeneratorBlast];
     }
     [self projectiles:s.projectileAudio pan:s.projectilePan trigger:YES];
-    GameVoice *breath=sounds[BreathLoop];
-    if (alive && s.breath>0) {
-        breath.volume=0.24f*s.breath;
-        if (!breath.playing) [self play:BreathLoop];
-    } else if (breath.playing) {
-        [breath stop];
-    }
-    BOOL sliding = ski && s.grounded && s.speed>3;
-    for (int i=JetLoop;i<=SkiLoop;i++) {
-        BOOL active = alive && (i==JetLoop ? s.jetting : sliding);
-        if (active && !sounds[i].playing) [sounds[i] play];
-        if (!active && sounds[i].playing) [sounds[i] stop];
-    }
-    double now = CACurrentMediaTime();
-    if (alive && !sliding && s.grounded && s.speed>1 && now>=nextStep) {
-        [self play:FootStart+2*s.stepPair+foot];
-        foot ^= 1;
-        nextStep = now + fmax(0.19, fmin(0.5, 3.2/s.speed));
-    }
+    [self movementAudio:&s skiing:ski time:CACurrentMediaTime()];
     if (memcmp(s.deployIndicator,status.deployIndicator,sizeof(s.deployIndicator))) {
         deploymentMarker=nil;
         const float *d=s.deployIndicator;

@@ -223,9 +223,7 @@ pub struct Actor {
     pub armour: u32,
     pub pack: u32,
     pub height: f32,
-    pub report: u32,
-    pub gain: f32,
-    pub pan: f32,
+
     pub death: crate::TargetPose,
     pub launcher: crate::shape::launcher::Pose,
 }
@@ -381,6 +379,30 @@ impl Segment {
     }
 }
 
+#[repr(C)]
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Report {
+    pub event: u32,
+    pub gain: f32,
+    pub pan: f32,
+}
+
+struct Shot {
+    tick: usize,
+    point: [f32; 3],
+    gear: Gear,
+}
+
+// The preview has no separate distant battle track. Keep the original
+// near-field mix and cross into a quieter, inverse-distance tail. Taper
+// that tail to silence so a bad track across the map cannot pollute the mix.
+fn report_gain(sound: &StateSound, distance: f32) -> f32 {
+    let range = distance / sound.far;
+    let tail =
+        sound.volume * sound.near / distance.max(sound.near) * (2. - 0.5 * range).clamp(0., 1.);
+    0.42 * sound.gain(distance).max(tail)
+}
+
 #[derive(Default)]
 pub(crate) struct Players {
     pub(super) protocol: Protocol,
@@ -391,6 +413,7 @@ pub(crate) struct Players {
     pub(crate) launchers: [crate::shape::launcher::Pose; 12],
     pub(crate) rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
     pub(crate) reports: [Option<StateSound>; 12],
+    shots: Vec<Shot>,
     active: Vec<Track>,
     equipment: std::collections::HashMap<u8, (usize, Gear)>,
     segments: Vec<Segment>,
@@ -588,6 +611,13 @@ impl Players {
                     sample.gear.class = sample.gear.class.or(t.last.gear.class);
                     sample.gear.pack = sample.gear.pack.or(t.last.gear.pack);
                 }
+                if t.flash == Some(tick) && sample.death.is_none() {
+                    self.shots.push(Shot {
+                        tick,
+                        point: sample.point,
+                        gear: sample.gear,
+                    });
+                }
                 t.travel += distance;
                 t.tick = tick;
                 t.last = sample;
@@ -607,6 +637,37 @@ impl Players {
             }
         }
     }
+    // Use all linked trigger edges, including players outside the twelve
+    // render slots and a final shot immediately before a tracking gap.
+    pub(super) fn shot_mix(&self, tick: usize, eye: [f32; 3], yaw: f32) -> [Report; 12] {
+        use crate::collision::V;
+        let mut mix = [Report::default(); 12];
+        let start = self
+            .shots
+            .partition_point(|s| s.tick.saturating_add(3) <= tick);
+        let (sin, cos) = yaw.sin_cos();
+        for shot in self.shots[start..].iter().take_while(|s| s.tick <= tick) {
+            let slot = shot.gear.weapon.unwrap_or_default().model_slot();
+            let Some(sound) = &self.reports[slot] else {
+                continue;
+            };
+            let class = shot.gear.class.or(self.exclusive[slot]).unwrap_or(0);
+            let height = self.rigs.as_ref().map_or(0., |r| r[class].eye_height);
+            let [x, y, z] = shot.point;
+            let delta = V(x - eye[0], y - eye[1], z + height - eye[2]);
+            let gain = report_gain(sound, delta.length());
+            let event = shot.tick as u32 + 1;
+            if gain > 0. && (event > mix[slot].event || gain > mix[slot].gain) {
+                mix[slot] = Report {
+                    event,
+                    gain,
+                    pan: crate::combat::stereo_pan(delta, V(cos, -sin, 0.)),
+                };
+            }
+        }
+        mix
+    }
+
     pub fn deaths(&self) -> usize {
         self.segments
             .iter()
@@ -616,21 +677,44 @@ impl Players {
     pub fn count(&self) -> usize {
         self.segments.len()
     }
+    fn at_tick(&self, tick: usize) -> impl Iterator<Item = &Segment> {
+        let start = self.segments.partition_point(|s| s.end <= tick);
+        self.segments[start..]
+            .iter()
+            .take_while(move |s| s.end <= tick.saturating_add(GAP))
+            .filter(move |s| s.start <= tick)
+    }
+
+    // Emit each stride crossing once in replay time. Contacts are checked
+    // separately against the map at the interpolated foot position.
+    pub(crate) fn steps(
+        &self,
+        tick: usize,
+        max_speed: f32,
+    ) -> impl Iterator<Item = ([f32; 3], usize)> + '_ {
+        self.at_tick(tick).filter_map(move |s| {
+            let per_tick = s.distance / s.duration();
+            let speed = per_tick * 1000. / super::MOVE_MS as f32;
+            if s.from.death.is_some() || speed <= 1. || speed > max_speed {
+                return None;
+            }
+            let before = s.travel + (tick - s.start) as f32 * per_tick;
+            let foot = ((before + per_tick) / 3.2) as usize;
+            if foot == (before / 3.2) as usize {
+                return None;
+            }
+            Some((s.pose(tick as f32).0, foot % 2))
+        })
+    }
+
     pub fn sample(&self, time: f32, frame: [f32; 7], out: &mut [Actor; 12]) -> usize {
         let [x, y, z, yaw, pitch, _, _] = frame;
         let eye = [x, y, z];
         let (sin, cos) = yaw.sin_cos();
         let tick = time as usize;
-        let start = self.segments.partition_point(|s| s.end <= tick);
         let mut n = 0;
         let mut distances = [f32::INFINITY; 12];
-        for s in self.segments[start..]
-            .iter()
-            .take_while(|s| s.end <= tick + GAP)
-        {
-            if s.start > tick {
-                continue;
-            }
+        for s in self.at_tick(tick) {
             let t = (time - s.start as f32) / (s.end - s.start) as f32;
             let (point, yaw) = s.pose(time);
             // Prefer actors in front of the viewer when the renderer is full.
@@ -656,27 +740,6 @@ impl Players {
                 .or(self.exclusive[weapon.model_slot()])
                 .unwrap_or(0);
             let height = self.rigs.as_ref().map_or(0., |r| r[class].eye_height);
-            let mut gain = 0.;
-            let mut pan = 0.;
-            let mut report = 0;
-            if let Some(edge) = s
-                .flash
-                .filter(|&edge| tick.saturating_sub(edge) < 3 && s.from.death.is_none())
-            {
-                if let Some(profile) = &self.reports[weapon.model_slot()] {
-                    use crate::collision::V;
-                    let delta = V(
-                        point[0] - x,
-                        point[1] - y,
-                        point[2] + height
-                            - z
-                            - self.rigs.as_ref().map_or(0., |r| r[0].eye_height) * frame[6],
-                    );
-                    gain = 0.42 * profile.gain(delta.length());
-                    pan = crate::combat::stereo_pan(delta, V(cos, -sin, 0.));
-                    report = edge as u32 + 1;
-                }
-            }
             let death = s
                 .from
                 .death
@@ -695,9 +758,7 @@ impl Players {
                 armour: class as u32,
                 pack: gear.pack.map_or(0, |p| p as u32 + 1),
                 height,
-                report,
-                gain,
-                pan,
+
                 launcher: self.launchers[weapon.model_slot()],
                 death,
                 motion: [
@@ -988,6 +1049,55 @@ mod tests {
     }
 
     #[test]
+    fn distant_shooter_survives_render_culling_and_loss_of_contact() {
+        let mut p = Players::default();
+        p.reports[0] = Some(StateSound {
+            path: String::new(),
+            looping: false,
+            volume: 1.,
+            near: 20.,
+            far: 100.,
+            event: 1,
+            weapon: Weapon::Disc,
+        });
+        for tick in 0..3 {
+            let samples = (0..13)
+                .map(|i| Sample {
+                    point: [0., if i == 12 { 200. } else { 5. + i as f32 }, 0.],
+                    gear: Gear::default(),
+                    yaw: 0.,
+                    identity: Some(i),
+                    death: None,
+                    trigger: i == 12 && tick == 1,
+                })
+                .collect();
+            p.link(tick, samples);
+        }
+        let mut visible = [Actor::default(); 12];
+        assert_eq!(p.sample(1., [0.; 7], &mut visible), 12);
+        assert!(visible.iter().all(|a| a.motion[1] < 20.));
+        let shot = p.shot_mix(1, [0.; 3], 0.)[0];
+        assert!(shot.gain > 0. && shot.gain < 0.1);
+        assert_eq!(p.shot_mix(2, [0.; 3], 0.)[0].event, shot.event);
+        assert_eq!(p.shot_mix(4, [0.; 3], 0.)[0].event, 0);
+    }
+
+    #[test]
+    fn remote_stride_cue_does_not_repeat_or_follow_fast_flight() {
+        let mut p = Players::default();
+        for tick in 0..=14 {
+            p.observe(
+                &remote(1000 + tick * 25, 0, false),
+                5,
+                tick as usize,
+                [0.; 3],
+            );
+        }
+        assert_eq!((0..14).flat_map(|t| p.steps(t, 10.)).count(), 1);
+        assert_eq!((0..14).flat_map(|t| p.steps(t, 5.)).count(), 0);
+    }
+
+    #[test]
     fn remote_report_follows_camera_and_falls_off_with_distance() {
         let mut p = Players::default();
         p.reports[0] = Some(StateSound {
@@ -1002,16 +1112,18 @@ mod tests {
         for tick in 0..4 {
             p.observe(&remote(1000, 0, tick > 0), 5, tick, [0.; 3]);
         }
-        let mut out = [Actor::default(); 12];
-        let mut hear = |x, yaw, t| {
-            assert_eq!(p.sample(t, [x, 0., 0., yaw, 0., 90., 1.], &mut out), 1);
-            (out[0].report, out[0].gain, out[0].pan)
+        let hear = |x, yaw, t: f32| {
+            let r = p.shot_mix(t as usize, [x, 0., 0.], yaw)[0];
+            (r.event, r.gain, r.pan)
         };
         let (edge, gain, pan) = hear(0., 0., 1.);
         assert!(edge > 0 && gain > 0. && pan > 0.9);
         assert!(hear(0., PI, 1.).2 < -0.9);
         assert!(hear(-10., 0., 1.).1 < gain);
-        assert_eq!(hear(-20., 0., 1.).1, 0.);
+        let distant = hear(-20., 0., 1.).1;
+        assert!(distant > 0. && distant < hear(-10., 0., 1.).1);
+        assert_eq!(hear(-100., 0., 1.).1, 0.);
+        assert_eq!(hear(0., 0., 4.).0, 0);
         assert_eq!(hear(0., 0., 0.).0, 0);
         assert_eq!(hear(0., 0., 1.), (edge, gain, pan));
     }

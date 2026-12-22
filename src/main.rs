@@ -859,6 +859,15 @@ struct Buildings {
     replay_step: f32,
     replay_height: f32,
     recording: *const c_void,
+    replay_audio: unsafe extern "C" fn(
+        *mut c_void,
+        *const c_void,
+        f32,
+        f32,
+        f32,
+        &mut PlayerFrame,
+        &mut ReplayMix,
+    ) -> u32,
     actors: unsafe extern "C" fn(
         *const c_void,
         f32,
@@ -1034,6 +1043,44 @@ struct ReplayStation {
     count: usize,
     sound: u32,
     unarmed: u32,
+}
+
+#[repr(C)]
+struct ReplayMix {
+    shots: [tribes::network::recording::Report; 12],
+    step: tribes::network::recording::Report,
+}
+
+unsafe extern "C" fn replay_audio(
+    desktop: *mut c_void,
+    data: *const c_void,
+    tick: f32,
+    elapsed: f32,
+    yaw: f32,
+    out: &mut PlayerFrame,
+    mix: &mut ReplayMix,
+) -> u32 {
+    // Same synchronous lifetime as move_player. Emitter data remains
+    // borrowed only until the next frame on the AppKit thread.
+    let Desktop::Single(sim) = (unsafe { &mut *desktop.cast::<Desktop>() }) else {
+        return 0;
+    };
+    let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
+    let tick = tick as usize;
+    let Some(&[x, y, z, _, _, _, body]) = rec.frames().get(tick) else {
+        return 0;
+    };
+    mix.shots = rec.shot_mix(tick, out.eye, yaw);
+    mix.step = sim.remote_step(rec, tick, out.eye, yaw);
+    let (ground, contact) = sim.replay_listener(out.eye, [x, y, z], yaw, elapsed);
+    out.ground_audio = ground;
+    out.generator_hum = sim.generator_hum(out.eye, yaw);
+    out.emitters = sim.scene_emitter_frames().as_ptr();
+    let (speed, ski, jet) = rec.movement_audio(tick);
+    out.speed = speed;
+    out.grounded = (contact && body > 0.).into();
+    out.jetting = jet.into();
+    ski.into()
 }
 
 unsafe extern "C" fn replay_actors(
@@ -1464,6 +1511,7 @@ fn main() -> io::Result<()> {
             recording: recording
                 .as_ref()
                 .map_or(std::ptr::null(), |r| std::ptr::from_ref(r).cast()),
+            replay_audio,
             actors: replay_actors,
             start_ctf: if let Some(e) = endpoint {
                 2 + u32::from(e.join)

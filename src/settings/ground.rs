@@ -18,6 +18,7 @@ const DRY: [Surface; 4] = [Surface::Soft, Surface::Hard, Surface::Metal, Surface
 #[derive(Debug, Default)]
 pub(crate) struct Ground {
     pub paths: Vec<String>,
+    pub footsteps: Vec<super::StateSound>,
     pub breath_volume: f32,
     surfaces: BTreeMap<String, Surface>,
     shallow: f32,
@@ -66,9 +67,17 @@ impl Ground {
         }
         for surface in dry.into_iter().chain(["Shallow", "Wading", "Underwater"]) {
             for side in ["L", "R"] {
-                ground
-                    .paths
-                    .push(path(&format!("{side}Foot{surface}Sound"))?);
+                let field = format!("{side}Foot{surface}Sound");
+                let clip = path(&field)?;
+                let profile = Data(armour.0, armour.symbol(&field)?);
+                ground.footsteps.push(super::StateSound::from_description(
+                    armour.0,
+                    profile.symbol("description")?,
+                    clip.clone(),
+                    0,
+                    crate::combat::Weapon::Disc,
+                )?);
+                ground.paths.push(clip);
             }
         }
         for field in [
@@ -225,6 +234,8 @@ mod tests {
             Surface::Soft
         );
         assert_eq!(g.paths.len(), 25);
+        assert_eq!(g.footsteps.len(), 14);
+        assert_eq!((g.footsteps[0].near, g.footsteps[0].far), (5., 30.));
         assert_eq!(g.paths[24], "audio/fx/armor/breath_uw.wav");
         assert_eq!(g.breath_volume, 1.);
         assert_eq!(g.paths[4], "audio/fx/armor/light_land_metal.wav");

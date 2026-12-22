@@ -535,6 +535,13 @@ impl World {
         }
         (nearest <= 1.).then_some((origin + delta * nearest, normal, generator, hit))
     }
+    // Recorded feet can lie slightly above or below the reconstructed
+    // mesh. Use a short vertical probe without moving the actor.
+    pub(crate) fn foot_surface(&self, feet: V) -> Option<Surface> {
+        let (_, normal, _, index) = self.cast_face(feet + UP * 0.2, UP * (-0.5), 0, u32::MAX)?;
+        (normal.2 > 0.5).then(|| self.faces[index as usize].surface)
+    }
+
     pub fn floor(&self, p: V) -> Option<f32> {
         self.nearby(p, f32::NEG_INFINITY, p.2)
             .filter_map(|face| {
