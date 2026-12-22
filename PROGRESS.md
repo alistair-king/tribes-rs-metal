@@ -4,7 +4,7 @@
 
 Hunters follow-up fix — station loadout changes now reach the numbered weapon and wheel callbacks. The installer regression `hunters_station_weapon_keys` exercises a heavy favourite followed by a light one. Relaunch the game to use the rebuilt binary.
 
-Paused after the Hunters and in-game HUD pass at the user's request. No networking or other milestones are active. The release build runs with `target/release/tribes hunters dusttodust --bots 4`. Check docs/hud-parity.md for the stock control evidence and remaining comparisons. Exact appearance is unverified without matched original-client frames.
+The latest HUD pass restores the bottom-left score window from HudScoreProfile, runs the original CTF team ordering callbacks and follows scripted menu visibility. Other milestones remain paused. The release build runs with `target/release/tribes hunters dusttodust --bots 4`. Check docs/hud-parity.md for the stock control evidence and remaining comparisons. Exact appearance is unverified without matched original-client frames.
 
 The human CTF local prototype covers the core play loop. Run `cargo run --release -- ctf dangerouscrossing --solo --team 2` for bot-free offline play. Use either side. Omitting --solo retains the existing 2v2 practice mode. [Paired desktop CTF](docs/local-ctf.md) runs two bot-free clients on loopback using --host-local PORT and --join-local PORT. Bot navigation is paused in a separate local stash after b773822. Preserve the user edit in AGENTS.md.
 

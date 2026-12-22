@@ -533,6 +533,8 @@ fn render_player(
         out.clock_rect = rect;
         out.clock_pixels = pixels.as_ptr();
     }
+    out.objective_pixels = std::ptr::null();
+    out.objective_rect = [0; 4];
     if let Some((rect, pixels)) = sim.objective_panel() {
         out.objective_rect = rect;
         out.objective_pixels = pixels.as_ptr();

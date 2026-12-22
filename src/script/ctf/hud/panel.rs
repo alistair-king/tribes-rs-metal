@@ -39,10 +39,62 @@ pub(in crate::script) fn pair(s: &str) -> Result<[usize; 2], String> {
     }
     Ok([x as usize, y as usize])
 }
-fn color(s: &str) -> Result<[u8; 4], String> {
-    let [r, g, b, a] = crate::interior::vector(s).map_err(|e| e.to_string())?;
-    Ok([r * a, g * a, b * a, a].map(|v| (v * 255.).round() as u8))
+fn rgb(s: &str) -> Result<[u8; 3], String> {
+    s.split_whitespace()
+        .map(str::parse::<u8>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "invalid objective colour")?
+        .try_into()
+        .map_err(|_| "invalid objective RGB".into())
 }
+
+// HudScoreCtrl loads a column of three slices. Each starts with a key
+// row and has a one-pixel sampling gutter on all four sides.
+fn score_window(png: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
+    if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || &png[12..16] != b"IHDR" {
+        return Err("invalid score bitmap".into());
+    }
+    let width = u32::from_be_bytes(png[16..20].try_into().unwrap()) as usize;
+    let height = u32::from_be_bytes(png[20..24].try_into().unwrap()) as usize;
+    if !(3..=1024).contains(&width) || height != 3 * (h + 3) || w < 2 * (width - 2) {
+        return Err("invalid score slice dimensions".into());
+    }
+    let mut atlas = vec![0; 4 * width * height];
+    // Layout bounds the control height and the output is tightly packed.
+    if unsafe {
+        decode_rgba(
+            png.as_ptr(),
+            png.len(),
+            atlas.as_mut_ptr(),
+            width,
+            height,
+            4 * width,
+        )
+    } != 1
+    {
+        return Err("cannot decode score bitmap".into());
+    }
+    let cap = width - 2;
+    let middle = w - 2 * cap;
+    let mut pixels = vec![0; 4 * w * h];
+    for (y, row) in pixels.chunks_exact_mut(4 * w).enumerate() {
+        let slice = |index: usize| {
+            let start = 4 * ((index * (h + 3) + 2 + y) * width + 1);
+            &atlas[start..start + 4 * cap]
+        };
+        let (left, rest) = row.split_at_mut(4 * cap);
+        let (center, right) = rest.split_at_mut(4 * middle);
+        left.copy_from_slice(slice(0));
+        right.copy_from_slice(slice(2));
+        let source = slice(1);
+        for (x, pixel) in center.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let u = (2 * x + 1) * cap / (2 * middle);
+            pixel.copy_from_slice(&source[4 * u..4 * u + 4]);
+        }
+    }
+    Ok(pixels)
+}
+
 impl Layout {
     pub(super) fn read(
         files: &BTreeMap<String, Vec<u8>>,
@@ -72,25 +124,42 @@ impl Layout {
             return Err("invalid objective panel".into());
         }
         let rect = [x, height - y - h, w, h].map(|v| v as u32);
-        let mut base = color(parent("fillColor")?)?.repeat(w * h);
-        let edge = color(parent("frameColor")?)?;
-        let mut columns = vec![0, w - 1];
-        for word in state.separators.split_whitespace() {
-            columns.push(word.parse::<usize>().map_err(|_| "invalid separator")?);
-        }
-        let [vx, vy] = pair(parent("verticalInset")?)?;
-        let [hx, hy] = pair(parent("horizontalInset")?)?;
-        for row in 0..h {
-            for col in 0..w {
-                if row == 0
-                    || row == h - 1
-                    || col == 0
-                    || col == w - 1
-                    || (columns.contains(&col) && row >= vx && row + vy < h)
-                    || (state.horizontal && row == h / 2 && col >= hx && col + hy < w)
-                {
-                    let i = (row * w + col) * 4;
-                    base[i..i + 4].copy_from_slice(&edge);
+        let style = gui_fields(&profiles, "GuiControlProfile", parent("profile")?)?;
+        let path = format!("textures/{}.png", style("bitmap")?.to_ascii_lowercase());
+        let png = files.get(&path).ok_or_else(|| format!("missing {path}"))?;
+        let mut base = score_window(png, w, h)?;
+        let border = rgb(style("borderColor")?)?;
+        let columns = state
+            .separators
+            .split_whitespace()
+            .map(str::parse::<usize>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "invalid score separator")?;
+        let [top, bottom] = pair(parent("verticalInset")?)?;
+        let [left, right] = pair(parent("horizontalInset")?)?;
+        // The stock control draws the offset shadow pass first, then
+        // both sets of profile-coloured lines over it at intersections.
+        for offset in [1, 0] {
+            let [r, g, b] = if offset == 1 {
+                border.map(|v| (v as f32 * 0.75).round() as u8)
+            } else {
+                border
+            };
+            let mut plot = |x: usize, y: usize| {
+                let at = 4 * (y * w + x);
+                base[at..at + 4].copy_from_slice(&[r, g, b, 255]);
+            };
+            let y = h / 2 + 1 + offset;
+            if state.horizontal && y < h {
+                for x in left..w.saturating_sub(right) {
+                    plot(x, y);
+                }
+            }
+            for &x in &columns {
+                if x > 0 && x < w - 2 {
+                    for y in top..h.saturating_sub(bottom) {
+                        plot(x + offset, y);
+                    }
                 }
             }
         }
@@ -124,17 +193,12 @@ impl Layout {
             }
             let [left, top] = pair(&field("position")?)?;
             let [width, height] = pair(&field("extent")?)?;
-            let rgb = profile("fontColor")?
-                .split_whitespace()
-                .map(str::parse::<u8>)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| "invalid text color")?;
             labels.insert(
                 *id,
                 Label {
                     rect: [left, top, width, height],
                     center: profile("justify")? == "center",
-                    color: rgb.try_into().map_err(|_| "invalid RGB")?,
+                    color: rgb(profile("fontColor")?)?,
                 },
             );
         }
@@ -346,4 +410,58 @@ impl Clock {
         );
         result
     }
+}
+
+#[test]
+#[ignore = "local installer"]
+fn objective_skin() -> Result<(), String> {
+    let inv = crate::Inventory::load(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let files = &inv.resources;
+    let ready = |name: &str| {
+        vec![
+            Text("MsgClientReady".into()),
+            Text(String::new()),
+            Text(name.into()),
+        ]
+    };
+    let hud = Hud::hunters(files, &[ready("HuntersGame")])?;
+    assert_eq!(hud.rect, [8, 6, 245, 37]);
+    let base = &hud.layout.as_ref().unwrap().base;
+    let pixel = |bytes: &[u8], x: usize, y: usize| -> [u8; 4] {
+        let i = 4 * (y * 245 + x);
+        bytes[i..i + 4].try_into().unwrap()
+    };
+    let edge = [30, 59, 56, 255];
+    let shade = [23, 44, 42, 255];
+    assert_eq!(pixel(base, 0, 0), [0; 4]);
+    assert_eq!(pixel(base, 244, 0), [0; 4]);
+    assert_eq!(pixel(base, 160, 19)[3], 191);
+    assert_ne!(pixel(base, 0, 14), pixel(base, 244, 14));
+    for x in [96, 132] {
+        assert_ne!(pixel(base, x, 2), edge);
+        assert_eq!(pixel(base, x, 3), edge);
+        assert_eq!(pixel(base, x + 1, 3), shade);
+    }
+    let mut ctf = Hud::client(files, false)?;
+    ctf.receive(std::iter::once(ready("CTFGame").as_slice()), 0)?;
+    for team in [1, 2] {
+        let layout = ctf.team_layout(files, team)?;
+        assert_eq!(pixel(&layout.base, 160, 19), edge);
+        assert_eq!(pixel(&layout.base, 160, 20), shade);
+        for x in [75, 100, 133] {
+            assert_eq!(pixel(&layout.base, x, 20), edge);
+            assert_eq!(pixel(&layout.base, x + 1, 19), edge);
+        }
+        for name in ["teamName", "teamScore", "flagLocation"] {
+            for side in [1, 2] {
+                let Some(Object(id)) = ctf.fields.get(HUD, &format!("{name}[{side}]")) else {
+                    panic!("missing {name}")
+                };
+                let label = &layout.labels[id];
+                assert_eq!(label.rect[1], if side == team { 3 } else { 19 });
+                assert_eq!(label.color == [23, 236, 67], side == team);
+            }
+        }
+    }
+    Ok(())
 }

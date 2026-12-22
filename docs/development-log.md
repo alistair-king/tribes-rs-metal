@@ -2868,3 +2868,9 @@ Reproduced on Dust to Dust by ordering the heavy favourite through the station s
 The installer regression uses the same supply preparation and commit as a station, then changes from heavy to light. It checks all six keys against the new ordered inventory, advances the player until the second weapon is mounted and checks both wheel directions. It exercises the simulation directly without physical keyboard input.
 
 Passed formatting, strict Clippy, native syntax, 249 portable tests, 164 separate installer tests, debug and release builds and whitespace checks. Other milestones remain paused.
+
+## Original objective score window
+
+Replaced the generic green frame on the lower-left Hunters and CTF counters with the profile's three-part bitmap. Implemented the original two-pass dividers and enabled scripted menu visibility. CTF now runs the original checkTeamLines and swapTeamLines for each side so the local team occupies the green top row. See docs/hud-parity.md for executable evidence and remaining comparisons.
+
+Passed formatting, strict Clippy, native syntax, 249 portable tests, 165 separate installer tests, release build and whitespace checks. Inspected release panel pixels in Hunters and both CTF perspectives. The Dust to Dust four-bot preview opened and both local Dangerous Crossing clients connected through tick 100. Matched Windows frames are still needed to establish full visual parity. No original files, captures or extracted resources were staged.

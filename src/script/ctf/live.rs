@@ -363,8 +363,8 @@ impl Live {
     pub fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
         self.hud.clock_panel()
     }
-    pub fn panel(&self) -> Option<([u32; 4], &[u8])> {
-        (!self.hud.state_empty()).then_some((self.hud.rect, &self.hud.pixels))
+    pub fn panel(&self, team: u8) -> Option<([u32; 4], &[u8])> {
+        (!self.hud.state_empty()).then_some((self.hud.rect, self.hud.team_pixels(team)))
     }
     pub(crate) fn human_spawn(&mut self, c: &Combat, team: u8) -> Result<(V, f32), String> {
         self.spawns.for_team(c, team)
@@ -1983,9 +1983,10 @@ fn ctf_live() {
     assert!(handles(&clock).into_iter().all(|id| id > first[1]));
     assert_eq!(live.hud.value("teamName[2]"), "Diamond Sword");
     assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
-    let (rect, initial) = live.panel().unwrap();
+    let (rect, initial) = live.panel(1).unwrap();
     assert_eq!(rect, [8, 6, 245, 37]);
     let initial = initial.to_vec();
+    assert_ne!(initial, live.panel(2).unwrap().1);
     let home_icons = live.objectives(1);
     assert!(
         home_icons[0].image > 0 && home_icons[2].image > 0,
@@ -2006,7 +2007,7 @@ fn ctf_live() {
         Some(&Object(CLIENT))
     );
     assert!(live.fields.get(CLIENT, "matchStartReady").unwrap().truth());
-    assert_ne!(live.panel().unwrap().1, &initial);
+    assert_ne!(live.panel(1).unwrap().1, &initial);
     assert_eq!(live.hud.value("flagLocation[2]"), "Local");
     let away = live.objectives(1);
     assert_eq!(away[2].image, 0);

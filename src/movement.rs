@@ -1196,10 +1196,13 @@ impl Simulation {
         self.ctf.as_ref()?.clock_panel()
     }
     pub fn objective_panel(&self) -> Option<([u32; 4], &[u8])> {
+        if !self.combat.visibility.visible("objectivehud") {
+            return None;
+        }
         if let Some(live) = &self.hunters {
             return Some(live.panel());
         }
-        self.ctf.as_ref()?.panel()
+        self.ctf.as_ref()?.panel(self.combat.range.team(None))
     }
     pub fn flag_gauge(&self) -> [f32; 5] {
         match (&self.tr2, &self.combat.settings.equipment) {
@@ -3435,6 +3438,11 @@ mod tests {
         sim.set_mission_water(&sky);
         sim.set_target_armour(&inv.armour(sim.settings()).unwrap());
         sim.start_hunters(mode).unwrap();
+        assert!(sim.objective_panel().is_some());
+        sim.set_hud_menu(true).unwrap();
+        assert!(sim.objective_panel().is_none());
+        sim.set_hud_menu(false).unwrap();
+        assert!(sim.objective_panel().is_some());
         assert_ne!(sim.combat.range.team(None), sim.combat.range.team(Some(0)));
         let bot_mount = |s: &Simulation| {
             let mut poses = [[0.; 8]; 120];

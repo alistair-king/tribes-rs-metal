@@ -24,6 +24,15 @@ impl Native for Controls {
         }
         Ok(Text(key.into()))
     }
+    fn field(&self, object: &Val, key: &str) -> Result<Val, String> {
+        match object {
+            Object(HUD) => Ok(Empty),
+            Object(id) if self.controls.contains_key(id) => {
+                Ok(self.controls[id].get(key).cloned().unwrap_or(Empty))
+            }
+            _ => Err(format!("unknown HUD object {object:?}.{key}")),
+        }
+    }
     fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
         if !class.text()?.eq_ignore_ascii_case("GuiTextCtrl") || self.controls.len() >= 64 {
             return Err("unsupported objective control".into());
@@ -48,6 +57,7 @@ impl Native for Controls {
             (None, "isobject", [Object(id)]) => {
                 return Ok(Num(self.controls.contains_key(id) as u8 as f32))
             }
+            (None, "isobject", [Empty]) => return Ok(Num(0.)),
             (None, "detag", [v]) => return Ok(v.clone()),
             (Some(CLOCK), "settime", [minutes]) => {
                 self.clock_ms = (minutes.number()? * 60000.).round() as u32
@@ -68,11 +78,19 @@ impl Native for Controls {
                 self.children.retain(|child| *child != id)
             }
             (Some(PAGE), "setvisible", [_]) => {}
-            (Some(id), "setvalue", [value]) => {
+            (Some(id), method @ ("setvalue" | "setprofile"), [value]) => {
                 self.controls
                     .get_mut(&id)
                     .ok_or("missing text control")?
-                    .insert("text".into(), Text(value.text()?));
+                    .insert(
+                        if method == "setprofile" {
+                            "profile"
+                        } else {
+                            "text"
+                        }
+                        .into(),
+                        Text(value.text()?),
+                    );
             }
             _ => return Err(format!("unknown objective operation {id:?}.{key} {args:?}")),
         }
@@ -86,6 +104,7 @@ pub(in crate::script) struct Hud {
     seconds: Option<u32>,
     layout: Option<Arc<panel::Layout>>,
     pub pixels: Arc<Vec<u8>>,
+    second: Option<(Arc<panel::Layout>, Arc<Vec<u8>>)>,
     pub rect: [u32; 4],
     callbacks: Arc<BTreeMap<String, Program>>,
     state: Controls,
@@ -111,7 +130,44 @@ impl Hud {
         .run(h, f, &[Object(GAME), Object(CLIENT)])?;
         hud.deliver(h)?;
         h.requests.clear();
-        hud.layout(files)
+        // Both local players share the same objective updates. Resolve the
+        // stock row order and profiles separately for each viewing team.
+        let second = hud.team_layout(files, 2)?;
+        hud.second = Some((Arc::new(second), Default::default()));
+        let first = hud.team_layout(files, 1)?;
+        hud.install(first)
+    }
+    fn team_layout(
+        &self,
+        files: &BTreeMap<String, Vec<u8>>,
+        team: u8,
+    ) -> Result<panel::Layout, String> {
+        let mut state = self.state.clone();
+        let mut fields = self.fields.clone();
+        self.callbacks
+            .get("msgcheckteamlines")
+            .ok_or("missing team line callback")?
+            .forward(
+                &mut state,
+                &mut fields,
+                &[
+                    Text("MsgCheckTeamLines".into()),
+                    Text(String::new()),
+                    Num(team.into()),
+                ],
+            )?;
+        for (&id, control) in &mut state.controls {
+            if let Some(position) = fields.get(id, "position") {
+                control.insert("position".into(), position.clone());
+            }
+        }
+        panel::Layout::read(files, &state)
+    }
+    pub(super) fn team_pixels(&self, team: u8) -> &[u8] {
+        if let (2, Some((_, pixels))) = (team, &self.second) {
+            return pixels;
+        }
+        &self.pixels
     }
     fn client(files: &BTreeMap<String, Vec<u8>>, hunters: bool) -> Result<Self, String> {
         let mut client = Definitions::default();
@@ -133,6 +189,8 @@ impl Hud {
                 "ctfFlagCapped",
                 "ctfFlagReturned",
                 "teamScoreIs",
+                "checkTeamLines",
+                "swapTeamLines",
             ],
         )?;
         let mut state = Controls::default();
@@ -161,6 +219,7 @@ impl Hud {
             seconds: None,
             layout: None,
             pixels: Default::default(),
+            second: None,
             rect: [0; 4],
             state,
             fields,
@@ -172,16 +231,16 @@ impl Hud {
     ) -> Result<Self, String> {
         let mut hud = Self::client(files, true)?;
         hud.receive(packets.iter().map(Vec::as_slice), 0)?;
-        hud.layout(files)
+        let layout = panel::Layout::read(files, &hud.state)?;
+        hud.install(layout)
     }
-    fn layout(mut self, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
+    fn install(mut self, layout: panel::Layout) -> Result<Self, String> {
         if self.state.children.is_empty() {
             return Err("missing objective controls".into());
         }
-        let layout = panel::Layout::read(files, &self.state)?;
         self.rect = layout.rect;
-        self.pixels = Arc::new(layout.draw(&self.state)?);
         self.layout = Some(Arc::new(layout));
+        self.draw_panels()?;
         Ok(self)
     }
     #[cfg(test)]
@@ -247,9 +306,16 @@ impl Hud {
         }
         self.draw_clock();
         if changed {
-            if let Some(layout) = &self.layout {
-                self.pixels = Arc::new(layout.draw(&self.state)?);
-            }
+            self.draw_panels()?;
+        }
+        Ok(())
+    }
+    fn draw_panels(&mut self) -> Result<(), String> {
+        if let Some(layout) = &self.layout {
+            self.pixels = Arc::new(layout.draw(&self.state)?);
+        }
+        if let Some((layout, pixels)) = &mut self.second {
+            *pixels = Arc::new(layout.draw(&self.state)?);
         }
         Ok(())
     }

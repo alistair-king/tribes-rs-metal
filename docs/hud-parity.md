@@ -5,7 +5,7 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 | Area | Connected | Still to compare or implement |
 | --- | --- | --- |
 | Status | hudClusterBack, hudCompassBack, compass, sensorHudBack, sensorHud, damageHud, energyHud and HeatHud | Rotated line endpoints and clipping, pulse curves, damage colours, sensor state transitions and mounted views |
-| Objectives | Scripted Hunters and CTF counters and clock, CTF and Hunters scores and Hunters results | Compare clock over the compass on resize, finish DebriefGui and objective markers |
+| Objectives | HudScoreProfile window, scripted Hunters and CTF counters, local team row ordering and clock, CTF and Hunters scores and Hunters results | Compare clock over the compass on resize, finish DebriefGui and objective markers |
 | Aim | retCenterHud, weapon bitmap, scripted ring visibility, ammo text and deployment marker | Compare autoResize, opacity, text alignment and the third-person projection at multiple scales |
 | Equipment | Inventory, weapon and backpack panels | Active, depleted, cloaked and unavailable states. Compare placement and clipping |
 | Messages | ChatDlg background, scripted resizing, paging and client history, Hunters, standalone and paired CTF MessageHud input and history, DebriefGui chat entry and scrolling, profile colours, alerts, death announcements and scripted HUD mode during the orbit | Saved preferences, markup beyond numbered colour codes, respawn display, input and menu visibility |
@@ -43,3 +43,15 @@ The damage colour selection at 0x501580–0x501670 uses 0.6 and 0.25 (0x77b328 a
 Standalone CTF uses the installed global and team bindings and submission scripts. The installer test sends both messages from team two, checks the editor and drains the local player's notice. The paired test separately checks recipients. ChatDlg and DebriefGui share numbered profile colour changes within lines. Tests check UTF-8 offsets and wrapping boundaries, then compare prefix pixels and alpha coverage for a two-colour message.
 
 Direct Hunters and CTF suppress the development status strip and custom cloak and respawn hints. F still enables the benchmark counter. The free preview retains its practice hints. Check visibility during death orbit, score display, camera control and menu transitions against matched original footage. There is no matched Windows capture in this worktree.
+
+## Bottom-left score window
+
+PlayGui places objectiveHud at (8,437) on a 640 × 480 canvas with extent 245 × 37. That leaves six pixels below the control. Its HudScoreProfile supplies gui/hud_new_scorewindow and borderColor (30,59,56). The green frameColor and grey fillColor apply to the fallback. The installed bitmap takes precedence.
+
+The stock executable at 0x50ace0–0x50ad59 loads the profile bitmap and requests one column of three rectangles. The rectangle reader at 0x4b8340–0x4b8568 uses a marker and removes a one-pixel gutter on each side. The supplied 10 × 120 PNG has transparent magenta rows at 0, 40 and 80. Its three source rectangles start at (1,2), (1,42) and (1,82), each 8 × 37. The local decoder assumes this regular spacing. The draw at 0x50add0–0x50ae94 preserves the end caps and stretches only the middle. The centre strip has uniform rows.
+
+The draw through 0x50b17e uses two passes. The first offsets each line by one pixel and rounds the RGB channels scaled by 0.75, preserving alpha. The second uses the profile border colour. The horizontal line starts at half height rounded down plus one. The control insets bound the lines. Hunters requests columns 96 and 132 with no horizontal line. Its unused right section is part of the full PlayGui extent. CTF requests 75, 100 and 133 and enables the horizontal line.
+
+The paired views share score and flag messages. At layout creation each side runs MsgCheckTeamLines with its own team through checkTeamLines and swapTeamLines. Child position writes and setProfile calls control which team appears first. The native overlay now also respects the objectiveHud visibility set by clientCmdTogglePlayHuds.
+
+The objective_skin installer test checks the alpha, end caps, line colours, intersections and team-dependent label positions and profiles. The Hunters round test toggles the menu. Reviewed release panel renders from Dust to Dust and both sides of Dangerous Crossing. Compare the final composited colour, one-pixel line endpoints and text baselines to matched original frames at standard and widescreen sizes.

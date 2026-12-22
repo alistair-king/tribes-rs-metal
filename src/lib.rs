@@ -211,6 +211,7 @@ impl Inventory {
                         "textures/gui/hud_new_cog.png"
                             | "textures/gui/hud_new_compass.png"
                             | "textures/gui/hud_new_ping.png"
+                            | "textures/gui/hud_new_scorewindow.png"
                     )
                     || name == "textures/gui/hud_retrng.png"
                     || name == "textures/gui/hud_mistimer.png"
