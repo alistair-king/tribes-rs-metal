@@ -466,8 +466,19 @@ impl Live {
         g.check_zone(PLAYER, c.player_size() * 0.5, !g.world.dead)?;
         g.check_zone(BOT_BODY, actor.half, !g.world.bot_dead)?;
         g.world.pickups.mounted = [mounted, self.visit.occupied()];
-        self.pickups
-            .step(g, c, actor, world, g.world.now >= self.next_think)?;
+        let thinking = actor.death.is_none() && g.world.now >= self.next_think;
+        if thinking {
+            for clock in &mut g.world.clocks {
+                clock.schedule(&mut g.world.budget, g.world.now as u32);
+            }
+        }
+        let scan = thinking
+            && g.world
+                .tasks
+                .iter()
+                .zip(&g.world.clocks)
+                .any(|(name, clock)| name == "aipickupitemtask" && clock.due);
+        self.pickups.step(g, c, actor, world, scan)?;
         self.flags.step(
             g,
             world,
@@ -496,10 +507,9 @@ impl Live {
             }
             return Ok(());
         }
-        let thinking = g.world.now >= self.next_think;
         if thinking {
-            // Provisional polling cadence, shared with the existing offline AI.
-            let interval = crate::script::ctf::POLL_MS as f32;
+            // Provisionally count one AITask pass per move, across four physics steps.
+            let interval = crate::network::MOVE_MS as f32;
             self.next_think = g.world.now + interval;
             g.world.damage = [
                 1. - c.status.health / c.settings.tuning.armour.health,
@@ -526,10 +536,14 @@ impl Live {
                 }
             }
             g.sync_mines(c.deployed_mines());
-            g.decide()?;
+            g.arbitrate(false)?;
             let engage = g.world.enemy == Some(CLIENT) && !g.world.dead;
 
-            c.range.aim_targets[0] = if let Some(serial) = g.world.mine_target {
+            c.range.aim_targets[0] = if let Some(serial) = g
+                .world
+                .mine_target
+                .filter(|id| g.world.positions.contains_key(&(MINE_BASE + id)))
+            {
                 crate::targets::AimTarget::Mine(serial)
             } else if engage {
                 crate::targets::AimTarget::Local
@@ -852,6 +866,8 @@ fn mine_encounter(mut mode: Live, settings: crate::settings::Settings) -> Result
         );
     };
     c.deploy_test_mine(at, advance);
+    // The bot is already in motion when the mine is encountered, after deployment.
+    mode.game.advance(1000)?;
     let (serial, center) = c.deployed_mines().next().ok_or("no mine")?;
     let feet = V(center.0 - 12., center.1, at.2);
     c.range.join_bot(

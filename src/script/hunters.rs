@@ -1,4 +1,5 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
+mod cadence;
 mod debrief;
 mod flags;
 mod flight;
@@ -86,6 +87,8 @@ struct World {
     drop_pack: Option<crate::settings::Pack>,
     bot_team: u8,
     tasks: Vec<String>,
+    clocks: Vec<cadence::Clock>,
+    budget: cadence::Slicer,
     seed: u32,
     next: u32,
     flags: Vec<u32>,
@@ -306,6 +309,7 @@ impl Native for World {
             }
             (Some(BOT), "cleartasks") => {
                 self.tasks.clear();
+                self.clocks.clear();
                 self.weights.clear();
                 self.active_task = None;
                 Empty
@@ -620,7 +624,19 @@ impl Native for World {
                 Empty
             }
             (Some(FLAGS), "getobject") => Object(self.flags[args[0].number()? as usize]),
-            (Some(100..), "setweightfreq" | "setmonitorfreq") => Empty,
+            (Some(id @ 101..), "setweightfreq" | "setmonitorfreq") => {
+                let clock = self
+                    .clocks
+                    .get_mut((id - 101) as usize)
+                    .ok_or("unknown AI task")?;
+                let value = args[0].number()? as i32;
+                if name == "setweightfreq" {
+                    clock.set_weight_freq(value);
+                } else {
+                    clock.set_monitor_freq(value);
+                }
+                Empty
+            }
             (Some(100..), "setweight") => {
                 self.weight = args[0].number()?;
                 Empty
@@ -721,6 +737,7 @@ impl Native for World {
             }
             (Some(BOT), "addtask") => {
                 self.tasks.push(args[0].text()?);
+                self.clocks.push(Default::default());
                 Object(100 + self.tasks.len() as u32)
             }
             _ => return Err(format!("unsupported Hunters call {id:?} {name} {args:?}")),
@@ -1276,9 +1293,12 @@ impl Match {
             w.mines.push(id);
         }
     }
+    // The headless scenario probe requests immediate decisions without stepping time.
     fn decide(&mut self) -> Result<(), String> {
+        self.arbitrate(true)
+    }
+    fn arbitrate(&mut self, force: bool) -> Result<(), String> {
         self.world.paths.clear();
-        self.world.destination = None;
         // Hunters::assume initializes the task at spawn. Its weight callback
         // selects a destination and target that must survive until monitor.
         let mut best = 0.;
@@ -1288,12 +1308,14 @@ impl Match {
             let id = 101 + index as u32;
             // A callback can keep its current target and return without setWeight.
             self.world.weight = self.world.weights.get(&id).copied().unwrap_or_default();
-            if task == "aipickupitemtask" && !self.world.weights.contains_key(&id) {
-                self.run("AIPickupItemTask::assume", &[Object(id), Object(BOT)])?;
+            if force || self.world.clocks[index].due {
+                if task == "aipickupitemtask" && !self.world.weights.contains_key(&id) {
+                    self.run("AIPickupItemTask::assume", &[Object(id), Object(BOT)])?;
+                }
+                self.run(&format!("{task}::weight"), &[Object(id), Object(BOT)])?;
+                self.world.weights.insert(id, self.world.weight);
             }
-            self.run(&format!("{task}::weight"), &[Object(id), Object(BOT)])?;
-            self.world.weights.insert(id, self.world.weight);
-            if self.world.weight > best {
+            if winner.is_none() || self.world.weight > best {
                 best = self.world.weight;
                 winner = Some((id, task));
             }
@@ -1315,7 +1337,10 @@ impl Match {
             if previous != next && !matches!(task.as_str(), "aihunterstask" | "aipickupitemtask") {
                 self.run(&format!("{task}::assume"), &args)?;
             }
-            self.run(&format!("{task}::monitor"), &args)?;
+            if force || self.world.clocks[(id - 101) as usize].monitor(previous != next) {
+                self.world.destination = None;
+                self.run(&format!("{task}::monitor"), &args)?;
+            }
             if let Some((point, tolerance)) = self.world.range_goal {
                 self.world.destination = Some(point);
                 self.world.tolerance = tolerance;
@@ -1489,6 +1514,7 @@ impl Match {
             self.world.mine_target = None;
             self.world.range_goal = None;
             self.world.weights.clear();
+            self.world.clocks.fill(Default::default());
             self.world.active_task = None;
             self.world.enemy = None;
             self.world.destination = None;
@@ -1975,11 +2001,28 @@ fn hunters_round() -> Result<(), String> {
     let ai = inv.resources.get_mut("scripts/aihunters.cs").unwrap();
     *ai = String::from_utf8_lossy(ai)
         .replace("%client.addTask(AIEngageTurretTask);", "")
+        .replace("setWeightFreq(10)", "setWeightFreq(2)")
+        .replace("setMonitorFreq(10)", "setMonitorFreq(3)")
         .into_bytes();
     let mut edited = Match::start(
         &inv,
         &Scene::read(&inv.resources["missions/dusttodust.mis"])?,
     )?;
+    let mut clock = edited.world.clocks.last().unwrap().clone();
+    let mut budget = cadence::Slicer::default();
+    let mut weights = Vec::new();
+    let mut monitors = Vec::new();
+    for tick in 0..8 {
+        clock.schedule(&mut budget, tick * crate::network::MOVE_MS);
+        if clock.due {
+            weights.push(tick);
+        }
+        if clock.monitor(tick == 0) {
+            monitors.push(tick);
+        }
+    }
+    assert_eq!(weights, [0, 7]);
+    assert_eq!(monitors, [0, 3, 6]);
     edited.decide()?;
     assert_eq!(edited.world.weights.len(), 7);
     assert!(!edited
