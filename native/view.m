@@ -70,11 +70,20 @@ typedef struct {
 typedef struct {
     float pose[3][8], effects[40][8], cooldown, flash;
     unsigned sound, nextShot, slot;
-    float tracers[33][8], mortar[2];
+    float tracers[33][8], mortar[2], gain[18], pan[18];
 } ReplayWeapon;
 typedef struct {
+    float pose[5][4];
+    const float *fx;
+    size_t count;
+    unsigned sound, unarmed;
+} ReplayStation;
+typedef struct {
     float motion[6];
-    unsigned slot;
+    unsigned slot, armour, pack;
+    float height;
+    unsigned report;
+    float gain, pan;
     struct { float bones[36][8]; unsigned count; } death;
     float launcher[3][8];
 } ReplayActor;
@@ -140,7 +149,7 @@ typedef struct {
     size_t replayCount;
     float replayStep, replayHeight;
     const void *recording;
-    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *);
+    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *);
     unsigned startCTF;
     const CounterFont *font;
     const unsigned char *atlas;
@@ -195,11 +204,12 @@ typedef struct {
     double replayTime, replayEnd;
     float replayStep, replayHeight;
     const void *recording;
-    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *);
+    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *);
     BOOL replayPaused;
     NSString *replayTitle;
     int replaySecond;
-    unsigned nextShot, shotSound;
+    unsigned nextShot, shotSound, remoteReport[12];
+    double lastReplayTick;
     NSUInteger vertexCount, structureCount;
     simd_float4 generators[8];
     NSUInteger generatorCount;
@@ -1428,7 +1438,7 @@ typedef struct {
         static const float rest[120][8]={0};
         [enc setVertexBytes:playing ? (const void *)player.deployment : (const void *)rest length:sizeof(rest) atIndex:10];
         float idle[5][4]={0};
-        [enc setVertexBytes:playing ? player.stationPose : idle length:sizeof(idle) atIndex:7];
+        [enc setVertexBytes:(playing || replayCount) ? player.stationPose : idle length:sizeof(idle) atIndex:7];
         unsigned baked = !hideLightmaps;
         [enc setFragmentBytes:&baked length:sizeof(baked) atIndex:2];
         NSUInteger start = hideBuildings ? structureCount : 0;
@@ -1448,7 +1458,7 @@ typedef struct {
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:powerLightCount];
             [enc setDepthStencilState:depth];
         }
-        if (!hideBuildings && playing && player.stationCount) {
+        if (!hideBuildings && (playing || replayCount) && player.stationCount) {
             [enc setDepthStencilState:effectDepth];
             [enc setRenderPipelineState:stationPipeline];
             // The lit pad is coplanar with the unlit surface.
@@ -1528,6 +1538,8 @@ typedef struct {
                 // Hide markers and drop the mounted image on the death thread.
                 [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:bodyCounts[k]];
                 if (body[3]>0) {
+                    if (pack && pack[1]) [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                        vertexStart:6+armourCounts[k]+weaponStarts[12]+pack[0] vertexCount:pack[1]];
                     unsigned slot=player.targetWeapons[i]-1;
                     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6+armourCounts[k]+weaponStarts[slot]
                            vertexCount:weaponStarts[slot+1]-weaponStarts[slot]];
@@ -1902,7 +1914,17 @@ typedef struct {
     float fov=a[5]+(b[5]-a[5])*t;
     ReplayActor remoteActors[12]={0};
     ReplayWeapon weapon={0};
-    player.targetCount=actors(recording,tick,remoteActors,&weapon);
+    ReplayStation station={0};
+    player.targetCount=actors(recording,tick,remoteActors,&weapon,&station);
+    memcpy(player.stationPose,station.pose,sizeof(station.pose));
+    player.stationFX=station.fx;
+    player.stationCount=station.count;
+    BOOL continuous=tick>=lastReplayTick && tick-lastReplayTick<4;
+    BOOL newTick=continuous && !replayPaused && floor(tick)!=floor(lastReplayTick);
+    if (replayPaused || !continuous) memset(weapon.gain,0,sizeof(weapon.gain));
+    [overlay projectiles:weapon.gain pan:weapon.pan trigger:newTick];
+    if (continuous && station.sound && !player.stationActivated && !replayPaused) [overlay play:StationActivate];
+    player.stationActivated=station.sound;
     nextShot=weapon.nextShot;
     if (!replayPaused && weapon.sound && weapon.sound!=shotSound) [overlay replayShot:weapon.sound];
     shotSound=weapon.sound;
@@ -1913,21 +1935,37 @@ typedef struct {
     memcpy(player.tracers,weapon.tracers,sizeof(weapon.tracers));
     memcpy(player.launcherPoses[0],weapon.pose,sizeof(weapon.pose));
     memcpy(player.effects,weapon.effects,sizeof(weapon.effects));
-    // Light armour and the Spinfusor are temporary visuals for unknown loadouts.
+    // Render order changes with distance. Deduplicate by weapon and
+    // recorded trigger tick, never by the current actor array index.
+    if (!continuous) memset(remoteReport,0,sizeof(remoteReport));
+    lastReplayTick=tick;
+    const ReplayActor *loudest[12]={0};
     player.health=a[6];
-    player.unarmed=fov<80;
+    player.unarmed=fov<80 || station.unarmed;
     for (unsigned n=0;n<player.targetCount;n++) {
         const float *p=remoteActors[n].motion;
-        player.targetWeapons[n]=remoteActors[n].slot+1;
+        const ReplayActor *actor=&remoteActors[n];
+        unsigned slot=actor->slot;
+        if (actor->report && (!loudest[slot] || actor->gain>loudest[slot]->gain))
+            loudest[slot]=actor;
+        player.targetPacks[n]=actor->pack;
+        player.targetWeapons[n]=slot+1;
         memcpy(player.launcherPoses[n+1],remoteActors[n].launcher,sizeof(remoteActors[n].launcher));
         memcpy(&player.poses[n],&remoteActors[n].death,sizeof(player.poses[n]));
         float c=cosf(p[3]),s=sinf(p[3]);
-        float body[12]={p[0],p[1],p[2]+replayHeight,1,0,0,replayHeight,0,0,c,-s,0};
+        float body[12]={p[0],p[1],p[2]+actor->height,1,0,0,actor->height,actor->armour,0,c,-s,0};
         if (player.poses[n].count) body[3]=0;
         memcpy(player.targets[n],body,sizeof(body));
         player.travel[n]=p[4];
-        float flash[8]={p[0]+s,p[1]+c,p[2]+replayHeight,p[5],remoteActors[n].slot,0,0,4};
+        float flash[8]={p[0]+s,p[1]+c,p[2]+actor->height,p[5],remoteActors[n].slot,0,0,4};
         memcpy(player.muzzles[n],flash,sizeof(flash));
+    }
+    for (unsigned slot=0;slot<12;slot++) {
+        const ReplayActor *actor=loudest[slot];
+        if (!actor || actor->report<=remoteReport[slot]) continue;
+        remoteReport[slot]=actor->report;
+        if (continuous && !replayPaused)
+            [overlay remoteShot:slot gain:actor->gain pan:actor->pan];
     }
     return fov;
 }

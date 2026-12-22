@@ -1504,21 +1504,92 @@ impl Simulation {
         self.combat.settings.graphs[self.combat.status.weapon as usize].cycle
     }
     pub fn prepare_replay_weapon(
-        &self,
+        &mut self,
         recording: &mut crate::network::recording::Recording,
         height: f32,
     ) {
+        // Run the supplied station callbacks once along the recorded path.
+        // Keep the replay visitor and weapon inputs isolated from live play.
+        let mut held = recording.held.clone();
+        recording.stations.clear();
+        if let Some(config) = self.combat.settings.station.as_ref() {
+            let mut visitor = crate::station::Visit::default();
+            self.stations.exchange_visitor(&mut visitor);
+            let mut preview =
+                crate::combat::Combat::new(self.combat.water, self.combat.settings.clone());
+            let mut last = None;
+            let dt = crate::network::MOVE_MS as f32 / 1000.;
+            let mut budget = 1_000_000usize;
+            for tick in 0..recording.frames().len() {
+                let [x, y, z, _, _, _, body] = recording.frames()[tick];
+                let pos = V(x, y, z);
+                let velocity = (pos - last.unwrap_or(pos)) * (1. / dt);
+                last = (body != 0.).then_some(pos);
+                if body == 0. {
+                    self.stations.visit = Default::default();
+                    continue;
+                }
+                if !self.stations.occupied() && self.stations.pad_contact(pos, config, 0.).is_none()
+                {
+                    continue;
+                }
+                self.stations.visit.activated = false;
+                self.stations.tick(pos, velocity, &mut preview, dt);
+                let sound = self.stations.visit.activated;
+                let unarmed = self.stations.unmounted();
+                if unarmed {
+                    if let Some(trigger) = held.get_mut(tick) {
+                        *trigger = false
+                    }
+                }
+                let (pose, fx) = self.stations.frame(Some(config));
+                if pose[0][3] != 0. || sound || unarmed {
+                    let fx = if fx.len() <= budget {
+                        budget -= fx.len();
+                        fx.to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    recording.stations.insert(
+                        tick,
+                        crate::network::recording::StationFrame {
+                            pose,
+                            fx,
+                            sound,
+                            unarmed,
+                        },
+                    );
+                }
+            }
+            self.stations.exchange_visitor(&mut visitor);
+        }
         if let Some(animation) = &self.launcher {
             for weapon in crate::combat::Weapon::ALL {
+                recording.players.exclusive[weapon.model_slot()] = self
+                    .combat
+                    .settings
+                    .purchases
+                    .as_ref()
+                    .and_then(|shop| shop.exclusive_armour(weapon));
                 let ready = self.combat.settings.graphs[weapon as usize].start(true);
                 recording.players.launchers[weapon.model_slot()] =
                     self.combat.weapon_pose(animation, weapon, ready, true);
             }
+            for sound in self
+                .combat
+                .settings
+                .sounds
+                .iter()
+                .filter(|s| s.event == crate::combat::FIRE)
+            {
+                recording.players.reports[sound.weapon.model_slot()] = Some(sound.clone());
+            }
             recording.players.rigs = self.combat.range.rigs.clone();
+            recording.apply_heights(height);
             recording.weapon = crate::combat::replay::Track::build(
                 recording.frames(),
-                &recording.held,
-                recording.weapon_changes(),
+                &held,
+                (recording.weapon_changes(), &recording.players.gear_changes),
                 &self.combat,
                 &self.world,
                 animation,

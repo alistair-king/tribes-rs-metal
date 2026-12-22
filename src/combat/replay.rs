@@ -17,9 +17,12 @@ pub struct WeaponFrame {
     pub slot: u32,
     pub tracers: [[f32; 8]; 33],
     pub mortar: [f32; 2],
+    pub gain: [f32; 18],
+    pub pan: [f32; 18],
 }
 
 struct Key {
+    audio: Vec<(usize, f32, f32)>,
     mortar: [f32; 2],
     weapon: Weapon,
     tracers: Vec<(usize, Effect)>,
@@ -36,17 +39,23 @@ pub(crate) struct Track(Vec<Key>);
 
 const STEP: f32 = MOVE_MS as f32 / 1000.;
 
+type Equipment<'a> = (
+    &'a [(usize, Weapon)],
+    &'a [(usize, Option<usize>, Option<crate::settings::Pack>)],
+);
 impl Track {
     pub(crate) fn build(
         camera: &[[f32; 7]],
         held: &[bool],
-        mounts: &[(usize, Weapon)],
+        equipment: Equipment,
         source: &Combat,
         world: &World,
         animation: &Tracks,
         height: f32,
     ) -> Self {
-        let mut changes = mounts.iter().copied().peekable();
+        let mut changes = equipment.0.iter().copied().peekable();
+        let mut packs = equipment.1.iter().copied().peekable();
+        let mut known_pack = None;
         let mut keys = Vec::with_capacity(camera.len());
         let mut preview = Combat::new(source.water, source.settings.clone());
         preview.clear_targets();
@@ -54,7 +63,7 @@ impl Track {
         let mut sound = 0;
         let mut previous = None;
         for (tick, &[x, y, z, yaw, pitch, _, body]) in camera.iter().enumerate() {
-            let eye = V(x, y, z + height);
+            let eye = V(x, y, z + height * body);
             let delta = eye - previous.unwrap_or(eye);
             if body == 0. || delta.length() > 20. {
                 if previous.is_some() {
@@ -65,12 +74,22 @@ impl Track {
                 }
                 previous = None;
             }
+            while let Some(&(_, _, pack)) = packs.peek().filter(|(at, _, _)| *at <= tick) {
+                known_pack = pack;
+                let energy = pack == Some(crate::settings::Pack::Energy);
+                if preview.recharge.mounted() != energy {
+                    preview.change_recharge(energy);
+                }
+                packs.next();
+            }
             while let Some(&(_, weapon)) = changes.peek().filter(|(at, _)| *at <= tick) {
                 changes.next();
                 if body != 0. && preview.status.weapon != weapon {
-                    // The rifle callback requires an energy pack. Until the pack
-                    // slot is decoded, assume it for recorded rifle users only.
-                    if weapon == Weapon::Rifle && !preview.recharge.mounted() {
+                    // Infer energy only for rifle users with no recorded pack.
+                    if known_pack.is_none()
+                        && weapon == Weapon::Rifle
+                        && !preview.recharge.mounted()
+                    {
                         preview.change_recharge(true);
                     }
                     preview.mount_weapon(weapon);
@@ -111,7 +130,17 @@ impl Track {
             }
             let status = &preview.status;
             let pose = preview.launcher_poses(animation, false)[0];
+            let audio = preview.spatial_audio(eye, yaw);
             keys.push(Key {
+                audio: audio
+                    .gain
+                    .into_iter()
+                    .zip(audio.pan)
+                    .enumerate()
+                    .filter_map(|(i, (gain, pan))| {
+                        (gain > 0. || pan != 0.).then_some((i, gain, pan))
+                    })
+                    .collect(),
                 weapon: status.weapon,
                 mortar: preview.mortar_phases(),
                 tracers: preview
@@ -175,7 +204,15 @@ impl Track {
         for &(slot, segment) in &key.tracers {
             tracers[slot] = segment;
         }
+        let mut gain = [0.; 18];
+        let mut pan = [0.; 18];
+        for &(slot, volume, direction) in &key.audio {
+            gain[slot] = volume;
+            pan[slot] = direction;
+        }
         Some(WeaponFrame {
+            gain,
+            pan,
             tracers,
             slot: key.weapon.model_slot() as u32,
             mortar: key.mortar,
@@ -200,6 +237,7 @@ mod tests {
     #[test]
     fn interpolate_flight_without_blending_through_an_impact() {
         let key = |x, life| Key {
+            audio: vec![(7, 0.4, -0.75)],
             weapon: Weapon::Disc,
             mortar: [0.; 2],
             tracers: Vec::new(),
@@ -218,6 +256,7 @@ mod tests {
         assert_eq!(frame.effects[0][0], 3.);
         assert_eq!(frame.effects[32][0], 2.);
         assert_eq!(frame.sound, 4);
+        assert_eq!((frame.gain[7], frame.pan[7]), (0.4, -0.75));
         assert_eq!(track.sample(1.5).unwrap().effects[0][0], 4.);
         assert!(track.sample(3.).is_none());
     }
@@ -236,7 +275,7 @@ mod tests {
         let track = Track::build(
             &frames,
             &held,
-            &[],
+            (&[], &[]),
             &source,
             &World::empty(),
             &animation,
@@ -260,7 +299,7 @@ mod tests {
         let track = Track::build(
             &frames,
             &held,
-            &changes,
+            (&changes, &[]),
             &source,
             &World::empty(),
             &animation,

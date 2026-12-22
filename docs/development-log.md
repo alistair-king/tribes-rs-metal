@@ -3016,3 +3016,17 @@ A local probe sampled rendered actor positions every 16 ms and measured changes 
 Added stop, rewind and crossing coverage. Temporary Metal probes completed playback, pause, seeking and restart on both files.
 
 Passed formatting, strict all-target Clippy, native syntax, 265 portable and 171 local installer tests, debug and release builds and whitespace checks.
+
+### Recorded armour, mounted equipment, stations and positional audio
+
+The common full Player ghost has a nine-bit 0x132 prefix and an eleven-bit PlayerData index. The first image slot starts 62 bits after the prefix. Movement points follow at offsets 159 or 137 from that slot for supported layouts. The script declaration order including footprint decals matches light 187/192/196, medium 189/193/198 and heavy 191/194/200. Pack image offsets follow the supplied pack.cs order from 686 in protocol 48 and 693 in protocol 51. Supported models include ammo, cloak, energy, repair and shield. Use an exclusive weapon capacity from the armour scripts only when the class is missing. Other unknown suits default to light.
+
+Track a short-lived equipment cache keyed by the eight bits before the ghost header. The prefix agreed across 112 of 140 nearby initial-to-movement pairs checked in Katabatic and 52 of 59 in Surreal. This is only an association hint. Full variable-width IDs and object lifetimes remain unresolved. Mismatches, unrecognised image removals and long gaps can still show stale or missing equipment. Movement audit at 16 ms intervals gave 99th percentile velocity changes of 21.88 and 38.56 m/s respectively. The renderer still limits visible actors to twelve.
+
+Control pack changes feed the preview recharge state. Katabatic packet 168 reports control ghost 93 changing to PlayerData 200 and energy image 692. Known armour changes adjust camera height. Sample the recorded trajectory against fixed pads and run the existing station scripts on an isolated visitor and preview combat state. Save the pose, FX, activation sound and unarmed state by tick. The cache caps FX at one million vertices. Remote station sessions, deployables and actual recorded power outages are unresolved.
+
+Metal probes showed station 7 in Katabatic at 20.58 s and station 2 in Surreal at 7.38 s. Each had 372 effect vertices and the weapon lowered. Five and six station activations respectively. Sampled heavy armour with shield at 25.23 s on Katabatic and energy at 38.06 s on Surreal. Across visible whole-tick actor samples the renderer produced 809 medium and 8040 heavy on Katabatic and 9886 medium and 30325 heavy on Surreal. Pack models appeared on 18471 and 114357 samples respectively. Checked pause, seek and restart.
+
+Remote trigger edges play separate weapon voices with the live distance curve and stereo pan. Simultaneous reports of the same weapon share a voice. Local projectile flight and impact audio follows the reconstructed flight. Native probes confirmed playback at pans -0.718 and +0.277 on Katabatic and +0.928 and -0.472 on Surreal, plus active flight and impact voices in both. This is positional stereo. No recorded sound stream, verified remote projectiles or acoustic occlusion. All temporary probes and recordings remain outside Git.
+
+Passed cargo fmt --check, strict all-target Clippy, Objective-C syntax checks, 268 portable tests, 171 separate local installer tests, debug and release builds and git diff --check.

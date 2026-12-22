@@ -222,6 +222,19 @@ impl Purchases {
             bonus: limits("AmmoPack")?,
         })
     }
+    /// A mounted weapon identifies the suit only when exactly one
+    /// armour datablock grants inventory capacity for that item.
+    pub(crate) fn exclusive_armour(&self, weapon: Weapon) -> Option<usize> {
+        let key = weapon.item().to_ascii_lowercase();
+        let mut allowed = self
+            .caps
+            .iter()
+            .enumerate()
+            .filter(|(_, caps)| caps.get(&key).is_some_and(|&n| n > 0));
+        let (class, _) = allowed.next()?;
+        allowed.next().is_none().then_some(class)
+    }
+
     pub(crate) fn favourites(&self) -> std::ops::Range<usize> {
         1..self.orders.len()
     }

@@ -328,7 +328,7 @@ impl Stations {
         }
         Ok(())
     }
-    fn pad_contact(&self, pos: V, c: &Config, radius: f32) -> Option<usize> {
+    pub(crate) fn pad_contact(&self, pos: V, c: &Config, radius: f32) -> Option<usize> {
         self.pads.iter().position(|pad| {
             let p = pos - pad.center;
             c.trigger

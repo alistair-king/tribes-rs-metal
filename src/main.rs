@@ -864,6 +864,7 @@ struct Buildings {
         f32,
         &mut [tribes::network::recording::Actor; 12],
         &mut tribes::combat::replay::WeaponFrame,
+        &mut ReplayStation,
     ) -> u32,
     start_ctf: u32,
     font: *const tribes::settings::CounterFont,
@@ -1026,14 +1027,33 @@ fn hunters_host_flags() {
         assert!(parse(args).is_err());
     }
 }
+#[repr(C)]
+struct ReplayStation {
+    pose: [[f32; 4]; 5],
+    fx: *const f32,
+    count: usize,
+    sound: u32,
+    unarmed: u32,
+}
+
 unsafe extern "C" fn replay_actors(
     data: *const c_void,
     tick: f32,
     out: &mut [tribes::network::recording::Actor; 12],
     weapon: &mut tribes::combat::replay::WeaponFrame,
+    station: &mut ReplayStation,
 ) -> u32 {
     // The viewer calls synchronously while the borrowed recording is alive.
     let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
+    if let Some(f) = rec.station_frame(tick as usize) {
+        *station = ReplayStation {
+            pose: f.pose,
+            fx: f.fx.as_ptr().cast(),
+            count: f.fx.len(),
+            sound: f.sound.into(),
+            unarmed: f.unarmed.into(),
+        };
+    }
     let (count, pulse) = rec.actors(tick, out);
     if let Some(frame) = rec.weapon_frame(tick) {
         *weapon = frame;

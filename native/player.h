@@ -139,6 +139,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     NSMutableArray<GameVoice *> *ambience, *emitters;
     GameVoice *ambientLoop, *hum[8];
     GameVoice *sounds[FixedSounds], *targetSounds[TargetReports];
+    GameVoice *remoteShots[12];
     GameVoice *voices[MaxStateSounds+1], *spinDown;
     unsigned voiceEvents[MaxStateSounds+1];
     PlayerFrame status;
@@ -153,7 +154,9 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 - (void)loadAssets:(const Asset *)assets count:(size_t)count ambience:(size_t)loops sources:(size_t)sources generators:(size_t)generators effect:(float)effect indoors:(BOOL)indoors;
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
 - (void)projectObjectives:(const Frame *)frame;
+- (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger;
 - (void)replayShot:(unsigned)slot;
+- (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)silence;
 @end
 
@@ -207,10 +210,12 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
             if (assets[i].looping) player.numberOfLoops=-1;
             player.volume=assets[i].volume*(assets[i].looping && !assets[i].event ? 0.24 : 0.55);
             if (assets[i].event==256 && !spinDown) spinDown=player;
-            if (assets[i].event==1 && assets[i].weapon<TargetReports) {
+            if (assets[i].event==1 && assets[i].weapon<11) {
                 // Remote shots remain independent one-shots with distance gain.
                 unsigned weapon=assets[i].weapon;
-                targetSounds[weapon]=[[GameVoice alloc] initWithData:data engine:room.engine bus:room.bus];
+                unsigned model=weapon+(weapon>=4);
+                remoteShots[model]=[[GameVoice alloc] initWithData:data engine:room.engine bus:room.bus];
+                if (weapon<TargetReports) targetSounds[weapon]=remoteShots[model];
             }
         }
     }
@@ -218,6 +223,28 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     if (room && ![room.engine startAndReturnError:&error]) {
         NSLog(@"Room playback unavailable: %@",error);
         [self loadAssets:assets count:count ambience:loops sources:sources generators:generators effect:0 indoors:NO];
+    }
+}
+- (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan {
+    if (slot>=12 || gain<=0) return;
+    GameVoice *voice=remoteShots[slot];
+    voice.volume=gain;
+    voice.pan=pan;
+    [voice play];
+}
+- (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger {
+    for (int i=FlightStart;i<GeneratorBlast;i++) {
+        float gain=volume[i-FlightStart];
+        BOOL loop=i<ImpactStart;
+        if (!loop && !trigger) gain=0;
+        if (gain>0 || (!loop && sounds[i].playing))
+            sounds[i].pan=direction[i-FlightStart];
+        if (gain>0) {
+            sounds[i].volume=gain*(loop ? 0.46f : 0.55f);
+            if (!loop || !sounds[i].playing) [self play:i];
+        } else if (loop && sounds[i].playing) {
+            [sounds[i] stop];
+        }
     }
 }
 - (void)replayShot:(unsigned)slot {
@@ -235,7 +262,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     for (int i=0;i<FixedSounds;i++) [sounds[i] stop];
     for (int i=0;i<8;i++) [hum[i] stop];
     for (int i=1;i<=MaxStateSounds;i++) [voices[i] stop];
-    for (int i=0;i<TargetReports;i++) [targetSounds[i] stop];
+    for (int i=0;i<12;i++) [remoteShots[i] stop];
 }
 - (void)play:(int)i {
     [sounds[i] play];
@@ -463,18 +490,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         sounds[GeneratorBlast].volume=s.generatorGain*0.55f;
         [self play:GeneratorBlast];
     }
-    for (int i=FlightStart;i<GeneratorBlast;i++) {
-        float gain=s.projectileAudio[i-FlightStart];
-        BOOL loop=i<ImpactStart;
-        if (gain>0 || (!loop && sounds[i].playing))
-            sounds[i].pan=s.projectilePan[i-FlightStart];
-        if (gain>0) {
-            sounds[i].volume=gain*(loop ? 0.46f : 0.55f);
-            if (!loop || !sounds[i].playing) [self play:i];
-        } else if (loop && sounds[i].playing) {
-            [sounds[i] stop];
-        }
-    }
+    [self projectiles:s.projectileAudio pan:s.projectilePan trigger:YES];
     GameVoice *breath=sounds[BreathLoop];
     if (alive && s.breath>0) {
         breath.volume=0.24f*s.breath;

@@ -3,7 +3,10 @@
 //! movement payload and a spatially consistent sample in a different packet.
 use super::super::{Move, Reader};
 use super::Protocol;
-use crate::combat::Weapon;
+use crate::{
+    combat::Weapon,
+    settings::{Pack, StateSound},
+};
 use std::f32::consts::{PI, TAU};
 
 // Candidate slot-zero ShapeBase image indices in the supplied v4 recordings.
@@ -28,6 +31,142 @@ fn image(protocol: Protocol, id: u32) -> Option<Weapon> {
     })
 }
 
+// PlayerData order in player.cs includes footprint decals between some
+// armour declarations. All three character families use the same rig slots.
+fn armour(id: u32) -> Option<usize> {
+    Some(match id {
+        187 | 192 | 196 => 0,
+        189 | 193 | 198 => 1,
+        191 | 194 | 200 => 2,
+        _ => return None,
+    })
+}
+
+fn pack_image(protocol: Protocol, id: u32) -> Option<Pack> {
+    // The two base recordings have different numbers of preceding
+    // turret datablocks. Offsets follow pack.cs and its included scripts.
+    let base = match protocol {
+        Protocol::Timestamped => 686,
+        Protocol::Compact => 693,
+    };
+    Some(match id.checked_sub(base)? {
+        0 => Pack::Ammo,
+        4 => Pack::Cloak,
+        6 => Pack::Energy,
+        13 => Pack::Repair,
+        18 => Pack::Shield,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+struct Gear {
+    class: Option<usize>,
+    pack: Option<Pack>,
+    weapon: Option<Weapon>,
+}
+
+// Common initial ghost with either a weapon, a pack, or both. Validate
+// the class header, ShapeBase flags and tail before accepting the IDs.
+fn initial(protocol: Protocol, bytes: &[u8], point: usize) -> Option<(Gear, usize)> {
+    for distance in [159, 137] {
+        let Some(start) = point.checked_sub(distance + 62) else {
+            continue;
+        };
+        let mut b = Reader { bytes, pos: start };
+        if b.get(9)? != 0x132 {
+            continue;
+        }
+        let Some(class) = armour(b.get(11)?) else {
+            continue;
+        };
+        b.pos += 34;
+        if b.get(8)? != 0x9f {
+            continue;
+        }
+        // Full images include an initial firing flag. An unchanged
+        // slot takes one bit. Slot one is empty in this layout.
+        let weapon = match b.get(2)? {
+            3 => {
+                let id = b.get(11)?;
+                b.pos += 10;
+                if b.get(1)? != 0 {
+                    continue;
+                }
+                image(protocol, id)
+            }
+            0 if distance == 137 => None,
+            _ => continue,
+        };
+        let pack = if b.pos == point - 135 {
+            if b.get(2)? != 3 {
+                continue;
+            }
+            let id = b.get(11)?;
+            b.pos += 9;
+            pack_image(protocol, id)
+        } else {
+            None
+        };
+        if b.pos == point - 113 && b.get(14)? == 0x1ac0 {
+            return Some((
+                Gear {
+                    class: Some(class),
+                    pack,
+                    weapon,
+                },
+                start,
+            ));
+        }
+    }
+    None
+}
+
+fn control_prefix(bytes: &[u8], pos: usize, ghost: u16) -> bool {
+    ghost != 0
+        && (6..=10).any(|w| {
+            pos > w
+                && (Reader {
+                    bytes,
+                    pos: pos - w - 1,
+                })
+                .get(w + 1)
+                    == Some(1 + 2 * u32::from(ghost))
+        })
+}
+
+// A station can change the GameBase datablock and backpack together.
+// Require the damage and cleared-image flags as well as the control ID.
+fn control_gear(
+    protocol: Protocol,
+    bytes: &[u8],
+    pos: usize,
+    ghost: u16,
+) -> Option<(Option<usize>, Pack)> {
+    let mut b = Reader { bytes, pos };
+    let class = match b.get(2)? {
+        2 => {
+            let class = armour(b.get(11)?)?;
+            if b.get(3)? != 6 {
+                return None;
+            }
+            b.pos += 9;
+            if b.get(20)? != 0x9feff || b.get(4)? != 12 {
+                return None;
+            }
+            Some(class)
+        }
+        0 if b.get(10)? == 0x322 => None,
+        _ => return None,
+    };
+    let pack = pack_image(protocol, b.get(11)?)?;
+    b.pos += 9;
+    if !matches!(b.get(12)?, 0x5e0 | 0xc00) || !control_prefix(bytes, pos, ghost) {
+        return None;
+    }
+    Some((class, pack))
+}
+
 fn mounted(protocol: Protocol, bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Weapon> {
     let mut b = Reader { bytes, pos };
     // No deletion or GameBase change, ShapeBase present, only image
@@ -42,15 +181,7 @@ fn mounted(protocol: Protocol, bytes: &[u8], pos: usize, control: Option<u16>) -
         if ghost == 0 || b.get(14)? != 0x3000 {
             return None;
         }
-        if !(6..=10).any(|w| {
-            pos > w
-                && (Reader {
-                    bytes,
-                    pos: pos - w - 1,
-                })
-                .get(w + 1)
-                    == Some(1 + 2 * u32::from(ghost))
-        }) {
+        if !control_prefix(bytes, pos, ghost) {
             return None;
         }
     } else if b.get(18)? != 0x6000 {
@@ -89,6 +220,12 @@ fn death(bytes: &[u8], point: usize) -> Option<u8> {
 pub struct Actor {
     pub motion: [f32; 6],
     pub slot: u32,
+    pub armour: u32,
+    pub pack: u32,
+    pub height: f32,
+    pub report: u32,
+    pub gain: f32,
+    pub pan: f32,
     pub death: crate::TargetPose,
     pub launcher: crate::shape::launcher::Pose,
 }
@@ -98,11 +235,12 @@ struct Sample {
     point: [f32; 3],
     yaw: f32,
     trigger: bool,
-    weapon: Option<Weapon>,
+    gear: Gear,
+    identity: Option<u8>,
     death: Option<(usize, u8)>,
 }
 
-fn read_update(mut b: Reader, reference: [f32; 3]) -> Option<Sample> {
+fn read_update(mut b: Reader, reference: [f32; 3], initial: bool) -> Option<Sample> {
     // Two state flags precede the point. 588cf0 reads sign then magnitude
     // independently per coordinate, relative to the connection reference.
     b.get(2)?;
@@ -132,7 +270,7 @@ fn read_update(mut b: Reader, reference: [f32; 3]) -> Option<Sample> {
         || input.axes[2] != 16
         || input.free_look
         || input.axes[..2].iter().any(|a| !matches!(a, 0 | 16 | 32))
-        || b.get(1)? != 1
+        || (b.get(1)? == 0 && !initial)
     {
         return None;
     }
@@ -141,7 +279,8 @@ fn read_update(mut b: Reader, reference: [f32; 3]) -> Option<Sample> {
         point,
         yaw,
         trigger: input.triggers[0],
-        weapon: None,
+        gear: Gear::default(),
+        identity: None,
         death: None,
     })
 }
@@ -246,10 +385,14 @@ impl Segment {
 pub(crate) struct Players {
     pub(super) protocol: Protocol,
     pub(super) control: Option<u16>,
+    pub(crate) gear_changes: Vec<(usize, Option<usize>, Option<Pack>)>,
+    pub(crate) exclusive: [Option<usize>; 12],
     pub(super) mounts: Vec<(usize, Weapon)>,
     pub(crate) launchers: [crate::shape::launcher::Pose; 12],
     pub(crate) rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
+    pub(crate) reports: [Option<StateSound>; 12],
     active: Vec<Track>,
+    equipment: std::collections::HashMap<u8, (usize, Gear)>,
     segments: Vec<Segment>,
 }
 
@@ -266,6 +409,16 @@ impl Players {
                     continue;
                 }
                 let pattern = (word >> shift) & 0x7ff;
+                if (pattern & 3 == 2 && armour((word >> (shift + 2)) & 0x7ff).is_some())
+                    || pattern == 0x488
+                {
+                    if let Some((class, pack)) = self
+                        .control
+                        .and_then(|g| control_gear(self.protocol, bytes, pos, g))
+                    {
+                        self.gear_changes.push((tick, class, Some(pack)));
+                    }
+                }
                 if pattern & 1023 == 0x388 && self.control.is_some() {
                     if let Some(w) = mounted(self.protocol, bytes, pos, self.control) {
                         if self.mounts.last().is_none_or(|&(_, last)| last != w) {
@@ -285,16 +438,42 @@ impl Players {
                 if pattern == 0xc1 && action.is_none() {
                     continue;
                 }
+                let loadout = initial(self.protocol, bytes, point);
                 if let Some(mut sample) = read_update(
                     Reader {
                         bytes,
                         pos: pos + 11,
                     },
                     reference,
+                    loadout.is_some(),
                 ) {
-                    sample.weapon = point
-                        .checked_sub(50)
-                        .and_then(|start| mounted(self.protocol, bytes, start, None));
+                    let mut header = point.checked_sub(if action.is_some() { 102 } else { 15 });
+                    if let Some((gear, start)) = loadout {
+                        sample.gear = gear;
+                        header = Some(start);
+                    } else if let Some(start) = point.checked_sub(50) {
+                        if let Some(w) = mounted(self.protocol, bytes, start, None) {
+                            sample.gear.weapon = Some(w);
+                            header = Some(start);
+                        } else {
+                            let mut b = Reader { bytes, pos: start };
+                            if b.get(12) == Some(0xc88) {
+                                let pack = b.get(11).and_then(|id| pack_image(self.protocol, id));
+                                b.pos += 9;
+                                if b.get(16) == Some(0x1800) {
+                                    sample.gear.pack = pack;
+                                    header = Some(start);
+                                }
+                            }
+                        }
+                    }
+                    // The whole ghost stream isn't parsed. The eight bits
+                    // immediately before the header are an identity hint,
+                    // never sufficient to connect distant positions.
+                    sample.identity = header
+                        .and_then(|h| h.checked_sub(8))
+                        .and_then(|pos| Reader { bytes, pos }.get(8))
+                        .map(|id| id as u8);
                     sample.death = action.map(|code| (tick, code));
                     if squared(reference, sample.point) > 0.25
                         && !samples
@@ -318,6 +497,29 @@ impl Players {
     fn link(&mut self, tick: usize, samples: Vec<Sample>) {
         self.active.retain(|t| t.tick + GAP >= tick);
         for mut sample in samples {
+            let created = sample.gear.class.is_some();
+            let mounted = sample.gear.weapon.is_some();
+            if !created {
+                if let Some((_, previous)) = sample
+                    .identity
+                    .and_then(|id| self.equipment.get(&id))
+                    .filter(|(last, _)| tick.saturating_sub(*last) <= 64)
+                {
+                    sample.gear.class = previous.class;
+                    sample.gear.pack = sample.gear.pack.or(previous.pack);
+                    sample.gear.weapon = sample.gear.weapon.or(previous.weapon);
+                }
+            }
+            if let Some(id) = sample.identity {
+                if sample.death.is_some() {
+                    self.equipment.remove(&id);
+                } else if sample.gear.class.is_some()
+                    || sample.gear.weapon.is_some()
+                    || sample.gear.pack.is_some()
+                {
+                    self.equipment.insert(id, (tick, sample.gear));
+                }
+            }
             let nearest = self
                 .active
                 .iter_mut()
@@ -339,7 +541,15 @@ impl Players {
                     };
                     // Limit the penalty for a sudden stop. Prefer recent
                     // observations when two paths are otherwise similar.
-                    Some((error.min(d + 4.) * 0.8 + d * 0.2 + 0.1 * dt * dt, t))
+                    let mismatch = sample
+                        .identity
+                        .zip(t.last.identity)
+                        .is_some_and(|(a, b)| a != b);
+                    let penalty = if mismatch { 4. } else { 0. };
+                    Some((
+                        error.min(d + 4.) * 0.8 + d * 0.2 + 0.1 * dt * dt + penalty,
+                        t,
+                    ))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((_, t)) = nearest {
@@ -370,9 +580,13 @@ impl Players {
                 }
                 // A new mount is evidence of a living player even if a ghost
                 // was reused or the nearest neighbour changed at a crossing.
-                if sample.weapon.is_none() {
-                    sample.weapon = t.last.weapon;
+                if !created && !mounted {
+                    sample.gear.weapon = sample.gear.weapon.or(t.last.gear.weapon);
                     sample.death = t.last.death.or(sample.death);
+                }
+                if !created {
+                    sample.gear.class = sample.gear.class.or(t.last.gear.class);
+                    sample.gear.pack = sample.gear.pack.or(t.last.gear.pack);
                 }
                 t.travel += distance;
                 t.tick = tick;
@@ -435,7 +649,34 @@ impl Players {
             } else {
                 s.travel + s.distance * t
             };
-            let weapon = s.from.weapon.unwrap_or_default();
+            let gear = s.from.gear;
+            let weapon = gear.weapon.unwrap_or_default();
+            let class = gear
+                .class
+                .or(self.exclusive[weapon.model_slot()])
+                .unwrap_or(0);
+            let height = self.rigs.as_ref().map_or(0., |r| r[class].eye_height);
+            let mut gain = 0.;
+            let mut pan = 0.;
+            let mut report = 0;
+            if let Some(edge) = s
+                .flash
+                .filter(|&edge| tick.saturating_sub(edge) < 3 && s.from.death.is_none())
+            {
+                if let Some(profile) = &self.reports[weapon.model_slot()] {
+                    use crate::collision::V;
+                    let delta = V(
+                        point[0] - x,
+                        point[1] - y,
+                        point[2] + height
+                            - z
+                            - self.rigs.as_ref().map_or(0., |r| r[0].eye_height) * frame[6],
+                    );
+                    gain = 0.42 * profile.gain(delta.length());
+                    pan = crate::combat::stereo_pan(delta, V(cos, -sin, 0.));
+                    report = edge as u32 + 1;
+                }
+            }
             let death = s
                 .from
                 .death
@@ -443,7 +684,7 @@ impl Players {
                     // Action table offsets vary with the model. Approximate with
                     // the central observed range until player datablocks are known.
                     let label = format!("death{}", action.saturating_sub(16).clamp(1, 11));
-                    self.rigs.as_ref()?[0].death_pose(
+                    self.rigs.as_ref()?[class].death_pose(
                         &label,
                         (time - start as f32) * super::MOVE_MS as f32 / 1000.,
                     )
@@ -451,6 +692,12 @@ impl Players {
                 .unwrap_or_default();
             out[i] = Actor {
                 slot: weapon.model_slot() as u32,
+                armour: class as u32,
+                pack: gear.pack.map_or(0, |p| p as u32 + 1),
+                height,
+                report,
+                gain,
+                pan,
                 launcher: self.launchers[weapon.model_slot()],
                 death,
                 motion: [
@@ -662,7 +909,8 @@ mod tests {
                         point: [x, 0., 0.],
                         yaw: 0.,
                         trigger: false,
-                        weapon: None,
+                        gear: Gear::default(),
+                        identity: None,
                         death: None,
                     })
                     .to_vec(),
@@ -683,5 +931,88 @@ mod tests {
         players.observe(&x, 0, 4, [200.; 3]);
         players.observe(&x, 0, 40, [200.; 3]);
         assert_eq!(players.count(), 0);
+    }
+
+    #[test]
+    fn unaligned_initial_gear_and_replacement_are_protocol_specific() {
+        let mut bytes = [0; 64];
+        let mut b = Writer {
+            bytes: &mut bytes,
+            pos: 13,
+        };
+        b.put(0x132, 9);
+        b.put(200, 11);
+        b.pos += 34;
+        b.put(0x9f, 8);
+        b.put(3, 2);
+        b.put(465, 11);
+        b.pos += 11;
+        b.put(3, 2);
+        b.put(692, 11);
+        b.pos += 9;
+        b.put(0x1ac0, 14);
+        let point = 13 + 62 + 159;
+        let (gear, header) = initial(Protocol::Timestamped, &bytes, point).unwrap();
+        assert_eq!(header, 13);
+        assert_eq!(gear.class, Some(2));
+        assert_eq!(gear.weapon, Some(Weapon::Mortar));
+        assert_eq!(gear.pack, Some(Pack::Energy));
+        assert_eq!(pack_image(Protocol::Compact, 699), Some(Pack::Energy));
+        assert_eq!(pack_image(Protocol::Timestamped, 699), Some(Pack::Repair));
+        assert!(initial(Protocol::Compact, &bytes[..10], point).is_none());
+        assert!(initial(Protocol::Compact, &bytes, point + 1).is_none());
+        assert_eq!(armour(189), Some(1));
+        assert_eq!(armour(188), None);
+    }
+
+    #[test]
+    fn station_change_requires_control_id_and_complete_tail() {
+        let mut bytes = [0; 16];
+        let mut b = Writer {
+            bytes: &mut bytes,
+            pos: 3,
+        };
+        // Katabatic control 93, GameBase change and pack image.
+        for bit in "11011101010001001100001110011000011111111011111111001001100101101010001000000000001111010".bytes(){
+            b.put((bit-b'0') as u32,1);
+        }
+        assert_eq!(
+            control_gear(Protocol::Timestamped, &bytes, 11, 93),
+            Some((Some(2), Pack::Energy))
+        );
+        assert_eq!(control_gear(Protocol::Timestamped, &bytes, 11, 92), None);
+        assert_eq!(
+            control_gear(Protocol::Timestamped, &bytes[..9], 11, 93),
+            None
+        );
+    }
+
+    #[test]
+    fn remote_report_follows_camera_and_falls_off_with_distance() {
+        let mut p = Players::default();
+        p.reports[0] = Some(StateSound {
+            path: String::new(),
+            looping: false,
+            volume: 1.,
+            near: 5.,
+            far: 25.,
+            event: 1,
+            weapon: Weapon::Disc,
+        });
+        for tick in 0..4 {
+            p.observe(&remote(1000, 0, tick > 0), 5, tick, [0.; 3]);
+        }
+        let mut out = [Actor::default(); 12];
+        let mut hear = |x, yaw, t| {
+            assert_eq!(p.sample(t, [x, 0., 0., yaw, 0., 90., 1.], &mut out), 1);
+            (out[0].report, out[0].gain, out[0].pan)
+        };
+        let (edge, gain, pan) = hear(0., 0., 1.);
+        assert!(edge > 0 && gain > 0. && pan > 0.9);
+        assert!(hear(0., PI, 1.).2 < -0.9);
+        assert!(hear(-10., 0., 1.).1 < gain);
+        assert_eq!(hear(-20., 0., 1.).1, 0.);
+        assert_eq!(hear(0., 0., 0.).0, 0);
+        assert_eq!(hear(0., 0., 1.), (edge, gain, pan));
     }
 }

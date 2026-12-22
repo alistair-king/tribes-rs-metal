@@ -55,7 +55,16 @@ fn snapshot_base(snapshot: &[u8], cursor: u32) -> Option<u32> {
     None
 }
 
+#[derive(Default)]
+pub struct StationFrame {
+    pub pose: crate::station::Pose,
+    pub fx: Vec<[f32; 8]>,
+    pub sound: bool,
+    pub unarmed: bool,
+}
+
 pub struct Recording {
+    pub(crate) stations: std::collections::BTreeMap<usize, StationFrame>,
     pub protocol: Protocol,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
@@ -220,6 +229,9 @@ impl Recording {
                         continue;
                     }
                     if let Some(id) = key.ghost {
+                        if players.control != Some(id) {
+                            players.gear_changes.push((key.tick, None, None));
+                        }
                         players.control = Some(id)
                     }
                     players.observe(block, key.offset, key.tick, key.point);
@@ -305,6 +317,7 @@ impl Recording {
             players,
             fire,
             held,
+            stations: Default::default(),
             weapon: Default::default(),
             packets,
             positions: keys.len(),
@@ -334,6 +347,30 @@ impl Recording {
             self.players.sample(time, frame, out),
             frame[6] * players::flash(time, edge),
         )
+    }
+
+    pub(crate) fn apply_heights(&mut self, height: f32) {
+        let Some(rigs) = self.players.rigs.as_ref() else {
+            return;
+        };
+        let mut changes = self.players.gear_changes.iter().peekable();
+        let mut class = 0;
+        for (tick, frame) in self.frames.iter_mut().enumerate() {
+            while let Some(&&(_, armour, pack)) = changes.peek().filter(|(t, _, _)| *t <= tick) {
+                if pack.is_none() {
+                    class = 0
+                }
+                class = armour.unwrap_or(class);
+                changes.next();
+            }
+            if frame[6] != 0. {
+                frame[6] = rigs[class].eye_height / height;
+            }
+        }
+    }
+
+    pub fn station_frame(&self, tick: usize) -> Option<&StationFrame> {
+        self.stations.get(&tick)
     }
 
     pub fn weapon_frame(&self, tick: f32) -> Option<crate::combat::replay::WeaponFrame> {
