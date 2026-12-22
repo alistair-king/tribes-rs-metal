@@ -1950,6 +1950,15 @@ fn ctf_live() {
     assert_eq!(timed.hud.clock_ms(), 29992);
     let (rect, initial_clock) = timed.clock_panel().unwrap();
     assert_eq!(rect, [16, 38, 65, 23]);
+    // The sensor symbol must show through around the clock glyphs.
+    let pixels = initial_clock.as_chunks::<4>().0;
+    assert!(pixels.iter().any(|p| p[3] > 0));
+    for (i, pixel) in pixels.iter().enumerate() {
+        assert!(pixel[3] <= 229);
+        if !(10..55).contains(&(i % 65)) || !(4..17).contains(&(i / 65)) {
+            assert_eq!(*pixel, [0; 4]);
+        }
+    }
     let initial_clock = initial_clock.to_vec();
     advance(&mut timed, 1000);
     assert_ne!(timed.clock_panel().unwrap().1, initial_clock);

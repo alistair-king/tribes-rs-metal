@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
+The top-right clock now draws only digits over the sensor with explicit AppKit source-over blending. Both sensor arcs survived 1× and 2× checks. Hunters pack input tests verify shield, jammer and cloak icon changes plus the jammer’s compass feedback. Next compare the pulse and clock against matched original frames. Other work stays paused.
+
 Hunters follow-up fix — station loadout changes now reach the numbered weapon and wheel callbacks. The installer regression `hunters_station_weapon_keys` exercises a heavy favourite followed by a light one. Relaunch the game to use the rebuilt binary.
 
-The latest HUD pass restores the bottom-left score window from HudScoreProfile, runs the original CTF team ordering callbacks and follows scripted menu visibility. Other milestones remain paused. The release build runs with `target/release/tribes hunters dusttodust --bots 4`. Check docs/hud-parity.md for the stock control evidence and remaining comparisons. Exact appearance is unverified without matched original-client frames.
+The previous HUD pass restored the bottom-left score window from HudScoreProfile, enabled the original CTF team ordering callbacks and restored scripted menu visibility. The release build runs with `target/release/tribes hunters dusttodust --bots 4`. Check docs/hud-parity.md for the stock control evidence and remaining comparisons. Exact appearance is unverified without matched original-client frames.
 
 The human CTF local prototype covers the core play loop. Run `cargo run --release -- ctf dangerouscrossing --solo --team 2` for bot-free offline play. Use either side. Omitting --solo retains the existing 2v2 practice mode. [Paired desktop CTF](docs/local-ctf.md) runs two bot-free clients on loopback using --host-local PORT and --join-local PORT. Bot navigation is paused in a separate local stash after b773822. Preserve the user edit in AGENTS.md.
 

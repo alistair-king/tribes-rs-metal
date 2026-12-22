@@ -101,7 +101,7 @@ impl Native for Controls {
 pub(in crate::script) struct Hud {
     clock: Arc<panel::Clock>,
     clock_pixels: Arc<Vec<u8>>,
-    seconds: Option<u32>,
+    reading: Option<panel::Reading>,
     layout: Option<Arc<panel::Layout>>,
     pub pixels: Arc<Vec<u8>>,
     second: Option<(Arc<panel::Layout>, Arc<Vec<u8>>)>,
@@ -216,7 +216,7 @@ impl Hud {
             callbacks: Arc::new(callbacks),
             clock: Arc::new(panel::Clock::read(files)?),
             clock_pixels: Default::default(),
-            seconds: None,
+            reading: None,
             layout: None,
             pixels: Default::default(),
             second: None,
@@ -251,17 +251,17 @@ impl Hud {
         self.state.children.is_empty()
     }
     pub fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
-        self.seconds
+        self.reading
             .map(|_| (self.clock.rect, self.clock_pixels.as_slice()))
     }
     pub fn advance(&mut self, ms: u32) {
         self.state.clock_ms = self.state.clock_ms.saturating_sub(ms);
     }
     fn draw_clock(&mut self) {
-        let seconds = self.state.clock_ms.div_ceil(1000);
-        if self.seconds != Some(seconds) {
-            self.seconds = Some(seconds);
-            self.clock_pixels = Arc::new(self.clock.draw(seconds));
+        let reading = panel::Reading::countdown(self.state.clock_ms);
+        if self.reading != Some(reading) {
+            self.reading = Some(reading);
+            self.clock_pixels = Arc::new(self.clock.draw(reading));
         }
     }
     pub(super) fn deliver(&mut self, h: &Host) -> Result<(), String> {

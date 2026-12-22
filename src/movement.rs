@@ -3318,6 +3318,69 @@ mod tests {
     }
     #[test]
     #[ignore = "local installer"]
+    fn pack_activation_hud() {
+        use crate::settings::Pack;
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let (t, _, mode) = inv.hunters("dusttodust").unwrap();
+        let mesh = inv.interiors(&t.instances).unwrap();
+        let mut sim = Simulation::new(&t, &mesh, settings);
+        sim.start_hunters(mode).unwrap();
+        sim.load_cluster(&inv).unwrap();
+        for (pack, icon) in [
+            (Pack::Shield, "shield"),
+            (Pack::Jammer, "sensjam"),
+            (Pack::Cloak, "cloak"),
+        ] {
+            if let Some(order) = sim
+                .settings()
+                .loadouts
+                .iter()
+                .position(|l| l.pack == Some(pack))
+            {
+                assert!(sim.order_loadout(order, false));
+                sim.combat.resupply();
+            } else {
+                sim.combat.unmount_energy_pack();
+                sim.combat.worn_pack = Some(pack);
+                sim.combat.mount_energy_pack();
+            }
+            assert_eq!(sim.worn_pack(), Some(pack));
+            // Isolate the dial from changes to heat and energy during activation.
+            let dial = |sim: &mut Simulation| {
+                let ([_, _, width, _], pixels) = sim.cluster_panel(0., 1., 1., false).unwrap();
+                pixels
+                    .chunks_exact(width as usize * 4)
+                    .flat_map(|row| row[row.len() - 80 * 4..].iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            let normal = dial(&mut sim);
+            let idle = sim.pack_icon();
+            assert_eq!(
+                crate::PLAYER_PATHS[idle as usize],
+                format!("textures/gui/hud_new_pack{icon}.png")
+            );
+            assert_eq!(sim.backpack_panel().extent, [27., 38.]);
+            for active in [true, false] {
+                sim.pack_key(true, 0., 0.).unwrap();
+                sim.pack_key(false, 0., 0.).unwrap();
+                sim.advance(0.032, Input::default());
+                assert_eq!(dial(&mut sim) != normal, active && pack == Pack::Jammer);
+                let suffix = if active { "_armed" } else { "" };
+                assert_eq!(
+                    crate::PLAYER_PATHS[sim.pack_icon() as usize],
+                    format!("textures/gui/hud_new_pack{icon}{suffix}.png")
+                );
+                assert_eq!(sim.backpack_panel().icon_size, [25., 25.]);
+                sim.set_hud_menu(true).unwrap();
+                assert_eq!(sim.backpack_panel().extent, [0.; 2]);
+                sim.set_hud_menu(false).unwrap();
+                assert_eq!(sim.backpack_panel().extent, [27., 38.]);
+            }
+        }
+    }
+    #[test]
+    #[ignore = "local installer"]
     fn hunters_station_weapon_keys() {
         use crate::combat::Weapon;
         let (inv, settings) =

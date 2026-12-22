@@ -2874,3 +2874,9 @@ Passed formatting, strict Clippy, native syntax, 249 portable tests, 164 separat
 Replaced the generic green frame on the lower-left Hunters and CTF counters with the profile's three-part bitmap. Implemented the original two-pass dividers and enabled scripted menu visibility. CTF now runs the original checkTeamLines and swapTeamLines for each side so the local team occupies the green top row. See docs/hud-parity.md for executable evidence and remaining comparisons.
 
 Passed formatting, strict Clippy, native syntax, 249 portable tests, 165 separate installer tests, release build and whitespace checks. Inspected release panel pixels in Hunters and both CTF perspectives. The Dust to Dust four-bot preview opened and both local Dangerous Crossing clients connected through tick 100. Matched Windows frames are still needed to establish full visual parity. No original files, captures or extracted resources were staged.
+
+## Compass clock and pack feedback
+
+Removed the inherited clock bitmap and matched the stock HudClock countdown, alignment and opacity. A manual software composite initially missed the missing lower sensor arc reported on desktop. Reproduced it with NSBitmapImageRep, changed the clock to source-over and verified both arcs with the desktop draw code in offscreen 1× and 2× contexts. The Hunters pack key regression checks the original backpack artwork for shield, jammer and cloak and the additional jammer response on the dial. See docs/hud-parity.md for evidence and next comparisons.
+
+Formatting, strict Clippy, native syntax, 250 portable tests, 166 separate local installer tests, debug and release builds and whitespace checks passed. Opened Dust to Dust Hunters with four bots. Matched Windows frames are still needed for exact pulse and placement comparisons.

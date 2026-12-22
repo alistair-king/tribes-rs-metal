@@ -214,7 +214,6 @@ impl Inventory {
                             | "textures/gui/hud_new_scorewindow.png"
                     )
                     || name == "textures/gui/hud_retrng.png"
-                    || name == "textures/gui/hud_mistimer.png"
                     || name == "textures/gui/hud_chatpagedown.png"
                     || (name.starts_with("textures/gui/hud_new_window_") && ext == "png")
                     || name == "gui/guiprofiles.cs"

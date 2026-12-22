@@ -730,7 +730,10 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     }
     if (clockBitmap) {
         const unsigned *r=status.clockRect;
-        [clockBitmap drawInRect:NSMakeRect(NSWidth(self.bounds)-r[0]-r[2],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
+        // NSBitmapImageRep's short draw copies transparent pixels over the sensor.
+        [clockBitmap drawInRect:NSMakeRect(NSWidth(self.bounds)-r[0]-r[2],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])
+            fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
+            respectFlipped:NO hints:nil];
     }
     [self drawPanel:&status.weaponPanel horizontal:NO];
 }

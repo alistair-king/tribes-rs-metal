@@ -19,7 +19,7 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 
 The installer test `cargo test -- --ignored playgui_cluster` covers geometry, bitmap composition and state changes. A matched original runtime comparison is still outstanding.
 
-The installer test `playgui_aim` checks the supplied reticle images, frame and ammo bounds. The edited-script fixture toggles the ring through the client callbacks. The clock shares the cluster’s right and top anchors. Its rectangle overlaps the compass by design in the supplied PlayGui. The desktop uses logical points for these GUI coordinates. Confirm the original runtime treatment of these controls before claiming a match.
+The installer test `playgui_aim` checks the supplied reticle images, frame and ammo bounds. The edited-script fixture toggles the ring through the client callbacks. The clock shares the cluster’s right and top anchors. Its rectangle overlaps the compass by design in the supplied PlayGui. The desktop uses logical points for these GUI coordinates. Compare placement at multiple scales against matched original frames.
 
 
 ## HudCompass
@@ -27,6 +27,14 @@ The installer test `playgui_aim` checks the supplied reticle images, frame and a
 The stock control at 0x5028b0 uses the horizontal view direction and rotates a set of counted paths about (40.5, 38.5). It draws adjacent pairs with the configured RGB colour and full alpha. The local installer reader identifies the stock executable stream by size, signature and class marker, retaining only the 320-byte drawing table at VA 0x77bea0 in memory. The table has nine paths, including the crossbar on E and four diagonal ticks, for 26 line segments. PlayGui supplies the control bounds and colour.
 
 The local installer test checks the dial dimensions, segment count and selected stroke endpoints at north and east. The diagnostic output at north shows the strokes over the original bitmap. The software rasterizer includes both endpoints. Compare line coverage against a matched original frame at intermediate yaw and verify clock overlap.
+
+## Clock and pack feedback
+
+The supplied HudClock overrides the bitmap draw slot (+0x7c in the 0x779e78 vtable). The routine at 0x4fe8a0–0x4febbc draws centred text without drawing the inherited hud_mistimer bitmap. The 65 by 23 control sits 16 pixels from the right edge and 38 from the top. Use the clock profile, opacity and subRegion, with two pixels subtracted from the font height for centring. The countdown uses truncated minutes and seconds, then seconds and hundredths in the last minute. At expiry it reads 00:00. The timed CTF test checks that the area around the digits stays transparent.
+
+On macOS the short NSBitmapImageRep drawInRect call erased the lower sensor arc even with the transparent clock image. Use explicit source-over compositing. For a visual regression check, render the cluster and then the clock in an AppKit bitmap context at 1× and 2×. Compare against the cluster alone. Both arcs and the side ticks must survive. A software-only composite missed this defect.
+
+PlayGui anchors backpackFrame at the lower right. The original clientCmdsetShieldIconOn, clientCmdsetSenJamIconOn and clientCmdsetCloakIconOn callbacks select the armed bitmap on backpackIcon. Their Off counterparts restore the idle artwork. Jamming also changes the sensor colour inside the compass. The Hunters pack_activation_hud test toggles all three through player input and checks the artwork, dial and menu visibility.
 
 ## Sensor warning
 

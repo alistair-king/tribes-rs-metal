@@ -317,9 +317,42 @@ impl Typeface {
     }
 }
 
+// HudClock displays whole minutes and seconds, then seconds and
+// hundredths during the last minute of a countdown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::script) struct Reading(u32, char, u32);
+impl Reading {
+    pub(super) fn countdown(ms: u32) -> Self {
+        let seconds = ms / 1000;
+        let minutes = seconds / 60 % 60;
+        if minutes == 0 && ms > 0 {
+            Self(seconds % 60, '.', ms / 10 % 100)
+        } else {
+            Self(minutes, ':', seconds % 60)
+        }
+    }
+    fn text(self) -> String {
+        format!("{:02}{}{:02}", self.0, self.1, self.2)
+    }
+}
+
+#[test]
+fn countdown_formats() {
+    for (ms, expected) in [
+        (1499992, "24:59"),
+        (60000, "01:00"),
+        (59999, "59.99"),
+        (9995, "09.99"),
+        (8, "00.00"),
+        (0, "00:00"),
+    ] {
+        assert_eq!(Reading::countdown(ms).text(), expected);
+    }
+}
+
 pub(in crate::script) struct Clock {
     pub rect: [u32; 4],
-    base: Vec<u8>,
+    opacity: u8,
     region: [usize; 4],
     font: Typeface,
     color: [u8; 3],
@@ -362,15 +395,6 @@ impl Clock {
         if left > w || top > h || rw > w - left || rh > h - top {
             return Err("clock text outside control".into());
         }
-        let path = format!("textures/{}.png", clock("bitmap")?.to_ascii_lowercase());
-        let png = files.get(&path).ok_or_else(|| format!("missing {path}"))?;
-        let mut base = vec![0; 4 * w * h];
-        if unsafe { decode_rgba(png.as_ptr(), png.len(), base.as_mut_ptr(), w, h, 4 * w) } != 1 {
-            return Err("invalid clock bitmap".into());
-        }
-        for channel in &mut base {
-            *channel = (*channel as f32 * opacity).round() as u8;
-        }
         let size = profile("fontSize")?
             .parse::<u8>()
             .map_err(|_| "invalid clock font")?;
@@ -382,24 +406,21 @@ impl Clock {
             ),
             size,
         )?;
-        let color = profile("fontColor")?
-            .split_whitespace()
-            .map(str::parse::<u8>)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "invalid clock color")?
-            .try_into()
-            .map_err(|_| "missing clock RGB")?;
+        // Native HudClock overrides HudBitmapCtrl's draw. Its inherited
+        // bitmap is unused. Centre the font in the subregion, with the
+        // two-pixel adjustment used for the stock glyph metrics.
+        let inset = rh.saturating_sub(usize::from(size).saturating_sub(2)) / 2;
         Ok(Self {
             rect: [width - x - w, y, w, h].map(|v| v as u32),
-            base,
-            region: [left, top, rw, rh],
+            opacity: (opacity * 255.) as u8,
+            region: [left, top + inset, rw, rh - inset],
             font,
-            color,
+            color: rgb(profile("fontColor")?)?,
         })
     }
-    pub fn draw(&self, seconds: u32) -> Vec<u8> {
-        let mut result = self.base.clone();
-        let text = format!("{:02}:{:02}", seconds / 60, seconds % 60);
+    pub(in crate::script) fn draw(&self, reading: Reading) -> Vec<u8> {
+        let mut result = vec![0; 4 * self.rect[2] as usize * self.rect[3] as usize];
+        let text = reading.text();
         self.font.draw(
             &mut result,
             self.rect[2] as usize,
@@ -408,6 +429,9 @@ impl Clock {
             self.color,
             1,
         );
+        for channel in &mut result {
+            *channel = ((u16::from(*channel) * u16::from(self.opacity) + 127) / 255) as u8;
+        }
         result
     }
 }
