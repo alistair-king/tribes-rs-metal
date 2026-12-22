@@ -1,7 +1,7 @@
 use super::*;
 use crate::script::{
     ctf::{
-        hud::panel::{decode_rgba, pair},
+        hud::panel::pair,
         score::panel::{field_tiles, Style, HEIGHT, WIDTH},
     },
     hunters::debrief::{bounds, over, shell},
@@ -27,7 +27,9 @@ impl Image {
             return Err("bad shell size".into());
         }
         let mut data = vec![0; 4 * w * h];
-        if unsafe { decode_rgba(png.as_ptr(), png.len(), data.as_mut_ptr(), w, h, w * 4) } != 1 {
+        if unsafe { shell::decode_shell(png.as_ptr(), png.len(), data.as_mut_ptr(), w, h, w * 4) }
+            != 1
+        {
             return Err("bad inventory image".into());
         }
         Ok(Self { w, h, data })
@@ -58,7 +60,7 @@ impl Image {
             self.blit(
                 out,
                 [x + offset, y, width, h],
-                [state.min(states - 1) * cw, k * ch, cw, ch - 1],
+                [state.min(states - 1) * cw, k * ch + 1, cw, ch - 1],
             );
         }
     }
@@ -107,18 +109,31 @@ impl Art {
         let done = bounds(body("ShellBitmapButton")?, panel)?;
         let caption = field(body("ShellBitmapButton")?, "text")?.into();
         let mut base = vec![0; WIDTH * HEIGHT * 4];
-        shell::pane(files, &styles, pane, &mut base)?;
+        let title_h = shell::pane(files, &styles, pane, &mut base)?;
         let header = Style::read(files, &styles, field(pane, "profile")?)?;
-        let title = [panel[0] + 16, panel[1], panel[2] - 32, root[1] - panel[1]];
-        Image::read(inv, "titletab")?.stretch(&mut base, title);
+        let title = [panel[0], panel[1] + 1, panel[2], title_h];
         label(&header, &mut base, title, field(pane, "text")?, 1);
-        field_tiles(files, &gui, &styles, "INV_Root", root, &mut base)?;
+        let mut window = vec![0; base.len()];
+        field_tiles(files, &gui, &styles, "INV_Root", root, &mut window)?;
+        for (dst, src) in base
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(window.as_chunks::<4>().0)
+        {
+            over(dst, src);
+        }
+        // Vertical ShellTabFrame (0x4f6470) stretches only the middle strip.
         let [x, y, w, h] = bounds(body("ShellTabFrame")?, root)?;
         let grad = Image::read(inv, "tabframegrad")?;
-        grad.stretch(&mut base, [x, y, w, h]);
         let edge = Image::read(inv, "tabframegradedge")?;
-        for v in [y, y + h - edge.h] {
-            edge.stretch(&mut base, [x, v, w, edge.h]);
+        if grad.w > w || edge.w > w || 2 * edge.h > h {
+            return Err("invalid tab frame".into());
+        }
+        edge.stretch(&mut base, [x, y, edge.w, edge.h]);
+        grad.stretch(&mut base, [x, y + edge.h, grad.w, h - 2 * edge.h]);
+        for j in 0..edge.h {
+            edge.blit(&mut base, [x, y + h - 1 - j, edge.w, 1], [0, j, edge.w, 1]);
         }
         let mut fonts = BTreeMap::new();
         for name in [
@@ -192,8 +207,9 @@ impl Art {
             let hot = usize::from(screen.hover == Some(id));
             let (r, align) = match c.class.as_str() {
                 "shelltabbutton" => {
+                    // Tab columns are normal, selected (solid join), rollover.
                     self.tab
-                        .strip(out, rect, 3, if c.selected { 2 } else { hot });
+                        .strip(out, rect, 3, if c.selected { 1 } else { hot * 2 });
                     (rect, 1)
                 }
                 "shellbitmapbutton" => {

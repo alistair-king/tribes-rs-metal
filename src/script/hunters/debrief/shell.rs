@@ -112,7 +112,19 @@ fn hunters_shell_background() -> Result<(), String> {
     Ok(())
 }
 
-// ShellPaneCtrl::onRender, base executable 0x4e98a1..0x4e9b27.
+unsafe extern "C" {
+    pub(in crate::script) fn decode_shell(
+        bytes: *const u8,
+        size: usize,
+        pixels: *mut u8,
+        width: usize,
+        height: usize,
+        stride: usize,
+    ) -> i32;
+}
+
+// ShellPaneCtrl::onRender, base executable 0x4e96eb..0x4e9b27.
+// Return the title height for caption placement.
 // The untitled pane reserves the sides and bottom for the frame, then
 // mirrors the upper gradient vertically and the left end horizontally.
 pub(in crate::script) fn pane(
@@ -120,7 +132,7 @@ pub(in crate::script) fn pane(
     styles: &[&str],
     ctrl: &[&str],
     pixels: &mut [u8],
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let [x, y, w, h] = bounds(ctrl, [0; 4])?;
     let profile = crate::settings::equipment::gui_fields(
         styles,
@@ -146,6 +158,53 @@ pub(in crate::script) fn pane(
     let grade = read("fieldgrade")?;
     let fill = read("fieldfill")?;
     let iw = w.checked_sub(2 * end.width).ok_or("pane too narrow")?;
+    let title_h = if field(ctrl, "noTitleBar").ok() == Some("0") {
+        let tab = read("titletab")?;
+        if tab.height < 4 || !tab.height.is_multiple_of(2) || iw < 2 * tab.width {
+            return Err("invalid title atlas".into());
+        }
+        let height = tab.height / 2 - 1;
+        if height + edge.height > h {
+            return Err("title too tall".into());
+        }
+        let left = x + end.width;
+        let mut data = vec![0; tab.width * tab.height * 4];
+        if unsafe {
+            decode_shell(
+                tab.png.as_ptr(),
+                tab.png.len(),
+                data.as_mut_ptr(),
+                tab.width,
+                tab.height,
+                tab.width * 4,
+            )
+        } != 1
+        {
+            return Err("bad title".into());
+        }
+        // The two strips start after their magenta separator rows.
+        for j in 0..height {
+            for i in 0..iw {
+                let side = i.min(iw - 1 - i);
+                let (u, v) = if side < tab.width {
+                    (side, j + 1)
+                } else {
+                    (
+                        (i - tab.width) * tab.width / (iw - 2 * tab.width),
+                        j + height + 2,
+                    )
+                };
+                let src = 4 * (v * tab.width + u);
+                let dst = 4 * ((y + j) * WIDTH + left + i);
+                over(&mut pixels[dst..dst + 4], &data[src..src + 4]);
+            }
+        }
+        height
+    } else {
+        0
+    };
+    let y = y + title_h;
+    let h = h - title_h;
     let ih = h.checked_sub(edge.height).ok_or("pane too short")?;
     let left = x + end.width;
     let upper = grade.height.min(ih / 2);
@@ -166,7 +225,8 @@ pub(in crate::script) fn pane(
         [left + iw, y + h - length, end.width, length],
         true,
         false,
-    )
+    )?;
+    Ok(title_h)
 }
 
 struct Part<'a> {
@@ -187,7 +247,7 @@ impl Part<'_> {
         }
         let mut data = vec![0; w * h * 4];
         if unsafe {
-            crate::script::ctf::hud::panel::decode_rgba(
+            decode_shell(
                 self.png.as_ptr(),
                 self.png.len(),
                 data.as_mut_ptr(),

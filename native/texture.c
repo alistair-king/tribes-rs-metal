@@ -3,7 +3,7 @@
 #include <string.h>
 
 // Decode into a caller-sized RGBA buffer without requiring a window or a Metal device.
-int decode_rgba(const unsigned char *bytes, size_t size, unsigned char *rgba, size_t width, size_t height, size_t stride) {
+static int decode_image(const unsigned char *bytes, size_t size, unsigned char *rgba, size_t width, size_t height, size_t stride, int preserve_rgb) {
     CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, bytes, size, kCFAllocatorNull);
     if (!data) return 0;
     CGImageSourceRef source = CGImageSourceCreateWithData(data, NULL);
@@ -14,7 +14,11 @@ int decode_rgba(const unsigned char *bytes, size_t size, unsigned char *rgba, si
     if (!image) return 0;
     int ok = 0;
     if (CGImageGetWidth(image) <= 1024 && CGImageGetHeight(image) <= 1024) {
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        // Shell artwork uses legacy PNG gamma tags (including 0.22727).
+        // Draw into its own RGB space to keep the authored channel values.
+        CGColorSpaceRef source_space = CGImageGetColorSpace(image);
+        CGColorSpaceRef space = preserve_rgb && source_space && CGColorSpaceGetModel(source_space)==kCGColorSpaceModelRGB
+            ? CGColorSpaceRetain(source_space) : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef ctx = CGBitmapContextCreate(rgba, width, height, 8, stride, space,
             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
         CGColorSpaceRelease(space);
@@ -26,6 +30,14 @@ int decode_rgba(const unsigned char *bytes, size_t size, unsigned char *rgba, si
     }
     CGImageRelease(image);
     return ok;
+}
+
+int decode_rgba(const unsigned char *bytes, size_t size, unsigned char *rgba, size_t width, size_t height, size_t stride) {
+    return decode_image(bytes, size, rgba, width, height, stride, 0);
+}
+
+int decode_shell(const unsigned char *bytes, size_t size, unsigned char *rgba, size_t width, size_t height, size_t stride) {
+    return decode_image(bytes, size, rgba, width, height, stride, 1);
 }
 
 int decode_tile(const unsigned char *bytes, size_t size, unsigned char *rgba, size_t edge) {

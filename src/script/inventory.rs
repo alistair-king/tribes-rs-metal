@@ -324,6 +324,14 @@ fn inventory_screen() -> Result<(), String> {
     assert_eq!(s.take_audio(), 3);
     let first = s.pixels().to_vec();
     assert_eq!(first.len(), 640 * 480 * 4);
+    let pixel = |x: usize, y: usize| &first.as_chunks::<4>().0[y * 640 + x];
+    // The transparent title corner, coloured centre and frame caps use
+    // separate atlas regions. Only the selected favourite joins the gradient.
+    assert_eq!(pixel(61, 12)[3], 0);
+    assert!(pixel(170, 24)[1] > 120);
+    assert!(pixel(275, 77)[1] > pixel(275, 107)[1] + 60);
+    assert_eq!(pixel(285, 58), pixel(285, 388));
+    assert!(pixel(290, 58)[1] < pixel(285, 58)[1]);
     s.input(Input::Click([425, 85]))?;
     assert!(s.pixels() != first);
     assert!(!s.input(Input::Escape)?);

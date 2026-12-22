@@ -403,7 +403,7 @@ struct WeaponVertex {
 
 // Look along the rails from slightly above and to the left of the stock.
 float3 launcherRotate(float3 v, float weapon) {
-    const float pitch = 0.16;
+    const float pitch = 0.08;
     float yaw = weapon==3.0 ? -0.18 : 0.09;
     v.yz = cos(pitch)*v.yz + sin(pitch)*float2(-v.z,v.y);
     v.xy = cos(yaw)*v.xy + sin(yaw)*float2(v.y,-v.x);
@@ -423,14 +423,14 @@ float4 launcherProject(float3 point, float3 motion, float reloadPhase, constant 
     float reload = f.options.w!=0.0 ? 0.0 : sin(3.14159265*saturate(motion.x/0.5));
     if (f.options.w==3.0) reload=sin(3.14159265*saturate(reloadPhase));
     float bob = 0.009*sin(f.options.x*13.0)*saturate(motion.y/12.0);
-    float3 p = launcherRotate(point,f.options.w) + float3(0.155,0.90-recoil*0.10,
-                                              -0.31+bob+0.038*recoil-0.10*reload-0.40*motion.z);
+    float3 p = launcherRotate(point,f.options.w) + float3(0.205,0.68-recoil*0.10,
+                                              -0.47+bob+0.038*recoil-0.10*reload-0.40*motion.z);
     // Leave room above the longer barrels for the reticle.
-    if (f.options.w==10.0) p += float3(0.24,0.80,-0.14);
+    if (f.options.w==10.0) p += float3(0.24,0.48,-0.35);
     if (f.options.w==11.0 || f.options.w==9.0 || f.options.w==8.0) p += float3(0.10,0.0,-0.12);
     if (f.options.w==7.0) p += float3(0.11,0.0,-0.12);
     if (f.options.w==6.0) p += float3(0.08,0.0,-0.10);
-    if (f.options.w==5.0) p += float3(0.08,0.0,-0.13);
+    if (f.options.w==5.0) p += float3(0.08,0.0,-0.22);
     if (f.options.w==4.0) p += float3(0.17,0.04,-0.14);
     if (f.options.w==1.0) p += float3(0.075,0.04,-0.045);
     if (f.options.w==3.0) p += float3(0.24,-0.17,-0.14);
