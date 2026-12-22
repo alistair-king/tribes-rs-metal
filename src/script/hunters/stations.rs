@@ -1,6 +1,6 @@
 //! Fixed inventory stations share power and trigger geometry with human service.
 use super::*;
-pub(super) const SET: u32 = 18;
+pub(super) const TABLE: u32 = 18;
 pub(super) const DATA: u32 = 30;
 const FIRST: u32 = 500;
 #[derive(Default, Clone)]
@@ -15,6 +15,8 @@ impl Match {
         for shape in stations {
             let id = FIRST + 2 * self.world.pads.origins.len() as u32;
             self.world.pads.origins.push(shape.position);
+            self.world.mission.push(id);
+            self.world.pads.status.insert(id, (false, true));
             let [x, y, z] = shape.position;
             self.world.positions.insert(id, V(x, y, z));
             self.fields.put(id, "trigger", Object(id + 1));
@@ -42,19 +44,7 @@ impl Live {
     }
 }
 impl Pads {
-    pub fn call(&self, id: u32, name: &str, args: &[Val]) -> Option<Val> {
-        if id == SET {
-            return match name {
-                "getcount" => Some(Num(self.status.len() as f32)),
-                "getobject" => self
-                    .status
-                    .keys()
-                    .nth(args.first()?.number().ok()? as usize)
-                    .copied()
-                    .map(Object),
-                _ => None,
-            };
-        }
+    pub fn call(&self, id: u32, name: &str) -> Option<Val> {
         let &(powered, disabled) = self.status.get(&id)?;
         Some(match name {
             "ishidden" => Num(0.),

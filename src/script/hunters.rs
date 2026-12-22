@@ -5,6 +5,7 @@ mod flags;
 mod flight;
 mod gear;
 mod pickups;
+mod sets;
 mod sparks;
 mod stations;
 mod zone;
@@ -42,13 +43,15 @@ const BOT_BODY: u32 = 14;
 const CLEANUP: u32 = 23;
 const SALES: u32 = 24;
 const CORPSE: u32 = 27;
-const MINES: u32 = 28;
+
 const MINE_BASE: u32 = 1_000_000;
 const FLAGS: u32 = 15;
 const DATA: u32 = 9;
 
 #[derive(Clone, Default)]
 struct World {
+    sets: sets::Sets,
+    mission: Vec<u32>,
     graph: Option<std::sync::Arc<super::ctf::nav::Graph>>,
     bot_half: f32,
     distances: super::ctf::nav::Distances,
@@ -122,6 +125,11 @@ impl Native for World {
         class: Val,
         fields: std::collections::BTreeMap<&str, Val>,
     ) -> Result<Val, String> {
+        if class.text()?.eq_ignore_ascii_case("simset") {
+            return self
+                .sets
+                .create(&fields.get("__name").ok_or("missing AI set name")?.text()?);
+        }
         let pos = as_vector(
             fields
                 .get("position")
@@ -143,6 +151,10 @@ impl Native for World {
     fn method_table(&self, id: u32) -> u32 {
         if self.pickups.has(id) {
             pickups::TABLE
+        } else if self.pads.contains(id) {
+            stations::TABLE
+        } else if self.items.name(id).is_some() {
+            sets::ITEM_DATA
         } else {
             id
         }
@@ -227,12 +239,26 @@ impl Native for World {
         self.call(Some(id), name, args)
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
-        if let Some(value) = id.and_then(|id| self.pads.call(id, name, args)) {
+        if let Some(result) = id.and_then(|id| self.sets.call(id, name, args)) {
+            return result;
+        }
+        if let Some(value) = id.and_then(|id| self.pads.call(id, name)) {
             return Ok(value);
         }
         Ok(match (id, name) {
-            (Some(16), "getcount") => Num(self.pickups.hidden.len() as f32),
-            (Some(16), "getobject") => Object(pickups::FIRST + args[0].number()? as u32),
+            (Some(sets::MISSION), "getcount") => Num(self.mission.len() as f32),
+            (Some(sets::MISSION), "getobject") => Object(
+                *self
+                    .mission
+                    .get(args[0].number()? as usize)
+                    .ok_or("invalid mission index")?,
+            ),
+            (None, "aislicerinit") => {
+                self.budget = Default::default();
+                Empty
+            }
+            // Dynamic threat and force-field routing are not yet available.
+            (None, "installnavthreats" | "navdetectforcefields") => Empty,
             (Some(id), "ishidden") if self.pickups.has(id) => {
                 Num(self.pickups.hidden[self.pickups.index(id)] as u8 as f32)
             }
@@ -319,9 +345,6 @@ impl Native for World {
                 self.victim_ms = None;
                 Empty
             }
-            // Mission AI sets are views over the match. Their backing storage
-            // is released when the mission is replaced.
-            (Some(16 | 17 | stations::SET | MINES), "delete") => Empty,
             (None, "cyclemissions") => {
                 self.cycle = true;
                 Empty
@@ -418,13 +441,6 @@ impl Native for World {
                     .insert(BOT_BODY, args[1].text()?.to_lowercase());
                 Empty
             }
-            (Some(MINES), "getcount") => Num(self.mines.len() as f32),
-            (Some(MINES), "getobject") => Object(
-                *self
-                    .mines
-                    .get(args[0].number()? as usize)
-                    .ok_or("invalid mine index")?,
-            ),
             (Some(BOT), "steprangeobject") => {
                 let id = args[0].number()? as u32;
                 let point = *self.positions.get(&id).ok_or("missing range object")?;
@@ -495,15 +511,7 @@ impl Native for World {
                     .pick(self.bot_team.into())?;
                 Text(format!("{x} {y} {z} 0 0 1 {angle}"))
             }
-            (Some(17), "getcount") => Num(0.),
-            (None, "nametoid")
-                if args[0]
-                    .text()?
-                    .eq_ignore_ascii_case("missioncleanup/deployables") =>
-            {
-                Num(-1.)
-            }
-
+            (None, "nametoid") => self.sets.lookup(&args[0].text()?),
             (Some(ARMOR), "getclassname") => Text("PlayerData".into()),
             (Some(ARMOR), "getname") => Text("LightMaleHumanArmor".into()),
             (Some(BOT), "clientdetected") if args.first() == Some(&Object(CLIENT)) => {
@@ -751,7 +759,11 @@ const OBJECTS: &[(&str, u32, &str)] = &[
     ("objectiveHud", 22, "GuiControl"),
     ("", PLAYER, "Player ShapeBase"),
     ("", BOT_BODY, "Player ShapeBase"),
-    ("", pickups::TABLE, "Item"),
+    ("", pickups::TABLE, "Item GameBase"),
+    ("MissionGroup", sets::MISSION, "SimGroup"),
+    ("", sets::ITEM_DATA, "ItemData"),
+    ("", stations::TABLE, "GameBase"),
+    ("", stations::DATA, "StationInventory"),
 ];
 fn is_score_message(tag: &str) -> bool {
     [
@@ -791,6 +803,13 @@ impl Match {
         Ok(())
     }
     fn start(inv: &Inventory, scene: &Scene) -> Result<Self, String> {
+        Self::start_with(inv, scene, |_| Ok(())).map(|(game, ())| game)
+    }
+    fn start_with<T>(
+        inv: &Inventory,
+        scene: &Scene,
+        load: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<(Self, T), String> {
         let mut defs = Definitions::default();
         let controls = String::from_utf8_lossy(
             inv.resources
@@ -920,6 +939,7 @@ impl Match {
             (
                 "scripts/aihunters.cs",
                 &[
+                    "HuntersGame::AIInit",
                     "HuntersGame::onAIRespawn",
                     "AIHuntersTask::retire",
                     "AIHuntersTask::weight",
@@ -970,6 +990,11 @@ impl Match {
             (
                 "scripts/ai.cs",
                 &[
+                    "AIInit",
+                    "SimGroup::AIMissionInit",
+                    "GameBase::AIMissionInit",
+                    "StationInventory::AIMissionInit",
+                    "ItemData::AIMissionInit",
                     "AIMissionEnd",
                     "AIClientIsAlive",
                     "AIFindClosestEnemy",
@@ -1161,14 +1186,8 @@ impl Match {
         for (_, name) in tables {
             m.run(name, &[])?;
         }
-        for (key, id) in [
-            ("$AIDeployedMineSet", MINES),
-            ("$AIItemSet", 16),
-            ("$AIWeaponSet", 17),
-            ("$AIInvStationSet", stations::SET),
-        ] {
-            m.fields.global(key, Object(id));
-        }
+        let resources = load(&mut m)?;
+        m.run("HuntersGame::AIInit", &[Object(GAME)])?;
         m.fields.put(22, "gameType", Text("HuntersGame".into()));
         m.fields.global("$HuntersYardSaleSet", Object(SALES));
         m.fields.global("$FlagGroup", Object(FLAGS));
@@ -1260,7 +1279,7 @@ impl Match {
         m.run("HuntersGame::startMatch", &[Object(GAME)])?;
         m.world.bot_team = m.number(BOT, "team")? as u8;
         m.task("AIHuntersTask::assume")?;
-        Ok(m)
+        Ok((m, resources))
     }
     fn task(&mut self, name: &str) -> Result<(), String> {
         let task = self
@@ -1292,6 +1311,7 @@ impl Match {
             w.positions.insert(id, center);
             w.mines.push(id);
         }
+        w.sets.replace_mines(&w.mines);
     }
     // The headless scenario probe requests immediate decisions without stepping time.
     fn decide(&mut self) -> Result<(), String> {
@@ -1689,6 +1709,11 @@ fn hunters_round() -> Result<(), String> {
             ..scene.clone()
         },
     )?;
+    assert!(matches!(timed.world.sets.lookup("aiItemSet"), Object(_)));
+    assert!(matches!(
+        timed.world.sets.lookup("AIStationInventorySet"),
+        Object(_)
+    ));
     timed.fields.put(BOT, "flagPoints", Num(17.));
     timed.run("HuntersGame::recalcScore", &[Object(GAME), Object(BOT)])?;
     assert_eq!(
@@ -1707,6 +1732,8 @@ fn hunters_round() -> Result<(), String> {
     timed.advance(1)?;
     assert!(timed.world.cycle);
     assert!(timed.world.tasks.is_empty());
+    assert_eq!(timed.world.sets.lookup("aiItemSet"), Num(-1.));
+    assert_eq!(timed.world.sets.lookup("AIStationInventorySet"), Num(-1.));
     assert_eq!(timed.number(BOT, "score")?, 0.);
     let rows = timed
         .world

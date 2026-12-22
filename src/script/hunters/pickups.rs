@@ -131,6 +131,7 @@ impl Pickups {
                 g.fields.put(data, "isGrenade", Num(flag as u8 as f32));
             }
             g.world.pickups.data.push(data);
+            g.world.mission.push(FIRST + models.len() as u32);
             entries.push(Entry {
                 action,
                 name,

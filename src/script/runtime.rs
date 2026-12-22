@@ -7,6 +7,32 @@ use super::{
 use crate::collision::V;
 use std::collections::BTreeMap;
 
+/// Ordered SimSet membership, shared by mission groups and AI objective queues.
+pub(super) fn sim_set(
+    list: &mut Vec<u32>,
+    id: u32,
+    name: &str,
+    args: &[Val],
+) -> Result<Val, String> {
+    use Val::*;
+    match (name, args) {
+        ("getcount", []) => return Ok(Num(list.len() as f32)),
+        ("getobject", [Num(i)]) => {
+            return Ok(Object(
+                *list.get(*i as usize).ok_or("invalid SimSet index")?,
+            ))
+        }
+        ("clear", []) => list.clear(),
+        ("add", [Object(child)]) => {
+            if !list.contains(child) {
+                list.push(*child)
+            }
+        }
+        _ => return Err(format!("unhandled SimSet {id}.{name} {args:?}")),
+    }
+    Ok(Empty)
+}
+
 /// Deterministic offline getRandom() sample. The caller owns the seed so a
 /// failed script can discard its draws along with the rest of the transaction.
 pub(crate) fn random_unit(seed: &mut u32) -> Val {

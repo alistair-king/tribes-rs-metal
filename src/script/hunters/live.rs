@@ -109,8 +109,6 @@ impl Live {
         };
         let mut scene = Scene::read(mission)?;
         scene.host = host;
-        let mut game = Match::start(inv, &scene)?;
-        game.pads(&t.stations);
         let mut defs = Definitions::load(&inv.resources)?;
         defs.visit("scripts/huntersgame.cs", &inv.resources)?;
         let pickup = StateSound::read(&defs, "HuntersFlagPickupSound", 0, Weapon::Disc)?;
@@ -133,6 +131,10 @@ impl Live {
             .get(&path)
             .map(|data| Graph::read(data, t.spacing, &t.heights))
             .transpose()?;
+        let (mut game, pickups) = Match::start_with(inv, &scene, |game| {
+            game.pads(&t.stations);
+            pickups::Pickups::read(inv, &defs, game, &tokens, &ammo)
+        })?;
         game.world.graph = graph.map(std::sync::Arc::new);
         let mut shapes = vec![];
         for class in ["Item", "StaticShape"] {
@@ -178,7 +180,6 @@ impl Live {
         let hud = Hud::hunters(&inv.resources, &game.world.messages)?;
         game.world.messages.clear();
         let keys = WeaponKeys::new(&game.defs)?;
-        let pickups = pickups::Pickups::read(inv, &defs, &mut game, &tokens, &ammo)?;
         let flags = flags::Rules::read(&defs)?;
         let mount = crate::script::mission::FlagMount::read(
             &defs,

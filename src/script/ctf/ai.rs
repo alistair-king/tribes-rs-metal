@@ -203,20 +203,7 @@ impl Scene {
             .sets
             .get_mut(&id)
             .ok_or_else(|| format!("unknown AI object {id}.{name}"))?;
-        match (name, args) {
-            ("getcount", []) => return Ok(Num(list.len() as f32)),
-            ("getobject", [Num(i)]) => {
-                return Ok(Object(*list.get(*i as usize).ok_or("bad objective index")?))
-            }
-            ("clear", []) => list.clear(),
-            ("add", [Object(child)]) => {
-                if !list.contains(child) {
-                    list.push(*child)
-                }
-            }
-            _ => return Err(format!("unhandled objective {id}.{name} {args:?}")),
-        }
-        Ok(Empty)
+        crate::script::runtime::sim_set(list, id, name, args)
     }
     pub fn queue(&self, id: u32) -> &[u32] {
         &self.sets[&id]
