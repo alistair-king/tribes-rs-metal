@@ -150,6 +150,9 @@ struct PlayerFrame {
     objective_pixels: *const u8,
     score_pixels: *const u8,
     continue_button: [u32; 4],
+    button_sound: *const u8,
+    button_sound_len: usize,
+    button_volume: f32,
     debrief_click: [u32; 3],
     debrief_key: [u16; 16],
     debrief_scroll: [i32; 3],
@@ -235,9 +238,12 @@ unsafe extern "C" fn move_player(
     if let Err(e) = sim.set_hud_menu(menu_open != 0) {
         eprintln!("HUD menu: {e}");
     }
-    let [cx, cy, drag] = out.debrief_click;
+    let [cx, cy, action] = out.debrief_click;
     if cx > 0 && cy > 0 {
-        if let Err(e) = sim.debrief_pointer([cx as usize - 1, cy as usize - 1], drag != 0) {
+        let point = [cx as usize - 1, cy as usize - 1];
+        if action == 2 {
+            sim.debrief_hover(point);
+        } else if let Err(e) = sim.debrief_pointer(point, action == 1) {
             eprintln!("Debrief click failed {e}");
         }
     }
@@ -359,6 +365,11 @@ fn render_player(
         out.ctf_voice = clip.as_ptr();
         out.ctf_voice_len = clip.len();
         out.ctf_mix = mix;
+    }
+    if let Some((clip, volume)) = sim.debrief_sound() {
+        out.button_sound = clip.as_ptr();
+        out.button_sound_len = clip.len();
+        out.button_volume = volume;
     }
     let (line, sound) = sim.take_hud_notice();
     // The shared bank owns the selected clip throughout the view loop.

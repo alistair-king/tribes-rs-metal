@@ -176,6 +176,10 @@ impl Inventory {
                     || name == "gui/playgui.gui"
                     || name == "gui/chatdlg.gui"
                     || name == "gui/debriefgui.gui"
+                    || matches!(
+                        name.as_str(),
+                        "audio/gui/buttondown.wav" | "audio/gui/buttonover.wav"
+                    )
                     || (name.starts_with("textures/gui/bg_") && ext == "png")
                     || name == "gui/messageboxdlg.gui"
                     || name == "textures/gui/dlg_box.png"

@@ -1,4 +1,5 @@
 //! Run the supplied debrief message handlers before replacing the offline mission.
+mod audio;
 mod confirm;
 mod shell;
 use super::*;
@@ -159,6 +160,8 @@ pub(super) struct Debrief {
     controls: Controls,
     fields: Fields,
     layout: Layout,
+    feedback: audio::Feedback,
+    under: Vec<u8>,
     pub pixels: Option<Vec<u8>>,
 }
 impl Debrief {
@@ -246,6 +249,8 @@ impl Debrief {
             wake: link("DebriefGui::onWake")?,
             sleep: link("DebriefGui::onSleep")?,
             layout: Layout::read(inv, &mut controls)?,
+            feedback: audio::Feedback::read(inv)?,
+            under: Vec::new(),
             controls,
             fields,
             pixels: None,
@@ -273,10 +278,7 @@ impl Debrief {
             self.wake
                 .run(&mut self.controls, &mut self.fields, &[Object(GUI)])?;
         }
-        self.pixels = Some(
-            self.layout
-                .draw(&mut self.controls, &self.resize, &mut self.fields)?,
-        );
+        self.redraw()?;
         Ok(())
     }
     #[cfg(test)]
@@ -292,7 +294,7 @@ impl Debrief {
     pub fn button(&self) -> Option<[u32; 4]> {
         self.pixels
             .as_ref()
-            .map(|_| self.layout.button.map(|n| n as u32))
+            .map(|_| self.layout.button.rect.map(|n| n as u32))
     }
     pub fn scroll(&mut self, [x, y]: [usize; 2], rows: isize) -> Result<(), String> {
         if self.layout.confirm.active() {
@@ -307,11 +309,7 @@ impl Debrief {
                 .bar
                 .first
                 .saturating_add_signed(rows.saturating_neg());
-            self.pixels = Some(self.layout.draw(
-                &mut self.controls,
-                &self.resize,
-                &mut self.fields,
-            )?);
+            self.redraw()?;
         }
         Ok(())
     }
@@ -322,35 +320,101 @@ impl Debrief {
         if self.pixels.is_some() && !self.layout.confirm.active() {
             if let Some(first) = self.controls.bar.pointer(p, drag) {
                 self.controls.bar.first = first;
-                self.pixels = Some(self.layout.draw(
-                    &mut self.controls,
-                    &self.resize,
-                    &mut self.fields,
-                )?);
+                self.redraw()?;
             }
         }
         Ok(())
     }
+    fn hit(&self, p: [usize; 2]) -> Option<audio::Button> {
+        use audio::Button::*;
+        self.pixels.as_ref()?;
+        if self.layout.confirm.active() {
+            return self
+                .layout
+                .confirm
+                .click(p)
+                .map(|yes| if yes { Yes } else { No });
+        }
+        if confirm::contains(self.layout.leave.rect, p) {
+            Some(Leave)
+        } else if confirm::contains(self.layout.button.rect, p) {
+            Some(Resume)
+        } else {
+            None
+        }
+    }
+    fn redraw(&mut self) -> Result<(), String> {
+        self.pixels = Some(
+            self.layout
+                .draw(&mut self.controls, &self.resize, &mut self.fields)?,
+        );
+        self.under.clear();
+        self.highlight();
+        Ok(())
+    }
+    fn highlight(&mut self) {
+        let (Some(button), Some(pixels)) = (self.feedback.hover, self.pixels.as_mut()) else {
+            return;
+        };
+        let art = self.layout.art(button);
+        let [x, y, w, h] = art.rect;
+        for row in 0..h {
+            let at = 4 * ((y + row) * WIDTH + x);
+            let dst = &mut pixels[at..at + 4 * w];
+            self.under.extend_from_slice(dst);
+            let src = &art.glow[row * 4 * w..(row + 1) * 4 * w];
+            for (d, s) in dst
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(src.as_chunks::<4>().0)
+            {
+                over(d, s);
+            }
+        }
+    }
+    fn clear_hover(&mut self) {
+        if let (Some(old), Some(pixels)) = (self.feedback.hover, self.pixels.as_mut()) {
+            let [x, y, w, _] = self.layout.art(old).rect;
+            for (row, src) in self.under.chunks_exact(4 * w).enumerate() {
+                let at = 4 * ((y + row) * WIDTH + x);
+                pixels[at..at + 4 * w].copy_from_slice(src);
+            }
+        }
+        self.under.clear();
+        self.feedback.hover(None);
+    }
+    pub fn hover(&mut self, p: [usize; 2]) {
+        let next = self.hit(p);
+        if next != self.feedback.hover {
+            self.clear_hover();
+            self.feedback.hover(next);
+            self.highlight();
+        }
+    }
+    pub fn sound(&mut self) -> Option<(&[u8], f32)> {
+        self.feedback.take()
+    }
     pub fn click(&mut self, p: [usize; 2]) -> Result<bool, String> {
+        self.clear_hover();
+        self.feedback.down(self.hit(p));
         if self.layout.confirm.active() {
             if let Some(yes) = self.layout.confirm.click(p) {
                 self.answer(yes)?;
             }
-        } else if confirm::contains(self.layout.leave, p) {
+        } else if confirm::contains(self.layout.leave.rect, p) {
             if let Some(pixels) = &mut self.pixels {
                 self.layout.confirm.open(pixels)?;
             }
-        } else if confirm::contains(self.layout.button, p) {
+        } else if confirm::contains(self.layout.button.rect, p) {
             return Ok(true);
         }
         Ok(false)
     }
     fn answer(&mut self, yes: bool) -> Result<(), String> {
+        self.clear_hover();
         self.layout.confirm.answer(yes)?;
-        self.pixels = Some(
-            self.layout
-                .draw(&mut self.controls, &self.resize, &mut self.fields)?,
-        );
+        self.redraw()?;
         Ok(())
     }
     pub fn key(&mut self, key: &str) -> Result<Option<String>, String> {
@@ -404,10 +468,7 @@ impl Debrief {
                 }
             }
         }
-        self.pixels = Some(
-            self.layout
-                .draw(&mut self.controls, &self.resize, &mut self.fields)?,
-        );
+        self.redraw()?;
         Ok(self.controls.sent.take())
     }
     pub fn editing(&self) -> bool {
@@ -422,6 +483,7 @@ impl Debrief {
             if self.controls.content == Some(LOADING) {
                 self.sleep
                     .run(&mut self.controls, &mut self.fields, &[Object(GUI)])?;
+                self.clear_hover();
                 self.controls.attached = false;
                 self.controls.bottom = false;
                 self.pixels = None;
@@ -530,7 +592,7 @@ impl Entry {
 }
 struct Layout {
     confirm: confirm::Confirm,
-    leave: Rect,
+    leave: ButtonArt,
     scrollbar: crate::script::scroll::Skin,
     entry: Entry,
     loading: LoadingBar,
@@ -540,7 +602,7 @@ struct Layout {
     spacing: usize,
     headline_spacing: usize,
     margins: [usize; 2],
-    button: Rect,
+    button: ButtonArt,
 }
 fn bounds(tokens: &[&str], parent: Rect) -> Result<Rect, String> {
     let [x, y] = pair(field(tokens, "position")?)?;
@@ -552,6 +614,15 @@ fn bounds(tokens: &[&str], parent: Rect) -> Result<Rect, String> {
     Ok([x, y, w, h])
 }
 impl Layout {
+    fn art(&self, button: audio::Button) -> &ButtonArt {
+        use audio::Button::*;
+        match button {
+            Leave => &self.leave,
+            Resume => &self.button,
+            Yes => &self.confirm.yes,
+            No => &self.confirm.no,
+        }
+    }
     fn read(inv: &Inventory, controls: &mut Controls) -> Result<Self, String> {
         let files = &inv.resources;
         let src = String::from_utf8_lossy(&files["gui/debriefgui.gui"]);
@@ -633,6 +704,7 @@ impl Layout {
             [0, 0, w, h],
             w,
             36,
+            0,
         )?;
         let cursor = edit_profile("cursorColor")?;
         let cursor = styles
@@ -787,13 +859,17 @@ impl Layout {
         Ok(pixels)
     }
 }
+struct ButtonArt {
+    rect: Rect,
+    glow: Vec<u8>,
+}
 fn draw_button(
     files: &BTreeMap<String, Vec<u8>>,
     styles: &[&str],
     button: &[&str],
     parent: Rect,
     pixels: &mut [u8],
-) -> Result<Rect, String> {
+) -> Result<ButtonArt, String> {
     let name = field(button, "profile")?;
     let profile = crate::settings::equipment::gui_fields(styles, "GuiControlProfile", name)?;
     let key = format!("textures/{}.png", profile("bitmap")?);
@@ -804,6 +880,7 @@ fn draw_button(
         rect,
         WIDTH,
         54,
+        0,
     )?;
     let [x, y, w, h] = rect;
     let [dx, dy] = pair(profile("textOffset")?)?;
@@ -812,7 +889,18 @@ fn draw_button(
         [x + dx, y + dy, w.saturating_sub(dx), h.saturating_sub(dy)],
         &format!("<just:{}>{}", profile("justify")?, field(button, "text")?),
     )?;
-    Ok(rect)
+    let mut glow = vec![0; 4 * w * h];
+    draw_strip(&files[&key], &mut glow, [0, 0, w, h], w, 54, 18)?;
+    let font = Style::read(files, styles, name)?;
+    font.face.draw(
+        &mut glow,
+        w,
+        [dx, dy, w.saturating_sub(dx), h.saturating_sub(dy)],
+        field(button, "text")?,
+        components(profile("fontColorHL")?)?,
+        1,
+    );
+    Ok(ButtonArt { rect, glow })
 }
 // ImageIO supplies premultiplied pixels. The transparent margins of a
 // button or entry must preserve any frame or adjacent control underneath.
@@ -836,6 +924,7 @@ fn draw_strip(
     [x, y, w, h]: Rect,
     stride: usize,
     atlas_width: usize,
+    column: usize,
 ) -> Result<(), String> {
     let mut atlas = vec![0; atlas_width * 123 * 4];
     if unsafe {
@@ -860,7 +949,7 @@ fn draw_strip(
             } else {
                 (1, col % 18)
             };
-            let offset = 4 * ((41 * piece + row * 40 / h) * atlas_width + u);
+            let offset = 4 * ((41 * piece + row * 40 / h) * atlas_width + column + u);
             let dst = 4 * ((y + row) * stride + x + col);
             over(&mut base[dst..dst + 4], &atlas[offset..offset + 4]);
         }
@@ -993,8 +1082,25 @@ fn hunters_debrief_resize() -> Result<(), String> {
     assert_eq!(changed.controls.scroll, [2, 49, 276, 340]);
     assert_ne!(changed.pixels, report.pixels);
     let snapshot = report.pixels.clone();
+    report.hover([400, 430]);
+    let lit = report.pixels.clone();
+    assert_ne!(lit, snapshot);
+    let (clip, volume) = report.sound().unwrap();
+    assert_eq!(clip, &inv.resources["audio/gui/buttonover.wav"]);
+    assert_eq!(volume, 1.);
+    report.hover([401, 430]);
+    assert_eq!(lit, report.pixels);
+    assert!(report.sound().is_none());
     report.click([400, 430])?;
     assert_ne!(report.pixels, snapshot);
+    assert_eq!(
+        report.sound().unwrap().0,
+        &inv.resources["audio/gui/buttondown.wav"]
+    );
+    report.hover([520, 430]);
+    assert!(report.sound().is_none());
+    report.hover([356, 306]);
+    assert!(report.sound().is_some());
     assert!(!report.chat_attached());
     // A transparent button corner must retain the panel under it.
     let image = &report.layout.confirm.panel;

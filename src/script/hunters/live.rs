@@ -406,6 +406,12 @@ impl Live {
     pub(crate) fn match_closed(&self) -> bool {
         self.debrief.closed_match()
     }
+    pub(crate) fn hover(&mut self, p: [usize; 2]) {
+        self.debrief.hover(p)
+    }
+    pub(crate) fn button_sound(&mut self) -> Option<(&[u8], f32)> {
+        self.debrief.sound()
+    }
     pub(crate) fn pointer(&mut self, point: [usize; 2], drag: bool) -> Result<(), String> {
         self.debrief.pointer(point, drag)
     }

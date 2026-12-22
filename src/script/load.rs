@@ -253,7 +253,7 @@ impl Definitions {
             )
     }
     // Only top-level named audio objects are needed for the local client.
-    fn client_audio(&mut self, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn client_audio(&mut self, bytes: &[u8]) -> Result<(), String> {
         let source = bytes.iter().copied().map(char::from).collect::<String>();
         let tokens = lex(&source)?;
         let mut t = &tokens[..];
@@ -264,8 +264,13 @@ impl Definitions {
             }
             if let [new, class, "(", name, ")"] = &t[..end] {
                 let selected = match class.to_ascii_lowercase().as_str() {
-                    "audiodescription" => name.eq_ignore_ascii_case("AudioLockTones"),
+                    "audiodescription" => {
+                        name.eq_ignore_ascii_case("AudioLockTones")
+                            || name.eq_ignore_ascii_case("AudioGui")
+                    }
                     "audioprofile" => [
+                        "sButtonOver",
+                        "sButtonDown",
                         "sSearchingTone",
                         "sLockedTone",
                         "sMissileLockWarningTone",

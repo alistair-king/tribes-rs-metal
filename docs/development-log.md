@@ -2722,3 +2722,9 @@ The base executable references the frame and field bitmap suffixes around 0x4e93
 NewScrollCtrlProfile supplies the vertical field, thumb and button atlases. DB_ChatScroll is always on. DB_ResultScroll activates when resized rows overflow. Arrow clicks, track paging, thumb dragging, clipping and clamping have portable and installer coverage. The 16 px bar uses the space reserved by the authored chat content. The atlas slices, mouse behaviour and scroll timing are provisional until matched against the original client.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 155 separate installer tests, release build and diff checks passed.
+
+### Debrief button feedback
+
+Load sButtonDown, sButtonOver and AudioGui alongside the lock tones in the client audio survey. The primary and confirmation button profiles select the WAV and volume. Hover switches to the second atlas column with fontColorHL and leaving restores the original region. A dedicated AppKit player keeps these clips separate from chat sounds. Hover motion is coalesced per frame. The final Yes action closes the standalone window immediately, so its click may not be heard.
+
+The full suite passed during audio integration (243 portable and 155 local tests, formatting, strict Clippy, native syntax, release build). The final highlight change also passed the focused installer test and strict Clippy. A Rimehold release simulation rendered the hovered Continue button and checked playback selection before replay. The Dust to Dust release client started successfully. No original desktop or audible comparison yet. The next UI step is to use MainChatHud callbacks. Preserve the preview P toggle and use Shift-P as the temporary chat resize key.

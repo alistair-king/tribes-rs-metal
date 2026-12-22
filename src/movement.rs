@@ -1034,6 +1034,14 @@ impl Simulation {
             .map(|l| l.objectives(self.combat.range.team(None).into()))
             .unwrap_or_default()
     }
+    pub fn debrief_hover(&mut self, p: [usize; 2]) {
+        if let Some(mode) = &mut self.hunters {
+            mode.hover(p);
+        }
+    }
+    pub fn debrief_sound(&mut self) -> Option<(&[u8], f32)> {
+        self.hunters.as_mut()?.button_sound()
+    }
     pub fn debrief_click(&mut self, p: [usize; 2]) -> Result<(), String> {
         self.debrief_pointer(p, false)
     }

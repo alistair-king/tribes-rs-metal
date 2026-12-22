@@ -115,7 +115,10 @@ typedef struct {
     unsigned clockRect[4]; const unsigned char *clockPixels;
     unsigned objectiveRect[4]; const unsigned char *objectivePixels, *scorePixels;
     unsigned continueButton[4];
-    unsigned debriefClick[3]; // one-based canvas coordinates and drag flag
+    const unsigned char *buttonSound;
+    size_t buttonSoundLen;
+    float buttonVolume;
+    unsigned debriefClick[3]; // one-based canvas coordinates, 0 press, 1 drag, 2 hover
     unsigned short debriefKey[16]; // UTF-16 keyboard event, zero padded
     int debriefScroll[3]; // canvas x, y, signed rows toward the top
     Objective objectives[4];
@@ -130,7 +133,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 @interface PlayerOverlay : NSView {
     RoomMixer *room;
     NSImage *images[PlayerImages], *deploymentMarker;
-    AVAudioPlayer *messageSound;
+    AVAudioPlayer *messageSound, *buttonPlayer;
     NSMutableArray<AVAudioPlayer *> *ctfVoices;
     NSBitmapImageRep *objectiveBitmap, *scoreBitmap, *clockBitmap, *clusterBitmap, *aimBitmap, *chatBitmap;
     NSMutableArray<GameVoice *> *ambience, *emitters;
@@ -217,6 +220,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 }
 - (void)silence {
     [messageSound stop];
+    [buttonPlayer stop];
     for (AVAudioPlayer *voice in ctfVoices) [voice stop];
     [ctfVoices removeAllObjects];
     [room setWater:0 stone:0 hall:0];
@@ -423,6 +427,13 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         ctfVoice.volume=0.55f*s.ctfMix[0];
         ctfVoice.pan=s.ctfMix[1];
         if ([ctfVoice play]) [ctfVoices addObject:ctfVoice];
+    }
+    if (s.buttonSound && s.buttonSoundLen) {
+        NSData *clip=[NSData dataWithBytes:s.buttonSound length:s.buttonSoundLen];
+        buttonPlayer=[[AVAudioPlayer alloc] initWithData:clip error:NULL];
+        buttonPlayer.volume=s.buttonVolume;
+        [buttonPlayer play];
+        s.buttonSound=NULL;
     }
     if (s.hudSound && s.hudSoundLen) {
         NSData *clip=[NSData dataWithBytes:s.hudSound length:s.hudSoundLen];

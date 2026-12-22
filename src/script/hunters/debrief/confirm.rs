@@ -53,8 +53,8 @@ impl Native for Host {
 pub(super) struct Confirm {
     open: Program,
     disconnect: String,
-    yes: Rect,
-    no: Rect,
+    pub(super) yes: ButtonArt,
+    pub(super) no: ButtonArt,
     frame: Rect,
     label: Rect,
     spacing: usize,
@@ -165,9 +165,9 @@ impl Confirm {
         Ok(())
     }
     pub(super) fn click(&self, p: [usize; 2]) -> Option<bool> {
-        if contains(self.yes, p) {
+        if contains(self.yes.rect, p) {
             Some(true)
-        } else if contains(self.no, p) {
+        } else if contains(self.no.rect, p) {
             Some(false)
         } else {
             None

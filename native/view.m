@@ -1158,7 +1158,13 @@ typedef struct {
     [self advancePlayer:0 action:0 weaponKey:delta>0 ? 24 : 25];
 }
 - (void)mouseMoved:(NSEvent *)event {
-    if (playing && captured) [self mouseDragged:event];
+    if (playing && player.continueButton[2]) {
+        NSPoint point=[self debriefPoint:event];
+        // Coalesce hover changes until the next frame.
+        clickRequest[0]=1+(unsigned)fmin(639,fmax(0,point.x));
+        clickRequest[1]=1+(unsigned)fmin(479,fmax(0,point.y));
+        clickRequest[2]=2;
+    } else if (playing && captured) [self mouseDragged:event];
 }
 - (void)mouseDown:(NSEvent *)event {
     if (playing && player.continueButton[2]) {
@@ -1166,6 +1172,7 @@ typedef struct {
         if (NSPointInRect(point,NSMakeRect(0,0,640,480))) {
             clickRequest[0]=1+(unsigned)point.x;
             clickRequest[1]=1+(unsigned)point.y;
+            clickRequest[2]=0;
             [self advancePlayer:0 action:0];
         }
         return;
