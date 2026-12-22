@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Uncommitted replay smoothing trial. Review remote motion in Katabatic and Surreal before retaining. Motion-based matching changes Surreal's estimated death count from 135 to 134. Stable ghost identities remain the next step for crowded scenes.
+
 Verified v4 protocol 48 Katabatic and protocol 51 Surreal playback. The older file includes a 32-bit timestamp on every block. Use the snapshot cursor to align the recorded moves to server corrections. Dotted names and space-separated match titles now resolve installed maps automatically. The Katabatic demo has a mortar shot near 1:17. Untested protocols still get an explicit error.
 
 Use `target/release/tribes play FILE [MAP]` or `target/release/tribes inspect-rec FILE`. Space pauses, arrows seek five seconds, N advances to the next reconstructed shot, R restarts and Esc exits. The supplied Surreal demo yields six local weapon types, 414 local mount changes and 135 tracked remote death actions. Verified the sniper at 0:28, Shocklance at 0:44 and a death near 0:48 in Metal. Remote weapon models follow recognised image updates and disappear during non-looping death animations. The decoder handles common packet layouts only. Next recover the snapshot image table and class identities, model-specific action indices, pack and ammo state, and confirmed projectile events. See docs/development-log.md for assumptions.

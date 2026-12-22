@@ -3006,3 +3006,13 @@ Resolve map names from match-title words after checking dotted components. Use t
 Metal probes checked Katabatic at the opening, 0:44, 1:17 (mortar recoil), 15:00 and 29:55. Checked pause, both seek directions, restart and Surreal regression playback. Tests cover timestamp order, truncation, move alignment, eight possible bit phases, weapon maps and filename detection. Original recordings and probes stay outside Git.
 
 Passed formatting, strict all-target Clippy, native syntax, 263 portable tests, 171 separate local installer tests, debug and release builds and whitespace checks.
+
+### Remote player replay smoothing trial (uncommitted by request)
+
+Use each track's previous displacement to score plausible matches at crossings. Smooth position and shortest-arc yaw with symmetric quadratic transitions up to two ticks (64 ms) either side of an update, limited to 35 cm displacement at the key. The correction depends only on replay time, so pausing or seeking cannot drag a player along from an earlier frame. No extrapolation past the final key. Camera and live simulation unchanged.
+
+A local probe sampled rendered actor positions every 16 ms and measured changes between consecutive velocity vectors using nearest neighbours within 2.5 m. The 99th percentile fell from 43.66 to 21.88 m/s on Katabatic and 65.39 to 39.01 on Surreal. The 95th percentile rose from 2.25 to 3.12 on Katabatic and fell from 15.13 to 6.04 on Surreal. Rounding spreads changes across more frames. This proxy can mix nearby players. Surreal now links 197099 segments and 134 death sequences, previously 197120 and 135. Katabatic links 13798 segments. Discarded a stricter cutoff that caused more gaps. Next verify ghost identities to resolve lost or swapped tracks.
+
+Added stop, rewind and crossing coverage. Temporary Metal probes completed playback, pause, seeking and restart on both files.
+
+Passed formatting, strict all-target Clippy, native syntax, 265 portable and 171 local installer tests, debug and release builds and whitespace checks.

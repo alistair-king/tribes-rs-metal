@@ -151,15 +151,55 @@ fn squared(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 // Track only short gaps. IDs have variable width and can be reused after
-// death, so require a one-to-one nearest match instead of assuming identity.
+// death, so require a one-to-one motion match instead of assuming identity.
 const GAP: usize = 8;
 struct Track {
+    previous: Option<usize>,
     last: Sample,
     tick: usize,
     travel: f32,
     flash: Option<usize>,
 }
+// Round a velocity discontinuity symmetrically around its recorded tick.
+// Integrating a linear velocity ramp gives a quadratic correction to the
+// original path. Each corner stays within its two adjacent intervals.
+#[derive(Clone, Copy, Default)]
+struct Corner {
+    radius: f32,
+    bend: [f32; 4],
+}
+
+impl Corner {
+    fn between(a: &Segment, b: &Segment) -> Self {
+        let before = a.velocity();
+        let after = b.velocity();
+        let change: [f32; 4] = std::array::from_fn(|i| after[i] - before[i]);
+        let speed_change = change[..3].iter().map(|v| v * v).sum::<f32>().sqrt();
+        // At the key the offset is delta velocity * radius / 4. Limit
+        // displacement to 35 cm even on abrupt stops or reversals.
+        let radius = a
+            .duration()
+            .min(b.duration())
+            .min(2.)
+            .min(1.4 / speed_change.max(0.001));
+        Self {
+            radius,
+            bend: change.map(|v| v * radius * 0.25),
+        }
+    }
+
+    fn weight(self, dt: f32) -> f32 {
+        if dt >= self.radius {
+            0.
+        } else {
+            (1. - dt / self.radius).powi(2)
+        }
+    }
+}
+
 struct Segment {
+    entry: Corner,
+    exit: Corner,
     start: usize,
     end: usize,
     from: Sample,
@@ -168,6 +208,40 @@ struct Segment {
     distance: f32,
     flash: Option<usize>,
 }
+impl Segment {
+    fn duration(&self) -> f32 {
+        (self.end - self.start) as f32
+    }
+
+    fn delta(&self) -> [f32; 4] {
+        let [x, y, z] = std::array::from_fn(|i| self.to.point[i] - self.from.point[i]);
+        [
+            x,
+            y,
+            z,
+            (self.to.yaw - self.from.yaw + PI).rem_euclid(TAU) - PI,
+        ]
+    }
+
+    fn velocity(&self) -> [f32; 4] {
+        self.delta().map(|d| d / self.duration())
+    }
+
+    fn pose(&self, time: f32) -> ([f32; 3], f32) {
+        let elapsed = time - self.start as f32;
+        let t = elapsed / self.duration();
+        let enter = self.entry.weight(elapsed);
+        let leave = self.exit.weight(self.end as f32 - time);
+        let delta = self.delta();
+        let offset =
+            |i: usize| t * delta[i] + enter * self.entry.bend[i] + leave * self.exit.bend[i];
+        (
+            std::array::from_fn(|i| self.from.point[i] + offset(i)),
+            self.from.yaw + offset(3),
+        )
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Players {
     pub(super) protocol: Protocol,
@@ -250,16 +324,32 @@ impl Players {
                 .filter(|t| t.tick < tick)
                 .filter_map(|t| {
                     let d = squared(t.last.point, sample.point);
-                    let limit = 0.5 + 4. * (tick - t.tick) as f32;
-                    (d < limit * limit).then_some((d, t))
+                    let dt = (tick - t.tick) as f32;
+                    if d >= (0.5 + 4. * dt).powi(2) {
+                        return None;
+                    }
+                    // Predict for association only. Never render an actor
+                    // beyond the last observed position.
+                    let error = if let Some(i) = t.previous {
+                        let velocity = self.segments[i].velocity();
+                        let predicted = std::array::from_fn(|j| t.last.point[j] + velocity[j] * dt);
+                        squared(predicted, sample.point)
+                    } else {
+                        d
+                    };
+                    // Limit the penalty for a sudden stop. Prefer recent
+                    // observations when two paths are otherwise similar.
+                    Some((error.min(d + 4.) * 0.8 + d * 0.2 + 0.1 * dt * dt, t))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((d, t)) = nearest {
-                let distance = d.sqrt();
+            if let Some((_, t)) = nearest {
+                let distance = squared(t.last.point, sample.point).sqrt();
                 if self.segments.len() >= 1_000_000 {
                     return;
                 }
-                self.segments.push(Segment {
+                let mut segment = Segment {
+                    entry: Corner::default(),
+                    exit: Corner::default(),
                     start: t.tick,
                     end: tick,
                     from: t.last,
@@ -267,7 +357,14 @@ impl Players {
                     travel: t.travel,
                     distance,
                     flash: t.flash,
-                });
+                };
+                if let Some(i) = t.previous {
+                    let previous = &mut self.segments[i];
+                    segment.entry = Corner::between(previous, &segment);
+                    previous.exit = segment.entry;
+                }
+                t.previous = Some(self.segments.len());
+                self.segments.push(segment);
                 if sample.trigger && !t.last.trigger {
                     t.flash = Some(tick)
                 }
@@ -287,6 +384,7 @@ impl Players {
                     .any(|t| t.tick == tick && squared(sample.point, t.last.point) < 0.01)
             {
                 self.active.push(Track {
+                    previous: None,
                     last: sample,
                     tick,
                     travel: 0.,
@@ -320,8 +418,7 @@ impl Players {
                 continue;
             }
             let t = (time - s.start as f32) / (s.end - s.start) as f32;
-            let point =
-                std::array::from_fn(|i| s.from.point[i] + t * (s.to.point[i] - s.from.point[i]));
+            let (point, yaw) = s.pose(time);
             // Prefer actors in front of the viewer when the renderer is full.
             let depth = ((point[0] - x) * sin + (point[1] - y) * cos) * pitch.cos()
                 + (point[2] - z) * pitch.sin();
@@ -333,7 +430,6 @@ impl Players {
             distances.copy_within(i..11, i + 1);
             out.copy_within(i..11, i + 1);
             distances[i] = d;
-            let yaw = s.from.yaw + ((s.to.yaw - s.from.yaw + PI).rem_euclid(TAU) - PI) * t;
             let travel = if s.distance < 0.05 {
                 -1.
             } else {
@@ -531,6 +627,50 @@ mod tests {
         assert!(out[0].motion[3].cos() > 0.999);
         assert_eq!(out[0].motion[5], 0.);
         assert_eq!(players.sample(6., [0.; 7], &mut out), 0);
+    }
+
+    #[test]
+    fn smooth_stop_is_bounded_and_seek_independent() {
+        let mut p = Players::default();
+        for (tick, x, yaw) in [(0, 1000, 124), (2, 1400, 1), (5, 1400, 1)] {
+            p.observe(&remote(x, yaw, false), 5, tick, [0.; 3]);
+        }
+        let mut out = [Actor::default(); 12];
+        let mut at = |time| {
+            assert_eq!(p.sample(time, [0.; 7], &mut out), 1);
+            out[0].motion
+        };
+        let key = at(2.);
+        assert!((13.65..14.).contains(&key[0]));
+        assert!(key[3].cos() > 0.99);
+        let left = at(1.99);
+        let right = at(2.01);
+        assert!(((key[0] - left[0]) - (right[0] - key[0])).abs() < 0.001);
+        assert_eq!(at(4.)[0], 14.);
+        assert_eq!(at(0.)[0], 10.);
+        assert_eq!(key, at(2.));
+    }
+
+    #[test]
+    fn crossing_tracks_keep_their_direction_when_packet_order_changes() {
+        let mut p = Players::default();
+        for (tick, positions) in [[10., 16.], [12., 14.], [12., 14.]].into_iter().enumerate() {
+            p.link(
+                tick,
+                positions
+                    .map(|x| Sample {
+                        point: [x, 0., 0.],
+                        yaw: 0.,
+                        trigger: false,
+                        weapon: None,
+                        death: None,
+                    })
+                    .to_vec(),
+            );
+        }
+        assert_eq!(p.segments[2].from.point[0], 14.);
+        assert_eq!(p.segments[3].from.point[0], 12.);
+        assert_eq!(p.segments[3].pose(1.5).0[0], 13.);
     }
 
     #[test]
