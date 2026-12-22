@@ -36,7 +36,8 @@ impl Order {
 pub(crate) struct Client {
     pub index: usize,
     fields: Fields,
-    pub(super) rows: BTreeMap<usize, String>,
+    pub(crate) labels: BTreeMap<usize, (String, String)>,
+    pub(crate) rows: BTreeMap<usize, String>,
 }
 #[derive(Debug)]
 pub(crate) struct Purchases {
@@ -74,6 +75,7 @@ struct Host<'a> {
     items: BTreeMap<String, u32>,
     cleared: bool,
     weapon_events: Vec<WeaponEvent>,
+    labels: BTreeMap<usize, (String, String)>,
     rows: BTreeMap<usize, String>,
 }
 impl Purchases {
@@ -254,6 +256,19 @@ impl Purchases {
         let Some(order) = self.orders.get(index).filter(|o| !o.0.is_empty()) else {
             return Ok(None);
         };
+        self.validate_line(index, &order.0, previous, team)
+            .map(Some)
+    }
+    pub(crate) fn line(&self, index: usize) -> &str {
+        &self.orders[index].0
+    }
+    pub(crate) fn validate_line(
+        &self,
+        index: usize,
+        line: &str,
+        previous: Option<&Client>,
+        team: u8,
+    ) -> Result<Arc<Client>, String> {
         let mut client = previous.cloned().unwrap_or_default();
         let mut host = Host {
             shop: self,
@@ -263,6 +278,7 @@ impl Purchases {
             damage: 0.,
             cleared: false,
             weapon_events: Vec::new(),
+            labels: client.labels,
             rows: client.rows,
         };
         let fields = &mut client.fields;
@@ -278,12 +294,13 @@ impl Purchases {
             .run(
                 &mut host,
                 fields,
-                &[Val::Object(CLIENT), Val::Text(order.0.clone())],
+                &[Val::Object(CLIENT), Val::Text(line.into())],
             )
             .map_err(|e| format!("validate favourite {index}: {e}"))?;
         client.index = index;
+        client.labels = host.labels;
         client.rows = host.rows;
-        Ok(Some(Arc::new(client)))
+        Ok(Arc::new(client))
     }
     pub(super) fn preview(
         &self,
@@ -344,6 +361,7 @@ impl Purchases {
             items: Default::default(),
             cleared: false,
             weapon_events: Vec::new(),
+            labels: Default::default(),
             rows: Default::default(),
             damage: (self.health[profile] - health).max(0.),
         };
@@ -558,17 +576,20 @@ impl Native for Host<'_> {
             (
                 None,
                 "messageclient",
-                [Val::Object(CLIENT), Val::Text(cmd), _, _, row, _, list, _, _, tail @ ..],
+                [Val::Object(CLIENT), Val::Text(cmd), _, _, row, label, list, kind, _, tail @ ..],
             ) if cmd.eq_ignore_ascii_case("SetLineHud") => {
                 let mut choices = list.text()?;
                 if let Some(rest) = tail.first() {
                     choices.push_str(&rest.text()?);
                 }
+                self.labels
+                    .insert(row.number()? as usize, (label.text()?, kind.text()?));
                 self.rows.insert(row.number()? as usize, choices);
             }
             (None, "messageclient", [Val::Object(CLIENT), Val::Text(cmd), _, _, row])
                 if cmd.eq_ignore_ascii_case("RemoveLineHud") =>
             {
+                self.labels.remove(&(row.number()? as usize));
                 self.rows.remove(&(row.number()? as usize));
             }
             (Some(CLIENT), "setweaponshudclearall", []) => {
@@ -582,8 +603,7 @@ impl Native for Host<'_> {
     }
 }
 
-// The original GUI object is absent in the temporary menu. loadFavorite
-// still submits its selection through commandToServer.
+// Headless and paired selection use loadFavorite without an open GUI.
 #[derive(Default)]
 struct Menu {
     labels: Vec<String>,

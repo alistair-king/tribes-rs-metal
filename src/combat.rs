@@ -886,10 +886,21 @@ impl Combat {
             } else {
                 Default::default()
             };
-            let (pack, ammo, weapons, health, weapon_events) = if let Some(result) = receipt {
-                if result.profile != kit.profile {
-                    return Err("Unexpected armour for inventory order".into());
+            // Editing a favourite can change its armour without changing its tab.
+            let kit = if let Some(result) = &receipt {
+                if result.profile == kit.profile {
+                    kit
+                } else {
+                    self.settings
+                        .loadouts
+                        .iter()
+                        .find(|k| k.profile == result.profile)
+                        .ok_or("unknown purchased armour")?
                 }
+            } else {
+                kit
+            };
+            let (pack, ammo, weapons, health, weapon_events) = if let Some(result) = receipt {
                 (
                     result.pack,
                     result.ammo,

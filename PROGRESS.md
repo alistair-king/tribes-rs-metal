@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Return or keypad Enter opens the original InventoryScreen layout. The installer scripts construct the controls, validate dropdown edits, save names and orders, and drive station purchases. Done queues the edit. Local saves live under ~/Library/Application Support/Tribes/favourites.tsv. Paired CTF supports stock tab selection only. See docs/hud-parity.md for input and remaining comparisons.
+
 Hunters dropped flags now show their scripted target skins. The installer test hunters_flag_skins covers values 1, 2, 4 and 8 and changes the script in memory to verify the binding. The mounted model retains the base cloth. Compare in-world lighting with an original client when available.
 
 The top-right clock now draws only digits over the sensor with explicit AppKit source-over blending. Both sensor arcs survived 1× and 2× checks. Hunters pack input tests verify shield, jammer and cloak icon changes plus the jammer’s compass feedback. Next compare the pulse and clock against matched original frames. Other work stays paused.

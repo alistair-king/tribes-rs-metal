@@ -1,6 +1,6 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod cadence;
-mod debrief;
+pub(super) mod debrief;
 mod entrance;
 mod flags;
 mod flight;

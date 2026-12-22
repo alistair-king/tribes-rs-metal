@@ -63,3 +63,13 @@ The draw through 0x50b17e uses two passes. The first offsets each line by one pi
 The paired views share score and flag messages. At layout creation each side runs MsgCheckTeamLines with its own team through checkTeamLines and swapTeamLines. Child position writes and setProfile calls control which team appears first. The native overlay now also respects the objectiveHud visibility set by clientCmdTogglePlayHuds.
 
 The objective_skin installer test checks the alpha, end caps, line colours, intersections and team-dependent label positions and profiles. The Hunters round test toggles the menu. Reviewed release panel renders from Dust to Dust and both sides of Dangerous Crossing. Compare the final composited colour, one-pixel line endpoints and text baselines to matched original frames at standard and widescreen sizes.
+
+## Inventory selection
+
+Open InventoryScreen with keypad Enter or Return. Click a favourite, use the list under the ten tabs to switch pages, then use the equipment menus. Up and Down also move between favourites or through an open list. The wheel navigates an open list. Escape closes the list first. Click the name to edit it and use SAVE or Return in the name field to persist the favourite. DONE, Return outside the editor and Escape outside a popup queue the current selection for a station. Selecting another tab reloads that favourite. The temporary practice and motion orders and repair override are outside the original selector.
+
+The client reads gui/huddlgs.gui and gui/guiprofiles.cs with the original shell atlases and fonts. The interpreter executes InventoryScreen::loadHud, setupHud, addLine, onTabSelect, onDone, onWake and onSleep. The popup, list and save callbacks use the inventory and HUD scripts. The native host delivers validated SetLineHud data to the original row creation and hudSetValue callbacks. The station consumes the validated client order, including changes that keep the same favourite number. The client stores the exported favourite fields as data in ~/Library/Application Support/Tribes/favourites.tsv. This is separate from the original ClientPrefs.cs.
+
+The paired CTF test protocol transmits only a stock index. Those clients use the same screen with read-only equipment and no SAVE control. They ignore local overrides so both peers agree. The menu exposes the choices returned by the server script. Support in combat for individual items still depends on their existing native bindings.
+
+Compare title treatment, frame edges, active tab art, type baselines and popup scrolling against matched Windows captures. The text field currently supports appending and deleting ASCII characters. Check pointer recapture in a focused game after DONE, death and debrief.

@@ -115,15 +115,12 @@ fn hunters_shell_background() -> Result<(), String> {
 // ShellPaneCtrl::onRender, base executable 0x4e98a1..0x4e9b27.
 // The untitled pane reserves the sides and bottom for the frame, then
 // mirrors the upper gradient vertically and the left end horizontally.
-pub(super) fn pane(
+pub(in crate::script) fn pane(
     files: &BTreeMap<String, Vec<u8>>,
     styles: &[&str],
     ctrl: &[&str],
     pixels: &mut [u8],
 ) -> Result<(), String> {
-    if !matches!(field(ctrl, "noTitleBar")?, "1" | "true") {
-        return Err("expected untitled debrief pane".into());
-    }
     let [x, y, w, h] = bounds(ctrl, [0; 4])?;
     let profile = crate::settings::equipment::gui_fields(
         styles,

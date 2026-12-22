@@ -300,8 +300,12 @@ impl Definitions {
                     "audiodescription" => {
                         name.eq_ignore_ascii_case("AudioLockTones")
                             || name.eq_ignore_ascii_case("AudioGui")
+                            || name.eq_ignore_ascii_case("AudioGuiLoop")
                     }
                     "audioprofile" => [
+                        "HudInventoryActivateSound",
+                        "HudInventoryDeactivateSound",
+                        "HudInventoryHumSound",
                         "sButtonOver",
                         "sButtonDown",
                         "sSearchingTone",

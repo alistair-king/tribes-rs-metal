@@ -1957,6 +1957,14 @@ impl Simulation {
     pub fn queue_loadout(&mut self, index: usize) -> bool {
         self.order_loadout(index, index == 0)
     }
+    pub fn inventory_team(&self) -> u8 {
+        self.combat.range.team(None)
+    }
+    pub fn queue_inventory(&mut self, menu: &crate::script::inventory::Screen) {
+        self.combat.queued_loadout = menu.index();
+        self.combat.queued_repair = false;
+        self.combat.queued_client = Some(menu.client());
+    }
     pub fn order_loadout(&mut self, index: usize, repair: bool) -> bool {
         Self::select_order(&mut self.combat, self.direct_ctf, index, repair)
     }
@@ -2008,7 +2016,13 @@ impl Simulation {
     }
     pub fn armour_order(&self) -> usize {
         let c = &self.combat;
-        if c.field_order || self.tr2.is_some() {
+        if c.field_order
+            || self.tr2.is_some()
+            || c.settings
+                .loadouts
+                .get(c.active_loadout)
+                .is_some_and(|kit| kit.profile != c.player_profile)
+        {
             c.settings
                 .loadouts
                 .iter()
@@ -3392,6 +3406,22 @@ mod tests {
         let mesh = inv.interiors(&t.instances).unwrap();
         let mut sim = Simulation::new(&t, &mesh, settings);
         sim.start_hunters(mode).unwrap();
+        // Change armour and the first weapon on the same tab. An index alone
+        // would still issue the original Scout Sniper kit at the station.
+        use crate::script::inventory::{Input as Event, Screen};
+        let mut menu = Screen::new(&inv, sim.settings(), false).unwrap();
+        menu.input(Event::Open(1, sim.inventory_team())).unwrap();
+        for p in [[430, 85], [430, 128], [430, 115], [430, 140]] {
+            assert!(!menu.input(Event::Click(p)).unwrap());
+        }
+        assert!(menu.input(Event::Click([320, 418])).unwrap());
+        sim.queue_inventory(&menu);
+        let supply = sim.combat.prepare_supply(false).unwrap().unwrap();
+        sim.combat.commit_supply(supply);
+        assert_eq!(sim.combat.player_profile, 2);
+        assert_eq!(sim.ctf_weapon_key(1).unwrap(), Some(Weapon::Blaster));
+        assert_eq!(sim.combat.active_loadout, 1);
+        assert_eq!(sim.settings().loadouts[sim.armour_order()].profile, 2);
         // Exchange the spawn kit for a heavy favourite, then shrink the list.
         for profile in [2, 0] {
             let index = sim

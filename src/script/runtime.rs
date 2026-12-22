@@ -1046,6 +1046,7 @@ impl Frame<'_, '_> {
                                     .collect(),
                             ))
                         }
+                        ("strupr", [s]) => Ok(Val::Text(s.text()?.to_ascii_uppercase())),
                         ("trim", [s]) => Ok(Val::Text(s.text()?.trim_ascii().into())),
                         ("mceil", [n]) => Ok(Val::Num(n.number()?.ceil())),
                         ("mabs", [n]) => Ok(Val::Num(n.number()?.abs())),

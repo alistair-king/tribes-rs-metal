@@ -69,7 +69,10 @@ typedef struct {
 
 typedef struct {
     const LoadoutInfo *loadouts;
-    size_t loadoutCount, menuRange[2];
+    size_t loadoutCount;
+    void *inventory;
+    InventoryEvent inventoryEvent;
+    const Asset *menuSounds;
     const float *vertices;
     size_t count, structures;
     const unsigned char *pixels;
@@ -280,11 +283,14 @@ typedef struct {
     directCTF=mesh->startCTF!=0;
     overlay.practiceHints=!directCTF;
     pairedCTF=mesh->startCTF>=2;
-    menu.directCTF=directCTF;
     menu.items=mesh->loadouts;
-    if (mesh->menuRange[0]>mesh->menuRange[1] || mesh->menuRange[1]>mesh->loadoutCount) return NO;
-    menu.firstOrder=mesh->menuRange[0];
-    menu.count=mesh->menuRange[1]-mesh->menuRange[0];
+    menu.screen=mesh->inventory;
+    menu.input=mesh->inventoryEvent;
+    [menu loadSounds:mesh->menuSounds];
+    menu.bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:640 pixelsHigh:480
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+        bytesPerRow:2560 bitsPerPixel:32];
+    if (!menu.bitmap) return NO;
     menu.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
     menu.hidden=YES;
     [self addSubview:menu];
@@ -662,7 +668,7 @@ typedef struct {
     }
 }
 - (void)windowDidBecomeKey:(NSNotification *)note {
-    if (playing && !player.continueButton[2]) [self captureMouse:YES];
+    if (playing && menu.hidden && !player.continueButton[2]) [self captureMouse:YES];
 }
 - (void)windowWillClose:(NSNotification *)note {
     [overlay silence];
@@ -765,7 +771,7 @@ typedef struct {
         [self.window performClose:nil];
         return;
     }
-    if (result==2) menu.hidden=YES; // CloseHud for inventoryScreen
+    if (result==2 && !menu.hidden) { [self inventoryEvent:InventoryDismiss x:0 y:0]; [self captureMouse:YES]; } // CloseHud for inventoryScreen
     if (!result) {
         if (buttons & (3u<<7)) {
             playerLabel.stringValue = player.placed>=12 ? @"  Target limit reached    X clear  " :
@@ -798,7 +804,7 @@ typedef struct {
     if (playing && !!player.continueButton[2] != !!state.continueButton[2]) {
         [keys removeAllObjects];
         firing=queuedFire=mouseJet=queuedJump=NO;
-        menu.hidden=YES;
+        if (!menu.hidden) [self inventoryEvent:InventoryDismiss x:0 y:0];
         resultScroll=0;
         [self captureMouse:!state.continueButton[2]];
     }
@@ -943,6 +949,18 @@ typedef struct {
     }
     power.x ^= bank;
 }
+- (void)inventoryEvent:(unsigned)kind x:(int)x y:(int)y {
+    unsigned audio=0;
+    int result=menu.input(menu.screen,simulation,kind,x,y,menu.bitmap.bitmapData,&audio);
+    [menu feedback:audio];
+    if (kind==InventoryDismiss) {menu.hidden=YES;return;}
+    if (result==-2) return;
+    if (!result) { menu.needsDisplay=YES; return; }
+    menu.hidden=YES;
+    [self captureMouse:YES];
+    unsigned action=pairedCTF && result>0 ? ((unsigned)result+1)<<24 : 0;
+    [self advancePlayer:0 action:action];
+}
 - (void)keyDown:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (playing && player.continueButton[2]) {
@@ -984,34 +1002,26 @@ typedef struct {
         if (!event.isARepeat) thirdPerson=!thirdPerson;
         return;
     }
-    if (playing && menu.hidden && (event.keyCode==36 || event.keyCode==76) && menu.count) {
-        if (event.isARepeat) return;
-        menu.cursor=MAX(menu.firstOrder,MIN(menu.queued,menu.firstOrder+menu.count-1));
-        menu.repair=player.queuedRepair;
-        menu.hidden=NO;
-        menu.needsDisplay=YES;
+    if (playing && menu.hidden && (event.keyCode==36 || event.keyCode==76)) {
+        if (event.isARepeat || player.scorePixels) return;
         [keys removeAllObjects];
         firing=queuedFire=mouseJet=queuedJump=NO;
+        menu.hidden=NO;
+        [self captureMouse:NO];
+        [self inventoryEvent:InventoryOpen x:(int)menu.queued y:0];
         return;
     }
     if (!menu.hidden) {
-        if (event.isARepeat && (event.keyCode==36 || event.keyCode==76)) return;
-        NSInteger before=menu.cursor;
+        if (event.isARepeat && (event.keyCode==36 || event.keyCode==76 || event.keyCode==53)) return;
         switch (event.keyCode) {
-            case 23: case 87:
-                if (!event.isARepeat && menu.cursor && menu.items[menu.cursor].allowsRepair) menu.repair=!menu.repair;
+            case 53: [self inventoryEvent:InventoryEscape x:0 y:0]; break;
+            case 36: case 76: [self inventoryEvent:InventoryAccept x:0 y:0]; break;
+            case 126: case 125: [self inventoryEvent:InventoryMove x:event.keyCode==126?-1:1 y:0]; break;
+            default:
+                if (event.characters.length==1 && !(event.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl)))
+                    [self inventoryEvent:InventoryKey x:[event.characters characterAtIndex:0] y:0];
                 break;
-            case 53: menu.hidden=YES; break;
-            case 36: case 76:
-                menu.hidden=YES;
-                [self advancePlayer:0 action:(((unsigned)menu.cursor+1)<<24) | (menu.repair ? 8192u : 0)];
-                break;
-            case 126: menu.cursor=menu.firstOrder+(menu.cursor-menu.firstOrder+menu.count-1)%menu.count; break;
-            case 125: menu.cursor=menu.firstOrder+(menu.cursor-menu.firstOrder+1)%menu.count; break;
-            default: return;
         }
-        if (before!=menu.cursor) menu.repair=!menu.cursor || (menu.cursor==menu.queued && player.queuedRepair);
-        menu.needsDisplay=YES;
         return;
     }
     if (event.keyCode == 53 && !event.isARepeat) [self.window performClose:nil];
@@ -1158,6 +1168,11 @@ typedef struct {
                        240+(self.isFlipped ? 1 : -1)*(p.y-NSMidY(self.bounds))/scale);
 }
 - (void)scrollWheel:(NSEvent *)event {
+    if (!menu.hidden) {
+        if (event.scrollingDeltaY && event.momentumPhase==NSEventPhaseNone)
+            [self inventoryEvent:InventoryScroll x:event.scrollingDeltaY>0?-1:1 y:0];
+        return;
+    }
     if (playing && player.continueButton[2]) {
         NSPoint p=[self debriefPoint:event];
         CGFloat delta=event.scrollingDeltaY;
@@ -1187,6 +1202,11 @@ typedef struct {
     [self advancePlayer:0 action:0 weaponKey:delta>0 ? 24 : 25];
 }
 - (void)mouseMoved:(NSEvent *)event {
+    if (!menu.hidden) {
+        NSPoint p=[self debriefPoint:event];
+        [self inventoryEvent:InventoryHover x:(int)floor(p.x) y:(int)floor(p.y)];
+        return;
+    }
     if (playing && player.continueButton[2]) {
         NSPoint point=[self debriefPoint:event];
         // Coalesce hover changes until the next frame.
@@ -1196,6 +1216,11 @@ typedef struct {
     } else if (playing && captured) [self mouseDragged:event];
 }
 - (void)mouseDown:(NSEvent *)event {
+    if (!menu.hidden) {
+        NSPoint p=[self debriefPoint:event];
+        [self inventoryEvent:InventoryClick x:(int)floor(p.x) y:(int)floor(p.y)];
+        return;
+    }
     if (playing && player.continueButton[2]) {
         NSPoint point=[self debriefPoint:event];
         if (NSPointInRect(point,NSMakeRect(0,0,640,480))) {

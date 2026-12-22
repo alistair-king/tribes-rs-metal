@@ -6,6 +6,70 @@ use tribes::{
 };
 
 mod duel;
+use std::ffi::c_void;
+use tribes::script::inventory::{Input as MenuInput, Screen};
+
+// Synchronous AppKit events on the same thread as move_player. Copy into
+// AppKit's bitmap before returning so redraws cannot retain borrowed pixels.
+unsafe extern "C" fn inventory_event(
+    menu: *mut c_void,
+    desktop: *mut c_void,
+    kind: u32,
+    x: i32,
+    y: i32,
+    pixels: *mut u8,
+    audio: *mut u32,
+) -> i32 {
+    let menu = unsafe { &mut *menu.cast::<Screen>() };
+    let desktop = unsafe { &mut *desktop.cast::<Desktop>() };
+    let point = [x as usize, y as usize];
+    let event = match kind {
+        0 => MenuInput::Open(
+            x as usize,
+            match desktop {
+                Desktop::Single(s) => s.inventory_team(),
+                Desktop::Pair(_) => 1,
+            },
+        ),
+        1 => MenuInput::Hover(point),
+        2 => MenuInput::Click(point),
+        3 => MenuInput::Move(x as isize),
+        4 => MenuInput::Scroll(x as isize),
+        5 => MenuInput::Key(char::from_u32(x as u32).unwrap_or_default()),
+        6 => MenuInput::Accept,
+        7 => MenuInput::Escape,
+        8 => MenuInput::Dismiss,
+        _ => return -1,
+    };
+    let before = menu.revision();
+    let result = menu.input(event);
+    unsafe {
+        *audio = menu.take_audio();
+    }
+    match result {
+        Ok(true) => {
+            if kind != 8 {
+                if let Desktop::Single(sim) = desktop {
+                    sim.queue_inventory(menu);
+                }
+            }
+            return menu.index() as i32;
+        }
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!("Inventory: {e}");
+            return -1;
+        }
+    }
+    if kind == 0 || before != menu.revision() {
+        unsafe {
+            std::ptr::copy_nonoverlapping(menu.pixels().as_ptr(), pixels, menu.pixels().len());
+        }
+        return 0;
+    }
+    -2
+}
+
 enum Desktop {
     Single(Box<Simulation>),
     Pair(Box<duel::Pair>),
@@ -723,19 +787,17 @@ struct ShellBuffers {
 struct LoadoutInfo {
     name: *const std::ffi::c_char,
     armour: *const std::ffi::c_char,
-    omitted: *const std::ffi::c_char,
-    ammo: [u32; 11],
-    base_ammo: [u32; 11],
-    allows_repair: u32,
     pack_kind: u32,
-    pack_name: *const std::ffi::c_char,
     pack: [u32; 2],
 }
 #[repr(C)]
 struct Buildings {
     loadouts: *const LoadoutInfo,
     loadout_count: usize,
-    menu_range: [usize; 2],
+    inventory: *mut c_void,
+    inventory_event:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, u32, i32, i32, *mut u8, *mut u32) -> i32,
+    menu_sounds: *const Asset,
     vertices: *const f32,
     count: usize,
     structures: usize,
@@ -1114,19 +1176,11 @@ fn main() -> io::Result<()> {
         }
         let packs = inv.append_packs(&mut armour, &mut arsenal, &settings)?;
         // The backing strings live through the synchronous AppKit event loop.
-        let preview_ammo = |kit: &tribes::settings::Loadout, mut counts: [u32; 11]| {
-            for weapon in Weapon::ALL {
-                if kit.carries(weapon) && counts[weapon as usize] == 0 {
-                    counts[weapon as usize] = u32::MAX;
-                }
-            }
-            counts
-        };
         let labels: Vec<_> = settings
             .loadouts()
             .iter()
             .map(|kit| {
-                [&kit.name, &kit.class, &kit.omitted, &kit.pack_name]
+                [&kit.name, &kit.class]
                     .map(|s| CString::new(s.as_str()).expect("validated loadout label"))
             })
             .collect();
@@ -1137,13 +1191,8 @@ fn main() -> io::Result<()> {
             .zip(packs.kits.iter().copied())
             .map(|((kit, text), pack)| LoadoutInfo {
                 pack,
-                pack_name: text[3].as_ptr(),
                 name: text[0].as_ptr(),
                 armour: text[1].as_ptr(),
-                omitted: text[2].as_ptr(),
-                ammo: preview_ammo(kit, kit.ammo),
-                base_ammo: preview_ammo(kit, kit.base_ammo),
-                allows_repair: kit.allows_repair.into(),
                 pack_kind: kit.pack.map_or(0, |p| p as u32 + 1),
             })
             .collect();
@@ -1151,11 +1200,35 @@ fn main() -> io::Result<()> {
             .counter_font()
             .ok_or_else(|| io::Error::other("missing HUD font"))?;
         let atlas = atlas.to_vec();
-        let orders = if ctf.is_some() {
-            settings.favourite_indices()
-        } else {
-            0..loadouts.len()
-        };
+        let menu_clips = tribes::script::inventory::sounds(&inv).map_err(io::Error::other)?;
+        let menu_bytes = menu_clips
+            .iter()
+            .map(|clip| tribes::audio::playable(clip.bytes))
+            .collect::<io::Result<Vec<_>>>()?;
+        let menu_sounds: Vec<_> = menu_clips
+            .into_iter()
+            .zip(&menu_bytes)
+            .map(|(clip, bytes)| Asset {
+                bytes: bytes.as_ptr(),
+                len: bytes.len(),
+                volume: clip.volume,
+                looping: clip.looping.into(),
+                event: 0,
+                weapon: 0,
+            })
+            .collect();
+        let mut inventory = Screen::new(
+            &inv,
+            &settings,
+            ctf.as_ref().is_some_and(|o| o.endpoint.is_some()),
+        )
+        .map_err(io::Error::other)?;
+        if let Some(home) = env::var_os("HOME") {
+            let path = Path::new(&home).join("Library/Application Support/Tribes/favourites.tsv");
+            if let Err(e) = inventory.preferences(path) {
+                eprintln!("Inventory preferences: {e}");
+            }
+        }
         let mut simulation = Simulation::new(&t, &mesh, settings);
         inv.append_shapes(&mut mesh, plants)?;
         simulation.append_vehicle_scene(&inv, &mut mesh, &t)?;
@@ -1241,7 +1314,9 @@ fn main() -> io::Result<()> {
         let buildings = Buildings {
             loadouts: loadouts.as_ptr(),
             loadout_count: loadouts.len(),
-            menu_range: [orders.start, orders.end],
+            inventory: std::ptr::from_mut(&mut inventory).cast(),
+            inventory_event,
+            menu_sounds: menu_sounds.as_ptr(),
             armour: armour.each_ref().map(|a| ArmourBuffers {
                 vertices: a.vertices.as_ptr().cast(),
                 count: a.vertices.len(),

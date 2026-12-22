@@ -189,7 +189,11 @@ impl Inventory {
                     || name == "gui/debriefgui.gui"
                     || matches!(
                         name.as_str(),
-                        "audio/gui/buttondown.wav" | "audio/gui/buttonover.wav"
+                        "audio/gui/buttondown.wav"
+                            | "audio/gui/buttonover.wav"
+                            | "audio/gui/inventory_on.wav"
+                            | "audio/gui/inventory_off.wav"
+                            | "audio/gui/inventory_hum.wav"
                     )
                     || (name.starts_with("textures/gui/bg_") && ext == "png")
                     || name == "gui/messageboxdlg.gui"
@@ -202,6 +206,16 @@ impl Inventory {
                             | "textures/gui/shll_fieldgrade.png"
                             | "textures/gui/shll_fieldfill.png"
                     )
+                    || matches!(
+                        name.as_str(),
+                        "textures/gui/shll_tabbutton.png"
+                            | "textures/gui/shll_tabframegrad.png"
+                            | "textures/gui/shll_tabframegradedge.png"
+                            | "textures/gui/shll_titletab.png"
+                            | "textures/gui/shll_pulldown.png"
+                            | "textures/gui/shll_pulldownbar_rol.png"
+                    )
+                    || (name.starts_with("textures/gui/shll_pulldown_") && ext == "png")
                     || name == "textures/gui/shll_button.png"
                     || name == "textures/gui/shll_entryfield.png"
                     || (name.starts_with("textures/gui/shll_scroll_vert") && ext == "png")

@@ -1,7 +1,7 @@
 //! Run the supplied debrief message handlers before replacing the offline mission.
 mod audio;
 mod confirm;
-mod shell;
+pub(in crate::script) mod shell;
 use super::*;
 use crate::script::{
     ctf::{
@@ -604,12 +604,12 @@ struct Layout {
     margins: [usize; 2],
     button: ButtonArt,
 }
-fn bounds(tokens: &[&str], parent: Rect) -> Result<Rect, String> {
+pub(in crate::script) fn bounds(tokens: &[&str], parent: Rect) -> Result<Rect, String> {
     let [x, y] = pair(field(tokens, "position")?)?;
     let [w, h] = pair(field(tokens, "extent")?)?;
     let (x, y) = (parent[0] + x, parent[1] + y);
     if x + w > WIDTH || y + h > HEIGHT || w == 0 || h == 0 {
-        return Err("invalid debrief bounds".into());
+        return Err("invalid shell bounds".into());
     }
     Ok([x, y, w, h])
 }
@@ -911,7 +911,7 @@ fn premultiply(mut color: [u8; 4]) -> [u8; 4] {
     }
     color
 }
-fn over(dst: &mut [u8], src: &[u8]) {
+pub(in crate::script) fn over(dst: &mut [u8], src: &[u8]) {
     let fade = 255 - u16::from(src[3]);
     for (out, &value) in dst.iter_mut().zip(src) {
         *out = value.saturating_add(((u16::from(*out) * fade + 127) / 255) as u8);
