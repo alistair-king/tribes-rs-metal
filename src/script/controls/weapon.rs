@@ -10,6 +10,32 @@ pub(in crate::script) const SLOTS: [&str; 6] = [
     "useSixthWeaponSlot",
 ];
 
+pub(in crate::script) fn sync_slots(f: &mut Fields, body: u32, c: &crate::combat::Combat) {
+    // Station exchanges, pickups, throws and firing can change the slots
+    // and ammunition between two key presses.
+    f.put(body, "weaponSlotCount", Num(c.weapons.len() as f32));
+    for (slot, w) in c.weapons.iter().enumerate() {
+        f.put(
+            body,
+            &format!("weaponSlot[{slot}]"),
+            Text(w.item().to_ascii_lowercase()),
+        );
+    }
+    f.put(body, &format!("weaponSlot[{}]", c.weapons.len()), Empty);
+    for w in Weapon::ALL {
+        f.put(
+            body,
+            &format!("inv[{}]", w.item()),
+            Num(c.carries(w) as u8 as f32),
+        );
+    }
+    f.put(
+        body,
+        "inv[EnergyPack]",
+        Num((c.worn_pack == Some(crate::settings::Pack::Energy)) as u8 as f32),
+    );
+}
+
 pub(in crate::script) struct WeaponKeys {
     keys: Vec<Program>,
     laser: Program,

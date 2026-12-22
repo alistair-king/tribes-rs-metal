@@ -45,23 +45,8 @@ impl Live {
         };
         let f = &mut self.fields;
         let h = &mut self.host;
-        // Station exchanges, pickups, throws and firing can change the slots
-        // and ammunition between two key presses.
-        f.put(body, "weaponSlotCount", Num(c.weapons.len() as f32));
-        for (slot, w) in c.weapons.iter().enumerate() {
-            f.put(
-                body,
-                &format!("weaponSlot[{slot}]"),
-                Text(w.item().to_ascii_lowercase()),
-            );
-        }
-        f.put(body, &format!("weaponSlot[{}]", c.weapons.len()), Empty);
+        crate::script::controls::weapon::sync_slots(f, body, c);
         for w in Weapon::ALL {
-            f.put(
-                body,
-                &format!("inv[{}]", w.item()),
-                Num(c.carries(w) as u8 as f32),
-            );
             if let Text(resource) = h.items.field(w.image(), "ammo") {
                 f.put(
                     body,
@@ -70,11 +55,6 @@ impl Live {
                 );
             }
         }
-        f.put(
-            body,
-            "inv[EnergyPack]",
-            Num((c.worn_pack == Some(crate::settings::Pack::Energy)) as u8 as f32),
-        );
         let current = if c.unarmed {
             Empty
         } else {

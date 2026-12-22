@@ -3315,6 +3315,57 @@ mod tests {
     }
     #[test]
     #[ignore = "local installer"]
+    fn hunters_station_weapon_keys() {
+        use crate::combat::Weapon;
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let (t, _, mode) = inv.hunters("dusttodust").unwrap();
+        let mesh = inv.interiors(&t.instances).unwrap();
+        let mut sim = Simulation::new(&t, &mesh, settings);
+        sim.start_hunters(mode).unwrap();
+        // Exchange the spawn kit for a heavy favourite, then shrink the list.
+        for profile in [2, 0] {
+            let index = sim
+                .settings()
+                .favourite_indices()
+                .find(|&i| sim.settings().loadouts[i].profile == profile)
+                .unwrap();
+            assert!(sim.order_loadout(index, false));
+            sim.combat.resupply();
+            assert_eq!(sim.combat.player_profile, profile);
+            let guns: Vec<_> = sim
+                .combat
+                .weapons
+                .iter()
+                .copied()
+                .filter(|w| *w != Weapon::Targeter)
+                .collect();
+            for key in 1..=6 {
+                assert_eq!(
+                    sim.ctf_weapon_key(key).unwrap(),
+                    guns.get(key as usize - 1).copied(),
+                    "slot {key}"
+                );
+            }
+            let select = sim.ctf_weapon_key(2).unwrap();
+            sim.advance(
+                0.,
+                Input {
+                    select,
+                    ..Default::default()
+                },
+            );
+            for _ in 0..30 {
+                sim.advance(0.032, Input::default());
+            }
+            assert_eq!(sim.combat.status.weapon, guns[1]);
+            assert_eq!(sim.ctf_weapon_key(24).unwrap(), Some(guns[0]));
+            assert_eq!(sim.ctf_weapon_key(25).unwrap(), Some(guns[2]));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires local installer"]
     fn hunters_station_routes() {
         let (inv, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();

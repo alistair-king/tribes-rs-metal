@@ -977,6 +977,7 @@ impl Live {
             _ => return Err(format!("unknown weapon control {command}")),
         };
         let g = &mut self.game;
+        crate::script::controls::weapon::sync_slots(&mut g.fields, PLAYER, c);
         for w in Weapon::ALL {
             if let Some(item) = &self.ammo[w as usize] {
                 g.fields.put(

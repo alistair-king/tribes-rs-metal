@@ -2860,3 +2860,11 @@ Verification for the Hunters changes passed formatting, strict Clippy, native sy
 Applied the stock status bar spans, warning thresholds, tint and pulse arithmetic documented in docs/hud-parity.md. Standalone CTF now submits both chat channels through the existing scripts. Numbered inline colour changes survive wrapping in ChatDlg and DebriefGui. Direct matches hide the preview's development labels and custom hints. The benchmark counter remains available on F.
 
 Final checks passed cargo fmt --check, cargo clippy --all-targets -- -D warnings, Objective-C syntax, 249 portable and 163 separate installer tests, cargo build --release and git diff --check. Two local release CTF clients completed the Dangerous Crossing handshake and both reached tick 100. The four-bot Dust to Dust preview opened. Neither startup test verifies visual identity. A matched Windows reference is still needed for native control placement, timing and compositing. Bot navigation remains heuristic and the short map checks do not establish every route. Paused per user request. No TribesNext work started in this pass.
+
+## Hunters weapon selection after resupply
+
+Reproduced on Dust to Dust by ordering the heavy favourite through the station supply path. Five guns were carried but key 3 still selected the spawn disc and the other five keys and wheel returned no weapon. The Hunters control binding refreshed ammunition but kept the old slot list. Moved the existing CTF slot, ownership and energy pack refresh into the shared weapon controls and applied it before Hunters runs serverCmdSelectWeaponSlot or serverCmdCycleWeapon. Both modes retain their original TorqueScript decisions and mount timing.
+
+The installer regression uses the same supply preparation and commit as a station, then changes from heavy to light. It checks all six keys against the new ordered inventory, advances the player until the second weapon is mounted and checks both wheel directions. It exercises the simulation directly without physical keyboard input.
+
+Passed formatting, strict Clippy, native syntax, 249 portable tests, 164 separate installer tests, debug and release builds and whitespace checks. Other milestones remain paused.
