@@ -21,8 +21,11 @@ pub(super) struct Runner {
     approach: Option<V>,
     next_plan: f32,
     steering: Steering,
+    descent: entrance::Descent,
 }
 pub struct Live {
+    entrances: Vec<V>,
+    descents: Vec<Vec<V>>,
     debrief: debrief::Debrief,
     board: crate::script::ctf::score::Board,
     pub(super) runners: Vec<Runner>,
@@ -149,6 +152,19 @@ impl Live {
             pickups::Pickups::read(inv, &defs, game, &tokens, &ammo)
         })?;
         game.world.graph = graph.map(std::sync::Arc::new);
+        let mut entrances = Vec::new();
+        if game.world.graph.is_none() {
+            for body in object_bodies(&tokens, "WayPoint")? {
+                if enabled(body, "Hunters")
+                    && field(body, "nameTag")
+                        .is_ok_and(|s| s.to_ascii_lowercase().contains("nexus entrance"))
+                {
+                    let [x, y, z] = crate::interior::vector(field(body, "position")?)
+                        .map_err(|e| e.to_string())?;
+                    entrances.push(V(x, y, z));
+                }
+            }
+        }
         let mut shapes = vec![];
         for class in ["Item", "StaticShape"] {
             for body in object_bodies(&tokens, class)? {
@@ -201,6 +217,8 @@ impl Live {
         )?;
         Ok((
             Self {
+                entrances,
+                descents: Vec::new(),
                 debrief: debrief::Debrief::read(inv)?,
                 board: crate::script::ctf::score::Board::with_objects(
                     &game.defs,
@@ -374,6 +392,7 @@ impl Live {
         world: &crate::collision::World,
         feet: V,
     ) -> Result<(), String> {
+        self.descents = entrance::routes(world, &self.entrances, self.game.world.positions[&NEXUS]);
         for index in 0..self.bots.len() {
             self.spawn_runner(index, c, world, feet)?;
         }
@@ -780,11 +799,26 @@ impl Live {
         c: &mut Combat,
         world: &crate::collision::World,
     ) {
-        let g = &self.game;
+        let g = &mut self.game;
         let client = self.bots[slot];
         let runner = &mut self.runners[slot];
+        if g.world.graph.is_none() {
+            let agent = g.world.ai_clients.get_mut(&client).unwrap();
+            let feet = actor.center - crate::collision::UP * actor.half.2;
+            agent
+                .travel
+                .observe(g.world.now, feet, agent.destination, agent.tolerance);
+        }
         let mut destination = g.world.ai_clients[&client].destination;
         let nexus = g.world.positions[&NEXUS];
+        if destination == Some(nexus) {
+            let feet = actor.center - crate::collision::UP * actor.half.2;
+            if let Some(p) = runner.descent.next(&self.descents, feet, nexus) {
+                destination = Some(p);
+            }
+        } else {
+            runner.descent = Default::default();
+        }
         if destination != Some(nexus) || nexus.2 - actor.center.2 <= g.world.nexus_half.2 {
             runner.approach = None;
         } else if c.range.at_rest(slot) {
@@ -793,7 +827,12 @@ impl Live {
             if runner.approach.is_none_or(|p| (feet - p).length() < 1.)
                 && g.world.now >= runner.next_plan
             {
-                if let Some(jump) = flight::plan(world, profile, actor.center, nexus) {
+                let jump = if self.descents.is_empty() {
+                    flight::plan(world, profile, actor.center, nexus)
+                } else {
+                    flight::platform(world, profile, actor.center, nexus, g.world.nexus_half.2)
+                };
+                if let Some(jump) = jump {
                     let started = c
                         .range
                         .start_jump(slot, jump.velocity, jump.burn, jump.energy);
@@ -1682,5 +1721,84 @@ fn hunters_navigation_distance() -> Result<(), String> {
             .number()?,
         (from - to).length()
     );
+    // A failed route takes precedence over the cached direct estimate.
+    let travel = &mut w.ai_clients.get_mut(&BOT).unwrap().travel;
+    travel.observe(w.now, from, Some(to), 0.);
+    w.now += 16000.;
+    travel.observe(w.now, from, Some(to), 0.);
+    assert_eq!(
+        w.call(Some(BOT), "getpathdistance", &[Vector(to)])?
+            .number()?,
+        -1.
+    );
+    w.now += 31000.;
+    assert_eq!(
+        w.call(Some(BOT), "getpathdistance", &[Vector(to)])?
+            .number()?,
+        (from - to).length()
+    );
     Ok(())
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_returns_flags_from_both_underground_entrances() {
+    let (inv, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let (t, _, mut mode) = inv.hunters("rimehold").unwrap();
+    let mut mesh = inv.interiors(&t.instances).unwrap();
+    inv.append_shapes(&mut mesh, &t.fixtures).unwrap();
+    let world = crate::collision::World::new(&t, &mesh, &settings.ground);
+    let mut c = Combat::new(Default::default(), settings);
+    mode.join_bot(&mut c, &world, V::default()).unwrap();
+    let nexus = mode.nexus();
+    assert!(mode.descents.len() > 2);
+    for (index, offset) in [(0, 44.), (0, 0.), (1, 0.)] {
+        let entry = mode.descents[index][0];
+        let p = if offset == 0. {
+            entry
+        } else {
+            world
+                .cast(entry + V(0., offset, 20.), crate::collision::UP * (-80.))
+                .unwrap()
+        };
+        c.clear_targets();
+        c.range.join_bot(
+            c.settings.damage.profiles[0],
+            p,
+            0.,
+            mode.game.world.bot_team,
+        );
+        c.range.start_match();
+        mode.runners[0] = Runner::default();
+        mode.game
+            .world
+            .ai_clients
+            .get_mut(&BOT)
+            .unwrap()
+            .destination = Some(nexus);
+        mode.game.fields.put(BOT, "flagCount", Num(5.));
+        let before = mode.game.number(BOT, "score").unwrap();
+        let mut scored = false;
+        for _ in 0..11000 {
+            let a = c.range.roster().next().unwrap();
+            mode.game.world.positions.insert(BOT_BODY, a.center);
+            mode.flags
+                .step(
+                    &mut mode.game,
+                    &world,
+                    c.settings.damage.profiles[0].gravity,
+                    &[(BOT_BODY, true, a.half)],
+                )
+                .unwrap();
+            if mode.game.number(BOT, "score").unwrap() > before {
+                scored = true;
+                break;
+            }
+            mode.game.world.now += crate::movement::DT * 1000.;
+            mode.navigate(0, a, &mut c, &world);
+            c.range.tick(&world, crate::movement::DT);
+        }
+        assert!(scored, "no scripted Nexus deposit from {p:?}");
+    }
 }

@@ -192,3 +192,38 @@ pub(super) fn depart(
     }
     best
 }
+
+// A direct arc to the centre can hit the underside of the platform.
+// Preview a landing on the rim first, then try nearby intermediate decks.
+pub(super) fn platform(
+    world: &World,
+    profile: &Profile,
+    center: V,
+    goal: V,
+    half: f32,
+) -> Option<Flight> {
+    let delta = center - goal;
+    let side = V(delta.0, delta.1, 0.).limited(1.);
+    let top = goal - UP * (half - profile.size.2 * 0.5);
+    for offset in [2., 3., 4., 5.] {
+        if let Some(jump) = short_hop(world, profile, center, top + side * offset) {
+            return Some(jump);
+        }
+    }
+    let right = V(side.1, -side.0, 0.);
+    for r in [12., 9., 7.] {
+        for t in [0., 3., -3.] {
+            let aim = goal + side * r + right * t;
+            let Some(z) = world.floor(aim) else {
+                continue;
+            };
+            if z > center.2 + 2. {
+                let pos = V(aim.0, aim.1, z + profile.size.2 * 0.5);
+                if let Some(jump) = short_hop(world, profile, center, pos) {
+                    return Some(jump);
+                }
+            }
+        }
+    }
+    None
+}

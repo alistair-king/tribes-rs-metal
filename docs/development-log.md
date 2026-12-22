@@ -2828,3 +2828,17 @@ The combined roster and compass build passed cargo fmt --check, strict Clippy, O
 ## PlayGui compass
 
 Read the stock HudCompass path data directly from the supplied local installer. Rotate all 26 segments using the view yaw and the original PlayGui extent and colour. The portable test rejects truncation and nonfinite coordinates. The installer test checks endpoints and a quarter turn. Inspected the north-facing diagnostic render. The combined checks above cover these changes. See docs/hud-parity.md for remaining reference-frame comparisons.
+
+## Hunters routes and repeated failed approaches
+
+The fallback now reads the supplied Nexus entrance markers on missions without a graph. The bounded collision search distinguishes stacked floors and descends to open ground. The jet planner previews platform and lower-deck landings with the movement integrator. The two Rimehold entrance fixtures start with carried flags and verify score changes through the original collision script.
+
+Also track failed travel per bot on missions without a graph. The native getPathDistance can now report a temporarily unreachable goal. The original task handles the response. See docs/hunters-ai-evidence.md for the provisional thresholds. In the four-opponent Rimehold run the final kill moved from tick 5769 to tick 46373. The full match reached both yard sales, a 12-flag pickup, the results at 46874 and replay. The 22 kills accounted for all the score. An exterior approach trace showed repeated collisions at the entrance walls.
+
+A release probe advanced 3750 moves (120 seconds) on all 12 individual maps with four opponents, opened and closed the score panel and checked that the scripted simulation and roster remained active. Rasp emitted no notices during that interval. A desktop smoke reached the Dust to Dust preview with four opponents.
+
+Added a reverse search for exterior approaches. From the north side of the east entrance the route enters a lower corridor instead of trying to climb eight metres under the roof. A new fixture starts 44 metres outside the marker. The four-bot release run now shows Bot 4 returning three flags for six points at tick 9535 with no input from the player. Inspected the five-player results. Bot 4 won with seven points and one kill. Replay restored all four opponents. The second half still went quiet. Verify the outbound path after a return.
+
+Longer release traces on Rasp and Escalade showed repeated movement around inventory locations. Rasp lacks a shipped navigation file. Escalade has one. The installed AIProcessBuyInventory requests the trigger centre and continues an in-progress purchase without repeating the initial distance check. AIFindClosestInventory uses the station transform. The temporary route rejection alone cannot resolve every case. Investigate actual trigger access and transitions on both maps. Keep the purchase decision in the installed script.
+
+The exterior routing build passed formatting, strict Clippy, Objective-C syntax, 246 portable tests, 161 separate installer tests, release build and whitespace checks.

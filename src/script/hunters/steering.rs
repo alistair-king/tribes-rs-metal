@@ -208,3 +208,58 @@ impl Steering {
         }
     }
 }
+
+// On uncharted terrain the straight-line distance is provisional. Report a
+// failed route to getPathDistance when repeated detours make no progress.
+// The task script decides whether to retry or select a different object.
+#[derive(Clone, Default)]
+pub(super) struct Travel {
+    best: Option<(V, f32, f32)>,
+    failure: Option<(V, V, f32)>,
+}
+impl Travel {
+    pub fn observe(&mut self, now: f32, feet: V, goal: Option<V>, tolerance: f32) {
+        let Some(point) = goal else {
+            self.best = None;
+            return;
+        };
+        let distance = (point - feet).length();
+        if distance <= tolerance {
+            self.best = None;
+            if self.failure.is_some_and(|(_, p, _)| p == point) {
+                self.failure = None;
+            }
+            return;
+        }
+        if let Some((p, best, since)) = self.best {
+            if p == point && distance + 0.5 >= best {
+                if now - since >= 15000. {
+                    self.failure = Some((feet, p, now + 30000.));
+                    self.best = None;
+                }
+                return;
+            }
+        }
+        self.best = Some((point, distance, now));
+    }
+    pub fn failed(&self, now: f32, feet: V, goal: V) -> bool {
+        self.failure.is_some_and(|(from, p, until)| {
+            now < until && p == goal && (feet - from).length() < 40.
+        })
+    }
+}
+#[test]
+fn only_repeated_stalls_reject_a_local_route() {
+    let mut travel = Travel::default();
+    let target = V(0., 0., 20.);
+    let from = V::default();
+    travel.observe(0., from, Some(target), 1.);
+    travel.observe(12000., V(0., 0., 5.), Some(target), 1.);
+    travel.observe(16000., from, Some(target), 1.);
+    assert!(!travel.failed(16000., from, target));
+    travel.observe(28000., from, Some(target), 1.);
+    assert!(travel.failed(28000., from, target));
+    assert!(!travel.failed(28000., from, target + V(2., 0., 0.)));
+    assert!(!travel.failed(28000., V(50., 0., 0.), target));
+    assert!(!travel.failed(59000., from, target));
+}

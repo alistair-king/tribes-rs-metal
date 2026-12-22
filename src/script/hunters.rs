@@ -1,6 +1,7 @@
 //! Individual Hunters. Keep the mode isolated from Team Hunters and CTF.
 mod cadence;
 mod debrief;
+mod entrance;
 mod flags;
 mod flight;
 mod gear;
@@ -90,6 +91,7 @@ struct Agent {
     victim_ms: Option<f32>,
     weight: f32,
     destination: Option<V>,
+    travel: steering::Travel,
     enemy: Option<u32>,
 }
 #[derive(Clone, Default)]
@@ -564,11 +566,15 @@ impl Native for World {
                     return Ok(Num(-1.));
                 }
                 let target = super::runtime::position_operand(&args[0])?;
-                let center = self.positions[&self.ai_clients[&client].body];
+                let agent = &self.ai_clients[&client];
+                let center = self.positions[&agent.body];
                 if target == center {
                     return Ok(Num(0.));
                 }
-                let feet = center - crate::collision::UP * self.ai_clients[&client].bot_half;
+                let feet = center - crate::collision::UP * agent.bot_half;
+                if agent.travel.failed(self.now, feet, target) {
+                    return Ok(Num(-1.));
+                }
                 let key = [feet.0, feet.1, feet.2, target.0, target.1, target.2].map(f32::to_bits);
                 let distance = self.paths.entry(key).or_insert_with(|| {
                     self.distances.distance(self.graph.as_deref(), feet, target)

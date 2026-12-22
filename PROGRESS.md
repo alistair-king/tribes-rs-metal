@@ -8,7 +8,7 @@ Base client movement evidence and a headless move codec are in docs/move-evidenc
 
 ## Current mode
 
-- Hunters runs missionLoadDone and uses a registered ClientGroup. Use `cargo run --release -- hunters dusttodust --bots 4` for four opponents. Default one, supported request range 1–12. Independent tasks, steering, aim, weapon scripts, kills, physical drops, flag scoring and respawn slots are wired. Tests exercise simultaneous runners on Dust to Dust, Escalade and Rimehold. Check long matches for stalls on terrain without a navigation file.
+- Hunters runs missionLoadDone and uses a registered ClientGroup. Use `cargo run --release -- hunters dusttodust --bots 4` for four opponents. Default one, supported request range 1–12. Independent tasks, steering, aim, weapon scripts, kills, physical drops, flag scoring and respawn slots are wired. Tests exercise simultaneous runners on Dust to Dust, Escalade and Rimehold. Rimehold now uses its mission entrance markers for the underground Nexus. A 25-minute four-bot match produced an autonomous three-flag return, a seven-point winner and successful replay. Check outbound navigation and stalled station approaches, including Rasp and Escalade.
 
 Finish individual Hunters and bot support, then prioritize matching the original in-game HUD across modes. Keep CTF bot navigation paused.
 
