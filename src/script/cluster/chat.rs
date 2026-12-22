@@ -40,6 +40,7 @@ pub(crate) struct Chat {
     scroll: Rect,
     debrief: Rect,
     showing_results: bool,
+    from_bottom: usize,
     base: Vec<u8>,
     pixels: Vec<u8>,
     style: Style,
@@ -169,6 +170,7 @@ impl Chat {
             scroll,
             debrief,
             showing_results: false,
+            from_bottom: 0,
             base,
             pixels: vec![],
             style,
@@ -189,6 +191,7 @@ impl Chat {
         self.append
             .run(&mut self.history, &mut self.fields, &[Text(text.into())])?;
         self.showing_results = false;
+        self.from_bottom = 0;
         self.width = 0;
         Ok(())
     }
@@ -198,6 +201,7 @@ impl Chat {
             .clamp(32, 4096);
         if width != self.width || self.showing_results {
             self.showing_results = false;
+            self.from_bottom = 0;
             self.width = width;
             self.pixels.resize(width * h * 4, 0);
             for y in 0..h {
@@ -220,6 +224,14 @@ impl Chat {
         }
         let [x, y] = self.origin;
         ([x, y, width, h].map(|v| v as u32), &self.pixels)
+    }
+    pub fn scroll_results(&mut self, [px, py]: [usize; 2], rows: isize) {
+        let [x, y, w, h] = self.debrief;
+        if (x..x + w).contains(&px) && (y..y + h).contains(&py) {
+            self.width = 0;
+            self.from_bottom = self.from_bottom.saturating_add_signed(rows);
+            self.showing_results = false;
+        }
     }
     pub fn draw_results(&mut self) -> ([u32; 4], &[u8]) {
         let [_, _, w, h] = self.debrief;
@@ -254,7 +266,7 @@ impl Chat {
                         }
                         end = at + c.len_utf8();
                     }
-                    if lines.len() == rows {
+                    if lines.len() == rows.saturating_add(self.from_bottom) {
                         lines.pop_front();
                     }
                     lines.push_back((indent, &rest[..end], *tint));
@@ -263,7 +275,8 @@ impl Chat {
                 }
             }
         }
-        for (row, (indent, text, color)) in lines.into_iter().enumerate() {
+        self.from_bottom = lines.len().saturating_sub(rows);
+        for (row, (indent, text, color)) in lines.into_iter().take(rows).enumerate() {
             self.style.face.draw(
                 &mut self.pixels,
                 width,
@@ -312,6 +325,16 @@ fn playgui_chat() {
     }
     assert_eq!(chat.history.lines.len(), 40);
     assert_eq!(chat.history.lines.front().unwrap().0, "message 10");
+    let bottom = chat.draw_results().1.to_vec();
+    chat.scroll_results([0, 0], 1);
+    assert_eq!(chat.draw_results().1, bottom);
+    chat.scroll_results([58, 26], 100);
+    let top = chat.draw_results().1.to_vec();
+    assert_ne!(top, bottom);
+    chat.scroll_results([58, 26], 1);
+    assert_eq!(chat.draw_results().1, top);
+    chat.scroll_results([58, 26], -100);
+    assert_eq!(chat.draw_results().1, bottom);
     chat.push(&"W".repeat(1000), 2).unwrap();
     chat.draw(320);
     let defaults = inv.resources.get_mut("scripts/clientdefaults.cs").unwrap();

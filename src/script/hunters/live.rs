@@ -381,6 +381,9 @@ impl Live {
     pub(crate) fn results(&self) -> Option<&[u8]> {
         self.debrief.pixels.as_deref()
     }
+    pub(crate) fn scroll_results(&mut self, point: [usize; 2], rows: isize) -> Result<(), String> {
+        self.debrief.scroll(point, rows)
+    }
     pub(crate) fn proceed(&mut self) -> Result<(), String> {
         self.debrief.proceed()
     }

@@ -221,7 +221,8 @@ typedef struct {
     void *simulation;
     PlayerUpdate updatePlayer;
     BOOL playing, thirdPerson, mouseJet, queuedJump, captured, directCTF, pairedCTF;
-    CGFloat weaponScroll;
+    CGFloat weaponScroll, resultScroll;
+    int scrollRequest[3];
     double lastHUD, equippedAt;
     CFTimeInterval fpsStart;
     NSUInteger sampledFrames, timingGeneration;
@@ -732,6 +733,8 @@ typedef struct {
     PlayerFrame state = { .eye = {eye.x, eye.y, eye.z}, .weaponKey=key };
     float forward = [keys containsObject:@"w"] - [keys containsObject:@"s"];
     float right = [keys containsObject:@"d"] - [keys containsObject:@"a"];
+    memcpy(state.debriefScroll,scrollRequest,sizeof scrollRequest);
+    memset(scrollRequest,0,sizeof scrollRequest);
     state.viewportWidth=(unsigned)NSWidth(self.bounds);
     state.pitch = pitch;
     state.look[0]=cameraLook.x;
@@ -780,6 +783,7 @@ typedef struct {
         [keys removeAllObjects];
         firing=queuedFire=mouseJet=queuedJump=NO;
         menu.hidden=YES;
+        resultScroll=0;
         [self captureMouse:!state.continueButton[2]];
     }
     player = state;
@@ -1100,7 +1104,30 @@ typedef struct {
 - (void)flagsChanged:(NSEvent *)event {
     fast = (event.modifierFlags & NSEventModifierFlagShift) != 0;
 }
+- (NSPoint)debriefPoint:(NSEvent *)event {
+    NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];
+    CGFloat scale=fmin(1,fmin(NSWidth(self.bounds)/640,NSHeight(self.bounds)/480));
+    if (scale<=0) return NSMakePoint(-1,-1);
+    return NSMakePoint(320+(p.x-NSMidX(self.bounds))/scale,
+                       240+(self.isFlipped ? 1 : -1)*(p.y-NSMidY(self.bounds))/scale);
+}
 - (void)scrollWheel:(NSEvent *)event {
+    if (playing && player.continueButton[2]) {
+        NSPoint p=[self debriefPoint:event];
+        CGFloat delta=event.scrollingDeltaY;
+        if (!NSPointInRect(p,NSMakeRect(0,0,640,480)) || !isfinite(delta) || !delta) return;
+        if (event.hasPreciseScrollingDeltas) {
+            if (event.phase==NSEventPhaseBegan || delta*resultScroll<0) resultScroll=0;
+            resultScroll+=delta;
+            if (fabs(resultScroll)<16) return;
+            resultScroll=0;
+        }
+        scrollRequest[0]=(int)p.x;
+        scrollRequest[1]=(int)p.y;
+        scrollRequest[2]=delta>0 ? 1 : -1;
+        [self advancePlayer:0 action:0];
+        return;
+    }
     if (!directCTF || !playing || !captured || !menu.hidden || player.remote || player.pilot ||
         event.momentumPhase != NSEventPhaseNone) return;
     CGFloat delta=event.scrollingDeltaY;
@@ -1118,13 +1145,9 @@ typedef struct {
 }
 - (void)mouseDown:(NSEvent *)event {
     if (playing && player.continueButton[2]) {
-        NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];
-        CGFloat scale=fmin(1,fmin(NSWidth(self.bounds)/640,NSHeight(self.bounds)/480));
-        if (scale<=0) return;
-        CGFloat x=320+(p.x-NSMidX(self.bounds))/scale;
-        CGFloat y=240+(self.isFlipped ? 1 : -1)*(p.y-NSMidY(self.bounds))/scale;
+        NSPoint point=[self debriefPoint:event];
         const unsigned *r=player.continueButton;
-        if (NSPointInRect(NSMakePoint(x,y),NSMakeRect(r[0],r[1],r[2],r[3])))
+        if (NSPointInRect(point,NSMakeRect(r[0],r[1],r[2],r[3])))
             [self advancePlayer:0 action:0 weaponKey:23];
         return;
     }

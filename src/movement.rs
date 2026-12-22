@@ -1031,6 +1031,15 @@ impl Simulation {
             .map(|l| l.objectives(self.combat.range.team(None).into()))
             .unwrap_or_default()
     }
+    pub fn scroll_debrief(&mut self, point: [usize; 2], rows: isize) -> Result<(), String> {
+        if let Some(mode) = self.hunters.as_mut().filter(|m| m.results().is_some()) {
+            mode.scroll_results(point, rows)?;
+            if let Some(chat) = &mut self.chat {
+                chat.scroll_results(point, rows);
+            }
+        }
+        Ok(())
+    }
     pub fn continue_button(&self) -> Option<[u32; 4]> {
         self.hunters.as_ref()?.continue_button()
     }

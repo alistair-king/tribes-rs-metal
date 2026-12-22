@@ -2688,3 +2688,9 @@ A bot on the Agents of Fortune deck kept approaching a wall above a terrain wayp
 The installer regression now checks departure, ridge progress and the Talus corridor. In one-minute stationary-player probes all twelve maps ran. Talus also has a 20.9 s stationary period while AIHuntersTask has no movement destination. Repeated arc previews on one corridor step took 28 ms. Checking only the first unobstructed arc per candidate on long level links reduced the worst observed step to 7.31 ms over 1,800 moves. The same limit on climbs failed the ridge test and was removed there. Worst steps on Agents of Fortune and Fracas were 3.67 ms and 6.74 ms.
 
 Formatting, strict Clippy, native syntax, portable and installer suites, release build and diff checks passed during development. Rechecked the three-map installer regression, portable tests, Clippy, formatting and release build after limiting the previews. Next work is debrief interaction.
+
+### Hunters debrief scrolling
+
+Scroll over the left history or right results pane using the wheel or trackpad. AppKit converts the pointer to the same centred 640 × 480 canvas as the Continue button and sends signed row changes separately from weapon controls. The history counts wrapped lines from the bottom. The results use the scroll rectangle from DebriefResultText::onResize and count from the top. Changes to score pixels now invalidate the AppKit view even if player state is unchanged. The wheel threshold is a local UI assumption. Scrollbar handles, chat entry, Disconnect and original desktop comparisons remain open.
+
+The two focused installer tests passed for hit testing, clamping, scrolling back, rendering and an edited resize callback. Native syntax, formatting, strict Clippy and portable tests passed.

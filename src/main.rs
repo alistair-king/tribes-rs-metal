@@ -150,6 +150,7 @@ struct PlayerFrame {
     objective_pixels: *const u8,
     score_pixels: *const u8,
     continue_button: [u32; 4],
+    debrief_scroll: [i32; 3],
     objectives: [tribes::script::ctf::Objective; 4],
 }
 
@@ -231,6 +232,12 @@ unsafe extern "C" fn move_player(
     sim.set_station_outage((buttons >> 16) as u8);
     if let Err(e) = sim.set_hud_menu(menu_open != 0) {
         eprintln!("HUD menu: {e}");
+    }
+    let [x, y, rows] = out.debrief_scroll;
+    if rows != 0 && x >= 0 && y >= 0 {
+        if let Err(e) = sim.scroll_debrief([x as usize, y as usize], rows as isize) {
+            eprintln!("Debrief scroll failed {e}");
+        }
     }
     if out.weapon_key == 27 {
         if let Err(e) = sim.request_ctf_respawn() {

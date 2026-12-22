@@ -115,6 +115,7 @@ typedef struct {
     unsigned clockRect[4]; const unsigned char *clockPixels;
     unsigned objectiveRect[4]; const unsigned char *objectivePixels, *scorePixels;
     unsigned continueButton[4];
+    int debriefScroll[3]; // canvas x, y, signed rows toward the top
     Objective objectives[4];
 } PlayerFrame;
 
@@ -263,9 +264,14 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
             scoreBitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:width pixelsHigh:height
                 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
                 bytesPerRow:4*width bitsPerPixel:32];
-        if (scoreBitmap && memcmp(scoreBitmap.bitmapData,s.scorePixels,4*width*height))
+        if (scoreBitmap && memcmp(scoreBitmap.bitmapData,s.scorePixels,4*width*height)) {
             memcpy(scoreBitmap.bitmapData,s.scorePixels,4*width*height);
-    } else scoreBitmap=nil;
+            self.needsDisplay=YES;
+        }
+    } else if (scoreBitmap) {
+        scoreBitmap=nil;
+        self.needsDisplay=YES;
+    }
     s.scorePixels=NULL;
     // A change of output device can stop the engine and unschedule loops.
     if (room && !room.engine.running) {

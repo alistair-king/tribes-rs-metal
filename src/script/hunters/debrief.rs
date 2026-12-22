@@ -34,6 +34,7 @@ struct Controls {
     content: Option<u32>,
     pane: Rect,
     scroll: Rect,
+    first_row: usize,
     movement: BTreeMap<String, String>,
     bindings: BTreeMap<String, String>,
     map_exists: bool,
@@ -221,6 +222,7 @@ impl Debrief {
         })
     }
     pub fn show(&mut self, messages: &[Vec<Val>]) -> Result<(), String> {
+        self.controls.first_row = 0;
         for packet in messages {
             let Some(Text(tag)) = packet.first() else {
                 continue;
@@ -258,6 +260,23 @@ impl Debrief {
         self.pixels
             .as_ref()
             .map(|_| self.layout.button.map(|n| n as u32))
+    }
+    pub fn scroll(&mut self, [x, y]: [usize; 2], rows: isize) -> Result<(), String> {
+        let [sx, sy, w, h] = self.controls.scroll;
+        let left = self.controls.pane[0] + sx;
+        let top = self.controls.pane[1] + sy;
+        if self.pixels.is_some() && (left..left + w).contains(&x) && (top..top + h).contains(&y) {
+            self.controls.first_row = self
+                .controls
+                .first_row
+                .saturating_add_signed(rows.saturating_neg());
+            self.pixels = Some(self.layout.draw(
+                &mut self.controls,
+                &self.resize,
+                &mut self.fields,
+            )?);
+        }
+        Ok(())
     }
     pub fn proceed(&mut self) -> Result<(), String> {
         if self.pixels.is_some() {
@@ -414,7 +433,11 @@ impl Layout {
         area[1] = state.pane[1] + sy + y;
         let bottom = area[1] + sh.saturating_sub(self.margins[1]);
         let width = w.min(sw.saturating_sub(self.margins[0]));
-        for line in state.rows.lines() {
+        let visible = (bottom - area[1] + self.spacing) / (h + self.spacing);
+        state.first_row = state
+            .first_row
+            .min(state.rows.lines().count().saturating_sub(visible));
+        for line in state.rows.lines().skip(state.first_row) {
             if area[1] + h > bottom {
                 break;
             }
@@ -487,14 +510,26 @@ fn hunters_debrief_resize() -> Result<(), String> {
     report.show(&entries)?;
     assert_eq!(report.controls.scroll, [2, 50, 276, 340]);
     let before = report.pixels.clone().unwrap();
-    for _ in 0..32 {
-        entries.push(message("MsgDebriefAddLine", "Player"));
+    for i in 0..32 {
+        entries.push(message("MsgDebriefAddLine", &format!("Player {i}")));
     }
     report.show(&entries)?;
     let after = report.pixels.as_ref().unwrap();
     assert_ne!(&before, after);
     let bottom = 4 * WIDTH * (report.controls.pane[1] + report.controls.pane[3]);
     assert_eq!(&before[bottom..], &after[bottom..]);
+    let original = after.clone();
+    report.scroll([0, 0], -1)?;
+    assert_eq!(report.controls.first_row, 0);
+    let [x, y, _, _] = report.controls.pane;
+    report.scroll([x + 10, y + 60], -100)?;
+    let last = report.controls.first_row;
+    assert!(last > 0 && last < 32);
+    assert_ne!(report.pixels.as_ref().unwrap(), &original);
+    report.scroll([x + 10, y + 60], -1)?;
+    assert_eq!(report.controls.first_row, last);
+    report.scroll([x + 10, y + 60], 100)?;
+    assert_eq!(report.pixels.as_ref().unwrap(), &original);
     let script = inv.resources.get_mut("scripts/debriefgui.cs").unwrap();
     *script = String::from_utf8_lossy(script)
         .replace("%height + 2, %w, %h", "%height + 1, %w, %h")
