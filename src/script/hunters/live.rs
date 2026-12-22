@@ -403,6 +403,12 @@ impl Live {
         }
         Ok(())
     }
+    pub(crate) fn match_closed(&self) -> bool {
+        self.debrief.closed_match()
+    }
+    pub(crate) fn click(&mut self, point: [usize; 2]) -> Result<bool, String> {
+        self.debrief.click(point)
+    }
     pub(crate) fn editing(&self) -> bool {
         self.debrief.editing()
     }

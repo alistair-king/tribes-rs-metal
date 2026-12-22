@@ -1,4 +1,6 @@
 //! Run the supplied debrief message handlers before replacing the offline mission.
+mod confirm;
+mod shell;
 use super::*;
 use crate::script::{
     ctf::{
@@ -282,7 +284,10 @@ impl Debrief {
         (&self.controls.result, &self.controls.rows)
     }
     pub fn chat_attached(&self) -> bool {
-        self.controls.attached && self.controls.bottom && self.controls.active
+        !self.layout.confirm.active()
+            && self.controls.attached
+            && self.controls.bottom
+            && self.controls.active
     }
     pub fn button(&self) -> Option<[u32; 4]> {
         self.pixels
@@ -290,6 +295,9 @@ impl Debrief {
             .map(|_| self.layout.button.map(|n| n as u32))
     }
     pub fn scroll(&mut self, [x, y]: [usize; 2], rows: isize) -> Result<(), String> {
+        if self.layout.confirm.active() {
+            return Ok(());
+        }
         let [sx, sy, w, h] = self.controls.scroll;
         let left = self.controls.pane[0] + sx;
         let top = self.controls.pane[1] + sy;
@@ -306,8 +314,41 @@ impl Debrief {
         }
         Ok(())
     }
+    pub fn closed_match(&self) -> bool {
+        self.layout.confirm.closed_match()
+    }
+    pub fn click(&mut self, p: [usize; 2]) -> Result<bool, String> {
+        if self.layout.confirm.active() {
+            if let Some(yes) = self.layout.confirm.click(p) {
+                self.answer(yes)?;
+            }
+        } else if confirm::contains(self.layout.leave, p) {
+            if let Some(pixels) = &mut self.pixels {
+                self.layout.confirm.open(pixels)?;
+            }
+        } else if confirm::contains(self.layout.button, p) {
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn answer(&mut self, yes: bool) -> Result<(), String> {
+        self.layout.confirm.answer(yes)?;
+        self.pixels = Some(
+            self.layout
+                .draw(&mut self.controls, &self.resize, &mut self.fields)?,
+        );
+        Ok(())
+    }
     pub fn key(&mut self, key: &str) -> Result<Option<String>, String> {
         if self.pixels.is_none() || !self.controls.active {
+            return Ok(None);
+        }
+        if self.layout.confirm.active() {
+            match key {
+                "\r" | "\n" => self.answer(true)?,
+                "\u{1b}" => self.answer(false)?,
+                _ => {}
+            }
             return Ok(None);
         }
         if !self.controls.dialog {
@@ -356,7 +397,7 @@ impl Debrief {
         Ok(self.controls.sent.take())
     }
     pub fn editing(&self) -> bool {
-        self.controls.dialog
+        self.controls.dialog || self.layout.confirm.active()
     }
     pub fn proceed(&mut self) -> Result<(), String> {
         if self.controls.dialog {
@@ -393,6 +434,7 @@ impl LoadingBar {
             .number()?
             .clamp(0., 1.);
         let filled = (fraction * w as f32).round() as usize;
+        let fill = premultiply(self.fill);
         for row in 0..h {
             for column in 0..w {
                 let at = 4 * ((y + row) * WIDTH + x + column);
@@ -402,7 +444,7 @@ impl LoadingBar {
                 {
                     pixels[at..at + 4].copy_from_slice(&[r, g, b, 255]);
                 } else if column < filled {
-                    pixels[at..at + 4].copy_from_slice(&self.fill);
+                    over(&mut pixels[at..at + 4], &fill);
                 }
             }
         }
@@ -438,7 +480,14 @@ impl Entry {
         let [x, y, w, h] = self.bounds;
         for (row, source) in self.background.chunks_exact(4 * w).enumerate() {
             let at = 4 * ((y + row) * WIDTH + x);
-            pixels[at..at + 4 * w].copy_from_slice(source);
+            for (dst, src) in pixels[at..at + 4 * w]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(source.as_chunks::<4>().0)
+            {
+                over(dst, src);
+            }
         }
         let [dx, dy] = self.offset;
         let width = w - 2 * dx;
@@ -466,6 +515,8 @@ impl Entry {
     }
 }
 struct Layout {
+    confirm: confirm::Confirm,
+    leave: Rect,
     entry: Entry,
     loading: LoadingBar,
     base: Vec<u8>,
@@ -508,6 +559,7 @@ impl Layout {
             bounds(parent, [0; 4])?,
         )?;
         let mut base = vec![0; WIDTH * HEIGHT * 4];
+        let mut backdrop = shell::background(files, child("GuiChunkedBitmapCtrl", "DebriefGui")?)?;
         field_tiles(files, &gui, &styles, "DB_ResultPane", pane, &mut base)?;
         let chat = child("ShellScrollCtrl", "DB_ChatScroll")?;
         field_base(
@@ -602,41 +654,38 @@ impl Layout {
             },
             fill: components(profile("fillColor")?)?,
         };
-        let button = object_bodies(&gui, "ShellBitmapButton")?
-            .into_iter()
-            .find(|t| field(t, "accelerator") == Ok("escape"))
-            .ok_or("missing continue binding")?;
-        if field(button, "command")? != "debriefContinue();" {
-            return Err("unexpected continue command".into());
+        let buttons = object_bodies(&gui, "ShellBitmapButton")?;
+        let button = |name: &str| {
+            buttons
+                .iter()
+                .find(|t| field(t, "command") == Ok(name))
+                .copied()
+                .ok_or_else(|| format!("missing button {name}"))
+        };
+        let leave = draw_button(
+            files,
+            &styles,
+            button("debriefDisconnect();")?,
+            [0; 4],
+            &mut base,
+        )?;
+        let next = button("debriefContinue();")?;
+        if field(next, "accelerator")? != "escape" {
+            return Err("unexpected continue binding".into());
         }
-        let rect = bounds(button, [0; 4])?;
-        draw_strip(
-            &files["textures/gui/shll_button.png"],
-            &mut base,
-            rect,
-            WIDTH,
-            54,
-        )?;
-        style(button)?.draw(
-            &mut base,
-            {
-                let profile = crate::settings::equipment::gui_fields(
-                    &styles,
-                    "GuiControlProfile",
-                    field(button, "profile")?,
-                )?;
-                let [dx, dy] = pair(profile("textOffset")?)?;
-                [
-                    rect[0] + dx,
-                    rect[1] + dy,
-                    rect[2].saturating_sub(dx),
-                    rect[3].saturating_sub(dy),
-                ]
-            },
-            &format!("<just:center>{}", field(button, "text")?),
-        )?;
+        let rect = draw_button(files, &styles, next, [0; 4], &mut base)?;
+        for (out, src) in backdrop
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(base.as_chunks::<4>().0)
+        {
+            over(out, src);
+        }
         Ok(Self {
-            base,
+            base: backdrop,
+            confirm: confirm::Confirm::read(inv, &styles)?,
+            leave,
             entry,
             loading,
             button: rect,
@@ -706,6 +755,48 @@ impl Layout {
         Ok(pixels)
     }
 }
+fn draw_button(
+    files: &BTreeMap<String, Vec<u8>>,
+    styles: &[&str],
+    button: &[&str],
+    parent: Rect,
+    pixels: &mut [u8],
+) -> Result<Rect, String> {
+    let name = field(button, "profile")?;
+    let profile = crate::settings::equipment::gui_fields(styles, "GuiControlProfile", name)?;
+    let key = format!("textures/{}.png", profile("bitmap")?);
+    let rect = bounds(button, parent)?;
+    draw_strip(
+        files.get(&key).ok_or("missing button bitmap")?,
+        pixels,
+        rect,
+        WIDTH,
+        54,
+    )?;
+    let [x, y, w, h] = rect;
+    let [dx, dy] = pair(profile("textOffset")?)?;
+    Style::read(files, styles, name)?.draw(
+        pixels,
+        [x + dx, y + dy, w.saturating_sub(dx), h.saturating_sub(dy)],
+        &format!("<just:{}>{}", profile("justify")?, field(button, "text")?),
+    )?;
+    Ok(rect)
+}
+// ImageIO supplies premultiplied pixels. The transparent margins of a
+// button or entry must preserve any frame or adjacent control underneath.
+fn premultiply(mut color: [u8; 4]) -> [u8; 4] {
+    let alpha = u16::from(color[3]);
+    for v in &mut color[..3] {
+        *v = ((u16::from(*v) * alpha + 127) / 255) as u8;
+    }
+    color
+}
+fn over(dst: &mut [u8], src: &[u8]) {
+    let fade = 255 - u16::from(src[3]);
+    for (out, &value) in dst.iter_mut().zip(src) {
+        *out = value.saturating_add(((u16::from(*out) * fade + 127) / 255) as u8);
+    }
+}
 // Both shell atlases stack the left, middle and right slices vertically.
 fn draw_strip(
     png: &[u8],
@@ -739,7 +830,7 @@ fn draw_strip(
             };
             let offset = 4 * ((41 * piece + row * 40 / h) * atlas_width + u);
             let dst = 4 * ((y + row) * stride + x + col);
-            base[dst..dst + 4].copy_from_slice(&atlas[offset..offset + 4]);
+            over(&mut base[dst..dst + 4], &atlas[offset..offset + 4]);
         }
     }
     Ok(())
@@ -766,7 +857,7 @@ fn hunters_debrief_resize() -> Result<(), String> {
         report.controls.loading[&PROGRESS_TEXT].text()?,
         "LOADING MISSION"
     );
-    assert_eq!(original[at(68, 424) + 3], 0);
+    assert_eq!(original[at(68, 424) + 3], 255);
     let source = &inv.resources["scripts/debriefgui.cs"];
     let changed_source = String::from_utf8_lossy(source)
         .replace(
@@ -784,8 +875,13 @@ fn hunters_debrief_resize() -> Result<(), String> {
         .insert("scripts/debriefgui.cs".into(), modified);
     variant.show(&entries)?;
     let changed = variant.pixels.as_ref().unwrap();
-    assert_eq!(&changed[at(68, 424)..at(69, 424)], &[44, 152, 162, 100]);
-    assert_eq!(changed[at(365, 424) + 3], 0);
+    let mut filled = original[at(68, 424)..at(69, 424)].to_vec();
+    over(&mut filled, &[17, 60, 64, 100]);
+    assert_eq!(&changed[at(68, 424)..at(69, 424)], filled);
+    assert_eq!(
+        &changed[at(365, 424)..at(366, 424)],
+        &original[at(365, 424)..at(366, 424)]
+    );
     let label_pixels = |image: &[u8]| {
         (426..445)
             .map(|row| {
@@ -859,6 +955,26 @@ fn hunters_debrief_resize() -> Result<(), String> {
     changed.show(&entries)?;
     assert_eq!(changed.controls.scroll, [2, 49, 276, 340]);
     assert_ne!(changed.pixels, report.pixels);
+    let snapshot = report.pixels.clone();
+    report.click([400, 430])?;
+    assert_ne!(report.pixels, snapshot);
+    assert!(!report.chat_attached());
+    // A transparent button corner must retain the panel under it.
+    let image = &report.layout.confirm.panel;
+    assert_eq!(
+        &image[at(199, 290)..at(200, 290)],
+        &image[at(199, 288)..at(200, 288)]
+    );
+    report.key("\u{1b}")?;
+    assert!(!report.closed_match());
+    assert_eq!(report.pixels, snapshot);
+    report.click([400, 430])?;
+    report.click([360, 306])?;
+    assert!(!report.closed_match());
+    assert_eq!(report.pixels, snapshot);
+    report.click([400, 430])?;
+    report.click([227, 306])?;
+    assert!(report.closed_match());
     report.proceed()?;
     assert!(!report.chat_attached());
     assert!(report.controls.bindings.is_empty());

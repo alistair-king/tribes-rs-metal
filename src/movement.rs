@@ -1034,6 +1034,19 @@ impl Simulation {
             .map(|l| l.objectives(self.combat.range.team(None).into()))
             .unwrap_or_default()
     }
+    pub fn debrief_click(&mut self, p: [usize; 2]) -> Result<(), String> {
+        if let Some(mode) = self.hunters.as_mut().filter(|m| m.results().is_some()) {
+            if mode.click(p)? {
+                self.toggle_score()?;
+            }
+        }
+        Ok(())
+    }
+    pub fn match_closed(&self) -> bool {
+        self.hunters
+            .as_ref()
+            .is_some_and(|mode| mode.match_closed())
+    }
     pub fn debrief_key(&mut self, key: &str) -> Result<(), String> {
         if let Some(mode) = &mut self.hunters {
             mode.chat_key(&self.combat, key)?;
@@ -3247,6 +3260,12 @@ mod tests {
         sim.debrief_key("u").unwrap();
         assert_ne!(sim.score_pixels().unwrap(), original);
         sim.debrief_key("discard").unwrap();
+        let draft = sim.score_pixels().unwrap().to_vec();
+        sim.debrief_click([400, 430]).unwrap();
+        assert_ne!(sim.score_pixels().unwrap(), draft);
+        sim.toggle_score().unwrap();
+        assert!(!sim.match_closed());
+        assert_eq!(sim.score_pixels().unwrap(), draft);
         sim.toggle_score().unwrap();
         assert_eq!(sim.score_pixels().unwrap(), original);
         let say = |s: &mut Simulation, text: &str| {

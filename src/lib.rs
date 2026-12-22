@@ -95,6 +95,13 @@ impl Inventory {
             result.streams += 1;
             if data.starts_with(b"PK\x03\x04") {
                 result.archive(&data, &mut budget, visit)?;
+            } else if data.get(..256).is_some_and(|header| {
+                header
+                    .windows(b"Tribes 2 startup".len())
+                    .any(|s| s == b"Tribes 2 startup")
+            }) {
+                // The base startup script is a loose installer stream outside the VL2s.
+                result.resources.insert("startup.cs".into(), data);
             }
         }
         if result.streams != 215 || result.archives != 19 {
@@ -145,6 +152,7 @@ impl Inventory {
                                     | "scripts/markers.cs"
                                     | "scripts/objectivehud.cs"
                                     | "scripts/debriefgui.cs"
+                                    | "scripts/commondialogs.cs"
                                     | "console_end.cs"
                                     | "scripts/hud.cs"
                                     | "scripts/scorescreen.cs"
@@ -168,6 +176,9 @@ impl Inventory {
                     || name == "gui/playgui.gui"
                     || name == "gui/chatdlg.gui"
                     || name == "gui/debriefgui.gui"
+                    || (name.starts_with("textures/gui/bg_") && ext == "png")
+                    || name == "gui/messageboxdlg.gui"
+                    || name == "textures/gui/dlg_box.png"
                     || (name.starts_with("textures/gui/shll_field_") && ext == "png")
                     || name == "textures/gui/shll_button.png"
                     || name == "textures/gui/shll_entryfield.png"

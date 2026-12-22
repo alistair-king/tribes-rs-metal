@@ -150,6 +150,7 @@ struct PlayerFrame {
     objective_pixels: *const u8,
     score_pixels: *const u8,
     continue_button: [u32; 4],
+    debrief_click: [u32; 2],
     debrief_key: [u16; 16],
     debrief_scroll: [i32; 3],
     objectives: [tribes::script::ctf::Objective; 4],
@@ -234,6 +235,12 @@ unsafe extern "C" fn move_player(
     if let Err(e) = sim.set_hud_menu(menu_open != 0) {
         eprintln!("HUD menu: {e}");
     }
+    let [cx, cy] = out.debrief_click;
+    if cx > 0 && cy > 0 {
+        if let Err(e) = sim.debrief_click([cx as usize - 1, cy as usize - 1]) {
+            eprintln!("Debrief click failed {e}");
+        }
+    }
     if out.debrief_key[0] != 0 {
         let units = out
             .debrief_key
@@ -243,6 +250,9 @@ unsafe extern "C" fn move_player(
         if let Err(e) = sim.debrief_key(&String::from_utf16_lossy(units)) {
             eprintln!("Debrief input failed {e}");
         }
+    }
+    if sim.match_closed() {
+        return 3;
     }
     let [x, y, rows] = out.debrief_scroll;
     if rows != 0 && x >= 0 && y >= 0 {

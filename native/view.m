@@ -223,6 +223,7 @@ typedef struct {
     BOOL playing, thirdPerson, mouseJet, queuedJump, captured, directCTF, pairedCTF;
     CGFloat weaponScroll, resultScroll;
     int scrollRequest[3];
+    unsigned clickRequest[2];
     NSString *debriefKey;
     double lastHUD, equippedAt;
     CFTimeInterval fpsStart;
@@ -738,6 +739,8 @@ typedef struct {
         [debriefKey getCharacters:state.debriefKey range:NSMakeRange(0,MIN(debriefKey.length,16))];
         debriefKey=nil;
     }
+    memcpy(state.debriefClick,clickRequest,sizeof clickRequest);
+    memset(clickRequest,0,sizeof clickRequest);
     memcpy(state.debriefScroll,scrollRequest,sizeof scrollRequest);
     memset(scrollRequest,0,sizeof scrollRequest);
     state.viewportWidth=(unsigned)NSWidth(self.bounds);
@@ -754,6 +757,10 @@ typedef struct {
     if (menu.hidden && (fast || mouseJet)) buttons |= Jet;
     queuedJump = NO;
     int result=updatePlayer(simulation, &state, seconds, yaw, forward, right, buttons, !menu.hidden);
+    if (result==3) {
+        [self.window performClose:nil];
+        return;
+    }
     if (result==2) menu.hidden=YES; // CloseHud for inventoryScreen
     if (!result) {
         if (buttons & (3u<<7)) {
@@ -1156,9 +1163,11 @@ typedef struct {
 - (void)mouseDown:(NSEvent *)event {
     if (playing && player.continueButton[2]) {
         NSPoint point=[self debriefPoint:event];
-        const unsigned *r=player.continueButton;
-        if (NSPointInRect(point,NSMakeRect(r[0],r[1],r[2],r[3])))
-            [self advancePlayer:0 action:0 weaponKey:23];
+        if (NSPointInRect(point,NSMakeRect(0,0,640,480))) {
+            clickRequest[0]=1+(unsigned)point.x;
+            clickRequest[1]=1+(unsigned)point.y;
+            [self advancePlayer:0 action:0];
+        }
         return;
     }
     if (playing && menu.hidden && !player.remote) firing = queuedFire = YES;

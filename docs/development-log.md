@@ -2706,3 +2706,11 @@ The loaded moveMap binding opens DB_ChatDlg using toggleDebriefChat. The edit fi
 The initial timeout test used 320 physics steps, just 2.56 s. Using ten seconds at the 8 ms physics interval passed. The release Rimehold probe ran a complete round, sent a message, opened a new draft, rendered both to an offscreen frame, cancelled and replayed. The loading control and scroll changes also passed formatting, strict Clippy, native syntax, portable and separate installer tests and release builds.
 
 The chat milestone passed formatting, strict Clippy, native syntax, 242 portable tests, 154 installer tests, release build and diff checks.
+
+### Shell selection and confirmed offline disconnect
+
+The standalone startup script was outside the VL2 archives. Inventory now recognizes its header. Load the installed client preference, execute the startup switch on $pref::Shell::lastBackground and resolve DebriefGui’s variable. The stock default selected Hammers. A fixture changed the preference and verified all six supplied images including the default arm. Preferences do not yet persist between launches. This resolves the earlier uncertainty about the source of $ShellBackground.
+
+DebriefDisconnect and MessageBoxYesNo now run with the supplied dialog definition. The confirmation executes the commands that the script placed on the buttons. In the standalone preview there is no server connection. The cleanup and server destruction calls terminate the local session by closing its window. The original LaunchGui transition and real server cleanup are outstanding. Clicking No or pressing Escape restores the report and any draft. The offscreen result exposed transparent button margins overwriting their frame. Composite premultiplied layers and test against the adjacent frame because the atlas is translucent.
+
+Verified formatting, strict Clippy, native syntax, 242 portable tests, 155 separate installer tests, release build and diff checks. The release Dust to Dust client started on the desktop. A full simulated Rimehold round rendered a 640 × 480 report and replayed. A separate probe opened and cancelled the confirmation. Exact pane, title, colours, audio, AppKit interaction and original runtime comparisons remain open.
