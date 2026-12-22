@@ -223,7 +223,7 @@ typedef struct {
     BOOL playing, thirdPerson, mouseJet, queuedJump, captured, directCTF, pairedCTF;
     CGFloat weaponScroll, resultScroll;
     int scrollRequest[3];
-    unsigned clickRequest[2];
+    unsigned clickRequest[3];
     NSString *debriefKey;
     double lastHUD, equippedAt;
     CFTimeInterval fpsStart;
@@ -1179,6 +1179,14 @@ typedef struct {
     if (playing) [self mouseDragged:event];
 }
 - (void)mouseDragged:(NSEvent *)event {
+    if (playing && player.continueButton[2] && event.type==NSEventTypeLeftMouseDragged) {
+        NSPoint point=[self debriefPoint:event];
+        clickRequest[0]=1+(unsigned)fmin(639,fmax(0,point.x));
+        clickRequest[1]=1+(unsigned)fmin(479,fmax(0,point.y));
+        clickRequest[2]=1;
+        [self advancePlayer:0 action:0];
+        return;
+    }
     if (playing && (!captured || event.timestamp < captureStarted)) return;
     CGFloat dx = event.deltaX, dy = event.deltaY;
     if (!isfinite(dx) || !isfinite(dy) || (dx == 0 && dy == 0)) return;

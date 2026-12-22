@@ -66,6 +66,26 @@ pub(super) fn background(
 #[ignore = "local installer"]
 fn hunters_shell_background() -> Result<(), String> {
     let mut inv = Inventory::load(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let gui = String::from_utf8_lossy(&inv.resources["gui/debriefgui.gui"]);
+    let styles = String::from_utf8_lossy(&inv.resources["gui/guiprofiles.cs"]);
+    let tokens = lex(&gui)?;
+    let ctrl = object_bodies(&tokens, "ShellPaneCtrl")?
+        .into_iter()
+        .next()
+        .unwrap();
+    let mut canvas = vec![0; WIDTH * HEIGHT * 4];
+    pane(&inv.resources, &lex(&styles)?, ctrl, &mut canvas)?;
+    let pixel = |x: usize, y: usize| &canvas.as_chunks::<4>().0[y * WIDTH + x];
+    assert_eq!(pixel(28, 13), &[0; 4]);
+    assert_ne!(pixel(320, 470), &[0; 4]);
+    for row in 0..128 {
+        assert_eq!(pixel(320, 13 + row), pixel(320, 455 - row));
+    }
+    for x in 0..16 {
+        for y in 234..472 {
+            assert_eq!(pixel(28 + x, y), pixel(611 - x, y));
+        }
+    }
     for (index, name) in [
         "Hammers",
         "BloodEagle",
@@ -90,4 +110,107 @@ fn hunters_shell_background() -> Result<(), String> {
             .contains_key(&format!("textures/{}", bitmap.to_lowercase())));
     }
     Ok(())
+}
+
+// ShellPaneCtrl::onRender, base executable 0x4e98a1..0x4e9b27.
+// The untitled pane reserves the sides and bottom for the frame, then
+// mirrors the upper gradient vertically and the left end horizontally.
+pub(super) fn pane(
+    files: &BTreeMap<String, Vec<u8>>,
+    styles: &[&str],
+    ctrl: &[&str],
+    pixels: &mut [u8],
+) -> Result<(), String> {
+    if !matches!(field(ctrl, "noTitleBar")?, "1" | "true") {
+        return Err("expected untitled debrief pane".into());
+    }
+    let [x, y, w, h] = bounds(ctrl, [0; 4])?;
+    let profile = crate::settings::equipment::gui_fields(
+        styles,
+        "GuiControlProfile",
+        field(ctrl, "profile")?,
+    )?;
+    let prefix = profile("bitmapBase")?;
+    let read = |suffix: &str| -> Result<Part<'_>, String> {
+        let key = format!("textures/{prefix}_{suffix}.png").to_lowercase();
+        let png = files.get(&key).ok_or_else(|| format!("missing {key}"))?;
+        if png.len() < 24 || &png[12..16] != b"IHDR" {
+            return Err("invalid pane texture".into());
+        }
+        let width = u32::from_be_bytes(png[16..20].try_into().unwrap()) as usize;
+        let height = u32::from_be_bytes(png[20..24].try_into().unwrap()) as usize;
+        if !(1..=WIDTH).contains(&width) || !(1..=HEIGHT).contains(&height) {
+            return Err("invalid pane texture size".into());
+        }
+        Ok(Part { png, width, height })
+    };
+    let end = read("frame_end")?;
+    let edge = read("frame_edge")?;
+    let grade = read("fieldgrade")?;
+    let fill = read("fieldfill")?;
+    let iw = w.checked_sub(2 * end.width).ok_or("pane too narrow")?;
+    let ih = h.checked_sub(edge.height).ok_or("pane too short")?;
+    let left = x + end.width;
+    let upper = grade.height.min(ih / 2);
+    let lower = grade.height.min(ih - upper);
+    grade.draw(pixels, [left, y, iw, upper], false, false)?;
+    fill.draw(
+        pixels,
+        [left, y + upper, iw, ih - upper - lower],
+        false,
+        false,
+    )?;
+    grade.draw(pixels, [left, y + ih - lower, iw, lower], false, true)?;
+    edge.draw(pixels, [left, y + ih, iw, edge.height], false, false)?;
+    let length = h.min(end.height);
+    end.draw(pixels, [x, y + h - length, end.width, length], false, false)?;
+    end.draw(
+        pixels,
+        [left + iw, y + h - length, end.width, length],
+        true,
+        false,
+    )
+}
+
+struct Part<'a> {
+    png: &'a [u8],
+    width: usize,
+    height: usize,
+}
+impl Part<'_> {
+    fn draw(
+        &self,
+        pixels: &mut [u8],
+        [x, y, w, h]: Rect,
+        flip_x: bool,
+        flip_y: bool,
+    ) -> Result<(), String> {
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        let mut data = vec![0; w * h * 4];
+        if unsafe {
+            crate::script::ctf::hud::panel::decode_rgba(
+                self.png.as_ptr(),
+                self.png.len(),
+                data.as_mut_ptr(),
+                w,
+                h,
+                w * 4,
+            )
+        } != 1
+        {
+            return Err("invalid pane image".into());
+        }
+        for row in 0..h {
+            let v = if flip_y { h - 1 - row } else { row };
+            for col in 0..w {
+                let u = if flip_x { w - 1 - col } else { col };
+                let src = 4 * (v * w + u);
+                let dst = 4 * ((y + row) * WIDTH + x + col);
+                over(&mut pixels[dst..dst + 4], &data[src..src + 4]);
+            }
+        }
+        Ok(())
+    }
 }

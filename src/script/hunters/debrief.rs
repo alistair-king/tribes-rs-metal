@@ -38,7 +38,7 @@ struct Controls {
     content: Option<u32>,
     pane: Rect,
     scroll: Rect,
-    first_row: usize,
+    bar: crate::script::scroll::Bar,
     movement: BTreeMap<String, String>,
     bindings: BTreeMap<String, String>,
     map_exists: bool,
@@ -252,7 +252,7 @@ impl Debrief {
         })
     }
     pub fn show(&mut self, messages: &[Vec<Val>]) -> Result<(), String> {
-        self.controls.first_row = 0;
+        self.controls.bar.first = 0;
         for packet in messages {
             let Some(Text(tag)) = packet.first() else {
                 continue;
@@ -302,9 +302,10 @@ impl Debrief {
         let left = self.controls.pane[0] + sx;
         let top = self.controls.pane[1] + sy;
         if self.pixels.is_some() && (left..left + w).contains(&x) && (top..top + h).contains(&y) {
-            self.controls.first_row = self
+            self.controls.bar.first = self
                 .controls
-                .first_row
+                .bar
+                .first
                 .saturating_add_signed(rows.saturating_neg());
             self.pixels = Some(self.layout.draw(
                 &mut self.controls,
@@ -316,6 +317,19 @@ impl Debrief {
     }
     pub fn closed_match(&self) -> bool {
         self.layout.confirm.closed_match()
+    }
+    pub fn pointer(&mut self, p: [usize; 2], drag: bool) -> Result<(), String> {
+        if self.pixels.is_some() && !self.layout.confirm.active() {
+            if let Some(first) = self.controls.bar.pointer(p, drag) {
+                self.controls.bar.first = first;
+                self.pixels = Some(self.layout.draw(
+                    &mut self.controls,
+                    &self.resize,
+                    &mut self.fields,
+                )?);
+            }
+        }
+        Ok(())
     }
     pub fn click(&mut self, p: [usize; 2]) -> Result<bool, String> {
         if self.layout.confirm.active() {
@@ -517,6 +531,7 @@ impl Entry {
 struct Layout {
     confirm: confirm::Confirm,
     leave: Rect,
+    scrollbar: crate::script::scroll::Skin,
     entry: Entry,
     loading: LoadingBar,
     base: Vec<u8>,
@@ -560,6 +575,12 @@ impl Layout {
         )?;
         let mut base = vec![0; WIDTH * HEIGHT * 4];
         let mut backdrop = shell::background(files, child("GuiChunkedBitmapCtrl", "DebriefGui")?)?;
+        shell::pane(
+            files,
+            &styles,
+            child("ShellPaneCtrl", "DB_Pane")?,
+            &mut backdrop,
+        )?;
         field_tiles(files, &gui, &styles, "DB_ResultPane", pane, &mut base)?;
         let chat = child("ShellScrollCtrl", "DB_ChatScroll")?;
         field_base(
@@ -684,6 +705,7 @@ impl Layout {
         }
         Ok(Self {
             base: backdrop,
+            scrollbar: crate::script::scroll::Skin::read(inv, &gui, &styles, "DB_ResultScroll")?,
             confirm: confirm::Confirm::read(inv, &styles)?,
             leave,
             entry,
@@ -740,10 +762,20 @@ impl Layout {
         let bottom = area[1] + sh.saturating_sub(self.margins[1]);
         let width = w.min(sw.saturating_sub(self.margins[0]));
         let visible = (bottom - area[1] + self.spacing) / (h + self.spacing);
-        state.first_row = state
-            .first_row
-            .min(state.rows.lines().count().saturating_sub(visible));
-        for line in state.rows.lines().skip(state.first_row) {
+        let bar_width = crate::script::scroll::WIDTH;
+        state.bar.update(
+            [
+                x + width.saturating_sub(bar_width),
+                area[1],
+                bottom - area[1],
+            ],
+            visible,
+            state.rows.lines().count(),
+            state.bar.first,
+        );
+        let width = width.saturating_sub(self.scrollbar.width(state.bar));
+        self.scrollbar.draw(state.bar, &mut pixels, WIDTH, [0, 0]);
+        for line in state.rows.lines().skip(state.bar.first) {
             if area[1] + h > bottom {
                 break;
             }
@@ -936,15 +968,20 @@ fn hunters_debrief_resize() -> Result<(), String> {
     let bottom = 4 * WIDTH * (report.controls.pane[1] + report.controls.pane[3]);
     assert_eq!(&before[bottom..], &after[bottom..]);
     let original = after.clone();
+    let bar = report.controls.bar;
+    report.pointer([bar.x, bar.y + bar.height - 2], false)?;
+    assert_eq!(report.controls.bar.first, 1);
+    report.pointer([bar.x, bar.y + 1], false)?;
+    assert_eq!(report.controls.bar.first, 0);
     report.scroll([0, 0], -1)?;
-    assert_eq!(report.controls.first_row, 0);
+    assert_eq!(report.controls.bar.first, 0);
     let [x, y, _, _] = report.controls.pane;
     report.scroll([x + 10, y + 60], -100)?;
-    let last = report.controls.first_row;
+    let last = report.controls.bar.first;
     assert!(last > 0 && last < 32);
     assert_ne!(report.pixels.as_ref().unwrap(), &original);
     report.scroll([x + 10, y + 60], -1)?;
-    assert_eq!(report.controls.first_row, last);
+    assert_eq!(report.controls.bar.first, last);
     report.scroll([x + 10, y + 60], 100)?;
     assert_eq!(report.pixels.as_ref().unwrap(), &original);
     let script = inv.resources.get_mut("scripts/debriefgui.cs").unwrap();

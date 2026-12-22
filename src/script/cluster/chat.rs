@@ -1,6 +1,7 @@
 //! One script-managed client log shared by ChatDlg and DebriefGui.
 use super::*;
 use crate::script::ctf::score::panel::{field_tiles, Style, HEIGHT, WIDTH};
+use crate::script::scroll;
 use crate::script::{
     runtime::{Fields, Native, Program, Val, Val::*},
     Definitions,
@@ -41,6 +42,9 @@ pub(crate) struct Chat {
     debrief: Rect,
     showing_results: bool,
     from_bottom: usize,
+    bar: scroll::Bar,
+    skin: scroll::Skin,
+    wrapped: usize,
     base: Vec<u8>,
     pixels: Vec<u8>,
     style: Style,
@@ -171,6 +175,9 @@ impl Chat {
             debrief,
             showing_results: false,
             from_bottom: 0,
+            bar: Default::default(),
+            skin: scroll::Skin::read(inv, &results, &profiles, "DB_ChatScroll")?,
+            wrapped: 0,
             base,
             pixels: vec![],
             style,
@@ -233,18 +240,35 @@ impl Chat {
             self.showing_results = false;
         }
     }
+    pub fn pointer(&mut self, p: [usize; 2], drag: bool) {
+        if let Some(first) = self.bar.pointer(p, drag) {
+            self.from_bottom = self.bar.total.saturating_sub(self.bar.visible + first);
+            self.showing_results = false;
+            self.width = 0;
+        }
+    }
     pub fn draw_results(&mut self) -> ([u32; 4], &[u8]) {
-        let [_, _, w, h] = self.debrief;
+        let [x, y, w, h] = self.debrief;
+        let stride = w + scroll::WIDTH;
         if !self.showing_results {
             self.pixels.clear();
-            self.pixels.resize(w * h * 4, 0);
-            self.draw_text(w, [0, 0, w, h]);
+            self.pixels.resize(stride * h * 4, 0);
+            self.draw_text(stride, [0, 0, w, h]);
+            let rows = h / self.line;
+            self.bar.update(
+                [x + w, y, h],
+                rows,
+                self.wrapped,
+                self.wrapped.saturating_sub(rows + self.from_bottom),
+            );
+            self.skin.draw(self.bar, &mut self.pixels, stride, [x, y]);
             self.showing_results = true;
         }
-        (self.debrief.map(|v| v as u32), &self.pixels)
+        ([x, y, stride, h].map(|v| v as u32), &self.pixels)
     }
     fn draw_text(&mut self, width: usize, [x, y, available, sh]: Rect) {
         let rows = sh / self.line;
+        self.wrapped = 0;
         let mut lines = VecDeque::new();
         for (text, color) in &self.history.lines {
             let tint = self.colors.get(*color).unwrap_or(&self.colors[0]);
@@ -269,6 +293,7 @@ impl Chat {
                     if lines.len() == rows.saturating_add(self.from_bottom) {
                         lines.pop_front();
                     }
+                    self.wrapped += 1;
                     lines.push_back((indent, &rest[..end], *tint));
                     rest = rest[end..].trim_start();
                     indent = self.indent;
@@ -317,8 +342,13 @@ fn playgui_chat() {
     assert_eq!(chat.history.lines.len(), 7);
     let in_game = chat.draw(640).1.to_vec();
     let (bounds, results) = chat.draw_results();
-    assert_eq!(bounds, [57, 25, 221, 170]);
-    assert!(results[4 * 221 * 80..].iter().any(|v| *v != 0));
+    assert_eq!(bounds, [57, 25, 237, 170]);
+    assert!(results
+        .as_chunks::<{ 4 * 237 }>()
+        .0
+        .iter()
+        .skip(80)
+        .any(|line| line[..4 * 221].iter().any(|v| *v != 0)));
     assert_eq!(chat.draw(640).1, in_game);
     for i in 0..50 {
         chat.push(&format!("message {i}"), 0).unwrap();
@@ -326,6 +356,14 @@ fn playgui_chat() {
     assert_eq!(chat.history.lines.len(), 40);
     assert_eq!(chat.history.lines.front().unwrap().0, "message 10");
     let bottom = chat.draw_results().1.to_vec();
+    chat.pointer([284, 29], false);
+    assert_ne!(chat.draw_results().1, bottom);
+    chat.pointer([284, 190], false);
+    assert_eq!(chat.draw_results().1, bottom);
+    chat.pointer([282, 173], false);
+    chat.pointer([282, 34], true);
+    assert_ne!(chat.draw_results().1, bottom);
+    chat.scroll_results([58, 26], -100);
     chat.scroll_results([0, 0], 1);
     assert_eq!(chat.draw_results().1, bottom);
     chat.scroll_results([58, 26], 100);

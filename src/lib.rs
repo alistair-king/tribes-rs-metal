@@ -180,8 +180,16 @@ impl Inventory {
                     || name == "gui/messageboxdlg.gui"
                     || name == "textures/gui/dlg_box.png"
                     || (name.starts_with("textures/gui/shll_field_") && ext == "png")
+                    || matches!(
+                        name.as_str(),
+                        "textures/gui/shll_frame_end.png"
+                            | "textures/gui/shll_frame_edge.png"
+                            | "textures/gui/shll_fieldgrade.png"
+                            | "textures/gui/shll_fieldfill.png"
+                    )
                     || name == "textures/gui/shll_button.png"
                     || name == "textures/gui/shll_entryfield.png"
+                    || (name.starts_with("textures/gui/shll_scroll_vert") && ext == "png")
                     || name == "gui/huddlgs.gui"
                     || matches!(
                         name.as_str(),

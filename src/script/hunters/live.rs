@@ -406,6 +406,9 @@ impl Live {
     pub(crate) fn match_closed(&self) -> bool {
         self.debrief.closed_match()
     }
+    pub(crate) fn pointer(&mut self, point: [usize; 2], drag: bool) -> Result<(), String> {
+        self.debrief.pointer(point, drag)
+    }
     pub(crate) fn click(&mut self, point: [usize; 2]) -> Result<bool, String> {
         self.debrief.click(point)
     }

@@ -12,6 +12,7 @@ mod load;
 pub(crate) mod mission;
 mod packages;
 pub(crate) mod runtime;
+pub(crate) mod scroll;
 pub mod tr2;
 pub use load::Definitions;
 

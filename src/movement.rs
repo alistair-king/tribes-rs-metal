@@ -1035,8 +1035,17 @@ impl Simulation {
             .unwrap_or_default()
     }
     pub fn debrief_click(&mut self, p: [usize; 2]) -> Result<(), String> {
+        self.debrief_pointer(p, false)
+    }
+    pub fn debrief_pointer(&mut self, p: [usize; 2], drag: bool) -> Result<(), String> {
         if let Some(mode) = self.hunters.as_mut().filter(|m| m.results().is_some()) {
-            if mode.click(p)? {
+            if mode.debrief_chat() {
+                if let Some(chat) = &mut self.chat {
+                    chat.pointer(p, drag);
+                }
+            }
+            mode.pointer(p, drag)?;
+            if !drag && mode.click(p)? {
                 self.toggle_score()?;
             }
         }
@@ -1055,6 +1064,9 @@ impl Simulation {
     }
     pub fn scroll_debrief(&mut self, point: [usize; 2], rows: isize) -> Result<(), String> {
         if let Some(mode) = self.hunters.as_mut().filter(|m| m.results().is_some()) {
+            if !mode.debrief_chat() {
+                return Ok(());
+            }
             mode.scroll_results(point, rows)?;
             if let Some(chat) = &mut self.chat {
                 chat.scroll_results(point, rows);
