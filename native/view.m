@@ -68,6 +68,11 @@ typedef struct {
 } ShellBuffers;
 
 typedef struct {
+    float pose[3][8], effects[40][8], cooldown, flash;
+    unsigned sound, nextShot;
+} ReplayWeapon;
+
+typedef struct {
     const LoadoutInfo *loadouts;
     size_t loadoutCount;
     void *inventory;
@@ -128,7 +133,7 @@ typedef struct {
     size_t replayCount;
     float replayStep, replayHeight;
     const void *recording;
-    unsigned (*actors)(const void *,float,float (*)[6],float *);
+    unsigned (*actors)(const void *,float,float (*)[6],ReplayWeapon *);
     float idleLauncher[3][8];
     unsigned startCTF;
     const CounterFont *font;
@@ -184,10 +189,11 @@ typedef struct {
     double replayTime, replayEnd;
     float replayStep, replayHeight;
     const void *recording;
-    unsigned (*actors)(const void *,float,float (*)[6],float *);
+    unsigned (*actors)(const void *,float,float (*)[6],ReplayWeapon *);
     BOOL replayPaused;
     NSString *replayTitle;
     int replaySecond;
+    unsigned nextShot, shotSound;
     NSUInteger vertexCount, structureCount;
     simd_float4 generators[8];
     NSUInteger generatorCount;
@@ -992,6 +998,12 @@ typedef struct {
         if (event.keyCode==53) [self.window performClose:nil];
         if (event.keyCode==123) replayTime=fmax(0,replayTime-5);
         if (event.keyCode==124) replayTime=fmin(replayEnd,replayTime+5);
+        if (!event.isARepeat && nextShot && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"n"]) {
+            double shot=nextShot*(double)replayStep;
+            replayTime=shot-replayTime>0.55 ? shot-0.5 : shot;
+            replayPaused=NO;
+            shotSound=0;
+        }
         if (!event.isARepeat && event.keyCode==49) {
             if (replayTime>=replayEnd) replayTime=0;
             replayPaused=!replayPaused;
@@ -1867,7 +1879,7 @@ typedef struct {
     if (replaySecond!=(int)replayTime && replayTitle) {
         replaySecond=(int)replayTime;
         int end=(int)replayEnd;
-        self.window.title=[NSString stringWithFormat:@"%@  •  %d:%02d / %d:%02d  %@  |  Space pause/play · ←/→ 5s · R restart · Esc exit",
+        self.window.title=[NSString stringWithFormat:@"%@  •  %d:%02d / %d:%02d  %@  |  Space pause/play · ←/→ 5s · N next shot · R restart · Esc exit",
             replayTitle,replaySecond/60,replaySecond%60,end/60,end%60,replayPaused ? @"Paused" : @""];
     }
     double tick=replayTime/replayStep;
@@ -1881,8 +1893,16 @@ typedef struct {
     pitch=a[4]+(b[4]-a[4])*t;
     float fov=a[5]+(b[5]-a[5])*t;
     float remoteActors[12][6]={0};
-    player.targetCount=actors(recording,tick,remoteActors,&player.flashStrength);
-    // Light armour and the idle launcher are temporary visuals for unknown loadouts.
+    ReplayWeapon weapon={0};
+    player.targetCount=actors(recording,tick,remoteActors,&weapon);
+    nextShot=weapon.nextShot;
+    if (!replayPaused && weapon.sound && weapon.sound!=shotSound) [overlay replayShot:weapon.sound];
+    shotSound=weapon.sound;
+    player.flashStrength=weapon.flash;
+    player.cooldown=weapon.cooldown;
+    memcpy(player.launcherPoses[0],weapon.pose,sizeof(weapon.pose));
+    memcpy(player.effects,weapon.effects,sizeof(weapon.effects));
+    // Light armour and the Spinfusor are temporary visuals for unknown loadouts.
     player.health=a[6];
     player.unarmed=fov<80;
     for (unsigned n=0;n<player.targetCount;n++) {

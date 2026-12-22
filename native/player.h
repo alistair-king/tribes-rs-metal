@@ -153,6 +153,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 - (void)loadAssets:(const Asset *)assets count:(size_t)count ambience:(size_t)loops sources:(size_t)sources generators:(size_t)generators effect:(float)effect indoors:(BOOL)indoors;
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
 - (void)projectObjectives:(const Frame *)frame;
+- (void)replayShot:(unsigned)slot;
 - (void)silence;
 @end
 
@@ -218,6 +219,9 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         NSLog(@"Room playback unavailable: %@",error);
         [self loadAssets:assets count:count ambience:loops sources:sources generators:generators effect:0 indoors:NO];
     }
+}
+- (void)replayShot:(unsigned)slot {
+    if (slot && slot<=MaxStateSounds && voices[slot].numberOfLoops>=0) [voices[slot] play];
 }
 - (void)silence {
     [messageSound stop];

@@ -1503,6 +1503,23 @@ impl Simulation {
     pub fn weapon_cycle(&self) -> f32 {
         self.combat.settings.graphs[self.combat.status.weapon as usize].cycle
     }
+    pub fn prepare_replay_weapon(
+        &self,
+        recording: &mut crate::network::recording::Recording,
+        height: f32,
+    ) {
+        if let Some(animation) = &self.launcher {
+            recording.weapon = crate::combat::replay::Track::build(
+                recording.frames(),
+                &recording.held,
+                &self.combat,
+                &self.world,
+                animation,
+                height,
+            );
+        }
+    }
+
     pub fn set_mission_water(&mut self, sky: &crate::Sky) {
         self.set_water(sky.settings);
         self.combat.water.kind = sky.liquid_type;

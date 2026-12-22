@@ -2970,3 +2970,13 @@ Byte 57 in the local 64-byte Move and trigger zero in remote Moves give fire inp
 In the temporary Metal test viewer checked a remote player at 44.14 s, then another player and local muzzle flash at 92.78 s. Pause, seek and restart checks passed. Next identify ghost creation, update and deletion boundaries and the snapshot datablock table to recover stable identities, loadouts and projectile events.
 
 Passed formatting, strict all-target Clippy, Objective-C syntax check, 256 portable tests, 170 separate local installer tests, debug and release builds and whitespace checks.
+
+## 2026-12-22 — First-person replay firing
+
+The original preview froze the weapon at idle and pulsed a muzzle sprite on each local trigger edge. Zoom hid the model and flash entirely at the first press. Retain trigger zero on every Move and precompute a separate Combat instance using the installed Spinfusor image graph, onFire binding, launcher animation, and existing projectile and collision code. This preview uses 32 ms camera samples, estimated velocity and the static map. It assumes available ammunition and a living shooter while controlling a player. Reset on observer changes or large jumps. No preview damage feeds back into the recorded camera or other players.
+
+N starts playback just before the next reconstructed shot. Verified the key in a temporary viewer. Metal captures show a zoomed projectile at 27.93 and 28.08 s and the unzoomed flash, recoil and departing disc at 44.25 and 44.40 s. The native audio player reported voice 3 playing on the second shot. In the supplied demo, 179 trigger edges plus held input yielded 196 reconstructed launches, 42 zoomed. All 196 had a sound slot. Server event counts remain unknown. Equipment, ammo, actual projectile events, hits and remote weapon fire still need snapshot and incremental object decoding.
+
+Added a portable interpolation test and an installer test for held fire, script-backed launch, reload, seeking, observer reset and simulation isolation.
+
+Passed formatting, strict all-target Clippy, native syntax, 257 portable tests, 171 separate installer tests, debug and release builds and whitespace checks.

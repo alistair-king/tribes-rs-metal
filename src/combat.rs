@@ -6,6 +6,7 @@ pub(crate) mod flare;
 pub(crate) mod hand;
 pub(crate) mod liquid;
 mod repair_kit;
+pub mod replay;
 pub(crate) mod turrets;
 pub use liquid::vehicle;
 pub(crate) mod satchel;

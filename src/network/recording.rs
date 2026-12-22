@@ -14,6 +14,8 @@ const MAX_TICKS: usize = 1_000_000;
 pub struct Recording {
     players: players::Players,
     fire: Vec<usize>,
+    pub(crate) held: Vec<bool>,
+    pub(crate) weapon: crate::combat::replay::Track,
     pub packets: usize,
     pub positions: usize,
     pub corrections: usize,
@@ -113,7 +115,7 @@ impl Recording {
     fn blocks(mut data: &[u8]) -> io::Result<Self> {
         let mut players = players::Players::default();
         let mut fire = Vec::new();
-        let mut held = false;
+        let mut held = Vec::new();
         let mut packets = 0;
         let mut base = None;
         let mut keys: Vec<Key> = Vec::new();
@@ -161,10 +163,10 @@ impl Recording {
                         let delta = i16::from_le_bytes([block[offset], block[offset + 1]]);
                         state[axis] += f32::from(delta) * (TAU / 65536.);
                     }
-                    if !held && block[57] == 1 {
+                    if held.last() != Some(&true) && block[57] == 1 {
                         fire.push(moves.len() - 1)
                     }
-                    held = block[57] == 1;
+                    held.push(block[57] == 1);
                     moves.push(state);
                 }
                 (3, 8) => {
@@ -224,6 +226,8 @@ impl Recording {
         Ok(Self {
             players,
             fire,
+            held,
+            weapon: Default::default(),
             packets,
             positions: keys.len(),
             corrections,
@@ -248,6 +252,9 @@ impl Recording {
         )
     }
 
+    pub fn weapon_frame(&self, tick: f32) -> Option<crate::combat::replay::WeaponFrame> {
+        self.weapon.sample(tick)
+    }
     pub fn frames(&self) -> &[[f32; 7]] {
         &self.frames
     }

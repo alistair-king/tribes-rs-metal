@@ -859,7 +859,12 @@ struct Buildings {
     replay_step: f32,
     replay_height: f32,
     recording: *const c_void,
-    actors: unsafe extern "C" fn(*const c_void, f32, &mut [[f32; 6]; 12], &mut f32) -> u32,
+    actors: unsafe extern "C" fn(
+        *const c_void,
+        f32,
+        &mut [[f32; 6]; 12],
+        &mut tribes::combat::replay::WeaponFrame,
+    ) -> u32,
     idle_launcher: [[f32; 8]; 3],
     start_ctf: u32,
     font: *const tribes::settings::CounterFont,
@@ -1026,12 +1031,16 @@ unsafe extern "C" fn replay_actors(
     data: *const c_void,
     tick: f32,
     out: &mut [[f32; 6]; 12],
-    flash: &mut f32,
+    weapon: &mut tribes::combat::replay::WeaponFrame,
 ) -> u32 {
     // The viewer calls synchronously while the borrowed recording is alive.
     let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
     let (count, pulse) = rec.actors(tick, out);
-    *flash = pulse;
+    if let Some(frame) = rec.weapon_frame(tick) {
+        *weapon = frame;
+    } else {
+        weapon.flash = pulse;
+    }
     count as u32
 }
 
@@ -1294,6 +1303,10 @@ fn main() -> io::Result<()> {
         weapon_starts[11] = target_start;
         weapon_starts[12] = weapon.vertices.len();
         simulation.set_mission_water(&sky);
+        if let Some(rec) = &mut recording {
+            simulation.prepare_replay_weapon(rec, armour[0].eye_height());
+            println!("Spinfusor reconstruction · N next shot");
+        }
         let start_ctf = ctf.is_some();
         let mut session = String::new();
         let endpoint = ctf.as_ref().and_then(|o| o.endpoint);
@@ -1478,7 +1491,7 @@ fn main() -> io::Result<()> {
         };
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
         let title = CString::new(if recording.is_some(){
-            format!("Tribes  •  {map}  •  Replay preview")
+            format!("Tribes  •  {map}  •  Spinfusor reconstruction")
         }else if endpoint.is_some(){
             format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · Esc exit")
         }else if hunters{
