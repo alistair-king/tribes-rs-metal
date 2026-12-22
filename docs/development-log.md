@@ -2958,3 +2958,15 @@ The supplied file name and terrain samples both identify Surreal. Use the missio
 Next decode the snapshot for mission and object class identities and follow the incremental ghost creation, update and removal records. This pass does not reproduce dynamic players, weapons, events, HUD or recorded audio. No network connection or playback of embedded script commands. Only this one demo has been checked against the inferred layouts.
 
 Passed formatting, strict all-target Clippy, Objective-C syntax checks, 254 portable and 170 separate local installer tests, debug and release builds and whitespace checks.
+
+## 2026-12-22 — Recorded players and trigger feedback
+
+The base client reads player movement at 5db677–5db9a4. Its connection point reader at 588cf0 selects 16, 18 or 20 bits per coordinate from 79252c or uses three absolute floats. Compressed coordinates are sign followed by magnitude relative to the connection point, scaled by the 0.01 value at 79c408. Optional speed uses 13 bits and direction uses 11+10 (43c260). Two 6-bit head angles, 7-bit body heading, a Move, warp flag and 5-bit energy follow. The supplied file has repeated matching fields in the camera packets and spatially coherent world positions.
+
+This is a partial reader. Scan after the control fields for the common movement prefix and validate centred head rotation, ordinary movement inputs and warp bit. Link each candidate to at most one nearby prior observation within eight ticks. Only matched segments render. There are 196,948 such segments in the Surreal recording. Nearest-neighbour matching can lose players, swap identities at crossings or accept spurious updates. The viewer prioritises nearby players in front of the camera within its 12-model limit. Animation uses distance travelled. Heading wraps at the short arc. Seeking uses the same precomputed intervals and trigger edges.
+
+Byte 57 in the local 64-byte Move and trigger zero in remote Moves give fire input. There are 179 local rising edges. Reuse the existing Disc muzzle flash fade for each observed press. All actors currently use light armour and an idle Spinfusor. These pulses indicate input only. Held fire, ammunition, projectile creation, hits, effects and sound require additional server data. No AI players or local gameplay simulation drive this replay.
+
+In the temporary Metal test viewer checked a remote player at 44.14 s, then another player and local muzzle flash at 92.78 s. Pause, seek and restart checks passed. Next identify ghost creation, update and deletion boundaries and the snapshot datablock table to recover stable identities, loadouts and projectile events.
+
+Passed formatting, strict all-target Clippy, Objective-C syntax check, 256 portable tests, 170 separate local installer tests, debug and release builds and whitespace checks.

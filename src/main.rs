@@ -858,6 +858,9 @@ struct Buildings {
     replay_count: usize,
     replay_step: f32,
     replay_height: f32,
+    recording: *const c_void,
+    actors: unsafe extern "C" fn(*const c_void, f32, &mut [[f32; 6]; 12], &mut f32) -> u32,
+    idle_launcher: [[f32; 8]; 3],
     start_ctf: u32,
     font: *const tribes::settings::CounterFont,
     atlas: *const u8,
@@ -1019,6 +1022,19 @@ fn hunters_host_flags() {
         assert!(parse(args).is_err());
     }
 }
+unsafe extern "C" fn replay_actors(
+    data: *const c_void,
+    tick: f32,
+    out: &mut [[f32; 6]; 12],
+    flash: &mut f32,
+) -> u32 {
+    // The viewer calls synchronously while the borrowed recording is alive.
+    let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
+    let (count, pulse) = rec.actors(tick, out);
+    *flash = pulse;
+    count as u32
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let mut hunters = false;
@@ -1029,6 +1045,7 @@ fn main() -> io::Result<()> {
         [cmd,path,rest @ ..] if (cmd=="play" && rest.len()<=1) || (cmd=="inspect-rec" && rest.is_empty())=>{
             let rec=tribes::network::recording::Recording::read(Path::new(path))?;
             println!("Camera replay · {:.3}s · {} moves · {} packets · {} position keys · {} corrections",rec.duration_ms() as f64/1000.,rec.frames().len()-1,rec.packets,rec.positions,rec.corrections);
+            println!("{} remote movement segments · {} local trigger presses",rec.player_segments(),rec.fire_presses());
             if cmd=="inspect-rec"{return Ok(())}
             recording=Some(rec);
             (Some(rest.first().map_or("",String::as_str)),None)
@@ -1110,7 +1127,7 @@ fn main() -> io::Result<()> {
         };
         let (t, mut sky, hunt) = if recording.is_some() {
             println!(
-                "Playing recorded camera on {map} · Space pause · ←/→ seek · R restart · Esc exit"
+                "Replay on {map} with estimated player tracks and trigger flashes · Space pause · ←/→ seek · R restart · Esc exit"
             );
             let (t, sky) = inv.replay_scene(map)?;
             (t, sky, None)
@@ -1264,6 +1281,7 @@ fn main() -> io::Result<()> {
         simulation.set_sensor_animation(&packs);
         simulation.set_target_armour(&armour);
         simulation.set_launcher_animation(&arsenal);
+        let idle_launcher = simulation.launcher_poses(&Default::default())[0];
         let weapon = arsenal.mesh;
         let mut weapon_starts = [0; 13];
         weapon_starts[..5].copy_from_slice(&arsenal.starts);
@@ -1405,6 +1423,11 @@ fn main() -> io::Result<()> {
             replay_count: recording.as_ref().map_or(0, |r| r.frames().len()),
             replay_step: tribes::network::MOVE_MS as f32 / 1000.,
             replay_height: armour[0].eye_height(),
+            recording: recording
+                .as_ref()
+                .map_or(std::ptr::null(), |r| std::ptr::from_ref(r).cast()),
+            actors: replay_actors,
+            idle_launcher,
             start_ctf: if let Some(e) = endpoint {
                 2 + u32::from(e.join)
             } else {
@@ -1455,7 +1478,7 @@ fn main() -> io::Result<()> {
         };
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
         let title = CString::new(if recording.is_some(){
-            format!("Tribes  •  {map}  •  Camera replay")
+            format!("Tribes  •  {map}  •  Replay preview")
         }else if endpoint.is_some(){
             format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · Esc exit")
         }else if hunters{

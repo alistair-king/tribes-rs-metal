@@ -127,6 +127,9 @@ typedef struct {
     const float *replay;
     size_t replayCount;
     float replayStep, replayHeight;
+    const void *recording;
+    unsigned (*actors)(const void *,float,float (*)[6],float *);
+    float idleLauncher[3][8];
     unsigned startCTF;
     const CounterFont *font;
     const unsigned char *atlas;
@@ -180,6 +183,8 @@ typedef struct {
     size_t replayCount;
     double replayTime, replayEnd;
     float replayStep, replayHeight;
+    const void *recording;
+    unsigned (*actors)(const void *,float,float (*)[6],float *);
     BOOL replayPaused;
     NSString *replayTitle;
     int replaySecond;
@@ -311,6 +316,11 @@ typedef struct {
     replayCount=mesh->replayCount;
     replayStep=mesh->replayStep;
     replayHeight=mesh->replayHeight;
+    recording=mesh->recording;
+    actors=mesh->actors;
+    if (replayCount) {
+        for (unsigned i=0;i<13;i++) memcpy(player.launcherPoses[i],mesh->idleLauncher,sizeof(mesh->idleLauncher));
+    }
     if (replayCount) replayEnd=(replayCount-1)*(double)replayStep;
     replaySecond=-1;
     startYaw=mesh->startYaw;
@@ -1466,7 +1476,7 @@ typedef struct {
         }
     }
     unsigned targets = showHitboxes ? 0 : player.targetCount;
-    if (playing && (targets || player.chase.pose.count)) {
+    if ((playing || replayCount) && (targets || player.chase.pose.count)) {
         [enc setRenderPipelineState:armourPipeline];
         [enc setFragmentTexture:weaponTiles atIndex:1];
         for (unsigned i=0; i<targets+(player.chase.pose.count!=0); ++i) {
@@ -1499,6 +1509,11 @@ typedef struct {
             [enc setVertexBuffer:loader offset:0 atIndex:6];
             [enc setFragmentTexture:armourTextures[k] atIndex:0];
             const uint32_t *pack=packModel[local ? player.wornPack : player.targetPacks[i]];
+            if (replayCount) {
+                // Weapon, team and health are not established by the movement update.
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:armourCounts[k]];
+                continue;
+            }
             if ((local && player.health<=0) || (!local && body[3]<=0)) {
                 // Action thread only. The weapon, pack and marker went away at death.
                 [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:bodyCounts[k]];
@@ -1864,7 +1879,22 @@ typedef struct {
     eye=p+(q-p)*t;
     yaw=a[3]+remainderf(b[3]-a[3],2*M_PI)*t;
     pitch=a[4]+(b[4]-a[4])*t;
-    return a[5]+(b[5]-a[5])*t;
+    float fov=a[5]+(b[5]-a[5])*t;
+    float remoteActors[12][6]={0};
+    player.targetCount=actors(recording,tick,remoteActors,&player.flashStrength);
+    // Light armour and the idle launcher are temporary visuals for unknown loadouts.
+    player.health=a[6];
+    player.unarmed=fov<80;
+    for (unsigned n=0;n<player.targetCount;n++) {
+        const float *p=remoteActors[n];
+        float c=cosf(p[3]),s=sinf(p[3]);
+        float body[12]={p[0],p[1],p[2]+replayHeight,1,0,0,replayHeight,0,0,c,-s,0};
+        memcpy(player.targets[n],body,sizeof(body));
+        player.travel[n]=p[4];
+        float flash[8]={p[0]+s,p[1]+c,p[2]+replayHeight,p[5],0,0,0,4};
+        memcpy(player.muzzles[n],flash,sizeof(flash));
+    }
+    return fov;
 }
 - (void)drawRect:(NSRect)rect {
     if (!pipeline || !self.drawableSize.height) return;
@@ -1971,7 +2001,7 @@ typedef struct {
         [enc setFragmentTexture:rainTexture atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:rainCount];
     }
-    if (playing) [self drawPlayer:enc underwater:NO];
+    if (playing || replayCount) [self drawPlayer:enc underwater:NO];
     [enc endEncoding];
     id<CAMetalDrawable> drawable = self.currentDrawable;
     __weak Landscape *weakView = self;

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Recording playback starts with `target/release/tribes play FILE [MAP]`. Verified the supplied Surreal demo on Metal. Space pauses, arrows seek five seconds, R restarts and Esc exits. `inspect-rec FILE` reads the camera track without a window or installer. This milestone reconstructs the viewpoint and zoom on the static map. Next decode the initial snapshot, dynamic object updates and events to show the recorded match. See docs/development-log.md for limits and sample evidence.
+Recording playback starts with `target/release/tribes play FILE [MAP]`. Verified the supplied Surreal demo on Metal. Space pauses, arrows seek five seconds, R restarts and Esc exits. `inspect-rec FILE` reads the camera track without a window or installer. Replays now show estimated remote player movement and trigger flashes. Check the encounters around 0:44 and 1:32. All actors use provisional light armour and a Spinfusor. Next establish ghost IDs, actual equipped items and projectile creation from the snapshot and updates. See docs/development-log.md for limits and sample evidence.
 
 Profiled four-bot Hunters and reduced redundant collision checks. See docs/development-log.md for release measurements. If hitches remain, capture live AppKit frame times around close combat and separate simulation, audio and Metal costs.
 

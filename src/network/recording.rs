@@ -1,4 +1,5 @@
 //! Offline Tribes 2 v4/protocol 51 demo camera. Never execute snapshot contents.
+mod players;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
 use crate::{archive::inflate, invalid};
 use std::{
@@ -11,6 +12,8 @@ const LIMIT: usize = 128 << 20;
 const MAX_TICKS: usize = 1_000_000;
 
 pub struct Recording {
+    players: players::Players,
+    fire: Vec<usize>,
     pub packets: usize,
     pub positions: usize,
     pub corrections: usize,
@@ -19,6 +22,7 @@ pub struct Recording {
 }
 
 struct Key {
+    offset: usize,
     tick: usize,
     point: [f32; 3],
     angles: Option<[f32; 2]>,
@@ -62,6 +66,13 @@ fn packet(bytes: &[u8]) -> Option<(u32, Key)> {
     point.iter().all(|v| v.abs() < 32768.).then_some((
         cursor,
         Key {
+            offset: if angles.is_none() {
+                end
+            } else if observer {
+                end + 224
+            } else {
+                end + 362
+            },
             tick: 0,
             point,
             angles,
@@ -100,6 +111,9 @@ impl Recording {
     }
 
     fn blocks(mut data: &[u8]) -> io::Result<Self> {
+        let mut players = players::Players::default();
+        let mut fire = Vec::new();
+        let mut held = false;
         let mut packets = 0;
         let mut base = None;
         let mut keys: Vec<Key> = Vec::new();
@@ -129,6 +143,7 @@ impl Recording {
                     {
                         continue;
                     }
+                    players.observe(block, key.offset, key.tick, key.point);
                     if let Some(last) = keys.last_mut().filter(|last| last.tick == key.tick) {
                         if key.angles.is_some() || last.angles.is_none() {
                             *last = key
@@ -146,6 +161,10 @@ impl Recording {
                         let delta = i16::from_le_bytes([block[offset], block[offset + 1]]);
                         state[axis] += f32::from(delta) * (TAU / 65536.);
                     }
+                    if !held && block[57] == 1 {
+                        fire.push(moves.len() - 1)
+                    }
+                    held = block[57] == 1;
                     moves.push(state);
                 }
                 (3, 8) => {
@@ -203,12 +222,32 @@ impl Recording {
             ]);
         }
         Ok(Self {
+            players,
+            fire,
             packets,
             positions: keys.len(),
             corrections,
             frames,
         })
     }
+    pub fn player_segments(&self) -> usize {
+        self.players.count()
+    }
+    pub fn fire_presses(&self) -> usize {
+        self.fire.len()
+    }
+    /// Remote XYZ, heading, animation travel and trigger pulse. Stateless for seeks.
+    pub fn actors(&self, tick: f32, out: &mut [[f32; 6]; 12]) -> (usize, f32) {
+        let time = tick.clamp(0., (self.frames.len() - 1) as f32);
+        let frame = self.frames[time as usize];
+        let i = self.fire.partition_point(|&t| t <= time as usize);
+        let edge = i.checked_sub(1).map(|j| self.fire[j]);
+        (
+            self.players.sample(time, frame, out),
+            frame[6] * players::flash(time, edge),
+        )
+    }
+
     pub fn frames(&self) -> &[[f32; 7]] {
         &self.frames
     }
@@ -279,6 +318,7 @@ mod tests {
         let zoom = |n: f32| [0u32.to_le_bytes(), n.to_le_bytes()].concat();
         block(&mut raw, 3, &zoom(110.));
         let mut input = [0; 64];
+        input[57] = 1;
         input[12..14].copy_from_slice(&(-1024i16).to_le_bytes());
         input[16..18].copy_from_slice(&512i16.to_le_bytes());
         block(&mut raw, 2, &input);
@@ -298,6 +338,11 @@ mod tests {
         );
         let r = Recording::decode(&demo(&raw)).unwrap();
         assert_eq!(r.duration_ms(), 128);
+        assert_eq!(r.fire_presses(), 1);
+        let mut out = [[0.; 6]; 12];
+        assert_eq!(r.actors(4., &mut out).1, 0.);
+        assert_eq!(r.actors(0., &mut out).1, 1.);
+        assert!((0.4..0.6).contains(&r.actors(1.5, &mut out).1));
         assert_eq!(r.frames[0], [1., 2., 3., 1., -0.25, 110., 1.]);
         assert_eq!(
             r.frames[1],
