@@ -108,7 +108,7 @@ typedef struct {
     const unsigned char *hudSound;
     size_t hudSoundLen;
     char hudLine[256];
-    unsigned viewportWidth,chatRect[4]; const unsigned char *chatPixels;
+    unsigned chatAction,viewportWidth,chatRect[4]; const unsigned char *chatPixels;
     float flagGauge[5];
     float spawnLook[2];
     unsigned clusterRect[4]; const unsigned char *clusterPixels;

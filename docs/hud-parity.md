@@ -8,7 +8,7 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 | Objectives | Scripted Hunters and CTF counters and clock, CTF and Hunters scores and Hunters results | Compare clock over the compass on resize, finish DebriefGui and objective markers |
 | Aim | retCenterHud, weapon bitmap, scripted ring visibility, ammo text and deployment marker | Compare autoResize, opacity, text alignment and the third-person projection at multiple scales |
 | Equipment | Inventory, weapon and backpack panels | Active, depleted, cloaked and unavailable states. Compare placement and clipping |
-| Messages | ChatDlg background, scripted client history, DebriefGui chat entry and scrolling, profile colours, alerts and death instructions | In-game chat entry, paging, size preferences, inline markup, respawn display, input and menu visibility. Check for debug overlays |
+| Messages | ChatDlg background, scripted resizing, paging and client history, DebriefGui chat entry and scrolling, profile colours, alerts and death instructions | In-game chat entry, saved preferences, inline markup, respawn display, input and menu visibility. Check for debug overlays |
 
 ## Acceptance checks
 

@@ -1097,6 +1097,12 @@ impl Simulation {
         self.chat = Some(crate::script::cluster::chat::Chat::read(inv)?);
         Ok(())
     }
+    pub fn chat_action(&mut self, index: usize) -> Result<(), String> {
+        if let Some(chat) = self.chat.as_mut() {
+            chat.action(index)?;
+        }
+        Ok(())
+    }
     pub fn chat_panel(&mut self, width: u32) -> Option<([u32; 4], &[u8])> {
         if self.continue_button().is_some() {
             if !self.hunters.as_ref()?.debrief_chat() {

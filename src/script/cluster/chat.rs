@@ -1,4 +1,5 @@
 //! One script-managed client log shared by ChatDlg and DebriefGui.
+mod size;
 use super::*;
 use crate::script::ctf::score::panel::{field_tiles, Style, HEIGHT, WIDTH};
 use crate::script::scroll;
@@ -12,12 +13,19 @@ use std::collections::VecDeque;
 struct History {
     lines: VecDeque<(String, usize)>,
     color: usize,
+    paged: bool,
 }
 impl Native for History {
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
-            (None, "chatpagedown.isvisible", []) => Ok(Num(0.)),
-            (None, "chatpagedown.setvisible", [v]) if !v.truth() => Ok(Empty),
+            (Some(size::TEXT), "resize", [_, _, _, _]) => Ok(Empty),
+            (Some(size::TEXT), "getgroup", []) => Ok(Object(size::CONTENT)),
+            (Some(size::CONTENT), "getgroup", []) => Ok(Object(size::SCROLL)),
+            (Some(size::PAGE), "isvisible", []) => Ok(Num(self.paged as u8 as f32)),
+            (Some(size::PAGE), "setvisible", [v]) => {
+                self.paged = v.truth();
+                Ok(Empty)
+            }
             (None, "hudmessagevector.getnumlines", []) => Ok(Num(self.lines.len() as f32)),
             (None, "hudmessagevector.getlinetag", [Num(0.)]) => Ok(Num(0.)),
             (None, "hudmessagevector.popfrontline", []) => {
@@ -54,6 +62,10 @@ pub(crate) struct Chat {
     history: History,
     fields: Fields,
     append: Program,
+    actions: [Program; 3],
+    marker: Vec<u8>,
+    marker_size: [usize; 2],
+    base_height: usize,
     width: usize,
 }
 impl Chat {
@@ -66,13 +78,14 @@ impl Chat {
         let mut defs = Definitions::default();
         defs.table_assignments(&source("scripts/clientdefaults.cs")?, "ChatDefaults", |k| {
             k.eq_ignore_ascii_case("$pref::HudMessageLogSize")
+                || k.eq_ignore_ascii_case("$pref::chatHudLength")
         })?;
         defs.selected_callbacks(&source("scripts/client.cs")?, &["addMessageHudLine"])?;
         let mut history = History::default();
         let mut fields = Fields::default();
         fields.global("$LastHudTarget", Num(0.));
         Program::load(&defs, "ChatDefaults")?.run(&mut history, &mut fields, &[])?;
-        let append = Program::load(&defs, "addMessageHudLine")?;
+        let append = Program::objects(&defs, "addMessageHudLine", size::OBJECTS)?;
         let gui = source("gui/chatdlg.gui")?;
         let gui = crate::script::lex(&gui)?;
         let profiles = source("gui/guiprofiles.cs")?;
@@ -93,7 +106,7 @@ impl Chat {
             return Err("invalid chat layout".into());
         }
         let scroll = gui_fields(&gui, "GuiScrollCtrl", "ChatScrollHud")?;
-        let scroll = within(scroll("position")?, scroll("extent")?, [w, h])?;
+        let mut scroll = within(scroll("position")?, scroll("extent")?, [w, h])?;
         let control = gui_fields(&gui, "GuiMessageVectorCtrl", "ChatHud")?;
         let number = |s: &str| {
             s.parse::<usize>()
@@ -166,11 +179,34 @@ impl Chat {
             .take(h)
             .flat_map(|row| row[..4 * w].iter().copied())
             .collect();
+        let page = gui_fields(&gui, "GuiBitmapCtrl", "chatPageDown")?;
+        let marker_size = pair(page("extent")?)?;
+        let [mw, mh] = marker_size;
+        if mw == 0 || mw > w || mh == 0 || mh > h {
+            return Err("bad page marker size".into());
+        }
+        let mut marker = vec![0; 4 * mw * mh];
+        let key = format!("textures/{}.png", page("bitmap")?).to_lowercase();
+        let png = inv
+            .resources
+            .get(&key)
+            .ok_or_else(|| format!("missing {key}"))?;
+        if unsafe { decode_rgba(png.as_ptr(), png.len(), marker.as_mut_ptr(), mw, mh, 4 * mw) } != 1
+        {
+            return Err("bad page marker".into());
+        }
+        let actions = size::init(inv, &gui, style.size, &mut history, &mut fields)?;
+        let [height, sh] = size::heights(&fields, scroll[1], line)?;
+        scroll[3] = sh;
         Ok(Self {
+            actions,
+            marker,
+            marker_size,
+            base_height: h,
             origin,
             parent: parent_width,
             canvas,
-            field: [w, h],
+            field: [w, height],
             scroll,
             debrief,
             showing_results: false,
@@ -202,6 +238,18 @@ impl Chat {
         self.width = 0;
         Ok(())
     }
+    pub fn action(&mut self, index: usize) -> Result<(), String> {
+        self.actions.get(index).ok_or("unknown chat action")?.run(
+            &mut self.history,
+            &mut self.fields,
+            &[Num(1.)],
+        )?;
+        let [height, sh] = size::heights(&self.fields, self.scroll[1], self.line)?;
+        self.field[1] = height;
+        self.scroll[3] = sh;
+        self.width = 0;
+        Ok(())
+    }
     pub fn draw(&mut self, screen: u32) -> ([u32; 4], &[u8]) {
         let [w, h] = self.field;
         let width = ((screen as usize * self.parent / self.canvas).saturating_sub(self.parent - w))
@@ -212,6 +260,13 @@ impl Chat {
             self.width = width;
             self.pixels.resize(width * h * 4, 0);
             for y in 0..h {
+                let row = if y < 8 {
+                    y
+                } else if y >= h - 8 {
+                    self.base_height - (h - y)
+                } else {
+                    8 + (y - 8) * (self.base_height - 16) / (h - 16)
+                };
                 for x in 0..width {
                     let col = if x < 8 {
                         x
@@ -220,14 +275,34 @@ impl Chat {
                     } else {
                         8 + (x - 8) * (w - 16) / (width - 16)
                     };
-                    let src = (y * w + col) * 4;
+                    let src = (row * w + col) * 4;
                     let dst = (y * width + x) * 4;
                     self.pixels[dst..dst + 4].copy_from_slice(&self.base[src..src + 4]);
                 }
             }
             let [x, y, sw, sh] = self.scroll;
             let available = width.saturating_sub(w - sw);
-            self.draw_text(width, [x, y, available, sh]);
+            self.draw_text(width, [x, y, available, sh], true);
+            if self.history.paged {
+                if let Some([mx, my]) = self
+                    .fields
+                    .get(size::PAGE, "position")
+                    .and_then(|v| pair(&v.text().ok()?).ok())
+                {
+                    let [mw, mh] = self.marker_size;
+                    let mx = width.saturating_sub(w.saturating_sub(mx));
+                    if mx + mw <= width && my.saturating_add(mh) <= h {
+                        layer(
+                            &mut self.pixels,
+                            width,
+                            [mx, my, mw, mh],
+                            &self.marker,
+                            [255; 3],
+                            1.,
+                        );
+                    }
+                }
+            }
         }
         let [x, y] = self.origin;
         ([x, y, width, h].map(|v| v as u32), &self.pixels)
@@ -253,7 +328,7 @@ impl Chat {
         if !self.showing_results {
             self.pixels.clear();
             self.pixels.resize(stride * h * 4, 0);
-            self.draw_text(stride, [0, 0, w, h]);
+            self.draw_text(stride, [0, 0, w, h], false);
             let rows = h / self.line;
             self.bar.update(
                 [x + w, y, h],
@@ -266,8 +341,9 @@ impl Chat {
         }
         ([x, y, stride, h].map(|v| v as u32), &self.pixels)
     }
-    fn draw_text(&mut self, width: usize, [x, y, available, sh]: Rect) {
+    fn draw_text(&mut self, width: usize, [x, y, available, sh]: Rect, live: bool) {
         let rows = sh / self.line;
+        let pinned = live && self.history.paged;
         self.wrapped = 0;
         let mut lines = VecDeque::new();
         for (text, color) in &self.history.lines {
@@ -290,7 +366,7 @@ impl Chat {
                         }
                         end = at + c.len_utf8();
                     }
-                    if lines.len() == rows.saturating_add(self.from_bottom) {
+                    if !pinned && lines.len() == rows.saturating_add(self.from_bottom) {
                         lines.pop_front();
                     }
                     self.wrapped += 1;
@@ -300,8 +376,38 @@ impl Chat {
                 }
             }
         }
-        self.from_bottom = lines.len().saturating_sub(rows);
-        for (row, (indent, text, color)) in lines.into_iter().take(rows).enumerate() {
+        let max = self.wrapped.saturating_sub(rows);
+        let first = if pinned {
+            let y = self
+                .fields
+                .get(size::TEXT, "position")
+                .and_then(|v| v.text().ok())
+                .and_then(|s| s.split_whitespace().nth(1)?.parse::<i32>().ok())
+                .unwrap_or(0);
+            (y.saturating_neg().max(0) as usize / self.line).min(max)
+        } else {
+            max
+        };
+        if live {
+            self.fields.put(
+                size::TEXT,
+                "extent",
+                Text(format!("{} {}", available, self.wrapped * self.line)),
+            );
+            self.fields.put(
+                size::TEXT,
+                "position",
+                Text(format!("0 -{}", first * self.line)),
+            );
+        } else {
+            self.from_bottom = lines.len().saturating_sub(rows);
+        }
+        for (row, (indent, text, color)) in lines
+            .into_iter()
+            .skip(if pinned { first } else { 0 })
+            .take(rows)
+            .enumerate()
+        {
             self.style.face.draw(
                 &mut self.pixels,
                 width,
@@ -341,6 +447,11 @@ fn playgui_chat() {
     }
     assert_eq!(chat.history.lines.len(), 7);
     let in_game = chat.draw(640).1.to_vec();
+    for height in [140, 200, 72] {
+        chat.action(0).unwrap();
+        assert_eq!(chat.draw(640).0, [8, 8, 256, height]);
+    }
+    assert_eq!(chat.draw(640).1, in_game);
     let (bounds, results) = chat.draw_results();
     assert_eq!(bounds, [57, 25, 237, 170]);
     assert!(results
@@ -355,6 +466,18 @@ fn playgui_chat() {
     }
     assert_eq!(chat.history.lines.len(), 40);
     assert_eq!(chat.history.lines.front().unwrap().0, "message 10");
+    let recent = chat.draw(640).1.to_vec();
+    chat.action(1).unwrap();
+    let older = chat.draw(640).1.to_vec();
+    assert!(chat.history.paged);
+    assert_ne!(recent, older);
+    chat.push("new while paged", 0).unwrap();
+    assert_eq!(older, chat.draw(640).1);
+    chat.action(2).unwrap();
+    chat.draw(640);
+    chat.action(2).unwrap();
+    assert!(!chat.history.paged);
+    assert_ne!(older, chat.draw(640).1);
     let bottom = chat.draw_results().1.to_vec();
     chat.pointer([284, 29], false);
     assert_ne!(chat.draw_results().1, bottom);

@@ -137,6 +137,7 @@ struct PlayerFrame {
     hud_sound: *const u8,
     hud_sound_len: usize,
     hud_line: [u8; 256],
+    chat_action: u32,
     viewport_width: u32,
     chat_rect: [u32; 4],
     chat_pixels: *const u8,
@@ -376,6 +377,11 @@ fn render_player(
     if let Some(clip) = sound {
         out.hud_sound = clip.as_ptr();
         out.hud_sound_len = clip.len();
+    }
+    if out.chat_action != 0 {
+        if let Err(err) = sim.chat_action((out.chat_action - 1) as usize) {
+            eprintln!("Chat control failed {err}");
+        }
     }
     out.chat_pixels = std::ptr::null();
     if let Some((rect, pixels)) = sim.chat_panel(out.viewport_width) {

@@ -223,7 +223,7 @@ typedef struct {
     BOOL playing, thirdPerson, mouseJet, queuedJump, captured, directCTF, pairedCTF;
     CGFloat weaponScroll, resultScroll;
     int scrollRequest[3];
-    unsigned clickRequest[3];
+    unsigned clickRequest[3],chatAction;
     NSString *debriefKey;
     double lastHUD, equippedAt;
     CFTimeInterval fpsStart;
@@ -743,6 +743,8 @@ typedef struct {
     memset(clickRequest,0,sizeof clickRequest);
     memcpy(state.debriefScroll,scrollRequest,sizeof scrollRequest);
     memset(scrollRequest,0,sizeof scrollRequest);
+    state.chatAction=chatAction;
+    chatAction=0;
     state.viewportWidth=(unsigned)NSWidth(self.bounds);
     state.pitch = pitch;
     state.look[0]=cameraLook.x;
@@ -997,6 +999,16 @@ typedef struct {
         return;
     }
     if (event.keyCode == 53 && !event.isARepeat) [self.window performClose:nil];
+    else if (playing && (event.keyCode==116 || event.keyCode==121)) {
+        chatAction=event.keyCode==116 ? 2 : 3;
+        [self advancePlayer:0 action:0];
+    }
+    else if (playing && [key isEqualToString:@"p"] && (event.modifierFlags & NSEventModifierFlagShift)) {
+        if (!event.isARepeat) {
+            chatAction=1;
+            [self advancePlayer:0 action:0];
+        }
+    }
     else if ([key isEqualToString:@"p"] && !pairedCTF) {
         if (event.isARepeat) return;
         mouseJet = queuedJump = NO;
