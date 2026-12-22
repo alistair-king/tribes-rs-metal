@@ -278,6 +278,7 @@ impl Inventory {
                     || name.ends_with("_male_jet.dsq")
                     || name.ends_with("_male_fall.dsq")
                     || name.ends_with("_male_land.dsq")
+                    || (name.contains("_male_die") && name.ends_with(".dsq") && !bytes.is_empty())
                     || (ext == "png" && name.starts_with("textures/skins/"))
                     || ext == "dif"
                     || ext == "nav"

@@ -330,6 +330,7 @@ impl ObserverInput {
 
 #[derive(Default)]
 struct Animation {
+    facing: f32,
     playback: Playback,
     previous_pose: Playback,
     aim_weight: f32,
@@ -359,6 +360,10 @@ impl Animation {
         pose
     }
     fn advance(&mut self, combat: &crate::combat::Combat, input: Input, state: AnimationState) {
+        if combat.status.health <= 0. {
+            return;
+        }
+        self.facing = input.yaw;
         let AnimationState {
             takeoff, landing, ..
         } = state;
@@ -1654,16 +1659,62 @@ impl Simulation {
         let forward = V(s * cp, c * cp, sp);
         let up = V(-s * sp, -c * sp, cp);
         let right = V(c, -s, 0.);
-        let max = self.combat.settings.tuning.armour.camera_distance;
+        let death = self.combat.death_view();
+        let pivot = if death.is_some() {
+            eye + UP * (self.combat.player_size().2 * 0.5 - self.combat.eye_height())
+        } else {
+            eye
+        };
+        let max = death.map_or(
+            self.combat.settings.tuning.armour.camera_distance,
+            |(_, radius, _)| radius,
+        );
         // Offset above the sight line so the helmet clears the reticle.
-        let arm = up * 0.28 - forward * 0.96;
+        let arm = if death.is_some() {
+            forward * -1.
+        } else {
+            up * 0.28 - forward * 0.96
+        };
         let mut distance = max;
         // Probe the camera centre and corners, leaving near-plane clearance.
         for (a, b) in [(0., 0.), (-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
-            let origin = eye + right * (a * 0.2) + up * (b * 0.14);
+            let origin = pivot + right * (a * 0.2) + up * (b * 0.14);
             if let Some(hit) = self.world.cast(origin, arm * max) {
                 distance = distance.min((hit - origin).length() - 0.2);
             }
+        }
+        if let Some((seq, _, elapsed)) = death {
+            let profile = self.combat.player_profile;
+            let Some(pose) = self
+                .combat
+                .range
+                .rigs
+                .as_ref()
+                .and_then(|rigs| rigs[profile].death_pose(seq, elapsed))
+            else {
+                return ChaseView::default();
+            };
+            let (sin, cos) = self.animation.facing.sin_cos();
+            let V(cx, cy, cz) = pivot + arm * distance.max(0.);
+            return ChaseView {
+                camera: [cx, cy, cz],
+                body: [
+                    x,
+                    y,
+                    z - self.combat.eye_height(),
+                    1.,
+                    0.,
+                    0.,
+                    0.,
+                    profile as f32,
+                    0.,
+                    cos,
+                    -sin,
+                    0.,
+                ],
+                pose,
+                ..Default::default()
+            };
         }
         if (distance < 0.85 && self.combat.remote.index.is_none()) || state.combat.health <= 0. {
             return ChaseView::default();
@@ -3398,6 +3449,14 @@ mod tests {
         run(&mut sim, 1, Input::default());
         assert_eq!(sim.combat.status.health, 0.);
         assert!(sim.combat.status.respawn > 9.9);
+        let dead = sim.advance(0., Input::default());
+        let view = sim.chase_view(&dead, 0., 0.);
+        assert!(view.pose.count > 0, "{:?}", sim.combat.death_view());
+        let turned = sim.chase_view(&dead, 1., 0.);
+        assert_ne!(view.camera, turned.camera);
+        assert_eq!(view.body, turned.body);
+        assert_eq!(view.pose.bones, turned.pose.bones);
+        assert_eq!(sim.combat.death_view().unwrap().1, 4.5);
         let feed: Vec<_> = std::iter::from_fn(|| sim.hunters.as_mut().unwrap().take_notice())
             .map(|n| n.line)
             .collect();
@@ -3412,6 +3471,8 @@ mod tests {
         };
         run(&mut sim, 1, trigger);
         assert_eq!(sim.combat.status.health, 0.);
+        let later = sim.advance(0., Input::default());
+        assert_ne!(view.pose.bones, sim.chase_view(&later, 0., 0.).pose.bones);
         for _ in 0..1400 {
             if sim.combat.status.respawn <= 0. {
                 break;
@@ -3421,6 +3482,7 @@ mod tests {
         run(&mut sim, 1, trigger);
         run(&mut sim, 1, Input::default());
         assert!(sim.combat.status.health > 0.);
+        assert!(sim.combat.death_view().is_none());
         assert_eq!(sim.combat.status.weapon, crate::combat::Weapon::Disc);
         assert_eq!(sim.targets().count, 1);
         sim.hunters.as_mut().unwrap().camp_for_test();

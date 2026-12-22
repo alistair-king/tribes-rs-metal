@@ -676,7 +676,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         const unsigned *r=status.chatRect;
         [chatBitmap drawInRect:NSMakeRect(r[0],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
     }
-    if (status.health<=0) {
+    if (status.health<=0 && !status.chase.pose.count) {
         [[NSColor colorWithRed:0.18 green:0.01 blue:0.01 alpha:0.55] setFill];
         NSRectFill(self.bounds);
         NSString *msg=status.respawn>0 ?

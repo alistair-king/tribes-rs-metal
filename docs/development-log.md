@@ -2758,3 +2758,13 @@ Execute the damage names and death message tables from damageTypes.cs and deathM
 The paired window test asserts identical visitor death text. The Hunters round test overrides the suicide line in memory and checks substitutions for the name and damage label. Current armours are male. Implement objects and headshot flags remain incomplete, so turret, vehicle and headshot variants need more work. Offline random draws have no original-client timing comparison.
 
 Formatting, strict Clippy, native syntax, 243 portable tests, 155 local installer tests, release build and diff checks passed.
+
+### Player death action threads and orbit
+
+The supplied playDeathAnimation callback chooses the action thread using the impact quadrant, vertical zone and damage type. The body axes use the most recent combat aim and standing armour bounds. Contacts on the central axis have no quadrant. Unknown poses and source-less damage can therefore use the script fallback. Camera::setOrbitMode supplies the orbit distance. The presentation pivots at half the standing height, clips against the world and keeps the body facing fixed. The simulation and audio listener remain at the player.
+
+TSShapeConstructor supplies 11 death labels per armour with file reuse on medium and heavy. The stock medium slump file is empty and its constructor chooses the back clip. Sample the non-looping DSQ pose and hold its last frame. Ground tracks are consumed without moving the body. The paired peer is drawn independently of the collision roster while dead, without equipment or the health marker. Scripted HUD controls stay visible in place of the preview red respawn overlay when the orbit is active. Exact pivot, hit classification, corpse physics and alignment with original client frames remain unverified.
+
+The installer tests cover six callback choices, 33 armour mappings, orbit rotation independent of facing, animation progress and cleanup, and agreement of paired poses. The selection test also checks the later of the two player.cs assignments to TorsoBackFallForward.
+
+Formatting, strict Clippy, native syntax, 243 portable tests, 156 local installer tests, release build and diff checks passed. No desktop motion comparison yet.

@@ -559,7 +559,7 @@ use crate::settings::Armour;
 use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct Live {
-    pub assets: Arc<[[String; 12]; 3]>,
+    pub assets: Arc<[crate::settings::ArmourAssets; 3]>,
     defs: Arc<Definitions>,
     slots: Arc<Vec<crate::settings::tr2::Slot>>,
     initial: Arc<(Inventory, Fields)>,

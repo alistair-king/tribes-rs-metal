@@ -264,12 +264,30 @@ impl HumanMatch {
         let actors = [&self.scene.combat, &self.other];
         let observer = actors.get(viewer)?;
         let mut frame = observer.range.render(None);
-        if frame.count == 0 {
-            return Some(frame);
-        }
         let i = 1 - viewer;
         let actor = actors[i];
         let profile = actor.player_profile;
+        // Keep the body visible to the other player while the collision
+        // roster excludes it. Both views use the same pending death clock.
+        if let Some((seq, _, elapsed)) = actor.death_view() {
+            if let Some(pose) = actor
+                .range
+                .rigs
+                .as_ref()
+                .and_then(|r| r[profile].death_pose(seq, elapsed))
+            {
+                let V(x, y, z) = self.bodies[i].pos;
+                let (sin, cos) = self.animations[i].facing.sin_cos();
+                frame.instances[0] = [x, y, z, 0., 0., 0., 0., profile as f32, 0., cos, -sin, 0.];
+                frame.count = 1;
+                frame.poses[0] = pose;
+                frame.disarmed |= 1;
+            }
+            return Some(frame);
+        }
+        if frame.count == 0 {
+            return Some(frame);
+        }
         let repair = if i == 0 {
             self.scene.repair.equipped()
         } else {

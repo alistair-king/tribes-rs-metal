@@ -290,6 +290,7 @@ enum Track {
     Jet,
     Fall,
     Land,
+    Death,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -330,6 +331,7 @@ pub(crate) struct AimRig {
     jet: Clip,
     fall: Clip,
     land: Clip,
+    deaths: std::collections::BTreeMap<String, Clip>,
     muzzle: [f32; 3],
     player_tips: [V; 12],
     pub(crate) nozzles: [Option<usize>; 2],
@@ -442,6 +444,18 @@ impl AimRig {
         )
     }
 
+    pub(crate) fn death_pose(&self, label: &str, seconds: f32) -> Option<TargetPose> {
+        let clip = self.deaths.get(label)?;
+        let mut pose = TargetPose::default();
+        self.pose(
+            clip,
+            (seconds / clip.duration).clamp(0., 1.),
+            false,
+            [0.; 3],
+            &mut pose,
+        );
+        Some(pose)
+    }
     pub(crate) fn landing_duration(&self) -> f32 {
         self.land.duration
     }
@@ -607,6 +621,14 @@ fn poses(
     }
     let [dx, dy, _] = match ground {
         0 if track == Track::Fall => [0.; 3],
+        1..=256 if track == Track::Death => {
+            // Non-looping death sequences carry sampled ground tracks.
+            for _ in 0..ground {
+                s.floats::<3>()?;
+            }
+            s.take(ground * 8)?;
+            [0.; 3]
+        }
         1 => {
             let p = s.floats::<3>()?;
             s.take(8)?;
@@ -627,6 +649,7 @@ fn poses(
         Track::Jet => b"Jet",
         Track::Fall => b"Fall",
         Track::Land => b"Land",
+        Track::Death => b"Die",
     };
     if s.u32()? != 0 || s.u32()? != 1 {
         return Err(invalid("unexpected DSQ sequence count"));
@@ -636,7 +659,14 @@ fn poses(
     // The medium side file is labelled Back internally. Its constructor
     // names it side and its ground track travels along negative X.
     let lateral = track == Track::Side && dx < -0.1 && dy.abs() < 0.001;
-    if !(actual.eq_ignore_ascii_case(label) || lateral && actual.eq_ignore_ascii_case(b"Back")) {
+    let death = track == Track::Death
+        && actual
+            .get(..3)
+            .is_some_and(|s| s.eq_ignore_ascii_case(label));
+    if !(death
+        || actual.eq_ignore_ascii_case(label)
+        || lateral && actual.eq_ignore_ascii_case(b"Back"))
+    {
         return Err(invalid("unexpected armour DSQ sequence"));
     }
     if moving && !(0.1..=12.).contains(&stride) {
@@ -647,6 +677,7 @@ fn poses(
     let [duration] = s.floats()?;
     let expected_flags = match track {
         Track::Look => 40,
+        Track::Death => 32,
         Track::Jump | Track::Jet | Track::Fall | Track::Land => ground * 32,
         _ => 48,
     };
@@ -757,9 +788,9 @@ fn bake_pose(
 
 impl Inventory {
     pub fn armour(&self, settings: &crate::settings::Settings) -> io::Result<[Armour; 3]> {
-        let load = |assets: &[String; 12]| -> io::Result<Armour> {
+        let load = |assets: &crate::settings::ArmourAssets| -> io::Result<Armour> {
             let [model, clip, run, side, back, look, ski, jump, stand_jump, jet, fall, land] =
-                assets;
+                &assets.motion;
             let bytes = self.asset(&format!("shapes/{model}"))?;
             let m = Model::decode(bytes, true).map_err(|e| invalid(&format!("{model}: {e}")))?;
             let rig = &m.nodes;
@@ -834,6 +865,11 @@ impl Inventory {
                 jet: read(jet, Track::Jet, None)?.0,
                 fall: read(fall, Track::Fall, None)?.0,
                 land: read(land, Track::Land, None)?.0,
+                deaths: assets
+                    .deaths
+                    .iter()
+                    .map(|(label, path)| Ok((label.clone(), read(path, Track::Death, None)?.0)))
+                    .collect::<io::Result<_>>()?,
                 muzzle: [0.; 3],
                 player_tips: [[0.; 3]; 12],
                 nozzles: [
@@ -1146,6 +1182,13 @@ mod tests {
         for (i, mut a) in inv.armour(&settings).unwrap().into_iter().enumerate() {
             assert_eq!(a.vertices.len() / 3, [1616, 1637, 1591][i]);
             assert_eq!(a.nodes, [32, 32, 36][i]);
+            assert_eq!(a.aim.deaths.len(), 11);
+            for label in a.aim.deaths.keys() {
+                let start = a.aim.death_pose(label, 0.).unwrap();
+                let end = a.aim.death_pose(label, 60.).unwrap();
+                assert_ne!(start.bones, end.bones);
+                assert_eq!(end.bones, a.aim.death_pose(label, 120.).unwrap().bones);
+            }
             assert_eq!(a.root_frames, [13, 20, 13][i]);
             assert_eq!(a.poses.len() / a.nodes - a.root_frames, [11, 13, 13][i]);
             assert!((a.duration - 1.36667).abs() < 0.0001);
@@ -1233,7 +1276,7 @@ mod tests {
                 let [x, y, z] = a.aim.player_tip(&straight, slot);
                 assert!(x.is_finite() && y > 0. && z.is_finite());
             }
-            let [model, clip, ..] = &settings.armour_assets[i];
+            let [model, clip, ..] = &settings.armour_assets[i].motion;
             let bytes = inv.asset(&format!("shapes/{model}")).unwrap();
             let nodes = Model::decode(bytes, true).unwrap().nodes;
             let names = bone_names(bytes, &nodes, b"Bip01 Pelvis\0").unwrap();

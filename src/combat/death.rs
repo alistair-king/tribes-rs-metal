@@ -1,5 +1,5 @@
 //! Offline client death. Run the default game callback in a staged scene.
-//! Only the local HUD and respawn queue are published by this adapter.
+//! Publish HUD state, camera, action thread and the respawn queue together.
 use super::{Combat, Hit};
 use crate::script::{
     events::{Action, Events},
@@ -17,6 +17,7 @@ const CHARGE: u32 = 7;
 #[derive(Debug)]
 pub(crate) struct Scripts {
     killed: Program,
+    animation: Fields,
     ready: Program,
     trigger: Program,
 }
@@ -26,6 +27,8 @@ struct Host {
     delete_charge: bool,
     now: u32,
     spawn: bool,
+    orbit: Option<f32>,
+    action: Option<String>,
     events: Events,
     commands: Vec<(String, Vec<Val>)>,
     messages: Vec<Vec<Val>>,
@@ -33,6 +36,8 @@ struct Host {
 pub(super) struct Pending {
     score: Option<(f32, Option<usize>)>,
     spawn: bool,
+    orbit: Option<f32>,
+    action: Option<String>,
     fields: Fields,
     events: Events,
 }
@@ -99,17 +104,26 @@ impl Native for Host {
             (Some(GAME), "updatekillscores", [Object(CLIENT), Object(killer), kind, _]) => {
                 self.score = Some((kind.number()?, *killer))
             }
-            // World drops, camera orbits and AI have no local receivers.
+            (Some(PLAYER), "setactionthread", [Text(seq)]) => {
+                self.action = Some(seq.to_ascii_lowercase())
+            }
+            (Some(CAMERA), "setorbitmode", [Object(PLAYER), _, lo, hi, distance]) => {
+                let (lo, hi) = (lo.number()?, hi.number()?);
+                if !(0.0..=hi).contains(&lo) || hi > 1000. {
+                    return Err("invalid camera orbit".into());
+                }
+                self.orbit = Some(distance.number()?.clamp(lo, hi));
+            }
+            // The game mode owns world drops, broadcasts and AI.
             (Some(PLAYER), "getmountedimage", [_]) => return Ok(Num(0.)),
             (Some(PLAYER), "gettransform", []) => return Ok(Empty),
             (Some(PLAYER), "setrepairrate" | "setimagetrigger", _)
-            | (Some(CAMERA), "settransform" | "setorbitmode", _)
+            | (Some(CAMERA), "settransform", _)
             | (Some(CLIENT), "setcontrolobject", _)
             | (Some(GAME), "displaydeathmessages", _)
             | (
                 None,
-                "playdeathanimation"
-                | "playdeathcry"
+                "playdeathcry"
                 | "settargetdatablock"
                 | "settargetsensordata"
                 | "deactivatedeploysensor"
@@ -125,13 +139,21 @@ impl Native for Host {
 }
 impl Scripts {
     pub fn read(defs: &Definitions) -> Result<Self, String> {
+        let mut animation = Fields::default();
+        for (key, value) in &defs.globals {
+            if key.starts_with("$playerdeathanim::") || key.starts_with("$damagetype::") {
+                if let crate::script::Value::Number(n) = value {
+                    animation.global(key, Val::Num(*n as f32));
+                }
+            }
+        }
         Ok(Self {
+            animation,
             killed: Program::objects_with_deferred(
                 defs,
                 "DefaultGame::onClientKilled",
                 &[("", CLIENT, "GameConnection")],
                 &[
-                    "playdeathanimation",
                     "playdeathcry",
                     "deactivatedeploysensor",
                     "servercmdresetcontrolobject",
@@ -149,6 +171,7 @@ impl Scripts {
         use Val::*;
         let scripts = c.settings.equipment.as_ref().ok_or("missing client HUD")?;
         let mut fields = scripts.weapons.hand.globals();
+        fields.import_globals(&self.animation, "$");
         fields.put(CLIENT, "suicideRespawnTime", Num(0.));
         fields.put(CLIENT, "player", Object(PLAYER));
         fields.put(CLIENT, "camera", Object(CAMERA));
@@ -177,7 +200,7 @@ impl Scripts {
                 Object(killer),
                 Num(kind),
                 Empty,
-                Empty,
+                Text(c.damage_location(hit.point)),
             ],
         )?;
         if host.events.next() != Some(Action::ClearWaitRespawn) {
@@ -219,6 +242,8 @@ impl Scripts {
         c.weapon_hud = weapons;
         c.pack_icon = icon;
         Ok(Pending {
+            action: host.action,
+            orbit: host.orbit,
             score: host
                 .score
                 .map(|(kind, killer)| (kind, if killer == CLIENT { None } else { hit.owner })),
@@ -229,6 +254,39 @@ impl Scripts {
     }
 }
 impl Combat {
+    // Express the contact in the standing player box. A contact at the
+    // centre has no incoming quadrant, so leave it unset for the script.
+    fn damage_location(&self, point: crate::collision::V) -> String {
+        let Some((feet, aim)) = self.hit_frame else {
+            return String::new();
+        };
+        let delta = point - feet;
+        let profile = &self.settings.damage.profiles[self.player_profile];
+        let height = delta.2 / self.player_size().2;
+        let vertical = if height >= profile.head {
+            "head"
+        } else if height >= profile.torso {
+            "torso"
+        } else {
+            "legs"
+        };
+        let front = delta.0 * aim.0 + delta.1 * aim.1;
+        let right = delta.0 * aim.1 - delta.1 * aim.0;
+        if front.abs() + right.abs() < 0.0001 {
+            return vertical.into();
+        }
+        let depth = if front >= 0. { "front" } else { "back" };
+        let side = if right >= 0. { "right" } else { "left" };
+        format!("{vertical} {depth}_{side}")
+    }
+    pub(crate) fn death_view(&self) -> Option<(&str, f32, f32)> {
+        let wait = self.death.as_ref()?;
+        Some((
+            wait.action.as_deref()?,
+            wait.orbit?,
+            wait.events.now_ms() as f32 / 1000.,
+        ))
+    }
     pub(crate) fn death_score(&self) -> Option<(f32, Option<usize>)> {
         self.death.as_ref()?.score
     }
@@ -319,5 +377,48 @@ impl Combat {
             0.
         };
         false
+    }
+}
+
+#[test]
+#[ignore = "local installer"]
+fn death_action_selection() {
+    use crate::collision::V;
+    let (_, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    for (kind, point, expected) in [
+        ("disc", V(-0.1, 0.1, 0.98), "death9"),
+        ("disc", V(-0.1, -0.1, 0.98), "death10"),
+        ("disc", V(0.1, 0.1, 0.6), "death5"),
+        ("disc", V(-0.1, 0.1, 0.1), "death6"),
+        ("mortar", V(0.1, 0.1, 0.6), "death11"),
+        ("mortar", V(0.1, -0.1, 0.6), "death8"),
+    ] {
+        let mut c = Combat::new(Default::default(), settings.clone());
+        c.hit_frame = Some((V::default(), V(0., 1., 0.)));
+        let label = format!("$DamageType::{kind}");
+        let damage = c
+            .settings
+            .equipment
+            .as_ref()
+            .unwrap()
+            .death
+            .animation
+            .global_value(&label)
+            .unwrap()
+            .number()
+            .unwrap();
+        let point = V(point.0, point.1, point.2 * c.player_size().2);
+        c.client_killed(
+            damage,
+            Hit {
+                point,
+                owner: None,
+                slot: 0,
+                amount: 1.,
+                momentum: V::default(),
+            },
+        );
+        assert_eq!(c.death_view().unwrap().0, expected, "{kind} {point:?}");
     }
 }

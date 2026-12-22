@@ -11,6 +11,7 @@ pub(crate) const LIMIT: usize = 12;
 pub(crate) struct Profile {
     pub size: V,
     pub head: f32,
+    pub torso: f32,
     pub mass: f32,
     pub heat_up: f32,
     pub heat_down: f32,
@@ -58,6 +59,7 @@ impl Damage {
                 capacity: 60.,
                 recharge: 0.256,
                 head: 0.83,
+                torso: 0.5,
                 mass: 90.,
                 heat_up: 1.,
                 heat_down: 1.,

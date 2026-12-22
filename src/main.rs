@@ -409,7 +409,7 @@ fn render_player(
         out.pilot = 1;
         out.pilot_look = look;
         out.pilot_right = sim.pilot_right();
-    } else if buttons & 16384 != 0 || out.remote != 0 {
+    } else if buttons & 16384 != 0 || out.remote != 0 || state.combat.health <= 0. {
         out.chase = sim.chase_view(&state, yaw, out.pitch);
     }
     let (active, queued) = sim.loadout_indices();
@@ -643,7 +643,7 @@ fn render_player(
     out.weapon = combat.weapon.model_slot() as u32;
     out.cycle = sim.weapon_cycle();
     out.flash_strength = combat.weapon.muzzle_flash(out.cycle - out.cooldown);
-    out.unarmed = sim.unarmed() as u32;
+    out.unarmed = (sim.unarmed() || combat.health <= 0.) as u32;
     if out.unarmed != 0 {
         out.flash_strength = 0.;
     }

@@ -543,6 +543,16 @@ fn local_pair() {
                 assert_eq!(a.game.weapons(), b.game.weapons());
                 assert_eq!(a.game.health(), b.game.health());
                 assert_eq!(a.game.captures(), b.game.captures());
+                if tick == 112 {
+                    let peer = a.game.peer_frame(0).unwrap();
+                    assert_eq!(peer.count, 1);
+                    assert_eq!(peer.instances[0][3], 0.);
+                    assert_ne!(peer.poses[0].count, 0);
+                    assert_eq!(
+                        peer.poses[0].bones,
+                        b.game.peer_frame(0).unwrap().poses[0].bones
+                    );
+                }
                 if tick == 30 {
                     assert_ne!(eyes[0], eyes[1]);
                     assert_ne!(a.game.positions(), before);

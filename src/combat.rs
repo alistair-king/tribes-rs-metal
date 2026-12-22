@@ -466,6 +466,7 @@ pub(crate) struct Combat {
     pending: Option<Weapon>,
     seed: u32,
     pub(crate) time_ms: u32,
+    hit_frame: Option<(V, V)>,
     last_shot: Option<usize>,
     light_start: WeaponTable<f32>,
     pub(crate) callback_error: bool,
@@ -603,6 +604,7 @@ impl Combat {
             pending: None,
             seed: 12345,
             time_ms: 0,
+            hit_frame: None,
             beam: Default::default(),
             elf: Default::default(),
             designator: Default::default(),
@@ -1806,6 +1808,7 @@ impl Combat {
     pub(crate) fn tick_actor(&mut self, dt: f32, world: &World, eye: V, velocity: &mut V, aim: V) {
         let elapsed = (dt * 1000.).round() as u32;
         self.time_ms = self.time_ms.wrapping_add(elapsed);
+        self.hit_frame = Some((eye - UP * self.eye_height(), aim));
         if let Err(e) = self.step_liquid(eye - UP * self.eye_height(), elapsed) {
             self.callback_error = true;
             eprintln!("Armour liquid callback failed {e}");

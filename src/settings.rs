@@ -170,6 +170,7 @@ fn damage_profile(
         braking: data.positive("runForce")? / data.positive("mass")?,
         gravity,
         head: data.fraction("boxNormalHeadPercentage")?,
+        torso: data.fraction("boxNormalTorsoPercentage")?,
         capacity: data.positive("maxEnergy")?,
         recharge: data.positive("rechargeRate")?,
         size: crate::collision::V(x, y, z),
@@ -788,7 +789,12 @@ pub(crate) struct Armour {
     pub impact: f32,
     pub damage_scale: f32,
 }
-pub(crate) fn armour_assets(defs: &Definitions, name: &str) -> Result<[String; 12], String> {
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ArmourAssets {
+    pub motion: [String; 12],
+    pub deaths: std::collections::BTreeMap<String, String>,
+}
+pub(crate) fn armour_assets(defs: &Definitions, name: &str) -> Result<ArmourAssets, String> {
     let Value::Text(dts) = defs.survey.field(name, "shapeFile")? else {
         return Err(format!("missing {name} shape"));
     };
@@ -814,20 +820,34 @@ pub(crate) fn armour_assets(defs: &Definitions, name: &str) -> Result<[String; 1
             })
             .ok_or_else(|| format!("missing {label} clip for {dts}"))
     };
-    Ok([
-        dts.to_ascii_lowercase(),
-        sequence_path("root")?,
-        sequence_path("run")?,
-        sequence_path("side")?,
-        sequence_path("back")?,
-        sequence_path("look")?,
-        sequence_path("ski")?,
-        sequence_path("jump")?,
-        sequence_path("standjump")?,
-        sequence_path("jet")?,
-        sequence_path("fall")?,
-        sequence_path("land")?,
-    ])
+    let deaths = constructor
+        .fields
+        .iter()
+        .filter_map(|(key, v)| {
+            let Value::Text(spec) = v else { return None };
+            let (file, label) = spec.split_once(' ')?;
+            let label = label.trim().to_ascii_lowercase();
+            (key.starts_with("sequence") && label.starts_with("death"))
+                .then(|| (label, file.to_ascii_lowercase()))
+        })
+        .collect();
+    Ok(ArmourAssets {
+        deaths,
+        motion: [
+            dts.to_ascii_lowercase(),
+            sequence_path("root")?,
+            sequence_path("run")?,
+            sequence_path("side")?,
+            sequence_path("back")?,
+            sequence_path("look")?,
+            sequence_path("ski")?,
+            sequence_path("jump")?,
+            sequence_path("standjump")?,
+            sequence_path("jet")?,
+            sequence_path("fall")?,
+            sequence_path("land")?,
+        ],
+    })
 }
 impl Armour {
     pub(crate) fn from_script(defs: &Definitions, name: &str) -> Result<Self, String> {
@@ -1125,7 +1145,7 @@ pub struct Settings {
     pub(crate) mortar_blast_duration: [f32; 2],
     pub(crate) mortar_trail: Option<std::sync::Arc<Trail>>,
     pub(crate) trail: Option<std::sync::Arc<Trail>>,
-    pub(crate) armour_assets: std::sync::Arc<[[String; 12]; 3]>,
+    pub(crate) armour_assets: std::sync::Arc<[ArmourAssets; 3]>,
     pub(crate) damage: std::sync::Arc<crate::targets::Damage>,
     pub(crate) tuning: Tuning,
     pub(crate) graphs: std::sync::Arc<WeaponTable<crate::image_state::Graph>>,

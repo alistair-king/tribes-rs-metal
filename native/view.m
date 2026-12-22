@@ -1438,6 +1438,11 @@ typedef struct {
             [enc setVertexBuffer:loader offset:0 atIndex:6];
             [enc setFragmentTexture:armourTextures[k] atIndex:0];
             const uint32_t *pack=packModel[local ? player.wornPack : player.targetPacks[i]];
+            if ((local && player.health<=0) || (!local && body[3]<=0)) {
+                // Action thread only. The weapon, pack and marker went away at death.
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:bodyCounts[k]];
+                continue;
+            }
             if (local) {
                 if (player.cloaked) [enc setRenderPipelineState:cloakedArmour];
                 // Skip the six marker vertices and the practice target's weapon.
