@@ -293,7 +293,57 @@ impl Debrief {
     }
 }
 type Rect = [usize; 4];
+struct LoadingBar {
+    bounds: Rect,
+    label: Rect,
+    style: Style,
+    justify: String,
+    border: Option<[u8; 3]>,
+    fill: [u8; 4],
+}
+impl LoadingBar {
+    fn draw(&self, pixels: &mut [u8], values: &BTreeMap<u32, Val>) -> Result<(), String> {
+        let [x, y, w, h] = self.bounds;
+        let fraction = values
+            .get(&PROGRESS)
+            .ok_or("missing loading value")?
+            .number()?
+            .clamp(0., 1.);
+        let filled = (fraction * w as f32).round() as usize;
+        for row in 0..h {
+            for column in 0..w {
+                let at = 4 * ((y + row) * WIDTH + x + column);
+                if let Some([r, g, b]) = self
+                    .border
+                    .filter(|_| row == 0 || row + 1 == h || column == 0 || column + 1 == w)
+                {
+                    pixels[at..at + 4].copy_from_slice(&[r, g, b, 255]);
+                } else if column < filled {
+                    pixels[at..at + 4].copy_from_slice(&self.fill);
+                }
+            }
+        }
+        let text = values
+            .get(&PROGRESS_TEXT)
+            .ok_or("missing loading label")?
+            .text()?;
+        self.style.draw(
+            pixels,
+            self.label,
+            &format!("<just:{}>{text}", self.justify),
+        )
+    }
+}
+fn components<const N: usize>(text: &str) -> Result<[u8; N], String> {
+    text.split_whitespace()
+        .map(str::parse)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "invalid control colour")?
+        .try_into()
+        .map_err(|_| "invalid colour component count".into())
+}
 struct Layout {
+    loading: LoadingBar,
     base: Vec<u8>,
     headline: (Rect, Style),
     table: (Rect, Style),
@@ -357,6 +407,31 @@ impl Layout {
         ];
         let rows = child("GuiMLTextCtrl", "DebriefText")?;
         let style = |t: &[&str]| Style::read(files, &styles, field(t, "profile")?);
+        let progress = child("GuiProgressCtrl", "DB_LoadingProgress")?;
+        let label = child("GuiTextCtrl", "DB_LoadingProgressTxt")?;
+        let bar = bounds(progress, [0; 4])?;
+        let profile = crate::settings::equipment::gui_fields(
+            &styles,
+            "GuiControlProfile",
+            field(progress, "profile")?,
+        )?;
+        let text_profile = crate::settings::equipment::gui_fields(
+            &styles,
+            "GuiControlProfile",
+            field(label, "profile")?,
+        )?;
+        let loading = LoadingBar {
+            bounds: bar,
+            label: bounds(label, bar)?,
+            style: style(label)?,
+            justify: text_profile("justify")?.into(),
+            border: if matches!(profile("border")?, "true" | "1") {
+                Some(components(profile("borderColor")?)?)
+            } else {
+                None
+            },
+            fill: components(profile("fillColor")?)?,
+        };
         let button = object_bodies(&gui, "ShellBitmapButton")?
             .into_iter()
             .find(|t| field(t, "accelerator") == Ok("escape"))
@@ -386,6 +461,7 @@ impl Layout {
         )?;
         Ok(Self {
             base,
+            loading,
             button: rect,
             headline: (bounds(title, pane)?, style(title)?),
             table: (bounds(rows, origin)?, style(rows)?),
@@ -405,6 +481,7 @@ impl Layout {
         fields: &mut Fields,
     ) -> Result<Vec<u8>, String> {
         let mut pixels = self.base.clone();
+        self.loading.draw(&mut pixels, &state.loading)?;
         let mut area = self.headline.0;
         for (i, line) in state.result.lines().enumerate() {
             let style = if i == 0 {
@@ -501,6 +578,48 @@ fn hunters_debrief_resize() -> Result<(), String> {
     report.show(&entries)?;
     assert_eq!(report.controls.scroll, [2, 30, 276, 360]);
     assert!(report.chat_attached());
+    let at = |x: usize, y: usize| 4 * (y * WIDTH + x);
+    let original = report.pixels.clone().unwrap();
+    assert_eq!(&original[at(67, 423)..at(68, 423)], &[78, 88, 120, 255]);
+    assert_eq!(
+        report.controls.loading[&PROGRESS_TEXT].text()?,
+        "LOADING MISSION"
+    );
+    assert_eq!(original[at(68, 424) + 3], 0);
+    let source = &inv.resources["scripts/debriefgui.cs"];
+    let changed_source = String::from_utf8_lossy(source)
+        .replace(
+            "DB_LoadingProgress.setValue( 0 )",
+            "DB_LoadingProgress.setValue( 0.5 )",
+        )
+        .replace("LOADING MISSION", "Second")
+        .into_bytes();
+    let modified = inv
+        .resources
+        .insert("scripts/debriefgui.cs".into(), changed_source)
+        .unwrap();
+    let mut variant = Debrief::read(&inv)?;
+    inv.resources
+        .insert("scripts/debriefgui.cs".into(), modified);
+    variant.show(&entries)?;
+    let changed = variant.pixels.as_ref().unwrap();
+    assert_eq!(&changed[at(68, 424)..at(69, 424)], &[44, 152, 162, 100]);
+    assert_eq!(changed[at(365, 424) + 3], 0);
+    let label_pixels = |image: &[u8]| {
+        (426..445)
+            .map(|row| {
+                image[at(67, row)..at(367, row)]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| **p == [169, 215, 250, 255])
+                    .count()
+            })
+            .sum::<usize>()
+    };
+    assert!(label_pixels(changed) > 0);
+    assert!(label_pixels(&original) > label_pixels(changed));
+    assert_eq!(variant.controls.loading[&PROGRESS_TEXT].text()?, "Second");
     assert_eq!(report.controls.bindings["keyboard\tu"], "toggledebriefchat");
     assert_eq!(
         report.controls.bindings["keyboard\tescape"],

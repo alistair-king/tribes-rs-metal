@@ -2694,3 +2694,7 @@ Formatting, strict Clippy, native syntax, portable and installer suites, release
 Scroll over the left history or right results pane using the wheel or trackpad. AppKit converts the pointer to the same centred 640 × 480 canvas as the Continue button and sends signed row changes separately from weapon controls. The history counts wrapped lines from the bottom. The results use the scroll rectangle from DebriefResultText::onResize and count from the top. Changes to score pixels now invalidate the AppKit view even if player state is unchanged. The wheel threshold is a local UI assumption. Scrollbar handles, chat entry, Disconnect and original desktop comparisons remain open.
 
 The two focused installer tests passed for hit testing, clamping, scrolling back, rendering and an edited resize callback. Native syntax, formatting, strict Clippy and portable tests passed.
+
+### Debrief loading control
+
+Read DB_LoadingProgress and DB_LoadingProgressTxt from the GUI and draw the border, fill, label and justification from their profiles. An in-memory script variant set a different label and a half-full bar. The installer regression checks these pixels independently of the stock empty bar. The 46,875-move Rimehold release probe reached the results, rendered chat and the loading caption at 640 × 480, then replayed. The offline mission is resident, so there is no fabricated download animation. The root uses $ShellBackground and a local search of the installer script files did not establish its value. Keep the backdrop unresolved until verified.
