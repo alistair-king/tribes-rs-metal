@@ -124,6 +124,9 @@ typedef struct {
     const unsigned char *tracerPixels;
     Wave wavesByMedium[4];
     float startEye[3], startYaw;
+    const float *replay;
+    size_t replayCount;
+    float replayStep, replayHeight;
     unsigned startCTF;
     const CounterFont *font;
     const unsigned char *atlas;
@@ -173,6 +176,13 @@ typedef struct {
     MTLRenderPassDescriptor *mirrorPass;
     BOOL overview;
     double startTime;
+    const float *replay;
+    size_t replayCount;
+    double replayTime, replayEnd;
+    float replayStep, replayHeight;
+    BOOL replayPaused;
+    NSString *replayTitle;
+    int replaySecond;
     NSUInteger vertexCount, structureCount;
     simd_float4 generators[8];
     NSUInteger generatorCount;
@@ -297,6 +307,12 @@ typedef struct {
     simulation = mesh->simulation;
     updatePlayer = mesh->update;
     startTime = CACurrentMediaTime();
+    replay=mesh->replay;
+    replayCount=mesh->replayCount;
+    replayStep=mesh->replayStep;
+    replayHeight=mesh->replayHeight;
+    if (replayCount) replayEnd=(replayCount-1)*(double)replayStep;
+    replaySecond=-1;
     startYaw=mesh->startYaw;
     startEye=(simd_float3){mesh->startEye[0],mesh->startEye[1],mesh->startEye[2]};
     [self resetCamera];
@@ -962,6 +978,21 @@ typedef struct {
     [self advancePlayer:0 action:action];
 }
 - (void)keyDown:(NSEvent *)event {
+    if (replayCount) {
+        if (event.keyCode==53) [self.window performClose:nil];
+        if (event.keyCode==123) replayTime=fmax(0,replayTime-5);
+        if (event.keyCode==124) replayTime=fmin(replayEnd,replayTime+5);
+        if (!event.isARepeat && event.keyCode==49) {
+            if (replayTime>=replayEnd) replayTime=0;
+            replayPaused=!replayPaused;
+        }
+        if (!event.isARepeat && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"r"]) {
+            replayTime=0;
+            replayPaused=NO;
+        }
+        replaySecond=-1;
+        return;
+    }
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (playing && player.continueButton[2]) {
         if (event.keyCode==53) {
@@ -1810,16 +1841,42 @@ typedef struct {
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
     }
 }
+// The Rust track has one sample per move. Interpolate at display refresh rate.
+- (float)advanceReplay:(double)dt {
+    if (!replayPaused) replayTime=fmin(replayTime+dt,replayEnd);
+    if (replayTime>=replayEnd && !replayPaused) {
+        replayPaused=YES;
+        replaySecond=-1;
+    }
+    if (!replayTitle) replayTitle=self.window.title;
+    if (replaySecond!=(int)replayTime && replayTitle) {
+        replaySecond=(int)replayTime;
+        int end=(int)replayEnd;
+        self.window.title=[NSString stringWithFormat:@"%@  •  %d:%02d / %d:%02d  %@  |  Space pause/play · ←/→ 5s · R restart · Esc exit",
+            replayTitle,replaySecond/60,replaySecond%60,end/60,end%60,replayPaused ? @"Paused" : @""];
+    }
+    double tick=replayTime/replayStep;
+    size_t i=MIN((size_t)tick,replayCount-1);
+    const float *a=replay+i*7, *b=i+1<replayCount ? a+7 : a;
+    simd_float3 p={a[0],a[1],a[2]+replayHeight*a[6]};
+    simd_float3 q={b[0],b[1],b[2]+replayHeight*b[6]};
+    float t=simd_distance_squared(p,q)<400 && a[6]==b[6] ? tick-i : 0;
+    eye=p+(q-p)*t;
+    yaw=a[3]+remainderf(b[3]-a[3],2*M_PI)*t;
+    pitch=a[4]+(b[4]-a[4])*t;
+    return a[5]+(b[5]-a[5])*t;
+}
 - (void)drawRect:(NSRect)rect {
     if (!pipeline || !self.drawableSize.height) return;
     double now = CACurrentMediaTime();
     float dt = previous ? fmin(now-previous,0.1) : 0;
     previous = now;
+    float replayFov=replayCount ? [self advanceReplay:dt] : 0;
     simd_float3 right = {cosf(yaw),-sinf(yaw),0};
     simd_float3 forward = {sinf(yaw)*cosf(pitch),cosf(yaw)*cosf(pitch),sinf(pitch)};
     if (playing) {
         if (!pairedCTF && self.window.isKeyWindow) [self advancePlayer:dt action:0];
-    } else {
+    } else if (!replayCount) {
         simd_float3 motion = forward * ([keys containsObject:@"w"]-[keys containsObject:@"s"])
                            + right * ([keys containsObject:@"d"]-[keys containsObject:@"a"]);
         motion.z += [keys containsObject:@"e"]-[keys containsObject:@"q"];
@@ -1848,8 +1905,9 @@ typedef struct {
     frame.up = simd_make_float4(simd_cross(right,forward),0);
     frame.forward = simd_make_float4(forward,playing && player.chase.pose.count ? chaseScale : eyeScale);
     // Torque camera FOV is treated as horizontal for the offline viewer.
+    if (replayCount) frame.forward.w=frame.eyeAspect.w/tanf(replayFov*M_PI/360.);
     if (playing && player.remote) frame.forward.w=frame.eyeAspect.w/tanf(player.remoteView[5]*M_PI/360.);
-    frame.options = (simd_float4){now-startTime, overview ? 1.f : 0.f, 0, player.weapon};
+    frame.options = (simd_float4){replayCount ? replayTime : now-startTime, overview ? 1.f : 0.f, 0, player.weapon};
     if (playing) [overlay projectObjectives:&frame];
     [self projectLandmarks];
     MTLRenderPassDescriptor *pass = self.currentRenderPassDescriptor;

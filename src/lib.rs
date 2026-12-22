@@ -359,6 +359,28 @@ impl Inventory {
             .map(Vec::as_slice)
             .ok_or_else(|| invalid("missing mission"))
     }
+    pub fn recording_map<'a>(&self, path: &'a Path) -> io::Result<&'a str> {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|name| {
+                name.split('.').find(|part| {
+                    self.resources
+                        .contains_key(&format!("missions/{}.mis", part.to_ascii_lowercase()))
+                })
+            })
+            .ok_or_else(|| {
+                invalid("no installed mission in filename, specify tribes play FILE MAP")
+            })
+    }
+
+    /// Load the recorded scene without starting a new round.
+    pub fn replay_scene(&self, map: &str) -> io::Result<(Terrain, Sky)> {
+        let mission = self
+            .resources
+            .get(&format!("missions/{}.mis", map.to_ascii_lowercase()))
+            .ok_or_else(|| invalid("recorded mission is not installed"))?;
+        Ok((self.terrain_for(mission, true)?, self.mission_sky(mission)?))
+    }
     pub fn terrain(&self, map: &str) -> io::Result<Terrain> {
         self.terrain_for(self.mission(map)?, false)
     }

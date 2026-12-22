@@ -408,7 +408,14 @@ impl Inventory {
             let path = format!("textures/{name}.png");
             let start = mesh.tiles.len();
             mesh.tiles.resize(start + 256 * 256 * 4, 0);
-            self.decode_texture(&path, &mut mesh.tiles[start..])?;
+            // Surreal references a lamp missing from the base archive.
+            let path = if path == "textures/lava/tlite1t.png" && !self.resources.contains_key(&path)
+            {
+                "textures/lava/tlite6.png"
+            } else {
+                &path
+            };
+            self.decode_texture(path, &mut mesh.tiles[start..])?;
         }
         Ok(mesh)
     }

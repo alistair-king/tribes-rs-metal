@@ -854,6 +854,10 @@ struct Buildings {
     wave: [tribes::settings::Wave; 4],
     start_eye: [f32; 3],
     start_yaw: f32,
+    replay: *const f32,
+    replay_count: usize,
+    replay_step: f32,
+    replay_height: f32,
     start_ctf: u32,
     font: *const tribes::settings::CounterFont,
     atlas: *const u8,
@@ -1020,7 +1024,15 @@ fn main() -> io::Result<()> {
     let mut hunters = false;
     let mut host = Default::default();
     let mut ctf = None;
+    let mut recording = None;
     let (map, preview) = match args.as_slice() {
+        [cmd,path,rest @ ..] if (cmd=="play" && rest.len()<=1) || (cmd=="inspect-rec" && rest.is_empty())=>{
+            let rec=tribes::network::recording::Recording::read(Path::new(path))?;
+            println!("Camera replay · {:.3}s · {} moves · {} packets · {} position keys · {} corrections",rec.duration_ms() as f64/1000.,rec.frames().len()-1,rec.packets,rec.positions,rec.corrections);
+            if cmd=="inspect-rec"{return Ok(())}
+            recording=Some(rec);
+            (Some(rest.first().map_or("",String::as_str)),None)
+        }
         [cmd] if cmd == "check-shrike" => {
             let (inv, settings) = Inventory::load_game(Path::new(INSTALLER))?;
             let terrain = inv.terrain("training3")?;
@@ -1074,7 +1086,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] [--bots N] [--greed] [--hoard] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes play FILE [MAP] | tribes inspect-rec FILE | tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] [--bots N] [--greed] [--hoard] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))
@@ -1091,7 +1103,18 @@ fn main() -> io::Result<()> {
         inv.streams, inv.archives, inv.entries
     );
     if let (Some(map), Some(mut settings)) = (map, settings) {
-        let (t, mut sky, hunt) = if hunters {
+        let map = if recording.is_some() && map.is_empty() {
+            inv.recording_map(Path::new(&args[1]))?
+        } else {
+            map
+        };
+        let (t, mut sky, hunt) = if recording.is_some() {
+            println!(
+                "Playing recorded camera on {map} · Space pause · ←/→ seek · R restart · Esc exit"
+            );
+            let (t, sky) = inv.replay_scene(map)?;
+            (t, sky, None)
+        } else if hunters {
             let (t, sky, live) = inv.hunters_with_options(map, host)?;
             (t, sky, Some(live))
         } else {
@@ -1375,6 +1398,13 @@ fn main() -> io::Result<()> {
             wave,
             start_eye: t.start_eye,
             start_yaw: t.start_yaw,
+            // show_terrain runs synchronously with recording alive for the whole event loop.
+            replay: recording
+                .as_ref()
+                .map_or(std::ptr::null(), |r| r.frames().as_ptr().cast()),
+            replay_count: recording.as_ref().map_or(0, |r| r.frames().len()),
+            replay_step: tribes::network::MOVE_MS as f32 / 1000.,
+            replay_height: armour[0].eye_height(),
             start_ctf: if let Some(e) = endpoint {
                 2 + u32::from(e.join)
             } else {
@@ -1424,7 +1454,9 @@ fn main() -> io::Result<()> {
             update: move_player,
         };
         let shader = CString::new(include_str!("../native/terrain.metal")).unwrap();
-        let title = CString::new(if endpoint.is_some(){
+        let title = CString::new(if recording.is_some(){
+            format!("Tribes  •  {map}  •  Camera replay")
+        }else if endpoint.is_some(){
             format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · Esc exit")
         }else if hunters{
             format!("Tribes  •  {map}  •  Hunters preview    |    WASD move · Tab camera · Esc exit")

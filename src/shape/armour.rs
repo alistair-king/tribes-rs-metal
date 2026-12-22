@@ -100,6 +100,9 @@ pub(super) fn attachment(bytes: &[u8], nodes: &[Node], label: &str) -> io::Resul
 }
 
 impl Armour {
+    pub fn eye_height(&self) -> f32 {
+        self.aim.eye_height
+    }
     /// Transform the arsenal's model-space vertices into the grip frame,
     /// then skin them as rigid parts of the animated hand.
     pub fn equip(&mut self, arsenal: &super::Arsenal, weapon: crate::combat::Weapon) {
