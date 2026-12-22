@@ -65,9 +65,6 @@ impl Pads {
             _ => return None,
         })
     }
-    pub fn is_empty(&self) -> bool {
-        self.status.is_empty()
-    }
     pub fn contains(&self, id: u32) -> bool {
         self.status.contains_key(&id)
     }

@@ -2630,3 +2630,13 @@ The paired simulation discarded the local result of the objective tick and had n
 The first test picked up a pending repair-kit notice from the earlier movement scenario. Consume that earlier feedback as a real desktop would, then verify the carrier and defender through HumanMatch::present. Both sides on Dangerous Crossing, Katabatic and Archipelago now receive the appropriate take, taken, capture and loss messages with the requested WAVs available. This checks 48 per-viewer event deliveries. Two-process testing remains local and does not establish external interoperability.
 
 Formatting, strict Clippy, native syntax, 238 portable tests, 150 installer tests, release build and diff checks passed. Two release processes on Dangerous Crossing completed the local handshake and both logged inputs at ticks 1 and 100 before the smoke harness closed the windows. It did not drive a flag event or verify speaker output.
+
+### Hunters path distances
+
+Hunters now uses the navigation graph for getPathDistance and steering. The existing CTF distance routine moved without changing its logic. It sums the route from the actor’s feet, with direct distance when the partial graph cannot return a route. Identical endpoints share a cached result within one decision. The cache is cleared at the next poll. The steering logic still tests clearance when selecting steps.
+
+An installed Dust to Dust fixture verified that the stock AIPickupItemTask now picks a repair kit with a shorter walking route than a nearby patch. The same task still chooses the closer patch without the graph in the synthetic collision world. The regression also checks actual healing. A separate test uses mission item positions to exercise a detour and the cache. Spawn sphere centres were unsuitable for that test because they are region centres rather than specific navigation nodes.
+
+The bot now evaluates the eight tasks in addTask order, including AIEngageTurretTask. The installed test checks the no-target case and changing registration in memory. Positive turret combat remains unverified. The grid shares a shortest-path search across goals until the start cell changes. Equal-cost predecessors preserve the original single-goal search order on reconstruction. All 2,401 endpoint pairs in the test grid matched.
+
+In one headless release run over all twelve maps (500 stationary 32 ms steps per map with one bot), Dust to Dust and Escalade p99 fell from 24.26 and 22.44 ms with separate route searches to 12.63 and 10.90 ms. Before route-based selection these were 11.85 and 10.78 ms. This measures CPU simulation only. Formatting, strict Clippy, native syntax, 239 portable and 151 installer tests, release build and diff checks passed.

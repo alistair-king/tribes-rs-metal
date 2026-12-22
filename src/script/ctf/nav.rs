@@ -44,6 +44,36 @@ pub(in crate::script) struct Graph {
     grid: grid::Grid,
     bridges: Vec<grid::Bridge>,
 }
+// A missing route can also be a gap in our partial navigation decoder.
+// Keep direct travel as the fallback for those endpoints.
+pub(in crate::script) fn path_distance(graph: Option<&Graph>, feet: V, target: V) -> f32 {
+    let path = graph.and_then(|g| g.route(feet, target));
+    length(path, feet, target)
+}
+fn length(path: Option<Vec<V>>, feet: V, target: V) -> f32 {
+    let mut last = feet;
+    path.map_or_else(
+        || (target - feet).length(),
+        |points| {
+            points
+                .into_iter()
+                .map(|p| {
+                    let length = (p - last).length();
+                    last = p;
+                    length
+                })
+                .sum()
+        },
+    )
+}
+#[derive(Clone, Default)]
+pub(in crate::script) struct Distances(grid::Search);
+impl Distances {
+    pub fn distance(&mut self, graph: Option<&Graph>, feet: V, target: V) -> f32 {
+        let path = graph.and_then(|g| g.plan(feet, target, Some(&mut self.0), |_, _| true));
+        length(path, feet, target)
+    }
+}
 impl Graph {
     pub fn read(bytes: &[u8], spacing: f32, heights: &[f32]) -> Result<Self, String> {
         let mut input = Input(bytes);
@@ -151,9 +181,15 @@ impl Graph {
     }
 
     pub fn route(&self, from: V, to: V) -> Option<Vec<V>> {
-        self.plan(from, to, |_, _| true)
+        self.plan(from, to, None, |_, _| true)
     }
-    fn plan(&self, from: V, to: V, mut usable: impl FnMut(V, V) -> bool) -> Option<Vec<V>> {
+    fn plan(
+        &self,
+        from: V,
+        to: V,
+        search: Option<&mut grid::Search>,
+        mut usable: impl FnMut(V, V) -> bool,
+    ) -> Option<Vec<V>> {
         if let Some(path) = self.interior(from, to).or_else(|| {
             // A descent through an open gap can be impossible to reverse under
             // a ceiling. Fall back to the outdoor entrances on a failed climb.
@@ -176,7 +212,10 @@ impl Graph {
         };
         let enter = arrival.pop().unwrap_or(to);
         let leave = path.last().copied().unwrap_or(from);
-        path.extend(self.grid.route(leave, enter)?);
+        path.extend(match search {
+            Some(s) => s.route(&self.grid, leave, enter)?,
+            None => self.grid.route(leave, enter)?,
+        });
         if !arrival.is_empty() {
             path.extend(arrival.into_iter().rev());
             path.push(to);
@@ -268,7 +307,7 @@ impl Route {
             self.destination = Some(goal.0);
             let mut remaining = 14;
             self.points = g
-                .plan(feet, goal.0, |a, b| {
+                .plan(feet, goal.0, None, |a, b| {
                     if remaining == 0 {
                         return false;
                     }

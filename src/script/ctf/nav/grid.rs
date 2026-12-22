@@ -143,50 +143,138 @@ impl Grid {
     pub(super) fn route(&self, from: V, to: V) -> Option<Vec<V>> {
         let start = self.vertex(from)?;
         let end = self.vertex(to)?;
-        let mut dist = vec![u32::MAX; self.edges.len()];
-        let mut prev = vec![start; self.edges.len()];
-        let mut queue = BinaryHeap::new();
-        dist[start] = 0;
-        queue.push(Reverse((self.heuristic(start, end), 0, start)));
-        while let Some(Reverse((_, cost, i))) = queue.pop() {
-            if cost != dist[i] {
+        Search::new(start, self).find(self, end, to, true)
+    }
+}
+
+// Single-goal steering uses A*. For a script polling many items, retain
+// Dijkstra's frontier until the next destination is settled.
+#[derive(Clone, Default)]
+pub(super) struct Search {
+    start: usize,
+    dist: Vec<u32>,
+    prev: Vec<u8>,
+    settled: Vec<bool>,
+    queue: BinaryHeap<Reverse<(u32, u32, usize)>>,
+}
+impl Search {
+    fn new(start: usize, g: &Grid) -> Self {
+        let mut search = Self::default();
+        search.reset(start, g);
+        search
+    }
+    fn reset(&mut self, start: usize, g: &Grid) {
+        self.start = start;
+        self.dist.clear();
+        self.dist.resize(g.edges.len(), u32::MAX);
+        self.prev.clear();
+        self.prev.resize(g.edges.len(), 0);
+        self.settled.clear();
+        self.settled.resize(g.edges.len(), false);
+        self.queue.clear();
+        self.dist[start] = 0;
+        self.queue.push(Reverse((0, 0, start)));
+    }
+    pub(super) fn route(&mut self, g: &Grid, from: V, to: V) -> Option<Vec<V>> {
+        let start = g.vertex(from)?;
+        let end = g.vertex(to)?;
+        if self.dist.len() != g.edges.len() || self.start != start {
+            self.reset(start, g);
+        }
+        self.find(g, end, to, false)
+    }
+    fn find(&mut self, g: &Grid, end: usize, to: V, single: bool) -> Option<Vec<V>> {
+        while !self.settled[end] {
+            let Reverse((_, cost, i)) = self.queue.pop()?;
+            if cost != self.dist[i] {
                 continue;
             }
-            if i == end {
-                let mut path = vec![to];
-                let mut j = end;
-                while prev[j] != start {
-                    j = prev[j];
-                    path.push(self.point(j));
-                }
-                path.reverse();
-                return Some(path);
+            self.settled[i] = true;
+            if single && i == end {
+                break;
             }
             for (k, &(dx, dy)) in DIR.iter().enumerate() {
-                if self.edges[i] & (1 << k) == 0 {
+                if g.edges[i] & (1 << k) == 0 {
                     continue;
                 }
-                let j = i.wrapping_add_signed(dy * self.width as isize + dx);
+                let j = i.wrapping_add_signed(dy * g.width as isize + dx);
                 // A steep descent can be a poor climb on the return journey.
-                let climb = self.heights[j] - self.heights[i] > self.spacing;
+                let climb = g.heights[j] - g.heights[i] > g.spacing;
                 let next = cost
                     + if climb { 1000 } else { 0 }
-                    + if self.steep[j] { 100 } else { 0 }
+                    + if g.steep[j] { 100 } else { 0 }
                     + if dx == 0 || dy == 0 { 10 } else { 14 };
-                if next < dist[j] {
-                    dist[j] = next;
-                    prev[j] = i;
-                    queue.push(Reverse((next + self.heuristic(j, end), next, j)));
+                if next < self.dist[j] {
+                    self.dist[j] = next;
+                    self.prev[j] = 1 << k;
+                    let estimate = if single { g.heuristic(j, end) } else { 0 };
+                    self.queue.push(Reverse((next + estimate, next, j)));
+                } else if !single && next == self.dist[j] {
+                    self.prev[j] |= 1 << k;
                 }
             }
         }
-        None
+        let mut path = vec![to];
+        let mut j = end;
+        while j != self.start {
+            // Equal-cost grid routes may have different lengths in 3D.
+            // Keep all optimal incoming edges and choose the predecessor
+            // that single-goal A* would pop first for this destination.
+            let mut choices = self.prev[j];
+            let mut best = None;
+            while choices != 0 {
+                let (dx, dy) = DIR[choices.trailing_zeros() as usize];
+                choices &= choices - 1;
+                let i = j.wrapping_add_signed(-(dy * g.width as isize + dx));
+                let key = (self.dist[i] + g.heuristic(i, end), self.dist[i], i);
+                if best.is_none_or(|b| key < b) {
+                    best = Some(key);
+                }
+            }
+            j = best?.2;
+            if j != self.start {
+                path.push(g.point(j));
+            }
+        }
+        path.reverse();
+        Some(path)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reused_frontier_matches_single_goal_ties() {
+        let width = 7;
+        let n = width * width;
+        let mut g = Grid {
+            width,
+            offset: (0, 0),
+            origin: V::default(),
+            spacing: 8.,
+            edges: vec![0; n],
+            heights: (0..n).map(|i| (i % 5) as f32).collect(),
+            steep: vec![false; n],
+        };
+        for (i, edge) in g.edges.iter_mut().enumerate() {
+            for (k, (dx, dy)) in DIR.into_iter().enumerate() {
+                if (i % width).wrapping_add_signed(dx) < width
+                    && (i / width).wrapping_add_signed(dy) < width
+                {
+                    *edge |= 1 << k;
+                }
+            }
+        }
+        let mut search = Search::default();
+        for start in 0..n {
+            for j in 0..n {
+                let end = (j * 17) % n;
+                let (a, b) = (g.point(start), g.point(end));
+                assert_eq!(search.route(&g, a, b), g.route(a, b), "{start} to {end}");
+            }
+        }
+    }
     #[test]
     fn outdoor_adjacency_bounds_and_detours() {
         let mut data = Vec::new();
@@ -205,6 +293,17 @@ mod tests {
         );
         assert!(grid.route(V::default(), V(8., 0., 0.)).is_none());
         assert!(grid.route(V(-8., 0., 0.), V::default()).is_none());
+        let mut search = Search::default();
+        for x in [0., 8., 16., 0.] {
+            let from = V::default();
+            let end = V(x, 0., 0.);
+            assert_eq!(search.route(&grid, from, end), grid.route(from, end));
+        }
+        let reverse = V(16., 0., 0.);
+        assert_eq!(
+            search.route(&grid, reverse, V::default()),
+            grid.route(reverse, V::default())
+        );
         *data.last_mut().unwrap() = 2;
         assert!(read(&data).is_err());
         *data.last_mut().unwrap() = 38;

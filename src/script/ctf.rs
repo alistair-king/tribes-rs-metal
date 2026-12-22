@@ -129,21 +129,7 @@ struct Host {
 }
 impl Host {
     fn path_distance(&self, feet: V, target: V) -> f32 {
-        let path = self.ai.graph.as_ref().and_then(|g| g.route(feet, target));
-        let mut last = feet;
-        path.map_or_else(
-            || (target - feet).length(),
-            |points| {
-                points
-                    .into_iter()
-                    .map(|p| {
-                        let length = (p - last).length();
-                        last = p;
-                        length
-                    })
-                    .sum()
-            },
-        )
+        nav::path_distance(self.ai.graph.as_deref(), feet, target)
     }
     fn objective_asset(&self, id: u32) -> bool {
         self.blocks.contains_key(&id)

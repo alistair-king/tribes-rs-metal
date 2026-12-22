@@ -48,6 +48,11 @@ const DATA: u32 = 9;
 
 #[derive(Clone, Default)]
 struct World {
+    graph: Option<std::sync::Arc<super::ctf::nav::Graph>>,
+    bot_half: f32,
+    distances: super::ctf::nav::Distances,
+    // Several task weights can ask about the same destination on one poll.
+    paths: std::collections::BTreeMap<[u32; 6], f32>,
     threads: [[crate::shape::nexus::Thread; 2]; 3],
     sparks: sparks::Sparks,
     now: f32,
@@ -379,9 +384,22 @@ impl Native for World {
                 Empty
             }
             (Some(NEXUS), "getid") => Object(NEXUS),
-            (Some(BOT), "getpathdistance") => Num((super::runtime::position_operand(&args[0])?
-                - self.positions[&BOT_BODY])
-                .length()),
+            (Some(BOT), "getpathdistance") => {
+                if matches!(&args[0], Empty) || matches!(&args[0],Text(s) if s.is_empty()) {
+                    return Ok(Num(-1.));
+                }
+                let target = super::runtime::position_operand(&args[0])?;
+                let center = self.positions[&BOT_BODY];
+                if target == center {
+                    return Ok(Num(0.));
+                }
+                let feet = center - crate::collision::UP * self.bot_half;
+                let key = [feet.0, feet.1, feet.2, target.0, target.1, target.2].map(f32::to_bits);
+                let distance = self.paths.entry(key).or_insert_with(|| {
+                    self.distances.distance(self.graph.as_deref(), feet, target)
+                });
+                Num(*distance)
+            }
             (Some(BOT), "getvictimcorpse") => self.victim_ms.map_or(Num(-1.), |_| Object(CORPSE)),
             (Some(BOT), "getvictimtime") => Num(self.victim_ms.unwrap_or_default()),
             // No independent aim-at animation yet. Use the stock voice-only branch.
@@ -886,6 +904,7 @@ impl Match {
                 "scripts/aihunters.cs",
                 &[
                     "HuntersGame::onAIRespawn",
+                    "AIHuntersTask::retire",
                     "AIHuntersTask::weight",
                     "AIHuntersTask::assume",
                     "AIHuntersTask::monitor",
@@ -944,6 +963,11 @@ impl Match {
                 "scripts/aidefaulttasks.cs",
                 &[
                     "AIEngageWhoWillWin",
+                    "AIEngageTurretTask::weight",
+                    "AIEngageTurretTask::monitor",
+                    "AIEngageTurretTask::assume",
+                    "AIEngageTurretTask::retire",
+                    "AIPatrolTask::retire",
                     "AIEngageTask::weight",
                     "AIEngageTask::assume",
                     "AIEngageTask::monitor",
@@ -1054,6 +1078,8 @@ impl Match {
                                 | "$aiweightdetectmine"
                                 | "$aiweighttauntvictim"
                                 | "$aitauntchat"
+                                | "$aiweightreturnturretfire"
+                                | "$aiweightdestroyturret"
                                 | "$aiweightreturnfire"
                                 | "$aiweightfoundenemy"
                                 | "$aiweightfoundtoughenemy"
@@ -1251,33 +1277,18 @@ impl Match {
         }
     }
     fn decide(&mut self) -> Result<(), String> {
+        self.world.paths.clear();
         self.world.destination = None;
         // Hunters::assume initializes the task at spawn. Its weight callback
         // selects a destination and target that must survive until monitor.
         let mut best = 0.;
         let mut winner = None;
-        for task in [
-            "AIHuntersTask",
-            "AIEngageTask",
-            "AIPickupItemTask",
-            "AIUseInventoryTask",
-            "AIDetectMineTask",
-            "AITauntCorpseTask",
-            "AIPatrolTask",
-        ] {
-            if task == "AIUseInventoryTask" && self.world.pads.is_empty() {
-                continue;
-            }
-            let index = self
-                .world
-                .tasks
-                .iter()
-                .position(|t| t.eq_ignore_ascii_case(task))
-                .ok_or_else(|| format!("missing {task}"))?;
+        // addTask supplies the order. Keep a stable snapshot while calling scripts.
+        for (index, task) in self.world.tasks.clone().into_iter().enumerate() {
             let id = 101 + index as u32;
             // A callback can keep its current target and return without setWeight.
             self.world.weight = self.world.weights.get(&id).copied().unwrap_or_default();
-            if task == "AIPickupItemTask" && !self.world.weights.contains_key(&id) {
+            if task == "aipickupitemtask" && !self.world.weights.contains_key(&id) {
                 self.run("AIPickupItemTask::assume", &[Object(id), Object(BOT)])?;
             }
             self.run(&format!("{task}::weight"), &[Object(id), Object(BOT)])?;
@@ -1288,21 +1299,12 @@ impl Match {
             }
         }
         self.world.weight = best;
-        let next = winner.map(|(id, _)| id);
+        let next = winner.as_ref().map(|(id, _)| *id);
         let previous = self.world.active_task;
         if previous != next {
             if let Some(id) = previous {
                 let old = &self.world.tasks[(id - 101) as usize];
-                if matches!(
-                    old.as_str(),
-                    "aiengagetask"
-                        | "aitauntcorpsetask"
-                        | "aidetectminetask"
-                        | "aiuseinventorytask"
-                        | "aipickupitemtask"
-                ) {
-                    self.run(&format!("{old}::retire"), &[Object(id), Object(BOT)])?;
-                }
+                self.run(&format!("{old}::retire"), &[Object(id), Object(BOT)])?;
             }
             self.world.range_goal = None;
             self.world.active_task = next;
@@ -1310,7 +1312,7 @@ impl Match {
         }
         if let Some((id, task)) = winner {
             let args = [Object(id), Object(BOT)];
-            if previous != next && !matches!(task, "AIHuntersTask" | "AIPickupItemTask") {
+            if previous != next && !matches!(task.as_str(), "aihunterstask" | "aipickupitemtask") {
                 self.run(&format!("{task}::assume"), &args)?;
             }
             self.run(&format!("{task}::monitor"), &args)?;
@@ -1719,6 +1721,16 @@ fn hunters_round() -> Result<(), String> {
     mines.sync_mines(std::iter::once((34, at)));
     mines.decide()?;
     assert_eq!(mines.world.mine_target, None);
+    assert_eq!(mines.world.weights.len(), mines.world.tasks.len());
+    let turret = 101
+        + mines
+            .world
+            .tasks
+            .iter()
+            .position(|t| t == "aiengageturrettask")
+            .unwrap() as u32;
+    assert_eq!(mines.world.weights[&turret], 0.);
+    assert_eq!(mines.number(turret, "engageTurret")?, -1.);
     mines.world.velocity[1] = V(7., 0., 0.);
     mines.decide()?;
     assert_eq!(mines.world.destination, Some(V(2., 0., 0.)));
@@ -1959,10 +1971,22 @@ fn hunters_round() -> Result<(), String> {
             "%totalScore = 37;",
         )
         .into_bytes();
+    // The registration script determines the tasks and their handles.
+    let ai = inv.resources.get_mut("scripts/aihunters.cs").unwrap();
+    *ai = String::from_utf8_lossy(ai)
+        .replace("%client.addTask(AIEngageTurretTask);", "")
+        .into_bytes();
     let mut edited = Match::start(
         &inv,
         &Scene::read(&inv.resources["missions/dusttodust.mis"])?,
     )?;
+    edited.decide()?;
+    assert_eq!(edited.world.weights.len(), 7);
+    assert!(!edited
+        .world
+        .tasks
+        .iter()
+        .any(|task| task == "aiengageturrettask"));
     edited.fields.put(CLIENT, "flagCount", Num(5.));
     edited.deposit(PLAYER, 6000.)?;
     assert_eq!(edited.number(CLIENT, "score")?, 37.);

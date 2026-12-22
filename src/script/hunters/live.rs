@@ -34,7 +34,6 @@ pub struct Live {
     pub(super) next_think: f32,
     approach: Option<V>,
     next_plan: f32,
-    graph: Option<Graph>,
     route: Route,
     ammo: [Option<String>; Weapon::ALL.len()],
 }
@@ -134,6 +133,7 @@ impl Live {
             .get(&path)
             .map(|data| Graph::read(data, t.spacing, &t.heights))
             .transpose()?;
+        game.world.graph = graph.map(std::sync::Arc::new);
         let mut shapes = vec![];
         for class in ["Item", "StaticShape"] {
             for body in object_bodies(&tokens, class)? {
@@ -212,7 +212,6 @@ impl Live {
                 next_think: 0.,
                 approach: None,
                 next_plan: 0.,
-                graph,
                 route: Route::default(),
                 ammo,
                 keys,
@@ -440,6 +439,7 @@ impl Live {
         };
         let center = feet + crate::collision::UP * (c.player_size().2 * 0.5);
         g.world.velocity = [*movement, actor.velocity];
+        g.world.bot_half = actor.half.2;
         for (id, p) in [(PLAYER, center), (BOT_BODY, actor.center)] {
             g.world.positions.insert(id, p);
             g.fields.put(id, "position", Vector(p));
@@ -570,7 +570,7 @@ impl Live {
         }
         let goal = destination.map(|p| {
             let goal = (p, g.world.tolerance);
-            self.graph.as_ref().map_or(goal, |graph| {
+            g.world.graph.as_ref().map_or(goal, |graph| {
                 self.route
                     .steer(graph, actor, goal, world, &c.settings.damage)
             })
@@ -974,6 +974,24 @@ fn hunters_mission_pickups() -> Result<(), String> {
     g.world.damage[1] = 0.55;
     g.fields.put(BOT_BODY, "inv[RepairKit]", Num(0.));
     g.world.hidden_ms = Some(60000.);
+    g.world.bot_half = actor.half.2;
+    // In the mission, the closest health item by walking distance can
+    // differ from the closest by straight line in our empty collision scene.
+    let old = (g.world.clone(), g.fields.clone());
+    let repair = g.world.positions[&(pickups::FIRST + kit as u32)];
+    let to_kit = g
+        .world
+        .call(Some(BOT), "getpathdistance", &[Vector(repair)])?
+        .number()?;
+    let to_patch = g
+        .world
+        .call(Some(BOT), "getpathdistance", &[Vector(p)])?
+        .number()?;
+    g.decide()?;
+    assert!(to_kit < to_patch, "{to_kit} {to_patch}");
+    assert_eq!(g.world.destination, Some(repair));
+    (g.world, g.fields) = old;
+    g.world.graph = None;
     g.decide()?;
     assert_eq!(g.world.destination, Some(p));
     assert_eq!(
@@ -1183,5 +1201,56 @@ fn hunters_nexus_animation() -> Result<(), String> {
         assert_ne!(pose(&mode)[end - 1][7], start[end - 1][7]);
         mode.game.advance(250)?;
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "local installer"]
+fn hunters_navigation_distance() -> Result<(), String> {
+    let inv = Inventory::load(Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
+    let (_, _, mut mode) = inv.hunters("dusttodust").map_err(|e| e.to_string())?;
+    let w = &mut mode.game.world;
+    let graph = w.graph.clone().ok_or("missing Dust to Dust graph")?;
+    let items: Vec<_> = (0..w.pickups.hidden.len())
+        .map(|i| w.positions[&(pickups::FIRST + i as u32)])
+        .collect();
+    let mut example = None;
+    for &from in &items {
+        for &to in &items {
+            if let Some(path) = graph.route(from, to) {
+                let mut last = from;
+                let mut total = 0.;
+                for p in path {
+                    total += (p - last).length();
+                    last = p;
+                }
+                if total > (from - to).length() + 1. {
+                    example = Some((from, to, total));
+                    break;
+                }
+            }
+        }
+        if example.is_some() {
+            break;
+        }
+    }
+    let (from, to, total) = example.ok_or("no routed item pair")?;
+    w.bot_half = 1.;
+    w.positions.insert(BOT_BODY, from + crate::collision::UP);
+    for _ in 0..2 {
+        assert_eq!(
+            w.call(Some(BOT), "getpathdistance", &[Vector(to)])?
+                .number()?,
+            total
+        );
+    }
+    assert_eq!(w.paths.len(), 1);
+    w.graph = None;
+    w.paths.clear();
+    assert_eq!(
+        w.call(Some(BOT), "getpathdistance", &[Vector(to)])?
+            .number()?,
+        (from - to).length()
+    );
     Ok(())
 }
