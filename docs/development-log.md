@@ -2672,3 +2672,11 @@ DebriefGui::onWake attaches the vector, scrolls to the bottom, initializes loadi
 An accelerated headless Rimehold release match with stationary player input reached results after 46,875 moves (25 minutes). The rendered 640 × 480 offscreen composition showed the countdown, match end, draw and two zero scores. Replay restored the 256 × 72 chat at (8,8). This is an internal rendering check, not an original runtime comparison. A separate 60-second run over all maps found sustained stops on Agents of Fortune (52.2 s) and Fracas (42.2 s). Investigate before treating route coverage as complete.
 
 Formatting, strict Clippy, native syntax, 242 portable tests, 153 installer tests, release build and diff checks passed, including the two-line preference override.
+
+### Hunters station approaches
+
+A one-minute trace showed that Agents of Fortune reached the horizontal coordinates of a station while still about 47 m below its trigger. At Fracas, the path approached a portal across a small step the walking probe could not cross. The local steering adapter now retries a stalled objective with nearby authored room centres or exterior-to-interior bridge candidates. Short detours check walking clearance and can use a jump. For a climb, a descending arrival is checked in an isolated copy of the runner physics before the bot starts a jump. The script still chooses the destination and decides when to buy. Horizontal and vertical tolerances and the 1.5 s retry interval are offline heuristics.
+
+A first pass reached deck height and fell off. The regression now requires the script to complete a purchase during ordinary simulation from spawn on both missions. The Agents of Fortune check also requires jet use. Both passed in the installed fixture. The 1,800-step headless release probe observed worst steps of 3.47 ms on Agents of Fortune, 3.23 ms on Fracas and 4.76 ms on Talus. Patrol on Talus and departure from the raised station on Agents of Fortune still need separate checks.
+
+Formatting, strict Clippy, native syntax, 242 portable tests, 154 installer tests, release build and diff checks passed.

@@ -14,6 +14,12 @@ pub(super) struct Flight {
     pub energy: f32,
 }
 pub(super) fn plan(world: &World, profile: &Profile, center: V, goal: V) -> Option<Flight> {
+    arc(world, profile, center, goal, false)
+}
+pub(super) fn landing(world: &World, profile: &Profile, center: V, goal: V) -> Option<Flight> {
+    arc(world, profile, center, goal, true)
+}
+fn arc(world: &World, profile: &Profile, center: V, goal: V, descending: bool) -> Option<Flight> {
     let a = profile.movement?;
     let g = profile.gravity;
     let d = goal - center;
@@ -40,7 +46,9 @@ pub(super) fn plan(world: &World, profile: &Profile, center: V, goal: V) -> Opti
         // h(t) = jump*t - g*t²/2 + thrust*burn*(t-burn/2)
         let h = d.2 - a.jump * time + 0.5 * g * time * time;
         let burn = time - (time * time - 2. * h / a.jet).sqrt();
-        if (0. ..=max_burn).contains(&burn) {
+        if (0. ..=max_burn).contains(&burn)
+            && (!descending || a.jump + a.jet * burn - g * time <= 0.)
+        {
             let horizontal = span * (1. / time);
             let pos = |t: f32| {
                 let b = t.min(burn);
@@ -58,11 +66,26 @@ pub(super) fn plan(world: &World, profile: &Profile, center: V, goal: V) -> Opti
                 ok
             });
             if clear {
-                return Some(Flight {
+                let jump = Flight {
                     velocity: horizontal + UP * a.jump,
                     burn,
                     energy: burn * a.drain / ENERGY_INTERVAL + a.min_jet,
-                });
+                };
+                if !descending
+                    || crate::targets::Range::landing(
+                        world,
+                        *profile,
+                        feet,
+                        jump.velocity,
+                        jump.burn,
+                        jump.energy,
+                        time + 0.75,
+                    )
+                    .is_some_and(|p| (p - goal).length() < 1.5)
+                {
+                    return Some(jump);
+                }
+                time += DT * 12.;
             }
         }
         time += DT * 4.;

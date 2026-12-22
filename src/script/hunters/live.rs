@@ -1,7 +1,7 @@
 //! Mission and player bindings for individual Hunters.
 use super::*;
 use crate::script::controls::{respawn::RespawnCommand, weapon::WeaponKeys};
-use crate::script::ctf::nav::{Graph, Route};
+use crate::script::ctf::nav::Graph;
 use crate::{
     combat::{Combat, Weapon},
     Shape,
@@ -34,9 +34,10 @@ pub struct Live {
     pub(super) next_think: f32,
     approach: Option<V>,
     next_plan: f32,
-    route: Route,
+    steering: Steering,
     ammo: [Option<String>; Weapon::ALL.len()],
 }
+use super::steering::Steering;
 impl Live {
     #[cfg(test)]
     pub(crate) fn counters(&self) -> (String, String) {
@@ -88,6 +89,13 @@ impl Live {
         self.game.fields.put(BOT, "flagCount", Num(5.));
         self.next_think = 0.;
         self.game.advance(6000).unwrap();
+    }
+    #[cfg(test)]
+    pub(crate) fn bought_at_station(&self) -> bool {
+        let f = &self.game.fields;
+        f.get(BOT, "invBuyList")
+            .is_some_and(|v| !v.text().unwrap_or_default().is_empty())
+            && f.get(BOT, "spawnUseInv").is_some_and(|v| !v.truth())
     }
     #[cfg(test)]
     pub(crate) fn bot_result(&self) -> (f32, f32, Option<V>) {
@@ -213,7 +221,7 @@ impl Live {
                 next_think: 0.,
                 approach: None,
                 next_plan: 0.,
-                route: Route::default(),
+                steering: Default::default(),
                 ammo,
                 keys,
             },
@@ -391,7 +399,7 @@ impl Live {
         self.approach = None;
         self.next_plan = 0.;
         self.visit = Default::default();
-        self.route = Route::default();
+        self.steering = Default::default();
         self.flags.touching = [false; 2];
     }
     pub(crate) fn request_respawn(&self, c: &mut Combat, pos: V) -> Result<(), String> {
@@ -505,7 +513,7 @@ impl Live {
                 g.revive(BOT, BOT_BODY)?;
                 self.approach = None;
                 self.next_plan = 0.;
-                self.route = Route::default();
+                self.steering = Default::default();
                 self.next_think = 0.;
                 self.join_bot(c, world, feet)?;
             }
@@ -587,13 +595,7 @@ impl Live {
                 destination = Some(p);
             }
         }
-        let goal = destination.map(|p| {
-            let goal = (p, g.world.tolerance);
-            g.world.graph.as_ref().map_or(goal, |graph| {
-                self.route
-                    .steer(graph, actor, goal, world, &c.settings.damage)
-            })
-        });
+        let goal = self.steering.steer(&g.world, c, actor, world, destination);
         c.range.follow_goals(|_| goal);
         Ok(())
     }

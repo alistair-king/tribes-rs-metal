@@ -844,6 +844,33 @@ impl Range {
             _ => Objectives::Flags,
         }
     }
+    /// Test a planned jump with the same collision and energy updates as a runner.
+    pub(crate) fn landing(
+        world: &World,
+        profile: Profile,
+        feet: V,
+        velocity: V,
+        burn: f32,
+        energy: f32,
+        seconds: f32,
+    ) -> Option<V> {
+        let mut probe = Self {
+            mode: 3,
+            ..Default::default()
+        };
+        probe.join_bot(profile, feet, 0., 0);
+        probe.follow_goals(|_| Some((feet, 0.)));
+        if !probe.start_jump(0, velocity, burn, energy) {
+            return None;
+        }
+        for _ in 0..(seconds / crate::movement::DT).ceil() as usize {
+            probe.tick(world, crate::movement::DT);
+            if probe.at_rest(0) {
+                return Some(probe.targets[0].center);
+            }
+        }
+        None
+    }
     pub(crate) fn start_jump(&mut self, index: usize, velocity: V, burn: f32, energy: f32) -> bool {
         let t = &mut self.targets[index];
         if t.recoil != V::default() || t.power.level < energy {

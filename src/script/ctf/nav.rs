@@ -117,6 +117,50 @@ impl Graph {
             bridges,
         })
     }
+    // Candidate terrain-to-interior transitions for a jet-assisted climb.
+    pub(in crate::script) fn climb(
+        &self,
+        feet: V,
+        goal: V,
+        mut can_fly: impl FnMut(V, V) -> bool,
+    ) -> Option<(V, V)> {
+        let mut options = self
+            .bridges
+            .iter()
+            .filter_map(|bridge| {
+                let start = bridge.outside;
+                let end = self.nodes[bridge.node].center;
+                let walk = (feet - start).length();
+                let remaining = (goal - end).length();
+                if walk > 60.
+                    || remaining > 50.
+                    || end.2 < goal.2 - 6.
+                    || (feet.2 - start.2).abs() > 8.
+                {
+                    return None;
+                }
+                Some((walk + (end - start).length() + remaining, start, end))
+            })
+            .collect::<Vec<_>>();
+        options.sort_by_key(|item| item.0.to_bits());
+        options.into_iter().take(64).find_map(|(_, start, end)| {
+            (can_fly(start, end) && self.indoor_path(end, goal, true).is_some())
+                .then_some((start, end))
+        })
+    }
+    pub(in crate::script) fn nearby(&self, feet: V, goal: V) -> Vec<V> {
+        let mut nodes = self
+            .nodes
+            .iter()
+            .map(|n| n.center)
+            .filter(|p| {
+                let delta = *p - feet;
+                (0.6..12.).contains(&delta.length()) && delta.2.abs() < 3.
+            })
+            .collect::<Vec<_>>();
+        nodes.sort_by_key(|p| ((*p - feet).length() + (*p - goal).length()).to_bits());
+        nodes
+    }
     fn nearest(&self, p: V, extended: bool) -> Option<usize> {
         self.nodes
             .iter()

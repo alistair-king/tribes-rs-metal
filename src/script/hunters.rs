@@ -8,6 +8,7 @@ mod pickups;
 mod sets;
 mod sparks;
 mod stations;
+mod steering;
 mod zone;
 pub(crate) const FLAG_SLOTS: usize = flags::DISPLAY + 2;
 mod live;

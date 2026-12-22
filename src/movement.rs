@@ -3085,6 +3085,34 @@ mod tests {
     }
     #[test]
     #[ignore = "local installer"]
+    fn hunters_station_routes() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        for name in ["agentsoffortune", "fracas"] {
+            let (terrain, sky, mode) = inv.hunters(name).unwrap();
+            let mut mesh = inv.interiors(&terrain.instances).unwrap();
+            inv.append_shapes(&mut mesh, &terrain.fixtures).unwrap();
+            let mut sim = Simulation::new(&terrain, &mesh, settings.clone());
+            sim.append_vehicle_scene(&inv, &mut mesh, &terrain).unwrap();
+            sim.set_mission_water(&sky);
+            sim.start_hunters(mode).unwrap();
+            let mut jets = false;
+            for _ in 0..1000 {
+                sim.advance(0.032, Default::default());
+                assert!(!sim.combat.callback_error, "{name}");
+                jets |= sim.combat.range.jetting(0);
+                if sim.hunters.as_ref().unwrap().bought_at_station() {
+                    break;
+                }
+            }
+            assert!(sim.hunters.as_ref().unwrap().bought_at_station(), "{name}");
+            if name == "agentsoffortune" {
+                assert!(jets);
+            }
+        }
+    }
+    #[test]
+    #[ignore = "local installer"]
     fn hunters_live_round() {
         let (inv, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
