@@ -58,6 +58,7 @@ fn stream(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
 
 #[derive(Default)]
 pub struct Inventory {
+    compass_strokes: Vec<u8>,
     pub streams: usize,
     pub archives: usize,
     pub entries: usize,
@@ -95,6 +96,15 @@ impl Inventory {
             result.streams += 1;
             if data.starts_with(b"PK\x03\x04") {
                 result.archive(&data, &mut budget, visit)?;
+            } else if data.len() == 4_354_048
+                && data.starts_with(b"MZ")
+                && data[0x37a880..].starts_with(b"HudCompass\0")
+            {
+                // Stock HudCompass static drawing data (VA 0x77bea0). Keep only
+                // the counted paths, never load or execute the Windows image.
+                result
+                    .compass_strokes
+                    .extend_from_slice(&data[0x37a6a0..0x37a7e0]);
             } else if data.get(..256).is_some_and(|header| {
                 header
                     .windows(b"Tribes 2 startup".len())

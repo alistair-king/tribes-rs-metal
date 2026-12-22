@@ -22,8 +22,35 @@ pub(crate) struct Cluster {
     bars: [Bar; 3],
     heat_warning: f32,
     compass: Rect,
-    font: Typeface,
+    strokes: Vec<[[f32; 2]; 2]>,
     text: [u8; 3],
+}
+// The stock control rotates whole paths, including the lettering.
+fn compass_paths(bytes: &[u8]) -> Option<Vec<[[f32; 2]; 2]>> {
+    let (words, []) = bytes.as_chunks::<4>() else {
+        return None;
+    };
+    let mut words = words.iter().copied().map(f32::from_le_bytes);
+    let mut segments = Vec::new();
+    loop {
+        let n = words.next()?;
+        if n == -1. {
+            return (!segments.is_empty() && words.next().is_none()).then_some(segments);
+        }
+        if !(2.0..=12.0).contains(&n) || n.fract() != 0. {
+            return None;
+        }
+        let mut previous = None;
+        for _ in 0..n as usize {
+            let point = [words.next()?, words.next()?];
+            if !point.iter().all(|v| v.abs() <= 40.) {
+                return None;
+            }
+            if let Some(start) = previous.replace(point) {
+                segments.push([start, point]);
+            }
+        }
+    }
 }
 fn unit(value: &str) -> Result<f32, String> {
     value
@@ -184,17 +211,7 @@ impl Cluster {
         let dial = gui_fields(&tokens, "HudCompass", "compass")?;
         let [cx, cy, cw, ch] = bounds(&dial, [dw, dh])?;
         let compass = [dx + cx, dy + cy, cw, ch];
-        let profiles = source("gui/guiprofiles.cs")?;
-        let profiles = super::lex(&profiles)?;
-        let font = gui_fields(&profiles, "GuiControlProfile", dial("profile")?)?;
-        let size = font("fontSize")?
-            .parse::<u8>()
-            .map_err(|_| "invalid compass font size")?;
-        let font = Typeface::read(
-            &inv.resources,
-            &format!("fonts/{}_{size}.gft", font("fontType")?.to_lowercase()),
-            size,
-        )?;
+        let strokes = compass_paths(&inv.compass_strokes).ok_or("invalid HudCompass paths")?;
         Ok(Self {
             rect: [screen[0] - x - w, y, w, h].map(|n| n as u32),
             pixels: base.clone(),
@@ -210,7 +227,7 @@ impl Cluster {
             ],
             heat_warning: unit(heat("heatWarning")?)?,
             compass,
-            font,
+            strokes,
             text: rgb(dial("textColor")?)?,
         })
     }
@@ -252,27 +269,53 @@ impl Cluster {
             }
         }
         let [x, y, w, h] = self.compass;
-        for (i, label) in ["N", "E", "S", "W"].into_iter().enumerate() {
-            let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_2 - yaw).sin_cos();
-            let left = x + ((w as f32 - 16.) * (1. + s) * 0.5).round() as usize;
-            let top = y + ((h as f32 - 16.) * (1. - c) * 0.5).round() as usize;
-            self.font.draw(
-                &mut self.pixels,
-                stride,
-                [left, top, 16, 16],
-                label,
-                self.text,
-                1,
-            );
+        let (s, c) = yaw.sin_cos();
+        let rotate = |[u, v]: [f32; 2]| {
+            [
+                (w as f32 * 0.5 + c * u + s * v) as i32,
+                (h as f32 * 0.5 + c * v - s * u) as i32,
+            ]
+        };
+        let [r, g, b] = self.text;
+        for segment in &self.strokes {
+            let [[ax, ay], [bx, by]] = segment.map(rotate);
+            let steps = (bx - ax).abs().max((by - ay).abs()).max(1);
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let col = (ax as f32 + (bx - ax) as f32 * t).round() as usize;
+                let row = (ay as f32 + (by - ay) as f32 * t).round() as usize;
+                if col < w && row < h {
+                    let offset = ((y + row) * stride + x + col) * 4;
+                    self.pixels[offset..offset + 4].copy_from_slice(&[r, g, b, 255]);
+                }
+            }
         }
         &self.pixels
     }
 }
 #[test]
+fn compass_requires_complete_bounded_paths() {
+    let mut bytes: Vec<_> = [2., 0., 1., 3., 2., -1.]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    assert_eq!(compass_paths(&bytes), Some(vec![[[0., 1.], [3., 2.]]]));
+    for end in 0..bytes.len() {
+        assert!(compass_paths(&bytes[..end]).is_none());
+    }
+    bytes[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(compass_paths(&bytes).is_none());
+}
+
+#[test]
 #[ignore = "local installer"]
 fn playgui_cluster() {
     let inv = crate::Inventory::load(std::path::Path::new(crate::INSTALLER)).unwrap();
     let mut panel = Cluster::read(&inv).unwrap();
+    assert_eq!(panel.strokes.len(), 26);
+    let [x, y, 81, 77] = panel.compass else {
+        panic!("unexpected dial")
+    };
     assert_eq!(panel.rect, [8, 8, 188, 81]);
     let clock = super::ctf::hud::panel::Clock::read(&inv.resources).unwrap();
     for [width, height] in [[640, 480], [1440, 900]] {
@@ -284,6 +327,13 @@ fn playgui_cluster() {
     let full = panel.draw([1., 1., 0.], 0., 0, false, false).to_vec();
     assert_eq!(full.len(), 188 * 81 * 4);
     let sample = |x: usize, y: usize| 4 * (y * 188 + x);
+    let green = |u, v| sample(x + u, y + v)..sample(x + u, y + v) + 4;
+    for (u, v) in [(38, 4), (42, 10), (69, 10), (12, 66)] {
+        assert_eq!(full[green(u, v)], [0, 255, 0, 255]);
+    }
+    let east = panel.draw([1., 1., 0.], std::f32::consts::FRAC_PI_2, 0, false, false);
+    assert_eq!(east[green(6, 40)], [0, 255, 0, 255]);
+    assert_ne!(east[green(39, 6)], [0, 255, 0, 255]);
     assert!(full[sample(50, 8) + 1] > full[sample(50, 8)]);
     assert!(full[sample(50, 25) + 2] > full[sample(50, 25)]);
     let hot = panel.draw([0.5, 0.25, 1.], 0., 0, false, false);

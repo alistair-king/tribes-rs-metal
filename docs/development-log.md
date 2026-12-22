@@ -2824,3 +2824,7 @@ The bounded four-bot Rimehold run reached tick 46874, drew the five-player debri
 The first collision search from both Rimehold entrance markers found the Great Hall floor roughly 21 metres below the Nexus. A search that requires a walkable point at Nexus height cannot reach that floor. Test a descent to the hall followed by the existing raised-objective jet approach. Keep graph-backed missions on the original navigation data.
 
 The combined roster and compass build passed cargo fmt --check, strict Clippy, Objective-C syntax, 245 portable tests, 159 separate installer tests, release build and Git whitespace checks.
+
+## PlayGui compass
+
+Read the stock HudCompass path data directly from the supplied local installer. Rotate all 26 segments using the view yaw and the original PlayGui extent and colour. The portable test rejects truncation and nonfinite coordinates. The installer test checks endpoints and a quarter turn. Inspected the north-facing diagnostic render. The combined checks above cover these changes. See docs/hud-parity.md for remaining reference-frame comparisons.

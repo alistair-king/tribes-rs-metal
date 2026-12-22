@@ -4,7 +4,7 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 
 | Area | Connected | Still to compare or implement |
 | --- | --- | --- |
-| Status | hudClusterBack, hudCompassBack, compass, sensorHudBack, sensorHud, damageHud, energyHud and HeatHud | Compass bearing markers, glyph spacing, pulse curves, damage colours, sensor state transitions and mounted views |
+| Status | hudClusterBack, hudCompassBack, compass, sensorHudBack, sensorHud, damageHud, energyHud and HeatHud | Rotated line endpoints and clipping, pulse curves, damage colours, sensor state transitions and mounted views |
 | Objectives | Scripted Hunters and CTF counters and clock, CTF and Hunters scores and Hunters results | Compare clock over the compass on resize, finish DebriefGui and objective markers |
 | Aim | retCenterHud, weapon bitmap, scripted ring visibility, ammo text and deployment marker | Compare autoResize, opacity, text alignment and the third-person projection at multiple scales |
 | Equipment | Inventory, weapon and backpack panels | Active, depleted, cloaked and unavailable states. Compare placement and clipping |
@@ -20,3 +20,10 @@ Use the local installer for PlayGui, GUI profiles, scripts, texture and font dat
 The installer test `cargo test -- --ignored playgui_cluster` covers geometry, bitmap composition and state changes. A matched original runtime comparison is still outstanding.
 
 The installer test `playgui_aim` checks the supplied reticle images, frame and ammo bounds. The edited-script fixture toggles the ring through the client callbacks. The clock shares the cluster’s right and top anchors. Its rectangle overlaps the compass by design in the supplied PlayGui. The desktop uses logical points for these GUI coordinates. Confirm the original runtime treatment of these controls before claiming a match.
+
+
+## HudCompass
+
+The stock control at 0x5028b0 uses the horizontal view direction and rotates a set of counted paths about (40.5, 38.5). It draws adjacent pairs with the configured RGB colour and full alpha. The local installer reader identifies the stock executable stream by size, signature and class marker, retaining only the 320-byte drawing table at VA 0x77bea0 in memory. The table has nine paths, including the crossbar on E and four diagonal ticks, for 26 line segments. PlayGui supplies the control bounds and colour.
+
+The local installer test checks the dial dimensions, segment count and selected stroke endpoints at north and east. The diagnostic output at north shows the strokes over the original bitmap. The software rasterizer includes both endpoints. Compare line coverage against a matched original frame at intermediate yaw and verify clock overlap.
