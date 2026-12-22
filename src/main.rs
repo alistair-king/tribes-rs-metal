@@ -1223,12 +1223,6 @@ fn main() -> io::Result<()> {
             ctf.as_ref().is_some_and(|o| o.endpoint.is_some()),
         )
         .map_err(io::Error::other)?;
-        if let Some(home) = env::var_os("HOME") {
-            let path = Path::new(&home).join("Library/Application Support/Tribes/favourites.tsv");
-            if let Err(e) = inventory.preferences(path) {
-                eprintln!("Inventory preferences: {e}");
-            }
-        }
         let mut simulation = Simulation::new(&t, &mesh, settings);
         inv.append_shapes(&mut mesh, plants)?;
         simulation.append_vehicle_scene(&inv, &mut mesh, &t)?;
@@ -1309,6 +1303,15 @@ fn main() -> io::Result<()> {
         let mut desktop = if let Some(e) = endpoint {
             Desktop::Pair(Box::new(duel::Pair::new(simulation, map, e)?))
         } else {
+            if let Some(home) = env::var_os("HOME") {
+                let path =
+                    Path::new(&home).join("Library/Application Support/Tribes/favourites.tsv");
+                match inventory.preferences(path, simulation.inventory_team()) {
+                    Ok(true) => simulation.queue_inventory(&inventory),
+                    Ok(false) => {}
+                    Err(e) => eprintln!("Inventory preferences: {e}"),
+                }
+            }
             Desktop::Single(Box::new(simulation))
         };
         let buildings = Buildings {

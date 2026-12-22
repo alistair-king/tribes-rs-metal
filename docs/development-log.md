@@ -2910,3 +2910,11 @@ Passed formatting, strict all-target Clippy, native C and Objective-C syntax che
 The attached Juggernaut Deployer screenshot showed two square projections and a staircase on the equipment panel. The earlier interpretation of the frame textures was wrong. The 254 by 9 gradient contains its own rounded corner in the first eight rows. The separate 8 by 8 image is solid. Preserve those corner rows, mirror them at the bottom and repeat the final straight row through the centre. Removed the unused solid tile from resource selection. The installer regression checks the corner and every middle row just beyond the tabs. Inspected the rendered ninth favourite with the first weapon menu open and closed. Input and script behaviour are unchanged.
 
 Verified with 250 portable and 168 installer tests, formatting, strict Clippy, native syntax, debug and release builds and whitespace checks. The mirrored corner comparison checks RGB because the underlying pane opacity differs.
+
+## Remember offline inventory orders
+
+SAVE already exported the named presets, but the selected tab and current equipment were missing from the file and the simulation started with its default queue. Store the last submitted setClientFav line with its zero-based tab in a current row of favourites.tsv on SAVE and normal menu close. Forced dismissal skips the write. Older numbered rows still load. The original loadFavorite script selects the correct page and rebuilds controls, and the server scripts revalidate the order for the new team. Queue the resulting client after mode startup so the next station can issue it immediately. Named favourites change only on SAVE. Paired CTF still uses stock indices and leaves local preferences alone.
+
+Two isolated AppKit launches on Dust to Dust with four bots verified that a change to Blaster in Juggernaut Offense survived DONE and a process restart. Slot eight was queued before clicking and the two menu PNGs were byte-identical. The installer tests cover the second page, legacy preferences, preset preservation, paired isolation and a station issuing restored heavy armour and Blaster before the menu opens. No user preferences or installer resources changed.
+
+Passed formatting, strict all-target Clippy, native syntax, 250 portable and 168 separate installer tests, debug and release builds and whitespace checks.

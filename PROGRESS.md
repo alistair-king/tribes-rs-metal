@@ -4,7 +4,7 @@
 
 The inventory shell now preserves the original bitmap colours and draws separate title caps, field layers and active tab joins. All twelve first-person models sit further back. The attached Juggernaut Deployer screenshot exposed a stepped panel edge. Fixed and checked with the weapon list open and closed. Compare weapon framing against matched footage when available. See docs/development-log.md for the measured change.
 
-Return or keypad Enter opens the original InventoryScreen layout. The installer scripts construct the controls, validate dropdown edits, save names and orders, and drive station purchases. Done queues the edit. Local saves live under ~/Library/Application Support/Tribes/favourites.tsv. Paired CTF supports stock tab selection only. See docs/hud-parity.md for input and remaining comparisons.
+Return or keypad Enter opens the original InventoryScreen layout. The installer scripts construct the controls, validate dropdown edits, save names and orders, and drive station purchases. Done queues the edit and remembers the last order for the next offline launch. SAVE updates the named preset. The restored order is ready at the next station before opening the menu. Local saves live under ~/Library/Application Support/Tribes/favourites.tsv. Paired CTF supports stock tab selection only. See docs/hud-parity.md for input and remaining comparisons.
 
 Hunters dropped flags now show their scripted target skins. The installer test hunters_flag_skins covers values 1, 2, 4 and 8 and changes the script in memory to verify the binding. The mounted model retains the base cloth. Compare in-world lighting with an original client when available.
 

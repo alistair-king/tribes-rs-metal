@@ -3410,12 +3410,24 @@ mod tests {
         // would still issue the original Scout Sniper kit at the station.
         use crate::script::inventory::{Input as Event, Screen};
         let mut menu = Screen::new(&inv, sim.settings(), false).unwrap();
+        let path =
+            std::env::temp_dir().join(format!("tribes-hunters-order-{}.tsv", std::process::id()));
+        menu.preferences(path.clone(), sim.inventory_team())
+            .unwrap();
         menu.input(Event::Open(1, sim.inventory_team())).unwrap();
         for p in [[430, 85], [430, 128], [430, 115], [430, 140]] {
             assert!(!menu.input(Event::Click(p)).unwrap());
         }
         assert!(menu.input(Event::Click([320, 418])).unwrap());
-        sim.queue_inventory(&menu);
+        // Restart with no in-memory edits. A station must honour the order
+        // before the inventory screen is even opened again.
+        drop(menu);
+        let mut restored = Screen::new(&inv, sim.settings(), false).unwrap();
+        assert!(restored
+            .preferences(path.clone(), sim.inventory_team())
+            .unwrap());
+        std::fs::remove_file(path).unwrap();
+        sim.queue_inventory(&restored);
         let supply = sim.combat.prepare_supply(false).unwrap().unwrap();
         sim.combat.commit_supply(supply);
         assert_eq!(sim.combat.player_profile, 2);

@@ -177,6 +177,7 @@ struct Dialog {
     host: Host,
     shop: Arc<Purchases>,
     client: Option<Arc<Client>>,
+    order: String,
     fixed: usize,
     team: u8,
 }
@@ -238,6 +239,7 @@ impl Dialog {
             host: Host::default(),
             shop,
             client: None,
+            order: String::new(),
             fixed: 0,
             team: 1,
         };
@@ -306,6 +308,7 @@ impl Dialog {
                 &[Object(right), Text(choices.clone()), Empty],
             )?;
         }
+        self.order = line;
         self.client = Some(client);
         Ok(())
     }
@@ -318,7 +321,7 @@ fn inventory_screen() -> Result<(), String> {
     let mut d = Dialog::new(&inv, &settings)?;
     let mut s = Screen::new(&inv, &settings, false)?;
     let path = std::env::temp_dir().join(format!("tribes-inventory-{}.tsv", std::process::id()));
-    s.preferences(path.clone())?;
+    assert!(!s.preferences(path.clone(), 1)?);
     assert!(sounds(&inv)?[1].looping);
     s.input(Input::Open(1, 1))?;
     assert_eq!(s.take_audio(), 3);
@@ -344,6 +347,19 @@ fn inventory_screen() -> Result<(), String> {
     s.input(Input::Click([425, 85]))?;
     s.input(Input::Click([430, 116]))?;
     assert!(s.input(Input::Accept)?);
+    let mut temporary = Screen::new(&inv, &settings, false)?;
+    assert!(temporary.preferences(path.clone(), 1)?);
+    assert_eq!(
+        temporary.client().rows[&0].split('\t').next(),
+        Some("Assault")
+    );
+    temporary.input(Input::Open(1, 1))?;
+    temporary.input(Input::Move(1))?;
+    temporary.input(Input::Move(-1))?;
+    assert_eq!(
+        temporary.client().rows[&0].split('\t').next(),
+        Some("Scout")
+    );
     assert_eq!(s.take_audio() & 0xff04, 0x204);
     s.input(Input::Open(1, 1))?;
     assert_eq!(s.client().rows[&0].split('\t').next(), Some("Assault"));
@@ -360,8 +376,8 @@ fn inventory_screen() -> Result<(), String> {
         "SCOUT SNIPER!"
     );
     let mut reload = Screen::new(&inv, &settings, false)?;
-    reload.preferences(path.clone())?;
-    std::fs::remove_file(path).unwrap();
+    assert!(reload.preferences(path.clone(), 1)?);
+
     assert_eq!(reload.client().rows[&0].split('\t').next(), Some("Assault"));
     assert_eq!(
         reload.dialog.host.controls[&reload.dialog.control("staticdata[1,1]")?].text,
@@ -371,13 +387,27 @@ fn inventory_screen() -> Result<(), String> {
     s.input(Input::Click([160, 407]))?;
     s.input(Input::Click([134, 78]))?;
     assert_eq!(s.index(), 11);
+    assert!(s.input(Input::Accept)?);
+    let mut second_page = Screen::new(&inv, &settings, false)?;
+    assert!(second_page.preferences(path.clone(), 2)?);
+    assert_eq!(second_page.index(), 11);
+    assert_eq!(second_page.dialog.order, s.dialog.order);
+    let saved = std::fs::read_to_string(&path).unwrap();
     let mut paired = Screen::new(&inv, &settings, true)?;
+    assert!(!paired.preferences(path.clone(), 1)?);
     paired.input(Input::Open(1, 1))?;
     paired.input(Input::Click([425, 85]))?;
     assert!(paired.popup.is_none());
     paired.input(Input::Move(1))?;
     assert_eq!(paired.index(), 2);
     assert!(paired.input(Input::Escape)?);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    // Older files contain only the numbered presets.
+    std::fs::write(&path, saved.lines().skip(1).collect::<Vec<_>>().join("\n")).unwrap();
+    let mut legacy = Screen::new(&inv, &settings, false)?;
+    assert!(legacy.preferences(path.clone(), 1)?);
+    assert_eq!(legacy.client().rows[&0].split('\t').next(), Some("Assault"));
+    std::fs::remove_file(path).unwrap();
     for i in d.shop.favourites() {
         d.select(i)?;
         assert_eq!(d.client.as_ref().unwrap().index, i);
@@ -529,7 +559,14 @@ impl Screen {
     }
     fn close(&mut self) -> Result<(), String> {
         self.dialog
-            .run("InventoryScreen::onDone", &[Object(SCREEN)])
+            .run("InventoryScreen::onDone", &[Object(SCREEN)])?;
+        // A read-only preferences directory must not trap the player in the menu.
+        if self.dialog.host.closed {
+            if let Err(e) = self.export() {
+                eprintln!("Inventory preferences: {e}");
+            }
+        }
+        Ok(())
     }
     fn click(&mut self, p: [usize; 2]) -> Result<(), String> {
         self.point(p)?;
