@@ -8,6 +8,8 @@ pub struct Armour {
     pub poses: Vec<[f32; 8]>,
     pub nodes: usize,
     pub root_frames: usize,
+    /// Animated head node and the helmet height above it in the root pose.
+    pub marker_head: [f32; 2],
     pub stride: f32,
     mount: usize,
     back_mount: usize,
@@ -887,6 +889,19 @@ impl Inventory {
                         .position(|n| n.eq_ignore_ascii_case("Jetnozzle1")),
                 ],
             };
+            let head = names
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case("Bip01 Head"))
+                .ok_or_else(|| invalid("missing armour head"))?;
+            let rotation = poses[head][..4].try_into().unwrap();
+            let crown = m
+                .vertices
+                .iter()
+                .filter(|v| v.node == head)
+                .map(|v| rotate(rotation, v.position)[2])
+                .reduce(f32::max)
+                .filter(|z| z.is_finite() && *z > 0.)
+                .ok_or_else(|| invalid("missing helmet geometry"))?;
             let mut vertices = Vec::with_capacity(m.vertices.len());
             for v in m.vertices {
                 if v.node >= rig.len() || v.layer != 0 {
@@ -913,6 +928,7 @@ impl Inventory {
             let mut pixels = vec![0; 256 * 256 * 4];
             super::opaque_skin(png, &mut pixels)?;
             Ok(Armour {
+                marker_head: [head as f32, crown],
                 back_mount,
                 aim,
                 vertices,
@@ -1185,6 +1201,9 @@ mod tests {
         for (i, mut a) in inv.armour(&settings).unwrap().into_iter().enumerate() {
             assert_eq!(a.vertices.len() / 3, [1616, 1637, 1591][i]);
             assert_eq!(a.nodes, [32, 32, 36][i]);
+            let [head, offset] = a.marker_head;
+            let top = a.poses[head as usize][6] + offset;
+            assert!(top > a.eye_height() && top < settings.damage.profiles[i].size.2);
             assert_eq!(a.aim.deaths.len(), 11);
             for label in a.aim.deaths.keys() {
                 let start = a.aim.death_pose(label, 0.).unwrap();

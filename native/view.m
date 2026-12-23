@@ -39,6 +39,7 @@ typedef struct {
     size_t nodes, frames;
     const unsigned char *pixels;
     float duration, stride;
+    float markerHead[2];
     size_t rootFrames, bodyCount, targetCount;
 } ArmourBuffers;
 
@@ -196,6 +197,7 @@ typedef struct {
     NSUInteger armourCounts[3], bodyCounts[3];
     uint32_t repairPack[2], sensorModel[6][2];
     simd_float4 armourClips[3], runClips[3];
+    simd_float2 markerHeads[3];
     BOOL showHitboxes;
     id<MTLBuffer> buildings, holes, powerKeys, powerLights, marks, stationPower;
     id<MTLRenderPipelineState> powerPipeline, markPipeline, stationPipeline;
@@ -469,6 +471,7 @@ typedef struct {
         armourPoses[i] = [self.device newBufferWithBytes:a.poses length:a.nodes*a.frames*8*sizeof(float) options:MTLResourceStorageModeShared];
         armourTextures[i] = [self textureArray:a.pixels layers:1 edge:256];
         if (!armourVertices[i] || !armourPoses[i] || !armourTextures[i]) return NO;
+        markerHeads[i]=(simd_float2){a.markerHead[0],a.markerHead[1]};
         armourCounts[i] = a.targetCount;
         bodyCounts[i] = a.bodyCount;
         armourClips[i] = (simd_float4){(float)a.nodes,(float)a.rootFrames,a.duration,-1};
@@ -1562,6 +1565,7 @@ typedef struct {
             simd_float4 iconParams=params;
             iconParams.xy*=magnification;
             [enc setVertexBytes:&iconParams length:sizeof(iconParams) atIndex:8];
+            [enc setVertexBytes:&markerHeads[k] length:sizeof(markerHeads[k]) atIndex:9];
             const uint8_t *color=marker.colors[relation==2];
             simd_float4 style={color[0]/255.f,color[1]/255.f,color[2]/255.f,marker.elevation};
             [enc setVertexBytes:&style length:sizeof(style) atIndex:7];

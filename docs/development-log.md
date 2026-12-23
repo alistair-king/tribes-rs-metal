@@ -3150,3 +3150,11 @@ Preserve the bitmap ID and optional frame visibility selected by the original mo
 Extended the installed replay test for weapon changes, zoom, observers and backwards sampling. A temporary native probe sampled 105 frames each from Riverdance, Katabatic and Surreal. The overlay showed 302 reticles across nine distinct weapon bitmaps. The remaining 13 samples were ten observer frames and three unarmed station frames. Checked nonempty centre pixels for each encountered weapon and matching reticle data after seeking back. Next verify ammo counts against recorded inventory events.
 
 Passed 277 regular tests, 177 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.
+
+## 2026-12-24 — Close-range team arrow spacing
+
+The previous projection added the target's half-height to its centre and then applied playerEyeZOffset. Replay uses eye height for both the origin and the model offset, which placed markers especially high. Retain the existing far projection and navHud size curve. Derive a helmet offset from the highest head mesh vertex in the first root pose, then sample the head joint from the same interpolated pose used for the body. When the projected gap exceeds half the current marker height, move the tip towards the helmet in screen space. This cap is a readability choice. Head tilt uses the resting helmet height. The original depth test, colour, marker sizes and team filters remain in place.
+
+Controlled Metal comparisons used red and green actors with light, medium and heavy armour in Hunters and replay at 3, 6, 15, 50 and 200 metres. At 3 metres the visible tip gap dropped from 289–318.5 points to 15–19.5 in replay and from 55.5–61 to 15–19.5 in live play. The transparent edges contribute to the measured gap. Marker pixel counts and vertical placement were unchanged at 200 metres in both modes and at 50 metres in live play. The installer test checks the derived crown against the eye and bounding box for all three models.
+
+The final Metal shader showed red markers in 97 of 160 one-second Surreal samples, matching the previous count. Passed 277 regular tests, 177 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.

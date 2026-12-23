@@ -863,9 +863,17 @@ vertex ArmourVertex armourVertex(uint id [[vertex_id]],
         constant PracticeBox &box [[buffer(2)]], device const ArmourBone *poses [[buffer(3)]],
         constant float4 &clip [[buffer(4)]], constant float4 *weaponPose [[buffer(5)]],
         device const float4 *loader [[buffer(6)]], constant float4 &style [[buffer(7)]],
-        constant float4 &marker [[buffer(8)]]) {
+        constant float4 &marker [[buffer(8)]], constant float2 &head [[buffer(9)]]) {
     float3 center = box.centerHealth.xyz-f.eyeAspect.xyz;
     float4 status = float4(box.centerHealth.w,box.halfSizeClass.w,box.flash.x,0);
+    // A negative travel selects the time-driven idle loop. Otherwise match
+    // the forward loop to the distance actually covered by the hitbox.
+    float phase=fract((clip.w<0.0 ? f.options.x : clip.w)/clip.z+box.flash.w)*clip.y;
+    uint count=uint(clip.y), stride=uint(clip.x), node=id<6 ? uint(head.x) : uint(parts[id-6].positionBone.w);
+    uint i=min(uint(phase),count-1);
+    ArmourBone a=poses[i*stride+node], b=poses[((i+1)%count)*stride+node];
+    float2 cs=box.flash.yz;
+    float2x2 turn=float2x2(cs,float2(-cs.y,cs.x));
     // Team marker faces the camera and shares the model depth test.
     if (id < 6) {
         const float2 corners[] = {float2(-1,-1),float2(1,-1),float2(-1,1),
@@ -874,27 +882,30 @@ vertex ArmourVertex armourVertex(uint id [[vertex_id]],
         float3 d=center+float3(0,0,box.halfSizeClass.z+style.w);
         float4 projected=projectWorld(d,f);
         float scale=max(marker.z,1.0-length(d)/marker.w);
+        // Keep the distant projection. Up close, limit the gap above the
+        // animated helmet to half the icon height, even when zoomed.
+        float3 joint=mix(a.offset.xyz,b.offset.xyz,fract(phase));
+        float4 top=projectWorld(center+float3(turn*joint.xy,joint.z+head.y-box.halfSizeClass.z),f);
+        if (top.w>0 && projected.w>0) {
+            float gap=projected.y/projected.w-top.y/top.w;
+            float limit=marker.y*scale;
+            if (gap>limit) {
+                projected.xy=mix(top.xy/top.w,projected.xy/projected.w,limit/gap)*projected.w;
+            }
+        }
         projected.xy+=(p+float2(0,1))*marker.xy*scale*projected.w;
         // The top of the source image is the tip. Anchor it over the head.
         return {projected,d,float3(0,0,1),p*0.5+0.5,float4(style.xyz,1)};
     }
     ArmourPart part=parts[id-6];
-    // A negative travel selects the time-driven idle loop. Otherwise match
-    // the forward loop to the distance actually covered by the hitbox.
-    float phase=fract((clip.w<0.0 ? f.options.x : clip.w)/clip.z+box.flash.w)*clip.y;
     status.w=-part.uv.z;
     if (part.uv.z==2.0) status.w-=weaponPose[3].w;
-    uint count=uint(clip.y), stride=uint(clip.x), node=uint(part.positionBone.w);
-    uint i=min(uint(phase),count-1);
-    ArmourBone a=poses[i*stride+node], b=poses[((i+1)%count)*stride+node];
     if (dot(a.rotation,b.rotation)<0.0) b.rotation=-b.rotation;
     float4 q=normalize(mix(a.rotation,b.rotation,fract(phase)));
     float3 p=part.positionBone.xyz, n=part.normal.xyz;
     animateLauncher(p,n,uint(part.uv.w),uint(part.normal.w),weaponPose,loader);
     p=boneRotate(q,p)+mix(a.offset.xyz,b.offset.xyz,fract(phase));
     n=boneRotate(q,n);
-    float2 cs=box.flash.yz;
-    float2x2 turn=float2x2(cs,float2(-cs.y,cs.x));
     float3 d=center+float3(turn*p.xy,p.z-box.halfSizeClass.z);
     float4 clipPosition=projectWorld(d,f);
     if (part.uv.w==1.0 && weaponPose[1].w<0.0) clipPosition=float4(0,0,2,1);

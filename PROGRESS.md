@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Live and replay team arrows now follow the animated head at close range, with the tip gap capped at half the scaled marker height. Controlled Metal comparisons preserved long-range markers for all three armours. Check steep overhead views and low poses when comparing to original footage.
+
 Recordings now show the viewed player's weapon reticle from the installed weapon callbacks and PlayGui artwork. Confirmed zoom, weapon swaps, observer transitions, fixed station service and rewind across all three files. Ammo text remains blank until recorded inventory amounts can be decoded reliably.
 
 Portable station visits in recordings now run the installed trigger and service scripts for the recorder and other tracked players. The original Activate1 animation and FieldActivate sound use a seekable timeline. Check Riverdance around 1:35–1:37. Visits are inferred from armour overlap. Next decode authoritative station ownership, damage, thread starts and deletions to distinguish refusals from visits.
