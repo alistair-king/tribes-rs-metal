@@ -274,6 +274,7 @@ struct Sample {
     gear: Gear,
     identity: Option<u8>,
     death: Option<(usize, u8)>,
+    scoped_dead: bool,
 }
 
 fn position(b: &mut Reader<'_>, reference: [f32; 3]) -> Option<[f32; 3]> {
@@ -322,8 +323,64 @@ fn read_update(mut b: Reader, reference: [f32; 3], initial: bool) -> Option<Samp
         trigger: input.triggers[0],
         gear: Gear::default(),
         identity: None,
+        scoped_dead: false,
         death: None,
     })
+}
+
+// A Player first scoped as a corpse has a full class/target header but
+// no mounted image. Its action precedes a different movement prefix from
+// both the living initial ghost and the in-scope damage update.
+fn initial_body(bytes: &[u8], start: usize, tick: usize, reference: [f32; 3]) -> Option<Sample> {
+    let mut b = Reader { bytes, pos: start };
+    if b.get(9)? != 0x132 {
+        return None;
+    }
+    let class = armour(b.get(11)?)?;
+    if b.get(2)? != 3 {
+        return None;
+    }
+    let target = b.get(9)? as usize;
+    // Damage present, fully damaged, disabled. The low direction bit varies.
+    if b.get(10)? != 0x1ff
+        || b.get(13)? >> 1 != 0xeff
+        || b.get(8)? != 0x1f
+        || b.get(14)? != 0x3f63
+        || b.get(16)? != 0x7fb
+        || b.get(32)? != 1
+        || b.get(32)? != 0
+        || b.get(4)? != 8
+    {
+        return None;
+    }
+    let action = b.get(8)? as u8;
+    if !(15..=29).contains(&action) {
+        return None;
+    }
+    match b.get(4)? {
+        6 if b.get(6)? == 6 => (),
+        12 => {
+            b.get(5)?;
+            if b.get(8)? != 0x19 {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let mut sample = read_update(b, reference, true)?;
+    sample.gear.class = Some(class);
+    sample.gear.target = Some(target);
+    sample.identity = Some(
+        Reader {
+            bytes,
+            pos: start.checked_sub(8)?,
+        }
+        .get(8)? as u8,
+    );
+    sample.death = Some((tick, action));
+    sample.scoped_dead = true;
+    sample.trigger = false;
+    Some(sample)
 }
 
 fn squared(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -337,7 +394,20 @@ pub(super) const GAP: usize = 8;
 // recordings many arrive 9–64 moves apart with the exact same yaw and ID.
 // Only interpolate between observations, never extend beyond the last one.
 const BODY_GAP: usize = 64;
+// After interpolation expires, remember only confirmed stationary bodies.
+// This is an association window, never a reason to draw an unseen actor.
+const BODY_MEMORY: usize = 4 * BODY_GAP;
+const SETTLED_DISTANCE_SQ: f32 = 0.05 * 0.05;
+
+// The fixed eight-bit window before a variable-width ghost header can
+// include one more bit of the preceding record (Riverdance 55 <-> 111).
+// Only use this weaker match with independent evidence from a known body.
+fn shifted_hint(a: Option<u8>, b: Option<u8>) -> bool {
+    a.zip(b).is_some_and(|(a, b)| a >> 1 == b || b >> 1 == a)
+}
+
 struct Track {
+    settled: bool,
     previous: Option<usize>,
     last: Sample,
     tick: usize,
@@ -551,6 +621,16 @@ impl Players {
 
     pub fn observe(&mut self, bytes: &[u8], offset: usize, tick: usize, reference: [f32; 3]) {
         let mut samples = Vec::new();
+        let record = |samples: &mut Vec<Sample>, sample: Sample| {
+            if squared(reference, sample.point) > 0.25
+                && !samples
+                    .iter()
+                    .any(|s| squared(s.point, sample.point) < 0.01)
+            {
+                samples.push(sample);
+            }
+            samples.len() == 64
+        };
         // Unaligned common no-extra-fields prefix including move presence,
         // normal state and no recovery override. Test all eight bit phases.
         for (i, window) in bytes.windows(3).enumerate().skip(offset / 8) {
@@ -575,6 +655,13 @@ impl Players {
                     if let Some(w) = mounted(self.protocol, bytes, pos, self.control) {
                         if self.mounts.last().is_none_or(|&(_, last)| last != w) {
                             self.mounts.push((tick, w));
+                        }
+                    }
+                }
+                if pattern & 511 == 0x132 {
+                    if let Some(body) = initial_body(bytes, pos, tick, reference) {
+                        if record(&mut samples, body) {
+                            break;
                         }
                     }
                 }
@@ -633,15 +720,8 @@ impl Players {
                         .and_then(|pos| Reader { bytes, pos }.get(8))
                         .map(|id| id as u8);
                     sample.death = action.map(|(_, code)| (tick, code));
-                    if squared(reference, sample.point) > 0.25
-                        && !samples
-                            .iter()
-                            .any(|s: &Sample| squared(s.point, sample.point) < 0.01)
-                    {
-                        samples.push(sample);
-                        if samples.len() == 64 {
-                            break;
-                        }
+                    if record(&mut samples, sample) {
+                        break;
                     }
                 }
             }
@@ -655,7 +735,11 @@ impl Players {
     fn link(&mut self, tick: usize, samples: Vec<Sample>) {
         self.active.retain(|t| {
             let gap = if t.last.death.is_some() && t.last.identity.is_some() {
-                BODY_GAP
+                if t.settled {
+                    BODY_MEMORY
+                } else {
+                    BODY_GAP
+                }
             } else {
                 GAP
             };
@@ -671,7 +755,10 @@ impl Players {
             {
                 self.active.retain(|t| {
                     t.last.death.is_none()
-                        || t.last.identity != sample.identity
+                        || (t.last.identity != sample.identity
+                            && !(shifted_hint(t.last.identity, sample.identity)
+                                && t.last.yaw == sample.yaw
+                                && squared(t.last.point, sample.point) <= SETTLED_DISTANCE_SQ))
                         || squared(t.last.point, sample.point)
                             > (0.5 + 4. * tick.saturating_sub(t.tick) as f32).powi(2)
                 });
@@ -704,7 +791,7 @@ impl Players {
             let nearest = self
                 .active
                 .iter_mut()
-                .filter(|t| t.tick < tick)
+                .filter(|t| !sample.scoped_dead && t.tick < tick)
                 .filter_map(|t| {
                     let d = squared(t.last.point, sample.point);
                     let dt = (tick - t.tick) as f32;
@@ -719,12 +806,22 @@ impl Players {
                             || mounted
                             || sample.trigger
                             || sample.death.is_some()
-                            || t.last.identity != sample.identity
                             || t.last.yaw != sample.yaw
+                            || (tick - t.tick > BODY_GAP && d > SETTLED_DISTANCE_SQ)
                         {
                             return None;
                         }
-                        return Some((-1., t));
+                        if t.last.identity == sample.identity {
+                            return Some((-1., t));
+                        }
+                        // Keep a shifted match local even across sparse updates.
+                        // A living track with a better prediction can win.
+                        if !shifted_hint(t.last.identity, sample.identity)
+                            || d > (0.5 + 2. * dt).powi(2)
+                        {
+                            return None;
+                        }
+                        return Some((d / (dt * dt), t));
                     }
                     if created
                         && sample
@@ -758,6 +855,18 @@ impl Players {
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((_, t)) = nearest {
+                if tick - t.tick > BODY_GAP {
+                    // Resume at the original animation time without connecting
+                    // across an unobserved gap or inheriting live equipment.
+                    t.last = Sample {
+                        point: sample.point,
+                        identity: sample.identity,
+                        ..t.last
+                    };
+                    t.tick = tick;
+                    t.previous = None;
+                    continue;
+                }
                 let distance = squared(t.last.point, sample.point).sqrt();
                 if self.segments.len() >= 1_000_000 {
                     return;
@@ -791,6 +900,7 @@ impl Players {
                 if !created && !mounted {
                     sample.gear.weapon = sample.gear.weapon.or(t.last.gear.weapon);
                     sample.death = t.last.death.or(sample.death);
+                    sample.scoped_dead = t.last.scoped_dead;
                 }
                 if !created {
                     // An eight-bit hint can collide. Prefer continuity on
@@ -806,6 +916,7 @@ impl Players {
                         gear: sample.gear,
                     });
                 }
+                t.settled = t.last.death.is_some() && distance * distance <= SETTLED_DISTANCE_SQ;
                 t.travel += distance;
                 t.tick = tick;
                 t.last = sample;
@@ -816,6 +927,7 @@ impl Players {
                     .any(|t| t.tick == tick && squared(sample.point, t.last.point) < 0.01)
             {
                 self.active.push(Track {
+                    settled: false,
                     previous: None,
                     last: sample,
                     tick,
@@ -979,10 +1091,16 @@ impl Players {
                     // Action table offsets vary with the model. Approximate with
                     // the central observed range until player datablocks are known.
                     let label = format!("death{}", action.saturating_sub(16).clamp(1, 11));
-                    self.rigs.as_ref()?[class].death_pose(
-                        &label,
-                        (time - start as f32) * super::MOVE_MS as f32 / 1000.,
-                    )
+                    let rig = &self.rigs.as_ref()?[class];
+                    // A re-scoped body has no observed time of death.
+                    // Sample the end of the clip instead of replaying the fall.
+                    let seconds = if s.from.scoped_dead {
+                        f32::INFINITY
+                    } else {
+                        (time - start as f32) * super::MOVE_MS as f32 / 1000.
+                    };
+                    rig.death_pose(&label, seconds)
+                        .or_else(|| rig.death_pose("death1", seconds))
                 })
                 .unwrap_or_default();
             out[i] = Actor {
@@ -1098,6 +1216,7 @@ pub(super) mod tests {
             trigger: false,
             gear: Gear::default(),
             identity: Some(159),
+            scoped_dead: false,
             death: None,
         };
         p.link(0, vec![sample]);
@@ -1256,6 +1375,7 @@ pub(super) mod tests {
             trigger: false,
             gear: Gear::default(),
             identity: Some(107),
+            scoped_dead: false,
             death: Some((10, 24)),
         };
         let walker = Sample {
@@ -1292,6 +1412,181 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn disabled_initial_ghost_enters_in_final_pose() {
+        for extended in [false, true] {
+            let mut bytes = [0; 64];
+            let mut w = Writer {
+                bytes: &mut bytes,
+                pos: 3,
+            };
+            w.put(55, 8);
+            let start = w.pos;
+            w.put(0x132, 9);
+            w.put(193, 11);
+            w.put(3, 2);
+            w.put(42, 9);
+            w.put(0x1ff, 10);
+            w.put(0x1dfe, 13);
+            w.put(0x1f, 8);
+            w.put(0x3f63, 14);
+            w.put(0x7fb, 16);
+            w.put(1, 32);
+            w.put(0, 32);
+            w.put(8, 4);
+            w.put(22, 8);
+            if extended {
+                w.put(12, 4);
+                w.put(7, 5);
+                w.put(0x19, 8);
+            } else {
+                w.put(0x66, 10);
+            }
+            let movement = remote(230, 35, false);
+            let mut r = Reader {
+                bytes: &movement,
+                pos: 16,
+            };
+            while let Some(bit) = r.get(1) {
+                w.put(bit, 1);
+            }
+            let mut players = Players::default();
+            players.observe(&bytes, 0, 80, [0.; 3]);
+            let body = players.active[0].last;
+            assert_eq!(body.gear.class, Some(1));
+            assert_eq!(body.gear.target, Some(42));
+            assert_eq!(body.identity, Some(55));
+            assert_eq!(body.death, Some((80, 22)));
+            let next = Sample {
+                scoped_dead: false,
+                death: None,
+                gear: Gear::default(),
+                ..body
+            };
+            players.link(83, vec![next]);
+            players.link(85, vec![next]);
+            assert!(players.visible(84).next().unwrap().from.scoped_dead);
+            assert_eq!(players.visitors(84).count(), 0);
+            assert!(initial_body(&bytes[..25], start, 80, [0.; 3]).is_none());
+            let bit = start + 33;
+            bytes[bit / 8] ^= 1 << (bit % 8);
+            assert!(initial_body(&bytes, start, 80, [0.; 3]).is_none());
+        }
+    }
+
+    #[test]
+    fn riverdance_fall_stays_one_body_across_header_width_changes() {
+        let mut p = Players::default();
+        for (tick, hint, x, y, z) in [
+            (8297, 55, -314.88, 408.32, 132.87),
+            (8302, 55, -317.53, 408.60, 133.16),
+            (8303, 55, -318.58, 408.70, 133.14),
+            (8306, 111, -319.63, 408.80, 133.05),
+            (8354, 111, -345.28, 409.58, 106.26),
+            (8360, 55, -347.87, 409.58, 100.90),
+            (8396, 111, -368.73, 397.13, 76.54),
+            (8419, 111, -370.20, 395.06, 76.56),
+            (8423, 55, -370.20, 395.07, 76.56),
+            (8424, 111, -370.21, 395.06, 76.56),
+        ] {
+            p.link(
+                tick,
+                vec![Sample {
+                    point: [x, y, z],
+                    identity: Some(hint),
+                    yaw: 3.3147514,
+                    scoped_dead: false,
+                    death: (tick == 8297).then_some((8297, 26)),
+                    trigger: false,
+                    gear: Gear::default(),
+                }],
+            );
+        }
+        for tick in [8421, 8423, 8305, 8360, 8422] {
+            assert_eq!(p.visible(tick).count(), 1);
+            assert_eq!(p.visible(tick).next().unwrap().from.death, Some((8297, 26)));
+            assert_eq!(p.visitors(tick).count(), 0);
+        }
+    }
+
+    #[test]
+    fn settled_body_resumes_after_silence_without_drawing_through_it() {
+        let plain = Sample {
+            point: [0.; 3],
+            identity: Some(55),
+            yaw: 1.,
+            trigger: false,
+            gear: Gear::default(),
+            scoped_dead: false,
+            death: None,
+        };
+        for (tick, next, dead) in [
+            (
+                70,
+                Sample {
+                    point: [0.01, 0., 0.],
+                    ..plain
+                },
+                true,
+            ),
+            (
+                70,
+                Sample {
+                    point: [1., 0., 0.],
+                    ..plain
+                },
+                false,
+            ),
+            (
+                70,
+                Sample {
+                    identity: Some(111),
+                    trigger: true,
+                    ..plain
+                },
+                false,
+            ),
+            (
+                70,
+                Sample {
+                    gear: Gear {
+                        class: Some(1),
+                        ..Gear::default()
+                    },
+                    ..plain
+                },
+                false,
+            ),
+            (BODY_MEMORY + 2, plain, false),
+        ] {
+            let mut p = Players::default();
+            p.link(
+                0,
+                vec![Sample {
+                    death: Some((0, 22)),
+                    ..plain
+                }],
+            );
+            p.link(1, vec![plain]);
+            p.link(tick, vec![next]);
+            p.link(
+                tick + 1,
+                vec![Sample {
+                    trigger: false,
+                    gear: Gear::default(),
+                    ..next
+                }],
+            );
+            assert_eq!(p.visible(35).count(), 0);
+            assert_eq!(p.visible(tick).count(), 1);
+            assert_eq!(
+                p.visible(tick).next().unwrap().from.death,
+                dead.then_some((0, 22))
+            );
+            assert_eq!(p.deaths(), 1);
+        }
+    }
+
+    #[test]
     fn body_requires_continuity_and_cannot_cross_a_respawn() {
         let body = Sample {
             point: [0.; 3],
@@ -1299,6 +1594,7 @@ pub(super) mod tests {
             trigger: false,
             gear: Gear::default(),
             identity: Some(7),
+            scoped_dead: false,
             death: Some((0, 23)),
         };
         let plain = Sample {
@@ -1315,6 +1611,22 @@ pub(super) mod tests {
                 },
             ),
             (10, Sample { yaw: 1., ..plain }),
+            (
+                10,
+                Sample {
+                    identity: Some(15),
+                    yaw: 1.,
+                    ..plain
+                },
+            ),
+            (
+                10,
+                Sample {
+                    identity: Some(15),
+                    point: [30., 0., 0.],
+                    ..plain
+                },
+            ),
             (
                 10,
                 Sample {
@@ -1422,6 +1734,7 @@ pub(super) mod tests {
                         trigger: false,
                         gear: Gear::default(),
                         identity: None,
+                        scoped_dead: false,
                         death: None,
                     })
                     .to_vec(),
@@ -1520,6 +1833,7 @@ pub(super) mod tests {
                     gear: Gear::default(),
                     yaw: 0.,
                     identity: Some(i),
+                    scoped_dead: false,
                     death: None,
                     trigger: i == 12 && tick == 1,
                 })

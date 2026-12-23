@@ -3200,3 +3200,13 @@ Linked sequences before and after using the same seven files and Recording::read
 | Surreal | 134 | 264 |
 
 The Riverdance Metal probe returned a 32-bone death pose with the living flag clear on eight samples from 2591 through 2660, including the gaps. Seeking back to 2591 reproduced the original pose. Added tests for layout variants, partial damage and truncation, crossing a body, slot reuse, motion bounds and seek order. Passed 283 portable tests and 179 separate installer tests, formatting, strict Clippy, Objective-C syntax, debug and release builds and git diff --check. Full network ghost identity and scope changes remain unresolved.
+
+### 2026-12-24 — Replay bodies across scope and index changes
+
+Riverdance's fall beginning at tick 8297 alternates between hints 55 and 111 with identical quantised facing. At 8421 the previous viewer drew a falling body plus a standing duplicate, then only the standing model at 8620. Other examples include 33/67 and 81/163. The eight-bit window is a hint from a variable-width stream. This observation does not prove a global bit offset error. Match a one-bit shift only on a known body with compatible facing, motion and no new life evidence. Settled tracks can resume within 5 cm for up to 256 moves. After 64 moves leave the gap blank and restart interpolation at the next observation. These are playback heuristics.
+
+Two disabled initial Player layouts have class and target, full damage, cleared images, an action and movement at bit 180 or 187. Found 327 accepted updates across recovered Riverdance, Katabatic and Surreal, including repeat sightings. Render the final pose because the original time of death is unknown. The resulting linked death sequence counts are 432, 253 and 270 respectively. They include returning bodies and cannot measure kills. Other field variants and the opening snapshot still need investigation. Next decode packet-specific ghost index widths and scope removal before generalising identity across all actors.
+
+A temporary Metal probe found one dead 36-bone model at the reported Riverdance location at ticks 8421, 8422, 8423, 8491, 8620 and 8630. A separate already-dead body had the same final pose at 5636, 5640, 5652 and after rewinding to 5636. Added portable regressions for the two disabled layouts, truncation and partial damage, the alternating fall, silence, false matches and reuse.
+
+Passed 286 portable tests, 179 separate installer tests, formatting, strict Clippy, debug and release builds, Metal probe compilation and git diff --check.

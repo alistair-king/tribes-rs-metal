@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Replay death detection now reads several ShapeBase action layouts and retains confirmed body poses across sparse updates with matching ID hint, yaw and spatial continuity. Verified against seven recordings and checked Riverdance poses through rewind. Next compare remaining cases with full ghost creation and removal records, especially bodies already dead when they enter scope. Clip selection and player identity are still approximate.
+Replay bodies now survive one-bit identity hint shifts and resume after longer gaps when settled. Two initial disabled Player layouts enter in the final death pose. Metal playback verified Riverdance ticks 5636 and 8421–8630 including rewind. Next resolve remaining initial variants and track ghost creation, updates and removal using packet-specific index widths. Hints and animation labels remain approximate.
 
 Replay map selection now uses the recorded TerrainBlock and installed mission terrainFile declarations. Explicit map overrides still take priority. Filename matching covers recordings without a recognised terrain record and helps distinguish missions sharing terrain. Verified all seven local examples, including renamed inputs. Six scenes loaded. TWL-Drifts.ter needs a matching installed mission and terrain.
 
