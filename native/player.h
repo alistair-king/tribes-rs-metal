@@ -143,7 +143,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     GameVoice *voices[MaxStateSounds+1], *spinDown;
     unsigned voiceEvents[MaxStateSounds+1];
     PlayerFrame status;
-    BOOL replayChatOnly;
+    BOOL replayHUD;
     simd_float4 lens, cameraRight, cameraUp, cameraForward;
     CounterFont counter;
     NSImage *digits[3][10];
@@ -155,7 +155,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 - (void)loadAssets:(const Asset *)assets count:(size_t)count ambience:(size_t)loops sources:(size_t)sources generators:(size_t)generators effect:(float)effect indoors:(BOOL)indoors;
 - (BOOL)environment:(const PlayerFrame *)s active:(BOOL)alive;
 - (void)movementAudio:(const PlayerFrame *)s skiing:(BOOL)ski time:(double)now;
-- (void)replayChat:(const PlayerFrame *)state;
+- (void)updateReplayHUD:(const PlayerFrame *)state;
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
 - (void)projectObjectives:(const Frame *)frame;
 - (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger;
@@ -707,11 +707,19 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [label drawAtPoint:NSMakePoint(round(cx-[label sizeWithAttributes:style].width/2),NSMaxY(icon)) withAttributes:style];
     }
 }
-- (void)replayChat:(const PlayerFrame *)state {
-    replayChatOnly=YES;
+- (void)updateReplayHUD:(const PlayerFrame *)state {
+    replayHUD=YES;
     memcpy(status.chatRect,state->chatRect,sizeof(status.chatRect));
     chatBitmap=[self snapshot:chatBitmap rect:state->chatRect pixels:state->chatPixels];
-    self.hidden=!chatBitmap;
+    memcpy(status.aimRect,state->aimRect,sizeof(status.aimRect));
+    aimBitmap=[self snapshot:aimBitmap rect:state->aimRect pixels:state->aimPixels];
+    self.hidden=!chatBitmap && !aimBitmap;
+}
+- (void)drawAimAtX:(CGFloat)cx y:(CGFloat)cy {
+    if (aimBitmap) {
+        CGFloat w=status.aimRect[2], h=status.aimRect[3];
+        [aimBitmap drawInRect:NSMakeRect(cx-w/2,cy-h/2,w,h)];
+    }
 }
 - (void)drawChat {
     if (chatBitmap) {
@@ -720,7 +728,11 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     }
 }
 - (void)drawRect:(NSRect)rect {
-    if (replayChatOnly) { [self drawChat]; return; }
+    if (replayHUD) {
+        [self drawChat];
+        [self drawAimAtX:NSMidX(self.bounds) y:NSMidY(self.bounds)];
+        return;
+    }
     if (!status.remote && !status.continueButton[2]) [self drawPlayerHUD];
     if (scoreBitmap) {
         CGFloat scale=fmin(1,fmin(NSWidth(self.bounds)/640,NSHeight(self.bounds)/480));
@@ -783,10 +795,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [@"REVEALED" drawAtPoint:NSMakePoint(93,104) withAttributes:style];
     // Same vertical projection as projectWorld in the terrain shader.
     cy -= status.chase.reticleDrop * chaseScale * cy;
-    if (aimBitmap) {
-        CGFloat w=status.aimRect[2], h=status.aimRect[3];
-        [aimBitmap drawInRect:NSMakeRect(cx-w/2,cy-h/2,w,h)];
-    }
+    [self drawAimAtX:cx y:cy];
     if (deploymentMarker) {
         NSSize extent=deploymentMarker.size;
         [deploymentMarker drawInRect:NSMakeRect(cx-extent.width/2,cy-extent.height/2,extent.width,extent.height)

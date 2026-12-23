@@ -1974,7 +1974,8 @@ typedef struct {
     player.chatAction=chatAction;
     chatAction=0;
     player.targetCount=actors(simulation,recording,tick,remoteActors,&weapon,&station,&player);
-    [overlay replayChat:&player];
+    [overlay updateReplayHUD:&player];
+    player.aimPixels=NULL;
     player.chatPixels=NULL;
     memcpy(player.stationPose,station.pose,sizeof(station.pose));
     player.stationFX=station.fx;

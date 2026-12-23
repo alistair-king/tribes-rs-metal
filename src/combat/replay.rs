@@ -27,6 +27,7 @@ pub struct WeaponFrame {
 }
 
 struct Key {
+    reticle: Option<(u32, Option<bool>)>,
     equipment: EquipmentFrame,
     station: Option<Box<crate::network::recording::StationFrame>>,
     switch_sound: u32,
@@ -170,7 +171,15 @@ impl Track {
             let pose = preview.launcher_poses(animation, false)[0];
             let audio = preview.spatial_audio(eye, yaw);
             equipment.blast = [audio.generator_gain, audio.generator_pan];
+            // Mount callbacks select the bitmap and frame. Zoom hides the
+            // first-person model but keeps the aiming controls.
+            let hud = &preview.weapon_hud;
+            let reticle = hud
+                .reticle
+                .filter(|_| body != 0. && !station.as_ref().is_some_and(|s| s.unarmed))
+                .map(|id| (id, hud.frame));
             keys.push(Key {
+                reticle,
                 equipment,
                 station,
                 switch_sound,
@@ -223,6 +232,10 @@ impl Track {
     }
     pub(crate) fn station(&self, tick: usize) -> Option<&crate::network::recording::StationFrame> {
         self.0.get(tick)?.station.as_deref()
+    }
+
+    pub(crate) fn reticle(&self, tick: usize) -> Option<(u32, Option<bool>)> {
+        self.0.get(tick)?.reticle
     }
 
     pub(crate) fn sample(&self, time: f32) -> Option<WeaponFrame> {
@@ -296,6 +309,7 @@ mod tests {
     #[test]
     fn interpolate_flight_without_blending_through_an_impact() {
         let key = |x, life| Key {
+            reticle: None,
             station: None,
             equipment: Default::default(),
             switch_sound: 0,
@@ -357,6 +371,11 @@ mod tests {
         assert_eq!(track.sample(4.).unwrap().effects, shot.effects);
         assert!(source.status.effects.iter().all(|fx| fx[3] == 0.));
 
+        let disc = track.reticle(0).unwrap();
+        assert_eq!(Some(disc.0), source.weapon_hud.reticle);
+        assert_eq!(track.reticle(90), None);
+        assert_eq!(track.reticle(100), None);
+        frames[4][5] = 30.;
         let changes = [
             (3, Weapon::Rifle),
             (25, Weapon::Lance),
@@ -372,6 +391,12 @@ mod tests {
             &animation,
             1.,
         );
+        let rifle = track.reticle(3).unwrap();
+        assert_ne!(rifle.0, disc.0);
+        assert_eq!(track.reticle(4), Some(rifle));
+        assert_eq!(track.reticle(70), Some(disc));
+        assert_eq!(track.reticle(2), Some(disc));
+        assert_eq!(track.reticle(3), Some(rifle));
         for (at, clip) in [
             (3, "sniper_activate"),
             (50, "chaingun_activate"),

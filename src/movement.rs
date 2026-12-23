@@ -1178,6 +1178,19 @@ impl Simulation {
         }
         Some(self.chat.as_mut()?.draw(width))
     }
+    pub fn replay_aim(
+        &mut self,
+        recording: &crate::network::recording::Recording,
+        tick: usize,
+    ) -> Option<([u32; 4], &[u8])> {
+        let (id, frame) = recording.weapon.reticle(tick)?;
+        let aim = self.aim.as_mut()?;
+        // Replay replenishes ammunition to simulate shots. Its count isn't recorded.
+        Some((
+            aim.rect,
+            aim.draw(id, frame.unwrap_or(aim.frame_visible), "")?,
+        ))
+    }
     pub fn aim_panel(&mut self) -> Option<([u32; 4], &[u8])> {
         let id = self.reticle()?;
         let hud = &self.combat.weapon_hud;

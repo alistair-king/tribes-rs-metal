@@ -3142,3 +3142,11 @@ The playback contact estimate uses each armour's horizontal half-diagonal for un
 Riverdance first-person service starts at move 2976 (95.232 seconds). An independent remote contact at move 10241 (327.712 seconds) produced gain 0.67 and pan -0.15 from the recorder's position. A temporary camera near that station confirmed a 16,959-pixel change between active and idle poses at move 10260. Native probes confirmed the activation voice played. Added an installer regression covering deployment delay, scope resends, other players, spectator exclusion, short gaps, departure, re-entry and seeking.
 
 Verified Riverdance moves 2995 and 15102 with active versus idle frame comparisons. Passed 277 regular tests, 177 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.
+
+## 2026-12-24 — Replay aiming reticles
+
+Preserve the bitmap ID and optional frame visibility selected by the original mount callbacks on each weapon timeline key. Replay uses the live centred PlayGui drawing code with empty ammunition text because the shot simulation replenishes ammo. Keep the reticle during zoom, when the first-person model is suppressed. Clear it during spectator intervals and fixed inventory station unmounts. A missing or misidentified weapon update can still leave the previous or default weapon reticle.
+
+Extended the installed replay test for weapon changes, zoom, observers and backwards sampling. A temporary native probe sampled 105 frames each from Riverdance, Katabatic and Surreal. The overlay showed 302 reticles across nine distinct weapon bitmaps. The remaining 13 samples were ten observer frames and three unarmed station frames. Checked nonempty centre pixels for each encountered weapon and matching reticle data after seeking back. Next verify ammo counts against recorded inventory events.
+
+Passed 277 regular tests, 177 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.

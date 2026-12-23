@@ -1172,7 +1172,12 @@ unsafe extern "C" fn replay_actors(
     // The viewer calls synchronously while the borrowed recording is alive.
     let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
     player.chat_pixels = std::ptr::null();
+    player.aim_pixels = std::ptr::null();
     if let Desktop::Single(sim) = unsafe { &mut *desktop.cast::<Desktop>() } {
+        if let Some((rect, pixels)) = sim.replay_aim(rec, tick as usize) {
+            player.aim_rect = rect;
+            player.aim_pixels = pixels.as_ptr();
+        }
         player.sensor_count[2] = sim.recorded_stations(rec, tick, &mut player.sensors[2]);
         if player.chat_action != 0 {
             let _ = sim.chat_action((player.chat_action - 1) as usize);
