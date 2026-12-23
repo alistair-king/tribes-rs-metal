@@ -1,4 +1,4 @@
-//! Recorded ChatMessage and CannedChatMessage events. Read only the known
+//! Recorded chat and deployment feedback. Read only the known
 //! envelopes and pass data to the installed client callbacks, never eval it.
 use super::{Protocol, Reader};
 use crate::{
@@ -69,6 +69,8 @@ pub(super) struct Decoder<'a> {
     width: usize,
     marker: Option<u32>,
     typed: Option<u32>,
+    server: Option<u32>,
+    pub(super) deploy_errors: Vec<(usize, String)>,
     pub(super) lines: Vec<(usize, String, usize)>,
     ui: &'a Scripts,
     clips: BTreeMap<String, Arc<[u8]>>,
@@ -109,7 +111,8 @@ impl<'a> Decoder<'a> {
         };
         let marker = command("CannedChatMessage", 8);
         let typed = command("ChatMessage", 7);
-        if marker.is_none() && typed.is_none() {
+        let server = command("ServerMessage", 4);
+        if marker.is_none() && typed.is_none() && server.is_none() {
             return None;
         }
         Some(Self {
@@ -118,6 +121,8 @@ impl<'a> Decoder<'a> {
             width,
             marker,
             typed,
+            server,
+            deploy_errors: Vec::new(),
             lines: Vec::new(),
             ui: settings.equipment.as_deref()?,
             clips: BTreeMap::new(),
@@ -269,6 +274,71 @@ impl<'a> Decoder<'a> {
             audio,
         })
     }
+    // Protocol 48 may define the three string handles immediately before
+    // the command. Only resolve the requested IDs in this packet, without
+    // treating unrelated bit patterns as changes to the global tag table.
+    fn deploy_tag(&self, r: &mut Reader<'_>, start: usize) -> Option<(u32, String)> {
+        if r.get(2)? != 2 {
+            return None;
+        }
+        let id = r.get(self.width)?;
+        if let Some(text) = self.tags.get(&id) {
+            return Some((id, text.clone()));
+        }
+        if self.width != 16 {
+            return None;
+        }
+        let key = 0x1b | (id << 8);
+        for (i, window) in r.bytes[..start.div_ceil(8)].windows(4).enumerate().rev() {
+            let word = u32::from_le_bytes(window.try_into().unwrap());
+            for shift in 0..8 {
+                if (word >> shift) & 0x1ffffff != key {
+                    continue;
+                }
+                let mut field = Reader {
+                    bytes: r.bytes,
+                    pos: i * 8 + shift + 25,
+                };
+                if let Some(text) = self.book.string(&mut field) {
+                    if field.pos <= start {
+                        return Some((id, text));
+                    }
+                }
+            }
+        }
+        None
+    }
+    fn deployment(&mut self, r: &mut Reader<'_>, start: usize, tick: usize) -> Option<()> {
+        let (name_id, name) = self.deploy_tag(r, start)?;
+        if !name.eq_ignore_ascii_case("MsgDeployFailed") {
+            return None;
+        }
+        let (msg_id, msg) = self.deploy_tag(r, start)?;
+        let text = msg.strip_prefix('\x04')?;
+        let (audio_id, audio) = self.deploy_tag(r, start)?;
+        if !text.ends_with("%1") || text.contains("~w") || !audio.starts_with("~w") {
+            return None;
+        }
+        let notice = self
+            .ui
+            .client_notice(&[vec![
+                Val::Object(1),
+                Val::Text(name.clone()),
+                Val::Text(format!(r"\c2{text}")),
+                Val::Text(audio.clone()),
+            ]])
+            .ok()?;
+        self.lines
+            .extend(notice.rows().map(|(s, c)| (tick, s.to_owned(), c)));
+        // Repeated attempts can reuse the same handles without definitions.
+        // Retain only the three tags of a validated deployment message.
+        self.tags
+            .extend([(name_id, name), (msg_id, msg), (audio_id, audio)]);
+        if let Some(path) = notice.sound {
+            self.deploy_errors.push((tick, path));
+        }
+        Some(())
+    }
     pub fn packet(&mut self, bytes: &[u8], tick: usize, out: &mut Vec<Call>) {
         // Until the full event cursor is available, locate the unaligned
         // argument count and command tag, then require every field to parse.
@@ -280,14 +350,18 @@ impl<'a> Decoder<'a> {
             for shift in 0..8 {
                 let start = i * 8 + shift;
                 let id = Some((word >> shift) & mask);
-                if start < end || (id != self.marker && id != self.typed) {
+                if start < end || (id != self.marker && id != self.typed && id != self.server) {
                     continue;
                 }
                 let mut r = Reader {
                     bytes,
                     pos: start + bits,
                 };
-                if id == self.typed {
+                if id == self.server {
+                    if self.deployment(&mut r, start, tick).is_some() {
+                        end = r.pos;
+                    }
+                } else if id == self.typed {
                     if self.chat(&mut r, tick).is_some() {
                         end = r.pos;
                     }
@@ -346,6 +420,85 @@ mod tests {
                 pos: 0
             })
             .is_none());
+    }
+
+    #[test]
+    #[ignore = "requires original installer"]
+    fn deployment_rejection_uses_recorded_tags_and_script_message_audio() {
+        let (inv, game) =
+            Inventory::load_replay_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        for (protocol, width) in [(Protocol::Timestamped, 16), (Protocol::Compact, 10)] {
+            let mut snapshot = [0; 256];
+            let mut packet = [0; 256];
+            let mut s = Writer {
+                bytes: &mut snapshot,
+                pos: 0,
+            };
+            s.put(1, 1);
+            if width == 16 {
+                s.put(0, width);
+            }
+            text(&mut s, "ServerMessage");
+            let mut w = Writer {
+                bytes: &mut packet,
+                pos: 5,
+            };
+            for (i, value) in [
+                "MsgDeployFailed",
+                "\x04Item must be placed within reach.%1",
+                "~wfx/misc/misc.error.wav",
+            ]
+            .iter()
+            .enumerate()
+            {
+                if width == 16 {
+                    w.put(0x1b, 8);
+                    w.put(i as u32 + 1, width);
+                    w.put(0, 1);
+                    text(&mut w, value);
+                } else {
+                    s.put(1, 1);
+                    text(&mut s, value);
+                }
+            }
+            let command = |w: &mut Writer<'_>| {
+                w.put(4, 5);
+                for id in 0..4 {
+                    w.put(2, 2);
+                    w.put(id, width);
+                }
+            };
+            command(&mut w);
+            let len = w.pos.div_ceil(8);
+            let mut decoder = Decoder::new(
+                protocol,
+                &snapshot,
+                Codebook::build(&inv.radio_frequencies).unwrap(),
+                &game,
+            )
+            .unwrap();
+            let mut calls = Vec::new();
+            decoder.packet(&packet[..len - 1], 1, &mut calls);
+            assert!(decoder.lines.is_empty());
+            decoder.packet(&packet[..len], 2, &mut calls);
+            let mut repeat = [0; 12];
+            command(&mut Writer {
+                bytes: &mut repeat,
+                pos: 0,
+            });
+            decoder.packet(&repeat, 3, &mut calls);
+            assert!(calls.is_empty());
+            assert_eq!(decoder.lines.len(), 2);
+            assert_eq!(decoder.deploy_errors.len(), 2);
+            for (i, (tick, path)) in decoder.deploy_errors.iter().enumerate() {
+                assert_eq!(*tick, i + 2);
+                assert_eq!(
+                    decoder.lines[i],
+                    (*tick, "Item must be placed within reach.".into(), 2)
+                );
+                assert_eq!(decoder.ui.message_clip(path).unwrap().len(), 32556);
+            }
+        }
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Recorded deployment rejections now run through the script message callbacks. Newly observed portable stations play the spatial deploy clip. Check Riverdance at 1:23.97 for interference from another station and 1:32.29 for success. Next distinguish actual serverPlay3D events from late station arrivals and decode string updates spanning packets.
+
 Recording playback now supports F for the same 60 FPS and uncapped modes as live play, including while paused. Verified both directions on Surreal.
 
 Replay now links initial player targets to short movement updates and draws deployed inventory stations. Check Surreal around 0:17 for enemy arrows and 8:07.68 for a portable station. All three local recordings show both marker colours in Metal. Unknown affiliations remain unmarked. Next decode reliable ghost deletion, changes to target slots and station service events. The station timeline handles observed replacements and backwards seeks, but a destroyed station may linger.

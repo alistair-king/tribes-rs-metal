@@ -159,6 +159,8 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
 - (void)projectObjectives:(const Frame *)frame;
 - (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger;
+- (void)messageAudio:(const PlayerFrame *)state;
+- (void)fieldDeploy:(float)gain pan:(float)pan;
 - (void)replayShot:(unsigned)slot;
 - (void)generatorBlast:(float)gain pan:(float)pan;
 - (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan;
@@ -268,6 +270,19 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     if (gain>0) {
         sounds[GeneratorBlast].volume=gain*0.55f;
         [self play:GeneratorBlast];
+    }
+}
+- (void)fieldDeploy:(float)gain pan:(float)pan {
+    sounds[FieldDeploy].volume=0.55f*gain;
+    sounds[FieldDeploy].pan=pan;
+    [self play:FieldDeploy];
+}
+- (void)messageAudio:(const PlayerFrame *)s {
+    if (s->hudSound && s->hudSoundLen) {
+        NSData *clip=[NSData dataWithBytes:s->hudSound length:s->hudSoundLen];
+        messageSound=[[AVAudioPlayer alloc] initWithData:clip error:NULL];
+        messageSound.volume=0.55;
+        [messageSound play];
     }
 }
 - (void)replayShot:(unsigned)slot {
@@ -518,12 +533,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [buttonPlayer play];
         s.buttonSound=NULL;
     }
-    if (s.hudSound && s.hudSoundLen) {
-        NSData *clip=[NSData dataWithBytes:s.hudSound length:s.hudSoundLen];
-        messageSound=[[AVAudioPlayer alloc] initWithData:clip error:NULL];
-        messageSound.volume=0.55;
-        [messageSound play];
-    }
+    [self messageAudio:&s];
     if (s.sensorCount[2]>status.sensorCount[2]) [self play:FieldDeploy];
     if (s.stationActivated) [self play:s.stationActivated==2 ? FieldActivate : StationActivate];
     if (s.events & 16) [self play:DeathCry];

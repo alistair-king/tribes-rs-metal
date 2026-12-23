@@ -3122,3 +3122,13 @@ Passed 277 regular tests, 175 separate local installer tests, formatting, strict
 The replay key handler returned before reaching the live F binding. Route F through the existing Metal benchmark toggle after voice menu handling, ignore repeats and list it in the replay title and terminal help. A temporary native probe sent F key events during Surreal playback and while paused. Verified uncapped draws, disabled display sync, ignored key repeat, restored sync and 60 FPS, and preserved the replay clock while paused.
 
 Passed 277 regular tests and 175 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.
+
+## 2026-12-24 — Recorded portable station audio
+
+Live play already uses the installed deployment notice and FieldDeploy paths. Replay now recognises four-argument ServerMessage commands carrying MsgDeployFailed, a colour-coded template and an audio tag. Resolve snapshot handles and the protocol 48 definitions immediately preceding the command. Retain the three validated handles for repeated attempts. The installed client message callbacks handle substitution, the HUD line, sound selection and duration limits. No path from the recording is opened directly.
+
+Use the original InventoryDeployableImage deploySound profile for the closest audible new station, including its AudioClose3d range and volume. Trigger only across a continuous forward replay interval. Duplicated initial updates keep their original start tick. An object first entering network scope may be older than its first update. The next improvement is decoding the serverPlay3D event independently. Dynamic string definitions from earlier packets that were never validated, replacements and nonstandard message layouts remain incomplete.
+
+Riverdance move 2624 (83.968 seconds) defines handles 938, 950 and 934 for the failure, nearby inventory interference message and misc.error.wav. Move 2884 (92.288 seconds) contains MsgTeamDeploySuccess and station target 99. A temporary native playback probe confirmed both audio players reported playing. Repeated frames and direct seeks stayed silent. Crossing the placement again after rewind fired once. The recording yielded 273 chat lines and 166 radio calls. Added installer coverage for both protocols, truncated messages and repeated attempts.
+
+Passed 277 regular tests, 176 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.

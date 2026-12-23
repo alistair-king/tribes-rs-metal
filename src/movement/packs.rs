@@ -498,6 +498,43 @@ impl Simulation {
     pub fn field_active(&self) -> bool {
         self.stations.visit.field_index.is_some()
     }
+    pub fn recorded_deployment_audio(
+        &self,
+        recording: &crate::network::recording::Recording,
+        after: usize,
+        tick: usize,
+        eye: [f32; 3],
+        yaw: f32,
+    ) -> (crate::network::recording::Report, Option<&[u8]>) {
+        let mut best = crate::network::recording::Report::default();
+        if after >= tick {
+            return (best, None);
+        }
+        let settings = &self.combat.settings;
+        let errors = &recording.deploy_errors;
+        let error = errors
+            .get(errors.partition_point(|(t, _)| *t <= after))
+            .filter(|(t, _)| *t <= tick)
+            .and_then(|(_, path)| settings.equipment.as_ref()?.message_clip(path));
+        if let Some(field) = settings.station.as_ref().and_then(|s| s.field.as_ref()) {
+            let (sin, cos) = yaw.sin_cos();
+            for (start, [x, y, z], _) in recording.deployed_stations(tick) {
+                if start <= after {
+                    continue;
+                }
+                let delta = V(x - eye[0], y - eye[1], z - eye[2]);
+                let gain = field.deploy_sound.gain(delta.length());
+                if gain > best.gain {
+                    best = crate::network::recording::Report {
+                        event: 1,
+                        gain,
+                        pan: crate::combat::stereo_pan(delta, V(cos, -sin, 0.)),
+                    };
+                }
+            }
+        }
+        (best, error)
+    }
     pub fn recorded_stations(
         &self,
         recording: &crate::network::recording::Recording,

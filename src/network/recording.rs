@@ -72,6 +72,7 @@ pub struct Recording {
     pub truncated: bool,
     radio: Vec<Call>,
     stations: stations::Stations,
+    pub(crate) deploy_errors: Vec<(usize, String)>,
     pub(crate) chat: Vec<(usize, String, usize)>,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
@@ -390,6 +391,10 @@ impl Recording {
             truncated,
             radio,
             stations,
+            deploy_errors: decoder
+                .as_mut()
+                .map(|d| std::mem::take(&mut d.deploy_errors))
+                .unwrap_or_default(),
             chat: decoder.map(|d| d.lines).unwrap_or_default(),
             players,
             fire,

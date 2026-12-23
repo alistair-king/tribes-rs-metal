@@ -6,7 +6,7 @@ use crate::station::trigger::Opening;
 pub(crate) struct Field {
     pub file: String,
     pub repair: bool,
-    pub deploy_sound: String,
+    pub deploy_sound: super::StateSound,
     pub sound: String,
     #[cfg(test)]
     pub limit: usize,
@@ -63,7 +63,12 @@ impl Field {
         Ok(Self {
             file,
             repair: model.flag("doesRepair")? != 0,
-            deploy_sound: sound(image.symbol("deploySound")?)?,
+            deploy_sound: super::StateSound::read(
+                defs,
+                image.symbol("deploySound")?,
+                0,
+                crate::combat::Weapon::Disc,
+            )?,
             sound: sound(&crate::station::callback::sound(
                 defs,
                 "DeployedStationInventory",
