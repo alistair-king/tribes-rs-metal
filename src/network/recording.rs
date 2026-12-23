@@ -1,7 +1,7 @@
 //! Offline Tribes 2 v4 replay (protocols 48 and 51). Never execute snapshot contents.
 mod players;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
-use crate::{archive::inflate, invalid};
+use crate::{archive::inflate_recording, invalid};
 pub use players::{Actor, Report};
 use std::{
     f32::consts::TAU,
@@ -65,6 +65,7 @@ pub struct StationFrame {
 
 pub struct Recording {
     pub protocol: Protocol,
+    pub truncated: bool,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
     pub(crate) held: Vec<bool>,
@@ -87,9 +88,9 @@ struct Key {
 }
 
 fn packet(bytes: &[u8]) -> Option<(u32, Key)> {
-    // Ordinary data packet with one byte of acknowledgements. Skip other
-    // envelopes rather than decoding their payload at the wrong bit offset.
-    if bytes.first()? & 3 != 1 || bytes.get(2)? >> 4 != 4 {
+    // Riverdance and Katabatic differ in bit 1 but share the same
+    // one-byte acknowledgement layout and payload offset.
+    if bytes.first()? & 1 != 1 || bytes.get(2)? >> 4 != 4 {
         return None;
     }
     let (cursor, _, pos) = decode_effects(bytes, 35)?;
@@ -174,14 +175,16 @@ impl Recording {
         let stream = bytes[30..]
             .get(snapshot..)
             .ok_or_else(|| invalid("truncated recording snapshot"))?;
-        let (raw, n) = inflate(stream, LIMIT)?;
-        if n != stream.len() {
-            return Err(invalid("unexpected data after recording"));
-        }
-        Self::blocks(&raw, protocol, &bytes[30..30 + snapshot])
+        let (raw, truncated) = inflate_recording(stream, LIMIT)?;
+        Self::blocks(&raw, protocol, &bytes[30..30 + snapshot], truncated)
     }
 
-    fn blocks(mut data: &[u8], protocol: Protocol, snapshot: &[u8]) -> io::Result<Self> {
+    fn blocks(
+        mut data: &[u8],
+        protocol: Protocol,
+        snapshot: &[u8],
+        truncated: bool,
+    ) -> io::Result<Self> {
         let mut players = players::Players::default();
         players.protocol = protocol;
         let mut previous_time = None;
@@ -194,25 +197,35 @@ impl Recording {
         let mut moves = vec![[0., 0., 0.]];
         let mut state = [0.; 3];
         let mut initial_fov = None;
+        let stamp_bytes = if protocol == Protocol::Timestamped {
+            4
+        } else {
+            0
+        };
         while !data.is_empty() {
+            // Only a confirmed compressed EOF permits an incomplete final
+            // block. Validate timestamps only for complete blocks.
+            let Some((prefix, rest)) = data.split_at_checked(stamp_bytes + 2) else {
+                if truncated {
+                    break;
+                }
+                return Err(invalid("short recording header"));
+            };
+            let (stamp, header) = prefix.split_at(stamp_bytes);
+            let header = u16::from_le_bytes(header.try_into().unwrap());
+            let Some((block, next)) = rest.split_at_checked(usize::from(header & 4095)) else {
+                if truncated {
+                    break;
+                }
+                return Err(invalid("short recording block"));
+            };
             if protocol == Protocol::Timestamped {
-                let (stamp, rest) = data
-                    .split_first_chunk::<4>()
-                    .ok_or_else(|| invalid("truncated recording timestamp"))?;
-                let time = u32::from_le_bytes(*stamp);
+                let time = u32::from_le_bytes(stamp.try_into().unwrap());
                 if previous_time.is_some_and(|prev| time < prev) {
                     return Err(invalid("out-of-order recording timestamp"));
                 }
                 previous_time = Some(time);
-                data = rest;
             }
-            let Some((&[a, b], rest)) = data.split_first_chunk::<2>() else {
-                return Err(invalid("short recording header"));
-            };
-            let header = u16::from_le_bytes([a, b]);
-            let (block, next) = rest
-                .split_at_checked(usize::from(header & 4095))
-                .ok_or_else(|| invalid("short recording block"))?;
             data = next;
             match (header >> 12, block.len()) {
                 (0, _) => {
@@ -272,6 +285,9 @@ impl Recording {
                 _ => return Err(invalid("unsupported recording block type or size")),
             }
         }
+        if truncated && held.is_empty() {
+            return Err(invalid("truncated recording has no complete moves"));
+        }
         keys.retain(|k| k.tick < moves.len());
         let first = keys
             .iter()
@@ -317,6 +333,7 @@ impl Recording {
         }
         Ok(Self {
             protocol,
+            truncated,
             players,
             fire,
             held,
@@ -575,6 +592,52 @@ mod tests {
         assert_eq!(k.point, [1., 2., 3.]);
         assert_eq!(k.angles, Some([1., 0.25]));
     }
+    #[test]
+    fn recover_complete_blocks_with_either_packet_flag() {
+        for protocol in [48, 51] {
+            let mut packet = server(7, ControlUpdate::Correction(3));
+            packet[0] |= 2;
+            let mut raw = Vec::new();
+            let mut append = |kind, data: &[u8]| {
+                if protocol == 48 {
+                    raw.extend(32u32.to_le_bytes());
+                }
+                block(&mut raw, kind, data);
+            };
+            append(0, &packet);
+            append(3, &[0, 0, 0, 0, 0, 0, 180, 66]);
+            append(2, &[0; 64]);
+            append(2, &[1; 64]);
+            let mut bytes = demo(&raw);
+            bytes[20] = protocol;
+            let full = Recording::decode(&bytes).unwrap();
+            assert!(!full.truncated);
+            assert_eq!(full.duration_ms(), 64);
+            let last_size = if protocol == 48 { 70 } else { 66 };
+            for cut in 1..=last_size {
+                let partial = Recording::decode(&bytes[..bytes.len() - cut]).unwrap();
+                assert!(partial.truncated);
+                assert_eq!(partial.duration_ms(), 32);
+                assert_eq!(partial.corrections, 1);
+                assert_eq!(partial.frames, full.frames[..2]);
+            }
+            // Corruption after playable data is not an incomplete stream.
+            bytes[32] = 0; // stored block is no longer final
+            bytes.push(7); // reserved DEFLATE block type
+            assert!(Recording::decode(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn recovery_preserves_archive_and_output_limits() {
+        let bytes = demo(&[1, 2, 3, 4]);
+        let short = &bytes[32..bytes.len() - 1];
+        assert_eq!(inflate_recording(short, 3).unwrap(), (vec![1, 2, 3], true));
+        assert!(inflate_recording(short, 2).is_err());
+        assert!(crate::archive::inflate(short, 4).is_err());
+        assert!(inflate_recording(&bytes[32..], 3).is_err());
+    }
+
     #[test]
     fn reject_bad_framing_and_unknown_versions() {
         let mut raw = Vec::new();

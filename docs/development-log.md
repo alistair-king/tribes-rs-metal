@@ -3050,3 +3050,13 @@ Load CTF collision and models when available and run station service, projectile
 Katabatic tick 2477 destroys pad 16 and disables pad 17. Tick 2565 destroys pad 17. Metal completed frames with 0, 1, 2 and then 0 wrecks on rewind. At the two pads, both hums and lights turned off after the first hit and returned on rewind to tick 2475. Other emitters stayed audible. Surreal had no reconstructed station wrecks. Neither demo showed a reconstructed generator destruction. These are local estimates from camera aim, input and the installed scripts. Remote trajectories, repairs and server damage still need authoritative ghost data. No recordings, installers or test probes are included.
 
 Passed formatting, strict all-target Clippy, Objective-C syntax checks, 271 portable tests, 172 separate installer tests, debug and release builds and git diff --check.
+
+## 2026-12-23 — Automatic recovery of incomplete recordings
+
+The original Riverdance v4 protocol 48 file has 6,291,456 bytes of raw DEFLATE data without a stream terminator. Its last decompressed block contains 142 bytes including the timestamp and header, with a declared 266-byte packet payload. The first two packet bits are 11 instead of 01 throughout. Both variants use the observed one-byte acknowledgement and bit 35 payload offset. Accept either value of bit 1 for these replay packets.
+
+Only recording reads can use the bounded partial output when zlib runs out of input with space remaining. Ignore the unfinished last block and require at least one complete move, camera correction and FOV for recovery. Keep archive extraction strict. Both play and inspect-rec warn and report the usable duration without writing a file. The missing final 10.8 seconds cannot be recreated from the file. Corrupt DEFLATE blocks, oversized output, complete streams with broken framing and trailing data still fail.
+
+Opened the original Riverdance in the release Metal viewer. A temporary comparison matched all 57,677 frames, 524 mounts, movement audio inputs and counts of remote segments and deaths with the separately recovered copy. The original yielded 57,676 moves, 26,203 packets and 9,855 corrections over 1845.632 seconds. Release inspect-rec retained the prior counts on intact Katabatic and Surreal without warnings. Synthetic tests cut the final move at every byte in both supported protocols. No recordings or probes included.
+
+Passed 273 portable and 172 separate installer tests, cargo fmt --check, strict all-target Clippy, Clang syntax and warning checks on native/inflate.c, debug and release builds and git diff --check.

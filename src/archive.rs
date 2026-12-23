@@ -6,6 +6,7 @@ extern "C" {
         src: *const u8,
         len: u32,
         limit: u32,
+        allow_prefix: i32,
         output: *mut *mut u8,
         written: *mut u32,
         consumed: *mut u32,
@@ -20,6 +21,25 @@ pub fn checksum(bytes: &[u8]) -> u32 {
 }
 
 pub fn inflate(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
+    let (bytes, consumed, _) = inflate_stream(input, limit, false)?;
+    Ok((bytes, consumed))
+}
+
+/// A recorder may have stopped before writing the final DEFLATE block.
+/// Return the available bytes and whether the stream was cut short.
+pub(crate) fn inflate_recording(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, bool)> {
+    let (bytes, consumed, truncated) = inflate_stream(input, limit, true)?;
+    if consumed != input.len() {
+        return Err(invalid("unexpected data after recording"));
+    }
+    Ok((bytes, truncated))
+}
+
+fn inflate_stream(
+    input: &[u8],
+    limit: usize,
+    allow_prefix: bool,
+) -> io::Result<(Vec<u8>, usize, bool)> {
     let mut output = std::ptr::null_mut();
     let (mut written, mut consumed) = (0, 0);
     let len = u32::try_from(input.len()).map_err(|_| invalid("input too large"))?;
@@ -28,22 +48,23 @@ pub fn inflate(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
         .filter(|&n| n < u32::MAX)
         .ok_or_else(|| invalid("invalid limit"))?;
     // inflate_one allocates and initializes exactly the reported output range
-    // on Z_STREAM_END, retaining ownership on every failure.
+    // on completion or permitted EOF. On failure output remains null.
     unsafe {
-        if inflate_one(
+        let status = inflate_one(
             input.as_ptr(),
             len,
             cap,
+            allow_prefix.into(),
             &mut output,
             &mut written,
             &mut consumed,
-        ) != 1
-        {
+        );
+        if output.is_null() {
             return Err(invalid("invalid, truncated or oversized DEFLATE stream"));
         }
         let bytes = std::slice::from_raw_parts(output, written as usize).to_vec();
         free(output.cast());
-        Ok((bytes, consumed as usize))
+        Ok((bytes, consumed as usize, status != 1))
     }
 }
 
