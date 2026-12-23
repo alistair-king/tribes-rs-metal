@@ -390,10 +390,7 @@ impl Recording {
                         continue;
                     }
                     if let Some(id) = key.ghost {
-                        if players.control != Some(id) {
-                            players.gear_changes.push((key.tick, None, None));
-                        }
-                        players.control = Some(id)
+                        players.change_control(key.tick, id, key.point);
                     }
                     players.observe(block, key.offset, key.tick, key.point);
                     if let Some(last) = keys.last_mut().filter(|last| last.tick == key.tick) {

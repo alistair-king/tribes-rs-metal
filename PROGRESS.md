@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Replay now carries the controlled player's last confirmed armour into the matching body when the death camera takes over. Verified heavy armour across the 25 Beggars Run transitions with known class, including a close camera and delayed death update. Unknown class, initial scope and full ghost lifetimes remain open.
+
 Replay weapon images now use the observed datablock order independently of packet framing. Beggars Run recovered 107 local mortar selections and 153 reconstructed mortar shots. The other six recordings retained their mortar selection counts. Combined slot-zero and pack updates now decode for local and remote players. Deduplication respects camera resets and control changes, and remote gear inheritance checks location and target identity. All seven recordings retain their mortar selection counts. Next resolve unknown pack images such as 747 and track complete ghost lifetimes from the recording.
 
 Replay bodies now survive one-bit identity hint shifts and resume after longer gaps when settled. Two initial disabled Player layouts enter in the final death pose. Metal playback verified Riverdance ticks 5636 and 8421–8630 including rewind. Next resolve remaining initial variants and track ghost creation, updates and removal using packet-specific index widths. Hints and animation labels remain approximate.

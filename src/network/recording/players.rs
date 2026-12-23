@@ -614,7 +614,8 @@ pub(crate) struct Players {
     pub(super) teams: Vec<Option<bool>>,
     pub(super) protocol: Protocol,
     pub(super) weapons: WeaponTable,
-    pub(super) control: Option<u16>,
+    control: Option<u16>,
+    departing: Option<DepartingPlayer>,
     pub(crate) gear_changes: Vec<(usize, Option<usize>, Option<Pack>)>,
     pub(crate) exclusive: [Option<usize>; 12],
     pub(super) mounts: Vec<(usize, Weapon)>,
@@ -629,6 +630,17 @@ pub(crate) struct Players {
     // Indices by end tick, so a longer body window does not require
     // scanning every live movement segment on each rendered frame.
     sparse_bodies: Vec<usize>,
+}
+
+// Beggars Run tick 28719 changes cameras nine moves before the
+// matching disabled update. This window is independent of interpolation.
+const HANDOFF_GAP: usize = 9;
+
+struct DepartingPlayer {
+    ghost: u16,
+    tick: usize,
+    camera: [f32; 3],
+    class: usize,
 }
 
 struct Contact {
@@ -650,6 +662,33 @@ impl Contact {
 }
 
 impl Players {
+    pub(super) fn change_control(&mut self, tick: usize, id: u16, point: [f32; 3]) {
+        if self.control == Some(id) {
+            return;
+        }
+        // The observer owns the camera before the former control ghost
+        // arrives as a remote body. Preserve only this life's armour.
+        self.departing = self
+            .control
+            .filter(|&old| old != 0 && id == 0)
+            .and_then(|ghost| {
+                let class = self
+                    .gear_changes
+                    .iter()
+                    .rev()
+                    .take_while(|(_, _, pack)| pack.is_some())
+                    .find_map(|(_, class, _)| *class)?;
+                Some(DepartingPlayer {
+                    ghost,
+                    tick,
+                    camera: point,
+                    class,
+                })
+            });
+        self.gear_changes.push((tick, None, None));
+        self.control = Some(id);
+    }
+
     // Snapshot ghosts use a fixed-width index. In ordinary packets the
     // variable-width index fills the high bits of the identity hint.
     pub(super) fn seed(&mut self, snapshot: &[u8]) {
@@ -722,7 +761,10 @@ impl Players {
     pub fn observe(&mut self, bytes: &[u8], offset: usize, tick: usize, reference: [f32; 3]) {
         let mut samples = Vec::new();
         let record = |samples: &mut Vec<Sample>, sample: Sample| {
-            if squared(reference, sample.point) > 0.25
+            // The death camera can begin inside the departing body.
+            let local_body =
+                sample.death.is_some() && sample.gear.class.is_some() && !sample.scoped_dead;
+            if (local_body || squared(reference, sample.point) > 0.25)
                 && !samples
                     .iter()
                     .any(|s| squared(s.point, sample.point) < 0.01)
@@ -837,6 +879,19 @@ impl Players {
                         .and_then(|pos| Reader { bytes, pos }.get(8))
                         .map(|id| id as u8);
                     sample.death = action.map(|(_, code)| (tick, code));
+                    if let (Some((start, _)), Some(player)) = (action, &self.departing) {
+                        // Multiple players can die in the same blast. Require
+                        // the original control prefix as well as proximity to
+                        // the first camera position, even on delayed updates.
+                        let dt = tick.saturating_sub(player.tick);
+                        if dt <= HANDOFF_GAP
+                            && squared(player.camera, sample.point) <= (4. + dt as f32 * 2.).powi(2)
+                            && control_prefix(bytes, start, player.ghost)
+                        {
+                            sample.gear.class = Some(player.class);
+                            self.departing = None;
+                        }
+                    }
                     if record(&mut samples, sample) {
                         break;
                     }
@@ -963,7 +1018,9 @@ impl Players {
             let nearest = self
                 .active
                 .iter_mut()
-                .filter(|t| !sample.scoped_dead && t.tick < tick)
+                // A scoped corpse or the former control player starts a
+                // new track, even if another player is standing beside it.
+                .filter(|t| !(created && sample.death.is_some()) && t.tick < tick)
                 .filter_map(|t| {
                     let d = squared(t.last.point, sample.point);
                     let dt = (tick - t.tick) as f32;
@@ -1072,7 +1129,11 @@ impl Players {
                     // An eight-bit hint can collide. Prefer continuity on
                     // this track until a new full ghost identifies the player.
                     sample.gear.target = t.last.gear.target.or(sample.gear.target);
-                    sample.gear.class = sample.gear.class.or(t.last.gear.class);
+                    sample.gear.class = if t.last.death.is_some() {
+                        t.last.gear.class.or(sample.gear.class)
+                    } else {
+                        sample.gear.class.or(t.last.gear.class)
+                    };
                     sample.gear.pack = sample.gear.pack.or(t.last.gear.pack);
                 }
                 if t.flash == Some(tick) && sample.death.is_none() {
@@ -1623,6 +1684,69 @@ pub(super) mod tests {
         p.finish_mounts(&[[1.; 7]; 7]);
         assert_eq!(p.mounts, [(5, Weapon::Rifle)]);
         assert_eq!(image(WeaponTable::Late, 2047), None);
+    }
+
+    #[test]
+    fn observer_handoff_preserves_only_the_departing_players_armour() {
+        fn disabled(ghost: u32) -> [u8; 40] {
+            let mut bytes = [0; 40];
+            let mut b = Writer {
+                bytes: &mut bytes,
+                pos: 3,
+            };
+            b.put(1, 1);
+            b.put(ghost, 8);
+            b.put(0x7fbfcff8, 31);
+            b.put(12, 11);
+            b.put(0, 20);
+            b.put(0x423, 11);
+            b.put(23, 8);
+            b.put(0xc154, 19);
+            let mut m = Reader {
+                bytes: &remote(1000, 0, false),
+                pos: 16,
+            };
+            for _ in 0..180 {
+                b.put(m.get(1).unwrap(), 1);
+            }
+            bytes
+        }
+        for (class, delay) in [(1, 0), (2, 4), (2, HANDOFF_GAP)] {
+            let mut p = Players::default();
+            p.change_control(0, 130, [0.; 3]);
+            p.gear_changes.push((2, Some(class), Some(Pack::Energy)));
+            p.gear_changes.push((5, None, Some(Pack::Repair)));
+            p.change_control(10, 0, [10., -1., 1.]);
+            p.change_control(10, 0, [12., 0., 1.]);
+            p.observe(&disabled(135), 0, 10, [2., 0., 0.]);
+            assert_eq!(p.active[0].last.gear.class, None);
+            p.observe(&disabled(130), 0, 10 + delay, [0.; 3]);
+            let body = p.active.last().unwrap().last;
+            assert_eq!(body.gear.class, Some(class));
+            assert!(body.gear.pack.is_none());
+            p.link(
+                11 + delay,
+                vec![Sample {
+                    gear: Gear::default(),
+                    death: None,
+                    ..body
+                }],
+            );
+            let mut out = [Actor::default(); 12];
+            assert_eq!(p.sample((10 + delay) as f32, [0.; 7], &mut out), 1);
+            assert_eq!(out[0].armour, class as u32);
+            p.change_control(20, 130, [0.; 3]);
+            p.change_control(25, 0, [10., -1., 1.]);
+            assert!(p.departing.is_none());
+        }
+        for (tick, x) in [(10, 100.), (11 + HANDOFF_GAP, 0.)] {
+            let mut p = Players::default();
+            p.change_control(0, 130, [0.; 3]);
+            p.gear_changes.push((2, Some(2), Some(Pack::Energy)));
+            p.change_control(10, 0, [10., -1., 1.]);
+            p.observe(&disabled(130), 0, tick, [x, 0., 0.]);
+            assert_eq!(p.active[0].last.gear.class, None);
+        }
     }
 
     #[test]
