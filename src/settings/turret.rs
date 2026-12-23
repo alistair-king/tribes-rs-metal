@@ -152,7 +152,7 @@ impl Barrel {
                 wet: if guided {
                     speed
                 } else if radial && projectile.flag("explodeOnWaterImpact")? != 0 {
-                    projectile.number("wetVelocity", -1., -1.)? as f32
+                    -1. // Water impact ends flight even if the datablock also gives a wet speed.
                 } else {
                     projectile.positive("wetVelocity")?
                 },
@@ -186,7 +186,11 @@ impl Base {
         let fx = Data(data.0, data.symbol("explosion")?);
         let voice = StateSound::vehicle(inv, data.0, fx.symbol("soundProfile")?, sounds)?;
         let shockwave = data.0.survey.optional_field(fx.1, "shockwave")?.is_some();
-        let (duration, plasma) = match fx.text("explosionShape")? {
+        let (duration, plasma) = match fx.text("explosionShape").unwrap_or("") {
+            "" if fx.1 == "HandGrenadeExplosion" => (
+                Data(data.0, fx.symbol("emitter[0]")?).positive("lifetimeMS")? / 1000.,
+                None,
+            ),
             "effect_plasma_explosion.dts" => {
                 let e = super::sensor::Explosion::from_data(inv, fx)?;
                 (e.duration, Some(e.size))

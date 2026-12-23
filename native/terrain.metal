@@ -816,7 +816,8 @@ struct ArmourVertex {
 vertex ArmourVertex dropVertex(uint id [[vertex_id]], uint instance [[instance_id]],
         device const ArmourPart *parts [[buffer(0)]], constant Frame &f [[buffer(1)]],
         constant float4 *drops [[buffer(2)]], constant float4 &pivot [[buffer(3)]],
-        device const ArmourBone *poses [[buffer(4)]]) {
+        device const ArmourBone *poses [[buffer(4)]],
+        constant ArmourBone *aim [[buffer(5)]]) {
     ArmourPart part=parts[id];
     bool mounted=pivot.w>0;
     float4 drop=drops[mounted ? 3*instance : instance];
@@ -826,6 +827,11 @@ vertex ArmourVertex dropVertex(uint id [[vertex_id]], uint instance [[instance_i
         float4 key=drops[3*instance+2];
         uint base=uint(part.normal.w);
         ArmourBone a=poses[base+uint(key.x)], b=poses[base+uint(key.y)];
+        if (pivot.w==3 && key.w>0) {
+            a=aim[uint(key.w)-1+uint(part.positionBone.w)];
+            b=a;
+            key.w=0;
+        }
         if (dot(a.rotation,b.rotation)<0) b.rotation=-b.rotation;
         float4 q=normalize(mix(a.rotation,b.rotation,key.z));
         float4 offset=mix(a.offset,b.offset,key.z);
@@ -837,7 +843,12 @@ vertex ArmourVertex dropVertex(uint id [[vertex_id]], uint instance [[instance_i
         if (part.uv.w>0 && key.w>0) layer=key.w;
         // Rotate the sensor's local Z onto its mounting surface.
         float3 n=drops[3*instance+1].xyz;
-        if (pivot.w==2) {
+        if (pivot.w==3) {
+            float4 rotation=drops[3*instance+1];
+            p=boneRotate(rotation,p);
+            normal=boneRotate(rotation,normal);
+            flash=0;
+        } else if (pivot.w==2) {
             float2x2 yaw=float2x2(float2(n.y,-n.x),n.xy);
             p.xy=yaw*p.xy;
             normal.xy=yaw*normal.xy;

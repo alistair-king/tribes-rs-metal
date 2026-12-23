@@ -1,5 +1,5 @@
-//! Deployed inventory StaticShape ghosts. Positions and rotations are
-//! authoritative world transforms, independent of player interpolation.
+//! Initial updates for field stations, beacons, deployed turrets and their
+//! projectiles. Object transforms are independent of player interpolation.
 use super::{Protocol, Reader, MOVE_MS};
 use crate::collision::V;
 
@@ -161,6 +161,8 @@ impl Beacon {
 #[derive(Default)]
 pub(super) struct Stations {
     beacons: Vec<Beacon>,
+    turret_base: u32,
+    turrets: std::collections::BTreeMap<u32, Vec<Turret>>,
     slots: std::collections::BTreeMap<u32, Vec<Station>>,
 }
 
@@ -200,7 +202,171 @@ fn transform(bytes: &[u8], pos: usize) -> Option<([f32; 3], [f32; 2])> {
     }
     None
 }
+pub(crate) struct Round {
+    pub tick: usize,
+    pub model: usize,
+    pub base: [f32; 3],
+    pub rotation: [f32; 4],
+    pub start: V,
+    pub direction: V,
+    pub pose: Vec<[f32; 8]>,
+    pub life: f32,
+    pub speed: f32,
+    pub voice: u32,
+}
+struct Turret {
+    start: usize,
+    end: usize,
+    model: usize,
+    point: [f32; 3],
+    rotation: [f32; 4],
+}
+impl Turret {
+    fn decode(bytes: &[u8], pos: usize, start: usize, model: usize) -> Option<Self> {
+        // Initial Turret ghosts carry a world transform after the image
+        // and optional thread fields. Keep all axes for wall/ceiling mounts.
+        for offset in [171, 180, 187, 196] {
+            let mut b = Reader {
+                bytes,
+                pos: pos + offset - 64,
+            };
+            if b.get(32)? != 0 || b.get(32)? != 0x80000000 {
+                continue;
+            }
+            let mut point = [0.; 3];
+            for v in &mut point {
+                *v = f32::from_bits(b.get(32)?);
+            }
+            let mut rotation = [0.; 4];
+            for v in &mut rotation[..3] {
+                *v = f32::from_bits(b.get(32)?);
+            }
+            let ww = 1. - rotation.iter().map(|x| x * x).sum::<f32>();
+            if !(-1e-5..=1.).contains(&ww) || !point.iter().all(|x| x.abs() < 32768.) {
+                continue;
+            }
+            rotation[3] = ww.max(0.).sqrt() * if b.get(1)? == 0 { 1. } else { -1. };
+            if (0..3).all(|_| b.get(32) == Some(1f32.to_bits())) {
+                return Some(Self {
+                    start,
+                    end: usize::MAX,
+                    model,
+                    point,
+                    rotation,
+                });
+            }
+        }
+        None
+    }
+}
 impl Stations {
+    pub(super) fn set_turret_table(
+        &mut self,
+        protocol: Protocol,
+        weapons: super::players::WeaponTable,
+    ) {
+        self.turret_base = match (protocol, weapons) {
+            (Protocol::Timestamped, _) => 658,
+            (Protocol::Compact, super::players::WeaponTable::Early) => 662,
+            _ => 665,
+        };
+    }
+    pub(super) fn turrets(
+        &self,
+        tick: usize,
+    ) -> impl Iterator<Item = (usize, usize, [f32; 3], [f32; 4])> + '_ {
+        self.turrets.values().filter_map(move |history| {
+            let end = history.partition_point(|v| v.start <= tick);
+            let t = history[..end].last()?;
+            (tick < t.end).then_some((t.start, t.model, t.point, t.rotation))
+        })
+    }
+
+    // Initial TracerProjectile and LinearFlareProjectile updates. Require a
+    // matching base near the muzzle as well as the projectile class and data
+    // index, since the bit stream is scanned without a complete ghost table.
+    pub(super) fn rounds(
+        &self,
+        protocol: Protocol,
+        bytes: &[u8],
+        tick: usize,
+        reference: [f32; 3],
+        out: &mut Vec<Round>,
+    ) {
+        use std::f32::consts::PI;
+        if self.turrets.is_empty() {
+            return;
+        }
+        for (i, w) in bytes.windows(4).enumerate() {
+            let word = u32::from_le_bytes(w.try_into().unwrap());
+            for shift in 0..8 {
+                let header = word >> shift;
+                if header >> 20 & 7 != 5 {
+                    continue;
+                }
+                let indoor = match (header & 511, header >> 9 & 2047) {
+                    (348, id) if id + 3 == self.turret_base => false,
+                    (292, id) if id == self.turret_base + 11 => true,
+                    _ => continue,
+                };
+                let mut b = Reader {
+                    bytes,
+                    pos: i * 8 + shift + 24,
+                };
+                let Some([x, y, z]) = super::players::position(&mut b, reference) else {
+                    continue;
+                };
+                let start = V(x, y, z);
+                // Signed normal vector, azimuth has one extra bit. In the
+                // two supplied layouts the azimuth sign boundary falls at
+                // bit 10 (Riverdance) or 14 (Beggars Run) after the point.
+                let bits = if protocol == Protocol::Timestamped {
+                    10
+                } else {
+                    14
+                };
+                let (Some(az), Some(el)) = (b.get(bits + 1), b.get(bits)) else {
+                    continue;
+                };
+                let signed = |v: u32, n: usize| 2. * v as f32 / ((1_u32 << n) - 1) as f32 - 1.;
+                let (sx, cy) = (PI * signed(az, bits + 1)).sin_cos();
+                let (sz, r) = (PI * 0.5 * signed(el, bits)).sin_cos();
+                let direction = V(sx * r, cy * r, sz);
+                let Some((_, model, base, rotation)) = self
+                    .turrets(tick)
+                    .filter(|(_, m, _, _)| (*m != 0) == indoor)
+                    .filter_map(|(_, m, p @ [a, b, c], q)| {
+                        let d = (start - V(a, b, c)).length();
+                        (d < 2.).then_some((d, m, p, q))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                else {
+                    continue;
+                };
+                if out
+                    .iter()
+                    .rev()
+                    .take_while(|s| s.tick == tick)
+                    .any(|s| s.start == start && s.direction == direction)
+                {
+                    continue;
+                }
+                out.push(Round {
+                    tick,
+                    model,
+                    base,
+                    rotation,
+                    start,
+                    direction,
+                    pose: vec![],
+                    life: 0.,
+                    speed: 0.,
+                    voice: 0,
+                });
+            }
+        }
+    }
+
     pub(super) fn active_beacons(&self, tick: usize) -> impl Iterator<Item = &Beacon> {
         let end = self.beacons.partition_point(|v| v.start <= tick);
         self.beacons[..end]
@@ -214,7 +380,7 @@ impl Stations {
             let word = u32::from_le_bytes(window.try_into().unwrap());
             for shift in 0..8 {
                 let header = word >> shift;
-                if !matches!(header & 0x1ff, 260 | 334) || header >> 20 & 3 != 3 {
+                if !matches!(header & 0x1ff, 260 | 334 | 352) || header >> 20 & 3 != 3 {
                     continue;
                 }
                 let mut b = Reader {
@@ -245,13 +411,51 @@ impl Stations {
                 if b.get(22).map(|v| v & !0x7fc) != Some(0x37f803) {
                     continue;
                 }
+                if header & 511 == 352 {
+                    // Outdoor is followed by its barrel resources, then
+                    // contiguous floor, wall and ceiling Spider Clamp bases.
+                    let model = match ((header >> 9) & 2047).checked_sub(self.turret_base) {
+                        Some(0) => Some(0),
+                        Some(i @ 8..=10) => Some((i - 7) as usize),
+                        _ if self.turrets.contains_key(&id) || self.slots.contains_key(&id) => None,
+                        _ => continue,
+                    };
+                    let Some(new) = Turret::decode(bytes, pos, tick, model.unwrap_or_default())
+                    else {
+                        continue;
+                    };
+                    if let Some(old) = self.slots.get_mut(&id).and_then(|v| v.last_mut()) {
+                        old.end = old.end.min(tick);
+                    }
+                    if let Some(old) = self
+                        .turrets
+                        .get_mut(&id)
+                        .and_then(|v| v.last_mut())
+                        .filter(|v| v.end == usize::MAX)
+                    {
+                        if old.point == new.point
+                            && Some(old.model) == model
+                            && old.rotation == new.rotation
+                        {
+                            continue;
+                        }
+                        old.end = tick;
+                    }
+                    if model.is_some() {
+                        self.turrets.entry(id).or_default().push(new);
+                    }
+                    continue;
+                }
                 let station = (header >> 9) & 2047 == datablock(protocol);
-                if !station && !self.slots.contains_key(&id) {
+                if !station && !self.slots.contains_key(&id) && !self.turrets.contains_key(&id) {
                     continue;
                 }
                 let Some((point, axis)) = transform(bytes, pos) else {
                     continue;
                 };
+                if let Some(old) = self.turrets.get_mut(&id).and_then(|v| v.last_mut()) {
+                    old.end = old.end.min(tick);
+                }
                 let versions = self.slots.entry(id).or_default();
                 if let Some(last) = versions.last_mut().filter(|v| v.end == usize::MAX) {
                     // Leaving scope can resend the same initial update.
@@ -468,6 +672,97 @@ mod tests {
         bytes
     }
 
+    #[test]
+    fn turret_shots_require_a_matching_mount_and_protocol_precision() {
+        for (protocol, base, bits) in [
+            (Protocol::Timestamped, 658, 10),
+            (Protocol::Compact, 665, 14),
+        ] {
+            let mut scene = Stations::default();
+            scene.set_turret_table(protocol, Default::default());
+            for (model, class, data) in [(0, 348, base - 3), (2, 292, base + 11)] {
+                let mut packet = [0; 24];
+                let mut b = Writer {
+                    bytes: &mut packet,
+                    pos: 7,
+                };
+                b.put(class, 9);
+                b.put(data, 11);
+                b.put(5, 4);
+                b.put(0, 2);
+                for n in [0, 0, 80] {
+                    b.put(0, 1);
+                    b.put(n, 15);
+                }
+                b.put(3 << (bits - 1), bits + 1);
+                b.put(1 << (bits - 1), bits);
+                let mut out = vec![];
+                let p = [30., 60., 50.];
+                scene.rounds(protocol, &packet, 5, p, &mut out);
+                assert!(out.is_empty());
+                scene.turrets.insert(
+                    77,
+                    vec![Turret {
+                        model,
+                        start: 4,
+                        end: 9,
+                        point: p,
+                        rotation: [0., 0., 0., 1.],
+                    }],
+                );
+                scene.rounds(protocol, &packet[..10], 5, p, &mut out);
+                scene.rounds(protocol, &packet, 5, [0.; 3], &mut out);
+                scene.rounds(protocol, &packet, 5, p, &mut out);
+                scene.rounds(protocol, &packet, 5, p, &mut out);
+                scene.rounds(protocol, &packet, 10, p, &mut out);
+                assert_eq!(out.len(), 1);
+                assert_eq!(out[0].model, model);
+                assert!((out[0].start - V(30., 60., 50.8)).length() < 0.001);
+                assert!((out[0].direction - V(1., 0., 0.)).length() < 0.005);
+            }
+        }
+    }
+
+    #[test]
+    fn turret_mounts_survive_rescope_reuse_and_rewind() {
+        use super::super::players::WeaponTable::{Early, Late};
+        for (protocol, table, base) in [
+            (Protocol::Timestamped, Early, 658),
+            (Protocol::Compact, Early, 662),
+            (Protocol::Compact, Late, 665),
+        ] {
+            let mut scene = Stations::default();
+            scene.set_turret_table(protocol, table);
+            for (model, (index, offset)) in [(0, 171), (8, 180), (9, 187), (10, 196)]
+                .into_iter()
+                .enumerate()
+            {
+                let mut bytes = shape(base + index, offset);
+                let mut w = Writer {
+                    bytes: &mut bytes,
+                    pos: 5,
+                };
+                w.put(352, 9);
+                w.pos = 5 + 31 + offset + 96;
+                w.put(0.5f32.to_bits(), 32);
+                w.put(0.5f32.to_bits(), 32);
+                w.put(0.5f32.to_bits(), 32);
+                w.put(1, 1);
+                let t = 10 * model + 1;
+                scene.packet(protocol, &bytes[..50], t - 1);
+                scene.packet(protocol, &bytes, t);
+                scene.packet(protocol, &bytes, t + 1);
+                assert_eq!(
+                    scene.turrets(t + 1).next(),
+                    Some((t, model, [-287.5, 42., 259.], [0.5, 0.5, 0.5, -0.5]))
+                );
+            }
+            scene.packet(protocol, &shape(datablock(protocol), 141), 50);
+            assert_eq!(scene.turrets(50).count(), 0);
+            assert_eq!(scene.turrets(14).next().unwrap().1, 1);
+            assert_eq!(scene.turrets(0).count(), 0);
+        }
+    }
     #[test]
     #[ignore = "requires original installer"]
     fn service_replays_remote_and_local_visits_after_opening() {

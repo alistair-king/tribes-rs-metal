@@ -140,6 +140,7 @@ pub struct Recording {
     pub truncated: bool,
     radio: Vec<Call>,
     stations: stations::Stations,
+    pub(crate) turret_shots: Vec<stations::Round>,
     pub(crate) deploy_errors: Vec<(usize, String)>,
     pub(crate) chat: Vec<(usize, String, usize)>,
     pub(crate) players: players::Players,
@@ -231,6 +232,15 @@ impl Recording {
     ) -> io::Result<Self> {
         Self::load(path, Some((inv, settings)))
     }
+    pub fn turret_shot_count(&self) -> usize {
+        self.turret_shots.len()
+    }
+    pub fn deployed_turrets(
+        &self,
+        tick: usize,
+    ) -> impl Iterator<Item = (usize, usize, [f32; 3], [f32; 4])> + '_ {
+        self.stations.turrets(tick)
+    }
     pub fn deployed_beacons(
         &self,
         tick: usize,
@@ -319,10 +329,13 @@ impl Recording {
         let book = assets.and_then(|(inv, _)| radio::Codebook::build(&inv.radio_frequencies));
         let mut radio = Vec::new();
         let mut stations = stations::Stations::default();
-        stations.packet(protocol, snapshot, 0);
+        let mut turret_shots = Vec::new();
+
         let mut players = players::Players::default();
         players.protocol = protocol;
         players.weapons = players::WeaponTable::detect(protocol, data);
+        stations.set_turret_table(protocol, players.weapons);
+        stations.packet(protocol, snapshot, 0);
         players.teams = teams::read(snapshot, protocol, book.as_ref());
         players.seed(snapshot);
         let terrain_file = book.as_ref().and_then(|book| terrain_file(snapshot, book));
@@ -392,6 +405,7 @@ impl Recording {
                     if let Some(id) = key.ghost {
                         players.change_control(key.tick, id, key.point);
                     }
+                    stations.rounds(protocol, block, held.len(), key.point, &mut turret_shots);
                     players.observe(block, key.offset, key.tick, key.point);
                     if let Some(last) = keys.last_mut().filter(|last| last.tick == key.tick) {
                         if key.angles.is_some() || last.angles.is_none() {
@@ -484,6 +498,7 @@ impl Recording {
             truncated,
             radio,
             stations,
+            turret_shots,
             terrain_file,
             deploy_errors: decoder
                 .as_mut()

@@ -58,6 +58,7 @@ fn exchange_bases(a: &mut Combat, b: &mut Combat) {
     a.generators.reverse_players();
     a.exchange_beacons(b);
     std::mem::swap(&mut a.fixtures, &mut b.fixtures);
+    std::mem::swap(&mut a.deployed_turrets, &mut b.deployed_turrets);
     std::mem::swap(&mut a.generators, &mut b.generators);
 }
 
@@ -566,6 +567,7 @@ impl HumanMatch {
                 fresh.retain_flight(c);
                 fresh.range = std::mem::take(&mut c.range);
                 fresh.fixtures = std::mem::take(&mut c.fixtures);
+                fresh.deployed_turrets = std::mem::take(&mut c.deployed_turrets);
                 fresh.generators = c.generators;
                 fresh.queued_client = c.queued_client.take();
                 fresh.queued_loadout = c.queued_loadout;

@@ -95,8 +95,13 @@ fn armour(id: u32) -> Option<usize> {
 fn pack_image(protocol: Protocol, table: WeaponTable, id: u32) -> Option<Pack> {
     // The supplied recordings have different numbers of preceding
     // turret datablocks. Offsets follow pack.cs and its included scripts.
-    if id == super::stations::datablock(protocol) + 1 {
-        return Some(Pack::Inventory);
+    // deployables.cs places the turret images after the motion and
+    // pulse sensor groups, each followed by its item.
+    match id.checked_sub(super::stations::datablock(protocol)) {
+        Some(1) => return Some(Pack::Inventory),
+        Some(11) => return Some(Pack::Landspike),
+        Some(13) => return Some(Pack::SpiderClamp),
+        _ => {}
     }
     let base = match protocol {
         Protocol::Timestamped => 686,
@@ -366,7 +371,7 @@ struct Sample {
     scoped_dead: bool,
 }
 
-fn position(b: &mut Reader<'_>, reference: [f32; 3]) -> Option<[f32; 3]> {
+pub(super) fn position(b: &mut Reader<'_>, reference: [f32; 3]) -> Option<[f32; 3]> {
     let width = [16, 18, 20, 32][b.get(2)? as usize];
     let mut point = reference;
     for coord in &mut point {

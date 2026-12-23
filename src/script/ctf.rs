@@ -344,6 +344,11 @@ impl Native for Host {
         }
         if let Some(turret) = self.turrets.get_mut(&id) {
             match (name, args) {
+                ("schedule", [Num(delay), Text(method)])
+                    if turret.deployed && method.eq_ignore_ascii_case("delete") =>
+                {
+                    return self.timers.schedule(*delay, Action::CtfDeleteTurret(id))
+                }
                 ("getdatablock", []) => return Ok(Object(turret.data)),
                 ("getcontrollingclient", []) => return Ok(Num(0.)),
                 ("getclassname", []) => return Ok(Text("Turret".into())),

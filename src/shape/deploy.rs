@@ -10,8 +10,8 @@ use super::{
 use std::collections::BTreeMap;
 
 pub(crate) struct Clip {
-    duration: f32,
-    frames: Vec<Vec<Node>>,
+    pub(super) duration: f32,
+    pub(super) frames: Vec<Vec<Node>>,
     slots: BTreeMap<usize, usize>,
 }
 pub(crate) struct Track {
@@ -104,8 +104,10 @@ impl Clip {
                 }
                 continue;
             }
-            if !(2..=512).contains(&frames) || duration <= 0. {
-                return Err(invalid("deployment duration"));
+            if !(1..=512).contains(&frames) || duration <= 0. {
+                return Err(invalid(&format!(
+                    "deployment duration {sequence:?} {frames} {duration}"
+                )));
             }
             let mut initial = nodes.to_vec();
             if additive {

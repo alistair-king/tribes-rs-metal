@@ -17,6 +17,8 @@ pub enum Pack {
     Pulse,
     Inventory,
     Satchel,
+    Landspike,
+    SpiderClamp,
 }
 
 // This order is also used for the model, audio and instance arrays in the viewer.
@@ -28,6 +30,13 @@ pub enum SensorKind {
 }
 
 impl Pack {
+    pub(crate) fn turret(self) -> Option<usize> {
+        match self {
+            Self::Landspike => Some(0),
+            Self::SpiderClamp => Some(1),
+            _ => None,
+        }
+    }
     pub fn sensor(self) -> Option<SensorKind> {
         match self {
             Self::Motion => Some(SensorKind::Motion),
@@ -47,7 +56,7 @@ pub(crate) fn backpack_slot(defs: &Definitions) -> Result<f32, String> {
 }
 
 // Indexed by Pack, shared by physics lookup and script method dispatch.
-pub(crate) const ITEMS: [&str; Pack::Satchel as usize + 1] = [
+pub(crate) const ITEMS: [&str; Pack::SpiderClamp as usize + 1] = [
     "AmmoPack",
     "EnergyPack",
     "RepairPack",
@@ -58,6 +67,8 @@ pub(crate) const ITEMS: [&str; Pack::Satchel as usize + 1] = [
     "PulseSensorDeployable",
     "InventoryDeployable",
     "SatchelCharge",
+    "TurretOutdoorDeployable",
+    "TurretIndoorDeployable",
 ];
 
 #[derive(Debug, Clone)]
@@ -66,7 +77,7 @@ pub(crate) struct Toss {
     pub scripts: Arc<super::pack_transfer::Transfer>,
     pub sound: String,
     pub pickup_sound: String,
-    pub physics: [Physics; Pack::Satchel as usize + 1],
+    pub physics: [Physics; Pack::SpiderClamp as usize + 1],
 }
 
 #[derive(Debug, Clone)]

@@ -194,6 +194,8 @@ mod tests {
             (Pack::Pulse, "radar"),
             (Pack::Inventory, "inventory"),
             (Pack::Satchel, "satchel"),
+            (Pack::Landspike, "turretout"),
+            (Pack::SpiderClamp, "turretin"),
         ] {
             let icon = icons.select(Some(pack), &mut visibility).unwrap();
             assert!(visibility.visible("backpackframe"));

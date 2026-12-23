@@ -480,7 +480,7 @@ pub struct Simulation {
     observer: ObserverInput,
     wait_for_release: bool,
     launcher: Option<crate::shape::launcher::Tracks>,
-    sensor_clips: Option<[crate::shape::sensor::Clip; 7]>,
+    sensor_clips: Option<[crate::shape::sensor::Clip; 11]>,
     cockpit: vehicle::Cockpit,
     world: World,
     rooms: Vec<ListenerRoom>,
@@ -1595,6 +1595,7 @@ impl Simulation {
         recording: &mut crate::network::recording::Recording,
         height: f32,
     ) {
+        self.prepare_turret_rounds(recording);
         if let Some(animation) = &self.launcher {
             for weapon in crate::combat::Weapon::ALL {
                 recording.players.exclusive[weapon.model_slot()] = self
@@ -2254,6 +2255,7 @@ impl Simulation {
         }
         fresh.take_mission_vehicles(&mut self.combat);
         fresh.fixtures = std::mem::take(&mut self.combat.fixtures);
+        fresh.deployed_turrets = std::mem::take(&mut self.combat.deployed_turrets);
         self.combat = fresh;
         self.combat.range = range;
         let equipment = if let Some(mode) = &self.hunters {

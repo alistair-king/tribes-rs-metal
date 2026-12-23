@@ -1874,12 +1874,13 @@ fn backpacks_and_animated_jet_nozzles() {
     for &[first, count] in packs.kits[1..]
         .iter()
         .chain([&packs.repair])
+        .chain(&packs.turret_packs)
         .chain(&packs.sensors)
     {
         assert!(count > 0 && count % 3 == 0 && (first + count) as usize <= packs.vertex_count);
         unique.insert((first, count));
     }
-    assert_eq!(unique.len(), 18);
+    assert_eq!(unique.len(), 23);
     assert_eq!(packs.sensors[6][1], 180); // BeaconObject
     let layers = arsenal.mesh.tiles.len() / (256 * 256 * 4);
     for (rig, start) in armour.iter().zip(before) {
@@ -1887,8 +1888,14 @@ fn backpacks_and_animated_jet_nozzles() {
         assert_eq!(vertices.len(), packs.vertex_count);
         let mount = vertices[0][3];
         assert!(mount < rig.nodes as f32);
-        assert!(vertices.iter().all(|v| v[3] == mount
-            && v[10] > 72.
+        // Deployed turrets use node-local geometry for live barrel tracking.
+        assert!(vertices[..packs.sensors[7][0] as usize]
+            .iter()
+            .all(|v| v[3] == mount));
+        assert!(vertices[packs.sensors[7][0] as usize..]
+            .iter()
+            .all(|v| (0.0..128.).contains(&v[3])));
+        assert!(vertices.iter().all(|v| v[10] > 72.
             && v[10] <= (layers - 3) as f32
             && v.iter().all(|n| n.is_finite())));
     }

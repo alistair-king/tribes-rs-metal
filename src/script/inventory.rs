@@ -320,6 +320,33 @@ fn inventory_screen() -> Result<(), String> {
         Inventory::load_game(std::path::Path::new(crate::INSTALLER)).map_err(|e| e.to_string())?;
     let mut d = Dialog::new(&inv, &settings)?;
     let mut s = Screen::new(&inv, &settings, false)?;
+    // Verify the original inventory dialog sends both turret selections
+    // through onSelect and buyFavorites for an Assault player.
+    for (label, pack) in [
+        ("Landspike Turret", crate::settings::Pack::Landspike),
+        ("Spider Clamp Turret", crate::settings::Pack::SpiderClamp),
+    ] {
+        let mut menu = Screen::new(&inv, &settings, false)?;
+        menu.input(Input::Open(4, 1))?;
+        let (id, index) = menu
+            .dialog
+            .host
+            .controls
+            .iter()
+            .find_map(|(&id, c)| {
+                c.choices
+                    .iter()
+                    .position(|(_, s)| s == label)
+                    .map(|index| (id, index))
+            })
+            .ok_or_else(|| format!("missing {label}"))?;
+        menu.choose(id, index)?;
+        let receipt = menu
+            .dialog
+            .shop
+            .run(&menu.client(), false, 1, 1., false, None)?;
+        assert_eq!(receipt.pack, Some(pack));
+    }
     let path = std::env::temp_dir().join(format!("tribes-inventory-{}.tsv", std::process::id()));
     assert!(!s.preferences(path.clone(), 1)?);
     assert!(sounds(&inv)?[1].looping);

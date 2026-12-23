@@ -112,6 +112,12 @@ impl Graph {
         self.fire_slot
             .ok_or_else(|| "image has no firing state".into())
     }
+    pub(crate) fn fire_sound(&self) -> u32 {
+        self.nodes
+            .iter()
+            .find(|n| n.event == FIRE)
+            .map_or(0, |n| n.sound)
+    }
     pub fn firing_scripts(&self) -> impl Iterator<Item = usize> + '_ {
         self.nodes
             .iter()

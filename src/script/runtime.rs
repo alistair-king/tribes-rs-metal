@@ -397,6 +397,7 @@ impl Program {
             native.as_str(),
             "linearprojectiledata"
                 | "linearflareprojectiledata"
+                | "tracerprojectiledata"
                 | "grenadeprojectiledata"
                 | "seekerprojectiledata"
                 | "sniperprojectiledata"

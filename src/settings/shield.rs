@@ -40,7 +40,9 @@ pub(crate) const AA: usize = SENTRY + 1;
 pub(crate) const TURRET_PLASMA: usize = AA + 1;
 pub(crate) const TURRET_MISSILE: usize = TURRET_PLASMA + 1;
 pub(crate) const TURRET_ELF: usize = TURRET_MISSILE + 1;
-pub(crate) const GROUND: usize = TURRET_ELF + 1;
+pub(crate) const LANDSPIKE: usize = TURRET_ELF + 1;
+pub(crate) const SPIDER: usize = LANDSPIKE + 1;
+pub(crate) const GROUND: usize = SPIDER + 1;
 pub(crate) const CRASH: usize = GROUND + 1;
 pub(crate) const LAVA: usize = CRASH + 1;
 

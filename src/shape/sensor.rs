@@ -36,6 +36,9 @@ impl Clip {
         }
         key
     }
+    pub fn opened(&self, ms: u64) -> bool {
+        ms as f32 >= 1000. * self.durations[0]
+    }
     pub fn sample(&self, ms: u64) -> [f32; 4] {
         let [deploy, ambient] = self.counts;
         let [opening, period] = self.durations;
@@ -68,6 +71,59 @@ impl Clip {
             layer,
         ]
     }
+}
+
+pub(super) fn turret(
+    strings: &[u8],
+    nodes: &[Node],
+    rotations: Stream,
+    translations: Stream,
+    tail: Stream,
+) -> io::Result<(Clip, Vec<[f32; 8]>)> {
+    let n = nodes.len();
+    let read = |name| {
+        super::deploy::Clip::read(
+            name,
+            strings,
+            nodes,
+            Stream(rotations.0),
+            Stream(translations.0),
+            Stream(tail.0),
+        )
+    };
+    let mut deploy = read(b"Deploy")?;
+    let activate = read(b"Activate")?;
+    let rest = deploy.frames.last().unwrap();
+    let mut opening = activate.frames;
+    for pose in &mut opening {
+        for (i, v) in pose.iter_mut().enumerate() {
+            if v.q == nodes[i].q {
+                v.q = rest[i].q;
+            }
+            if v.offset == nodes[i].offset {
+                v.offset = rest[i].offset;
+            }
+        }
+    }
+    deploy.frames.extend(opening);
+    let count = deploy.frames.len();
+    let mut keys = Vec::with_capacity(n * (count + 1));
+    for i in 0..n {
+        for pose in deploy.frames.iter().chain(deploy.frames.last()) {
+            let bone = world(pose, i)?;
+            let [x, y, z, w] = bone.q;
+            let [a, b, c] = bone.offset;
+            keys.push([x, y, z, w, a, b, c, 1.]);
+        }
+    }
+    Ok((
+        Clip {
+            counts: [count, 1],
+            durations: [deploy.duration + activate.duration, 1.],
+            ..Default::default()
+        },
+        keys,
+    ))
 }
 
 pub(super) fn read(

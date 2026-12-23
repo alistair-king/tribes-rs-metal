@@ -55,6 +55,8 @@ pub(crate) struct Profile {
     pub turret_plasma: Option<f32>,
     pub turret_missile: Option<f32>,
     pub turret_elf: Option<f32>,
+    pub landspike: Option<f32>,
+    pub spider: Option<f32>,
     pub mine: f32,
     pub satchel: f32,
 }
@@ -98,6 +100,8 @@ impl Damage {
                 turret_plasma: None,
                 turret_missile: None,
                 turret_elf: None,
+                landspike: None,
+                spider: None,
                 mine: 1.,
                 satchel: 1.,
             }; 3],

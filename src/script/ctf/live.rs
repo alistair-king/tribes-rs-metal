@@ -74,6 +74,7 @@ pub(crate) struct Live {
     flags: Vec<Flag>,
     pub stands: Vec<crate::Shape>,
     turrets: Vec<turret::Model>,
+    templates: Vec<(turret::Mount, turret::Model)>,
     tracks: Vec<(u32, Arc<crate::shape::deploy::Track>, u32)>,
     host: Host,
     fields: Fields,
@@ -192,6 +193,7 @@ impl Live {
             .map(|data| nav::Graph::read(data, spacing, heights).map(Arc::new))
             .transpose()?;
         let station_hum = pulse::hum(inv, &defs, "StationInventory")?;
+        let templates = turret::templates(&mut host, &mut fields, &defs, inv)?;
         let scripts = Arc::new(Scripts {
             icons: [
                 markers::Style::read(&defs, "Flag")?,
@@ -226,6 +228,7 @@ impl Live {
             destroy_fixture: host
                 .turrets
                 .values()
+                .chain(templates.iter().map(|(t, _)| t))
                 .map(|t| (t.data, &t.block))
                 .chain(
                     host.sensor_data
@@ -304,6 +307,7 @@ impl Live {
         });
         Ok(Self {
             stands,
+            templates,
             turrets: turret::models(&mut host, &defs, inv)?,
             score: super::score::Board::new(&defs, files)?,
             tracks: Vec::new(),
@@ -688,6 +692,12 @@ impl Live {
                     }
                     Action::MatchClock => s.clock.forward(h, f, &[Object(GAME)])?,
                     Action::CtfScores => self.score.refresh(h, f)?,
+                    Action::CtfDeleteTurret(id) => {
+                        h.turrets.remove(&id);
+                        self.turrets.retain(|m| m.id() != id);
+                        h.damage_fraction.remove(&id);
+                        h.repair_points.remove(&id);
+                    }
                     Action::CtfCamp(team) => {
                         s.camp.run(h, f, &[Num(team as f32)])?;
                     }
@@ -906,6 +916,37 @@ impl Live {
             c.fixtures.push(body);
         }
     }
+    pub(crate) fn recorded_turret_pose(
+        &self,
+        model: usize,
+        q: [f32; 4],
+        direction: V,
+    ) -> Option<Vec<[f32; 8]>> {
+        let (t, m) = self.templates.get(model)?;
+        m.recorded_pose(t.clone(), q, direction).ok()
+    }
+    pub(crate) fn turret_pose(&self, id: u32) -> Option<&[[f32; 8]]> {
+        Some(&self.host.turrets.get(&id)?.pose)
+    }
+    pub(crate) fn add_turret(
+        &mut self,
+        c: &mut Combat,
+        d: &mut crate::combat::turrets::Deployed,
+    ) -> Result<(), String> {
+        let (mut t, mut model) = self.templates[d.model].clone();
+        let id = self.host.alloc();
+        model.place(id, &mut t, d)?;
+        self.fields.put(id, "team", Num(t.team as f32));
+        self.fields.put(id, "needsNoPower", Num(1.));
+        let hull = c.settings.fixture_hulls[&t.block.to_ascii_lowercase()].clone();
+        c.fixtures.push(crate::combat::turrets::Fixture::new(
+            id, t.team, &t.base, hull, t.capacity,
+        ));
+        self.host.turrets.insert(id, t);
+        self.turrets.push(model);
+        d.id = Some(id);
+        Ok(())
+    }
     pub(crate) fn install_turrets(&self, c: &mut Combat) {
         c.settings.repair = Some(self.scripts.repair.clone());
         c.fixtures = self
@@ -973,6 +1014,11 @@ impl Live {
         Ok(warnings)
     }
     pub(crate) fn fixture_callbacks(&mut self, c: &mut Combat) -> Result<(), String> {
+        // Deployables follow all fixed mission and station slots.
+        c.fixtures
+            .retain(|t| !t.turret() || self.host.turrets.contains_key(&t.id));
+        c.deployed_turrets
+            .retain(|d| d.id.is_some_and(|id| self.host.turrets.contains_key(&id)));
         for (dish, s) in self.dishes.iter_mut().zip(&self.scripts.sensors) {
             dish.destroyed = c.fixtures.iter().any(|t| t.id == s.id && !t.intact());
         }
@@ -1254,6 +1300,8 @@ impl Live {
     ) -> Result<[Option<Notice>; 2], String> {
         if self.host.cycle {
             self.score.close(); // Offline practice restarts the same mission on cycleMissions.
+            self.turrets
+                .retain(|m| self.initial.0.turrets.contains_key(&m.id()));
             (self.host, self.fields, self.hud) = (*self.initial).clone();
             for flag in &mut self.flags {
                 flag.overlap = false;
@@ -3608,4 +3656,75 @@ fn ctf_repair_walk() {
     assert_eq!(live.local_stat("genRepairs"), 0.);
     assert!(!live.host.ai.repair_ranges.contains_key(&PEER));
     assert_eq!(live.fields.get(PEER, "repairObject"), Some(&Num(-1.)));
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn deployed_turret_fire() {
+    let (inv, s) = crate::Inventory::load_game(Path::new(crate::INSTALLER)).unwrap();
+    let initial = inv.terrain("beggarsrun").unwrap().ctf.unwrap();
+    for model in 0..4 {
+        let mut live = initial.clone();
+        let mut c = Combat::new(Default::default(), s.clone());
+        let world = crate::collision::World::empty();
+        let mut d = crate::combat::turrets::Deployed {
+            team: 2,
+            point: V(0., 0., 0.),
+            normal: [V(0., 0., 1.), V(0., 0., 1.), V(0., 1., 0.), V(0., 0., -1.)][model],
+            model,
+            start: 0,
+            id: None,
+        };
+        live.add_turret(&mut c, &mut d).unwrap();
+        let id = d.id.unwrap();
+        let at = V(0., 10., 0.);
+        let eye = at + V(0., 0., c.eye_height());
+        let start = c.status.health;
+        let mut blocked = crate::collision::World::empty();
+        blocked.insert(V(-20., 5., -20.), V(0., 5., 20.), V(20., 5., -20.));
+        for _ in 0..120 {
+            live.tick(&c, &blocked, at, V::default(), false, 8).unwrap();
+            live.fire_turrets(&mut c, &blocked, 0.008).unwrap();
+            assert!(live.host.turrets[&id].target.is_none());
+        }
+        for _ in 0..450 {
+            live.tick(&c, &world, at, V::default(), false, 8).unwrap();
+            live.fire_turrets(&mut c, &world, 0.008).unwrap();
+            c.tick(0.008, &world, eye, &mut V::default(), V(0., 1., 0.));
+            if c.status.health < start {
+                break;
+            }
+        }
+        let t = &live.host.turrets[&id];
+        let barrel = s
+            .turret_images
+            .iter()
+            .find(|b| b.graph.name.eq_ignore_ascii_case(&t.barrel))
+            .unwrap();
+        assert_ne!(barrel.graph.fire_sound(), 0);
+        assert!(!t.pose.is_empty() && t.pose.len() <= 128);
+        assert!(
+            c.status.health < start && !c.callback_error,
+            "{model} {:?} {:?}",
+            t.target,
+            t.muzzle
+        );
+        c.hit_fixture(
+            0,
+            crate::combat::Hit {
+                slot: 0,
+                owner: None,
+                amount: 100.,
+                point: d.point,
+                momentum: V::default(),
+            },
+        );
+        assert!(!d.intact(&c));
+        live.tick(&c, &world, at, V::default(), false, 8).unwrap();
+        live.fire_turrets(&mut c, &world, 0.008).unwrap();
+        assert!(!live.host.turrets[&id].enabled);
+        live.timers(700).unwrap();
+        live.fixture_callbacks(&mut c).unwrap();
+        assert!(c.fixtures.is_empty());
+    }
 }

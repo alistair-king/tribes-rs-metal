@@ -949,10 +949,11 @@ impl Inventory {
 /// Ranges relative to the end of the hand weapons. The same pack geometry
 /// uses each skeleton's own Mount1 index.
 pub struct Packs {
-    pub(crate) clips: [super::sensor::Clip; 7],
+    pub(crate) clips: [super::sensor::Clip; 11],
     pub kits: Vec<[u32; 2]>,
     pub repair: [u32; 2],
-    pub sensors: [[u32; 2]; 7],
+    pub turret_packs: [[u32; 2]; 2],
+    pub sensors: [[u32; 2]; 11],
     pub vertex_count: usize,
 }
 
@@ -991,15 +992,8 @@ impl Inventory {
             .as_ref()
             .ok_or_else(|| invalid("missing beacon"))?
             .0;
-        let mut clips = [
-            super::sensor::Clip::default(),
-            super::sensor::Clip::default(),
-            super::sensor::Clip::default(),
-            super::sensor::Clip::default(),
-            super::sensor::Clip::default(),
-            super::sensor::Clip::default(),
-            super::sensor::Clip::default(),
-        ];
+        let mut clips: [super::sensor::Clip; 11] = Default::default();
+        let turrets = &settings.turret_files;
         let mut blink_layers = std::collections::BTreeMap::new();
         let mut append = |file: &str, thrown: bool| -> io::Result<[u32; 2]> {
             if file.is_empty() {
@@ -1009,7 +1003,9 @@ impl Inventory {
                 return Ok(*range);
             }
             let bytes = self.asset(&format!("shapes/{file}"))?;
-            let sensor = if file == beacon {
+            let sensor = if let Some(i) = turrets.iter().position(|f| f == file) {
+                Some(i + 7)
+            } else if file == beacon {
                 Some(6)
             } else if thrown {
                 Some(5)
@@ -1018,7 +1014,9 @@ impl Inventory {
                     .iter()
                     .position(|p| *p == file)
             };
-            let mut model = if sensor.is_some() {
+            let mut model = if sensor.is_some_and(|i| i >= 7) {
+                Model::decode_mesh(bytes, true, None, super::Variant::DeployedTurret)?
+            } else if sensor.is_some() {
                 Model::decode_mesh(bytes, true, None, super::Variant::Sensor)?
             } else {
                 Model::read(bytes)?
@@ -1030,7 +1028,11 @@ impl Inventory {
                     .sensor
                     .take()
                     .ok_or_else(|| invalid("missing sensor animation"))?;
-                clips[i].delay_ms = [motion.power_delay_ms, pulse.power_delay_ms, 0, 0, 0, 0, 0][i];
+                clips[i].delay_ms = match i {
+                    0 => motion.power_delay_ms,
+                    1 => pulse.power_delay_ms,
+                    _ => 0,
+                };
                 arsenal.loader.append(&mut model.loader);
                 for (layer, name) in model.names.iter().enumerate() {
                     // Static DTS material loading resolves light_red to its first frame.
@@ -1051,7 +1053,7 @@ impl Inventory {
                         )?;
                     }
                 }
-                if blink_material.is_none() && file != camera && !thrown {
+                if i < 7 && blink_material.is_none() && file != camera && !thrown {
                     return Err(invalid("missing sensor light track"));
                 }
                 None
@@ -1106,7 +1108,11 @@ impl Inventory {
                         x,
                         y,
                         z,
-                        rig.back_mount as f32,
+                        if sensor.is_some_and(|n| n >= 7) {
+                            v.node as f32
+                        } else {
+                            rig.back_mount as f32
+                        },
                         a,
                         b,
                         c,
@@ -1134,6 +1140,10 @@ impl Inventory {
                 .pack_file,
             false,
         )?;
+        let turret_packs = [
+            append(&settings.turret_packs[0], false)?,
+            append(&settings.turret_packs[1], false)?,
+        ];
         let sensors = [
             append(&motion.shape, false)?,
             append(&pulse.shape, false)?,
@@ -1142,6 +1152,10 @@ impl Inventory {
             append(mine, false)?,
             append(satchel, true)?,
             append(beacon, false)?,
+            append(&turrets[0], false)?,
+            append(&turrets[1], false)?,
+            append(&turrets[2], false)?,
+            append(&turrets[3], false)?,
         ];
         if clips.iter().any(|c| c.stride() == 0) {
             return Err(invalid("missing sensor clip"));
@@ -1191,6 +1205,7 @@ impl Inventory {
             clips,
             kits,
             repair,
+            turret_packs,
             sensors,
             vertex_count: count,
         })

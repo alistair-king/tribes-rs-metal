@@ -52,6 +52,7 @@ pub(crate) struct Scripts {
     #[cfg(test)]
     slope: Program,
     station: Deployment,
+    turrets: [Deployment; 2],
     feedback: messages::Feedback,
     pub font: font::Font,
     pub display: display::Display,
@@ -79,11 +80,16 @@ struct Deployment {
     item: String,
     class: String,
     recharge: f32,
+    placement: [f32; 3],
 }
 impl Deployment {
     fn read(defs: &Definitions, image: &str) -> Result<Self, String> {
         let data = super::Data(defs, image);
-        let model = data.symbol("deployed")?;
+        let model = if image.eq_ignore_ascii_case("TurretIndoorDeployableImage") {
+            "TurretDeployedFloorIndoor"
+        } else {
+            data.symbol("deployed")?
+        };
         let recharge = match defs.survey.optional_field(model, "rechargeRate")? {
             Some(super::Value::Number(rate)) if rate.is_finite() && *rate >= 0. => *rate as f32,
             None => 0.,
@@ -101,6 +107,11 @@ impl Deployment {
 
             item: data.symbol("item")?.into(),
             class: super::Data(defs, model).symbol("className")?.into(),
+            placement: [
+                data.positive("maxDeployDis")?,
+                data.positive("minDeployDis")?,
+                data.number("maxDepSlope", 0., 360.)? as f32,
+            ],
             recharge,
         })
     }
@@ -376,6 +387,10 @@ impl Scripts {
             ],
             #[cfg(test)]
             quota: Program::load(defs, "ShapeBaseImageData::testMaxDeployed")?,
+            turrets: [
+                Deployment::read(defs, "TurretOutdoorDeployableImage")?,
+                Deployment::read(defs, "TurretIndoorDeployableImage")?,
+            ],
             station: Deployment::read(defs, "InventoryDeployableImage")?,
             #[cfg(test)]
             slope: Program::load(defs, "ShapeBaseImageData::testSlopeTooGreat")?,
@@ -509,7 +524,7 @@ impl Native for Host {
     }
     fn create(&mut self, class: Val, fields: BTreeMap<&str, Val>) -> Result<Val, String> {
         if self.created
-            || class != Val::Text("StaticShape".into())
+            || !matches!(class,Val::Text(ref v) if v=="StaticShape" || v=="Turret")
             || fields.get("datablock") != Some(&Val::Object(DEPLOYED))
         {
             return Err("unsupported deployment".into());

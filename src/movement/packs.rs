@@ -212,7 +212,8 @@ impl Simulation {
         if down {
             self.cancel_deployment();
         }
-        let deployable = pack.is_some_and(|p| p.sensor().is_some() || p == Pack::Inventory);
+        let deployable = pack
+            .is_some_and(|p| p.sensor().is_some() || p.turret().is_some() || p == Pack::Inventory);
         let trigger = if deployable {
             self.preview.trigger
         } else if pack == Some(Pack::Repair) {
@@ -261,7 +262,9 @@ impl Simulation {
             let pending = self.pending_deploy.take();
             let mut preview = std::mem::take(&mut self.preview);
             if self.deploy_requested && pending.is_some() && pending == pack {
-                let result = if pack == Some(Pack::Inventory) {
+                let result = if pack.and_then(Pack::turret).is_some() {
+                    self.place_turret(yaw, pitch, &mut preview)
+                } else if pack == Some(Pack::Inventory) {
                     self.place_station(yaw, pitch, &mut preview)
                 } else {
                     self.place_sensor(yaw, pitch, &mut preview)
@@ -498,6 +501,86 @@ impl Simulation {
     pub fn field_active(&self) -> bool {
         self.stations.visit.field_index.is_some()
     }
+    pub(super) fn prepare_turret_rounds(
+        &self,
+        recording: &mut crate::network::recording::Recording,
+    ) {
+        use crate::settings::shield::{LANDSPIKE, SPIDER};
+        for shot in &mut recording.turret_shots {
+            let slot = if shot.model == 0 { LANDSPIKE } else { SPIDER };
+            let Some(spec) = self
+                .combat
+                .settings
+                .turret_images
+                .iter()
+                .find(|b| b.slot == slot)
+            else {
+                continue;
+            };
+            let bolt = spec.bolt;
+            shot.speed = bolt.dry;
+            shot.voice = spec.graph.fire_sound();
+            let path = shot.direction * (shot.speed * bolt.life);
+            let mut end = self
+                .world
+                .cast(shot.start, path)
+                .unwrap_or(shot.start + path);
+            if bolt.wet < 0. && path.2 < 0. {
+                if let Some(surface) = self.combat.water.crossing(shot.start, end - shot.start) {
+                    end = surface;
+                }
+            }
+            shot.life = (end - shot.start).length() / shot.speed;
+            if let Some(nodes) = self.ctf.as_ref().and_then(|live| {
+                live.recorded_turret_pose(shot.model, shot.rotation, shot.direction)
+            }) {
+                shot.pose = nodes;
+            }
+        }
+    }
+    pub fn recorded_turret_tracers(
+        &self,
+        r: &crate::network::recording::Recording,
+        tick: f32,
+        out: &mut [[f32; 8]],
+    ) {
+        out.fill([0.; 8]);
+        let seconds = crate::network::MOVE_MS as f32 / 1000.;
+        let end = r.turret_shots.partition_point(|s| s.tick <= tick as usize);
+        let life = self
+            .combat
+            .settings
+            .turret_images
+            .iter()
+            .map(|b| b.bolt.life)
+            .fold(0., f32::max);
+        let mut dst = out.iter_mut();
+        for shot in r.turret_shots[..end].iter().rev() {
+            let age = (tick - shot.tick as f32) * seconds;
+            if age > life {
+                break;
+            }
+            if age > shot.life {
+                continue;
+            }
+            let Some(slot) = dst.next() else {
+                break;
+            };
+            let mut segment = crate::combat::TracerSegment::default();
+            let (style, length) = if shot.model == 0 {
+                (8., self.combat.settings.aa_tracer.length)
+            } else {
+                (7., self.combat.settings.sentry_flare.width)
+            };
+            segment.advance(
+                shot.start,
+                shot.start + shot.direction * (shot.speed * age),
+                length,
+            );
+            *slot = segment.0;
+            slot[7] = style;
+        }
+    }
     pub fn recorded_deployment_audio(
         &self,
         recording: &crate::network::recording::Recording,
@@ -505,8 +588,8 @@ impl Simulation {
         tick: usize,
         eye: [f32; 3],
         yaw: f32,
-    ) -> ([crate::network::recording::Report; 2], Option<&[u8]>) {
-        let mut best = [crate::network::recording::Report::default(); 2];
+    ) -> ([crate::network::recording::Report; 5], Option<&[u8]>) {
+        let mut best = [crate::network::recording::Report::default(); 5];
         if after >= tick {
             return (best, None);
         }
@@ -540,8 +623,114 @@ impl Simulation {
                 }
             }
         }
+        if let Some(sound) = &settings.turret_deploy {
+            let (sin, cos) = yaw.sin_cos();
+            for (start, _, [x, y, z], _) in recording.deployed_turrets(tick) {
+                if start <= after {
+                    continue;
+                }
+                let delta = V(x - eye[0], y - eye[1], z - eye[2]);
+                let gain = sound.gain(delta.length());
+                if gain > best[2].gain {
+                    best[2] = crate::network::recording::Report {
+                        event: 1,
+                        gain,
+                        pan: crate::combat::stereo_pan(delta, V(cos, -sin, 0.)),
+                    };
+                }
+            }
+        }
+        let (sin, cos) = yaw.sin_cos();
+        let first = recording.turret_shots.partition_point(|s| s.tick <= after);
+        for shot in recording.turret_shots[first..]
+            .iter()
+            .take_while(|s| s.tick <= tick)
+        {
+            let Some(sound) = settings.sounds.get(shot.voice.wrapping_sub(1) as usize) else {
+                continue;
+            };
+            let report = &mut best[3 + usize::from(shot.model != 0)];
+            let delta = shot.start - V(eye[0], eye[1], eye[2]);
+            let gain = sound.gain(delta.length());
+            if gain > report.gain {
+                *report = crate::network::recording::Report {
+                    event: shot.voice,
+                    gain,
+                    pan: crate::combat::stereo_pan(delta, V(cos, -sin, 0.)),
+                };
+            }
+        }
         (best, error)
     }
+    pub fn deployable_turrets(
+        &self,
+        replay: Option<(&crate::network::recording::Recording, f32)>,
+        out: &mut [[[f32; 12]; 64]; 4],
+        poses: &mut [[[f32; 8]; 128]; 4],
+    ) -> [u32; 4] {
+        let mut next = [0; 4];
+        let mut counts = [0u32; 4];
+        let Some(clips) = &self.sensor_clips else {
+            return counts;
+        };
+        let mut push = |model: usize,
+                        [x, y, z]: [f32; 3],
+                        [i, j, k, w]: [f32; 4],
+                        age: u64,
+                        nodes: Option<&[[f32; 8]]>| {
+            if let Some(slot) = out[model].get_mut(counts[model] as usize) {
+                let clip = &clips[7 + model];
+                let [a, b, t, _] = clip.sample(age);
+                let mut pose = 0.;
+                if let Some(nodes) = nodes.filter(|n| !n.is_empty() && clip.opened(age)) {
+                    let start = next[model];
+                    let end = start + nodes.len();
+                    if let Some(dst) = poses[model].get_mut(start..end) {
+                        dst.copy_from_slice(nodes);
+                        pose = (start + 1) as f32;
+                        next[model] = end;
+                    }
+                }
+                *slot = [x, y, z, 1., i, j, k, w, a, b, t, pose];
+                counts[model] += 1;
+            }
+        };
+        if let Some((r, tick)) = replay {
+            let end = r.turret_shots.partition_point(|s| s.tick <= tick as usize);
+            for (start, model, p, q) in r.deployed_turrets(tick as usize) {
+                let pose = r.turret_shots[..end]
+                    .iter()
+                    .rev()
+                    .take_while(|s| s.tick >= start)
+                    .find(|s| s.model == model && s.base == p)
+                    .map(|s| s.pose.as_slice());
+                push(
+                    model,
+                    p,
+                    q,
+                    ((tick - start as f32) * crate::network::MOVE_MS as f32) as u64,
+                    pose,
+                );
+            }
+        } else {
+            for t in &self.combat.deployed_turrets {
+                let V(x, y, z) = t.point;
+                if !t.intact(&self.combat) {
+                    continue;
+                }
+                let q = t.rotation();
+                push(
+                    t.model,
+                    [x, y, z],
+                    q,
+                    self.combat.time_ms.wrapping_sub(t.start).into(),
+                    t.id.and_then(|id| self.ctf.as_ref()?.turret_pose(id)),
+                );
+            }
+        }
+        counts
+    }
+
     pub fn recorded_stations(
         &self,
         recording: &crate::network::recording::Recording,
@@ -635,6 +824,56 @@ impl Simulation {
         Ok(())
     }
 
+    fn place_turret(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        preview: &mut crate::settings::equipment::Preview,
+    ) -> Result<(), DeployError> {
+        let c = &mut self.combat;
+        if c.status.health <= 0.
+            || self.stations.occupied()
+            || c.worn_pack.and_then(Pack::turret).is_none()
+        {
+            return Err(DeployError::Unavailable);
+        }
+        let d = c
+            .settings
+            .equipment
+            .as_ref()
+            .ok_or(DeployError::Unavailable)?
+            .check(
+                None,
+                crate::settings::equipment::Scene {
+                    deploy: true,
+                    combat: c,
+                    world: &self.world,
+                    pos: self.pos,
+                    stations: &self.stations.placed,
+                    yaw,
+                    pitch,
+                },
+                preview,
+                false,
+            )
+            .map_err(script_error)?
+            .ok_or(DeployError::Unavailable)??;
+        let mut turret = crate::combat::turrets::Deployed {
+            id: None,
+            model: d.turret.ok_or(DeployError::Unavailable)?,
+            point: d.point,
+            normal: d.axis,
+            team: d.team,
+            start: c.time_ms,
+        };
+        if let Some(live) = &mut self.ctf {
+            live.add_turret(c, &mut turret).map_err(script_error)?;
+        }
+        c.deployed_turrets.push(turret);
+        c.worn_pack = None;
+        c.refresh_pack_icon();
+        Ok(())
+    }
     pub fn deploy_sensor(&mut self, yaw: f32, pitch: f32) -> Result<(), DeployError> {
         self.place_sensor(yaw, pitch, &mut Default::default())
     }
@@ -1227,6 +1466,78 @@ mod tests {
 
     #[test]
     #[ignore = "requires the local base game installer"]
+    fn deployable_turret_scripts() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let ctf = inv.terrain("beggarsrun").unwrap().ctf;
+        for (pack, terrain, model, pitch) in [
+            (Pack::Landspike, true, 0, -0.65),
+            (Pack::SpiderClamp, false, 1, -0.65),
+            (Pack::SpiderClamp, false, 2, 0.),
+            (Pack::SpiderClamp, false, 3, 0.8),
+        ] {
+            let mut world = World::empty();
+            let (a, b, c) = (V(-120., -120., 0.), V(120., -120., 0.), V(0., 120., 0.));
+            match model {
+                0 => world.insert_terrain(a, b, c),
+                1 => world.insert(a, b, c),
+                2 => world.insert(V(-110., 3., -110.), V(110., 3., -110.), V(0., 3., 110.)),
+                _ => world.insert(a + UP * 4., c + UP * 4., b + UP * 4.),
+            }
+            let mut sim = Simulation::from_world(world, settings.clone());
+            sim.ctf = ctf.clone();
+            sim.combat.worn_pack = Some(if terrain {
+                Pack::SpiderClamp
+            } else {
+                Pack::Landspike
+            });
+            assert_eq!(
+                sim.place_turret(0., pitch, &mut Default::default()),
+                Err(DeployError::Obstructed)
+            );
+            assert!(sim.combat.deployed_turrets.is_empty());
+            let shop = settings.purchases.as_ref().unwrap();
+            let name = if terrain {
+                "Landspike Turret"
+            } else {
+                "Spider Clamp Turret"
+            };
+            let client = shop
+                .validate_line(
+                    0,
+                    &format!("Armor\tAssault\tWeapon\tSpinfusor\tPack\t{name}\t"),
+                    None,
+                    1,
+                )
+                .unwrap();
+            let receipt = shop.run(&client, false, 1, 1., false, None).unwrap();
+            assert_eq!(receipt.pack, Some(pack));
+            sim.combat.worn_pack = receipt.pack;
+            sim.pack_key(true, 0., pitch).unwrap();
+            sim.pack_key(false, 0., pitch).unwrap();
+            assert_eq!(sim.combat.deployed_turrets[0].model, model);
+            assert_eq!(sim.worn_pack(), None);
+            sim.combat.worn_pack = Some(pack);
+            assert_eq!(
+                sim.place_turret(0., pitch, &mut Default::default()),
+                Err(DeployError::Obstructed)
+            );
+            assert_eq!(sim.worn_pack(), Some(pack));
+            // The second footprint is clear but still inside the team's
+            // scripted spacing radius. Further along the same wall is valid.
+            sim.pos.0 += 8.;
+            assert_eq!(
+                sim.place_turret(0., pitch, &mut Default::default()),
+                Err(DeployError::Obstructed)
+            );
+            sim.pos.0 = 39.;
+            sim.place_turret(0., pitch, &mut Default::default())
+                .unwrap();
+            assert_eq!(sim.combat.deployed_turrets.len(), 2);
+        }
+    }
+    #[test]
+    #[ignore = "requires local installer"]
     fn field_station_deployment_and_armour_preserving_service() {
         let (_, settings) =
             crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
@@ -1355,7 +1666,10 @@ mod tests {
             assert_eq!(s.hull.delete_ms, delay);
             assert_eq!(
                 s.hull.rules.scales(),
-                [1.15, 1., 1.2, 2., 1.25, 1., 1., 0., 1., 2., 1., 2., 4., 2., 1., 1., 2., 2., 0.]
+                [
+                    1.15, 1., 1.2, 2., 1.25, 1., 1., 0., 1., 2., 1., 2., 4., 2., 1., 1., 2., 2.,
+                    0., 1., 1.
+                ]
             );
             let aim = s.point + UP * (s.hull.center.2 - super::super::EYE);
             let aim = aim * (1. / aim.length());

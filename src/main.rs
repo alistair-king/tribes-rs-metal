@@ -194,6 +194,9 @@ struct PlayerFrame {
     beacon_count: u32,
     beacons: [[f32; 12]; 64],
     beacon_hud: [u32; 64],
+    sentry_count: [u32; 4],
+    sentry_pose: [[[f32; 8]; 128]; 4],
+    sentries: [[[f32; 12]; 64]; 4],
     sensor_count: [u32; 3],
     ping: u32,
     charges: u32,
@@ -531,7 +534,7 @@ fn render_player(
         out.dropped_count += 1;
     }
     // Zero denotes no pack, followed by pack IDs and then weapon model slots.
-    let first_weapon = tribes::settings::Pack::Satchel as u32 + 2;
+    let first_weapon = tribes::settings::Pack::SpiderClamp as u32 + 2;
     for (weapon, drop, yaw) in sim.dropped_weapons() {
         let i = out.dropped_count as usize;
         out.drop_kind[i] = first_weapon + weapon.model_slot() as u32;
@@ -598,6 +601,7 @@ fn render_player(
     out.damage_flash = sim.damage_flash();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
+    out.sentry_count = sim.deployable_turrets(None, &mut out.sentries, &mut out.sentry_pose);
     out.beacon_count = sim.beacon_instances(None, &mut out.beacons, &mut out.beacon_hud);
     out.objectives = sim.objectives();
     out.continue_button = sim.continue_button().unwrap_or_default();
@@ -879,7 +883,8 @@ struct Buildings {
     weapon_pixels: *const u8,
     weapon_layers: usize,
     repair_pack: [u32; 2],
-    sensor_model: [[u32; 2]; 7],
+    turret_packs: [[u32; 2]; 2],
+    sensor_model: [[u32; 2]; 11],
     loader: *const f32,
     loader_count: usize,
     missile_vertices: *const f32,
@@ -1113,7 +1118,7 @@ struct ReplayMix {
     calls: [ReplayCall; 8],
     shots: [tribes::network::recording::Report; 12],
     step: tribes::network::recording::Report,
-    deploy: [tribes::network::recording::Report; 2],
+    deploy: [tribes::network::recording::Report; 5],
 }
 
 unsafe extern "C" fn replay_audio(
@@ -1193,6 +1198,12 @@ unsafe extern "C" fn replay_actors(
             &mut player.beacons,
             &mut player.beacon_hud,
         );
+        sim.recorded_turret_tracers(rec, tick, &mut player.tracers[33..]);
+        player.sentry_count = sim.deployable_turrets(
+            Some((rec, tick)),
+            &mut player.sentries,
+            &mut player.sentry_pose,
+        );
         player.sensor_count[2] = sim.recorded_stations(rec, tick, &mut player.sensors[2]);
         if player.chat_action != 0 {
             let _ = sim.chat_action((player.chat_action - 1) as usize);
@@ -1253,7 +1264,7 @@ fn main() -> io::Result<()> {
                 eprintln!("Warning: recording ends early. Recovered {:.3}s from complete blocks. Original file unchanged.",rec.duration_ms() as f64/1000.);
             }
             println!("Camera replay · protocol {} · {:.3}s · {} moves · {} packets · {} position keys · {} corrections",rec.protocol as u16,rec.duration_ms() as f64/1000.,rec.frames().len()-1,rec.packets,rec.positions,rec.corrections);
-            println!("{} remote movement segments · {} local trigger presses",rec.player_segments(),rec.fire_presses());
+            println!("{} remote movement segments · {} local trigger presses · {} deployed turret rounds",rec.player_segments(),rec.fire_presses(),rec.turret_shot_count());
             let names=Weapon::ALL.into_iter().filter(|w|rec.weapon_changes().iter().any(|(_,v)|v==w)).map(|w|match w{
                 Weapon::Disc=>"Spinfusor",Weapon::Chain=>"Chaingun",Weapon::Grenade=>"Grenade Launcher",
                 Weapon::Blaster=>"Blaster", Weapon::Rifle=>"Sniper Rifle",Weapon::Lance=>"Shocklance",
@@ -1612,6 +1623,7 @@ fn main() -> io::Result<()> {
             weapon_pixels: weapon.tiles.as_ptr(),
             weapon_layers: weapon.tiles.len() / (256 * 256 * 4),
             repair_pack: packs.repair,
+            turret_packs: packs.turret_packs,
             sensor_model: packs.sensors,
             loader: arsenal.loader.as_ptr().cast(),
             loader_count: arsenal.loader.len(),

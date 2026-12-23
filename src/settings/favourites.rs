@@ -155,6 +155,8 @@ pub(super) fn read(
         let item = packs.next().map(|p| lookup(p[1])).transpose()?;
         let pack = match item {
             Some("satchelcharge") => Some(super::Pack::Satchel),
+            Some("turretoutdoordeployable") => Some(super::Pack::Landspike),
+            Some("turretindoordeployable") => Some(super::Pack::SpiderClamp),
             Some("inventorydeployable") => Some(super::Pack::Inventory),
             Some("ammopack") => Some(super::Pack::Ammo),
             Some("energypack") => Some(super::Pack::Energy),

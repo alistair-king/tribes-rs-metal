@@ -30,6 +30,7 @@ pub(crate) enum Action {
     MatchClock,
     CtfScores,
     CtfCamp(u32),
+    CtfDeleteTurret(u32),
     CtfBoundary(u32),
     CtfTouch(u32),
     CtfFade(u32),

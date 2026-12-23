@@ -704,7 +704,7 @@ fn empty_squares(runs: &str) -> io::Result<Vec<u8>> {
 }
 
 // HUD images and death cry, followed at load time by scripted sounds.
-pub const PLAYER_IMAGES: usize = 54;
+pub const PLAYER_IMAGES: usize = 56;
 const PLAYER_PATHS: [&str; PLAYER_IMAGES + 1] = [
     "textures/gui/ret_disc.png",
     "textures/gui/hud_armbar.png",
@@ -760,6 +760,8 @@ const PLAYER_PATHS: [&str; PLAYER_IMAGES + 1] = [
     "textures/commander/miniicons/com_flag_grey.png",
     "textures/gui/beacon_base.png",
     "textures/gui/crosshairs.png",
+    "textures/gui/hud_new_packturretout.png",
+    "textures/gui/hud_new_packturretin.png",
     "audio/voice/male1/avo.deathcry_01.wav",
 ];
 pub fn player_assets<'a>(
@@ -822,6 +824,7 @@ pub fn player_assets<'a>(
                 .filter_map(|s| s.field.as_ref())
                 .flat_map(|f| [f.deploy_sound.path.as_str(), f.sound.path.as_str()]),
         )
+        .chain(settings.turret_deploy.iter().map(|s| s.path.as_str()))
         .chain(settings.seeker.iter().map(|r| r.flare.toss.path.as_str()))
         .chain(settings.client_tones().iter().map(|s| s.path.as_str()))
         .chain(settings.sounds.iter().map(|s| s.path.as_str()))

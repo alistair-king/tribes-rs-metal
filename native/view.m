@@ -25,7 +25,7 @@ typedef struct {
     simd_float4 options;
 } Frame;
 
-enum { NoPack, AmmoPack, EnergyPack, RepairPack, ShieldPack, CloakingPack, JammerPack, MotionPack, PulsePack, InventoryPack, SatchelPack, PackKinds, DropKinds=PackKinds+12 };
+enum { NoPack, AmmoPack, EnergyPack, RepairPack, ShieldPack, CloakingPack, JammerPack, MotionPack, PulsePack, InventoryPack, SatchelPack, LandspikePack, SpiderClampPack, PackKinds, DropKinds=PackKinds+12 };
 #import "player.h"
 #import "loadout.h"
 #import "voice.h"
@@ -81,7 +81,7 @@ typedef struct {
     unsigned sound, unarmed;
 } ReplayStation;
 typedef struct { unsigned event; float gain, pan; } ReplayReport;
-typedef struct { size_t previous; ReplayCall calls[8]; ReplayReport shots[12], step, deploy[2]; } ReplayMix;
+typedef struct { size_t previous; ReplayCall calls[8]; ReplayReport shots[12], step, deploy[5]; } ReplayMix;
 typedef unsigned (*ReplayAudio)(void *,const void *,double,float,float,PlayerFrame *,ReplayMix *);
 typedef struct {
     unsigned relation;
@@ -134,7 +134,7 @@ typedef struct {
     float repairParams[8];
     const unsigned char *weaponPixels;
     size_t weaponLayers;
-    uint32_t repairPack[2], sensorModel[7][2];
+    uint32_t repairPack[2], turretPacks[2][2], sensorModel[11][2];
     const float *loader;
     size_t loaderCount;
     const float *missileVertices;
@@ -196,7 +196,7 @@ typedef struct {
     id<MTLBuffer> armourVertices[3], armourPoses[3];
     id<MTLTexture> armourTextures[3];
     NSUInteger armourCounts[3], bodyCounts[3];
-    uint32_t repairPack[2], sensorModel[7][2];
+    uint32_t repairPack[2], turretPacks[2][2], sensorModel[11][2];
     simd_float4 armourClips[3], runClips[3];
     simd_float2 markerHeads[3];
     BOOL showHitboxes;
@@ -486,6 +486,9 @@ typedef struct {
         if (kind) packModel[kind]=menu.items[i].pack;
     }
     packModel[RepairPack]=repairPack;
+    memcpy(turretPacks,mesh->turretPacks,sizeof(turretPacks));
+    packModel[LandspikePack]=turretPacks[0];
+    packModel[SpiderClampPack]=turretPacks[1];
     for (unsigned kind=1;kind<DropKinds;kind++) {
         NSUInteger dropStart, dropCount;
         if (kind<PackKinds) {
@@ -1533,18 +1536,20 @@ typedef struct {
             [enc setDepthStencilState:depth];
         }
     }
-    if ((playing || replayCount) && (player.droppedCount || player.beaconCount || player.satchel[3] || player.mineCount || player.cameraCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
+    if ((playing || replayCount) && (player.sentryCount[0] || player.sentryCount[1] || player.sentryCount[2] || player.sentryCount[3] || player.droppedCount || player.beaconCount || player.satchel[3] || player.mineCount || player.cameraCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
         [enc setRenderPipelineState:dropPipeline];
         [enc setFragmentTexture:markerTexture atIndex:2];
         [enc setVertexBuffer:loader offset:0 atIndex:4];
         [enc setVertexBuffer:armourVertices[0] offset:0 atIndex:0];
         [enc setFragmentTexture:armourTextures[0] atIndex:0];
         [enc setFragmentTexture:weaponTiles atIndex:1];
-        for (unsigned k=0; k<7; ++k) {
-            unsigned count=k==6 ? player.beaconCount : k==5 ? (unsigned)player.satchel[3] : k==4 ? player.mineCount : k==3 ? player.cameraCount : player.sensorCount[k];
+        [enc setVertexBuffer:loader offset:0 atIndex:5];
+        for (unsigned k=0; k<11; ++k) {
+            unsigned count=k>=7 ? player.sentryCount[k-7] : k==6 ? player.beaconCount : k==5 ? (unsigned)player.satchel[3] : k==4 ? player.mineCount : k==3 ? player.cameraCount : player.sensorCount[k];
             if (!count) continue;
-            simd_float4 pivot={0,0,0,(k==2 || k==5) ? 2.f : 1.f};
-            [enc setVertexBytes:(k==6 ? player.beacons : k==5 ? &player.satchel : k==4 ? player.mines : k==3 ? player.cameras : player.sensors[k]) length:count*sizeof(player.sensors[k][0]) atIndex:2];
+            if(k>=7) [enc setVertexBytes:player.sentryPose[k-7] length:sizeof(player.sentryPose[0]) atIndex:5];
+            simd_float4 pivot={0,0,0,k>=7 ? 3.f : (k==2 || k==5) ? 2.f : 1.f};
+            [enc setVertexBytes:(k>=7 ? player.sentries[k-7] : k==6 ? player.beacons : k==5 ? &player.satchel : k==4 ? player.mines : k==3 ? player.cameras : player.sensors[k]) length:count*sizeof(player.sensors[0][0]) atIndex:2];
             [enc setVertexBytes:&pivot length:sizeof(pivot) atIndex:3];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:armourCounts[0]+weaponStarts[12]+sensorModel[k][0]
                 vertexCount:sensorModel[k][1] instanceCount:count];
@@ -2015,9 +2020,11 @@ typedef struct {
         // Spectators still hear the world, but have no body sounds.
         [overlay environment:&player active:YES];
         [overlay movementAudio:&player skiing:ski time:replayTime];
-        for (unsigned k=0;k<2;k++) {
+        for (unsigned k=0;k<5;k++) {
             ReplayReport cue=mix.deploy[k];
-            if (cue.event) [overlay fieldSound:k ? FieldActivate : FieldDeploy gain:cue.gain pan:cue.pan];
+            if (!cue.event) continue;
+            if (k<3) [overlay fieldSound:FieldDeploy+k gain:cue.gain pan:cue.pan];
+            else [overlay turretShot:cue.event gain:cue.gain pan:cue.pan];
         }
         [overlay messageAudio:&player];
         if (newTick && mix.step.event) [overlay remoteStep:mix.step.event gain:mix.step.gain pan:mix.step.pan];

@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Landspike and Spider Clamp packs now work in human CTF through the stock inventory, placement and firing scripts. Replay displays deployed turrets and reconstructs 4,633 matching shots across seven recordings. Next decode explicit ghost removals and barrel updates between shots, then check moving-target impacts. Fixed mission turrets retain their existing behaviour.
+
 Replay now carries the controlled player's last confirmed armour into the matching body when the death camera takes over. Verified heavy armour across the 25 Beggars Run transitions with known class, including a close camera and delayed death update. Unknown class, initial scope and full ghost lifetimes remain open.
 
 Replay weapon images now use the observed datablock order independently of packet framing. Beggars Run recovered 107 local mortar selections and 153 reconstructed mortar shots. The other six recordings retained their mortar selection counts. Combined slot-zero and pack updates now decode for local and remote players. Deduplication respects camera resets and control changes, and remote gear inheritance checks location and target identity. All seven recordings retain their mortar selection counts. Next resolve unknown pack images such as 747 and track complete ghost lifetimes from the recording.

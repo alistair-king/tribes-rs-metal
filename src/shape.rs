@@ -530,6 +530,7 @@ enum Variant<'a> {
     NexusHidden,
     InventoryStation,
     Sensor,
+    DeployedTurret,
 }
 
 struct Model {
@@ -750,7 +751,16 @@ impl Model {
         } else {
             None
         };
-        let (sensor, recoil) = if variant == Variant::Sensor {
+        let (sensor, recoil) = if variant == Variant::DeployedTurret {
+            let (clip, keys) = sensor::turret(
+                strings,
+                &nodes,
+                Stream(Stream(h.0).take(8 * rotations)?),
+                Stream(translation_keys),
+                Stream(src.0),
+            )?;
+            (Some(clip), keys)
+        } else if variant == Variant::Sensor {
             let (clip, keys) = sensor::read(
                 strings,
                 &nodes,

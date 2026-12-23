@@ -65,9 +65,10 @@ pub(crate) struct Rig {
     groups: Vec<(usize, Node)>,
     vertices: Vec<usize>,
     socket: usize,
+    deployed: bool,
 }
 impl Inventory {
-    pub(crate) fn turret_rig(&self, shape: &Shape, base: bool) -> io::Result<Rig> {
+    pub(crate) fn turret_rig(&self, shape: &Shape, base: bool, deployed: bool) -> io::Result<Rig> {
         use super::super::{Model, Variant};
         if shape.scale != [1.; 3] {
             return Err(invalid("scaled turret"));
@@ -87,6 +88,17 @@ impl Inventory {
             vec![],
             vec![],
         ];
+        if deployed {
+            let deploy = load(b"Deploy")?
+                .deployment
+                .ok_or_else(|| invalid("missing deployment"))?;
+            let mut opened = Channel::read(&deploy, &rest, false);
+            for c in &mut opened {
+                c.keys = vec![*c.keys.last().unwrap()];
+            }
+            opened.append(&mut channels[0]);
+            channels[0] = opened;
+        }
         if base {
             for (slot, seq) in [(1, &b"Turn"[..]), (2, &b"Elevate"[..])] {
                 let clip = load(seq)?
@@ -126,6 +138,7 @@ impl Inventory {
             groups,
             vertices,
             socket,
+            deployed,
         })
     }
 }
@@ -181,8 +194,16 @@ impl Rig {
         let back = inverse(self.root);
         let delta =
             |id, bind| compose(compose(root, compose(world(&nodes, id)?, bind)?)?, back).map(key);
-        for &(id, bind) in &self.groups {
-            out.push(delta(id, bind)?)
+        if self.deployed {
+            // Instanced deployable vertices are node-local. Fixed mission
+            // vertices instead need a delta relative to the world bind pose.
+            for i in 0..nodes.len() {
+                out.push(key(world(&nodes, i)?));
+            }
+        } else {
+            for &(id, bind) in &self.groups {
+                out.push(delta(id, bind)?)
+            }
         }
         delta(self.socket, inverse(world(&self.rest, self.socket)?))
     }

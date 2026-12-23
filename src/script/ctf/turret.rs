@@ -5,6 +5,8 @@ use crate::{script::Value, Shape};
 #[derive(Clone)]
 pub(super) struct Mount {
     gun: Option<Gun>,
+    pub(super) deployed: bool,
+    aim_basis: Option<[V; 3]>,
     pub(super) capacity: f32,
     recharge: f32,
     pub block: String,
@@ -16,7 +18,7 @@ pub(super) struct Mount {
     poll: u32,
     extension: u32,
     idle: u32,
-    pose: Vec<[f32; 8]>,
+    pub(super) pose: Vec<[f32; 8]>,
     forward: V,
     yaw: f32,
     theta: f32,
@@ -36,12 +38,20 @@ pub(super) struct Mount {
     sensor: Option<crate::settings::pack::Sensor>,
 }
 impl Mount {
-    fn track(&mut self, delta: V, ms: u32) {
+    fn aim_angles(&self, delta: V) -> (f32, f32) {
         let V(x, y, z) = delta;
         let [i, j, k, w] = self.base.rotation;
         let [x, y, z] = crate::shape::rotate([-i, -j, -k, w], [x, y, z]);
+        let local = V(x, y, z);
+        let V(x, y, z) = self.aim_basis.map_or(local, |[a, b, c]| {
+            V(local.dot(a), local.dot(b), local.dot(c))
+        });
         let yaw = x.atan2(y).to_degrees();
         let theta = x.hypot(y).atan2(z).to_degrees().clamp(self.min, self.max);
+        (yaw, theta)
+    }
+    fn track(&mut self, delta: V, ms: u32) {
+        let (yaw, theta) = self.aim_angles(delta);
         let secs = ms as f32 / 1000.;
         let step = self.turn * secs;
         self.yaw += ((yaw - self.yaw + 180.).rem_euclid(360.) - 180.).clamp(-step, step);
@@ -50,8 +60,24 @@ impl Mount {
     }
     pub fn read(block: &str, body: &[&str]) -> Result<Self, String> {
         let vector = |key| crate::interior::vector(field(body, key)?).map_err(|e| e.to_string());
-        Ok(Self {
+        let base = Shape {
+            file: String::new(),
+            position: vector("position")?,
+            scale: vector("scale")?,
+            rotation: crate::shape::mission_rotation(field(body, "rotation")?)
+                .map_err(|e| e.to_string())?,
+        };
+        Ok(Self::new(
+            block,
+            base,
+            field(body, "initialBarrel").unwrap_or(""),
+        ))
+    }
+    fn new(block: &str, base: Shape, barrel: &str) -> Self {
+        Self {
             gun: None,
+            deployed: false,
+            aim_basis: None,
             capacity: 0.,
             recharge: 0.,
             activate_ms: 0,
@@ -79,15 +105,9 @@ impl Mount {
             target: None,
             sensor: None,
             block: block.to_string(),
-            barrel: field(body, "initialBarrel").unwrap_or("").into(),
-            base: Shape {
-                file: String::new(),
-                position: vector("position")?,
-                scale: vector("scale")?,
-                rotation: crate::shape::mission_rotation(field(body, "rotation")?)
-                    .map_err(|e| e.to_string())?,
-            },
-        })
+            barrel: barrel.into(),
+            base,
+        }
     }
 }
 fn text(defs: &Definitions, block: &str, key: &str) -> Result<String, String> {
@@ -252,6 +272,11 @@ impl Model {
             file: String::new(),
         };
         let tip = delta.mounted(&self.tip).map_err(|e| e.to_string())?;
+        let tip = if t.deployed {
+            t.base.mounted(&tip).map_err(|e| e.to_string())?
+        } else {
+            tip
+        };
         let [x, y, z] = tip.position;
         t.muzzle = V(x, y, z);
         let [x, y, z] = crate::shape::rotate(tip.rotation, [0., 1., 0.]);
@@ -291,7 +316,7 @@ pub(super) fn models(
         let mut parts = vec![];
         for (i, shape) in std::iter::once(base).chain(gun).enumerate() {
             let rig = inv
-                .turret_rig(&shape, i == 0)
+                .turret_rig(&shape, i == 0, mount.deployed)
                 .map_err(|e| format!("{}: {e}", shape.file))?;
             parts.push((shape, Arc::new(rig)));
         }
@@ -304,6 +329,9 @@ pub(super) fn models(
             tip,
             start: None,
         };
+        if mount.deployed {
+            model.calibrate(mount)?;
+        }
         model.update(mount)?;
         out.push(model);
     }
@@ -659,7 +687,7 @@ pub(super) fn fire_turrets(
 
 pub(super) fn power(h: &mut Host, stations: &crate::station::Stations) {
     for t in h.turrets.values_mut() {
-        t.powered = stations.turret_power(t.base.position).unwrap_or(false);
+        t.powered = t.deployed || stations.turret_power(t.base.position).unwrap_or(false);
         if !t.powered {
             t.target = None;
         }
@@ -813,5 +841,93 @@ pub(super) fn check(map: &str, h: &Host, f: &Fields) {
     for &id in h.turrets.keys() {
         assert_eq!(f.get(id, "target"), Some(&Num(id as f32)), "{map}");
         assert!(matches!(f.get(id, "team"), Some(Num(1. | 2.))));
+    }
+}
+
+/// Load unplaced turrets once in model space. Their data/image fields are
+/// shared, but each deployment gets a fresh object, gun and animation state.
+pub(super) fn templates(
+    h: &mut Host,
+    f: &mut Fields,
+    defs: &Definitions,
+    inv: &crate::Inventory,
+) -> Result<Vec<(Mount, Model)>, String> {
+    let mission = std::mem::take(&mut h.turrets);
+    for block in crate::combat::turrets::DEPLOYED {
+        let id = h.alloc();
+        let mut t = Mount::new(
+            block,
+            Shape {
+                file: String::new(),
+                position: [0.; 3],
+                scale: [1.; 3],
+                rotation: [0., 0., 0., 1.],
+            },
+            "",
+        );
+        t.deployed = true;
+        f.put(id, "needsNoPower", Num(1.));
+        f.put(id, "team", Num(0.));
+        f.put(id, "nameTag", Text(String::new()));
+        h.turrets.insert(id, t);
+    }
+    init(defs, h, f)?;
+    let list = models(h, defs, inv)?
+        .into_iter()
+        .map(|m| (h.turrets[&m.id].clone(), m))
+        .collect();
+    h.turrets = mission;
+    Ok(list)
+}
+impl Model {
+    fn calibrate(&self, t: &mut Mount) -> Result<(), String> {
+        // The wall and ceiling DTS aim tracks have different local axes.
+        // Sample the actual muzzle at the three cardinal poses in model space.
+        let mut probe = t.clone();
+        probe.extension = probe.activate_ms;
+        let mut direction = |yaw, theta| {
+            probe.yaw = yaw;
+            probe.theta = theta;
+            self.update(&mut probe)?;
+            Ok::<_, String>(probe.forward)
+        };
+        t.aim_basis = Some([
+            direction(90., 90.)?,
+            direction(0., 90.)?,
+            direction(0., 0.)?,
+        ]);
+        Ok(())
+    }
+    pub(super) fn recorded_pose(
+        &self,
+        mut t: Mount,
+        q: [f32; 4],
+        direction: V,
+    ) -> Result<Vec<[f32; 8]>, String> {
+        t.base.rotation = q;
+        t.extension = t.activate_ms;
+        (t.yaw, t.theta) = t.aim_angles(direction);
+        self.update(&mut t)?;
+        Ok(t.pose)
+    }
+    pub(super) fn place(
+        &mut self,
+        id: u32,
+        t: &mut Mount,
+        d: &crate::combat::turrets::Deployed,
+    ) -> Result<(), String> {
+        self.id = id;
+        t.powered = true;
+        t.team = d.team.into();
+        let V(x, y, z) = d.point;
+        t.base.position = [x, y, z];
+        t.base.rotation = d.rotation();
+        let V(a, b, c) = self.pivot;
+        let [i, j, k] = crate::shape::rotate(t.base.rotation, [a, b, c]);
+        self.pivot = d.point + V(i, j, k);
+        self.update(t)
+    }
+    pub(super) fn id(&self) -> u32 {
+        self.id
     }
 }

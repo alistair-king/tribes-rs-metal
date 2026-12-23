@@ -186,6 +186,8 @@ fn damage_profile(
         turret_plasma: optional_scale(kinds[shield::TURRET_PLASMA])?,
         turret_missile: optional_scale(kinds[shield::TURRET_MISSILE])?,
         turret_elf: optional_scale(kinds[shield::TURRET_ELF])?,
+        landspike: optional_scale(kinds[shield::LANDSPIKE])?,
+        spider: optional_scale(kinds[shield::SPIDER])?,
         explosion: data.number(&format!("damageScale[{explosion_id}]"), 0., 100.)? as f32,
         scale,
     })
@@ -1124,6 +1126,9 @@ pub struct Settings {
     pub tracer: Tracer,
     pub shrike_tracer: Tracer,
     pub sentry_flare: Tracer,
+    pub(crate) turret_deploy: Option<StateSound>,
+    pub(crate) turret_files: [String; 4],
+    pub(crate) turret_packs: [String; 2],
     pub(crate) fixture_hulls: BTreeMap<String, turret::Base>,
     pub turret_wave: Wave,
     pub(crate) turret_images: Vec<std::sync::Arc<turret::Barrel>>,
@@ -2308,6 +2313,8 @@ impl Settings {
             turret_plasma_id,
             turret_missile_id,
             turret_elf_id,
+            Data(defs, "FusionBolt").number("directDamageType", 0., 65535.)?,
+            Data(defs, "IndoorTurretBolt").number("directDamageType", 0., 65535.)?,
         ];
         let kinds = [
             types[0],
@@ -2329,6 +2336,8 @@ impl Settings {
             turret_plasma_id,
             turret_missile_id,
             turret_elf_id,
+            Data(defs, "FusionBolt").number("directDamageType", 0., 65535.)?,
+            Data(defs, "IndoorTurretBolt").number("directDamageType", 0., 65535.)?,
             *ground_id,
             *crash_id,
             *lava_id,
@@ -2561,6 +2570,22 @@ impl Settings {
                 Tracer::read(&aa)?
             },
             turret_wave: Wave::read(&turret_wave, false)?,
+            turret_packs: [
+                favourites::pack_shape(defs, "TurretOutdoorDeployable")?,
+                favourites::pack_shape(defs, "TurretIndoorDeployable")?,
+            ],
+            turret_deploy: Some(StateSound::read(
+                defs,
+                Data(defs, "TurretOutdoorDeployableImage").symbol("deploySound")?,
+                0,
+                Weapon::Disc,
+            )?),
+            turret_files: crate::combat::turrets::DEPLOYED
+                .into_iter()
+                .map(|name| Data(defs, name).text("shapeFile").map(str::to_lowercase))
+                .collect::<Result<Vec<_>, _>>()?
+                .try_into()
+                .unwrap(),
             fixture_hulls: [
                 "TurretBaseLarge",
                 "SentryTurret",
@@ -2569,6 +2594,7 @@ impl Settings {
                 "StationInventory",
             ]
             .into_iter()
+            .chain(crate::combat::turrets::DEPLOYED)
             .map(|name| {
                 let data = Data(defs, name);
                 Ok((
@@ -2583,6 +2609,8 @@ impl Settings {
                 (turret::PLASMA, shield::TURRET_PLASMA),
                 (turret::MISSILE, shield::TURRET_MISSILE),
                 (turret::ELF, shield::TURRET_ELF),
+                ("DeployableOutdoorBarrel", shield::LANDSPIKE),
+                ("DeployableIndoorBarrel", shield::SPIDER),
             ]
             .into_iter()
             .map(|(name, slot)| {
@@ -2757,6 +2785,9 @@ pub(crate) fn baseline() -> Settings {
     Settings {
         trail: None,
         tracer: Default::default(),
+        turret_deploy: None,
+        turret_files: Default::default(),
+        turret_packs: Default::default(),
         fixture_hulls: Default::default(),
         turret_wave: Wave::default(),
         turret_images: Vec::new(),

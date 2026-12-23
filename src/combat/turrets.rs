@@ -232,3 +232,35 @@ fn fixed_turret() {
         }
     }
 }
+
+pub(crate) const DEPLOYED: [&str; 4] = [
+    "TurretDeployedOutdoor",
+    "TurretDeployedFloorIndoor",
+    "TurretDeployedWallIndoor",
+    "TurretDeployedCeilingIndoor",
+];
+#[derive(Clone)]
+pub(crate) struct Deployed {
+    pub id: Option<u32>,
+    pub model: usize,
+    pub point: V,
+    pub normal: V,
+    pub team: u8,
+    pub start: u32,
+}
+
+impl Deployed {
+    pub fn rotation(&self) -> [f32; 4] {
+        let V(a, b, c) = self.normal;
+        let d = (2. + 2. * c).max(0.).sqrt();
+        if d < 0.0001 {
+            [0., 1., 0., 0.]
+        } else {
+            [b / d, -a / d, 0., d * 0.5]
+        }
+    }
+    pub fn intact(&self, c: &Combat) -> bool {
+        self.id
+            .is_none_or(|id| c.fixtures.iter().any(|t| t.id == id && t.intact()))
+    }
+}

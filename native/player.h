@@ -101,6 +101,7 @@ typedef struct {
     unsigned cameraVoice; float cameraGain, cameraPan; unsigned cameraCount; float cameras[64][12];
     unsigned satchelLinked; float satchel[12]; unsigned mineCount; float mines[32][12];
     unsigned beaconCount; float beacons[64][12]; unsigned beaconHud[64];
+    unsigned sentryCount[4]; float sentryPose[4][128][8]; float sentries[4][64][12];
     unsigned sensorCount[3], ping, charges, contacts;
     float sensors[3][32][12];
     const unsigned char *ctfVoice;
@@ -128,8 +129,8 @@ typedef struct {
 // PLAYER_PATHS, ground sounds, seven flight loops, eleven impacts, generator destruction, repair clips, hum, station activation, pack throw, pickup, cloak, sensor deployment and destruction, jammer and shield, then image states.
 enum { DeathCry, JetLoop, SkiLoop, LandingStart, FootStart=LandingStart+4,
        SplashStart=FootStart+7*2, BreathLoop=SplashStart+4, FlightStart=BreathLoop+1,
-       ImpactStart=FlightStart+7, GeneratorBlast=ImpactStart+11, RepairOn, RepairUse, GeneratorHum, StationActivate, PackThrow, PackPickup, CloakLoop, MotionDeploy, PulseDeploy, SensorBlast, JammerLoop, ShieldLoop, FieldDeploy, FieldActivate, GrenadeThrow, SearchTone, LockedTone, LockWarning, HomeWarning, FixedSounds };
-enum { PlayerImages=54, MaxStateSounds = 11*32 };
+       ImpactStart=FlightStart+7, GeneratorBlast=ImpactStart+11, RepairOn, RepairUse, GeneratorHum, StationActivate, PackThrow, PackPickup, CloakLoop, MotionDeploy, PulseDeploy, SensorBlast, JammerLoop, ShieldLoop, FieldDeploy, FieldActivate, TurretDeploy, GrenadeThrow, SearchTone, LockedTone, LockWarning, HomeWarning, FixedSounds };
+enum { PlayerImages=56, MaxStateSounds = 11*32 };
 
 typedef struct {
     unsigned visible, next[2], key, icons[2];
@@ -169,6 +170,7 @@ typedef struct {
 - (void)messageAudio:(const PlayerFrame *)state;
 - (void)fieldSound:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)replayShot:(unsigned)slot;
+- (void)turretShot:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)generatorBlast:(float)gain pan:(float)pan;
 - (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)remoteStep:(unsigned)event gain:(float)gain pan:(float)pan;
@@ -291,6 +293,12 @@ typedef struct {
         messageSound.volume=0.55;
         [messageSound play];
     }
+}
+- (void)turretShot:(unsigned)slot gain:(float)gain pan:(float)pan {
+    if (!slot || slot>MaxStateSounds) return;
+    voices[slot].volume=0.55f*gain;
+    voices[slot].pan=pan;
+    [self replayShot:slot];
 }
 - (void)replayShot:(unsigned)slot {
     if (slot && slot<=MaxStateSounds && voices[slot].numberOfLoops>=0) [voices[slot] play];
@@ -541,6 +549,7 @@ typedef struct {
         s.buttonSound=NULL;
     }
     [self messageAudio:&s];
+    for(unsigned k=0;k<4;k++) if(s.sentryCount[k]>status.sentryCount[k]) [self play:TurretDeploy];
     if (s.sensorCount[2]>status.sensorCount[2]) [self play:FieldDeploy];
     if (s.stationActivated) [self play:s.stationActivated==2 ? FieldActivate : StationActivate];
     if (s.events & 16) [self play:DeathCry];

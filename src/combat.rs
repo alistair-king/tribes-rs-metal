@@ -59,6 +59,8 @@ impl Hit {
                 | crate::settings::shield::TURRET_PLASMA
                 | crate::settings::shield::TURRET_MISSILE
                 | crate::settings::shield::TURRET_ELF
+                | crate::settings::shield::LANDSPIKE
+                | crate::settings::shield::SPIDER
         ) {
             return None;
         }
@@ -318,7 +320,7 @@ pub type Effect = [f32; 8];
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TracerSegment(pub [f32; 8]);
 impl TracerSegment {
-    fn advance(&mut self, from: V, head: V, length: f32) {
+    pub(crate) fn advance(&mut self, from: V, head: V, length: f32) {
         let tail = if self.0[3] > 0. {
             V(self.0[4], self.0[5], self.0[6])
         } else {
@@ -432,6 +434,7 @@ pub(crate) struct Combat {
     pub pilot_seat: Option<(usize, u32)>,
     pub(crate) elf_modifier: f32,
     pub(crate) turret_beams: Vec<([f32; 8], [u32; 2])>,
+    pub(crate) deployed_turrets: Vec<turrets::Deployed>,
     pub(crate) fixtures: Vec<turrets::Fixture>,
     pub(crate) turret_waves: Vec<[f32; 4]>,
     pub(crate) turret_hits: Vec<(u32, Option<usize>, f32)>,
@@ -576,6 +579,7 @@ impl Combat {
             pilot_seat: None,
             elf_modifier: 0.,
             turret_beams: Vec::new(),
+            deployed_turrets: Vec::new(),
             fixtures: Vec::new(),
             turret_waves: Vec::new(),
             turret_hits: Vec::new(),
@@ -2577,6 +2581,8 @@ mod tests {
                     crate::settings::shield::TURRET_PLASMA => p.turret_plasma.unwrap_or(1.),
                     crate::settings::shield::TURRET_MISSILE => p.turret_missile.unwrap_or(1.),
                     crate::settings::shield::TURRET_ELF => p.turret_elf.unwrap_or(1.),
+                    crate::settings::shield::LANDSPIKE => p.landspike.unwrap_or(1.),
+                    crate::settings::shield::SPIDER => p.spider.unwrap_or(1.),
                     _ => p.scale[source],
                 };
                 // A lethal satchel hit removes the previous case's shield pack.

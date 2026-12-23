@@ -144,7 +144,12 @@ impl Combat {
                     slot,
                 ),
             };
-            if let Source::Turret(id, team, crate::settings::shield::TURRET_PLASMA) = b.source {
+            if let Source::Turret(
+                id,
+                team,
+                crate::settings::shield::TURRET_PLASMA | crate::settings::shield::LANDSPIKE,
+            ) = b.source
+            {
                 if let Some(point) = hit.as_ref().map(|h| h.point).or(surface) {
                     b.position = point;
                     b.life = 0.;
@@ -208,7 +213,9 @@ impl Combat {
             let (style, length) = match slot {
                 SHRIKE => (6., self.settings.shrike_tracer.length),
                 crate::settings::shield::TURRET_PLASMA => (9., self.settings.turret_plasma.width),
-                crate::settings::shield::AA => (8., self.settings.aa_tracer.length),
+                crate::settings::shield::AA | crate::settings::shield::LANDSPIKE => {
+                    (8., self.settings.aa_tracer.length)
+                }
                 _ => (7., self.settings.sentry_flare.width),
             };
             b.segment.advance(from, b.position, length);
