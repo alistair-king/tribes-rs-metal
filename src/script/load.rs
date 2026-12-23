@@ -394,6 +394,7 @@ impl Definitions {
                     "useRepairKit",
                     "throwGrenade",
                     "placeMine",
+                    "placeBeacon",
                     "useBackPack",
                     "ServerCmdStartUseBackpack",
                     "ServerCmdEndUseBackpack",

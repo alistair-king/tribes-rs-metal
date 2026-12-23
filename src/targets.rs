@@ -566,6 +566,7 @@ pub(crate) struct Range {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DamageableItem {
+    Beacon(usize),
     Mine(usize),
     Satchel,
 }

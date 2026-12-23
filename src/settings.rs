@@ -1073,6 +1073,7 @@ enum Acoustic {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub(crate) jets: Option<std::sync::Arc<[jet::Jet; 3]>>,
+    pub(crate) beacon: Option<(String, sensor::Hull)>,
     pub(crate) sensor_fx: Option<sensor::Explosion>,
     pub(crate) sensor_packs: [Option<pack::SensorPack>; 2],
     pub(crate) jammer: Option<pack::Jammer>,
@@ -2675,6 +2676,15 @@ impl Settings {
             repair: Some(Repair::read(defs)?),
             plasma_shape: plasma.text("shapeFile")?.to_ascii_lowercase(),
             blaster_shape: blaster.text("shapeFile")?.to_ascii_lowercase(),
+            beacon: {
+                let data = Data(defs, "DeployedBeacon");
+                let name = data.text("shapeFile")?.to_ascii_lowercase();
+                let level = data.positive("destroyedLevel")?;
+                Some((
+                    name,
+                    sensor::Hull::from_shape(data, inv, sensor_types, level, 0)?,
+                ))
+            },
             sensor_fx: None,
             sensor_packs: [
                 Some(pack::SensorPack::read(
@@ -2796,6 +2806,7 @@ pub(crate) fn baseline() -> Settings {
         elf_tracer: Default::default(),
         rifle: None,
         rifle_tracer: Default::default(),
+        beacon: None,
         sensor_fx: None,
         sensor_packs: [None, None],
         jammer: None,

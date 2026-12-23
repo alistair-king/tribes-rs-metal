@@ -265,8 +265,17 @@ impl Combat {
                 }
             }
         }
-        if mask & (crate::collision::ITEM_MASK | crate::collision::DAMAGEABLE_ITEM_MASK) != 0 {
+        let items = crate::collision::ITEM_MASK | crate::collision::DAMAGEABLE_ITEM_MASK;
+        if mask & (items | crate::collision::STATIC) != 0 {
             for (i, center, half) in self.item_boxes() {
+                let class = if matches!(i, crate::targets::DamageableItem::Beacon(_)) {
+                    crate::collision::STATIC
+                } else {
+                    items
+                };
+                if mask & class == 0 {
+                    continue;
+                }
                 if let Some((t, normal)) = intersect(center, half, origin, delta) {
                     let distance = t * delta.length();
                     if distance < nearest {
@@ -306,6 +315,36 @@ impl Combat {
     }
 
     pub(super) fn sensor_explosions(&mut self, eye: V) {
+        let mut explode = |p: V| {
+            let Some(fx) = &self.settings.sensor_fx else {
+                return;
+            };
+
+            let gain = fx.sound.gain((p - eye).length());
+            if gain > self.sensor_gain {
+                self.sensor_gain = gain;
+                self.sensor_origin = Some(p);
+            }
+            let slot = self.status.effects[32..]
+                .iter_mut()
+                .max_by(|a, b| a[3].total_cmp(&b[3]))
+                .unwrap();
+            *slot = [
+                p.0,
+                p.1,
+                p.2,
+                -fx.duration,
+                fx.duration,
+                fx.size[0],
+                fx.size[1],
+                7.,
+            ];
+        };
+        for b in &mut self.beacons.objects {
+            if std::mem::take(&mut b.explode) {
+                explode(b.body.center())
+            }
+        }
         for (kind, group) in self.sensors.iter_mut().enumerate() {
             let mut counts = [0u32; 256];
             for sensor in group.iter().filter(|s| s.events.next().is_none()) {
@@ -333,29 +372,7 @@ impl Combat {
                         .expect("validated sensor lifetime");
                 }
                 s.fade_ms = s.events.remaining().unwrap();
-                let Some(fx) = &self.settings.sensor_fx else {
-                    continue;
-                };
-                let p = s.center();
-                let gain = fx.sound.gain((p - eye).length());
-                if gain > self.sensor_gain {
-                    self.sensor_gain = gain;
-                    self.sensor_origin = Some(p);
-                }
-                let slot = self.status.effects[32..]
-                    .iter_mut()
-                    .max_by(|a, b| a[3].total_cmp(&b[3]))
-                    .unwrap();
-                *slot = [
-                    p.0,
-                    p.1,
-                    p.2,
-                    -fx.duration,
-                    fx.duration,
-                    fx.size[0],
-                    fx.size[1],
-                    7.,
-                ];
+                explode(s.center());
             }
         }
     }

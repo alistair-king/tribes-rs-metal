@@ -87,6 +87,9 @@ pub(super) fn read(
     let field = strings[start..]
         .split(|&b| b == 0)
         .any(|s| s == b"Activate1");
+    let beacon = strings[start..]
+        .split(|&b| b == 0)
+        .any(|s| s == b"Redglow_25");
     let satchel = strings[start..]
         .split(|&b| b == 0)
         .any(|s| s == b"ActivationLightDummy");
@@ -100,7 +103,9 @@ pub(super) fn read(
         || parts.len() > 32
         || parts.iter().any(|&(_, node)| node >= n)
         || tail.u32()?
-            != if mine || satchel {
+            != if beacon {
+                1
+            } else if mine || satchel {
                 2
             } else if camera {
                 6
@@ -123,7 +128,9 @@ pub(super) fn read(
             initial.skip(2)?;
         }
     }
-    let labels: &[&str] = if mine || satchel {
+    let labels: &[&str] = if beacon {
+        &["Ambient"]
+    } else if mine || satchel {
         &["Activate", "Deploy"]
     } else if camera {
         &["Turn", "Elevate", "Deploy", "Ambient"]
@@ -133,7 +140,9 @@ pub(super) fn read(
         &["Deploy", "Ambient", "Power"]
     };
     for (track, label) in labels.iter().enumerate() {
-        let index = if satchel {
+        let index = if beacon {
+            1
+        } else if satchel {
             1 - track
         } else {
             track.saturating_sub(if mine {
@@ -295,6 +304,7 @@ pub(super) fn lights(
             || words.next().is_some()
             || !(name.starts_with("red_blink")
                 || name.starts_with("blue_blink")
+                || name.starts_with("light_red")
                 || name.starts_with("green_blink"))
             || !name.ends_with(".png")
             || name.contains('/')
@@ -308,10 +318,10 @@ pub(super) fn lights(
             let offset = tiles.len();
             let layer = 1. + (offset / (256 * 256 * 4)) as f32;
             tiles.resize(offset + 256 * 256 * 4, 0);
-            super::opaque_skin(
-                inv.asset(&format!("textures/skins/{name}"))?,
-                &mut tiles[offset..],
-            )?;
+            let path = format!("textures/skins/{name}");
+            if super::opaque_skin(inv.asset(&path)?, &mut tiles[offset..]).is_err() {
+                inv.decode_texture(&path, &mut tiles[offset..])?;
+            }
             layers.insert(name, layer);
             layer
         };

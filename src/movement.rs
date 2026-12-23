@@ -443,6 +443,15 @@ impl Animation {
         self.aim_weight += (target - self.aim_weight).clamp(-DT * 5., DT * 12.);
     }
 }
+#[derive(Debug)]
+pub struct BeaconFrame {
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+    pub age: u64,
+    pub friendly: bool,
+    pub marker: bool,
+}
+
 pub struct Simulation {
     cluster: Option<crate::script::cluster::Cluster>,
     aim: Option<crate::script::cluster::aim::Aim>,
@@ -471,7 +480,7 @@ pub struct Simulation {
     observer: ObserverInput,
     wait_for_release: bool,
     launcher: Option<crate::shape::launcher::Tracks>,
-    sensor_clips: Option<[crate::shape::sensor::Clip; 6]>,
+    sensor_clips: Option<[crate::shape::sensor::Clip; 7]>,
     cockpit: vehicle::Cockpit,
     world: World,
     rooms: Vec<ListenerRoom>,
@@ -1301,6 +1310,45 @@ impl Simulation {
         let (z, h) = pitch.sin_cos();
         self.combat
             .grenade_key(down, self.pos, V(s * h, c * h, z), self.velocity)
+    }
+    pub fn beacon_instances(
+        &self,
+        replay: Option<(&crate::network::recording::Recording, usize)>,
+        out: &mut [[f32; 12]],
+        hud: &mut [u32],
+    ) -> u32 {
+        let Some(clips) = &self.sensor_clips else {
+            return 0;
+        };
+        let limit = out.len().min(hud.len());
+        let mut count = 0;
+        let mut add = |b: BeaconFrame| {
+            let [x, y, z] = b.point;
+            let [nx, ny, nz] = b.normal;
+            let [a, j, t, l] = clips[6].sample(b.age);
+            out[count] = [x, y, z, 1., nx, ny, nz, 0., a, j, t, l];
+            hud[count] = if b.friendly {
+                1 + u32::from(b.marker)
+            } else {
+                0
+            };
+            count += 1;
+        };
+        if let Some((rec, tick)) = replay {
+            rec.deployed_beacons(tick).take(limit).for_each(&mut add)
+        } else {
+            self.combat.beacon_frames().take(limit).for_each(&mut add)
+        }
+        count as u32
+    }
+    pub fn beacon_key(&mut self, yaw: f32, pitch: f32) -> Result<(), String> {
+        let (s, c) = yaw.sin_cos();
+        let (z, h) = pitch.sin_cos();
+        self.combat.place_beacon(
+            &self.world,
+            self.pos + UP * self.combat.eye_height(),
+            V(s * h, c * h, z),
+        )
     }
     pub fn mine_key(&mut self, down: bool, yaw: f32, pitch: f32) -> Result<(), String> {
         let (s, c) = yaw.sin_cos();
@@ -4551,5 +4599,36 @@ mod tests {
         }
         assert!(sim.combat.worn_pack.is_none());
         assert_eq!(sim.dropped_packs().next().unwrap().0, pack);
+    }
+    #[test]
+    #[ignore = "requires local installer"]
+    fn hunters_beacon() {
+        let (inv, settings) =
+            crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let (t, _, mode) = inv.hunters("dusttodust").unwrap();
+        let mesh = inv.interiors(&t.instances).unwrap();
+        let mut sim = Simulation::new(&t, &mesh, settings);
+        sim.start_hunters(mode).unwrap();
+        for _ in 0..100 {
+            sim.advance(0.016, Input::default());
+        }
+        assert_eq!(sim.combat.stock.items["beacon"], 0);
+        sim.beacon_key(0., -1.42).unwrap();
+        assert_eq!(sim.combat.beacon_frames().count(), 0);
+        let index = sim.settings().favourite_indices().next().unwrap();
+        assert!(sim.order_loadout(index, false));
+        sim.combat.resupply();
+        assert!(sim.combat.stock.items["beacon"] > 0);
+        sim.beacon_key(0., -1.42).unwrap();
+        assert_eq!(sim.combat.beacon_frames().count(), 1);
+        let b = sim.combat.beacon_frames().next().unwrap();
+        assert!(b.friendly && !b.marker);
+        let (_, n) = sim
+            .world
+            .cast_normal(sim.pos + UP * sim.combat.eye_height(), UP * (-3.))
+            .unwrap();
+        assert!(n.dot(V(b.normal[0], b.normal[1], b.normal[2])) > 0.99);
+        sim.beacon_key(0., -1.42).unwrap();
+        assert!(sim.combat.beacon_frames().next().unwrap().marker);
     }
 }

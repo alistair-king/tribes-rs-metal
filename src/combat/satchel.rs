@@ -367,10 +367,12 @@ impl Combat {
         self.mine_boxes()
             .map(|(i, p, h)| (DamageableItem::Mine(i), p, h))
             .chain(satchel)
+            .chain(self.beacon_boxes())
     }
 
     pub(super) fn hit_item(&mut self, item: DamageableItem, hit: super::Hit) {
         match item {
+            DamageableItem::Beacon(i) => self.hit_beacon(i, hit),
             DamageableItem::Mine(i) => self.grenades.hit_mine(i, hit),
             DamageableItem::Satchel => {
                 if let Some(c) = &mut self.charge {

@@ -174,7 +174,7 @@ impl Local {
                     });
                 }
             }
-            1..=6 | 11 | 21 | 24..=29 => self.actions.push(key as u8),
+            1..=6 | 11 | 21 | 24..=29 | 31 => self.actions.push(key as u8),
             _ => {}
         }
         if self.actions.len() > COMMANDS {
@@ -250,6 +250,7 @@ fn step(game: &mut HumanMatch, packets: [Packet; 2], tick: u32) -> Result<(), St
                 21 => game.throw_flag(i)?,
                 26 => game.use_repair_kit(i)?,
                 27 => game.request_respawn(i)?,
+                31 => game.beacon_key(i)?,
                 28 | 29 => {
                     let _ = game.pack_key(i, key == 28);
                 }

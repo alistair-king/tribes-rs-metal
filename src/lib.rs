@@ -658,7 +658,7 @@ fn empty_squares(runs: &str) -> io::Result<Vec<u8>> {
 }
 
 // HUD images and death cry, followed at load time by scripted sounds.
-pub const PLAYER_IMAGES: usize = 52;
+pub const PLAYER_IMAGES: usize = 54;
 const PLAYER_PATHS: [&str; PLAYER_IMAGES + 1] = [
     "textures/gui/ret_disc.png",
     "textures/gui/hud_armbar.png",
@@ -712,6 +712,8 @@ const PLAYER_PATHS: [&str; PLAYER_IMAGES + 1] = [
     "textures/gui/hud_satchel_armed.png",
     "textures/small_triangle.png",
     "textures/commander/miniicons/com_flag_grey.png",
+    "textures/gui/beacon_base.png",
+    "textures/gui/crosshairs.png",
     "audio/voice/male1/avo.deathcry_01.wav",
 ];
 pub fn player_assets<'a>(

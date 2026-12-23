@@ -95,6 +95,7 @@ typedef struct {
     unsigned image;
     float elevation, minimum, distance;
     uint8_t colors[2][4];
+    BeaconStyle beacon;
 } PlayerMarker;
 
 typedef struct {
@@ -133,7 +134,7 @@ typedef struct {
     float repairParams[8];
     const unsigned char *weaponPixels;
     size_t weaponLayers;
-    uint32_t repairPack[2], sensorModel[6][2];
+    uint32_t repairPack[2], sensorModel[7][2];
     const float *loader;
     size_t loaderCount;
     const float *missileVertices;
@@ -195,7 +196,7 @@ typedef struct {
     id<MTLBuffer> armourVertices[3], armourPoses[3];
     id<MTLTexture> armourTextures[3];
     NSUInteger armourCounts[3], bodyCounts[3];
-    uint32_t repairPack[2], sensorModel[6][2];
+    uint32_t repairPack[2], sensorModel[7][2];
     simd_float4 armourClips[3], runClips[3];
     simd_float2 markerHeads[3];
     BOOL showHitboxes;
@@ -335,6 +336,7 @@ typedef struct {
     [overlay loadCounter:mesh->font atlas:[NSData dataWithBytes:mesh->atlas length:mesh->atlasLen]];
     [overlay loadAssets:mesh->assets count:mesh->assetCount ambience:mesh->ambientCount sources:mesh->emitterCount generators:mesh->generatorCount effect:mesh->waterEffect indoors:mesh->indoorAudio];
     marker=mesh->marker;
+    overlay.beaconStyle=marker.beacon;
     const Asset *icon=&mesh->assets[marker.image];
     markerTexture=[[[MTKTextureLoader alloc] initWithDevice:self.device]
         newTextureWithData:[NSData dataWithBytes:icon->bytes length:icon->len] options:nil error:nil];
@@ -1046,6 +1048,14 @@ typedef struct {
     BOOL canTalk=replayCount || (playing && menu.hidden && !player.chatEditing &&
         !player.continueButton[2] && !player.scorePixels);
     if ([radio consume:event enabled:canTalk]) return;
+    if (canTalk && event.keyCode==101) { // F9, toggleHudTargets
+        if (!event.isARepeat) {
+            marker.beacon.visible=marker.beacon.next[marker.beacon.visible];
+            overlay.beaconStyle=marker.beacon;
+            overlay.needsDisplay=YES;
+        }
+        return;
+    }
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (replayCount) {
         if ([key isEqualToString:@"f"]) {
@@ -1187,8 +1197,11 @@ typedef struct {
     else if (playing && [key isEqualToString:@"m"]) {
         if (!event.isARepeat) [self advancePlayer:0 action:1024];
     }
-    else if (playing && [key isEqualToString:@"h"]) {
-        if (!event.isARepeat) showHitboxes = !showHitboxes;
+    else if (playing && key.length==1 && [key characterAtIndex:0]==marker.beacon.key) {
+        if (!event.isARepeat) {
+            if (event.modifierFlags & NSEventModifierFlagShift) showHitboxes = !showHitboxes;
+            else [self advancePlayer:0 action:0 weaponKey:31];
+        }
     }
     else if (playing && (event.modifierFlags & NSEventModifierFlagControl) && event.keyCode==15) {
         if (!event.isARepeat) [self advancePlayer:0 action:32768];
@@ -1520,18 +1533,18 @@ typedef struct {
             [enc setDepthStencilState:depth];
         }
     }
-    if ((playing || replayCount) && (player.droppedCount || player.satchel[3] || player.mineCount || player.cameraCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
+    if ((playing || replayCount) && (player.droppedCount || player.beaconCount || player.satchel[3] || player.mineCount || player.cameraCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
         [enc setRenderPipelineState:dropPipeline];
         [enc setFragmentTexture:markerTexture atIndex:2];
         [enc setVertexBuffer:loader offset:0 atIndex:4];
         [enc setVertexBuffer:armourVertices[0] offset:0 atIndex:0];
         [enc setFragmentTexture:armourTextures[0] atIndex:0];
         [enc setFragmentTexture:weaponTiles atIndex:1];
-        for (unsigned k=0; k<6; ++k) {
-            unsigned count=k==5 ? (unsigned)player.satchel[3] : k==4 ? player.mineCount : k==3 ? player.cameraCount : player.sensorCount[k];
+        for (unsigned k=0; k<7; ++k) {
+            unsigned count=k==6 ? player.beaconCount : k==5 ? (unsigned)player.satchel[3] : k==4 ? player.mineCount : k==3 ? player.cameraCount : player.sensorCount[k];
             if (!count) continue;
             simd_float4 pivot={0,0,0,(k==2 || k==5) ? 2.f : 1.f};
-            [enc setVertexBytes:(k==5 ? &player.satchel : k==4 ? player.mines : k==3 ? player.cameras : player.sensors[k]) length:count*sizeof(player.sensors[k][0]) atIndex:2];
+            [enc setVertexBytes:(k==6 ? player.beacons : k==5 ? &player.satchel : k==4 ? player.mines : k==3 ? player.cameras : player.sensors[k]) length:count*sizeof(player.sensors[k][0]) atIndex:2];
             [enc setVertexBytes:&pivot length:sizeof(pivot) atIndex:3];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:armourCounts[0]+weaponStarts[12]+sensorModel[k][0]
                 vertexCount:sensorModel[k][1] instanceCount:count];
@@ -2096,7 +2109,7 @@ typedef struct {
     if (replayCount) frame.forward.w=frame.eyeAspect.w/tanf(replayFov*M_PI/360.);
     if (playing && player.remote) frame.forward.w=frame.eyeAspect.w/tanf(player.remoteView[5]*M_PI/360.);
     frame.options = (simd_float4){replayCount ? replayTime : now-startTime, overview ? 1.f : 0.f, 0, player.weapon};
-    if (playing) [overlay projectObjectives:&frame];
+    if (playing || replayCount) [overlay projectObjectives:&frame];
     [self projectLandmarks];
     MTLRenderPassDescriptor *pass = self.currentRenderPassDescriptor;
     if (!pass) return;

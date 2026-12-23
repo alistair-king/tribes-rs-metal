@@ -100,6 +100,7 @@ typedef struct {
     float sensorStatus[3];
     unsigned cameraVoice; float cameraGain, cameraPan; unsigned cameraCount; float cameras[64][12];
     unsigned satchelLinked; float satchel[12]; unsigned mineCount; float mines[32][12];
+    unsigned beaconCount; float beacons[64][12]; unsigned beaconHud[64];
     unsigned sensorCount[3], ping, charges, contacts;
     float sensors[3][32][12];
     const unsigned char *ctfVoice;
@@ -128,8 +129,13 @@ typedef struct {
 enum { DeathCry, JetLoop, SkiLoop, LandingStart, FootStart=LandingStart+4,
        SplashStart=FootStart+7*2, BreathLoop=SplashStart+4, FlightStart=BreathLoop+1,
        ImpactStart=FlightStart+7, GeneratorBlast=ImpactStart+11, RepairOn, RepairUse, GeneratorHum, StationActivate, PackThrow, PackPickup, CloakLoop, MotionDeploy, PulseDeploy, SensorBlast, JammerLoop, ShieldLoop, FieldDeploy, FieldActivate, GrenadeThrow, SearchTone, LockedTone, LockWarning, HomeWarning, FixedSounds };
-enum { PlayerImages=52, MaxStateSounds = 11*32 };
+enum { PlayerImages=54, MaxStateSounds = 11*32 };
 
+typedef struct {
+    unsigned visible, next[2], key, icons[2];
+    float period, width, offset, colors[2][2][4];
+    char names[2][32];
+} BeaconStyle;
 @interface PlayerOverlay : NSView {
     RoomMixer *room;
     NSImage *images[PlayerImages], *deploymentMarker;
@@ -143,7 +149,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     GameVoice *voices[MaxStateSounds+1], *spinDown;
     unsigned voiceEvents[MaxStateSounds+1];
     PlayerFrame status;
-    BOOL replayHUD;
+    BOOL replayHUD; float beaconTime;
     simd_float4 lens, cameraRight, cameraUp, cameraForward;
     CounterFont counter;
     NSImage *digits[3][10];
@@ -151,6 +157,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     int foot;
 }
 @property(nonatomic) BOOL practiceHints;
+@property(nonatomic) BeaconStyle beaconStyle;
 - (void)loadCounter:(const CounterFont *)font atlas:(NSData *)data;
 - (void)loadAssets:(const Asset *)assets count:(size_t)count ambience:(size_t)loops sources:(size_t)sources generators:(size_t)generators effect:(float)effect indoors:(BOOL)indoors;
 - (BOOL)environment:(const PlayerFrame *)s active:(BOOL)alive;
@@ -566,7 +573,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         }
         self.needsDisplay=YES;
     }
-    if (memcmp(s.objectives,status.objectives,sizeof(s.objectives)) || s.remote!=status.remote || s.damageFlash!=status.damageFlash || s.whiteout!=status.whiteout || s.charges!=status.charges ||
+    if (s.beaconCount!=status.beaconCount || memcmp(s.objectives,status.objectives,sizeof(s.objectives)) || s.remote!=status.remote || s.damageFlash!=status.damageFlash || s.whiteout!=status.whiteout || s.charges!=status.charges ||
         memcmp(&s.inventoryPanel,&status.inventoryPanel,sizeof(WeaponPanel)) ||
         memcmp(&s.backpackPanel,&status.backpackPanel,sizeof(BackpackPanel)) ||
         memcmp(&s.weaponPanel,&status.weaponPanel,sizeof(WeaponPanel)) ||
@@ -664,6 +671,10 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     [NSGraphicsContext restoreGraphicsState];
 }
 - (void)projectObjectives:(const Frame *)frame {
+    if (status.beaconCount && self.beaconStyle.visible) {
+        beaconTime=frame->options.x;
+        self.needsDisplay=YES;
+    }
     if (simd_all(lens==frame->eyeAspect) && simd_all(cameraRight==frame->right) &&
         simd_all(cameraUp==frame->up) && simd_all(cameraForward==frame->forward)) return;
     lens=frame->eyeAspect;
@@ -673,6 +684,60 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     for (int i=0;i<4;i++) if (status.objectives[i].image) { self.needsDisplay=YES; break; }
 }
 
+- (void)drawBeacons {
+    if (!self.beaconStyle.visible || !status.beaconCount || lens.w<=0) return;
+    CGFloat midX=NSMidX(self.bounds), midY=NSMidY(self.bounds);
+    BeaconStyle style=self.beaconStyle;
+    if (style.period<=0) return;
+    // A cluster of placements gets one readout, selected by the reticle.
+    CGFloat closest=64;
+    NSPoint anchor=NSZeroPoint;
+    NSString *label=nil;
+    NSColor *tint=nil;
+    for (unsigned i=0;i<status.beaconCount;i++) {
+        unsigned mode=status.beaconHud[i];
+        if (!mode || mode>2) continue;
+        const float *p=status.beacons[i];
+        simd_float3 d=(simd_float3){p[0],p[1],p[2]}-lens.xyz;
+        float depth=simd_dot(d,cameraForward.xyz);
+        if (depth<=cameraRight.w) continue;
+        float scale=midY*cameraForward.w/depth;
+        CGFloat x=round(midX+simd_dot(d,cameraRight.xyz)*scale);
+        CGFloat y=round(midY+simd_dot(d,cameraUp.xyz)*scale);
+        if (x < -16 || x>2*midX+16 || y < -64 || y>2*midY+16) continue;
+        const float *from=style.colors[mode-1][0], *to=style.colors[mode-1][1];
+        NSColor *start=[NSColor colorWithSRGBRed:from[0] green:from[1] blue:from[2] alpha:from[3]];
+        NSColor *end=[NSColor colorWithSRGBRed:to[0] green:to[1] blue:to[2] alpha:to[3]];
+        CGFloat height=fmin(48,fmax(16,scale));
+        NSGradient *line=[[NSGradient alloc] initWithStartingColor:start endingColor:end];
+        [line drawInRect:NSMakeRect(x-style.width/2,y,style.width,height) angle:90];
+        [NSGraphicsContext saveGraphicsState];
+        CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
+        CGContextTranslateCTM(ctx,x,y);
+        CGContextBeginTransparencyLayer(ctx,NULL);
+        [images[style.icons[0]] drawInRect:NSMakeRect(-12,-12,24,24)];
+        if (mode==1) {
+            CGContextTranslateCTM(ctx,0,height);
+            CGContextRotateCTM(ctx,beaconTime*2*M_PI/style.period);
+            [images[style.icons[1]] drawInRect:NSMakeRect(-16,-16,32,32)];
+        }
+        [end setFill];
+        NSRectFillUsingOperation(NSMakeRect(-96,-96,192,192),NSCompositingOperationSourceIn);
+        CGContextEndTransparencyLayer(ctx);
+        [NSGraphicsContext restoreGraphicsState];
+        CGFloat gap=hypot(x-midX,y-midY);
+        if (gap>=closest) continue;
+        closest=gap;
+        label=[NSString stringWithFormat:@"%s %.0fm",style.names[mode-1],simd_length(d)];
+        anchor=NSMakePoint(x,y+height+style.offset);
+        tint=[end colorWithAlphaComponent:1];
+    }
+    if (!label) return;
+    NSDictionary *attrs=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName:tint,NSStrokeColorAttributeName:NSColor.blackColor,NSStrokeWidthAttributeName:@(-3)};
+    anchor.x=round(anchor.x-[label sizeWithAttributes:attrs].width/2);
+    [label drawAtPoint:anchor withAttributes:attrs];
+}
 - (void)drawObjectives {
     if (lens.w<=0) return;
     for (int i=0;i<4;i++) {
@@ -709,25 +774,33 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 }
 - (void)updateReplayHUD:(const PlayerFrame *)state {
     replayHUD=YES;
+    if (status.beaconCount!=state->beaconCount) self.needsDisplay=YES;
+    status.beaconCount=state->beaconCount;
+    memcpy(status.beacons,state->beacons,state->beaconCount*sizeof(state->beacons[0]));
+    memcpy(status.beaconHud,state->beaconHud,state->beaconCount*sizeof(state->beaconHud[0]));
     memcpy(status.chatRect,state->chatRect,sizeof(status.chatRect));
     chatBitmap=[self snapshot:chatBitmap rect:state->chatRect pixels:state->chatPixels];
     memcpy(status.aimRect,state->aimRect,sizeof(status.aimRect));
     aimBitmap=[self snapshot:aimBitmap rect:state->aimRect pixels:state->aimPixels];
-    self.hidden=!chatBitmap && !aimBitmap;
+    self.hidden=!chatBitmap && !aimBitmap && !status.beaconCount;
 }
 - (void)drawAimAtX:(CGFloat)cx y:(CGFloat)cy {
     if (aimBitmap) {
         CGFloat w=status.aimRect[2], h=status.aimRect[3];
-        [aimBitmap drawInRect:NSMakeRect(cx-w/2,cy-h/2,w,h)];
+        // Transparent reticle pixels must preserve world markers underneath.
+        [aimBitmap drawInRect:NSMakeRect(cx-w/2,cy-h/2,w,h) fromRect:NSZeroRect
+            operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:NO hints:nil];
     }
 }
 - (void)drawChat {
     if (chatBitmap) {
         const unsigned *r=status.chatRect;
-        [chatBitmap drawInRect:NSMakeRect(r[0],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
+        [chatBitmap drawInRect:NSMakeRect(r[0],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])
+            fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:NO hints:nil];
     }
 }
 - (void)drawRect:(NSRect)rect {
+    if (replayHUD || !status.continueButton[2]) [self drawBeacons];
     if (replayHUD) {
         [self drawChat];
         [self drawAimAtX:NSMidX(self.bounds) y:NSMidY(self.bounds)];

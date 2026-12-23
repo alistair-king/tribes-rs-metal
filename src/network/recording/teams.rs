@@ -69,6 +69,7 @@ fn table(
             count += 1;
         }
     }
+    slots[..32].copy_from_slice(&groups);
     (count >= 2).then_some(slots)
 }
 
@@ -116,6 +117,7 @@ mod tests {
                 if conflict {
                     assert!(slots.is_empty());
                 } else {
+                    assert_eq!(&slots[1..3], &[Some(true), Some(false)]);
                     assert_eq!(&slots[32..35], &[Some(true), None, Some(false)]);
                 }
                 assert!(read(&bytes[..60], protocol, Some(&book)).is_empty());

@@ -949,10 +949,10 @@ impl Inventory {
 /// Ranges relative to the end of the hand weapons. The same pack geometry
 /// uses each skeleton's own Mount1 index.
 pub struct Packs {
-    pub(crate) clips: [super::sensor::Clip; 6],
+    pub(crate) clips: [super::sensor::Clip; 7],
     pub kits: Vec<[u32; 2]>,
     pub repair: [u32; 2],
-    pub sensors: [[u32; 2]; 6],
+    pub sensors: [[u32; 2]; 7],
     pub vertex_count: usize,
 }
 
@@ -986,7 +986,13 @@ impl Inventory {
             .as_ref()
             .ok_or_else(|| invalid("missing satchel"))?
             .shape;
+        let beacon = &settings
+            .beacon
+            .as_ref()
+            .ok_or_else(|| invalid("missing beacon"))?
+            .0;
         let mut clips = [
+            super::sensor::Clip::default(),
             super::sensor::Clip::default(),
             super::sensor::Clip::default(),
             super::sensor::Clip::default(),
@@ -1003,7 +1009,9 @@ impl Inventory {
                 return Ok(*range);
             }
             let bytes = self.asset(&format!("shapes/{file}"))?;
-            let sensor = if thrown {
+            let sensor = if file == beacon {
+                Some(6)
+            } else if thrown {
                 Some(5)
             } else {
                 [&motion.shape, &pulse.shape, field, camera, mine]
@@ -1022,9 +1030,15 @@ impl Inventory {
                     .sensor
                     .take()
                     .ok_or_else(|| invalid("missing sensor animation"))?;
-                clips[i].delay_ms = [motion.power_delay_ms, pulse.power_delay_ms, 0, 0, 0, 0][i];
+                clips[i].delay_ms = [motion.power_delay_ms, pulse.power_delay_ms, 0, 0, 0, 0, 0][i];
                 arsenal.loader.append(&mut model.loader);
                 for (layer, name) in model.names.iter().enumerate() {
+                    // Static DTS material loading resolves light_red to its first frame.
+                    let name = if file == beacon && name == "skins/light_red01" {
+                        "skins/light_red"
+                    } else {
+                        name
+                    };
                     if let Ok(list) = self.asset(&format!("textures/{name}.ifl")) {
                         if blink_material.replace(layer).is_some() {
                             return Err(invalid("multiple sensor light tracks"));
@@ -1127,6 +1141,7 @@ impl Inventory {
             append(camera, false)?,
             append(mine, false)?,
             append(satchel, true)?,
+            append(beacon, false)?,
         ];
         if clips.iter().any(|c| c.stride() == 0) {
             return Err(invalid("missing sensor clip"));

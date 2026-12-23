@@ -56,6 +56,7 @@ fn exchange_bases(a: &mut Combat, b: &mut Combat) {
         fixture.state.last_client = fixture.state.last_client.map(|x| x.other_perspective());
     }
     a.generators.reverse_players();
+    a.exchange_beacons(b);
     std::mem::swap(&mut a.fixtures, &mut b.fixtures);
     std::mem::swap(&mut a.generators, &mut b.generators);
 }
@@ -155,6 +156,11 @@ impl HumanMatch {
             });
         }
         Ok(())
+    }
+    pub fn beacon_key(&mut self, player: usize) -> Result<(), String> {
+        let [yaw, pitch] = self.angles(player).ok_or("unknown player")?;
+        self.with_player(player, |scene, _| scene.beacon_key(yaw, pitch))
+            .unwrap()
     }
     pub fn pack_key(&mut self, player: usize, down: bool) -> Result<(), DeployError> {
         let [yaw, pitch] = self.angles(player).ok_or(DeployError::Unavailable)?;

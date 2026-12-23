@@ -1,3 +1,4 @@
+mod beacon;
 pub(crate) mod camera;
 mod concussion;
 pub(crate) mod control;
@@ -395,6 +396,7 @@ pub(crate) struct Combat {
     pub close_inventory: bool,
     pub visibility: crate::settings::equipment::Visibility,
     pub stock: crate::settings::pack_transfer::Stock,
+    beacons: beacon::Network,
     pub inventory_panel: crate::movement::WeaponPanel,
     pub weapon_hud: crate::settings::equipment::WeaponHud,
     hud_ammo: WeaponTable<u32>,
@@ -504,6 +506,7 @@ impl Combat {
         self.tracking.guidance = previous.tracking.guidance;
         self.tracking.flares = std::mem::take(&mut previous.tracking.flares);
         self.time_ms = previous.time_ms;
+        self.beacons = std::mem::take(&mut previous.beacons);
         self.seed = previous.seed;
     }
     pub(crate) fn new_life(water: Water, settings: Settings, ctf: bool) -> Self {
@@ -534,6 +537,7 @@ impl Combat {
                 .map(|s| s.display.enter("Standard").expect("validated HUD mode"))
                 .unwrap_or_default(),
             stock,
+            beacons: Default::default(),
             inventory_panel,
             weapon_hud: Default::default(),
             unarmed: false,
@@ -1830,6 +1834,7 @@ impl Combat {
     pub(crate) fn tick_actor(&mut self, dt: f32, world: &World, eye: V, velocity: &mut V, aim: V) {
         let elapsed = (dt * 1000.).round() as u32;
         self.time_ms = self.time_ms.wrapping_add(elapsed);
+        self.advance_beacons(elapsed);
         self.hit_frame = Some((eye - UP * self.eye_height(), aim));
         if let Err(e) = self.step_liquid(eye - UP * self.eye_height(), elapsed) {
             self.callback_error = true;

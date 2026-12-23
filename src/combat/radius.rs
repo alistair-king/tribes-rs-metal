@@ -130,6 +130,7 @@ enum Target {
 impl Target {
     fn data(self) -> u32 {
         match self {
+            Self::Item(DamageableItem::Beacon(_)) => SENSOR,
             Self::Item(DamageableItem::Mine(_)) => MINE,
             Self::Item(DamageableItem::Satchel) => SATCHEL,
             Self::Vehicle(_, Class::Flying) => FLYING,
@@ -145,6 +146,7 @@ impl Target {
     }
     fn mask(self) -> u32 {
         match self {
+            Self::Item(DamageableItem::Beacon(_)) => STATIC,
             Self::Item(_) => crate::collision::ITEM_MASK | crate::collision::DAMAGEABLE_ITEM_MASK,
             Self::Vehicle(..) => crate::collision::VEHICLE_MASK,
             Self::Turret(_) | Self::Camera(_) => crate::collision::TURRET_MASK,

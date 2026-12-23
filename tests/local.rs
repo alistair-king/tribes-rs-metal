@@ -1879,7 +1879,8 @@ fn backpacks_and_animated_jet_nozzles() {
         assert!(count > 0 && count % 3 == 0 && (first + count) as usize <= packs.vertex_count);
         unique.insert((first, count));
     }
-    assert_eq!(unique.len(), 17);
+    assert_eq!(unique.len(), 18);
+    assert_eq!(packs.sensors[6][1], 180); // BeaconObject
     let layers = arsenal.mesh.tiles.len() / (256 * 256 * 4);
     for (rig, start) in armour.iter().zip(before) {
         let vertices = &rig.vertices[start..];

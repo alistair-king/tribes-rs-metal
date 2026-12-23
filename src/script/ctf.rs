@@ -2153,6 +2153,134 @@ pub(super) fn deployment_key(key: &str) -> bool {
     )
 }
 
+// Compile the two NavHud visibility transitions once for both view modes.
+struct NavTarget(bool);
+impl Native for NavTarget {
+    fn lookup(&self, key: &str) -> Result<Val, String> {
+        match key {
+            "target" => Ok(Text(key.into())),
+            "playgui" => Ok(Object(1)),
+            _ => Err(format!("unknown target HUD variable {key}")),
+        }
+    }
+    fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
+        match (id, name, args) {
+            (None, "navhud.ismarkertypevisible", [Text(t)]) if t == "target" => {
+                Ok(Num(u8::from(self.0) as f32))
+            }
+            (None, "navhud.setmarkertypevisible", [Text(t), v]) if t == "target" => {
+                self.0 = v.truth();
+                Ok(Empty)
+            }
+            _ => Err(format!("unknown target HUD call {name}")),
+        }
+    }
+}
+impl NavTarget {
+    fn transitions(controls: &str) -> Result<[u32; 2], String> {
+        let mut defs = Definitions::default();
+        defs.selected_callbacks(controls, &["toggleHudTargets"])?;
+        let program = Program::load(&defs, "toggleHudTargets")?;
+        let mut result = [0; 2];
+        for (i, next) in result.iter_mut().enumerate() {
+            let mut fields = Fields::default();
+            let mut host = Self(i != 0);
+            program.run(&mut host, &mut fields, &[Num(1.)])?;
+            let visible = fields
+                .get(1, "beaconsvisible")
+                .ok_or("missing PlayGui.beaconsVisible")?
+                .truth();
+            if visible != host.0 {
+                return Err("inconsistent NavHud target visibility".into());
+            }
+            *next = visible.into();
+        }
+        Ok(result)
+    }
+}
+
+#[repr(C)]
+pub struct BeaconStyle {
+    visible: u32,
+    next: [u32; 2],
+    key: u32,
+    icons: [u32; 2],
+    period: f32,
+    width: f32,
+    offset: f32,
+    colors: [[[f32; 4]; 2]; 2],
+    names: [[u8; 32]; 2],
+}
+impl BeaconStyle {
+    fn read(tokens: &[&str], inv: &crate::Inventory) -> Result<Self, String> {
+        let get = crate::settings::equipment::gui_fields(tokens, "GameTSCtrl", "PlayGui")?;
+        let number = |key: &str| {
+            get(key)?
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.)
+                .ok_or_else(|| format!("invalid PlayGui.{key}"))
+        };
+        let image = |key: &str| {
+            let path = format!("textures/{}.png", get(key)?);
+            crate::PLAYER_PATHS[..crate::PLAYER_IMAGES]
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(&path))
+                .map(|i| i as u32)
+                .ok_or_else(|| format!("missing {path}"))
+        };
+        let line = |kind: &str, edge: &str| -> Result<[f32; 4], String> {
+            get(&format!("{kind}BeaconLine{edge}Color"))?
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "invalid beacon colour")?
+                .try_into()
+                .map_err(|_| "invalid beacon channels".into())
+        };
+        let source =
+            String::from_utf8_lossy(inv.asset("scripts/server.cs").map_err(|e| e.to_string())?);
+        let server = super::lex(&source)?;
+        let controls = String::from_utf8_lossy(
+            inv.asset("scripts/controldefaults.cs")
+                .map_err(|e| e.to_string())?,
+        );
+        let names = server
+            .windows(5)
+            .find(|w| {
+                w[0].trim_matches('\'')
+                    .eq_ignore_ascii_case("setBeaconNames")
+            })
+            .ok_or("missing beacon names")?;
+        let label = |s: &str| {
+            let mut bytes = [0; 32];
+            for (dst, src) in bytes[..31].iter_mut().zip(s.trim_matches('"').bytes()) {
+                *dst = src
+            }
+            bytes
+        };
+        Ok(Self {
+            visible: (get("beaconsVisible")? == "1").into(),
+            next: NavTarget::transitions(&controls)?,
+            key: super::controls::keyboard_binding(&super::lex(&controls)?, "placeBeacon")?
+                .to_ascii_lowercase()
+                .into(),
+            icons: [
+                image("beaconBaseTextureName")?,
+                image("beaconTargetTextureName")?,
+            ],
+            period: number("beaconTargetPeriod")? * 0.001,
+            width: number("beaconLineWidth")?,
+            offset: number("beaconTextYOffset")?,
+            colors: [
+                [line("enemy", "Begin")?, line("enemy", "End")?],
+                [line("friend", "Begin")?, line("friend", "End")?],
+            ],
+            names: [label(names[2]), label(names[4])],
+        })
+    }
+}
+
 /// Player IFF style shared by live play and the recording viewer.
 #[repr(C)]
 pub struct PlayerMarker {
@@ -2161,6 +2289,7 @@ pub struct PlayerMarker {
     minimum: f32,
     distance: f32,
     colors: [[u8; 4]; 2],
+    beacon: BeaconStyle,
 }
 impl PlayerMarker {
     pub fn read(inv: &crate::Inventory) -> Result<Self, String> {
@@ -2246,6 +2375,7 @@ impl PlayerMarker {
             minimum: number("minMarkerScale")?,
             distance: number("markerScaleDistance")?,
             colors: [rgba(2)?, rgba(1)?],
+            beacon: BeaconStyle::read(&tokens, inv)?,
         })
     }
 }
@@ -2255,6 +2385,9 @@ impl PlayerMarker {
 fn player_marker_style() {
     let inv = crate::Inventory::load(std::path::Path::new(crate::INSTALLER)).unwrap();
     let style = PlayerMarker::read(&inv).unwrap();
+    assert_eq!(style.beacon.next, [1, 0]);
+    assert_eq!(style.beacon.key, u32::from(b'h'));
+    assert!(style.beacon.names[0].starts_with(b"Target Beacon"));
     assert_eq!(style.colors, [[255, 0, 0, 255], [0, 255, 0, 255]]);
     assert_eq!(
         crate::PLAYER_PATHS[style.image as usize],

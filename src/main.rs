@@ -191,6 +191,9 @@ struct PlayerFrame {
     satchel: [f32; 12],
     mine_count: u32,
     mines: [[f32; 12]; 32],
+    beacon_count: u32,
+    beacons: [[f32; 12]; 64],
+    beacon_hud: [u32; 64],
     sensor_count: [u32; 3],
     ping: u32,
     charges: u32,
@@ -333,6 +336,11 @@ unsafe extern "C" fn move_player(
     if rows != 0 && x >= 0 && y >= 0 {
         if let Err(e) = sim.scroll_debrief([x as usize, y as usize], rows as isize) {
             eprintln!("Debrief scroll failed {e}");
+        }
+    }
+    if out.weapon_key == 31 {
+        if let Err(e) = sim.beacon_key(yaw, out.pitch) {
+            eprintln!("Beacon failed {e}")
         }
     }
     if out.weapon_key == 27 {
@@ -590,6 +598,7 @@ fn render_player(
     out.damage_flash = sim.damage_flash();
     (out.whiteout, out.flash_voice, out.flash_audio) = sim.whiteout_frame(state.eye, yaw);
     out.flag_gauge = sim.flag_gauge();
+    out.beacon_count = sim.beacon_instances(None, &mut out.beacons, &mut out.beacon_hud);
     out.objectives = sim.objectives();
     out.continue_button = sim.continue_button().unwrap_or_default();
     out.score_pixels = sim.score_pixels().map_or(std::ptr::null(), |v| v.as_ptr());
@@ -870,7 +879,7 @@ struct Buildings {
     weapon_pixels: *const u8,
     weapon_layers: usize,
     repair_pack: [u32; 2],
-    sensor_model: [[u32; 2]; 6],
+    sensor_model: [[u32; 2]; 7],
     loader: *const f32,
     loader_count: usize,
     missile_vertices: *const f32,
@@ -1179,6 +1188,11 @@ unsafe extern "C" fn replay_actors(
             player.aim_rect = rect;
             player.aim_pixels = pixels.as_ptr();
         }
+        player.beacon_count = sim.beacon_instances(
+            Some((rec, tick as usize)),
+            &mut player.beacons,
+            &mut player.beacon_hud,
+        );
         player.sensor_count[2] = sim.recorded_stations(rec, tick, &mut player.sensors[2]);
         if player.chat_action != 0 {
             let _ = sim.chat_action((player.chat_action - 1) as usize);

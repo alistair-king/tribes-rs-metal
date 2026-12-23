@@ -129,7 +129,12 @@ impl Combat {
             let visible = match target {
                 Lock::Flare { .. } => false,
                 Lock::Object(id) => hit.is_some_and(|h| h.seek_target() == Some(id)),
-                Lock::Position(_) => hit.is_none_or(|h| (h.point - p).length() < 0.05),
+                Lock::Position(_) => hit.is_none_or(|h| {
+                    // A surface beacon's own hull can intercept a shallow
+                    // sightline well before its origin. Other hulls still block it.
+                    matches!(h.item, Some(crate::targets::DamageableItem::Beacon(i)) if self.beacons.objects[i].body.point==p)
+                        || (h.point-p).length()<0.05
+                }),
             };
             if visible {
                 best = Some(target);
@@ -144,6 +149,12 @@ impl Combat {
         for (i, v) in self.tracking.vehicles.iter().enumerate() {
             if v.state.meets_seek_heat(&self.settings) {
                 consider(Lock::Object(Target::Vehicle(i)), v.center);
+            }
+        }
+        for b in &self.beacons.objects {
+            if !b.marker && b.body.intact() && b.body.team == self.range.team(None) {
+                let p = b.body.point;
+                consider(Lock::Position(p), p)
             }
         }
         if let Some(p) = self.tracking.beacon {

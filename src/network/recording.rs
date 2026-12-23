@@ -163,6 +163,20 @@ impl Recording {
     ) -> io::Result<Self> {
         Self::load(path, Some((inv, settings)))
     }
+    pub fn deployed_beacons(
+        &self,
+        tick: usize,
+    ) -> impl Iterator<Item = crate::movement::BeaconFrame> + '_ {
+        self.stations
+            .active_beacons(tick)
+            .map(move |v| crate::movement::BeaconFrame {
+                point: v.point,
+                normal: v.normal,
+                age: ((tick - v.start) as u64) * MOVE_MS as u64,
+                friendly: self.players.teams.get(v.group) == Some(&Some(true)),
+                marker: v.marker,
+            })
+    }
     pub fn deployed_stations(
         &self,
         tick: usize,
