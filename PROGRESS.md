@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Replay weapon images now use the observed datablock order independently of packet framing. Beggars Run recovered 107 local mortar selections and 153 reconstructed mortar shots. The other six recordings retained their mortar selection counts. Next verify overlapping weapon and station changes and resolve unknown IDs from the recording's datablocks.
+
 Replay bodies now survive one-bit identity hint shifts and resume after longer gaps when settled. Two initial disabled Player layouts enter in the final death pose. Metal playback verified Riverdance ticks 5636 and 8421–8630 including rewind. Next resolve remaining initial variants and track ghost creation, updates and removal using packet-specific index widths. Hints and animation labels remain approximate.
 
 Replay map selection now uses the recorded TerrainBlock and installed mission terrainFile declarations. Explicit map overrides still take priority. Filename matching covers recordings without a recognised terrain record and helps distinguish missions sharing terrain. Verified all seven local examples, including renamed inputs. Six scenes loaded. TWL-Drifts.ter needs a matching installed mission and terrain.

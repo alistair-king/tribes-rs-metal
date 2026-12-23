@@ -3210,3 +3210,13 @@ Two disabled initial Player layouts have class and target, full damage, cleared 
 A temporary Metal probe found one dead 36-bone model at the reported Riverdance location at ticks 8421, 8422, 8423, 8491, 8620 and 8630. A separate already-dead body had the same final pose at 5636, 5640, 5652 and after rewinding to 5636. Added portable regressions for the two disabled layouts, truncation and partial damage, the alternating fall, silence, false matches and reuse.
 
 Passed 286 portable tests, 179 separate installer tests, formatting, strict Clippy, debug and release builds, Metal probe compilation and git diff --check.
+
+### 2026-12-24 — Beggars Run recording weapon order
+
+Protocol 51 covers multiple datablock orders. Beggars Run has slot-zero images 465/504/525 for mortar, missile launcher and Shocklance like Katabatic. Surreal, Drifts and Rollercoaster use 466/505/526. Select the weapon table separately from packet framing before reading the opening snapshot, local changes and remote equipment. Sample the first MiB of inflated data for unaligned mount signatures with local or remote tails. Require at least two distinct matching IDs seen twice each in only one table. Ambiguous or sparse evidence retains the previous protocol default. Pack and station IDs are independent and unchanged.
+
+In bk.beggars.HO.ohm.vs.ba.2003.rec local mount changes rose from 229 to 393 and mortar selections from 0 to 107. A temporary headless probe sampled the installed replay weapon model at each reconstructed firing tick. It found 153 mortar, 90 disc, 24 grenade, 22 blaster and 5 chaingun shots. The first mortar selection at 42.66 s leads to mortar shots at 53.50, 59.33, 62.14, 65.09, 67.90 and 70.72 s. These are simulated shots from input and mounted weapon images, not an authoritative projectile count. Pre/post mortar selections were unchanged in Riverdance (169), Drifts (30), Rollercoaster (25), Slapdash (19), Katabatic (16) and Surreal (0).
+
+Added coverage for mixed framing and image order, weak and conflicting evidence, malformed tails and both control and remote mounts. Future work should resolve the actual datablock list, combined equipment updates and mount continuity across resets. No recording, probe or asset staged.
+
+Passed 287 portable tests and 179 separate installer tests, cargo fmt --check, strict Clippy, debug and release builds, release inspect-rec and git diff --check.

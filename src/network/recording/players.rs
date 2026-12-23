@@ -9,14 +9,64 @@ use crate::{
 };
 use std::f32::consts::{PI, TAU};
 
-// Candidate slot-zero ShapeBase image indices in the supplied v4 recordings.
+// The wire protocol determines packet framing, not the server's datablock
+// order. Both tables occur in protocol 51 recordings (Beggars and Surreal).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum WeaponTable {
+    Early,
+    #[default]
+    Late,
+}
+
+impl WeaponTable {
+    fn ids(self) -> [u32; 3] {
+        match self {
+            Self::Early => [465, 504, 525],
+            Self::Late => [466, 505, 526],
+        }
+    }
+
+    // Sample slot-zero changes before decoding the opening snapshot. Look
+    // for the same unaligned image prefix and local/remote tails as mounted().
+    // Require repeated evidence from two distinct images, since a lone bit
+    // pattern can occur in unrelated payloads. Bound the extra scan.
+    pub(super) fn detect(protocol: Protocol, stream: &[u8]) -> Self {
+        let fallback = match protocol {
+            Protocol::Timestamped => Self::Early,
+            Protocol::Compact => Self::Late,
+        };
+        let mut counts = [[0u32; 3]; 2];
+        for w in stream[..stream.len().min(1 << 20)].windows(7) {
+            let bits = u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], 0]);
+            for shift in 0..8 {
+                let record = bits >> shift;
+                if record & 0x3ff != 0x388 {
+                    continue;
+                }
+                let tail = record >> 30;
+                if tail & 0x3fff != 0x3000 && tail & 0x3ffff != 0x6000 {
+                    continue;
+                }
+                let id = (record >> 10 & 0x7ff) as u32;
+                for (votes, table) in counts.iter_mut().zip([Self::Early, Self::Late]) {
+                    if let Some(slot) = table.ids().iter().position(|&v| v == id) {
+                        votes[slot] += 1;
+                    }
+                }
+            }
+        }
+        let [early, late] = counts.map(|c| c.into_iter().filter(|&n| n >= 2).count() >= 2);
+        match (early, late) {
+            (true, false) => Self::Early,
+            (false, true) => Self::Late,
+            _ => fallback,
+        }
+    }
+}
+
 // Unknown images leave the last known equipment unchanged.
-fn image(protocol: Protocol, id: u32) -> Option<Weapon> {
-    // The earlier weapon list has one fewer datablock after the rifle.
-    let late = match protocol {
-        Protocol::Timestamped => [465, 504, 525],
-        Protocol::Compact => [466, 505, 526],
-    };
+fn image(table: WeaponTable, id: u32) -> Option<Weapon> {
+    let late = table.ids();
     Some(match id {
         250 => Weapon::Blaster,
         281 => Weapon::Plasma,
@@ -72,7 +122,12 @@ struct Gear {
 
 // Common initial ghost with either a weapon, a pack, or both. Validate
 // the class header, ShapeBase flags and tail before accepting the IDs.
-fn initial(protocol: Protocol, bytes: &[u8], point: usize) -> Option<(Gear, usize)> {
+fn initial(
+    protocol: Protocol,
+    table: WeaponTable,
+    bytes: &[u8],
+    point: usize,
+) -> Option<(Gear, usize)> {
     for distance in [159, 137] {
         let Some(start) = point.checked_sub(distance + 62) else {
             continue;
@@ -103,7 +158,7 @@ fn initial(protocol: Protocol, bytes: &[u8], point: usize) -> Option<(Gear, usiz
                 if b.get(1)? != 0 {
                     continue;
                 }
-                image(protocol, id)
+                image(table, id)
             }
             0 if distance == 137 => None,
             _ => continue,
@@ -178,14 +233,14 @@ fn control_gear(
     Some((class, pack))
 }
 
-fn mounted(protocol: Protocol, bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Weapon> {
+fn mounted(table: WeaponTable, bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Weapon> {
     let mut b = Reader { bytes, pos };
     // No deletion or GameBase change, ShapeBase present, only image
     // group present, slot 0 changed and nonempty. 5ef5ba reads 11 bits.
     if b.get(10)? != 0x388 {
         return None;
     }
-    let weapon = image(protocol, b.get(11)?)?;
+    let weapon = image(table, b.get(11)?)?;
     b.pos += 9; // skin flag, image flags and fire count
     if let Some(ghost) = control {
         // Control object stops before the remote movement payload.
@@ -524,6 +579,7 @@ fn report_gain(sound: &StateSound, distance: f32) -> f32 {
 pub(crate) struct Players {
     pub(super) teams: Vec<Option<bool>>,
     pub(super) protocol: Protocol,
+    pub(super) weapons: WeaponTable,
     pub(super) control: Option<u16>,
     pub(crate) gear_changes: Vec<(usize, Option<usize>, Option<Pack>)>,
     pub(crate) exclusive: [Option<usize>; 12],
@@ -570,7 +626,9 @@ impl Players {
                 }
                 for distance in [199, 221] {
                     let point = start + distance;
-                    let Some((gear, header)) = initial(self.protocol, snapshot, point) else {
+                    let Some((gear, header)) =
+                        initial(self.protocol, self.weapons, snapshot, point)
+                    else {
                         continue;
                     };
                     let Some(target) = gear.target else { continue };
@@ -652,7 +710,7 @@ impl Players {
                     }
                 }
                 if pattern & 1023 == 0x388 && self.control.is_some() {
-                    if let Some(w) = mounted(self.protocol, bytes, pos, self.control) {
+                    if let Some(w) = mounted(self.weapons, bytes, pos, self.control) {
                         if self.mounts.last().is_none_or(|&(_, last)| last != w) {
                             self.mounts.push((tick, w));
                         }
@@ -678,7 +736,7 @@ impl Players {
                     continue;
                 }
                 let loadout = if action.is_none() {
-                    initial(self.protocol, bytes, point)
+                    initial(self.protocol, self.weapons, bytes, point)
                 } else {
                     None
                 };
@@ -697,7 +755,7 @@ impl Players {
                         sample.gear = gear;
                         header = Some(start);
                     } else if let Some(start) = point.checked_sub(50).filter(|_| action.is_none()) {
-                        if let Some(w) = mounted(self.protocol, bytes, start, None) {
+                        if let Some(w) = mounted(self.weapons, bytes, start, None) {
                             sample.gear.weapon = Some(w);
                             header = Some(start);
                         } else {
@@ -1239,15 +1297,66 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn weapon_indices_follow_the_recording_protocol() {
+    fn compact_recording_can_use_early_weapon_images() {
+        let packet = |id, tail| {
+            let mut bytes = [0u8; 10];
+            let mut w = Writer {
+                bytes: &mut bytes,
+                pos: 4,
+            };
+            w.put(1, 1);
+            w.put(23, 7);
+            w.put(0x388, 10);
+            w.put(id, 11);
+            w.put(0, 9);
+            w.put(tail, 18);
+            bytes
+        };
+        let mortar = packet(465, 0x3000);
+        let missile = packet(504, 0x6000);
+        let stream = [mortar, missile, mortar, missile].concat();
+        let weapons = WeaponTable::detect(Protocol::Compact, &stream);
+        assert_eq!(weapons, WeaponTable::Early);
+        let mut players = Players {
+            weapons,
+            control: Some(23),
+            ..Default::default()
+        };
+        players.observe(&mortar, 0, 10, [0.; 3]);
+        assert_eq!(players.mounts, [(10, Weapon::Mortar)]);
+        assert_eq!(mounted(weapons, &missile, 12, None), Some(Weapon::Missile));
+        assert_eq!(
+            WeaponTable::detect(Protocol::Compact, &stream[..30]),
+            WeaponTable::Late
+        );
+        let invalid = [mortar, packet(504, 1), mortar, packet(504, 1)].concat();
+        assert_eq!(
+            WeaponTable::detect(Protocol::Compact, &invalid),
+            WeaponTable::Late
+        );
+        let other = [packet(466, 0x3000), packet(526, 0x6000)]
+            .concat()
+            .repeat(2);
+        assert_eq!(
+            WeaponTable::detect(Protocol::Timestamped, &other),
+            WeaponTable::Late
+        );
+        assert_eq!(
+            WeaponTable::detect(Protocol::Compact, &[stream, other].concat()),
+            WeaponTable::Late
+        );
+    }
+
+    #[test]
+    fn weapon_indices_follow_the_selected_table() {
         for (old, weapon) in [
             (465, Weapon::Mortar),
             (504, Weapon::Missile),
             (525, Weapon::Lance),
         ] {
-            assert_eq!(image(Protocol::Timestamped, old), Some(weapon));
-            assert_eq!(image(Protocol::Compact, old + 1), Some(weapon));
-            assert_eq!(image(Protocol::Compact, old), None);
+            assert_eq!(image(WeaponTable::Early, old), Some(weapon));
+            assert_eq!(image(WeaponTable::Late, old + 1), Some(weapon));
+            assert_eq!(image(WeaponTable::Late, old), None);
         }
     }
 
@@ -1266,13 +1375,13 @@ pub(super) mod tests {
         w.put(0, 9);
         w.put(0x3000, 14);
         assert_eq!(
-            mounted(Protocol::Compact, &bytes, start, Some(23)),
+            mounted(WeaponTable::Late, &bytes, start, Some(23)),
             Some(Weapon::Rifle)
         );
-        assert_eq!(mounted(Protocol::Compact, &bytes, start, Some(24)), None);
-        assert_eq!(mounted(Protocol::Compact, &bytes, start, None), None);
+        assert_eq!(mounted(WeaponTable::Late, &bytes, start, Some(24)), None);
+        assert_eq!(mounted(WeaponTable::Late, &bytes, start, None), None);
         assert_eq!(
-            mounted(Protocol::Compact, &bytes[..6], start, Some(23)),
+            mounted(WeaponTable::Late, &bytes[..6], start, Some(23)),
             None
         );
         let mut p = Players {
@@ -1282,7 +1391,7 @@ pub(super) mod tests {
         p.observe(&bytes, 0, 5, [0.; 3]);
         p.observe(&bytes, 0, 6, [0.; 3]);
         assert_eq!(p.mounts, [(5, Weapon::Rifle)]);
-        assert_eq!(image(Protocol::Compact, 2047), None);
+        assert_eq!(image(WeaponTable::Late, 2047), None);
     }
 
     #[test]
@@ -1297,10 +1406,10 @@ pub(super) mod tests {
         b.put(0, 9);
         b.put(0x6000, 18);
         assert_eq!(
-            mounted(Protocol::Compact, &bytes, 3, None),
+            mounted(WeaponTable::Late, &bytes, 3, None),
             Some(Weapon::Chain)
         );
-        assert_eq!(mounted(Protocol::Compact, &bytes, 3, Some(23)), None);
+        assert_eq!(mounted(WeaponTable::Late, &bytes, 3, Some(23)), None);
         let mut b = Writer {
             bytes: &mut bytes,
             pos: 0,
@@ -1778,7 +1887,8 @@ pub(super) mod tests {
         b.pos += 9;
         b.put(0x1ac0, 14);
         let point = 13 + 62 + 159;
-        let (gear, header) = initial(Protocol::Timestamped, &bytes, point).unwrap();
+        let (gear, header) =
+            initial(Protocol::Timestamped, WeaponTable::Early, &bytes, point).unwrap();
         assert_eq!(header, 13);
         assert_eq!(gear.target, Some(89));
         assert_eq!(gear.class, Some(2));
@@ -1786,8 +1896,8 @@ pub(super) mod tests {
         assert_eq!(gear.pack, Some(Pack::Energy));
         assert_eq!(pack_image(Protocol::Compact, 699), Some(Pack::Energy));
         assert_eq!(pack_image(Protocol::Timestamped, 699), Some(Pack::Repair));
-        assert!(initial(Protocol::Compact, &bytes[..10], point).is_none());
-        assert!(initial(Protocol::Compact, &bytes, point + 1).is_none());
+        assert!(initial(Protocol::Compact, WeaponTable::Late, &bytes[..10], point).is_none());
+        assert!(initial(Protocol::Compact, WeaponTable::Late, &bytes, point + 1).is_none());
         assert_eq!(armour(189), Some(1));
         assert_eq!(armour(188), None);
     }

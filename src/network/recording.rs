@@ -322,6 +322,7 @@ impl Recording {
         stations.packet(protocol, snapshot, 0);
         let mut players = players::Players::default();
         players.protocol = protocol;
+        players.weapons = players::WeaponTable::detect(protocol, data);
         players.teams = teams::read(snapshot, protocol, book.as_ref());
         players.seed(snapshot);
         let terrain_file = book.as_ref().and_then(|book| terrain_file(snapshot, book));
