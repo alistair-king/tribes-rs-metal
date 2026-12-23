@@ -45,6 +45,9 @@ fn armour(id: u32) -> Option<usize> {
 fn pack_image(protocol: Protocol, id: u32) -> Option<Pack> {
     // The two base recordings have different numbers of preceding
     // turret datablocks. Offsets follow pack.cs and its included scripts.
+    if id == super::stations::datablock(protocol) + 1 {
+        return Some(Pack::Inventory);
+    }
     let base = match protocol {
         Protocol::Timestamped => 686,
         Protocol::Compact => 693,
@@ -115,7 +118,7 @@ fn initial(protocol: Protocol, bytes: &[u8], point: usize) -> Option<(Gear, usiz
         } else {
             None
         };
-        if b.pos == point - 113 && matches!(b.get(14)?, 0x1ac0 | 0x1bc0) {
+        if b.pos == point - 113 && matches!(b.get(14)?, 0x18c0 | 0x1ac0 | 0x1bc0) {
             return Some((
                 Gear {
                     target,
@@ -247,10 +250,7 @@ struct Sample {
     death: Option<(usize, u8)>,
 }
 
-fn read_update(mut b: Reader, reference: [f32; 3], initial: bool) -> Option<Sample> {
-    // Two state flags precede the point. 588cf0 reads sign then magnitude
-    // independently per coordinate, relative to the connection reference.
-    b.get(2)?;
+fn position(b: &mut Reader<'_>, reference: [f32; 3]) -> Option<[f32; 3]> {
     let width = [16, 18, 20, 32][b.get(2)? as usize];
     let mut point = reference;
     for coord in &mut point {
@@ -264,6 +264,14 @@ fn read_update(mut b: Reader, reference: [f32; 3], initial: bool) -> Option<Samp
             return None;
         }
     }
+    Some(point)
+}
+
+fn read_update(mut b: Reader, reference: [f32; 3], initial: bool) -> Option<Sample> {
+    // Two state flags precede the point. 588cf0 reads sign then magnitude
+    // independently per coordinate, relative to the connection reference.
+    b.get(2)?;
+    let point = position(&mut b, reference)?;
     if b.get(1)? != 0 {
         b.pos += 13 + 11 + 10;
     } // speed, vector azimuth and elevation
@@ -425,11 +433,89 @@ pub(crate) struct Players {
     pub(crate) reports: [Option<StateSound>; 12],
     shots: Vec<Shot>,
     active: Vec<Track>,
+    contacts: std::collections::BTreeMap<u8, Contact>,
     equipment: std::collections::HashMap<u8, (usize, Gear)>,
     segments: Vec<Segment>,
 }
 
+struct Contact {
+    tick: usize,
+    point: [f32; 3],
+    gear: Gear,
+}
+
 impl Players {
+    // Snapshot ghosts use a fixed-width index. In ordinary packets the
+    // variable-width index fills the high bits of the identity hint.
+    pub(super) fn seed(&mut self, snapshot: &[u8]) {
+        for (i, w) in snapshot.windows(2).enumerate().skip(3) {
+            let word = u16::from_le_bytes([w[0], w[1]]);
+            for shift in 0..8 {
+                if word >> shift & 511 != 0x132 {
+                    continue;
+                }
+                let start = i * 8 + shift;
+                let Some(id) = (Reader {
+                    bytes: snapshot,
+                    pos: start - 9,
+                })
+                .get(9) else {
+                    continue;
+                };
+                if id >= 64 {
+                    continue;
+                }
+                for distance in [199, 221] {
+                    let point = start + distance;
+                    let Some((gear, header)) = initial(self.protocol, snapshot, point) else {
+                        continue;
+                    };
+                    let Some(target) = gear.target else { continue };
+                    if header != start || self.teams.get(target).is_none_or(Option::is_none) {
+                        continue;
+                    }
+                    let mut bits = Reader {
+                        bytes: snapshot,
+                        pos: point,
+                    };
+                    if bits.get(2) != Some(3) {
+                        continue;
+                    }
+                    bits.pos = point;
+                    if let Some(point) = position(&mut bits, [0.; 3]) {
+                        self.contacts.insert(
+                            (id as u8) << 2 | 3,
+                            Contact {
+                                tick: 0,
+                                point,
+                                gear,
+                            },
+                        );
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    fn contact(&self, sample: &Sample, tick: usize) -> Option<Gear> {
+        let hint = sample.identity?;
+        // The lowest two bits may belong to the preceding record. Keep
+        // each observed hint independently and require spatial continuity.
+        self.contacts
+            .range((hint & !3)..=(hint | 3))
+            .filter_map(|(_, c)| {
+                let dt = tick.saturating_sub(c.tick);
+                if dt > 64 {
+                    return None;
+                }
+                let d = squared(sample.point, c.point);
+                (d <= (3. + 4. * dt as f32).powi(2)).then_some((d, c.gear))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, g)| g)
+    }
+
     pub fn observe(&mut self, bytes: &[u8], offset: usize, tick: usize, reference: [f32; 3]) {
         let mut samples = Vec::new();
         // Unaligned common no-extra-fields prefix including move presence,
@@ -538,10 +624,13 @@ impl Players {
                     .and_then(|id| self.equipment.get(&id))
                     .filter(|(last, _)| tick.saturating_sub(*last) <= 64)
                 {
-                    sample.gear.target = previous.target;
                     sample.gear.class = previous.class;
                     sample.gear.pack = sample.gear.pack.or(previous.pack);
                     sample.gear.weapon = sample.gear.weapon.or(previous.weapon);
+                }
+                if let Some(previous) = self.contact(&sample, tick) {
+                    sample.gear.target = previous.target;
+                    sample.gear.class = previous.class;
                 }
             }
             if let Some(id) = sample.identity {
@@ -648,6 +737,20 @@ impl Players {
                     travel: 0.,
                     flash: None,
                 });
+            }
+            if let (Some(target), Some(hint)) = (sample.gear.target, sample.identity) {
+                if sample.death.is_some() {
+                    self.contacts.retain(|_, c| c.gear.target != Some(target));
+                } else {
+                    self.contacts.insert(
+                        hint,
+                        Contact {
+                            tick,
+                            point: sample.point,
+                            gear: sample.gear,
+                        },
+                    );
+                }
             }
         }
     }
@@ -841,6 +944,64 @@ mod tests {
         b.put(1, 1);
         b.put(0, 5);
         bytes
+    }
+
+    #[test]
+    fn snapshot_enemy_survives_short_updates_but_not_index_reuse() {
+        let mut bytes = [0; 64];
+        let mut b = Writer {
+            bytes: &mut bytes,
+            pos: 20,
+        };
+        b.put(39, 9);
+        let start = b.pos;
+        b.put(0x132, 9);
+        b.put(200, 11);
+        b.put(3, 2);
+        b.put(64, 9);
+        b.pos += 23;
+        b.put(0x9f, 8);
+        b.put(3, 2);
+        b.put(465, 11);
+        b.pos += 11;
+        b.put(0x18c0, 14);
+        b.pos = start + 199;
+        let point = [-369.5f32, -616., 261.];
+        b.put(3, 2);
+        for v in point {
+            b.put(v.to_bits(), 32);
+        }
+        let mut p = Players {
+            teams: vec![None; 512],
+            ..Default::default()
+        };
+        p.teams[64] = Some(false);
+        p.seed(&bytes);
+        let mut sample = Sample {
+            point,
+            yaw: 0.,
+            trigger: false,
+            gear: Gear::default(),
+            identity: Some(159),
+            death: None,
+        };
+        p.link(0, vec![sample]);
+        sample.identity = Some(157);
+        p.link(2, vec![sample]);
+        let mut out = [Actor::default(); 12];
+        assert_eq!(p.sample(1., [0.; 7], &mut out), 1);
+        assert_eq!(out[0].relation, 1);
+        assert!(p.contact(&sample, 68).is_none());
+        sample.point = [100.; 3];
+        p.link(3, vec![sample]);
+        p.link(4, vec![sample]);
+        assert_eq!(p.sample(3., [0.; 7], &mut out), 1);
+        assert_eq!(out[0].relation, 0);
+        assert_eq!(pack_image(Protocol::Compact, 1059), Some(Pack::Inventory));
+        assert_eq!(
+            pack_image(Protocol::Timestamped, 1041),
+            Some(Pack::Inventory)
+        );
     }
 
     #[test]

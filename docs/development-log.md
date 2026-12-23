@@ -3104,3 +3104,15 @@ Recognise seven-argument ChatMessage and eight-argument CannedChatMessage events
 Counted 166 radio calls and 272 total lines in Riverdance, 557 and 959 in Katabatic, and 150 and 383 in Surreal. Temporary Metal checks exercised all three recordings, live Hunters, local VVY, pause, rewind and resizing. Inspected the rendered chat bitmaps for names, key sequences and channel colours. Moved the FPS counter to the top centre. Applied a readability adjustment of 1.8× to red and 1.4× to green marker dimensions. In the controlled 12-frame scene red coverage rose from 2448 to 8196 pixels and green from 2448 to 4680. This only changes size. Unresolved replay targets still lack arrows.
 
 Passed 275 portable and 175 separate local installer tests, formatting, strict Clippy, native warning and syntax checks, debug and release builds and git diff --check.
+
+## 2026-12-23 — Replay enemy arrows and portable inventory stations
+
+Short remote movement updates lacked the identity needed to colour many markers. Seed the tracker from validated opening Player ghosts with full float positions, including the 0x18c0 tail. Associate the six common high bits of packet identity hints with nearby, recently observed targets. Keep separate observations for each hint. Expire matches after 64 moves, clear dead contacts and refuse distant reuse. Team colours still come from the recording's target table. This is partial tracking. Crossings, late joins and target changes can leave missing or incorrect markers.
+
+In one-second Metal samples over the first 160 seconds, Riverdance showed red pixels in 29 frames starting at 64 seconds, Katabatic in 9 starting at 31 seconds and Surreal in 97 starting at 17 seconds. The earlier Surreal run with looser matching produced more markers but could carry affiliations between unrelated actors.
+
+The deployed inventory StaticShape and its pack image occur as consecutive datablocks, 1040/1041 for the timestamped layout and 1058/1059 for compact. Check the class, target, transform flag, upright quaternion and unit scale. Index observed placements by move and target, coalesce scope resends and retire replaced shapes. Reuse the existing station model and deployment clip. Counted 32 placements on Riverdance, 19 on Katabatic and 33 on Surreal. First observations at moves 1856, 585 and 419 respectively can be later than deployment. Direct deletion and service events remain unresolved, so stations may persist until slot reuse. Live gameplay is unchanged.
+
+A temporary Metal probe paused Surreal and independently toggled each draw path. At 17 seconds removing enemy arrows changed 333 pixels. At 487.68 seconds hiding deployed stations changed 4,499 pixels. Restoring each layer reversed the same number of pixels. The stationary controls had zero differences. Probes and recordings remain outside Git.
+
+Passed 277 regular tests, 175 separate local installer tests, formatting, strict Clippy, native warning and syntax checks, debug and release builds and git diff --check.

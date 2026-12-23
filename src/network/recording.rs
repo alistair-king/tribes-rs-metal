@@ -1,6 +1,7 @@
 //! Offline Tribes 2 v4 replay (protocols 48 and 51). Never execute snapshot contents.
 mod players;
 mod radio;
+mod stations;
 mod teams;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
 use crate::{archive::inflate_recording, invalid};
@@ -70,6 +71,7 @@ pub struct Recording {
     pub protocol: Protocol,
     pub truncated: bool,
     radio: Vec<Call>,
+    stations: stations::Stations,
     pub(crate) chat: Vec<(usize, String, usize)>,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
@@ -160,6 +162,12 @@ impl Recording {
     ) -> io::Result<Self> {
         Self::load(path, Some((inv, settings)))
     }
+    pub fn deployed_stations(
+        &self,
+        tick: usize,
+    ) -> impl Iterator<Item = (usize, [f32; 3], [f32; 2])> + '_ {
+        self.stations.active(tick)
+    }
     pub fn chat_lines(&self) -> usize {
         self.chat.len()
     }
@@ -219,9 +227,12 @@ impl Recording {
     ) -> io::Result<Self> {
         let book = assets.and_then(|(inv, _)| radio::Codebook::build(&inv.radio_frequencies));
         let mut radio = Vec::new();
+        let mut stations = stations::Stations::default();
+        stations.packet(protocol, snapshot, 0);
         let mut players = players::Players::default();
         players.protocol = protocol;
         players.teams = teams::read(snapshot, protocol, book.as_ref());
+        players.seed(snapshot);
         let mut decoder = assets
             .and_then(|(_, settings)| radio::Decoder::new(protocol, snapshot, book?, settings));
         let mut previous_time = None;
@@ -267,6 +278,7 @@ impl Recording {
             match (header >> 12, block.len()) {
                 (0, _) => {
                     packets += 1;
+                    stations.packet(protocol, block, held.len());
                     // Network events arrive on the local move timeline even
                     // when a packet contains no player camera correction.
                     if let Some(d) = &mut decoder {
@@ -377,6 +389,7 @@ impl Recording {
             protocol,
             truncated,
             radio,
+            stations,
             chat: decoder.map(|d| d.lines).unwrap_or_default(),
             players,
             fire,

@@ -498,6 +498,26 @@ impl Simulation {
     pub fn field_active(&self) -> bool {
         self.stations.visit.field_index.is_some()
     }
+    pub fn recorded_stations(
+        &self,
+        recording: &crate::network::recording::Recording,
+        tick: usize,
+        out: &mut [[f32; 12]],
+    ) -> u32 {
+        let Some(clips) = &self.sensor_clips else {
+            return 0;
+        };
+        let mut count = 0;
+        for (slot, (start, [x, y, z], [s, c])) in
+            out.iter_mut().zip(recording.deployed_stations(tick))
+        {
+            let [a, b, t, l] =
+                clips[2].field_sample((tick - start) as u64 * crate::network::MOVE_MS as u64, None);
+            *slot = [x, y, z, 1., s, c, 0., 0., a, b, t, l];
+            count += 1;
+        }
+        count
+    }
     pub fn field_stations(&self) -> impl ExactSizeIterator<Item = [f32; 12]> + '_ {
         self.stations.placed.iter().enumerate().map(|(i, p)| {
             let V(x, y, z) = p.center;

@@ -1513,7 +1513,7 @@ typedef struct {
             [enc setDepthStencilState:depth];
         }
     }
-    if (playing && (player.droppedCount || player.satchel[3] || player.mineCount || player.cameraCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
+    if ((playing || replayCount) && (player.droppedCount || player.satchel[3] || player.mineCount || player.cameraCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
         [enc setRenderPipelineState:dropPipeline];
         [enc setFragmentTexture:markerTexture atIndex:2];
         [enc setVertexBuffer:loader offset:0 atIndex:4];
