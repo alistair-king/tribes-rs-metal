@@ -31,6 +31,7 @@ pub(super) mod chat;
 pub(super) mod hud;
 pub(super) mod inventory;
 mod live;
+pub mod voice;
 pub use live::markers::Objective;
 pub(super) mod nav;
 pub(in crate::script) mod score;

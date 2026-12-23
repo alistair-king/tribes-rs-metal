@@ -2,6 +2,7 @@ use std::{env, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=native/loadout.h");
+    println!("cargo:rerun-if-changed=native/voice.h");
     println!("cargo:rerun-if-changed=native/player.h");
     println!("cargo:rerun-if-changed=native/room.h");
     let out = env::var("OUT_DIR").unwrap();

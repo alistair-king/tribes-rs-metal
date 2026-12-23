@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+V opens the scripted voice menu during live play and .rec playback, including while paused. All 22 pages and 148 command entries resolve against the installer. VGS plays Shazbot, VGCG plays Good game and VVY plays Yes. Local playback uses Male1. Further work includes historical voice events from recording packets and sending team/global radio to peers. No remote delivery, AI orders or animation callbacks in this pass.
+
 Recording playback and inspect-rec now recover complete blocks from prematurely ended DEFLATE streams in memory. Both packet flag variants work. Original Riverdance opened directly with 1845.632 seconds recovered and matched the separately repaired copy frame for frame. Existing Katabatic and Surreal recordings remain intact. Recovery cannot restore missing bytes. Continue with authoritative ghost updates for player and equipment state.
 
 Replay plays scripted weapon activation clips and reconstructs fixed equipment damage from the camera player's shots. Katabatic has a mortar switch near 1:12 and station wrecks near 1:19 and 1:22. Metal and audio probes verified both demos, including restoring the pads and their hum on rewind. The installer test covers generator damage across a life change. Next decode authoritative equipment damage, repairs and remote shot trajectories from ghost updates. Keep reconstructed state as a fallback.

@@ -9,6 +9,22 @@ use super::{
 use crate::network::Sample;
 use std::collections::BTreeMap;
 
+pub(super) fn keyboard_binding(bindings: &[&str], name: &str) -> Result<u8, String> {
+    Ok(bindings
+        .windows(10)
+        .rev()
+        .find(|w| {
+            w[..6] == ["moveMap", ".", "bind", "(", "keyboard", ","]
+                && w[7] == ","
+                && w[8].eq_ignore_ascii_case(name)
+                && w[9] == ")"
+        })
+        .map(|w| w[6].trim_matches('"'))
+        .filter(|s| s.len() == 1)
+        .ok_or("missing keyboard binding")?
+        .as_bytes()[0])
+}
+
 pub struct Bindings(BTreeMap<String, Program>);
 impl Bindings {
     pub fn from_script(source: &str) -> Result<Self, String> {

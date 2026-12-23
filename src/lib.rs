@@ -173,6 +173,7 @@ impl Inventory {
                                     | "scripts/aidefaulttasks.cs"
                                     | "scripts/aichat.cs"
                                     | "scripts/chatmenuhud.cs"
+                                    | "scripts/voicebinds.cs"
                                     | "scripts/cannedchatitems.cs"
                                     | "scripts/aiobjectivebuilder.cs"
                                     | "scripts/aiobjectives.cs"

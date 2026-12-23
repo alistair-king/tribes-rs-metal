@@ -59,13 +59,17 @@ pub fn playable(data: &[u8]) -> io::Result<Cow<'_, [u8]>> {
     let bytes = word(56) as usize;
     let declared = word(48) as usize;
     let tail = bytes % 512;
-    if (1..4).contains(&tail) {
+    // Male1 bas.clear ends with a lone byte after complete IMA blocks.
+    // Its fact count includes header nibbles, as in other stock voice files.
+    let nibble_count = matches!(declared.checked_sub(2 * bytes), Some(0 | 1));
+    let stray = tail == 1 && bytes > 512 && nibble_count;
+    if (1..4).contains(&tail) && !stray {
         return Err(invalid("partial IMA header"));
     }
     let available = bytes / 512 * 1017 + (tail * 2).saturating_sub(7);
     // The stock male1 voice files count every nibble, including block headers,
     // in fact. Use only the samples present in complete and short final blocks.
-    let samples = if tail > 0 && matches!(declared.checked_sub(2 * bytes), Some(0 | 1)) {
+    let samples = if tail > 0 && nibble_count {
         available
     } else {
         declared
@@ -143,6 +147,13 @@ mod tests {
         assert!(playable(&short).is_err());
         short[56] = 3;
         assert!(playable(&short).is_err());
+        let mut extra = wav.clone();
+        extra.push(0);
+        extra[56..60].copy_from_slice(&513u32.to_le_bytes());
+        extra[48..52].copy_from_slice(&1027u32.to_le_bytes());
+        assert_eq!(playable(&extra).unwrap().len(), 44 + 2 * 1017);
+        extra[48..52].copy_from_slice(&1018u32.to_le_bytes());
+        assert!(playable(&extra).is_err());
         wav[62] = 89;
         assert!(playable(&wav).is_err());
     }

@@ -28,6 +28,7 @@ typedef struct {
 enum { NoPack, AmmoPack, EnergyPack, RepairPack, ShieldPack, CloakingPack, JammerPack, MotionPack, PulsePack, InventoryPack, SatchelPack, PackKinds, DropKinds=PackKinds+12 };
 #import "player.h"
 #import "loadout.h"
+#import "voice.h"
 typedef int (*PlayerUpdate)(void *, PlayerFrame *, double, float, float, float, unsigned, unsigned);
 enum { Jump = 1, Jet = 2, Place = 4, Respawn = 8 };
 
@@ -152,7 +153,7 @@ typedef struct {
     const void *recording;
     ReplayAudio replayAudio;
     unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *,PlayerFrame *);
-    unsigned startCTF;
+    unsigned startCTF, radioKey;
     const CounterFont *font;
     const unsigned char *atlas;
     size_t atlasLen;
@@ -165,6 +166,8 @@ typedef struct {
     const float *roofs;
     void *simulation;
     PlayerUpdate update;
+    void *radio;
+    RadioInput radioInput;
 } Buildings;
 
 // Let drag gestures pass through landmark labels.
@@ -232,6 +235,7 @@ typedef struct {
     MapLabel *fpsLabel, *playerLabel;
     NSLayoutConstraint *noticeBottom;
     PlayerOverlay *overlay;
+    RadioPanel *radio;
     LoadoutPanel *menu;
     PlayerFrame player;
     BOOL firing, queuedFire;
@@ -319,6 +323,13 @@ typedef struct {
     [overlay loadCounter:mesh->font atlas:[NSData dataWithBytes:mesh->atlas length:mesh->atlasLen]];
     [overlay loadAssets:mesh->assets count:mesh->assetCount ambience:mesh->ambientCount sources:mesh->emitterCount generators:mesh->generatorCount effect:mesh->waterEffect indoors:mesh->indoorAudio];
     [self addSubview:overlay];
+    radio=[[RadioPanel alloc] initWithFrame:self.bounds];
+    radio.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    radio.context=mesh->radio;
+    radio.openKey=mesh->radioKey;
+    radio.input=mesh->radioInput;
+    radio.hidden=YES;
+    [self addSubview:radio];
     menu=[[LoadoutPanel alloc] initWithFrame:self.bounds];
     directCTF=mesh->startCTF!=0;
     overlay.practiceHints=!directCTF;
@@ -720,6 +731,7 @@ typedef struct {
     if (playing && menu.hidden && !player.continueButton[2]) [self captureMouse:YES];
 }
 - (void)windowWillClose:(NSNotification *)note {
+    [radio resetRadio];
     [overlay silence];
     firing = queuedFire = NO;
     [self captureMouse:NO];
@@ -755,6 +767,7 @@ typedef struct {
     }
 }
 - (void)windowDidResignKey:(NSNotification *)note {
+    [radio resetRadio];
     [overlay silence];
     firing = queuedFire = NO;
     [self captureMouse:NO];
@@ -1011,6 +1024,9 @@ typedef struct {
     [self advancePlayer:0 action:action];
 }
 - (void)keyDown:(NSEvent *)event {
+    BOOL canTalk=replayCount || (playing && menu.hidden && !player.chatEditing &&
+        !player.continueButton[2] && !player.scorePixels);
+    if ([radio consume:event enabled:canTalk]) return;
     if (replayCount) {
         if (event.keyCode==53) [self.window performClose:nil];
         if (event.keyCode==123) replayTime=fmax(0,replayTime-5);
@@ -1904,7 +1920,7 @@ typedef struct {
     if (replaySecond!=(int)replayTime && replayTitle) {
         replaySecond=(int)replayTime;
         int end=(int)replayEnd;
-        self.window.title=[NSString stringWithFormat:@"%@  •  %d:%02d / %d:%02d  %@  |  Space pause/play · ←/→ 5s · N next shot · R restart · Esc exit",
+        self.window.title=[NSString stringWithFormat:@"%@  •  %d:%02d / %d:%02d  %@  |  V voice · Space pause/play · ←/→ 5s · N next shot · R restart · Esc exit",
             replayTitle,replaySecond/60,replaySecond%60,end/60,end%60,replayPaused ? @"Paused" : @""];
     }
     double tick=replayTime/replayStep;

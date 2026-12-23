@@ -112,21 +112,7 @@ impl Editor {
         )?)?;
         let defaults = String::from_utf8_lossy(&files["scripts/controldefaults.cs"]);
         let bindings = crate::script::lex(&defaults)?;
-        let binding = |name: &str| -> Result<u8, String> {
-            Ok(bindings
-                .windows(10)
-                .rev()
-                .find(|w| {
-                    w[..6] == ["moveMap", ".", "bind", "(", "keyboard", ","]
-                        && w[7] == ","
-                        && w[8].eq_ignore_ascii_case(name)
-                        && w[9] == ")"
-                })
-                .map(|w| w[6].trim_matches('"'))
-                .filter(|s| s.len() == 1)
-                .ok_or("missing chat key")?
-                .as_bytes()[0])
-        };
+        let binding = |name| crate::script::controls::keyboard_binding(&bindings, name);
         let mut defs = Definitions::default();
         defs.selected_callbacks(
             &String::from_utf8_lossy(&files["scripts/hud.cs"]),

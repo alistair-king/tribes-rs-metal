@@ -7,6 +7,7 @@ use tribes::{
 
 mod duel;
 use std::ffi::c_void;
+use tribes::script::ctf::voice::{Response, VoiceMenu};
 use tribes::script::inventory::{Input as MenuInput, Screen};
 
 // Synchronous AppKit events on the same thread as move_player. Copy into
@@ -791,6 +792,34 @@ struct LoadoutInfo {
     pack: [u32; 2],
 }
 #[repr(C)]
+struct RadioResult {
+    data: *const u8,
+    len: usize,
+    rect: [usize; 4],
+}
+
+// AppKit copies the returned bitmap or WAV before the next synchronous key event.
+unsafe extern "C" fn radio_input(
+    context: *mut c_void,
+    page: u32,
+    key: u8,
+    out: &mut RadioResult,
+) -> u32 {
+    let menu = unsafe { &mut *context.cast::<VoiceMenu>() };
+    let (page, bytes) = match menu.press(page, key) {
+        Response::Menu(id, rect, pixels) => {
+            out.rect = rect;
+            (id, pixels)
+        }
+        Response::Play(wav) => (0, wav),
+        Response::Close => return 0,
+    };
+    out.data = bytes.as_ptr();
+    out.len = bytes.len();
+    page
+}
+
+#[repr(C)]
 struct Buildings {
     loadouts: *const LoadoutInfo,
     loadout_count: usize,
@@ -877,6 +906,7 @@ struct Buildings {
         &mut PlayerFrame,
     ) -> u32,
     start_ctf: u32,
+    radio_key: u32,
     font: *const tribes::settings::CounterFont,
     atlas: *const u8,
     atlas_len: usize,
@@ -901,6 +931,8 @@ struct Buildings {
         u32,
         u32,
     ) -> i32,
+    radio: *mut c_void,
+    radio_input: unsafe extern "C" fn(*mut c_void, u32, u8, &mut RadioResult) -> u32,
 }
 
 extern "C" {
@@ -1233,7 +1265,7 @@ fn main() -> io::Result<()> {
         };
         let (t, mut sky, hunt) = if recording.is_some() {
             println!(
-                "Replay on {map} with estimated player tracks and trigger flashes · Space pause · ←/→ seek · R restart · Esc exit"
+                "Replay on {map} with estimated player tracks and trigger flashes · V voice · Space pause · ←/→ seek · R restart · Esc exit"
             );
             let (t, sky) = inv.replay_scene(map)?;
             (t, sky, None)
@@ -1468,7 +1500,11 @@ fn main() -> io::Result<()> {
             }
             Desktop::Single(Box::new(simulation))
         };
+        let mut radio = VoiceMenu::read(&inv).map_err(io::Error::other)?;
         let buildings = Buildings {
+            radio_key: radio.open_key.into(),
+            radio: std::ptr::from_mut(&mut radio).cast(),
+            radio_input,
             loadouts: loadouts.as_ptr(),
             loadout_count: loadouts.len(),
             inventory: std::ptr::from_mut(&mut inventory).cast(),
@@ -1589,13 +1625,13 @@ fn main() -> io::Result<()> {
         let title = CString::new(if recording.is_some(){
             format!("Tribes  •  {map}  •  Weapon replay")
         }else if endpoint.is_some(){
-            format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · Esc exit")
+            format!("Tribes  •  {map}  •  {session}    |    WASD move · V voice · Tab camera · F2 scores · Ctrl-F throw flag · Esc exit")
         }else if hunters{
-            format!("Tribes  •  {map}  •  Hunters preview    |    WASD move · Tab camera · Esc exit")
+            format!("Tribes  •  {map}  •  Hunters preview    |    WASD move · V voice · Tab camera · Esc exit")
         }else if start_ctf {
-            format!("Tribes  •  {map}  •  {session}    |    WASD move · Tab camera · F2 scores · Ctrl-F throw flag · P camera mode · Esc exit")
+            format!("Tribes  •  {map}  •  {session}    |    WASD move · V voice · Tab camera · F2 scores · Ctrl-F throw flag · P camera mode · Esc exit")
         } else {format!(
-            "Tribes  •  {map}    |    P player · WASD · Q/E · drag to look · L labels · B buildings · I lighting · O power · V plants · G fog · F uncap · R reset · Esc exit"
+            "Tribes  •  {map}    |    P player · WASD · Q/E · drag to look · L labels · B buildings · I lighting · O power · V plants/player voice · G fog · F uncap · R reset · Esc exit"
         )})
         .unwrap();
         // The native view copies all 256² samples and the origin on the main thread.
