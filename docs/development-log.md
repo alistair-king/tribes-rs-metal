@@ -3116,3 +3116,9 @@ The deployed inventory StaticShape and its pack image occur as consecutive datab
 A temporary Metal probe paused Surreal and independently toggled each draw path. At 17 seconds removing enemy arrows changed 333 pixels. At 487.68 seconds hiding deployed stations changed 4,499 pixels. Restoring each layer reversed the same number of pixels. The stationary controls had zero differences. Probes and recordings remain outside Git.
 
 Passed 277 regular tests, 175 separate local installer tests, formatting, strict Clippy, native warning and syntax checks, debug and release builds and git diff --check.
+
+## 2026-12-23 — Replay FPS toggle
+
+The replay key handler returned before reaching the live F binding. Route F through the existing Metal benchmark toggle after voice menu handling, ignore repeats and list it in the replay title and terminal help. A temporary native probe sent F key events during Surreal playback and while paused. Verified uncapped draws, disabled display sync, ignored key repeat, restored sync and 60 FPS, and preserved the replay clock while paused.
+
+Passed 277 regular tests and 175 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.

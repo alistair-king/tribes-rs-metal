@@ -1319,7 +1319,7 @@ fn main() -> io::Result<()> {
         };
         let (t, mut sky, hunt) = if recording.is_some() {
             println!(
-                "Replay on {map} with estimated player tracks and trigger flashes · V voice · Space pause · ←/→ seek · R restart · Esc exit"
+                "Replay on {map} with estimated player tracks and trigger flashes · V voice · Space pause · ←/→ seek · F FPS cap · R restart · Esc exit"
             );
             let (t, sky) = inv.replay_scene(map)?;
             (t, sky, None)

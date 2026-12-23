@@ -1043,14 +1043,19 @@ typedef struct {
     BOOL canTalk=replayCount || (playing && menu.hidden && !player.chatEditing &&
         !player.continueButton[2] && !player.scorePixels);
     if ([radio consume:event enabled:canTalk]) return;
+    NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (replayCount) {
+        if ([key isEqualToString:@"f"]) {
+            if (!event.isARepeat) [self toggleBenchmark];
+            return;
+        }
         if (event.keyCode==116 || event.keyCode==121) chatAction=event.keyCode==116 ? 2 : 3;
         if (!event.isARepeat && (event.modifierFlags & NSEventModifierFlagShift) &&
-            [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"p"]) chatAction=1;
+            [key isEqualToString:@"p"]) chatAction=1;
         if (event.keyCode==53) [self.window performClose:nil];
         if (event.keyCode==123) replayTime=fmax(0,replayTime-5);
         if (event.keyCode==124) replayTime=fmin(replayEnd,replayTime+5);
-        if (!event.isARepeat && nextShot && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"n"]) {
+        if (!event.isARepeat && nextShot && [key isEqualToString:@"n"]) {
             double shot=nextShot*(double)replayStep;
             replayTime=shot-replayTime>0.55 ? shot-0.5 : shot;
             replayPaused=NO;
@@ -1060,14 +1065,13 @@ typedef struct {
             if (replayTime>=replayEnd) replayTime=0;
             replayPaused=!replayPaused;
         }
-        if (!event.isARepeat && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"r"]) {
+        if (!event.isARepeat && [key isEqualToString:@"r"]) {
             replayTime=0;
             replayPaused=NO;
         }
         replaySecond=-1;
         return;
     }
-    NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (playing && player.continueButton[2]) {
         if (event.keyCode==53) {
             if (!event.isARepeat) [self advancePlayer:0 action:0 weaponKey:23];
@@ -1950,7 +1954,7 @@ typedef struct {
     if (replaySecond!=(int)replayTime && replayTitle) {
         replaySecond=(int)replayTime;
         int end=(int)replayEnd;
-        self.window.title=[NSString stringWithFormat:@"%@  •  %d:%02d / %d:%02d  %@  |  V voice · Space pause/play · ←/→ 5s · N next shot · R restart · Esc exit",
+        self.window.title=[NSString stringWithFormat:@"%@  •  %d:%02d / %d:%02d  %@  |  V voice · Space pause/play · ←/→ 5s · N next shot · F FPS cap · R restart · Esc exit",
             replayTitle,replaySecond/60,replaySecond%60,end/60,end%60,replayPaused ? @"Paused" : @""];
     }
     double tick=replayTime/replayStep;

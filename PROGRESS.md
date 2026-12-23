@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Recording playback now supports F for the same 60 FPS and uncapped modes as live play, including while paused. Verified both directions on Surreal.
+
 Replay now links initial player targets to short movement updates and draws deployed inventory stations. Check Surreal around 0:17 for enemy arrows and 8:07.68 for a portable station. All three local recordings show both marker colours in Metal. Unknown affiliations remain unmarked. Next decode reliable ghost deletion, changes to target slots and station service events. The station timeline handles observed replacements and backwards seeks, but a destroyed station may linger.
 
 The top-left ChatHud now receives local V captions and historical voice, team and global messages. Page Up/Down scroll and Shift+P cycles the original sizes in playback. Verified 272 Riverdance, 959 Katabatic and 383 Surreal lines. Red arrows use 1.8× and green 1.4× the previous dimensions. Follow up on dynamic string handles and missing target identities.
