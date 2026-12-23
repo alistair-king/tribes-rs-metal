@@ -80,7 +80,7 @@ typedef struct {
     unsigned sound, unarmed;
 } ReplayStation;
 typedef struct { unsigned event; float gain, pan; } ReplayReport;
-typedef struct { size_t previous; ReplayCall calls[8]; ReplayReport shots[12], step, deploy; } ReplayMix;
+typedef struct { size_t previous; ReplayCall calls[8]; ReplayReport shots[12], step, deploy[2]; } ReplayMix;
 typedef unsigned (*ReplayAudio)(void *,const void *,double,float,float,PlayerFrame *,ReplayMix *);
 typedef struct {
     unsigned relation;
@@ -1997,7 +1997,10 @@ typedef struct {
         // Spectators still hear the world, but have no body sounds.
         [overlay environment:&player active:YES];
         [overlay movementAudio:&player skiing:ski time:replayTime];
-        if (mix.deploy.event) [overlay fieldDeploy:mix.deploy.gain pan:mix.deploy.pan];
+        for (unsigned k=0;k<2;k++) {
+            ReplayReport cue=mix.deploy[k];
+            if (cue.event) [overlay fieldSound:k ? FieldActivate : FieldDeploy gain:cue.gain pan:cue.pan];
+        }
         [overlay messageAudio:&player];
         if (newTick && mix.step.event) [overlay remoteStep:mix.step.event gain:mix.step.gain pan:mix.step.pan];
         [overlay projectiles:weapon.gain pan:weapon.pan trigger:newTick];

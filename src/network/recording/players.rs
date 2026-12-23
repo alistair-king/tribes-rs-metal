@@ -306,7 +306,7 @@ fn squared(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 // Track only short gaps. IDs have variable width and can be reused after
 // death, so require a one-to-one motion match instead of assuming identity.
-const GAP: usize = 8;
+pub(super) const GAP: usize = 8;
 struct Track {
     previous: Option<usize>,
     last: Sample,
@@ -802,6 +802,22 @@ impl Players {
             .filter(move |s| s.start <= tick)
     }
 
+    pub(super) fn visitors(
+        &self,
+        tick: usize,
+    ) -> impl Iterator<Item = ([f32; 3], [f32; 3], usize)> + '_ {
+        self.at_tick(tick)
+            .filter(|s| s.from.death.is_none())
+            .map(move |s| {
+                let [x, y, z, _] = s.velocity();
+                (
+                    s.pose(tick as f32).0,
+                    [x, y, z],
+                    s.from.gear.class.unwrap_or(0),
+                )
+            })
+    }
+
     // Emit each stride crossing once in replay time. Contacts are checked
     // separately against the map at the interpolated foot position.
     pub(crate) fn steps(
@@ -911,11 +927,11 @@ pub(super) fn flash(time: f32, edge: Option<usize>) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::network::Writer;
 
-    fn remote(x: u32, yaw: u32, trigger: bool) -> [u8; 32] {
+    pub(in crate::network::recording) fn remote(x: u32, yaw: u32, trigger: bool) -> [u8; 32] {
         let mut bytes = [0; 32];
         let mut b = Writer {
             bytes: &mut bytes,

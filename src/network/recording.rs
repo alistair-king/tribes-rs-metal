@@ -167,6 +167,14 @@ impl Recording {
         &self,
         tick: usize,
     ) -> impl Iterator<Item = (usize, [f32; 3], [f32; 2])> + '_ {
+        self.stations
+            .active(tick)
+            .map(|s| (s.start, s.point, s.axis))
+    }
+    pub(crate) fn field_frames(
+        &self,
+        tick: usize,
+    ) -> impl Iterator<Item = stations::FieldFrame> + '_ {
         self.stations.active(tick)
     }
     pub fn chat_lines(&self) -> usize {
@@ -385,6 +393,9 @@ impl Recording {
                 if m[2] > 0. { m[2] } else { fov },
                 if anchor.observer { 0. } else { 1. },
             ]);
+        }
+        if let Some((_, settings)) = assets {
+            stations.visits(&frames, &players, settings);
         }
         Ok(Self {
             protocol,

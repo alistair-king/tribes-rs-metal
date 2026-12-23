@@ -7,7 +7,7 @@ pub(crate) struct Field {
     pub file: String,
     pub repair: bool,
     pub deploy_sound: super::StateSound,
-    pub sound: String,
+    pub sound: super::StateSound,
     #[cfg(test)]
     pub limit: usize,
 
@@ -44,15 +44,6 @@ impl Field {
             return Err("invalid station limit".into());
         }
         let ready = duration(b"Activate")?;
-        let sound = |name: &str| -> Result<String, String> {
-            let path = Data(defs, name.trim_matches('"'))
-                .text("filename")?
-                .to_lowercase();
-            if !path.starts_with("fx/") || path.contains("..") || !path.ends_with(".wav") {
-                return Err("invalid inventory sound".into());
-            }
-            Ok(format!("audio/{path}"))
-        };
         let allowed = |name| {
             Data(defs, name)
                 .flag("max[InventoryDeployable]")
@@ -69,10 +60,12 @@ impl Field {
                 0,
                 crate::combat::Weapon::Disc,
             )?,
-            sound: sound(&crate::station::callback::sound(
+            sound: super::StateSound::read(
                 defs,
-                "DeployedStationInventory",
-            )?)?,
+                &crate::station::callback::sound(defs, "DeployedStationInventory")?,
+                0,
+                crate::combat::Weapon::Disc,
+            )?,
             #[cfg(test)]
             limit: limit as usize,
 

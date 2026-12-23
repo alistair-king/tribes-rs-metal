@@ -1103,7 +1103,7 @@ struct ReplayMix {
     calls: [ReplayCall; 8],
     shots: [tribes::network::recording::Report; 12],
     step: tribes::network::recording::Report,
-    deploy: tribes::network::recording::Report,
+    deploy: [tribes::network::recording::Report; 2],
 }
 
 unsafe extern "C" fn replay_audio(
@@ -1173,7 +1173,7 @@ unsafe extern "C" fn replay_actors(
     let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
     player.chat_pixels = std::ptr::null();
     if let Desktop::Single(sim) = unsafe { &mut *desktop.cast::<Desktop>() } {
-        player.sensor_count[2] = sim.recorded_stations(rec, tick as usize, &mut player.sensors[2]);
+        player.sensor_count[2] = sim.recorded_stations(rec, tick, &mut player.sensors[2]);
         if player.chat_action != 0 {
             let _ = sim.chat_action((player.chat_action - 1) as usize);
         }

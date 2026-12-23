@@ -160,7 +160,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 - (void)projectObjectives:(const Frame *)frame;
 - (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger;
 - (void)messageAudio:(const PlayerFrame *)state;
-- (void)fieldDeploy:(float)gain pan:(float)pan;
+- (void)fieldSound:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)replayShot:(unsigned)slot;
 - (void)generatorBlast:(float)gain pan:(float)pan;
 - (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan;
@@ -272,10 +272,10 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [self play:GeneratorBlast];
     }
 }
-- (void)fieldDeploy:(float)gain pan:(float)pan {
-    sounds[FieldDeploy].volume=0.55f*gain;
-    sounds[FieldDeploy].pan=pan;
-    [self play:FieldDeploy];
+- (void)fieldSound:(unsigned)slot gain:(float)gain pan:(float)pan {
+    sounds[slot].volume=0.55f*gain;
+    sounds[slot].pan=pan;
+    [self play:slot];
 }
 - (void)messageAudio:(const PlayerFrame *)s {
     if (s->hudSound && s->hudSoundLen) {

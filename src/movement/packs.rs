@@ -505,8 +505,8 @@ impl Simulation {
         tick: usize,
         eye: [f32; 3],
         yaw: f32,
-    ) -> (crate::network::recording::Report, Option<&[u8]>) {
-        let mut best = crate::network::recording::Report::default();
+    ) -> ([crate::network::recording::Report; 2], Option<&[u8]>) {
+        let mut best = [crate::network::recording::Report::default(); 2];
         if after >= tick {
             return (best, None);
         }
@@ -518,18 +518,25 @@ impl Simulation {
             .and_then(|(_, path)| settings.equipment.as_ref()?.message_clip(path));
         if let Some(field) = settings.station.as_ref().and_then(|s| s.field.as_ref()) {
             let (sin, cos) = yaw.sin_cos();
-            for (start, [x, y, z], _) in recording.deployed_stations(tick) {
-                if start <= after {
-                    continue;
-                }
+            for frame in recording.field_frames(tick) {
+                let [x, y, z] = frame.point;
                 let delta = V(x - eye[0], y - eye[1], z - eye[2]);
-                let gain = field.deploy_sound.gain(delta.length());
-                if gain > best.gain {
-                    best = crate::network::recording::Report {
-                        event: 1,
-                        gain,
-                        pan: crate::combat::stereo_pan(delta, V(cos, -sin, 0.)),
-                    };
+                let cues = [
+                    (Some(frame.start), &field.deploy_sound),
+                    (frame.sound, &field.sound),
+                ];
+                for (report, (time, sound)) in best.iter_mut().zip(cues) {
+                    if time.is_none_or(|at| at <= after) {
+                        continue;
+                    }
+                    let gain = sound.gain(delta.length());
+                    if gain > report.gain {
+                        *report = crate::network::recording::Report {
+                            event: 1,
+                            gain,
+                            pan: crate::combat::stereo_pan(delta, V(cos, -sin, 0.)),
+                        };
+                    }
                 }
             }
         }
@@ -538,18 +545,19 @@ impl Simulation {
     pub fn recorded_stations(
         &self,
         recording: &crate::network::recording::Recording,
-        tick: usize,
+        tick: f32,
         out: &mut [[f32; 12]],
     ) -> u32 {
         let Some(clips) = &self.sensor_clips else {
             return 0;
         };
         let mut count = 0;
-        for (slot, (start, [x, y, z], [s, c])) in
-            out.iter_mut().zip(recording.deployed_stations(tick))
-        {
-            let [a, b, t, l] =
-                clips[2].field_sample((tick - start) as u64 * crate::network::MOVE_MS as u64, None);
+        for (slot, frame) in out.iter_mut().zip(recording.field_frames(tick as usize)) {
+            let [x, y, z] = frame.point;
+            let [s, c] = frame.axis;
+            let elapsed = |start: usize| (tick - start as f32) * crate::network::MOVE_MS as f32;
+            let service = frame.sweep.map(|start| elapsed(start) / 1000.);
+            let [a, b, t, l] = clips[2].field_sample(elapsed(frame.start) as u64, service);
             *slot = [x, y, z, 1., s, c, 0., 0., a, b, t, l];
             count += 1;
         }

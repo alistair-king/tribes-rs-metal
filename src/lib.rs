@@ -772,7 +772,7 @@ pub fn player_assets<'a>(
                 .station
                 .iter()
                 .filter_map(|s| s.field.as_ref())
-                .flat_map(|f| [f.deploy_sound.path.as_str(), f.sound.as_str()]),
+                .flat_map(|f| [f.deploy_sound.path.as_str(), f.sound.path.as_str()]),
         )
         .chain(settings.seeker.iter().map(|r| r.flare.toss.path.as_str()))
         .chain(settings.client_tones().iter().map(|s| s.path.as_str()))

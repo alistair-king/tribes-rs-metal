@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Portable station visits in recordings now run the installed trigger and service scripts for the recorder and other tracked players. The original Activate1 animation and FieldActivate sound use a seekable timeline. Check Riverdance around 1:35–1:37. Visits are inferred from armour overlap. Next decode authoritative station ownership, damage, thread starts and deletions to distinguish refusals from visits.
+
 Recorded deployment rejections now run through the script message callbacks. Newly observed portable stations play the spatial deploy clip. Check Riverdance at 1:23.97 for interference from another station and 1:32.29 for success. Next distinguish actual serverPlay3D events from late station arrivals and decode string updates spanning packets.
 
 Recording playback now supports F for the same 60 FPS and uncapped modes as live play, including while paused. Verified both directions on Surreal.

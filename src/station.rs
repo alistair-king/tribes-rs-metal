@@ -381,6 +381,21 @@ impl Stations {
         dt: f32,
         other: Option<&Visit>,
     ) -> Service {
+        let radius = combat.settings.damage.profiles[combat.player_profile]
+            .size
+            .0
+            * 0.5;
+        self.service_with_radius(pos, vel, combat, dt, other, radius)
+    }
+    pub(crate) fn service_with_radius(
+        &mut self,
+        pos: V,
+        vel: V,
+        combat: &mut crate::combat::Combat,
+        dt: f32,
+        other: Option<&Visit>,
+        radius: f32,
+    ) -> Service {
         combat.station_cloaked = false;
         let Some(c) = combat.settings.station.as_ref() else {
             return Service::Free;
@@ -393,10 +408,6 @@ impl Stations {
             return Service::Free;
         }
         let base = self.pad_contact(pos, c, 0.);
-        let radius = combat.settings.damage.profiles[combat.player_profile]
-            .size
-            .0
-            * 0.5;
         let (origin, ready, changed, powered, feed, contact) = if let Some(index) = base {
             let pad = &self.pads[index];
             let (feed, powered) = self.grid.pad(index);

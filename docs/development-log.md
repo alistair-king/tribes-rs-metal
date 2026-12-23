@@ -3132,3 +3132,13 @@ Use the original InventoryDeployableImage deploySound profile for the closest au
 Riverdance move 2624 (83.968 seconds) defines handles 938, 950 and 934 for the failure, nearby inventory interference message and misc.error.wav. Move 2884 (92.288 seconds) contains MsgTeamDeploySuccess and station target 99. A temporary native playback probe confirmed both audio players reported playing. Repeated frames and direct seeks stayed silent. Crossing the placement again after rewind fired once. The recording yielded 273 chat lines and 166 radio calls. Added installer coverage for both protocols, truncated messages and repeated attempts.
 
 Passed 277 regular tests, 176 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.
+
+## 2026-12-24 — Recorded portable station visits
+
+Replay had always passed an empty service time to the deployed inventory model. Reconstruct visits at the move rate from the recorder's non-spectator frames and living remote movement segments, including actors outside the twelve display slots. Run the original opening trigger and service callbacks in a separate simulation. Cache accepted visit intervals and sweep start ticks. The original Activate1 keys now interpolate at render time. Play the getSound profile with its scripted 3D falloff and pan once on entry. Deployment, portable activation and fixed pad sounds remain independent. Direct seeks skip audio and restore the pose from the selected tick.
+
+The playback contact estimate uses each armour's horizontal half-diagonal for uncertain rotation, the closest overlapping trigger and the movement tracker's gap tolerance. Single observations that never reach the service sweep are discarded. Station ownership, damage and deletion are incomplete, so reconstructed overlaps can trigger an incorrect visit or miss one. This does not apply station purchases to the recording. Live play retains its previous collision radius.
+
+Riverdance first-person service starts at move 2976 (95.232 seconds). An independent remote contact at move 10241 (327.712 seconds) produced gain 0.67 and pan -0.15 from the recorder's position. A temporary camera near that station confirmed a 16,959-pixel change between active and idle poses at move 10260. Native probes confirmed the activation voice played. Added an installer regression covering deployment delay, scope resends, other players, spectator exclusion, short gaps, departure, re-entry and seeking.
+
+Verified Riverdance moves 2995 and 15102 with active versus idle frame comparisons. Passed 277 regular tests, 177 local installer tests, formatting, strict Clippy, native syntax and warning checks, debug and release builds and git diff --check.
