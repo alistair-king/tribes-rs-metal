@@ -67,7 +67,75 @@ pub struct StationFrame {
     pub unarmed: bool,
 }
 
+// Both v4 layouts carry a TerrainBlock ghost near the end of the initial
+// snapshot. The nine-bit class is followed by a 32-bit word and two Torque
+// strings. Check both fields to exclude chat, demo names and false alignments.
+fn terrain_file(snapshot: &[u8], book: &radio::Codebook) -> Option<String> {
+    let bytes = &snapshot[snapshot.len().saturating_sub(64 * 1024)..];
+    for (i, pair) in bytes.windows(2).enumerate().rev() {
+        let word = u16::from_le_bytes([pair[0], pair[1]]);
+        for shift in 0..8 {
+            if (word >> shift) & 511 != 0x15b {
+                continue;
+            }
+            let mut r = Reader {
+                bytes,
+                pos: i * 8 + shift + 9 + 32,
+            };
+            let Some(name) = book.string(&mut r) else {
+                continue;
+            };
+            if name.len() <= 4
+                || !name.to_ascii_lowercase().ends_with(".ter")
+                || name.contains(['/', '\\'])
+                || name.chars().any(char::is_control)
+            {
+                continue;
+            }
+            if book
+                .string(&mut r)
+                .is_some_and(|s| s.to_ascii_lowercase().starts_with("details/") && s.len() > 8)
+            {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn terrain_requires_an_intact_terrain_block() {
+    use super::Writer;
+    let book = radio::Codebook::build(&[0; 256]).unwrap();
+    for shift in 0..8 {
+        let mut bytes = [0; 80];
+        let mut w = Writer {
+            bytes: &mut bytes,
+            pos: shift,
+        };
+        w.put(0x15b, 9);
+        w.put(0x12345678, 32);
+        for field in ["BeggarsRun.ter", "details/desertdet2"] {
+            w.put(0, 1);
+            w.put(field.len() as u32, 8);
+            for v in field.bytes() {
+                w.put(v.into(), 8);
+            }
+        }
+        let end = w.pos.div_ceil(8);
+        assert_eq!(
+            terrain_file(&bytes[..end], &book).as_deref(),
+            Some("BeggarsRun.ter")
+        );
+        assert!(terrain_file(&bytes[..end - 1], &book).is_none());
+        bytes[0] ^= 1 << shift;
+        assert!(terrain_file(&bytes, &book).is_none());
+    }
+}
+
 pub struct Recording {
+    /// Available when decoded with the installed network string table.
+    pub terrain_file: Option<String>,
     pub protocol: Protocol,
     pub truncated: bool,
     radio: Vec<Call>,
@@ -256,6 +324,7 @@ impl Recording {
         players.protocol = protocol;
         players.teams = teams::read(snapshot, protocol, book.as_ref());
         players.seed(snapshot);
+        let terrain_file = book.as_ref().and_then(|book| terrain_file(snapshot, book));
         let mut decoder = assets
             .and_then(|(_, settings)| radio::Decoder::new(protocol, snapshot, book?, settings));
         let mut previous_time = None;
@@ -416,6 +485,7 @@ impl Recording {
             truncated,
             radio,
             stations,
+            terrain_file,
             deploy_errors: decoder
                 .as_mut()
                 .map(|d| std::mem::take(&mut d.deploy_errors))

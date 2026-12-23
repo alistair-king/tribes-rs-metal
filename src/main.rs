@@ -1337,8 +1337,11 @@ fn main() -> io::Result<()> {
         inv.streams, inv.archives, inv.entries
     );
     if let (Some(map), Some(mut settings)) = (map, settings) {
-        let map = if recording.is_some() && map.is_empty() {
-            inv.recording_map(Path::new(&args[1]))?
+        let map = if let Some(rec) = recording.as_ref().filter(|_| map.is_empty()) {
+            if let Some(file) = &rec.terrain_file {
+                println!("Recorded terrain {file}");
+            }
+            inv.replay_map(Path::new(&args[1]), rec.terrain_file.as_deref())?
         } else {
             map
         };

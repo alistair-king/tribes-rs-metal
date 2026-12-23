@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Replay map selection now uses the recorded TerrainBlock and installed mission terrainFile declarations. Explicit map overrides still take priority. Filename matching covers recordings without a recognised terrain record and helps distinguish missions sharing terrain. Verified all seven local examples, including renamed inputs. Six scenes loaded. TWL-Drifts.ter needs a matching installed mission and terrain.
+
 H places a scripted beacon or switches the one under the reticle. F9 toggles beacon markers, Shift-H toggles hitboxes. Hunters needs a station visit first. Both recording layouts now show BeaconObject transforms and friendly HUD markers. Next investigate delta-only type changes and deletion with a known placement sequence. Current playback can retain a destroyed beacon. Verify the inferred mode bits and HUD spacing against original footage.
 
 Live and replay team arrows now follow the animated head at close range, with the tip gap capped at half the scaled marker height. Controlled Metal comparisons preserved long-range markers for all three armours. Check steep overhead views and low poses when comparing to original footage.

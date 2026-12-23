@@ -68,6 +68,22 @@ pub struct Inventory {
     message_audio: std::sync::Arc<BTreeMap<String, audio::MessageClip>>,
 }
 
+fn terrain_field<'a>(text: &'a str, key: &str) -> io::Result<&'a str> {
+    let block = text
+        .split_once("new TerrainBlock(")
+        .and_then(|(_, s)| s.split_once('}'))
+        .ok_or_else(|| invalid("missing TerrainBlock"))?
+        .0;
+
+    block
+        .lines()
+        .find_map(|line| {
+            let (k, v) = line.split_once('=')?;
+            (k.trim() == key).then(|| v.trim().trim_end_matches(';').trim_matches('"'))
+        })
+        .ok_or_else(|| invalid(&format!("missing {key}")))
+}
+
 impl Inventory {
     pub fn load(path: &Path) -> io::Result<Self> {
         Self::scan(path, &mut |_, _| {})
@@ -401,6 +417,49 @@ impl Inventory {
             })
     }
 
+    /// Match the recorded terrain to installed mission definitions. A map
+    /// filename and its terrain filename need not have the same stem.
+    pub fn replay_map<'a>(&'a self, path: &'a Path, terrain: Option<&str>) -> io::Result<&'a str> {
+        let Some(terrain) = terrain else {
+            return self.recording_map(path);
+        };
+        let mut candidates = Vec::new();
+        for (key, bytes) in self.resources.range("missions/".to_string()..) {
+            let Some(file) = key.strip_prefix("missions/") else {
+                break;
+            };
+            let Some(map) = file.strip_suffix(".mis") else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(bytes);
+            if terrain_field(&text, "terrainFile")
+                .is_ok_and(|name| name.eq_ignore_ascii_case(terrain))
+            {
+                candidates.push(map);
+            }
+        }
+        if let [only] = candidates.as_slice() {
+            return Ok(*only);
+        }
+        if candidates.is_empty() {
+            return Err(invalid(&format!("no installed mission uses recorded terrain {terrain}. Install the matching map or specify tribes play FILE MAP")));
+        }
+        if let Ok(hint) = self.recording_map(path) {
+            if let Some(&map) = candidates.iter().find(|m| m.eq_ignore_ascii_case(hint)) {
+                return Ok(map);
+            }
+        }
+        if let Some((stem, _)) = terrain.rsplit_once('.') {
+            if let Some(&map) = candidates.iter().find(|m| m.eq_ignore_ascii_case(stem)) {
+                return Ok(map);
+            }
+        }
+        Err(invalid(&format!(
+            "multiple missions use {terrain} ({}), specify tribes play FILE MAP",
+            candidates.join(", ")
+        )))
+    }
+
     /// Load the recorded scene without starting a new round.
     pub fn replay_scene(&self, map: &str) -> io::Result<(Terrain, Sky)> {
         let mission = self
@@ -445,20 +504,7 @@ impl Inventory {
     }
     fn terrain_for(&self, mission: &[u8], hunters: bool) -> io::Result<Terrain> {
         let text = String::from_utf8_lossy(mission);
-        let block = text
-            .split_once("new TerrainBlock(")
-            .and_then(|(_, s)| s.split_once('}'))
-            .ok_or_else(|| invalid("missing TerrainBlock"))?
-            .0;
-        let field = |key: &str| {
-            block
-                .lines()
-                .find_map(|line| {
-                    let (k, v) = line.split_once('=')?;
-                    (k.trim() == key).then(|| v.trim().trim_end_matches(';').trim_matches('"'))
-                })
-                .ok_or_else(|| invalid(&format!("missing {key}")))
-        };
+        let field = |key: &str| terrain_field(&text, key);
         let file = field("terrainFile")?.to_ascii_lowercase();
         let data = self
             .resources
@@ -831,6 +877,44 @@ mod tests {
         assert!(stream(&data, 4).is_err());
     }
 
+    #[test]
+    fn replay_uses_terrain_before_filename() {
+        let mut inv = Inventory::default();
+        for (name, terrain) in [
+            ("foo", "Shared.ter"),
+            ("bar", "Shared.ter"),
+            ("beggarsrun", "BeggarsRun.ter"),
+            ("custom", "Other.ter"),
+        ] {
+            inv.resources.insert(
+                format!("missions/{name}.mis"),
+                format!("new TerrainBlock(Terrain) {{\nterrainFile = \"{terrain}\";\n}};")
+                    .into_bytes(),
+            );
+        }
+        let path = Path::new("bk.beggars.HO.rec");
+        assert_eq!(
+            inv.replay_map(path, Some("beggarsrun.ter")).unwrap(),
+            "beggarsrun"
+        );
+        assert_eq!(
+            inv.replay_map(Path::new("foo.rec"), Some("Other.ter"))
+                .unwrap(),
+            "custom"
+        );
+        assert_eq!(inv.replay_map(Path::new("foo.rec"), None).unwrap(), "foo");
+        assert_eq!(
+            inv.replay_map(Path::new("bar.rec"), Some("Shared.ter"))
+                .unwrap(),
+            "bar"
+        );
+        assert!(inv.replay_map(path, Some("Shared.ter")).is_err());
+        assert!(inv
+            .replay_map(path, Some("TWL-Drifts.ter"))
+            .unwrap_err()
+            .to_string()
+            .contains("TWL-Drifts.ter"));
+    }
     #[test]
     fn recording_names_match_installed_maps() {
         let mut inv = Inventory::default();
