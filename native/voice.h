@@ -5,12 +5,21 @@ typedef struct {
 } RadioResult;
 typedef unsigned (*RadioInput)(void *, unsigned, unsigned char, RadioResult *);
 
+typedef struct {
+    const unsigned char *bytes;
+    size_t len;
+    unsigned sender;
+    float pitch;
+} ReplayCall;
+
 @interface RadioPanel : NSView
 @property(nonatomic) void *context;
 @property(nonatomic) unsigned openKey;
 @property(nonatomic) RadioInput input;
 - (BOOL)consume:(NSEvent *)event enabled:(BOOL)enabled;
 - (void)resetRadio;
+- (void)recorded:(ReplayCall)call;
+- (void)stopRecordingVoices;
 @end
 
 @implementation RadioPanel {
@@ -18,10 +27,37 @@ typedef unsigned (*RadioInput)(void *, unsigned, unsigned char, RadioResult *);
     NSBitmapImageRep *bitmap;
     NSPoint offset;
     AVAudioPlayer *speech;
+    NSMutableDictionary<NSNumber *,AVAudioPlayer *> *speakers;
     NSMutableIndexSet *consumed;
 }
 - (NSView *)hitTest:(NSPoint)p { return nil; }
+- (void)stopRecordingVoices {
+    for (AVAudioPlayer *player in speakers.allValues) [player stop];
+    [speakers removeAllObjects];
+}
+- (void)recorded:(ReplayCall)call {
+    // The chat script stops a previous line from the same sender only.
+    if (!speakers) speakers=[NSMutableDictionary dictionary];
+    for (NSNumber *key in speakers.allKeys)
+        if (!speakers[key].playing) [speakers removeObjectForKey:key];
+    NSNumber *sender=@(call.sender);
+    [speakers[sender] stop];
+    NSMutableData *wav=[NSMutableData dataWithBytes:call.bytes length:call.len];
+    // AL_PITCH changes speed and pitch together. Retag the temporary PCM
+    // copy's sample rate and byte rate without touching the shared clip.
+    if (call.pitch!=1 && call.len>=44) {
+        uint32_t rates[2];
+        memcpy(rates,call.bytes+24,sizeof(rates));
+        for(int i=0;i<2;i++) rates[i]=(uint32_t)lround(rates[i]*call.pitch);
+        [wav replaceBytesInRange:NSMakeRange(24,sizeof(rates)) withBytes:rates];
+    }
+    NSError *error=nil;
+    AVAudioPlayer *line=[[AVAudioPlayer alloc] initWithData:wav error:&error];
+    if ([line play]) speakers[sender]=line;
+    else NSLog(@"Recorded radio failed %@",error);
+}
 - (void)resetRadio {
+    [self stopRecordingVoices];
     page=0;
     self.hidden=YES;
     [speech stop];

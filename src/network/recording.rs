@@ -1,8 +1,10 @@
 //! Offline Tribes 2 v4 replay (protocols 48 and 51). Never execute snapshot contents.
 mod players;
+mod radio;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
 use crate::{archive::inflate_recording, invalid};
 pub use players::{Actor, Report};
+pub use radio::Call;
 use std::{
     f32::consts::TAU,
     io::{self, Read},
@@ -66,6 +68,7 @@ pub struct StationFrame {
 pub struct Recording {
     pub protocol: Protocol,
     pub truncated: bool,
+    radio: Vec<Call>,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
     pub(crate) held: Vec<bool>,
@@ -146,14 +149,37 @@ fn packet(bytes: &[u8]) -> Option<(u32, Key)> {
 
 impl Recording {
     pub fn read(path: &Path) -> io::Result<Self> {
+        Self::load(path, None)
+    }
+    pub fn read_with_radio(
+        path: &Path,
+        inv: &crate::Inventory,
+        settings: &crate::settings::Settings,
+    ) -> io::Result<Self> {
+        Self::load(path, Some((inv, settings)))
+    }
+    pub fn calls(&self) -> &[Call] {
+        &self.radio
+    }
+    // Include all events crossed by this render step, including simultaneous speakers.
+    pub fn calls_between(&self, after: usize, through: usize) -> &[Call] {
+        let end = self.radio.partition_point(|v| v.tick <= through);
+        let start = self.radio[..end].partition_point(|v| v.tick <= after);
+        &self.radio[start..end]
+    }
+    fn load(path: &Path, assets: radio::Assets<'_>) -> io::Result<Self> {
         let mut bytes = Vec::new();
         std::fs::File::open(path)?
             .take(LIMIT as u64 + 1)
             .read_to_end(&mut bytes)?;
-        Self::decode(&bytes)
+        Self::decode_with(&bytes, assets)
     }
 
+    #[cfg(test)]
     fn decode(bytes: &[u8]) -> io::Result<Self> {
+        Self::decode_with(bytes, None)
+    }
+    fn decode_with(bytes: &[u8], assets: radio::Assets<'_>) -> io::Result<Self> {
         if bytes.len() > LIMIT
             || bytes.len() < 30
             || !bytes.starts_with(b"\x11Tribes2 Recording\x04\0")
@@ -176,7 +202,7 @@ impl Recording {
             .get(snapshot..)
             .ok_or_else(|| invalid("truncated recording snapshot"))?;
         let (raw, truncated) = inflate_recording(stream, LIMIT)?;
-        Self::blocks(&raw, protocol, &bytes[30..30 + snapshot], truncated)
+        Self::blocks(&raw, protocol, &bytes[30..30 + snapshot], truncated, assets)
     }
 
     fn blocks(
@@ -184,7 +210,10 @@ impl Recording {
         protocol: Protocol,
         snapshot: &[u8],
         truncated: bool,
+        assets: radio::Assets<'_>,
     ) -> io::Result<Self> {
+        let mut decoder = radio::Decoder::new(protocol, snapshot, assets);
+        let mut radio = Vec::new();
         let mut players = players::Players::default();
         players.protocol = protocol;
         let mut previous_time = None;
@@ -230,6 +259,11 @@ impl Recording {
             match (header >> 12, block.len()) {
                 (0, _) => {
                     packets += 1;
+                    // Network events arrive on the local move timeline even
+                    // when a packet contains no player camera correction.
+                    if let Some(d) = &mut decoder {
+                        d.packet(block, held.len(), &mut radio);
+                    }
                     let Some((cursor, mut key)) = packet(block) else {
                         continue;
                     };
@@ -334,6 +368,7 @@ impl Recording {
         Ok(Self {
             protocol,
             truncated,
+            radio,
             players,
             fire,
             held,

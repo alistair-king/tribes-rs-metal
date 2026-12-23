@@ -3068,3 +3068,19 @@ The desktop voice host reads moveMap's activateChatMenuHud binding from controlD
 Verified all 22 pages and 148 command entries against the local installer. Male1 bas.clear has 33 complete IMA blocks followed by a single byte with a nibble-based fact count. Decode the complete samples in this case and continue rejecting invalid lengths. A release probe exercised VGS, VGW, VGCG, VVY, VVT, VBC and VSAF. Temporary Metal tests in DustToDust Hunters and the Surreal and Katabatic viewers verified visible menu transitions, AVAudioPlayer starts, Escape and invalid-key cancellation. The replay stayed paused at 15 seconds through Need and Repair navigation using N and R. No assets or probes are included.
 
 Passed formatting, strict all-target Clippy, Clang Objective-C checks, 273 portable tests, 173 separate installer tests, debug and release builds and git diff --check.
+
+## 2026-12-23 — Historical radio in .rec playback
+
+The stock executable at file offset 0x354bdc contains 256 little-endian frequencies. The replay loader reads this static table directly from the base installer. The Huffman builder adds one per symbol and one more for ASCII alphanumerics. Equal weights keep the earlier slot. A parent replaces the lower slot and the last active entry fills the other. Confirmed the tree by decoding tag names, voice banks and full message strings with their ~w clip names across both protocols.
+
+Protocol 48 snapshots list explicit 16-bit string handles. Protocol 51 enumerates 1024 optional slots and uses 10-bit references. Find the unaligned argument count and CannedChatMessage tag, then validate the sender field, template, name reference, payload, keys, voice and pitch. Two Katabatic names are absent from the initial table. Their sender IDs and voice tags still resolve. Run the installed clientCmdCannedChatMessage and clientCmdChatMessage callbacks with the recovered data, including alxSourcef pitch. Retain extra voice banks only for playback. Fem4 def.carrier has a three-byte incomplete IMA block after complete audio, accepted using the stock nibble count convention.
+
+Schedule at the number of local moves preceding the packet, on 32 ms boundaries. Deliver events crossed by a continuous render step once. Pause and discontinuous seeks silence channels and do not replay skipped messages. Per-sender audio channels are separate from manual V menu playback. Verified through temporary native probes that the first voice started, pausing silenced it, rewind and normal playback started it again, and two senders were simultaneously active on each map.
+
+- Riverdance had 166 calls, 20 pitched. Fem2 Hi at tick 294, 9.408 s, pitch 1.125. Overlap at 41683.
+- Katabatic had 557 calls, 25 pitched. Derm3 Cover our flag carrier at tick 1027, 32.864 s. Target their flag and Thanks overlapped at 8108.
+- Surreal had 150 calls, 46 pitched. Derm2 Yes at tick 421, 13.472 s, pitch 1.125. Overlap at 29895.
+
+These are observed packet arrivals. Full event ordering, retransmissions, dynamic tag assignment and non-radio 3D calls remain unverified. The native mix carries up to eight radio calls per draw. The standalone inspect-rec path remains installer-independent. No probes or recorded data are included.
+
+Passed 274 portable tests, 174 separate installer tests, formatting, strict all-target Clippy, Objective-C syntax and warning checks, debug and release builds and git diff --check.

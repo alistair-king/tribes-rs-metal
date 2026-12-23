@@ -1153,9 +1153,15 @@ pub struct Settings {
 }
 impl Inventory {
     pub fn load_game(path: &Path) -> io::Result<(Self, Settings)> {
+        Self::game_assets(path, false)
+    }
+    pub fn load_replay_game(path: &Path) -> io::Result<(Self, Settings)> {
+        Self::game_assets(path, true)
+    }
+    fn game_assets(path: &Path, radio: bool) -> io::Result<(Self, Settings)> {
         let mut files = BTreeMap::new();
         let mut duplicate = None;
-        let inv = Self::scan(path, &mut |name, bytes| {
+        let inv = Self::scan_with_radio(path, radio, &mut |name, bytes| {
             if (name == "scripts/hud.cs"
                 || name == "scripts/client.cs"
                 || Definitions::selected(name)

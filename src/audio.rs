@@ -59,10 +59,10 @@ pub fn playable(data: &[u8]) -> io::Result<Cow<'_, [u8]>> {
     let bytes = word(56) as usize;
     let declared = word(48) as usize;
     let tail = bytes % 512;
-    // Male1 bas.clear ends with a lone byte after complete IMA blocks.
-    // Its fact count includes header nibbles, as in other stock voice files.
+    // Male1 bas.clear and Fem4 def.carrier end with one and three stray bytes.
+    // Their fact counts include the header nibbles. Ignore only that short tail.
     let nibble_count = matches!(declared.checked_sub(2 * bytes), Some(0 | 1));
-    let stray = tail == 1 && bytes > 512 && nibble_count;
+    let stray = bytes > 512 && nibble_count;
     if (1..4).contains(&tail) && !stray {
         return Err(invalid("partial IMA header"));
     }
@@ -154,6 +154,10 @@ mod tests {
         assert_eq!(playable(&extra).unwrap().len(), 44 + 2 * 1017);
         extra[48..52].copy_from_slice(&1018u32.to_le_bytes());
         assert!(playable(&extra).is_err());
+        extra.extend([0, 0]);
+        extra[56..60].copy_from_slice(&515u32.to_le_bytes());
+        extra[48..52].copy_from_slice(&1030u32.to_le_bytes());
+        assert_eq!(playable(&extra).unwrap().len(), 44 + 2 * 1017);
         wav[62] = 89;
         assert!(playable(&wav).is_err());
     }

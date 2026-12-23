@@ -21,6 +21,7 @@ pub(crate) struct Notice {
     color_index: usize,
     breaks: Vec<(usize, usize)>,
     pub sound: Option<String>,
+    pub pitch: Option<f32>,
 }
 impl Notice {
     // Preserve the flat string used by diagnostics and the colour of each
@@ -38,7 +39,10 @@ impl Notice {
             self.breaks
                 .extend(other.breaks.into_iter().map(|(i, c)| (offset + i, c)));
         }
-        self.sound = self.sound.take().or(other.sound);
+        if self.sound.is_none() {
+            self.sound = other.sound;
+            self.pitch = other.pitch;
+        }
     }
     pub fn rows(&self) -> impl Iterator<Item = (&str, usize)> {
         let starts = std::iter::once((0, self.color_index)).chain(self.breaks.iter().copied());
@@ -358,6 +362,11 @@ impl Native for Host<'_> {
                     return Ok(Object(SOURCE));
                 }
                 return Ok(Num(0.));
+            }
+            (None, "alxsourcef", [Object(SOURCE), Text(key), value])
+                if key.eq_ignore_ascii_case("AL_PITCH") =>
+            {
+                self.notice.pitch = Some(value.number()?)
             }
             (None, "alxplay", [Object(SOURCE)]) => self.notice.sound = self.created.take(),
             (None, "alxplay", [Num(0.)]) => {}

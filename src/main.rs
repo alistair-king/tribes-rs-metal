@@ -891,7 +891,7 @@ struct Buildings {
     replay_audio: unsafe extern "C" fn(
         *mut c_void,
         *const c_void,
-        f32,
+        f64,
         f32,
         f32,
         &mut PlayerFrame,
@@ -1079,7 +1079,16 @@ struct ReplayStation {
 }
 
 #[repr(C)]
+struct ReplayCall {
+    bytes: *const u8,
+    len: usize,
+    sender: u32,
+    pitch: f32,
+}
+#[repr(C)]
 struct ReplayMix {
+    previous: usize,
+    calls: [ReplayCall; 8],
     shots: [tribes::network::recording::Report; 12],
     step: tribes::network::recording::Report,
 }
@@ -1087,7 +1096,7 @@ struct ReplayMix {
 unsafe extern "C" fn replay_audio(
     desktop: *mut c_void,
     data: *const c_void,
-    tick: f32,
+    tick: f64,
     elapsed: f32,
     yaw: f32,
     out: &mut PlayerFrame,
@@ -1103,6 +1112,18 @@ unsafe extern "C" fn replay_audio(
     let Some(&[x, y, z, _, _, _, body]) = rec.frames().get(tick) else {
         return 0;
     };
+    for (slot, call) in mix
+        .calls
+        .iter_mut()
+        .zip(rec.calls_between(mix.previous, tick))
+    {
+        *slot = ReplayCall {
+            bytes: call.audio.as_ptr(),
+            len: call.audio.len(),
+            sender: call.sender,
+            pitch: call.pitch,
+        };
+    }
     mix.shots = rec.shot_mix(tick, out.eye, yaw);
     mix.step = sim.remote_step(rec, tick, out.eye, yaw);
     let (ground, contact) =
@@ -1169,9 +1190,16 @@ fn main() -> io::Result<()> {
     let mut host = Default::default();
     let mut ctf = None;
     let mut recording = None;
+    let mut replay_assets = None;
     let (map, preview) = match args.as_slice() {
         [cmd,path,rest @ ..] if (cmd=="play" && rest.len()<=1) || (cmd=="inspect-rec" && rest.is_empty())=>{
-            let rec=tribes::network::recording::Recording::read(Path::new(path))?;
+            let rec=if cmd=="play"{
+                let (inv,settings)=Inventory::load_replay_game(Path::new(INSTALLER))?;
+                let rec=tribes::network::recording::Recording::read_with_radio(Path::new(path),&inv,&settings)?;
+                println!("{} recorded radio messages",rec.calls().len());
+                replay_assets=Some((inv,settings));
+                rec
+            } else { tribes::network::recording::Recording::read(Path::new(path))? };
             if rec.truncated {
                 eprintln!("Warning: recording ends early. Recovered {:.3}s from complete blocks. Original file unchanged.",rec.duration_ms() as f64/1000.);
             }
@@ -1247,7 +1275,9 @@ fn main() -> io::Result<()> {
             ))
         }
     };
-    let (inv, settings) = if map.is_some() {
+    let (inv, settings) = if let Some((inv, settings)) = replay_assets {
+        (inv, Some(settings))
+    } else if map.is_some() {
         let (inv, settings) = Inventory::load_game(Path::new(INSTALLER))?;
         (inv, Some(settings))
     } else {

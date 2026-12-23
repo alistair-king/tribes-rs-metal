@@ -59,6 +59,7 @@ fn stream(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
 #[derive(Default)]
 pub struct Inventory {
     compass_strokes: Vec<u8>,
+    radio_frequencies: Vec<u32>,
     pub streams: usize,
     pub archives: usize,
     pub entries: usize,
@@ -78,6 +79,14 @@ impl Inventory {
     }
 
     fn scan(path: &Path, visit: &mut impl FnMut(&str, &[u8])) -> io::Result<Self> {
+        Self::scan_with_radio(path, false, visit)
+    }
+
+    fn scan_with_radio(
+        path: &Path,
+        radio: bool,
+        visit: &mut impl FnMut(&str, &[u8]),
+    ) -> io::Result<Self> {
         let mut bytes = Vec::new();
         std::fs::File::open(path)?
             .take((640 * MIB + 1) as u64)
@@ -95,11 +104,21 @@ impl Inventory {
             pos += consumed;
             result.streams += 1;
             if data.starts_with(b"PK\x03\x04") {
-                result.archive(&data, &mut budget, visit)?;
+                result.archive(&data, &mut budget, radio, visit)?;
             } else if data.len() == 4_354_048
                 && data.starts_with(b"MZ")
                 && data[0x37a880..].starts_with(b"HudCompass\0")
             {
+                // Static byte frequencies used by the stock network string
+                // codec (VA 0x7563dc). Never run the supplied executable.
+                if radio {
+                    result.radio_frequencies = data[0x354bdc..0x354fdc]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|v| u32::from_le_bytes(*v))
+                        .collect();
+                }
                 // Stock HudCompass static drawing data (VA 0x77bea0). Keep only
                 // the counted paths, never load or execute the Windows image.
                 result
@@ -124,6 +143,7 @@ impl Inventory {
         &mut self,
         data: &[u8],
         budget: &mut usize,
+        radio: bool,
         visit: &mut impl FnMut(&str, &[u8]),
     ) -> io::Result<()> {
         self.archives += 1;
@@ -134,7 +154,9 @@ impl Inventory {
                 if ext == "cs" {
                     visit(&name, &bytes);
                 }
-                if name.starts_with("audio/voice/male1/") && ext == "wav"
+                if (name.starts_with("audio/voice/male1/")
+                    || radio && name.starts_with("audio/voice/"))
+                    && ext == "wav"
                     || name == "audio/fx/powered/station_denied.wav"
                     || name == "audio/fx/powered/nexus_deny.wav"
                     || name == "audio/voice/announcer/ann.gameover.wav"

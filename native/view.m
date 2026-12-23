@@ -80,8 +80,8 @@ typedef struct {
     unsigned sound, unarmed;
 } ReplayStation;
 typedef struct { unsigned event; float gain, pan; } ReplayReport;
-typedef struct { ReplayReport shots[12], step; } ReplayMix;
-typedef unsigned (*ReplayAudio)(void *,const void *,float,float,float,PlayerFrame *,ReplayMix *);
+typedef struct { size_t previous; ReplayCall calls[8]; ReplayReport shots[12], step; } ReplayMix;
+typedef unsigned (*ReplayAudio)(void *,const void *,double,float,float,PlayerFrame *,ReplayMix *);
 typedef struct {
     float motion[6];
     unsigned slot, armour, pack;
@@ -1944,15 +1944,17 @@ typedef struct {
     BOOL newTick=continuous && !replayPaused && floor(tick)!=floor(lastReplayTick);
     if (!continuous || (replayPaused && !replaySilent)) {
         [overlay silence];
+        [radio stopRecordingVoices];
         memset(remoteReport,0,sizeof(remoteReport));
     }
     replaySilent=replayPaused;
     player.health=a[6];
     if (!replayPaused) {
-        ReplayMix mix={0};
+        ReplayMix mix={.previous=continuous ? (size_t)lastReplayTick : i};
         player.eye[0]=eye.x; player.eye[1]=eye.y; player.eye[2]=eye.z;
         float elapsed=continuous ? (tick-lastReplayTick)*replayStep : -1;
         BOOL ski=replayAudio(simulation,recording,tick,elapsed,yaw,&player,&mix);
+        for (unsigned n=0;n<8 && mix.calls[n].len;n++) [radio recorded:mix.calls[n]];
         // Spectators still hear the world, but have no body sounds.
         [overlay environment:&player active:YES];
         [overlay movementAudio:&player skiing:ski time:replayTime];
