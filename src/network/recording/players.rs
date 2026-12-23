@@ -61,6 +61,7 @@ fn pack_image(protocol: Protocol, id: u32) -> Option<Pack> {
 
 #[derive(Clone, Copy, Default)]
 struct Gear {
+    target: Option<usize>,
     class: Option<usize>,
     pack: Option<Pack>,
     weapon: Option<Weapon>,
@@ -80,7 +81,13 @@ fn initial(protocol: Protocol, bytes: &[u8], point: usize) -> Option<(Gear, usiz
         let Some(class) = armour(b.get(11)?) else {
             continue;
         };
-        b.pos += 34;
+        let target = if b.get(2)? == 3 {
+            Some(b.get(9)? as usize)
+        } else {
+            b.pos += 9;
+            None
+        };
+        b.pos += 23;
         if b.get(8)? != 0x9f {
             continue;
         }
@@ -108,9 +115,10 @@ fn initial(protocol: Protocol, bytes: &[u8], point: usize) -> Option<(Gear, usiz
         } else {
             None
         };
-        if b.pos == point - 113 && b.get(14)? == 0x1ac0 {
+        if b.pos == point - 113 && matches!(b.get(14)?, 0x1ac0 | 0x1bc0) {
             return Some((
                 Gear {
+                    target,
                     class: Some(class),
                     pack,
                     weapon,
@@ -218,6 +226,7 @@ fn death(bytes: &[u8], point: usize) -> Option<u8> {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Actor {
+    pub relation: u32,
     pub motion: [f32; 6],
     pub slot: u32,
     pub armour: u32,
@@ -405,6 +414,7 @@ fn report_gain(sound: &StateSound, distance: f32) -> f32 {
 
 #[derive(Default)]
 pub(crate) struct Players {
+    pub(super) teams: Vec<Option<bool>>,
     pub(super) protocol: Protocol,
     pub(super) control: Option<u16>,
     pub(crate) gear_changes: Vec<(usize, Option<usize>, Option<Pack>)>,
@@ -528,6 +538,7 @@ impl Players {
                     .and_then(|id| self.equipment.get(&id))
                     .filter(|(last, _)| tick.saturating_sub(*last) <= 64)
                 {
+                    sample.gear.target = previous.target;
                     sample.gear.class = previous.class;
                     sample.gear.pack = sample.gear.pack.or(previous.pack);
                     sample.gear.weapon = sample.gear.weapon.or(previous.weapon);
@@ -608,6 +619,9 @@ impl Players {
                     sample.death = t.last.death.or(sample.death);
                 }
                 if !created {
+                    // An eight-bit hint can collide. Prefer continuity on
+                    // this track until a new full ghost identifies the player.
+                    sample.gear.target = t.last.gear.target.or(sample.gear.target);
                     sample.gear.class = sample.gear.class.or(t.last.gear.class);
                     sample.gear.pack = sample.gear.pack.or(t.last.gear.pack);
                 }
@@ -754,6 +768,10 @@ impl Players {
                 })
                 .unwrap_or_default();
             out[i] = Actor {
+                relation: gear
+                    .target
+                    .and_then(|id| self.teams.get(id).copied().flatten())
+                    .map_or(0, |friend| 1 + u32::from(friend)),
                 slot: weapon.model_slot() as u32,
                 armour: class as u32,
                 pack: gear.pack.map_or(0, |p| p as u32 + 1),
@@ -1003,7 +1021,9 @@ mod tests {
         };
         b.put(0x132, 9);
         b.put(200, 11);
-        b.pos += 34;
+        b.put(3, 2);
+        b.put(89, 9);
+        b.pos += 23;
         b.put(0x9f, 8);
         b.put(3, 2);
         b.put(465, 11);
@@ -1015,6 +1035,7 @@ mod tests {
         let point = 13 + 62 + 159;
         let (gear, header) = initial(Protocol::Timestamped, &bytes, point).unwrap();
         assert_eq!(header, 13);
+        assert_eq!(gear.target, Some(89));
         assert_eq!(gear.class, Some(2));
         assert_eq!(gear.weapon, Some(Weapon::Mortar));
         assert_eq!(gear.pack, Some(Pack::Energy));

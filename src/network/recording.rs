@@ -1,6 +1,7 @@
 //! Offline Tribes 2 v4 replay (protocols 48 and 51). Never execute snapshot contents.
 mod players;
 mod radio;
+mod teams;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
 use crate::{archive::inflate_recording, invalid};
 pub use players::{Actor, Report};
@@ -212,10 +213,13 @@ impl Recording {
         truncated: bool,
         assets: radio::Assets<'_>,
     ) -> io::Result<Self> {
-        let mut decoder = radio::Decoder::new(protocol, snapshot, assets);
+        let book = assets.and_then(|(inv, _)| radio::Codebook::build(&inv.radio_frequencies));
         let mut radio = Vec::new();
         let mut players = players::Players::default();
         players.protocol = protocol;
+        players.teams = teams::read(snapshot, protocol, book.as_ref());
+        let mut decoder = assets
+            .and_then(|(_, settings)| radio::Decoder::new(protocol, snapshot, book?, settings));
         let mut previous_time = None;
         let mut fire = Vec::new();
         let mut held = Vec::new();

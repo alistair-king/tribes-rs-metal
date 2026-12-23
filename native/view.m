@@ -83,12 +83,18 @@ typedef struct { unsigned event; float gain, pan; } ReplayReport;
 typedef struct { size_t previous; ReplayCall calls[8]; ReplayReport shots[12], step; } ReplayMix;
 typedef unsigned (*ReplayAudio)(void *,const void *,double,float,float,PlayerFrame *,ReplayMix *);
 typedef struct {
+    unsigned relation;
     float motion[6];
     unsigned slot, armour, pack;
     float height;
     struct { float bones[36][8]; unsigned count; } death;
     float launcher[3][8];
 } ReplayActor;
+typedef struct {
+    unsigned image;
+    float elevation, minimum, distance;
+    uint8_t colors[2][4];
+} PlayerMarker;
 
 typedef struct {
     const LoadoutInfo *loadouts;
@@ -160,6 +166,7 @@ typedef struct {
     const Asset *assets;
     size_t assetCount, ambientCount, emitterCount;
     float waterEffect;
+    PlayerMarker marker;
     unsigned indoorAudio, rainCount;
     float rainParams[4][4];
     const unsigned char *rainPixels;
@@ -238,6 +245,9 @@ typedef struct {
     RadioPanel *radio;
     LoadoutPanel *menu;
     PlayerFrame player;
+    PlayerMarker marker;
+    id<MTLTexture> markerTexture;
+    unsigned replayRelation[12];
     BOOL firing, queuedFire;
     CGPoint cursorBeforeCapture;
     NSTimeInterval captureStarted;
@@ -322,6 +332,11 @@ typedef struct {
     overlay.hidden = YES;
     [overlay loadCounter:mesh->font atlas:[NSData dataWithBytes:mesh->atlas length:mesh->atlasLen]];
     [overlay loadAssets:mesh->assets count:mesh->assetCount ambience:mesh->ambientCount sources:mesh->emitterCount generators:mesh->generatorCount effect:mesh->waterEffect indoors:mesh->indoorAudio];
+    marker=mesh->marker;
+    const Asset *icon=&mesh->assets[marker.image];
+    markerTexture=[[[MTKTextureLoader alloc] initWithDevice:self.device]
+        newTextureWithData:[NSData dataWithBytes:icon->bytes length:icon->len] options:nil error:nil];
+    if (!markerTexture) return NO;
     [self addSubview:overlay];
     radio=[[RadioPanel alloc] initWithFrame:self.bounds];
     radio.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -1496,6 +1511,7 @@ typedef struct {
     }
     if (playing && (player.droppedCount || player.satchel[3] || player.mineCount || player.cameraCount || player.sensorCount[0] || player.sensorCount[1] || player.sensorCount[2])) {
         [enc setRenderPipelineState:dropPipeline];
+        [enc setFragmentTexture:markerTexture atIndex:2];
         [enc setVertexBuffer:loader offset:0 atIndex:4];
         [enc setVertexBuffer:armourVertices[0] offset:0 atIndex:0];
         [enc setFragmentTexture:armourTextures[0] atIndex:0];
@@ -1525,12 +1541,18 @@ typedef struct {
     if ((playing || replayCount) && (targets || player.chase.pose.count)) {
         [enc setRenderPipelineState:armourPipeline];
         [enc setFragmentTexture:weaponTiles atIndex:1];
+        [enc setFragmentTexture:markerTexture atIndex:2];
+        simd_float4 params={markerTexture.width/self.bounds.size.width,markerTexture.height/self.bounds.size.height,
+                            marker.minimum,marker.distance};
+        [enc setVertexBytes:&params length:sizeof(params) atIndex:8];
         for (unsigned i=0; i<targets+(player.chase.pose.count!=0); ++i) {
             BOOL local=i==targets;
             const float *body=local ? player.chase.body : player.targets[i];
             unsigned k = (unsigned)body[7];
-            unsigned friendly=!local && (player.friendly & (1u<<i));
-            [enc setVertexBytes:&friendly length:sizeof(friendly) atIndex:7];
+            unsigned relation=local ? 0 : replayCount ? replayRelation[i] : (player.friendly & (1u<<i)) ? 2 : 1;
+            const uint8_t *color=marker.colors[relation==2];
+            simd_float4 style={color[0]/255.f,color[1]/255.f,color[2]/255.f,marker.elevation};
+            [enc setVertexBytes:&style length:sizeof(style) atIndex:7];
             [enc setVertexBuffer:armourVertices[k] offset:0 atIndex:0];
             [enc setVertexBytes:body length:sizeof(player.targets[i]) atIndex:2];
             simd_float4 clip=armourClips[k];
@@ -1556,8 +1578,8 @@ typedef struct {
             [enc setFragmentTexture:armourTextures[k] atIndex:0];
             const uint32_t *pack=packModel[local ? player.wornPack : player.targetPacks[i]];
             if (replayCount) {
-                // Hide markers and drop the mounted image on the death thread.
-                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 vertexCount:bodyCounts[k]];
+                unsigned icon=relation && body[3]>0 ? 6 : 0;
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6-icon vertexCount:bodyCounts[k]+icon];
                 if (body[3]>0) {
                     if (pack && pack[1]) [enc drawPrimitives:MTLPrimitiveTypeTriangle
                         vertexStart:6+armourCounts[k]+weaponStarts[12]+pack[0] vertexCount:pack[1]];
@@ -1989,6 +2011,7 @@ typedef struct {
     for (unsigned n=0;n<player.targetCount;n++) {
         const float *p=remoteActors[n].motion;
         const ReplayActor *actor=&remoteActors[n];
+        replayRelation[n]=actor->relation;
         unsigned slot=actor->slot;
         player.targetPacks[n]=actor->pack;
         player.targetWeapons[n]=slot+1;

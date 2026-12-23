@@ -3084,3 +3084,13 @@ Schedule at the number of local moves preceding the packet, on 32 ms boundaries.
 These are observed packet arrivals. Full event ordering, retransmissions, dynamic tag assignment and non-radio 3D calls remain unverified. The native mix carries up to eight radio calls per draw. The standalone inspect-rec path remains installer-independent. No probes or recorded data are included.
 
 Passed 274 portable tests, 174 separate installer tests, formatting, strict all-target Clippy, Objective-C syntax and warning checks, debug and release builds and git diff --check.
+
+## 2026-12-23 — Team arrows in matches and recordings
+
+Use the first navHud marker image, playerEyeZOffset and distance scaling settings from playgui.gui. Execute the sensor colour loop from DefaultGame::missionLoadDone with the existing CTF host. Use the stock colour assignments for same and opposing groups. Metal projects a screen-sized alpha cutout at model depth. This replaces the always-on remote health bars. Skip the local body, dead bodies and unknown replay affiliations. Sensor detection, exact distance scaling and the original acquired-target health panel still need comparison.
+
+The v4 initial target tables start at snapshot bits 578390 (Riverdance), 585736 (Katabatic) and 663028 (Surreal). Locate candidates after a cleared span and walk all slots 32 through 511 including scenery and holes. Protocol 48 uses optional 16-bit tags, protocol 51 uses inline strings with the installed codebook. For player rows the second optional word agrees with the viewer's team across the observed rosters. The common initial player header carries a nine-bit target at bit 22. Both 0x1ac0 and 0x1bc0 tails occur on these recordings. The snapshot gives initial affiliation only. Missing initial ghosts, transfers, replacements, reused slots and motion association at crossings still need a fuller event decoder.
+
+Temporary Metal probes checked the three recordings and a live Hunters match. A controlled pair of opposing actors in front of the camera gave 2448 green and 2448 red pixels in 12 frames, with the triangles narrowing downwards. No probes, recordings or game assets are tracked.
+
+Sampling every move tick, living replay actor observations (unknown, enemy, friendly) were Riverdance (252427, 52861, 98103), Katabatic (35330, 17356, 13202) and Surreal (193465, 82829, 86777). These include offscreen actors and measure coverage, not accuracy. Radio counts remained 166, 557 and 150. Passed 275 portable and 175 local installer tests, formatting, strict all-target Clippy, Objective-C warning and syntax checks, debug and release builds and git diff --check.

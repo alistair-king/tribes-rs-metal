@@ -20,9 +20,9 @@ pub struct Call {
 
 // Leaf indices are byte values. Equal weights retain the first two slots
 // encountered. The parent takes the lower slot, the last node fills the gap.
-struct Codebook(Vec<[usize; 2]>);
+pub(super) struct Codebook(Vec<[usize; 2]>);
 impl Codebook {
-    fn build(freq: &[u32]) -> Option<Self> {
+    pub(super) fn build(freq: &[u32]) -> Option<Self> {
         if freq.len() != 256 {
             return None;
         }
@@ -48,7 +48,7 @@ impl Codebook {
         }
         Some(Self(tree))
     }
-    fn string(&self, r: &mut Reader<'_>) -> Option<String> {
+    pub(super) fn string(&self, r: &mut Reader<'_>) -> Option<String> {
         let compressed = r.get(1)? != 0;
         let len = r.get(8)? as usize;
         let mut text = String::with_capacity(len);
@@ -72,9 +72,12 @@ pub(super) struct Decoder<'a> {
     clips: BTreeMap<String, Arc<[u8]>>,
 }
 impl<'a> Decoder<'a> {
-    pub fn new(protocol: Protocol, snapshot: &[u8], assets: Assets<'a>) -> Option<Self> {
-        let (inv, settings) = assets?;
-        let book = Codebook::build(&inv.radio_frequencies)?;
+    pub fn new(
+        protocol: Protocol,
+        snapshot: &[u8],
+        book: Codebook,
+        settings: &'a Settings,
+    ) -> Option<Self> {
         let mut tags = BTreeMap::new();
         let mut r = Reader {
             bytes: snapshot,
@@ -290,7 +293,13 @@ mod tests {
                 }
                 text(&mut w, s);
             }
-            let mut decoder = Decoder::new(protocol, &snapshot, Some((&inv, &game))).unwrap();
+            let mut decoder = Decoder::new(
+                protocol,
+                &snapshot,
+                Codebook::build(&inv.radio_frequencies).unwrap(),
+                &game,
+            )
+            .unwrap();
             for phase in 0..8 {
                 let mut packet = [0; 160];
                 let mut w = Writer {

@@ -2152,3 +2152,112 @@ pub(super) fn deployment_key(key: &str) -> bool {
             | "markerbeacon"
     )
 }
+
+/// Player IFF style shared by live play and the recording viewer.
+#[repr(C)]
+pub struct PlayerMarker {
+    image: u32,
+    elevation: f32,
+    minimum: f32,
+    distance: f32,
+    colors: [[u8; 4]; 2],
+}
+impl PlayerMarker {
+    pub fn read(inv: &crate::Inventory) -> Result<Self, String> {
+        let gui = inv.asset("gui/playgui.gui").map_err(|e| e.to_string())?;
+        let source = String::from_utf8_lossy(gui);
+        let tokens = super::lex(&source)?;
+        let get = crate::settings::equipment::gui_fields(&tokens, "HudNavDisplay", "navHud")?;
+        let number = |key: &str| {
+            get(key)?
+                .parse::<f32>()
+                .map_err(|_| format!("invalid navHud.{key}"))
+        };
+        let name = tokens
+            .windows(6)
+            .find(|w| w[..5] == ["markerImageNames", "[", "0", "]", "="])
+            .ok_or("missing player marker")?[5]
+            .trim_matches('"');
+        let path = format!("textures/{name}.png");
+        let image = crate::PLAYER_PATHS[..crate::PLAYER_IMAGES]
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&path))
+            .ok_or("missing marker asset")? as u32;
+
+        // Run the original colour registration loop alone. Replays have no
+        // live mission to initialise, and must not start a second match.
+        let mut defs = Definitions::default();
+        defs.selected_callbacks(
+            &String::from_utf8_lossy(
+                inv.resources
+                    .get("scripts/defaultgame.cs")
+                    .ok_or("missing defaultgame.cs")?,
+            ),
+            &["DefaultGame::missionLoadDone"],
+        )?;
+        let code: Vec<_> = defs
+            .functions
+            .get("defaultgame::missionloaddone")
+            .ok_or("missing missionLoadDone")?
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let color = code
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case("setSensorGroupColor"))
+            .ok_or("missing sensor colours")?;
+        let start = code[..color]
+            .iter()
+            .rposition(|s| s.eq_ignore_ascii_case("for"))
+            .ok_or("missing sensor loop")?;
+        let brace = start
+            + code[start..color]
+                .iter()
+                .position(|s| *s == "{")
+                .ok_or("missing sensor block")?;
+        let mut body = vec!["(", ")", "{"];
+        body.extend_from_slice(&code[start..=brace + super::load::body_end(&code[brace..])?]);
+        body.push("}");
+        let mut host = Host::default();
+        Program::link(
+            &defs,
+            "sensor colours".into(),
+            super::function::Function::parse(&body)?,
+        )?
+        .run(&mut host, &mut Fields::default(), &[])?;
+        let rgba = |group: u32| -> Result<[u8; 4], String> {
+            let (_, _, value) = host
+                .colors
+                .iter()
+                .rev()
+                .find(|(viewer, mask, _)| *viewer == 1 && mask & (1 << group) != 0)
+                .ok_or("missing sensor colour")?;
+            value
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "invalid sensor colour")?
+                .try_into()
+                .map_err(|_| "invalid sensor channels".into())
+        };
+        Ok(Self {
+            image,
+            elevation: number("playerEyeZOffset")?,
+            minimum: number("minMarkerScale")?,
+            distance: number("markerScaleDistance")?,
+            colors: [rgba(2)?, rgba(1)?],
+        })
+    }
+}
+
+#[test]
+#[ignore = "requires local installer"]
+fn player_marker_style() {
+    let inv = crate::Inventory::load(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let style = PlayerMarker::read(&inv).unwrap();
+    assert_eq!(style.colors, [[255, 0, 0, 255], [0, 255, 0, 255]]);
+    assert_eq!(
+        crate::PLAYER_PATHS[style.image as usize],
+        "textures/small_triangle.png"
+    );
+}
