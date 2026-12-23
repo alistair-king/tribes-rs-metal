@@ -3220,3 +3220,13 @@ In bk.beggars.HO.ohm.vs.ba.2003.rec local mount changes rose from 229 to 393 and
 Added coverage for mixed framing and image order, weak and conflicting evidence, malformed tails and both control and remote mounts. Future work should resolve the actual datablock list, combined equipment updates and mount continuity across resets. No recording, probe or asset staged.
 
 Passed 287 portable tests and 179 separate installer tests, cargo fmt --check, strict Clippy, debug and release builds, release inspect-rec and git diff --check.
+
+### 2026-12-24 — Combined replay equipment, repeated mounts and crossings
+
+A ShapeBase 0x388 image update can contain the primary image, unchanged slot one, and a changed pack together. The 53-bit image group is followed by a 12-bit 0xc00 control tail or a 16-bit 0x1800 remote movement prefix. In the latter case the point is 71 bits from the header. Require a matching control index for local changes. Preserve the weapon even if the pack is unknown. Across the seven packet traces 25 control candidates matched, including Beggars Run tick 2368 (control 130, image 350 and pack 696). Inferred the compact/early pack base of 690 from the parallel 696/703/708 group versus 699/706/711 in the later table. Pack 747 in Rollercoaster remains unidentified.
+
+Retain repeated mount observations until camera frames and control changes are available. Only collapse unchanged weapons within a continuous life. Hold the last observer update for the next visible frame and discard it on a new control ID. Remote equipment memory now checks motion and target compatibility. Prefer exact nearby hints and disallow links between different known targets even on short updates. This remains an approximation of object lifetime and can split uncertain tracks.
+
+Portable cases cover combined messages, truncation, wrong control, remote header alignment, control and camera discontinuities, crossings and distant index reuse. Decoded all seven local recordings. Mortar selections remained 169/30/25/19/16/107/0 for Riverdance, Drifts, Rollercoaster, Slapdash, Katabatic, Beggars Run and Surreal. Headless playback with installed assets on Beggars Run yielded 396 local mounts, 711 linked death sequences and the same 153 mortar and 90 disc shots. Confirmed mortar ticks at 53.50, 59.33, 62.14, 65.09, 67.90 and 70.72 seconds. No whole-match visual review.
+
+Passed 290 portable tests, 179 separate installer tests, formatting, strict Clippy, debug and release builds, release inspect-rec and git diff --check.

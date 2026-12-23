@@ -92,14 +92,17 @@ fn armour(id: u32) -> Option<usize> {
     })
 }
 
-fn pack_image(protocol: Protocol, id: u32) -> Option<Pack> {
-    // The two base recordings have different numbers of preceding
+fn pack_image(protocol: Protocol, table: WeaponTable, id: u32) -> Option<Pack> {
+    // The supplied recordings have different numbers of preceding
     // turret datablocks. Offsets follow pack.cs and its included scripts.
     if id == super::stations::datablock(protocol) + 1 {
         return Some(Pack::Inventory);
     }
     let base = match protocol {
         Protocol::Timestamped => 686,
+        // Beggars Run has the earlier weapons and pack images 696,
+        // 703 and 708 where the later table has 699, 706 and 711.
+        Protocol::Compact if table == WeaponTable::Early => 690,
         Protocol::Compact => 693,
     };
     Some(match id.checked_sub(base)? {
@@ -169,7 +172,7 @@ fn initial(
             }
             let id = b.get(11)?;
             b.pos += 9;
-            pack_image(protocol, id)
+            pack_image(protocol, table, id)
         } else {
             None
         };
@@ -205,6 +208,7 @@ fn control_prefix(bytes: &[u8], pos: usize, ghost: u16) -> bool {
 // Require the damage and cleared-image flags as well as the control ID.
 fn control_gear(
     protocol: Protocol,
+    table: WeaponTable,
     bytes: &[u8],
     pos: usize,
     ghost: u16,
@@ -225,12 +229,42 @@ fn control_gear(
         0 if b.get(10)? == 0x322 => None,
         _ => return None,
     };
-    let pack = pack_image(protocol, b.get(11)?)?;
+    let pack = pack_image(protocol, table, b.get(11)?)?;
     b.pos += 9;
     if !matches!(b.get(12)?, 0x5e0 | 0xc00) || !control_prefix(bytes, pos, ghost) {
         return None;
     }
     Some((class, pack))
+}
+
+// Slot zero and the backpack can change in one ShapeBase image group.
+// Slot one is unchanged. The pack consumes 23 more bits than a lone weapon
+// before the shorter tail. Keep the two layouts separate for backward scans.
+fn combined_mount(
+    table: WeaponTable,
+    bytes: &[u8],
+    pos: usize,
+    control: Option<u16>,
+) -> Option<(Weapon, u32)> {
+    let mut b = Reader { bytes, pos };
+    if b.get(10)? != 0x388 {
+        return None;
+    }
+    let weapon = image(table, b.get(11)?)?;
+    b.pos += 9;
+    if b.get(3)? != 6 {
+        return None;
+    }
+    let pack = b.get(11)?;
+    b.pos += 9;
+    if let Some(ghost) = control {
+        if b.get(12)? != 0xc00 || !control_prefix(bytes, pos, ghost) {
+            return None;
+        }
+    } else if b.get(16)? != 0x1800 {
+        return None;
+    }
+    Some((weapon, pack))
 }
 
 fn mounted(table: WeaponTable, bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Weapon> {
@@ -590,7 +624,7 @@ pub(crate) struct Players {
     shots: Vec<Shot>,
     active: Vec<Track>,
     contacts: std::collections::BTreeMap<u8, Contact>,
-    equipment: std::collections::HashMap<u8, (usize, Gear)>,
+    equipment: std::collections::HashMap<u8, Contact>,
     segments: Vec<Segment>,
     // Indices by end tick, so a longer body window does not require
     // scanning every live movement segment on each rendered frame.
@@ -601,6 +635,18 @@ struct Contact {
     tick: usize,
     point: [f32; 3],
     gear: Gear,
+}
+
+fn different_targets(a: Gear, b: Gear) -> bool {
+    a.target.zip(b.target).is_some_and(|(x, y)| x != y)
+}
+
+impl Contact {
+    fn near(&self, sample: &Sample, tick: usize) -> Option<f32> {
+        let dt = tick.saturating_sub(self.tick);
+        let d = squared(sample.point, self.point);
+        (dt <= 64 && d <= (3. + 4. * dt as f32).powi(2)).then_some(d)
+    }
 }
 
 impl Players {
@@ -665,13 +711,9 @@ impl Players {
         // each observed hint independently and require spatial continuity.
         self.contacts
             .range((hint & !3)..=(hint | 3))
-            .filter_map(|(_, c)| {
-                let dt = tick.saturating_sub(c.tick);
-                if dt > 64 {
-                    return None;
-                }
-                let d = squared(sample.point, c.point);
-                (d <= (3. + 4. * dt as f32).powi(2)).then_some((d, c.gear))
+            .filter_map(|(&id, c)| {
+                c.near(sample, tick)
+                    .map(|d| (d + if id == hint { 0. } else { 4. }, c.gear))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, g)| g)
@@ -704,15 +746,20 @@ impl Players {
                 {
                     if let Some((class, pack)) = self
                         .control
-                        .and_then(|g| control_gear(self.protocol, bytes, pos, g))
+                        .and_then(|g| control_gear(self.protocol, self.weapons, bytes, pos, g))
                     {
                         self.gear_changes.push((tick, class, Some(pack)));
                     }
                 }
                 if pattern & 1023 == 0x388 && self.control.is_some() {
                     if let Some(w) = mounted(self.weapons, bytes, pos, self.control) {
-                        if self.mounts.last().is_none_or(|&(_, last)| last != w) {
-                            self.mounts.push((tick, w));
+                        self.mounts.push((tick, w));
+                    } else if let Some((weapon, id)) =
+                        combined_mount(self.weapons, bytes, pos, self.control)
+                    {
+                        self.mounts.push((tick, weapon));
+                        if let Some(pack) = pack_image(self.protocol, self.weapons, id) {
+                            self.gear_changes.push((tick, None, Some(pack)));
                         }
                     }
                 }
@@ -754,6 +801,16 @@ impl Players {
                     if let Some((gear, start)) = loadout {
                         sample.gear = gear;
                         header = Some(start);
+                    } else if let Some((start, (weapon, id))) = point
+                        .checked_sub(71)
+                        .filter(|_| action.is_none())
+                        .and_then(|start| {
+                            combined_mount(self.weapons, bytes, start, None).map(|m| (start, m))
+                        })
+                    {
+                        sample.gear.weapon = Some(weapon);
+                        sample.gear.pack = pack_image(self.protocol, self.weapons, id);
+                        header = Some(start);
                     } else if let Some(start) = point.checked_sub(50).filter(|_| action.is_none()) {
                         if let Some(w) = mounted(self.weapons, bytes, start, None) {
                             sample.gear.weapon = Some(w);
@@ -761,7 +818,9 @@ impl Players {
                         } else {
                             let mut b = Reader { bytes, pos: start };
                             if b.get(12) == Some(0xc88) {
-                                let pack = b.get(11).and_then(|id| pack_image(self.protocol, id));
+                                let pack = b
+                                    .get(11)
+                                    .and_then(|id| pack_image(self.protocol, self.weapons, id));
                                 b.pos += 9;
                                 if b.get(16) == Some(0x1800) {
                                     sample.gear.pack = pack;
@@ -788,6 +847,46 @@ impl Players {
             }
         }
         self.link(tick, samples);
+    }
+
+    // A repeated image is useful after a camera reset or a new control
+    // object. Deduplicate only after the camera timeline is available.
+    pub(super) fn finish_mounts(&mut self, frames: &[[f32; 7]]) {
+        let mut resets = self
+            .gear_changes
+            .iter()
+            .filter(|(_, _, pack)| pack.is_none())
+            .peekable();
+        let mut raw = std::mem::take(&mut self.mounts).into_iter().peekable();
+        let mut last = None;
+        let mut pending = None;
+        for (tick, frame) in frames.iter().enumerate() {
+            while resets.next_if(|(at, _, _)| *at <= tick).is_some() {
+                last = None;
+                pending = None;
+            }
+            while let Some((_, weapon)) = raw.next_if(|(at, _)| *at <= tick) {
+                pending = Some(weapon);
+            }
+            if frame[6] == 0. {
+                last = None;
+                continue;
+            }
+            if tick > 0
+                && (0..3)
+                    .map(|i| (frames[tick - 1][i] - frame[i]).powi(2))
+                    .sum::<f32>()
+                    > 400.
+            {
+                last = None;
+            }
+            if let Some(weapon) = pending.take() {
+                if last != Some(weapon) {
+                    self.mounts.push((tick, weapon));
+                    last = Some(weapon);
+                }
+            }
+        }
     }
 
     fn link(&mut self, tick: usize, samples: Vec<Sample>) {
@@ -822,28 +921,43 @@ impl Players {
                 });
             }
             if !created {
-                if let Some((_, previous)) = sample
-                    .identity
-                    .and_then(|id| self.equipment.get(&id))
-                    .filter(|(last, _)| tick.saturating_sub(*last) <= 64)
-                {
-                    sample.gear.class = previous.class;
-                    sample.gear.pack = sample.gear.pack.or(previous.pack);
-                    sample.gear.weapon = sample.gear.weapon.or(previous.weapon);
-                }
+                // Establish target identity before inheriting equipment. A
+                // short index can be reused or shared by unrelated actors.
                 if let Some(previous) = self.contact(&sample, tick) {
                     sample.gear.target = previous.target;
                     sample.gear.class = previous.class;
                 }
+                if let Some(previous) = sample
+                    .identity
+                    .and_then(|id| self.equipment.get(&id))
+                    .filter(|c| {
+                        c.near(&sample, tick).is_some() && !different_targets(c.gear, sample.gear)
+                    })
+                    .map(|c| c.gear)
+                {
+                    sample.gear.class = sample.gear.class.or(previous.class);
+                    sample.gear.pack = sample.gear.pack.or(previous.pack);
+                    sample.gear.weapon = sample.gear.weapon.or(previous.weapon);
+                }
             }
             if let Some(id) = sample.identity {
-                if sample.death.is_some() {
+                if sample.death.is_some() || created {
                     self.equipment.remove(&id);
-                } else if sample.gear.class.is_some()
-                    || sample.gear.weapon.is_some()
-                    || sample.gear.pack.is_some()
+                    self.contacts.remove(&id);
+                }
+                if sample.death.is_none()
+                    && (sample.gear.class.is_some()
+                        || sample.gear.weapon.is_some()
+                        || sample.gear.pack.is_some())
                 {
-                    self.equipment.insert(id, (tick, sample.gear));
+                    self.equipment.insert(
+                        id,
+                        Contact {
+                            tick,
+                            point: sample.point,
+                            gear: sample.gear,
+                        },
+                    );
                 }
             }
             let nearest = self
@@ -881,13 +995,7 @@ impl Players {
                         }
                         return Some((d / (dt * dt), t));
                     }
-                    if created
-                        && sample
-                            .gear
-                            .target
-                            .zip(t.last.gear.target)
-                            .is_some_and(|(a, b)| a != b)
-                    {
+                    if different_targets(sample.gear, t.last.gear) {
                         return None;
                     }
                     // Predict for association only. Never render an actor
@@ -1289,9 +1397,12 @@ pub(super) mod tests {
         p.link(4, vec![sample]);
         assert_eq!(p.sample(3., [0.; 7], &mut out), 1);
         assert_eq!(out[0].relation, 0);
-        assert_eq!(pack_image(Protocol::Compact, 1059), Some(Pack::Inventory));
         assert_eq!(
-            pack_image(Protocol::Timestamped, 1041),
+            pack_image(Protocol::Compact, WeaponTable::Late, 1059),
+            Some(Pack::Inventory)
+        );
+        assert_eq!(
+            pack_image(Protocol::Timestamped, WeaponTable::Early, 1041),
             Some(Pack::Inventory)
         );
     }
@@ -1361,6 +1472,125 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn combined_weapon_and_pack_use_the_same_actor_header() {
+        for local in [true, false] {
+            let mut bytes = [0; 48];
+            let mut w = Writer {
+                bytes: &mut bytes,
+                pos: 5,
+            };
+            w.put(1, 1);
+            w.put(23, 7);
+            let start = w.pos;
+            w.put(0x388, 10);
+            w.put(465, 11);
+            w.put(0, 9);
+            w.put(6, 3);
+            w.put(696, 11);
+            w.put(0, 9);
+            if local {
+                w.put(0xc00, 12);
+            } else {
+                w.put(0x1800, 16);
+                let movement = remote(1000, 15, false);
+                let mut r = Reader {
+                    bytes: &movement,
+                    pos: 16,
+                };
+                while let Some(bit) = r.get(1) {
+                    w.put(bit, 1);
+                }
+            }
+            let mut p = Players {
+                protocol: Protocol::Compact,
+                weapons: WeaponTable::Early,
+                control: Some(23),
+                ..Default::default()
+            };
+            assert!(combined_mount(p.weapons, &bytes[..9], start, Some(23)).is_none());
+            assert!(combined_mount(p.weapons, &bytes, start, Some(24)).is_none());
+            p.observe(&bytes, 0, 20, [0.; 3]);
+            if local {
+                assert_eq!(p.mounts, [(20, Weapon::Mortar)]);
+                assert_eq!(p.gear_changes, [(20, None, Some(Pack::Energy))]);
+            } else {
+                assert!(p.mounts.is_empty() && p.gear_changes.is_empty());
+                let actor = p.active[0].last;
+                assert_eq!(actor.identity, Some(47));
+                assert_eq!(actor.gear.weapon, Some(Weapon::Mortar));
+                assert_eq!(actor.gear.pack, Some(Pack::Energy));
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_mounts_survive_new_lives_but_observer_data_cannot_cross_control_changes() {
+        let mut frames = [[1.; 7]; 12];
+        frames[3][6] = 0.;
+        frames[6][0] = 50.;
+        frames[8][6] = 0.;
+        let mut p = Players {
+            mounts: vec![
+                (0, Weapon::Mortar),
+                (1, Weapon::Mortar),
+                (3, Weapon::Mortar),
+                (5, Weapon::Mortar),
+                (6, Weapon::Mortar),
+                (8, Weapon::Chain),
+                (10, Weapon::Mortar),
+            ],
+            gear_changes: vec![(5, None, None), (9, None, None)],
+            ..Default::default()
+        };
+        p.finish_mounts(&frames);
+        assert_eq!(
+            p.mounts,
+            [0, 4, 5, 6, 10].map(|tick| (tick, Weapon::Mortar))
+        );
+    }
+
+    #[test]
+    fn nearby_targets_keep_their_gear_and_distant_reuse_starts_empty() {
+        let mut p = Players::default();
+        let sample = |id, x| Sample {
+            identity: Some(id),
+            point: [x, 0., 0.],
+            yaw: 0.,
+            trigger: false,
+            gear: Gear::default(),
+            death: None,
+            scoped_dead: false,
+        };
+        let actor = |id, x, target, weapon| Sample {
+            gear: Gear {
+                target: Some(target),
+                weapon: Some(weapon),
+                class: Some(1),
+                pack: Some(Pack::Energy),
+            },
+            ..sample(id, x)
+        };
+        p.link(
+            0,
+            vec![
+                actor(20, 0., 7, Weapon::Mortar),
+                actor(21, 1., 8, Weapon::Disc),
+            ],
+        );
+        p.link(1, vec![sample(21, 0.), sample(20, 1.)]);
+        assert_eq!(p.segments[0].from.gear.target, Some(8));
+        assert_eq!(p.segments[1].from.gear.target, Some(7));
+        p.link(2, vec![sample(20, 200.)]);
+        let reused = p.active.iter().find(|t| t.tick == 2).unwrap().last.gear;
+        assert!(
+            reused.target.is_none()
+                && reused.class.is_none()
+                && reused.pack.is_none()
+                && reused.weapon.is_none()
+        );
+    }
+
+    #[test]
     fn slot_zero_mount_is_scoped_to_the_control_ghost() {
         let mut bytes = [0u8; 12];
         let mut w = Writer {
@@ -1390,6 +1620,7 @@ pub(super) mod tests {
         };
         p.observe(&bytes, 0, 5, [0.; 3]);
         p.observe(&bytes, 0, 6, [0.; 3]);
+        p.finish_mounts(&[[1.; 7]; 7]);
         assert_eq!(p.mounts, [(5, Weapon::Rifle)]);
         assert_eq!(image(WeaponTable::Late, 2047), None);
     }
@@ -1894,8 +2125,14 @@ pub(super) mod tests {
         assert_eq!(gear.class, Some(2));
         assert_eq!(gear.weapon, Some(Weapon::Mortar));
         assert_eq!(gear.pack, Some(Pack::Energy));
-        assert_eq!(pack_image(Protocol::Compact, 699), Some(Pack::Energy));
-        assert_eq!(pack_image(Protocol::Timestamped, 699), Some(Pack::Repair));
+        assert_eq!(
+            pack_image(Protocol::Compact, WeaponTable::Late, 699),
+            Some(Pack::Energy)
+        );
+        assert_eq!(
+            pack_image(Protocol::Timestamped, WeaponTable::Early, 699),
+            Some(Pack::Repair)
+        );
         assert!(initial(Protocol::Compact, WeaponTable::Late, &bytes[..10], point).is_none());
         assert!(initial(Protocol::Compact, WeaponTable::Late, &bytes, point + 1).is_none());
         assert_eq!(armour(189), Some(1));
@@ -1914,12 +2151,21 @@ pub(super) mod tests {
             b.put((bit-b'0') as u32,1);
         }
         assert_eq!(
-            control_gear(Protocol::Timestamped, &bytes, 11, 93),
+            control_gear(Protocol::Timestamped, WeaponTable::Early, &bytes, 11, 93),
             Some((Some(2), Pack::Energy))
         );
-        assert_eq!(control_gear(Protocol::Timestamped, &bytes, 11, 92), None);
         assert_eq!(
-            control_gear(Protocol::Timestamped, &bytes[..9], 11, 93),
+            control_gear(Protocol::Timestamped, WeaponTable::Early, &bytes, 11, 92),
+            None
+        );
+        assert_eq!(
+            control_gear(
+                Protocol::Timestamped,
+                WeaponTable::Early,
+                &bytes[..9],
+                11,
+                93
+            ),
             None
         );
     }

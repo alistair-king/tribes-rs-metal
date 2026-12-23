@@ -478,6 +478,7 @@ impl Recording {
                 if anchor.observer { 0. } else { 1. },
             ]);
         }
+        players.finish_mounts(&frames);
         if let Some((_, settings)) = assets {
             stations.visits(&frames, &players, settings);
         }
