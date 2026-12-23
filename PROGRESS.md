@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Replay death detection now reads several ShapeBase action layouts and retains confirmed body poses across sparse updates with matching ID hint, yaw and spatial continuity. Verified against seven recordings and checked Riverdance poses through rewind. Next compare remaining cases with full ghost creation and removal records, especially bodies already dead when they enter scope. Clip selection and player identity are still approximate.
+
 Replay map selection now uses the recorded TerrainBlock and installed mission terrainFile declarations. Explicit map overrides still take priority. Filename matching covers recordings without a recognised terrain record and helps distinguish missions sharing terrain. Verified all seven local examples, including renamed inputs. Six scenes loaded. TWL-Drifts.ter needs a matching installed mission and terrain.
 
 H places a scripted beacon or switches the one under the reticle. F9 toggles beacon markers, Shift-H toggles hitboxes. Hunters needs a station visit first. Both recording layouts now show BeaconObject transforms and friendly HUD markers. Next investigate delta-only type changes and deletion with a known placement sequence. Current playback can retain a destroyed beacon. Verify the inferred mode bits and HUD spacing against original footage.

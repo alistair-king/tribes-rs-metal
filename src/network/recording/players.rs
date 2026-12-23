@@ -201,29 +201,55 @@ fn mounted(protocol: Protocol, bytes: &[u8], pos: usize, control: Option<u16>) -
     Some(weapon)
 }
 
-fn death(bytes: &[u8], point: usize) -> Option<u8> {
-    // Common unmounted death update. Require full six-bit damage, Disabled,
-    // damage direction, cleared images and a non-looping action thread.
-    let mut b = Reader {
+// The action precedes the position by a fixed number of bits. Work back
+// from it instead of assuming a fixed size for the entire ShapeBase update.
+fn death(bytes: &[u8], point: usize) -> Option<(usize, u8)> {
+    let action_pos = point.checked_sub(29)?;
+    let mut tail = Reader {
         bytes,
-        pos: point.checked_sub(102)?,
+        pos: action_pos,
     };
-    if b.get(5)? != 0b11000 || b.get(6)? != 63 || b.get(2)? != 1 {
+    let action = tail.get(8)? as u8;
+    if !(15..=29).contains(&action) || tail.get(19)? != 0xc154 {
         return None;
     }
-    // Unblown, centred damage vector and cleared primary image.
-    if b.get(18)? != 0x3fdfe || b.get(11)? != 0xc {
-        return None;
+    // Observed action prefixes after the cleared images. Some updates
+    // also have a flagged 64-bit block before the action flags.
+    for (width, flags) in [(4, 8), (7, 0x4c), (7, 0x54), (5, 0x12), (8, 0x9a)] {
+        let Some(pos) = action_pos.checked_sub(width) else {
+            continue;
+        };
+        if (Reader { bytes, pos }).get(width)? != flags {
+            continue;
+        }
+        for extra in [0, 64] {
+            let Some(end) = pos.checked_sub(7 + extra) else {
+                continue;
+            };
+            let mut b = Reader { bytes, pos: end };
+            if b.get(7)? != 0x23 {
+                continue;
+            }
+            if extra != 0 && (b.get(32)? != 1 || b.get(32)? != 0) {
+                continue;
+            }
+            // Cleared primary image plus one to three ten-bit groups.
+            for groups in 1..=3 {
+                let Some(start) = end.checked_sub(42 + 10 * groups) else {
+                    break;
+                };
+                let mut b = Reader { bytes, pos: start };
+                if b.get(5)? != 0b11000 || b.get(6)? != 63 || b.get(2)? != 1 {
+                    continue;
+                }
+                b.get(18)?; // damage direction varies with the hit
+                if b.get(11)? == 0xc {
+                    return Some((start, action));
+                }
+            }
+        }
     }
-    b.pos += 20;
-    if b.get(11)? != 0x423 {
-        return None;
-    }
-    let action = b.get(8)? as u8;
-    if b.get(19)? != 0xc154 || !(15..=29).contains(&action) {
-        return None;
-    }
-    Some(action)
+    None
 }
 
 #[repr(C)]
@@ -307,6 +333,10 @@ fn squared(a: [f32; 3], b: [f32; 3]) -> f32 {
 // Track only short gaps. IDs have variable width and can be reused after
 // death, so require a one-to-one motion match instead of assuming identity.
 pub(super) const GAP: usize = 8;
+// Bodies receive sparse updates even in nearby fights. In the supplied
+// recordings many arrive 9–64 moves apart with the exact same yaw and ID.
+// Only interpolate between observations, never extend beyond the last one.
+const BODY_GAP: usize = 64;
 struct Track {
     previous: Option<usize>,
     last: Sample,
@@ -436,6 +466,9 @@ pub(crate) struct Players {
     contacts: std::collections::BTreeMap<u8, Contact>,
     equipment: std::collections::HashMap<u8, (usize, Gear)>,
     segments: Vec<Segment>,
+    // Indices by end tick, so a longer body window does not require
+    // scanning every live movement segment on each rendered frame.
+    sparse_bodies: Vec<usize>,
 }
 
 struct Contact {
@@ -557,7 +590,11 @@ impl Players {
                 if pattern == 0xc1 && action.is_none() {
                     continue;
                 }
-                let loadout = initial(self.protocol, bytes, point);
+                let loadout = if action.is_none() {
+                    initial(self.protocol, bytes, point)
+                } else {
+                    None
+                };
                 if let Some(mut sample) = read_update(
                     Reader {
                         bytes,
@@ -566,11 +603,13 @@ impl Players {
                     reference,
                     loadout.is_some(),
                 ) {
-                    let mut header = point.checked_sub(if action.is_some() { 102 } else { 15 });
+                    let mut header = action
+                        .map(|(start, _)| start)
+                        .or_else(|| point.checked_sub(15));
                     if let Some((gear, start)) = loadout {
                         sample.gear = gear;
                         header = Some(start);
-                    } else if let Some(start) = point.checked_sub(50) {
+                    } else if let Some(start) = point.checked_sub(50).filter(|_| action.is_none()) {
                         if let Some(w) = mounted(self.protocol, bytes, start, None) {
                             sample.gear.weapon = Some(w);
                             header = Some(start);
@@ -593,7 +632,7 @@ impl Players {
                         .and_then(|h| h.checked_sub(8))
                         .and_then(|pos| Reader { bytes, pos }.get(8))
                         .map(|id| id as u8);
-                    sample.death = action.map(|code| (tick, code));
+                    sample.death = action.map(|(_, code)| (tick, code));
                     if squared(reference, sample.point) > 0.25
                         && !samples
                             .iter()
@@ -614,10 +653,29 @@ impl Players {
     }
 
     fn link(&mut self, tick: usize, samples: Vec<Sample>) {
-        self.active.retain(|t| t.tick + GAP >= tick);
+        self.active.retain(|t| {
+            let gap = if t.last.death.is_some() && t.last.identity.is_some() {
+                BODY_GAP
+            } else {
+                GAP
+            };
+            t.tick + gap >= tick
+        });
         for mut sample in samples {
             let created = sample.gear.class.is_some();
             let mounted = sample.gear.weapon.is_some();
+            // Retire an old body on positive evidence of slot reuse. An
+            // ordinary movement update alone is not a respawn.
+            if sample.identity.is_some()
+                && (created || mounted || sample.trigger || sample.death.is_some())
+            {
+                self.active.retain(|t| {
+                    t.last.death.is_none()
+                        || t.last.identity != sample.identity
+                        || squared(t.last.point, sample.point)
+                            > (0.5 + 4. * tick.saturating_sub(t.tick) as f32).powi(2)
+                });
+            }
             if !created {
                 if let Some((_, previous)) = sample
                     .identity
@@ -651,6 +709,30 @@ impl Players {
                     let d = squared(t.last.point, sample.point);
                     let dt = (tick - t.tick) as f32;
                     if d >= (0.5 + 4. * dt).powi(2) {
+                        return None;
+                    }
+                    // A corpse keeps its quantised facing. A new image,
+                    // initial ghost or fresh shot belongs to a living actor,
+                    // even when it occupies the very same spot.
+                    if t.last.death.is_some() {
+                        if created
+                            || mounted
+                            || sample.trigger
+                            || sample.death.is_some()
+                            || t.last.identity != sample.identity
+                            || t.last.yaw != sample.yaw
+                        {
+                            return None;
+                        }
+                        return Some((-1., t));
+                    }
+                    if created
+                        && sample
+                            .gear
+                            .target
+                            .zip(t.last.gear.target)
+                            .is_some_and(|(a, b)| a != b)
+                    {
                         return None;
                     }
                     // Predict for association only. Never render an actor
@@ -696,9 +778,12 @@ impl Players {
                     segment.entry = Corner::between(previous, &segment);
                     previous.exit = segment.entry;
                 }
+                if tick - t.tick > GAP {
+                    self.sparse_bodies.push(self.segments.len());
+                }
                 t.previous = Some(self.segments.len());
                 self.segments.push(segment);
-                if sample.trigger && !t.last.trigger {
+                if sample.trigger && !t.last.trigger && sample.death.is_none() {
                     t.flash = Some(tick)
                 }
                 // A new mount is evidence of a living player even if a ghost
@@ -802,6 +887,20 @@ impl Players {
             .filter(move |s| s.start <= tick)
     }
 
+    fn visible(&self, tick: usize) -> impl Iterator<Item = &Segment> {
+        // at_tick already includes the final GAP ticks of a long segment.
+        let first = self
+            .sparse_bodies
+            .partition_point(|&i| self.segments[i].end <= tick.saturating_add(GAP));
+        self.at_tick(tick).chain(
+            self.sparse_bodies[first..]
+                .iter()
+                .map(|&i| &self.segments[i])
+                .take_while(move |s| s.end <= tick.saturating_add(BODY_GAP))
+                .filter(move |s| s.start <= tick),
+        )
+    }
+
     pub(super) fn visitors(
         &self,
         tick: usize,
@@ -847,7 +946,7 @@ impl Players {
         let tick = time as usize;
         let mut n = 0;
         let mut distances = [f32::INFINITY; 12];
-        for s in self.at_tick(tick) {
+        for s in self.visible(tick) {
             let t = (time - s.start as f32) / (s.end - s.start) as f32;
             let (point, yaw) = s.pose(time);
             // Prefer actors in front of the viewer when the renderer is full.
@@ -1110,6 +1209,162 @@ pub(super) mod tests {
         bytes[1] ^= 8;
         assert_eq!(death(&bytes, 102), None);
         assert_eq!(death(&bytes[..5], 102), None);
+    }
+
+    #[test]
+    fn death_variants_require_full_damage_and_complete_action() {
+        for (groups, extended, width, flags) in [
+            (1, false, 4, 8),
+            (2, false, 7, 0x4c),
+            (3, false, 7, 0x54),
+            (1, true, 4, 8),
+            (2, true, 7, 0x4c),
+            (3, true, 4, 8),
+        ] {
+            let mut bytes = [0; 48];
+            let start = 13;
+            let mut w = Writer {
+                bytes: &mut bytes,
+                pos: start,
+            };
+            w.put(0xff8, 13);
+            w.put(0x14500, 18); // off-centre damage
+            w.put(12, 11);
+            w.pos += groups * 10;
+            w.put(0x23, 7);
+            if extended {
+                w.put(1, 32);
+                w.put(0, 32);
+            }
+            w.put(flags, width);
+            w.put(26, 8);
+            w.put(0xc154, 19);
+            let point = w.pos + 2;
+            assert_eq!(death(&bytes, point), Some((start, 26)));
+            assert_eq!(death(&bytes[..(point - 3) / 8], point), None);
+            bytes[(start + 5) / 8] ^= 1 << ((start + 5) % 8);
+            assert_eq!(death(&bytes, point), None);
+        }
+    }
+
+    #[test]
+    fn sparse_body_keeps_action_when_another_player_walks_through() {
+        let mut players = Players::default();
+        let body = Sample {
+            point: [0., 0., 0.],
+            yaw: 0.5,
+            trigger: false,
+            gear: Gear::default(),
+            identity: Some(107),
+            death: Some((10, 24)),
+        };
+        let walker = Sample {
+            identity: Some(111),
+            death: None,
+            ..body
+        };
+        players.link(10, vec![body]);
+        players.link(25, vec![walker]);
+        players.link(26, vec![walker]);
+        players.link(
+            48,
+            vec![Sample {
+                death: None,
+                ..body
+            }],
+        );
+        players.link(
+            50,
+            vec![Sample {
+                death: None,
+                ..body
+            }],
+        );
+        assert_eq!(players.deaths(), 1);
+        for tick in [10, 25, 39, 40, 47, 48, 49, 12] {
+            let mut frames = players.visible(tick).filter(|s| s.from.death.is_some());
+            assert_eq!(frames.next().unwrap().from.death, body.death);
+            assert!(frames.next().is_none());
+        }
+        assert_eq!(players.visitors(25).count(), 1);
+        assert_eq!(players.visible(50).count(), 0);
+        assert_eq!(players.visible(9).count(), 0);
+    }
+
+    #[test]
+    fn body_requires_continuity_and_cannot_cross_a_respawn() {
+        let body = Sample {
+            point: [0.; 3],
+            yaw: 0.,
+            trigger: false,
+            gear: Gear::default(),
+            identity: Some(7),
+            death: Some((0, 23)),
+        };
+        let plain = Sample {
+            death: None,
+            ..body
+        };
+        for (tick, next) in [
+            (BODY_GAP + 1, plain),
+            (
+                10,
+                Sample {
+                    identity: Some(9),
+                    ..plain
+                },
+            ),
+            (10, Sample { yaw: 1., ..plain }),
+            (
+                10,
+                Sample {
+                    point: [500., 0., 0.],
+                    ..plain
+                },
+            ),
+            (
+                10,
+                Sample {
+                    trigger: true,
+                    ..plain
+                },
+            ),
+            (
+                10,
+                Sample {
+                    gear: Gear {
+                        weapon: Some(Weapon::Chain),
+                        ..Gear::default()
+                    },
+                    ..plain
+                },
+            ),
+            (
+                10,
+                Sample {
+                    gear: Gear {
+                        class: Some(1),
+                        target: Some(43),
+                        ..Gear::default()
+                    },
+                    ..plain
+                },
+            ),
+        ] {
+            let mut p = Players::default();
+            p.link(0, vec![body]);
+            p.link(tick, vec![next]);
+            p.link(
+                tick + 1,
+                vec![Sample {
+                    gear: Gear::default(),
+                    trigger: false,
+                    ..next
+                }],
+            );
+            assert_eq!(p.deaths(), 0);
+            assert_eq!(p.visitors(tick).count(), 1);
+        }
     }
 
     #[test]

@@ -3180,3 +3180,23 @@ An explicit MAP wins. Otherwise match the recorded file against terrainFile decl
 A local playback audit decoded seven recordings and repeated lookup with the neutral name renamed.rec without modifying the originals. Both passes found beggarsrun, rollercoaster_nef, katabatic, riverdance, slapdash and surreal. All six installed scenes loaded. Centurion's recording requires TWL-Drifts.ter, absent from installed mission declarations. Portable tests cover all eight bit alignments, truncated data, invalid class, differing terrain and mission names, shared terrain, missing resources and filename fallback.
 
 Passed 280 portable tests, 179 separate local installer tests, formatting, strict Clippy, Objective-C syntax checks, debug and release builds and git diff --check. Next verify custom mission variants against their own installed terrain files when available.
+
+## 2026-12-24 — Preserve replay death poses across sparse body updates
+
+The old parser required a centred damage direction and a single 102-bit layout. In Riverdance, Katabatic and Surreal, the same disabled damage and action tail occurred with one to three ten-bit groups, different action prefixes and an optional 64-bit field. Work backward from the action to validate the full damage, disabled state, cleared primary image and movement. The matched header supplies the identity hint. The animation label is still an approximation of the model-specific action table.
+
+The eight-move limit was losing bodies. Riverdance tick 2590 has action 24 with hint 107, then updates at 2598, 2607, 2616, 2627, 2636 and later. A confirmed body can now interpolate between two samples up to 64 moves apart with matching ID hint and quantised yaw and the existing motion bound. Live tracks retain the eight-move limit. Mobile actors with new equipment, firing input or a new initial ghost cannot inherit the corpse pose. Distinct known targets cannot be joined on creation. A separate index finds sparse body segments without lengthening the scan of normal movement. There is no extrapolation after the last sample and missing data alone cannot trigger a death.
+
+Linked sequences before and after using the same seven files and Recording::read. These measure decoder coverage, not verified kills.
+
+| Recording | Before | After |
+| --- | ---: | ---: |
+| Riverdance recovered | 101 | 326 |
+| Drifts | 148 | 368 |
+| Rollercoaster | 39 | 321 |
+| Slapdash | 21 | 142 |
+| Katabatic | 18 | 137 |
+| Beggars Run | 147 | 396 |
+| Surreal | 134 | 264 |
+
+The Riverdance Metal probe returned a 32-bone death pose with the living flag clear on eight samples from 2591 through 2660, including the gaps. Seeking back to 2591 reproduced the original pose. Added tests for layout variants, partial damage and truncation, crossing a body, slot reuse, motion bounds and seek order. Passed 283 portable tests and 179 separate installer tests, formatting, strict Clippy, Objective-C syntax, debug and release builds and git diff --check. Full network ghost identity and scope changes remain unresolved.
