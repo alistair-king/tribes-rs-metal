@@ -1163,6 +1163,7 @@ impl Inventory {
         let mut duplicate = None;
         let inv = Self::scan_with_radio(path, radio, &mut |name, bytes| {
             if (name == "scripts/hud.cs"
+                || name == "scripts/chatmenuhud.cs"
                 || name == "scripts/client.cs"
                 || Definitions::selected(name)
                 || favourites::CLIENT.contains(&name)

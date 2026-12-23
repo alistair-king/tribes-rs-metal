@@ -70,6 +70,7 @@ pub struct Recording {
     pub protocol: Protocol,
     pub truncated: bool,
     radio: Vec<Call>,
+    pub(crate) chat: Vec<(usize, String, usize)>,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
     pub(crate) held: Vec<bool>,
@@ -158,6 +159,9 @@ impl Recording {
         settings: &crate::settings::Settings,
     ) -> io::Result<Self> {
         Self::load(path, Some((inv, settings)))
+    }
+    pub fn chat_lines(&self) -> usize {
+        self.chat.len()
     }
     pub fn calls(&self) -> &[Call] {
         &self.radio
@@ -373,6 +377,7 @@ impl Recording {
             protocol,
             truncated,
             radio,
+            chat: decoder.map(|d| d.lines).unwrap_or_default(),
             players,
             fire,
             held,

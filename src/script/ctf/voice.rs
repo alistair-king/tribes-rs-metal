@@ -21,6 +21,7 @@ struct Host {
     keys: BTreeMap<u32, Vec<u8>>,
     command: Option<Val>,
     clip: Option<String>,
+    caption: Option<Vec<Val>>,
 }
 impl Native for Host {
     fn lookup(&self, k: &str) -> Result<Val, String> {
@@ -89,7 +90,20 @@ impl Native for Host {
             {
                 self.command = Some(self.tags.intern(tag))
             }
-            (None, "cannedchatmessageteam" | "cannedchatmessageall", [.., Text(msg), _]) => {
+            (
+                None,
+                "cannedchatmessageteam" | "cannedchatmessageall",
+                [.., template, player, Text(msg), keys],
+            ) => {
+                self.caption = Some(vec![
+                    Num(CLIENT as f32),
+                    template.clone(),
+                    player.clone(),
+                    Text(msg.clone()),
+                    keys.clone(),
+                    Text("Male1".into()),
+                    Num(1.),
+                ]);
                 self.clip = msg.split_once("~w").map(|p| p.1.into());
             }
             // Local preview only. No network or AI task is issued by this host.
@@ -140,6 +154,7 @@ impl VoiceMenu {
     fn command(&mut self, id: u32, index: usize) -> Result<&[u8], String> {
         self.host.command = None;
         self.host.clip = None;
+        self.host.caption = None;
         self.fields.global("$CurrentChatMenu", Object(id));
         self.issue.run(
             &mut self.host,
@@ -158,6 +173,9 @@ impl VoiceMenu {
             .get(&path)
             .and_then(|c| c.samples())
             .ok_or_else(|| format!("missing {path}"))
+    }
+    pub(crate) fn take_caption(&mut self) -> Option<Vec<Val>> {
+        self.host.caption.take()
     }
     pub fn press(&mut self, current: u32, key: u8) -> Response<'_> {
         let key = key.to_ascii_uppercase();

@@ -1140,6 +1140,32 @@ impl Simulation {
         }
         Ok(())
     }
+    pub fn voice_caption(
+        &mut self,
+        menu: &mut crate::script::ctf::voice::VoiceMenu,
+    ) -> Result<(), String> {
+        if let (Some(args), Some(ui), Some(chat)) = (
+            menu.take_caption(),
+            self.combat.settings.equipment.as_ref(),
+            self.chat.as_mut(),
+        ) {
+            let notice = ui.radio_notice(&args)?;
+            for (line, color) in notice.rows() {
+                chat.push(line, color)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn replay_chat(
+        &mut self,
+        recording: &crate::network::recording::Recording,
+        tick: usize,
+        width: u32,
+    ) -> Option<([u32; 4], &[u8])> {
+        let chat = self.chat.as_mut()?;
+        chat.replay(&recording.chat, tick).ok()?;
+        Some(chat.draw(width))
+    }
     pub fn chat_panel(&mut self, width: u32) -> Option<([u32; 4], &[u8])> {
         if self.continue_button().is_some() {
             if !self.hunters.as_ref()?.debrief_chat() {

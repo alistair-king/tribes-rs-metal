@@ -172,6 +172,16 @@ impl Feedback {
     pub(super) fn read(defs: &Definitions, inv: &crate::Inventory) -> Result<Self, String> {
         let mut registered = Fields::default();
         defs.register_messages(&mut Host::default(), &mut registered)?;
+        if defs.functions.contains_key("voicebindingpreferences") {
+            Program::load(defs, "voiceBindingPreferences")?.run(
+                &mut Host {
+                    custom_binds: inv.resources.contains_key("prefs/customvoicebinds.cs"),
+                    ..Default::default()
+                },
+                &mut registered,
+                &[],
+            )?;
+        }
         Ok(Self {
             registered,
             clips: inv.message_audio.clone(),
@@ -277,6 +287,7 @@ fn expand(text: &str, args: &[Val]) -> Result<String, String> {
 
 #[derive(Default)]
 struct Host<'a> {
+    custom_binds: bool,
     client: u32,
     packet: Option<Vec<Val>>,
     pop_inventory: bool,
@@ -344,6 +355,11 @@ impl Native for Host<'_> {
             (None, "backpacktext.setvalue", [Text(v)]) if v.is_empty() => {}
             (None, "backpacktext.setvisible", [v]) if !v.truth() => {}
 
+            (None, "isfile", [Text(path)])
+                if path.eq_ignore_ascii_case("prefs/customVoiceBinds.cs") =>
+            {
+                return Ok(Num(self.custom_binds as u8 as f32))
+            }
             (None, "detag", [Text(text)]) => return Ok(Text(text.clone())),
             (None, "alxgetwavelen", [Text(path)]) => {
                 let length = self

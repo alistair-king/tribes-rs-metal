@@ -158,7 +158,7 @@ typedef struct {
     float replayStep, replayHeight;
     const void *recording;
     ReplayAudio replayAudio;
-    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *,PlayerFrame *);
+    unsigned (*actors)(void *,const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *,PlayerFrame *);
     unsigned startCTF, radioKey;
     const CounterFont *font;
     const unsigned char *atlas;
@@ -217,7 +217,7 @@ typedef struct {
     float replayStep, replayHeight;
     const void *recording;
     ReplayAudio replayAudio;
-    unsigned (*actors)(const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *,PlayerFrame *);
+    unsigned (*actors)(void *,const void *,float,ReplayActor *,ReplayWeapon *,ReplayStation *,PlayerFrame *);
     BOOL replayPaused, replaySilent;
     NSString *replayTitle;
     int replaySecond;
@@ -341,6 +341,7 @@ typedef struct {
     radio=[[RadioPanel alloc] initWithFrame:self.bounds];
     radio.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
     radio.context=mesh->radio;
+    radio.desktop=mesh->simulation;
     radio.openKey=mesh->radioKey;
     radio.input=mesh->radioInput;
     radio.hidden=YES;
@@ -1043,6 +1044,9 @@ typedef struct {
         !player.continueButton[2] && !player.scorePixels);
     if ([radio consume:event enabled:canTalk]) return;
     if (replayCount) {
+        if (event.keyCode==116 || event.keyCode==121) chatAction=event.keyCode==116 ? 2 : 3;
+        if (!event.isARepeat && (event.modifierFlags & NSEventModifierFlagShift) &&
+            [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"p"]) chatAction=1;
         if (event.keyCode==53) [self.window performClose:nil];
         if (event.keyCode==123) replayTime=fmax(0,replayTime-5);
         if (event.keyCode==124) replayTime=fmin(replayEnd,replayTime+5);
@@ -1396,7 +1400,7 @@ typedef struct {
         [playerLabel.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [playerLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-190],
         [fpsLabel.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
-        [fpsLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+        [fpsLabel.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [fpsLabel.widthAnchor constraintGreaterThanOrEqualToConstant:88]
     ]];
 }
@@ -1544,12 +1548,16 @@ typedef struct {
         [enc setFragmentTexture:markerTexture atIndex:2];
         simd_float4 params={markerTexture.width/self.bounds.size.width,markerTexture.height/self.bounds.size.height,
                             marker.minimum,marker.distance};
-        [enc setVertexBytes:&params length:sizeof(params) atIndex:8];
         for (unsigned i=0; i<targets+(player.chase.pose.count!=0); ++i) {
             BOOL local=i==targets;
             const float *body=local ? player.chase.body : player.targets[i];
             unsigned k = (unsigned)body[7];
             unsigned relation=local ? 0 : replayCount ? replayRelation[i] : (player.friendly & (1u<<i)) ? 2 : 1;
+            // Enlarge the distant silhouettes, especially red over dark terrain.
+            float magnification=relation==1 ? 1.8f : 1.4f;
+            simd_float4 iconParams=params;
+            iconParams.xy*=magnification;
+            [enc setVertexBytes:&iconParams length:sizeof(iconParams) atIndex:8];
             const uint8_t *color=marker.colors[relation==2];
             simd_float4 style={color[0]/255.f,color[1]/255.f,color[2]/255.f,marker.elevation};
             [enc setVertexBytes:&style length:sizeof(style) atIndex:7];
@@ -1958,7 +1966,12 @@ typedef struct {
     ReplayActor remoteActors[12]={0};
     ReplayWeapon weapon={0};
     ReplayStation station={0};
-    player.targetCount=actors(recording,tick,remoteActors,&weapon,&station,&player);
+    player.viewportWidth=(unsigned)NSWidth(self.bounds);
+    player.chatAction=chatAction;
+    chatAction=0;
+    player.targetCount=actors(simulation,recording,tick,remoteActors,&weapon,&station,&player);
+    [overlay replayChat:&player];
+    player.chatPixels=NULL;
     memcpy(player.stationPose,station.pose,sizeof(station.pose));
     player.stationFX=station.fx;
     player.stationCount=station.count;

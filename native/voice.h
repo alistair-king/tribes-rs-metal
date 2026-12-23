@@ -3,7 +3,7 @@ typedef struct {
     const unsigned char *data;
     size_t len, rect[4];
 } RadioResult;
-typedef unsigned (*RadioInput)(void *, unsigned, unsigned char, RadioResult *);
+typedef unsigned (*RadioInput)(void *, void *, unsigned, unsigned char, RadioResult *);
 
 typedef struct {
     const unsigned char *bytes;
@@ -14,6 +14,7 @@ typedef struct {
 
 @interface RadioPanel : NSView
 @property(nonatomic) void *context;
+@property(nonatomic) void *desktop;
 @property(nonatomic) unsigned openKey;
 @property(nonatomic) RadioInput input;
 - (BOOL)consume:(NSEvent *)event enabled:(BOOL)enabled;
@@ -87,7 +88,7 @@ typedef struct {
     if (!consumed) consumed=[NSMutableIndexSet indexSet];
     [consumed addIndex:event.keyCode];
     RadioResult result={0};
-    page=self.input(self.context,page,key<128 ? key : 0,&result);
+    page=self.input(self.desktop,self.context,page,key<128 ? key : 0,&result);
     self.hidden=!page;
     if (page) {
         size_t w=result.rect[2], h=result.rect[3];

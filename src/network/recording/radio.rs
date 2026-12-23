@@ -1,5 +1,5 @@
-//! Recorded CannedChatMessage events. Read only the known eight-argument
-//! envelope and pass data to the installed client callbacks, never eval it.
+//! Recorded ChatMessage and CannedChatMessage events. Read only the known
+//! envelopes and pass data to the installed client callbacks, never eval it.
 use super::{Protocol, Reader};
 use crate::{
     script::runtime::Val,
@@ -67,7 +67,9 @@ pub(super) struct Decoder<'a> {
     book: Codebook,
     tags: BTreeMap<u32, String>,
     width: usize,
-    marker: u32,
+    marker: Option<u32>,
+    typed: Option<u32>,
+    pub(super) lines: Vec<(usize, String, usize)>,
     ui: &'a Scripts,
     clips: BTreeMap<String, Arc<[u8]>>,
 }
@@ -100,15 +102,23 @@ impl<'a> Decoder<'a> {
             let id = if width == 16 { r.get(width)? } else { index };
             tags.insert(id, book.string(&mut r)?);
         }
-        let id = *tags
-            .iter()
-            .find(|(_, s)| s.as_str() == "CannedChatMessage")?
-            .0;
+        let command = |name: &str, count: u32| {
+            tags.iter()
+                .find(|(_, s)| s.as_str() == name)
+                .map(|(id, _)| count | (2 << 5) | (id << 7))
+        };
+        let marker = command("CannedChatMessage", 8);
+        let typed = command("ChatMessage", 7);
+        if marker.is_none() && typed.is_none() {
+            return None;
+        }
         Some(Self {
             book,
             tags,
             width,
-            marker: 8 | (2 << 5) | (id << 7),
+            marker,
+            typed,
+            lines: Vec::new(),
             ui: settings.equipment.as_deref()?,
             clips: BTreeMap::new(),
         })
@@ -125,26 +135,8 @@ impl<'a> Decoder<'a> {
         }
         self.book.string(r)
     }
-    fn call(&mut self, r: &mut Reader<'_>, tick: usize) -> Option<Call> {
-        if r.get(4)? != 3 {
-            return None;
-        }
-        let sender = r.get(if self.width == 16 { 16 } else { 32 })?;
-        let template = self.tag(r)?;
-        // A player who joined later can have a name outside the initial
-        // string table. The sender handle still identifies their audio channel.
-        if r.get(2)? != 2 {
-            return None;
-        }
-        let name = self
-            .tags
-            .get(&r.get(self.width)?)
-            .cloned()
-            .unwrap_or_default();
-        let message = self.text(r)?;
-        let keys = self.text(r)?;
-        let voice = self.tag(r)?;
-        let pitch = match r.get(2)? {
+    fn pitch(&self, r: &mut Reader<'_>) -> Option<f32> {
+        Some(match r.get(2)? {
             // The common unit pitch is a compact integer. Fractional
             // pitches arrive as console strings, sometimes Huffman encoded.
             3 if r.get(9)? == 6 => 1.,
@@ -155,7 +147,86 @@ impl<'a> Decoder<'a> {
                 .ok()
                 .filter(|p| p.is_finite())?,
             _ => return None,
-        };
+        })
+    }
+    fn name(&self, r: &mut Reader<'_>, sender: u32) -> Option<String> {
+        if r.get(2)? != 2 {
+            return None;
+        }
+        let id = r.get(self.width)?;
+        // Strip clan/name formatting bytes, keeping the printable label.
+        let name: String = self
+            .tags
+            .get(&id)
+            .into_iter()
+            .flat_map(|v| v.chars())
+            .filter(|c| !c.is_control())
+            .collect();
+        Some(if name.is_empty() {
+            format!("Player {sender}")
+        } else {
+            name
+        })
+    }
+    fn template(&self, r: &mut Reader<'_>) -> Option<String> {
+        let tag = self.tag(r)?;
+        // Torque's encoded colour bytes in the two stock chat templates.
+        Some(match tag.as_str() {
+            "\x05%1: %2" => r"\c3%1: %2".into(),
+            "\x06%1: %2" => r"\c4%1: %2".into(),
+            _ => tag,
+        })
+    }
+    fn chat(&mut self, r: &mut Reader<'_>, tick: usize) -> Option<()> {
+        use Val::{Num, Text};
+        if r.get(4)? != 3 {
+            return None;
+        }
+        let sender = r.get(if self.width == 16 { 16 } else { 32 })?;
+        let voice = self.tag(r)?;
+        let pitch = self.pitch(r)?;
+        let template = self.template(r)?;
+        if !template.contains("%1") || !template.contains("%2") {
+            return None;
+        }
+        let name = self.name(r, sender)?;
+        let message = self.text(r)?;
+        // Typed text must never request a sound file or run as script.
+        let message = message
+            .split("~w")
+            .next()?
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>();
+        if message.trim().is_empty() {
+            return None;
+        }
+        let notice = self
+            .ui
+            .chat_notice(&[
+                Num(sender as f32),
+                Text(voice),
+                Num(pitch),
+                Text(template),
+                Text(name),
+                Text(message),
+            ])
+            .ok()?;
+        self.lines
+            .extend(notice.rows().map(|(s, c)| (tick, s.to_owned(), c)));
+        Some(())
+    }
+    fn call(&mut self, r: &mut Reader<'_>, tick: usize) -> Option<Call> {
+        if r.get(4)? != 3 {
+            return None;
+        }
+        let sender = r.get(if self.width == 16 { 16 } else { 32 })?;
+        let template = self.template(r)?;
+        let name = self.name(r, sender)?;
+        let message = self.text(r)?;
+        let keys = self.text(r)?;
+        let voice = self.tag(r)?;
+        let pitch = self.pitch(r)?;
         // Restrict audio lookup to a single stock bank and a clip basename.
         let (_, sound) = message.split_once("~w")?;
         if !keys.starts_with('V')
@@ -180,6 +251,8 @@ impl<'a> Decoder<'a> {
                 Num(pitch),
             ])
             .ok()?;
+        self.lines
+            .extend(notice.rows().map(|(s, c)| (tick, s.to_owned(), c)));
         let path = notice.sound?;
         let audio = if let Some(clip) = self.clips.get(&path) {
             Arc::clone(clip)
@@ -206,14 +279,19 @@ impl<'a> Decoder<'a> {
             let word = u32::from_le_bytes(window.try_into().unwrap());
             for shift in 0..8 {
                 let start = i * 8 + shift;
-                if start < end || (word >> shift) & mask != self.marker {
+                let id = Some((word >> shift) & mask);
+                if start < end || (id != self.marker && id != self.typed) {
                     continue;
                 }
                 let mut r = Reader {
                     bytes,
                     pos: start + bits,
                 };
-                if let Some(call) = self.call(&mut r, tick) {
+                if id == self.typed {
+                    if self.chat(&mut r, tick).is_some() {
+                        end = r.pos;
+                    }
+                } else if let Some(call) = self.call(&mut r, tick) {
                     end = r.pos;
                     out.push(call);
                 }
@@ -283,9 +361,16 @@ mod tests {
                 bytes: &mut snapshot,
                 pos: 0,
             };
-            for (i, s) in ["CannedChatMessage", "%1: %2", "Speaker", "Derm2"]
-                .iter()
-                .enumerate()
+            for (i, s) in [
+                "CannedChatMessage",
+                "\x05%1: %2",
+                "\x10Speaker\x11",
+                "Derm2",
+                "ChatMessage",
+                "\x06%1: %2",
+            ]
+            .iter()
+            .enumerate()
             {
                 w.put(1, 1);
                 if width == 16 {
@@ -329,11 +414,35 @@ mod tests {
                         w.put(27, 11);
                     }
                 }
+                // Seven-argument global chat following two team voice events.
+                w.put(7, 5);
+                w.put(2, 2);
+                w.put(4, width);
+                w.put(3, 4);
+                w.put(49, sender_bits);
+                w.put(2, 2);
+                w.put(3, width);
+                w.put(27, 11);
+                for tag in [5, 2] {
+                    w.put(2, 2);
+                    w.put(tag, width);
+                }
+                w.put(1, 3);
+                text(&mut w, "Hello everyone!");
+                decoder.lines.clear();
                 let mut calls = vec![];
                 decoder.packet(&packet[..20], 42, &mut calls);
                 assert!(calls.is_empty());
                 decoder.packet(&packet, 43, &mut calls);
                 assert_eq!(calls.len(), 2);
+                assert_eq!(
+                    decoder.lines,
+                    [
+                        (43, r"[VVY] \c3Speaker: Yes.".to_owned(), 0),
+                        (43, r"[VVY] \c3Speaker: Yes.".to_owned(), 0),
+                        (43, "Speaker: Hello everyone!".to_owned(), 4)
+                    ]
+                );
                 assert_eq!(calls[0].path, "voice/derm2/vqk.yes.wav");
                 assert_eq!(
                     (calls[0].tick, calls[0].sender, calls[0].pitch),

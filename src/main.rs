@@ -800,6 +800,7 @@ struct RadioResult {
 
 // AppKit copies the returned bitmap or WAV before the next synchronous key event.
 unsafe extern "C" fn radio_input(
+    desktop: *mut c_void,
     context: *mut c_void,
     page: u32,
     key: u8,
@@ -816,6 +817,15 @@ unsafe extern "C" fn radio_input(
     };
     out.data = bytes.as_ptr();
     out.len = bytes.len();
+    if page == 0 {
+        let result = match unsafe { &mut *desktop.cast::<Desktop>() } {
+            Desktop::Single(sim) => sim.voice_caption(menu),
+            Desktop::Pair(pair) => pair.voice_caption(menu),
+        };
+        if let Err(e) = result {
+            eprintln!("Voice caption failed {e}");
+        }
+    }
     page
 }
 
@@ -898,6 +908,7 @@ struct Buildings {
         &mut ReplayMix,
     ) -> u32,
     actors: unsafe extern "C" fn(
+        *mut c_void,
         *const c_void,
         f32,
         &mut [tribes::network::recording::Actor; 12],
@@ -933,7 +944,7 @@ struct Buildings {
         u32,
     ) -> i32,
     radio: *mut c_void,
-    radio_input: unsafe extern "C" fn(*mut c_void, u32, u8, &mut RadioResult) -> u32,
+    radio_input: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u8, &mut RadioResult) -> u32,
 }
 
 extern "C" {
@@ -1145,6 +1156,7 @@ unsafe extern "C" fn replay_audio(
 }
 
 unsafe extern "C" fn replay_actors(
+    desktop: *mut c_void,
     data: *const c_void,
     tick: f32,
     out: &mut [tribes::network::recording::Actor; 12],
@@ -1154,6 +1166,16 @@ unsafe extern "C" fn replay_actors(
 ) -> u32 {
     // The viewer calls synchronously while the borrowed recording is alive.
     let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
+    player.chat_pixels = std::ptr::null();
+    if let Desktop::Single(sim) = unsafe { &mut *desktop.cast::<Desktop>() } {
+        if player.chat_action != 0 {
+            let _ = sim.chat_action((player.chat_action - 1) as usize);
+        }
+        if let Some((rect, pixels)) = sim.replay_chat(rec, tick as usize, player.viewport_width) {
+            player.chat_rect = rect;
+            player.chat_pixels = pixels.as_ptr();
+        }
+    }
     if let Some(f) = rec.equipment_frame(tick as usize) {
         player.disabled_generators = f.disabled;
         player.destroyed_generators = f.destroyed;
@@ -1197,7 +1219,7 @@ fn main() -> io::Result<()> {
             let rec=if cmd=="play"{
                 let (inv,settings)=Inventory::load_replay_game(Path::new(INSTALLER))?;
                 let rec=tribes::network::recording::Recording::read_with_radio(Path::new(path),&inv,&settings)?;
-                println!("{} recorded radio messages",rec.calls().len());
+                println!("{} recorded radio messages, {} chat lines",rec.calls().len(),rec.chat_lines());
                 replay_assets=Some((inv,settings));
                 rec
             } else { tribes::network::recording::Recording::read(Path::new(path))? };

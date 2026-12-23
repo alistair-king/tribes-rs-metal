@@ -3094,3 +3094,13 @@ The v4 initial target tables start at snapshot bits 578390 (Riverdance), 585736 
 Temporary Metal probes checked the three recordings and a live Hunters match. A controlled pair of opposing actors in front of the camera gave 2448 green and 2448 red pixels in 12 frames, with the triangles narrowing downwards. No probes, recordings or game assets are tracked.
 
 Sampling every move tick, living replay actor observations (unknown, enemy, friendly) were Riverdance (252427, 52861, 98103), Katabatic (35330, 17356, 13202) and Surreal (193465, 82829, 86777). These include offscreen actors and measure coverage, not accuracy. Radio counts remained 166, 557 and 150. Passed 275 portable and 175 local installer tests, formatting, strict all-target Clippy, Objective-C warning and syntax checks, debug and release builds and git diff --check.
+
+## 2026-12-23 — Recorded communications and larger IFF arrows
+
+Reused the stock ChatDlg and ChatHud rendering, wrapping, paging, colour palette and addMessageHudLine history. Execute the opening preference branch of chatMenuHud.cs so clientCmdCannedChatMessage includes the original default key sequence. Local V commands that emit a scripted message now feed this log in matches and playback. Voice previews remain local. Purely spatial calls without text do not add a line.
+
+Recognise seven-argument ChatMessage and eight-argument CannedChatMessage events in the same packet pass. The typed event has sender, voice tag, pitch, template, player name tag and text. Decode the stock team and global template colour bytes before passing the packet to clientCmdChatMessage. Keep recorded text as data and strip audio suffixes from typed messages. Rewind rebuilds the visible history up to the configured log limit. Repeated paused frames do not redeliver events. Dynamically reassigned tags and custom message formats remain incomplete. Unresolved names use the sender number.
+
+Counted 166 radio calls and 272 total lines in Riverdance, 557 and 959 in Katabatic, and 150 and 383 in Surreal. Temporary Metal checks exercised all three recordings, live Hunters, local VVY, pause, rewind and resizing. Inspected the rendered chat bitmaps for names, key sequences and channel colours. Moved the FPS counter to the top centre. Applied a readability adjustment of 1.8× to red and 1.4× to green marker dimensions. In the controlled 12-frame scene red coverage rose from 2448 to 8196 pixels and green from 2448 to 4680. This only changes size. Unresolved replay targets still lack arrows.
+
+Passed 275 portable and 175 separate local installer tests, formatting, strict Clippy, native warning and syntax checks, debug and release builds and git diff --check.

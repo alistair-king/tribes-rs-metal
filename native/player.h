@@ -143,6 +143,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     GameVoice *voices[MaxStateSounds+1], *spinDown;
     unsigned voiceEvents[MaxStateSounds+1];
     PlayerFrame status;
+    BOOL replayChatOnly;
     simd_float4 lens, cameraRight, cameraUp, cameraForward;
     CounterFont counter;
     NSImage *digits[3][10];
@@ -154,6 +155,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
 - (void)loadAssets:(const Asset *)assets count:(size_t)count ambience:(size_t)loops sources:(size_t)sources generators:(size_t)generators effect:(float)effect indoors:(BOOL)indoors;
 - (BOOL)environment:(const PlayerFrame *)s active:(BOOL)alive;
 - (void)movementAudio:(const PlayerFrame *)s skiing:(BOOL)ski time:(double)now;
+- (void)replayChat:(const PlayerFrame *)state;
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
 - (void)projectObjectives:(const Frame *)frame;
 - (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger;
@@ -695,7 +697,20 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
         [label drawAtPoint:NSMakePoint(round(cx-[label sizeWithAttributes:style].width/2),NSMaxY(icon)) withAttributes:style];
     }
 }
+- (void)replayChat:(const PlayerFrame *)state {
+    replayChatOnly=YES;
+    memcpy(status.chatRect,state->chatRect,sizeof(status.chatRect));
+    chatBitmap=[self snapshot:chatBitmap rect:state->chatRect pixels:state->chatPixels];
+    self.hidden=!chatBitmap;
+}
+- (void)drawChat {
+    if (chatBitmap) {
+        const unsigned *r=status.chatRect;
+        [chatBitmap drawInRect:NSMakeRect(r[0],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
+    }
+}
 - (void)drawRect:(NSRect)rect {
+    if (replayChatOnly) { [self drawChat]; return; }
     if (!status.remote && !status.continueButton[2]) [self drawPlayerHUD];
     if (scoreBitmap) {
         CGFloat scale=fmin(1,fmin(NSWidth(self.bounds)/640,NSHeight(self.bounds)/480));
@@ -719,10 +734,7 @@ enum { PlayerImages=52, MaxStateSounds = 11*32 };
     CGFloat cx=NSMidX(self.bounds), cy=NSMidY(self.bounds);
     NSDictionary *style=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:16 weight:NSFontWeightBold],
                           NSForegroundColorAttributeName:NSColor.whiteColor};
-    if (chatBitmap) {
-        const unsigned *r=status.chatRect;
-        [chatBitmap drawInRect:NSMakeRect(r[0],NSHeight(self.bounds)-r[1]-r[3],r[2],r[3])];
-    }
+    [self drawChat];
     if (self.practiceHints && status.health<=0 && !status.chase.pose.count) {
         [[NSColor colorWithRed:0.18 green:0.01 blue:0.01 alpha:0.55] setFill];
         NSRectFill(self.bounds);

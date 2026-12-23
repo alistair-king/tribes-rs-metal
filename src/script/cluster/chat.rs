@@ -118,6 +118,7 @@ pub(crate) struct Chat {
     indent: usize,
     colors: Vec<[u8; 3]>,
     history: History,
+    replay_end: usize,
     fields: Fields,
     append: Program,
     editor: editor::Editor,
@@ -281,10 +282,33 @@ impl Chat {
             indent,
             colors,
             history,
+            replay_end: 0,
             fields,
             append,
             width: 0,
         })
+    }
+    // Rebuild history on rewind without playing past audio. The original
+    // addMessageHudLine callback owns pruning and the line count.
+    pub fn replay(&mut self, lines: &[(usize, String, usize)], tick: usize) -> Result<(), String> {
+        let end = lines.partition_point(|(t, _, _)| *t <= tick);
+        if end < self.replay_end {
+            self.history = History::default();
+            self.replay_end = 0;
+            self.width = 0;
+            self.from_bottom = 0;
+        }
+        if let Some(limit) = self.fields.global_value("$pref::HudMessageLogSize") {
+            let keep = limit.number()? as usize;
+            if keep > 0 {
+                self.replay_end = self.replay_end.max(end.saturating_sub(keep));
+            }
+        }
+        for (_, text, color) in &lines[self.replay_end..end] {
+            self.push(text, *color)?;
+            self.replay_end += 1;
+        }
+        Ok(())
     }
     pub fn push(&mut self, text: &str, color: usize) -> Result<(), String> {
         if text.is_empty() {
@@ -503,6 +527,17 @@ fn playgui_chat() {
     let (rect, empty) = chat.draw(640);
     assert_eq!(rect, [8, 8, 256, 72]);
     let empty = empty.to_vec();
+    let lines = [(12, "First".into(), 3), (42, "Second".into(), 4)];
+    chat.replay(&lines, 12).unwrap();
+    let first = chat.draw(640).1.to_vec();
+    assert_ne!(first, empty);
+    chat.replay(&lines, 42).unwrap();
+    chat.replay(&lines, 42).unwrap();
+    assert_eq!(chat.history.lines.len(), 2);
+    chat.replay(&lines, 12).unwrap();
+    assert_eq!(chat.draw(640).1, first);
+    chat.replay(&lines, 0).unwrap();
+    assert_eq!(chat.draw(640).1, empty);
     assert_eq!(chat.chat_input(), (b'u', false));
     chat.key("u").unwrap();
     assert!(chat.chat_input().1);

@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+The top-left ChatHud now receives local V captions and historical voice, team and global messages. Page Up/Down scroll and Shift+P cycles the original sizes in playback. Verified 272 Riverdance, 959 Katabatic and 383 Surreal lines. Red arrows use 1.8× and green 1.4× the previous dimensions. Follow up on dynamic string handles and missing target identities.
+
 Team arrows now use the installed navHud triangle and DefaultGame sensor colours. Live play uses the existing team mask. Replay uses initial snapshot target slots and the nine-bit target on supported player updates. Unknown tracks stay unmarked. Next decode target changes and persistent ghost identities across gaps, then compare sensor visibility with the stock client.
 
 Recording playback now schedules historical CannedChatMessage events on the local move timeline and uses the original voice banks and pitches. Confirmed 166 Riverdance, 557 Katabatic and 150 Surreal calls. Quick checks are Riverdance at 0:09, Surreal at 0:13 and Katabatic at 0:33. Script callbacks handle message audio and a later call from the same sender interrupts the earlier clip. The V menu remains independent. Next decode the complete event stream, including dynamic string table updates, reliable ordering and spatial animation calls.

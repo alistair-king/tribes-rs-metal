@@ -273,6 +273,9 @@ pub(super) struct Pair<S = TcpStream> {
     exchange: Option<Exchange>,
 }
 impl Pair {
+    pub(super) fn voice_caption(&mut self, menu: &mut super::VoiceMenu) -> Result<(), String> {
+        self.game.voice_caption(menu)
+    }
     pub fn new(scene: Simulation, map: &str, endpoint: Endpoint) -> io::Result<Self> {
         let local = Local::new()?;
         let game =

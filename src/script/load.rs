@@ -207,6 +207,19 @@ impl Definitions {
     pub(crate) fn messages(files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
         let mut defs = Self::default();
         defs.visit("scripts/message.cs", files)?;
+        // Run the binding preference branch before the menu loads its items.
+        if let Some(menu) = files.get("scripts/chatmenuhud.cs") {
+            let source = String::from_utf8_lossy(menu);
+            let tokens = lex(&source)?;
+            let end = tokens
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case("exec"))
+                .ok_or("missing chat item include")?;
+            let mut body = vec!["(", ")", "{"];
+            body.extend_from_slice(&tokens[..end]);
+            body.push("}");
+            defs.register("voiceBindingPreferences", &body);
+        }
         let client = files
             .get("scripts/client.cs")
             .ok_or("missing client.cs")?

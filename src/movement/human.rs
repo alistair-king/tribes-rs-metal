@@ -356,6 +356,12 @@ impl HumanMatch {
     pub fn take_spawn(&mut self, viewer: usize) -> Option<f32> {
         std::mem::take(self.spawned.get_mut(viewer)?).then(|| self.yaw[viewer])
     }
+    pub fn voice_caption(
+        &mut self,
+        menu: &mut crate::script::ctf::voice::VoiceMenu,
+    ) -> Result<(), String> {
+        self.scene.voice_caption(menu)
+    }
     pub fn chat_input(&self) -> (u8, u8, bool) {
         self.scene.chat.as_ref().map_or((0, 0, false), |chat| {
             let (global, open) = chat.chat_input();
