@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Replay team marker follow-up supersedes the previous marker audit. Infer the shared packet ghost index width, parse optional movement headers and bind ghost indices to roster targets. Surreal nearby camera-facing living track coverage recovered from about 20% to 94%. Next verify remaining rare changes against complete scope removal and team transfer messages.
+
 Surreal replay no longer assigns one roster ID to multiple simultaneous live tracks in the local audit. Short and all-zero prefixes had allowed stale friendly markers on unrelated players. More actors now lack a marker after uncertain gaps. Next decode complete per-packet ghost indices, extended player headers and scope removals.
 
 Replay now shows dropped CTF flags in flight and at rest until pickup or return. Beggars Run Metal frames verified the handoff. Six matching maps supplied initial positions in 225 of 234 nonempty drop windows. Next investigate short delta-only drops and late joins.

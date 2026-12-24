@@ -657,7 +657,7 @@ pub(crate) struct Players {
     pub(crate) reports: [Option<StateSound>; 12],
     shots: Vec<Shot>,
     active: Vec<Track>,
-    contacts: std::collections::BTreeMap<usize, (u8, Contact)>,
+    ghosts: Ghosts,
     equipment: std::collections::HashMap<u8, Contact>,
     segments: Vec<Segment>,
     // Indices by end tick, so a longer body window does not require
@@ -694,6 +694,116 @@ impl Contact {
     }
 }
 
+// The fixed movement tail can also follow a damage or image update.
+// Count the extra bits before reading the ghost index. Otherwise the
+// high byte of the optional payload is mistaken for the player.
+fn movement_header(bytes: &[u8], tail: usize) -> usize {
+    let field = |back: usize, width| {
+        Reader {
+            bytes,
+            pos: tail.checked_sub(back)?,
+        }
+        .get(width)
+    };
+    if field(32, 32) == Some(0) && field(61, 29) == Some(0) {
+        match field(73, 12) {
+            Some(0x908) => return tail - 73,
+            Some(0x900 | 0x901) if field(102, 10) == Some(0x388) => return tail - 102,
+            _ => {}
+        }
+    }
+    if field(32, 32).is_some_and(|v| v & 0xffffc01f == 0x7fbfc018) {
+        return tail - 32;
+    }
+    if matches!(
+        (field(45, 32), field(13, 13)),
+        (Some(0x3308), Some(0xfe0)) | (Some(0x1b08), Some(0))
+    ) {
+        return tail - 45;
+    }
+    if field(24, 24).is_some_and(|v| matches!(v, 0x488 | 0x888) || v & 0xf8ffff == 0x188) {
+        return tail - 24;
+    }
+    if field(13, 13) == Some(0xb08) {
+        return tail - 13;
+    }
+    tail
+}
+
+#[derive(Default)]
+struct Ghosts {
+    width: usize,
+    live: std::collections::BTreeMap<u32, Contact>,
+}
+
+impl Ghosts {
+    fn bind(&mut self, id: u32, c: Contact) {
+        self.live.retain(|_, old| old.gear.target != c.gear.target);
+        self.live.insert(id, c);
+    }
+
+    // A presence bit precedes every index. The width is shared by the
+    // packet, including when it shrinks on a quiet frame. Use continuity
+    // to disambiguate short packets with several plausible alignments.
+    fn resolve(&mut self, tick: usize, prefixes: &[u32], samples: &mut [Sample]) {
+        if prefixes.is_empty() {
+            return;
+        }
+        let width = (6..=10)
+            .max_by_key(|&w| {
+                let mut votes = 0;
+                let mut near = 0;
+                for (&bits, s) in prefixes.iter().zip(samples.iter()) {
+                    if bits & (1 << (10 - w)) == 0 {
+                        continue;
+                    }
+                    votes += 1;
+                    if self
+                        .live
+                        .get(&(bits >> (11 - w)))
+                        .is_some_and(|c| c.near(s, tick).is_some())
+                    {
+                        near += 1;
+                    }
+                }
+                (votes, near, w == self.width, std::cmp::Reverse(w))
+            })
+            .unwrap();
+        self.width = width;
+        for (&bits, s) in prefixes.iter().zip(samples) {
+            if bits & (1 << (10 - width)) == 0 || s.scoped_dead {
+                continue;
+            }
+            let id = bits >> (11 - width);
+            if s.gear.class.is_some() {
+                if s.gear.target.is_some() && s.death.is_none() {
+                    self.bind(
+                        id,
+                        Contact {
+                            tick,
+                            point: s.point,
+                            gear: s.gear,
+                        },
+                    );
+                } else {
+                    self.live.remove(&id);
+                }
+            } else if let Some(c) = self.live.get_mut(&id) {
+                let dt = tick.saturating_sub(c.tick);
+                if squared(c.point, s.point) > (3. + 4. * dt.max(1) as f32).powi(2) {
+                    continue;
+                }
+                s.gear.target = c.gear.target;
+                c.tick = tick;
+                c.point = s.point;
+                if s.death.is_some() {
+                    self.live.remove(&id);
+                }
+            }
+        }
+    }
+}
+
 impl Players {
     pub(super) fn change_control(&mut self, tick: usize, id: u16, point: [f32; 3]) {
         if self.control == Some(id) {
@@ -722,8 +832,7 @@ impl Players {
         self.control = Some(id);
     }
 
-    // Snapshot ghosts use a fixed-width index. In ordinary packets the
-    // variable-width index fills the high bits of the identity hint.
+    // Snapshot ghosts use a fixed-width index.
     pub(super) fn seed(&mut self, snapshot: &[u8]) {
         for (i, w) in snapshot.windows(2).enumerate().skip(3) {
             let word = u16::from_le_bytes([w[0], w[1]]);
@@ -739,9 +848,7 @@ impl Players {
                 .get(9) else {
                     continue;
                 };
-                if id >= 64 {
-                    continue;
-                }
+
                 for distance in [199, 221] {
                     let point = start + distance;
                     let Some((gear, header)) =
@@ -762,16 +869,13 @@ impl Players {
                     }
                     bits.pos = point;
                     if let Some(point) = position(&mut bits, [0.; 3]) {
-                        self.contacts.insert(
-                            target,
-                            (
-                                (id as u8) << 2 | 3,
-                                Contact {
-                                    tick: 0,
-                                    point,
-                                    gear,
-                                },
-                            ),
+                        self.ghosts.bind(
+                            id,
+                            Contact {
+                                tick: 0,
+                                point,
+                                gear,
+                            },
                         );
                     }
                     break;
@@ -780,34 +884,10 @@ impl Players {
         }
     }
 
-    fn contact(&self, sample: &Sample, tick: usize) -> Option<Gear> {
-        // An all-zero prefix occurs on unrelated extended updates.
-        // It can continue an active trajectory but cannot identify a
-        // player after a gap (Surreal ticks 22915 and 22941).
-        let hint = sample.identity.filter(|&id| id != 0)?;
-        // The lowest two bits may belong to the preceding record. Match
-        // only against the latest observation of each player. A stale
-        // alias can otherwise keep following a second body indefinitely.
-        self.contacts
-            .values()
-            .filter_map(|&(id, ref c)| {
-                let dt = tick.saturating_sub(c.tick);
-                let d = c.near(sample, tick)?;
-                let exact = id == hint;
-                let similar =
-                    id != 0 && (id >> 2 == hint >> 2 || shifted_hint(Some(id), Some(hint)));
-                if !similar || (dt > GAP && d > (3. + 2. * dt as f32).powi(2)) {
-                    return None;
-                }
-                Some((d + if exact { 0. } else { 4. }, c.gear))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, g)| g)
-    }
-
     pub fn observe(&mut self, bytes: &[u8], offset: usize, tick: usize, reference: [f32; 3]) {
         let mut samples = Vec::new();
-        let record = |samples: &mut Vec<Sample>, sample: Sample| {
+        let mut prefixes = [0; 64];
+        let mut record = |samples: &mut Vec<Sample>, sample: Sample, header: Option<usize>| {
             // The death camera can begin inside the departing body.
             let local_body =
                 sample.death.is_some() && sample.gear.class.is_some() && !sample.scoped_dead;
@@ -816,6 +896,15 @@ impl Players {
                     .iter()
                     .any(|s| squared(s.point, sample.point) < 0.01)
             {
+                prefixes[samples.len()] = header
+                    .and_then(|pos| {
+                        Reader {
+                            bytes,
+                            pos: pos.checked_sub(11)?,
+                        }
+                        .get(11)
+                    })
+                    .unwrap_or_default();
                 samples.push(sample);
             }
             samples.len() == 64
@@ -854,7 +943,7 @@ impl Players {
                 }
                 if pattern & 511 == 0x132 {
                     if let Some(body) = initial_body(bytes, pos, tick, reference) {
-                        if record(&mut samples, body) {
+                        if record(&mut samples, body, Some(pos)) {
                             break;
                         }
                     }
@@ -918,9 +1007,11 @@ impl Players {
                             }
                         }
                     }
-                    // The whole ghost stream isn't parsed. The eight bits
-                    // immediately before the header are an identity hint,
-                    // never sufficient to connect distant positions.
+                    if header == point.checked_sub(15) {
+                        header = header.map(|h| movement_header(bytes, h));
+                    }
+                    // Retain the raw hint for body and equipment matching.
+                    // Resolve roster identities across the whole packet below.
                     sample.identity = header
                         .and_then(|h| h.checked_sub(8))
                         .and_then(|pos| Reader { bytes, pos }.get(8))
@@ -939,7 +1030,7 @@ impl Players {
                             self.departing = None;
                         }
                     }
-                    if record(&mut samples, sample) {
+                    if record(&mut samples, sample, header) {
                         break;
                     }
                 }
@@ -948,6 +1039,8 @@ impl Players {
                 break;
             }
         }
+        self.ghosts
+            .resolve(tick, &prefixes[..samples.len()], &mut samples);
         self.link(tick, samples);
     }
 
@@ -1007,6 +1100,23 @@ impl Players {
         for (index, mut sample) in samples.iter().copied().enumerate() {
             let created = sample.gear.class.is_some();
             let mounted = sample.gear.weapon.is_some();
+            // Duplicate packets can report a settled body twice at the
+            // same tick. It has already consumed its track and must not
+            // pull another nearby player's trajectory onto the corpse.
+            if !created
+                && !mounted
+                && !sample.trigger
+                && sample.death.is_none()
+                && self.active.iter().any(|t| {
+                    t.tick == tick
+                        && t.last.death.is_some()
+                        && t.last.identity == sample.identity
+                        && t.last.yaw == sample.yaw
+                        && squared(t.last.point, sample.point) < 0.01
+                })
+            {
+                continue;
+            }
             // Retire an old body on positive evidence of slot reuse. An
             // ordinary movement update alone is not a respawn.
             if sample.identity.is_some()
@@ -1022,28 +1132,36 @@ impl Players {
                             > (0.5 + 4. * tick.saturating_sub(t.tick) as f32).powi(2)
                 });
             }
-            if created {
-                // A full scope record supersedes a previous life, even if
-                // packets for the old body are still arriving.
-                if let Some(id) = sample.gear.target.filter(|_| !sample.scoped_dead) {
-                    self.active
-                        .retain(|t| t.last.death.is_some() || t.last.gear.target != Some(id));
-                }
-            } else {
-                // Establish target identity before inheriting equipment. A
-                // short index can be reused or shared by unrelated actors.
-                if let Some(previous) = self.contact(&sample, tick) {
-                    // Active tracks already compete one-to-one below.
-                    // Only recover an ID from the cache across a gap.
-                    if !self
-                        .active
-                        .iter()
-                        .any(|t| t.last.death.is_none() && t.last.gear.target == previous.target)
+            // Several server packets can share one replay tick. Don't
+            // create a second track for another copy of the same player.
+            let mut owned = false;
+            if let Some(target) = sample.gear.target.filter(|_| !sample.scoped_dead) {
+                if let Some(i) = self
+                    .active
+                    .iter()
+                    .position(|t| t.last.death.is_none() && t.last.gear.target == Some(target))
+                {
+                    let t = &self.active[i];
+                    if !created
+                        && t.tick == tick
+                        && sample.death.is_none()
+                        && !mounted
+                        && !sample.trigger
                     {
-                        sample.gear.target = previous.target;
-                        sample.gear.class = previous.class;
+                        continue;
+                    }
+                    if created
+                        || t.tick == tick
+                        || squared(t.last.point, sample.point)
+                            >= (0.5 + 4. * (tick - t.tick) as f32).powi(2)
+                    {
+                        self.active.remove(i);
+                    } else {
+                        owned = true;
                     }
                 }
+            }
+            if !created {
                 if let Some(previous) = sample
                     .identity
                     .and_then(|id| self.equipment.get(&id))
@@ -1087,6 +1205,11 @@ impl Players {
                     let dt = (tick - t.tick) as f32;
                     if d >= (0.5 + 4. * dt).powi(2) {
                         return None;
+                    }
+                    if owned {
+                        return (t.last.death.is_none()
+                            && t.last.gear.target == sample.gear.target)
+                            .then_some((-1., t));
                     }
                     // A corpse keeps its quantised facing. A new image,
                     // initial ghost or fresh shot belongs to a living actor,
@@ -1238,25 +1361,6 @@ impl Players {
                     travel: 0.,
                     flash: None,
                 });
-            }
-            if let (Some(target), Some(hint)) = (sample.gear.target, sample.identity) {
-                if sample.death.is_some() {
-                    if !sample.scoped_dead {
-                        self.contacts.remove(&target);
-                    }
-                } else {
-                    self.contacts.insert(
-                        target,
-                        (
-                            hint,
-                            Contact {
-                                tick,
-                                point: sample.point,
-                                gear: sample.gear,
-                            },
-                        ),
-                    );
-                }
             }
         }
     }
@@ -1564,6 +1668,121 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn repeated_corpse_update_cannot_redirect_a_living_track() {
+        let mut p = Players::default();
+        let body = Sample {
+            point: [0.; 3],
+            yaw: 4.9,
+            identity: Some(167),
+            gear: Gear::default(),
+            jet: false,
+            trigger: false,
+            death: Some((0, 15)),
+            scoped_dead: false,
+        };
+        let player = Sample {
+            point: [23., 0., 0.],
+            identity: Some(66),
+            death: None,
+            gear: Gear {
+                target: Some(72),
+                class: Some(0),
+                ..Default::default()
+            },
+            ..body
+        };
+        p.link(0, vec![body, player]);
+        for _ in 0..2 {
+            p.link(
+                7,
+                vec![Sample {
+                    death: None,
+                    ..body
+                }],
+            );
+        }
+        assert_eq!(p.segments.len(), 1);
+        assert!(p.segments[0].from.death.is_some());
+        assert_eq!(
+            p.active
+                .iter()
+                .find(|t| t.last.gear.target == Some(72))
+                .unwrap()
+                .tick,
+            0
+        );
+    }
+
+    #[test]
+    fn optional_movement_fields_do_not_become_player_indices() {
+        for (width, value) in [
+            (13, 0xb08u128),
+            (24, 0x488),
+            (32, 0x7fbfc1f8),
+            (45, 0xfe000003308),
+            (73, 0x908),
+            (102, 0x12029c57b88),
+        ] {
+            let mut bytes = [0; 24];
+            let mut b = Writer {
+                bytes: &mut bytes,
+                pos: 5,
+            };
+            b.put(1, 1);
+            b.put(59, 8);
+            let header = b.pos;
+            for i in 0..width {
+                b.put(((value >> i) & 1) as u32, 1);
+            }
+            let tail = b.pos;
+            assert_eq!(movement_header(&bytes, tail), header, "{width}");
+        }
+        assert_eq!(movement_header(&[0; 1], 4), 4);
+    }
+
+    #[test]
+    fn roster_follows_packet_width_changes_and_reused_indices() {
+        let mut p = Players::default();
+        let movement = |x| Sample {
+            point: [x, 0., 0.],
+            yaw: 0.,
+            trigger: false,
+            jet: false,
+            gear: Gear::default(),
+            identity: None,
+            death: None,
+            scoped_dead: false,
+        };
+        let spawn = |x, id| Sample {
+            gear: Gear {
+                class: Some(0),
+                target: Some(id),
+                ..Default::default()
+            },
+            ..movement(x)
+        };
+        for (tick, width) in [(0, 6), (2, 8), (2, 8), (4, 7), (12, 9), (14, 8)] {
+            let prefix = |id: u32| (2 * id + 1) << (10 - width);
+            let mut samples = if tick == 0 {
+                [spawn(0., 64), spawn(10., 69)]
+            } else {
+                [movement(0.), movement(10.)]
+            };
+            p.ghosts
+                .resolve(tick, &[prefix(38), prefix(39)], &mut samples);
+            assert_eq!(p.ghosts.width, width);
+            assert_eq!(samples.map(|s| s.gear.target), [Some(64), Some(69)]);
+            p.link(tick, samples.to_vec());
+            assert_eq!(p.active.len(), 2);
+        }
+        let mut samples = [spawn(200., 72), movement(10.)];
+        p.ghosts.resolve(16, &[77 << 2, 79 << 2], &mut samples);
+        let mut next = [movement(200.), movement(10.)];
+        p.ghosts.resolve(20, &[77 << 2, 79 << 2], &mut next);
+        assert_eq!(next.map(|s| s.gear.target), [Some(72), Some(69)]);
+    }
+
+    #[test]
     fn snapshot_enemy_survives_short_updates_but_not_index_reuse() {
         let mut bytes = [0; 64];
         let mut b = Writer {
@@ -1604,14 +1823,23 @@ pub(super) mod tests {
             scoped_dead: false,
             death: None,
         };
-        p.link(0, vec![sample]);
-        sample.identity = Some(157);
-        p.link(2, vec![sample]);
+        let prefix = |id: u32| (2 * id + 1) << 4;
+        let mut first = sample;
+        p.ghosts
+            .resolve(0, &[prefix(39)], std::slice::from_mut(&mut first));
+        p.link(0, vec![first]);
+        let mut second = sample;
+        second.identity = Some(158);
+        p.ghosts
+            .resolve(2, &[prefix(39)], std::slice::from_mut(&mut second));
+        p.link(2, vec![second]);
         let mut out = [Actor::default(); 12];
         assert_eq!(p.sample(1., [0.; 7], &mut out), 1);
         assert_eq!(out[0].relation, 1);
-        assert!(p.contact(&sample, 68).is_none());
+
         sample.point = [100.; 3];
+        p.ghosts
+            .resolve(3, &[prefix(39)], std::slice::from_mut(&mut sample));
         p.link(3, vec![sample]);
         p.link(4, vec![sample]);
         assert_eq!(p.sample(3., [0.; 7], &mut out), 1);
@@ -1816,9 +2044,6 @@ pub(super) mod tests {
         );
         assert_eq!(p.sample(7., [0.; 7], &mut out), 1);
         assert_eq!(out[0].relation, 2);
-        assert_eq!(p.contacts[&64].0, 27);
-        p.link(9, vec![movement(0, 202.)]);
-        assert!(p.contact(&movement(0, 203.), 20).is_none());
     }
 
     #[test]
