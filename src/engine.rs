@@ -3,6 +3,7 @@
 pub mod boot;
 pub mod install;
 pub mod matrix;
+pub mod model;
 pub mod sim;
 pub mod vfs;
 pub mod vm;

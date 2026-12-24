@@ -70,6 +70,12 @@ These come from reading the code of each function. The tests in `src/engine/sim/
 
 **Aim.** `getMuzzleVector` for a player in first person points from the muzzle to whatever is in the middle of the view, up to 500 m away. Anything nearer than 6 m counts as 6 m away. A muzzle that sticks through a wall fires from the wall.
 
+**Sequences.** A shape plays up to four sequences that scripts choose. `playThread` returns false for a slot above 3 or an unknown name, and changes nothing if that sequence already runs. Without a name it continues a paused one. `onEndSequence` comes one tick after the end is reached, and again after `setThreadDir` turns a finished sequence round. Sequences also advance by 1/32 of a second in a tick.
+
+**Bodies.** The engine picks `root`, `run`, `back`, `side`, `fall`, `jet`, `jump` and `land` by itself. It keeps a choice for four ticks and takes the direction in which the player moves fastest. After 30 ticks without ground a player counts as flying. `setActionThread` plays any other sequence of the shape's `TSShapeConstructor` to its end, and then the datablock gets `animationDone`. It refuses `root`.
+
+**Mounts.** `mountObject` takes nodes 0 to 31, first unmounts whatever is already mounted elsewhere, and calls `onMount` on the rider's datablock. The newest rider is number 0. `unmountObject` returns true whenever the object exists, even if it sat somewhere else.
+
 **Projectiles.** A projectile moves for the first time in the tick it is fired, and passes through its source for six ticks. Straight shots plan their whole path when fired, first against fixed things and then against water, and look for moving things each tick. A shot stays in the world for up to 13 ticks after its end. The speed taken over from the shooter is rounded to whole metres a second, and directions to the precision they have on the network. Grenades start 0.15 m behind the muzzle and bounce until `armingDelayMS` is over. A bounce first takes `grenadeFriction` off the slide and then multiplies the speed by `grenadeElasticity`. Grenades never call `onCollision`.
 
 **Explosions.** `calcExplosionCoverage` gives 1 if the centre of the target's box can be seen from the point or from 1 m above it, and otherwise 0.

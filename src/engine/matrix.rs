@@ -12,10 +12,23 @@ pub struct Transform {
     pub rotation: Rotation,
 }
 
+pub const IDENTITY: Rotation = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+
 /// The original does not normalise the axis first, so neither does this.
 pub fn rotation(axis: Vector, radians: f32) -> Rotation {
     let (sin, w) = (radians / 2.).sin_cos();
     let [x, y, z] = axis.map(|n| n * sin);
+    turn([x, y, z, w])
+}
+/// From a quaternion of any length.
+pub fn from_quaternion(q: [f32; 4]) -> Rotation {
+    let length = q.iter().map(|n| n * n).sum::<f32>().sqrt();
+    if length < 1e-6 {
+        return IDENTITY;
+    }
+    turn(q.map(|n| n / length))
+}
+fn turn([x, y, z, w]: [f32; 4]) -> Rotation {
     [
         [
             1. - 2. * (y * y + z * z),

@@ -94,6 +94,10 @@ impl Vm<Sim> {
         let Some(data) = self.host.reference(id, "dataBlock") else {
             return;
         };
+        if self.host.mount(id).is_some() {
+            self.ride(id, input);
+            return self.tick_body(id, false, false);
+        }
         let armour = self.host.armour(id, data);
         let [width, length, height] = self.host.floats(data, "boundingBox");
         let gravity = -self.host.space.gravity;
@@ -128,6 +132,7 @@ impl Vm<Sim> {
         shape.body.pending_jump = push.jump && !shape.jump_held;
         shape.jump_held = push.jump;
         shape.body.exhausted = false;
+        let jumps = shape.body.pending_jump;
 
         let yaw = shape.yaw;
         let mut body = std::mem::take(&mut shape.body);
@@ -164,6 +169,12 @@ impl Vm<Sim> {
         });
         let V(x, y, z) = body.pos;
         let shape = self.host.shape(id);
+        let jumped = jumps && !body.pending_jump && body.velocity.2 > shape.body.velocity.2;
+        shape.animation.airborne = if touched.is_empty() {
+            shape.animation.airborne + 1
+        } else {
+            0
+        };
         (shape.body, shape.energy) = (body, energy);
         self.host.set_transform(
             id,
@@ -172,12 +183,26 @@ impl Vm<Sim> {
                 rotation: matrix::rotation([0., 0., 1.], yaw),
             },
         );
+        self.tick_body(id, push.jet && energy > armour.min_jet, jumped);
         self.report_contacts(id, touched, impacts);
         for check in [Self::check_liquid, Self::check_area] {
             if self.host.get(id).is_some() {
                 check(self, id);
             }
         }
+    }
+    /// A rider only looks around.
+    fn ride(&mut self, id: u32, input: Move) {
+        let Some(data) = self.host.reference(id, "dataBlock") else {
+            return;
+        };
+        let low = self.host.number(data, "minLookAngle");
+        let high = self.host.number(data, "maxLookAngle");
+        let shape = self.host.shape(id);
+        if shape.health == Health::Enabled {
+            shape.pitch = (shape.pitch + input.pitch).min(high).max(low);
+        }
+        self.follow(id);
     }
     /// Boxes a player can bump into, close enough to matter in this tick.
     fn obstacles(&mut self, id: u32, height: f32) -> Vec<(u32, Bounds)> {

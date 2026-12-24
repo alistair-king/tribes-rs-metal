@@ -8,11 +8,11 @@ use crate::{
     collision::{World, V},
     engine::{
         matrix::{self, Rotation, Transform, Vector},
+        model::Model,
         vm::{number::to_float, Level, Vm},
     },
     interior,
     navigation::Nodes,
-    shape::{self, skeleton::Skeleton},
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -37,7 +37,7 @@ pub(super) struct Space {
     /// Solid objects whose geometry is out of date.
     changed: BTreeSet<u32>,
     hulls: HashMap<Rc<str>, (Triangles, Bounds)>,
-    shapes: HashMap<Rc<str>, Option<Rc<Skeleton>>>,
+    shapes: HashMap<Rc<str>, Option<Rc<Model>>>,
     pub gravity: f32,
     /// Places to spawn on the current terrain, once something asks.
     nodes: Option<Rc<Nodes>>,
@@ -199,7 +199,7 @@ impl Vm<Sim> {
     fn unusable(&mut self, path: &str, why: impl std::fmt::Display) {
         self.print(Level::Warning, format!("Could not use {path}: {why}"));
     }
-    pub(super) fn skeleton(&mut self, file: &str) -> Option<Rc<Skeleton>> {
+    pub(super) fn model(&mut self, file: &str) -> Option<Rc<Model>> {
         if file.is_empty() {
             return None;
         }
@@ -207,10 +207,37 @@ impl Vm<Sim> {
             return known.clone();
         }
         let path = format!("shapes/{file}");
-        let found = self.files.read(&path).and_then(|b| Skeleton::read(&b));
-        let found = found.map_err(|e| self.unusable(&path, e)).ok().map(Rc::new);
+        let found = self.files.read(&path).and_then(|b| Model::read(&b));
+        let mut found = found.map_err(|e| self.unusable(&path, e)).ok();
+        if let Some(model) = &mut found {
+            self.add_sequences(model, file);
+        }
+        let found = found.map(Rc::new);
         self.host.space.shapes.insert(file.into(), found.clone());
         found
+    }
+    /// Read the sequence files that a script lists for a shape, each with the
+    /// name that scripts use.
+    fn add_sequences(&mut self, model: &mut Model, file: &str) {
+        const MOST: usize = 128;
+        let sim = &self.host;
+        let list = sim.ids().find(|id| {
+            sim.is_a(*id, "TSShapeConstructor")
+                && sim.text(*id, "baseShape").eq_ignore_ascii_case(file)
+        });
+        let Some(list) = list else { return };
+        let lines: Vec<_> = (0..MOST)
+            .map(|i| sim.text(list, &format!("sequence{i}")))
+            .take_while(|line| !line.is_empty())
+            .collect();
+        for line in lines {
+            let (file, name) = line.split_once(' ').unwrap_or((&line, ""));
+            let path = format!("shapes/{file}");
+            let read = self.files.read(&path);
+            if let Err(e) = read.and_then(|bytes| model.add_sequences(&bytes, name.trim())) {
+                self.unusable(&path, e);
+            }
+        }
     }
     /// The file that gives an object its form.
     pub(super) fn shape_file(&self, id: u32) -> Rc<str> {
@@ -234,7 +261,7 @@ impl Vm<Sim> {
             [[0.; 3], [1.; 3]]
         } else {
             let file = self.shape_file(id);
-            self.skeleton(&file).map_or([[0.; 3]; 2], |s| s.bounds)
+            self.model(&file).map_or([[0.; 3]; 2], |s| s.bounds)
         };
         bounds.map(|corner| std::array::from_fn(|i| corner[i] * scale[i]))
     }
@@ -271,9 +298,9 @@ impl Vm<Sim> {
             if path.starts_with("interiors/") {
                 return interior::solid(&bytes);
             }
-            let bounds = Skeleton::read(&bytes)?.bounds;
             // Plants and the like have no collision details.
-            Ok((shape::hull(&bytes).unwrap_or_default(), bounds))
+            let model = Model::read(&bytes)?;
+            Ok((model.hull(), model.bounds))
         });
         let (triangles, bounds) = found.unwrap_or_else(|e| {
             self.unusable(&path, e);

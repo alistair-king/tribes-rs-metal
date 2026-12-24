@@ -1,0 +1,388 @@
+//! Sequences that shapes play: up to four that scripts choose, and for
+//! players one for the body and one for the arm.
+use super::{
+    methods::{add_rows, this, truth, Row},
+    Sim,
+};
+use crate::engine::{
+    matrix::{Transform, Vector},
+    model::{Model, Pose},
+    vm::{
+        number::{to_float, to_int},
+        Vm,
+    },
+};
+use std::rc::Rc;
+
+const SLOTS: usize = 4;
+/// As in the original, sequences advance by this many seconds in a tick.
+const STEP: f32 = 1. / 32.;
+/// Ticks that a body keeps a new sequence at least.
+const SETTLE_TICKS: i32 = 4;
+/// Ticks without ground before a player counts as flying.
+const AIR_TICKS: u32 = 30;
+/// Falling faster than this has its own sequence.
+const FALL_SPEED: f32 = -10.;
+/// Slower than this is standing.
+const WALK_SPEED: f32 = 0.1;
+/// Sequences the engine picks by itself. Scripts choose the others.
+const OWN: [&str; 8] = ["root", "run", "back", "side", "fall", "jet", "jump", "land"];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Play {
+    Runs,
+    Pauses,
+    Stops,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Thread {
+    pub sequence: usize,
+    /// Part of the sequence that is over.
+    pub at: f32,
+    play: Play,
+    forward: bool,
+    ended: bool,
+}
+impl Thread {
+    fn new(sequence: usize) -> Self {
+        Self {
+            sequence,
+            at: 0.,
+            play: Play::Runs,
+            forward: true,
+            ended: false,
+        }
+    }
+    fn is_over(&self) -> bool {
+        if self.forward {
+            self.at >= 1.
+        } else {
+            self.at <= 0.
+        }
+    }
+    fn advance(&mut self, model: &Model) {
+        let sequence = &model.sequences[self.sequence];
+        let step = STEP / sequence.duration.max(0.001);
+        self.at += if self.forward { step } else { -step };
+        self.at = if sequence.cyclic {
+            self.at.rem_euclid(1.)
+        } else {
+            self.at.clamp(0., 1.)
+        };
+    }
+}
+/// What a player's body does.
+#[derive(Clone, Copy)]
+struct Action {
+    thread: Thread,
+    own: bool,
+    /// Play to the end first.
+    waits: bool,
+    /// Stay at the end.
+    holds: bool,
+    settle: i32,
+}
+#[derive(Clone, Copy, Default)]
+struct Fade {
+    /// Seconds until it starts, how long it takes and what is over of it.
+    wait: f32,
+    time: f32,
+    elapsed: f32,
+    out: bool,
+}
+#[derive(Default)]
+pub(super) struct Animation {
+    threads: [Option<Thread>; SLOTS],
+    action: Option<Action>,
+    arm: Option<usize>,
+    fade: Option<Fade>,
+    /// Sounds that go with the object.
+    pub sounds: [Option<u32>; SLOTS],
+    /// Ticks since the feet touched something.
+    pub airborne: u32,
+}
+impl Animation {
+    /// How much of the shape shows, from 0 to 1.
+    #[allow(dead_code, reason = "the scene will read it")]
+    pub(super) fn opacity(&self) -> f32 {
+        self.fade.map_or(1., |fade| {
+            let part = if fade.elapsed < fade.wait {
+                0.
+            } else if fade.time > 0. {
+                ((fade.elapsed - fade.wait) / fade.time).min(1.)
+            } else {
+                1.
+            };
+            if fade.out {
+                1. - part
+            } else {
+                part
+            }
+        })
+    }
+}
+
+pub(super) fn register(vm: &mut Vm<Sim>) {
+    add_rows(vm, CALLS);
+}
+
+impl Vm<Sim> {
+    pub(super) fn shape_model(&mut self, id: u32) -> Option<Rc<Model>> {
+        let file = self.shape_file(id);
+        self.model(&file)
+    }
+    /// The model of an object the way it looks now.
+    pub(super) fn pose(&mut self, id: u32) -> Option<(Rc<Model>, Pose)> {
+        let model = self.shape_model(id)?;
+        let shape = self.host.shapes.get(&id);
+        let mut running: Vec<(usize, f32)> = Vec::new();
+        let mut arm = None;
+        if let Some(shape) = shape {
+            let threads = shape.animation.threads.iter().flatten();
+            running.extend(threads.map(|t| (t.sequence, t.at)));
+            let action = shape.animation.action.map(|a| a.thread);
+            running.extend(action.map(|t| (t.sequence, t.at)));
+            arm = shape.animation.arm.map(|arm| (arm, shape.pitch));
+        }
+        if let Some((arm, pitch)) = arm {
+            // The arm looks up at the start of its sequence.
+            let data = self.host.reference(id, "dataBlock")?;
+            let low = self.host.number(data, "minLookAngle");
+            let high = self.host.number(data, "maxLookAngle");
+            let at = (pitch - low) / (high - low).max(0.01);
+            running.push((arm, at.clamp(0., 1.)));
+        }
+        running.retain(|(sequence, _)| *sequence < model.sequences.len());
+        let pose = model.pose(&running);
+        Some((model, pose))
+    }
+    /// A named node of an object, in the object's own space.
+    pub(super) fn node(&mut self, id: u32, name: &str) -> Option<Transform> {
+        let (model, pose) = self.pose(id)?;
+        Some(pose.nodes[model.find_node(name)?])
+    }
+
+    pub(super) fn tick_animation(&mut self, id: u32) {
+        let shape = self.host.shape(id);
+        if let Some(fade) = &mut shape.animation.fade {
+            fade.elapsed += STEP;
+        }
+        if shape.animation.threads.iter().all(Option::is_none) {
+            return;
+        }
+        let Some(model) = self.shape_model(id) else {
+            return;
+        };
+        for slot in 0..SLOTS {
+            if self.host.get(id).is_none() {
+                return;
+            }
+            let thread = &mut self.host.shape(id).animation.threads[slot];
+            let Some(thread) = thread.as_mut().filter(|t| t.play == Play::Runs) else {
+                continue;
+            };
+            let Some(sequence) = model.sequences.get(thread.sequence) else {
+                continue;
+            };
+            // The end is noticed one tick after it is reached.
+            if !sequence.cyclic && !thread.ended && thread.is_over() {
+                thread.ended = true;
+                self.notify_data(id, "onEndSequence", &[slot.to_string().into()]);
+            } else if !thread.ended {
+                thread.advance(&model);
+            }
+        }
+    }
+
+    fn set_action(&mut self, id: u32, name: &str, forward: bool, waits: bool, holds: bool) -> bool {
+        let Some(model) = self.shape_model(id) else {
+            return false;
+        };
+        let Some(sequence) = model.find_sequence(name) else {
+            return false;
+        };
+        let action = &mut self.host.shape(id).animation.action;
+        let known = action.is_some_and(|a| a.thread.sequence == sequence);
+        if !known {
+            let mut thread = Thread::new(sequence);
+            thread.forward = forward;
+            thread.at = if forward { 0. } else { 1. };
+            *action = Some(Action {
+                thread,
+                own: OWN.iter().any(|own| own.eq_ignore_ascii_case(name)),
+                waits: waits || holds,
+                holds,
+                settle: SETTLE_TICKS,
+            });
+        }
+        true
+    }
+    /// The body of a player follows its movement unless a script chose a
+    /// sequence that still plays.
+    pub(super) fn tick_body(&mut self, id: u32, jets: bool, jumped: bool) {
+        if jumped {
+            self.set_action(id, "jump", true, true, false);
+        }
+        let Some(model) = self.shape_model(id) else {
+            return;
+        };
+        let action = &mut self.host.shape(id).animation.action;
+        let mut done = true;
+        let mut scripted = false;
+        if let Some(action) = action {
+            let cyclic = |s: usize| model.sequences.get(s).is_some_and(|s| s.cyclic);
+            let over = action.thread.is_over() && !cyclic(action.thread.sequence);
+            done = false;
+            if (!action.waits || over) && !action.holds {
+                action.settle -= 1;
+                done = action.settle <= 0;
+            }
+            scripted = !action.own;
+            if action.thread.sequence < model.sequences.len() {
+                action.thread.advance(&model);
+            }
+        }
+        if done && scripted {
+            self.notify_data(id, "animationDone", &[]);
+        }
+        if done && self.host.get(id).is_some() && self.host.is_alive(id) {
+            self.pick_action(id, &model, jets);
+        }
+    }
+    fn pick_action(&mut self, id: u32, model: &Model, jets: bool) {
+        let place = self.host.transform(id);
+        let shape = self.host.shape(id);
+        let mounted = shape.mount.is_some();
+        if mounted && shape.animation.action.is_some_and(|a| !a.own) {
+            return;
+        }
+        let crate::collision::V(x, y, z) = shape.body.velocity;
+        let airborne = shape.animation.airborne;
+        let (mut name, mut forward) = ("root", true);
+        if mounted {
+        } else if airborne > 0 && z < FALL_SPEED {
+            name = "fall";
+        } else if airborne >= AIR_TICKS {
+            name = if jets { "jet" } else { "root" };
+        } else {
+            let own = crate::engine::matrix::transpose(place.rotation);
+            let velocity = crate::engine::matrix::apply(own, [x, y, z]);
+            let mut most = WALK_SPEED;
+            for way in ["run", "back", "side"] {
+                let Some(sequence) = model.find_sequence(way) else {
+                    continue;
+                };
+                let travel: Vector = model.sequences[sequence].travel;
+                let far = travel.iter().map(|n| n * n).sum::<f32>().sqrt();
+                if far == 0. {
+                    continue;
+                }
+                let speed: f32 = (0..3).map(|i| velocity[i] * travel[i] / far).sum();
+                if speed > most {
+                    (most, name, forward) = (speed, way, true);
+                } else if way == "side" && -speed > most {
+                    (most, name, forward) = (-speed, way, false);
+                }
+            }
+        }
+        self.set_action(id, name, forward, false, false);
+        // Walking to the other side uses the same sequence backwards.
+        if let Some(action) = &mut self.host.shape(id).animation.action {
+            action.thread.forward = forward;
+        }
+    }
+}
+
+fn thread<'a>(vm: &'a mut Vm<Sim>, a: &[Rc<str>]) -> Option<&'a mut Thread> {
+    let slot = to_int(&a[1]) as usize;
+    let threads = &mut vm.host.shape(this(a)).animation.threads;
+    threads.get_mut(slot)?.as_mut()
+}
+fn seconds(text: &str) -> f32 {
+    (to_float(text) as f32 * 0.001).max(0.)
+}
+
+const CALLS: &[Row] = &[
+    // Slot and sequence. Without a sequence a paused one goes on.
+    ("ShapeBase", "playThread", |vm, a| {
+        let slot = to_int(&a[1]) as usize;
+        if slot >= SLOTS {
+            return false.into();
+        }
+        let Some(name) = a.get(2) else {
+            let thread = thread(vm, a);
+            return thread.map(|t| t.play = Play::Runs).is_some().into();
+        };
+        let model = vm.shape_model(this(a));
+        let Some(sequence) = model.and_then(|m| m.find_sequence(name)) else {
+            return false.into();
+        };
+        let thread = &mut vm.host.shape(this(a)).animation.threads[slot];
+        let same = |t: &Thread| t.sequence == sequence && t.play == Play::Runs;
+        if !thread.as_ref().is_some_and(same) {
+            *thread = Some(Thread::new(sequence));
+        }
+        true.into()
+    }),
+    ("ShapeBase", "stopThread", |vm, a| {
+        let thread = thread(vm, a).filter(|t| t.play != Play::Stops);
+        let stop = |t: &mut Thread| (t.play, t.at) = (Play::Stops, 0.);
+        thread.map(stop).is_some().into()
+    }),
+    ("ShapeBase", "pauseThread", |vm, a| {
+        let thread = thread(vm, a).filter(|t| t.play != Play::Pauses);
+        thread.map(|t| t.play = Play::Pauses).is_some().into()
+    }),
+    ("ShapeBase", "setThreadDir", |vm, a| {
+        let forward = truth(&a[2]);
+        let turn = |t: &mut Thread| {
+            if t.forward != forward {
+                (t.forward, t.ended) = (forward, false);
+            }
+        };
+        thread(vm, a).map(turn).is_some().into()
+    }),
+    // Sequence, and whether to stay at its end.
+    ("Player", "setActionThread", |vm, a| {
+        let holds = a.get(2).is_some_and(|text| truth(text));
+        // Scripts cannot ask for the pose at rest.
+        let known = !a[1].eq_ignore_ascii_case(OWN[0]);
+        (known && vm.set_action(this(a), &a[1], true, true, holds)).into()
+    }),
+    ("Player", "setArmThread", |vm, a| {
+        let model = vm.shape_model(this(a));
+        let sequence = model.and_then(|model| model.find_sequence(&a[1]));
+        let arm = &mut vm.host.shape(this(a)).animation.arm;
+        let changed = sequence.is_some() && *arm != sequence;
+        *arm = sequence.or(*arm);
+        changed.into()
+    }),
+    // Length and delay in milliseconds, and whether it disappears.
+    ("ShapeBase", "startFade", |vm, a| {
+        vm.host.shape(this(a)).animation.fade = Some(Fade {
+            time: seconds(&a[1]),
+            wait: seconds(&a[2]),
+            elapsed: 0.,
+            out: truth(&a[3]),
+        });
+        ().into()
+    }),
+    ("ShapeBase", "playAudio", |vm, a| {
+        let slot = to_int(&a[1]) as usize;
+        let sound = crate::engine::vm::Objects::find(&vm.host, &a[2]);
+        let ok = slot < SLOTS && sound.is_some();
+        if ok {
+            vm.host.shape(this(a)).animation.sounds[slot] = sound;
+        }
+        ok.into()
+    }),
+    ("ShapeBase", "stopAudio", |vm, a| {
+        let slot = to_int(&a[1]) as usize;
+        let sounds = &mut vm.host.shape(this(a)).animation.sounds;
+        let playing = sounds.get_mut(slot).and_then(Option::take);
+        playing.is_some().into()
+    }),
+    // These only change how something looks.
+    ("ShapeBase", "setInvincibleMode", |_, _| ().into()),
+    ("ShapeBase", "setMomentumVector", |_, _| ().into()),
+];

@@ -2,6 +2,7 @@
 //! The rules come from the original's `ShapeBase`. What a loss of health means
 //! is decided by the scripts.
 use super::{
+    animation::Animation,
     camera::Orbit,
     image::Images,
     input::Move,
@@ -70,6 +71,10 @@ pub(super) struct Shape {
     pub orbit: Option<Orbit>,
     pub item: Item,
     pub images: Images,
+    pub animation: Animation,
+    /// What it sits on and at which node.
+    pub mount: Option<(u32, u32)>,
+    pub riders: Vec<u32>,
     /// What was touched lately, and until when it counts as the same touch.
     pub contacts: Vec<(u32, u32)>,
     /// The kind of liquid around it.
@@ -180,6 +185,11 @@ impl Vm<Sim> {
         if !self.host.data_is_on(id, "isInvincible") {
             self.repair(id);
         }
+        self.tick_animation(id);
+        if self.host.get(id).is_none() {
+            return;
+        }
+        self.wet_images(id);
         self.tick_images(id);
         let Some(input) = input else { return };
         for (i, &down) in input.triggers.iter().enumerate() {
@@ -226,11 +236,9 @@ impl Vm<Sim> {
 
     /// Where a shape sees from.
     pub(super) fn eye(&mut self, id: u32) -> Transform {
-        let file = self.shape_file(id);
-        let node = self.skeleton(&file).and_then(|s| s.node("eye"));
         let mut place = self.host.transform(id);
-        if let Some((eye, _)) = node {
-            place.position = place.point(eye);
+        if let Some(eye) = self.node(id, "eye") {
+            place.position = place.point(eye.position);
         }
         let pitch = self.host.shape(id).pitch;
         if self.host.is_a(id, "Player") {
@@ -241,16 +249,9 @@ impl Vm<Sim> {
     }
     /// Where something held at a mount point is.
     pub(super) fn slot(&mut self, id: u32, slot: u32) -> Transform {
-        let file = self.shape_file(id);
-        let node = self.skeleton(&file);
-        let node = node.and_then(|s| s.node(&format!("mount{slot}")));
+        let node = self.node(id, &format!("mount{slot}"));
         let place = self.host.transform(id);
-        node.map_or(place, |(position, axes)| {
-            place.then(Transform {
-                position,
-                rotation: matrix::transpose(axes),
-            })
-        })
+        node.map_or(place, |node| place.then(node))
     }
 }
 

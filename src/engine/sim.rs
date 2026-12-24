@@ -4,6 +4,7 @@
 //!
 //! Classes carry data here. What a player or a projectile does in the world
 //! is added on top of this in later phases.
+mod animation;
 mod calls;
 mod camera;
 mod canvas;
@@ -15,6 +16,7 @@ mod image;
 mod input;
 mod item;
 mod methods;
+mod mount;
 mod platform;
 mod player;
 mod projectile;
@@ -501,6 +503,8 @@ impl Vm<Sim> {
         canvas::register(self);
         search::register(self);
         shape::register(self);
+        animation::register(self);
+        mount::register(self);
         image::register(self);
         contact::register(self);
         item::register(self);
@@ -622,6 +626,7 @@ impl Vm<Sim> {
             return;
         }
         self.leave_triggers(id);
+        self.release(id);
         if self.host.is_a(id, "SimGroup") {
             // Newest first, as in the original.
             let mut members = self.host.objects[&id].members.clone();
@@ -689,6 +694,9 @@ impl Vm<Sim> {
         self.tick_shape(id, input.as_ref());
         if self.host.get(id).is_none() {
             return;
+        }
+        if !self.host.is_a(id, "Player") {
+            self.follow(id);
         }
         if self.host.is_a(id, "Player") {
             self.tick_player(id, input.unwrap_or_default());

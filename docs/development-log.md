@@ -3448,3 +3448,13 @@ Formatting, strict Clippy and all 551 tests passed, including those that need th
 Known gaps: energy, seeker, sniper, ELF, repair, flare and bomb projectiles do nothing yet, which includes the blaster every player starts with. The arm's pose does not move the muzzle. Force fields do not stop anyone from firing inside them. An image whose states never settle stops after 64 changes with an error, where the original would crash.
 
 Formatting, strict Clippy and all 555 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 4, stage 4
+
+`model.rs` reads every shape format in the game, 15 to 24, and the separate sequence files. It replaces `shape/skeleton.rs`. The old reader gave more than 1,700 nodes a wrong name, so stages 1 to 3 looked for eyes and mounts at missing or wrong nodes. Views and muzzles have moved slightly as a result. All 243 shapes with content load, with 328 sequences. `xorg2.dts` is empty in the installer.
+
+`animation.rs` plays sequences and calls `onEndSequence` and `animationDone`. The arm now moves the muzzle when a player looks up or down. `mount.rs` lets objects sit on others. Weapons notice when they are under water. The rules are in [original-executable.md](original-executable.md).
+
+Known gaps: the `land` sequence is never chosen, because the pause after a hard landing is still missing. `playAudio` and `startFade` store what they are told, but nothing plays or shows it yet. `setInvincibleMode` and `setMomentumVector` are accepted and ignored. A falling player is recognised by a fixed speed of 10 m/s, which was not measured against the original.
+
+Formatting, strict Clippy and all 558 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.

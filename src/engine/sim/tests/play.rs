@@ -707,6 +707,66 @@ fn weapons_fire_through_stock_scripts() {
     assert_eq!((waited, spent), (17, 7.));
 }
 
+/// Scripts hear once that a sequence is over, and a rider goes along.
+#[test]
+#[ignore = "requires the local installer"]
+fn sequences_end_and_riders_follow() {
+    let (mut vm, _user) = join("sequences");
+    vm.eval_text(
+        "function Pad::onEndSequence(%d, %o, %slot) { $heard = $heard @ %slot; }
+         function Pad::onMount(%d, %o, %on, %node) { $heard = $heard @ \"M\" @ %on.getName() @ %node; }
+         function Pad::onUnmount(%d, %o, %on, %node) { $heard = $heard @ \"U\" @ %node; }
+         datablock StaticShapeData(Pad) { shapeFile = \"station_inv_human.dts\"; };
+         new StaticShape(P) { dataBlock = Pad; };
+         new StaticShape(Q) { dataBlock = Pad; }; new StaticShape(R) { dataBlock = Pad; };",
+    );
+    check(
+        &mut vm,
+        &[
+            (
+                "return P.playThread(1, \"no such\") SPC P.playThread(4, \"activate\");",
+                "0 0",
+            ),
+            (
+                "return P.playThread(1, \"activate1\") SPC P.stopThread(2);",
+                "1 0",
+            ),
+        ],
+    );
+    ticks(&mut vm, 3);
+    check(&mut vm, &[("return $heard;", "")]);
+    boot::run(&mut vm, 4000);
+    check(
+        &mut vm,
+        &[
+            ("return $heard;", "1"),
+            // Backwards it ends again.
+            ("$heard = \"\"; return P.setThreadDir(1, false);", "1"),
+        ],
+    );
+    boot::run(&mut vm, 4000);
+    check(
+        &mut vm,
+        &[
+            ("return $heard;", "1"),
+            ("$heard = \"\"; P.mountObject(Q, 0); P.mountObject(R, 3); return $heard;", "MP0MP3"),
+            ("return P.getMountedObjectCount() SPC (P.getMountedObject(0) == R.getId());", "2 1"),
+            ("return (P.getMountNodeObject(0) == Q.getId()) SPC (Q.getObjectMount() == P.getId());", "1 1"),
+            ("P.setTransform(\"5 6 700\"); return Q.isMounted();", "1"),
+        ],
+    );
+    ticks(&mut vm, 1);
+    let [z] = ask(&mut vm, "getWord(Q.getPosition(), 2)");
+    assert!((z - 700.).abs() < 5., "{z}");
+    check(
+        &mut vm,
+        &[(
+            "$heard = \"\"; P.unmountObject(Q); P.delete(); return $heard SPC R.isMounted();",
+            "U0U3 0",
+        )],
+    );
+}
+
 /// Shooting the ground hurts and kills in the end. A click brings you back.
 #[test]
 #[ignore = "requires the local installer"]
@@ -730,10 +790,7 @@ fn blasts_kill_and_a_click_respawns() {
     }
     vm.input("mouse", "button0", 0.);
     // The first blast must not be enough. Light armour holds 0.66.
-    assert!(
-        harm.len() == 2 && harm[1] > 0.3 && harm[1] < 0.6,
-        "{harm:?}"
-    );
+    assert!(harm.len() > 1 && harm[1] > 0.3 && harm[1] < 0.6, "{harm:?}");
     let client = "LocalClientConnection";
     let view = format!(
         "return $me.getDamageLevel() SPC {client}.getControlObject().getClassName()

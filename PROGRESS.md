@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Engine rework phases 0 to 3 are complete on the `engine-rework` branch. The new engine runs the original boot script as a dedicated server without graphics and loads every mission in every mode, for stock and Classic. Run `cargo run --release -- server -mission Katabatic CTF -mod Classic`. The playable commands still use the old engine. Phase 4 of [the plan](plans/pending/2026-12-24-script-engine.md), the first playable slice, has started: a local player joins, spawns, moves, fires, dies, respawns and captures a flag through the stock scripts, so far only in tests. Replay work is paused.
+Engine rework phases 0 to 3 are complete on the `engine-rework` branch. The new engine runs the original boot script as a dedicated server without graphics and loads every mission in every mode, for stock and Classic. Run `cargo run --release -- server -mission Katabatic CTF -mod Classic`. The playable commands still use the old engine. Phase 4 of [the plan](plans/pending/2026-12-24-script-engine.md), the first playable slice, has started: a local player joins, spawns, moves, fires, dies, respawns and captures a flag through the stock scripts, with animated shapes, so far only in tests. Replay work is paused.
 
 ForceFieldBare visuals are now shared by live play, map viewing and playback. The GSI scan found 142 fields in 24 missions. Minotaur uses two permanent orange fields. Verified generator outage and restoration on Desiccator. Next compare scrolling with original footage and address physical zones and trigger events separately.
 

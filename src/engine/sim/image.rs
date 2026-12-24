@@ -21,6 +21,8 @@ const STATES: usize = 31;
 const STEP: f32 = 1. / 32.;
 /// Changes of state at one moment. Only a faulty image needs more.
 const MOST_CHANGES: usize = 64;
+/// How far a shape must be under water for its weapon to be wet.
+const WET_COVERAGE: f32 = 0.4;
 /// How far ahead a player's weapon aims, and the least distance it aims at.
 const AIM: f32 = 500.;
 const AIM_NEAR: f32 = 6.;
@@ -30,6 +32,7 @@ const AIM_NEAR: f32 = 6.;
 const LOADED: usize = 0;
 const AMMO: usize = 1;
 const TARGET: usize = 2;
+const WET: usize = 3;
 const TRIGGER: usize = 4;
 const CONDITIONS: [[&str; 2]; 5] = [
     ["notloaded", "loaded"],
@@ -56,14 +59,14 @@ struct State {
     spin: Rc<str>,
     script: Rc<str>,
 }
-struct Model {
+struct Kind {
     data: u32,
     states: Vec<State>,
     uses_energy: bool,
     min_energy: f32,
 }
 pub(super) struct Image {
-    model: Rc<Model>,
+    model: Rc<Kind>,
     state: usize,
     delay: f32,
     flags: [bool; CONDITIONS.len()],
@@ -115,7 +118,7 @@ impl Sim {
 }
 
 impl Vm<Sim> {
-    fn image_model(&mut self, data: u32) -> Model {
+    fn image_kind(&mut self, data: u32) -> Kind {
         let text = |vm: &Self, name: &str, i: usize| vm.host.text_at(data, name, &i.to_string());
         let names: Vec<_> = (0..STATES).map(|i| text(self, "statename", i)).collect();
         let mut unknown = Vec::new();
@@ -159,7 +162,7 @@ impl Vm<Sim> {
             );
             self.print(Level::Error, text);
         }
-        Model {
+        Kind {
             data,
             states,
             uses_energy: self.host.is_on(data, "usesEnergy"),
@@ -189,7 +192,7 @@ impl Vm<Sim> {
             }
             self.notify_image(id, slot, "onUnmount");
         }
-        let model = Rc::new(self.image_model(wanted.data));
+        let model = Rc::new(self.image_kind(wanted.data));
         if self.host.get(id).is_none() {
             return;
         }
@@ -274,6 +277,17 @@ impl Vm<Sim> {
         }
     }
 
+    /// The weapon notices when it is under water.
+    pub(super) fn wet_images(&mut self, id: u32) {
+        if self.host.image(id, 0).is_some() {
+            let [_, _, height] = self.object_box(id)[1];
+            let liquid = self.host.liquid(self.host.position(id), height);
+            let wet = liquid.is_some_and(|l| l.medium.coverage > WET_COVERAGE);
+            if let Some(image) = self.host.image(id, 0) {
+                image.flags[WET] = wet;
+            }
+        }
+    }
     /// One tick of everything a shape carries.
     pub(super) fn tick_images(&mut self, id: u32) {
         for slot in 0..SLOTS {
@@ -312,19 +326,17 @@ impl Vm<Sim> {
         }
     }
 
-    /// Where a named node of a carried shape is. The nodes have their default
-    /// pose, so an arm that points up or down does not move the weapon yet.
+    /// Where a named node of a carried shape is.
     fn image_node(&mut self, id: u32, slot: usize, nodes: &[&str]) -> Option<Transform> {
         let data = self.host.image(id, slot)?.model.data;
         self.host.get(data)?;
         let mount = to_int(&self.host.text(data, "mountPoint"));
         let held = self.slot(id, mount);
         let file = self.host.text(data, "shapeFile");
-        let shape = self.skeleton(&file);
+        let shape = self.model(&file);
         let find = |name: &str| {
-            let (position, axes) = shape.as_ref()?.node(name)?;
-            let rotation = matrix::transpose(axes);
-            Some(Transform { position, rotation })
+            let shape = shape.as_ref()?;
+            Some(shape.pose(&[]).nodes[shape.find_node(name)?])
         };
         let [x, y, z, degrees] = self.host.floats(data, "rotation");
         let offset = Transform {

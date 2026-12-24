@@ -8,7 +8,6 @@ pub(crate) mod launcher;
 pub(crate) mod nexus;
 mod power;
 pub(crate) mod sensor;
-pub(crate) mod skeleton;
 pub(crate) mod station;
 use crate::{invalid, Inventory, Mesh};
 pub use armour::Armour;
