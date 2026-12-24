@@ -1,4 +1,4 @@
-//! Recorded chat and deployment feedback. Read only the known
+//! Recorded chat, team scores and deployment feedback. Read only the known
 //! envelopes and pass data to the installed client callbacks, never eval it.
 use super::{Protocol, Reader};
 use crate::{
@@ -63,6 +63,32 @@ impl Codebook {
     }
 }
 
+// Both objective notifications and scoreboard refreshes carry absolute
+// totals. Collapse repeats and both sides of a refresh into one seek key.
+#[derive(Default)]
+pub(super) struct Scores(Vec<(usize, [u16; 2])>);
+impl Scores {
+    fn update(&mut self, tick: usize, team: usize, value: u16) {
+        let mut pair = self.0.last().map_or([0; 2], |key| key.1);
+        if !self.0.is_empty() && pair[team] == value {
+            return;
+        }
+        pair[team] = value;
+        if let Some(last) = self.0.last_mut().filter(|k| k.0 == tick) {
+            last.1 = pair;
+        } else {
+            self.0.push((tick, pair))
+        }
+    }
+    pub(super) fn at(&self, tick: usize) -> Option<[u16; 2]> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let end = self.0.partition_point(|key| key.0 <= tick);
+        Some(self.0[..end].last().map_or([0; 2], |key| key.1))
+    }
+}
+
 pub(super) struct Decoder<'a> {
     book: Codebook,
     tags: BTreeMap<u32, String>,
@@ -70,7 +96,10 @@ pub(super) struct Decoder<'a> {
     marker: Option<u32>,
     typed: Option<u32>,
     server: Option<u32>,
+    score_command: Option<u32>,
     pub(super) deploy_errors: Vec<(usize, String)>,
+    pub(super) scores: Scores,
+    objective_seen: [bool; 2],
     pub(super) lines: Vec<(usize, String, usize)>,
     ui: &'a Scripts,
     clips: BTreeMap<String, Arc<[u8]>>,
@@ -112,6 +141,7 @@ impl<'a> Decoder<'a> {
         let marker = command("CannedChatMessage", 8);
         let typed = command("ChatMessage", 7);
         let server = command("ServerMessage", 4);
+        let score_command = command("ServerMessage", 5);
         if marker.is_none() && typed.is_none() && server.is_none() {
             return None;
         }
@@ -122,7 +152,10 @@ impl<'a> Decoder<'a> {
             marker,
             typed,
             server,
+            score_command,
             deploy_errors: Vec::new(),
+            scores: Default::default(),
+            objective_seen: [false; 2],
             lines: Vec::new(),
             ui: settings.equipment.as_deref()?,
             clips: BTreeMap::new(),
@@ -274,10 +307,10 @@ impl<'a> Decoder<'a> {
             audio,
         })
     }
-    // Protocol 48 may define the three string handles immediately before
+    // A packet may define a previously unseen string handle immediately before
     // the command. Only resolve the requested IDs in this packet, without
     // treating unrelated bit patterns as changes to the global tag table.
-    fn deploy_tag(&self, r: &mut Reader<'_>, start: usize) -> Option<(u32, String)> {
+    fn event_tag(&self, r: &mut Reader<'_>, start: usize) -> Option<(u32, String)> {
         if r.get(2)? != 2 {
             return None;
         }
@@ -285,19 +318,20 @@ impl<'a> Decoder<'a> {
         if let Some(text) = self.tags.get(&id) {
             return Some((id, text.clone()));
         }
-        if self.width != 16 {
-            return None;
-        }
-        let key = 0x1b | (id << 8);
+        let (key, bits) = if self.width == 16 {
+            (0x1b | (id << 8), 25)
+        } else {
+            (0x1f | (id << 8) | (1 << 18), 20)
+        };
         for (i, window) in r.bytes[..start.div_ceil(8)].windows(4).enumerate().rev() {
             let word = u32::from_le_bytes(window.try_into().unwrap());
             for shift in 0..8 {
-                if (word >> shift) & 0x1ffffff != key {
+                if (word >> shift) & ((1 << bits) - 1) != key {
                     continue;
                 }
                 let mut field = Reader {
                     bytes: r.bytes,
-                    pos: i * 8 + shift + 25,
+                    pos: i * 8 + shift + bits,
                 };
                 if let Some(text) = self.book.string(&mut field) {
                     if field.pos <= start {
@@ -308,14 +342,54 @@ impl<'a> Decoder<'a> {
         }
         None
     }
+    fn score(&mut self, r: &mut Reader<'_>, start: usize, tick: usize) -> Option<()> {
+        let (id, name) = self.event_tag(r, start)?;
+        if !matches!(name.as_str(), "MsgTeamScoreIs" | "MsgTeamScore") || r.get(2)? != 0 {
+            return None;
+        }
+        // Empty message, positive integer team and nonnegative integer score.
+        // Short values have seven data bits. The next size has fifteen.
+        if r.get(4)? != 0b1011 {
+            return None;
+        }
+        let team = match r.get(7)? {
+            1 => 0,
+            2 => 1,
+            _ => return None,
+        };
+        if r.get(3)? != 0b011 {
+            return None;
+        }
+        let score = if r.get(1)? == 1 {
+            r.get(7)?
+        } else if r.get(1)? == 1 {
+            let wide = r.get(15)?;
+            if wide < 128 {
+                return None;
+            }
+            wide
+        } else {
+            return None;
+        };
+        // The scoreboard sends 0-0 during debrief. Once objective updates
+        // begin, only the objective stream drives that row of the HUD.
+        if name == "MsgTeamScoreIs" {
+            self.objective_seen[team] = true;
+        } else if self.objective_seen[team] {
+            return Some(());
+        }
+        self.tags.insert(id, name);
+        self.scores.update(tick, team, score as u16);
+        Some(())
+    }
     fn deployment(&mut self, r: &mut Reader<'_>, start: usize, tick: usize) -> Option<()> {
-        let (name_id, name) = self.deploy_tag(r, start)?;
+        let (name_id, name) = self.event_tag(r, start)?;
         if !name.eq_ignore_ascii_case("MsgDeployFailed") {
             return None;
         }
-        let (msg_id, msg) = self.deploy_tag(r, start)?;
+        let (msg_id, msg) = self.event_tag(r, start)?;
         let text = msg.strip_prefix('\x04')?;
-        let (audio_id, audio) = self.deploy_tag(r, start)?;
+        let (audio_id, audio) = self.event_tag(r, start)?;
         if !text.ends_with("%1") || text.contains("~w") || !audio.starts_with("~w") {
             return None;
         }
@@ -344,20 +418,27 @@ impl<'a> Decoder<'a> {
         // argument count and command tag, then require every field to parse.
         let bits = 7 + self.width;
         let mask = (1 << bits) - 1;
+        let score = self.score_command;
         let mut end = 0;
         for (i, window) in bytes.windows(4).enumerate() {
             let word = u32::from_le_bytes(window.try_into().unwrap());
             for shift in 0..8 {
                 let start = i * 8 + shift;
                 let id = Some((word >> shift) & mask);
-                if start < end || (id != self.marker && id != self.typed && id != self.server) {
+                if start < end
+                    || (id != self.marker && id != self.typed && id != self.server && id != score)
+                {
                     continue;
                 }
                 let mut r = Reader {
                     bytes,
                     pos: start + bits,
                 };
-                if id == self.server {
+                if id == score {
+                    if self.score(&mut r, start, tick).is_some() {
+                        end = r.pos;
+                    }
+                } else if id == self.server {
                     if self.deployment(&mut r, start, tick).is_some() {
                         end = r.pos;
                     }
@@ -420,6 +501,84 @@ mod tests {
                 pos: 0
             })
             .is_none());
+    }
+
+    #[test]
+    #[ignore = "requires original installer"]
+    fn objective_totals_follow_recorded_messages_and_rewind() {
+        let (inv, game) =
+            Inventory::load_replay_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        for (protocol, width) in [(Protocol::Timestamped, 16), (Protocol::Compact, 10)] {
+            let mut snapshot = [0; 256];
+            let mut s = Writer {
+                bytes: &mut snapshot,
+                pos: 0,
+            };
+            for (id, name) in ["ServerMessage", "MsgTeamScore"].iter().enumerate() {
+                s.put(1, 1);
+                if width == 16 {
+                    s.put(id as u32, width);
+                }
+                text(&mut s, name);
+            }
+            let mut decoder = Decoder::new(
+                protocol,
+                &snapshot,
+                Codebook::build(&inv.radio_frequencies).unwrap(),
+                &game,
+            )
+            .unwrap();
+            let packet = |tag, team, score, define| {
+                let mut bytes = [0; 64];
+                let mut w = Writer {
+                    bytes: &mut bytes,
+                    pos: 5,
+                };
+                if define {
+                    w.put(if width == 16 { 0x1b } else { 0x1f }, 8);
+                    w.put(tag, width);
+                    if width == 16 {
+                        w.put(0, 1);
+                    } else {
+                        w.put(1, 2);
+                    }
+                    text(&mut w, "MsgTeamScoreIs");
+                }
+                w.put(5, 5);
+                for id in [0, tag] {
+                    w.put(2, 2);
+                    w.put(id, width);
+                }
+                w.put(0, 2);
+                w.put(11, 4);
+                w.put(team, 7);
+                if score < 128 {
+                    w.put(11, 4);
+                    w.put(score, 7);
+                } else {
+                    w.put(19, 5);
+                    w.put(score, 15);
+                }
+                let len = w.pos.div_ceil(8);
+                bytes[..len].to_vec()
+            };
+            let mut calls = vec![];
+            let first = packet(2, 1, 127, true);
+            decoder.packet(&first[..first.len() - 1], 1, &mut calls);
+            decoder.packet(&packet(1, 3, 15, false), 2, &mut calls);
+            assert_eq!(decoder.scores.at(2), None);
+            decoder.packet(&packet(1, 2, 4, false), 3, &mut calls);
+            decoder.packet(&first, 4, &mut calls);
+            decoder.packet(&packet(2, 1, 128, false), 5, &mut calls);
+            decoder.packet(&packet(2, 2, 821, false), 5, &mut calls);
+            decoder.packet(&packet(2, 2, 821, false), 6, &mut calls);
+            decoder.packet(&packet(1, 1, 0, false), 7, &mut calls);
+            assert_eq!(decoder.scores.0.len(), 3);
+            assert_eq!(decoder.scores.at(7), Some([128, 821]));
+            assert_eq!(decoder.scores.at(4), Some([127, 4]));
+            assert_eq!(decoder.scores.at(3), Some([0, 4]));
+            assert_eq!(decoder.scores.at(0), Some([0, 0]));
+        }
     }
 
     #[test]

@@ -1194,7 +1194,13 @@ unsafe extern "C" fn replay_actors(
     let rec = unsafe { &*data.cast::<tribes::network::recording::Recording>() };
     player.chat_pixels = std::ptr::null();
     player.aim_pixels = std::ptr::null();
+    player.objective_pixels = std::ptr::null();
+    player.objective_rect = [0; 4];
     if let Desktop::Single(sim) = unsafe { &mut *desktop.cast::<Desktop>() } {
+        if let Some((rect, pixels)) = sim.replay_objectives(rec, tick as usize) {
+            player.objective_rect = rect;
+            player.objective_pixels = pixels.as_ptr();
+        }
         if let Some((rect, pixels)) = sim.replay_aim(rec, tick as usize) {
             player.aim_rect = rect;
             player.aim_pixels = pixels.as_ptr();

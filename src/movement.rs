@@ -1187,6 +1187,16 @@ impl Simulation {
         }
         Some(self.chat.as_mut()?.draw(width))
     }
+    pub fn replay_objectives(
+        &mut self,
+        recording: &crate::network::recording::Recording,
+        tick: usize,
+    ) -> Option<([u32; 4], &[u8])> {
+        self.ctf.as_mut()?.replay_panel(
+            recording.viewer_team().unwrap_or_default() as u8,
+            recording.team_scores(tick)?,
+        )
+    }
     pub fn replay_aim(
         &mut self,
         recording: &crate::network::recording::Recording,

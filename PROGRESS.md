@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+CTF playback now shows team totals in the original lower-left objective HUD. The eight local recordings supplied absolute scores. Rewind and debrief checks passed. The initial values default to zero until messages arrive and the flag status is blank. Next decode recorded flag events, starting scores for late joins and server-specific team labels. TWL-Damnation and TWL-Drifts still lack matching installed terrain.
+
 The viewer now renders the controlled player's green mortar trail and uses the Landspike and Spider Clamp projectile definitions shared with live play. Fixed inventory stations, pulse sensors and turrets show progressive DTS damage and wrecks. Replay uses the initial friendly sensor group when unambiguous. Beggars Run shows green smoke at 60.8 seconds and a fixed sentry wreck at tick 18708. Next investigate authoritative fixture damage and repair updates from other players, plus fixed turret activation during replay.
 
 Landspike and Spider Clamp packs now work in human CTF through the stock inventory, placement and firing scripts. Replay displays deployed turrets and reconstructs 4,633 matching shots across seven recordings. Next decode explicit ghost removals and barrel updates between shots, then check moving-target impacts. Fixed mission turrets retain their existing behaviour.

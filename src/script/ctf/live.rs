@@ -367,6 +367,10 @@ impl Live {
     pub fn clock_panel(&self) -> Option<([u32; 4], &[u8])> {
         self.hud.clock_panel()
     }
+    pub(crate) fn replay_panel(&mut self, team: u8, scores: [u16; 2]) -> Option<([u32; 4], &[u8])> {
+        self.hud.replay(scores).ok()?;
+        self.panel(team)
+    }
     pub fn panel(&self, team: u8) -> Option<([u32; 4], &[u8])> {
         (!self.hud.state_empty()).then_some((self.hud.rect, self.hud.team_pixels(team)))
     }
@@ -2068,6 +2072,16 @@ fn ctf_live() {
     assert_eq!(handles(&clock), first);
     clock.timers(1).unwrap();
     assert!(handles(&clock).into_iter().all(|id| id > first[1]));
+    let mut playback = live.clone();
+    let clean = playback.replay_panel(2, [0, 0]).unwrap().1.to_vec();
+    let scored = playback.replay_panel(2, [218, 821]).unwrap().1.to_vec();
+    assert_ne!(clean, scored);
+    assert_eq!(playback.hud.value("teamName[2]"), "Diamond Sword");
+    assert_eq!(playback.hud.value("teamScore[1]"), "218");
+    assert_eq!(playback.hud.value("teamScore[2]"), "821");
+    assert_eq!(playback.hud.value("flagLocation[2]"), "");
+    assert_ne!(playback.replay_panel(1, [218, 821]).unwrap().1, scored);
+    assert_eq!(playback.replay_panel(2, [0, 0]).unwrap().1, clean);
     assert_eq!(live.hud.value("teamName[2]"), "Diamond Sword");
     assert_eq!(live.hud.value("flagLocation[2]"), "<At Base>");
     let (rect, initial) = live.panel(1).unwrap();

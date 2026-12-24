@@ -139,6 +139,7 @@ pub struct Recording {
     pub protocol: Protocol,
     pub truncated: bool,
     radio: Vec<Call>,
+    scores: radio::Scores,
     stations: stations::Stations,
     pub(crate) turret_shots: Vec<stations::Round>,
     pub(crate) deploy_errors: Vec<(usize, String)>,
@@ -504,6 +505,10 @@ impl Recording {
                 .as_mut()
                 .map(|d| std::mem::take(&mut d.deploy_errors))
                 .unwrap_or_default(),
+            scores: decoder
+                .as_mut()
+                .map(|d| std::mem::take(&mut d.scores))
+                .unwrap_or_default(),
             chat: decoder.map(|d| d.lines).unwrap_or_default(),
             players,
             fire,
@@ -579,6 +584,9 @@ impl Recording {
         (d * 1000. / MOVE_MS as f32, ski, jet)
     }
 
+    pub fn team_scores(&self, tick: usize) -> Option<[u16; 2]> {
+        self.scores.at(tick)
+    }
     pub(crate) fn viewer_team(&self) -> Option<crate::movement::CtfTeam> {
         teams::viewer_team(&self.players.teams)
     }

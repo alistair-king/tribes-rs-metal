@@ -102,6 +102,7 @@ pub(in crate::script) struct Hud {
     clock: Arc<panel::Clock>,
     clock_pixels: Arc<Vec<u8>>,
     reading: Option<panel::Reading>,
+    replay_scores: Option<[u16; 2]>,
     layout: Option<Arc<panel::Layout>>,
     pub pixels: Arc<Vec<u8>>,
     second: Option<(Arc<panel::Layout>, Arc<Vec<u8>>)>,
@@ -217,6 +218,7 @@ impl Hud {
             clock: Arc::new(panel::Clock::read(files)?),
             clock_pixels: Default::default(),
             reading: None,
+            replay_scores: None,
             layout: None,
             pixels: Default::default(),
             second: None,
@@ -308,6 +310,46 @@ impl Hud {
         if changed {
             self.draw_panels()?;
         }
+        Ok(())
+    }
+    pub(super) fn replay(&mut self, scores: [u16; 2]) -> Result<(), String> {
+        if self.replay_scores == Some(scores) {
+            return Ok(());
+        }
+        let mut packets = Vec::new();
+        for (index, score) in scores.into_iter().enumerate() {
+            let team = index + 1;
+            if self.replay_scores.is_none() {
+                // Use the mission's team labels. The live initial flag status
+                // is not evidence of flag possession during the recording.
+                let Some(Object(id)) = self.fields.get(HUD, &format!("teamName[{team}]")) else {
+                    return Err("missing replay team label".into());
+                };
+                let name = self
+                    .state
+                    .controls
+                    .get(id)
+                    .and_then(|c| c.get("text"))
+                    .ok_or("missing replay team name")?;
+                packets.push(vec![
+                    Text("MsgCTFAddTeam".into()),
+                    Empty,
+                    Num(team as f32),
+                    name.clone(),
+                    Text(String::new()),
+                    Num(score.into()),
+                ]);
+            } else {
+                packets.push(vec![
+                    Text("MsgTeamScoreIs".into()),
+                    Empty,
+                    Num(team as f32),
+                    Num(score.into()),
+                ]);
+            }
+        }
+        self.receive(packets.iter().map(Vec::as_slice), 0)?;
+        self.replay_scores = Some(scores);
         Ok(())
     }
     fn draw_panels(&mut self) -> Result<(), String> {

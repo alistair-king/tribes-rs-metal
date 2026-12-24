@@ -792,7 +792,9 @@ typedef struct {
     chatBitmap=[self snapshot:chatBitmap rect:state->chatRect pixels:state->chatPixels];
     memcpy(status.aimRect,state->aimRect,sizeof(status.aimRect));
     aimBitmap=[self snapshot:aimBitmap rect:state->aimRect pixels:state->aimPixels];
-    self.hidden=!chatBitmap && !aimBitmap && !status.beaconCount;
+    memcpy(status.objectiveRect,state->objectiveRect,sizeof(status.objectiveRect));
+    objectiveBitmap=[self snapshot:objectiveBitmap rect:state->objectiveRect pixels:state->objectivePixels];
+    self.hidden=!chatBitmap && !aimBitmap && !objectiveBitmap && !status.beaconCount;
 }
 - (void)drawAimAtX:(CGFloat)cx y:(CGFloat)cy {
     if (aimBitmap) {
@@ -800,6 +802,12 @@ typedef struct {
         // Transparent reticle pixels must preserve world markers underneath.
         [aimBitmap drawInRect:NSMakeRect(cx-w/2,cy-h/2,w,h) fromRect:NSZeroRect
             operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:NO hints:nil];
+    }
+}
+- (void)drawTeamScores {
+    if (objectiveBitmap) {
+        const unsigned *r=status.objectiveRect;
+        [objectiveBitmap drawInRect:NSMakeRect(r[0],r[1],r[2],r[3])];
     }
 }
 - (void)drawChat {
@@ -812,6 +820,7 @@ typedef struct {
 - (void)drawRect:(NSRect)rect {
     if (replayHUD || !status.continueButton[2]) [self drawBeacons];
     if (replayHUD) {
+        [self drawTeamScores];
         [self drawChat];
         [self drawAimAtX:NSMidX(self.bounds) y:NSMidY(self.bounds)];
         return;
@@ -868,10 +877,7 @@ typedef struct {
             [NSBezierPath strokeRect:NSInsetRect(bar,0.5,0.5)];
         }
     }
-    if (objectiveBitmap) {
-        const unsigned *r=status.objectiveRect;
-        [objectiveBitmap drawInRect:NSMakeRect(r[0],r[1],r[2],r[3])];
-    }
+    [self drawTeamScores];
     [self drawBackpack];
     [self drawPanel:&status.inventoryPanel horizontal:YES];
     if (self.practiceHints && status.wornPack==CloakingPack && status.cloakActive && !status.cloaked)
