@@ -3470,3 +3470,19 @@ The same list can be drawn into memory without a window. Tests do that and save 
 Not drawn yet: particles, explosions, precipitation, decals, force fields, reflections, shape shadows and team markers. There is no sound. The two bars and the dot in the middle stand in for the stock HUD until phase 6, which also means that menus open but cannot be seen.
 
 Formatting, strict Clippy and all 561 tests passed, including those that need the installer. The window also ran for a few seconds by hand. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 4, stage 6
+
+The four test mods for this phase pass: a new weapon, the same weapon from a `.vl2` file, three discs from one shot, and a new game mode from a single script file. The engine needed no change for any of them.
+
+`tests/traces.rs` compares the new engine with the old one on Dangerous Crossing.
+
+- **Movement.** The old engine ran again with keys that change only every 32 ms, as ours do. Position and speed then match to 1 cm over ten seconds of running, jumping, jetting, strafing and skiing. The saved trace itself changes keys between our ticks. That moves one landing onto another triangle of the terrain, after which the two paths drift apart.
+- **Energy.** It differs by exactly the recharge during jetting, which the original has and the old engine did not.
+- **Weapons.** Pauses are up to two ticks longer. A state lasts whole ticks of 1/32 s, so 1.75 s are 56 ticks or 1792 ms. The old engine used 8 ms steps.
+- **Disc jump.** The upward speed is within 5%. The disc now starts at the muzzle, so it also pushes the player back. Damage is 0.49 instead of 0.43, because the original subtracts the shortest side of the box from the distance.
+- **Capture.** Score, captures and grabs are the same.
+
+The old engine's step also decided that terrain squares split along the same diagonal everywhere. The original alternates it, according to later Torque source. Changing that would change the tuned movement, so it stays for now.
+
+Formatting, strict Clippy and all 569 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.

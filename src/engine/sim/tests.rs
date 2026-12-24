@@ -2,8 +2,10 @@ use super::*;
 use crate::engine::{boot, install, vfs::Vfs};
 use std::path::{Path, PathBuf};
 
+mod mods;
 mod play;
 mod scene;
+mod traces;
 
 struct Folder(PathBuf);
 impl Drop for Folder {

@@ -2,7 +2,7 @@
 
 These small mods define what "fully scriptable" means for the engine rework. We wrote them, and they contain no original game files. Each folder is laid out like a real Tribes 2 mod folder.
 
-`tweak` and `timer` work on the new engine, without graphics. `src/engine/sim/tests.rs` checks them. The playable commands still use the old engine, where none of the mods work, and `src/baseline/mods.rs` records why.
+All except `vehicle` and `hud` work on the new engine. `src/engine/sim/tests.rs` and `src/engine/sim/tests/mods.rs` check them. Copy one to `user/NAME` and start `cargo run --release -- game -mod NAME` to try it. None of them work on the old engine, and `src/baseline/mods.rs` records why.
 
 | Mod | Proves | Passes in phase |
 |---|---|---|

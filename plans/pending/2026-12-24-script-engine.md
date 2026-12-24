@@ -1,6 +1,6 @@
 # Turning the game into a scriptable engine
 
-Date: 2026-12-24. Status: approved, phases 0 to 3 complete, phase 4 in progress. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
+Date: 2026-12-24. Status: approved, phases 0 to 4 complete. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
 
 ## Purpose
 
@@ -174,11 +174,12 @@ One CTF map with one human: `GameConnection`, `Camera`, `Player`, `Item`, `Trigg
 
 → Check: spawn, move, fire, take damage, die, respawn and capture a flag, all through stock scripts. Traces match phase 0 or the difference is explained. **The weapon and package test mods pass here.** This is the main go/no-go point.
 
-**In progress.** Stage 1, joining and moving, is done. The stock client and server scripts run together, load a mission, show the play screen, join a team, spawn a player and start the match. Only key presses go in. A test does this on every stock mission that has CTF, and once with Classic. Stage 2, contact, is done too. Items fall, bounce and rest, players pick them up and take the enemy's flag, triggers report who enters and leaves, players block each other, and falls hurt through `Armor::onImpact`. Stage 3, combat, is done. Weapon images and linear, tracer and grenade projectiles work, and so do damage, death, respawn and capturing a flag. Stage 4, animation, is done: sequences tell scripts when they end, bodies and arms move, and objects can be mounted on others. Stage 5, the scene, is done: `tribes game` plays the slice in a window. Still to do:
+**Done.** Stage 1, joining and moving, is done. The stock client and server scripts run together, load a mission, show the play screen, join a team, spawn a player and start the match. Only key presses go in. A test does this on every stock mission that has CTF, and once with Classic. Stage 2, contact, is done too. Items fall, bounce and rest, players pick them up and take the enemy's flag, triggers report who enters and leaves, players block each other, and falls hurt through `Armor::onImpact`. Stage 3, combat, is done. Weapon images and linear, tracer and grenade projectiles work, and so do damage, death, respawn and capturing a flag. Stage 4, animation, is done: sequences tell scripts when they end, bodies and arms move, and objects can be mounted on others. Stage 5, the scene, is done: `tribes game` plays the slice in a window. Stage 6 passed the go/no-go check:
 
-- The weapon and package test mods, and the comparison with phase 0
+- `railgun`, `shotgun`, `newmode` and the packed railgun pass, installed as a player would install them.
+- Movement matches the old engine to 1 cm over ten seconds with the same inputs. Weapon pauses, a disc jump and capture scores match or are explained in the development log.
 
-Decisions so far:
+Decisions:
 
 - Walking, jumping and jetting keep the tuned solver of the old game, now shared in `movement::body`. Its numbers come from the scripts' armour datablocks.
 - Energy follows the original instead of the old game. `rechargeRate` is added in every tick, also while jetting, and the jets work again as soon as there is enough energy.

@@ -143,6 +143,9 @@ fn searches_find_boxes_in_order() {
 
 /// Host a game and wait until the local player can press a key.
 pub(super) fn host(user: &Folder, mission: &str, more: &[&str]) -> Vm<Sim> {
+    host_mode(user, mission, "CTF", more)
+}
+pub(super) fn host_mode(user: &Folder, mission: &str, mode: &str, more: &[&str]) -> Vm<Sim> {
     let prefs = user.0.join("user/base/prefs");
     std::fs::create_dir_all(&prefs).unwrap();
     std::fs::write(
@@ -151,19 +154,19 @@ pub(super) fn host(user: &Folder, mission: &str, more: &[&str]) -> Vm<Sim> {
          $pref::Player0 = \"Tester\\tHuman Male\\tbeagle\\tMale1\\t1\";\n",
     )
     .unwrap();
-    let mut args = vec!["-nologin", "-host", "-mission", mission, "CTF"];
+    let mut args = vec!["-nologin", "-host", "-mission", mission, mode];
     args.extend(more);
     let mut vm = boot::boot(&installed(), &user.0.join("user"), &args).unwrap();
     boot::run(&mut vm, 3000);
     vm
 }
-fn press(vm: &mut Vm<Sim>, device: &str, key: &str) {
+pub(super) fn press(vm: &mut Vm<Sim>, device: &str, key: &str) {
     assert!(vm.input(device, key, 1.), "{key} is not bound");
     ticks(vm, 2);
     vm.input(device, key, 0.);
     ticks(vm, 2);
 }
-fn wait_for_match(vm: &mut Vm<Sim>) {
+pub(super) fn wait_for_match(vm: &mut Vm<Sim>) {
     for _ in 0..60 {
         if &*vm.global("MatchStarted") == "1" {
             return;
@@ -172,10 +175,10 @@ fn wait_for_match(vm: &mut Vm<Sim>) {
     }
     panic!("the match never started");
 }
-fn ask<const N: usize>(vm: &mut Vm<Sim>, code: &str) -> [f32; N] {
+pub(super) fn ask<const N: usize>(vm: &mut Vm<Sim>, code: &str) -> [f32; N] {
     crate::engine::matrix::numbers(&vm.eval_text(&format!("return {code};")))
 }
-const ME: &str = "LocalClientConnection.player";
+pub(super) const ME: &str = "LocalClientConnection.player";
 
 /// Only keys go in. Everything else is up to the stock scripts.
 #[test]

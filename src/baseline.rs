@@ -14,14 +14,14 @@ use std::{collections::BTreeMap, path::Path};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
-fn game() -> (Inventory, Settings) {
+pub(crate) fn game() -> (Inventory, Settings) {
     Inventory::load_game(Path::new(INSTALLER)).unwrap()
 }
 fn scripts() -> (Inventory, Files) {
     Inventory::script_files(Path::new(INSTALLER), false).unwrap()
 }
 /// One local player on team 1, without practice opponents.
-fn ctf(inv: &Inventory, settings: &Settings, map: &str) -> Simulation {
+pub(crate) fn ctf(inv: &Inventory, settings: &Settings, map: &str) -> Simulation {
     let terrain = inv.terrain(map).unwrap();
     let mut mesh = inv.interiors(&terrain.instances).unwrap();
     inv.append_shapes(&mut mesh, &terrain.fixtures).unwrap();
