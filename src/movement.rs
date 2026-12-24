@@ -10,6 +10,7 @@ pub(crate) mod repair;
 mod vehicle;
 use crate::{
     collision::{World, UP, V},
+    script::Faults,
     settings::{ground::Surface, Settings},
     shape::armour::{blend, Motion, Playback},
     station::Service,
@@ -507,6 +508,34 @@ pub struct Simulation {
     jetting: bool,
 
     exhausted: bool,
+}
+
+#[cfg(test)]
+impl Simulation {
+    pub(crate) fn combat(&self) -> &crate::combat::Combat {
+        &self.combat
+    }
+    pub(crate) fn motion(&self) -> (V, V) {
+        (self.pos, self.velocity)
+    }
+    pub(crate) fn ctf_live(&mut self) -> &mut crate::script::ctf::Live {
+        self.ctf.as_mut().expect("CTF was removed")
+    }
+    pub(crate) fn hunters_live(&mut self) -> &mut crate::script::hunters::Live {
+        self.hunters.as_mut().expect("Hunters was removed")
+    }
+    pub(crate) fn tr2_live(&mut self) -> &mut crate::script::tr2::Live {
+        self.tr2.as_mut().expect("TR2 was removed")
+    }
+    /// Stand on a flag for one tick and return the HUD line.
+    pub(crate) fn touch(&mut self, at: V) -> String {
+        self.pos = at;
+        self.ctf_tick();
+        self.take_hud_notice().0
+    }
+    pub(crate) fn arm(&mut self, weapon: crate::combat::Weapon) {
+        self.combat.arm(weapon);
+    }
 }
 
 impl Simulation {
@@ -2573,19 +2602,18 @@ impl Simulation {
     }
     fn role_frame(&mut self, ms: u32, aim: V) {
         if let Some(live) = &mut self.tr2 {
-            if let Err(error) = live.tick(&mut self.combat, self.pos, ms).and_then(|()| {
-                live.flag_step(
-                    &self.world,
-                    self.pos,
-                    &mut self.combat,
-                    ms,
-                    self.velocity,
-                    aim,
-                )
-            }) {
-                eprintln!("TR2 update failed {error}");
-                self.combat.callback_error = true;
-                self.tr2 = None;
+            if let Err(error) = live.tick(&mut self.combat, self.pos, ms) {
+                self.combat.callback_failed("TR2 update", &error);
+            }
+            if let Err(error) = live.flag_step(
+                &self.world,
+                self.pos,
+                &mut self.combat,
+                ms,
+                self.velocity,
+                aim,
+            ) {
+                self.combat.callback_failed("TR2 flag", &error);
             }
             self.world.role_size = self.combat.role_size;
         }
@@ -2607,56 +2635,42 @@ impl Simulation {
             live.update_stations(&self.stations, &self.combat);
             live.update_drops(&self.dropped, &self.loose);
         }
-        match live
-            .tick(
+        let mut faults = Faults::default();
+        let ([notice, _], result) = live.tick_clients(
+            &self.combat,
+            &self.world,
+            self.pos,
+            self.velocity,
+            self.cockpit.mounted.is_some(),
+            (DT * 1000.).round() as u32,
+        );
+        faults.note(result);
+        if let Some(notice) = notice {
+            self.pickup_notice = notice;
+        }
+        faults.note(live.fire_turrets(&mut self.combat, &self.world, DT));
+        if self.combat.range.objectives() && self.combat.range.human.is_none() {
+            faults.note(live.pickups(
                 &self.combat,
                 &self.world,
-                self.pos,
-                self.velocity,
-                self.cockpit.mounted.is_some(),
-                (DT * 1000.).round() as u32,
-            )
-            .and_then(|notice| {
-                live.fire_turrets(&mut self.combat, &self.world, DT)?;
-                if self.combat.range.objectives() && self.combat.range.human.is_none() {
-                    live.pickups(
-                        &self.combat,
-                        &self.world,
-                        &mut self.dropped,
-                        &mut self.loose,
-                    )?;
-                    live.purchases(&mut self.combat)?;
-                    live.repairs(&mut self.combat, &self.world)?;
-                }
-                Ok(notice)
-            }) {
-            Ok(notice) => {
-                if let Some(notice) = notice {
-                    self.pickup_notice = notice;
-                }
-                self.combat
-                    .range
-                    .follow_goals(|i| live.steer(i, &self.world, &self.combat.settings.damage));
-            }
-            Err(e) => {
-                eprintln!("CTF update failed {e}");
-                self.combat.callback_error = true;
-                for frame in &mut self.emitter_frames[self.emitters.len()..] {
-                    *frame = crate::EmitterFrame {
-                        looping: 1,
-                        ..Default::default()
-                    };
-                }
-                self.ctf = None;
-            }
+                &mut self.dropped,
+                &mut self.loose,
+            ));
+            faults.note(live.purchases(&mut self.combat));
+            faults.note(live.repairs(&mut self.combat, &self.world));
+        }
+        self.combat
+            .range
+            .follow_goals(|i| live.steer(i, &self.world, &self.combat.settings.damage));
+        if let Err(error) = faults.finish() {
+            self.combat.callback_failed("CTF update", &error);
         }
     }
     fn step(&mut self, input: Input) {
         self.ctf_tick();
         if let Some(mode) = &mut self.hunters {
             if let Err(e) = mode.tick_chat() {
-                self.combat.callback_error = true;
-                eprintln!("Chat timer failed {e}");
+                self.combat.callback_failed("Chat timer", &e);
             }
             if mode.results().is_some() {
                 if let Some(chat) = &mut self.chat {
@@ -2669,23 +2683,19 @@ impl Simulation {
             if let Some(config) = self.combat.settings.station.as_ref() {
                 mode.refresh_pads(&self.stations, config);
             }
-            if let Err(error) = mode
-                .service_bots(&self.stations, &mut self.combat, DT)
-                .and_then(|_| {
-                    mode.step(
-                        &mut self.combat,
-                        &self.world,
-                        self.pos,
-                        &mut self.velocity,
-                        self.stations.occupied() || self.cockpit.mounted.is_some(),
-                    )
-                })
-            {
-                eprintln!("Hunters update failed {error}");
-                self.combat.callback_error = true;
-                self.combat.range.armed = false;
-                self.hunters = None;
-            } else if let Some((slot, kind)) = mode.take_pack_drop() {
+            let mut faults = Faults::default();
+            faults.note(mode.service_bots(&self.stations, &mut self.combat, DT));
+            faults.note(mode.step(
+                &mut self.combat,
+                &self.world,
+                self.pos,
+                &mut self.velocity,
+                self.stations.occupied() || self.cockpit.mounted.is_some(),
+            ));
+            if let Err(error) = faults.finish() {
+                self.combat.callback_failed("Hunters update", &error);
+            }
+            if let Some((slot, kind)) = mode.take_pack_drop() {
                 if let Err(error) = self.drop_bot_pack(slot, kind) {
                     eprintln!("Hunters pack drop failed {error}");
                     self.combat.callback_error = true;

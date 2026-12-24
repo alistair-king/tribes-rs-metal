@@ -343,6 +343,10 @@ impl Definitions {
         }
         Ok(())
     }
+    /// loadMissionStage2 copies this preference to $TeamDamage. Unset is off.
+    pub(crate) fn team_damage(&self) -> bool {
+        matches!(self.globals.get("$host::teamdamageon"), Some(Value::Number(n)) if *n != 0.)
+    }
     pub fn load(files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
         let mut defs = Self::default();
         if let Some(bytes) = files.get("scripts/serverdefaults.cs") {
@@ -351,7 +355,8 @@ impl Definitions {
             // Import host preferences needed by offline death and mission readiness.
             for w in tokens.windows(4) {
                 if (w[0].eq_ignore_ascii_case("$Host::PlayerRespawnTimeout")
-                    || w[0].eq_ignore_ascii_case("$Host::warmupTime"))
+                    || w[0].eq_ignore_ascii_case("$Host::warmupTime")
+                    || w[0].eq_ignore_ascii_case("$Host::TeamDamageOn"))
                     && w[1] == "="
                     && w[3] == ";"
                 {

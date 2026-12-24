@@ -48,7 +48,7 @@ impl Rules {
         fields.put(TARGET, "client", Val::Object(VICTIM_CLIENT));
 
         fields.put(TARGET, "zapSound", Val::Empty);
-        fields.global("$teamDamage", Val::Num(0.));
+        fields.global("$teamDamage", Val::Num(u8::from(defs.team_damage()) as f32));
         let mut bind = |name: &str| -> Result<_, String> {
             sounds.push(StateSound::read(defs, name, 0, Weapon::Elf)?);
             Ok((name.to_ascii_lowercase(), sounds.len() as u32))

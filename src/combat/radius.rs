@@ -28,6 +28,8 @@ const ABSENT_OWNER: u32 = 0x1002;
 const FLYING: u32 = 0x1006;
 const HOVER: u32 = 0x1007;
 const WHEELED: u32 = 0x1008;
+// Client of the body with the same offset from FIRST.
+const CLIENTS: u32 = 0x2000;
 const RECEIVERS: &[(&str, u32, &str)] = &[
     ("", ARMOR, "Armor"),
     ("", FLYING, "GameBaseData"),
@@ -181,6 +183,9 @@ struct Scene<'a> {
     destroyed: bool,
     delete_ms: Option<u32>,
     effects: Vec<Effect>,
+    team_damage: bool,
+    /// Player bodies only.
+    teams: Vec<(Target, u8)>,
 }
 impl<'a> Scene<'a> {
     fn new(world: &'a World, ignore: u8, origin: V, kind: f32) -> Self {
@@ -199,6 +204,8 @@ impl<'a> Scene<'a> {
             destroyed: false,
             delete_ms: None,
             effects: vec![],
+            team_damage: false,
+            teams: vec![],
         }
     }
     fn add(&mut self, target: Target, center: V, local: V, half: V) {
@@ -246,7 +253,7 @@ impl<'a> Scene<'a> {
 impl Native for Scene<'_> {
     fn lookup(&self, name: &str) -> Result<Val, String> {
         match name {
-            "$teamdamage" => Ok(Val::Num(1.)),
+            "$teamdamage" => Ok(Val::Num(u8::from(self.team_damage) as f32)),
             "destroyed" | "flyingvehicledata" | "hovervehicledata" => Ok(Val::Text(name.into())),
             _ => crate::collision::type_mask(name)
                 .map(|mask| Val::Num(mask as f32))
@@ -267,6 +274,22 @@ impl Native for Scene<'_> {
             }
         }
         match (obj, key) {
+            (Val::Object(id), "client") => {
+                let known = self
+                    .body(*id)
+                    .is_ok_and(|b| self.teams.iter().any(|(t, _)| *t == b.target));
+                Ok(if known {
+                    Val::Object(CLIENTS + id)
+                } else {
+                    Val::Empty
+                })
+            }
+            (Val::Object(id), "team") if *id >= CLIENTS => {
+                let target = self.body(id - CLIENTS)?.target;
+                let team = self.teams.iter().find(|(t, _)| *t == target);
+                Ok(team.map_or(Val::Empty, |(_, n)| Val::Num(f32::from(*n))))
+            }
+            (Val::Object(id), "name") if *id >= CLIENTS => Ok(Val::Empty),
             (Val::Object(SOURCE), "sourceobject") => Ok(Val::Object(self.owner)),
             (Val::Object(GENERATOR), "classname") => Ok(Val::Text("Generator".into())),
             (Val::Object(SOURCE), "theclient")
@@ -289,6 +312,9 @@ impl Native for Scene<'_> {
     }
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         match (id, name, args) {
+            // The friendly concussion notice has no HUD route yet.
+            (None, "messageclient", [..]) => {}
+            (None, "gettaggedstring", [tag]) => return Ok(tag.clone()),
             (None, "initcontainerradiussearch", [Val::Vector(p), Val::Num(r), Val::Num(mask)])
                 if *p == self.origin && *r >= 0. =>
             {
@@ -437,6 +463,8 @@ impl Combat {
     }
     fn populate(&self, scene: &mut Scene<'_>, eye: V, local_shot: bool) {
         let point = scene.origin;
+        scene.team_damage = self.settings.damage.armour.team_damage;
+        scene.teams = vec![(Target::Player, self.range.team(None))];
         for (i, v) in self.tracking.vehicles.iter().enumerate() {
             if v.deleted() {
                 continue;
@@ -490,6 +518,9 @@ impl Combat {
         }
         for (i, center, half) in self.range.live_boxes() {
             scene.add(Target::Practice(i), center, center - point, half);
+            scene
+                .teams
+                .push((Target::Practice(i), self.range.team(Some(i))));
         }
         let half = self.player_size() * 0.5;
 
@@ -533,7 +564,31 @@ impl Combat {
             .map_or(ABSENT_OWNER, |i| FIRST + i as u32);
         scene
     }
-    pub(super) fn hand_blast(
+    /// A disc fired by the first practice actor.
+    #[cfg(test)]
+    pub(crate) fn teammate_blast(&mut self, world: &World, point: V, eye: V) {
+        let shot = self.settings.damage.projectiles[Weapon::Disc as usize]
+            .as_ref()
+            .unwrap();
+        let impact = Impact {
+            slot: Weapon::Disc as usize,
+            owner: Some(0),
+            point,
+            cover_offset: UP * 0.05,
+            blast: self.settings.tuning.disc,
+        };
+        let scene = self.shot_scene(world, eye, &impact, shot);
+        let program = &shot.program;
+        let args = [
+            Val::Object(SOURCE_DATA),
+            Val::Object(SOURCE),
+            Val::Vector(point),
+            Val::Num(1.),
+        ];
+        let effects = scene.run(program, &args).unwrap();
+        self.apply_explosion(effects, Some(&impact), point, &mut V::default());
+    }
+    pub(crate) fn hand_blast(
         &mut self,
         world: &World,
         eye: V,

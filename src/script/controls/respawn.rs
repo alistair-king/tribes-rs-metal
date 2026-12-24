@@ -85,8 +85,11 @@ impl RespawnCommand {
             c.match_state.invincible = value;
         }
         if let Some((point, amount, kind)) = host.damage {
+            let earlier = std::mem::take(&mut c.callback_error);
             c.sourceless_damage(point, amount, kind, c.damage_flash);
-            if c.callback_error {
+            let failed = c.callback_error;
+            c.callback_error |= earlier;
+            if failed {
                 return Err("scriptKill damage failed".into());
             }
         }

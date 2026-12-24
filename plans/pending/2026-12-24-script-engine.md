@@ -1,0 +1,221 @@
+# Turning the game into a scriptable engine
+
+Date: 2026-12-24. Status: approved, phase 0 complete. Based on commit `cc09b5e`.
+
+## Purpose
+
+Today Rust owns the game and calls selected stock functions. We want the reverse: Rust provides an engine, and TorqueScript decides which weapons, armours, vehicles, rules, game modes and interface exist. Stock Tribes 2 then becomes just the default set of scripts, and a mod is another set layered on top.
+
+**Definition of done:** a mod folder can add a weapon, a vehicle, an armour, a HUD element and a game mode, or replace the stock rules, with no Rust changes.
+
+## The approach
+
+Build the new engine beside the current game, get one thin playable slice working early, then move features across group by group. The existing commands keep working until their replacement passes the same checks. We do not extend the ~80 per-callback `Native` hosts. They are deleted as each group moves.
+
+We follow the stock boot path instead of imitating it. This gives us several features for free:
+
+- `startup.cs` already parses `-mod` and calls `setModPaths`.
+- `console_end.cs` already runs every `scripts/autoexec/*.cs`.
+- `CreateServer` already loads every `scripts/*Game.cs`, so a new game mode is just a file.
+- `loadMissionStage2` creates `Game` from the mission type and runs the `.mis` file as script.
+
+### Size of the job
+
+Measured with a text scan of the installer scripts. It includes some false matches and misses names that scripts also define, so treat these as rough.
+
+| Surface | Count |
+|---|---|
+| Script files reached by a CTF/Hunters server | 106 |
+| Engine functions those files call | about 140 |
+| Engine methods those files call | about 240 (about 200 without AI and admin) |
+| Object classes used in mission files | 29 |
+| GUI files / control classes | 136 / 112 |
+
+The engine surface is finite. Binding each call once per class replaces repeating it in many hosts.
+
+## Architecture
+
+```text
+installer, mod folders, .vl2 ──> vfs ──> vm <──> sim (objects, datablocks, events)
+                                                  │
+                                         classes (Player, Item, Projectile...)
+                                                  │
+                              world/physics ──────┴────> scene feed ──> Metal, audio
+                                                  └────> gui control tree
+```
+
+| Module (`src/engine/`) | Responsibility |
+|---|---|
+| `vfs` | Ordered mounts, last mount wins, case-insensitive paths, `findFirstFile` |
+| `vm` | Lexer, full parser, interpreter, namespaces, packages, built-in functions |
+| `sim` | Object registry, IDs and names, groups, dynamic fields, datablocks, event queue |
+| `classes/*` | One file per engine class: typed fields, methods, tick, callbacks raised |
+| `connection` | `commandToClient`/`commandToServer`, tagged strings, control object |
+| `scene` | Generic list of models, effects and sounds for the renderer |
+| `gui` | Control tree built from `.gui` files (phase 6) |
+
+Dependencies point one way: `vfs` and `vm` know nothing about Tribes, and `sim` knows nothing about Metal.
+
+### Core rules
+
+1. There is one VM and one object registry per process. An object keeps its ID and fields until deleted.
+2. Script errors log a console warning and carry on, as in Torque. They never stop a callback or a match.
+3. The last definition wins for functions. Redeclaring a datablock updates it.
+4. No Rust code names a specific weapon, pack, armour, turret or map. Behaviour depends on engine class and datablock fields.
+5. An unsupported engine call returns an empty string and is counted in a coverage report, so gaps are visible but not fatal.
+
+### Pseudocode
+
+```text
+boot(args):
+    vfs.mount(installer archives); vfs.mount(user data)
+    console.exec("startup.cs", args)        # script handles -mod, autoexec, CreateServer
+
+call(object, method, args):
+    for ns in object.namespace_chain():     # name, class, superClass, className, engine parents
+        if f = functions[ns::method]:  return interpret(f, [object] + args)
+        if n = natives[ns::method]:    return n(engine, object, args)
+    warn("unknown command"); return ""
+
+schedule(ms, object, method, args):
+    events.push(now + ms, object, method, args)   # any function, any arguments
+
+tick():
+    events.run_due()                        # skip events whose object was deleted
+    for object in sim.ticking(): object.class.tick(engine, object)
+    scene.publish()
+
+projectile hit:
+    call(projectile.datablock, "onCollision", projectile, target, modifier, point, normal)
+```
+
+Scripts re-enter the engine freely (`damage` calls `damageObject`, which calls `applyDamage`), so class code must not hold an object borrowed while calling script. Objects are looked up by ID before and after each call. Settle this in phase 3, because it is hard to retrofit.
+
+## What we keep, adapt and retire
+
+| Keep | Adapt | Retire, group by group |
+|---|---|---|
+| Archive and compression readers | Parser: add missing syntax | `script/load.rs` file list |
+| Terrain, interior and material loaders | Collision: hits return object IDs | `events.rs` `Action` enum |
+| Metal shaders and audio output | Weapon image state graph: remove named cases | The `Native` hosts and `Program` linking |
+| Movement solver and its tuning | DTS loading: generic nodes, sequences, mounts | `Weapon`, `Pack` and armour enums |
+| Move codec and network evidence | Bot navigation: becomes engine methods | `script/ctf`, `hunters`, `tr2` modules |
+| Tests, as expected results | `PlayerFrame`: becomes the scene feed | Mission and asset whitelists |
+
+## Phases
+
+Each phase ends with a check that can pass or fail. Sizes are relative.
+
+### Phase 0: Safety net (small)
+
+Done 2026-12-24. Details are in the development log.
+
+1. [x] Stop one script error from removing CTF, Hunters or TR2. Each failing callback is now isolated, so the rest of the tick also runs. The two-human match no longer ends either.
+2. [x] Read `$TeamDamage` from one source, `$Host::TeamDamageOn`. The old `1` in the blast and flash code turned out not to change damage. It only skipped the friendly-hit notice, which still has no HUD route.
+3. [x] Save reference traces in `tests/traces/`: movement, seven weapons, a disc jump and a flag capture. Two runs match exactly. ELF, shocklance, missile and targeting laser need a target, so their existing tests cover them.
+4. [x] Add the test mods with the reason each one fails, in `src/baseline/mods.rs`.
+5. [x] Try generic loading on all 244 models.
+
+Result of item 5: 230 models load their geometry through the general path. Animation sequences parse for all 235 models in format 19 or newer. Phase 4 needs these gaps closed:
+
+| Gap | Models |
+|---|---|
+| Formats 15 to 18 | `disc_explosion`, `grenade_projectile`, `mortar_projectile`, `plasmabolt`, `octahedron`, `chaingun_shot`, `borg3`, `borg11` |
+| Animated scale | `disc` |
+| No static geometry or materials | `effect_plasma_explosion`, `heavy_male_dead`, `bombers_eye`, `turret_muzzlepoint` |
+| Empty file | `xorg2` |
+
+This checked that the data can be read, not that every animation plays correctly. Playback is still written per model.
+
+### Phase 1: Files and mods (small)
+
+Build `vfs` with installer, folder and `.vl2` mounts plus `setModPaths`. Script writes go only to the user data folder.
+
+→ Check: a file in a mod replaces the stock copy, `findFirstFile` sees both layers, and paths such as `../` are refused.
+
+### Phase 2: Virtual machine (medium)
+
+Complete the syntax, value conversion, number formatting, precedence, live packages, `eval`, `call`, `exec` and built-in functions. Functions resolve when called, not when linked. Remove the small instruction and depth limits, keeping one generous guard against endless loops.
+
+→ Check: every stock script parses, or has a documented reason. A behaviour table agrees with KorkScript, and with the original executable where they might differ.
+
+### Phase 3: Objects and headless boot (large)
+
+Build `sim`, `SimObject` to `ScriptObject`, all datablock classes, the namespace chain and the event queue. Boot `startup.cs` in dedicated mode with local stand-ins for the retired login service, then load a mission.
+
+→ Check: `CreateServer` completes. Every object in the `.mis` file exists with its fields, all 84 missions have a recorded result, and the coverage report lists missing calls by frequency.
+
+### Phase 4: First playable slice (large)
+
+One CTF map with one human: `GameConnection`, `Camera`, `Player`, `Item`, `Trigger`, `StaticShape`, weapon images, and linear, tracer and grenade projectiles. Add the generic scene feed so the slice is visible, using a simple HUD.
+
+→ Check: spawn, move, fire, take damage, die, respawn and capture a flag, all through stock scripts. Traces match phase 0 or the difference is explained. **The weapon and package test mods pass here.** This is the main go/no-go point.
+
+### Phase 5: Remaining gameplay classes (large)
+
+Move one group at a time, deleting its old hosts in the same change:
+
+1. Remaining projectiles, packs, grenades and mines
+2. Power, generators, stations, sensors and force fields
+3. Turrets and deployables
+4. Vehicles
+5. Bots and navigation
+6. Hunters and TR2, then DM, Siege, CnH, DnD, Bounty, Rabbit and Team Hunters
+
+→ Check for each group: its installer tests pass on the new engine, its old hosts are gone, and no stock item names are left in its Rust code.
+
+### Phase 6: Interface (large)
+
+Build the GUI control tree, profiles, `Canvas`, `ActionMap` and message callbacks. Start with the controls used by the play HUD, then inventory, scores and menus.
+
+→ Check: the stock HUD and inventory screen come from `.gui` files, and the HUD test mod appears.
+
+### Phase 7: Cleanup and mod support (medium)
+
+Remove the old `Simulation` path, make the new engine the default, and write the README, changelog, module documentation and a short modding guide.
+
+→ Check: all test mods pass, and a real community mod loads with its missing calls listed.
+
+### Later: Multiplayer
+
+Ghosting, datablock transfer and prediction get their own plan. Phase 3 keeps server and client roles apart and sends commands through `connection`, so this can follow without another rewrite.
+
+## Test mods
+
+Kept in `tests/mods/` and written by us, so they contain no original game files.
+
+| Mod | Proves | Passes in phase |
+|---|---|---|
+| `tweak` | Datablock and function overrides, last one wins | 3 |
+| `timer` | Package with `Parent::`, custom fields, any `schedule` | 3 |
+| `railgun` | New weapon, item, projectile and effects | 4 |
+| `shotgun` | Several projectiles per shot | 4 |
+| `newmode` | A game mode from one `*Game.cs` file | 4 |
+| `packed` | The same mod loaded from a `.vl2` | 4 |
+| `vehicle` | New vehicle and explosion | 5 |
+| `hud` | `autoexec` script with a new HUD control | 6 |
+
+## Risks
+
+| Risk | Response |
+|---|---|
+| Two engines at once raises upkeep | Freeze features on the old path; delete hosts group by group |
+| Model code is written for specific stock shapes | Phase 0 found the data is readable. A generic animation player is still needed in phase 4 |
+| Movement feel changes | Move the solver unchanged and compare traces |
+| Torque details are uncertain | Compare with KorkScript and the original; record evidence |
+| Script speed with full matches | Measure in phase 4; compile to bytecode only if needed |
+| Mods run untrusted code | No shell or network access; file writes stay in the user folder |
+| Replay depends on the old simulation | Keep it frozen on the old path until phase 7, then port or drop it |
+
+## Decisions
+
+Defaults in use. Say if any should change:
+
+1. **VM:** extend our Rust parser rather than embed KorkScript. We already parse nearly all stock functions, and this avoids a C++ dependency. KorkScript stays as the comparison tool.
+2. **Replay work:** pause it, apart from fixing breakage.
+3. **Physics:** keep the present 8 ms solver during the move. Consider the original's 32 ms tick separately, with evidence.
+4. **First target:** stock CTF from the base installer. TribesNext patches come later, as another mounted layer.
+5. **Scope of mods:** server rules first, client interface mods in phase 6.
+6. **Workflow:** the work happens in the `engine-rework` worktree, with a commit at each logical step.
+
+Open: which real community mod should be the final acceptance test? It affects the order of phase 5.

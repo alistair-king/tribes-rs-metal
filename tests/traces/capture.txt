@@ -1,0 +1,5 @@
+touch 2 "Your team receives 1 point for grabbing the enemy flag! You took the Diamond Sword flag."
+touch 1 "You captured the Diamond Sword flag! You receive 50 points for stealing and capturing the enemy flag!"
+flagCaps 1
+flagGrabs 1
+score 50

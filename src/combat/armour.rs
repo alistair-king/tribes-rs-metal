@@ -24,6 +24,7 @@ pub(crate) struct Scripts {
     damage: [Program; 3],
     impact: [Program; 3],
     pub(crate) kinds: [f32; LAVA + 1],
+    pub(crate) team_damage: bool,
 }
 impl Scripts {
     pub(crate) fn load(defs: &Definitions, kinds: [f64; LAVA + 1]) -> Result<Self, String> {
@@ -60,6 +61,7 @@ impl Scripts {
             damage: bind("damageObject")?,
             impact: bind("onImpact")?,
             kinds,
+            team_damage: defs.team_damage(),
         })
     }
     #[cfg(test)]
@@ -73,6 +75,7 @@ impl Scripts {
                 Program::test("(%d,%t,%s,%v,%speed){%t.applyDamage(%speed * %d.speedDamageScale);}")
             }),
             kinds: std::array::from_fn(|i| i as f32),
+            team_damage: false,
         }
     }
 }
@@ -85,6 +88,7 @@ pub(crate) struct MatchState {
     pub delay: Option<Val>,
 }
 struct Frame<'a> {
+    team_damage: bool,
     match_state: MatchState,
     teams: [u8; 2],
     shield: Option<&'a Shield>,
@@ -104,7 +108,7 @@ struct Frame<'a> {
 impl Native for Frame<'_> {
     fn lookup(&self, name: &str) -> Result<Val, String> {
         match name {
-            "$teamdamage" => Ok(Val::Empty),
+            "$teamdamage" => Ok(Val::Num(u8::from(self.team_damage) as f32)),
             _ => Err(format!("unknown armour symbol {name}")),
         }
     }
@@ -187,6 +191,7 @@ impl Native for Frame<'_> {
 impl<'a> Frame<'a> {
     fn new(damage: &Damage, profile: usize, health: f32, hit: Hit, time: u32) -> Self {
         Self {
+            team_damage: damage.armour.team_damage,
             match_state: Default::default(),
             teams: [1, 2],
             shield: None,

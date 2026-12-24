@@ -3366,3 +3366,15 @@ Execute gainPower and losePower on a visual host to determine open and closed st
 An installer scan found 142 objects across 24 mission files. The installer regression reads all their materials and checks the Minotaur transforms. Temporary Metal captures confirmed translucent orange fields from either side of Minotaur's opening, the horizontal blue field on Katabatic and a green field on Desiccator. Holding the Desiccator camera fixed while toggling the generator outage preview showed the field disappearing and returning.
 
 Formatting, strict Clippy, debug and release builds, 307 portable tests and 187 separate installer tests passed.
+
+### Engine rework, phase 0
+
+First step of [the script engine plan](../plans/pending/2026-12-24-script-engine.md), on the `engine-rework` branch.
+
+Script errors no longer remove a game mode. CTF, Hunters and TR2 collect the first failure with `script::Faults`, finish the tick and report it once through `Combat::callback_failed`. Timers are isolated one by one, so a failing event does not drop others due at the same time. TR2 previously rolled back and replayed the same failing event. It now keeps the clock moving. The two-human match continues as well. A script that fails before it reschedules itself still loses that timer, because our interpreter aborts the callback where Torque would carry on. Phase 2 addresses that.
+
+`$TeamDamage` now comes from `$Host::TeamDamageOn` everywhere. Stock is off, so damage is unchanged. With it off, projectiles.cs and weapTurretCode.cs also try to send a notice to a teammate hit by a concussion or flash grenade. Those calls are now accepted and dropped. Votes and tournament mode do not change the value yet.
+
+`src/baseline` holds the reference traces, the fault tests and the test mods in `tests/mods`. Regenerate traces with `UPDATE_TRACES=1 cargo test --release baseline::traces -- --ignored`, and only when a change in behaviour is intended.
+
+The model survey used the sequence layout in Torque3D's [tsShape.cpp](https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/ts/tsShape.cpp). Of 244 models, 230 load geometry. All 235 in format 19 or newer have readable sequences, 324 in total. The remaining gaps are listed in the plan.

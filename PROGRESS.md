@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Engine rework phase 0 is complete on the `engine-rework` branch: script errors no longer end a match, team damage has one source, and reference traces, test mods and a model survey are in place. Next is phase 1 of [the plan](plans/pending/2026-12-24-script-engine.md), a layered file system with mod folders and `.vl2` files. Replay work is paused.
+
 ForceFieldBare visuals are now shared by live play, map viewing and playback. The GSI scan found 142 fields in 24 missions. Minotaur uses two permanent orange fields. Verified generator outage and restoration on Desiccator. Next compare scrolling with original footage and address physical zones and trigger events separately.
 
 Loose repair packs now render during playback. Verified ground packs and throws in Beggars Run. Pickup timing uses contact, occlusion and the throw timeout until the complete Item deletion stream is available. Next verify pickup timing against removals and investigate the existing Beggars Run invalid repair object warning.

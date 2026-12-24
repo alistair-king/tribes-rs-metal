@@ -685,9 +685,6 @@ impl HumanMatch {
                 .into_iter()
                 .enumerate()
             {
-                if c.callback_error {
-                    return Err(format!("human {} combat callback failed", i + 1));
-                }
                 let body = &mut self.bodies[i];
                 let takeoff = body.pending_jump && body.support.is_some();
                 let landing = body.support.is_none() && body.velocity.2 < -5.;
@@ -744,14 +741,17 @@ impl HumanMatch {
             live.update_power(&scene.stations);
             live.update_stations(&scene.stations, first);
             let local = &self.bodies[0];
-            let feedback = live.tick_clients(
+            let (feedback, result) = live.tick_clients(
                 &scene.combat,
                 &scene.world,
                 local.pos,
                 local.velocity,
                 false,
                 ms,
-            )?;
+            );
+            if let Err(error) = result {
+                scene.combat.callback_failed("CTF update", &error);
+            }
             for (queue, notice) in self.feedback.iter_mut().zip(feedback) {
                 if let Some(notice) = notice {
                     // The opposite desktop can remain unpresented indefinitely.
@@ -761,8 +761,10 @@ impl HumanMatch {
                     queue.push_back(notice);
                 }
             }
-            self.warnings =
-                live.human_defenses(&mut scene.combat, &mut self.other, &scene.world, DT)?;
+            match live.human_defenses(&mut scene.combat, &mut self.other, &scene.world, DT) {
+                Ok(warnings) => self.warnings = warnings,
+                Err(error) => scene.combat.callback_failed("CTF defenses", &error),
+            }
             for (i, input) in inputs.iter().enumerate() {
                 self.with_player(i, |scene, _| {
                     if scene.combat.status.health <= 0. || scene.stations.occupied() {
@@ -826,6 +828,7 @@ fn shared_human_match() {
                     ..Default::default()
                 };
                 game.advance([idle; 2]).unwrap();
+                assert!(!game.scene.combat.callback_error && !game.other.callback_error);
                 if game.health()[victim] < health[victim] {
                     break;
                 }
@@ -835,6 +838,10 @@ fn shared_human_match() {
                 "defense missed human {victim}"
             );
             assert_eq!(game.health()[1 - victim], health[1 - victim]);
+            // A failing script is reported without ending the shared match.
+            game.scene.ctf_live().inject_fault();
+            game.advance([idle; 2]).unwrap();
+            assert!(game.scene.combat.callback_error);
         }
     }
     for map in ["dangerouscrossing", "katabatic", "archipelago"] {
@@ -906,6 +913,7 @@ fn shared_human_match() {
                     receivers[i].take_move().unwrap()
                 });
                 game.advance(moves).unwrap();
+                assert!(!game.scene.combat.callback_error && !game.other.callback_error);
                 for i in 0..2 {
                     let actor = [&game.scene.combat, &game.other][i];
                     assert_eq!(

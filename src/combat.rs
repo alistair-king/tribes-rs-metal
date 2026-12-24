@@ -476,6 +476,7 @@ pub(crate) struct Combat {
     last_shot: Option<usize>,
     light_start: WeaponTable<f32>,
     pub(crate) callback_error: bool,
+    reported: String,
     trigger: bool,
 }
 #[cfg(test)]
@@ -626,6 +627,7 @@ impl Combat {
             last_shot: None,
             light_start: [0.; Weapon::ALL.len()],
             callback_error: false,
+            reported: String::new(),
             trigger: false,
         };
         if ctf {
@@ -1298,6 +1300,25 @@ impl Combat {
                 self.publish_pack_output(output);
             }
         }
+    }
+    /// Script failures never stop the match. A fault that repeats every tick is printed once.
+    pub(crate) fn callback_failed(&mut self, context: &str, error: &str) {
+        self.callback_error = true;
+        let message = format!("{context}: {error}");
+        if self.reported != message {
+            eprintln!("{message}");
+            self.reported = message;
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn arm(&mut self, weapon: Weapon) {
+        self.weapons = vec![weapon];
+        self.ammo[weapon as usize] = 50;
+        // The rifle will not fire without an energy pack.
+        self.worn_pack = Some(crate::settings::Pack::Energy);
+        self.mount_energy_pack();
+        self.energy = self.settings.tuning.armour.capacity;
+        self.mount_weapon(weapon);
     }
     fn fire(&mut self, world: &World, dt: f32, eye: V, velocity: V, aim: V) {
         let trigger = std::mem::take(&mut self.trigger);

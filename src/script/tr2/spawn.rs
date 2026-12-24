@@ -3,6 +3,7 @@ use super::{bonus, V};
 use super::{BTreeMap, Definitions};
 use crate::script::events::{Action, Events};
 use crate::script::runtime::{Fields, Native, Program, Val};
+use crate::script::Faults;
 use Val::*;
 pub(super) mod flag;
 mod gauge;
@@ -649,6 +650,16 @@ impl Live {
     }
     // A zero interval starts a new offline life. Between script deadlines,
     // the native simulation owns position, damage and jet energy.
+    /// Queue a message that was never stored. Returns the script clock in ms.
+    #[cfg(test)]
+    pub(crate) fn inject_fault(&mut self) -> u32 {
+        let Some((host, _)) = &mut self.current else {
+            return 0;
+        };
+        let updates = &mut host.scene.as_mut().unwrap().updates;
+        updates.schedule(1., Action::GoalMessage(250)).unwrap();
+        host.now + self.elapsed
+    }
     pub(crate) fn tick(
         &mut self,
         c: &mut crate::combat::Combat,
@@ -681,7 +692,7 @@ impl Live {
                 < h.scene
                     .as_ref()
                     .and_then(|s| s.updates.remaining())
-                    .ok_or("missing match update")?
+                    .unwrap_or(crate::network::MOVE_MS)
         {
             return Ok(());
         }
@@ -697,7 +708,8 @@ impl Live {
                 }
             }
         }
-        self.updates.advance(h, f, pos, now)?;
+        let mut faults = Faults::default();
+        faults.note(self.updates.advance(h, f, pos, now));
         c.match_state.invincible = h.invincible;
         c.match_state.goal = f.get(GAME, "goalJustScored").is_some_and(Val::truth);
         self.elapsed = 0;
@@ -752,7 +764,7 @@ impl Live {
             c.energy = h.energy.clamp(0., armour.capacity);
             c.mount_energy_pack();
         }
-        Ok(())
+        faults.finish()
     }
 }
 pub(super) struct Updates {
@@ -824,93 +836,88 @@ impl Updates {
         position: V,
         now: u32,
     ) -> Result<(), String> {
+        let mut faults = Faults::default();
         let mut h = host.clone();
         let mut f = fields.clone();
         h.position = position;
         for _ in 0..128 {
             let remaining = now.checked_sub(h.now).ok_or("TR2 clock reversed")?;
             let scene = h.scene.as_mut().ok_or("missing TR2 scene")?;
-            let delay = scene.updates.remaining().ok_or("missing dynamic update")?;
-            let dt = delay.min(remaining);
+            // A failed update may never reschedule itself. Other timers continue.
+            let dt = scene
+                .updates
+                .remaining()
+                .map_or(remaining, |d| d.min(remaining));
             let events: Vec<_> = scene.updates.advance(dt).collect();
             h.advance(h.now + dt)?;
             if events.is_empty() {
                 *host = h;
                 *fields = f;
-                return Ok(());
+                return faults.finish();
             }
             for event in events {
-                match event {
-                    Action::DynamicUpdate => {
-                        self.dynamic.run(&mut h, &mut f, &[Object(GAME)])?;
-                    }
-                    Action::AfterGoal(team)
-                    | Action::GoalCrowd(team)
-                    | Action::ResetField(team) => {
-                        let program = match event {
-                            Action::AfterGoal(_) => &self.after_goal,
-                            Action::GoalCrowd(_) => &self.crowd,
-                            _ => &self.reset,
-                        };
-                        f.put(PLAYER, "invincible", Num(u8::from(h.invincible) as f32));
-                        program.run(&mut h, &mut f, &[Object(GAME), Num(team.into())])?;
-                        h.invincible = f.get(PLAYER, "invincible").is_some_and(Val::truth);
-                    }
-                    Action::BonusEffect(id, component, obj) => {
-                        self.effects
-                            .get(&id)
-                            .ok_or("unknown bonus category effect")?
-                            .run(
-                                &mut h,
-                                &mut f,
-                                &[Object(id), Object(component), Object(obj)],
-                            )?;
-                    }
-                    Action::GoalMessage(index) => {
-                        let args = h
-                            .flag
-                            .messages
-                            .get_mut(index as usize)
-                            .and_then(Option::take)
-                            .ok_or("missing delayed message")?;
-                        h.call(None, "messageall", &args)?;
-                    }
-                    Action::FlagFade => {
-                        self.fade.run(
-                            &mut h,
-                            &mut f,
-                            &[Object(GAME), Object(super::mission::FLAG)],
-                        )?;
-                    }
-                    Action::FlagReturn => {
-                        self.home.run(
-                            &mut h,
-                            &mut f,
-                            &[Object(GAME), Object(super::mission::FLAG), Empty],
-                        )?;
-                    }
-                    Action::FlagTransform => {
-                        self.transform.run(&mut h, &mut f, &[Object(GAME)])?;
-                    }
-                    Action::CarrierHealth => {
-                        self.health
-                            .run(&mut h, &mut f, &[Object(GAME), Object(PLAYER)])?;
-                    }
-                    Action::PossessionPoints => {
-                        self.points.run(&mut h, &mut f, &[Object(GAME)])?;
-                    }
-                    Action::HotPotato(first) => {
-                        self.hot.run(
-                            &mut h,
-                            &mut f,
-                            &[Object(GAME), Object(PLAYER), Num(u8::from(first) as f32)],
-                        )?;
-                    }
-                    _ => return Err(format!("unsupported match event {event:?}")),
-                }
+                faults.note(self.event(event, &mut h, &mut f));
             }
         }
         Err("too many TR2 updates".into())
+    }
+    fn event(&self, event: Action, h: &mut Inventory, f: &mut Fields) -> Result<(), String> {
+        match event {
+            Action::DynamicUpdate => {
+                self.dynamic.run(h, f, &[Object(GAME)])?;
+            }
+            Action::AfterGoal(team) | Action::GoalCrowd(team) | Action::ResetField(team) => {
+                let program = match event {
+                    Action::AfterGoal(_) => &self.after_goal,
+                    Action::GoalCrowd(_) => &self.crowd,
+                    _ => &self.reset,
+                };
+                f.put(PLAYER, "invincible", Num(u8::from(h.invincible) as f32));
+                program.run(h, f, &[Object(GAME), Num(team.into())])?;
+                h.invincible = f.get(PLAYER, "invincible").is_some_and(Val::truth);
+            }
+            Action::BonusEffect(id, component, obj) => {
+                self.effects
+                    .get(&id)
+                    .ok_or("unknown bonus category effect")?
+                    .run(h, f, &[Object(id), Object(component), Object(obj)])?;
+            }
+            Action::GoalMessage(index) => {
+                let args = h
+                    .flag
+                    .messages
+                    .get_mut(index as usize)
+                    .and_then(Option::take)
+                    .ok_or("missing delayed message")?;
+                h.call(None, "messageall", &args)?;
+            }
+            Action::FlagFade => {
+                self.fade
+                    .run(h, f, &[Object(GAME), Object(super::mission::FLAG)])?;
+            }
+            Action::FlagReturn => {
+                self.home
+                    .run(h, f, &[Object(GAME), Object(super::mission::FLAG), Empty])?;
+            }
+            Action::FlagTransform => {
+                self.transform.run(h, f, &[Object(GAME)])?;
+            }
+            Action::CarrierHealth => {
+                self.health.run(h, f, &[Object(GAME), Object(PLAYER)])?;
+            }
+            Action::PossessionPoints => {
+                self.points.run(h, f, &[Object(GAME)])?;
+            }
+            Action::HotPotato(first) => {
+                self.hot.run(
+                    h,
+                    f,
+                    &[Object(GAME), Object(PLAYER), Num(u8::from(first) as f32)],
+                )?;
+            }
+            _ => return Err(format!("unsupported match event {event:?}")),
+        }
+        Ok(())
     }
 }
 pub(super) struct Roles(Program);

@@ -10,6 +10,7 @@ const DATA: u32 = 2;
 const PLAYER: u32 = 3;
 const CLIENT: u32 = 4;
 const FIRST: u32 = 10;
+const CLIENTS: u32 = 0x2000;
 struct Viewer {
     target: Option<usize>,
     center: V,
@@ -26,6 +27,7 @@ struct Scene<'a> {
     distance: Option<f32>,
     destroyed: bool,
     delay: Option<u32>,
+    team_damage: bool,
 }
 impl Scene<'_> {
     fn viewer(&mut self, id: u32) -> Result<&mut Viewer, String> {
@@ -38,7 +40,7 @@ impl Native for Scene<'_> {
     fn lookup(&self, name: &str) -> Result<Val, String> {
         match name {
             "destroyed" => Ok(Val::Text(name.into())),
-            "$teamdamage" => Ok(Val::Num(1.)),
+            "$teamdamage" => Ok(Val::Num(u8::from(self.team_damage) as f32)),
             _ => type_mask(name)
                 .map(|m| Val::Num(m as f32))
                 .ok_or_else(|| format!("unknown flash symbol {name}")),
@@ -47,6 +49,9 @@ impl Native for Scene<'_> {
     fn call(&mut self, id: Option<u32>, name: &str, args: &[Val]) -> Result<Val, String> {
         use Val::*;
         match (id, name, args) {
+            // The friendly whiteout notice has no HUD route yet.
+            (None, "messageclient", [..]) => Ok(Empty),
+            (None, "gettaggedstring", [tag]) => Ok(tag.clone()),
             (Some(ITEM), "getdatablock", []) => Ok(Object(DATA)),
             (Some(ITEM), "gettransform", []) => Ok(vector_text(self.origin)),
             (Some(ITEM), "setdamagestate", [Text(s)]) if s.eq_ignore_ascii_case("destroyed") => {
@@ -107,7 +112,7 @@ impl Native for Scene<'_> {
     }
 }
 impl Combat {
-    pub(super) fn flash_blast(
+    pub(crate) fn flash_blast(
         &mut self,
         world: &World,
         eye: V,
@@ -144,10 +149,19 @@ impl Combat {
             distance: None,
             destroyed: false,
             delay: None,
+            team_damage: self.settings.damage.armour.team_damage,
         };
         let mut fields = Fields::default();
         fields.put(ITEM, "sourceobject", Val::Object(PLAYER));
         fields.put(PLAYER, "client", Val::Object(CLIENT));
+        for (id, viewer) in (0..).zip(&scene.viewers) {
+            let client = viewer.target.map_or(CLIENT, |_| CLIENTS + id);
+            let team = self.range.team(viewer.target);
+            fields.put(FIRST + id, "client", Val::Object(client));
+            fields.put(client, "team", Val::Num(f32::from(team)));
+        }
+        fields.put(CLIENT, "team", Val::Num(f32::from(self.range.team(None))));
+        fields.put(CLIENT, "name", Val::Empty);
         fields.put(DATA, "maxwhiteout", Val::Num(cfg.max_whiteout));
         cfg.detonate_flash
             .run(&mut scene, &mut fields, &[Val::Object(ITEM)])?;
@@ -184,6 +198,7 @@ fn flash_search_skips_distant_eyes_and_tracks_independent_exposures() {
         distance: None,
         destroyed: false,
         delay: None,
+        team_damage: false,
     };
     let program = crate::script::runtime::Program::test(
         r#"(){

@@ -101,8 +101,11 @@ impl Settings {
         let graphs = Arc::get_mut(&mut self.graphs).ok_or("shared weapon images")?;
         let callbacks = Arc::get_mut(&mut self.callbacks).ok_or("shared weapon callbacks")?;
         let damage = Arc::get_mut(&mut self.damage).ok_or("shared weapon damage")?;
+        // TR2 loads its own definitions. The host preference stays the shared one.
+        let team_damage = damage.armour.team_damage;
         damage.armour =
             crate::combat::armour::Scripts::for_profiles(defs, damage.armour.kinds, ARMOURS)?;
+        damage.armour.team_damage = team_damage;
         for ((profile, name), image) in damage.profiles.iter_mut().zip(ARMOURS).zip([
             "TR2DiscImage",
             "TR2ChaingunImage",

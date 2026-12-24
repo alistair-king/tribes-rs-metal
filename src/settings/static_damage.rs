@@ -25,6 +25,7 @@ pub(crate) struct Rules {
     fields: Fields,
     kinds: Vec<f32>,
     explosion: f32,
+    team_damage: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -88,11 +89,12 @@ struct Frame {
     time: u32,
     maximum: f32,
     explosion: f32,
+    team_damage: bool,
 }
 impl Native for Frame {
     fn lookup(&self, name: &str) -> Result<Val, String> {
         match name {
-            "$teamdamage" => Ok(Val::Empty),
+            "$teamdamage" => Ok(Val::Num(u8::from(self.team_damage) as f32)),
             _ => Ok(Condition::parse(name)?.value()),
         }
     }
@@ -262,6 +264,7 @@ impl Rules {
             fields,
             kinds: types.iter().map(|n| *n as f32).collect(),
             explosion,
+            team_damage: defs.team_damage(),
         }))
     }
     pub(crate) fn update(
@@ -286,6 +289,7 @@ impl Rules {
                 .ok_or("missing maximum")?
                 .number()?,
             explosion: self.explosion,
+            team_damage: self.team_damage,
         };
         fields.put(OBJECT, "respawnTime", Empty);
         match action {
@@ -417,6 +421,7 @@ impl Rules {
             Program::test("(%d,%obj,%source,%p,%n,%type){%obj.applyDamage(%n);}")
         };
         Arc::new(Self {
+            team_damage: false,
             fields,
             damage,
             impact: None,

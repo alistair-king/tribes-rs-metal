@@ -2,7 +2,7 @@ use super::*;
 mod loot;
 pub(super) mod markers;
 mod pulse;
-use crate::script::controls::respawn;
+use crate::script::{controls::respawn, events::Action, Faults};
 mod select;
 use crate::{
     combat::Combat, movement::ChaseView, settings::equipment::Notice, shape::armour::AimRig,
@@ -727,83 +727,84 @@ impl Live {
         })
     }
     fn timers(&mut self, ms: u32) -> Result<(), String> {
+        let mut faults = Faults::default();
+        let mut elapsed = ms;
+        while let Some(delay) = self.host.timers.remaining().filter(|d| *d <= elapsed) {
+            elapsed -= delay;
+            for event in self.host.timers.advance(delay).collect::<Vec<_>>() {
+                faults.note(self.timer(event));
+            }
+        }
+        drop(self.host.timers.advance(elapsed));
+        faults.finish()
+    }
+    fn timer(&mut self, event: Action) -> Result<(), String> {
         let h = &mut self.host;
         let f = &mut self.fields;
         let s = &self.scripts;
-        let mut elapsed = ms;
-        while let Some(delay) = h.timers.remaining().filter(|d| *d <= elapsed) {
-            elapsed -= delay;
-            for event in h.timers.advance(delay).collect::<Vec<_>>() {
-                match event {
-                    Action::CtfRadio(thread) => {
-                        s.chat.process.run(h, f, &[Num(thread as f32)])?;
-                    }
-                    Action::CtfChatTimer(id, reset) => {
-                        let program = if reset {
-                            &s.chat.reset
-                        } else {
-                            &s.chat.timeout
-                        };
-                        program.run(h, f, &[Object(id)])?;
-                    }
-                    Action::CtfVoice(slot) => s.chat.run(h, f, slot)?,
-                    Action::MatchWarning(left) => {
-                        s.warning.run(h, f, &[Num(left as f32)])?;
-                    }
-                    Action::MatchClock => s.clock.forward(h, f, &[Object(GAME)])?,
-                    Action::CtfScores => self.score.refresh(h, f)?,
-                    Action::CtfDeleteTurret(id) => {
-                        h.turrets.remove(&id);
-                        self.turrets.retain(|m| m.id() != id);
-                        h.damage_fraction.remove(&id);
-                        h.repair_points.remove(&id);
-                    }
-                    Action::CtfCamp(team) => {
-                        s.camp.run(h, f, &[Num(team as f32)])?;
-                    }
-                    Action::CtfBoundary(player) => {
-                        if player == PLAYER
-                            || player
-                                .checked_sub(BODY)
-                                .is_some_and(|i| (i as usize) < h.actors.len())
-                        {
-                            s.boundary.run(h, f, &[Object(GAME), Object(player)])?;
-                        }
-                    }
-                    Action::CtfTouch(team) => {
-                        s.reset.run(h, f, &[Object(GAME), Num(team as f32)])?;
-                    }
-                    Action::CtfFade(id) => {
-                        s.fade.run(h, f, &[Object(GAME), Object(id)])?;
-                    }
-                    Action::CtfReturn(id) => {
-                        s.restore.run(h, f, &[Object(GAME), Object(id), Empty])?;
-                    }
-                    Action::CtfEval(i) => {
-                        let text = h.eval[i as usize]
-                            .take()
-                            .ok_or("missing timed expression")?;
-                        let body = format!("(){{{text}}}");
-                        let func = crate::script::function::Function::parse(&lex(&body)?)?;
-                        Program::link(&Definitions::default(), "ctfeval".into(), func)?.run(
-                            h,
-                            f,
-                            &[],
-                        )?;
-                    }
-                    Action::CtfBegin | Action::CtfShow | Action::CtfHide => {
-                        let program = match event {
-                            Action::CtfBegin => &s.begin,
-                            Action::CtfShow => &s.show,
-                            _ => &s.hide,
-                        };
-                        program.run(h, f, &[Object(GAME)])?;
-                    }
-                    _ => return Err("unexpected CTF event".into()),
+        match event {
+            Action::CtfRadio(thread) => {
+                s.chat.process.run(h, f, &[Num(thread as f32)])?;
+            }
+            Action::CtfChatTimer(id, reset) => {
+                let program = if reset {
+                    &s.chat.reset
+                } else {
+                    &s.chat.timeout
+                };
+                program.run(h, f, &[Object(id)])?;
+            }
+            Action::CtfVoice(slot) => s.chat.run(h, f, slot)?,
+            Action::MatchWarning(left) => {
+                s.warning.run(h, f, &[Num(left as f32)])?;
+            }
+            Action::MatchClock => s.clock.forward(h, f, &[Object(GAME)])?,
+            Action::CtfScores => self.score.refresh(h, f)?,
+            Action::CtfDeleteTurret(id) => {
+                h.turrets.remove(&id);
+                self.turrets.retain(|m| m.id() != id);
+                h.damage_fraction.remove(&id);
+                h.repair_points.remove(&id);
+            }
+            Action::CtfCamp(team) => {
+                s.camp.run(h, f, &[Num(team as f32)])?;
+            }
+            Action::CtfBoundary(player) => {
+                if player == PLAYER
+                    || player
+                        .checked_sub(BODY)
+                        .is_some_and(|i| (i as usize) < h.actors.len())
+                {
+                    s.boundary.run(h, f, &[Object(GAME), Object(player)])?;
                 }
             }
+            Action::CtfTouch(team) => {
+                s.reset.run(h, f, &[Object(GAME), Num(team as f32)])?;
+            }
+            Action::CtfFade(id) => {
+                s.fade.run(h, f, &[Object(GAME), Object(id)])?;
+            }
+            Action::CtfReturn(id) => {
+                s.restore.run(h, f, &[Object(GAME), Object(id), Empty])?;
+            }
+            Action::CtfEval(i) => {
+                let text = h.eval[i as usize]
+                    .take()
+                    .ok_or("missing timed expression")?;
+                let body = format!("(){{{text}}}");
+                let func = crate::script::function::Function::parse(&lex(&body)?)?;
+                Program::link(&Definitions::default(), "ctfeval".into(), func)?.run(h, f, &[])?;
+            }
+            Action::CtfBegin | Action::CtfShow | Action::CtfHide => {
+                let program = match event {
+                    Action::CtfBegin => &s.begin,
+                    Action::CtfShow => &s.show,
+                    _ => &s.hide,
+                };
+                program.run(h, f, &[Object(GAME)])?;
+            }
+            _ => return Err("unexpected CTF event".into()),
         }
-        drop(h.timers.advance(elapsed));
         Ok(())
     }
     pub(crate) fn throw_peer(&mut self, aim: V) -> Result<(), String> {
@@ -894,6 +895,22 @@ impl Live {
             .find(|t| t.team == 2 && t.barrel.eq_ignore_ascii_case("PlasmaBarrelLarge"))
             .unwrap()
             .muzzle
+    }
+    /// Queue a script timer that calls a function which does not exist.
+    #[cfg(test)]
+    pub(crate) fn inject_fault(&mut self) {
+        let slot = self.host.eval.len();
+        self.host.eval.push(Some("missingModFunction();".into()));
+        self.host
+            .timers
+            .schedule(1., Action::CtfEval(slot as u8))
+            .unwrap();
+    }
+    #[cfg(test)]
+    pub(crate) fn flag_homes(&self) -> Vec<V> {
+        self.models()
+            .map(|(m, _)| V(m.position[0], m.position[1], m.position[2]))
+            .collect()
     }
     #[cfg(test)]
     pub(crate) fn local_stat(&self, key: &str) -> f32 {
@@ -1329,8 +1346,8 @@ impl Live {
         mounted: bool,
         ms: u32,
     ) -> Result<Option<Notice>, String> {
-        let [local, _] = self.tick_clients(c, world, pos, velocity, mounted, ms)?;
-        Ok(local)
+        let ([local, _], result) = self.tick_clients(c, world, pos, velocity, mounted, ms);
+        result.map(|()| local)
     }
     pub(crate) fn send_chat(
         &mut self,
@@ -1360,7 +1377,8 @@ impl Live {
         velocity: V,
         mounted: bool,
         ms: u32,
-    ) -> Result<[Option<Notice>; 2], String> {
+    ) -> ([Option<Notice>; 2], Result<(), String>) {
+        let mut faults = Faults::default();
         if self.host.cycle {
             self.score.close(); // Offline practice restarts the same mission on cycleMissions.
             self.turrets
@@ -1373,13 +1391,17 @@ impl Live {
         if self.host.team == 0 {
             self.host.team = c.range.team(None).into();
             self.fields.put(CLIENT, "team", Num(self.host.team as f32));
-            self.scripts
-                .start
-                .run(&mut self.host, &mut self.fields, &[Object(GAME)])?;
+            faults.note(
+                self.scripts
+                    .start
+                    .run(&mut self.host, &mut self.fields, &[Object(GAME)]),
+            );
         }
-        self.scripts
-            .actors
-            .sync(&mut self.host, &mut self.fields, c, pos)?;
+        faults.note(
+            self.scripts
+                .actors
+                .sync(&mut self.host, &mut self.fields, c, pos),
+        );
         if self.host.dead && c.status.health > 0. {
             self.fields
                 .put(CLIENT, "spawnTime", Num(self.host.timers.now_ms() as f32));
@@ -1428,43 +1450,43 @@ impl Live {
             *state = next;
         }
         for id in disabled {
-            self.scripts.disabled.forward(
+            faults.note(self.scripts.disabled.forward(
                 &mut self.host,
                 &mut self.fields,
                 &[Object(GENERATOR), Object(id)],
-            )?;
+            ));
         }
         for (id, old, by) in destroyed {
             let client = self.attacker(by);
             self.fields.put(id, "lastDamagedBy", client);
-            self.scripts.destroy_generator.forward(
+            faults.note(self.scripts.destroy_generator.forward(
                 &mut self.host,
                 &mut self.fields,
                 &[Object(GENERATOR), Object(id), old.value()],
-            )?;
+            ));
         }
         let center = pos + V(0., 0., c.player_size().2 * 0.5);
         self.host.center = center;
         self.host.velocity = velocity;
         if !self.host.dead {
-            self.check_area(PLAYER, CLIENT, pos)?;
+            faults.note(self.check_area(PLAYER, CLIENT, pos));
         }
         for i in 0..self.host.actors.len() {
             let actor = self.host.actors[i].state;
             if actor.death.is_none() {
-                self.check_area(BODY + i as u32, PEER + i as u32, actor.center)?;
+                faults.note(self.check_area(BODY + i as u32, PEER + i as u32, actor.center));
             }
         }
-        self.timers(ms)?;
-        self.apply_release()?;
+        faults.note(self.timers(ms));
+        faults.note(self.apply_release());
         if self.host.dead && self.host.image.is_some() {
-            self.throw(pos, velocity, V::default(), c.player_size())?;
+            faults.note(self.throw(pos, velocity, V::default(), c.player_size()));
         }
         let h = &mut self.host;
         let f = &mut self.fields;
 
         h.mounted = mounted;
-        turret::select(
+        faults.note(turret::select(
             h,
             f,
             &self.scripts.select_turret,
@@ -1472,7 +1494,7 @@ impl Live {
             c,
             ms,
             &self.turrets,
-        )?;
+        ));
         for flag in &mut self.flags {
             let id = flag.id;
             if f.get(id, "isHome").is_some_and(Val::truth) {
@@ -1490,10 +1512,10 @@ impl Live {
                     &mut flag.position,
                     &mut flag.velocity,
                 );
-                h.transforms.insert(
-                    id,
-                    crate::script::runtime::vector_text(flag.position).text()?,
-                );
+                let at = crate::script::runtime::vector_text(flag.position).text();
+                if let Some(at) = faults.note(at) {
+                    h.transforms.insert(id, at);
+                }
             }
             let wet = if h.hidden.get(&id) == Some(&true)
                 || f.get(id, "isHome").is_some_and(Val::truth)
@@ -1504,7 +1526,7 @@ impl Live {
                     .item_coverage(flag.position, 0., self.scripts.bounds)
             };
             if wet > 0. && !flag.wet {
-                self.scripts.liquid.run(
+                faults.note(self.scripts.liquid.run(
                     h,
                     f,
                     &[
@@ -1513,7 +1535,7 @@ impl Live {
                         Num(wet),
                         Num(c.water.kind as u8 as f32),
                     ],
-                )?;
+                ));
             }
             flag.wet = wet > 0.;
             let inside = (center - flag.position).length() <= self.scripts.radius;
@@ -1526,9 +1548,11 @@ impl Live {
                 && h.hidden.get(&id) != Some(&true)
                 && inside;
             if touch && !flag.overlap {
-                self.scripts
-                    .contact
-                    .run(h, f, &[Object(DATA), Object(id), Object(PLAYER)])?;
+                faults.note(self.scripts.contact.run(
+                    h,
+                    f,
+                    &[Object(DATA), Object(id), Object(PLAYER)],
+                ));
             }
             flag.overlap = touch;
             for i in 0..h.actors.len() {
@@ -1548,11 +1572,11 @@ impl Live {
                 let prev = peer.overlap.contains(&id);
                 if touching && !prev {
                     peer.overlap.push(id);
-                    self.scripts.contact.run(
+                    faults.note(self.scripts.contact.run(
                         h,
                         f,
                         &[Object(DATA), Object(id), Object(BODY + i as u32)],
-                    )?;
+                    ));
                 } else if !touching && prev {
                     peer.overlap.retain(|v| *v != id);
                 }
@@ -1560,12 +1584,12 @@ impl Live {
         }
         if c.range.human.is_none() {
             let selection = &self.scripts.actors.selection;
-            selection.roles(h, f, c.range.objective_mode())?;
+            faults.note(selection.roles(h, f, c.range.objective_mode()));
             selection.sight(h, world, ms, c.concealed());
-            selection.prepare(h, f, c, ms)?;
-            selection.update(h, f, ms)?;
+            faults.note(selection.prepare(h, f, c, ms));
+            faults.note(selection.update(h, f, ms));
             if c.range.objectives() {
-                selection.engagement.update(h, f, c, ms)?;
+                faults.note(selection.engagement.update(h, f, c, ms));
             }
         }
         for dish in &mut self.dishes {
@@ -1581,7 +1605,7 @@ impl Live {
             };
         }
         self.hud.advance(ms);
-        self.hud.deliver(h)?;
+        faults.note(self.hud.deliver(h));
 
         // Host bindings already convert local team messages to messageClient.
         // The visitor is the first actor in the two-human session. Their team
@@ -1592,8 +1616,8 @@ impl Live {
             .filter(|a| a.human)
             .map(|a| a.state.team as u32);
         let mut notices: [Option<Notice>; 2] = [None, None];
-        let mut collect = |i: usize, item: Notice| {
-            if item != Notice::default() {
+        let mut collect = |i: usize, item: Result<Notice, String>| {
+            if let Some(item) = faults.note(item).filter(|n| *n != Notice::default()) {
                 notices[i].get_or_insert_with(Notice::default).append(item);
             }
         };
@@ -1608,45 +1632,45 @@ impl Live {
                 };
                 match (name.as_str(), args.as_slice()) {
                     ("chatmessage", [Object(CLIENT), _, packet @ ..]) => {
-                        collect(0, ui.chat_notice(packet)?)
+                        collect(0, ui.chat_notice(packet))
                     }
                     ("chatmessage", [Object(PEER), _, packet @ ..]) if visitor.is_some() => {
-                        collect(1, ui.chat_notice(packet)?)
+                        collect(1, ui.chat_notice(packet))
                     }
                     ("messageclient", [Object(CLIENT), ..]) => {
-                        collect(0, ui.client_notice(&[args])?)
+                        collect(0, ui.client_notice(&[args]))
                     }
                     ("messageclient", [Object(PEER), ..]) if visitor.is_some() => {
-                        collect(1, ui.client_notice(&[args])?)
+                        collect(1, ui.client_notice(&[args]))
                     }
                     ("messageteam", [team, body @ ..])
                         if visitor.is_some_and(|t| team.number() == Ok(t as f32)) =>
                     {
-                        collect(1, deliver(PEER, body)?)
+                        collect(1, deliver(PEER, body))
                     }
                     ("deathmessage", [_, Text(line), ..]) if !line.is_empty() => {
-                        collect(0, deliver(CLIENT, &args)?);
+                        collect(0, deliver(CLIENT, &args));
                         if visitor.is_some() {
-                            collect(1, deliver(PEER, &args)?);
+                            collect(1, deliver(PEER, &args));
                         }
                     }
                     ("messageall", [Text(key), ..])
                         if key.eq_ignore_ascii_case("MsgGameOver")
                             || key.eq_ignore_ascii_case("MsgMissionEnd") =>
                     {
-                        collect(0, deliver(CLIENT, &args)?);
+                        collect(0, deliver(CLIENT, &args));
                         if visitor.is_some() {
-                            collect(1, deliver(PEER, &args)?);
+                            collect(1, deliver(PEER, &args));
                         }
                     }
                     _ => {}
                 }
             }
             for packet in radio {
-                collect(0, ui.radio_notice(&packet)?);
+                collect(0, ui.radio_notice(&packet));
             }
         }
-        Ok(notices)
+        (notices, faults.finish())
     }
 }
 #[cfg(test)]

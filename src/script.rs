@@ -17,6 +17,21 @@ pub(crate) mod scroll;
 pub mod tr2;
 pub use load::Definitions;
 
+/// Torque reports a failing callback and carries on with the frame. Keep the
+/// first error so the caller can report it once the remaining work is done.
+#[derive(Default)]
+pub(crate) struct Faults(Option<String>);
+impl Faults {
+    pub fn note<T>(&mut self, result: Result<T, String>) -> Option<T> {
+        result
+            .map_err(|error| self.0.get_or_insert(error).len())
+            .ok()
+    }
+    pub fn finish(self) -> Result<(), String> {
+        self.0.map_or(Ok(()), Err)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Number(f64),

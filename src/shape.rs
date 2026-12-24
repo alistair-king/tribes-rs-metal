@@ -2251,6 +2251,93 @@ mod tests {
             [[0.6, 0., 0.8], [0., 0., 1.], [0., 0., 1.]]
         );
     }
+    /// Walk the sequences by the published layout (tsShape.cpp, Sequence::read).
+    fn count_sequences(bytes: &[u8]) -> io::Result<usize> {
+        let mut src = Stream(bytes);
+        let version = src.u32()? & 255;
+        if !(19..=24).contains(&version) {
+            return Err(invalid("unsupported DTS version"));
+        }
+        let total = src.u32()?;
+        src.skip(2 + total)?;
+        let count = src.u32()?;
+        for _ in 0..count {
+            src.skip(if version > 21 { 3 } else { 2 })?; // name, flags, key count
+            let [duration] = src.floats()?;
+            if !(duration.is_finite() && duration >= 0.) {
+                return Err(invalid("sequence duration"));
+            }
+            if version < 22 {
+                src.take(3)?; // blend, cyclic and path flags
+            }
+            // Priority, ground frames, key bases, triggers and tool start.
+            src.skip(if version > 21 { 11 } else { 9 })?;
+            for _ in 0..if version > 21 { 8 } else { 6 } {
+                src.skip(1)?;
+                let words = src.u32()?;
+                src.skip(words)?;
+            }
+        }
+        // The material list must follow directly.
+        if src.take(1)? != [1] {
+            return Err(invalid("sequence end"));
+        }
+        Ok(count)
+    }
+    /// Which installed models the engine rework still has to teach the loader.
+    #[test]
+    #[ignore = "requires local installer"]
+    fn every_installed_model() {
+        const OLD: &str = "unsupported DTS version";
+        const UNREADABLE: [(&str, &str); 9] = [
+            ("borg11", OLD),
+            ("borg3", OLD),
+            ("chaingun_shot", OLD),
+            ("disc_explosion", OLD),
+            ("grenade_projectile", OLD),
+            ("mortar_projectile", OLD),
+            ("octahedron", OLD),
+            ("plasmabolt", OLD),
+            ("xorg2", "truncated DTS"), // empty file
+        ];
+        const NO_GEOMETRY: [(&str, &str); 5] = [
+            ("bombers_eye", "missing DTS materials"),
+            ("disc", "animated scales unsupported"),
+            ("effect_plasma_explosion", "missing DTS geometry"),
+            ("heavy_male_dead", "missing DTS geometry"),
+            ("turret_muzzlepoint", "missing DTS materials"),
+        ];
+        let inv = Inventory::load(std::path::Path::new(crate::INSTALLER)).unwrap();
+        let (mut geometry, mut animation) = (BTreeMap::new(), BTreeMap::new());
+        let (mut models, mut animated, mut sequences) = (0, 0, 0);
+        for (path, bytes) in &inv.resources {
+            let Some(name) = path
+                .strip_prefix("shapes/")
+                .and_then(|p| p.strip_suffix(".dts"))
+            else {
+                continue;
+            };
+            models += 1;
+            if let Err(e) = Model::read(bytes) {
+                geometry.insert(name, e.to_string());
+            }
+            match count_sequences(bytes) {
+                Ok(n) => {
+                    animated += usize::from(n > 0);
+                    sequences += n;
+                }
+                Err(e) => {
+                    animation.insert(name, e.to_string());
+                }
+            }
+        }
+        assert_eq!((models, animated, sequences), (244, 116, 324));
+        let list = |items: &[(&'static str, &str)]| -> BTreeMap<&str, String> {
+            items.iter().map(|(n, e)| (*n, e.to_string())).collect()
+        };
+        assert_eq!(animation, list(&UNREADABLE));
+        assert_eq!(geometry, list(&[&UNREADABLE[..], &NO_GEOMETRY].concat()));
+    }
     #[test]
     #[ignore = "requires local installer"]
     fn foliage_cutouts() -> io::Result<()> {

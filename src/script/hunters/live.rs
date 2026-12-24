@@ -500,15 +500,16 @@ impl Live {
             g.world.now += ms as f32;
         }
         let events = g.world.chat_events.advance(ms).collect::<Vec<_>>();
+        let mut faults = Faults::default();
         for event in events {
             let method = match event {
                 Action::SpamReset => "GameConnection::spamReset",
                 Action::SpamTimeout => "GameConnection::spamMessageTimeout",
                 _ => return Err("unexpected chat timer".into()),
             };
-            g.run(method, &[Object(CLIENT)])?;
+            faults.note(g.run(method, &[Object(CLIENT)]));
         }
-        Ok(())
+        faults.finish()
     }
     pub(crate) fn chat_key(&mut self, c: &Combat, key: &str) -> Result<(), String> {
         if let Some(text) = self.debrief.key(key)? {
@@ -612,6 +613,13 @@ impl Live {
         }
         Ok(())
     }
+    /// Queue a timer the mode cannot run. Returns the match clock in ms.
+    #[cfg(test)]
+    pub(crate) fn inject_fault(&mut self) -> f32 {
+        let w = &mut self.game.world;
+        w.timers.schedule(1., Action::DynamicUpdate).unwrap();
+        w.now
+    }
     pub(crate) fn step(
         &mut self,
         c: &mut Combat,
@@ -620,19 +628,20 @@ impl Live {
         movement: &mut V,
         mounted: bool,
     ) -> Result<(), String> {
+        let mut faults = Faults::default();
         let g = &mut self.game;
         let ms = (crate::movement::DT * 1000.).round() as u32;
         if !g.world.cycle {
-            g.advance(ms)?;
+            faults.note(g.advance(ms));
         }
         if g.world.cycle {
             self.board.close();
-            self.debrief.show(&g.world.messages)?;
-            collect(&mut self.notices, c, &mut g.world)?;
-            return Ok(());
+            faults.note(self.debrief.show(&g.world.messages));
+            faults.note(collect(&mut self.notices, c, &mut g.world));
+            return faults.finish();
         }
         if !g.world.scores.is_empty() {
-            self.board.receive(g.world.scores.drain(..))?;
+            faults.note(self.board.receive(g.world.scores.drain(..)));
         }
         self.hud.advance(ms);
         for (body, point, amount, kind) in g.world.harm.drain(..) {
@@ -662,7 +671,7 @@ impl Live {
             .map(|(actor, client)| (g.world.ai_clients[client].body, actor))
             .collect();
         if actors.is_empty() {
-            return Ok(());
+            return faults.finish();
         }
         let center = feet + crate::collision::UP * (c.player_size().2 * 0.5);
         g.world.avatars.get_mut(&PLAYER).unwrap().velocity = *movement;
@@ -680,20 +689,20 @@ impl Live {
             g.world.positions.insert(body, actor.center);
             g.fields.put(body, "position", Vector(actor.center));
         }
-        Self::combat_events(g, c)?;
+        faults.note(Self::combat_events(g, c));
         if !g.world.dead {
-            g.boundary(PLAYER, CLIENT)?;
+            faults.note(g.boundary(PLAYER, CLIENT));
         }
         let mut contacts = vec![(PLAYER, !g.world.dead, c.player_size() * 0.5)];
         for (slot, &(body, actor)) in actors.iter().enumerate() {
             let alive = !g.world.avatars[&body].dead;
             if alive {
-                g.boundary(body, self.bots[slot])?;
+                faults.note(g.boundary(body, self.bots[slot]));
             }
             contacts.push((body, alive, actor.half));
         }
         for &(body, alive, half) in &contacts {
-            g.check_zone(body, half, alive)?;
+            faults.note(g.check_zone(body, half, alive));
         }
         g.world.avatars.get_mut(&PLAYER).unwrap().mounted = mounted;
         let thinking = g.world.now >= self.next_think;
@@ -709,9 +718,11 @@ impl Live {
                 .tasks
                 .values()
                 .any(|t| t.name == "aipickupitemtask" && t.clock.due);
-        self.pickups.step(g, c, &actors, world, scan)?;
-        self.flags
-            .step(g, world, c.settings.tuning.gravity, &contacts)?;
+        faults.note(self.pickups.step(g, c, &actors, world, scan));
+        faults.note(
+            self.flags
+                .step(g, world, c.settings.tuning.gravity, &contacts),
+        );
         for (slot, (body, _)) in actors.iter().enumerate() {
             if let Some(impulse) = g.world.impulses.remove(body) {
                 c.range.apply_impulse(&c.settings.damage, slot, impulse);
@@ -720,11 +731,11 @@ impl Live {
         if let Some(impulse) = g.world.impulses.remove(&PLAYER) {
             *movement = *movement + impulse * (1. / c.settings.tuning.armour.mass);
         }
-        self.hud.receive(
+        faults.note(self.hud.receive(
             g.world.messages.iter().map(Vec::as_slice),
             g.world.timers.now_ms().saturating_sub(g.world.clock_sent),
-        )?;
-        collect(&mut self.notices, c, &mut g.world)?;
+        ));
+        faults.note(collect(&mut self.notices, c, &mut g.world));
         if thinking {
             let interval = crate::network::MOVE_MS as f32;
             self.next_think = g.world.now + interval;
@@ -762,36 +773,50 @@ impl Live {
                 if let (Some(rounds), Some(ammo)) = (c.runner_ammo(slot), &self.ammo[gun as usize])
                 {
                     if g.fields.get(body, &format!("inv[{ammo}]")) != Some(&Num(rounds as f32)) {
-                        g.run(
+                        faults.note(g.run(
                             "ShapeBase::setInventory",
                             &[Object(body), Text(ammo.clone()), Num(rounds as f32), Empty],
-                        )?;
+                        ));
                     }
                 }
             }
         }
         for (slot, &(body, actor)) in actors.iter().enumerate() {
-            let client = self.bots[slot];
-            if actor.death.is_some() {
-                if self.game.number(client, "waitRespawn")? == 0. {
-                    self.game.revive(client, body)?;
-                    self.runners[slot] = Runner::default();
-                    self.next_think = 0.;
-                    self.spawn_runner(slot, c, world, feet)?;
-                }
-                continue;
-            }
-            if thinking {
-                self.game.world.probe_pads(client, actor, world);
-                self.game.arbitrate(client, false)?;
-                Self::aim(&self.game.world, client, c);
-                if self.game.world.pads.purchased.remove(&body) {
-                    self.equip_bot(client, c)?;
-                }
-                self.choose_weapon(client, c)?;
-            }
-            self.navigate(slot, actor, c, world);
+            faults.note(self.run_bot(slot, body, actor, c, world, feet, thinking));
         }
+        faults.finish()
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn run_bot(
+        &mut self,
+        slot: usize,
+        body: u32,
+        actor: crate::targets::Actor,
+        c: &mut Combat,
+        world: &crate::collision::World,
+        feet: V,
+        thinking: bool,
+    ) -> Result<(), String> {
+        let client = self.bots[slot];
+        if actor.death.is_some() {
+            if self.game.number(client, "waitRespawn")? == 0. {
+                self.game.revive(client, body)?;
+                self.runners[slot] = Runner::default();
+                self.next_think = 0.;
+                self.spawn_runner(slot, c, world, feet)?;
+            }
+            return Ok(());
+        }
+        if thinking {
+            self.game.world.probe_pads(client, actor, world);
+            self.game.arbitrate(client, false)?;
+            Self::aim(&self.game.world, client, c);
+            if self.game.world.pads.purchased.remove(&body) {
+                self.equip_bot(client, c)?;
+            }
+            self.choose_weapon(client, c)?;
+        }
+        self.navigate(slot, actor, c, world);
         Ok(())
     }
     fn navigate(

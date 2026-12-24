@@ -21,6 +21,7 @@ const BLOCKS: [(u32, &str); 4] = [
     (13, "huntersflag8"),
 ];
 use super::events::{Action, Events};
+use super::Faults;
 use super::{
     runtime::{
         Fields, Native, Program,
@@ -1830,6 +1831,7 @@ impl Match {
         Ok(())
     }
     fn advance(&mut self, ms: u32) -> Result<(), String> {
+        let mut faults = Faults::default();
         let mut elapsed = ms;
         while let Some(delay) = self.world.timers.remaining().filter(|d| *d <= elapsed) {
             elapsed -= delay;
@@ -1837,68 +1839,68 @@ impl Match {
             self.world.now += delay as f32;
             let pending = self.world.timers.advance(delay).collect::<Vec<_>>();
             for action in pending {
-                match action {
-                    Action::CtfScores => self.run(
-                        "updateScoreHudThread",
-                        &[Object(CLIENT), Text("scoreScreen".into())],
-                    )?,
-                    Action::PickupVisibility(id, hidden) => {
-                        let i = self.world.pickups.index(id);
-                        self.world.pickups.hidden[i] = hidden;
-                    }
-                    Action::CtfVoice(slot) => {
-                        if let Some((method, args)) = self.world.chat.take_scheduled(slot) {
-                            self.run(method, &args)?;
-                        }
-                    }
-                    Action::MatchClock => {
-                        self.run("HuntersGame::checkTimeLimit", &[Object(GAME)])?
-                    }
-                    Action::MatchWarning(ms) => self.run("notifyMatchEnd", &[Num(ms as f32)])?,
-                    Action::HunterCamp(client, warn) => self.run(
-                        "HuntersGame::CampingDamage",
-                        &[Object(GAME), Object(client), Num(warn as u8 as f32)],
-                    )?,
-                    Action::HunterBoundary(client) => self.run(
-                        "HuntersGame::outOfBoundsThrowFlags",
-                        &[Object(GAME), Object(client)],
-                    )?,
-                    Action::HunterHoard(start, sec) => self.run(
-                        if start {
-                            "HuntersGame::notifyHoardStart"
-                        } else {
-                            "HuntersGame::notifyHoardEnd"
-                        },
-                        &[Object(GAME), Num(sec as f32)],
-                    )?,
-                    Action::HunterCount(client) => self.run(
-                        "HuntersGame::sendFlagCountMessage",
-                        &[Object(GAME), Object(client)],
-                    )?,
-                    Action::HunterRespawn(client) => self.run(
-                        "DefaultGame::clearWaitRespawn",
-                        &[Object(GAME), Object(client)],
-                    )?,
-                    Action::HunterYardSale(id) => {
-                        self.run("HuntersYardSaleTimeOut", &[Object(id)])?
-                    }
-                    Action::HunterEmitter(id) => {
-                        self.world.sparks.remove(id);
-                        self.world.positions.remove(&id);
-                        self.fields.take_object(id);
-                    }
-                    Action::HunterFade(id) => self.run("HuntersStartFlagTimeOut", &[Object(id)])?,
-                    Action::HunterDelete(id) => self.run("HuntersEndFlagTimeOut", &[Object(id)])?,
-                    _ => return Err("unexpected Hunters timer".into()),
-                }
+                faults.note(self.timer(action));
             }
             if self.world.cycle {
-                return Ok(());
+                return faults.finish();
             }
         }
         self.world.sparks.advance(elapsed);
         drop(self.world.timers.advance(elapsed));
         self.world.now += elapsed as f32;
+        faults.finish()
+    }
+    fn timer(&mut self, action: Action) -> Result<(), String> {
+        match action {
+            Action::CtfScores => self.run(
+                "updateScoreHudThread",
+                &[Object(CLIENT), Text("scoreScreen".into())],
+            )?,
+            Action::PickupVisibility(id, hidden) => {
+                let i = self.world.pickups.index(id);
+                self.world.pickups.hidden[i] = hidden;
+            }
+            Action::CtfVoice(slot) => {
+                if let Some((method, args)) = self.world.chat.take_scheduled(slot) {
+                    self.run(method, &args)?;
+                }
+            }
+            Action::MatchClock => self.run("HuntersGame::checkTimeLimit", &[Object(GAME)])?,
+            Action::MatchWarning(ms) => self.run("notifyMatchEnd", &[Num(ms as f32)])?,
+            Action::HunterCamp(client, warn) => self.run(
+                "HuntersGame::CampingDamage",
+                &[Object(GAME), Object(client), Num(warn as u8 as f32)],
+            )?,
+            Action::HunterBoundary(client) => self.run(
+                "HuntersGame::outOfBoundsThrowFlags",
+                &[Object(GAME), Object(client)],
+            )?,
+            Action::HunterHoard(start, sec) => self.run(
+                if start {
+                    "HuntersGame::notifyHoardStart"
+                } else {
+                    "HuntersGame::notifyHoardEnd"
+                },
+                &[Object(GAME), Num(sec as f32)],
+            )?,
+            Action::HunterCount(client) => self.run(
+                "HuntersGame::sendFlagCountMessage",
+                &[Object(GAME), Object(client)],
+            )?,
+            Action::HunterRespawn(client) => self.run(
+                "DefaultGame::clearWaitRespawn",
+                &[Object(GAME), Object(client)],
+            )?,
+            Action::HunterYardSale(id) => self.run("HuntersYardSaleTimeOut", &[Object(id)])?,
+            Action::HunterEmitter(id) => {
+                self.world.sparks.remove(id);
+                self.world.positions.remove(&id);
+                self.fields.take_object(id);
+            }
+            Action::HunterFade(id) => self.run("HuntersStartFlagTimeOut", &[Object(id)])?,
+            Action::HunterDelete(id) => self.run("HuntersEndFlagTimeOut", &[Object(id)])?,
+            _ => return Err("unexpected Hunters timer".into()),
+        }
         Ok(())
     }
     fn revive(&mut self, client: u32, body: u32) -> Result<(), String> {

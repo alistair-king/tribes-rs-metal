@@ -1168,6 +1168,14 @@ impl Inventory {
         Self::game_assets(path, true)
     }
     fn game_assets(path: &Path, radio: bool) -> io::Result<(Self, Settings)> {
+        let (inv, files) = Self::script_files(path, radio)?;
+        let settings = Settings::from_scripts(&inv, &files).map_err(|e| invalid(&e))?;
+        Ok((inv, settings))
+    }
+    pub(crate) fn script_files(
+        path: &Path,
+        radio: bool,
+    ) -> io::Result<(Self, BTreeMap<String, Vec<u8>>)> {
         let mut files = BTreeMap::new();
         let mut duplicate = None;
         let inv = Self::scan_with_radio(path, radio, &mut |name, bytes| {
@@ -1185,12 +1193,14 @@ impl Inventory {
         if let Some(name) = duplicate {
             return Err(invalid(&format!("ambiguous script {name}")));
         }
-        let settings = Settings::from_scripts(&inv, &files).map_err(|e| invalid(&e))?;
-        Ok((inv, settings))
+        Ok((inv, files))
     }
 }
 impl Settings {
-    fn from_scripts(inv: &Inventory, files: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
+    pub(crate) fn from_scripts(
+        inv: &Inventory,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<Self, String> {
         let mut defs = Definitions::load(files)?;
         let mut settings = Settings::read(&defs, inv)?;
         settings.sensor_fx = Some(sensor::Explosion::read(inv, files)?);
