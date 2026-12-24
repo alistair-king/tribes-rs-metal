@@ -316,14 +316,17 @@ impl<'a> Decoder<'a> {
             return Some((id, text.clone()));
         }
         let (key, bits) = if self.width == 16 {
-            (0x1b | (id << 8), 25)
+            (0x18 | (id << 8), 25)
         } else {
-            (0x1f | (id << 8) | (1 << 18), 20)
+            (0x1c | (id << 8) | (1 << 18), 20)
         };
+        // Only six bits before the handle are stable. Observed prefixes
+        // span 0x18..=0x1b (timestamped) and 0x1c..=0x1f (compact).
+        let mask = ((1 << bits) - 1) & !3;
         for (i, window) in r.bytes[..start.div_ceil(8)].windows(4).enumerate().rev() {
             let word = u32::from_le_bytes(window.try_into().unwrap());
             for shift in 0..8 {
-                if (word >> shift) & ((1 << bits) - 1) != key {
+                if (word >> shift) & mask != key {
                     continue;
                 }
                 let mut field = Reader {
@@ -384,21 +387,32 @@ impl<'a> Decoder<'a> {
     }
     fn flag(&mut self, r: &mut Reader<'_>, start: usize, tick: usize, count: u32) -> Option<()> {
         let (id, name) = self.event_tag(r, start)?;
-        let captured = match name.as_str() {
-            "MsgCTFFlagTaken" => false,
-            "MsgCTFFlagCapped" => true,
+        let base = match name.as_str() {
+            "MsgCTFFlagTaken" | "MsgCTFFlagCapped" => 7,
+            "MsgCTFFlagDropped" | "MsgCTFFlagReturned" => 6,
             _ => return None,
         };
         let (key, msg) = self.event_tag(r, start)?;
-        let text = msg.strip_prefix('\x04')?;
+        let (color, text) = match msg.as_bytes().first()? {
+            4 => (2, &msg[1..]),
+            // The mission boundary warning uses the other message colour.
+            3 if name == "MsgCTFFlagDropped" => (1, &msg[1..]),
+            _ => return None,
+        };
         let (_, clip) = text.split_once("~w")?;
-        if !matches!(
-            clip,
-            "fx/misc/flag_snatch.wav"
-                | "fx/misc/flag_taken.wav"
-                | "fx/misc/flag_capture.wav"
-                | "fx/misc/flag_lost.wav"
-        ) {
+        if !(base..=base + 1).contains(&count)
+            || !matches!(
+                (name.as_str(), clip),
+                (
+                    "MsgCTFFlagTaken",
+                    "fx/misc/flag_snatch.wav" | "fx/misc/flag_taken.wav"
+                ) | (
+                    "MsgCTFFlagCapped",
+                    "fx/misc/flag_capture.wav" | "fx/misc/flag_lost.wav"
+                ) | ("MsgCTFFlagDropped", "fx/misc/flag_drop.wav")
+                    | ("MsgCTFFlagReturned", "fx/misc/flag_return.wav")
+            )
+        {
             return None;
         }
         // Player and team display names are handles or a literal zero.
@@ -419,15 +433,15 @@ impl<'a> Decoder<'a> {
         if !matches!(team, 1 | 2) {
             return None;
         }
-        if captured {
+        if name == "MsgCTFFlagCapped" {
             if r.get(4)? != 11 || r.get(7)? != 3 - team {
                 return None;
             }
-        } else {
+        } else if name == "MsgCTFFlagTaken" {
             self.text(r)?;
         }
         // Some servers append pickup speed or elapsed possession time.
-        if count == 8 {
+        if count > base {
             match r.get(2)? {
                 1 if r.get(1)? == 0 => {
                     self.book.string(r)?;
@@ -443,7 +457,7 @@ impl<'a> Decoder<'a> {
             .client_notice(&[vec![
                 Val::Object(1),
                 Val::Text(name.clone()),
-                Val::Text(format!(r"\c2{text}")),
+                Val::Text(format!(r"\c{color}{text}")),
             ]])
             .ok()?;
         let path = notice.sound?;
@@ -507,7 +521,7 @@ impl<'a> Decoder<'a> {
                     let parsed = match count {
                         4 => self.deployment(&mut r, start, tick),
                         5 => self.score(&mut r, start, tick),
-                        7 | 8 => self.flag(&mut r, start, tick, count),
+                        6..=8 => self.flag(&mut r, start, tick, count),
                         _ => None,
                     };
                     if parsed.is_some() {
@@ -658,7 +672,7 @@ mod tests {
         let (inv, game) =
             Inventory::load_replay_game(std::path::Path::new(crate::INSTALLER)).unwrap();
         for (protocol, width) in [(Protocol::Timestamped, 16), (Protocol::Compact, 10)] {
-            let mut snapshot = [0; 512];
+            let mut snapshot = [0; 1024];
             let mut s = Writer {
                 bytes: &mut snapshot,
                 pos: 0,
@@ -667,10 +681,16 @@ mod tests {
                 "ServerMessage",
                 "MsgCTFFlagTaken",
                 "MsgCTFFlagCapped",
+                "MsgCTFFlagDropped",
+                "MsgCTFFlagReturned",
                 "\x04Your flag has been taken by %1!~wfx/misc/flag_taken.wav",
                 "\x04You took the %2 flag. (speed: %5Kph)~wfx/misc/flag_snatch.wav",
                 "\x04%1 captured the %2 flag!~wfx/misc/flag_capture.wav",
                 "\x04Your flag was captured by %1. (Held: %5)~wfx/misc/flag_lost.wav",
+                "\x04Your flag has been dropped by %1! (Held: %4)~wfx/misc/flag_drop.wav",
+                "\x03You have left the mission area and lost the flag.~wfx/misc/flag_drop.wav",
+                "\x04Your flag was returned.~wfx/misc/flag_return.wav",
+                "\x04Enemy %1 returned the %2 flag.~wfx/misc/flag_return.wav",
                 "\x04Other~wfx/misc/misc.error.wav",
             ]
             .iter()
@@ -689,35 +709,63 @@ mod tests {
                 &game,
             )
             .unwrap();
-            for (i, sound) in ["taken", "snatch", "capture", "lost", ""]
-                .iter()
-                .enumerate()
+            for (i, (event, count, sound)) in [
+                (1, 7, "taken"),
+                (1, 8, "snatch"),
+                (2, 7, "capture"),
+                (2, 8, "lost"),
+                (3, 7, "drop"),
+                (3, 6, "drop"),
+                (4, 6, "return"),
+                (4, 6, "return"),
+                (4, 6, ""),
+            ]
+            .into_iter()
+            .enumerate()
             {
-                let mut bytes = [0; 64];
+                let mut bytes = [0; 128];
                 let mut w = Writer {
                     bytes: &mut bytes,
                     pos: 3,
                 };
-                let extra = i % 2 == 1;
-                w.put(if extra { 8 } else { 7 }, 5);
-                for id in [0, if i < 2 { 1 } else { 2 }, 3 + i as u32, 20] {
+                let mut command = event;
+                if event == 4 {
+                    command = 100 + i as u32;
+                    let prefix = if width == 16 { 0x18 } else { 0x1c };
+                    w.put(prefix | if i == 6 { 2 } else { 0 }, 8);
+                    w.put(command, width);
+                    if width == 16 {
+                        w.put(0, 1);
+                    } else {
+                        w.put(1, 2);
+                    }
+                    text(&mut w, "MsgCTFFlagReturned");
+                }
+                w.put(count, 5);
+                for id in [0, command, 5 + i as u32] {
                     w.put(2, 2);
                     w.put(id, width);
                 }
-                if matches!(i, 0 | 3) {
+                if matches!(i, 5 | 6) {
+                    w.put(11, 11);
+                } else {
+                    w.put(2, 2);
+                    w.put(20, width);
+                }
+                if matches!(i, 0 | 3 | 4 | 5 | 6) {
                     w.put(11, 11);
                 } else {
                     w.put(2, 2);
                     w.put(21, width);
                 }
                 w.put(27, 11);
-                if i < 2 {
+                if event == 1 {
                     w.put(1, 3);
                     text(&mut w, "Runner");
-                } else {
+                } else if event == 2 {
                     w.put(43, 11);
                 }
-                if extra {
+                if count == 8 || (event == 3 && count == 7) {
                     if i == 1 {
                         w.put(19, 5);
                         w.put(150, 15);
@@ -736,7 +784,7 @@ mod tests {
                     assert_eq!(decoder.message_sounds[i], (i, path));
                 }
             }
-            assert_eq!(decoder.message_sounds.len(), 4);
+            assert_eq!(decoder.message_sounds.len(), 8);
         }
     }
 

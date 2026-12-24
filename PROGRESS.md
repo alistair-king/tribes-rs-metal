@@ -2,7 +2,9 @@
 
 ## Current checkpoint
 
-CTF playback now plays team-specific flag pickup and capture sounds from recorded messages. Eight local recordings yielded 392 pickups and 50 captures. All capture ticks matched score changes. The Beggars Run viewer verified four playback cues, repeated frames and rewinds. Next decode drops and returns for flag status and audio.
+CTF replay now plays drop and return sounds, including simultaneous flag events. The eight recordings yielded 342 drops and 223 returns. Next use the decoded events to show flag status in the objective HUD and check initial state for late joins.
+
+CTF playback now plays team-specific flag pickup and capture sounds from recorded messages. Eight local recordings yielded 392 pickups and 50 captures. All capture ticks matched score changes. The Beggars Run viewer verified four playback cues, repeated frames and rewinds.
 
 CTF playback now shows team totals in the original lower-left objective HUD. The eight local recordings supplied absolute scores. Rewind and debrief checks passed. The initial values default to zero until messages arrive and the flag status is blank. Next decode starting scores for late joins and server-specific team labels. TWL-Damnation and TWL-Drifts still lack matching installed terrain.
 

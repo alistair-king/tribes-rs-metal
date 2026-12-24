@@ -577,24 +577,33 @@ impl Simulation {
             slot[7] = style;
         }
     }
-    pub fn recorded_event_audio(
+    pub fn recorded_messages<'a>(
+        &'a self,
+        recording: &'a crate::network::recording::Recording,
+        after: usize,
+        tick: usize,
+    ) -> impl Iterator<Item = &'a [u8]> {
+        let sounds = &recording.message_sounds;
+        let start = sounds.partition_point(|(t, _)| *t <= after);
+        sounds[start..]
+            .iter()
+            .take_while(move |(t, _)| *t <= tick)
+            .filter_map(|(_, path)| self.combat.settings.equipment.as_ref()?.message_clip(path))
+    }
+
+    pub fn recorded_deployment_audio(
         &self,
         recording: &crate::network::recording::Recording,
         after: usize,
         tick: usize,
         eye: [f32; 3],
         yaw: f32,
-    ) -> ([crate::network::recording::Report; 5], Option<&[u8]>) {
+    ) -> [crate::network::recording::Report; 5] {
         let mut best = [crate::network::recording::Report::default(); 5];
         if after >= tick {
-            return (best, None);
+            return best;
         }
         let settings = &self.combat.settings;
-        let sounds = &recording.message_sounds;
-        let message = sounds
-            .get(sounds.partition_point(|(t, _)| *t <= after))
-            .filter(|(t, _)| *t <= tick)
-            .and_then(|(_, path)| settings.equipment.as_ref()?.message_clip(path));
         if let Some(field) = settings.station.as_ref().and_then(|s| s.field.as_ref()) {
             let (sin, cos) = yaw.sin_cos();
             for frame in recording.field_frames(tick) {
@@ -656,7 +665,7 @@ impl Simulation {
                 };
             }
         }
-        (best, message)
+        best
     }
     pub fn deployable_turrets(
         &self,

@@ -81,7 +81,8 @@ typedef struct {
     unsigned sound, unarmed;
 } ReplayStation;
 typedef struct { unsigned event; float gain, pan; } ReplayReport;
-typedef struct { size_t previous; ReplayCall calls[8]; ReplayReport shots[12], step, deploy[5]; } ReplayMix;
+typedef struct { const unsigned char *bytes; size_t len; } ReplayMessage;
+typedef struct { size_t previous; ReplayCall calls[8]; ReplayMessage messages[8]; ReplayReport shots[12], step, deploy[5]; } ReplayMix;
 typedef unsigned (*ReplayAudio)(void *,const void *,double,float,float,PlayerFrame *,ReplayMix *);
 typedef struct {
     unsigned relation;
@@ -2037,7 +2038,8 @@ typedef struct {
             if (k<3) [overlay fieldSound:FieldDeploy+k gain:cue.gain pan:cue.pan];
             else [overlay turretShot:cue.event gain:cue.gain pan:cue.pan];
         }
-        [overlay messageAudio:&player];
+        for (unsigned n=0;n<8 && mix.messages[n].len;n++)
+            [overlay ctfAudio:mix.messages[n].bytes length:mix.messages[n].len gain:1 pan:0];
         if (newTick && mix.step.event) [overlay remoteStep:mix.step.event gain:mix.step.gain pan:mix.step.pan];
         [overlay projectiles:weapon.gain pan:weapon.pan trigger:newTick];
         if (continuous && station.sound && !player.stationActivated) [overlay play:StationActivate];

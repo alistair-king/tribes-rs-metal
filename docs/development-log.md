@@ -3284,3 +3284,15 @@ Decode MsgCTFFlagTaken and MsgCTFFlagCapped in timestamped and compact recording
 The eight local recordings yielded 219 flag_snatch, 173 flag_taken, 36 flag_capture and 14 flag_lost cues. All 50 capture ticks matched the independently decoded large team score increases. Score timelines were unchanged. A temporary AppKit probe on Beggars Run reported active AVAudioPlayer playback at ticks 3958, 5110, 9961 and 16292 with four distinct clip lengths. The repeated frame and direct seek to 3958 supplied no clip. Crossing 3958 again after rewind played the pickup once. No subjective mix review. Next decode drop and return messages to support complete flag status and those sounds.
 
 Passed 293 portable tests, 184 separate installer tests, formatting, strict Clippy, debug and release builds and git diff --check.
+
+## Recorded flag drops and returns
+
+Decode MsgCTFFlagDropped and MsgCTFFlagReturned with the recorded viewer template and installed message callbacks. Validate the sound path against the event type and read optional possession time on drops. Tests cover both protocols, the boundary warning, timed and player returns, truncated messages and mismatched sounds.
+
+Allow up to eight message clips per render step, including deployment feedback. Use the existing CTF audio players so that a drop and a subsequent pickup or return can overlap. A temporary Beggars Run viewer check started the 41,900-byte drop at tick 4629 and 76,332-byte return at 4741. Repeated frames and direct seeks did not replay them. Rewinding and crossing the drop again did. At 21544 both drop and pickup started together. No subjective volume review.
+
+The six bits immediately before inline handles were stable across the recordings. The preceding two varied across every combination, including 0x18 through 0x1b in Riverdance and 0x1c through 0x1f in compact recordings. Matching the stable bits, handle and suffix recovered 77 additional returns. The eight recordings yielded 342 drops and 223 returns, including 23 returns in Drifts and 20 in Rollercoaster. The prior 392 pickups, 50 captures and score timelines were unchanged. Next use validated flag events for HUD state, including late joins.
+
+The release viewer on recovered Riverdance started the newly resolved return at tick 6971 and both drop and return at 38833. Repeated frames were silent and recrossing 38833 after rewind started both again.
+
+Passed 293 portable tests, 184 separate installer tests, formatting, strict Clippy, debug and release builds and git diff --check.

@@ -1119,9 +1119,15 @@ struct ReplayCall {
     pitch: f32,
 }
 #[repr(C)]
+struct ReplayMessage {
+    bytes: *const u8,
+    len: usize,
+}
+#[repr(C)]
 struct ReplayMix {
     previous: usize,
     calls: [ReplayCall; 8],
+    messages: [ReplayMessage; 8],
     shots: [tribes::network::recording::Report; 12],
     step: tribes::network::recording::Report,
     deploy: [tribes::network::recording::Report; 5],
@@ -1159,10 +1165,18 @@ unsafe extern "C" fn replay_audio(
         };
     }
     mix.shots = rec.shot_mix(tick, out.eye, yaw);
-    let (deploy, message) = sim.recorded_event_audio(rec, mix.previous, tick, out.eye, yaw);
-    mix.deploy = deploy;
-    out.hud_sound = message.map_or(std::ptr::null(), |clip| clip.as_ptr());
-    out.hud_sound_len = message.map_or(0, |clip| clip.len());
+    mix.deploy = sim.recorded_deployment_audio(rec, mix.previous, tick, out.eye, yaw);
+    // A drop and the next pickup or return can share a network tick.
+    for (slot, clip) in mix
+        .messages
+        .iter_mut()
+        .zip(sim.recorded_messages(rec, mix.previous, tick))
+    {
+        *slot = ReplayMessage {
+            bytes: clip.as_ptr(),
+            len: clip.len(),
+        };
+    }
     mix.step = sim.remote_step(rec, tick, out.eye, yaw);
     let (ground, contact) =
         sim.replay_listener(out.eye, [x, y, z], yaw, elapsed, rec.equipment_frame(tick));

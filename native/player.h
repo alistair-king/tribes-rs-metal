@@ -168,6 +168,7 @@ typedef struct {
 - (void)update:(PlayerFrame)state skiing:(BOOL)ski;
 - (void)projectObjectives:(const Frame *)frame;
 - (void)projectiles:(const float *)volume pan:(const float *)direction trigger:(BOOL)trigger;
+- (void)ctfAudio:(const unsigned char *)bytes length:(size_t)length gain:(float)gain pan:(float)pan;
 - (void)messageAudio:(const PlayerFrame *)state;
 - (void)fieldSound:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)replayShot:(unsigned)slot;
@@ -286,6 +287,16 @@ typedef struct {
     sounds[slot].volume=0.55f*gain;
     sounds[slot].pan=pan;
     [self play:slot];
+}
+- (void)ctfAudio:(const unsigned char *)bytes length:(size_t)length gain:(float)gain pan:(float)pan {
+    NSData *clip=[NSData dataWithBytes:bytes length:length];
+    if (!ctfVoices) ctfVoices=[NSMutableArray array];
+    for (AVAudioPlayer *voice in [ctfVoices copy])
+        if (!voice.playing) [ctfVoices removeObject:voice];
+    AVAudioPlayer *ctfVoice=[[AVAudioPlayer alloc] initWithData:clip error:NULL];
+    ctfVoice.volume=0.55f*gain;
+    ctfVoice.pan=pan;
+    if ([ctfVoice play]) [ctfVoices addObject:ctfVoice];
 }
 - (void)messageAudio:(const PlayerFrame *)s {
     if (s->hudSound && s->hudSoundLen) {
@@ -532,16 +543,8 @@ typedef struct {
     if (s.sensorCount[1]>status.sensorCount[1]) [self play:PulseDeploy];
     if (s.pickedUpPack) [self play:PackPickup];
     if (s.throwSound) [self play:PackThrow];
-    if (s.ctfVoice && s.ctfVoiceLen) {
-        NSData *clip=[NSData dataWithBytes:s.ctfVoice length:s.ctfVoiceLen];
-        if (!ctfVoices) ctfVoices=[NSMutableArray array];
-        for (AVAudioPlayer *voice in [ctfVoices copy])
-            if (!voice.playing) [ctfVoices removeObject:voice];
-        AVAudioPlayer *ctfVoice=[[AVAudioPlayer alloc] initWithData:clip error:NULL];
-        ctfVoice.volume=0.55f*s.ctfMix[0];
-        ctfVoice.pan=s.ctfMix[1];
-        if ([ctfVoice play]) [ctfVoices addObject:ctfVoice];
-    }
+    if (s.ctfVoice && s.ctfVoiceLen)
+        [self ctfAudio:s.ctfVoice length:s.ctfVoiceLen gain:s.ctfMix[0] pan:s.ctfMix[1]];
     if (s.buttonSound && s.buttonSoundLen) {
         NSData *clip=[NSData dataWithBytes:s.buttonSound length:s.buttonSoundLen];
         buttonPlayer=[[AVAudioPlayer alloc] initWithData:clip error:NULL];
