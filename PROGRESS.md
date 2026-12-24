@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Surreal replay no longer assigns one roster ID to multiple simultaneous live tracks in the local audit. Short and all-zero prefixes had allowed stale friendly markers on unrelated players. More actors now lack a marker after uncertain gaps. Next decode complete per-packet ghost indices, extended player headers and scope removals.
+
 Replay now shows dropped CTF flags in flight and at rest until pickup or return. Beggars Run Metal frames verified the handoff. Six matching maps supplied initial positions in 225 of 234 nonempty drop windows. Next investigate short delta-only drops and late joins.
 
 Replay mounts CTF flags on the animated carriers, restores team cloth colours and uses recorded jet input for armour poses and nozzle exhaust. Verified on Surreal and Beggars Run, including seeking. Carrier tracking still depends on the initial roster and inferred ghost identities. Next decode dropped flag world positions, late-join state and coasting animations.

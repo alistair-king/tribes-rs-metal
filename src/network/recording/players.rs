@@ -657,7 +657,7 @@ pub(crate) struct Players {
     pub(crate) reports: [Option<StateSound>; 12],
     shots: Vec<Shot>,
     active: Vec<Track>,
-    contacts: std::collections::BTreeMap<u8, Contact>,
+    contacts: std::collections::BTreeMap<usize, (u8, Contact)>,
     equipment: std::collections::HashMap<u8, Contact>,
     segments: Vec<Segment>,
     // Indices by end tick, so a longer body window does not require
@@ -763,12 +763,15 @@ impl Players {
                     bits.pos = point;
                     if let Some(point) = position(&mut bits, [0.; 3]) {
                         self.contacts.insert(
-                            (id as u8) << 2 | 3,
-                            Contact {
-                                tick: 0,
-                                point,
-                                gear,
-                            },
+                            target,
+                            (
+                                (id as u8) << 2 | 3,
+                                Contact {
+                                    tick: 0,
+                                    point,
+                                    gear,
+                                },
+                            ),
                         );
                     }
                     break;
@@ -778,14 +781,25 @@ impl Players {
     }
 
     fn contact(&self, sample: &Sample, tick: usize) -> Option<Gear> {
-        let hint = sample.identity?;
-        // The lowest two bits may belong to the preceding record. Keep
-        // each observed hint independently and require spatial continuity.
+        // An all-zero prefix occurs on unrelated extended updates.
+        // It can continue an active trajectory but cannot identify a
+        // player after a gap (Surreal ticks 22915 and 22941).
+        let hint = sample.identity.filter(|&id| id != 0)?;
+        // The lowest two bits may belong to the preceding record. Match
+        // only against the latest observation of each player. A stale
+        // alias can otherwise keep following a second body indefinitely.
         self.contacts
-            .range((hint & !3)..=(hint | 3))
-            .filter_map(|(&id, c)| {
-                c.near(sample, tick)
-                    .map(|d| (d + if id == hint { 0. } else { 4. }, c.gear))
+            .values()
+            .filter_map(|&(id, ref c)| {
+                let dt = tick.saturating_sub(c.tick);
+                let d = c.near(sample, tick)?;
+                let exact = id == hint;
+                let similar =
+                    id != 0 && (id >> 2 == hint >> 2 || shifted_hint(Some(id), Some(hint)));
+                if !similar || (dt > GAP && d > (3. + 2. * dt as f32).powi(2)) {
+                    return None;
+                }
+                Some((d + if exact { 0. } else { 4. }, c.gear))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, g)| g)
@@ -990,7 +1004,7 @@ impl Players {
             };
             t.tick + gap >= tick
         });
-        for mut sample in samples {
+        for (index, mut sample) in samples.iter().copied().enumerate() {
             let created = sample.gear.class.is_some();
             let mounted = sample.gear.weapon.is_some();
             // Retire an old body on positive evidence of slot reuse. An
@@ -1008,12 +1022,27 @@ impl Players {
                             > (0.5 + 4. * tick.saturating_sub(t.tick) as f32).powi(2)
                 });
             }
-            if !created {
+            if created {
+                // A full scope record supersedes a previous life, even if
+                // packets for the old body are still arriving.
+                if let Some(id) = sample.gear.target.filter(|_| !sample.scoped_dead) {
+                    self.active
+                        .retain(|t| t.last.death.is_some() || t.last.gear.target != Some(id));
+                }
+            } else {
                 // Establish target identity before inheriting equipment. A
                 // short index can be reused or shared by unrelated actors.
                 if let Some(previous) = self.contact(&sample, tick) {
-                    sample.gear.target = previous.target;
-                    sample.gear.class = previous.class;
+                    // Active tracks already compete one-to-one below.
+                    // Only recover an ID from the cache across a gap.
+                    if !self
+                        .active
+                        .iter()
+                        .any(|t| t.last.death.is_none() && t.last.gear.target == previous.target)
+                    {
+                        sample.gear.target = previous.target;
+                        sample.gear.class = previous.class;
+                    }
                 }
                 if let Some(previous) = sample
                     .identity
@@ -1031,7 +1060,6 @@ impl Players {
             if let Some(id) = sample.identity {
                 if sample.death.is_some() || created {
                     self.equipment.remove(&id);
-                    self.contacts.remove(&id);
                 }
                 if sample.death.is_none()
                     && (sample.gear.class.is_some()
@@ -1090,19 +1118,30 @@ impl Players {
                     }
                     // Predict for association only. Never render an actor
                     // beyond the last observed position.
-                    let error = if let Some(i) = t.previous {
+                    let predicted = t.previous.map_or(t.last.point, |i| {
                         let velocity = self.segments[i].velocity();
-                        let predicted = std::array::from_fn(|j| t.last.point[j] + velocity[j] * dt);
-                        squared(predicted, sample.point)
-                    } else {
-                        d
-                    };
+                        std::array::from_fn(|j| t.last.point[j] + velocity[j] * dt)
+                    });
+                    let error = squared(predicted, sample.point);
                     // Limit the penalty for a sudden stop. Prefer recent
                     // observations when two paths are otherwise similar.
                     let mismatch = sample
                         .identity
                         .zip(t.last.identity)
                         .is_some_and(|(a, b)| a != b);
+                    // An earlier update with a different hint must not
+                    // take a track from a better match later in the packet.
+                    if mismatch
+                        && samples[index + 1..].iter().any(|other| {
+                            other.identity == t.last.identity
+                                && !different_targets(other.gear, t.last.gear)
+                                && !other.scoped_dead
+                                && squared(other.point, t.last.point) < (0.5 + 4. * dt).powi(2)
+                                && squared(other.point, predicted) <= error
+                        })
+                    {
+                        return None;
+                    }
                     let penalty = if mismatch { 4. } else { 0. };
                     Some((
                         error.min(d + 4.) * 0.8 + d * 0.2 + 0.1 * dt * dt + penalty,
@@ -1202,15 +1241,20 @@ impl Players {
             }
             if let (Some(target), Some(hint)) = (sample.gear.target, sample.identity) {
                 if sample.death.is_some() {
-                    self.contacts.retain(|_, c| c.gear.target != Some(target));
+                    if !sample.scoped_dead {
+                        self.contacts.remove(&target);
+                    }
                 } else {
                     self.contacts.insert(
-                        hint,
-                        Contact {
-                            tick,
-                            point: sample.point,
-                            gear: sample.gear,
-                        },
+                        target,
+                        (
+                            hint,
+                            Contact {
+                                tick,
+                                point: sample.point,
+                                gear: sample.gear,
+                            },
+                        ),
                     );
                 }
             }
@@ -1722,6 +1766,59 @@ pub(super) mod tests {
             p.mounts,
             [0, 4, 5, 6, 10].map(|tick| (tick, Weapon::Mortar))
         );
+    }
+
+    #[test]
+    fn changing_prefix_cannot_leave_a_second_friendly_marker() {
+        let mut p = Players {
+            teams: vec![None; 80],
+            ..Default::default()
+        };
+        p.teams[64] = Some(true);
+        let movement = |hint, x| Sample {
+            point: [x, 0., 0.],
+            identity: Some(hint),
+            gear: Gear::default(),
+            yaw: 0.,
+            jet: false,
+            trigger: false,
+            death: None,
+            scoped_dead: false,
+        };
+        let spawn = |hint, x| Sample {
+            gear: Gear {
+                target: Some(64),
+                class: Some(1),
+                ..Default::default()
+            },
+            ..movement(hint, x)
+        };
+        p.link(0, vec![spawn(159, 0.)]);
+        p.link(2, vec![movement(158, 6.)]);
+        p.link(4, vec![movement(159, 0.), movement(158, 12.)]);
+        p.link(6, vec![movement(159, 0.), movement(158, 18.)]);
+        let mut out = [Actor::default(); 12];
+        assert_eq!(p.sample(4., [0.; 7], &mut out), 2);
+        assert_eq!([out[0].relation, out[1].relation], [0, 2]);
+        // A new scope can reuse the roster ID far away. An old body
+        // arriving afterwards must not erase the new life.
+        p.link(7, vec![spawn(27, 200.)]);
+        p.link(
+            8,
+            vec![
+                Sample {
+                    scoped_dead: true,
+                    death: Some((8, 15)),
+                    ..spawn(158, 18.)
+                },
+                movement(27, 201.),
+            ],
+        );
+        assert_eq!(p.sample(7., [0.; 7], &mut out), 1);
+        assert_eq!(out[0].relation, 2);
+        assert_eq!(p.contacts[&64].0, 27);
+        p.link(9, vec![movement(0, 202.)]);
+        assert!(p.contact(&movement(0, 203.), 20).is_none());
     }
 
     #[test]
