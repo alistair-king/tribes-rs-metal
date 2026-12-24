@@ -3432,3 +3432,11 @@ The camera's orbit distance and wall clearance, and the way liquid slows a playe
 Hosting a game needs two settings that the original asks for on screen: `$pref::AcceptedEULA` and `$pref::SkipIntro`. Tests set them in their own temporary user folder.
 
 Formatting, strict Clippy and all 544 tests passed, including those that need the installer. Loading Katabatic with both sets of scripts takes about 0.2 seconds, and 40 seconds of play with one player about 0.17 seconds.
+
+### Engine rework, phase 4, stage 2
+
+`contact.rs` reports collisions, triggers, liquid and the edge of the mission to scripts. `item.rs` moves items. Both follow the rules in [original-executable.md](original-executable.md). `World::sweep` finds where a moving box first meets the geometry.
+
+Three things are simpler than the original. Items collide as upright boxes even when they are turned. A player bumping into another is pushed out along the shortest side of the box. The pause after a hard landing (`recoverDelay`) is missing, because the movement solver does not have it.
+
+Formatting, strict Clippy and all 551 tests passed, including those that need the installer.

@@ -102,6 +102,46 @@ impl Triangle {
         let crossed = || sides.iter().flat_map(|s| edges.map(|e| s.cross(e)));
         !(sides.into_iter().any(apart) || apart(self.n) || crossed().any(apart))
     }
+    /// When a box moving by `delta` first meets the face, and the face's normal
+    /// on the box's side. Touching is not meeting.
+    fn sweep(&self, center: V, half: V, delta: V) -> Option<(f32, V)> {
+        let side = (center - self.a).dot(self.n);
+        let normal = if side < 0. { self.n * -1. } else { self.n };
+        if normal.dot(delta) >= 0. {
+            return None;
+        }
+        let corners = [self.a, self.b, self.c].map(|p| p - center);
+        let sides = [V(1., 0., 0.), V(0., 1., 0.), UP];
+        let edges = [self.b - self.a, self.c - self.b, self.a - self.c];
+        let crossed = sides.iter().flat_map(|s| edges.map(|e| s.cross(e)));
+        let (mut first, mut last) = (0f32, 1f32);
+        for axis in sides.into_iter().chain([normal]).chain(crossed) {
+            let length = axis.length();
+            if length < 1e-4 {
+                continue;
+            }
+            let axis = axis * (1. / length);
+            let [p, q, r] = corners.map(|v| v.dot(axis));
+            // Ignore overlaps smaller than rounding errors.
+            let reach =
+                half.0 * axis.0.abs() + half.1 * axis.1.abs() + half.2 * axis.2.abs() - 1e-3;
+            let (low, high) = (p.min(q).min(r) - reach, p.max(q).max(r) + reach);
+            let speed = delta.dot(axis);
+            if speed.abs() < 1e-9 {
+                if low >= 0. || high <= 0. {
+                    return None;
+                }
+                continue;
+            }
+            let (enter, leave) = (low / speed, high / speed);
+            first = first.max(enter.min(leave));
+            last = last.min(enter.max(leave));
+            if first >= last {
+                return None;
+            }
+        }
+        Some((first, normal))
+    }
     fn nearest(self, p: V) -> V {
         let mut best = f32::INFINITY;
         let mut closest = self.a;
@@ -517,26 +557,83 @@ impl World {
         };
         Some((point, normal, object))
     }
-    /// Whether any face of these types reaches into a box.
-    pub(crate) fn touches(&self, center: V, half: V, mask: u32) -> bool {
-        let (low, high) = (center - half, center + half);
-        self.offsets(low, high, 0.).any(|offset| {
-            let center = center - offset;
+    /// Faces of these types near a box. One face can come up several times.
+    fn around(&self, low: V, high: V, mask: u32) -> impl Iterator<Item = (usize, V)> + '_ {
+        self.offsets(low, high, 0.).flat_map(move |offset| {
             let (low, high) = (low - offset, high - offset);
             let columns = Self::index(low.0)..=Self::index(high.0);
-            let mut cells = (Self::index(low.1)..=Self::index(high.1))
-                .flat_map(|y| columns.clone().map(move |x| x + WIDTH * y));
-            cells.any(|cell| {
-                self.cells[cell].iter().any(|entry| {
+            let cells = (Self::index(low.1)..=Self::index(high.1))
+                .flat_map(move |y| columns.clone().map(move |x| x + WIDTH * y));
+            cells.flat_map(move |cell| {
+                self.cells[cell].iter().filter_map(move |entry| {
                     let index = entry.index as usize;
-                    entry.high >= low.2
+                    let near = entry.high >= low.2
                         && entry.low <= high.2
                         && (offset == V::default() || index < self.terrain_faces)
-                        && mask & self.kind(index) != 0
-                        && self.faces[index].meets_box(center, half)
+                        && mask & self.kind(index) != 0;
+                    near.then_some((index, offset))
                 })
             })
         })
+    }
+    /// Whether any face of these types reaches into a box.
+    pub(crate) fn touches(&self, center: V, half: V, mask: u32) -> bool {
+        self.around(center - half, center + half, mask)
+            .any(|(index, offset)| self.faces[index].meets_box(center - offset, half))
+    }
+    /// The first face a moving box meets: how far along `delta`, the normal
+    /// towards the box and the object, or `None` for the terrain.
+    pub(crate) fn sweep(
+        &self,
+        center: V,
+        half: V,
+        delta: V,
+        mask: u32,
+    ) -> Option<(f32, V, Option<u32>)> {
+        let end = center + delta;
+        let low = V(
+            center.0.min(end.0),
+            center.1.min(end.1),
+            center.2.min(end.2),
+        ) - half;
+        let high = V(
+            center.0.max(end.0),
+            center.1.max(end.1),
+            center.2.max(end.2),
+        ) + half;
+        let hits = self.around(low, high, mask).filter_map(|(index, offset)| {
+            let (part, normal) = self.faces[index].sweep(center - offset, half, delta)?;
+            let object = match self.faces[index].body {
+                Body::Object { id, .. } => Some(id),
+                _ => None,
+            };
+            Some((part, normal, object))
+        });
+        // Of faces met together, take the one that is hit most squarely.
+        hits.min_by(|a, b| {
+            let square = |n: V| n.dot(delta);
+            a.0.total_cmp(&b.0)
+                .then(square(a.1).total_cmp(&square(b.1)))
+        })
+    }
+    /// Script objects within `margin` of a player at `feet`.
+    pub(crate) fn touched(&self, feet: V, margin: f32) -> Vec<u32> {
+        let (radius, offsets) = self.spheres();
+        let radius = radius + margin;
+        let mut found = Vec::new();
+        for face in self.nearby(feet, feet.2 - margin, feet.2 + offsets[2] + radius) {
+            let Body::Object { id, .. } = face.body else {
+                continue;
+            };
+            let near = |offset: f32| {
+                let center = feet + UP * offset;
+                (center - face.nearest(center)).length() < radius
+            };
+            if !found.contains(&id) && offsets.into_iter().any(near) {
+                found.push(id);
+            }
+        }
+        found
     }
 
     /// Visibility needs only an obstruction. Keep closest-hit queries independent.
@@ -664,13 +761,16 @@ impl World {
             .max_by(f32::total_cmp)
     }
     // Approximate the armour volume with overlapping spheres. Keep the tested base dimensions.
-    pub fn resolve(&self, feet: &mut V, velocity: &mut V) -> Option<(V, Surface)> {
-        let (radius, offsets) = if let Some(V(x, y, z)) = self.role_size {
+    fn spheres(&self) -> (f32, [f32; 3]) {
+        if let Some(V(x, y, z)) = self.role_size {
             let r = x.min(y) * 0.5;
             (r, [r, z * 0.5, z - r])
         } else {
             (RADIUS, [RADIUS, 1.15, 1.7])
-        };
+        }
+    }
+    pub fn resolve(&self, feet: &mut V, velocity: &mut V) -> Option<(V, Surface)> {
+        let (radius, offsets) = self.spheres();
         let mut support: Option<(V, Surface)> = None;
         for _ in 0..6 {
             let mut depth = 0.;
@@ -965,5 +1065,23 @@ mod tests {
         world.remove_object(7);
         assert_eq!(ahead(&world, 8, 0), None);
         assert!(!world.touches(V(0., 3., 2.), half, 8));
+    }
+
+    #[test]
+    fn moving_boxes_stop_at_the_first_face() {
+        let mut world = World::empty();
+        world.insert_terrain(V(-50., -50., 0.), V(50., -50., 0.), V(0., 50., 0.));
+        world.terrain_mask = 4;
+        world.insert_object(7, 8, &[[V(5., -9., -9.), V(5., 9., -9.), V(5., 0., 9.)]]);
+        let half = V(0.5, 0.5, 0.5);
+        let (part, normal, object) = world.sweep(UP * 2., half, UP * -3., 12).unwrap();
+        assert!((part - 0.5).abs() < 1e-3 && normal == UP && object.is_none());
+        let hit = world.sweep(UP, half, V(9., 0., 0.), 12).unwrap();
+        assert!((hit.0 - 0.5).abs() < 1e-3 && hit.2 == Some(7));
+        assert_eq!(hit.1, V(-1., 0., 0.));
+        assert!(world.sweep(UP, half, V(9., 0., 0.), 4).is_none());
+        // Lying on the ground does not stop a box from sliding or rising.
+        assert!(world.sweep(UP * 0.5, half, V(2., 0., 0.), 12).is_none());
+        assert!(world.sweep(UP * 0.5, half, UP, 12).is_none());
     }
 }

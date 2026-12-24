@@ -78,7 +78,7 @@ fn overlap(a: Bounds, b: Bounds) -> bool {
     (0..3).all(|i| a[0][i] <= b[1][i] && b[0][i] <= a[1][i])
 }
 /// Where a line enters a box, as a fraction of its length, and the side.
-fn enter(b: Bounds, from: Vector, delta: Vector) -> Option<(f32, Vector)> {
+pub(super) fn enter(b: Bounds, from: Vector, delta: Vector) -> Option<(f32, Vector)> {
     let (mut first, mut last, mut normal) = (0f32, 1f32, None);
     for i in 0..3 {
         if delta[i] == 0. {
@@ -168,9 +168,17 @@ impl Sim {
             self.moved(id);
         }
     }
-    pub(super) fn shape_ids(&self) -> Vec<u32> {
+    /// Whatever does something in a tick.
+    pub(super) fn active(&self) -> Vec<u32> {
         let placed = self.space.placed.iter().copied();
-        placed.filter(|id| self.is_a(*id, "ShapeBase")).collect()
+        let active = |id: &u32| self.is_a(*id, "ShapeBase") || self.is_a(*id, "Trigger");
+        placed.filter(active).collect()
+    }
+    /// Movable things of these types that collide as boxes.
+    pub(super) fn boxed(&self, mask: u32) -> Vec<u32> {
+        let mut found = self.matching(mask);
+        found.retain(|id| self.is_boxed(*id));
+        found
     }
     /// Objects that count for searches, by type.
     fn matching(&self, mask: u32) -> Vec<u32> {
@@ -179,7 +187,7 @@ impl Sim {
             .filter(|id| self.type_mask(*id) & mask != 0 && !self.is_hidden(*id))
             .collect()
     }
-    fn terrain(&self) -> Option<u32> {
+    pub(super) fn terrain(&self) -> Option<u32> {
         let mut placed = self.space.placed.iter().copied();
         placed.find(|id| self.is_a(*id, "TerrainBlock"))
     }
@@ -372,8 +380,8 @@ impl Vm<Sim> {
             normal: array(normal),
         });
         let length = |p: Vector| (0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f32>();
-        for id in self.host.matching(mask) {
-            if id == exempt || !self.host.is_boxed(id) {
+        for id in self.host.boxed(mask) {
+            if id == exempt {
                 continue;
             }
             let bounds = self.world_box(id);
@@ -402,9 +410,8 @@ impl Vm<Sim> {
             std::array::from_fn(|i| middle[i] - half[i]),
             std::array::from_fn(|i| middle[i] + half[i]),
         ];
-        let boxed = self.host.matching(mask).into_iter();
-        let boxed: Vec<_> = boxed.filter(|id| self.host.is_boxed(*id)).collect();
-        !boxed.iter().any(|id| overlap(self.world_box(*id), around))
+        let mut boxed = self.host.boxed(mask).into_iter();
+        !boxed.any(|id| overlap(self.world_box(id), around))
     }
     /// Objects whose boxes reach into this one.
     pub(super) fn inside(&mut self, around: Bounds, mask: u32) -> Vec<u32> {

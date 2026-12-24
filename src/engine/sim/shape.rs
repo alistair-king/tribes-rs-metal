@@ -4,6 +4,7 @@
 use super::{
     camera::Orbit,
     input::Move,
+    item::Item,
     methods::{add_rows, this, truth, Row},
     space::forward,
     Sim,
@@ -66,6 +67,13 @@ pub(super) struct Shape {
     pub jump_held: bool,
     pub move_disabled: bool,
     pub orbit: Option<Orbit>,
+    pub item: Item,
+    /// What was touched lately, and until when it counts as the same touch.
+    pub contacts: Vec<(u32, u32)>,
+    /// The kind of liquid around it.
+    pub liquid: Option<usize>,
+    /// Beyond the edge of the mission.
+    pub outside: bool,
 }
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
@@ -370,7 +378,9 @@ const STATE: &[Row] = &[
     }),
     ("ShapeBase", "setVelocity", |vm, a| {
         let [x, y, z] = matrix::numbers(&a[1]);
-        vm.host.shape(this(a)).body.velocity = V(x, y, z);
+        let shape = vm.host.shape(this(a));
+        shape.body.velocity = V(x, y, z);
+        shape.item.wake();
         true.into()
     }),
     ("ShapeBase", "getVelocity", |vm, a| {
@@ -381,8 +391,9 @@ const STATE: &[Row] = &[
     ("ShapeBase", "applyImpulse", |vm, a| {
         let [x, y, z] = matrix::numbers(&a[2]);
         let mass = vm.host.data_number(this(a), "mass");
-        let body = &mut vm.host.shape(this(a)).body;
-        body.velocity = body.velocity + V(x, y, z) * (1. / mass.max(0.01));
+        let shape = vm.host.shape(this(a));
+        shape.body.velocity = shape.body.velocity + V(x, y, z) * (1. / mass.max(0.01));
+        shape.item.wake();
         true.into()
     }),
     ("ShapeBase", "getEyeTransform", |vm, a| {

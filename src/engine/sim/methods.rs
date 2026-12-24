@@ -184,6 +184,9 @@ const SCENE: &[Row] = &[
         } else {
             vm.host.set_position(id, matrix::numbers(&a[1]));
         }
+        if vm.host.is_a(id, "Item") {
+            vm.host.settle_item(id);
+        }
         ().into()
     }),
     ("SceneObject", "getForwardVector", |vm, a| {

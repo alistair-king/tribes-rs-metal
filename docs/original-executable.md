@@ -59,3 +59,9 @@ These come from reading the code of each function. The tests in `src/engine/sim/
 **Moves.** Each press and each release adds 1 to `$mvTriggerCount`, so an odd count means held. A count that moved from one even number to another counts as a press. Directions are rounded to sixteenths and turns to 1/65536 of a circle.
 
 **Leaving the loading screen.** `initialControlSet` runs when the client receives something to control and had nothing before. That needs `activateGhosting`. The scripts look every 500 ms whether to show the loading screen, so a load that finishes sooner would leave it on top of the game. Our `lightScene` therefore takes one second.
+
+**Contact.** When two objects touch, both datablocks get `onCollision`. The same pair is reported again after 250 ms at the earliest, so `setCollisionTimeout` is only for thrown items, which ignore the thrower for 15 ticks. Items and corpses count as touched when their boxes overlap the player's box. An impact faster than `minImpactSpeed`, measured straight into the surface, calls `onImpact` with the change in velocity.
+
+**Triggers.** A player who reaches into the block gets `onEnterTrigger` at once. After that an occupied trigger looks only now and then: it reports who left, then calls `onTickTrigger`. It waits until the time since the last look is more than `tickPeriodMS`, so 100 ms means every fifth tick.
+
+**Items.** A tick moves an item by 1/32 of a second, although the tick itself is 32 ms. On a hit, the speed into the surface is reversed and multiplied by `elasticity`, and `friction` times that speed is taken off the slide. An item handles three hits in a tick and then stops. It comes to rest below 0.15 m/s on something fixed, and checks every 64 ticks whether that is still there.

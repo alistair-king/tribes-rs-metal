@@ -293,3 +293,200 @@ fn players_join_a_modded_game() {
     let user = folder("modded");
     assert_eq!(settle(&user, "Katabatic", &["-mod", "Classic"]), None);
 }
+
+/// The timing follows the original: a look at every period, and a new contact
+/// after a quarter of a second.
+#[test]
+fn triggers_and_contacts_call_scripts() {
+    let (mut vm, _dir) = machine("contact");
+    vm.eval_text(
+        "function log(%text) { $log = $log @ %text @ \" \"; }
+         function read() { %l = $log; $log = \"\"; return trim(%l); }
+         function Zone::onEnterTrigger(%d, %t, %o) { log(\"in\" @ %o.getName()); }
+         function Zone::onLeaveTrigger(%d, %t, %o) { log(\"out\" @ %t.getNumObjects()); }
+         function Zone::onTickTrigger(%d, %t) { log(\"tick\" @ %t.getObject(0).getName()); }
+         function Body::onCollision(%d, %o, %other) { log(\"body\"); }
+         function Thing::onCollision(%d, %o, %other) { log(\"thing\" @ %other.getName()); }
+         function Body::onLeaveMissionArea(%d, %o) { log(\"left\"); }
+         function Body::onEnterMissionArea(%d, %o) { log(\"back\"); }
+         datablock TriggerData(Zone) { tickPeriodMS = 100; };
+         datablock PlayerData(Body) { boundingBox = \"1 1 2\"; maxDamage = 1; };
+         datablock ItemData(Thing) { mass = 1; };
+         setGravity(0);
+         new MissionArea(MissionArea) { area = \"-100 -100 200 200\"; };
+         new Trigger(T) { dataBlock = Zone; polyhedron = \"0 0 0 9 0 0 0 9 0 0 0 9\"; };
+         new Player(P) { dataBlock = Body; };
+         P.setTransform(\"-5 0 0\");",
+    );
+    ticks(&mut vm, 2);
+    let mut then = |code: &str, count, expected| {
+        vm.eval_text(code);
+        ticks(&mut vm, count);
+        check(&mut vm, &[("return read();", expected)]);
+    };
+    then("", 0, "");
+    then("P.setTransform(\"5 5 5\");", 1, "inP");
+    then("", 4, "");
+    then("", 1, "tickP");
+    then("P.setTransform(\"-5 0 0\");", 5, "out0");
+    then("P.setTransform(\"5 5 5\");", 1, "inP");
+    then("P.setTransform(\"-150 0 0\");", 5, "left out0");
+    then("P.setTransform(\"0 0 20\");", 1, "back");
+    // The item stays where it is without gravity.
+    then(
+        "new Item(I) { dataBlock = Thing; static = true; position = \"0 0 21\"; };",
+        1,
+        "body thingP",
+    );
+    then("", 7, "");
+    then("", 1, "body thingP");
+    then("I.hide(true);", 20, "");
+    then("I.hide(false); I.setCollisionTimeout(P);", 15, "");
+    then("", 1, "body thingP");
+    // Nothing is left behind when an object goes.
+    then("P.setTransform(\"5 5 5\");", 1, "inP");
+    then("P.delete();", 5, "out0");
+}
+
+#[test]
+fn players_do_not_run_through_each_other() {
+    let (mut vm, _dir) = machine("bump");
+    vm.eval_text(
+        "function Body::onImpact(%d, %o, %other, %vec, %len) { $hit = %other.getName() SPC %vec SPC %len; }
+         function Body::onCollision(%d, %o, %other) { $met = $met @ %o.getName(); }
+         datablock PlayerData(Body) {
+            boundingBox = \"1 1 2\"; maxDamage = 1; minImpactSpeed = 5;
+            horizMaxSpeed = 100; horizResistSpeed = 100;
+         };
+         setGravity(0);
+         new Player(A) { dataBlock = Body; }; new Player(B) { dataBlock = Body; };
+         A.setTransform(\"0 0 0\"); B.setTransform(\"3 0 0\"); A.setVelocity(\"20 0 0\");",
+    );
+    ticks(&mut vm, 10);
+    check(
+        &mut vm,
+        &[
+            ("return A.getPosition() SPC A.getVelocity();", "2 0 0 0 0 0"),
+            (
+                "return $hit SPC $met;",
+                "B -20.000000 0.000000 0.000000 20.000000 AB",
+            ),
+            // The dead are walked over, and looted.
+            (
+                "B.applyDamage(1); $met = \"\"; return B.getType() & $TypeMasks::PlayerObjectType;",
+                "0",
+            ),
+            ("A.setVelocity(\"5 0 0\");", ""),
+        ],
+    );
+    ticks(&mut vm, 10);
+    let [x] = ask(&mut vm, "getWord(A.getPosition(), 0)");
+    assert!(x > 3., "stopped at {x}");
+    assert!(!vm.global("met").is_empty());
+}
+
+fn join(name: &str) -> (Vm<Sim>, Folder) {
+    let user = folder(name);
+    let mut vm = host(&user, "Katabatic", &[]);
+    vm.seed_random(1);
+    press(&mut vm, "mouse", "button0");
+    wait_for_match(&mut vm);
+    boot::run(&mut vm, 1000);
+    (vm, user)
+}
+
+/// Items fall, come to rest and are picked up, all by the stock scripts' rules.
+#[test]
+#[ignore = "requires the local installer"]
+fn items_land_and_are_picked_up() {
+    let (mut vm, _user) = join("items");
+    vm.eval_text(&format!(
+        "function pos() {{ return {ME}.getPosition(); }}
+         $gun = new Item() {{ dataBlock = Chaingun; }};
+         $gun.setTransform(VectorAdd(pos(), \"2 0 3\"));
+         $gun.setVelocity(\"3 0 0\"); {ME}.decInventory(Chaingun, 1);"
+    ));
+    boot::run(&mut vm, 6000);
+    let speed = ask::<1>(&mut vm, "VectorLen($gun.getVelocity())")[0];
+    let [x, y, z] = ask(&mut vm, "$gun.getPosition()");
+    let gap = ask::<3>(
+        &mut vm,
+        &format!("getWords(containerRayCast(\"{x} {y} {z}\", \"{x} {y} -100\", $TypeMasks::TerrainObjectType | $TypeMasks::InteriorObjectType | $TypeMasks::StaticShapeObjectType), 1, 3)"),
+    );
+    let low = ask::<6>(&mut vm, "$gun.getWorldBox()")[2];
+    assert_eq!(speed, 0.);
+    assert!((low - gap[2]).abs() < 0.6, "{x} {y} {low} above {gap:?}");
+    // It slid before it stopped.
+    let [from] = ask(&mut vm, "getWord(pos(), 0)");
+    assert!((2.2..12.).contains(&(x - from)), "{from} to {x}");
+    vm.eval_text(&format!("{ME}.setTransform($gun.getPosition());"));
+    ticks(&mut vm, 3);
+    check(
+        &mut vm,
+        &[(
+            "return isObject($gun) SPC LocalClientConnection.player.getInventory(Chaingun);",
+            "0 1",
+        )],
+    );
+}
+
+/// `Armor::onImpact` sets the damage. The engine only reports the speed.
+#[test]
+#[ignore = "requires the local installer"]
+fn falls_hurt_and_kill() {
+    let (mut vm, _user) = join("falls");
+    vm.eval_text(&format!("$me = {ME};"));
+    let mut fall = |speed: f32| {
+        vm.eval_text(&format!(
+            "$me.setDamageLevel(0); $me.setVelocity(\"0 0 -{speed}\");"
+        ));
+        ticks(&mut vm, 5);
+        ask::<1>(&mut vm, "$me.getDamageLevel()")[0]
+    };
+    assert_eq!(fall(20.), 0.);
+    let hurt = fall(60.);
+    assert!((0.05..0.5).contains(&hurt), "{hurt}");
+    fall(60.);
+    vm.eval_text("$me.applyDamage(0.6);");
+    check(
+        &mut vm,
+        &[
+            ("return $me.getState();", "Dead"),
+            (
+                "return ($me.getType() & $TypeMasks::CorpseObjectType) != 0;",
+                "1",
+            ),
+        ],
+    );
+}
+
+/// Touching the enemy's flag takes it and touching your own does not.
+#[test]
+#[ignore = "requires the local installer"]
+fn flags_can_be_taken() {
+    let (mut vm, _user) = join("flags");
+    vm.eval_text(&format!(
+        "function touch(%flag) {{ {ME}.setTransform(%flag.getPosition()); }} touch($TeamFlag[1]);"
+    ));
+    ticks(&mut vm, 3);
+    check(
+        &mut vm,
+        &[("return $TeamFlag[1].isHome SPC $TeamFlag[1].carrier;", "1 ")],
+    );
+    vm.eval_text("touch($TeamFlag[2]);");
+    ticks(&mut vm, 3);
+    check(
+        &mut vm,
+        &[
+            (
+                "return $TeamFlag[2].carrier == LocalClientConnection.player;",
+                "1",
+            ),
+            (
+                "return LocalClientConnection.player.holdingFlag == $TeamFlag[2];",
+                "1",
+            ),
+            ("return $TeamFlag[2].isHidden();", "1"),
+        ],
+    );
+}

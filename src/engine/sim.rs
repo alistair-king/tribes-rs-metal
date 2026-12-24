@@ -9,8 +9,10 @@ mod camera;
 mod canvas;
 mod classes;
 mod connection;
+mod contact;
 mod data;
 mod input;
+mod item;
 mod methods;
 mod platform;
 mod player;
@@ -31,6 +33,9 @@ use std::{
 };
 
 pub const ROOT: u32 = u32::MAX;
+/// Bits of `$TypeMasks`.
+const PLAYER: u32 = 0x4000;
+const CORPSE: u32 = 0x10_0000;
 const FIRST_ID: u32 = 3;
 /// Groups and sets that exist before any script runs.
 const BUILT_IN: [(&str, &str); 18] = [
@@ -117,6 +122,7 @@ pub struct Sim {
     targets: targets::Targets,
     screen: canvas::Screen,
     shapes: HashMap<u32, shape::Shape>,
+    triggers: HashMap<u32, contact::Trigger>,
     space: space::Space,
     search: search::Search,
     input: input::Input,
@@ -142,6 +148,7 @@ impl Default for Sim {
             targets: Default::default(),
             screen: Default::default(),
             shapes: HashMap::new(),
+            triggers: HashMap::new(),
             space: Default::default(),
             search: Default::default(),
             input: Default::default(),
@@ -165,7 +172,13 @@ impl Sim {
     pub fn type_mask(&self, id: u32) -> u32 {
         let data = self.reference(id, "dataBlock");
         let extra = data.map_or(0, |id| to_int(&self.text(id, "dynamicType")));
-        self.class(id).mask | extra
+        let mask = self.class(id).mask | extra;
+        // A dead player is a corpse.
+        let dead = |s: &shape::Shape| s.health != shape::Health::Enabled;
+        if mask & PLAYER != 0 && self.shapes.get(&id).is_some_and(dead) {
+            return mask & !PLAYER | CORPSE;
+        }
+        mask
     }
     pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
         let mut ids: Vec<_> = self.objects.keys().copied().collect();
@@ -481,6 +494,8 @@ impl Vm<Sim> {
         canvas::register(self);
         search::register(self);
         shape::register(self);
+        contact::register(self);
+        item::register(self);
         player::register(self);
         camera::register(self);
         input::register(self);
@@ -595,6 +610,7 @@ impl Vm<Sim> {
         if self.host.get(id).is_none() {
             return;
         }
+        self.leave_triggers(id);
         if self.host.is_a(id, "SimGroup") {
             // Newest first, as in the original.
             let mut members = self.host.objects[&id].members.clone();
@@ -637,9 +653,13 @@ impl Vm<Sim> {
         let player = self.host.find(connection::CLIENT);
         let steered = player.and_then(|id| self.host.control(id));
         let input = steered.map(|_| self.next_move());
-        for id in self.host.shape_ids() {
+        for id in self.host.active() {
             // Something earlier in this tick may have deleted it.
             if self.host.get(id).is_none() {
+                continue;
+            }
+            if self.host.is_a(id, "Trigger") {
+                self.tick_trigger(id);
                 continue;
             }
             let input = input.filter(|_| steered == Some(id));
@@ -649,6 +669,8 @@ impl Vm<Sim> {
             }
             if self.host.is_a(id, "Player") {
                 self.tick_player(id, input.unwrap_or_default());
+            } else if self.host.is_a(id, "Item") {
+                self.tick_item(id);
             } else if let Some(input) = input.filter(|_| self.host.is_a(id, "Camera")) {
                 self.tick_camera(id, input);
             }

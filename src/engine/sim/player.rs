@@ -3,18 +3,26 @@ use super::{
     input::Move,
     methods::{add_rows, this, truth, Row},
     shape::Health,
+    space::Bounds,
     Sim,
 };
 use crate::{
     collision::V,
-    engine::{matrix, vm::Vm},
-    movement::body::{Medium, Push},
-    settings::{Armour, Underwater},
+    engine::{
+        matrix::{self, Vector},
+        vm::Vm,
+    },
+    movement::body::{Body, Push},
+    settings::{ground::Surface, Armour, Underwater},
 };
 use std::f32::consts::TAU;
 
 /// Movement steps in one tick.
 const STEPS: usize = 4;
+/// How close counts as touching.
+const TOUCH: f32 = 0.02;
+/// Farther than anything moves in a tick.
+const NEAR: f32 = 20.;
 const JUMP: usize = 2;
 const JET: usize = 3;
 
@@ -67,31 +75,15 @@ impl Sim {
             damage_scale: 0.,
         }
     }
-    /// The liquid around something of this height.
-    fn medium(&self, V(x, y, z): V, height: f32) -> Medium {
-        for &id in &self.space.placed {
-            if !self.is_a(id, "WaterBlock") {
-                continue;
-            }
-            let [left, front, bottom] = self.position(id);
-            let [width, length, depth] = self.floats(id, "scale");
-            let top = bottom + depth;
-            let within =
-                (left..=left + width).contains(&x) && (front..=front + length).contains(&y);
-            if within && (bottom..top).contains(&z) {
-                return Medium {
-                    coverage: ((top - z) / height.max(0.01)).min(1.),
-                    density: self.number(id, "density"),
-                    viscosity: self.number(id, "viscosity"),
-                };
-            }
-        }
-        Medium::default()
-    }
 }
 
 impl Vm<Sim> {
     pub(super) fn tick_player(&mut self, id: u32, input: Move) {
+        self.pass_through(id);
+        // A callback may have deleted the player.
+        if self.host.get(id).is_none() {
+            return;
+        }
         let Some(data) = self.host.reference(id, "dataBlock") else {
             return;
         };
@@ -133,13 +125,34 @@ impl Vm<Sim> {
         let yaw = shape.yaw;
         let mut body = std::mem::take(&mut shape.body);
         let mut energy = shape.energy;
+        let obstacles = self.obstacles(id, height);
+        let (mut touched, mut impacts) = (Vec::new(), Vec::new());
         self.with_world(|vm, world| {
             world.role_size = Some(V(width, length, height));
             for _ in 0..STEPS {
-                let medium = vm.host.medium(body.pos, height);
+                let V(x, y, z) = body.pos;
+                let liquid = vm.host.liquid([x, y, z], height);
+                let medium = liquid.map(|l| l.medium).unwrap_or_default();
                 // The shape's own tick recharges, even during jetting.
                 body.accelerate(armour, gravity, medium, push, 0., &mut energy);
-                body.travel(&armour, world, |_, _, _| {});
+                body.travel(&armour, world, |now, _, before| {
+                    let near = world.touched(now.pos, TOUCH);
+                    let stopped = now.velocity - before;
+                    if stopped.length() > armour.impact {
+                        impacts.push((near.first().copied(), stopped));
+                    }
+                    touched.extend(near);
+                });
+                for (other, bounds) in &obstacles {
+                    let before = body.velocity;
+                    if push_out(&mut body, [width, length, height], *bounds) {
+                        let stopped = body.velocity - before;
+                        if stopped.length() > armour.impact {
+                            impacts.push((Some(*other), stopped));
+                        }
+                        touched.push(*other);
+                    }
+                }
             }
         });
         let V(x, y, z) = body.pos;
@@ -152,7 +165,84 @@ impl Vm<Sim> {
                 rotation: matrix::rotation([0., 0., 1.], yaw),
             },
         );
+        self.report_contacts(id, touched, impacts);
+        for check in [Self::check_liquid, Self::check_area] {
+            if self.host.get(id).is_some() {
+                check(self, id);
+            }
+        }
     }
+    /// Boxes a player can bump into, close enough to matter in this tick.
+    fn obstacles(&mut self, id: u32, height: f32) -> Vec<(u32, Bounds)> {
+        let kinds = self.types(&["Player", "Vehicle"]);
+        let at = self.host.position(id);
+        let mut found = Vec::new();
+        for other in self.host.boxed(kinds) {
+            if other != id {
+                let bounds = self.world_box(other);
+                let near =
+                    |i: usize| at[i] + NEAR > bounds[0][i] && at[i] - NEAR < bounds[1][i] + height;
+                if (0..3).all(near) {
+                    found.push((other, bounds));
+                }
+            }
+        }
+        found
+    }
+    fn report_contacts(&mut self, id: u32, mut touched: Vec<u32>, impacts: Vec<(Option<u32>, V)>) {
+        for (other, stopped) in impacts {
+            let other = other.or(self.host.terrain()).unwrap_or(0);
+            let V(x, y, z) = stopped;
+            let vector = format!("{x:.6} {y:.6} {z:.6}");
+            let speed = format!("{:.6}", stopped.length());
+            if self.host.get(id).is_some() {
+                let args = [other.to_string().into(), vector.into(), speed.into()];
+                self.notify_data(id, "onImpact", &args);
+            }
+        }
+        touched.sort_unstable();
+        touched.dedup();
+        for other in touched {
+            let both = self.host.get(id).is_some() && self.host.get(other).is_some();
+            if both && self.host.is_a(other, "ShapeBase") {
+                self.contact(id, other);
+            }
+        }
+    }
+    fn check_liquid(&mut self, id: u32) {
+        let [_, _, height] = self.object_box(id)[1];
+        let liquid = self.host.liquid(self.host.position(id), height);
+        self.wet(id, liquid);
+    }
+}
+
+/// Move a body out of a box by the shortest way and stop it there.
+fn push_out(body: &mut Body, [width, length, height]: Vector, bounds: Bounds) -> bool {
+    let V(x, y, z) = body.pos;
+    let low = [x - width * 0.5, y - length * 0.5, z];
+    let high = [x + width * 0.5, y + length * 0.5, z + height];
+    let ways = (0..3).flat_map(|i| {
+        let mut up = [0.; 3];
+        up[i] = 1.;
+        let [x, y, z] = up;
+        let up = V(x, y, z);
+        [
+            (bounds[1][i] - low[i], up),
+            (high[i] - bounds[0][i], up * -1.),
+        ]
+    });
+    let (depth, normal) = ways.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    let into = -body.velocity.dot(normal);
+    // Two players at the same spot, for example at a spawn point, can leave.
+    if depth <= 0. || into <= 0. {
+        return false;
+    }
+    body.pos = body.pos + normal * depth;
+    body.velocity = body.velocity + normal * into;
+    if normal.2 > 0. {
+        body.support = Some((normal, Surface::Soft));
+    }
+    true
 }
 
 const CALLS: &[Row] = &[
