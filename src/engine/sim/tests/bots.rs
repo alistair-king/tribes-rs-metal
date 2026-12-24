@@ -7,7 +7,7 @@ use super::{
 };
 
 /// Bots that only do what a test asks for.
-const PUPPETS: &str = "
+pub(super) const PUPPETS: &str = "
     function puppet(%name, %team, %place) {
        %b = aiConnect(%name, %team, 0.8, true);
        cancel(%b.objectiveThread); %b.clearTasks(); %b.stop(); %b.clearStep();

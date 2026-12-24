@@ -1,13 +1,16 @@
 //! Power, stations, sensors and force fields of stock missions.
 use super::{
     folder,
-    play::{host, press, ticks, wait_for_match, ME},
+    play::{host_mode, press, ticks, wait_for_match, ME},
     *,
 };
 
 pub(super) fn join(name: &str, mission: &str) -> (Vm<Sim>, Folder) {
+    join_mode(name, mission, "CTF")
+}
+pub(super) fn join_mode(name: &str, mission: &str, mode: &str) -> (Vm<Sim>, Folder) {
     let user = folder(name);
-    let mut vm = host(&user, mission, &[]);
+    let mut vm = host_mode(&user, mission, mode, &[]);
     vm.seed_random(1);
     press(&mut vm, "mouse", "button0");
     wait_for_match(&mut vm);

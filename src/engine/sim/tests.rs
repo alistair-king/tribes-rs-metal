@@ -7,6 +7,7 @@ use std::{
 
 mod bases;
 mod bots;
+mod modes;
 mod mods;
 mod play;
 mod scene;
@@ -39,7 +40,8 @@ fn machine(name: &str) -> (Vm<Sim>, Folder) {
 /// Run each piece of code in turn and compare what it returns.
 fn check(vm: &mut Vm<Sim>, table: &[(&str, &str)]) {
     for (code, expected) in table {
-        let result = vm.eval_text(&format!("function test() {{ {code} }} return test();"));
+        let code = format!("function test() {{ {code} return \"\"; }} return test();");
+        let result = vm.eval_text(&code);
         assert_eq!(&*result, *expected, "{code}\n{:?}", vm.console.back());
     }
 }

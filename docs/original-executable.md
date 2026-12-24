@@ -128,6 +128,8 @@ The first end of a bridge is never the lower one. Flag 1 means jets, 4 corrects 
 
 A bot asks its weapon whether it is ready, which means that pulling the trigger leads to a state with `stateFire`. `stateIgnoreLoadedForReady` marks states that count as loaded for this, as in the repair gun. `getAIRepairPoint` returns the node `AIRepairNode` of a shape, or `0 0 0`.
 
+**No `return`.** A function without `return`, or with an empty one, gives back whatever text the interpreter computed last. The end of a function at `0x42f629` simply hands over its text buffer. Numbers do not touch the buffer, comparing texts empties it, and a method call on a missing object leaves it alone. `BountyGame::pickTeamSpawn` forgets its `return` and only works because of this.
+
 **Finding objects.** Any text that starts with a digit is an ID, whatever follows. Scripts use the result of `containerRayCast` as an object this way.
 
 **Explosions.** `calcExplosionCoverage` gives 1 if the centre of the target's box can be seen from the point or from 1 m above it, and otherwise 0.

@@ -166,4 +166,13 @@ const CALLS: &[Row] = &[
     ("GuiControl", "isActive", |vm, a| {
         (!vm.host.screen.inactive.contains(&this(a))).into()
     }),
+    // Not built yet, and nothing like the set functions of the same name.
+    ("GuiPopUpMenuCtrl", "add", |_, _| ().into()),
+    ("GuiPopUpMenuCtrl", "clear", |_, _| ().into()),
+    ("GuiTextListCtrl", "clear", |_, _| ().into()),
+    ("GuiTreeViewCtrl", "clear", |_, _| ().into()),
+    ("ShellFancyTextList", "clear", |_, _| ().into()),
+    ("ShellLaunchMenu", "add", |_, _| ().into()),
+    ("ShellLaunchMenu", "clear", |_, _| ().into()),
+    ("ShellTabGroupCtrl", "clear", |_, _| ().into()),
 ];

@@ -197,7 +197,7 @@ Move one group at a time, deleting its old hosts in the same change:
 3. Turrets and deployables (done, except that the old hosts remain)
 4. Vehicles (done, except that the old hosts remain)
 5. Bots and navigation (done, except that the old hosts remain)
-6. Hunters and TR2, then DM, Siege, CnH, DnD, Bounty, Rabbit and Team Hunters
+6. Hunters and TR2, then DM, Siege, CnH, DnD, Bounty, Rabbit and Team Hunters (done, except that the old hosts remain)
 
 → Check for each group: its installer tests pass on the new engine, its old hosts are gone, and no stock item names are left in its Rust code.
 

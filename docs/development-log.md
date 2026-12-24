@@ -3556,3 +3556,17 @@ Mistakes outside the bots that came to light:
 Known gaps: the walking itself is our own, only its rules of thumb come from the original. Bots do not avoid enemy turrets, because `installThreat` is missing, and `setPath` does nothing. No test covers bots that fly or drive. In Riverdance the navigation file leads up a shaft where our collision has a floor. Places for hiding are picked roughly.
 
 Formatting, strict Clippy and all 610 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 6
+
+All game modes now run on the stock scripts: Hunters, Team Hunters, Deathmatch, Siege, Capture and Hold, Defend and Destroy, Bounty, Rabbit and Team Rabbit 2. None needed code of its own. `tests/modes.rs` scores once in each by its own rule, for example by carrying a dead rival's flag to the Nexus, or by throwing the TR2 flag into the goal. Siege also plays its halftime and second half, up to the change of map.
+
+Three mistakes in the engine came to light:
+
+- Everyone in Bounty fell from the origin, because its spawn function has no `return`. The original gives back the last text in that case, and now we do too.
+- The admin menu's `add` was not built, so the call reached the `add` of object sets and pulled the list of clients into the menu. Siege deletes that menu at halftime, and the clients went with it. The menu functions with such names do nothing until phase 6.
+- `getTerrainHeight` was missing.
+
+`MissionGroup.findNexus()` and `TR2Game::onAIRespawn` are called by the stock scripts but exist nowhere, not even in the original. Bots do not play TR2 there either. Task markers such as the one on a bounty target need the HUD from phase 6.
+
+Formatting, strict Clippy and all 619 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.

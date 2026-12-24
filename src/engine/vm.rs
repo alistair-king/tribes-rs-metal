@@ -151,6 +151,9 @@ pub struct Vm<H: Objects> {
     frames: Vec<Frame>,
     tags: Tags,
     random: u32,
+    /// The last text a script computed. A function without `return` gives it
+    /// back, and stock scripts depend on that.
+    last: Rc<str>,
     calls: u32,
     steps: u64,
     halted: bool,
@@ -174,6 +177,7 @@ impl<H: Objects> Vm<H> {
             frames: Vec::new(),
             tags: Tags::default(),
             random: 1,
+            last: "".into(),
             calls: 0,
             steps: MAX_STEPS,
             halted: false,
@@ -348,7 +352,7 @@ impl<H: Objects> Vm<H> {
             let text =
                 format!("Unable to find object: '{object}' attempting to call function '{name}'");
             self.print(Level::Warning, text);
-            return Value::default();
+            return Value::Text(self.last.clone());
         };
         let namespace = parser::lower(&self.host.namespace(id));
         let found = self.lookup(&namespace, name, usize::MAX);
@@ -404,6 +408,9 @@ impl<H: Objects> Vm<H> {
             self.print(Level::Error, text);
             return Value::default();
         }
+        if function.body.is_empty() {
+            return Value::default();
+        }
         let values = args.iter().cloned().map(Variable::Text);
         self.frames.push(Frame {
             locals: function.params.iter().cloned().zip(values).collect(),
@@ -414,10 +421,10 @@ impl<H: Objects> Vm<H> {
         let flow = self.run(&function.body);
         self.calls -= 1;
         self.frames.pop();
-        match flow {
-            Flow::Return(value) => Value::Text(value),
-            _ => Value::default(),
-        }
+        Value::Text(match flow {
+            Flow::Return(value) => value,
+            _ => self.last.clone(),
+        })
     }
 
     /// Run a script file. False if it is missing or has a syntax error.
@@ -464,7 +471,7 @@ impl<H: Objects> Vm<H> {
         self.no_calls = outer;
         match flow {
             Flow::Return(value) => value,
-            _ => "".into(),
+            _ => self.last.clone(),
         }
     }
 

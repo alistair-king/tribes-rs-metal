@@ -133,6 +133,12 @@ const CONTAINER: &[Row] = &[
         found_text(vm)
     }),
     ("", "containerFindNext", |vm, _| found_text(vm)),
+    ("", "getTerrainHeight", |vm, a| {
+        let [x, y] = matrix::numbers(&a[0]);
+        let mask = vm.types(&["Terrain"]);
+        let hit = vm.cast([x, y, 5000.], [x, y, -5000.], mask, &[]);
+        hit.map_or(0., |hit| hit.point[2]).into()
+    }),
     ("", "setGravity", |vm, a| {
         vm.host.space.gravity = to_float(&a[0]) as f32;
         ().into()

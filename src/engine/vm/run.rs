@@ -164,7 +164,8 @@ impl<H: Objects> Vm<H> {
             Some(index) => {
                 let mut full = String::from(&**name);
                 full.push_str(&self.text(index).to_ascii_lowercase());
-                full.into()
+                self.last = full.into();
+                self.last.clone()
             }
         }
     }
@@ -187,10 +188,10 @@ impl<H: Objects> Vm<H> {
             Expr::Variable(..) if want == Want::Nothing => return Value::default(),
             Expr::Variable(name, index) => {
                 let name = self.name_with(name, index);
-                return match self.variable(&name) {
+                match self.variable(&name) {
                     Some(v) => v.read(want),
-                    None => Value::default().to(want),
-                };
+                    None => Value::default(),
+                }
             }
             Expr::Field(object, name, index) => {
                 let index = self.index_text(index);
@@ -235,13 +236,14 @@ impl<H: Objects> Vm<H> {
             },
             Expr::SameText(same, a, b) => {
                 let a = self.text(a);
-                let equal = a.eq_ignore_ascii_case(&self.text(b));
+                let equal = a.eq_ignore_ascii_case(&self.next_text(b));
+                self.last = "".into();
                 Value::Int(u32::from(equal == *same))
             }
             Expr::Join(between, a, b) => {
                 let mut text = String::from(&*self.text(a));
                 text.extend(between);
-                text.push_str(&self.text(b));
+                text.push_str(&self.next_text(b));
                 Value::Text(text.into())
             }
             Expr::Negate(a) => Value::Float(-self.float(a)),
@@ -262,10 +264,27 @@ impl<H: Objects> Vm<H> {
             }
             Expr::New(object) => Value::Int(self.create(object, None).unwrap_or(0)),
         };
-        value.to(want)
+        // Text that a call returns counts even if a number is wanted.
+        if let Value::Text(text) = &value {
+            self.last = text.clone();
+        }
+        let value = value.to(want);
+        if let Value::Text(text) = &value {
+            self.last = text.clone();
+        }
+        value
     }
+    /// Text that the original puts behind other text, so it starts out empty.
+    fn next_text(&mut self, expr: &Expr) -> Rc<str> {
+        self.last = "".into();
+        self.text(expr)
+    }
+    /// Arguments have their own place and leave the last text alone.
     fn arguments(&mut self, args: &[Expr]) -> Vec<Rc<str>> {
-        args.iter().map(|arg| self.text(arg)).collect()
+        let last = self.last.clone();
+        let args = args.iter().map(|arg| self.next_text(arg)).collect();
+        self.last = last;
+        args
     }
     fn assign(&mut self, target: &Expr, value: &Expr, want: Want) -> Value {
         match target {
@@ -327,8 +346,10 @@ impl<H: Objects> Vm<H> {
     /// The object is registered after its own fields are set, and before its
     /// children exist.
     fn create(&mut self, object: &Object, group: Option<u32>) -> Option<u32> {
-        let class = self.text(&object.class);
-        let name = self.text(&object.name);
+        let last = self.last.clone();
+        let class = self.next_text(&object.class);
+        let name = self.next_text(&object.name);
+        self.last = last;
         let args = self.arguments(&object.args);
         if self.no_calls {
             return None;
@@ -393,7 +414,9 @@ impl<H: Objects> Vm<H> {
                     for label in labels {
                         let found = if *text {
                             let value = self.text(value);
-                            value.eq_ignore_ascii_case(&self.text(label))
+                            let found = value.eq_ignore_ascii_case(&self.next_text(label));
+                            self.last = "".into();
+                            found
                         } else {
                             let label = self.float(label);
                             self.float(value) == label
@@ -436,7 +459,7 @@ impl<H: Objects> Vm<H> {
             Statement::Return(value) => {
                 return Flow::Return(match value {
                     Some(value) => self.text(value),
-                    None => "".into(),
+                    None => self.last.clone(),
                 })
             }
             Statement::Function(function) => {

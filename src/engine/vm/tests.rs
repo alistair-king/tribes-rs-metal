@@ -571,3 +571,30 @@ fn argument_counts_match_the_original() {
         assert_eq!(original.get(&**name), Some(&(min, max)), "{name}");
     }
 }
+
+/// Bounty places players with a function that lacks its `return`.
+#[test]
+fn functions_without_return_give_back_the_last_text() {
+    let (mut vm, _folder) = machine("last");
+    vm.eval_text(
+        "function inner() { return \"spot\"; }
+         function outer() { inner(); }
+         function early() { %a = \"kept\"; if (1) return; }
+         function counted() { %a = \"kept\"; %b = 5; %b++; }
+         function argument(%a) { %b = 5; }
+         function compared() { %a = \"kept\"; %b = \"x\" $= \"y\"; }
+         function nothing() {}
+         function lost() { %a = \"kept\"; return NoSuchObject.call(); }",
+    );
+    check(
+        &mut vm,
+        &[
+            ("return outer();", "spot"),
+            ("return early();", "kept"),
+            ("return counted();", "kept"),
+            ("return compared();", ""),
+            ("return nothing();", ""),
+            ("return lost();", "kept"),
+        ],
+    );
+}
