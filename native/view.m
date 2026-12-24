@@ -72,7 +72,7 @@ typedef struct {
 typedef struct {
     float pose[3][8], effects[40][8], cooldown, flash;
     unsigned sound, switchSound, switchEvent, nextShot, slot;
-    float tracers[33][8], mortar[2], gain[18], pan[18];
+    float tracers[33][8], mortar[2], repair[3], gain[18], pan[18];
 } ReplayWeapon;
 typedef struct {
     float pose[5][4];
@@ -90,7 +90,8 @@ typedef struct {
     unsigned slot, armour, pack;
     float height;
     unsigned flags;
-    float jetSeconds, velocity[3];
+    unsigned repairID;
+    float pitch, jetSeconds, velocity[3];
     struct { float bones[36][8]; unsigned count; } death;
     float launcher[3][8];
 } ReplayActor;
@@ -2063,7 +2064,12 @@ typedef struct {
     shotSound=weapon.sound;
     player.flashStrength=weapon.flash;
     player.cooldown=weapon.cooldown;
+    [overlay repairAudio:continuous && !replayPaused && weapon.slot==4 && player.weapon!=4
+               usingTool:!replayPaused && weapon.repair[2]>0 && !station.unarmed];
     player.weapon=weapon.slot;
+    memcpy(player.repairMotion,weapon.repair,sizeof(player.repairMotion));
+    player.repairDistance=weapon.repair[2];
+    player.repairTarget=player.repairDistance>0;
     memcpy(player.mortarPhases,weapon.mortar,sizeof(weapon.mortar));
     memcpy(player.tracers,weapon.tracers,sizeof(weapon.tracers));
     memcpy(player.launcherPoses[0],weapon.pose,sizeof(weapon.pose));

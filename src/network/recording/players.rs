@@ -64,10 +64,41 @@ impl WeaponTable {
     }
 }
 
+/// Slot zero can also contain the repair pack's tool, which has its
+/// own script graph and no ammunition or projectile weapon index.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mount {
+    Gun(Weapon),
+    Repair,
+}
+impl Default for Mount {
+    fn default() -> Self {
+        Self::Gun(Weapon::default())
+    }
+}
+impl Mount {
+    pub(crate) fn model_slot(self) -> usize {
+        match self {
+            Self::Gun(w) => w.model_slot(),
+            Self::Repair => 4,
+        }
+    }
+    fn muzzle_flash(self, time: f32) -> f32 {
+        match self {
+            Self::Gun(w) => w.muzzle_flash(time),
+            Self::Repair => 0.,
+        }
+    }
+}
 // Unknown images leave the last known equipment unchanged.
-fn image(table: WeaponTable, id: u32) -> Option<Weapon> {
+fn image(table: WeaponTable, id: u32) -> Option<Mount> {
     let late = table.ids();
-    Some(match id {
+    // Slot-zero repair gun, two datablocks after RepairPackImage in
+    // the timestamped, compact early and compact late captures.
+    if matches!(id, 701 | 705 | 708) {
+        return Some(Mount::Repair);
+    }
+    Some(Mount::Gun(match id {
         250 => Weapon::Blaster,
         281 => Weapon::Plasma,
         321 => Weapon::Chain,
@@ -78,7 +109,7 @@ fn image(table: WeaponTable, id: u32) -> Option<Weapon> {
         v if v == late[1] => Weapon::Missile,
         v if v == late[2] => Weapon::Lance,
         _ => return None,
-    })
+    }))
 }
 
 // PlayerData order in player.cs includes footprint decals between some
@@ -125,7 +156,7 @@ struct Gear {
     target: Option<usize>,
     class: Option<usize>,
     pack: Option<Pack>,
-    weapon: Option<Weapon>,
+    weapon: Option<Mount>,
 }
 
 // Common initial ghost with either a weapon, a pack, or both. Validate
@@ -272,7 +303,7 @@ fn combined_mount(
     bytes: &[u8],
     pos: usize,
     control: Option<u16>,
-) -> Option<(Weapon, u32)> {
+) -> Option<(Mount, u32)> {
     let mut b = Reader { bytes, pos };
     if b.get(10)? != 0x388 {
         return None;
@@ -294,7 +325,7 @@ fn combined_mount(
     Some((weapon, pack))
 }
 
-fn mounted(table: WeaponTable, bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Weapon> {
+fn mounted(table: WeaponTable, bytes: &[u8], pos: usize, control: Option<u16>) -> Option<Mount> {
     let mut b = Reader { bytes, pos };
     // No deletion or GameBase change, ShapeBase present, only image
     // group present, slot 0 changed and nonempty. 5ef5ba reads 11 bits.
@@ -378,6 +409,8 @@ pub struct Actor {
     pub pack: u32,
     pub height: f32,
     pub(crate) flags: u32,
+    pub(crate) repair_id: u32,
+    pub(crate) pitch: f32,
     pub(crate) jet_seconds: f32,
     pub(crate) velocity: [f32; 3],
     pub death: crate::TargetPose,
@@ -388,6 +421,7 @@ pub struct Actor {
 struct Sample {
     point: [f32; 3],
     yaw: f32,
+    pitch: f32,
     trigger: bool,
     jet: bool,
     gear: Gear,
@@ -396,6 +430,22 @@ struct Sample {
     scoped_dead: bool,
 }
 
+impl Sample {
+    fn repair_id(self) -> u32 {
+        self.gear
+            .target
+            .map(|v| v as u32 + 1)
+            .or_else(|| self.identity.map(|v| 513 + u32::from(v)))
+            .unwrap_or(0)
+    }
+}
+pub(crate) struct RepairRay {
+    pub id: u32,
+    pub eye: crate::collision::V,
+    pub aim: crate::collision::V,
+    pub fire: bool,
+    pub enemy: bool,
+}
 pub(super) fn position(b: &mut Reader<'_>, reference: [f32; 3]) -> Option<[f32; 3]> {
     let width = [16, 18, 20, 32][b.get(2)? as usize];
     let mut point = reference;
@@ -421,7 +471,7 @@ fn read_update(mut b: Reader, reference: [f32; 3], initial: bool) -> Option<Samp
     if b.get(1)? != 0 {
         b.pos += 13 + 11 + 10;
     } // speed, vector azimuth and elevation
-    b.get(6)?; // head pitch
+    let pitch = (0.5 - b.get(6)? as f32 / 63.) * PI; // wire pitch is positive down
     if b.get(6)? != 31 {
         return None;
     } // centred head only
@@ -439,6 +489,7 @@ fn read_update(mut b: Reader, reference: [f32; 3], initial: bool) -> Option<Samp
     Some(Sample {
         point,
         yaw,
+        pitch,
         trigger: input.triggers[0],
         jet: input.triggers[3],
         gear: Gear::default(),
@@ -651,7 +702,7 @@ pub(crate) struct Players {
     departing: Option<DepartingPlayer>,
     pub(crate) gear_changes: Vec<(usize, Option<usize>, Option<Pack>)>,
     pub(crate) exclusive: [Option<usize>; 12],
-    pub(super) mounts: Vec<(usize, Weapon)>,
+    pub(super) mounts: Vec<(usize, Mount)>,
     pub(crate) launchers: [crate::shape::launcher::Pose; 12],
     pub(crate) rigs: Option<std::sync::Arc<[crate::shape::armour::AimRig; 3]>>,
     pub(crate) reports: [Option<StateSound>; 12],
@@ -794,6 +845,8 @@ impl Ghosts {
                     continue;
                 }
                 s.gear.target = c.gear.target;
+                c.gear.weapon = s.gear.weapon.or(c.gear.weapon);
+                c.gear.pack = s.gear.pack.or(c.gear.pack);
                 c.tick = tick;
                 c.point = s.point;
                 if s.death.is_some() {
@@ -1009,6 +1062,14 @@ impl Players {
                     }
                     if header == point.checked_sub(15) {
                         header = header.map(|h| movement_header(bytes, h));
+                        if let Some(start) = header.filter(|h| point - *h == 117) {
+                            sample.gear.weapon = Reader {
+                                bytes,
+                                pos: start + 10,
+                            }
+                            .get(11)
+                            .and_then(|id| image(self.weapons, id));
+                        }
                     }
                     // Retain the raw hint for body and equipment matching.
                     // Resolve roster identities across the whole packet below.
@@ -1162,6 +1223,18 @@ impl Players {
                 }
             }
             if !created {
+                // A repair can run across a movement gap or index-width
+                // change. Prefer this player's confirmed mount over the
+                // eight-bit equipment hint shared by other players.
+                if let Some(c) = sample.gear.target.and_then(|id| {
+                    self.ghosts
+                        .live
+                        .values()
+                        .find(|c| c.tick == tick && c.gear.target == Some(id))
+                }) {
+                    sample.gear.weapon = sample.gear.weapon.or(c.gear.weapon);
+                    sample.gear.pack = sample.gear.pack.or(c.gear.pack);
+                }
                 if let Some(previous) = sample
                     .identity
                     .and_then(|id| self.equipment.get(&id))
@@ -1336,7 +1409,10 @@ impl Players {
                     };
                     sample.gear.pack = sample.gear.pack.or(t.last.gear.pack);
                 }
-                if t.flash == Some(tick) && sample.death.is_none() {
+                if t.flash == Some(tick)
+                    && sample.death.is_none()
+                    && sample.gear.weapon != Some(Mount::Repair)
+                {
                     self.shots.push(Shot {
                         tick,
                         point: sample.point,
@@ -1452,6 +1528,30 @@ impl Players {
                 }
             }
         }
+    }
+
+    pub(crate) fn repairers(&self, tick: usize) -> impl Iterator<Item = RepairRay> + '_ {
+        use crate::collision::V;
+        self.at_tick(tick).filter_map(move |s| {
+            let a = s.from;
+            if a.death.is_some() || a.gear.weapon != Some(Mount::Repair) {
+                return None;
+            }
+            let ([x, y, z], yaw) = s.pose(tick as f32);
+            let height = self.rigs.as_ref()?[a.gear.class.unwrap_or(0)].eye_height;
+            let pitch = a.pitch + (s.to.pitch - a.pitch) * (tick - s.start) as f32 / s.duration();
+            Some(RepairRay {
+                id: a.repair_id(),
+                eye: V(x, y, z + height),
+                aim: V(
+                    yaw.sin() * pitch.cos(),
+                    yaw.cos() * pitch.cos(),
+                    pitch.sin(),
+                ),
+                fire: a.trigger,
+                enemy: a.gear.target.and_then(|id| self.teams.get(id)) == Some(&Some(false)),
+            })
+        })
     }
 
     pub(super) fn last_carrier(&self, start: usize, team: usize) -> Option<crate::collision::V> {
@@ -1588,6 +1688,8 @@ impl Players {
                 pack: gear.pack.map_or(0, |p| p as u32 + 1),
                 height,
                 flags: s.flags.get(tick - s.start).copied().unwrap_or_default() as u32,
+                repair_id: s.from.repair_id(),
+                pitch: s.from.pitch + (s.to.pitch - s.from.pitch) * t,
                 jet_seconds: if s.from.jet && s.from.death.is_none() {
                     (time - s.jet_start as f32) * super::MOVE_MS as f32 / 1000.
                 } else {
@@ -1676,6 +1778,7 @@ pub(super) mod tests {
             identity: Some(167),
             gear: Gear::default(),
             jet: false,
+            pitch: 0.,
             trigger: false,
             death: Some((0, 15)),
             scoped_dead: false,
@@ -1746,6 +1849,7 @@ pub(super) mod tests {
         let movement = |x| Sample {
             point: [x, 0., 0.],
             yaw: 0.,
+            pitch: 0.,
             trigger: false,
             jet: false,
             gear: Gear::default(),
@@ -1816,6 +1920,7 @@ pub(super) mod tests {
         let mut sample = Sample {
             point,
             yaw: 0.,
+            pitch: 0.,
             trigger: false,
             jet: false,
             gear: Gear::default(),
@@ -1855,6 +1960,104 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn recorded_head_pitch_aims_down_at_equipment() {
+        // The six-bit pitch follows two state bits, the relative point
+        // and the velocity payload in remote_move.
+        let mut packet = remote(1000, 0, true);
+        let start = 16;
+        Writer {
+            bytes: &mut packet,
+            pos: start + 2 + 2 + 48 + 1 + 34,
+        }
+        .put(40, 6);
+        let a = read_update(
+            Reader {
+                bytes: &packet,
+                pos: start,
+            },
+            [0.; 3],
+            false,
+        )
+        .unwrap();
+        assert!(a.pitch < 0.);
+    }
+
+    #[test]
+    fn remote_repair_trigger_shows_tool_without_a_disc_report() {
+        let mut p = Players::default();
+        let mut a = Sample {
+            point: [2., 3., 4.],
+            pitch: 0.,
+            yaw: 0.,
+            trigger: false,
+            jet: false,
+            gear: Gear {
+                weapon: Some(Mount::Gun(Weapon::Disc)),
+                target: Some(45),
+                class: Some(0),
+                ..Default::default()
+            },
+            identity: Some(66),
+            scoped_dead: false,
+            death: None,
+        };
+        p.link(0, vec![a]);
+        a.gear = Gear {
+            weapon: Some(Mount::Repair),
+            ..Default::default()
+        };
+        a.trigger = true;
+        p.link(1, vec![a]);
+        a.gear = Gear::default();
+        p.link(2, vec![a]);
+        let mut out = [Actor::default(); 12];
+        assert_eq!(p.sample(1.5, [0.; 7], &mut out), 1);
+        assert_eq!(out[0].slot, 4);
+        assert_eq!(out[0].motion[5], 0.);
+        assert!(p.shots.is_empty());
+        assert_eq!(p.sample(0., [0.; 7], &mut out), 1);
+        assert_eq!(out[0].slot, 0);
+    }
+
+    #[test]
+    fn repair_gun_is_a_slot_zero_mount_in_each_table() {
+        for (protocol, table, id) in [
+            (Protocol::Timestamped, WeaponTable::Early, 701),
+            (Protocol::Compact, WeaponTable::Early, 705),
+            (Protocol::Compact, WeaponTable::Late, 708),
+        ] {
+            let packet = |tail| {
+                let mut bytes = [0; 12];
+                let mut b = Writer {
+                    bytes: &mut bytes,
+                    pos: 4,
+                };
+                b.put(1, 1);
+                b.put(23, 7);
+                b.put(0x388, 10);
+                b.put(id, 11);
+                b.put(0, 9);
+                b.put(tail, 18);
+                bytes
+            };
+            let mut p = Players {
+                protocol,
+                weapons: table,
+                control: Some(23),
+                ..Default::default()
+            };
+            p.observe(&packet(0x3000), 0, 1, [0.; 3]);
+            assert_eq!(p.mounts, [(1, Mount::Repair)]);
+            assert_eq!(
+                mounted(table, &packet(0x6000), 12, None),
+                Some(Mount::Repair)
+            );
+            assert_eq!(mounted(table, &packet(0x3000), 12, Some(24)), None);
+            assert_eq!(pack_image(protocol, table, id - 2), Some(Pack::Repair));
+        }
+    }
+
+    #[test]
     fn compact_recording_can_use_early_weapon_images() {
         let packet = |id, tail| {
             let mut bytes = [0u8; 10];
@@ -1881,8 +2084,11 @@ pub(super) mod tests {
             ..Default::default()
         };
         players.observe(&mortar, 0, 10, [0.; 3]);
-        assert_eq!(players.mounts, [(10, Weapon::Mortar)]);
-        assert_eq!(mounted(weapons, &missile, 12, None), Some(Weapon::Missile));
+        assert_eq!(players.mounts, [(10, Mount::Gun(Weapon::Mortar))]);
+        assert_eq!(
+            mounted(weapons, &missile, 12, None),
+            Some(Mount::Gun(Weapon::Missile))
+        );
         assert_eq!(
             WeaponTable::detect(Protocol::Compact, &stream[..30]),
             WeaponTable::Late
@@ -1908,9 +2114,9 @@ pub(super) mod tests {
     #[test]
     fn weapon_indices_follow_the_selected_table() {
         for (old, weapon) in [
-            (465, Weapon::Mortar),
-            (504, Weapon::Missile),
-            (525, Weapon::Lance),
+            (465, Mount::Gun(Weapon::Mortar)),
+            (504, Mount::Gun(Weapon::Missile)),
+            (525, Mount::Gun(Weapon::Lance)),
         ] {
             assert_eq!(image(WeaponTable::Early, old), Some(weapon));
             assert_eq!(image(WeaponTable::Late, old + 1), Some(weapon));
@@ -1958,13 +2164,13 @@ pub(super) mod tests {
             assert!(combined_mount(p.weapons, &bytes, start, Some(24)).is_none());
             p.observe(&bytes, 0, 20, [0.; 3]);
             if local {
-                assert_eq!(p.mounts, [(20, Weapon::Mortar)]);
+                assert_eq!(p.mounts, [(20, Mount::Gun(Weapon::Mortar))]);
                 assert_eq!(p.gear_changes, [(20, None, Some(Pack::Energy))]);
             } else {
                 assert!(p.mounts.is_empty() && p.gear_changes.is_empty());
                 let actor = p.active[0].last;
                 assert_eq!(actor.identity, Some(47));
-                assert_eq!(actor.gear.weapon, Some(Weapon::Mortar));
+                assert_eq!(actor.gear.weapon, Some(Mount::Gun(Weapon::Mortar)));
                 assert_eq!(actor.gear.pack, Some(Pack::Energy));
             }
         }
@@ -1978,13 +2184,13 @@ pub(super) mod tests {
         frames[8][6] = 0.;
         let mut p = Players {
             mounts: vec![
-                (0, Weapon::Mortar),
-                (1, Weapon::Mortar),
-                (3, Weapon::Mortar),
-                (5, Weapon::Mortar),
-                (6, Weapon::Mortar),
-                (8, Weapon::Chain),
-                (10, Weapon::Mortar),
+                (0, Mount::Gun(Weapon::Mortar)),
+                (1, Mount::Gun(Weapon::Mortar)),
+                (3, Mount::Gun(Weapon::Mortar)),
+                (5, Mount::Gun(Weapon::Mortar)),
+                (6, Mount::Gun(Weapon::Mortar)),
+                (8, Mount::Gun(Weapon::Chain)),
+                (10, Mount::Gun(Weapon::Mortar)),
             ],
             gear_changes: vec![(5, None, None), (9, None, None)],
             ..Default::default()
@@ -1992,7 +2198,7 @@ pub(super) mod tests {
         p.finish_mounts(&frames);
         assert_eq!(
             p.mounts,
-            [0, 4, 5, 6, 10].map(|tick| (tick, Weapon::Mortar))
+            [0, 4, 5, 6, 10].map(|tick| (tick, Mount::Gun(Weapon::Mortar)))
         );
     }
 
@@ -2009,6 +2215,7 @@ pub(super) mod tests {
             gear: Gear::default(),
             yaw: 0.,
             jet: false,
+            pitch: 0.,
             trigger: false,
             death: None,
             scoped_dead: false,
@@ -2053,6 +2260,7 @@ pub(super) mod tests {
             identity: Some(id),
             point: [x, 0., 0.],
             yaw: 0.,
+            pitch: 0.,
             trigger: false,
             jet: false,
             gear: Gear::default(),
@@ -2062,7 +2270,7 @@ pub(super) mod tests {
         let actor = |id, x, target, weapon| Sample {
             gear: Gear {
                 target: Some(target),
-                weapon: Some(weapon),
+                weapon: Some(Mount::Gun(weapon)),
                 class: Some(1),
                 pack: Some(Pack::Energy),
             },
@@ -2104,7 +2312,7 @@ pub(super) mod tests {
         w.put(0x3000, 14);
         assert_eq!(
             mounted(WeaponTable::Late, &bytes, start, Some(23)),
-            Some(Weapon::Rifle)
+            Some(Mount::Gun(Weapon::Rifle))
         );
         assert_eq!(mounted(WeaponTable::Late, &bytes, start, Some(24)), None);
         assert_eq!(mounted(WeaponTable::Late, &bytes, start, None), None);
@@ -2119,7 +2327,7 @@ pub(super) mod tests {
         p.observe(&bytes, 0, 5, [0.; 3]);
         p.observe(&bytes, 0, 6, [0.; 3]);
         p.finish_mounts(&[[1.; 7]; 7]);
-        assert_eq!(p.mounts, [(5, Weapon::Rifle)]);
+        assert_eq!(p.mounts, [(5, Mount::Gun(Weapon::Rifle))]);
         assert_eq!(image(WeaponTable::Late, 2047), None);
     }
 
@@ -2199,7 +2407,7 @@ pub(super) mod tests {
         b.put(0x6000, 18);
         assert_eq!(
             mounted(WeaponTable::Late, &bytes, 3, None),
-            Some(Weapon::Chain)
+            Some(Mount::Gun(Weapon::Chain))
         );
         assert_eq!(mounted(WeaponTable::Late, &bytes, 3, Some(23)), None);
         let mut b = Writer {
@@ -2273,6 +2481,7 @@ pub(super) mod tests {
         let body = Sample {
             point: [0., 0., 0.],
             yaw: 0.5,
+            pitch: 0.,
             trigger: false,
             jet: false,
             gear: Gear::default(),
@@ -2398,6 +2607,7 @@ pub(super) mod tests {
                     yaw: 3.3147514,
                     scoped_dead: false,
                     death: (tick == 8297).then_some((8297, 26)),
+                    pitch: 0.,
                     trigger: false,
                     jet: false,
                     gear: Gear::default(),
@@ -2417,6 +2627,7 @@ pub(super) mod tests {
             point: [0.; 3],
             identity: Some(55),
             yaw: 1.,
+            pitch: 0.,
             trigger: false,
             jet: false,
             gear: Gear::default(),
@@ -2444,6 +2655,7 @@ pub(super) mod tests {
                 70,
                 Sample {
                     identity: Some(111),
+                    pitch: 0.,
                     trigger: true,
                     ..plain
                 },
@@ -2475,6 +2687,7 @@ pub(super) mod tests {
             p.link(
                 tick + 1,
                 vec![Sample {
+                    pitch: 0.,
                     trigger: false,
                     jet: false,
                     gear: Gear::default(),
@@ -2496,6 +2709,7 @@ pub(super) mod tests {
         let body = Sample {
             point: [0.; 3],
             yaw: 0.,
+            pitch: 0.,
             trigger: false,
             jet: false,
             gear: Gear::default(),
@@ -2543,6 +2757,7 @@ pub(super) mod tests {
             (
                 10,
                 Sample {
+                    pitch: 0.,
                     trigger: true,
                     ..plain
                 },
@@ -2551,7 +2766,7 @@ pub(super) mod tests {
                 10,
                 Sample {
                     gear: Gear {
-                        weapon: Some(Weapon::Chain),
+                        weapon: Some(Mount::Gun(Weapon::Chain)),
                         ..Gear::default()
                     },
                     ..plain
@@ -2576,6 +2791,7 @@ pub(super) mod tests {
                 tick + 1,
                 vec![Sample {
                     gear: Gear::default(),
+                    pitch: 0.,
                     trigger: false,
                     jet: false,
                     ..next
@@ -2677,7 +2893,7 @@ pub(super) mod tests {
             let (gear, start) = initial(protocol, WeaponTable::Early, &bytes, point).unwrap();
             assert_eq!(start, 5);
             assert_eq!(gear.target, Some(45));
-            assert_eq!(gear.weapon, Some(Weapon::Disc));
+            assert_eq!(gear.weapon, Some(Mount::Gun(Weapon::Disc)));
             assert!(initial(protocol, WeaponTable::Early, &bytes, point - 1).is_none());
         }
     }
@@ -2734,6 +2950,7 @@ pub(super) mod tests {
                     .map(|x| Sample {
                         point: [x, 0., 0.],
                         yaw: 0.,
+                        pitch: 0.,
                         trigger: false,
                         jet: false,
                         gear: Gear::default(),
@@ -2787,7 +3004,7 @@ pub(super) mod tests {
         assert_eq!(header, 13);
         assert_eq!(gear.target, Some(89));
         assert_eq!(gear.class, Some(2));
-        assert_eq!(gear.weapon, Some(Weapon::Mortar));
+        assert_eq!(gear.weapon, Some(Mount::Gun(Weapon::Mortar)));
         assert_eq!(gear.pack, Some(Pack::Energy));
         assert_eq!(
             pack_image(Protocol::Compact, WeaponTable::Late, 699),
@@ -2856,6 +3073,7 @@ pub(super) mod tests {
                     scoped_dead: false,
                     death: None,
                     jet: false,
+                    pitch: 0.,
                     trigger: i == 12 && tick == 1,
                 })
                 .collect();

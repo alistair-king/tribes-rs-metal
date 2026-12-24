@@ -1305,12 +1305,13 @@ fn main() -> io::Result<()> {
             }
             println!("Camera replay · protocol {} · {:.3}s · {} moves · {} packets · {} position keys · {} corrections",rec.protocol as u16,rec.duration_ms() as f64/1000.,rec.frames().len()-1,rec.packets,rec.positions,rec.corrections);
             println!("{} remote movement segments · {} local trigger presses · {} deployed turret rounds",rec.player_segments(),rec.fire_presses(),rec.turret_shot_count());
-            let names=Weapon::ALL.into_iter().filter(|w|rec.weapon_changes().iter().any(|(_,v)|v==w)).map(|w|match w{
+            let mut names=Weapon::ALL.into_iter().filter(|w|rec.weapon_changes().iter().any(|(_,v)|*v==tribes::network::recording::Mount::Gun(*w))).map(|w|match w{
                 Weapon::Disc=>"Spinfusor",Weapon::Chain=>"Chaingun",Weapon::Grenade=>"Grenade Launcher",
                 Weapon::Blaster=>"Blaster", Weapon::Rifle=>"Sniper Rifle",Weapon::Lance=>"Shocklance",
                 Weapon::Mortar=>"Mortar",Weapon::Plasma=>"Plasma Rifle",Weapon::Missile=>"Missile Launcher",
                 Weapon::Elf=>"ELF Gun", Weapon::Targeter=>"Targeting Laser",
             }).collect::<Vec<_>>();
+            if rec.weapon_changes().iter().any(|(_,v)|*v==tribes::network::recording::Mount::Repair){names.push("Repair Gun");}
             println!("{} remote death sequences · {} local mount changes · {}",rec.deaths(),rec.weapon_changes().len(),names.join(", "));
             if cmd=="inspect-rec"{return Ok(())}
             recording=Some(rec);

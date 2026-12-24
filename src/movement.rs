@@ -1635,6 +1635,7 @@ impl Simulation {
             {
                 recording.players.reports[sound.weapon.model_slot()] = Some(sound.clone());
             }
+            recording.players.launchers[4] = crate::shape::launcher::REST;
             recording.players.rigs = self.combat.range.rigs.clone();
             recording.apply_heights(height);
             let mut poses = [[0.; 8]; 120];
@@ -1658,6 +1659,7 @@ impl Simulation {
             scene.poses = poses;
             scene.stations = Some(&mut self.stations);
             scene.live = self.ctf.clone().map(Box::new);
+            scene.recording = Some(recording);
             recording.weapon = crate::combat::replay::Track::build(
                 recording.frames(),
                 &recording.held,

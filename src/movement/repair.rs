@@ -622,9 +622,49 @@ impl Session {
         eye: V,
         aim: V,
     ) -> Result<Option<V>, String> {
+        self.service_step(c, world, eye, aim, true, Some((live, i)))
+    }
+
+    // Replay uses the recorded trigger and ignores scoring. Only the
+    // original image callbacks can set a rate and change equipment health.
+    pub(crate) fn replay(
+        &mut self,
+        c: &mut Combat,
+        world: &World,
+        eye: V,
+        aim: V,
+        fire: bool,
+    ) -> Option<V> {
+        c.settings.repair.as_ref()?;
+        // A recording move spans four live simulation steps. Run the
+        // same state timeouts and repair integration as live players.
+        let steps = (crate::network::MOVE_MS as f32 / (1000. * DT)).round() as usize;
+        let mut point = None;
+        for _ in 0..steps {
+            match self.service_step(c, world, eye, aim, fire, None) {
+                Ok(hit) => point = hit,
+                Err(err) => {
+                    eprintln!("Replay repair callback failed {err}");
+                    *self = Self::default();
+                    return None;
+                }
+            }
+        }
+        point
+    }
+
+    fn service_step(
+        &mut self,
+        c: &mut Combat,
+        world: &World,
+        eye: V,
+        aim: V,
+        fire: bool,
+        bot: Option<(&mut crate::script::ctf::Live, usize)>,
+    ) -> Result<Option<V>, String> {
         let config = c.settings.repair.as_ref().ok_or("missing repair image")?;
         let mut host = Host {
-            source: Some(i),
+            source: bot.as_ref().map(|(_, i)| *i),
             config,
             combat: c,
             world,
@@ -645,10 +685,19 @@ impl Session {
             }
             self.cursor = config.scripts.graph.start(false);
         }
-        let cost = host.advance(&mut self.fields, &mut self.cursor, true)?;
+        let cost = host.advance(&mut self.fields, &mut self.cursor, fire)?;
+        // Recorded damage from other shooters can be missing from the
+        // preview. Draw the attempted repair on a visible equipment hit,
+        // without inventing any damage or overriding the scripted rate.
+        let replay = bot.is_none() && fire;
+        if replay && host.contact.is_none() && host.image.mask != 0 {
+            host.cast(eye, eye + aim * config.range, host.image.mask);
+        }
         let Host { done, contact, .. } = host;
-        self.credit(live, c, Some(i), done)?;
-        c.range.drain_repair(i, cost);
+        if let Some((live, i)) = bot {
+            self.credit(live, c, Some(i), done)?;
+            c.range.drain_repair(i, cost);
+        }
         if let Some((id, rate)) = self.image.rate {
             if self.image.beam == Some(id)
                 && contact.is_some_and(|(hit, _)| hit == id)
@@ -657,7 +706,11 @@ impl Session {
                 return Ok(contact.map(|(_, distance)| eye + aim * distance));
             }
         }
-        Ok(None)
+        Ok(if replay {
+            contact.map(|(_, distance)| eye + aim * distance)
+        } else {
+            None
+        })
     }
 }
 impl Simulation {

@@ -40,6 +40,7 @@ impl Simulation {
             }
         }
         for (i, a) in actors.iter().enumerate() {
+            targets.repairs[i] = [0.; 8];
             targets.poses[i] = a.death;
             targets.jets[i] = Default::default();
             if a.death.count != 0 {
@@ -70,6 +71,36 @@ impl Simulation {
                         jet_release: 0.,
                     }
                     .draw(&jets[class], rig, pose);
+                }
+            }
+            if a.slot == 4 {
+                let moving = travel >= 0.;
+                if pose.count == 0 {
+                    rig.sample(
+                        if moving {
+                            travel
+                        } else {
+                            tick * crate::network::MOVE_MS as f32 / 1000.
+                        },
+                        [0., if moving { 1. } else { 0. }],
+                        0.,
+                        [a.pitch, 0., 1.],
+                        pose,
+                    );
+                }
+                if let Some(end) = recording.weapon.repair_endpoint(tick as usize, a.repair_id) {
+                    let [tx, ty, tz] = rig.player_tip(pose, 4);
+                    let start = V(x + c * tx + s * ty, y - s * tx + c * ty, z + tz);
+                    targets.repairs[i] = [
+                        start.0,
+                        start.1,
+                        start.2,
+                        1.,
+                        end.0,
+                        end.1,
+                        end.2,
+                        (end - start).length(),
+                    ];
                 }
             }
             let Some((ctf, start)) = mounts else { continue };

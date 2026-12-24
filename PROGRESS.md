@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Recording playback now identifies repair tools separately from weapons. Verified first-person repairs on Beggars Run and remote beams on Surreal. Replay uses the live repair image scripts for equipment health changes. Missing damage events can leave a tool aimed at apparently intact equipment. Next compare recorded damage and repair projectile updates with the reconstructed grid state.
+
 Replay team marker follow-up supersedes the previous marker audit. Infer the shared packet ghost index width, parse optional movement headers and bind ghost indices to roster targets. Surreal nearby camera-facing living track coverage recovered from about 20% to 94%. Next verify remaining rare changes against complete scope removal and team transfer messages.
 
 Surreal replay no longer assigns one roster ID to multiple simultaneous live tracks in the local audit. Short and all-zero prefixes had allowed stale friendly markers on unrelated players. More actors now lack a marker after uncertain gaps. Next decode complete per-packet ghost indices, extended player headers and scope removals.

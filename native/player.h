@@ -172,6 +172,7 @@ typedef struct {
 - (void)messageAudio:(const PlayerFrame *)state;
 - (void)fieldSound:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)replayShot:(unsigned)slot;
+- (void)repairAudio:(BOOL)activate usingTool:(BOOL)active;
 - (void)turretShot:(unsigned)slot gain:(float)gain pan:(float)pan;
 - (void)generatorBlast:(float)gain pan:(float)pan;
 - (void)remoteShot:(unsigned)slot gain:(float)gain pan:(float)pan;
@@ -311,6 +312,12 @@ typedef struct {
     voices[slot].volume=0.55f*gain;
     voices[slot].pan=pan;
     [self replayShot:slot];
+}
+- (void)repairAudio:(BOOL)activate usingTool:(BOOL)active {
+    if (activate) [self play:RepairOn];
+    if (active) {
+        if (!sounds[RepairUse].playing) [self play:RepairUse];
+    } else if (sounds[RepairUse].playing) [sounds[RepairUse] stop];
 }
 - (void)replayShot:(unsigned)slot {
     if (slot && slot<=MaxStateSounds && voices[slot].numberOfLoops>=0) [voices[slot] play];
@@ -526,10 +533,7 @@ typedef struct {
     if (!alive || s.elfSound>MaxStateSounds) s.elfSound=0;
     if (s.elfSound!=status.elfSound) [voices[status.elfSound] stop];
     if (s.elfSound && !voices[s.elfSound].playing) [voices[s.elfSound] play];
-    if (alive && s.weapon==4 && status.weapon!=4) [self play:RepairOn];
-    if (alive && s.repairTarget) {
-        if (!sounds[RepairUse].playing) [self play:RepairUse];
-    } else if (sounds[RepairUse].playing) [sounds[RepairUse] stop];
+    [self repairAudio:alive && s.weapon==4 && status.weapon!=4 usingTool:alive && s.repairTarget];
     if (alive && s.jamming) {
         if (!sounds[JammerLoop].playing) [self play:JammerLoop];
     } else if (sounds[JammerLoop].playing) [sounds[JammerLoop] stop];

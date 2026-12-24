@@ -24,6 +24,7 @@ pub struct EquipmentFrame {
 }
 
 pub(crate) struct Scene<'a> {
+    pub recording: Option<&'a crate::network::recording::Recording>,
     pub side: Option<crate::movement::CtfTeam>,
     pub world: &'a mut World,
     pub stations: Option<&'a mut Stations>,
@@ -37,6 +38,7 @@ pub(crate) struct Scene<'a> {
 impl<'a> Scene<'a> {
     pub fn new(world: &'a mut World) -> Self {
         Self {
+            recording: None,
             side: None,
             world,
             stations: None,

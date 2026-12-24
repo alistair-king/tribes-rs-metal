@@ -6,7 +6,8 @@ mod stations;
 mod teams;
 use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS};
 use crate::{archive::inflate_recording, invalid};
-pub use players::{Actor, Report};
+pub use players::{Actor, Mount, Report};
+pub(crate) const PLAYER_GAP: usize = players::GAP;
 pub use radio::Call;
 pub(crate) use radio::FlagState;
 use std::{
@@ -537,7 +538,7 @@ impl Recording {
     pub fn deaths(&self) -> usize {
         self.players.deaths()
     }
-    pub fn weapon_changes(&self) -> &[(usize, crate::combat::Weapon)] {
+    pub fn weapon_changes(&self) -> &[(usize, Mount)] {
         &self.players.mounts
     }
     pub fn player_segments(&self) -> usize {
