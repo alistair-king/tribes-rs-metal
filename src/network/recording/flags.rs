@@ -7,11 +7,11 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug)]
-struct Motion {
-    tick: usize,
-    point: V,
-    velocity: V,
-    yaw: u32,
+pub(super) struct Motion {
+    pub(super) tick: usize,
+    pub(super) point: V,
+    pub(super) velocity: V,
+    pub(super) yaw: u32,
 }
 fn vector(r: &mut Reader<'_>, limit: f32) -> Option<V> {
     let mut field = || {
@@ -23,6 +23,9 @@ fn vector(r: &mut Reader<'_>, limit: f32) -> Option<V> {
 impl Motion {
     fn read(mut r: Reader<'_>, tick: usize) -> Option<Self> {
         let yaw = r.get(32)?;
+        Self::body(r, tick, yaw)
+    }
+    pub(super) fn body(mut r: Reader<'_>, tick: usize, yaw: u32) -> Option<Self> {
         if !(0.0..=std::f32::consts::TAU).contains(&f32::from_bits(yaw)) || r.get(1)? != 1 {
             return None;
         }
@@ -43,6 +46,7 @@ impl Motion {
 
 #[derive(Default)]
 pub(super) struct Items {
+    pub(super) packs: super::packs::Packs,
     homes: Vec<(u32, u32, V)>,
     starts: Vec<(u32, Motion)>,
     updates: Vec<Motion>,
@@ -91,10 +95,11 @@ impl Items {
         Some(())
     }
     pub(super) fn update(&mut self, r: Reader<'_>, tick: usize) {
-        if self.starts.is_empty() {
+        if self.starts.is_empty() && !self.packs.has_motion() {
             return;
         }
         if let Some(m) = Motion::read(r, tick) {
+            self.packs.update(m);
             if self
                 .starts
                 .iter()

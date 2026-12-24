@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Loose repair packs now render during playback. Verified ground packs and throws in Beggars Run. Pickup timing uses contact, occlusion and the throw timeout until the complete Item deletion stream is available. Next verify pickup timing against removals and investigate the existing Beggars Run invalid repair object warning.
+
 Recording playback now identifies repair tools separately from weapons. Verified first-person repairs on Beggars Run and remote beams on Surreal. Replay uses the live repair image scripts for equipment health changes. Missing damage events can leave a tool aimed at apparently intact equipment. Next compare recorded damage and repair projectile updates with the reconstructed grid state.
 
 Replay team marker follow-up supersedes the previous marker audit. Infer the shared packet ghost index width, parse optional movement headers and bind ghost indices to roster targets. Surreal nearby camera-facing living track coverage recovered from about 20% to 94%. Next verify remaining rare changes against complete scope removal and team transfer messages.

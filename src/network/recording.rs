@@ -1,5 +1,6 @@
 //! Offline Tribes 2 v4 replay (protocols 48 and 51). Never execute snapshot contents.
 mod flags;
+mod packs;
 mod players;
 mod radio;
 mod stations;

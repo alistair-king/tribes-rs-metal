@@ -163,6 +163,7 @@ pub(super) struct Stations {
     pub(super) items: super::flags::Items,
     beacons: Vec<Beacon>,
     turret_base: u32,
+    weapons: super::players::WeaponTable,
     turrets: std::collections::BTreeMap<u32, Vec<Turret>>,
     slots: std::collections::BTreeMap<u32, Vec<Station>>,
 }
@@ -266,6 +267,7 @@ impl Stations {
         protocol: Protocol,
         weapons: super::players::WeaponTable,
     ) {
+        self.weapons = weapons;
         self.turret_base = match (protocol, weapons) {
             (Protocol::Timestamped, _) => 658,
             (Protocol::Compact, super::players::WeaponTable::Early) => 662,
@@ -389,6 +391,23 @@ impl Stations {
                         },
                         tick,
                     );
+                }
+                // ItemData follows its pack image. Loose packs have no target.
+                if header & 511 == 288 && header >> 20 & 3 == 1 {
+                    let id = header >> 9 & 2047;
+                    if id > 0
+                        && super::players::pack_image(protocol, self.weapons, id - 1)
+                            == Some(crate::settings::Pack::Repair)
+                    {
+                        self.items.packs.initial(
+                            Reader {
+                                bytes,
+                                pos: i * 8 + shift + 20,
+                            },
+                            tick,
+                        );
+                    }
+                    continue;
                 }
                 if !matches!(header & 0x1ff, 260 | 288 | 334 | 352) || header >> 20 & 3 != 3 {
                     continue;

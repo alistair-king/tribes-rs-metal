@@ -47,7 +47,7 @@ impl<K: Copy> Drop<K> {
             timeout: false,
         }
     }
-    fn frame(&self) -> (K, [f32; 4], f32) {
+    pub(crate) fn frame(&self) -> (K, [f32; 4], f32) {
         (
             self.kind,
             [
@@ -67,6 +67,16 @@ impl<K: Copy> Drop<K> {
         world: &crate::collision::World,
         center: V,
         size: V,
+    ) -> Step {
+        self.advance(physics, gravity, water, world, Some((center, size)))
+    }
+    fn advance(
+        &mut self,
+        physics: &crate::settings::pack::Physics,
+        gravity: f32,
+        water: crate::combat::Water,
+        world: &crate::collision::World,
+        visitor: Option<(V, V)>,
     ) -> Step {
         let p = self;
         p.age += DT;
@@ -102,12 +112,32 @@ impl<K: Copy> Drop<K> {
                 return Step::Moving;
             }
         }
-        // Approximate the native collision timeout, then check the player's
-        // box and line of sight so items cannot be grabbed through walls.
-        if p.contact(world, center, size, physics.radius) {
+        if visitor.is_some_and(|(center, size)| p.contact(world, center, size, physics.radius)) {
             Step::Contact
         } else {
             Step::Moving
+        }
+    }
+    pub(crate) fn replay_step(
+        &mut self,
+        physics: &crate::settings::pack::Physics,
+        gravity: f32,
+        water: crate::combat::Water,
+        world: &crate::collision::World,
+    ) -> bool {
+        !matches!(
+            self.advance(physics, gravity, water, world, None),
+            Step::Expired
+        )
+    }
+    pub(crate) fn replay_pose(&mut self, point: V, velocity: V, yaw: f32, fixed: bool) {
+        self.pos = point;
+        self.velocity = velocity;
+        self.resting = velocity == V::default();
+        self.yaw = yaw;
+        if fixed {
+            self.life = f32::INFINITY;
+            self.timeout = false;
         }
     }
     pub(crate) fn contact(
@@ -1280,7 +1310,7 @@ impl Simulation {
 }
 
 impl Drop {
-    fn thrown(
+    pub(crate) fn thrown(
         serial: u32,
         kind: Pack,
         mass: f32,

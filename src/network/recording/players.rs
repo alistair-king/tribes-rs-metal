@@ -123,7 +123,7 @@ fn armour(id: u32) -> Option<usize> {
     })
 }
 
-fn pack_image(protocol: Protocol, table: WeaponTable, id: u32) -> Option<Pack> {
+pub(super) fn pack_image(protocol: Protocol, table: WeaponTable, id: u32) -> Option<Pack> {
     // The supplied recordings have different numbers of preceding
     // turret datablocks. Offsets follow pack.cs and its included scripts.
     // deployables.cs places the turret images after the motion and

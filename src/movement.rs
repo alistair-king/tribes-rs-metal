@@ -1613,6 +1613,7 @@ impl Simulation {
         recording: &mut crate::network::recording::Recording,
         height: f32,
     ) {
+        recording.prepare_packs(&self.world, &self.combat.settings, self.combat.water);
         self.prepare_turret_rounds(recording);
         if let Some(animation) = &self.launcher {
             for weapon in crate::combat::Weapon::ALL {

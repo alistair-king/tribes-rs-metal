@@ -1233,6 +1233,13 @@ unsafe extern "C" fn replay_actors(
             &mut player.sentries,
             &mut player.sentry_pose,
         );
+        player.dropped_count = 0;
+        for (i, (point, yaw)) in rec.repair_packs(tick).take(player.drops.len()).enumerate() {
+            player.drop_kind[i] = tribes::settings::Pack::Repair as u32 + 1;
+            player.drops[i] = point;
+            player.drop_yaw[i] = yaw;
+            player.dropped_count += 1;
+        }
         player.sensor_count[2] = sim.recorded_stations(rec, tick, &mut player.sensors[2]);
         if player.chat_action != 0 {
             let _ = sim.chat_action((player.chat_action - 1) as usize);
