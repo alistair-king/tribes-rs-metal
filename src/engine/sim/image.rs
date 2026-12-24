@@ -326,6 +326,19 @@ impl Vm<Sim> {
         }
     }
 
+    /// Shape, place and skin of everything that shows on a shape.
+    pub(super) fn carried(&mut self, id: u32) -> Vec<(Rc<str>, Transform, Rc<str>)> {
+        let images = self.host.images(id);
+        let images: Vec<_> = images.map(|(i, m)| (i, m.model.data, m.skin)).collect();
+        let shown = images.into_iter().filter_map(|(slot, data, skin)| {
+            self.host.get(data)?;
+            let file = self.host.text(data, "shapeFile");
+            // Without a name this is where the shape itself goes.
+            let place = self.image_node(id, slot, &[])?;
+            Some((file, place, format!("\u{1}{skin}").into()))
+        });
+        shown.collect()
+    }
     /// Where a named node of a carried shape is.
     fn image_node(&mut self, id: u32, slot: usize, nodes: &[&str]) -> Option<Transform> {
         let data = self.host.image(id, slot)?.model.data;

@@ -64,7 +64,7 @@ impl Vm<Sim> {
         self.host
             .set_transform(id, Transform { position, rotation });
     }
-    fn behind(&mut self, target: u32, ahead: Vector, distance: f32) -> Vector {
+    pub(super) fn behind(&mut self, target: u32, ahead: Vector, distance: f32) -> Vector {
         let from = center(self.world_box(target));
         let to = std::array::from_fn(|i| from[i] - ahead[i] * distance);
         let mask = self.types(&BLOCKING);

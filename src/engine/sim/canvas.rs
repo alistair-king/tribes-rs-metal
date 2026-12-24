@@ -18,6 +18,10 @@ pub(super) struct Screen {
     cursor: bool,
 }
 impl Screen {
+    /// The player points at things instead of turning.
+    pub(super) fn shows_cursor(&self) -> bool {
+        self.cursor
+    }
     pub(super) fn forget(&mut self, id: u32) {
         self.content = self.content.filter(|content| *content != id);
         self.dialogs.retain(|(_, dialog)| *dialog != id);

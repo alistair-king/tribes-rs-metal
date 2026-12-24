@@ -3458,3 +3458,15 @@ Formatting, strict Clippy and all 555 tests passed, including those that need th
 Known gaps: the `land` sequence is never chosen, because the pause after a hard landing is still missing. `playAudio` and `startFade` store what they are told, but nothing plays or shows it yet. `setInvincibleMode` and `setMomentumVector` are accepted and ignored. A falling player is recognised by a fixed speed of 10 m/s, which was not measured against the original.
 
 Formatting, strict Clippy and all 558 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 4, stage 5
+
+`cargo run --release -- game` opens the new engine in a window, by default as a host of Katabatic. It takes the original's options, such as `-mission DustToDust CTF -mod Classic`. The first run shows the original licence in the terminal and asks for consent, because the stock licence screen is not drawn yet. Click to spawn, and Cmd-Q quits.
+
+`native/scene.m` only knows pictures, vertex buffers and draws. `sim/scene.rs` fills that list from the simulation: sky, clouds, terrain, buildings with their lightmaps, water, shapes with poses and skins, carried weapons and projectiles. No file or model name from the stock game appears there. `engine::play` turns real time into ticks and keys into script calls, and places are blended between ticks.
+
+The same list can be drawn into memory without a window. Tests do that and save the results in `target/pictures`.
+
+Not drawn yet: particles, explosions, precipitation, decals, force fields, reflections, shape shadows and team markers. There is no sound. The two bars and the dot in the middle stand in for the stock HUD until phase 6, which also means that menus open but cannot be seen.
+
+Formatting, strict Clippy and all 561 tests passed, including those that need the installer. The window also ran for a few seconds by hand. No independent review took place, because no reviewer was available.

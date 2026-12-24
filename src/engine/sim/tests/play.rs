@@ -2,7 +2,7 @@
 use super::*;
 
 /// Answer every tick with a line per object, and let time pass.
-fn ticks(vm: &mut Vm<Sim>, count: u32) {
+pub(super) fn ticks(vm: &mut Vm<Sim>, count: u32) {
     boot::run(vm, count * boot::TICK);
 }
 
@@ -142,7 +142,7 @@ fn searches_find_boxes_in_order() {
 }
 
 /// Host a game and wait until the local player can press a key.
-fn host(user: &Folder, mission: &str, more: &[&str]) -> Vm<Sim> {
+pub(super) fn host(user: &Folder, mission: &str, more: &[&str]) -> Vm<Sim> {
     let prefs = user.0.join("user/base/prefs");
     std::fs::create_dir_all(&prefs).unwrap();
     std::fs::write(
@@ -385,7 +385,7 @@ fn players_do_not_run_through_each_other() {
     assert!(!vm.global("met").is_empty());
 }
 
-fn join(name: &str) -> (Vm<Sim>, Folder) {
+pub(super) fn join(name: &str) -> (Vm<Sim>, Folder) {
     let user = folder(name);
     let mut vm = host(&user, "Katabatic", &[]);
     vm.seed_random(1);

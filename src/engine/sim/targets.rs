@@ -58,6 +58,12 @@ impl Targets {
     fn group(&mut self, id: &str) -> Option<&mut Group> {
         self.groups.get_mut(to_int(id) as usize)
     }
+    /// The skin of an object as a tag.
+    pub(super) fn skin(&self, object: u32) -> Option<Rc<str>> {
+        let mut list = self.list.iter();
+        let target = list.find(|target| target.object == Some(object));
+        target.map(|target| target.skin.clone())
+    }
     /// Forget a deleted object.
     pub(super) fn release(&mut self, object: u32) {
         for target in &mut self.list {

@@ -174,9 +174,8 @@ One CTF map with one human: `GameConnection`, `Camera`, `Player`, `Item`, `Trigg
 
 → Check: spawn, move, fire, take damage, die, respawn and capture a flag, all through stock scripts. Traces match phase 0 or the difference is explained. **The weapon and package test mods pass here.** This is the main go/no-go point.
 
-**In progress.** Stage 1, joining and moving, is done. The stock client and server scripts run together, load a mission, show the play screen, join a team, spawn a player and start the match. Only key presses go in. A test does this on every stock mission that has CTF, and once with Classic. Stage 2, contact, is done too. Items fall, bounce and rest, players pick them up and take the enemy's flag, triggers report who enters and leaves, players block each other, and falls hurt through `Armor::onImpact`. Stage 3, combat, is done. Weapon images and linear, tracer and grenade projectiles work, and so do damage, death, respawn and capturing a flag. Stage 4, animation, is done: sequences tell scripts when they end, bodies and arms move, and objects can be mounted on others. Still to do:
+**In progress.** Stage 1, joining and moving, is done. The stock client and server scripts run together, load a mission, show the play screen, join a team, spawn a player and start the match. Only key presses go in. A test does this on every stock mission that has CTF, and once with Classic. Stage 2, contact, is done too. Items fall, bounce and rest, players pick them up and take the enemy's flag, triggers report who enters and leaves, players block each other, and falls hurt through `Armor::onImpact`. Stage 3, combat, is done. Weapon images and linear, tracer and grenade projectiles work, and so do damage, death, respawn and capturing a flag. Stage 4, animation, is done: sequences tell scripts when they end, bodies and arms move, and objects can be mounted on others. Stage 5, the scene, is done: `tribes game` plays the slice in a window. Still to do:
 
-- The scene feed and a playable command
 - The weapon and package test mods, and the comparison with phase 0
 
 Decisions so far:
@@ -184,6 +183,7 @@ Decisions so far:
 - Walking, jumping and jetting keep the tuned solver of the old game, now shared in `movement::body`. Its numbers come from the scripts' armour datablocks.
 - Energy follows the original instead of the old game. `rechargeRate` is added in every tick, also while jetting, and the jets work again as soon as there is enough energy.
 - Fixed shapes and buildings collide by their geometry, everything else as a box.
+- A new native renderer, `native/scene.m`, draws generic lists. The old view stays with the old engine until phase 7.
 - One reader, `engine::model`, loads all shape formats. This closes the format gaps that phase 0 listed.
 
 ### Phase 5: Remaining gameplay classes (large)

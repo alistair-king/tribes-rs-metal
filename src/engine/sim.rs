@@ -20,6 +20,7 @@ mod mount;
 mod platform;
 mod player;
 mod projectile;
+pub mod scene;
 mod search;
 mod shape;
 mod space;

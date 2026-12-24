@@ -103,7 +103,6 @@ pub(super) struct Animation {
 }
 impl Animation {
     /// How much of the shape shows, from 0 to 1.
-    #[allow(dead_code, reason = "the scene will read it")]
     pub(super) fn opacity(&self) -> f32 {
         self.fade.map_or(1., |fade| {
             let part = if fade.elapsed < fade.wait {

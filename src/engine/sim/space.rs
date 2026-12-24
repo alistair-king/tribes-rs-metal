@@ -196,7 +196,7 @@ impl Sim {
 }
 
 impl Vm<Sim> {
-    fn unusable(&mut self, path: &str, why: impl std::fmt::Display) {
+    pub(super) fn unusable(&mut self, path: &str, why: impl std::fmt::Display) {
         self.print(Level::Warning, format!("Could not use {path}: {why}"));
     }
     pub(super) fn model(&mut self, file: &str) -> Option<Rc<Model>> {

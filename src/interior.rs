@@ -157,6 +157,75 @@ pub(crate) fn solid(data: &[u8]) -> io::Result<(Vec<[Point; 3]>, [Point; 2])> {
     Ok((triangles, bounds))
 }
 
+/// Pixels along each side of a lightmap.
+pub(crate) const LIGHT_EDGE: u32 = 256;
+/// Faces that share a texture and a lightmap.
+pub(crate) struct Piece {
+    pub first: u32,
+    pub count: u32,
+    pub texture: String,
+    pub light: usize,
+}
+/// What a building looks like in its own space.
+pub(crate) struct Looks {
+    pub vertices: Vec<crate::engine::draw::Vertex>,
+    pub pieces: Vec<Piece>,
+    /// Pixels of each lightmap.
+    pub lights: Vec<Vec<u8>>,
+    pub bounds: [Point; 2],
+}
+pub(crate) fn looks(data: &[u8]) -> io::Result<Looks> {
+    let mut model = Model::read(data)?;
+    let here = Instance {
+        file: String::new(),
+        power_sources: 0,
+        audio_environment: None,
+        audio_profile: None,
+        position: [0.; 3],
+        scale: [1.; 3],
+        rotation: [0., 0., 0., 1.],
+    };
+    let mut mesh = Mesh::default();
+    model.lights.decode(&mut mesh.lightmaps, false)?;
+    model.append(&here, 0, &mut mesh)?;
+    // The last number of a vertex is its lightmap from 1, negative in the sun.
+    let key = |v: &[f32; 12]| (v[3] as usize, v[11].abs() as usize - 1);
+    let mut faces: Vec<_> = mesh.vertices.as_chunks::<3>().0.iter().collect();
+    faces.sort_by_key(|face| key(&face[0]));
+    let mut pieces = Vec::<Piece>::new();
+    let mut vertices = Vec::with_capacity(mesh.vertices.len());
+    let mut last = None;
+    for face in faces {
+        let now = key(&face[0]);
+        if last != Some(now) {
+            last = Some(now);
+            pieces.push(Piece {
+                first: vertices.len() as u32,
+                count: 0,
+                texture: mesh.names[now.0].clone(),
+                light: now.1,
+            });
+        }
+        pieces.last_mut().expect("a piece").count += 3;
+        vertices.extend(face.map(|[x, y, z, _, u, v, lu, lv, nx, ny, nz, layer]| {
+            crate::engine::draw::Vertex {
+                position: [x, y, z],
+                normal: if layer < 0. { [nx, ny, nz] } else { [0.; 3] },
+                uv: [u, v],
+                light: [lu, lv],
+                color: [255; 4],
+            }
+        }));
+    }
+    let size = (LIGHT_EDGE * LIGHT_EDGE * 4) as usize;
+    Ok(Looks {
+        vertices,
+        pieces,
+        lights: mesh.lightmaps.chunks(size).map(<[u8]>::to_vec).collect(),
+        bounds: solid(data)?.1,
+    })
+}
+
 struct Model<'a> {
     lights: lightmap::Maps<'a>,
     nodes: &'a [[u8; 6]],

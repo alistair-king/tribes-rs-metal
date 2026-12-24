@@ -3,6 +3,7 @@ use crate::engine::{boot, install, vfs::Vfs};
 use std::path::{Path, PathBuf};
 
 mod play;
+mod scene;
 
 struct Folder(PathBuf);
 impl Drop for Folder {

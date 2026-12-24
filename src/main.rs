@@ -1044,6 +1044,51 @@ impl CtfOptions {
         ))
     }
 }
+/// Play with the new engine. The options are the original's.
+fn play_game(options: &[String]) -> io::Result<()> {
+    use tribes::engine::{boot, draw, install, play::Play};
+    let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
+    let user = Path::new("user");
+    prepare_player(&game, user)?;
+    let mut args = vec!["-nologin"];
+    if !options.iter().any(|option| option == "-mission") {
+        args.extend(["-host", "-mission", "Katabatic", "CTF"]);
+    } else if !options.iter().any(|option| option == "-host") {
+        args.push("-host");
+    }
+    args.extend(options.iter().map(String::as_str));
+    let mut vm = boot::boot(&game, user, &args)?;
+    vm.echo = true;
+    draw::run("Tribes 2", &mut Play::new(vm))
+}
+/// The original asks these questions on screens that are not drawn yet.
+fn prepare_player(game: &Path, user: &Path) -> io::Result<()> {
+    use std::io::Write;
+    let file = user.join("base/prefs/clientPrefs.cs");
+    let mut prefs = std::fs::read_to_string(&file).unwrap_or_default();
+    let accepted = prefs.lines().any(|line| {
+        let line = line.replace(['"', ' ', ';'], "").to_ascii_lowercase();
+        line == "$pref::acceptedeula=1" || line == "$pref::acceptedeula=true"
+    });
+    if accepted {
+        return Ok(());
+    }
+    let licence = std::fs::read(game.join("base/EULA.txt"))?;
+    println!("{}", String::from_utf8_lossy(&licence));
+    print!("Do you accept this licence? Type yes to continue: ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    if !answer.trim().eq_ignore_ascii_case("yes") {
+        return Err(io::Error::other("the licence was not accepted"));
+    }
+    prefs.push_str("\n$pref::AcceptedEULA = \"1\";\n$pref::SkipIntro = \"1\";\n");
+    if !prefs.contains("$pref::Player0") {
+        prefs.push_str("$pref::Player0 = \"Player\\tHuman Male\\tbeagle\\tMale1\\t1\";\n");
+    }
+    std::fs::create_dir_all(file.parent().expect("a folder"))?;
+    std::fs::write(file, prefs)
+}
 /// Start the new engine as a dedicated server without graphics, let a few
 /// seconds pass and list the engine calls that are still missing.
 fn check_server(options: &[String]) -> io::Result<()> {
@@ -1393,6 +1438,7 @@ fn main() -> io::Result<()> {
             return Ok(());
         }
         [cmd, options @ ..] if cmd == "server" => return check_server(options),
+        [cmd, options @ ..] if cmd == "game" => return play_game(options),
         [cmd] if cmd == "inventory" => (None, None),
         [cmd,options@..] if cmd == "ctf" => {
             let (map,opts)=CtfOptions::parse(options)?;
@@ -1414,7 +1460,7 @@ fn main() -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 concat!(
-                    "usage: tribes play FILE [MAP] | tribes inspect-rec FILE | tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] [--bots N] [--greed] [--hoard] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
+                    "usage: tribes game [-mission NAME TYPE] [-mod NAME] | tribes server [-mission NAME TYPE] [-mod NAME] | tribes play FILE [MAP] | tribes inspect-rec FILE | tribes inventory | tribes ctf [map] [--team 1|2] [--solo] | tribes ctf [map] --host-local PORT | tribes ctf [map] --join-local PORT | tribes check-ctf | tribes hunters [map] [--bots N] [--greed] [--hoard] | tribes check-hunters | tribes check-tr2 | tribes check-shrike | tribes view [raindance|titan|archipelago|katabatic|riverdance|minotaur|tombstone|dusttodust|beggarsrun|sanctuary|alcatraz|training1|training3|dangerouscrossing|treasureisland|solsdescent|haven|skinnydip|frozenfury|godsrift|phasmadust|crater71]",
                     " | tribes view raindance [--deep-water|--lava]"
                 ),
             ))

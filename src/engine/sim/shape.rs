@@ -27,6 +27,8 @@ use std::rc::Rc;
 /// How much the red and white flashes fade in one tick.
 const FLASH_FADE: f32 = 0.007;
 const TRIGGERS: usize = 6;
+/// How much of a cloaked shape still shows.
+const CLOAKED: f32 = 0.1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum Health {
@@ -100,7 +102,7 @@ impl Sim {
         let shape = self.shapes.get(&id);
         shape.is_none_or(|shape| shape.health == Health::Enabled)
     }
-    fn data_number(&self, id: u32, name: &str) -> f32 {
+    pub(super) fn data_number(&self, id: u32, name: &str) -> f32 {
         let data = self.reference(id, "dataBlock");
         data.map_or(0., |data| self.number(data, name))
     }
@@ -252,6 +254,18 @@ impl Vm<Sim> {
         let node = self.node(id, &format!("mount{slot}"));
         let place = self.host.transform(id);
         node.map_or(place, |node| place.then(node))
+    }
+}
+
+impl Shape {
+    /// How red and how white the view is.
+    pub(super) fn flashes(&self) -> [f32; 2] {
+        [self.damage_flash, self.white_out]
+    }
+    /// How much of it shows, from 0 to 1.
+    pub(super) fn opacity(&self) -> f32 {
+        let cloak = if self.cloaked { CLOAKED } else { 1. };
+        self.animation.opacity() * cloak
     }
 }
 
