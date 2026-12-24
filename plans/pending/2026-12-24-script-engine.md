@@ -1,6 +1,6 @@
 # Turning the game into a scriptable engine
 
-Date: 2026-12-24. Status: approved, phases 0 to 4 and groups 1 and 2 of phase 5 complete. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
+Date: 2026-12-24. Status: approved, phases 0 to 4 and groups 1 to 3 of phase 5 complete. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
 
 ## Purpose
 
@@ -193,7 +193,7 @@ Move one group at a time, deleting its old hosts in the same change:
 
 1. Remaining projectiles, packs, grenades and mines (done, except that the old hosts remain)
 2. Power, generators, stations, sensors and force fields (done, except that the old hosts remain)
-3. Turrets and deployables
+3. Turrets and deployables (done, except that the old hosts remain)
 4. Vehicles
 5. Bots and navigation
 6. Hunters and TR2, then DM, Siege, CnH, DnD, Bounty, Rabbit and Team Hunters

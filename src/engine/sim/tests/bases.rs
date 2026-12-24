@@ -5,7 +5,7 @@ use super::{
     *,
 };
 
-fn join(name: &str, mission: &str) -> (Vm<Sim>, Folder) {
+pub(super) fn join(name: &str, mission: &str) -> (Vm<Sim>, Folder) {
     let user = folder(name);
     let mut vm = host(&user, mission, &[]);
     vm.seed_random(1);
@@ -32,7 +32,7 @@ fn join(name: &str, mission: &str) -> (Vm<Sim>, Folder) {
     (vm, user)
 }
 
-fn is_true(vm: &mut Vm<Sim>, code: &str) -> bool {
+pub(super) fn is_true(vm: &mut Vm<Sim>, code: &str) -> bool {
     &*vm.eval_text(&format!("return ({code}) ? 1 : 0;")) == "1"
 }
 

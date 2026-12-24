@@ -1,12 +1,16 @@
 use super::*;
 use crate::engine::{boot, install, vfs::Vfs};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 mod bases;
 mod mods;
 mod play;
 mod scene;
 mod traces;
+mod turrets;
 mod weapons;
 
 struct Folder(PathBuf);
@@ -16,7 +20,10 @@ impl Drop for Folder {
     }
 }
 fn folder(name: &str) -> Folder {
-    let dir = std::env::temp_dir().join(format!("tribes-sim-{name}-{}", std::process::id()));
+    // Tests run side by side in one process, and names can repeat.
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let own = (std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+    let dir = std::env::temp_dir().join(format!("tribes-sim-{name}-{}-{}", own.0, own.1));
     std::fs::create_dir_all(dir.join("game/base/scripts")).unwrap();
     Folder(dir)
 }

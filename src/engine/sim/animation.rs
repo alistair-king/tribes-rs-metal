@@ -151,6 +151,9 @@ impl Vm<Sim> {
             let at = (pitch - low) / (high - low).max(0.01);
             running.push((arm, at.clamp(0., 1.)));
         }
+        for (name, at) in self.host.turret_pose(id) {
+            running.extend(model.find_sequence(name).map(|sequence| (sequence, at)));
+        }
         running.retain(|(sequence, _)| *sequence < model.sequences.len());
         let pose = model.pose(&running);
         Some((model, pose))

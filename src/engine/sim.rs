@@ -12,6 +12,7 @@ mod classes;
 mod connection;
 mod contact;
 mod data;
+mod deploy;
 mod field;
 mod image;
 mod input;
@@ -28,6 +29,7 @@ mod sensor;
 mod shape;
 mod space;
 mod targets;
+mod turret;
 
 use super::boot::TICK;
 use super::vm::{number::to_int, Creation, Level, Objects, Vm};
@@ -134,6 +136,9 @@ pub struct Sim {
     fields: HashMap<u32, field::Field>,
     /// Physical zones that are switched off.
     idle_zones: BTreeSet<u32>,
+    turrets: HashMap<u32, turret::Turret>,
+    /// State of the dice for turrets that miss.
+    dice: u32,
     shots: HashMap<u32, projectile::Shot>,
     /// Fired in this tick and not moved yet.
     launched: Vec<u32>,
@@ -165,6 +170,8 @@ impl Default for Sim {
             triggers: HashMap::new(),
             fields: HashMap::new(),
             idle_zones: BTreeSet::new(),
+            turrets: HashMap::new(),
+            dice: 1,
             shots: HashMap::new(),
             launched: Vec::new(),
             space: Default::default(),
@@ -392,7 +399,9 @@ impl Objects for Sim {
             Some((first, rest)) => (first, Some(rest)),
             None => (text, None),
         };
-        let number = !first.is_empty() && first.bytes().all(|c| c.is_ascii_digit());
+        // Only the first digit counts, so that the result of a ray cast, which
+        // starts with an ID, works as an object.
+        let number = first.starts_with(|c: char| c.is_ascii_digit());
         // `-1` finds nothing, which scripts rely on after a failed search.
         let id = if number {
             Some(to_int(first)).filter(|id| self.get(*id).is_some())
@@ -523,6 +532,8 @@ impl Vm<Sim> {
         field::register(self);
         lock::register(self);
         projectile::register(self);
+        turret::register(self);
+        deploy::register(self);
         self.host.next = ROOT;
         self.add_built_in("SimGroup", "RootGroup");
         self.host.next = FIRST_ID;
@@ -598,6 +609,9 @@ impl Vm<Sim> {
             if ANNOUNCED.iter().any(|class| is(self, class)) {
                 self.notify(data, "onAdd", &[object]);
             }
+            if self.host.get(id).is_some() && is(self, "Turret") {
+                self.first_barrel(id);
+            }
             if self.host.get(id).is_some() && is(self, "Projectile") {
                 self.launch(id);
             }
@@ -669,6 +683,7 @@ impl Vm<Sim> {
         self.host.shapes.remove(&id);
         self.host.shots.remove(&id);
         self.host.fields.remove(&id);
+        self.host.turrets.remove(&id);
         self.host.idle_zones.remove(&id);
         self.host.input.forget(id);
         self.host.forget_events(id);
@@ -721,6 +736,8 @@ impl Vm<Sim> {
             self.tick_player(id, input.unwrap_or_default());
         } else if self.host.is_a(id, "Item") {
             self.tick_item(id);
+        } else if self.host.is_a(id, "Turret") {
+            self.tick_turret(id, input.as_ref());
         } else if let Some(input) = input.filter(|_| self.host.is_a(id, "Camera")) {
             self.tick_camera(id, input);
         }

@@ -248,6 +248,13 @@ impl Vm<Sim> {
         if let Some(eye) = self.node(id, "eye") {
             place.position = place.point(eye.position);
         }
+        if let Some(way) = self.host.barrel(id) {
+            // Someone who steers a turret looks along its barrel.
+            let [x, y, z] = way;
+            let turn = matrix::rotation([0., 0., 1.], x.atan2(y));
+            let tilt = matrix::rotation([1., 0., 0.], -z.clamp(-1., 1.).asin());
+            place.rotation = matrix::multiply(turn, tilt);
+        }
         let pitch = self.host.shape(id).pitch;
         if self.host.is_a(id, "Player") {
             let tilt = matrix::rotation([1., 0., 0.], pitch);

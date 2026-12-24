@@ -11,6 +11,7 @@ use super::{
 use std::rc::Rc;
 
 mod math;
+pub use math::random;
 mod units;
 
 const ANY: usize = usize::MAX;

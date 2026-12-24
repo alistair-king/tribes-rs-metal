@@ -28,12 +28,15 @@ fn number_text(n: f32) -> Value {
     Value::from(f64::from(n)).into_text().into()
 }
 
+/// The generator in the original executable: multiply by 16807, modulo
+/// 2^31 - 1.
+pub fn random(state: &mut u32) -> u32 {
+    *state = (u64::from(*state) * MULTIPLIER % u64::from(MODULUS)) as u32;
+    *state
+}
 impl<H: Objects> Vm<H> {
-    /// The generator in the original executable: multiply by 16807, modulo
-    /// 2^31 - 1.
     pub fn next_random(&mut self) -> u32 {
-        self.random = (u64::from(self.random) * MULTIPLIER % u64::from(MODULUS)) as u32;
-        self.random
+        random(&mut self.random)
     }
     /// Zero would repeat for ever.
     pub fn seed_random(&mut self, seed: u32) {

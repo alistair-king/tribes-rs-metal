@@ -64,6 +64,8 @@ struct Kind {
     data: u32,
     states: Vec<State>,
     uses_energy: bool,
+    /// Takes its energy from the turret's own store.
+    uses_capacitor: bool,
     min_energy: f32,
 }
 pub(super) struct Image {
@@ -106,6 +108,11 @@ impl Sim {
     }
     fn image(&mut self, id: u32, slot: usize) -> Option<&mut Image> {
         self.shapes.get_mut(&id)?.images.get_mut(slot)?.as_mut()
+    }
+    /// The datablock of the image in a slot.
+    pub(super) fn mounted(&self, id: u32, slot: usize) -> Option<u32> {
+        let image = self.images(id).find(|(i, _)| *i == slot)?.1;
+        Some(image.model.data).filter(|data| self.get(*data).is_some())
     }
     /// The weight of a shape and all it carries.
     pub(super) fn mass(&self, id: u32) -> f32 {
@@ -167,6 +174,7 @@ impl Vm<Sim> {
             data,
             states,
             uses_energy: self.host.is_on(data, "usesEnergy"),
+            uses_capacitor: self.host.is_on(data, "useCapacitor"),
             min_energy: self.host.number(data, "minEnergy"),
         }
     }
@@ -207,6 +215,7 @@ impl Vm<Sim> {
             skin: wanted.skin,
             pending: None,
         });
+        self.name_barrel(id, slot, &self.host.objects[&wanted.data].name.clone());
         self.enter(id, slot, 0, true);
         self.notify_image(id, slot, "onMount");
     }
@@ -217,8 +226,15 @@ impl Vm<Sim> {
         self.notify_image(id, slot, "onUnmount");
         if self.host.get(id).is_some() {
             self.host.shape(id).images[slot] = None;
+            self.name_barrel(id, slot, "");
         }
         true
+    }
+    /// Scripts read from this field which barrel a turret has.
+    fn name_barrel(&mut self, id: u32, slot: usize, barrel: &str) {
+        if slot == 0 && self.host.is_a(id, "Turret") {
+            self.host.set(id, "initialBarrel", barrel);
+        }
     }
 
     /// Change to a state, and on to the next one while nothing keeps the image
@@ -318,8 +334,10 @@ impl Vm<Sim> {
         if model.uses_energy {
             let energy = (self.host.shape(id).energy - state.drain * seconds).max(0.);
             self.host.set_energy(id, energy);
+            let store = self.host.capacitor(id).filter(|_| model.uses_capacitor);
+            let enough = store.map_or(energy > model.min_energy, |n| n >= model.min_energy);
             if let Some(image) = self.host.image(id, slot) {
-                image.flags[AMMO] = energy > model.min_energy;
+                image.flags[AMMO] = enough;
             }
         }
         let Some(image) = self.host.image(id, slot) else {
@@ -329,6 +347,11 @@ impl Vm<Sim> {
         let next = image.way_out().filter(|_| over || !state.waits);
         if let Some(next) = next.or(state.after.filter(|_| over)) {
             self.enter(id, slot, next, false);
+        }
+    }
+    pub(super) fn load_image(&mut self, id: u32, slot: usize, loaded: bool) {
+        if let Some(image) = self.host.image(id, slot) {
+            image.flags[LOADED] = loaded;
         }
     }
     pub(super) fn pull_trigger(&mut self, id: u32, slot: usize, down: bool) {
@@ -406,7 +429,8 @@ impl Vm<Sim> {
         } else {
             None
         };
-        aimed.unwrap_or_else(|| forward(muzzle.rotation))
+        let along = aimed.or_else(|| self.host.barrel(id));
+        along.unwrap_or_else(|| forward(muzzle.rotation))
     }
     fn aim(&mut self, id: u32, from: Vector) -> Option<Vector> {
         let eye = self.eye(id);

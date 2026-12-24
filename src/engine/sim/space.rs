@@ -507,6 +507,17 @@ impl Vm<Sim> {
         let mut boxed = self.host.boxed(mask).into_iter();
         !boxed.any(|id| overlap(self.world_box(id), around))
     }
+    /// Whether nothing solid reaches into a box that is turned.
+    pub(super) fn is_block_empty(
+        &mut self,
+        middle: Vector,
+        half: Vector,
+        turn: Rotation,
+        mask: u32,
+    ) -> bool {
+        let sides = matrix::transpose(turn).map(v);
+        self.with_world(|_, world| !world.touches_block(v(middle), v(half), sides, mask))
+    }
     /// Objects whose boxes reach into this one.
     pub(super) fn inside(&mut self, around: Bounds, mask: u32) -> Vec<u32> {
         let mut found = self.host.matching(mask);

@@ -587,6 +587,22 @@ impl World {
         self.around(center - half, center + half, mask)
             .any(|(index, offset)| self.faces[index].meets_box(center - offset, half))
     }
+    /// The same for a box that is turned, given by the directions of its sides.
+    pub(crate) fn touches_block(&self, center: V, half: V, sides: [V; 3], mask: u32) -> bool {
+        let far = |axis: fn(V) -> f32| {
+            let [x, y, z] = sides.map(|side| axis(side).abs());
+            x * half.0 + y * half.1 + z * half.2
+        };
+        let reach = V(far(|v| v.0), far(|v| v.1), far(|v| v.2));
+        let turned = |p: V| V(p.dot(sides[0]), p.dot(sides[1]), p.dot(sides[2]));
+        self.around(center - reach, center + reach, mask)
+            .any(|(index, offset)| {
+                let face = self.faces[index];
+                let [a, b, c] = [face.a, face.b, face.c].map(|p| turned(p + offset - center));
+                let n = turned(face.n);
+                Triangle { a, b, c, n, ..face }.meets_box(V::default(), half)
+            })
+    }
     /// The first face a moving box meets: how far along `delta`, the normal
     /// towards the box and the object, or `None` for the terrain.
     pub(crate) fn sweep(
@@ -1066,6 +1082,13 @@ mod tests {
         assert!(world.touches(V(0., 3.4, 2.), half, 8));
         assert!(!world.touches(V(0., 3.6, 2.), half, 8));
         assert!(!world.touches(V(0., 3., 2.), half, 4));
+        let turned = |angle: f32, mask| {
+            let (sin, cos) = angle.sin_cos();
+            let sides = [V(cos, sin, 0.), V(-sin, cos, 0.), UP];
+            world.touches_block(V(0., 3.6, 2.), half, sides, mask)
+        };
+        // Only a corner reaches the wall.
+        assert!(!turned(0., 8) && turned(0.785, 8) && !turned(0.785, 4));
         // Beside the slanted edge, where only the bounds overlap.
         assert!(!world.touches(V(4.4, 3., 8.), half, 8));
         world.remove_object(7);

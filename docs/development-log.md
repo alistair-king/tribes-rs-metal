@@ -3508,3 +3508,15 @@ Power itself is entirely in the scripts, so generators and stations needed almos
 Known gaps: sensors use the datablock's field of view, not a player's zoom. The flag for a target that was just pinged is not kept, as nothing shows it yet. Alarm lights do not move. The original looks through a zone's whole movement volume, while we use the box around the start and end of a tick.
 
 Formatting, strict Clippy and all 584 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 3
+
+`turret.rs` unfolds, aims and swaps barrels. `deploy.rs` checks whether something fits. The scripts still pick the target, build the shot, count deployed items and explain why a place is no good.
+
+`tests/turrets.rs` covers all of it on Katabatic. All five big barrels hit an enemy in the air. A turret loses its target when power, sight or hostility goes, and it folds up afterwards. A barrel pack swaps the barrel, a client steers a turret from the command map, and a player deploys sensors, a station and both kinds of turret.
+
+The barrel pack showed a mistake in how we looked up objects: the result of a ray cast did not work as an object. The original only looks at the first digit, and now we do too.
+
+Known gaps: sequences that belong to an image's states, such as a barrel that slides out, are not shown yet. The original has its own dice for turrets that miss, whose seed we did not look up. The `revyaxis` axis aims wrongly in the original, and we kept that.
+
+Formatting, strict Clippy and all 591 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
