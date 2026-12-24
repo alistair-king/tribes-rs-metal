@@ -1,0 +1,363 @@
+//! Shots in the air. A straight shot knows its whole path from the start and
+//! only looks out for things that move. A grenade falls and bounces until it
+//! is armed. What a hit does is up to the scripts.
+//!
+//! Beams and guided projectiles are still missing.
+use super::{space::Hit, Sim};
+use crate::{
+    collision::V,
+    engine::{
+        boot::TICK,
+        matrix::Vector,
+        vm::{Level, Objects, Vm},
+    },
+};
+use std::f32::consts::PI;
+
+/// Ticks during which a shot passes through whoever fired it.
+const SPARE_TICKS: u32 = 7;
+/// Ticks that a shot stays after its end, so that clients see where it hit.
+const LINGER_TICKS: u32 = 13;
+/// An explosion happens this far off the surface.
+const OFF_SURFACE: f32 = 0.01;
+/// Bounces that a grenade handles in one tick.
+const MOST_BOUNCES: usize = 5;
+/// A bouncing grenade continues this far off the surface.
+const BOUNCE_GAP: f32 = 0.05;
+/// A grenade starts this far behind the muzzle.
+const SETBACK: f32 = 0.15;
+const GRAVITY: f32 = -20. * 0.4905;
+/// Liquids up to this position in the list are water. The rest are lava.
+const LAST_WATER: usize = 3;
+/// Bits that directions keep when they are sent.
+const DIRECTION_BITS: u32 = 14;
+const DRIFT_BITS: u32 = 7;
+const FIXED: [&str; 4] = ["Static", "Terrain", "Interior", "ForceField"];
+const MOVING: [&str; 7] = [
+    "Player",
+    "Vehicle",
+    "Turret",
+    "DamagableItem",
+    "Sensor",
+    "Station",
+    "Generator",
+];
+
+/// A straight part of a path. Times are in milliseconds from the shot.
+struct Leg {
+    start: Vector,
+    velocity: Vector,
+    from: u32,
+    to: u32,
+    end: Vector,
+    normal: Vector,
+    /// It ends at something solid.
+    hit: bool,
+    object: Option<u32>,
+}
+enum Flight {
+    Straight(Vec<Leg>),
+    Falling { velocity: Vector, armed: u32 },
+}
+pub(super) struct Shot {
+    ticks: u32,
+    /// The tick in which it disappears.
+    last: u32,
+    exploded: bool,
+    flight: Flight,
+}
+
+fn sum(a: Vector, b: Vector, part: f32) -> Vector {
+    std::array::from_fn(|i| a[i] + b[i] * part)
+}
+fn dot(a: Vector, b: Vector) -> f32 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+fn length(v: Vector) -> f32 {
+    dot(v, v).sqrt()
+}
+fn reflect(v: Vector, normal: Vector) -> Vector {
+    sum(v, normal, -2. * dot(v, normal))
+}
+/// A direction as it arrives after being sent as two angles.
+fn sent(v: Vector, bits: u32) -> Vector {
+    let round = |part: f32, bits: u32| {
+        let most = ((1u32 << bits) - 1) as f32;
+        ((part + 1.) * 0.5 * most).trunc() * 2. / most - 1.
+    };
+    let turn = round(v[0].atan2(v[1]) / PI, bits + 1) * PI;
+    let rise = round(v[2].atan2(v[0].hypot(v[1])) * 2. / PI, bits) * PI / 2.;
+    [turn.sin() * rise.cos(), turn.cos() * rise.cos(), rise.sin()]
+}
+fn fixed([x, y, z]: Vector) -> String {
+    format!("{x:.6} {y:.6} {z:.6}")
+}
+
+impl Sim {
+    /// The object in one of the fields that hold a number.
+    fn numbered(&self, id: u32, field: &str) -> Option<u32> {
+        self.find(&self.text(id, field))
+    }
+    /// The part of the shooter's velocity that a shot keeps.
+    fn drift(&mut self, id: u32, data: u32) -> Vector {
+        let source = self.numbered(id, "sourceObject");
+        let Some(source) = source else {
+            return [0.; 3];
+        };
+        let mover = self.numbered(id, "vehicleObject").unwrap_or(source);
+        let V(x, y, z) = self.shape(mover).body.velocity;
+        let kept = [x, y, z].map(|n| n * self.number(data, "velInheritFactor"));
+        let speed = (length(kept) + 0.5).trunc();
+        if speed == 0. {
+            return [0.; 3];
+        }
+        sent(kept, DRIFT_BITS).map(|n| n * speed)
+    }
+}
+
+impl Vm<Sim> {
+    /// Start the flight of a new projectile.
+    pub(super) fn launch(&mut self, id: u32) {
+        let Some(data) = self.host.reference(id, "dataBlock") else {
+            return;
+        };
+        if self.host.numbered(id, "sourceObject").is_none() {
+            let text = "Projectile::onAdd: mSourceObjectId is invalid";
+            self.print(Level::Error, text.into());
+        }
+        let start = self.host.floats(id, "initialPosition");
+        let direction = self.host.floats(id, "initialDirection");
+        let drift = self.host.drift(id, data);
+        let life = self.host.number(data, "lifetimeMS") as u32;
+        let (start, last, flight) = if self.host.is_a(id, "LinearProjectile") {
+            let legs = self.path(data, start, sent(direction, DIRECTION_BITS), drift, life);
+            let end = legs.last().map_or(0, |leg| leg.to);
+            (start, end / TICK + LINGER_TICKS, Flight::Straight(legs))
+        } else if &*self.host.class(id).name == "GrenadeProjectile" {
+            let speed = self.host.number(data, "muzzleVelocity");
+            let velocity = sum(drift, direction, speed);
+            let armed = self.host.number(data, "armingDelayMS") as u32 / TICK;
+            let far = length(velocity);
+            let start = if far > 0.01 {
+                sum(start, velocity, -SETBACK / far)
+            } else {
+                start
+            };
+            (start, life / TICK, Flight::Falling { velocity, armed })
+        } else {
+            return;
+        };
+        let shot = Shot {
+            ticks: 0,
+            last,
+            exploded: false,
+            flight,
+        };
+        self.host.shots.insert(id, shot);
+        self.host.launched.push(id);
+        self.host.set_position(id, start);
+    }
+
+    /// Plan a straight shot up to the first solid thing. Water slows it down,
+    /// turns it away or sets it off.
+    fn path(
+        &mut self,
+        data: u32,
+        start: Vector,
+        direction: Vector,
+        drift: Vector,
+        life: u32,
+    ) -> Vec<Leg> {
+        let speed = |vm: &Self, name| sum(drift, direction, vm.host.number(data, name));
+        if self.host.liquid(start, 1.).is_some() {
+            let velocity = speed(self, "wetVelocity");
+            return vec![self.leg(start, velocity, 0, life)];
+        }
+        let mut first = self.leg(start, speed(self, "dryVelocity"), 0, life);
+        let Some(water) = self.cast_surface(start, first.end) else {
+            return vec![first];
+        };
+        let way = sum(first.end, start, -1.);
+        let part = length(sum(water.point, start, -1.)) / length(way).max(f32::EPSILON);
+        first.to = (first.to as f32 * part) as u32;
+        (first.end, first.normal, first.hit) = (water.point, water.normal, false);
+
+        let velocity = if !self.host.is_on(data, "explodeOnWaterImpact") {
+            speed(self, "wetVelocity")
+        } else {
+            let angle = self.host.number(data, "reflectOnWaterImpactAngle");
+            let steep = (90. - angle).to_radians().cos();
+            let along = dot(first.velocity, water.normal).abs() / length(first.velocity);
+            if along >= steep || self.host.liquid_kind(water.object) > LAST_WATER {
+                first.hit = true;
+                return vec![first];
+            }
+            reflect(first.velocity, water.normal)
+        };
+        let second = self.leg(first.end, velocity, first.to, life);
+        vec![first, second]
+    }
+    fn leg(&mut self, start: Vector, velocity: Vector, from: u32, life: u32) -> Leg {
+        let left = life.saturating_sub(from) as f32;
+        let end = sum(start, velocity, left * 0.001);
+        let hit = self.cast(start, end, self.types(&FIXED), &[]);
+        let speed = length(velocity).max(f32::EPSILON);
+        let mut leg = Leg {
+            start,
+            velocity,
+            from,
+            to: life,
+            end,
+            normal: velocity.map(|n| -n / speed),
+            hit: hit.is_some(),
+            object: None,
+        };
+        if let Some(hit) = hit {
+            let whole = length(sum(end, start, -1.)).max(f32::EPSILON);
+            let part = length(sum(hit.point, start, -1.)) / whole;
+            leg.to = from + (left * part) as u32;
+            (leg.end, leg.normal, leg.object) = (hit.point, hit.normal, Some(hit.object));
+        }
+        leg
+    }
+
+    pub(super) fn tick_projectile(&mut self, id: u32) {
+        let Some(shot) = self.host.shots.get_mut(&id) else {
+            return;
+        };
+        shot.ticks += 1;
+        if shot.ticks >= shot.last {
+            return self.delete(id);
+        }
+        if shot.exploded {
+            return;
+        }
+        let spared: Vec<u32> = if shot.ticks < SPARE_TICKS {
+            let fields = ["sourceObject", "vehicleObject"].into_iter();
+            fields.filter_map(|f| self.host.numbered(id, f)).collect()
+        } else {
+            Vec::new()
+        };
+        match self.host.shots[&id].flight {
+            Flight::Straight(_) => self.fly(id, &spared),
+            Flight::Falling { velocity, armed } => self.fall(id, velocity, armed, &spared),
+        }
+    }
+    fn fly(&mut self, id: u32, spared: &[u32]) {
+        let shot = &self.host.shots[&id];
+        let Flight::Straight(legs) = &shot.flight else {
+            return;
+        };
+        let Some(last) = legs.last() else { return };
+        if (shot.ticks - 1) * TICK >= last.to {
+            let (point, normal, object) = (last.end, last.normal, last.object);
+            let data = self.host.reference(id, "dataBlock");
+            let ends = data.is_some_and(|data| self.host.is_on(data, "explodeOnDeath"));
+            if !last.hit && !ends {
+                return self.delete(id);
+            }
+            if let Some(object) = object {
+                self.strike(id, object, point, normal);
+            }
+            return self.explode(id, point, normal, true);
+        }
+        let time = shot.ticks * TICK;
+        let leg = legs.iter().find(|leg| time <= leg.to);
+        let to = leg.map_or(last.end, |leg| {
+            sum(leg.start, leg.velocity, (time - leg.from) as f32 * 0.001)
+        });
+        let mask = self.types(&MOVING);
+        match self.cast(self.host.position(id), to, mask, spared) {
+            Some(Hit {
+                object,
+                point,
+                normal,
+            }) => {
+                self.host.set_position(id, point);
+                self.strike(id, object, point, normal);
+                self.explode(id, point, normal, true);
+            }
+            None => self.host.set_position(id, to),
+        }
+    }
+    fn fall(&mut self, id: u32, mut velocity: Vector, armed: u32, spared: &[u32]) {
+        let Some(data) = self.host.reference(id, "dataBlock") else {
+            return;
+        };
+        let step = TICK as f32 * 0.001;
+        let n = |name| self.host.number(data, name);
+        let (friction, bounce) = (n("grenadeFriction"), n("grenadeElasticity"));
+        let mut from = self.host.position(id);
+        let liquid = self.host.liquid(from, 1.);
+        if liquid.is_some_and(|liquid| liquid.kind <= LAST_WATER) {
+            velocity = sum(velocity, velocity, -15. * n("drag") * step);
+        }
+        velocity[2] += GRAVITY * n("gravityMod") * step;
+        let mut to = sum(from, velocity, step);
+
+        // Lava sets it off.
+        let surface = self.cast_surface(from, to);
+        if let Some(hit) = surface.filter(|h| self.host.liquid_kind(h.object) > LAST_WATER) {
+            return self.end(id, hit);
+        }
+        let mask = self.types(&FIXED) | self.types(&MOVING);
+        let mut left = 1.;
+        let mut place = None;
+        for _ in 0..MOST_BOUNCES {
+            let way = sum(to, from, -1.);
+            let hit = if way.iter().all(|n| n.abs() < 1e-4) {
+                None
+            } else {
+                self.cast(from, to, mask, spared)
+            };
+            let Some(hit) = hit else {
+                place = Some(to);
+                break;
+            };
+            if self.host.shots[&id].ticks > armed {
+                return self.end(id, hit);
+            }
+            let normal = hit.normal;
+            velocity = reflect(velocity, normal);
+            let slide = sum(velocity, normal, -dot(velocity, normal));
+            velocity = sum(velocity, slide, -friction).map(|n| n * bounce);
+            left *= 1. - length(sum(hit.point, from, -1.)) / length(way);
+            from = sum(hit.point, normal, BOUNCE_GAP);
+            to = sum(from, velocity, left * step);
+        }
+        // After too many bounces it stays where it was for this tick.
+        if let Some(place) = place {
+            self.host.set_position(id, place);
+        }
+        if let Some(shot) = self.host.shots.get_mut(&id) {
+            shot.flight = Flight::Falling { velocity, armed };
+        }
+    }
+    /// A grenade goes off and disappears a moment later.
+    fn end(&mut self, id: u32, hit: Hit) {
+        self.host.set_position(id, hit.point);
+        if let Some(shot) = self.host.shots.get_mut(&id) {
+            shot.last = shot.ticks + LINGER_TICKS;
+        }
+        self.explode(id, hit.point, hit.normal, false);
+    }
+    fn strike(&mut self, id: u32, object: u32, point: Vector, normal: Vector) {
+        let args = [
+            object.to_string().into(),
+            "1.000000".into(),
+            fixed(point).into(),
+            fixed(normal).into(),
+        ];
+        self.notify_data(id, "onCollision", &args);
+    }
+    fn explode(&mut self, id: u32, point: Vector, normal: Vector, straight: bool) {
+        // The hit may have deleted it.
+        let Some(shot) = self.host.shots.get_mut(&id) else {
+            return;
+        };
+        shot.exploded = true;
+        let point = fixed(sum(point, normal, OFF_SURFACE)).into();
+        let strength = if straight { "1.000000" } else { "1.0" };
+        self.notify_data(id, "onExplode", &[point, strength.into()]);
+    }
+}

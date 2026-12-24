@@ -34,7 +34,7 @@ pub(super) struct Trigger {
 
 pub(super) struct Liquid {
     pub medium: Medium,
-    /// Position of its kind in the list the class gives.
+    /// See `liquid_kind`.
     pub kind: usize,
 }
 
@@ -57,6 +57,15 @@ fn block_meets([corner, x, y, z]: [Vector; 4], [low, high]: Bounds) -> bool {
 }
 
 impl Sim {
+    /// Position of a liquid's kind in the list the class gives.
+    pub(super) fn liquid_kind(&self, id: u32) -> usize {
+        let kind = self.text(id, "liquidType");
+        let field = self.class(id).field("liquidtype");
+        let mut kinds = field.iter().flat_map(|f| f.words.iter());
+        kinds
+            .position(|k| k.eq_ignore_ascii_case(&kind))
+            .unwrap_or(0)
+    }
     /// The liquid around something of this height.
     pub(super) fn liquid(&self, [x, y, z]: Vector, height: f32) -> Option<Liquid> {
         self.space.placed.iter().copied().find_map(|id| {
@@ -71,15 +80,13 @@ impl Sim {
             if !within || !(bottom..top).contains(&z) {
                 return None;
             }
-            let kind = self.text(id, "liquidType");
-            let kinds = &self.class(id).field("liquidtype")?.words;
             Some(Liquid {
                 medium: Medium {
                     coverage: ((top - z) / height.max(0.01)).min(1.),
                     density: self.number(id, "density"),
                     viscosity: self.number(id, "viscosity"),
                 },
-                kind: kinds.iter().position(|k| k.eq_ignore_ascii_case(&kind))?,
+                kind: self.liquid_kind(id),
             })
         })
     }

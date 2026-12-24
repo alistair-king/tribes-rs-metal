@@ -105,6 +105,11 @@ impl Transform {
             rotation: multiply(self.rotation, inner.rotation),
         }
     }
+    pub fn inverse(self) -> Self {
+        let rotation = transpose(self.rotation);
+        let position = apply(rotation, self.position).map(|n| -n);
+        Self { position, rotation }
+    }
     pub fn point(&self, p: Vector) -> Vector {
         add(apply(self.rotation, p), self.position)
     }

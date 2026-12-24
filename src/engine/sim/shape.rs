@@ -3,6 +3,7 @@
 //! is decided by the scripts.
 use super::{
     camera::Orbit,
+    image::Images,
     input::Move,
     item::Item,
     methods::{add_rows, this, truth, Row},
@@ -68,6 +69,7 @@ pub(super) struct Shape {
     pub move_disabled: bool,
     pub orbit: Option<Orbit>,
     pub item: Item,
+    pub images: Images,
     /// What was touched lately, and until when it counts as the same touch.
     pub contacts: Vec<(u32, u32)>,
     /// The kind of liquid around it.
@@ -89,6 +91,10 @@ impl Sim {
     pub(super) fn is_hidden(&self, id: u32) -> bool {
         self.shapes.get(&id).is_some_and(|shape| shape.hidden)
     }
+    pub(super) fn is_alive(&self, id: u32) -> bool {
+        let shape = self.shapes.get(&id);
+        shape.is_none_or(|shape| shape.health == Health::Enabled)
+    }
     fn data_number(&self, id: u32, name: &str) -> f32 {
         let data = self.reference(id, "dataBlock");
         data.map_or(0., |data| self.number(data, name))
@@ -97,7 +103,7 @@ impl Sim {
         let data = self.reference(id, "dataBlock");
         data.is_some_and(|data| self.is_on(data, name))
     }
-    fn set_energy(&mut self, id: u32, energy: f32) {
+    pub(super) fn set_energy(&mut self, id: u32, energy: f32) {
         let most = self.data_number(id, "maxEnergy");
         self.shape(id).energy = energy.min(most).max(0.);
     }
@@ -174,6 +180,7 @@ impl Vm<Sim> {
         if !self.host.data_is_on(id, "isInvincible") {
             self.repair(id);
         }
+        self.tick_images(id);
         let Some(input) = input else { return };
         for (i, &down) in input.triggers.iter().enumerate() {
             // A callback can delete the object.
@@ -233,7 +240,7 @@ impl Vm<Sim> {
         place
     }
     /// Where something held at a mount point is.
-    fn slot(&mut self, id: u32, slot: u32) -> Transform {
+    pub(super) fn slot(&mut self, id: u32, slot: u32) -> Transform {
         let file = self.shape_file(id);
         let node = self.skeleton(&file);
         let node = node.and_then(|s| s.node(&format!("mount{slot}")));
@@ -390,7 +397,7 @@ const STATE: &[Row] = &[
     // The point it is applied at does not matter, as nothing spins.
     ("ShapeBase", "applyImpulse", |vm, a| {
         let [x, y, z] = matrix::numbers(&a[2]);
-        let mass = vm.host.data_number(this(a), "mass");
+        let mass = vm.host.mass(this(a));
         let shape = vm.host.shape(this(a));
         shape.body.velocity = shape.body.velocity + V(x, y, z) * (1. / mass.max(0.01));
         shape.item.wake();

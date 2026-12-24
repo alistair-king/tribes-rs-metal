@@ -28,7 +28,7 @@ These are the callbacks the server needs. The first column is the object whose m
 | Datablock | `onEnterLiquid(obj, coverage, type)`, `onLeaveLiquid(obj, type)` | Players, items and vehicles |
 | Player datablock | `onEnterMissionArea(obj)`, `doDismount(obj)`, `animationDone(obj)` | We did not trace the matching leave callback |
 | Item datablock | `onStickyCollision(obj)` | A sticky item lands |
-| Image datablock | The state's script, `onMount(obj, slot, state)`, `onUnmount(obj, slot, state)` | Weapon images |
+| Image datablock | The state's script, `onMount` and `onUnmount`, each with `(obj, slot)` | Weapon images |
 | Projectile datablock | `onCollision(shot, target, modifier, position, normal)`, `onExplode(shot, position, modifier)` | |
 | ELF projectile datablock | `zapTarget(shot, target, source)`, `unzapTarget(...)` | |
 | Target's datablock | `damageObject(target, source, position, amount, type)` | Vehicle collisions |
@@ -65,3 +65,11 @@ These come from reading the code of each function. The tests in `src/engine/sim/
 **Triggers.** A player who reaches into the block gets `onEnterTrigger` at once. After that an occupied trigger looks only now and then: it reports who left, then calls `onTickTrigger`. It waits until the time since the last look is more than `tickPeriodMS`, so 100 ms means every fifth tick.
 
 **Items.** A tick moves an item by 1/32 of a second, although the tick itself is 32 ms. On a hit, the speed into the surface is reversed and multiplied by `elasticity`, and `friction` times that speed is taken off the slide. An item handles three hits in a tick and then stops. It comes to rest below 0.15 m/s on something fixed, and checks every 64 ticks whether that is still there.
+
+**Images.** Every tick takes 1/32 of a second from an image's timer, although the tick is 32 ms. An image leaves its state for the first condition that applies, in the order loaded, ammo, target, wet, trigger and timeout. With `stateWaitForTimeout` it stays until the timer runs out. A trigger counts at once, a change of ammunition in the next tick. An image with `usesEnergy` has ammunition while the energy is above `minEnergy`. A new image waits as long as the current state forbids the change, but `unmountImage` always works. `mountImage` always returns false. What a player carries adds its `mass` to the player's.
+
+**Aim.** `getMuzzleVector` for a player in first person points from the muzzle to whatever is in the middle of the view, up to 500 m away. Anything nearer than 6 m counts as 6 m away. A muzzle that sticks through a wall fires from the wall.
+
+**Projectiles.** A projectile moves for the first time in the tick it is fired, and passes through its source for six ticks. Straight shots plan their whole path when fired, first against fixed things and then against water, and look for moving things each tick. A shot stays in the world for up to 13 ticks after its end. The speed taken over from the shooter is rounded to whole metres a second, and directions to the precision they have on the network. Grenades start 0.15 m behind the muzzle and bounce until `armingDelayMS` is over. A bounce first takes `grenadeFriction` off the slide and then multiplies the speed by `grenadeElasticity`. Grenades never call `onCollision`.
+
+**Explosions.** `calcExplosionCoverage` gives 1 if the centre of the target's box can be seen from the point or from 1 m above it, and otherwise 0.

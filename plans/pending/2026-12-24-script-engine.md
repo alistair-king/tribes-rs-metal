@@ -1,6 +1,6 @@
 # Turning the game into a scriptable engine
 
-Date: 2026-12-24. Status: approved, phases 0 to 3 complete, phase 4 in progress. Based on commit `cc09b5e`.
+Date: 2026-12-24. Status: approved, phases 0 to 3 complete, phase 4 in progress. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
 
 ## Purpose
 
@@ -174,10 +174,8 @@ One CTF map with one human: `GameConnection`, `Camera`, `Player`, `Item`, `Trigg
 
 → Check: spawn, move, fire, take damage, die, respawn and capture a flag, all through stock scripts. Traces match phase 0 or the difference is explained. **The weapon and package test mods pass here.** This is the main go/no-go point.
 
-**In progress.** Stage 1, joining and moving, is done. The stock client and server scripts run together, load a mission, show the play screen, join a team, spawn a player and start the match. Only key presses go in. A test does this on every stock mission that has CTF, and once with Classic. Stage 2, contact, is done too. Items fall, bounce and rest, players pick them up and take the enemy's flag, triggers report who enters and leaves, players block each other, and falls hurt through `Armor::onImpact`. Still to do:
+**In progress.** Stage 1, joining and moving, is done. The stock client and server scripts run together, load a mission, show the play screen, join a team, spawn a player and start the match. Only key presses go in. A test does this on every stock mission that has CTF, and once with Classic. Stage 2, contact, is done too. Items fall, bounce and rest, players pick them up and take the enemy's flag, triggers report who enters and leaves, players block each other, and falls hurt through `Armor::onImpact`. Stage 3, combat, is done. Weapon images and linear, tracer and grenade projectiles work, and so do damage, death, respawn and capturing a flag. Still to do:
 
-- Weapon images and the three projectile types
-- Death, respawn and carrying the flag home
 - Animation timing (`playThread`), which stations and doors wait for
 - The scene feed and a playable command
 - The weapon and package test mods, and the comparison with phase 0

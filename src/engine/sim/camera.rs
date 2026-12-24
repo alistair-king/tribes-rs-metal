@@ -68,7 +68,7 @@ impl Vm<Sim> {
         let from = center(self.world_box(target));
         let to = std::array::from_fn(|i| from[i] - ahead[i] * distance);
         let mask = self.types(&BLOCKING);
-        match self.cast(from, to, mask, Some(target)) {
+        match self.cast(from, to, mask, &[target]) {
             Some(hit) => std::array::from_fn(|i| hit.point[i] + hit.normal[i] * RADIUS),
             None => to,
         }

@@ -21,6 +21,8 @@ use std::{
 
 /// Objects that collide as geometry.
 const SOLID: [&str; 3] = ["InteriorInstance", "TSStatic", "StaticShape"];
+/// Classes that do something in a tick.
+const ACTIVE: [&str; 3] = ["ShapeBase", "Trigger", "Projectile"];
 const DEFAULT_GRAVITY: f32 = -20.;
 
 pub(super) type Bounds = [Vector; 2];
@@ -171,7 +173,7 @@ impl Sim {
     /// Whatever does something in a tick.
     pub(super) fn active(&self) -> Vec<u32> {
         let placed = self.space.placed.iter().copied();
-        let active = |id: &u32| self.is_a(*id, "ShapeBase") || self.is_a(*id, "Trigger");
+        let active = |id: &u32| ACTIVE.iter().any(|class| self.is_a(*id, class));
         placed.filter(active).collect()
     }
     /// Movable things of these types that collide as boxes.
@@ -363,25 +365,62 @@ impl Vm<Sim> {
         result
     }
 
-    /// The first thing on a line. `exempt` is ignored, usually the shooter.
+    /// Where a line goes through the surface of a liquid.
+    pub(super) fn cast_surface(&self, from: Vector, to: Vector) -> Option<Hit> {
+        let waters = self.host.space.placed.iter().copied();
+        let waters = waters.filter(|id| self.host.is_a(*id, "WaterBlock"));
+        let hits = waters.filter_map(|id| {
+            let corner = self.host.position(id);
+            let size: Vector = self.host.floats(id, "scale");
+            let top = corner[2] + size[2];
+            let (above, below) = (from[2] - top, to[2] - top);
+            if above * below > 0. || above == below {
+                return None;
+            }
+            let part = above / (above - below);
+            let point: Vector = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part);
+            let within = |i: usize| (corner[i]..=corner[i] + size[i]).contains(&point[i]);
+            let normal = [0., 0., 1.];
+            let hit = Hit {
+                object: id,
+                point,
+                normal,
+            };
+            (within(0) && within(1)).then_some((part, hit))
+        });
+        hits.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, hit)| hit)
+    }
+    /// The first thing on a line. Those in `exempt` are ignored, usually the
+    /// shooter.
     pub(super) fn cast(
         &mut self,
         from: Vector,
         to: Vector,
         mask: u32,
-        exempt: Option<u32>,
+        exempt: &[u32],
     ) -> Option<Hit> {
         let delta: Vector = std::array::from_fn(|i| to[i] - from[i]);
-        let exempt = exempt.unwrap_or(0);
-        let fixed = self.with_world(|_, world| world.cast_types(v(from), v(delta), mask, exempt));
+        let fixed = self.with_world(|vm, world| {
+            // Nothing needs more than one solid exemption.
+            let solid = &vm.host.space.solid;
+            let own = exempt.iter().copied().find(|id| solid.contains(id));
+            world.cast_types(v(from), v(delta), mask, own.unwrap_or(0))
+        });
         let mut best = fixed.map(|(point, normal, object)| Hit {
             object: object.or(self.host.terrain()).unwrap_or(0),
             point: array(point),
             normal: array(normal),
         });
         let length = |p: Vector| (0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f32>();
+        if mask & self.types(&["Water"]) != 0 {
+            let surface = self.cast_surface(from, to);
+            best = match (best, surface) {
+                (Some(a), Some(b)) if length(a.point) <= length(b.point) => Some(a),
+                (a, b) => b.or(a),
+            };
+        }
         for id in self.host.boxed(mask) {
-            if id == exempt {
+            if exempt.contains(&id) {
                 continue;
             }
             let bounds = self.world_box(id);

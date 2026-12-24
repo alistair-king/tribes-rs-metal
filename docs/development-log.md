@@ -3440,3 +3440,11 @@ Formatting, strict Clippy and all 544 tests passed, including those that need th
 Three things are simpler than the original. Items collide as upright boxes even when they are turned. A player bumping into another is pushed out along the shortest side of the box. The pause after a hard landing (`recoverDelay`) is missing, because the movement solver does not have it.
 
 Formatting, strict Clippy and all 551 tests passed, including those that need the installer.
+
+### Engine rework, phase 4, stage 3
+
+`image.rs` runs the state machine of weapons, packs and flags. `projectile.rs` moves linear, flare, tracer and grenade shots. Both follow the rules in [original-executable.md](original-executable.md). With them the core loop works through the stock scripts: fire, hurt, die, watch the body, click to respawn, and carry a flag home. `getDamageLocation` gives hits their names.
+
+Known gaps: energy, seeker, sniper, ELF, repair, flare and bomb projectiles do nothing yet, which includes the blaster every player starts with. The arm's pose does not move the muzzle. Force fields do not stop anyone from firing inside them. An image whose states never settle stops after 64 changes with an error, where the original would crash.
+
+Formatting, strict Clippy and all 555 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.

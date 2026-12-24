@@ -487,6 +487,273 @@ fn flags_can_be_taken() {
                 "1",
             ),
             ("return $TeamFlag[2].isHidden();", "1"),
+            (
+                "return LocalClientConnection.player.getMountedImage($FlagSlot).getName();",
+                "FlagImage",
+            ),
+            ("$before = $TeamScore[1]; return $TeamFlag[2].isHome;", "0"),
         ],
     );
+    // Carrying it home is a capture, and the flag goes back.
+    vm.eval_text("touch($TeamFlag[1]);");
+    ticks(&mut vm, 10);
+    check(
+        &mut vm,
+        &[
+            ("return $TeamScore[1] - $before;", "100"),
+            (
+                "return $TeamFlag[2].isHome SPC $TeamFlag[2].isHidden();",
+                "1 0",
+            ),
+            (
+                "return LocalClientConnection.player.getMountedImage($FlagSlot);",
+                "0",
+            ),
+        ],
+    );
+}
+
+/// Images call their scripts in the original's order.
+#[test]
+fn images_follow_their_states() {
+    let (mut vm, _dir) = machine("images");
+    vm.eval_text(
+        "function Gun::onMount(%d, %o, %slot) { $log = $log @ \"M\" @ %slot @ %o.getImageState(%slot); }
+         function Gun::onUnmount(%d, %o, %slot) { $log = $log @ \"U\" @ %slot; }
+         function Gun::onFire(%d, %o, %slot) { $log = $log @ \"F\"; }
+         function log() { %l = $log; $log = \"\"; return %l; }
+         function gun() { return P.getImageState(0) SPC log(); }
+         datablock PlayerData(Body) { mass = 90; maxEnergy = 60; };
+         datablock ShapeBaseImageData(GunA) {
+            className = Gun; mass = 10;
+            stateName[0] = \"Ready\"; stateTransitionOnTriggerDown[0] = \"Fire\";
+            stateTransitionOnNoAmmo[0] = \"Empty\";
+            stateName[1] = \"Fire\"; stateScript[1] = \"onFire\"; stateTimeoutValue[1] = 0.25;
+            stateFire[1] = true;
+            stateTransitionOnTimeout[1] = \"Ready\"; stateAllowImageChange[1] = false;
+            stateName[2] = \"Empty\"; stateTransitionOnAmmo[2] = \"Ready\";
+         };
+         datablock ShapeBaseImageData(GunB) : GunA { usesEnergy = true; minEnergy = 5; };
+         datablock ShapeBaseImageData(Loop) {
+            stateName[0] = \"A\"; stateName[1] = \"B\";
+            stateTransitionOnTimeout[0] = \"B\"; stateTransitionOnTimeout[1] = \"A\";
+         };
+         new Player(P) { dataBlock = Body; };",
+    );
+    assert_eq!(complaints(&vm), [""; 0]);
+    check(
+        &mut vm,
+        &[
+            ("return P.mountImage(GunA, 0) SPC gun();", "0 Empty M0Empty"),
+            ("return (P.getMountedImage(0) == GunA.getId()) SPC P.getMountSlot(GunB) SPC P.isImageMounted(GunA);", "1 -1 1"),
+            // Ammunition is only noticed in the next tick, a trigger at once.
+            ("P.setImageAmmo(0, true); return gun();", "Empty "),
+            ("P.setImageTrigger(0, true); return gun();", "Fire F"),
+            ("P.mountImage(GunB, 0); return P.getPendingImage(0) == GunB.getId();", "1"),
+            ("return P.isImageFiring(0) SPC P.getImageState(3) SPC gun();", "1 Error Fire "),
+            ("P.setVelocity(\"0 0 0\"); P.applyImpulse(\"0 0 0\", \"100 0 0\"); return P.getVelocity();", "1 0 0"),
+        ],
+    );
+    ticks(&mut vm, 7);
+    check(&mut vm, &[("return gun();", "Fire ")]);
+    // The change waits for a state that allows it.
+    ticks(&mut vm, 1);
+    check(&mut vm, &[("return gun();", "Empty U0M0Empty")]);
+    vm.eval_text("P.setEnergyLevel(50);");
+    ticks(&mut vm, 1);
+    check(
+        &mut vm,
+        &[
+            ("return gun();", "Ready "),
+            (
+                "return P.unmountImage(0) SPC P.unmountImage(0) SPC log();",
+                "1 0 U0",
+            ),
+            ("P.mountImage(Loop, 1); return P.isImageMounted(Loop);", "1"),
+        ],
+    );
+}
+
+/// Hits, bounces and blasts with round numbers.
+#[test]
+fn shots_fly_bounce_and_explode() {
+    let (mut vm, _dir) = machine("shots");
+    vm.eval_text(
+        "function ProjectileData::onCollision(%d, %p, %o, %mod, %pos, %n) {
+            $log = $log @ \"C\" @ %o.getName() SPC %mod SPC %pos SPC %n @ \" \";
+         }
+         function ProjectileData::onExplode(%d, %p, %pos, %mod) { $log = $log @ \"X\" @ %pos SPC %mod; }
+         function log() { %l = $log; $log = \"\"; return %l; }
+         function fire(%class, %data, %from, %way) {
+            return $shot = new (%class)() { dataBlock = %data; initialPosition = %from;
+               initialDirection = %way; sourceObject = Me; };
+         }
+         datablock PlayerData(Body) { boundingBox = \"2 2 4\"; };
+         datablock LinearProjectileData(Slug) { dryVelocity = 100; wetVelocity = 50; lifetimeMS = 320; };
+         datablock LinearProjectileData(Skip) : Slug {
+            explodeOnWaterImpact = true; reflectOnWaterImpactAngle = 15; explodeOnDeath = true;
+         };
+         datablock GrenadeProjectileData(Ball) { muzzleVelocity = 10; lifetimeMS = 3200; };
+         new Player(Me) { dataBlock = Body; }; new Player(You) { dataBlock = Body; };
+         Me.setTransform(\"0 0 500\"); You.setTransform(\"0 20 500\");",
+    );
+    assert_eq!(complaints(&vm), [""; 0]);
+    vm.eval_text("fire(LinearProjectile, Slug, \"0 0 502\", \"0 1 0\");");
+    ticks(&mut vm, 5);
+    check(&mut vm, &[("return log();", "")]);
+    ticks(&mut vm, 1);
+    let log = vm.eval_text("return log();").to_string();
+    assert!(log.starts_with("CYou 1.000000 "), "{log}");
+    let numbers: Vec<f32> = log
+        .split([' ', 'X'])
+        .filter_map(|word| word.parse().ok())
+        .collect();
+    let [_, x, y, _, nx, ny, nz, _, after, _, strength] = numbers[..] else {
+        panic!("{log}");
+    };
+    assert!(
+        x.abs() < 0.01 && y == 19. && [nx, ny, nz] == [0., -1., 0.],
+        "{log}"
+    );
+    assert!((after - 18.99).abs() < 1e-4 && strength == 1., "{log}");
+    // Without a hit it only disappears.
+    vm.eval_text("fire(LinearProjectile, Slug, \"0 0 502\", \"1 0 0\");");
+    ticks(&mut vm, 10);
+    check(&mut vm, &[("return isObject($shot);", "1")]);
+    ticks(&mut vm, 1);
+    check(&mut vm, &[("return isObject($shot) SPC log();", "0 ")]);
+
+    // Water sends a flat shot up again. A steep one goes off.
+    vm.eval_text(
+        "new WaterBlock(Sea) { position = \"-1000 -1000 0\"; scale = \"2000 2000 100\"; };
+         fire(LinearProjectile, Skip, \"0 0 101\", \"0 10 -1\");",
+    );
+    ticks(&mut vm, 12);
+    let [y, z] = ask(&mut vm, "getWords(log(), 1, 2)");
+    assert!((z - 102.2).abs() < 0.1 && (y - 31.8).abs() < 0.2, "{y} {z}");
+    vm.eval_text("fire(LinearProjectile, Skip, \"0 0 101\", \"0 0 -1\");");
+    ticks(&mut vm, 2);
+    let [z] = ask(&mut vm, "getWord(log(), 2)");
+    assert!((z - 100.01).abs() < 1e-3, "{z}");
+
+    // A grenade falls until something stops it.
+    vm.eval_text("fire(GrenadeProjectile, Ball, \"0 200 500\", \"0 1 0\");");
+    ticks(&mut vm, 31);
+    let [y, z] = ask(&mut vm, "getWords($shot.getPosition(), 1, 2)");
+    assert!((y - 209.77).abs() < 0.01, "{y}");
+    assert!((500. - z - 0.5 * 9.81 * 0.992 * 1.024).abs() < 0.02, "{z}");
+
+    // Hits have names, and an explosion reaches around low cover.
+    check(
+        &mut vm,
+        &[
+            (
+                "You.setTransform(\"0 20 500\"); return You.getDamageLocation(\"0.5 20.5 501\") SPC You.getDamageLocation(\"0 19.5 503.9\");",
+                "legs front_right head middle_middle",
+            ),
+            ("Me.setTransform(\"0 0 500\"); You.setTransform(\"0 25 500\");", ""),
+            ("return calcExplosionCoverage(\"0 10 502\", Me, $TypeMasks::PlayerObjectType);", "1"),
+            ("return calcExplosionCoverage(\"0 30 502\", Me, $TypeMasks::PlayerObjectType);", "0"),
+            ("return calcExplosionCoverage(\"0 30 503.9\", Me, $TypeMasks::PlayerObjectType);", "1"),
+        ],
+    );
+}
+
+/// The mouse button fires, and the stock scripts spend the ammunition.
+#[test]
+#[ignore = "requires the local installer"]
+fn weapons_fire_through_stock_scripts() {
+    let (mut vm, _user) = join("weapons");
+    let mut first_shot = |weapon: &str, class: &str| {
+        vm.eval_text(&format!(
+            "$me = {ME}; $me.setInventory({weapon}, 1);
+             $me.setInventory({weapon}Ammo, 10); $me.use({weapon});
+             $me.lastProjectile = \"\";"
+        ));
+        boot::run(&mut vm, 2000);
+        let state = "return $me.getMountedImage(0).getName() SPC $me.getImageState(0);";
+        assert_eq!(&*vm.eval_text(state), format!("{weapon}Image Ready"));
+        vm.input("mouse", "button0", 1.);
+        let mut waited = 0;
+        while vm.eval_text("return $me.lastProjectile;").is_empty() {
+            assert!(waited < 60, "{weapon} never fired");
+            ticks(&mut vm, 1);
+            waited += 1;
+        }
+        let shot = vm.eval_text("return $me.lastProjectile.getClassName();");
+        assert_eq!(&*shot, class);
+        let place = "$me.lastProjectile.getPosition()";
+        let from = ask::<3>(&mut vm, place);
+        ticks(&mut vm, 1);
+        let to = ask::<3>(&mut vm, place);
+        let moved: f32 = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum();
+        ticks(&mut vm, 31);
+        vm.input("mouse", "button0", 0.);
+        let [left] = ask(&mut vm, &format!("$me.getInventory({weapon}Ammo)"));
+        boot::run(&mut vm, 2000);
+        (waited, moved.sqrt() / 0.032, 10. - left)
+    };
+    // The disc and the grenade leave in the tick of the click. A disc launcher
+    // needs 1.75 s for the next shot and a grenade launcher 0.9 s.
+    let (waited, speed, spent) = first_shot("Disc", "LinearProjectile");
+    assert!((speed - 90.).abs() < 0.1, "{speed}");
+    assert_eq!((waited, spent), (1, 1.));
+    let (waited, speed, spent) = first_shot("GrenadeLauncher", "GrenadeProjectile");
+    assert!((speed - 47.).abs() < 0.5, "{speed}");
+    assert_eq!((waited, spent), (1, 2.));
+    // The barrel spins up for half a second. Then it fires every 0.15 s.
+    let (waited, speed, spent) = first_shot("Chaingun", "TracerProjectile");
+    assert!((speed - 425.).abs() < 0.5, "{speed}");
+    assert_eq!((waited, spent), (17, 7.));
+}
+
+/// Shooting the ground hurts and kills in the end. A click brings you back.
+#[test]
+#[ignore = "requires the local installer"]
+fn blasts_kill_and_a_click_respawns() {
+    let (mut vm, _user) = join("blasts");
+    vm.eval_text(&format!(
+        "$me = {ME}; $me.setInventory(Disc, 1); $me.setInventory(DiscAmmo, 15); $me.use(Disc);
+         $ground = containerRayCast(\"100 100 900\", \"100 100 -900\", $TypeMasks::TerrainObjectType);
+         $me.setTransform(getWords($ground, 1, 2) SPC getWord($ground, 3) + 1); $mvPitch = 1.5;"
+    ));
+    boot::run(&mut vm, 2000);
+    vm.input("mouse", "button0", 1.);
+    let mut harm = Vec::new();
+    while &*vm.eval_text("return $me.getState();") != "Dead" {
+        assert!(harm.len() < 400, "still alive");
+        let [now] = ask(&mut vm, "$me.getDamageLevel()");
+        if harm.last() != Some(&now) {
+            harm.push(now);
+        }
+        ticks(&mut vm, 1);
+    }
+    vm.input("mouse", "button0", 0.);
+    // The first blast must not be enough. Light armour holds 0.66.
+    assert!(
+        harm.len() == 2 && harm[1] > 0.3 && harm[1] < 0.6,
+        "{harm:?}"
+    );
+    let client = "LocalClientConnection";
+    let view = format!(
+        "return $me.getDamageLevel() SPC {client}.getControlObject().getClassName()
+            SPC {client}.camera.mode SPC {client}.waitRespawn;"
+    );
+    check(&mut vm, &[(&view, "0.66 Camera playerDeath 1")]);
+    // The scripts ignore clicks for two seconds.
+    let alive = format!("return isObject({ME});");
+    press(&mut vm, "mouse", "button0");
+    check(&mut vm, &[(&alive, "0")]);
+    boot::run(&mut vm, 2500);
+    press(&mut vm, "mouse", "button0");
+    boot::run(&mut vm, 500);
+    let back = format!(
+        "return ({ME} != $me) SPC {ME}.getState() SPC {ME}.getDamageLevel()
+            SPC ({client}.getControlObject() == {ME}) SPC {client}.suicides;"
+    );
+    check(&mut vm, &[(&back, "1 Move 0 1 1")]);
+    // The body stays for a while and then goes.
+    check(&mut vm, &[("return isObject($me);", "1")]);
+    boot::run(&mut vm, 23_000);
+    check(&mut vm, &[("return isObject($me);", "0")]);
 }

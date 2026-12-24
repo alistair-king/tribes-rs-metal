@@ -11,11 +11,13 @@ mod classes;
 mod connection;
 mod contact;
 mod data;
+mod image;
 mod input;
 mod item;
 mod methods;
 mod platform;
 mod player;
+mod projectile;
 mod search;
 mod shape;
 mod space;
@@ -123,6 +125,9 @@ pub struct Sim {
     screen: canvas::Screen,
     shapes: HashMap<u32, shape::Shape>,
     triggers: HashMap<u32, contact::Trigger>,
+    shots: HashMap<u32, projectile::Shot>,
+    /// Fired in this tick and not moved yet.
+    launched: Vec<u32>,
     space: space::Space,
     search: search::Search,
     input: input::Input,
@@ -149,6 +154,8 @@ impl Default for Sim {
             screen: Default::default(),
             shapes: HashMap::new(),
             triggers: HashMap::new(),
+            shots: HashMap::new(),
+            launched: Vec::new(),
             space: Default::default(),
             search: Default::default(),
             input: Default::default(),
@@ -494,6 +501,7 @@ impl Vm<Sim> {
         canvas::register(self);
         search::register(self);
         shape::register(self);
+        image::register(self);
         contact::register(self);
         item::register(self);
         player::register(self);
@@ -574,6 +582,9 @@ impl Vm<Sim> {
             if ANNOUNCED.iter().any(|class| is(self, class)) {
                 self.notify(data, "onAdd", &[object]);
             }
+            if self.host.get(id).is_some() && is(self, "Projectile") {
+                self.launch(id);
+            }
         }
         true
     }
@@ -638,6 +649,7 @@ impl Vm<Sim> {
         self.host.screen.forget(id);
         self.host.displace(id);
         self.host.shapes.remove(&id);
+        self.host.shots.remove(&id);
         self.host.input.forget(id);
         self.host.forget_events(id);
     }
@@ -653,29 +665,38 @@ impl Vm<Sim> {
         let player = self.host.find(connection::CLIENT);
         let steered = player.and_then(|id| self.host.control(id));
         let input = steered.map(|_| self.next_move());
+        self.host.launched.clear();
         for id in self.host.active() {
-            // Something earlier in this tick may have deleted it.
-            if self.host.get(id).is_none() {
-                continue;
-            }
-            if self.host.is_a(id, "Trigger") {
-                self.tick_trigger(id);
-                continue;
-            }
-            let input = input.filter(|_| steered == Some(id));
-            self.tick_shape(id, input.as_ref());
-            if self.host.get(id).is_none() {
-                continue;
-            }
-            if self.host.is_a(id, "Player") {
-                self.tick_player(id, input.unwrap_or_default());
-            } else if self.host.is_a(id, "Item") {
-                self.tick_item(id);
-            } else if let Some(input) = input.filter(|_| self.host.is_a(id, "Camera")) {
-                self.tick_camera(id, input);
+            self.tick_object(id, input.filter(|_| steered == Some(id)));
+            // A shot moves for the first time right after whoever fired it.
+            for shot in std::mem::take(&mut self.host.launched) {
+                self.tick_projectile(shot);
             }
         }
         self.advance(TICK);
+    }
+    fn tick_object(&mut self, id: u32, input: Option<input::Move>) {
+        // Something earlier in this tick may have deleted it.
+        if self.host.get(id).is_none() {
+            return;
+        }
+        if self.host.is_a(id, "Trigger") {
+            return self.tick_trigger(id);
+        }
+        if self.host.is_a(id, "Projectile") {
+            return self.tick_projectile(id);
+        }
+        self.tick_shape(id, input.as_ref());
+        if self.host.get(id).is_none() {
+            return;
+        }
+        if self.host.is_a(id, "Player") {
+            self.tick_player(id, input.unwrap_or_default());
+        } else if self.host.is_a(id, "Item") {
+            self.tick_item(id);
+        } else if let Some(input) = input.filter(|_| self.host.is_a(id, "Camera")) {
+            self.tick_camera(id, input);
+        }
     }
     /// Move game time forward and run what becomes due, in order.
     pub fn advance(&mut self, milliseconds: u32) {

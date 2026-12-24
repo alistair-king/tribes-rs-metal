@@ -23,6 +23,8 @@ const STEPS: usize = 4;
 const TOUCH: f32 = 0.02;
 /// Farther than anything moves in a tick.
 const NEAR: f32 = 20.;
+/// Triggers that also work the image in the slot of the same number.
+const FIRE: std::ops::Range<usize> = 0..2;
 const JUMP: usize = 2;
 const JET: usize = 3;
 
@@ -32,9 +34,9 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
 
 impl Sim {
     /// Forces become accelerations here, as the solver has no masses.
-    fn armour(&self, data: u32) -> Armour {
+    fn armour(&self, id: u32, data: u32) -> Armour {
         let n = |name| self.number(data, name);
-        let mass = n("mass").max(0.01);
+        let mass = self.mass(id).max(0.01);
         Armour {
             repair_rate: n("repairRate"),
             underwater: Underwater {
@@ -80,6 +82,11 @@ impl Sim {
 impl Vm<Sim> {
     pub(super) fn tick_player(&mut self, id: u32, input: Move) {
         self.pass_through(id);
+        for i in FIRE {
+            if self.host.get(id).is_some() && self.host.is_alive(id) {
+                self.pull_trigger(id, i, input.triggers[i]);
+            }
+        }
         // A callback may have deleted the player.
         if self.host.get(id).is_none() {
             return;
@@ -87,7 +94,7 @@ impl Vm<Sim> {
         let Some(data) = self.host.reference(id, "dataBlock") else {
             return;
         };
-        let armour = self.host.armour(data);
+        let armour = self.host.armour(id, data);
         let [width, length, height] = self.host.floats(data, "boundingBox");
         let gravity = -self.host.space.gravity;
         let low = self.host.number(data, "minLookAngle");
@@ -245,7 +252,49 @@ fn push_out(body: &mut Body, [width, length, height]: Vector, bounds: Bounds) ->
     true
 }
 
+/// The part of a player's box that a point belongs to.
+fn part_hit(vm: &Vm<Sim>, id: u32, point: Vector) -> String {
+    let Some(data) = vm.host.reference(id, "dataBlock") else {
+        return String::new();
+    };
+    let n = |name: &str| vm.host.number(data, name);
+    let [width, length, height] = vm.host.floats(data, "boundingBox");
+    let [x, y, z] = vm.host.transform(id).inverse().point(point);
+    if z > height * n("boxTorsoPercentage") && z > height * n("boxHeadPercentage") {
+        // The original measures the depth with the width and the other way
+        // round.
+        let side = |at: f32, low: &str, high: &str, size: f32| {
+            let edge = |name: &str| (n(name) - 0.5) * size;
+            if at < edge(low) {
+                0
+            } else if at <= edge(high) {
+                1
+            } else {
+                2
+            }
+        };
+        let row = side(y, "boxHeadBackPercentage", "boxHeadFrontPercentage", width);
+        let column = side(x, "boxHeadLeftPercentage", "boxHeadRightPercentage", length);
+        let (row, column) = (
+            ["back", "middle", "front"][row],
+            ["left", "middle", "right"][column],
+        );
+        return format!("head {column}_{row}");
+    }
+    let part = if z > height * n("boxTorsoPercentage") {
+        "torso"
+    } else {
+        "legs"
+    };
+    let row = if y >= 0. { "front" } else { "back" };
+    let column = if x > 0. { "right" } else { "left" };
+    format!("{part} {row}_{column}")
+}
+
 const CALLS: &[Row] = &[
+    ("Player", "getDamageLocation", |vm, a| {
+        part_hit(vm, this(a), matrix::numbers(&a[1])).into()
+    }),
     ("Player", "getState", |vm, a| {
         let alive = vm.host.shape(this(a)).health == Health::Enabled;
         if alive { "Move" } else { "Dead" }.into()

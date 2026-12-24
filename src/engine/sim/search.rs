@@ -68,7 +68,7 @@ const CONTAINER: &[Row] = &[
     ("", "ContainerRayCast", |vm, a| {
         let exempt = a.get(3).and_then(|text| vm.host.find(text));
         let (from, to) = (matrix::numbers(&a[0]), matrix::numbers(&a[1]));
-        match vm.cast(from, to, to_int(&a[2]), exempt) {
+        match vm.cast(from, to, to_int(&a[2]), exempt.as_slice()) {
             Some(hit) => {
                 let numbers = [hit.point, hit.normal];
                 let numbers = matrix::print(numbers.as_flattened());
@@ -106,6 +106,19 @@ const CONTAINER: &[Row] = &[
     ("", "ContainerSearchCurrDist", |vm, _| current(vm, |_| 0.)),
     ("", "ContainerSearchCurrRadDamageDist", |vm, _| {
         current(vm, |[x, y, z]| x.min(y).min(z))
+    }),
+    // Whether an explosion at a point reaches the middle of an object. If
+    // something is in the way, it tries again from a little higher.
+    ("", "calcExplosionCoverage", |vm, a| {
+        let from: Vector = matrix::numbers(&a[0]);
+        let Some(id) = vm.host.find(&a[1]) else {
+            return 1.into();
+        };
+        let (to, mask) = (center(vm.world_box(id)), to_int(&a[2]));
+        let above = [from[0], from[1], from[2] + 1.];
+        let mut open = |from, to| vm.cast(from, to, mask, &[id]).is_none();
+        let reached = open(from, to) || (open(from, above) && open(above, to));
+        u32::from(reached).into()
     }),
     ("", "containerFindFirst", |vm, a| {
         let around = matrix::numbers(&a[1]);
@@ -147,7 +160,7 @@ fn open_direction(vm: &mut Vm<Sim>, mut eye: Vector) -> f32 {
     for (i, open) in open.iter_mut().enumerate() {
         let (sin, cos) = angle(i).sin_cos();
         let end = [eye[0] - sin * VIEW, eye[1] + cos * VIEW, eye[2]];
-        if let Some(hit) = vm.cast(eye, end, EVERYTHING, None) {
+        if let Some(hit) = vm.cast(eye, end, EVERYTHING, &[]) {
             *open = distance(hit.point, eye).powi(2);
         }
     }
@@ -164,7 +177,7 @@ fn open_direction(vm: &mut Vm<Sim>, mut eye: Vector) -> f32 {
 /// Put a node on the ground, a little higher where it slopes.
 fn grounded(vm: &mut Vm<Sim>, V(x, y, z): V) -> Vector {
     let from = [x, y, z + 1.3];
-    match vm.cast(from, [x, y, from[2] - 20.], EVERYTHING, None) {
+    match vm.cast(from, [x, y, from[2] - 20.], EVERYTHING, &[]) {
         Some(hit) => {
             let [nx, ny, _] = hit.normal;
             let [x, y, z] = hit.point;
