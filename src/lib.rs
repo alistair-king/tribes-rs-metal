@@ -195,6 +195,8 @@ impl Inventory {
                             || matches!(
                                 name.as_str(),
                                 "scripts/ctfgame.cs"
+                                    | "scripts/forcefield.cs"
+                                    | "scripts/singleplayergame.cs"
                                     | "scripts/deathmessages.cs"
                                     | "scripts/huntersgame.cs"
                                     | "scripts/aihunters.cs"
@@ -614,7 +616,10 @@ impl Inventory {
             "raindance_nef.ter" => ([-155., -380., 155.], 0.),
             _ => ([-343., -55., 227.], 0.),
         };
+        let force_fields = settings::force_field::read(self, &text, &station_groups.field_sources)
+            .map_err(|e| invalid(&e))?;
         Ok(Terrain {
+            force_fields,
             crate_hulls,
             visuals: Vec::new(),
             pickups: Vec::new(),
@@ -659,6 +664,7 @@ impl Terrain {
     }
 }
 pub struct Terrain {
+    pub force_fields: settings::force_field::Fields,
     pub(crate) crate_hulls: Vec<[collision::V; 3]>,
     pub(crate) visuals: Vec<Shape>,
     pub(crate) pickups: Vec<Shape>,

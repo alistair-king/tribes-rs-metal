@@ -3356,3 +3356,13 @@ The worn image and the loose Item have separate network records. The untargeted 
 Beggars Run Metal captures at ticks 23389, 14390 and 23658 show a stationary pack before pickup, a thrown pack in flight and a loose pack by the inventory station. Contact is inferred from local and remote player bounds, line of sight and collision timeout. Missing tracks or an ineligible player touching an item can shift removal timing. Next decode the complete Item deletion stream. A separate repairgunimage::onrepair invalid object warning occurs once in both the earlier repair gun probe and this Beggars Run probe.
 
 Formatting, strict Clippy, debug and release builds, 306 portable tests and 186 separate installer tests passed. The final replay probe confirmed the pack at tick 23389 disappears at tick 23391.
+
+### Mission force field rendering
+
+Minotaur's two ForceFieldBare instances belong to permanently powered base groups. Their defaultAllSlowFieldBare datablock permits both teams. The onAdd polyhedron in scripts/forcefield.cs spans the local unit cube from a corner. Transform that box with the mission position, axis rotation and scale. Read indexed textures, tint, translucency, frame rate, UV mapping, scroll speed and fade time from the original datablocks. The single-player script also defines the lava field used on Scarabrae and Training5.
+
+Execute gainPower and losePower on a visual host to determine open and closed states. The host has no simulated physical zone group. Reuse the existing mission power hierarchy and generator outage masks. Metal shades the entry surface once, and the exit surface from inside. The shader uses replay time during playback. Scroll speed is interpreted as percent of a period per second, pending original footage comparison. Trigger-driven overrides, player slowing and collision filtering are separate from this visual change.
+
+An installer scan found 142 objects across 24 mission files. The installer regression reads all their materials and checks the Minotaur transforms. Temporary Metal captures confirmed translucent orange fields from either side of Minotaur's opening, the horizontal blue field on Katabatic and a green field on Desiccator. Holding the Desiccator camera fixed while toggling the generator outage preview showed the field disappearing and returning.
+
+Formatting, strict Clippy, debug and release builds, 307 portable tests and 187 separate installer tests passed.

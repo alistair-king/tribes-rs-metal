@@ -1,6 +1,7 @@
 //! Convert script values once at startup. Invalid required fields stop loading.
 mod ammo;
 pub(crate) mod equipment;
+pub mod force_field;
 use crate::combat::WeaponTable;
 pub use equipment::CounterFont;
 fn read_gun(image: &Data, weapon: Weapon, ammo: u32) -> Result<Gun, String> {

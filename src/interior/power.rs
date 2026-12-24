@@ -65,6 +65,7 @@ pub(crate) struct Layout {
     pub sensors: Vec<([f32; 3], usize, bool)>,
     pub turrets: Vec<([f32; 3], usize)>,
     pub interiors: Vec<usize>,
+    pub field_sources: Vec<u8>,
 }
 impl Layout {
     pub fn path(&self, index: usize) -> Vec<SupplyGroup> {
@@ -102,6 +103,7 @@ pub(crate) fn read(
     let mut stack = vec![0];
     let mut station_groups = Vec::new();
     let mut owners = Vec::new();
+    let mut fields = Vec::new();
     let mut generators = Vec::new();
     let mut shape = None;
     let mut turret = false;
@@ -117,6 +119,9 @@ pub(crate) fn read(
             } else {
                 if obj.starts_with("InteriorInstance(") {
                     owners.push(parent)
+                }
+                if obj.starts_with("ForceFieldBare(") {
+                    fields.push(parent);
                 }
                 turret = obj.starts_with("Turret(");
                 if obj.starts_with("StaticShape(") {
@@ -205,13 +210,15 @@ pub(crate) fn read(
             instance.power_sources = groups[id].sources
         }
     }
-    station_sources.extend(station_groups.into_iter().map(|id| {
+    let sources = |id: usize| {
         if groups[id].permanent {
             0
         } else {
             groups[id].sources
         }
-    }));
+    };
+    station_sources.extend(station_groups.into_iter().map(sources));
+    layout.field_sources = fields.into_iter().map(sources).collect();
     Ok(banks)
 }
 
@@ -259,6 +266,8 @@ mod tests {
  new SimGroup(Room) {
  new InteriorInstance() {
  };
+ new ForceFieldBare() {
+ };
  new StaticShape() {
  dataBlock = "GeneratorLarge";
  position = "1 2 3";
@@ -267,6 +276,8 @@ mod tests {
  new SimGroup(Tower) {
  providesPower = "1";
  new InteriorInstance() {
+ };
+ new ForceFieldBare() {
  };
  };
  new StaticShape() {
@@ -283,16 +294,12 @@ mod tests {
             rotation: [0., 0., 0., 1.],
             power_sources: 0,
         });
+        let mut layout = Layout::default();
         assert_eq!(
-            read(
-                text,
-                &mut instances,
-                &mut Vec::new(),
-                &mut Layout::default()
-            )
-            .unwrap(),
+            read(text, &mut instances, &mut Vec::new(), &mut layout).unwrap(),
             [[1., 2., 3., 1.], [4., 5., 6., 2.]]
         );
         assert_eq!(instances.map(|i| i.power_sources), [3, 0]);
+        assert_eq!(layout.field_sources, [3, 0]);
     }
 }

@@ -114,6 +114,10 @@ typedef struct {
     size_t layers;
     const unsigned char *lightmaps;
     size_t lightmapCount;
+    const float *fields;
+    size_t fieldCount;
+    const unsigned char *fieldPixels;
+    size_t fieldLayers;
     const float (*generators)[4];
     size_t generatorCount;
     const float *powerKeys;
@@ -214,6 +218,10 @@ typedef struct {
     id<MTLRenderPipelineState> rainPipeline, rainHitPipeline;
     simd_float4 rainParams[4];
     unsigned rainCount;
+    id<MTLRenderPipelineState> fieldPipeline;
+    id<MTLTexture> fieldTiles;
+    NSMutableData *fieldBoxes;
+    float fieldClock;
     id<MTLRenderPipelineState> skyPipeline, waterPipeline;
     MTLRenderPassDescriptor *mirrorPass;
     BOOL overview;
@@ -524,6 +532,13 @@ typedef struct {
     [blit generateMipmapsForTexture:missileTiles];
     for (int k=0;k<2;k++) [blit generateMipmapsForTexture:grenadeTiles[k]];
     [blit generateMipmapsForTexture:skyTiles];
+    if (mesh->fieldCount) {
+        fieldBoxes=[NSMutableData dataWithBytes:mesh->fields length:mesh->fieldCount*8*sizeof(simd_float4)];
+        fieldClock=-1;
+        fieldTiles=[self textureArray:mesh->fieldPixels layers:mesh->fieldLayers edge:256];
+        if (!fieldTiles || !fieldBoxes) { [blit endEncoding]; return NO; }
+        [blit generateMipmapsForTexture:fieldTiles];
+    }
     rainCount=mesh->rainCount;
     if (rainCount) {
         memcpy(rainParams,mesh->rainParams,sizeof(rainParams));
@@ -588,6 +603,16 @@ typedef struct {
     p.fragmentFunction = [lib newFunctionWithName:@"skyFragment"];
     skyPipeline = [self.device newRenderPipelineStateWithDescriptor:p error:&error];
     if (!skyPipeline) { NSLog(@"Sky pipeline failed %@", error); return NO; }
+    if (fieldTiles) {
+        p.vertexFunction=[lib newFunctionWithName:@"fieldVertex"];
+        p.fragmentFunction=[lib newFunctionWithName:@"fieldFragment"];
+        p.colorAttachments[0].blendingEnabled=YES;
+        p.colorAttachments[0].sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
+        p.colorAttachments[0].destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+        p.colorAttachments[0].destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+        fieldPipeline=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+        if (!fieldPipeline) { NSLog(@"Force field pipeline failed %@",error); return NO; }
+    }
     if (frame.environment.water.w > 0) {
         p.vertexFunction = [lib newFunctionWithName:@"waterVertex"];
         p.fragmentFunction = [lib newFunctionWithName:@"waterFragment"];
@@ -1665,6 +1690,30 @@ typedef struct {
             if (pack && pack[1]) [enc drawPrimitives:MTLPrimitiveTypeTriangle
                     vertexStart:6+armourCounts[k]+weaponStarts[12]+pack[0] vertexCount:pack[1]];
         }
+    }
+    // Composite over opaque world objects and actors, before first-person effects.
+    if (fieldPipeline && !hideBuildings) {
+        [enc setRenderPipelineState:fieldPipeline];
+        [enc setDepthStencilState:effectDepth];
+        [enc setVertexBytes:&camera length:sizeof(camera) atIndex:1];
+        [enc setFragmentBytes:&camera length:sizeof(camera) atIndex:1];
+        [enc setFragmentTexture:fieldTiles atIndex:6];
+        uint32_t down=power.x | player.disabledGenerators;
+        float now=camera.options.x, dt=now-fieldClock;
+        simd_float4 *boxes=fieldBoxes.mutableBytes;
+        for (NSUInteger i=0;i<fieldBoxes.length/sizeof(simd_float4);i+=8) {
+            simd_float4 *box=boxes+i;
+            unsigned mask=(unsigned)box[0].w;
+            float target=mask && !(mask & ~down) ? box[2].w : box[1].w;
+            float step=dt/box[3].w;
+            if (fieldClock<0 || dt<0 || dt>box[3].w) box[7].z=target;
+            else box[7].z+=fminf(step,fmaxf(-step,target-box[7].z));
+            if (!box[7].z && !box[5].w) continue;
+            [enc setVertexBytes:box length:8*sizeof(simd_float4) atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:36];
+        }
+        fieldClock=now;
+        [enc setDepthStencilState:depth];
     }
     if (playing && showHitboxes && player.targetCount) {
         [enc setRenderPipelineState:practicePipeline];

@@ -749,6 +749,7 @@ mod tests {
                     )],
                     stations: vec![0],
                     interiors: vec![],
+                    field_sources: vec![],
                     turrets: vec![],
                     sensors: vec![],
                 },

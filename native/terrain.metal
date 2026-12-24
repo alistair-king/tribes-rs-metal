@@ -1423,3 +1423,43 @@ fragment float4 jetFragment(JetVertex v [[stage_in]], constant Frame &f [[buffer
     float amount=v.particle!=0 ? tex.a*0.095 : tex.r*4.5;
     return float4(v.color.rgb*v.color.a*amount,0);
 }
+
+// Torque fields occupy the transformed unit cube, anchored at one corner.
+struct FieldBox {
+    float4 origin, xAxis, yAxis, zAxis, tint, unpowered, animation, mapping;
+};
+struct FieldVertex {
+    float4 position [[position]];
+    float3 delta;
+    float2 uv;
+    float4 tint;
+    uint layer [[flat]];
+};
+vertex FieldVertex fieldVertex(uint id [[vertex_id]], constant FieldBox &b [[buffer(0)]],
+                               constant Frame &f [[buffer(1)]]) {
+    const float2 corners[]={float2(0,0),float2(1,0),float2(0,1),
+                            float2(1,0),float2(1,1),float2(0,1)};
+    float3x3 axes=float3x3(b.xAxis.xyz,b.yAxis.xyz,b.zAxis.xyz);
+    uint axis=id/12, u=axis==0 ? 1 : 0, v=axis==2 ? 1 : 2;
+    float side=float((id/6)%2);
+    float2 st=corners[id%6];
+    float3 eye=f.eyeAspect.xyz-b.origin.xyz;
+    float3 local=(eye*axes)/float3(dot(axes[0],axes[0]),dot(axes[1],axes[1]),dot(axes[2],axes[2]));
+    // Only shade the entry face. Inside the volume, show the exit face instead.
+    bool inside=all(local>=0.0) && all(local<=1.0);
+    bool visible=inside || (local[axis]-side)*(side-0.5)>0.0;
+    float3 d=axes[axis]*side+axes[u]*st.x+axes[v]*st.y-eye;
+    float2 uv=st*float2(length(axes[u]),length(axes[v]))*b.mapping.xy;
+    uv.y+=f.options.x*b.animation.w*0.01;
+    uint layer=uint(b.animation.x+fmod(floor(f.options.x*b.animation.z),b.animation.y));
+    return {visible ? projectWorld(d,f) : float4(0,0,-1,1),d,uv,
+            mix(b.unpowered,b.tint,b.mapping.z),layer};
+}
+fragment float4 fieldFragment(FieldVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
+                              texture2d_array<float> tiles [[texture(6)]]) {
+    if (f.options.z>0.5 && v.delta.z+f.eyeAspect.z<f.water.z) discard_fragment();
+    constexpr sampler repeatField(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+    float3 color=tiles.sample(repeatField,v.uv,v.layer).rgb*pow(v.tint.rgb,float3(2.2));
+    float visibility=1.0-smoothstep(f.fog.w,f.direction.w,length(v.delta));
+    return float4(oceanHaze(color,v.delta,f),v.tint.a*visibility);
+}

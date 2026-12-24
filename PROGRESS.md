@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+ForceFieldBare visuals are now shared by live play, map viewing and playback. The GSI scan found 142 fields in 24 missions. Minotaur uses two permanent orange fields. Verified generator outage and restoration on Desiccator. Next compare scrolling with original footage and address physical zones and trigger events separately.
+
 Loose repair packs now render during playback. Verified ground packs and throws in Beggars Run. Pickup timing uses contact, occlusion and the throw timeout until the complete Item deletion stream is available. Next verify pickup timing against removals and investigate the existing Beggars Run invalid repair object warning.
 
 Recording playback now identifies repair tools separately from weapons. Verified first-person repairs on Beggars Run and remote beams on Surreal. Replay uses the live repair image scripts for equipment health changes. Missing damage events can leave a tool aimed at apparently intact equipment. Next compare recorded damage and repair projectile updates with the reconstructed grid state.

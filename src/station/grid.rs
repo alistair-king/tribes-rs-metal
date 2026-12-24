@@ -800,6 +800,7 @@ mod tests {
         files.insert("scripts/power.cs".into(), custom.into_bytes());
         let modified = Scripts::read(&Definitions::load(&files).unwrap()).unwrap();
         let shared = Layout {
+            field_sources: vec![],
             groups: vec![(
                 0,
                 crate::interior::power::SupplyGroup {
@@ -826,6 +827,7 @@ mod tests {
         live.sync(&modified, 0, None).unwrap();
         assert_eq!(live.alarms(), &[0, 0]);
         let layout = Layout {
+            field_sources: vec![],
             groups: vec![(
                 0,
                 crate::interior::power::SupplyGroup {

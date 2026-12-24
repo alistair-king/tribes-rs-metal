@@ -12,7 +12,7 @@ pub(super) fn group<'a>(t: &'a [&'a str], name: &str) -> Result<&'a [&'a str], S
         + 5;
     Ok(&t[i + 1..i + body_end(&t[i..])?])
 }
-pub(super) fn field<'a>(t: &'a [&'a str], name: &str) -> Result<&'a str, String> {
+pub(crate) fn field<'a>(t: &'a [&'a str], name: &str) -> Result<&'a str, String> {
     t.windows(3)
         .find(|w| w[0].eq_ignore_ascii_case(name) && w[1] == "=")
         .map(|w| w[2].trim_matches('"'))
