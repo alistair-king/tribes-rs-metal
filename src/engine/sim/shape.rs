@@ -7,6 +7,7 @@ use super::{
     image::Images,
     input::Move,
     item::Item,
+    lock::Lock,
     methods::{add_rows, this, truth, Row},
     space::forward,
     Sim,
@@ -59,9 +60,13 @@ pub(super) struct Shape {
     recharge: f32,
     damage_flash: f32,
     white_out: f32,
-    heat: f32,
+    /// From 0 to 1. Seekers follow what is warm.
+    pub heat: f32,
+    pub lock: Lock,
     hidden: bool,
     cloaked: bool,
+    /// Hidden from ordinary sensors.
+    passive_jammed: bool,
     powered: bool,
     triggers: [bool; TRIGGERS],
     pub body: Body,
@@ -106,7 +111,7 @@ impl Sim {
         let data = self.reference(id, "dataBlock");
         data.map_or(0., |data| self.number(data, name))
     }
-    fn data_is_on(&self, id: u32, name: &str) -> bool {
+    pub(super) fn data_is_on(&self, id: u32, name: &str) -> bool {
         let data = self.reference(id, "dataBlock");
         data.is_some_and(|data| self.is_on(data, name))
     }
@@ -192,6 +197,7 @@ impl Vm<Sim> {
             return;
         }
         self.wet_images(id);
+        self.seek_images(id, input.is_some());
         self.tick_images(id);
         let Some(input) = input else { return };
         for (i, &down) in input.triggers.iter().enumerate() {
@@ -366,13 +372,6 @@ const ENERGY: &[Row] = &[
     ("ShapeBase", "getRechargeRate", |vm, a| {
         number(vm.host.shape(this(a)).recharge)
     }),
-    ("ShapeBase", "setHeat", |vm, a| {
-        vm.host.shape(this(a)).heat = to_float(&a[1]) as f32;
-        ().into()
-    }),
-    ("ShapeBase", "getHeat", |vm, a| {
-        number(vm.host.shape(this(a)).heat)
-    }),
     ("StaticShape", "setPoweredState", |vm, a| {
         vm.host.shape(this(a)).powered = truth(&a[1]);
         ().into()
@@ -398,6 +397,21 @@ const STATE: &[Row] = &[
     ("ShapeBase", "isCloaked", |vm, a| {
         vm.host.shape(this(a)).cloaked.into()
     }),
+    ("ShapeBase", "setPassiveJammed", |vm, a| {
+        vm.host.shape(this(a)).passive_jammed = truth(&a[1]);
+        ().into()
+    }),
+    ("ShapeBase", "isPassiveJammed", |vm, a| {
+        vm.host.shape(this(a)).passive_jammed.into()
+    }),
+    // Scripts compare the answer with this word. Nothing jams it yet.
+    ("ShapeBase", "canCloak", |_, _| "true".into()),
+    // These only change how it looks, which is not drawn yet.
+    ("ShapeBase", "blowup", |_, _| ().into()),
+    ("Item", "blowup", |_, _| ().into()),
+    ("StaticShape", "blowup", |_, _| ().into()),
+    ("ShapeBase", "setJammerFX", |_, _| ().into()),
+    ("ShapeBase", "playShieldEffect", |_, _| ().into()),
     ("ShapeBase", "setVelocity", |vm, a| {
         let [x, y, z] = matrix::numbers(&a[1]);
         let shape = vm.host.shape(this(a));

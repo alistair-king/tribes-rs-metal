@@ -183,6 +183,7 @@ impl Vm<Sim> {
                 rotation: matrix::rotation([0., 0., 1.], yaw),
             },
         );
+        self.warm(id, data, push.jet && energy > armour.min_jet);
         self.tick_body(id, push.jet && energy > armour.min_jet, jumped);
         self.report_contacts(id, touched, impacts);
         for check in [Self::check_liquid, Self::check_area] {
@@ -190,6 +191,16 @@ impl Vm<Sim> {
                 check(self, id);
             }
         }
+    }
+    /// Jets make a player easier to lock on to.
+    fn warm(&mut self, id: u32, data: u32, jets: bool) {
+        let change = if jets {
+            self.host.number(data, "heatIncreasePerSec")
+        } else {
+            -self.host.number(data, "heatDecayPerSec")
+        };
+        let shape = self.host.shape(id);
+        shape.heat = (shape.heat + change / 32.).clamp(0., 1.);
     }
     /// A rider only looks around.
     fn ride(&mut self, id: u32, input: Move) {

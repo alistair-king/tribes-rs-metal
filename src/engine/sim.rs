@@ -15,6 +15,7 @@ mod data;
 mod image;
 mod input;
 mod item;
+mod lock;
 mod methods;
 mod mount;
 mod platform;
@@ -512,6 +513,8 @@ impl Vm<Sim> {
         player::register(self);
         camera::register(self);
         input::register(self);
+        lock::register(self);
+        projectile::register(self);
         self.host.next = ROOT;
         self.add_built_in("SimGroup", "RootGroup");
         self.host.next = FIRST_ID;
@@ -626,6 +629,7 @@ impl Vm<Sim> {
         if self.host.get(id).is_none() {
             return;
         }
+        self.end_projectile(id);
         self.leave_triggers(id);
         self.release(id);
         if self.host.is_a(id, "SimGroup") {

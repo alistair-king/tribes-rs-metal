@@ -1,8 +1,10 @@
 //! Shots in the air. A straight shot knows its whole path from the start and
 //! only looks out for things that move. A grenade falls and bounces until it
-//! is armed. What a hit does is up to the scripts.
-//!
-//! Beams and guided projectiles are still missing.
+//! is armed. Beams and guided shots have files of their own. What a hit does
+//! is up to the scripts.
+mod beam;
+mod seeker;
+
 use super::{space::Hit, Sim};
 use crate::{
     collision::V,
@@ -12,6 +14,8 @@ use crate::{
         vm::{Level, Objects, Vm},
     },
 };
+use beam::Beam;
+use seeker::Seeker;
 use std::f32::consts::PI;
 
 /// Ticks during which a shot passes through whoever fired it.
@@ -58,6 +62,18 @@ struct Leg {
 enum Flight {
     Straight(Vec<Leg>),
     Falling { velocity: Vector, armed: u32 },
+    Beam(Beam),
+    Seeking(Seeker),
+}
+/// What a falling shot does when it touches something.
+#[derive(Clone, Copy, PartialEq)]
+enum Touch {
+    /// Bounce until it is armed.
+    Grenade,
+    /// The same without losing speed, but anything that moves sets it off.
+    Bolt,
+    /// Go off.
+    Bomb,
 }
 pub(super) struct Shot {
     ticks: u32,
@@ -91,6 +107,11 @@ fn sent(v: Vector, bits: u32) -> Vector {
 }
 fn fixed([x, y, z]: Vector) -> String {
     format!("{x:.6} {y:.6} {z:.6}")
+}
+
+pub(super) fn register(vm: &mut Vm<Sim>) {
+    beam::register(vm);
+    seeker::register(vm);
 }
 
 impl Sim {
@@ -133,7 +154,7 @@ impl Vm<Sim> {
             let legs = self.path(data, start, sent(direction, DIRECTION_BITS), drift, life);
             let end = legs.last().map_or(0, |leg| leg.to);
             (start, end / TICK + LINGER_TICKS, Flight::Straight(legs))
-        } else if &*self.host.class(id).name == "GrenadeProjectile" {
+        } else if self.host.is_a(id, "GrenadeProjectile") {
             let speed = self.host.number(data, "muzzleVelocity");
             let velocity = sum(drift, direction, speed);
             let armed = self.host.number(data, "armingDelayMS") as u32 / TICK;
@@ -144,9 +165,16 @@ impl Vm<Sim> {
                 start
             };
             (start, life / TICK, Flight::Falling { velocity, armed })
+        } else if self.host.is_a(id, "SeekerProjectile") {
+            let speed = self.host.number(data, "muzzleVelocity");
+            let seeker = Seeker::new(direction, speed, drift);
+            let last = life / TICK + LINGER_TICKS;
+            (start, last, Flight::Seeking(seeker))
         } else {
-            return;
+            let last = self.beam_life(id, data);
+            (start, last, Flight::Beam(Beam::default()))
         };
+        let beam = matches!(flight, Flight::Beam(_));
         let shot = Shot {
             ticks: 0,
             last,
@@ -156,6 +184,13 @@ impl Vm<Sim> {
         self.host.shots.insert(id, shot);
         self.host.launched.push(id);
         self.host.set_position(id, start);
+        if beam {
+            self.start_beam(id, data);
+        }
+    }
+    /// A shot disappears.
+    pub(super) fn end_projectile(&mut self, id: u32) {
+        self.zap(id, None);
     }
 
     /// Plan a straight shot up to the first solid thing. Water slows it down,
@@ -241,6 +276,8 @@ impl Vm<Sim> {
         match self.host.shots[&id].flight {
             Flight::Straight(_) => self.fly(id, &spared),
             Flight::Falling { velocity, armed } => self.fall(id, velocity, armed, &spared),
+            Flight::Beam(_) => self.tick_beam(id),
+            Flight::Seeking(_) => self.seek(id),
         }
     }
     fn fly(&mut self, id: u32, spared: &[u32]) {
@@ -284,6 +321,15 @@ impl Vm<Sim> {
         let Some(data) = self.host.reference(id, "dataBlock") else {
             return;
         };
+        let touch = if self.host.is_a(id, "EnergyProjectile") {
+            Touch::Bolt
+        } else if self.host.is_a(id, "BombProjectile") {
+            Touch::Bomb
+        } else {
+            Touch::Grenade
+        };
+        // Bolts can hit whoever fired them.
+        let spared = if touch == Touch::Bolt { &[] } else { spared };
         let step = TICK as f32 * 0.001;
         let n = |name| self.host.number(data, name);
         let (friction, bounce) = (n("grenadeFriction"), n("grenadeElasticity"));
@@ -300,7 +346,8 @@ impl Vm<Sim> {
         if let Some(hit) = surface.filter(|h| self.host.liquid_kind(h.object) > LAST_WATER) {
             return self.end(id, hit);
         }
-        let mask = self.types(&FIXED) | self.types(&MOVING);
+        let moving = self.types(&MOVING);
+        let mask = self.types(&FIXED) | moving;
         let mut left = 1.;
         let mut place = None;
         for _ in 0..MOST_BOUNCES {
@@ -314,13 +361,26 @@ impl Vm<Sim> {
                 place = Some(to);
                 break;
             };
-            if self.host.shots[&id].ticks > armed {
-                return self.end(id, hit);
+            let moving = self.host.type_mask(hit.object) & moving != 0;
+            let sets_off = match touch {
+                Touch::Grenade => false,
+                Touch::Bolt => moving,
+                Touch::Bomb => true,
+            };
+            if sets_off || self.host.shots[&id].ticks > armed {
+                let (object, point, normal) = (hit.object, hit.point, hit.normal);
+                self.end(id, hit);
+                if touch == Touch::Bolt && self.host.get(id).is_some() {
+                    self.strike(id, object, point, normal);
+                }
+                return;
             }
             let normal = hit.normal;
             velocity = reflect(velocity, normal);
-            let slide = sum(velocity, normal, -dot(velocity, normal));
-            velocity = sum(velocity, slide, -friction).map(|n| n * bounce);
+            if touch == Touch::Grenade {
+                let slide = sum(velocity, normal, -dot(velocity, normal));
+                velocity = sum(velocity, slide, -friction).map(|n| n * bounce);
+            }
             left *= 1. - length(sum(hit.point, from, -1.)) / length(way);
             from = sum(hit.point, normal, BOUNCE_GAP);
             to = sum(from, velocity, left * step);
@@ -328,6 +388,8 @@ impl Vm<Sim> {
         // After too many bounces it stays where it was for this tick.
         if let Some(place) = place {
             self.host.set_position(id, place);
+        } else if touch == Touch::Bolt {
+            return self.delete(id);
         }
         if let Some(shot) = self.host.shots.get_mut(&id) {
             shot.flight = Flight::Falling { velocity, armed };

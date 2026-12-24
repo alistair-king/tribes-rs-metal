@@ -6,6 +6,7 @@ mod mods;
 mod play;
 mod scene;
 mod traces;
+mod weapons;
 
 struct Folder(PathBuf);
 impl Drop for Folder {

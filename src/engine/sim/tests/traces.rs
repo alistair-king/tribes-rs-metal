@@ -113,8 +113,8 @@ fn weapons_match_the_old_engine() {
     vm.eval_text("$mvPitch = -1.2;");
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/traces/weapons.txt");
     let old = std::fs::read_to_string(path).unwrap();
-    // The sniper rifle has no working projectile yet.
-    for line in old.lines().filter(|line| !line.starts_with("Rifle")) {
+    vm.eval_text("$me.setInventory(EnergyPack, 1, true);");
+    for line in old.lines() {
         let name = line.split(' ').next().unwrap();
         let (weapon, ammo) = match name {
             "Disc" => ("Disc", "DiscAmmo"),
@@ -123,6 +123,7 @@ fn weapons_match_the_old_engine() {
             "Mortar" => ("Mortar", "MortarAmmo"),
             "Plasma" => ("Plasma", "PlasmaAmmo"),
             "Blaster" => ("Blaster", ""),
+            "Rifle" => ("SniperRifle", ""),
             other => panic!("{other}"),
         };
         vm.eval_text(&format!(
@@ -149,7 +150,13 @@ fn weapons_match_the_old_engine() {
             .iter()
             .map(|t| (t - 125) * 8)
             .collect();
-        println!("{name} now {shots:?}\n{name} was {then:?}");
+        // States last whole ticks now, so a pause is a little longer.
+        let pause = |times: &[u32]| times[1] - times[0];
+        let (now, was) = (pause(&shots[1..]), pause(&then));
+        assert!(
+            (was..=was + 3 * boot::TICK).contains(&now),
+            "{name}: {now} ms, was {was} ms"
+        );
     }
 }
 

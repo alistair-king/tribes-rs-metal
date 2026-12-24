@@ -2,6 +2,7 @@
 //! machine from its datablock, which decides when a weapon may fire. Firing
 //! itself is up to the scripts.
 use super::{
+    lock::Aim,
     methods::{add_rows, this, truth, Row},
     space::forward,
     Sim,
@@ -288,6 +289,19 @@ impl Vm<Sim> {
             }
         }
     }
+    /// Search for a target if the weapon is a seeker and someone holds it.
+    pub(super) fn seek_images(&mut self, id: u32, held: bool) {
+        let Some(image) = self.host.image(id, 0) else {
+            return;
+        };
+        let (data, wet) = (image.model.data, image.flags[WET]);
+        let seeks = self.host.get(data).is_some() && self.host.is_on(data, "isSeeker");
+        self.tick_lock(id, (seeks && held && !wet).then_some(data));
+        let locked = self.host.shape(id).lock.aim != Aim::None;
+        if let Some(image) = self.host.image(id, 0).filter(|_| seeks) {
+            image.flags[TARGET] = locked;
+        }
+    }
     /// One tick of everything a shape carries.
     pub(super) fn tick_images(&mut self, id: u32) {
         for slot in 0..SLOTS {
@@ -361,7 +375,7 @@ impl Vm<Sim> {
         let node = nodes.iter().find_map(|name| find(name));
         Some(node.map_or(place, |node| place.then(node)))
     }
-    fn muzzle(&mut self, id: u32, slot: usize) -> Transform {
+    pub(super) fn muzzle(&mut self, id: u32, slot: usize) -> Transform {
         let place = self.host.transform(id);
         let Some(mut muzzle) = self.image_node(id, slot, &["muzzlePoint"]) else {
             return place;
@@ -381,7 +395,7 @@ impl Vm<Sim> {
         muzzle
     }
     /// A player's weapon points at whatever is in the middle of the view.
-    fn muzzle_vector(&mut self, id: u32, slot: usize) -> Vector {
+    pub(super) fn muzzle_vector(&mut self, id: u32, slot: usize) -> Vector {
         let muzzle = self.muzzle(id, slot);
         let client = self.host.controller(id);
         let person = client.is_some_and(|client| !self.host.is_a(client, "AIConnection"));

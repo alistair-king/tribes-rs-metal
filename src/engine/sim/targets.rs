@@ -45,11 +45,26 @@ pub(super) struct Targets {
 impl Default for Targets {
     fn default() -> Self {
         Self {
-            list: vec![Target::default(); TARGETS],
-            groups: vec![Group::default(); TEAMS],
+            list: targets(),
+            // At first a team only knows itself.
+            groups: (0..TEAMS)
+                .map(|team| Group {
+                    friendly: 1 << team,
+                    listen: 1 << team,
+                    always_visible: 1 << team,
+                    ..Default::default()
+                })
+                .collect(),
             count: 0,
         }
     }
+}
+fn targets() -> Vec<Target> {
+    let mut list = vec![Target::default(); TARGETS];
+    for (team, target) in list.iter_mut().take(TEAMS).enumerate() {
+        target.group = team as u32;
+    }
+    list
 }
 impl Targets {
     fn at(&mut self, id: &str) -> Option<&mut Target> {
@@ -58,11 +73,29 @@ impl Targets {
     fn group(&mut self, id: &str) -> Option<&mut Group> {
         self.groups.get_mut(to_int(id) as usize)
     }
+    fn of(&self, object: u32) -> Option<&Target> {
+        self.list.iter().find(|t| t.object == Some(object))
+    }
+    /// Whether an object is on the side of another.
+    pub(super) fn allied(&self, viewer: u32, object: u32) -> bool {
+        let (Some(viewer), Some(target)) = (self.of(viewer), self.of(object)) else {
+            return false;
+        };
+        target.friendly & 1u32.wrapping_shl(viewer.group) != 0
+    }
+    /// A target takes over the masks of its new team. Scripts can then change
+    /// those of the target alone.
+    fn join(&mut self, id: usize) {
+        let target = &mut self.list[id];
+        if let Some(group) = self.groups.get(target.group as usize) {
+            target.friendly = group.friendly;
+            target.always_visible = group.always_visible;
+            target.never_visible = group.never_visible;
+        }
+    }
     /// The skin of an object as a tag.
     pub(super) fn skin(&self, object: u32) -> Option<Rc<str>> {
-        let mut list = self.list.iter();
-        let target = list.find(|target| target.object == Some(object));
-        target.map(|target| target.skin.clone())
+        self.of(object).map(|target| target.skin.clone())
     }
     /// Forget a deleted object.
     pub(super) fn release(&mut self, object: u32) {
@@ -74,7 +107,8 @@ impl Targets {
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
-    PAIRS.iter().for_each(|pair| add_rows(vm, pair));
+    let pairs = PAIRS.iter().chain(&MASKS);
+    pairs.for_each(|pair| add_rows(vm, pair));
 }
 
 /// A pair of calls, such as `setTargetName` and `getTargetName`.
@@ -110,7 +144,7 @@ macro_rules! number {
         ]
     };
 }
-const PAIRS: [[Row; 2]; 16] = [
+const PAIRS: [[Row; 2]; 12] = [
     text!(at, name, "TargetName"),
     text!(at, skin, "TargetSkin"),
     text!(at, voice, "TargetVoice"),
@@ -118,15 +152,37 @@ const PAIRS: [[Row; 2]; 16] = [
     text!(at, kind, "TargetType"),
     text!(at, datablock, "TargetDataBlock"),
     text!(at, sensor, "TargetSensorData"),
-    number!(at, group, "TargetSensorGroup"),
     number!(at, render, "TargetRenderMask"),
     number!(at, friendly, "TargetFriendlyMask"),
     number!(at, always_visible, "TargetAlwaysVisMask"),
     number!(at, never_visible, "TargetNeverVisMask"),
-    number!(group, friendly, "SensorGroupFriendlyMask"),
     number!(group, listen, "SensorGroupListenMask"),
-    number!(group, always_visible, "SensorGroupAlwaysVisMask"),
-    number!(group, never_visible, "SensorGroupNeverVisMask"),
+];
+/// Setting the mask of a team also sets it for each of its targets.
+macro_rules! mask {
+    ($field:ident, $name:literal) => {
+        [
+            ("", concat!("set", $name), |vm, a| {
+                let (team, mask) = (to_int(&a[0]), to_int(&a[1]));
+                let targets = &mut vm.host.targets;
+                if let Some(group) = targets.group(&a[0]) {
+                    group.$field = mask;
+                    let of_team = targets.list.iter_mut().filter(|t| t.group == team);
+                    of_team.for_each(|target| target.$field = mask);
+                }
+                ().into()
+            }),
+            ("", concat!("get", $name), |vm, a| {
+                let group = vm.host.targets.group(&a[0]);
+                group.map_or(0, |group| group.$field).into()
+            }),
+        ]
+    };
+}
+const MASKS: [[Row; 2]; 3] = [
+    mask!(friendly, "SensorGroupFriendlyMask"),
+    mask!(always_visible, "SensorGroupAlwaysVisMask"),
+    mask!(never_visible, "SensorGroupNeverVisMask"),
 ];
 
 const CALLS: &[Row] = &[
@@ -147,6 +203,7 @@ const CALLS: &[Row] = &[
             pitch: a[6].clone(),
             ..Default::default()
         };
+        vm.host.targets.join(id);
         (id as u32).into()
     }),
     ("", "freeTarget", |vm, a| {
@@ -159,7 +216,7 @@ const CALLS: &[Row] = &[
         ().into()
     }),
     ("", "resetTargets", |vm, _| {
-        vm.host.targets.list.fill(Target::default());
+        vm.host.targets.list = targets();
         ().into()
     }),
     ("", "getTargetObject", |vm, a| {
@@ -177,13 +234,21 @@ const CALLS: &[Row] = &[
         words.join(" ").trim().into()
     }),
     ("", "isTargetFriendly", |vm, a| {
-        let targets = &mut vm.host.targets;
-        let viewer = to_int(&a[1]);
-        let Some((team, own)) = targets.at(&a[0]).map(|t| (t.group, t.friendly)) else {
-            return false.into();
-        };
-        let mask = targets.groups.get(team as usize).map_or(0, |g| g.friendly);
-        ((mask | own) & 1u32.wrapping_shl(viewer) != 0).into()
+        let viewer = 1u32.wrapping_shl(to_int(&a[1]));
+        let target = vm.host.targets.at(&a[0]);
+        target.is_some_and(|t| t.friendly & viewer != 0).into()
+    }),
+    ("", "getTargetSensorGroup", |vm, a| {
+        vm.host.targets.at(&a[0]).map_or(0, |t| t.group).into()
+    }),
+    ("", "setTargetSensorGroup", |vm, a| {
+        let (id, team) = (to_int(&a[0]) as usize, to_int(&a[1]));
+        let changed = vm.host.targets.at(&a[0]).filter(|t| t.group != team);
+        if let Some(target) = changed {
+            target.group = team;
+            vm.host.targets.join(id);
+        }
+        ().into()
     }),
     ("GameBase", "getTarget", |vm, a| {
         vm.host.objects[&this(a)].target.into()

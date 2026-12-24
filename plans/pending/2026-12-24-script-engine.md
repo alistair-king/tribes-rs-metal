@@ -1,6 +1,6 @@
 # Turning the game into a scriptable engine
 
-Date: 2026-12-24. Status: approved, phases 0 to 4 complete. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
+Date: 2026-12-24. Status: approved, phases 0 to 4 and group 1 of phase 5 complete. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
 
 ## Purpose
 
@@ -191,7 +191,7 @@ Decisions:
 
 Move one group at a time, deleting its old hosts in the same change:
 
-1. Remaining projectiles, packs, grenades and mines
+1. Remaining projectiles, packs, grenades and mines (done, except that the old hosts remain)
 2. Power, generators, stations, sensors and force fields
 3. Turrets and deployables
 4. Vehicles
@@ -199,6 +199,8 @@ Move one group at a time, deleting its old hosts in the same change:
 6. Hunters and TR2, then DM, Siege, CnH, DnD, Bounty, Rabbit and Team Hunters
 
 → Check for each group: its installer tests pass on the new engine, its old hosts are gone, and no stock item names are left in its Rust code.
+
+**Change to this phase (25 December 2026):** the old hosts are not deleted group by group. They are one connected body of about 65,000 lines that the old commands and their tests still use. Taking out one group breaks the others, and repairing them would be work on code that phase 7 removes. So the old path stays frozen and goes as a whole in phase 7. Until then the middle part of the check above stays open for every group.
 
 ### Phase 6: Interface (large)
 

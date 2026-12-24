@@ -3479,10 +3479,22 @@ The four test mods for this phase pass: a new weapon, the same weapon from a `.v
 
 - **Movement.** The old engine ran again with keys that change only every 32 ms, as ours do. Position and speed then match to 1 cm over ten seconds of running, jumping, jetting, strafing and skiing. The saved trace itself changes keys between our ticks. That moves one landing onto another triangle of the terrain, after which the two paths drift apart.
 - **Energy.** It differs by exactly the recharge during jetting, which the original has and the old engine did not.
-- **Weapons.** Pauses are up to two ticks longer. A state lasts whole ticks of 1/32 s, so 1.75 s are 56 ticks or 1792 ms. The old engine used 8 ms steps.
+- **Weapons.** Pauses are up to 80 ms longer. A state lasts whole ticks of 1/32 s, so 1.75 s are 56 ticks or 1792 ms. The old engine used 8 ms steps.
 - **Disc jump.** The upward speed is within 5%. The disc now starts at the muzzle, so it also pushes the player back. Damage is 0.49 instead of 0.43, because the original subtracts the shortest side of the box from the distance.
 - **Capture.** Score, captures and grabs are the same.
 
 The old engine's step also decided that terrain squares split along the same diagonal everywhere. The original alternates it, according to later Torque source. Changing that would change the tuned movement, so it stays for now.
 
 Formatting, strict Clippy and all 569 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 1
+
+All projectile classes now work, in `projectile.rs`, `projectile/beam.rs` and `projectile/seeker.rs`. `lock.rs` finds targets for missiles. The rules come from the original program and are in [original-executable.md](original-executable.md). Friendly targets now follow the original too: earlier, an object that changed teams could count as hostile to its new team.
+
+`tests/weapons.rs` plays the stock blaster, sniper rifle, shock lance, missile launcher, ELF projector, targeting laser and repair pack, the energy, cloaking, shield, jammer and satchel packs, three kinds of grenade, flares and mines. Damage is compared with the values in the scripts. The sniper rifle has joined the comparison with the old engine.
+
+Known gaps: missiles can lock on to targets that no sensor sees, and nothing jams a cloak, until sensors work in group 2. Beams, shield flashes and explosions are not drawn. `blowup` does nothing yet. No test covers beacon locks or a missile climbing over terrain.
+
+The old hosts for these weapons remain. The plan now says that the old path goes as a whole in phase 7, and why.
+
+Formatting, strict Clippy and all 577 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
