@@ -1276,7 +1276,7 @@ impl Players {
                         anchor = homes[team];
                         continue;
                     }
-                    super::FlagState::Away => continue,
+                    super::FlagState::Away | super::FlagState::Dropped => continue,
                     super::FlagState::Carried(id) => id,
                 };
                 let end = keys.get(i + 1).map_or(ticks, |k| k.0);
@@ -1304,6 +1304,18 @@ impl Players {
                 }
             }
         }
+    }
+
+    pub(super) fn last_carrier(&self, start: usize, team: usize) -> Option<crate::collision::V> {
+        let tick = start.checked_sub(1)?;
+        let s = self.at_tick(tick).find(|s| {
+            s.flags
+                .get(tick - s.start)
+                .is_some_and(|bits| bits & (1 << team) != 0)
+        })?;
+        let [x, y, z] = s.pose(start as f32).0;
+        let height = self.rigs.as_ref()?[s.from.gear.class.unwrap_or(0)].eye_height;
+        Some(crate::collision::V(x, y, z + height * 0.5))
     }
 
     fn at_tick(&self, tick: usize) -> impl Iterator<Item = &Segment> {

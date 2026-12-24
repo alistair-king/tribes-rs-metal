@@ -94,6 +94,7 @@ pub(crate) enum FlagState {
     #[default]
     Home,
     Away,
+    Dropped,
     Carried(usize),
 }
 #[derive(Default)]
@@ -490,7 +491,7 @@ impl<'a> Decoder<'a> {
                 _ => FlagState::Away,
             };
         } else if name == "MsgCTFFlagDropped" {
-            state = FlagState::Away;
+            state = FlagState::Dropped;
         }
         // Some servers append pickup speed or elapsed possession time.
         if count > base {
@@ -848,7 +849,7 @@ mod tests {
             }
             assert_eq!(decoder.message_sounds.len(), 8);
             assert_eq!(decoder.flags.at(0, 8), FlagState::Home);
-            assert_eq!(decoder.flags.at(0, 5), FlagState::Away);
+            assert_eq!(decoder.flags.at(0, 5), FlagState::Dropped);
             assert_eq!(decoder.flags.at(0, 3), FlagState::Home);
             assert_eq!(decoder.flags.at(0, 1), FlagState::Carried(47));
             assert_eq!(decoder.flags.at(1, 1), FlagState::Home);

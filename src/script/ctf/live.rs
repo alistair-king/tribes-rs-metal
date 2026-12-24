@@ -45,6 +45,28 @@ struct Scripts {
     friction: f32,
     elasticity: f32,
 }
+impl Scripts {
+    fn advance_drop(
+        &self,
+        world: &crate::collision::World,
+        gravity: f32,
+        dt: f32,
+        position: &mut V,
+        velocity: &mut V,
+    ) -> bool {
+        velocity.2 -= gravity * dt;
+        let delta = *velocity * dt;
+        if let Some((point, n, _)) = world.cast_object(*position, delta) {
+            *position = point + n * 0.01;
+            *velocity =
+                crate::combat::hand::item_bounce(*velocity, n, self.friction, self.elasticity);
+            n.2 > 0.6 && velocity.length() < 0.4
+        } else {
+            *position = *position + delta;
+            false
+        }
+    }
+}
 #[derive(Clone)]
 struct Flag {
     id: u32,
@@ -628,6 +650,21 @@ impl Live {
             count = track.end();
         }
         count
+    }
+    pub(crate) fn advance_drop(
+        &self,
+        world: &crate::collision::World,
+        gravity: f32,
+        position: &mut V,
+        velocity: &mut V,
+    ) -> bool {
+        self.scripts.advance_drop(
+            world,
+            gravity,
+            crate::network::MOVE_MS as f32 / 1000.,
+            position,
+            velocity,
+        )
     }
     pub(crate) fn flag_mount(&self, index: usize) -> Option<&FlagMount> {
         self.flags.get(index).map(|f| &f.mount)
@@ -1446,21 +1483,13 @@ impl Live {
                     h.timeout = None;
                 }
             } else if !flag.resting && h.hidden.get(&id) != Some(&true) {
-                let dt = ms as f32 / 1000.;
-                flag.velocity.2 -= c.settings.tuning.gravity * dt;
-                let delta = flag.velocity * dt;
-                if let Some((point, n, _)) = world.cast_object(flag.position, delta) {
-                    flag.position = point + n * 0.01;
-                    flag.velocity = crate::combat::hand::item_bounce(
-                        flag.velocity,
-                        n,
-                        self.scripts.friction,
-                        self.scripts.elasticity,
-                    );
-                    flag.resting = n.2 > 0.6 && flag.velocity.length() < 0.4;
-                } else {
-                    flag.position = flag.position + delta;
-                }
+                flag.resting = self.scripts.advance_drop(
+                    world,
+                    c.settings.tuning.gravity,
+                    ms as f32 / 1000.,
+                    &mut flag.position,
+                    &mut flag.velocity,
+                );
                 h.transforms.insert(
                     id,
                     crate::script::runtime::vector_text(flag.position).text()?,

@@ -3310,3 +3310,11 @@ Surreal's cotp.flag and dsword.flag team tiles both decoded to black with zero a
 Next decode dropped flag world positions, verify possession at the start of late recordings and improve airborne poses after thrust ends.
 
 Passed 296 portable tests, 184 installer tests, cargo fmt --check, strict Clippy, debug and release builds and git diff --check.
+
+### Dropped flags in CTF recordings
+
+Distinguish explicit drop messages from unidentified carriers. Match class 288 Item snapshot targets to mission flag homes, then use full recorded position and velocity updates during the corresponding drop interval. Short updates are inferred from yaw, timing and proximity. Reuse live CTF gravity, collision and script-configured bounce between the last observation and rest. Paths are prepared once and sampled by replay time, including backwards seeks.
+
+Of 234 nonzero drop intervals on six matching maps, 225 had a full Item update. For gaps we can use the last visible carrier or retain a known position on immediate re-drops. Unknown locations remain hidden. The two unmatched terrain recordings were excluded. Next resolve delta identities and initial possession on late joins.
+
+The temporary fixed-camera Metal probe on Beggars Run showed the thrown flag at tick 6014, the grounded flag at 6051 and the new carrier at 6121. Direct draws were used because the unattended window stalled. Formatting, Clippy with warnings denied, debug and release builds, 298 portable tests and 184 separate installer tests passed.

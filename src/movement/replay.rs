@@ -23,6 +23,10 @@ impl Simulation {
         if let Some((_, start)) = mounts {
             for (i, state) in flags.iter().enumerate() {
                 // Explicitly restore the home pose when seeking before a pickup.
+                if let Some(key) = recording.dropped_flag(i, tick) {
+                    joints[start + i] = key;
+                    continue;
+                }
                 joints[start + i] = [
                     0.,
                     0.,

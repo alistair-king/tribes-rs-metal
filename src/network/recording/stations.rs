@@ -160,6 +160,7 @@ impl Beacon {
 
 #[derive(Default)]
 pub(super) struct Stations {
+    pub(super) items: super::flags::Items,
     beacons: Vec<Beacon>,
     turret_base: u32,
     turrets: std::collections::BTreeMap<u32, Vec<Turret>>,
@@ -380,13 +381,26 @@ impl Stations {
             let word = u32::from_le_bytes(window.try_into().unwrap());
             for shift in 0..8 {
                 let header = word >> shift;
-                if !matches!(header & 0x1ff, 260 | 334 | 352) || header >> 20 & 3 != 3 {
+                if header & 0x7fc7 == 0x2000 {
+                    self.items.update(
+                        Reader {
+                            bytes,
+                            pos: i * 8 + shift + 15,
+                        },
+                        tick,
+                    );
+                }
+                if !matches!(header & 0x1ff, 260 | 288 | 334 | 352) || header >> 20 & 3 != 3 {
                     continue;
                 }
                 let mut b = Reader {
                     bytes,
                     pos: i * 8 + shift + 22,
                 };
+                if header & 0x1ff == 288 {
+                    self.items.initial(header, b, tick);
+                    continue;
+                }
                 if header & 0x1ff == 260 {
                     if let Some(new) = Beacon::decode(protocol, header, b, tick) {
                         if let Some(old) = self

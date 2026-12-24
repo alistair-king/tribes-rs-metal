@@ -1648,6 +1648,7 @@ impl Simulation {
                         recording.frames().len(),
                         [first.home.position, second.home.position],
                     );
+                    recording.prepare_drops(ctf, &self.world, self.combat.settings.tuning.gravity);
                 }
             }
             let mut visitor = crate::station::Visit::default();
