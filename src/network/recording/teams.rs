@@ -73,6 +73,17 @@ fn table(
     (count >= 2).then_some(slots)
 }
 
+// The first 32 slots are indexed by sensor group. Only infer the viewer's
+// team when the two CTF groups agree on a unique friendly side.
+pub(super) fn viewer_team(slots: &[Option<bool>]) -> Option<crate::movement::CtfTeam> {
+    use crate::movement::CtfTeam;
+    match slots.get(1..3)? {
+        [Some(true), Some(false)] => Some(CtfTeam::One),
+        [Some(false), Some(true)] => Some(CtfTeam::Two),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,12 +124,17 @@ mod tests {
                     w.put(42, 7);
                     w.put(0, 1);
                 }
-                let slots = read(&bytes, protocol, Some(&book));
+                let mut slots = read(&bytes, protocol, Some(&book));
                 if conflict {
                     assert!(slots.is_empty());
                 } else {
                     assert_eq!(&slots[1..3], &[Some(true), Some(false)]);
                     assert_eq!(&slots[32..35], &[Some(true), None, Some(false)]);
+                    assert_eq!(viewer_team(&slots), Some(crate::movement::CtfTeam::One));
+                    slots.swap(1, 2);
+                    assert_eq!(viewer_team(&slots), Some(crate::movement::CtfTeam::Two));
+                    slots[1] = None;
+                    assert_eq!(viewer_team(&slots), None);
                 }
                 assert!(read(&bytes[..60], protocol, Some(&book)).is_empty());
             }

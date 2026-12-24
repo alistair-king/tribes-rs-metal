@@ -213,9 +213,10 @@ impl Combat {
             let (style, length) = match slot {
                 SHRIKE => (6., self.settings.shrike_tracer.length),
                 crate::settings::shield::TURRET_PLASMA => (9., self.settings.turret_plasma.width),
-                crate::settings::shield::AA | crate::settings::shield::LANDSPIKE => {
-                    (8., self.settings.aa_tracer.length)
-                }
+                crate::settings::shield::LANDSPIKE | crate::settings::shield::SPIDER => self
+                    .settings
+                    .deployed_bolt_style(slot == crate::settings::shield::LANDSPIKE),
+                crate::settings::shield::AA => (8., self.settings.aa_tracer.length),
                 _ => (7., self.settings.sentry_flare.width),
             };
             b.segment.advance(from, b.position, length);

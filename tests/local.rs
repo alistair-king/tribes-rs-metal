@@ -32,11 +32,17 @@ fn base_game() {
         (0.2, 0.99, 1, 0)
     );
     let pixels = inv.tracer_tiles(&settings).unwrap();
-    let [streak, cross, bolt, bolt_cross, laser, gradient, elf, lightning, shock, arc, target, pulse, flare, scout, scout_cross, sentry_base, sentry_mod] =
+    let [streak, cross, bolt, bolt_cross, laser, gradient, elf, lightning, shock, arc, target, pulse, flare, scout, scout_cross, sentry_base, sentry_mod, spike, spike_cross] =
         pixels.as_chunks::<{ 256 * 256 * 4 }>().0
     else {
-        panic!("expected eight texture pairs and a flare")
+        panic!("expected nine texture pairs and a flare")
     };
+    assert_ne!(spike, scout);
+    assert_ne!(spike_cross, scout_cross);
+    assert_eq!(settings.landspike_tracer.length, 5.);
+    assert_eq!(settings.landspike_tracer.width, 0.35);
+    assert_eq!(settings.spider_flare.width, 0.45);
+    assert_eq!(settings.spider_flare.render_cross, 20);
     assert_ne!(streak, cross);
     assert_ne!(bolt, bolt_cross);
     assert_ne!(laser, gradient);

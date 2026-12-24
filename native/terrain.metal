@@ -112,6 +112,8 @@ struct BuildingVertex {
 float3 boneRotate(float4 q, float3 p);
 
 vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
+                                    constant uchar *jointDamage [[buffer(13)]],
+                                    constant uchar *padDamage [[buffer(14)]],
                                     constant uint4 &nexusLayers [[buffer(12)]],
                                     constant uint *hiddenPickups [[buffer(11)]],
                                     constant float4 *deploy [[buffer(10)]],
@@ -149,11 +151,11 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
         if (hiddenPickups[item>>5] & (1u<<(item&31))) d=float3(0);
         material.w=0;
     }
-    if (normal.w == 0 && material.z == 0 && material.w >= 2 && material.w < 122) {
+    if (layers == 0 && material.z == 0 && material.w >= 2 && material.w < 122) {
         uint joint=2*(uint(material.w)-2);
         float4 q=deploy[joint], shift=deploy[joint+1];
         bool wreck = fract(material.w)>0.25;
-        if (shift.w<0 || (shift.w==0 && fract(material.w)==0.25) || wreck!=(shift.w==2.0)) d=float3(0);
+        if ((!wreck && uint(normal.w*16)>jointDamage[joint/2]) || shift.w<0 || (shift.w==0 && fract(material.w)==0.25) || wreck!=(shift.w==2.0)) d=float3(0);
         else if (!wreck && shift.w>0) {
             d=boneRotate(q,point.xyz)+shift.xyz-f.eyeAspect.xyz;
             illumination=lighting(boneRotate(q,normal.xyz),f)*min(1.f,shift.w);
@@ -194,7 +196,8 @@ vertex BuildingVertex buildingVertex(uint id [[vertex_id]],
             point.w = float(blink.x);
             illumination = float3((flags & (1u << (bit & 31u))) != 0 ? 1.0 : 0.0);
         }
-        if (hulk != destroyed) d=float3(0);
+        uint stage=bank<blink.z ? (padDamage[stationIndex/2] >> (4u*(stationIndex&1u))) & 15u : 0u;
+        if (hulk != destroyed || (!hulk && uint(normal.w*16)>stage)) d=float3(0);
     }
     if (layers == 0 && material.z != 0) {
         uint bit = uint(abs(material.z));
@@ -563,16 +566,20 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     float span=length(path);
     float front=dot(head,f.forward.xyz), back=dot(tail,f.forward.xyz);
     TracerVertex hidden={float4(0,0,-1,1),float2(0),float3(0),float4(0),0u};
-    if (style==7u || style==9u) {
+    if (style==7u || style==9u || style==11u) {
         if (front<=0.15) return hidden;
         float4 clip=projectWorld(head,f);
         float2 offset=p;
         if (endOn) {
             float angle=6.2831853*float(id/6-1)/float(t.renderCross)+f.options.x;
             float2 axis=float2(cos(angle),sin(angle));
-            offset=axis*(p.y+1.0)+float2(-axis.y,axis.x)*(p.x*0.5);
+            // Fit each Spider ray to its angular sector so the additive
+            // sprites do not stack into a solid disc as numFlares rises.
+            float halfWidth=style==11u ? sin(M_PI_F/float(t.renderCross)) : 0.5;
+            offset=axis*(p.y+1.0)+float2(-axis.y,axis.x)*(p.x*halfWidth);
         }
-        clip.xy+=offset*t.width/float2(f.eyeAspect.w,1);
+        float radius=style==11u ? 0.5*t.width : t.width;
+        clip.xy+=offset*radius/float2(f.eyeAspect.w,1);
         return {clip,0.5+p*0.5,tip.xyz,float4(t.color.rgb,tip.w),15u+uint(endOn)};
     }
     if (span<0.00001 || max(front,back)<=0.15) return hidden;
@@ -608,7 +615,7 @@ vertex TracerVertex tracerVertex(uint id [[vertex_id]], uint instance [[instance
     if (style==5u) uv.x=(u-fract(f.options.x*t.crossSize))/t.crossCos+0.5;
     else if (style>=3u && style<6u) uv.x=(u*span-f.options.x*t.crossSize)*t.crossCos;
     float opacity=t.color.a*tip.w*smoothstep(0.15,1.0,clip.w);
-    return {clip,uv,d+f.eyeAspect.xyz,float4(t.color.rgb,opacity),(style==6u || style==8u ? 13u : style*2u)+uint(endOn)};
+    return {clip,uv,d+f.eyeAspect.xyz,float4(t.color.rgb,opacity),(style==10u ? 17u : style==6u || style==8u ? 13u : style*2u)+uint(endOn)};
 }
 
 fragment float4 tracerFragment(TracerVertex v [[stage_in]], constant Frame &f [[buffer(1)]],
@@ -616,7 +623,7 @@ fragment float4 tracerFragment(TracerVertex v [[stage_in]], constant Frame &f [[
     // A single tracer can span both passes when the bullet enters water.
     if (inWater(v.world,f)!=(wet!=0)) discard_fragment();
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
-    if (v.layer>=15u) {
+    if (v.layer==15u || v.layer==16u) {
         float4 flare=images.sample(s,v.uv,v.layer);
         return float4(v.tint.rgb*(flare.rgb*flare.a)*v.tint.a,0);
     }

@@ -1,4 +1,4 @@
-//! DTS 22 GeneratorLarge decals reference vertices on the receiving rigid mesh.
+//! DTS 22 damage decals reference vertices on the receiving rigid mesh.
 //! Their texture planes are in that mesh's local coordinates.
 use super::{invalid, io, item, BTreeMap, Model, Stream, Vertex, V};
 
@@ -17,27 +17,31 @@ impl Receivers {
 
 pub(super) struct Damage<'a> {
     pub records: Stream<'a>,
-    pub stages: [Option<usize>; 76],
+    pub stages: Vec<Option<usize>>,
+    pub rigid: usize,
+    pub meshes: usize,
     pub wreck_objects: u32,
     pub receivers: Receivers,
 }
 
-// Both fixed turret bases and their mounted barrels use a separate
-// Visibility sequence. Preserve objects not animated by that sequence.
+// Stations, fixed turrets and pulse sensors key decals in Damage and
+// switch receivers in Visibility. The sequences may appear in either order.
 pub(super) fn fixture_visibility(
     strings: &[u8],
     mut tail: Stream,
     states: Stream,
     first: usize,
     objects: usize,
-    count: usize,
+    decals: Stream,
+    stages: &mut [Option<usize>],
 ) -> io::Result<(u32, u32)> {
     let start = strings
         .windows(12)
         .position(|s| s == b"Shape\0Start\0")
         .ok_or_else(|| invalid("missing turret names"))?;
     let sequences = tail.u32()?;
-    if sequences > 64 || objects > 32 {
+    let mut visibility = None;
+    if sequences > 64 || objects > 32 || stages.len() > 64 {
         return Err(invalid("unsupported turret sequence table"));
     }
     for _ in 0..sequences {
@@ -49,7 +53,9 @@ pub(super) fn fixture_visibility(
         let frames = tail.u32()?;
         tail.skip(7)?;
         let base = tail.u32()?;
-        tail.skip(4)?;
+        let decal_base = tail.u32()?;
+        tail.skip(3)?;
+        let mut selected = 0u64;
         let mut mask = 0u32;
         for track in 0..8 {
             tail.skip(1)?;
@@ -57,24 +63,46 @@ pub(super) fn fixture_visibility(
             if words > 8 {
                 return Err(invalid("oversized turret sequence mask"));
             }
-            if track == 5 && words == 1 {
+            if track == 3 && words <= 2 {
+                for j in 0..words {
+                    selected |= (tail.u32()? as u64) << (32 * j);
+                }
+            } else if track == 5 && words == 1 {
                 mask = tail.u32()? as u32;
             } else {
                 tail.skip(words)?;
             }
         }
-        if !strings[start..]
+        let label = strings[start..]
             .split(|&v| v == 0)
             .nth(name)
-            .is_some_and(|s| s.eq_ignore_ascii_case(b"Visibility"))
-        {
+            .unwrap_or_default();
+        let hulk = label.eq_ignore_ascii_case(b"Visibility");
+        if label.eq_ignore_ascii_case(b"Damage") && frames == 11 {
+            let mut keys = Stream(decals.0);
+            if selected != 0 {
+                keys.skip(decal_base)?;
+            }
+            for (i, stage) in stages.iter_mut().enumerate() {
+                if selected & (1 << i) != 0 {
+                    let values = keys.take(frames * 4)?;
+                    // Wreck-only receivers have permanent marks, even at key zero.
+                    *stage = if values.iter().all(|&v| v == 0) {
+                        Some(1)
+                    } else {
+                        onset(Stream(values), frames)?
+                    };
+                }
+            }
+        }
+        if !hulk {
             continue;
         }
         if frames != 2
             || mask == 0
             || base < objects
             || u64::from(mask) >> objects != 0
-            || base + frames * mask.count_ones() as usize > count
+            || base + frames * mask.count_ones() as usize > states.0.len() / 12
         {
             return Err(invalid("invalid turret visibility track"));
         }
@@ -91,9 +119,9 @@ pub(super) fn fixture_visibility(
             }
             keys.skip(2)?;
         }
-        return Ok((mask, visible));
+        visibility = Some((mask, visible));
     }
-    Err(invalid("missing turret visibility"))
+    visibility.ok_or_else(|| invalid("missing turret visibility"))
 }
 
 // The generator's two-key Visibility sequence hides the intact assembly
@@ -218,21 +246,29 @@ impl Damage<'_> {
         w: &mut Stream,
         h: &mut Stream,
     ) -> io::Result<()> {
-        let mut mesh = RIGID_MESHES;
+        let mut mesh = self.rigid;
         for stage in self.stages {
             self.records.skip(1)?;
             let details = self.records.u32()?;
-            if !(3..=4).contains(&details) || self.records.u32()? != mesh {
-                return Err(invalid("invalid generator decal detail"));
+            if !(1..=16).contains(&details) || self.records.u32()? != mesh {
+                return Err(invalid("invalid decal detail"));
             }
             let (receiver, _) = *item(parts, self.records.u32()?)?;
+            // Intact and wreck objects have separate projected decals.
+            let stage = stage.filter(|_| {
+                self.receivers
+                    .0
+                    .range((receiver, 0)..=(receiver, usize::MAX))
+                    .next()
+                    .is_some()
+            });
             self.records.skip(1)?;
             for detail in 0..details {
                 mesh += 1;
                 match w.u32()? {
                     4 => continue,
                     2 => (),
-                    _ => return Err(invalid("invalid generator decal mesh")),
+                    _ => return Err(invalid("invalid decal mesh")),
                 }
                 let count = w.u32()?;
                 let mut flags = Stream(w.take(count * 4)?);
@@ -285,8 +321,8 @@ impl Damage<'_> {
                 }
             }
         }
-        if mesh != MESHES {
-            return Err(invalid("incomplete generator decal meshes"));
+        if mesh != self.meshes {
+            return Err(invalid("incomplete decal meshes"));
         }
         Ok(())
     }

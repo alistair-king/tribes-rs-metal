@@ -579,6 +579,9 @@ impl Recording {
         (d * 1000. / MOVE_MS as f32, ski, jet)
     }
 
+    pub(crate) fn viewer_team(&self) -> Option<crate::movement::CtfTeam> {
+        teams::viewer_team(&self.players.teams)
+    }
     pub fn equipment_frame(&self, tick: usize) -> Option<&crate::combat::replay::EquipmentFrame> {
         self.weapon.equipment(tick)
     }

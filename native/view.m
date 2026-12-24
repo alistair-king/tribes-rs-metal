@@ -151,7 +151,7 @@ typedef struct {
     const float *casingVertices;
     size_t casingVertexCount;
     const unsigned char *casingPixels;
-    Tracer tracer[10];
+    Tracer tracer[12];
     const unsigned char *tracerPixels;
     Wave wavesByMedium[4];
     float startEye[3], startYaw;
@@ -267,7 +267,7 @@ typedef struct {
     float spinDuration[2], grenadeLife;
     size_t weaponStarts[13];
     float repairParams[8];
-    Tracer tracer[10];
+    Tracer tracer[12];
     id<MTLBuffer> debrisMesh;
     id<MTLTexture> debrisTiles;
     size_t debrisVertexCount, debrisPieces;
@@ -407,10 +407,12 @@ typedef struct {
         powerDuration = mesh->powerDuration;
         if (!powerLightCount || !mesh->powerKeyCount || !(powerDuration>0)) return NO;
         powerKeys = [self.device newBufferWithBytes:mesh->powerKeys length:mesh->powerKeyCount*8*sizeof(float) options:MTLResourceStorageModeShared];
-        markCount = mesh->markCount;
-        if (!markCount) return NO;
+        if (!powerKeys || !powerLights) return NO;
+    }
+    markCount = mesh->markCount;
+    if (markCount) {
         marks = [self.device newBufferWithBytes:mesh->marks length:markCount*12*sizeof(float) options:MTLResourceStorageModeShared];
-        if (!powerKeys || !powerLights || !marks) return NO;
+        if (!marks) return NO;
     }
     if (generatorCount) memcpy(generators, mesh->generators, generatorCount*sizeof(simd_float4));
     power = (simd_uint2){0,mesh->alarmModes};
@@ -432,7 +434,7 @@ typedef struct {
     casingTiles=[self textureArray:mesh->casingPixels layers:1 edge:256];
     if (!casingMesh || !casingTiles) return NO;
     memcpy(tracer,mesh->tracer,sizeof(tracer));
-    tracerTiles=[self textureArray:mesh->tracerPixels layers:17 edge:256];
+    tracerTiles=[self textureArray:mesh->tracerPixels layers:19 edge:256];
     if (!tracerTiles) return NO;
     memcpy(sensorModel,mesh->sensorModel,sizeof(sensorModel));
     memcpy(repairPack,mesh->repairPack,sizeof(repairPack));
@@ -1484,6 +1486,8 @@ typedef struct {
         // Player mode follows live setPoweredState notifications. Before
         // simulation starts the free camera can still preview any outage.
         uint32_t liveWords = (playing || replayCount) ? player.stationLightWords : 0;
+        [enc setVertexBytes:player.jointDamage length:sizeof(player.jointDamage) atIndex:13];
+        [enc setVertexBytes:player.padDamage length:MAX(1u,liveWords*16) atIndex:14];
         uint32_t alarmWords = (playing || replayCount) ? player.alarmWords : 0;
         simd_uint4 blink = {0, (uint32_t)(stationPower.length / (8 * sizeof(uint32_t))), liveWords, alarmWords};
         if (stationLights.length) {
@@ -1507,18 +1511,25 @@ typedef struct {
         NSUInteger start = hideBuildings ? structureCount : 0;
         NSUInteger end = hidePlants ? structureCount : vertexCount;
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:end-start];
-        if (!hideBuildings && powerLightCount) {
+        if (!hideBuildings && (powerLightCount || markCount)) {
             [enc setDepthStencilState:effectDepth];
-            if (markCount && (supply.w || supply.z)) {
+            BOOL damaged=supply.w || supply.z;
+            if (playing || replayCount) {
+                for (size_t i=0;!damaged && i<sizeof(player.jointDamage);i++) damaged=player.jointDamage[i]!=0;
+                for (size_t i=0;!damaged && i<liveWords*16;i++) damaged=player.padDamage[i]!=0;
+            }
+            if (markCount && damaged) {
                 [enc setRenderPipelineState:markPipeline];
                 [enc setVertexBuffer:marks offset:0 atIndex:0];
                 [enc setDepthBias:-1 slopeScale:-1 clamp:0];
                 [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:markCount];
                 [enc setDepthBias:0 slopeScale:0 clamp:0];
             }
-            [enc setRenderPipelineState:powerPipeline];
-            [enc setVertexBuffer:powerLights offset:0 atIndex:0];
-            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:powerLightCount];
+            if (powerLightCount) {
+                [enc setRenderPipelineState:powerPipeline];
+                [enc setVertexBuffer:powerLights offset:0 atIndex:0];
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:powerLightCount];
+            }
             [enc setDepthStencilState:depth];
         }
         if (!hideBuildings && (playing || replayCount) && player.stationCount) {
@@ -1827,7 +1838,7 @@ typedef struct {
         unsigned first=0;
         while (first<segmentCount) {
             unsigned style=(unsigned)segments[first][7];
-            BOOL flare=style==7 || style==9;
+            BOOL flare=style==7 || style==9 || style==11;
             unsigned end=first+1;
             while (end<segmentCount && segments[end][7]==style) ++end;
             unsigned vertices=flare ? 6*(1+tracer[style].renderCross) : 12;

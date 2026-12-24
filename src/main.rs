@@ -154,6 +154,8 @@ struct PlayerFrame {
     station_activated: u32,
     station_light_words: u32,
     station_lights: [u32; 512],
+    joint_damage: [u8; 120],
+    pad_damage: [u8; 4096],
     alarm_words: u32,
     interior_alarms: [u32; 256],
     generator_damage_frames: u32,
@@ -560,6 +562,10 @@ fn render_player(
     };
     let lights = sim.station_lights();
     out.station_light_words = lights.len() as u32;
+    sim.fixture_damage(
+        &mut out.joint_damage,
+        &mut out.pad_damage[..lights.len() * 16],
+    );
     out.station_lights[..lights.len()].copy_from_slice(lights);
     sim.station_wrecks(&mut out.station_lights[lights.len()..2 * lights.len()]);
     let alarms = sim.interior_alarms();
@@ -903,7 +909,7 @@ struct Buildings {
     casing_vertices: *const f32,
     casing_vertex_count: usize,
     casing_pixels: *const u8,
-    tracer: [tribes::settings::Tracer; 10],
+    tracer: [tribes::settings::Tracer; 12],
     tracer_pixels: *const u8,
     wave: [tribes::settings::Wave; 4],
     start_eye: [f32; 3],
@@ -1198,6 +1204,9 @@ unsafe extern "C" fn replay_actors(
             &mut player.beacons,
             &mut player.beacon_hud,
         );
+        let smoke = sim.recorded_mortar_smoke(rec, tick);
+        player.smoke[1] = smoke.as_ptr().cast();
+        player.smoke_count[1] = smoke.len();
         sim.recorded_turret_tracers(rec, tick, &mut player.tracers[33..]);
         player.sentry_count = sim.deployable_turrets(
             Some((rec, tick)),
@@ -1220,6 +1229,8 @@ unsafe extern "C" fn replay_actors(
         [player.audio.generator_gain, player.audio.generator_pan] = f.blast;
         if let Some(grid) = &f.grid {
             player.deployment = grid.poses;
+            player.joint_damage = grid.joints;
+            player.pad_damage[..grid.pads.len()].copy_from_slice(&grid.pads);
             player.station_light_words = (grid.lights.len() / 2) as u32;
             player.station_lights[..grid.lights.len()].copy_from_slice(&grid.lights);
             player.alarm_words = grid.alarms.len() as u32;
@@ -1417,6 +1428,8 @@ fn main() -> io::Result<()> {
             settings.sentry_flare,
             settings.aa_tracer,
             settings.turret_plasma,
+            settings.landspike_tracer,
+            settings.spider_flare,
         ];
         let tracer_pixels = inv.tracer_tiles(&settings)?;
         let [dry, wet] = settings.mortar_wave;

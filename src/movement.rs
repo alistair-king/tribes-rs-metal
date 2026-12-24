@@ -1525,6 +1525,13 @@ impl Simulation {
             c.frame(&r.trails[2]),
         ]
     }
+    pub fn recorded_mortar_smoke(
+        &mut self,
+        rec: &crate::network::recording::Recording,
+        tick: f32,
+    ) -> &[[f32; 12]] {
+        rec.weapon.smoke(tick, &mut self.combat)
+    }
     pub fn mortar_smoke(&mut self) -> &[[f32; 12]] {
         match &self.combat.settings.mortar_trail {
             Some(t) => self.combat.mortar_smoke.frame(t),
@@ -1624,6 +1631,7 @@ impl Simulation {
             let mut visitor = crate::station::Visit::default();
             self.stations.exchange_visitor(&mut visitor);
             let mut scene = crate::combat::replay::Scene::new(&mut self.world);
+            scene.side = recording.viewer_team();
             scene.poses = poses;
             scene.stations = Some(&mut self.stations);
             scene.live = self.ctf.clone().map(Box::new);
@@ -2181,6 +2189,13 @@ impl Simulation {
     }
     pub fn interior_alarms(&self) -> &[u32] {
         self.stations.alarms()
+    }
+    pub fn fixture_damage(&self, joints: &mut [u8; 120], pads: &mut [u8]) {
+        joints.fill(0);
+        if let Some(live) = &self.ctf {
+            live.damage_joints(&self.combat, joints);
+        }
+        self.combat.pad_damage(pads);
     }
     pub fn station_wrecks(&self, words: &mut [u32]) {
         words.fill(0);

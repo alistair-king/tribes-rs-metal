@@ -525,6 +525,7 @@ enum Variant<'a> {
     Standard,
     Deployment(&'a [u8]),
     GeneratorWreck,
+    Fixture,
     FixtureWreck,
     FixtureCollision,
     NexusHidden,
@@ -744,7 +745,9 @@ impl Model {
             )?;
             Some(damage::Damage {
                 records,
-                stages,
+                stages: stages.to_vec(),
+                rigid: damage::RIGID_MESHES,
+                meshes,
                 wreck_objects,
                 receivers: Default::default(),
             })
@@ -775,15 +778,42 @@ impl Model {
             (None, recoil)
         };
         let wreck_objects = damage.as_ref().map_or(0, |d| d.wreck_objects);
-        let turret = if variant == Variant::FixtureWreck {
-            Some(damage::fixture_visibility(
+        let fixture_visibility = if matches!(
+            variant,
+            Variant::Fixture | Variant::FixtureWreck | Variant::InventoryStation
+        ) {
+            let mut keys = Stream(w.0);
+            keys.skip(states * 3 + 1)?;
+            if !(1..=64).contains(&decals) {
+                return Err(invalid("unsupported fixture decal count"));
+            }
+            let mut stages = vec![None; decals];
+            let mask = damage::fixture_visibility(
                 strings,
                 Stream(src.0),
-                Stream(w.0),
+                Stream(Stream(w.0).take(states * 12)?),
                 nodes[0].name_index,
                 objects,
-                states,
-            )?)
+                Stream(keys.take(decal_states * 4)?),
+                &mut stages,
+            )?;
+            let mut records = Stream(records);
+            records.skip(1)?;
+            let mut first = Stream(records.0);
+            first.skip(2)?;
+            let rigid = first.u32()?;
+            if rigid > meshes {
+                return Err(invalid("invalid fixture rigid mesh count"));
+            }
+            damage = Some(damage::Damage {
+                records,
+                stages,
+                rigid,
+                meshes,
+                wreck_objects: 0,
+                receivers: Default::default(),
+            });
+            (variant == Variant::FixtureWreck).then_some(mask)
         } else {
             None
         };
@@ -801,7 +831,7 @@ impl Model {
         let mut visible = BTreeMap::new();
         for (i, (first, node)) in parts.iter().copied().enumerate() {
             let initial = w.floats::<1>()?[0] > 0.;
-            let shown = if let Some((mask, visible)) = turret {
+            let shown = if let Some((mask, visible)) = fixture_visibility {
                 if mask & (1 << i) == 0 {
                     initial
                 } else {
@@ -902,11 +932,7 @@ impl Model {
             names,
             cutouts,
         };
-        let rigid_meshes = if damage.is_some() {
-            damage::RIGID_MESHES
-        } else {
-            meshes
-        };
+        let rigid_meshes = damage.as_ref().map_or(meshes, |d| d.rigid);
         for i in 0..rigid_meshes {
             if damage.is_none() && visible.is_empty() {
                 break;
@@ -1074,17 +1100,33 @@ impl Inventory {
         self.append_variant(mesh, shapes, Variant::Standard)
             .map(drop)
     }
-    pub(crate) fn append_fixture_wreck(
+    pub(crate) fn append_fixture<T>(
         &self,
         mesh: &mut Mesh,
         shape: &Shape,
         joint: usize,
-    ) -> io::Result<()> {
+        bind: impl FnOnce(&mut Mesh) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let marks = mesh.generator_marks.len();
+        self.append_variant(mesh, [shape], Variant::Fixture)?;
+        let result = bind(mesh)?;
+        // A decal follows the joint of the surface it was projected onto.
+        for v in &mut mesh.generator_marks[marks..] {
+            v[7] = item(&mesh.vertices, v[7] as usize)?[7];
+        }
+        self.append_fixture_wreck(mesh, shape, joint)?;
+        Ok(result)
+    }
+    fn append_fixture_wreck(&self, mesh: &mut Mesh, shape: &Shape, joint: usize) -> io::Result<()> {
         let first = mesh.vertices.len();
+        let marks = mesh.generator_marks.len();
         self.append_variant(mesh, [shape], Variant::FixtureWreck)?;
         // Reuse an intact joint as the visibility switch. The hulk is authored
         // in the rest pose, so it needs no additional transform slots.
-        for v in &mut mesh.vertices[first..] {
+        for v in mesh.vertices[first..]
+            .iter_mut()
+            .chain(&mut mesh.generator_marks[marks..])
+        {
             v[7] = (2 + joint) as f32 + 0.5;
         }
         Ok(())
@@ -1141,6 +1183,7 @@ impl Inventory {
         let mut next = 0;
         let mut models = BTreeMap::new();
         let first = mesh.names.len();
+        let mut fixture_skins = std::collections::BTreeSet::new();
         for (instance, shape) in shapes.into_iter().enumerate() {
             let path = format!("shapes/{}", shape.file);
             if !models.contains_key(&path) {
@@ -1176,6 +1219,7 @@ impl Inventory {
                 mesh.station_track = model.station.clone();
             }
             let mut joints = BTreeMap::new();
+            let mut receivers = BTreeMap::new();
             let mut layers = vec![None; model.names.len()];
             for v in &model.vertices {
                 let layer = *layers[v.layer].get_or_insert_with(|| {
@@ -1188,6 +1232,9 @@ impl Inventory {
                             mesh.names.len() - 1
                         })
                 });
+                if v.stage == 0 && matches!(variant, Variant::Fixture | Variant::FixtureWreck) {
+                    fixture_skins.insert(layer);
+                }
                 let group = match &model.station {
                     Some(track) => *item(&track.groups, v.node)?,
                     None => 0,
@@ -1222,6 +1269,9 @@ impl Inventory {
                 } else {
                     0
                 };
+                if variant == Variant::Fixture && v.stage == 0 {
+                    receivers.entry(v.node).or_insert(mesh.vertices.len());
+                }
                 let dest = if v.stage != 0 {
                     &mut mesh.generator_marks
                 } else if channel < 0 {
@@ -1237,7 +1287,14 @@ impl Inventory {
                     v.uv[0],
                     v.uv[1],
                     0.,
-                    if model.deployment.is_some() {
+                    if variant == Variant::Fixture && v.stage != 0 {
+                        *receivers
+                            .get(&v.node)
+                            .ok_or_else(|| invalid("missing fixture receiver"))?
+                            as f32
+                    } else if variant == Variant::FixtureWreck && v.stage != 0 {
+                        -((((instance + 1) << 11) | 1) as f32)
+                    } else if model.deployment.is_some() {
                         let index = joints.len();
                         (2 + next + *joints.entry(v.node).or_insert(index)) as f32
                     } else if model.station.is_some() {
@@ -1270,7 +1327,7 @@ impl Inventory {
         if mesh.names.len() > 256 {
             return Err(invalid("scene texture limit"));
         }
-        for name in &mesh.names[first..] {
+        for (layer, name) in mesh.names.iter().enumerate().skip(first) {
             let start = mesh.tiles.len();
             mesh.tiles.resize(start + 256 * 256 * 4, 0);
             let path = format!("textures/{name}.png");
@@ -1291,9 +1348,11 @@ impl Inventory {
             } else {
                 path
             };
-            if name == "skins/station_inventory" {
-                opaque_skin(self.asset(&path)?, &mut mesh.tiles[start..])?;
-            } else {
+            // Fixed equipment skins store material data in alpha. Keep their
+            // original RGB, but retain transparency for projected damage.
+            if !(name == "skins/station_inventory" || fixture_skins.contains(&layer))
+                || opaque_skin(self.asset(&path)?, &mut mesh.tiles[start..]).is_err()
+            {
                 self.decode_texture(&path, &mut mesh.tiles[start..])?;
             }
         }

@@ -27,6 +27,7 @@ pub struct WeaponFrame {
 }
 
 struct Key {
+    smoke: Box<[crate::trail::Puff]>,
     reticle: Option<(u32, Option<bool>)>,
     equipment: EquipmentFrame,
     station: Option<Box<crate::network::recording::StationFrame>>,
@@ -67,6 +68,7 @@ impl Track {
         let mut known_pack = None;
         let mut keys = Vec::with_capacity(camera.len());
         let mut preview = Combat::new(source.water, source.settings.clone());
+        preview.range.side = scene.side.unwrap_or(source.range.side);
         preview.clear_targets();
         preview.fixtures = source.fixtures.clone();
         let original = scene.world.destroyed;
@@ -82,6 +84,7 @@ impl Track {
             if body == 0. || delta.length() > 20. {
                 if previous.is_some() {
                     let mut fresh = Combat::new(source.water, source.settings.clone());
+                    fresh.range.side = preview.range.side;
                     fresh.generators = preview.generators;
                     fresh.fixtures = std::mem::take(&mut preview.fixtures);
                     fresh.time_ms = preview.time_ms;
@@ -179,6 +182,7 @@ impl Track {
                 .filter(|_| body != 0. && !station.as_ref().is_some_and(|s| s.unarmed))
                 .map(|id| (id, hud.frame));
             keys.push(Key {
+                smoke: preview.mortar_smoke.take_emissions(),
                 reticle,
                 equipment,
                 station,
@@ -227,6 +231,20 @@ impl Track {
         Self(keys)
     }
 
+    pub(crate) fn smoke<'a>(&self, time: f32, combat: &'a mut Combat) -> &'a [[f32; 12]] {
+        let Some(t) = combat.settings.mortar_trail.as_ref() else {
+            return &[];
+        };
+        let end = (time as usize).saturating_add(1).min(self.0.len());
+        let start = end.saturating_sub(((t.life + t.variance) / STEP).ceil() as usize + 1);
+        combat.mortar_smoke.replay(
+            t,
+            self.0[start..end]
+                .iter()
+                .enumerate()
+                .map(|(i, k)| ((time - (start + i) as f32) * STEP, k.smoke.as_ref())),
+        )
+    }
     pub(crate) fn equipment(&self, tick: usize) -> Option<&EquipmentFrame> {
         self.0.get(tick).map(|k| &k.equipment)
     }
@@ -309,6 +327,7 @@ mod tests {
     #[test]
     fn interpolate_flight_without_blending_through_an_impact() {
         let key = |x, life| Key {
+            smoke: Box::default(),
             reticle: None,
             station: None,
             equipment: Default::default(),
@@ -458,6 +477,23 @@ mod tests {
         assert_eq!(track.equipment(0).unwrap().destroyed, 0);
         assert!(track.0.iter().any(|k| k.equipment.blast[0] > 0.));
         assert_eq!(source.generators.destroyed, 0);
+        let mut source = source;
+        let mortar = Track::build(
+            &frames,
+            &[true; 700],
+            (&[(0, Weapon::Mortar)], &[]),
+            &source,
+            Scene::new(&mut World::empty()),
+            &animation,
+            1.,
+        );
+        let cloud = mortar.smoke(25.5, &mut source).to_vec();
+        assert!(cloud
+            .iter()
+            .any(|p| p[5] > p[4] && p[5] > p[6] && p[7] > 0.));
+        assert!(mortar.smoke(0., &mut source).len() < cloud.len());
+        assert_eq!(mortar.smoke(25.5, &mut source), cloud);
+        assert!(mortar.smoke(1000., &mut source).is_empty());
         assert_eq!(world.destroyed, 0);
     }
 }

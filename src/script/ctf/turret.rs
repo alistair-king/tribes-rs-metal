@@ -191,12 +191,13 @@ impl Model {
         self.start = Some(next);
         for (shape, rig) in &self.parts {
             let start = mesh.vertices.len();
-            inv.append_shapes(mesh, [shape])?;
-            let first = next;
-            next = rig.bind(mesh, start, next)?;
-            inv.append_fixture_wreck(mesh, shape, first)?;
+            next = inv.append_fixture(mesh, shape, next, |mesh| rig.bind(mesh, start, next))?;
         }
         Ok(next)
+    }
+    pub(super) fn damage_joints(&self, h: &Host) -> Option<(u32, std::ops::Range<usize>)> {
+        let first = self.start?;
+        Some((self.id, first..first + h.turrets[&self.id].pose.len()))
     }
     pub fn sample(&self, h: &Host, out: &mut [[f32; 8]; 120], count: usize) -> usize {
         let Some(start) = self.start else {

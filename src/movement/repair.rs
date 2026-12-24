@@ -1398,6 +1398,9 @@ fn ctf_station_damage() {
         assert!(sim.combat.fixtures[i].intact() && !sim.combat.fixtures[i].enabled());
         sim.stations.sync_power(&sim.combat).unwrap();
         sim.ctf_tick();
+        let mut stages = [0; 16];
+        sim.fixture_damage(&mut [0; 120], &mut stages);
+        assert_ne!(stages[pad / 2] >> ((pad % 2) * 4) & 15, 0);
         assert_eq!(sim.station_lights()[0], 0xfff ^ (1 << pad));
         assert!(sim.stations.station_sound(pos).is_none());
         let mut wrecks = [0u32];
@@ -1440,6 +1443,8 @@ fn ctf_station_damage() {
         assert_eq!(sim.ctf.as_ref().unwrap().local_stat("stationRepairs"), 1.);
         sim.stations.sync_power(&sim.combat).unwrap();
         assert!(sim.stations.station_sound(pos).is_some());
+        sim.fixture_damage(&mut [0; 120], &mut stages);
+        assert_eq!(stages, [0; 16]);
         assert_eq!(sim.station_lights()[0], 0xfff);
     }
 }

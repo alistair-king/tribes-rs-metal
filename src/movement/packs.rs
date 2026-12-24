@@ -567,11 +567,7 @@ impl Simulation {
                 break;
             };
             let mut segment = crate::combat::TracerSegment::default();
-            let (style, length) = if shot.model == 0 {
-                (8., self.combat.settings.aa_tracer.length)
-            } else {
-                (7., self.combat.settings.sentry_flare.width)
-            };
+            let (style, length) = self.combat.settings.deployed_bolt_style(shot.model == 0);
             segment.advance(
                 shot.start,
                 shot.start + shot.direction * (shot.speed * age),

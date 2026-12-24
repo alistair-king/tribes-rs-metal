@@ -491,11 +491,11 @@ impl Live {
             next = gun.bind(inv, mesh, next)?;
         }
         self.dishes.clear();
-        inv.append_shapes(mesh, self.scripts.sensors.iter().map(|s| &s.shape))?;
         for s in &self.scripts.sensors {
             let shape = &s.shape;
-            let track = inv.bind_fixture(mesh, shape, "Ambient", next)?;
-            inv.append_fixture_wreck(mesh, shape, next)?;
+            let track = inv.append_fixture(mesh, shape, next, |mesh| {
+                inv.bind_fixture(mesh, shape, "Ambient", next)
+            })?;
             next = track.end();
             self.dishes.push(Dish {
                 track: Arc::new(track),
@@ -588,6 +588,22 @@ impl Live {
         match (self.tracks.first(), self.tracks.last()) {
             (Some(first), Some(last)) => first.1.start()..last.1.end(),
             _ => 0..0,
+        }
+    }
+    pub(crate) fn damage_joints(&self, c: &Combat, out: &mut [u8; 120]) {
+        let guns = self
+            .turrets
+            .iter()
+            .filter_map(|g| g.damage_joints(&self.host));
+        let dishes = self
+            .dishes
+            .iter()
+            .zip(&self.scripts.sensors)
+            .map(|(d, s)| (s.id, d.track.start()..d.track.end()));
+        for (id, range) in guns.chain(dishes) {
+            if let Some(body) = c.fixtures.iter().find(|f| f.id == id) {
+                out[range].fill(body.damage_frame());
+            }
         }
     }
     pub fn stand_poses(&self, out: &mut [[f32; 8]; 120], mut count: usize) -> usize {
@@ -1028,7 +1044,10 @@ impl Live {
             } else if t.sensor() {
                 self.host.sensor_data[&t.id].0
             } else {
-                self.host.turrets[&t.id].data
+                // Replay dispatches damage without running autonomous targeting.
+                let mount = self.host.turrets.get_mut(&t.id).unwrap();
+                mount.destroyed = !t.intact();
+                mount.data
             };
             if std::mem::take(&mut t.disabled) {
                 self.fields.put(

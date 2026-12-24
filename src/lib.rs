@@ -298,6 +298,8 @@ impl Inventory {
                         name.as_str(),
                         "textures/special/blasterbolt.png"
                             | "textures/special/blasterboltcross.png"
+                            | "textures/special/landspikebolt.png"
+                            | "textures/special/landspikeboltcross.png"
                             | "textures/special/blasterhit.png"
                             | "textures/special/sniper00.png"
                             | "textures/special/elfbeam.png"

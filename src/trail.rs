@@ -6,7 +6,7 @@ use crate::{
 
 const LIMIT: usize = 2048;
 #[derive(Clone)]
-struct Puff {
+pub(crate) struct Puff {
     position: V,
     velocity: V,
     age: f32,
@@ -474,6 +474,27 @@ impl Smoke {
             self.particles.push(puff);
             delay += self.period(t);
         }
+    }
+    // Replay consumes each emission once. Keep the emitter clocks and RNG
+    // running, then reconstruct only the particles alive at the requested time.
+    pub fn take_emissions(&mut self) -> Box<[Puff]> {
+        std::mem::take(&mut self.particles).into_boxed_slice()
+    }
+    pub fn replay<'a>(
+        &mut self,
+        t: &Trail,
+        batches: impl Iterator<Item = (f32, &'a [Puff])>,
+    ) -> &[[f32; 12]] {
+        self.particles.clear();
+        for (elapsed, particles) in batches {
+            for p in particles {
+                let age = p.age + elapsed;
+                if age >= 0. && age < p.life && self.particles.len() < LIMIT {
+                    self.particles.push(Puff { age, ..p.clone() });
+                }
+            }
+        }
+        self.frame(t)
     }
     pub fn frame(&mut self, t: &Trail) -> &[[f32; 12]] {
         self.instances(t, 0., false)

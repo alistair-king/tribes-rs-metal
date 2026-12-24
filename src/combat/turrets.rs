@@ -109,6 +109,9 @@ impl Fixture {
         self.disabled |= old != self.state.condition && self.state.condition == Condition::Disabled;
         Ok(())
     }
+    pub(crate) fn damage_frame(&self) -> u8 {
+        (self.damage_fraction() * 10.).round().clamp(0., 10.) as u8
+    }
     pub fn damage_fraction(&self) -> f32 {
         self.state.damage / self.base.hull.destroyed
     }
@@ -123,6 +126,15 @@ impl Fixture {
     }
 }
 impl Combat {
+    // Two four-bit DTS Damage frames per byte, up to 8191 pads.
+    pub(crate) fn pad_damage(&self, pads: &mut [u8]) {
+        pads.fill(0);
+        for body in &self.fixtures {
+            if let Some(i) = body.station() {
+                pads[i / 2] |= body.damage_frame() << ((i % 2) * 4);
+            }
+        }
+    }
     pub(super) fn fixture_explosion(&mut self, i: usize) {
         let t = &self.fixtures[i];
         let V(x, y, z) = t.center;

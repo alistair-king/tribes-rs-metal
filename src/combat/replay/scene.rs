@@ -5,6 +5,9 @@ use crate::{network::recording::StationFrame, script::ctf::Live, station::Statio
 use std::sync::Arc;
 
 pub struct GridFrame {
+    pub joints: [u8; 120],
+    pub pads: Vec<u8>,
+    stages: Vec<u8>,
     pub poses: [[f32; 8]; 120],
     pub lights: Vec<u32>,
     pub alarms: Vec<u32>,
@@ -21,6 +24,7 @@ pub struct EquipmentFrame {
 }
 
 pub(crate) struct Scene<'a> {
+    pub side: Option<crate::movement::CtfTeam>,
     pub world: &'a mut World,
     pub stations: Option<&'a mut Stations>,
     pub live: Option<Box<Live>>,
@@ -33,6 +37,7 @@ pub(crate) struct Scene<'a> {
 impl<'a> Scene<'a> {
     pub fn new(world: &'a mut World) -> Self {
         Self {
+            side: None,
             world,
             stations: None,
             live: None,
@@ -93,18 +98,26 @@ impl<'a> Scene<'a> {
             .iter()
             .any(|f| f.disabled || f.destroyed_from.is_some());
         if let Some(stations) = &mut self.stations {
-            if self.grid.is_none() || self.disabled != disabled || changed {
+            let changed_stage = self.grid.as_ref().is_none_or(|grid| {
+                grid.stages
+                    .iter()
+                    .copied()
+                    .ne(combat.fixtures.iter().map(|f| f.damage_frame()))
+            });
+            if changed_stage || self.disabled != disabled || changed {
+                let mut joints = [0; 120];
                 if let Err(e) = stations.sync_power(combat) {
                     eprintln!("Replay equipment power failed {e}");
                 }
                 if let Some(live) = &mut self.live {
-                    if changed {
+                    if changed || changed_stage {
                         if let Err(e) = live.fixture_callbacks(combat) {
                             eprintln!("Replay equipment damage failed {e}");
                         }
                     }
                     live.update_power(stations);
                     live.stand_poses(&mut self.poses, 0);
+                    live.damage_joints(combat, &mut joints);
                 }
                 let mut lights = stations.lights().to_vec();
                 let n = lights.len();
@@ -115,7 +128,12 @@ impl<'a> Scene<'a> {
                     }
                 }
                 self.disabled = disabled;
+                let mut pads = vec![0; n * 16];
+                combat.pad_damage(&mut pads);
                 self.grid = Some(Arc::new(GridFrame {
+                    joints,
+                    pads,
+                    stages: combat.fixtures.iter().map(|f| f.damage_frame()).collect(),
                     muted: self
                         .live
                         .iter()
@@ -135,6 +153,87 @@ impl<'a> Scene<'a> {
             destroyed: self.world.destroyed.into(),
             grid: self.grid.clone(),
             ..Default::default()
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the local installer"]
+fn fixture_marks_follow_partial_hits_destruction_and_rewind() {
+    let (inv, settings) =
+        crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+    let map = inv.terrain("archipelago").unwrap();
+    let mut mesh = inv.interiors(&map.instances).unwrap();
+    inv.append_shapes(&mut mesh, &map.fixtures).unwrap();
+    inv.append_stations(&mut mesh, &map, &settings).unwrap();
+    let mut grid = Stations::new(&map, &mesh, settings.station.as_ref());
+    let mut live = map.ctf.clone().unwrap();
+    let mut c = Combat::new(Default::default(), settings);
+    let mut world = World::empty();
+    live.install_turrets(&mut c);
+    live.install_stations(&mut c, &mut world, &map.stations);
+    live.bind_stands(&inv, &mut mesh, 0).unwrap();
+    let mut scene = Scene::new(&mut world);
+    scene.live = Some(Box::new(live));
+    scene.stations = Some(&mut grid);
+    let clean = scene.capture(&mut c).grid.unwrap();
+    assert!(clean.joints.iter().chain(&clean.pads).all(|&v| v == 0));
+    for i in [
+        c.fixtures.iter().position(|f| f.turret()).unwrap(),
+        c.fixtures.iter().position(|f| f.sensor()).unwrap(),
+        c.fixtures
+            .iter()
+            .position(|f| f.station().is_some())
+            .unwrap(),
+    ] {
+        let pad = c.fixtures[i].station();
+        let hit = crate::combat::Hit {
+            slot: crate::combat::Weapon::Disc as usize,
+            owner: (c.fixtures[i].team == 1).then_some(0),
+            amount: 0.05,
+            point: c.fixtures[i].center,
+            momentum: V::default(),
+        };
+        for _ in 0..200 {
+            c.hit_fixture(i, hit);
+            if c.fixtures[i].damage_frame() >= 5 {
+                break;
+            }
+        }
+        let stage = c.fixtures[i].damage_frame();
+        assert!((5..10).contains(&stage));
+        let partial = scene.capture(&mut c).grid.unwrap();
+        let visible = |v: &&[f32; 12]| {
+            if v[11] * 16. > stage as f32 {
+                return false;
+            }
+            if let Some(pad) = pad {
+                v[7] < 0. && ((-v[7] as usize) >> 11) == pad + 1
+            } else {
+                v[7] >= 2. && v[7].fract() == 0. && partial.joints[v[7] as usize - 2] == stage
+            }
+        };
+        assert!(mesh.generator_marks.iter().filter(visible).count() >= 3);
+        for _ in 0..200 {
+            c.hit_fixture(i, hit);
+            if !c.fixtures[i].intact() {
+                break;
+            }
+        }
+        assert!(!c.fixtures[i].intact(), "fixture {i}");
+
+        let destroyed = scene.capture(&mut c).grid.unwrap();
+        if let Some(pad) = pad {
+            assert_eq!(partial.pads[pad / 2] >> (pad % 2 * 4) & 15, stage);
+            assert_ne!(
+                destroyed.lights[destroyed.lights.len() / 2 + pad / 32] & (1 << (pad % 32)),
+                0
+            );
+        } else {
+            let j = partial.joints.iter().position(|&v| v == stage).unwrap();
+            assert_eq!(destroyed.poses[j][7], 2., "fixture {i}, joint {j}");
+            assert_ne!(partial.poses[j][7], 2.);
+            assert_eq!(clean.joints[j], 0);
         }
     }
 }

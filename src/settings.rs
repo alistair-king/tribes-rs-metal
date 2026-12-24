@@ -1133,11 +1133,13 @@ pub struct Settings {
     pub turret_wave: Wave,
     pub(crate) turret_images: Vec<std::sync::Arc<turret::Barrel>>,
     pub aa_tracer: Tracer,
+    pub landspike_tracer: Tracer,
+    pub spider_flare: Tracer,
     pub turret_plasma: Tracer,
     pub(crate) shrike: Bolt,
     pub(crate) shrike_burst: Option<std::sync::Arc<Burst>>,
     pub bolt_tracer: Tracer,
-    tracer_textures: [String; 17],
+    tracer_textures: [String; 19],
     pub mortar_wave: [Wave; 2],
     pub(crate) wave_textures: [String; 2],
     pub(crate) debris: Option<std::sync::Arc<ShapeDebris>>,
@@ -1953,7 +1955,26 @@ pub struct Tracer {
     pub alpha: u32,
     pub viewport_height: f32,
 }
+impl Settings {
+    pub(crate) fn deployed_bolt_style(&self, outdoor: bool) -> (f32, f32) {
+        if outdoor {
+            (10., self.landspike_tracer.length)
+        } else {
+            (11., self.spider_flare.width)
+        }
+    }
+}
 impl Tracer {
+    fn flare(projectile: &Data) -> Result<Self, String> {
+        let [r, g, b] =
+            crate::interior::vector(projectile.text("flareColor")?).map_err(|e| e.to_string())?;
+        Ok(Self {
+            color: [r, g, b, 1.],
+            width: projectile.positive("size")?,
+            render_cross: projectile.number("numFlares", 1., 128.)? as u32,
+            ..Default::default()
+        })
+    }
     fn read(bullet: &Data) -> Result<Self, String> {
         Ok(Tracer {
             color: bullet.rgba("tracerColor")?,
@@ -2255,6 +2276,14 @@ impl Settings {
         let bullet = Data(defs, chain.symbol("projectile")?);
         let scout = Data(defs, Data(defs, "ScoutChaingunImage").symbol("projectile")?);
         let sentry = Data(defs, Data(defs, turret::SENTRY).symbol("projectile")?);
+        let outdoor = Data(
+            defs,
+            Data(defs, "DeployableOutdoorBarrel").symbol("projectile")?,
+        );
+        let indoor = Data(
+            defs,
+            Data(defs, "DeployableIndoorBarrel").symbol("projectile")?,
+        );
         let aa = Data(defs, Data(defs, turret::AA).symbol("projectile")?);
         let turret_plasma = Data(defs, Data(defs, turret::PLASMA).symbol("projectile")?);
         let turret_missile = Data(defs, Data(defs, turret::MISSILE).symbol("projectile")?);
@@ -2524,16 +2553,16 @@ impl Settings {
             },
             tracer: Tracer::read(&bullet)?,
             shrike_tracer: Tracer::read(&scout)?,
-            sentry_flare: {
-                let [r, g, b] = crate::interior::vector(sentry.text("flareColor")?)
-                    .map_err(|e| e.to_string())?;
-                Tracer {
-                    color: [r, g, b, 1.],
-                    width: sentry.positive("size")?,
-                    render_cross: sentry.number("numFlares", 1., 128.)? as u32,
-                    ..Default::default()
+            landspike_tracer: Tracer::read(&outdoor)?,
+            spider_flare: {
+                for key in ["flareBaseTexture", "flareModTexture"] {
+                    if !indoor.text(key)?.eq_ignore_ascii_case(sentry.text(key)?) {
+                        return Err("Spider Clamp requires separate flare texture layers".into());
+                    }
                 }
+                Tracer::flare(&indoor)?
             },
+            sentry_flare: Tracer::flare(&sentry)?,
             shrike_burst: Some(std::sync::Arc::new(Burst::read(
                 &Data(defs, scout.text("explosion")?),
                 0,
@@ -2649,6 +2678,8 @@ impl Settings {
                 scout.text("tracerTex[1]")?.to_ascii_lowercase(),
                 sentry.text("flareBaseTexture")?.to_ascii_lowercase(),
                 sentry.text("flareModTexture")?.to_ascii_lowercase(),
+                outdoor.text("tracerTex[0]")?.to_ascii_lowercase(),
+                outdoor.text("tracerTex[1]")?.to_ascii_lowercase(),
             ],
             mortar_wave,
             wave_textures: [
@@ -2792,6 +2823,8 @@ pub(crate) fn baseline() -> Settings {
         turret_wave: Wave::default(),
         turret_images: Vec::new(),
         aa_tracer: Default::default(),
+        landspike_tracer: Default::default(),
+        spider_flare: Default::default(),
         turret_plasma: Default::default(),
         shrike: Default::default(),
         shrike_burst: None,

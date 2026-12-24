@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+The viewer now renders the controlled player's green mortar trail and uses the Landspike and Spider Clamp projectile definitions shared with live play. Fixed inventory stations, pulse sensors and turrets show progressive DTS damage and wrecks. Replay uses the initial friendly sensor group when unambiguous. Beggars Run shows green smoke at 60.8 seconds and a fixed sentry wreck at tick 18708. Next investigate authoritative fixture damage and repair updates from other players, plus fixed turret activation during replay.
+
 Landspike and Spider Clamp packs now work in human CTF through the stock inventory, placement and firing scripts. Replay displays deployed turrets and reconstructs 4,633 matching shots across seven recordings. Next decode explicit ghost removals and barrel updates between shots, then check moving-target impacts. Fixed mission turrets retain their existing behaviour.
 
 Replay now carries the controlled player's last confirmed armour into the matching body when the death camera takes over. Verified heavy armour across the 25 Beggars Run transitions with known class, including a close camera and delayed death update. Unknown class, initial scope and full ghost lifetimes remain open.
