@@ -2,7 +2,9 @@
 
 /// Modifier bits as the window reports them, and their names in the order that
 /// scripts write them.
-const MODIFIERS: [(u32, &str); 3] = [(1 << 1, "shift "), (1 << 2, "ctrl "), (1 << 3, "alt ")];
+/// The bit for a held shift key.
+pub const SHIFT: u32 = 1 << 1;
+const MODIFIERS: [(u32, &str); 3] = [(SHIFT, "shift "), (1 << 2, "ctrl "), (1 << 3, "alt ")];
 
 /// Key codes of the layout's physical keys.
 const KEYS: &[(u32, &str)] = &[

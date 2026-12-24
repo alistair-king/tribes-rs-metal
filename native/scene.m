@@ -116,15 +116,25 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
             moving[turn] = [_device newBufferWithLength:length * 3 / 2 options:MTLResourceStorageModeShared];
         memcpy(moving[turn].contents, f->vertices, length);
     }
-    pass.colorAttachments[0].clearColor = MTLClearColorMake(f->view.fog[0], f->view.fog[1], f->view.fog[2], 1);
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(f->views->fog[0], f->views->fog[1], f->views->fog[2], 1);
     id<MTLRenderCommandEncoder> e = [commands renderCommandEncoderWithDescriptor:pass];
-    [e setVertexBytes:&f->view length:sizeof(SceneView) atIndex:1];
-    [e setFragmentBytes:&f->view length:sizeof(SceneView) atIndex:1];
     [e setFragmentSamplerState:tiled atIndex:0];
     [e setFragmentSamplerState:edge atIndex:1];
     [e setFrontFacingWinding:MTLWindingClockwise];
+    size_t shown = f->viewCount;
     for (size_t i = 0; i < f->drawCount; i++) {
         const SceneDraw *d = f->draws + i;
+        if (d->view >= f->viewCount) continue;
+        if (d->view != shown) {
+            shown = d->view;
+            const SceneView *view = f->views + shown;
+            // Each view has its own part of the depth range.
+            double near = f->viewCount - 1 - shown;
+            [e setViewport:(MTLViewport){view->area[0], view->area[1], view->area[2], view->area[3],
+                                         near / f->viewCount, (near + 1) / f->viewCount}];
+            [e setVertexBytes:view length:sizeof *view atIndex:1];
+            [e setFragmentBytes:view length:sizeof *view atIndex:1];
+        }
         id<MTLBuffer> mesh = d->buffer ? buffers[@(d->buffer)] : moving[turn];
         if (!mesh || !d->count || d->blend >= Blends) continue;
         if ((d->first + (NSUInteger)d->count) * sizeof(SceneVertex) > mesh.length) continue;

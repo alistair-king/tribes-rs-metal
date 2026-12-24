@@ -3584,3 +3584,20 @@ What the original does was read from its executable, see [original-executable.md
 Known gaps: the command map, 3D views in menus, client targets and tree controls are missing. Marks for things behind the player do not show at the edge of the screen. The Mac pointer replaces the drawn one, and copied text stays inside the game. Plain scroll bars have no arrows of their own. With `-host` the player has no name, because the stock scripts pass none.
 
 Formatting, strict Clippy and all 626 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 6, step 2
+
+The command map works. It shows the mission from above with the icons from the scripts, sensor circles, a line around the mission area and names. A right click opens the stock menu of commands, which can also place and delete waypoints. The tree beside it lists teammates and equipment by category, with their damage as a colour. The small window shows what a camera sees. For this, one picture can now hold several 3D views (`scene/windows.rs`), which menus also use to show the warrior.
+
+Tasks and waypoints are objects of their own (`sim/goals.rs`), with marks on the HUD. Marks behind the player now sit at the edge of the screen. Key settings can be changed, saved and loaded. `setFov` was missing, so nobody could zoom before. It now follows the zoom speed from the options.
+
+The new tests in `tests/interface.rs` open the map with its key, place a waypoint and delete it again, attach the camera, move closer and leave. They also follow a task until it runs out, bind a key and save it, and zoom.
+
+Known gaps:
+
+- Beacons have no marks, and `setBeaconNames` does nothing.
+- Frames in the mail and forum screens cannot be moved, and the editors' tree view is missing. The online services behind those screens are gone.
+- `setSeq` counts through the sequences of the model. Which seven the original means is unknown, and the stock scripts never call it.
+- The light on the warrior in menus is our choice.
+
+Formatting, strict Clippy and all 632 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.

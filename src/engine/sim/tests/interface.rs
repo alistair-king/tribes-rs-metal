@@ -5,6 +5,7 @@ use super::{
     scene::picture,
     *,
 };
+use crate::engine::sim::scene::Scene;
 
 /// Starting with `-host` leaves the player without a name.
 fn named(name: &str) -> (Vm<Sim>, Folder) {
@@ -130,4 +131,173 @@ fn all_screens_draw() {
         // Close what its script opened as well.
         vm.eval_text("for ($i = 0; $i < 8; $i++) Canvas.popDialog();");
     }
+}
+
+/// Number of the target of an object, as scripts know it.
+fn target(vm: &mut Vm<Sim>, object: &str) -> u32 {
+    number(vm, &format!("{object}.getTarget()"))
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn the_command_map_shows_and_commands() {
+    let (mut vm, _user) = named("command-map");
+    key(&mut vm, "c");
+    ticks(&mut vm, 12);
+    assert!(is_true(&mut vm, "CommanderMapGui.open"));
+    picture(&mut vm, "map");
+    let own = target(&mut vm, "LocalClientConnection.player");
+    assert_eq!(number(&mut vm, "CommanderTree.getNumTargets(Clients)"), 1);
+    assert_eq!(number(&mut vm, "CommanderTree.getTarget(Clients, 0)"), own);
+    assert!(number(&mut vm, "CommanderTree.getNumTargets(Support)") > 5);
+    // The map selects what the player controls when it opens.
+    let chosen = "CommanderTree.getSelectedTarget(Clients, 0)";
+    assert_eq!(number(&mut vm, chosen), own);
+
+    // A right click on the ground offers a waypoint there.
+    let map = number(&mut vm, "nameToID(CommanderMap)");
+    let rect = vm.placed(map);
+    let ground = [rect.at[0] + 60, rect.at[1] + rect.size[1] / 2];
+    right_click(&mut vm, ground);
+    assert!(is_true(&mut vm, "CMContextPopup.visible"));
+    picture(&mut vm, "map-command");
+    key(&mut vm, "w");
+    ticks(&mut vm, 1);
+    let waypoints = "CommanderTree.getNumTargets(Waypoints)";
+    assert_eq!(number(&mut vm, waypoints), 1);
+    picture(&mut vm, "map-waypoint");
+    // The same place now has the waypoint, which can go again.
+    right_click(&mut vm, ground);
+    key(&mut vm, "d");
+    ticks(&mut vm, 1);
+    assert_eq!(number(&mut vm, waypoints), 0);
+
+    // The small window shows a player from behind.
+    vm.eval_text(&format!(
+        "CommanderMapGui.openCameraControl(true); CommanderTV.watchTarget({own});"
+    ));
+    ticks(&mut vm, 4);
+    assert!(is_true(&mut vm, "CommanderTV.attached"));
+    picture(&mut vm, "map-camera");
+
+    // Without shift, a click on nothing selects nothing.
+    vm.point(ground);
+    vm.press(0, true);
+    vm.press(0, false);
+    assert_eq!(
+        number(&mut vm, "CommanderTree.getNumSelectedTargets(Clients)"),
+        0
+    );
+    // The view gets closer for as long as the key is down.
+    vm.eval_text("CommanderMap.followLastSelected(); CommanderMap.cameraMove(in, true);");
+    let mut scene = Scene::default();
+    for _ in 0..12 {
+        scene.draw(&mut vm, 1., [1280., 800.], 0.1);
+    }
+    vm.eval_text("CommanderMap.cameraMove(in, false);");
+    picture(&mut vm, "map-close");
+    key(&mut vm, "escape");
+    ticks(&mut vm, 4);
+    assert!(!is_true(&mut vm, "CommanderMapGui.open"));
+}
+fn right_click(vm: &mut Vm<Sim>, at: [i32; 2]) {
+    vm.point(at);
+    vm.press(1, true);
+    vm.press(1, false);
+    ticks(vm, 1);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn tasks_reach_the_player_and_end() {
+    let (mut vm, _user) = named("tasks");
+    vm.eval_text(
+        "$me = LocalClientConnection; $me.setTargetId(-1);
+         $me.setTargetPos(vectorAdd($me.player.position, vectorScale($me.player.getMuzzleVector(0), 60)));
+         package Count {
+            function ClientTarget::onAdd(%this, %type) { $added = %type; $goal = %this; }
+            function ClientTarget::onDie(%this, %type) { $died = %type; }
+         };
+         activatePackage(Count);
+         $me.sendTargetTo($me, true); $goal.setText(\"Over here\");",
+    );
+    ticks(&mut vm, 4);
+    let marked = picture(&mut vm, "task");
+    vm.eval_text("navHud.setMarkerTypeVisible(AssignedTask, false);");
+    let hidden = picture(&mut vm, "task-hidden");
+    assert!(marked.pixels != hidden.pixels);
+    check(&mut vm, &[("return $added;", "AssignedTask")]);
+    assert!(number(&mut vm, "$goal.getTargetId()") >= 512);
+    vm.eval_text("removeClientTargetType($me, \"AssignedTask\");");
+    check(&mut vm, &[("return $died;", "AssignedTask")]);
+    assert!(!is_true(&mut vm, "isObject($goal)"));
+    // Nobody accepts this one, so it goes away.
+    vm.eval_text("$me.sendTargetTo($me, false); $goal.addPotentialTask(); $died = \"\";");
+    check(&mut vm, &[("return $added;", "PotentialTask")]);
+    ticks(&mut vm, 32 * 40);
+    check(&mut vm, &[("return $died;", "PotentialTask")]);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn a_menu_shows_the_warrior() {
+    let (mut vm, _user) = named("warrior");
+    vm.eval_text(
+        "Canvas.setContent(TribeAndWarriorBrowserGui);
+         new GuiPlayerView(View) { profile = GuiDefaultProfile; extent = \"300 400\"; };
+         Canvas.pushDialog(View); View.setModel(\"heavy_male\", \"swolf\");",
+    );
+    let heavy = picture(&mut vm, "warrior-heavy");
+    vm.eval_text("View.setModel(\"bioderm_light\", \"base\");");
+    let light = picture(&mut vm, "warrior-light");
+    assert!(heavy.pixels != light.pixels);
+}
+
+/// Bind another key in the options, save that and load it again.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_new_key_is_kept() {
+    let (mut vm, _user) = named("remap");
+    vm.eval_text(
+        "RemapInputCtrl.mode = \"move\";
+         $i = findRemapCmdIndex(\"jump\"); RemapInputCtrl.index = $i;
+         Canvas.pushDialog(RemapDlg);",
+    );
+    assert!(vm.capture("keyboard", "lshift", true), "waits for more");
+    assert!(is_true(&mut vm, "RemapInputCtrl.isAwake()"));
+    assert!(vm.capture("keyboard", "shift f9", true));
+    let bound = "return moveMap.getCommand(keyboard, \"shift f9\");";
+    check(&mut vm, &[(bound, "jump")]);
+    assert!(!vm.capture("keyboard", "k", true), "the dialog is closed");
+    vm.eval_text(
+        "moveMap.bind(mouse, yaxis, \"SI\", 0.5, pitch);
+         moveMap.bindCmd(keyboard, f11, \"$a = \\\"b\\\";\", \"\");
+         saveMapFile(\"mine\");",
+    );
+    let file = "isMapFile(\"prefs/mine.cs\")";
+    assert!(is_true(&mut vm, file));
+    vm.eval_text("moveMap.clearMap(); exec(\"prefs/mine.cs\");");
+    check(
+        &mut vm,
+        &[
+            (bound, "jump"),
+            (
+                "return moveMap.getScale(mouse, yaxis) SPC moveMap.isInverted(mouse, yaxis);",
+                "0.5 1",
+            ),
+            ("return moveMap.getCommand(keyboard, f11);", "$a = \"b\";"),
+        ],
+    );
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn the_view_zooms() {
+    let (mut vm, _user) = named("zoom");
+    vm.eval_text("setZoomSpeed(100); setFov(45);");
+    let mut scene = Scene::default();
+    let mut angle = |vm: &mut Vm<Sim>, seconds| {
+        scene.draw(vm, 1., [640., 400.], seconds);
+        vm.eval_text("return $cameraFov;").parse::<f32>().unwrap()
+    };
+    let start = angle(&mut vm, 0.);
+    assert!(start > 80., "{start}");
+    assert!((angle(&mut vm, 0.01) - (start - 9.)).abs() < 0.1);
+    assert_eq!(angle(&mut vm, 1.), 45.);
 }

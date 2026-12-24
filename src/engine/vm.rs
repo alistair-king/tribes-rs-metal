@@ -162,6 +162,13 @@ pub struct Vm<H: Objects> {
     no_calls: bool,
 }
 
+/// The number in a tag. Other text stays as it is.
+pub fn tag_number(tag: &str) -> Rc<str> {
+    match tags::Tags::number(tag) {
+        "" => tag.into(),
+        number => number.into(),
+    }
+}
 impl<H: Objects> Vm<H> {
     pub fn new(host: H, files: Vfs) -> Self {
         let mut vm = Self {
@@ -525,6 +532,10 @@ impl<H: Objects> Vm<H> {
     /// with `%1` to `%9` filled in. None if the text is not a tag.
     pub fn expand_tag(&self, tag: &str, args: &[Rc<str>]) -> Option<String> {
         self.tags.expand(tag, args)
+    }
+    /// The number of a tag for this text.
+    pub fn add_tag(&mut self, text: &str) -> Rc<str> {
+        tag_number(&self.tags.add(text))
     }
     pub fn tagged(&self, tag: &str) -> Rc<str> {
         self.tags.get(tag)

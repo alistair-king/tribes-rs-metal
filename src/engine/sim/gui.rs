@@ -14,10 +14,12 @@ pub mod display;
 mod edit;
 mod events;
 mod hud;
+mod icons;
 mod layout;
 mod lists;
 mod log;
 mod look;
+pub mod map;
 mod markers;
 mod meters;
 pub mod paint;
@@ -27,6 +29,8 @@ mod scroll;
 mod shell;
 mod slots;
 mod tabs;
+mod tree;
+pub mod views;
 
 pub use layout::Rect;
 
@@ -63,7 +67,7 @@ pub(super) struct Screen {
     controls: HashMap<u32, Control>,
     cursor: bool,
     /// Milliseconds, for things that blink.
-    clock: u32,
+    pub clock: u32,
     mouse: events::Mouse,
     /// Where typing goes.
     focus: Option<u32>,
@@ -83,6 +87,17 @@ pub(super) struct Screen {
     open: Option<popup::Open>,
     tabs: HashMap<u32, tabs::Tabs>,
     votes: HashMap<u32, meters::Votes>,
+    maps: HashMap<u32, map::Map>,
+    trees: HashMap<u32, tree::Tree>,
+    pub models: HashMap<u32, views::Model>,
+    /// The pictures of animated icons.
+    films: HashMap<Box<str>, Rc<[Rc<str>]>>,
+    /// The shift key is down, so a click adds to what is selected.
+    pub many: bool,
+    /// Kinds of marks that the player switched off.
+    hidden_marks: [bool; markers::KINDS.len()],
+    /// The task that stays on screen.
+    kept_goal: Option<u32>,
     /// What the window should become.
     mode: Option<display::Mode>,
 }
@@ -112,6 +127,13 @@ impl Default for Screen {
             open: None,
             tabs: HashMap::new(),
             votes: HashMap::new(),
+            maps: HashMap::new(),
+            trees: HashMap::new(),
+            models: HashMap::new(),
+            films: HashMap::new(),
+            many: false,
+            hidden_marks: Default::default(),
+            kept_goal: None,
             mode: None,
         }
     }
@@ -152,6 +174,9 @@ impl Screen {
         self.open = self.open.take().filter(|open| open.id != id);
         self.tabs.remove(&id);
         self.votes.remove(&id);
+        self.maps.remove(&id);
+        self.trees.remove(&id);
+        self.models.remove(&id);
     }
     /// A field changed, so the profile it may belong to is out of date.
     pub(super) fn changed(&mut self, id: u32) {
@@ -159,6 +184,9 @@ impl Screen {
     }
     fn control(&mut self, id: u32) -> &mut Control {
         self.controls.entry(id).or_default()
+    }
+    pub(super) fn map(&self, id: u32) -> Option<&map::Map> {
+        self.maps.get(&id)
     }
     fn is_awake(&self, id: u32) -> bool {
         self.controls.get(&id).is_some_and(|c| c.awake)
@@ -184,11 +212,15 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
         edit::CALLS,
         hud::CALLS,
         lists::CALLS,
+        map::CALLS,
+        markers::CALLS,
         popup::CALLS,
         rich::CALLS,
         scroll::CALLS,
         slots::CALLS,
         tabs::CALLS,
+        tree::CALLS,
+        views::CALLS,
     ] {
         add_rows(vm, table);
     }
@@ -208,6 +240,10 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
         add_rows(vm, table);
     }
     chat::register(vm);
+    for (global, tag) in map::TYPES {
+        let tag = vm.add_tag(tag);
+        vm.set_global(global, tag);
+    }
 }
 
 impl Vm<Sim> {

@@ -149,3 +149,9 @@ A bot asks its weapon whether it is ready, which means that pulling the trigger 
 **Names.** `strToPlayerName` drops leading blanks, control characters and ``, . ' ` %``, keeps one of several blanks and stops after 16 letters (`0x5bada0`).
 
 **Marks in the view.** Their opacity falls with distance, `1 - distance / markerScaleDistance`, but not below `minMarkerScale`.
+
+**Zoom.** `setFov` accepts 1 to 179 degrees and only sets the goal. The view gets there at 90 degrees per `setZoomSpeed` milliseconds, 0 to 2000, where 0 means at once (`0x5bb0a0`). `$cameraFov` holds the angle of the moment.
+
+**Command map.** The camera looks straight down with an angle of 90 degrees. It never goes below the highest point of the mission. Closer views narrow the angle instead. Numbers below 512 stand for targets and those from 512 for tasks and waypoints of the player.
+
+**Key settings.** `ActionMap::save` writes `// Tribes 2 Input Map File`, then `clearMap` and one line for each binding. The stock options screen looks for that first line.

@@ -4,7 +4,7 @@ use super::{connection::CLIENT, gui::paint, Sim};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     matrix::{self, Transform, Vector},
-    vm::{number::to_float, Objects, Vm},
+    vm::{Objects, Vm},
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -12,6 +12,7 @@ mod fields;
 mod ground;
 pub(super) mod pictures;
 mod shapes;
+mod windows;
 
 const NEAR: f32 = 0.05;
 /// The sky has no size, so nothing may clip it.
@@ -114,33 +115,41 @@ impl Scene {
         self.clock += seconds;
         vm.host.screen.tick((self.clock * 1000.) as u32);
         vm.repeat_press();
+        vm.zoom(seconds);
         self.feed.clear();
         self.feed.view = View {
-            size: [width, height, 0., 0.],
+            area: [0., 0., width, height],
             ..View::default()
         };
         // Menus cover the game.
         let content = vm.host.screen.content();
         let playing = content.is_none_or(|id| vm.host.is_a(id, "GameTSCtrl"));
         if let Some(viewer) = vm.viewer().filter(|_| playing) {
-            let sight = self.look(vm, viewer, part, width / height.max(1.));
-            self.sky(vm, &sight);
-            let first = self.feed.draws.len();
-            self.terrain(vm, &sight);
-            self.objects(vm, &sight, viewer, part);
-            self.water(vm);
-            self.fields(vm);
-            self.sort(first, &sight);
-            self.tint(vm, &sight);
+            self.world(vm, viewer, part);
             if vm.host.is_a(viewer, "ShapeBase") {
                 self.flash(vm, viewer, [width, height]);
             }
         }
         let scale = scale(height);
         vm.resize_canvas([width, height].map(|n| (n / scale) as i32));
-        paint::paint(vm, &mut self.feed, &mut self.interface, scale, &self.places);
+        let windows = paint::paint(vm, &mut self.feed, &mut self.interface, scale, &self.places);
+        self.feed.close_view(0);
+        self.fill_windows(vm, windows, part);
         self.feed.capture_mouse = !vm.host.screen.shows_cursor();
         self.feed.quit = vm.host.quit;
+    }
+
+    /// All that a viewer sees, in the view that is open.
+    fn world(&mut self, vm: &mut Vm<Sim>, viewer: u32, part: f32) {
+        let sight = self.look(vm, viewer, part);
+        self.sky(vm, &sight);
+        let first = self.feed.draws.len();
+        self.terrain(vm, &sight);
+        self.objects(vm, &sight, viewer, part);
+        self.water(vm);
+        self.fields(vm);
+        self.sort(first, &sight);
+        self.tint(vm, &sight);
     }
 
     /// Solid things first, then what shows them through, furthest first.
@@ -169,7 +178,7 @@ impl Scene {
         self.feed.draws[first..].sort_by(compare);
     }
 
-    fn look(&mut self, vm: &mut Vm<Sim>, viewer: u32, part: f32, shape: f32) -> Sight {
+    fn look(&mut self, vm: &mut Vm<Sim>, viewer: u32, part: f32) -> Sight {
         let mut eye = vm.eye(viewer);
         if !first_person(vm) {
             let far = vm.host.data_number(viewer, "cameraMaxDist");
@@ -178,28 +187,11 @@ impl Scene {
         if let Some((_, before)) = self.eye_before.filter(|(id, _)| *id == viewer) {
             eye = blend(before, eye, part);
         }
-        // The stock scripts keep the zoom in this variable. It is the angle
-        // from left to right.
-        let fov = to_float(&vm.global("cameraFov")) as f32;
+        let fov = vm.field_of_view();
         let fov = if fov > 0. { fov } else { DEFAULT_FOV };
         let wide = (fov.clamp(5., 150.).to_radians() * 0.5).tan();
-        let reach = [wide, wide / shape];
-        let view = &mut self.feed.view;
-        let [x, y, z] = matrix::transpose(eye.rotation);
-        let place = |axis: Vector| -(0..3).map(|i| axis[i] * eye.position[i]).sum::<f32>();
-        let deep = FAR / (FAR - NEAR);
-        let rows = [
-            [x.map(|n| n / reach[0]), [place(x) / reach[0], 0., 0.]],
-            [z.map(|n| n / reach[1]), [place(z) / reach[1], 0., 0.]],
-            [y.map(|n| n * deep), [(place(y) - NEAR) * deep, 0., 0.]],
-            [y, [place(y), 0., 0.]],
-        ];
-        view.camera = std::array::from_fn(|column| {
-            rows.map(|[axis, [offset, ..]]| axis.get(column).copied().unwrap_or(offset))
-        });
-        let [ex, ey, ez] = eye.position;
-        view.eye = [ex, ey, ez, 0.];
         let mut far = FAR;
+        let view = &mut self.feed.view;
         if let Some(sky) = vm.first_of("Sky") {
             let [r, g, b, _] = vm.host.floats(sky, "fogColor");
             view.fog = [r, g, b, vm.host.number(sky, "fogDistance")];
@@ -207,18 +199,44 @@ impl Scene {
         } else {
             view.fog[3] = FAR;
         }
-        view.sun[3] = far;
+        self.sunlight(vm);
+        self.aim(eye, wide, NEAR, far)
+    }
+    fn sunlight(&mut self, vm: &Vm<Sim>) {
+        let view = &mut self.feed.view;
         view.ambient = [1.; 4];
         if let Some(sun) = vm.host.ids().find(|id| vm.host.is_a(*id, "Sun")) {
             let [x, y, z] = unit(vm.host.floats(sun, "direction"));
-            view.sun = [x, y, z, far];
+            view.sun = [x, y, z, 0.];
             view.sun_color = vm.host.floats(sun, "color");
             view.ambient = vm.host.floats(sun, "ambient");
         }
+    }
+    /// Point the open view. `wide` is half of what it shows from left to right,
+    /// one metre ahead.
+    fn aim(&mut self, eye: Transform, wide: f32, near: f32, far: f32) -> Sight {
+        let view = &mut self.feed.view;
+        let [_, _, width, height] = view.area;
+        let reach = [wide, wide * height / width.max(1.)];
+        let [x, y, z] = matrix::transpose(eye.rotation);
+        let place = |axis: Vector| -(0..3).map(|i| axis[i] * eye.position[i]).sum::<f32>();
+        let deep = FAR / (FAR - near);
+        let rows = [
+            [x.map(|n| n / reach[0]), [place(x) / reach[0], 0., 0.]],
+            [z.map(|n| n / reach[1]), [place(z) / reach[1], 0., 0.]],
+            [y.map(|n| n * deep), [(place(y) - near) * deep, 0., 0.]],
+            [y, [place(y), 0., 0.]],
+        ];
+        view.camera = std::array::from_fn(|column| {
+            rows.map(|[axis, [offset, ..]]| axis.get(column).copied().unwrap_or(offset))
+        });
+        let [ex, ey, ez] = eye.position;
+        view.eye = [ex, ey, ez, 0.];
+        view.sun[3] = far;
         Sight {
             eye,
             reach,
-            pixels: view.size[0] * 0.5 / wide,
+            pixels: width * 0.5 / wide,
             far,
         }
     }

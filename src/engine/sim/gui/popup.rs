@@ -178,7 +178,8 @@ impl Vm<Sim> {
             "down" => open.over = Some(over.map_or(0, |i| (i + 1).min(count.max(1) - 1))),
             "return" => return self.finish_menu(over),
             "escape" => return self.finish_menu(None),
-            _ => {}
+            // Scripts may have a key for each entry.
+            _ => return false,
         }
         if let Some(over) = open.over {
             open.first = open
@@ -254,8 +255,18 @@ pub(super) fn paint_open(p: &mut Painter, vm: &mut Vm<Sim>) {
     } else {
         "gui/shll_pulldown"
     };
-    let frame = vm.nine(base);
-    shell::nine(p, &frame, rect);
+    let commands = vm.host.is_a(id, "GuiCommanderMapPopupMenu");
+    if commands {
+        let name = vm.host.text(id, "backdropBitmapName");
+        if let Some(image) = vm.image(&name) {
+            p.stretch(&image, rect, WHITE);
+        }
+        p.outline(rect, look.edge[0]);
+    } else {
+        let frame = vm.nine(base);
+        shell::nine(p, &frame, rect);
+    }
+    let lit = vm.color(id, "entryHilightColor");
     let bars = ["rolloverBarBitmap", "selectedBarBitmap"].map(|name| {
         let name = vm.host.text(id, name);
         vm.image(&name)
@@ -290,7 +301,7 @@ pub(super) fn paint_open(p: &mut Painter, vm: &mut Vm<Sim>) {
         if let Some(bar) = bars.get(state - 1).and_then(Option::as_ref) {
             p.stretch(bar, place, WHITE);
         } else if state > 0 {
-            p.fill(place, look.fill[1]);
+            p.fill(place, if commands { lit } else { look.fill[1] });
         }
         let scheme = schemes.get(&entry.scheme);
         let normal = [look.colors[0], look.colors[1], look.colors[3]];
@@ -299,7 +310,7 @@ pub(super) fn paint_open(p: &mut Painter, vm: &mut Vm<Sim>) {
             .start(place.size[0] - 8, font.width(&entry.text))
             .max(0);
         let at = [place.at[0] + 4 + left, y + (row - font.height) / 2];
-        p.text(&font, at, &entry.text, color, &[]);
+        p.text(&font, at, &entry.text, color, &look.colors);
     }
     p.clip = clip;
 }
@@ -350,11 +361,8 @@ pub(super) const CALLS: &[Row] = &[
         let (id, choice) = (this(a), int(&a[1]));
         let menu = vm.menu(id);
         menu.selected = menu.entries.iter().position(|entry| entry.id == choice);
-        let keeps = menu.keeps_text;
         let text = vm.menu_text(id, choice);
-        if !keeps {
-            vm.host.screen.control(id).text = text.unwrap_or_default();
-        }
+        vm.host.screen.control(id).text = text.unwrap_or_default();
         ().into()
     }),
     ("GuiPopUpMenuCtrl", "getTextById", |vm, a| {

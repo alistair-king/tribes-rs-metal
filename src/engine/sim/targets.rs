@@ -4,7 +4,7 @@ use super::{
     methods::{add_rows, id_or_none, this, Row},
     Sim,
 };
-use crate::engine::vm::{number::to_int, Value, Vm};
+use crate::engine::vm::{number::to_int, tag_number, Value, Vm};
 use std::rc::Rc;
 
 const TARGETS: usize = 512;
@@ -45,6 +45,19 @@ pub(super) struct Watched {
     /// Teams for which scripts have decided whether they see it.
     pub decided: u32,
 }
+/// A target with what players read about it. Name and type are numbers of tags.
+pub(super) struct Titled {
+    pub number: u32,
+    pub object: u32,
+    pub name: Rc<str>,
+    pub kind: Rc<str>,
+    pub group: u32,
+    pub datablock: Option<Rc<str>>,
+    /// Lists show it to every team.
+    pub everyone: bool,
+}
+/// The bit of the render mask for that.
+const LISTED: u32 = 256;
 /// How a team's sensors treat the others. Each mask has a bit per team.
 #[derive(Clone, Default)]
 struct Group {
@@ -101,6 +114,12 @@ impl Targets {
     }
     fn of(&self, object: u32) -> Option<&Target> {
         self.list.iter().find(|t| t.object == Some(object))
+    }
+    pub(super) fn object(&self, target: i32) -> Option<u32> {
+        self.list.get(usize::try_from(target).ok()?)?.object
+    }
+    pub(super) fn number(&self, object: u32) -> Option<usize> {
+        self.list.iter().position(|t| t.object == Some(object))
     }
     /// Whether an object is on the side of another.
     pub(super) fn allied(&self, viewer: u32, object: u32) -> bool {
@@ -168,6 +187,33 @@ impl Targets {
         });
         all.collect()
     }
+    /// Every object that a team sees, for the command map.
+    pub(super) fn titled(&self, team: u32) -> Vec<Titled> {
+        let all = self.list.iter().enumerate();
+        let all = all.filter(|(_, target)| target.shows(team) && !target.kind.is_empty());
+        all.filter_map(|(number, target)| {
+            Some(Titled {
+                number: number as u32,
+                object: target.object?,
+                name: tag_number(&target.name),
+                kind: tag_number(&target.kind),
+                group: target.group,
+                datablock: Some(target.datablock.clone()).filter(|data| !data.is_empty()),
+                everyone: target.render & LISTED != 0,
+            })
+        })
+        .collect()
+    }
+    /// Name and type as numbers of tags.
+    pub(super) fn titles(&self, number: usize) -> [Rc<str>; 2] {
+        let target = self.list.get(number);
+        target.map_or_else(Default::default, |target| {
+            [&target.name, &target.kind].map(|tag| tag_number(tag))
+        })
+    }
+    pub(super) fn sensor(&self, number: usize) -> Option<Rc<str>> {
+        Some(self.list.get(number)?.sensor.clone())
+    }
     /// Name and type as tags.
     pub(super) fn words(&self, object: u32) -> [Rc<str>; 2] {
         let target = self.of(object);
@@ -175,9 +221,13 @@ impl Targets {
     }
     /// How the team of `viewer` colours an object.
     pub(super) fn color(&self, viewer: u32, object: u32) -> [u8; 4] {
-        let group = |id| self.of(id).map_or(0, |target| target.group as usize);
-        let colours = self.groups.get(group(viewer)).map(|g| &g.colours);
-        let colour = colours.and_then(|c| c.get(group(object))?.as_deref());
+        let group = |id| self.of(id).map_or(0, |target| target.group);
+        self.group_color(group(viewer), group(object))
+    }
+    /// How one team colours another.
+    pub(super) fn group_color(&self, viewer: u32, group: u32) -> [u8; 4] {
+        let colours = self.groups.get(viewer as usize).map(|g| &g.colours);
+        let colour = colours.and_then(|c| c.get(group as usize)?.as_deref());
         let mut parts = colour.unwrap_or("255 255 255 255").split_ascii_whitespace();
         std::array::from_fn(|_| parts.next().map_or(255, |n| to_int(n) as u8))
     }
@@ -194,6 +244,10 @@ impl Targets {
 }
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
+    // Bits of the render mask: pictures on the HUD, then this.
+    vm.set_global("TargetInfo::HudRenderStart", 0);
+    vm.set_global("TargetInfo::NumHudRenderImages", 8);
+    vm.set_global("TargetInfo::CommanderListRender", LISTED);
     add_rows(vm, CALLS);
     let pairs = PAIRS.iter().chain(&MASKS);
     pairs.for_each(|pair| add_rows(vm, pair));
@@ -379,7 +433,6 @@ const CALLS: &[Row] = &[
         let colour = group.and_then(|g| g.colours.get(to_int(&a[1]) as usize)?.clone());
         colour.unwrap_or_else(|| "0 0 0 0".into()).into()
     }),
-    // One program holds the only list, so there is no copy to send or clear.
+    // One program holds the only list, so there is no copy to send.
     ("", "sendTargetsToClient", |_, _| ().into()),
-    ("", "resetClientTargets", |_, _| ().into()),
 ];

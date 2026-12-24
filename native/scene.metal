@@ -7,14 +7,14 @@ struct Vertex {
     packed_uchar4 color;
 };
 struct Draw {
-    uint buffer, first, count, texture, light, mode, blend, unused;
+    uint buffer, first, count, texture, light, mode, blend, view;
     float4 color;
     float4 place[3];
     float4 clip;
 };
 struct View {
     float4x4 camera;
-    float4 eye, fog, sun, sunColor, ambient, size;
+    float4 eye, fog, sun, sunColor, ambient, area;
 };
 // These match src/engine/draw.rs.
 constant uint SCREEN = 1, LIT = 2, FOG = 4, CUTOUT = 8, WEIGHTED = 16, FADES = 32, BAKED = 64, CLAMPED = 2048;
@@ -36,7 +36,7 @@ vertex Point sceneVertex(uint id [[vertex_id]], const device Vertex *mesh [[buff
     float4 p = float4(float3(v.position), 1);
     float4 n = float4(float3(v.normal), 0);
     if (draw.mode & SCREEN) {
-        out.position = float4(p.x / view.size.x * 2 - 1, 1 - p.y / view.size.y * 2, 0, 1);
+        out.position = float4(p.x / view.area.z * 2 - 1, 1 - p.y / view.area.w * 2, 0, 1);
         out.normal = out.delta = 0;
         return out;
     }

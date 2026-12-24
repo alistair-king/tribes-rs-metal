@@ -10,7 +10,7 @@ _Static_assert(sizeof(SceneVertex) == 44, "Vertex layout");
 
 typedef struct {
     // Buffer 0 holds the vertices that came with this picture.
-    uint32_t buffer, first, count, texture, light, mode, blend, unused;
+    uint32_t buffer, first, count, texture, light, mode, blend, view;
     float color[4];
     float place[3][4];
     // Left, top, right and bottom in pixels. All zero for the whole view.
@@ -30,11 +30,15 @@ typedef struct {
 // The shader reads this part.
 typedef struct {
     float camera[4][4];
-    float eye[4], fog[4], sun[4], sunColor[4], ambient[4], size[4];
+    float eye[4], fog[4], sun[4], sunColor[4], ambient[4];
+    // Left, top, width and height in pixels.
+    float area[4];
 } SceneView;
 
 typedef struct {
-    SceneView view;
+    // The first one fills the window. Later ones are in front of earlier ones.
+    const SceneView *views;
+    size_t viewCount;
     const SceneImage *images;
     size_t imageCount;
     const SceneBuffer *buffers;

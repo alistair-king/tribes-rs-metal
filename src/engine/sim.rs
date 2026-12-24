@@ -14,6 +14,7 @@ mod contact;
 mod data;
 mod deploy;
 mod field;
+mod goals;
 pub mod gui;
 mod image;
 mod input;
@@ -32,6 +33,7 @@ mod space;
 mod targets;
 mod turret;
 mod vehicle;
+mod zoom;
 
 use super::boot::TICK;
 use super::vm::{number::to_int, Creation, Level, Objects, Vm};
@@ -132,7 +134,9 @@ pub struct Sim {
     files: HashMap<u32, methods::TextFile>,
     connections: BTreeMap<u32, connection::Connection>,
     targets: targets::Targets,
+    goals: HashMap<u32, goals::Goal>,
     screen: gui::Screen,
+    zoom: zoom::Zoom,
     shapes: HashMap<u32, shape::Shape>,
     triggers: HashMap<u32, contact::Trigger>,
     fields: HashMap<u32, field::Field>,
@@ -172,7 +176,9 @@ impl Default for Sim {
             files: HashMap::new(),
             connections: BTreeMap::new(),
             targets: Default::default(),
+            goals: HashMap::new(),
             screen: Default::default(),
+            zoom: Default::default(),
             shapes: HashMap::new(),
             triggers: HashMap::new(),
             fields: HashMap::new(),
@@ -540,6 +546,8 @@ impl Vm<Sim> {
         image::register(self);
         contact::register(self);
         item::register(self);
+        goals::register(self);
+        zoom::register(self);
         player::register(self);
         camera::register(self);
         input::register(self);
@@ -694,6 +702,7 @@ impl Vm<Sim> {
         methods::close(self, id);
         self.host.connections.remove(&id);
         self.host.targets.release(id);
+        self.host.goals.remove(&id);
         self.host.screen.forget(id);
         self.host.displace(id);
         self.host.shapes.remove(&id);
@@ -734,6 +743,7 @@ impl Vm<Sim> {
             }
         }
         self.tick_sensors();
+        self.tick_goals();
         self.advance(TICK);
     }
     fn tick_object(&mut self, id: u32, input: Option<input::Move>) {

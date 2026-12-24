@@ -1,14 +1,21 @@
 //! Marks over players, flags and waypoints, and the name and health of what
 //! the player looks at. Datablocks say which picture stands for what.
 use super::{
-    super::{connection::CLIENT, Sim},
+    super::{
+        connection::CLIENT,
+        goals::Kind,
+        methods::{truth, Row},
+        Sim,
+    },
+    art::Font,
+    art::Image,
     look::Color,
     paint::{Area, Painter},
     Rect,
 };
 use crate::engine::{
     matrix::Vector,
-    vm::{Objects, Vm},
+    vm::{number::to_int, Objects, Vm},
 };
 
 /// What one bit of a target's render mask shows.
@@ -32,6 +39,19 @@ impl Fade {
         (1. - distance / self.reach.max(1.)).max(self.least)
     }
 }
+
+/// Marks that players can switch off, in the order of their pictures. The one
+/// without a name is for beacons.
+pub(super) const KINDS: [&str; 6] = [
+    "MissionWaypoint",
+    "PotentialTask",
+    "AssignedTask",
+    "ClientWaypoint",
+    "",
+    "Target",
+];
+const WAYPOINT: usize = 0;
+const TARGET: usize = 5;
 
 fn distance(a: Vector, b: Vector) -> f32 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
@@ -95,6 +115,94 @@ impl Vm<Sim> {
             })
     }
 }
+/// What draws all marks of one picture.
+struct Marks<'a> {
+    area: &'a Area,
+    font: &'a Font,
+    eye: Vector,
+    fade: Fade,
+    alpha: u8,
+    /// Room between text and the edge of the view.
+    margin: i32,
+}
+impl Marks<'_> {
+    /// A picture with a line above and one below. Unless `edge` is set it has
+    /// to be in view.
+    fn draw(
+        &self,
+        p: &mut Painter,
+        image: &Image,
+        at: Vector,
+        color: Color,
+        [above, below]: [&str; 2],
+        edge: bool,
+    ) {
+        let place = if edge {
+            Some(p.project_inside(at, self.area.rect))
+        } else {
+            p.project(at)
+        };
+        let Some(place) = place else { return };
+        let alpha = f32::from(self.alpha) * self.fade.at(distance(self.eye, at));
+        let color = [color[0], color[1], color[2], alpha as u8];
+        let rect = self.area.rect;
+        let size = image.size;
+        let [x, y] = std::array::from_fn(|i| {
+            let place = place[i] as i32 - size[i] / 2;
+            match edge {
+                true => place.min(rect.end()[i] - size[i]).max(rect.at[i]),
+                false => place,
+            }
+        });
+        p.image(image, [x, y], color);
+        for (words, y) in [(above, y - self.font.height), (below, y + size[1])] {
+            let wide = self.font.width(words);
+            let (start, end) = (rect.at[0] + self.margin, rect.end()[0] - self.margin);
+            let x = (x + (size[0] - wide) / 2).min(end - wide).max(start);
+            p.text(self.font, [x, y], words, [255, 255, 255, color[3]], &[]);
+        }
+    }
+    /// Waypoints of the mission, and what the player's own list has.
+    fn goals(&self, p: &mut Painter, vm: &mut Vm<Sim>, team: u32) {
+        let mut marks = Vec::new();
+        let waypoints = vm.host.space.placed.iter().copied();
+        let waypoints = waypoints.filter(|id| vm.host.is_a(*id, "WayPoint"));
+        for id in waypoints.filter(|id| !vm.host.is_hidden(*id)) {
+            let side = to_int(&vm.host.text(id, "team"));
+            let color = vm.host.targets.group_color(team, side);
+            let name = vm.host.text(id, "name");
+            marks.push((WAYPOINT, vm.host.position(id), color, name));
+        }
+        let plain = vm.color(self.area.id, "defaultMarkerColor");
+        for (_, goal) in vm.host.shown_goals() {
+            let kind = match goal.kind {
+                Kind::Potential => 1,
+                Kind::Assigned => 2,
+                Kind::Waypoint | Kind::Unused => 3,
+            };
+            let color = match vm.host.targets.object(goal.target) {
+                Some(_) => {
+                    let side = vm.host.targets.team(goal.target);
+                    vm.host.targets.group_color(team, side)
+                }
+                None => plain,
+            };
+            marks.push((kind, goal.position, color, goal.text));
+        }
+        for (kind, at, color, words) in marks {
+            if vm.host.screen.hidden_marks[kind] {
+                continue;
+            }
+            let name = vm
+                .host
+                .text_at(self.area.id, "markerimagenames", &kind.to_string());
+            if let Some(image) = vm.image(&name) {
+                let far = format!("{:.1}", distance(self.eye, at));
+                self.draw(p, &image, at, color, [&far, &words], true);
+            }
+        }
+    }
+}
 fn center(rect: Rect) -> [i32; 2] {
     std::array::from_fn(|i| rect.at[i] + rect.size[i] / 2)
 }
@@ -109,13 +217,27 @@ pub(super) fn paint(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
         let viewer = vm.host.viewpoint(control);
         vm.eye(viewer).position
     };
-    let fade = Fade {
-        reach: vm.field_number(area.id, "markerScaleDistance"),
-        least: vm.field_number(area.id, "minMarkerScale"),
+    let [margin] = vm.host.ints(area.id, "markerTextEdgeOffset");
+    let marks = Marks {
+        area,
+        font: &font,
+        eye,
+        alpha,
+        margin,
+        fade: Fade {
+            reach: vm.field_number(area.id, "markerScaleDistance"),
+            least: vm.field_number(area.id, "minMarkerScale"),
+        },
     };
-    let [edge] = vm.host.ints(area.id, "markerTextEdgeOffset");
+    let team = vm.host.targets.number(control);
+    let team = team.map_or(0, |target| vm.host.targets.team(target as i32));
+    marks.goals(p, vm, team);
     let above = vm.field_number(area.id, "playerEyeZOffset");
-    for (id, visible, friendly, mask) in vm.host.targets.listed(control) {
+    let listed = match vm.host.screen.hidden_marks[TARGET] {
+        true => Vec::new(),
+        false => vm.host.targets.listed(control),
+    };
+    for (id, visible, friendly, mask) in listed {
         let data = vm.host.reference(id, "dataBlock");
         let Some(data) = data.filter(|_| id != control && !vm.host.is_hidden(id)) else {
             continue;
@@ -138,37 +260,22 @@ pub(super) fn paint(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
                 let middle = (low[2] + high[2]) / 2.;
                 at[2] += vm.eye(id).position[2] - middle + above;
             }
-            let Some(at) = p.project(at) else { continue };
-            let mut color: Color = match style.tinted {
+            let color = match style.tinted {
                 true => vm.host.targets.color(control, id),
                 false => [255; 4],
             };
-            color[3] = (f32::from(alpha) * fade.at(far)) as u8;
-            // Marks that always show wait at the edge of the view.
-            let size = image.size;
-            let [x, y] = std::array::from_fn(|i| {
-                let (start, end) = (area.rect.at[i], area.rect.end()[i] - size[i]);
-                let place = at[i] as i32 - size[i] / 2;
-                if style.always {
-                    place.min(end).max(start)
-                } else {
-                    place
-                }
-            });
-            p.image(&image, [x, y], color);
-            let text = [255, 255, 255, color[3]];
-            let mut line = |words: &str, y| {
-                let wide = font.width(words);
-                let (start, end) = (area.rect.at[0] + edge, area.rect.end()[0] - edge);
-                let x = (x + (size[0] - wide) / 2).min(end - wide).max(start);
-                p.text(&font, [x, y], words, text, &[]);
+            let far = if style.distance {
+                format!("{far:.1}")
+            } else {
+                String::new()
             };
-            if style.name {
-                line(&vm.target_name(id), y + size[1]);
-            }
-            if style.distance {
-                line(&format!("{far:.1}"), y - font.height);
-            }
+            let name = if style.name {
+                vm.target_name(id)
+            } else {
+                String::new()
+            };
+            // Marks that always show wait at the edge of the view.
+            marks.draw(p, &image, at, color, [&far, &name], style.always);
         }
     }
     if let Some(id) = vm.looked_at(p, area, control) {
@@ -191,3 +298,31 @@ pub(super) fn paint(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
         }
     }
 }
+
+fn kind(name: &str) -> Option<usize> {
+    let mut kinds = KINDS.iter();
+    kinds.position(|kind| !kind.is_empty() && kind.eq_ignore_ascii_case(name))
+}
+pub(super) const CALLS: &[Row] = &[
+    ("HudNavDisplay", "setMarkerTypeVisible", |vm, a| {
+        if let Some(kind) = kind(&a[1]) {
+            vm.host.screen.hidden_marks[kind] = !truth(&a[2]);
+        }
+        ().into()
+    }),
+    ("HudNavDisplay", "isMarkerTypeVisible", |vm, a| {
+        let kind = kind(&a[1]);
+        kind.is_some_and(|kind| !vm.host.screen.hidden_marks[kind])
+            .into()
+    }),
+    ("HudNavDisplay", "keepClientTargetAlive", |vm, a| {
+        if let Some(before) = vm.host.screen.kept_goal.take() {
+            vm.host.hold_goal(before, false);
+        }
+        if let Some(goal) = vm.host.find(&a[1]) {
+            vm.host.screen.kept_goal = Some(goal);
+            vm.host.hold_goal(goal, true);
+        }
+        ().into()
+    }),
+];

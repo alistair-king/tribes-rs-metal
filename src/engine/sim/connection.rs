@@ -7,9 +7,27 @@ use super::{
     methods::{add_rows, this, truth, Row},
     Event, Sim, ROOT,
 };
-use crate::engine::vm::{number::to_int, Objects, Value, Vm};
+use crate::engine::{
+    matrix::Vector,
+    vm::{number::to_int, Objects, Value, Vm},
+};
 use std::rc::Rc;
 
+/// What the player's next task is about.
+#[derive(Clone, Copy)]
+pub(super) struct Aim {
+    /// Its number in the target list, or -1.
+    pub target: i32,
+    pub position: Vector,
+}
+impl Default for Aim {
+    fn default() -> Self {
+        Self {
+            target: -1,
+            position: [0.; 3],
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Connection {
     /// What the player's input moves: a player, vehicle, turret or camera.
@@ -20,7 +38,7 @@ pub(super) struct Connection {
     seen: Option<u32>,
     has_datablocks: bool,
     pub(super) sensor_group: u32,
-    target: Option<i32>,
+    pub(super) aim: Aim,
     fov: Option<Rc<str>>,
     /// Whoever buys a vehicle walks to it instead of appearing in it.
     walks: bool,
@@ -28,7 +46,7 @@ pub(super) struct Connection {
 
 /// Milliseconds.
 const LIGHTING_TIME: u32 = 1000;
-const SERVER: &str = "ServerConnection";
+pub(super) const SERVER: &str = "ServerConnection";
 pub(super) const CLIENT: &str = "LocalClientConnection";
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
@@ -77,7 +95,7 @@ impl Vm<Sim> {
     }
 }
 
-fn connection(vm: &mut Vm<Sim>, id: u32) -> &mut Connection {
+pub(super) fn connection(vm: &mut Vm<Sim>, id: u32) -> &mut Connection {
     vm.host.connections.entry(id).or_default()
 }
 fn connect_locally(vm: &mut Vm<Sim>, a: &[Rc<str>]) -> Value {
@@ -197,13 +215,6 @@ const CALLS: &[Row] = &[
     }),
     ("GameConnection", "getSensorGroup", |vm, a| {
         connection(vm, this(a)).sensor_group.into()
-    }),
-    ("GameConnection", "setTargetId", |vm, a| {
-        connection(vm, this(a)).target = Some(to_int(&a[1]) as i32);
-        ().into()
-    }),
-    ("GameConnection", "getTargetId", |vm, a| {
-        connection(vm, this(a)).target.unwrap_or(-1).into()
     }),
     ("GameConnection", "setControlCameraFov", |vm, a| {
         connection(vm, this(a)).fov = Some(a[1].clone());

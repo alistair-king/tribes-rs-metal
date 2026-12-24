@@ -23,6 +23,12 @@ pub(super) struct Mouse {
     last: Option<u32>,
     twice: bool,
 }
+impl super::Screen {
+    /// The control below the pointer, if there is a pointer.
+    pub(super) fn pointed_control(&self) -> Option<u32> {
+        self.mouse.over.filter(|_| self.cursor)
+    }
+}
 impl Mouse {
     pub(super) fn forget(&mut self, id: u32) {
         self.over = self.over.filter(|over| *over != id);
@@ -51,7 +57,8 @@ impl Vm<Sim> {
             if rect.holds(at) {
                 let inside = [at[0] - rect.at[0], at[1] - rect.at[1]];
                 let hit = self.hit(child, inside);
-                if self.look(hit).modal {
+                let own = [at[0] - rect.at[0], at[1] - rect.at[1]];
+                if self.look(hit).modal && (hit != child || self.takes_pointer(child, own)) {
                     return hit;
                 }
             }
@@ -81,7 +88,7 @@ impl Vm<Sim> {
         [over.flatten(), held]
     }
     /// The pointer from the top left corner of a control.
-    fn inside_of(&self, id: u32) -> [i32; 2] {
+    pub(super) fn inside_of(&self, id: u32) -> [i32; 2] {
         let ([x, y], place) = (self.host.screen.mouse.at, self.placed(id).at);
         [x - place[0], y - place[1]]
     }
@@ -125,6 +132,10 @@ impl Vm<Sim> {
             self.drag_slider(id, at[0]);
         } else if self.is_edit(id) {
             self.point_edit(id, at[0], false);
+        } else if self.host.is_a(id, "GuiCommanderMap") {
+            self.drag_map(id);
+        } else if self.is_view(id) {
+            self.drag_model(id);
         } else {
             self.mouse_event(Some(id), "onMouseDragged");
         }
@@ -143,6 +154,10 @@ impl Vm<Sim> {
             self.host.screen.mouse.repeat = clock + REPEAT;
         }
     }
+    /// With shift, a click adds to what is selected.
+    pub fn hold_shift(&mut self, down: bool) {
+        self.host.screen.many = down;
+    }
     /// A mouse button. False if nobody wants it.
     pub fn press(&mut self, button: u32, down: bool) -> bool {
         if !self.host.screen.cursor {
@@ -159,6 +174,11 @@ impl Vm<Sim> {
             };
             self.host.screen.mouse.part = None;
             let over = self.host.screen.mouse.over == Some(held);
+            if self.host.is_a(held, "GuiCommanderMap") {
+                self.release_map(held, self.host.screen.many);
+            } else if self.is_view(held) {
+                self.hold_model(held, None);
+            }
             if over && self.is_button(held) {
                 self.act(held);
             } else if over && self.host.is_a(held, "GuiMLTextCtrl") {
@@ -188,8 +208,17 @@ impl Vm<Sim> {
                 self.focus(Some(id));
             }
         }
+        let many = self.host.screen.many;
         if self.is_list(id) {
             self.press_list(id, at, button, twice);
+        } else if self.host.is_a(id, "GuiCommanderMap") {
+            self.host.screen.mouse.held = Some(id);
+            self.press_map(id, button, many);
+        } else if self.host.is_a(id, "GuiCommanderTree") {
+            self.press_tree(id, button, twice, many);
+        } else if self.is_view(id) {
+            self.host.screen.mouse.held = Some(id);
+            self.hold_model(id, Some(button));
         } else if button != 0 {
             self.mouse_event(Some(id), "onRightMouseDown");
         } else if self.host.is_a(id, "GuiScrollCtrl") {
@@ -229,6 +258,23 @@ impl Vm<Sim> {
             "GuiRadioCtrl",
         ];
         kinds.iter().any(|class| self.host.is_a(id, class))
+    }
+
+    /// A dialog that asks for a key gets the next one, whatever it is. Shift
+    /// and the like count when they go up, as another key may follow.
+    pub fn capture(&mut self, device: &str, action: &str, down: bool) -> bool {
+        let screen = &self.host.screen;
+        let mut awake = screen.controls.keys().filter(|id| screen.is_awake(**id));
+        let id = awake.find(|id| self.host.is_a(**id, "GuiInputCtrl"));
+        let Some(id) = id.copied() else { return false };
+        let alone = ["shift", "control", "alt"].iter();
+        let alone = alone.clone().any(|name| action.ends_with(name));
+        if alone == down {
+            // The end of a click that opened the dialog is for others.
+            return down;
+        }
+        self.notify(id, "onInputEvent", &[device.into(), action.into()]);
+        true
     }
 
     /// A key went down. False if the game may have it.

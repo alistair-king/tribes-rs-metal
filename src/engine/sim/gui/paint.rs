@@ -4,7 +4,7 @@ use super::{
     art::{Font, Image},
     chat, edit, hud, lists, log,
     look::{Color, Look},
-    markers, meters, popup, rich, scroll, shell, slots, tabs, Rect,
+    map, markers, meters, popup, rich, scroll, shell, slots, tabs, tree, views, Rect,
 };
 use crate::engine::{
     draw::{mode, Blend, Draw, Feed, Vertex},
@@ -29,7 +29,28 @@ pub struct Loaded(HashMap<u32, u32>);
 /// Positions by object.
 pub type Places = HashMap<u32, Vector>;
 
+/// What a control shows of the world.
+#[derive(Clone, Copy)]
+pub enum Scenery {
+    /// The mission from above, as this command map has it.
+    Map(u32),
+    /// What the player sees.
+    Player,
+    /// The model in this control.
+    Model(u32),
+}
+/// A place on the screen for it, which something else fills afterwards.
+pub struct Window {
+    pub scenery: Scenery,
+    /// Left, top, width and height in pixels of the window.
+    pub area: [f32; 4],
+    /// Left, top, right and bottom.
+    pub clip: [f32; 4],
+    /// The draws before it.
+    pub after: usize,
+}
 pub struct Painter<'a> {
+    windows: Vec<Window>,
     feed: &'a mut Feed,
     loaded: &'a mut Loaded,
     /// Pixels of the window for one of the canvas.
@@ -130,6 +151,12 @@ const PAINTERS: &[(&str, Paint)] = &[
     ("GuiVoteCtrl", meters::vote),
     ("HudHorzCtrl", meters::strip),
     ("HudFancyCtrl", shell::field),
+    ("GuiCommanderMap", map::paint),
+    ("GuiCommanderTree", tree::paint),
+    ("GuiCommanderTV", views::television),
+    ("GuiCommanderMapButton", views::button),
+    ("GuiCommanderMapCheckbox", views::button),
+    ("GuiPlayerView", views::model),
 ];
 
 /// Draw everything on the canvas.
@@ -139,12 +166,13 @@ pub(in super::super) fn paint(
     loaded: &mut Loaded,
     scale: f32,
     places: &Places,
-) {
+) -> Vec<Window> {
     let clip = Rect {
         at: [0, 0],
         size: vm.host.screen.size,
     };
     let mut painter = Painter {
+        windows: Vec::new(),
         feed,
         loaded,
         scale,
@@ -155,6 +183,7 @@ pub(in super::super) fn paint(
         painter.control(vm, root, [0, 0]);
     }
     popup::paint_open(&mut painter, vm);
+    painter.windows
 }
 
 impl Painter<'_> {
@@ -202,15 +231,36 @@ impl Painter<'_> {
         let row = |i: usize| a[i] * x + b[i] * y + c[i] * z + d[i];
         let ahead = row(3);
         let place =
-            |i: usize, side: f32| (side * row(i) / ahead + 1.) / 2. * view.size[i] / self.scale;
+            |i: usize, side: f32| (side * row(i) / ahead + 1.) / 2. * view.area[i + 2] / self.scale;
         (ahead > 0.1).then(|| [place(0, 1.), place(1, -1.)])
+    }
+    /// The same, moved to the edge of a box if it is outside or behind.
+    pub fn project_inside(&self, at: Vector, rect: Rect) -> [f32; 2] {
+        let center: [f32; 2] =
+            std::array::from_fn(|i| rect.at[i] as f32 + rect.size[i] as f32 / 2.);
+        let half = rect.size.map(|n| n as f32 / 2.);
+        let place = self.project(at);
+        let way = match place {
+            Some(place) => [place[0] - center[0], place[1] - center[1]],
+            None => {
+                let [a, b, c, d] = self.feed.view.camera;
+                let row = |i: usize| a[i] * at[0] + b[i] * at[1] + c[i] * at[2] + d[i];
+                // Something exactly behind waits below.
+                [row(0) * half[0], (-row(1) * half[1]).max(0.) + 1e-3]
+            }
+        };
+        let over = (way[0].abs() / half[0]).max(way[1].abs() / half[1]);
+        if place.is_some() && over <= 1. {
+            return [center[0] + way[0], center[1] + way[1]];
+        }
+        [center[0] + way[0] / over, center[1] + way[1] / over]
     }
     /// Pixels that one metre covers one metre ahead.
     pub fn focal(&self) -> f32 {
         let view = &self.feed.view;
         let [a, b, c, _] = view.camera;
         let wide = [a[0], b[0], c[0]].iter().map(|n| n * n).sum::<f32>().sqrt();
-        wide * view.size[0] / 2. / self.scale
+        wide * view.area[2] / 2. / self.scale
     }
     /// The middle of a box, moved to where the object is drawn.
     pub fn shown(&self, vm: &Vm<Sim>, id: u32, low: Vector, high: Vector) -> Vector {
@@ -219,6 +269,47 @@ impl Painter<'_> {
         std::array::from_fn(|i| (low[i] + high[i]) / 2. + place[i] - now[i])
     }
 
+    pub fn scenery(&mut self, scenery: Scenery, rect: Rect) {
+        let pixels = |n: i32| n as f32 * self.scale;
+        let ([x, y], [w, h]) = (rect.at.map(pixels), rect.size.map(pixels));
+        let ([left, top], [right, bottom]) =
+            (self.clip.at.map(pixels), self.clip.end().map(pixels));
+        self.windows.push(Window {
+            scenery,
+            area: [x, y, w, h],
+            clip: [left, top, right, bottom],
+            after: self.feed.draws.len(),
+        });
+    }
+    /// Triangles with their corners in a picture.
+    pub fn mesh(&mut self, image: Option<&Image>, corners: &[([f32; 2], [f32; 2])], color: Color) {
+        let texture = image.map_or(0, |image| self.texture(image));
+        let corners = corners.iter().map(|([x, y], uv)| Vertex {
+            position: [x * self.scale, y * self.scale, 0.],
+            uv: *uv,
+            color,
+            ..Vertex::default()
+        });
+        self.quads(&corners.collect::<Vec<_>>(), texture);
+    }
+    /// Triangles from one place to a row of others.
+    pub fn fan(&mut self, from: [f32; 2], others: &[[f32; 2]], color: Color) {
+        let mut corners = Vec::new();
+        for pair in others.windows(2) {
+            corners.extend([from, pair[0], pair[1]].map(|at| (at, [0.; 2])));
+        }
+        self.mesh(None, &corners, color);
+    }
+    /// A picture that repeats and starts at a part of its size.
+    pub fn noise(&mut self, image: &Image, rect: Rect, [u, v]: [f32; 2]) {
+        let texture = self.texture(image);
+        let part = |i: usize| rect.size[i] as f32 / image.size[i] as f32;
+        let quad = self.quad(rect, [u, v, u + part(0), v + part(1)], WHITE);
+        self.quads(&quad, texture);
+        if let Some(draw) = self.feed.draws.last_mut() {
+            draw.mode &= !mode::CLAMPED;
+        }
+    }
     fn quads(&mut self, quads: &[Vertex], texture: u32) {
         let [left, top] = self.clip.at.map(|n| n as f32 * self.scale);
         let [right, bottom] = self.clip.end().map(|n| n as f32 * self.scale);
@@ -315,13 +406,7 @@ impl Painter<'_> {
     }
     /// Repeat a picture over a box.
     fn tile(&mut self, image: &Image, rect: Rect) {
-        let texture = self.texture(image);
-        let part = |i: usize| rect.size[i] as f32 / image.size[i] as f32;
-        let quad = self.quad(rect, [0., 0., part(0), part(1)], WHITE);
-        self.quads(&quad, texture);
-        if let Some(draw) = self.feed.draws.last_mut() {
-            draw.mode &= !mode::CLAMPED;
-        }
+        self.noise(image, rect, [0.; 2]);
     }
     /// Text from the top left corner. Codes in it choose from `colors`.
     /// Returns where it ends.

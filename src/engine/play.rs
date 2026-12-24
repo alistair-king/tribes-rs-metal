@@ -66,7 +66,21 @@ impl Game for Play {
     fn event(&mut self, event: Event) {
         match event.kind {
             Kind::Key | Kind::Button => {
+                self.vm.hold_shift(event.modifiers & keys::SHIFT != 0);
                 let key = event.kind == Kind::Key;
+                let button = format!("button{}", event.code);
+                let name = if key {
+                    keys::name(event.code)
+                } else {
+                    Some(&*button)
+                };
+                let device = if key { "keyboard" } else { "mouse" };
+                if let Some(name) = name {
+                    let action = keys::with_modifiers(name, event.modifiers);
+                    if self.vm.capture(device, &action, event.down != 0) {
+                        return;
+                    }
+                }
                 if event.down == 0 {
                     if !key && self.vm.press(event.code, false) {
                         return;
@@ -76,12 +90,6 @@ impl Game for Play {
                 if !key && self.vm.press(event.code, true) {
                     return;
                 }
-                let button = format!("button{}", event.code);
-                let name = if key {
-                    keys::name(event.code)
-                } else {
-                    Some(&*button)
-                };
                 if let Some(name) = name {
                     self.press(key, event.code, name, event.modifiers);
                 }

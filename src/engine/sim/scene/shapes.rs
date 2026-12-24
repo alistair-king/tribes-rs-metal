@@ -2,6 +2,7 @@
 //! brings along.
 use super::*;
 use crate::engine::model::{Material, Model, Pose};
+use crate::engine::sim::gui::views;
 use std::cell::RefCell;
 
 /// One material of one frame of an object.
@@ -113,6 +114,39 @@ impl Scene {
             };
             let pose = parts.model.pose(&[]);
             self.model(vm, &parts, &pose, look, sight);
+        }
+    }
+
+    /// A warrior with a weapon, for menus.
+    pub(super) fn menu_model(&mut self, vm: &mut Vm<Sim>, view: &views::Model, sight: &Sight) {
+        let still = Transform {
+            position: [0.; 3],
+            rotation: matrix::IDENTITY,
+        };
+        let look = |place| Look {
+            place,
+            scale: [1.; 3],
+            skin: Some(&view.skin)
+                .map(|skin| &**skin)
+                .filter(|s| !s.is_empty()),
+            opacity: 1.,
+        };
+        let Some(body) = self.parts(vm, &format!("{}.dts", view.shape)) else {
+            return;
+        };
+        let length = body.model.sequences.get(view.sequence).map(|s| s.duration);
+        let passed = vm.host.screen.clock.saturating_sub(view.since) as f32 / 1000.;
+        let running = length.filter(|length| *length > 0.);
+        let running = running.map(|length| (view.sequence, passed / length % 1.));
+        let pose = body.model.pose(running.as_slice());
+        self.model(vm, &body, &pose, look(still), sight);
+        let hand = body.model.find_node("mount0").map(|node| pose.nodes[node]);
+        let weapon = self.parts(vm, view.weapon());
+        if let (Some(hand), Some(weapon)) = (hand, weapon) {
+            let pose = weapon.model.pose(&[]);
+            let grip = weapon.model.find_node("mountPoint");
+            let grip = grip.map_or(still, |node| pose.nodes[node].inverse());
+            self.model(vm, &weapon, &pose, look(hand.then(grip)), sight);
         }
     }
 

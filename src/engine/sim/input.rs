@@ -4,7 +4,7 @@ use super::{
     methods::{add_rows, this, Row},
     Sim,
 };
-use crate::engine::vm::{number::to_float, Objects, Value, Vm};
+use crate::engine::vm::{number::to_float, to_bytes, Level, Objects, Value, Vm};
 use std::{collections::HashMap, f32::consts::TAU, rc::Rc};
 
 /// Its bindings come before those of any other map.
@@ -168,6 +168,62 @@ fn bind(vm: &mut Vm<Sim>, a: &[Rc<str>], command: Command) -> Binding {
         command,
     }
 }
+/// A script that makes the same bindings.
+fn listing(vm: &Vm<Sim>, map: u32) -> String {
+    let name = vm.host.get(map).map(|object| object.name.clone());
+    let name = name.unwrap_or_default();
+    let mut text = format!("{name}.clearMap();\r\n");
+    for b in vm.host.input.maps.get(&map).into_iter().flatten() {
+        let start = format!("({}, \"{}\"", b.device, b.action);
+        let line = match &b.command {
+            Command::Code { press, release } => {
+                let [press, release] = [press, release].map(|code| escape(code));
+                format!("bindCmd{start}, \"{press}\", \"{release}\");")
+            }
+            Command::Function(function) => {
+                let mut flags = String::new();
+                let mut values = String::new();
+                if b.dead_zone != [0.; 2] {
+                    flags.push('D');
+                    values += &format!(", \"{} {}\"", b.dead_zone[0], b.dead_zone[1]);
+                }
+                if b.scale != 1. {
+                    flags.push('S');
+                    values += &format!(", {}", b.scale);
+                }
+                if b.inverted {
+                    flags.push('I');
+                }
+                if !flags.is_empty() {
+                    flags = format!(", \"{flags}\"");
+                }
+                format!("bind{start}{flags}{values}, {function});")
+            }
+        };
+        text += &format!("{name}.{line}\r\n");
+    }
+    text
+}
+fn escape(code: &str) -> String {
+    let mut text = String::new();
+    for c in code.chars() {
+        match c {
+            '"' | '\\' => text.extend(['\\', c]),
+            '\n' => text += "\\n",
+            '\t' => text += "\\t",
+            _ => text.push(c),
+        }
+    }
+    text
+}
+fn save(vm: &mut Vm<Sim>, map: u32, path: &str, more: bool) {
+    let old = more.then(|| vm.files.read(path).ok()).flatten();
+    let mut bytes = old.unwrap_or_else(|| to_bytes("// Tribes 2 Input Map File\r\n"));
+    bytes.extend(to_bytes(&listing(vm, map)));
+    if let Err(e) = vm.files.write(path, &bytes) {
+        vm.print(Level::Error, format!("Unable to write {path}: {e}"));
+    }
+}
 fn add(vm: &mut Vm<Sim>, map: u32, binding: Binding) -> Value {
     vm.host.input.maps.entry(map).or_default().push(binding);
     ().into()
@@ -238,6 +294,19 @@ const CALLS: &[Row] = &[
             None => "".into(),
         }
     }),
+    ("ActionMap", "save", |vm, a| {
+        let more = a.get(2).is_some_and(|more| super::methods::truth(more));
+        match a.get(1).filter(|path| !path.is_empty()) {
+            Some(path) => save(vm, this(a), path, more),
+            None => {
+                let text = listing(vm, this(a));
+                vm.print(Level::Info, text);
+            }
+        }
+        ().into()
+    }),
+    // Only joysticks have those.
+    ("ActionMap", "isRelativeAxis", |_, _| false.into()),
     ("ActionMap", "isInverted", |vm, a| {
         let binding = find(vm, this(a), &a[1], &a[2]);
         binding.is_some_and(|b| b.inverted).into()

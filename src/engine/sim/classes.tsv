@@ -1349,38 +1349,38 @@ GuiCommanderMap	GuiTSCtrl	33554432
 	zoomCursor	text	1	
 	addCursor	text	1	
 	removeCursor	text	1	
-	mouseSelectRectColor	color8	1	0 0 0 0
-	cameraOffset	float	1	0
-	cameraZoomTime	int	1	0
-	cameraMoveTime	int	1	0
-	defaultIconName	text	1	
-	waypointIconName	text	1	
-	assignedTaskIconName	text	1	
-	potentialTaskIconName	text	1	
-	sensorSphereFrameAlpha	int	1	0
-	sensorSphereFillAlpha	int	1	0
-	sensorSphereDetailLevel	int	1	0
-	renderMissionArea	bool	1	0
-	missionAreaFillColor	color8	1	0 0 0 0
-	missionAreaFrameColor	color8	1	0 0 0 0
-	renderText	bool	1	0
-	textOffset	int	1	0
-	hilightedObjectColor	color8	1	0 0 0 0
-	selectedObjectColor	color8	1	0 0 0 0
-	playerMarkerAngle	float	1	0
-	playerMarkerOffset	float	1	0
-	playerMarkerLen	float	1	0
-	playerMarkerColor	color8	1	0 0 0 0
-	enableEdgeMarkers	bool	1	0
-	edgeMarkerSize	int2	1	0 0
-	edgeMarkerTextureName	text	1	
+	mouseSelectRectColor	color8	1	255 255 0 255
+	cameraOffset	float	1	10
+	cameraZoomTime	int	1	300
+	cameraMoveTime	int	1	500
+	defaultIconName	text	1	CMDDefaultIcon
+	waypointIconName	text	1	CMDWaypointIcon
+	assignedTaskIconName	text	1	CMDAssignedTaskIcon
+	potentialTaskIconName	text	1	CMDPotentialTaskIcon
+	sensorSphereFrameAlpha	int	1	75
+	sensorSphereFillAlpha	int	1	30
+	sensorSphereDetailLevel	int	1	64
+	renderMissionArea	bool	1	1
+	missionAreaFillColor	color8	1	60 60 60 80
+	missionAreaFrameColor	color8	1	128 0 0 255
+	renderText	bool	1	1
+	textOffset	int	1	2
+	hilightedObjectColor	color8	1	244 0 0 128
+	selectedObjectColor	color8	1	255 0 255 128
+	playerMarkerAngle	float	1	30
+	playerMarkerOffset	float	1	8
+	playerMarkerLen	float	1	8
+	playerMarkerColor	color8	1	0 255 0 200
+	enableEdgeMarkers	bool	1	1
+	edgeMarkerSize	int	1	32
+	edgeMarkerTextureName	text	1	commander/gui/cmd_offscreen_arrow
 	renderSensors	bool	1	0
-	minIconSize	int	1	0
-	maxIconSize	int	1	0
-	iconProjLen	float	1	0
-	minDistanceScale	float	1	0
-	maxDistanceScale	float	1	0
-	screenFrameSize	float	1	0
+	minIconSize	int	1	8
+	maxIconSize	int	1	40
+	iconProjLen	float	1	20
+	minDistanceScale	float	1	0.02
+	maxDistanceScale	float	1	0.05
+	screenFrameSize	float	1	0.05
 GameTSCtrl	GuiTSCtrl	33554432
 	beaconBaseTextureName	text	1	gui/beacon_base
 	beaconTargetTextureName	text	1	gui/crosshairs
@@ -1400,26 +1400,26 @@ GuiCommanderTV	GameTSCtrl	33554432
 	staticBitmap	text	1	
 	attached	bool	1	0
 GuiCommanderTree	GuiControl	33554432
-	backdropBitmapName	text	1	
-	headerFontType	text	1	
-	entryFontType	text	1	
-	clientNoneFontType	text	1	
-	headerFontSize	int	1	0
-	entryFontSize	int	1	0
-	clientNoneFontSize	int	1	0
-	entryIconOffset	int2	1	0 0
-	entryTextOffset	int2	1	0 0
-	headerBitmapName	text	1	
-	headerTextOffset	int2	1	0 0
-	clientNoneText	text	1	
-	headerHeight	int	1	0
-	entryHeight	int	1	0
-	entryHilightColor	color8	1	0 0 0 0
-	entrySelectColor	color8	1	0 0 0 0
-	categoryOpenTime	int	1	0
-	damageColors	ints	1	
-	objectControlRect	int4	1	0 0 0 0
-	objectControlBitmapName	text	1	
+	backdropBitmapName	text	1	commander/gui/cmd_gradient
+	headerFontType	text	1	Arial Bold
+	entryFontType	text	1	Arial
+	clientNoneFontType	text	1	Arial Bold
+	headerFontSize	int	1	14
+	entryFontSize	int	1	13
+	clientNoneFontSize	int	1	13
+	entryIconOffset	int2	1	2 1
+	entryTextOffset	int2	1	20 3
+	headerBitmapName	text	1	commander/gui/cmd_columnheadbar
+	headerTextOffset	int2	1	10 4
+	clientNoneText	text	1	<None>
+	headerHeight	int	1	20
+	entryHeight	int	1	20
+	entryHilightColor	color8	1	0 0 255 100
+	entrySelectColor	color8	1	255 0 0 100
+	categoryOpenTime	int	1	250
+	damageColors	ints	1	0 255 0 20 255 255 0 70 255 0 0 100
+	objectControlRect	int4	1	128 2 16 16
+	objectControlBitmapName	text	1	commander/gui/cmd_control_checkbox
 GuiCommanderMapButton	GuiButtonCtrl	33554432
 	bitmap	text	1	
 	mouseRegion	int4	1	0 0 0 0

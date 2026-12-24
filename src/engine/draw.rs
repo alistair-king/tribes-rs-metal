@@ -64,7 +64,8 @@ pub struct Draw {
     pub light: u32,
     pub mode: u32,
     pub blend: Blend,
-    pub unused: u32,
+    /// Which of the feed's views it belongs to.
+    pub view: u32,
     pub color: [f32; 4],
     pub place: [[f32; 4]; 3],
     /// Left, top, right and bottom in pixels. All zero for no limit.
@@ -80,7 +81,7 @@ impl Default for Draw {
             light: 0,
             mode: 0,
             blend: Blend::Opaque,
-            unused: 0,
+            view: 0,
             color: [1.; 4],
             place: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
             clip: [0.; 4],
@@ -95,7 +96,7 @@ pub fn place(at: Transform, scale: [f32; 3]) -> [[f32; 4]; 3] {
     })
 }
 
-/// What holds for the whole view. The shader reads it as it is.
+/// A camera, and the part of the window that it fills. The shader reads it as it is.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct View {
@@ -108,7 +109,8 @@ pub struct View {
     pub sun: [f32; 4],
     pub sun_color: [f32; 4],
     pub ambient: [f32; 4],
-    pub size: [f32; 4],
+    /// Left, top, width and height in pixels.
+    pub area: [f32; 4],
 }
 
 pub struct Picture {
@@ -146,7 +148,10 @@ impl Picture {
 /// is replaced each time.
 #[derive(Default)]
 pub struct Feed {
+    /// The view that draws now go to.
     pub view: View,
+    /// Those that are complete. The first one fills the window.
+    views: Vec<View>,
     pub vertices: Vec<Vertex>,
     pub draws: Vec<Draw>,
     pub capture_mouse: bool,
@@ -177,8 +182,17 @@ impl Feed {
         });
         self.vertices.extend_from_slice(vertices);
     }
+    /// The draws from `first` on are all that the view has.
+    pub fn close_view(&mut self, first: usize) {
+        let number = self.views.len() as u32;
+        self.views.push(self.view);
+        for draw in &mut self.draws[first..] {
+            draw.view = number;
+        }
+    }
     /// Forget the last picture's draws.
     pub fn clear(&mut self) {
+        self.views.clear();
         self.vertices.clear();
         self.draws.clear();
     }
@@ -200,7 +214,8 @@ struct NewBuffer {
 }
 #[repr(C)]
 struct Frame {
-    view: View,
+    views: *const View,
+    view_count: usize,
     pictures: *const NewPicture,
     picture_count: usize,
     buffers: *const NewBuffer,
@@ -238,7 +253,8 @@ impl Sent {
         let sent_buffers: Vec<_> = sent.collect();
         Self {
             frame: Frame {
-                view: feed.view,
+                views: feed.views.as_ptr(),
+                view_count: feed.views.len(),
                 pictures: sent_pictures.as_ptr(),
                 picture_count: sent_pictures.len(),
                 buffers: sent_buffers.as_ptr(),

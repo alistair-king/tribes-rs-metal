@@ -33,6 +33,8 @@ impl Vm<Sim> {
             self.fit_messages(id);
         } else if self.is_list(id) {
             self.fit_list(id);
+        } else if is(self, "GuiCommanderMap") {
+            self.wake_map(id);
         } else {
             self.fit(id);
         }

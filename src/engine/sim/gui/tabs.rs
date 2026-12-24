@@ -30,6 +30,8 @@ pub(super) struct Tabs {
     tabs: Vec<Tab>,
     sets: Vec<Set>,
     selected: Option<usize>,
+    /// For a frame: which of its two colours it has.
+    pub other: bool,
 }
 
 impl Vm<Sim> {
@@ -154,8 +156,10 @@ pub(super) fn paint(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
 pub(super) fn paint_frame(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
     let upright = &*vm.host.text(area.id, "isVertical") == "1";
     let base = area.look.base.clone();
-    let grad = vm.image(&format!("{base}grad"));
-    let edge = vm.image(&format!("{base}gradedge"));
+    // The colour of the selected tab, which may be of the other kind.
+    let other = if vm.tab_row(area.id).other { "a" } else { "" };
+    let grad = vm.image(&format!("{base}grad{other}"));
+    let edge = vm.image(&format!("{base}gradedge{other}"));
     let (Some(grad), Some(edge)) = (grad, edge) else {
         return;
     };
@@ -190,6 +194,12 @@ fn index(text: &str) -> Option<usize> {
 }
 
 pub(super) const CALLS: &[Row] = &[
+    // Panes keep the sizes from their file.
+    ("GuiFrameSetCtrl", "frameMinExtent", |_, _| ().into()),
+    ("ShellTabFrame", "setAltColor", |vm, a| {
+        vm.tab_row(this(a)).other = super::truth(&a[1]);
+        ().into()
+    }),
     ("ShellTabGroupCtrl", "clear", |vm, a| {
         let row = vm.tab_row(this(a));
         row.tabs.clear();

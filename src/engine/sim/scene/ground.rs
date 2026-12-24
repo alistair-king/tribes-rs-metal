@@ -1,5 +1,6 @@
 //! Sky, terrain, buildings and water.
 use super::*;
+use crate::engine::vm::number::to_float;
 use crate::{engine::draw::Picture, interior, Materials};
 
 /// Squares along one side of the terrain, which repeats without end.
@@ -428,8 +429,8 @@ impl Scene {
     pub(super) fn tint(&mut self, vm: &mut Vm<Sim>, sight: &Sight) {
         let liquid = vm.host.liquid(sight.eye.position, 0.01);
         if liquid.is_some_and(|liquid| liquid.medium.coverage > 0.5) {
-            let size = self.feed.view.size;
-            self.fill([0., 0., size[0], size[1]], [0.05, 0.2, 0.3, 0.5]);
+            let [_, _, width, height] = self.feed.view.area;
+            self.fill([0., 0., width, height], [0.05, 0.2, 0.3, 0.5]);
         }
     }
 }

@@ -208,9 +208,11 @@ Move one group at a time, deleting its old hosts in the same change:
 Build the GUI control tree, profiles, `Canvas`, `ActionMap` and message callbacks. Start with the controls used by the play HUD, then inventory, scores and menus.
 
 1. Play HUD, chat, inventory, scores and menus (done)
-2. Command map, 3D views in menus, client targets, tree and frame controls, key settings
+2. Command map, 3D views in menus, client targets, the command tree and key settings (done)
 
 → Check: the stock HUD and inventory screen come from `.gui` files, and the HUD test mod appears. (Both met by step 1.)
+
+**Done.** Movable frames and the general tree view are left out: only the editors, the debugger and the screens of closed online services use them.
 
 ### Phase 7: Cleanup and mod support (medium)
 
@@ -219,8 +221,6 @@ Remove the old `Simulation` path, make the new engine the default, and write the
 → Check: all test mods pass, and a real community mod loads with its missing calls listed.
 
 **Before the old path goes:** the new engine still has no sound, particles, explosions or precipitation. The old one has them, so they must be carried over first, or phase 7 would lose features.
-
-Small fix still open from phase 6, step 1: `setSelected` on a menu should always change its text. Ours leaves it alone after `replaceText(false)`, but the original does not check that there (`0x4c9650`).
 
 ### Later: Multiplayer
 
