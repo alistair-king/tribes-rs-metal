@@ -218,6 +218,10 @@ Remove the old `Simulation` path, make the new engine the default, and write the
 
 → Check: all test mods pass, and a real community mod loads with its missing calls listed.
 
+**Before the old path goes:** the new engine still has no sound, particles, explosions or precipitation. The old one has them, so they must be carried over first, or phase 7 would lose features.
+
+Small fix still open from phase 6, step 1: `setSelected` on a menu should always change its text. Ours leaves it alone after `replaceText(false)`, but the original does not check that there (`0x4c9650`).
+
 ### Later: Multiplayer
 
 Ghosting, datablock transfer and prediction get their own plan. Phase 3 keeps server and client roles apart and sends commands through `connection`, so this can follow without another rewrite.
