@@ -475,6 +475,10 @@ impl Vm<Sim> {
     fn lead(&mut self, id: u32, way: Vector, velocity: Vector) -> Option<Vector> {
         let barrel = self.host.mounted(id, 0)?;
         let shot = self.host.find(&self.host.text(barrel, "projectile"))?;
+        self.lead_shot(shot, way, velocity)
+    }
+    /// The same for a shot of a known kind.
+    pub(super) fn lead_shot(&self, shot: u32, way: Vector, velocity: Vector) -> Option<Vector> {
         let n = |name| self.host.number(shot, name);
         let is = |class| self.host.is_a(shot, class);
         let life = n("lifetimeMS") * 0.001;

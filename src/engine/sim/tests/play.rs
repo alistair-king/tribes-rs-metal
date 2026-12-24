@@ -881,12 +881,20 @@ fn zones_slow_players_down() {
             velocityMod = 0.5; appliedForce = \"0 0 0\"; position = \"-5 0 -5\";
             polyhedron = \"0 0 0 10 0 0 0 10 0 0 0 10\";
          };
-         $p = body(1, \"0 5 0\"); $p.setVelocity(\"0 8 0\");",
+         $p = body(1, \"0 -0.7 0\"); $p.setVelocity(\"0 8 0\");",
     );
+    // Its box is that of its block, not of the point where it is placed.
+    assert_eq!(ask(&mut vm, "Z.getWorldBox()"), [-5., 0., -5., 5., 10., 5.]);
     ticks(&mut vm, 1);
     let [speed] = ask(&mut vm, "vectorLen($p.getVelocity())");
     assert!((speed - 4.).abs() < 0.01, "{speed}");
-    vm.eval_text("Z.deactivate(); $p.setVelocity(\"0 8 0\");");
+    // Inside there is nothing more to it.
+    vm.eval_text("$p.setVelocity(\"0 8 0\");");
+    ticks(&mut vm, 1);
+    let [speed] = ask(&mut vm, "vectorLen($p.getVelocity())");
+    assert!((speed - 8.).abs() < 0.01, "{speed}");
+    let again = "$p.setTransform(\"0 -0.7 0\"); $p.setVelocity(\"0 8 0\");";
+    vm.eval_text(&format!("Z.deactivate(); {again}"));
     ticks(&mut vm, 1);
     let [speed] = ask(&mut vm, "vectorLen($p.getVelocity())");
     assert!((speed - 8.).abs() < 0.01, "{speed}");

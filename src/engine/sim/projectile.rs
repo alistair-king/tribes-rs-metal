@@ -134,6 +134,18 @@ impl Sim {
         }
         sent(kept, DRIFT_BITS).map(|n| n * speed)
     }
+    /// Where a shot is and how it moves, if it can still hit something.
+    pub(super) fn shot_motion(&self, id: u32) -> Option<(V, V)> {
+        let shot = self.shots.get(&id).filter(|shot| !shot.exploded)?;
+        let velocity = match &shot.flight {
+            Flight::Straight(legs) => legs.first()?.velocity,
+            Flight::Falling { velocity, .. } => *velocity,
+            Flight::Seeking(seeker) => seeker.velocity,
+            Flight::Beam(_) => return None,
+        };
+        let [x, y, z] = velocity;
+        Some((super::space::v(self.position(id)), V(x, y, z)))
+    }
 }
 
 impl Vm<Sim> {

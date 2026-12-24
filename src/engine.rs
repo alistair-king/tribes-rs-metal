@@ -6,6 +6,7 @@ pub mod install;
 pub mod keys;
 pub mod matrix;
 pub mod model;
+mod nav;
 pub mod play;
 pub mod sim;
 pub mod vfs;

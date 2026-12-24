@@ -5,6 +5,7 @@
 //! Classes carry data here. What a player or a projectile does in the world
 //! is added on top of this in later phases.
 mod animation;
+mod bot;
 mod calls;
 mod camera;
 mod canvas;
@@ -139,6 +140,10 @@ pub struct Sim {
     idle_zones: BTreeSet<u32>,
     turrets: HashMap<u32, turret::Turret>,
     vehicles: HashMap<u32, vehicle::Vehicle>,
+    bots: HashMap<u32, bot::Bot>,
+    /// What bots choose between.
+    tasks: HashMap<u32, bot::Task>,
+    minds: bot::Minds,
     /// State of the dice for turrets that miss.
     dice: u32,
     shots: HashMap<u32, projectile::Shot>,
@@ -174,6 +179,9 @@ impl Default for Sim {
             idle_zones: BTreeSet::new(),
             turrets: HashMap::new(),
             vehicles: HashMap::new(),
+            bots: HashMap::new(),
+            tasks: HashMap::new(),
+            minds: Default::default(),
             dice: 1,
             shots: HashMap::new(),
             launched: Vec::new(),
@@ -538,6 +546,7 @@ impl Vm<Sim> {
         turret::register(self);
         deploy::register(self);
         vehicle::register(self);
+        bot::register(self);
         self.host.next = ROOT;
         self.add_built_in("SimGroup", "RootGroup");
         self.host.next = FIRST_ID;
@@ -689,6 +698,8 @@ impl Vm<Sim> {
         self.host.fields.remove(&id);
         self.host.turrets.remove(&id);
         self.host.vehicles.remove(&id);
+        self.host.bots.remove(&id);
+        self.host.tasks.remove(&id);
         self.host.idle_zones.remove(&id);
         self.host.input.forget(id);
         self.host.forget_events(id);
@@ -710,6 +721,7 @@ impl Vm<Sim> {
             moves.insert(id, input);
             self.pass_on(id, &mut moves);
         }
+        self.tick_bots(&mut moves);
         self.host.launched.clear();
         for id in self.host.active() {
             self.tick_object(id, moves.remove(&id));

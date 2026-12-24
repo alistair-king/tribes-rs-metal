@@ -139,6 +139,11 @@ impl Sim {
         }
         self.crew(id)
     }
+    /// How far a pilot has moved the controls: turn, then tilt.
+    pub(super) fn steering(&self, id: u32) -> [f32; 2] {
+        let vehicle = self.vehicles.get(&id);
+        vehicle.map_or([0.; 2], |vehicle| vehicle.steering)
+    }
     /// Sequences that show the wheels, and how far each one is.
     pub(super) fn wheel_pose(&self, id: u32) -> Vec<(String, f32)> {
         let Some(vehicle) = self.vehicles.get(&id) else {

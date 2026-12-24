@@ -478,6 +478,12 @@ const STATE: &[Row] = &[
     ("ShapeBase", "getSlotTransform", |vm, a| {
         vm.slot(this(a), to_int(&a[1])).to_string().into()
     }),
+    // Where bots aim to repair something, if its model says so.
+    ("ShapeBase", "getAIRepairPoint", |vm, a| {
+        let node = vm.node(this(a), "AIRepairNode");
+        let place = node.map(|node| vm.host.transform(this(a)).then(node).position);
+        matrix::print(&place.unwrap_or_default()).into()
+    }),
     // Everything local is always up to date.
     ("NetObject", "scopeToClient", |_, _| ().into()),
     ("NetObject", "clearScopeToClient", |_, _| ().into()),

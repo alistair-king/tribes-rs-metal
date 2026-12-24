@@ -28,6 +28,9 @@ const WET_COVERAGE: f32 = 0.4;
 const AIM: f32 = 500.;
 const AIM_NEAR: f32 = 6.;
 
+/// Changes of state between a ready weapon and its shot.
+const READY_DEPTH: u32 = 5;
+
 /// Conditions that move an image to another state, in the order they are
 /// looked at, with the names for "no" and "yes".
 const LOADED: usize = 0;
@@ -53,6 +56,8 @@ struct State {
     /// Stay for the whole time.
     waits: bool,
     fires: bool,
+    /// Counts as loaded when someone asks whether the image is ready.
+    ready_unloaded: bool,
     can_change: bool,
     /// Energy a second.
     drain: f32,
@@ -114,6 +119,26 @@ impl Sim {
         let image = self.images(id).find(|(i, _)| *i == slot)?.1;
         Some(image.model.data).filter(|data| self.get(*data).is_some())
     }
+    /// Whether pulling the trigger would lead to a shot before long.
+    pub(super) fn is_image_ready(&self, id: u32, slot: usize) -> bool {
+        fn fires(image: &Image, state: usize, depth: u32) -> bool {
+            let state = &image.model.states[state];
+            if state.fires || depth == 0 {
+                return state.fires;
+            }
+            let mut flags = image.flags;
+            flags[TRIGGER] = true;
+            flags[LOADED] |= state.ready_unloaded;
+            let ways = state.next.iter().zip(flags);
+            let mut ways = ways.map(|(next, flag)| next[usize::from(flag)]);
+            // Conditions come before the time running out.
+            ways.find_map(|way| way)
+                .or(state.after)
+                .is_some_and(|next| fires(image, next, depth - 1))
+        }
+        let mut images = self.images(id);
+        images.any(|(i, image)| i == slot && fires(image, image.state, READY_DEPTH))
+    }
     /// The weight of a shape and all it carries.
     pub(super) fn mass(&self, id: u32) -> f32 {
         let own = self.reference(id, "dataBlock").map(|d| (0, d));
@@ -152,6 +177,7 @@ impl Vm<Sim> {
                 time: number("statetimeoutvalue"),
                 waits: is_on("statewaitfortimeout"),
                 fires: is_on("statefire"),
+                ready_unloaded: is_on("stateignoreloadedforready"),
                 can_change: is_on("stateallowimagechange"),
                 drain: number("stateenergydrain"),
                 loads: match &*text(self, "stateloadedflag", i) {

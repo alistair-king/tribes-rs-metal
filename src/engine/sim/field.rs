@@ -89,7 +89,7 @@ impl Vm<Sim> {
             field.shut = shut;
         }
     }
-    /// The zones that reach into a box, and those it passes on its way.
+    /// The zones that reach into a box, and those it enters on its way.
     pub(super) fn zones(&self, [low, high]: Bounds, way: Vector) -> Zones {
         let mut found = Zones {
             gravity: 1.,
@@ -105,10 +105,12 @@ impl Vm<Sim> {
                 continue;
             }
             let block = self.host.block(id);
-            if block_meets(block, passed) {
+            let inside = block_meets(block, [low, high]);
+            // Going in slows down, being inside does not.
+            if !inside && block_meets(block, passed) {
                 found.speed *= self.host.number(id, "velocityMod");
             }
-            if block_meets(block, [low, high]) {
+            if inside {
                 found.gravity *= self.host.number(id, "gravityMod");
                 let force: Vector = self.host.floats(id, "appliedForce");
                 found.force = std::array::from_fn(|i| found.force[i] + force[i]);

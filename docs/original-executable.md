@@ -90,7 +90,7 @@ These come from reading the code of each function. The tests in `src/engine/sim/
 
 **Force fields.** A field starts open. `close` and `open` take `fadeMS`, and it only stops anything once it is fully closed. It then stops every shot. Players pass if the datablock allows it for their team (`teamPermiable`) or for the others (`otherPermiable`). `isInForceField` ignores closed fields. A field is drawn as one sheet through its middle.
 
-**Physical zones.** In an active zone, each tick multiplies the velocity by `velocityMod` after the player's own forces, along the whole way of that tick. `gravityMod` and `appliedForce` count for as long as the box reaches into the zone.
+**Physical zones.** Entering an active zone multiplies the velocity by `velocityMod` once, after the movement of that tick. The code at `0x5d8200` finds zones with a second extruded polygon list, which only reports surfaces that the player's box moves against, so being inside changes nothing. `gravityMod` and `appliedForce` count for as long as the box reaches into the zone.
 
 **Sensors.** Each target gets a new look about once a second. A sensor works while its shape is `Enabled`. It checks `detectRadius`, `detectMinVelocity`, the field of view and, with `detectsUsingLOS`, whether a shape, a building or the ground is in the way. A sensor that detects active jamming sees everything. Otherwise a jammer of the target's own team hides it, unless a sensor of the first kind looks. Cloaked and passively jammed targets need `detectsCloaked` and `detectsPassiveJammed`. An enemy jammer calls `onForceUncloak` with "jammed", and `canCloak` then returns "jammed". It hides the target too, unless it has `jamsOnlyGroup`, which even cancels the own team's jammer if that came earlier in the list. The always and never masks of the target have the last word.
 
@@ -106,7 +106,27 @@ Every `thinkTimeMS` a turret checks its target and calls `selectTarget` if it ha
 - *Hovering.* Two legs, in front and at the back, grow from `stabLenMin` to `stabLenMax` with speed. The brake at rest overshoots, so a parked one trembles by about 1 cm.
 - *On wheels.* The nodes `ground0` to `ground7` are the wheels, and the sequences `spring0` and so on say how far they move. A wheel steers if it has a `turn` sequence. `tireFriction` has no effect. More than half under water it is destroyed.
 
+**Boxes.** `getWorldBox` of a trigger or a zone is the box around its `polyhedron`.
+
 **Riding.** A mounted player has the velocity of the vehicle and passes the pilot's or gunner's input on to the object from `setControlObject`. Holding jump calls `doDismount` in every tick. Free look turns only the head. With `inheritEnergyFromMount`, a turret reads, uses and sets the energy of its vehicle. `isVehicleTeleportEnabled` starts out true, which puts buyers into their vehicle after a few seconds.
+
+**Navigation files.** A `.nav` file belongs to a mission and is named by `GraphFile` of its `NavGraph` object. Numbers are little-endian. Version 8 holds, in this order:
+
+| Part | Content |
+|---|---|
+| Header | Version, three zeros, area as four integers |
+| Links | 60 bytes each: a room at byte 8 and one at 20, the ends of the door between them at 24 and 36 |
+| Rooms | 20 bytes each. The last 12 are the middle of the floor |
+| Volumes and planes | Planes of each room, with normals that point out of it. The ceiling is one too |
+| Grid | Origin and size of the terrain grid, then one byte of attributes and one byte of open neighbours for each point |
+| Regions | Squares of terrain with a side of 2 to the power of their level |
+| Bridges | Two indices, a height to clear in eighths of a metre, and flags. Regions come first in the numbering, then rooms |
+
+The first end of a bridge is never the lower one. Flag 1 means jets, 4 corrects a link that exists already and 8 closes the way up. The rest are tables of what can be seen from where, which we do not read. 21 stock missions and the five training missions have such a file.
+
+**Bots.** Tasks weigh themselves about once a second, and the heaviest one runs. Its script gives orders: a place to go to, a step such as `stepEngage`, and a target. The engine carries them out. Looking around, a bot checks one other player at a time, up to 300 m away and roughly in front of it. A shot goes through six stages: choose a weapon, wait for range, wait until it is loaded, find a point, aim, fire. How long each takes and how far it misses depends on the skill. A bot that has not moved for two seconds tries to get loose. It walks slowly near corners and jets when it has more energy than the way ahead needs.
+
+A bot asks its weapon whether it is ready, which means that pulling the trigger leads to a state with `stateFire`. `stateIgnoreLoadedForReady` marks states that count as loaded for this, as in the repair gun. `getAIRepairPoint` returns the node `AIRepairNode` of a shape, or `0 0 0`.
 
 **Finding objects.** Any text that starts with a digit is an ID, whatever follows. Scripts use the result of `containerRayCast` as an object this way.
 

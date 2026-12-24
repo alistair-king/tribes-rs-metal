@@ -186,6 +186,7 @@ impl Sim {
     pub(super) fn place(&mut self, id: u32) {
         if self.is_a(id, "TerrainBlock") {
             self.space.forget_terrain();
+            self.minds.forget_map();
         }
         self.space.placed.insert(id);
         self.moved(id);
@@ -194,6 +195,7 @@ impl Sim {
         if self.space.placed.remove(&id) {
             if self.is_a(id, "TerrainBlock") {
                 self.space.forget_terrain();
+                self.minds.forget_map();
             }
             self.moved(id);
         }
@@ -321,6 +323,16 @@ impl Vm<Sim> {
     }
     /// The upright box around an object.
     pub(super) fn world_box(&mut self, id: u32) -> Bounds {
+        if ["Trigger", "PhysicalZone"]
+            .iter()
+            .any(|kind| self.host.is_a(id, kind))
+        {
+            let [corner, edges @ ..] = self.host.block(id);
+            let ends = |pick: fn(f32, f32) -> f32| {
+                std::array::from_fn(|i| edges.iter().fold(corner[i], |sum, e| sum + pick(e[i], 0.)))
+            };
+            return [ends(f32::min), ends(f32::max)];
+        }
         let local = self.object_box(id);
         let place = self.host.transform(id);
         // Players keep an upright box that does not turn.
@@ -385,19 +397,7 @@ impl Vm<Sim> {
             world.pad = world.pad.max(pad);
             return world;
         };
-        let path = format!("terrains/{}", self.host.text(terrain, "terrainFile"));
-        let bytes = self.files.read(&path).unwrap_or_else(|e| {
-            self.unusable(&path, e);
-            Vec::new()
-        });
-        // A version byte, then 256 rows of heights in 1/32 m.
-        let raw = bytes.get(1..131_073).unwrap_or(&[0; 131_072]);
-        let heights: Vec<_> = raw
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| f32::from(u16::from_le_bytes(*b)) / 32.)
-            .collect();
+        let heights = self.terrain_heights(terrain);
         let holes = crate::empty_squares(&self.host.text(terrain, "emptySquares"));
         World::with_terrain(
             self.host.position(terrain),
@@ -407,6 +407,21 @@ impl Vm<Sim> {
             self.host.type_mask(terrain),
             pad,
         )
+    }
+    /// Heights of all 256 rows of a terrain, in metres.
+    pub(super) fn terrain_heights(&mut self, terrain: u32) -> Vec<f32> {
+        let path = format!("terrains/{}", self.host.text(terrain, "terrainFile"));
+        let bytes = self.files.read(&path).unwrap_or_else(|e| {
+            self.unusable(&path, e);
+            Vec::new()
+        });
+        // A version byte, then 256 rows of heights in 1/32 m.
+        let raw = bytes.get(1..131_073).unwrap_or(&[0; 131_072]);
+        raw.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| f32::from(u16::from_le_bytes(*b)) / 32.)
+            .collect()
     }
     pub(super) fn spawn_nodes(&mut self) -> Rc<Nodes> {
         if let Some(nodes) = &self.host.space.nodes {

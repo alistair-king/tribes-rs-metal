@@ -164,8 +164,6 @@ impl Vm<Sim> {
         let zones = self.zones(around, [x, y, z]);
         let [x, y, z] = zones.force;
         let carried = V(x, y, z) * (TICK as f32 * 0.001 / STEPS as f32 / armour.mass);
-        // The velocity before zones slow it down.
-        let mut free = body.velocity;
         let passable = self.host.permeable(id);
         let (mut touched, mut impacts) = (Vec::new(), Vec::new());
         self.with_world(|vm, world| {
@@ -176,10 +174,9 @@ impl Vm<Sim> {
                 let liquid = vm.host.liquid([x, y, z], height);
                 let medium = liquid.map(|l| l.medium).unwrap_or_default();
                 // The shape's own tick recharges, even during jetting.
-                body.velocity = free;
                 let gravity = gravity * zones.gravity;
                 body.accelerate(armour, gravity, medium, push, 0., &mut energy);
-                body.velocity = (body.velocity + carried) * zones.speed;
+                body.velocity = body.velocity + carried;
                 body.travel(&armour, world, |now, _, before| {
                     let near = world.touched(now.pos, TOUCH);
                     let stopped = now.velocity - before;
@@ -198,18 +195,14 @@ impl Vm<Sim> {
                         touched.push(*other);
                     }
                 }
-                free = if zones.speed > 0. {
-                    body.velocity * (1. / zones.speed)
-                } else {
-                    V::default()
-                };
             }
             world.passable.clear();
         });
+        body.velocity = body.velocity * zones.speed;
         let V(x, y, z) = body.pos;
         let shape = self.host.shape(id);
         let jumped = jumps && !body.pending_jump && body.velocity.2 > shape.body.velocity.2;
-        shape.animation.airborne = if touched.is_empty() {
+        shape.animation.airborne = if touched.is_empty() && body.support.is_none() {
             shape.animation.airborne + 1
         } else {
             0

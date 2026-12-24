@@ -6,6 +6,7 @@ use std::{
 };
 
 mod bases;
+mod bots;
 mod mods;
 mod play;
 mod scene;

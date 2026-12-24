@@ -3538,3 +3538,21 @@ Three mistakes outside the vehicles came to light:
 Known gaps: a shape's `scale` does not change its hull. Sounds, exhaust, shield flashes and explosions are missing. Liquids slow a vehicle down, but no test covers that or the wreck of a wheeled one in water.
 
 Formatting, strict Clippy and all 602 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 5
+
+Computer players now run on the stock scripts. `sim/bot.rs` and the files in `sim/bot/` carry out what the scripts order: tasks, senses, steps, shooting and walking. `nav.rs` reads the original navigation files and finds paths in them. The rules are in [original-executable.md](original-executable.md).
+
+`tests/bots.rs` plays Katabatic and Sanctuary. Bots find their way between flag and station in both directions, two of them fight until one dies, six play until a team scores, and one fetches a repair pack and repairs a generator. All stock navigation files can be read. In a longer match with eight bots, both teams grabbed, returned and captured flags. Eight bots take about 5 ms of each 32 ms tick.
+
+As a measure for walking, bots went between the flag, stations and generators of five maps. They arrived within 80 seconds on 65 of 76 routes: 20 of 20 on Katabatic, 19 of 19 on Sanctuary, 4 of 6 on Minotaur, 9 of 12 on Beggars Run and 13 of 19 on Riverdance. Each route was walked once by a bot in light armour, and there is no figure for the original. This was measured before the last changes to the energy estimate.
+
+Mistakes outside the bots that came to light:
+
+- A physical zone slowed a player down in every tick inside it, so one could get stuck in a slow force field. It should happen once, on entering.
+- `getWorldBox` of a trigger gave a point. Heavy bots waited at stations forever.
+- Someone standing still on a slope counted as falling.
+
+Known gaps: the walking itself is our own, only its rules of thumb come from the original. Bots do not avoid enemy turrets, because `installThreat` is missing, and `setPath` does nothing. No test covers bots that fly or drive. In Riverdance the navigation file leads up a shaft where our collision has a floor. Places for hiding are picked roughly.
+
+Formatting, strict Clippy and all 610 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
