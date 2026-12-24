@@ -817,3 +817,120 @@ fn blasts_kill_and_a_click_respawns() {
     boot::run(&mut vm, 23_000);
     check(&mut vm, &[("return isObject($me);", "0")]);
 }
+
+/// Fields, zones and sensors on a map of their own.
+fn site(name: &str) -> (Vm<Sim>, Folder) {
+    let (mut vm, dir) = machine(name);
+    vm.eval_text(
+        "datablock PlayerData(Body) {
+            boundingBox = \"1 1 2\"; maxDamage = 1; cameraDefaultFov = 90;
+         };
+         datablock ForceFieldBareData(Door) { fadeMS = 100; teamPermiable = true; };
+         datablock SensorData(Eye) { detectRadius = 50; };
+         function body(%team, %at) {
+            %p = new Player() { dataBlock = Body; };
+            %p.setTarget(allocTarget(\"\", \"\", \"\", \"\", %team, 0, 1));
+            %p.setTransform(%at); return %p;
+         }
+         setGravity(0);",
+    );
+    (vm, dir)
+}
+
+#[test]
+fn closed_fields_stop_the_other_team() {
+    let (mut vm, _dir) = site("field");
+    vm.eval_text(
+        "new ForceFieldBare(F) { dataBlock = Door; position = \"-5 0 -5\"; scale = \"10 0.5 10\"; };
+         F.setTarget(allocTarget(\"\", \"\", \"\", \"\", 1, 0, 1));
+         function ray() {
+            return containerRayCast(\"0 -3 0\", \"0 3 0\", $TypeMasks::ForceFieldObjectType) != 0;
+         }
+         function run(%team) {
+            $p = body(%team, \"0 -2 0\"); $p.setVelocity(\"0 10 0\");
+         }",
+    );
+    check(&mut vm, &[("return ray();", "0")]);
+    vm.eval_text("F.close();");
+    ticks(&mut vm, 2);
+    check(&mut vm, &[("return ray();", "0")]);
+    ticks(&mut vm, 3);
+    check(&mut vm, &[("return ray();", "1")]);
+    for (team, passes) in [(1, true), (2, false)] {
+        vm.eval_text(&format!("run({team});"));
+        ticks(&mut vm, 20);
+        let [y] = ask(&mut vm, "getWord($p.getPosition(), 1)");
+        assert_eq!(y > 1., passes, "team {team} at {y}");
+        vm.eval_text("$p.delete();");
+    }
+    // Whoever is inside while it closes can be found.
+    vm.eval_text("F.open(); $p = body(2, \"0 0.2 0\");");
+    ticks(&mut vm, 5);
+    vm.eval_text("F.close();");
+    check(
+        &mut vm,
+        &[("return $p.isInForceField() == nameToID(F);", "1")],
+    );
+}
+
+#[test]
+fn zones_slow_players_down() {
+    let (mut vm, _dir) = site("zone");
+    vm.eval_text(
+        "new PhysicalZone(Z) {
+            velocityMod = 0.5; appliedForce = \"0 0 0\"; position = \"-5 0 -5\";
+            polyhedron = \"0 0 0 10 0 0 0 10 0 0 0 10\";
+         };
+         $p = body(1, \"0 5 0\"); $p.setVelocity(\"0 8 0\");",
+    );
+    ticks(&mut vm, 1);
+    let [speed] = ask(&mut vm, "vectorLen($p.getVelocity())");
+    assert!((speed - 4.).abs() < 0.01, "{speed}");
+    vm.eval_text("Z.deactivate(); $p.setVelocity(\"0 8 0\");");
+    ticks(&mut vm, 1);
+    let [speed] = ask(&mut vm, "vectorLen($p.getVelocity())");
+    assert!((speed - 8.).abs() < 0.01, "{speed}");
+}
+
+#[test]
+fn sensors_see_unless_something_jams_them() {
+    let (mut vm, _dir) = site("sensor");
+    vm.eval_text(
+        "datablock SensorData(Jammer) { detects = false; jams = true; jamRadius = 10; };
+         $eye = body(1, \"0 0 0\"); setTargetSensorData($eye.getTarget(), Eye);
+         $foe = body(2, \"0 30 0\"); $friend = body(2, \"0 34 0\");
+         function Body::onForceUncloak(%d, %o, %why) { $why = %why; }
+         function seen() { return isTargetVisible($foe.getTarget(), 1); }",
+    );
+    let mut then = |code: &str, expected| {
+        vm.eval_text(code);
+        ticks(&mut vm, 64);
+        check(&mut vm, &[("return seen();", expected)]);
+    };
+    then("", "1");
+    then("$foe.setTransform(\"0 60 0\");", "0");
+    then("$foe.setTransform(\"0 30 0\");", "1");
+    then("$foe.setPassiveJammed(true);", "0");
+    then("Eye.detectsPassiveJammed = true;", "1");
+    then("$foe.setCloaked(true);", "0");
+    then("$foe.setCloaked(false);", "1");
+    then("setTargetSensorData($friend.getTarget(), Jammer);", "0");
+    then("$friend.setTransform(\"0 60 0\");", "1");
+    // A body in between, and what scripts decide themselves.
+    then("$wall = body(1, \"0 15 0\");", "0");
+    then("setTargetAlwaysVisMask($foe.getTarget(), 2);", "1");
+    // An enemy jammer uncovers cloaked players.
+    vm.eval_text(
+        "$foe.setCloaked(true); $wall.setTransform(\"0 32 0\");
+         setTargetSensorData($wall.getTarget(), Jammer);",
+    );
+    ticks(&mut vm, 64);
+    check(
+        &mut vm,
+        &[
+            ("return $why;", "jammed"),
+            ("return $foe.canCloak();", "jammed"),
+            ("return $eye.canCloak();", "true"),
+        ],
+    );
+}

@@ -64,9 +64,9 @@ pub(super) struct Shape {
     pub heat: f32,
     pub lock: Lock,
     hidden: bool,
-    cloaked: bool,
+    pub cloaked: bool,
     /// Hidden from ordinary sensors.
-    passive_jammed: bool,
+    pub passive_jammed: bool,
     powered: bool,
     triggers: [bool; TRIGGERS],
     pub body: Body,
@@ -404,8 +404,11 @@ const STATE: &[Row] = &[
     ("ShapeBase", "isPassiveJammed", |vm, a| {
         vm.host.shape(this(a)).passive_jammed.into()
     }),
-    // Scripts compare the answer with this word. Nothing jams it yet.
-    ("ShapeBase", "canCloak", |_, _| "true".into()),
+    ("ShapeBase", "canCloak", |vm, a| {
+        // Scripts expect a word.
+        let jammed = vm.host.targets.is_jammed(this(a));
+        if jammed { "jammed" } else { "true" }.into()
+    }),
     // These only change how it looks, which is not drawn yet.
     ("ShapeBase", "blowup", |_, _| ().into()),
     ("Item", "blowup", |_, _| ().into()),

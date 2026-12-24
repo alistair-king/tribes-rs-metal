@@ -54,6 +54,33 @@ fn a_match_is_visible() {
     ticks(&mut vm, 1);
     picture(&mut vm, "outside");
 }
+/// The field at the bottom of a shaft in the second base.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_field_is_visible_while_it_is_closed() {
+    let (mut vm, _user) = join("field-visible");
+    vm.eval_text(
+        "function look(%group) {
+            for (%i = 0; %i < %group.getCount(); %i++) {
+               %o = %group.getObject(%i);
+               if (%o.getClassName() $= SimGroup) look(%o);
+               else if (%o.getClassName() $= ForceFieldBare) $field = %o;
+            }
+         }
+         look(MissionGroup); $c = LocalClientConnection.camera; $c.setFlyMode();
+         $c.setTransform(vectorAdd(getBoxCenter($field.getWorldBox()), \"0 -3 3\")
+                         SPC \"1 0 0 0.8\");
+         LocalClientConnection.setControlObject($c);",
+    );
+    ticks(&mut vm, 1);
+    let closed = picture(&mut vm, "field-closed");
+    vm.eval_text("$field.open();");
+    ticks(&mut vm, 40);
+    let open = picture(&mut vm, "field-open");
+    let pairs = closed.pixels.iter().zip(&open.pixels);
+    let changed = pairs.filter(|(a, b)| a.abs_diff(**b) > 8).count();
+    assert!(changed > closed.pixels.len() / 50, "{changed}");
+}
 #[test]
 #[ignore = "requires the local installer"]
 fn water_and_plants_are_visible() {

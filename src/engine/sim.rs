@@ -12,6 +12,7 @@ mod classes;
 mod connection;
 mod contact;
 mod data;
+mod field;
 mod image;
 mod input;
 mod item;
@@ -23,6 +24,7 @@ mod player;
 mod projectile;
 pub mod scene;
 mod search;
+mod sensor;
 mod shape;
 mod space;
 mod targets;
@@ -33,7 +35,7 @@ use calls::Calls;
 use classes::{Class, Classes, Field};
 use data::{Data, Kind};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
     time::Instant,
 };
@@ -129,6 +131,9 @@ pub struct Sim {
     screen: canvas::Screen,
     shapes: HashMap<u32, shape::Shape>,
     triggers: HashMap<u32, contact::Trigger>,
+    fields: HashMap<u32, field::Field>,
+    /// Physical zones that are switched off.
+    idle_zones: BTreeSet<u32>,
     shots: HashMap<u32, projectile::Shot>,
     /// Fired in this tick and not moved yet.
     launched: Vec<u32>,
@@ -158,6 +163,8 @@ impl Default for Sim {
             screen: Default::default(),
             shapes: HashMap::new(),
             triggers: HashMap::new(),
+            fields: HashMap::new(),
+            idle_zones: BTreeSet::new(),
             shots: HashMap::new(),
             launched: Vec::new(),
             space: Default::default(),
@@ -513,6 +520,7 @@ impl Vm<Sim> {
         player::register(self);
         camera::register(self);
         input::register(self);
+        field::register(self);
         lock::register(self);
         projectile::register(self);
         self.host.next = ROOT;
@@ -660,6 +668,8 @@ impl Vm<Sim> {
         self.host.displace(id);
         self.host.shapes.remove(&id);
         self.host.shots.remove(&id);
+        self.host.fields.remove(&id);
+        self.host.idle_zones.remove(&id);
         self.host.input.forget(id);
         self.host.forget_events(id);
     }
@@ -683,6 +693,7 @@ impl Vm<Sim> {
                 self.tick_projectile(shot);
             }
         }
+        self.tick_sensors();
         self.advance(TICK);
     }
     fn tick_object(&mut self, id: u32, input: Option<input::Move>) {
@@ -692,6 +703,9 @@ impl Vm<Sim> {
         }
         if self.host.is_a(id, "Trigger") {
             return self.tick_trigger(id);
+        }
+        if self.host.is_a(id, "ForceFieldBare") {
+            return self.tick_field(id);
         }
         if self.host.is_a(id, "Projectile") {
             return self.tick_projectile(id);

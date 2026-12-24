@@ -24,6 +24,9 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
 
+/// A corner and three edges, before scaling.
+const CUBE: [f32; 12] = [0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.];
+
 /// The objects inside a trigger.
 #[derive(Default)]
 pub(super) struct Trigger {
@@ -39,7 +42,7 @@ pub(super) struct Liquid {
 }
 
 /// Whether a box reaches into a block given by a corner and three edges.
-fn block_meets([corner, x, y, z]: [Vector; 4], [low, high]: Bounds) -> bool {
+pub(super) fn block_meets([corner, x, y, z]: [Vector; 4], [low, high]: Bounds) -> bool {
     let v = |[x, y, z]: Vector| V(x, y, z);
     let edges = [v(x), v(y), v(z)];
     let middle = v(corner) + (edges[0] + edges[1] + edges[2]) * 0.5;
@@ -170,7 +173,7 @@ impl Vm<Sim> {
     }
     fn is_in_trigger(&mut self, trigger: u32, id: u32) -> bool {
         let around = self.world_box(id);
-        block_meets(self.host.trigger_block(trigger), around)
+        block_meets(self.host.block(trigger), around)
     }
     /// A trigger looks at its contents only as often as its datablock says.
     pub(super) fn tick_trigger(&mut self, id: u32) {
@@ -224,8 +227,12 @@ impl Vm<Sim> {
 
 impl Sim {
     /// A corner and three edges in the world.
-    fn trigger_block(&self, id: u32) -> [Vector; 4] {
-        let n: [f32; 12] = self.floats(id, "polyhedron");
+    pub(super) fn block(&self, id: u32) -> [Vector; 4] {
+        let n: [f32; 12] = if self.is_a(id, "ForceFieldBare") {
+            CUBE
+        } else {
+            self.floats(id, "polyhedron")
+        };
         let place = self.transform(id);
         let scale: Vector = self.floats(id, "scale");
         let part = |i: usize| std::array::from_fn(|k| n[i * 3 + k] * scale[k]);
@@ -240,7 +247,7 @@ impl Sim {
         let placed = self.space.placed.iter().copied();
         placed
             .filter(|id| self.is_a(*id, "Trigger"))
-            .filter(|id| block_meets(self.trigger_block(*id), around))
+            .filter(|id| block_meets(self.block(*id), around))
             .collect()
     }
 }

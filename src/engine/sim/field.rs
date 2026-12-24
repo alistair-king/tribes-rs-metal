@@ -1,0 +1,162 @@
+//! Force fields and the zones that change how players move. Scripts open and
+//! close a field when its power changes, and it takes a moment to do so.
+use super::{
+    contact::block_meets,
+    methods::{add_rows, this, Row},
+    space::Bounds,
+    Sim,
+};
+use crate::engine::{boot::TICK, matrix::Vector, vm::Vm};
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Gate {
+    Closed,
+    Closing,
+    Opening,
+    #[default]
+    Open,
+}
+#[derive(Clone, Copy, Default)]
+pub(super) struct Field {
+    gate: Gate,
+    /// Milliseconds it has been closing.
+    shut: u32,
+}
+/// What the zones around a player do in this tick.
+pub(super) struct Zones {
+    pub gravity: f32,
+    pub force: Vector,
+    /// The share of the velocity that is left after each tick.
+    pub speed: f32,
+}
+
+impl Sim {
+    /// Whether a field stops shots and players of the wrong team.
+    pub(super) fn is_closed(&self, id: u32) -> bool {
+        let gate = self.fields.get(&id).map(|field| field.gate);
+        gate == Some(Gate::Closed)
+    }
+    /// How far a field has closed, from 0 to 1.
+    pub(super) fn shut_share(&self, id: u32, data: u32) -> f32 {
+        let field = self.fields.get(&id).copied().unwrap_or_default();
+        let fade = self.number(data, "fadeMS").max(1.);
+        (field.shut as f32 / fade).min(1.)
+    }
+    fn turn(&mut self, id: u32, gate: Gate) {
+        let field = self.fields.entry(id).or_default();
+        let solid = field.gate == Gate::Closed;
+        field.gate = gate;
+        if solid != (gate == Gate::Closed) {
+            self.moved(id);
+        }
+    }
+    /// The side an object is on, as sensors see it.
+    fn side(&self, id: u32) -> u32 {
+        self.targets.team(self.objects[&id].target)
+    }
+    /// Closed fields that let a player through.
+    pub(super) fn permeable(&self, player: u32) -> Vec<u32> {
+        let closed = self.fields.keys().copied();
+        let mut open: Vec<_> = closed
+            .filter(|id| {
+                let same = self.side(*id) == self.side(player);
+                let rule = if same {
+                    "teamPermiable"
+                } else {
+                    "otherPermiable"
+                };
+                self.is_closed(*id) && self.data_is_on(*id, rule)
+            })
+            .collect();
+        open.sort_unstable();
+        open
+    }
+}
+impl Vm<Sim> {
+    pub(super) fn tick_field(&mut self, id: u32) {
+        let field = self.host.fields.get(&id).copied().unwrap_or_default();
+        let data = self.host.reference(id, "dataBlock");
+        let fade = data.map_or(0., |data| self.host.number(data, "fadeMS")) as u32;
+        let (shut, gate) = match field.gate {
+            Gate::Closing if field.shut + TICK >= fade => (fade, Gate::Closed),
+            Gate::Closing => (field.shut + TICK, Gate::Closing),
+            Gate::Opening if field.shut <= TICK => (0, Gate::Open),
+            Gate::Opening => (field.shut - TICK, Gate::Opening),
+            Gate::Closed | Gate::Open => return,
+        };
+        self.host.turn(id, gate);
+        if let Some(field) = self.host.fields.get_mut(&id) {
+            field.shut = shut;
+        }
+    }
+    /// The zones that reach into a box, and those it passes on its way.
+    pub(super) fn zones(&self, [low, high]: Bounds, way: Vector) -> Zones {
+        let mut found = Zones {
+            gravity: 1.,
+            force: [0.; 3],
+            speed: 1.,
+        };
+        let passed = [
+            std::array::from_fn(|i| low[i] + way[i].min(0.)),
+            std::array::from_fn(|i| high[i] + way[i].max(0.)),
+        ];
+        for &id in &self.host.space.placed {
+            if !self.host.is_a(id, "PhysicalZone") || self.host.idle_zones.contains(&id) {
+                continue;
+            }
+            let block = self.host.block(id);
+            if block_meets(block, passed) {
+                found.speed *= self.host.number(id, "velocityMod");
+            }
+            if block_meets(block, [low, high]) {
+                found.gravity *= self.host.number(id, "gravityMod");
+                let force: Vector = self.host.floats(id, "appliedForce");
+                found.force = std::array::from_fn(|i| found.force[i] + force[i]);
+            }
+        }
+        found
+    }
+    /// A field around a shape that is not closed yet.
+    fn field_around(&mut self, id: u32) -> u32 {
+        let around = self.world_box(id);
+        let mut fields: Vec<_> = self.host.fields.keys().copied().collect();
+        fields.sort_unstable();
+        let found = fields.into_iter().find(|field| {
+            !self.host.is_closed(*field) && block_meets(self.host.block(*field), around)
+        });
+        found.unwrap_or(0)
+    }
+}
+
+pub(super) fn register(vm: &mut Vm<Sim>) {
+    add_rows(vm, CALLS);
+}
+const CALLS: &[Row] = &[
+    ("ForceFieldBare", "open", |vm, a| {
+        let gate = vm.host.fields.get(&this(a)).map(|field| field.gate);
+        if matches!(gate, Some(Gate::Closed | Gate::Closing)) {
+            vm.host.turn(this(a), Gate::Opening);
+        }
+        ().into()
+    }),
+    ("ForceFieldBare", "close", |vm, a| {
+        let gate = vm.host.fields.get(&this(a)).map(|field| field.gate);
+        if !matches!(gate, Some(Gate::Closed | Gate::Closing)) {
+            vm.host.turn(this(a), Gate::Closing);
+        }
+        ().into()
+    }),
+    ("PhysicalZone", "activate", |vm, a| {
+        vm.host.idle_zones.remove(&this(a));
+        ().into()
+    }),
+    ("PhysicalZone", "deactivate", |vm, a| {
+        vm.host.idle_zones.insert(this(a));
+        ().into()
+    }),
+    // Changes the lights of a building, which do not move yet.
+    ("InteriorInstance", "setAlarmMode", |_, _| ().into()),
+    ("ShapeBase", "isInForceField", |vm, a| {
+        vm.field_around(this(a)).into()
+    }),
+];

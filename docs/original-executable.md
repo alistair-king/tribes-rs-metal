@@ -88,4 +88,10 @@ These come from reading the code of each function. The tests in `src/engine/sim/
 
 **Friends.** A team starts out friendly and visible only to itself. A target copies the masks of its team when it is made or changes teams, and when the masks of the team change. `isTargetFriendly` only looks at the copy, so scripts can change one target alone.
 
+**Force fields.** A field starts open. `close` and `open` take `fadeMS`, and it only stops anything once it is fully closed. It then stops every shot. Players pass if the datablock allows it for their team (`teamPermiable`) or for the others (`otherPermiable`). `isInForceField` ignores closed fields. A field is drawn as one sheet through its middle.
+
+**Physical zones.** In an active zone, each tick multiplies the velocity by `velocityMod` after the player's own forces, along the whole way of that tick. `gravityMod` and `appliedForce` count for as long as the box reaches into the zone.
+
+**Sensors.** Each target gets a new look about once a second. A sensor works while its shape is `Enabled`. It checks `detectRadius`, `detectMinVelocity`, the field of view and, with `detectsUsingLOS`, whether a shape, a building or the ground is in the way. A sensor that detects active jamming sees everything. Otherwise a jammer of the target's own team hides it, unless a sensor of the first kind looks. Cloaked and passively jammed targets need `detectsCloaked` and `detectsPassiveJammed`. An enemy jammer calls `onForceUncloak` with "jammed", and `canCloak` then returns "jammed". It hides the target too, unless it has `jamsOnlyGroup`, which even cancels the own team's jammer if that came earlier in the list. The always and never masks of the target have the last word.
+
 **Explosions.** `calcExplosionCoverage` gives 1 if the centre of the target's box can be seen from the point or from 1 m above it, and otherwise 0.

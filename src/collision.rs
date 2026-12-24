@@ -209,6 +209,8 @@ pub(crate) struct World {
     /// The largest body that will move here. Set it before inserting faces.
     pub(crate) pad: f32,
     pub(crate) role_size: Option<V>,
+    /// Script objects that whoever moves next can pass.
+    pub(crate) passable: Vec<u32>,
     pub destroyed: u8,
     pub generators: Vec<(u8, V, V)>,
     terrain_faces: usize,
@@ -320,6 +322,7 @@ impl World {
             faces: Vec::new(),
             pad: RADIUS,
             role_size: None,
+            passable: vec![],
             cells: vec![Vec::new(); WIDTH * WIDTH],
         }
     }
@@ -477,6 +480,9 @@ impl World {
                     }
                     let i = entry.index;
                     let mut face = self.faces[i as usize];
+                    if matches!(face.body, Body::Object { id, .. } if self.passable.contains(&id)) {
+                        return None;
+                    }
                     if offset != V::default() {
                         if i as usize >= self.terrain_faces {
                             return None;

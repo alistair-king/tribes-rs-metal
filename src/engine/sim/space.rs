@@ -20,9 +20,14 @@ use std::{
 };
 
 /// Objects that collide as geometry.
-const SOLID: [&str; 3] = ["InteriorInstance", "TSStatic", "StaticShape"];
+const SOLID: [&str; 4] = [
+    "InteriorInstance",
+    "TSStatic",
+    "StaticShape",
+    "ForceFieldBare",
+];
 /// Classes that do something in a tick.
-const ACTIVE: [&str; 3] = ["ShapeBase", "Trigger", "Projectile"];
+const ACTIVE: [&str; 4] = ["ShapeBase", "Trigger", "Projectile", "ForceFieldBare"];
 const DEFAULT_GRAVITY: f32 = -20.;
 
 pub(super) type Bounds = [Vector; 2];
@@ -78,6 +83,25 @@ pub(super) fn center(b: Bounds) -> Vector {
 }
 fn overlap(a: Bounds, b: Bounds) -> bool {
     (0..3).all(|i| a[0][i] <= b[1][i] && b[0][i] <= a[1][i])
+}
+/// The sides of a box from 0 to 1.
+fn cube() -> Vec<[Vector; 3]> {
+    let side = |axis: usize, at: f32| {
+        let corner = |u: f32, v: f32| {
+            let mut p = [at; 3];
+            (p[(axis + 1) % 3], p[(axis + 2) % 3]) = (u, v);
+            p
+        };
+        let [a, b, c, d] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]].map(|[u, v]| corner(u, v));
+        // Seen from outside, corners go round to the left.
+        if at > 0. {
+            [[a, b, c], [a, c, d]]
+        } else {
+            [[c, b, a], [d, c, a]]
+        }
+    };
+    let sides = (0..3).flat_map(|axis| [side(axis, 0.), side(axis, 1.)]);
+    sides.flatten().collect()
 }
 /// Where a line enters a box, as a fraction of its length, and the side.
 pub(super) fn enter(b: Bounds, from: Vector, delta: Vector) -> Option<(f32, Vector)> {
@@ -286,6 +310,9 @@ impl Vm<Sim> {
 
     /// Collision triangles and bounds in the object's own space.
     fn solid(&mut self, id: u32) -> (Triangles, Bounds) {
+        if self.host.is_a(id, "ForceFieldBare") {
+            return (Rc::new(cube()), [[0.; 3], [1.; 3]]);
+        }
         let path: Rc<str> = if self.host.is_a(id, "InteriorInstance") {
             format!("interiors/{}", self.host.text(id, "interiorFile")).into()
         } else {
@@ -378,7 +405,8 @@ impl Vm<Sim> {
             if self.host.space.solid.remove(&id) {
                 world.remove_object(id);
             }
-            if self.host.space.placed.contains(&id) && !self.host.is_hidden(id) {
+            let open = self.host.is_a(id, "ForceFieldBare") && !self.host.is_closed(id);
+            if self.host.space.placed.contains(&id) && !self.host.is_hidden(id) && !open {
                 let place = self.host.transform(id);
                 let scale: Vector = self.host.floats(id, "scale");
                 let point = |p: Vector| v(place.point(std::array::from_fn(|i| p[i] * scale[i])));

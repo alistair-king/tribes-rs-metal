@@ -27,6 +27,23 @@ struct Target {
     always_visible: u32,
     never_visible: u32,
     friendly: u32,
+    sensed: Sensed,
+}
+/// The last look that sensors took at a target.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Sensed {
+    /// A bit for each team that sees it.
+    pub visible: u32,
+    /// An enemy jammer reaches it.
+    pub jammed: bool,
+}
+/// What sensors need to know about a target.
+pub(super) struct Watched {
+    pub object: u32,
+    pub group: u32,
+    pub sensor: Rc<str>,
+    /// Teams for which scripts have decided whether they see it.
+    pub decided: u32,
 }
 /// How a team's sensors treat the others. Each mask has a bit per team.
 #[derive(Clone, Default)]
@@ -41,6 +58,8 @@ pub(super) struct Targets {
     list: Vec<Target>,
     groups: Vec<Group>,
     count: u32,
+    /// The target that sensors looked at last.
+    looked: usize,
 }
 impl Default for Targets {
     fn default() -> Self {
@@ -56,6 +75,7 @@ impl Default for Targets {
                 })
                 .collect(),
             count: 0,
+            looked: 0,
         }
     }
 }
@@ -65,6 +85,12 @@ fn targets() -> Vec<Target> {
         target.group = team as u32;
     }
     list
+}
+impl Target {
+    fn shows(&self, team: u32) -> bool {
+        let team = 1u32.wrapping_shl(team);
+        (self.sensed.visible | self.always_visible) & !self.never_visible & team != 0
+    }
 }
 impl Targets {
     fn at(&mut self, id: &str) -> Option<&mut Target> {
@@ -92,6 +118,44 @@ impl Targets {
             target.always_visible = group.always_visible;
             target.never_visible = group.never_visible;
         }
+    }
+    pub(super) fn team(&self, target: i32) -> u32 {
+        let target = usize::try_from(target).ok().and_then(|i| self.list.get(i));
+        target.map_or(0, |target| target.group)
+    }
+    pub(super) fn watched_at(&self, id: usize) -> Option<Watched> {
+        let target = &self.list[id];
+        Some(Watched {
+            object: target.object?,
+            group: target.group,
+            sensor: target.sensor.clone(),
+            decided: target.always_visible | target.never_visible,
+        })
+    }
+    /// Every target that belongs to an object.
+    pub(super) fn watched(&self) -> Vec<Watched> {
+        let all = 0..self.list.len();
+        all.filter_map(|id| self.watched_at(id)).collect()
+    }
+    /// Sensors look at one target after another.
+    pub(super) fn next_watched(&mut self) -> Option<usize> {
+        let ids = (1..=TARGETS).map(|i| (self.looked + i) % TARGETS);
+        let next = ids.into_iter().find(|id| self.list[*id].object.is_some())?;
+        self.looked = next;
+        Some(next)
+    }
+    pub(super) fn sensed(&mut self, id: usize, sensed: Sensed) {
+        self.list[id].sensed = sensed;
+    }
+    pub(super) fn is_jammed(&self, object: u32) -> bool {
+        self.of(object).is_some_and(|target| target.sensed.jammed)
+    }
+    /// Whether the team of `viewer` sees an object.
+    pub(super) fn shows(&self, viewer: u32, object: u32) -> bool {
+        let (Some(viewer), Some(target)) = (self.of(viewer), self.of(object)) else {
+            return false;
+        };
+        target.shows(viewer.group)
     }
     /// The skin of an object as a tag.
     pub(super) fn skin(&self, object: u32) -> Option<Rc<str>> {
@@ -237,6 +301,11 @@ const CALLS: &[Row] = &[
         let viewer = 1u32.wrapping_shl(to_int(&a[1]));
         let target = vm.host.targets.at(&a[0]);
         target.is_some_and(|t| t.friendly & viewer != 0).into()
+    }),
+    ("", "isTargetVisible", |vm, a| {
+        let team = to_int(&a[1]);
+        let target = vm.host.targets.at(&a[0]);
+        target.is_some_and(|target| target.shows(team)).into()
     }),
     ("", "getTargetSensorGroup", |vm, a| {
         vm.host.targets.at(&a[0]).map_or(0, |t| t.group).into()

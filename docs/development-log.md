@@ -3498,3 +3498,13 @@ Known gaps: missiles can lock on to targets that no sensor sees, and nothing jam
 The old hosts for these weapons remain. The plan now says that the old path goes as a whole in phase 7, and why.
 
 Formatting, strict Clippy and all 577 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 2
+
+Power itself is entirely in the scripts, so generators and stations needed almost no engine code. `sensor.rs` decides which team sees which target, and `field.rs` runs force fields and physical zones. The rules are in [original-executable.md](original-executable.md). Missiles from anything but a player now need a sensor that sees the target.
+
+`tests/bases.rs` plays Katabatic: a base keeps its power with one of two generators, loses it with both, and gets it back. An inventory station takes a player in, repairs and resupplies them, and hands the weapon back. A sensor loses sight and a field opens when their power goes. Smaller tests cover teams at a field, slow zones and jamming. The saved pictures include a force field.
+
+Known gaps: sensors use the datablock's field of view, not a player's zoom. The flag for a target that was just pinged is not kept, as nothing shows it yet. Alarm lights do not move. The original looks through a zone's whole movement volume, while we use the box around the start and end of a tick.
+
+Formatting, strict Clippy and all 584 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.

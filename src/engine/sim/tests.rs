@@ -2,6 +2,7 @@ use super::*;
 use crate::engine::{boot, install, vfs::Vfs};
 use std::path::{Path, PathBuf};
 
+mod bases;
 mod mods;
 mod play;
 mod scene;

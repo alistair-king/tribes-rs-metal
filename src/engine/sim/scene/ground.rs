@@ -29,7 +29,7 @@ pub(super) struct Interior {
     radius: f32,
 }
 
-fn vertex(position: Vector, uv: [f32; 2], alpha: f32) -> Vertex {
+pub(super) fn vertex(position: Vector, uv: [f32; 2], alpha: f32) -> Vertex {
     Vertex {
         position,
         uv,

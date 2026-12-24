@@ -8,6 +8,7 @@ use crate::engine::{
 };
 use std::{collections::HashMap, rc::Rc};
 
+mod fields;
 mod ground;
 mod pictures;
 mod shapes;
@@ -119,6 +120,7 @@ impl Scene {
             self.terrain(vm, &sight);
             self.objects(vm, &sight, viewer, part);
             self.water(vm);
+            self.fields(vm);
             self.sort(first, &sight);
             self.tint(vm, &sight);
             self.gauges(vm, viewer, [width, height]);

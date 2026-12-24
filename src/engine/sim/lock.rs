@@ -104,6 +104,11 @@ impl Vm<Sim> {
             if self.host.targets.allied(id, other) != beacon {
                 continue;
             }
+            // Players can lock on without the help of sensors.
+            let unseen = !beacon && !self.host.targets.shows(id, other);
+            if unseen && !self.host.is_a(id, "Player") {
+                continue;
+            }
             let middle = if beacon {
                 self.host.position(other)
             } else {
