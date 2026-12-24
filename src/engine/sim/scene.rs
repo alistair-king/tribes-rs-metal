@@ -1,6 +1,6 @@
 //! What the local player sees, as a list for the renderer. It is made from the
 //! same objects and files that the simulation uses, whatever they are called.
-use super::{connection::CLIENT, Sim};
+use super::{connection::CLIENT, gui::paint, Sim};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     matrix::{self, Transform, Vector},
@@ -10,7 +10,7 @@ use std::{collections::HashMap, rc::Rc};
 
 mod fields;
 mod ground;
-mod pictures;
+pub(super) mod pictures;
 mod shapes;
 
 const NEAR: f32 = 0.05;
@@ -30,6 +30,9 @@ pub struct Scene {
     eye_before: Option<(u32, Transform)>,
     /// Seconds, for moving clouds and water.
     clock: f32,
+    interface: paint::Loaded,
+    /// Where the last picture had everything.
+    places: paint::Places,
 }
 /// The camera of one picture.
 #[derive(Clone, Copy)]
@@ -109,12 +112,17 @@ impl Scene {
     /// next tick has passed.
     pub fn draw(&mut self, vm: &mut Vm<Sim>, part: f32, [width, height]: [f32; 2], seconds: f32) {
         self.clock += seconds;
+        vm.host.screen.tick((self.clock * 1000.) as u32);
+        vm.repeat_press();
         self.feed.clear();
         self.feed.view = View {
             size: [width, height, 0., 0.],
             ..View::default()
         };
-        if let Some(viewer) = vm.viewer() {
+        // Menus cover the game.
+        let content = vm.host.screen.content();
+        let playing = content.is_none_or(|id| vm.host.is_a(id, "GameTSCtrl"));
+        if let Some(viewer) = vm.viewer().filter(|_| playing) {
             let sight = self.look(vm, viewer, part, width / height.max(1.));
             self.sky(vm, &sight);
             let first = self.feed.draws.len();
@@ -124,8 +132,13 @@ impl Scene {
             self.fields(vm);
             self.sort(first, &sight);
             self.tint(vm, &sight);
-            self.gauges(vm, viewer, [width, height]);
+            if vm.host.is_a(viewer, "ShapeBase") {
+                self.flash(vm, viewer, [width, height]);
+            }
         }
+        let scale = scale(height);
+        vm.resize_canvas([width, height].map(|n| (n / scale) as i32));
+        paint::paint(vm, &mut self.feed, &mut self.interface, scale, &self.places);
         self.feed.capture_mouse = !vm.host.screen.shows_cursor();
         self.feed.quit = vm.host.quit;
     }
@@ -212,6 +225,7 @@ impl Scene {
 
     fn objects(&mut self, vm: &mut Vm<Sim>, sight: &Sight, viewer: u32, part: f32) {
         let first = first_person(vm);
+        self.places.clear();
         for id in vm.host.space.placed.clone() {
             if vm.host.is_hidden(id) {
                 continue;
@@ -220,6 +234,7 @@ impl Scene {
             if let Some(before) = self.before.get(&id) {
                 place = blend(*before, place, part);
             }
+            self.places.insert(id, place.position);
             let sim = &vm.host;
             if sim.is_a(id, "InteriorInstance") {
                 self.interior(vm, id, place, sight);
@@ -239,33 +254,8 @@ impl Scene {
         }
     }
 
-    /// Health, energy and the middle of the view, until the stock HUD draws.
-    fn gauges(&mut self, vm: &mut Vm<Sim>, viewer: u32, [width, height]: [f32; 2]) {
-        if !vm.host.is_a(viewer, "Player") {
-            return;
-        }
-        let share = |part: f32, whole: f32| (part / whole.max(0.01)).clamp(0., 1.);
-        let hurt = share(
-            vm.host.shape(viewer).damage,
-            vm.host.data_number(viewer, "maxDamage"),
-        );
-        let energy = share(
-            vm.host.shape(viewer).energy,
-            vm.host.data_number(viewer, "maxEnergy"),
-        );
-        let unit = height / 480.;
-        let mut bar = |line: f32, part: f32, color| {
-            let [x, y] = [10. * unit, height - line * unit];
-            self.fill([x, y, x + 120. * unit, y + 6. * unit], [0., 0., 0., 0.5]);
-            self.fill([x, y, x + 120. * unit * part, y + 6. * unit], color);
-        };
-        bar(28., 1. - hurt, [0.1, 0.9, 0.2, 0.9]);
-        bar(18., energy, [0.2, 0.6, 1., 0.9]);
-        let (x, y) = (width * 0.5, height * 0.5);
-        self.fill(
-            [x - unit, y - unit, x + unit, y + unit],
-            [0.2, 1., 0.4, 0.9],
-        );
+    /// The colour of pain, and of flash grenades.
+    fn flash(&mut self, vm: &mut Vm<Sim>, viewer: u32, [width, height]: [f32; 2]) {
         let flash = vm.host.shape(viewer).flashes();
         for (strength, [r, g, b]) in flash.into_iter().zip([[1., 0., 0.], [1.; 3]]) {
             if strength > 0. {
@@ -292,6 +282,11 @@ impl Scene {
             },
         );
     }
+}
+/// Pixels of the window for one of the interface, which was made for screens
+/// of 480 to 1024 lines.
+pub fn scale(height: f32) -> f32 {
+    (height / 800.).round().max(1.)
 }
 /// Scripts have this variable, but it is empty until something sets it.
 fn first_person(vm: &Vm<Sim>) -> bool {

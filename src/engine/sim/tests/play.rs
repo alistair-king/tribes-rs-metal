@@ -151,7 +151,8 @@ pub(super) fn host_mode(user: &Folder, mission: &str, mode: &str, more: &[&str])
     std::fs::write(
         prefs.join("clientPrefs.cs"),
         "$pref::AcceptedEULA = true; $pref::SkipIntro = true;\n\
-         $pref::Player0 = \"Tester\\tHuman Male\\tbeagle\\tMale1\\t1\";\n",
+         $pref::Player0 = \"Tester\\tHuman Male\\tbeagle\\tMale1\\t1\";\n\
+         $pref::Player::Count = 1; $pref::Player::Current = 0;\n",
     )
     .unwrap();
     let mut args = vec!["-nologin", "-host", "-mission", mission, mode];

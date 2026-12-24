@@ -134,6 +134,24 @@ fn a_new_mode_works() {
 
 #[test]
 #[ignore = "requires the local installer"]
+fn a_new_control_shows_kills() {
+    let copied = |to: &Path| copy(&mods().join("hud"), to);
+    let (mut vm, _user) = play("hud", copied, &["-mod", "hud"]);
+    let before = super::scene::picture(&mut vm, "hud-mod");
+    check(&mut vm, &[("return ModKillText.getValue();", "Kills: 0")]);
+    vm.eval_text(&format!(
+        "$foe = new Player() {{ dataBlock = LightMaleHumanArmor; }}; $foe.team = 2;
+         $victim = new ScriptObject() {{ team = 2; player = $foe; sex = Male; }};
+         Game.displayDeathMessages($victim, {CLIENT}, $DamageType::Disc, 0);"
+    ));
+    play::ticks(&mut vm, 2);
+    check(&mut vm, &[("return ModKillText.getValue();", "Kills: 1")]);
+    let after = super::scene::picture(&mut vm, "hud-mod");
+    assert!(before.pixels != after.pixels);
+}
+
+#[test]
+#[ignore = "requires the local installer"]
 fn a_new_vehicle_works() {
     let copied = |to: &Path| copy(&mods().join("vehicle"), to);
     let (mut vm, _user) = play("vehicle", copied, &["-mod", "vehicle"]);

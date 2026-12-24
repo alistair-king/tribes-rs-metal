@@ -157,6 +157,30 @@ impl Targets {
         };
         target.shows(viewer.group)
     }
+    /// Every object with a target, seen by the team of `viewer`: whether it
+    /// sees the object, whether that is a friend, and the marks it carries.
+    pub(super) fn listed(&self, viewer: u32) -> Vec<(u32, bool, bool, u32)> {
+        let team = self.of(viewer).map_or(0, |target| target.group);
+        let bit = 1u32.wrapping_shl(team);
+        let all = self.list.iter().filter_map(|target| {
+            let friendly = target.friendly & bit != 0;
+            Some((target.object?, target.shows(team), friendly, target.render))
+        });
+        all.collect()
+    }
+    /// Name and type as tags.
+    pub(super) fn words(&self, object: u32) -> [Rc<str>; 2] {
+        let target = self.of(object);
+        target.map_or_else(Default::default, |t| [t.name.clone(), t.kind.clone()])
+    }
+    /// How the team of `viewer` colours an object.
+    pub(super) fn color(&self, viewer: u32, object: u32) -> [u8; 4] {
+        let group = |id| self.of(id).map_or(0, |target| target.group as usize);
+        let colours = self.groups.get(group(viewer)).map(|g| &g.colours);
+        let colour = colours.and_then(|c| c.get(group(object))?.as_deref());
+        let mut parts = colour.unwrap_or("255 255 255 255").split_ascii_whitespace();
+        std::array::from_fn(|_| parts.next().map_or(255, |n| to_int(n) as u8))
+    }
     /// The skin of an object as a tag.
     pub(super) fn skin(&self, object: u32) -> Option<Rc<str>> {
         self.of(object).map(|target| target.skin.clone())

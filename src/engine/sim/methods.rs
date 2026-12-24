@@ -19,7 +19,9 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
 pub(super) fn add_rows(vm: &mut Vm<Sim>, rows: &[Row]) {
     for &(class, name, run) in rows {
         let counts = vm.host.calls.arguments(class, name);
-        let (min, max) = counts.expect("a call the original has");
+        let Some((min, max)) = counts else {
+            panic!("the original has no {class}::{name}");
+        };
         vm.register(class, name, min, max, run);
     }
 }
@@ -107,7 +109,10 @@ const SETS: &[Row] = &[
         id.is_some_and(|id| members.contains(&id)).into()
     }),
     ("SimSet", "add", |vm, a| {
-        each(vm, a, "add", |vm, set, id| vm.host.add_member(set, id))
+        each(vm, a, "add", |vm, set, id| {
+            vm.host.add_member(set, id);
+            vm.regrouped(id, set);
+        })
     }),
     ("SimSet", "remove", |vm, a| {
         each(vm, a, "remove", |vm, set, id| {
@@ -115,6 +120,7 @@ const SETS: &[Row] = &[
             // Everything belongs to some group.
             if vm.host.objects[&id].group.is_none() {
                 vm.host.add_member(ROOT, id);
+                vm.regrouped(id, ROOT);
             }
         })
     }),

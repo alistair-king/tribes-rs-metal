@@ -20,6 +20,31 @@ pub(super) struct Pictures {
     known: HashMap<String, Found>,
 }
 
+/// The file of a picture. Lists of frames are found only if wanted.
+pub(in super::super) fn path(vm: &mut Vm<Sim>, name: &str, lists: bool) -> Option<String> {
+    let name = &name.trim().to_ascii_lowercase().replace('\\', "/");
+    // Some names have a dot of their own, such as `base.lmale`.
+    let known = EXTENSIONS.iter().chain(&["ifl", "bm8"]);
+    let stem = name
+        .rsplit_once('.')
+        .filter(|(_, end)| known.clone().any(|known| known == end))
+        .map_or(&**name, |(stem, _)| stem);
+    let folders = ["textures/", "textures/skins/", ""];
+    let mut paths = folders.iter().map(|folder| format!("{folder}{stem}"));
+    let path = paths.find_map(|path| {
+        let lists = ["ifl"].iter().filter(|_| lists);
+        let mut all = lists.chain(&EXTENSIONS);
+        all.find_map(|end| {
+            let path = format!("{path}.{end}");
+            vm.files.is_file(&path).then_some(path)
+        })
+    });
+    if path.is_none() && !name.is_empty() {
+        vm.unusable(&format!("textures/{name}"), "no such picture");
+    }
+    path
+}
+
 impl Scene {
     /// Load a picture once. The name has no extension, or any. Without a
     /// matching file the result is 0.
@@ -41,26 +66,7 @@ impl Scene {
         }
     }
     fn find_picture(&mut self, vm: &mut Vm<Sim>, name: &str, lists: bool) -> Found {
-        // Some names have a dot of their own, such as `base.lmale`.
-        let known = EXTENSIONS.iter().chain(&["ifl", "bm8"]);
-        let stem = name
-            .rsplit_once('.')
-            .filter(|(_, end)| known.clone().any(|known| known == end))
-            .map_or(name, |(stem, _)| stem);
-        let folders = ["textures/", "textures/skins/", ""];
-        let mut paths = folders.iter().map(|folder| format!("{folder}{stem}"));
-        let path = paths.find_map(|path| {
-            let lists = ["ifl"].iter().filter(|_| lists);
-            let mut all = lists.chain(&EXTENSIONS);
-            all.find_map(|end| {
-                let path = format!("{path}.{end}");
-                vm.files.is_file(&path).then_some(path)
-            })
-        });
-        let Some(path) = path else {
-            if !name.is_empty() {
-                vm.unusable(&format!("textures/{name}"), "no such picture");
-            }
+        let Some(path) = path(vm, name, lists) else {
             return Found::Missing;
         };
         let bytes = match vm.files.read(&path) {

@@ -302,6 +302,8 @@ extern "C" {
     fn picture_decode(b: *const u8, size: usize, rgba: *mut u8, width: usize, height: usize)
         -> i32;
     fn scene_run(shader: *const i8, title: *const i8, game: *const Callbacks) -> i32;
+    fn scene_mode(width: i32, height: i32, full: i32);
+    fn scene_screen(size: *mut i32) -> i32;
     fn scene_picture(shader: *const i8, f: *const Frame, w: u32, h: u32, rgba: *mut u8) -> i32;
 }
 
@@ -337,6 +339,18 @@ pub fn run(title: &str, game: &mut dyn Game) -> io::Result<()> {
         0 => Ok(()),
         _ => Err(io::Error::other("Metal is not available")),
     }
+}
+/// Give the open window another size, or the whole screen.
+pub fn set_mode(size: [i32; 2], full: bool) {
+    // SAFETY: plain numbers. Without a window this does nothing.
+    unsafe { scene_mode(size[0], size[1], i32::from(full)) }
+}
+/// Size of the main screen, if there is one.
+pub fn screen() -> Option<[i32; 2]> {
+    let mut size = [0; 2];
+    // SAFETY: the call writes two numbers.
+    let found = unsafe { scene_screen(size.as_mut_ptr()) };
+    (found != 0).then_some(size)
 }
 /// Draw a feed without a window.
 pub fn picture(feed: &mut Feed, width: u32, height: u32) -> io::Result<Picture> {

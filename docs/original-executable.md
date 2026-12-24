@@ -133,3 +133,19 @@ A bot asks its weapon whether it is ready, which means that pulling the trigger 
 **Finding objects.** Any text that starts with a digit is an ID, whatever follows. Scripts use the result of `containerRayCast` as an object this way.
 
 **Explosions.** `calcExplosionCoverage` gives 1 if the centre of the target's box can be seen from the point or from 1 m above it, and otherwise 0.
+
+## Interface
+
+**Pictures with marks.** Frames, buttons and bars are cut out of one picture along lines in a marker colour. A nine-part frame keeps its corners and stretches the rest.
+
+**Sizes.** A control that changes its place or size tells all its children, even if its size stays the same. Children with `center` therefore move to the middle whenever their parent is placed. `PickTeamDlg` relies on this. A text control with `autoSizeWidth` fits its text on every `setText`, on screen or not.
+
+**Pointer.** From the top dialog down, the first control without `bypassHideCursor` decides: `hideCursor` hides the pointer and lets the mouse turn the player (`0x4b00f0`).
+
+**Text with tags.** `<rmargin:n>` sets the place of the right margin, not its width, and the `%` forms count parts of the control. A change of margin or alignment does not start a new line. It only settles what was written before it.
+
+**Menus.** `setSelected` changes the text but does not call `onSelect`. `getSelected` gives 0 without a choice (`0x4c9560`). `setValue` is the same function as `setText`.
+
+**Names.** `strToPlayerName` drops leading blanks, control characters and ``, . ' ` %``, keeps one of several blanks and stops after 16 letters (`0x5bada0`).
+
+**Marks in the view.** Their opacity falls with distance, `1 - distance / markerScaleDistance`, but not below `minMarkerScale`.

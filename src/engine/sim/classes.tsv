@@ -1432,7 +1432,7 @@ GuiCommanderMapPopupMenu	GuiPopUpMenuCtrl	33554432
 	backdropBitmapName	text	1	commander/gui/cmd_gradient
 	frameOffset	int	1	2
 	frameSize	int	1	2
-GuiNoMouseCtrl	SimGroup	33554432
+GuiNoMouseCtrl	GuiControl	33554432
 	profile	object	1	
 	horizSizing	enum	1	right	right|width|left|center|relative
 	vertSizing	enum	1	bottom	bottom|height|top|center|relative

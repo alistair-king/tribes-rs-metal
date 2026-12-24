@@ -101,6 +101,7 @@ fn text<H: Objects>() -> &'static [Row<H>] {
         ("stripTrailingSpaces", 1, 1, |_, a| {
             a[0].trim_end_matches([' ', '_']).into()
         }),
+        ("strToPlayerName", 1, 1, |_, a| player_name(&a[0]).into()),
         ("getSubStr", 3, 3, |vm, a| {
             let (start, len) = (int(a, 1), int(a, 2));
             if start < 0 || len < 0 {
@@ -176,6 +177,23 @@ fn text<H: Objects>() -> &'static [Row<H>] {
             vm.tags.build(&a[0], &a[1..]).into()
         }),
     ]
+}
+
+/// What the original allows in a name: no marks that scripts give a meaning,
+/// no two spaces in a row and 16 letters at most.
+fn player_name(text: &str) -> String {
+    let blank = |c: char| c == ' ' || c == '_';
+    let mut name = String::new();
+    for c in text.trim_start_matches(blank).chars() {
+        let double = blank(c) && name.ends_with(blank);
+        if c >= ' ' && !",.'`%".contains(c) && !double {
+            name.push(c);
+        }
+        if name.chars().count() == 16 {
+            break;
+        }
+    }
+    name
 }
 
 fn script<H: Objects>() -> &'static [Row<H>] {

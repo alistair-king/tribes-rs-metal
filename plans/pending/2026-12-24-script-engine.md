@@ -1,6 +1,6 @@
 # Turning the game into a scriptable engine
 
-Date: 2026-12-24. Status: approved, phases 0 to 4 and groups 1 to 3 of phase 5 complete. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
+Date: 2026-12-24. Status: approved, phases 0 to 4 and phase 5 complete, phase 6 begun. All remaining phases run without a stop for approval. Based on commit `cc09b5e`.
 
 ## Purpose
 
@@ -207,7 +207,10 @@ Move one group at a time, deleting its old hosts in the same change:
 
 Build the GUI control tree, profiles, `Canvas`, `ActionMap` and message callbacks. Start with the controls used by the play HUD, then inventory, scores and menus.
 
-→ Check: the stock HUD and inventory screen come from `.gui` files, and the HUD test mod appears.
+1. Play HUD, chat, inventory, scores and menus (done)
+2. Command map, 3D views in menus, client targets, tree and frame controls, key settings
+
+→ Check: the stock HUD and inventory screen come from `.gui` files, and the HUD test mod appears. (Both met by step 1.)
 
 ### Phase 7: Cleanup and mod support (medium)
 

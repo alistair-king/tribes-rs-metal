@@ -3570,3 +3570,17 @@ Three mistakes in the engine came to light:
 `MissionGroup.findNexus()` and `TR2Game::onAIRespawn` are called by the stock scripts but exist nowhere, not even in the original. Bots do not play TR2 there either. Task markers such as the one on a bounty target need the HUD from phase 6.
 
 Formatting, strict Clippy and all 619 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 6, step 1
+
+The interface now comes from the stock `.gui` files and scripts. `sim/gui.rs` and the files in `sim/gui/` hold the control tree, the canvas with its dialogs, fonts and pictures, and the controls themselves: text with tags, entry fields, menus, lists, tabs, scroll bars, chat, meters and all parts of the play HUD. The simple HUD that stood in is gone.
+
+`tests/interface.rs` uses mouse and keyboard. A player opens the inventory screen, picks another armour from the menu, and the server hears of it. A chat message is typed, corrected and sent. The score screen lists the player. Seventeen stock screens draw without a fault. The `hud` mod adds a counter to the play HUD that follows kills.
+
+The first version of that mod could not have worked in the original either: scripts in `autoexec` run before `PlayGui` exists. It now waits for `PlayGui::onWake`, inside a package.
+
+What the original does was read from its executable, see [original-executable.md](original-executable.md). It was not compared with screenshots of the original game.
+
+Known gaps: the command map, 3D views in menus, client targets and tree controls are missing. Marks for things behind the player do not show at the edge of the screen. The Mac pointer replaces the drawn one, and copied text stays inside the game. Plain scroll bars have no arrows of their own. With `-host` the player has no name, because the stock scripts pass none.
+
+Formatting, strict Clippy and all 626 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.

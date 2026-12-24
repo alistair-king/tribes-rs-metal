@@ -8,13 +8,13 @@ mod animation;
 mod bot;
 mod calls;
 mod camera;
-mod canvas;
 mod classes;
 mod connection;
 mod contact;
 mod data;
 mod deploy;
 mod field;
+pub mod gui;
 mod image;
 mod input;
 mod item;
@@ -132,7 +132,7 @@ pub struct Sim {
     files: HashMap<u32, methods::TextFile>,
     connections: BTreeMap<u32, connection::Connection>,
     targets: targets::Targets,
-    screen: canvas::Screen,
+    screen: gui::Screen,
     shapes: HashMap<u32, shape::Shape>,
     triggers: HashMap<u32, contact::Trigger>,
     fields: HashMap<u32, field::Field>,
@@ -298,6 +298,7 @@ impl Sim {
         self.set_at(id, &name.to_ascii_lowercase(), "", value);
     }
     fn set_at(&mut self, id: u32, name: &str, index: &str, value: &str) {
+        self.screen.changed(id);
         let Some((field, element)) = self.element(id, name, index) else {
             let object = self.objects.get_mut(&id).unwrap();
             let name = dynamic_name(name, index);
@@ -510,7 +511,9 @@ impl Objects for Sim {
                 let instant = vm.host.find(&vm.global("instantGroup"))?;
                 Some(instant).filter(|id| vm.host.is_a(*id, "SimGroup"))
             });
-            vm.host.add_member(group.unwrap_or(ROOT), id);
+            let group = group.unwrap_or(ROOT);
+            vm.host.add_member(group, id);
+            vm.regrouped(id, group);
         }
         vm.host.get(id).is_some()
     }
@@ -529,7 +532,7 @@ impl Vm<Sim> {
         platform::register(self);
         connection::register(self);
         targets::register(self);
-        canvas::register(self);
+        gui::register(self);
         search::register(self);
         shape::register(self);
         animation::register(self);

@@ -9,7 +9,7 @@ use crate::engine::{
 
 const SIZE: [u32; 2] = [960, 600];
 
-fn picture(vm: &mut Vm<Sim>, name: &str) -> draw::Picture {
+pub(super) fn picture(vm: &mut Vm<Sim>, name: &str) -> draw::Picture {
     let mut scene = Scene::default();
     scene.draw(vm, 1., SIZE.map(|n| n as f32), 0.);
     let picture = draw::picture(&mut scene.feed, SIZE[0], SIZE[1]).unwrap();

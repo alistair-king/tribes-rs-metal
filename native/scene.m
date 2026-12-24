@@ -281,6 +281,21 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
     return 0;
 }
 
+// Give the open window another size, or the whole screen.
+void scene_mode(int32_t width, int32_t height, int32_t full) {
+    NSWindow *window = NSApp.windows.firstObject;
+    if (((window.styleMask & NSWindowStyleMaskFullScreen) != 0) != (full != 0)) [window toggleFullScreen:nil];
+    if (!full) [window setContentSize:NSMakeSize(width, height)];
+}
+
+// Size of the main screen. False if there is none.
+int scene_screen(int32_t *size) {
+    NSSize screen = NSScreen.mainScreen.frame.size;
+    size[0] = (int32_t)screen.width;
+    size[1] = (int32_t)screen.height;
+    return NSScreen.mainScreen != nil;
+}
+
 // Draw one picture into memory as RGBA, without a window.
 int scene_picture(const char *shader, const SceneFrame *f, uint32_t width, uint32_t height, uint8_t *pixels) {
     @autoreleasepool {

@@ -67,6 +67,7 @@ value_from! {
     bool => |b| Self::Int(u32::from(b)),
     i32 => |n| Self::Int(n as u32),
     u32 => |n| Self::Int(n),
+    usize => |n| Self::Int(n as u32),
     f64 => |n| Self::Float(n),
     f32 => |n| Self::Float(f64::from(n)),
 }

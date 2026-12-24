@@ -1,9 +1,12 @@
 //! The game in a window: real time becomes ticks, and keys become script calls.
 use super::{
     boot::TICK,
-    draw::{Event, Feed, Game, Kind},
+    draw::{self, Event, Feed, Game, Kind},
     keys,
-    sim::{scene::Scene, Sim},
+    sim::{
+        scene::{self, Scene},
+        Sim,
+    },
     vm::Vm,
 };
 use std::collections::HashMap;
@@ -18,8 +21,12 @@ pub struct Play {
     scene: Scene,
     /// Seconds that no tick has used yet.
     waiting: f64,
+    /// Pixels of the window for one of the interface.
+    scale: f32,
     /// Held keys and buttons with the action that their press started.
     held: HashMap<(bool, u32), String>,
+    /// The interface took the last key, so its letter goes there too.
+    typing: bool,
 }
 impl Play {
     pub fn new(vm: Vm<Sim>) -> Self {
@@ -27,12 +34,20 @@ impl Play {
             vm,
             scene: Scene::default(),
             waiting: 0.,
+            scale: 1.,
             held: HashMap::new(),
+            typing: false,
         }
     }
     fn press(&mut self, key: bool, code: u32, name: &str, modifiers: u32) {
         let device = if key { "keyboard" } else { "mouse" };
         let mut action = keys::with_modifiers(name, modifiers);
+        if key {
+            self.typing = self.vm.key(&action);
+            if self.typing {
+                return;
+            }
+        }
         // Holding shift must not stop someone from walking.
         if !self.vm.input(device, &action, 1.) && action != name {
             action = name.into();
@@ -53,7 +68,13 @@ impl Game for Play {
             Kind::Key | Kind::Button => {
                 let key = event.kind == Kind::Key;
                 if event.down == 0 {
+                    if !key && self.vm.press(event.code, false) {
+                        return;
+                    }
                     return self.release(key, event.code);
+                }
+                if !key && self.vm.press(event.code, true) {
+                    return;
                 }
                 let button = format!("button{}", event.code);
                 let name = if key {
@@ -72,8 +93,14 @@ impl Game for Play {
                     }
                 }
             }
+            Kind::Motion => {
+                self.vm
+                    .point([event.x, event.y].map(|n| (n / self.scale) as i32));
+            }
             Kind::Wheel if event.y != 0. => {
-                self.vm.input("mouse", "zaxis", NOTCH.copysign(event.y));
+                if !self.vm.turn(event.y.signum() as i32) {
+                    self.vm.input("mouse", "zaxis", NOTCH.copysign(event.y));
+                }
             }
             Kind::Focus => {
                 // Releases that happen elsewhere never arrive.
@@ -82,7 +109,12 @@ impl Game for Play {
                     self.release(key, code);
                 }
             }
-            Kind::Motion | Kind::Wheel | Kind::Text => {}
+            Kind::Text => {
+                if let Some(code) = char::from_u32(event.code).filter(|_| self.typing) {
+                    self.vm.typed(code);
+                }
+            }
+            Kind::Wheel => {}
         }
     }
     fn frame(&mut self, seconds: f64, size: [f32; 2]) -> &mut Feed {
@@ -93,6 +125,10 @@ impl Game for Play {
             self.scene.remember(&mut self.vm);
             self.vm.tick();
         }
+        if let Some(mode) = self.vm.new_mode() {
+            draw::set_mode(mode.size, mode.full);
+        }
+        self.scale = scene::scale(size[1]);
         let part = (self.waiting / tick) as f32;
         let seconds = seconds as f32;
         self.scene.draw(&mut self.vm, part, size, seconds);

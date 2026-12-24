@@ -1050,7 +1050,7 @@ ShapeBase	unmountObject	bool	2	2
 ShapeBaseData	checkDeployPos	bool	2	2
 ShapeBaseData	checkDeployPurchase	bool	3	4
 ShapeBaseData	getDeployTransform	string	3	3
-ShellChatMemberLIst	getRowStyle	int	2	2
+ShellChatMemberList	getRowStyle	int	2	2
 ShellChatMemberList	addStyle	bool	7	7
 ShellChatMemberList	getRowStyleById	int	2	2
 ShellChatMemberList	setRowStyle	void	3	3

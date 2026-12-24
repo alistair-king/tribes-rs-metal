@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+The new engine draws the stock HUD, chat, inventory screen, scores and menus from their `.gui` files (phase 6, step 1). The command map and 3D views in menus come next.
+
 Engine rework phases 0 to 5 (movement, all projectiles, packs, power, stations, sensors, turrets, deployables, vehicles, bots and every game mode) are complete on the `engine-rework` branch. The new engine runs the original boot script as a dedicated server without graphics and loads every mission in every mode, for stock and Classic. Run `cargo run --release -- server -mission Katabatic CTF -mod Classic`. All other playable commands still use the old engine. Phase 4 of [the plan](plans/pending/2026-12-24-script-engine.md), the first playable slice, lets a local player join, spawn, move, fire, die, respawn and capture a flag through the stock scripts, with animated shapes. `cargo run --release -- game` shows it in a window. Replay work is paused.
 
 ForceFieldBare visuals are now shared by live play, map viewing and playback. The GSI scan found 142 fields in 24 missions. Minotaur uses two permanent orange fields. Verified generator outage and restoration on Desiccator. Next compare scrolling with original footage and address physical zones and trigger events separately.
