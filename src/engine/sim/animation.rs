@@ -154,6 +154,9 @@ impl Vm<Sim> {
         for (name, at) in self.host.turret_pose(id) {
             running.extend(model.find_sequence(name).map(|sequence| (sequence, at)));
         }
+        for (name, at) in self.host.wheel_pose(id) {
+            running.extend(model.find_sequence(&name).map(|sequence| (sequence, at)));
+        }
         running.retain(|(sequence, _)| *sequence < model.sequences.len());
         let pose = model.pose(&running);
         Some((model, pose))

@@ -85,7 +85,8 @@ fn unit(v: Vector) -> Vector {
 impl Vm<Sim> {
     /// What the local player looks through.
     fn viewer(&self) -> Option<u32> {
-        self.host.control(self.host.find(CLIENT)?)
+        let control = self.host.control(self.host.find(CLIENT)?)?;
+        Some(self.host.viewpoint(control))
     }
     fn first_of(&self, class: &str) -> Option<u32> {
         let mut placed = self.host.space.placed.iter().copied();

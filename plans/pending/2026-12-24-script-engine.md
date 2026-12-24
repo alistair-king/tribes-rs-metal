@@ -182,6 +182,7 @@ One CTF map with one human: `GameConnection`, `Camera`, `Player`, `Item`, `Trigg
 Decisions:
 
 - Walking, jumping and jetting keep the tuned solver of the old game, now shared in `movement::body`. Its numbers come from the scripts' armour datablocks.
+- The solver had one mistake, corrected with the vehicles (25 December 2026): above 25 m/s a player on the ground had no friction and slid on without pressing anything. The original brakes at any speed. This also changes the old game, which shares the solver.
 - Energy follows the original instead of the old game. `rechargeRate` is added in every tick, also while jetting, and the jets work again as soon as there is enough energy.
 - Fixed shapes and buildings collide by their geometry, everything else as a box.
 - A new native renderer, `native/scene.m`, draws generic lists. The old view stays with the old engine until phase 7.
@@ -194,7 +195,7 @@ Move one group at a time, deleting its old hosts in the same change:
 1. Remaining projectiles, packs, grenades and mines (done, except that the old hosts remain)
 2. Power, generators, stations, sensors and force fields (done, except that the old hosts remain)
 3. Turrets and deployables (done, except that the old hosts remain)
-4. Vehicles
+4. Vehicles (done, except that the old hosts remain)
 5. Bots and navigation
 6. Hunters and TR2, then DM, Siege, CnH, DnD, Bounty, Rabbit and Team Hunters
 

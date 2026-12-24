@@ -96,13 +96,14 @@ impl Sim {
 }
 
 impl Vm<Sim> {
-    /// Tell both sides that they touch, unless they were told a moment ago.
-    pub(super) fn contact(&mut self, id: u32, other: u32) {
+    /// Tell both sides that they touch, unless they were told a moment ago. The
+    /// result is whether this touch is new.
+    pub(super) fn contact(&mut self, id: u32, other: u32) -> bool {
         let now = self.host.time;
         let recent = &mut self.host.shape(id).contacts;
         recent.retain(|(_, until)| *until >= now);
         if recent.iter().any(|(known, _)| *known == other) {
-            return;
+            return false;
         }
         recent.push((other, now + CONTACT_TIME));
         for (a, b) in [(id, other), (other, id)] {
@@ -110,6 +111,7 @@ impl Vm<Sim> {
                 self.notify_data(a, "onCollision", &[b.to_string().into()]);
             }
         }
+        true
     }
     /// What a player walks into without being stopped.
     pub(super) fn pass_through(&mut self, id: u32) {

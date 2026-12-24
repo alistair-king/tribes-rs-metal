@@ -1,5 +1,8 @@
 // Offline collision against terrain, rendered structures and fixed turret hulls. Vegetation
 // and animated collision details are deliberately excluded from this index.
+mod hull;
+pub(crate) use hull::{add_edges, Contact, Hull, Pose};
+
 use crate::{
     settings::ground::{Ground, Surface},
     Mesh, Terrain,
@@ -75,6 +78,37 @@ struct Triangle {
     b: V,
     c: V,
     n: V,
+}
+/// A box that is turned, given by the directions of its sides.
+#[derive(Clone, Copy)]
+pub(crate) struct Block {
+    pub center: V,
+    pub half: V,
+    pub sides: [V; 3],
+}
+impl Block {
+    /// A point in the box's own space.
+    fn local(&self, p: V) -> V {
+        self.turned(p - self.center)
+    }
+    fn turned(&self, p: V) -> V {
+        V(
+            p.dot(self.sides[0]),
+            p.dot(self.sides[1]),
+            p.dot(self.sides[2]),
+        )
+    }
+    fn back(&self, V(x, y, z): V) -> V {
+        self.sides[0] * x + self.sides[1] * y + self.sides[2] * z
+    }
+    /// Half the size of the upright box around it.
+    fn reach(&self) -> V {
+        let far = |axis: fn(V) -> f32| {
+            let [x, y, z] = self.sides.map(|side| axis(side).abs());
+            x * self.half.0 + y * self.half.1 + z * self.half.2
+        };
+        V(far(|v| v.0), far(|v| v.1), far(|v| v.2))
+    }
 }
 impl Triangle {
     // A ray can intersect a triangle's plane far outside the triangle,
@@ -211,6 +245,10 @@ pub(crate) struct World {
     pub(crate) role_size: Option<V>,
     /// Script objects that whoever moves next can pass.
     pub(crate) passable: Vec<u32>,
+    /// Faces of each script object.
+    owned: std::collections::HashMap<u32, Vec<u32>>,
+    /// Places in `faces` that nothing refers to.
+    unused: Vec<u32>,
     pub destroyed: u8,
     pub generators: Vec<(u8, V, V)>,
     terrain_faces: usize,
@@ -323,6 +361,8 @@ impl World {
             pad: RADIUS,
             role_size: None,
             passable: vec![],
+            owned: Default::default(),
+            unused: vec![],
             cells: vec![Vec::new(); WIDTH * WIDTH],
         }
     }
@@ -383,16 +423,22 @@ impl World {
     }
     pub(crate) fn insert_object(&mut self, id: u32, mask: u32, triangles: &[[V; 3]]) {
         for &[a, b, c] in triangles {
-            self.insert_tagged(a, b, c, Surface::Metal, 0, Body::Object { id, mask });
+            let body = Body::Object { id, mask };
+            let index = self.insert_tagged(a, b, c, Surface::Metal, 0, body);
+            self.owned.entry(id).or_default().extend(index);
         }
     }
-    /// Its faces stay in the list, but nothing refers to them any more.
+    /// The places of its faces in the list are used again.
     pub(crate) fn remove_object(&mut self, object: u32) {
-        let owned = |body| matches!(body, Body::Object { id, .. } if id == object);
-        let faces = &self.faces;
-        for cell in &mut self.cells {
-            cell.retain(|entry| !owned(faces[entry.index as usize].body));
+        let Some(owned) = self.owned.remove(&object) else {
+            return;
+        };
+        for &index in &owned {
+            for cell in self.cells_of(index) {
+                self.cells[cell].retain(|entry| entry.index != index);
+            }
         }
+        self.unused.extend(owned);
     }
     fn index(x: f32) -> usize {
         (((x + 1024.) / CELL).floor() as usize).min(WIDTH - 1)
@@ -408,19 +454,27 @@ impl World {
         self.terrain_faces = self.faces.len();
     }
     pub fn insert_surface(&mut self, a: V, b: V, c: V, surface: Surface) {
-        self.insert_tagged(a, b, c, surface, 0, Body::Geometry)
+        self.insert_tagged(a, b, c, surface, 0, Body::Geometry);
     }
     pub fn insert_body(&mut self, [a, b, c]: [V; 3]) {
-        self.insert_tagged(a, b, c, Surface::Metal, 0, Body::MovementOnly)
+        self.insert_tagged(a, b, c, Surface::Metal, 0, Body::MovementOnly);
     }
-    fn insert_tagged(&mut self, a: V, b: V, c: V, surface: Surface, tag: i16, body: Body) {
+    /// Add a face. The result is its place in the list.
+    fn insert_tagged(
+        &mut self,
+        a: V,
+        b: V,
+        c: V,
+        surface: Surface,
+        tag: i16,
+        body: Body,
+    ) -> Option<u32> {
         let n = (b - a).cross(c - a);
         let length = n.length();
         if length < 1e-6 {
-            return;
+            return None;
         }
-        let index = self.faces.len() as u32;
-        self.faces.push(Triangle {
+        let face = Triangle {
             body,
             generator: tag.unsigned_abs() as u8,
             wreck: tag < 0,
@@ -429,21 +483,33 @@ impl World {
             b,
             c,
             n: n * (1. / length),
-        });
-        // Pad each triangle by the body radius so a single cell lookup suffices.
-        let range = |a: f32, b: f32, c: f32| {
-            Self::index(a.min(b).min(c) - self.pad)..=Self::index(a.max(b).max(c) + self.pad)
+        };
+        let index = if let Some(index) = self.unused.pop() {
+            self.faces[index as usize] = face;
+            index
+        } else {
+            self.faces.push(face);
+            self.faces.len() as u32 - 1
         };
         let entry = CellFace {
             index,
             low: a.2.min(b.2).min(c.2) - 0.001,
             high: a.2.max(b.2).max(c.2) + 0.001,
         };
-        for y in range(a.1, b.1, c.1) {
-            for x in range(a.0, b.0, c.0) {
-                self.cells[x + y * WIDTH].push(entry);
-            }
+        for cell in self.cells_of(index) {
+            self.cells[cell].push(entry);
         }
+        Some(index)
+    }
+    fn cells_of(&self, index: u32) -> impl Iterator<Item = usize> + use<> {
+        let Triangle { a, b, c, .. } = self.faces[index as usize];
+        let pad = self.pad;
+        // Pad each triangle by the body radius so a single cell lookup suffices.
+        let range = |a: f32, b: f32, c: f32| {
+            Self::index(a.min(b).min(c) - pad)..=Self::index(a.max(b).max(c) + pad)
+        };
+        let columns = range(a.0, b.0, c.0);
+        range(a.1, b.1, c.1).flat_map(move |y| columns.clone().map(move |x| x + y * WIDTH))
     }
     // The central grid also holds unique mission geometry, including objects
     // beyond its edges. Reuse only the terrain prefix for neighbouring tiles.
@@ -535,7 +601,7 @@ impl World {
         Some((p, n, id))
     }
     fn cast_face(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8, u32)> {
-        self.trace::<false, true>(origin, delta, ignore, mask, 0)
+        self.trace::<false, true>(origin, delta, ignore, mask, &[])
     }
 
     fn kind(&self, index: usize) -> u32 {
@@ -553,7 +619,7 @@ impl World {
         origin: V,
         delta: V,
         mask: u32,
-        exempt: u32,
+        exempt: &[u32],
     ) -> Option<(V, V, Option<u32>)> {
         let (point, normal, _, index) =
             self.trace::<false, true>(origin, delta, 0, mask, exempt)?;
@@ -587,21 +653,90 @@ impl World {
         self.around(center - half, center + half, mask)
             .any(|(index, offset)| self.faces[index].meets_box(center - offset, half))
     }
-    /// The same for a box that is turned, given by the directions of its sides.
-    pub(crate) fn touches_block(&self, center: V, half: V, sides: [V; 3], mask: u32) -> bool {
-        let far = |axis: fn(V) -> f32| {
-            let [x, y, z] = sides.map(|side| axis(side).abs());
-            x * half.0 + y * half.1 + z * half.2
-        };
-        let reach = V(far(|v| v.0), far(|v| v.1), far(|v| v.2));
-        let turned = |p: V| V(p.dot(sides[0]), p.dot(sides[1]), p.dot(sides[2]));
-        self.around(center - reach, center + reach, mask)
+    /// The same for a box that is turned.
+    pub(crate) fn touches_block(&self, block: Block, mask: u32, exempt: &[u32]) -> bool {
+        let reach = block.reach();
+        self.around(block.center - reach, block.center + reach, mask)
             .any(|(index, offset)| {
-                let face = self.faces[index];
-                let [a, b, c] = [face.a, face.b, face.c].map(|p| turned(p + offset - center));
-                let n = turned(face.n);
-                Triangle { a, b, c, n, ..face }.meets_box(V::default(), half)
+                let owner = self.owner(index);
+                !owner.is_some_and(|id| exempt.contains(&id))
+                    && self
+                        .turned(&block, index, offset)
+                        .meets_box(V::default(), block.half)
             })
+    }
+    /// A face as the box sees it.
+    fn turned(&self, block: &Block, index: usize, offset: V) -> Triangle {
+        let face = self.faces[index];
+        let [a, b, c] = [face.a, face.b, face.c].map(|p| block.local(p + offset));
+        let n = block.turned(face.n);
+        Triangle { a, b, c, n, ..face }
+    }
+    fn owner(&self, index: usize) -> Option<u32> {
+        match self.faces[index].body {
+            Body::Object { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+    /// Where a hull touches faces of these types, or is within `reach` of them.
+    pub(crate) fn contacts(
+        &self,
+        hull: &Hull,
+        pose: Pose,
+        reach: f32,
+        mask: u32,
+        exempt: &[u32],
+        found: &mut Vec<Contact>,
+    ) {
+        let [low, high] = hull.bounds(pose);
+        let around = V(reach, reach, reach);
+        let mut edges = Vec::new();
+        for (index, offset) in self.around(low - around, high + around, mask) {
+            let owner = self.owner(index);
+            if owner.is_some_and(|id| exempt.contains(&id)) {
+                continue;
+            }
+            let face = self.faces[index];
+            let corners = [face.a, face.b, face.c].map(|p| p + offset);
+            let ground = index < self.terrain_faces;
+            edges.extend(hull.touch(pose, corners, reach, ground, owner, found));
+        }
+        add_edges(edges, found);
+    }
+    /// The first face that a turned box meets, as in `sweep`.
+    pub(crate) fn sweep_block(
+        &self,
+        block: Block,
+        delta: V,
+        mask: u32,
+        exempt: &[u32],
+    ) -> Option<(f32, V, Option<u32>)> {
+        let (reach, end) = (block.reach(), block.center + delta);
+        let low = V(
+            block.center.0.min(end.0),
+            block.center.1.min(end.1),
+            block.center.2.min(end.2),
+        ) - reach;
+        let high = V(
+            block.center.0.max(end.0),
+            block.center.1.max(end.1),
+            block.center.2.max(end.2),
+        ) + reach;
+        let way = block.turned(delta);
+        let hits = self.around(low, high, mask).filter_map(|(index, offset)| {
+            let owner = self.owner(index);
+            if owner.is_some_and(|id| exempt.contains(&id)) {
+                return None;
+            }
+            let face = self.turned(&block, index, offset);
+            let (part, normal) = face.sweep(V::default(), block.half, way)?;
+            Some((part, block.back(normal), owner))
+        });
+        hits.min_by(|a, b| {
+            let square = |n: V| n.dot(delta);
+            a.0.total_cmp(&b.0)
+                .then(square(a.1).total_cmp(&square(b.1)))
+        })
     }
     /// The first face a moving box meets: how far along `delta`, the normal
     /// towards the box and the object, or `None` for the terrain.
@@ -660,7 +795,7 @@ impl World {
 
     /// Visibility needs only an obstruction. Keep closest-hit queries independent.
     pub(crate) fn obstructed(&self, origin: V, delta: V, mask: u32) -> bool {
-        self.trace::<true, true>(origin, delta, 0, mask, 0)
+        self.trace::<true, true>(origin, delta, 0, mask, &[])
             .is_some()
     }
 
@@ -670,7 +805,7 @@ impl World {
         delta: V,
         ignore: u8,
         mask: u32,
-        exempt: u32,
+        exempt: &[u32],
     ) -> Option<(V, V, u8, u32)> {
         let mut hit = 0;
         let mut generator = 0;
@@ -722,7 +857,7 @@ impl World {
                         if matches!(face.body, Body::MovementOnly) {
                             continue;
                         }
-                        if matches!(face.body, Body::Object { id, .. } if id == exempt) {
+                        if matches!(face.body, Body::Object { id, .. } if exempt.contains(&id)) {
                             continue;
                         }
                         if mask != u32::MAX {
@@ -887,7 +1022,7 @@ mod tests {
         ] {
             assert_eq!(
                 world.cast_face(origin, delta, 0, u32::MAX),
-                world.trace::<false, false>(origin, delta, 0, u32::MAX, 0)
+                world.trace::<false, false>(origin, delta, 0, u32::MAX, &[])
             );
         }
         let mut feet = UP * 1.8;
@@ -915,7 +1050,7 @@ mod tests {
             // closest-hit position, normal and object identity as well.
             assert_eq!(
                 world.cast_face(a, b - a, 0, mask),
-                world.trace::<false, false>(a, b - a, 0, mask, 0),
+                world.trace::<false, false>(a, b - a, 0, mask, &[]),
                 "{a:?} to {b:?}"
             );
             assert_eq!(
@@ -1072,10 +1207,10 @@ mod tests {
             let hit = world.cast_types(UP, V(0., 10., 0.), mask, exempt);
             hit.map(|(point, _, object)| (point.1, object))
         };
-        assert_eq!(ahead(&world, 8, 0), Some((3., Some(7))));
-        assert_eq!(ahead(&world, 4, 0), None);
-        assert_eq!(ahead(&world, u32::MAX, 7), None);
-        let ground = world.cast_types(UP, UP * -5., 4, 0).unwrap();
+        assert_eq!(ahead(&world, 8, &[][..]), Some((3., Some(7))));
+        assert_eq!(ahead(&world, 4, &[]), None);
+        assert_eq!(ahead(&world, u32::MAX, &[2, 7]), None);
+        let ground = world.cast_types(UP, UP * -5., 4, &[]).unwrap();
         assert_eq!((ground.0, ground.2), (V::default(), None));
 
         let half = V(0.5, 0.5, 0.5);
@@ -1085,15 +1220,46 @@ mod tests {
         let turned = |angle: f32, mask| {
             let (sin, cos) = angle.sin_cos();
             let sides = [V(cos, sin, 0.), V(-sin, cos, 0.), UP];
-            world.touches_block(V(0., 3.6, 2.), half, sides, mask)
+            let center = V(0., 3.6, 2.);
+            world.touches_block(
+                Block {
+                    center,
+                    half,
+                    sides,
+                },
+                mask,
+                &[],
+            )
         };
         // Only a corner reaches the wall.
         assert!(!turned(0., 8) && turned(0.785, 8) && !turned(0.785, 4));
         // Beside the slanted edge, where only the bounds overlap.
         assert!(!world.touches(V(4.4, 3., 8.), half, 8));
         world.remove_object(7);
-        assert_eq!(ahead(&world, 8, 0), None);
+        assert_eq!(ahead(&world, 8, &[]), None);
         assert!(!world.touches(V(0., 3., 2.), half, 8));
+        // Something that moves all the time takes no more room.
+        let faces = world.faces.len();
+        world.insert_object(9, 8, &wall);
+        assert_eq!(
+            (ahead(&world, 8, &[]), world.faces.len()),
+            (Some((3., Some(9))), faces)
+        );
+    }
+
+    #[test]
+    fn turned_boxes_sweep() {
+        let mut world = World::empty();
+        world.insert_terrain(V(-50., -50., 0.), V(50., -50., 0.), V(0., 50., 0.));
+        world.terrain_mask = 4;
+        let (sin, cos) = 0.5f32.sin_cos();
+        let block = Block {
+            center: UP * (2. * sin + 0.5 * cos + 1.),
+            half: V(1., 2., 0.5),
+            sides: [V(1., 0., 0.), V(0., cos, sin), V(0., -sin, cos)],
+        };
+        let (part, normal, _) = world.sweep_block(block, UP * -2., 4, &[]).unwrap();
+        assert!((part - 0.5).abs() < 0.001 && normal.2 > 0.999);
     }
 
     #[test]

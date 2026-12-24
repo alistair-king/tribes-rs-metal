@@ -34,7 +34,7 @@ impl Variable {
         match (self, want) {
             (Self::Text(s), Want::Text) => Value::Text(s.clone()),
             // Stored numbers have 32-bit precision, even when read from text.
-            (Self::Text(s), Want::Float) => Value::Float(to_float(s) as f32 as f64),
+            (Self::Text(s), Want::Float) => Value::Float(f64::from(to_float(s) as f32)),
             (Self::Text(s), Want::Int) => Value::Int(to_int(s)),
             (Self::Int(n), Want::Float) => Value::Float(*n as f32 as f64),
             (Self::Int(n), _) => Value::Int(*n).to(want),
@@ -56,7 +56,9 @@ impl From<Value> for Variable {
 impl Value {
     pub(super) fn to(self, want: Want) -> Self {
         match (self, want) {
-            (Self::Text(s), Want::Float) => Self::Float(to_float(&s)),
+            // The original reads text with 32-bit precision, so that a field
+            // equals a variable of the same value.
+            (Self::Text(s), Want::Float) => Self::Float(f64::from(to_float(&s) as f32)),
             (Self::Text(s), Want::Int) => Self::Int(to_int(&s)),
             (Self::Int(n), Want::Text) => Self::Text((n as i32).to_string().into()),
             // Unsigned, so ~0 becomes 4294967295 here and -1 as text.

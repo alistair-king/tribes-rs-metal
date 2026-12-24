@@ -120,7 +120,9 @@ impl Body {
         for _ in 0..steps {
             let (from, before) = (self.pos, self.velocity);
             self.pos = self.pos + self.velocity * (DT / steps as f32);
-            self.support = world.resolve(&mut self.pos, &mut self.velocity);
+            // A later part of the step may just miss the ground of an earlier one.
+            let support = world.resolve(&mut self.pos, &mut self.velocity);
+            self.support = support.or(self.support);
             contact(self, from, before);
         }
     }

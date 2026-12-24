@@ -332,7 +332,7 @@ impl Vm<Sim> {
         let model = image.model.clone();
         let state = &model.states[image.state];
         if model.uses_energy {
-            let energy = (self.host.shape(id).energy - state.drain * seconds).max(0.);
+            let energy = (self.host.energy(id) - state.drain * seconds).max(0.);
             self.host.set_energy(id, energy);
             let store = self.host.capacitor(id).filter(|_| model.uses_capacitor);
             let enough = store.map_or(energy > model.min_energy, |n| n >= model.min_energy);
@@ -409,7 +409,8 @@ impl Vm<Sim> {
                 let hand = self.slot(id, slot as u32).position;
                 let end = self.image_node(id, slot, &["retractionPoint", "muzzlePoint"]);
                 let end = end.map_or(muzzle.position, |end| end.position);
-                if let Some(hit) = self.cast(hand, end, u32::MAX, &[id]) {
+                let ship = self.host.ship(id);
+                if let Some(hit) = self.cast(hand, end, u32::MAX, &ship) {
                     muzzle.position = hit.point;
                 }
             }
@@ -437,7 +438,8 @@ impl Vm<Sim> {
         let ahead = forward(eye.rotation);
         let along = |far: f32| std::array::from_fn(|i| eye.position[i] + ahead[i] * far);
         let mut point = along(AIM);
-        if let Some(hit) = self.cast(eye.position, point, u32::MAX, &[id]) {
+        let ship = self.host.ship(id);
+        if let Some(hit) = self.cast(eye.position, point, u32::MAX, &ship) {
             let far = length(between(eye.position, hit.point));
             point = if (0.2..AIM_NEAR).contains(&far) {
                 along(AIM_NEAR)

@@ -180,7 +180,13 @@ const SCENE: &[Row] = &[
     ("SceneObject", "setTransform", |vm, a| {
         let id = this(a);
         if a[1].split_ascii_whitespace().count() >= 7 {
-            vm.host.set_transform(id, Transform::parse(&a[1]));
+            let place = Transform::parse(&a[1]);
+            vm.host.set_transform(id, place);
+            if vm.host.is_a(id, "Player") {
+                let [x, y, _] = space::forward(place.rotation);
+                vm.host.shape(id).yaw = x.atan2(y);
+                vm.follow(id);
+            }
         } else {
             vm.host.set_position(id, matrix::numbers(&a[1]));
         }

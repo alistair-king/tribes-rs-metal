@@ -131,3 +131,38 @@ fn a_new_mode_works() {
     }
     check(&mut vm, &[("return $missionRunning;", "0")]);
 }
+
+#[test]
+#[ignore = "requires the local installer"]
+fn a_new_vehicle_works() {
+    let copied = |to: &Path| copy(&mods().join("vehicle"), to);
+    let (mut vm, _user) = play("vehicle", copied, &["-mod", "vehicle"]);
+    // What it does not say comes from the stock Shrike.
+    check(
+        &mut vm,
+        &[
+            ("return Raptor.maxDamage SPC ScoutFlyer.maxDamage;", "3 1.4"),
+            ("return Raptor.explosion.getName();", "RaptorExplosion"),
+            ("return Raptor.mass == ScoutFlyer.mass;", "1"),
+        ],
+    );
+    vm.eval_text(&format!(
+        "$me = {ME}; $car = Raptor.create(1);
+         $car.setTransform(vectorAdd($me.getPosition(), \"0 0 80\"));
+         MissionCleanup.add($car);
+         Armor::onCollision($me.getDatablock(), $me, $car, 0);"
+    ));
+    check(&mut vm, &[("return $me.getObjectMount() == $car;", "1")]);
+    vm.input("keyboard", "e", 1.);
+    boot::run(&mut vm, 1000);
+    let [speed] = ask(&mut vm, "vectorLen($car.getVelocity())");
+    assert!(speed > 10., "{speed}");
+    // It takes more than a Shrike does.
+    vm.eval_text("$car.applyDamage(2);");
+    check(&mut vm, &[("return $car.getDamageState();", "Enabled")]);
+    vm.eval_text(
+        "$car.getDatablock().damageObject($car, 0, $car.getPosition(), 9, $DamageType::Mortar);",
+    );
+    boot::run(&mut vm, 1000);
+    check(&mut vm, &[("return isObject($car);", "0")]);
+}

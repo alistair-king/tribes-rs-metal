@@ -11,6 +11,7 @@ mod play;
 mod scene;
 mod traces;
 mod turrets;
+mod vehicles;
 mod weapons;
 
 struct Folder(PathBuf);

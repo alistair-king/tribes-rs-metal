@@ -8,4 +8,5 @@ datablock FlyingVehicleData(Raptor) : ScoutFlyer
 {
    explosion = RaptorExplosion;
    maxDamage = 3;
+   destroyedLevel = 3;
 };

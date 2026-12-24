@@ -3520,3 +3520,21 @@ The barrel pack showed a mistake in how we looked up objects: the result of a ra
 Known gaps: sequences that belong to an image's states, such as a barrel that slides out, are not shown yet. The original has its own dice for turrets that miss, whose seed we did not look up. The `revyaxis` axis aims wrongly in the original, and we kept that.
 
 Formatting, strict Clippy and all 591 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 4
+
+`vehicle.rs` moves vehicles, with the forces in `vehicle/forces.rs` and `vehicle/wheels.rs`, and `collision/hull.rs` finds what their shape touches. The scripts create them, seat people, choose weapons and work out damage. The rules are in [original-executable.md](original-executable.md).
+
+`tests/vehicles.rs` buys a Shrike and a Wildcat on Katabatic, with and without being put into them, and leaves by jumping. All six vehicles float or stand at a sensible height, drive and turn. Gunners fire every weapon of the tank and the bomber. The mobile base unfolds when its driver leaves, and folds up again. A Shrike without shields flies into a hill, a Wildcat runs someone over, and one on its back is lost. The `vehicle` test mod works. It now sets `destroyedLevel` too, because it otherwise inherits the lower one of the Shrike.
+
+The heights and speeds in these tests are what the formulas give. There is no recording of the original to compare them with.
+
+Three mistakes outside the vehicles came to light:
+
+- Numbers read from text kept 64 bits. The original rounds them to 32, so `1.4` in a datablock equals a damage of 1.4. Before, a destroyed Shrike stayed whole.
+- Someone faster than 25 m/s on the ground had no friction and slid on for good. The second half of a step forgot the ground found in the first. The old engine shares this code, so it changes there too.
+- The energy of turrets on vehicles was always 0, so the bomber's targeting laser did not work.
+
+Known gaps: a shape's `scale` does not change its hull. Sounds, exhaust, shield flashes and explosions are missing. Liquids slow a vehicle down, but no test covers that or the wreck of a wheeled one in water.
+
+Formatting, strict Clippy and all 602 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.

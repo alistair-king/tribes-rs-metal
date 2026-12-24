@@ -3,20 +3,20 @@ use super::{
     input::Move,
     methods::{add_rows, this, truth, Row},
     shape::Health,
-    space::Bounds,
+    space::{v, Bounds},
     Sim,
 };
 use crate::{
-    collision::V,
+    collision::{Block, V},
     engine::{
         boot::TICK,
         matrix::{self, Vector},
-        vm::Vm,
+        vm::{Objects, Vm},
     },
     movement::body::{Body, Push},
     settings::{ground::Surface, Armour, Underwater},
 };
-use std::f32::consts::TAU;
+use std::{collections::HashMap, f32::consts::TAU};
 
 /// Movement steps in one tick.
 const STEPS: usize = 4;
@@ -28,6 +28,18 @@ const NEAR: f32 = 20.;
 const FIRE: std::ops::Range<usize> = 0..2;
 const JUMP: usize = 2;
 const JET: usize = 3;
+
+/// What a rider cannot step into.
+const DISMOUNT: [&str; 8] = [
+    "Terrain",
+    "Interior",
+    "Water",
+    "ForceField",
+    "StaticShape",
+    "Player",
+    "Vehicle",
+    "StaticTS",
+];
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
@@ -95,8 +107,14 @@ impl Vm<Sim> {
         let Some(data) = self.host.reference(id, "dataBlock") else {
             return;
         };
-        if self.host.mount(id).is_some() {
-            self.ride(id, input);
+        if let Some((mount, _)) = self.host.mount(id) {
+            self.ride(id, mount, input);
+            if input.triggers[JUMP] && self.host.is_alive(id) {
+                self.notify_data(id, "doDismount", &[]);
+            }
+            if self.host.get(id).is_none() {
+                return;
+            }
             return self.tick_body(id, false, false);
         }
         let armour = self.host.armour(id, data);
@@ -108,13 +126,15 @@ impl Vm<Sim> {
         let place = self.host.transform(id);
         let [x, y, z] = place.position;
         let ahead = super::space::forward(place.rotation);
+        let turned = self.look_around(id, data, &input);
 
         let shape = self.host.shape(id);
         shape.body.pos = V(x, y, z);
         shape.yaw = ahead[0].atan2(ahead[1]);
         let mut push = Push::default();
         if shape.health == Health::Enabled {
-            shape.yaw = (shape.yaw + input.yaw).rem_euclid(TAU);
+            let yaw = if turned { 0. } else { input.yaw };
+            shape.yaw = (shape.yaw + yaw).rem_euclid(TAU);
             shape.pitch = (shape.pitch + input.pitch).min(high).max(low);
             if !shape.move_disabled {
                 let [right, forward, _] = input.axes;
@@ -221,22 +241,75 @@ impl Vm<Sim> {
         let shape = self.host.shape(id);
         shape.heat = (shape.heat + change / 32.).clamp(0., 1.);
     }
+    /// Hand a player's move on to what it steers. The player keeps the jump
+    /// that leaves the seat, and any look around.
+    pub(super) fn pass_on(&mut self, id: u32, moves: &mut HashMap<u32, Move>) {
+        let (Some(steered), Some(&input)) = (self.host.steered(id), moves.get(&id)) else {
+            return;
+        };
+        let mut own = Move {
+            free_look: input.free_look,
+            ..Move::default()
+        };
+        let mut other = Move {
+            free_look: false,
+            ..input
+        };
+        if self.host.mount(id).is_some() {
+            own.triggers[JUMP] = std::mem::take(&mut other.triggers[JUMP]);
+        }
+        if input.free_look {
+            (own.pitch, own.yaw) = (input.pitch, input.yaw);
+            (other.pitch, other.yaw) = (0., 0.);
+        }
+        if !self.host.is_alive(id) {
+            other = Move::default();
+        }
+        moves.insert(id, own);
+        moves.insert(steered, other);
+    }
     /// A rider only looks around.
-    fn ride(&mut self, id: u32, input: Move) {
+    fn ride(&mut self, id: u32, mount: u32, input: Move) {
         let Some(data) = self.host.reference(id, "dataBlock") else {
             return;
         };
         let low = self.host.number(data, "minLookAngle");
         let high = self.host.number(data, "maxLookAngle");
+        let velocity = self.host.shape(mount).body.velocity;
+        let steers = self.host.steered(id).is_some();
+        let turned = self.look_around(id, data, &input);
         let shape = self.host.shape(id);
+        shape.body.velocity = velocity;
         if shape.health == Health::Enabled {
             shape.pitch = (shape.pitch + input.pitch).min(high).max(low);
+            if !turned {
+                shape.yaw = (shape.yaw + input.yaw).rem_euclid(TAU);
+                if steers {
+                    shape.pitch *= 0.5;
+                }
+            }
         }
         self.follow(id);
     }
+    /// Turn the head instead of the body. Pilots can do that, and anybody who
+    /// is seen from outside.
+    fn look_around(&mut self, id: u32, data: u32, input: &Move) -> bool {
+        let pilot = self.host.mount(id).is_some_and(|(_, node)| node == 0);
+        let first = self.global("firstPerson");
+        let outside = self.host.controller(id).is_some() && !first.is_empty() && !truth(&first);
+        let most = self.host.number(data, "maxFreelookAngle");
+        let shape = self.host.shape(id);
+        let looks = input.free_look && (pilot || outside);
+        shape.head = if looks {
+            (shape.head + input.yaw).min(most).max(-most)
+        } else {
+            shape.head * 0.5
+        };
+        looks
+    }
     /// Boxes a player can bump into, close enough to matter in this tick.
     fn obstacles(&mut self, id: u32, height: f32) -> Vec<(u32, Bounds)> {
-        let kinds = self.types(&["Player", "Vehicle"]);
+        let kinds = self.types(&["Player"]);
         let at = self.host.position(id);
         let mut found = Vec::new();
         for other in self.host.boxed(kinds) {
@@ -270,6 +343,29 @@ impl Vm<Sim> {
                 self.contact(id, other);
             }
         }
+    }
+    /// Whether a rider can get from one place to another and has room there.
+    fn can_dismount(&mut self, id: u32, from: Vector, to: Vector) -> bool {
+        let mask = self.types(&DISMOUNT);
+        let ship = self.host.ship(id);
+        if self.cast(from, to, mask, &ship).is_some() {
+            return false;
+        }
+        let [low, high] = self.object_box(id).map(|corner| matrix::add(corner, to));
+        let others = self.host.boxed(mask).into_iter();
+        let others: Vec<_> = others.filter(|other| !ship.contains(other)).collect();
+        for other in others {
+            let [a, b] = self.world_box(other);
+            if (0..3).all(|i| a[i] < high[i] && b[i] > low[i]) {
+                return false;
+            }
+        }
+        let block = Block {
+            center: (v(low) + v(high)) * 0.5,
+            half: (v(high) - v(low)) * 0.5,
+            sides: [V(1., 0., 0.), V(0., 1., 0.), V(0., 0., 1.)],
+        };
+        self.with_world(|_, world| !world.touches_block(block, mask, &ship))
     }
     fn check_liquid(&mut self, id: u32) {
         let [_, _, height] = self.object_box(id)[1];
@@ -353,6 +449,27 @@ const CALLS: &[Row] = &[
     ("Player", "getState", |vm, a| {
         let alive = vm.host.shape(this(a)).health == Health::Enabled;
         if alive { "Move" } else { "Dead" }.into()
+    }),
+    ("Player", "setControlObject", |vm, a| {
+        let id = this(a);
+        let found = vm.host.find(&a[1]);
+        let found = found.filter(|other| vm.host.is_a(*other, "ShapeBase"));
+        // Steering itself means steering nothing else.
+        vm.host.shape(id).control = found.filter(|other| *other != id);
+        found.is_some().into()
+    }),
+    ("Player", "getControlObject", |vm, a| {
+        vm.host.steered(this(a)).unwrap_or(0).into()
+    }),
+    ("Player", "clearControlObject", |vm, a| {
+        vm.host.shape(this(a)).control = None;
+        ().into()
+    }),
+    // Only tells the client which view to use.
+    ("Player", "setPilot", |_, _| ().into()),
+    ("Player", "checkDismountPoint", |vm, a| {
+        vm.can_dismount(this(a), matrix::numbers(&a[1]), matrix::numbers(&a[2]))
+            .into()
     }),
     ("Player", "disableMove", |vm, a| {
         vm.host.shape(this(a)).move_disabled = truth(&a[1]);

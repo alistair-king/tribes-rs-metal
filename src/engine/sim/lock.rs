@@ -139,6 +139,13 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
 const CALLS: &[Row] = &[
+    ("BeaconObject", "getBeaconType", |vm, a| {
+        vm.host.text(this(a), "beaconType").into()
+    }),
+    ("BeaconObject", "setBeaconType", |vm, a| {
+        vm.host.set(this(a), "beaconType", &a[1]);
+        ().into()
+    }),
     ("ShapeBase", "isLocked", |vm, a| {
         (vm.host.shape(this(a)).lock.aim != Aim::None).into()
     }),

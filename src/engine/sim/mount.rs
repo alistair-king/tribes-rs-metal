@@ -3,7 +3,10 @@ use super::{
     methods::{add_rows, this, Row},
     Sim,
 };
-use crate::engine::vm::{number::to_int, Objects, Vm};
+use crate::engine::{
+    matrix,
+    vm::{number::to_int, Objects, Vm},
+};
 
 const MOST_NODES: i32 = 32;
 
@@ -53,7 +56,12 @@ impl Vm<Sim> {
     /// Go where the mount goes.
     pub(super) fn follow(&mut self, rider: u32) {
         if let Some((id, node)) = self.host.mount(rider) {
-            let place = self.slot(id, node);
+            let mut place = self.slot(id, node);
+            if self.host.is_a(rider, "Player") {
+                // A passenger can turn on the seat.
+                let turn = matrix::rotation([0., 0., 1.], self.host.shape(rider).yaw);
+                place.rotation = matrix::multiply(place.rotation, turn);
+            }
             self.host.set_transform(rider, place);
         }
     }

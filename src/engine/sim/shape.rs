@@ -72,6 +72,10 @@ pub(super) struct Shape {
     pub body: Body,
     /// Looking down is positive.
     pub pitch: f32,
+    /// How far a player's head is turned to the right.
+    pub head: f32,
+    /// What a player steers instead of itself.
+    pub control: Option<u32>,
     pub yaw: f32,
     pub jump_held: bool,
     pub move_disabled: bool,
@@ -115,7 +119,21 @@ impl Sim {
         let data = self.reference(id, "dataBlock");
         data.is_some_and(|data| self.is_on(data, name))
     }
+    /// Whose energy a shape uses: its own, or that of what it sits on.
+    fn source(&self, id: u32) -> Option<u32> {
+        if self.data_is_on(id, "inheritEnergyFromMount") {
+            return self.source(self.mount(id)?.0);
+        }
+        Some(id)
+    }
+    pub(super) fn energy(&self, id: u32) -> f32 {
+        let shape = self.source(id).and_then(|id| self.shapes.get(&id));
+        shape.map_or(0., |shape| shape.energy)
+    }
     pub(super) fn set_energy(&mut self, id: u32, energy: f32) {
+        let Some(id) = self.source(id).filter(|id| self.is_alive(*id)) else {
+            return;
+        };
         let most = self.data_number(id, "maxEnergy");
         self.shape(id).energy = energy.min(most).max(0.);
     }
@@ -255,10 +273,13 @@ impl Vm<Sim> {
             let tilt = matrix::rotation([1., 0., 0.], -z.clamp(-1., 1.).asin());
             place.rotation = matrix::multiply(turn, tilt);
         }
-        let pitch = self.host.shape(id).pitch;
+        let shape = self.host.shape(id);
+        let (pitch, head) = (shape.pitch, shape.head);
         if self.host.is_a(id, "Player") {
+            let turn = matrix::rotation([0., 0., 1.], head);
             let tilt = matrix::rotation([1., 0., 0.], pitch);
-            place.rotation = matrix::multiply(place.rotation, tilt);
+            let look = matrix::multiply(turn, tilt);
+            place.rotation = matrix::multiply(place.rotation, look);
         }
         place
     }
@@ -366,11 +387,12 @@ const ENERGY: &[Row] = &[
         ().into()
     }),
     ("ShapeBase", "getEnergyLevel", |vm, a| {
-        number(vm.host.shape(this(a)).energy)
+        number(vm.host.energy(this(a)))
     }),
     ("ShapeBase", "getEnergyPercent", |vm, a| {
-        let most = vm.host.data_number(this(a), "maxEnergy");
-        share(vm.host.shape(this(a)).energy, most)
+        let source = vm.host.source(this(a));
+        let most = source.map_or(0., |id| vm.host.data_number(id, "maxEnergy"));
+        share(vm.host.energy(this(a)), most)
     }),
     ("ShapeBase", "setRechargeRate", |vm, a| {
         vm.host.shape(this(a)).recharge = to_float(&a[1]) as f32;
@@ -433,13 +455,17 @@ const STATE: &[Row] = &[
         let V(x, y, z) = vm.host.shape(this(a)).body.velocity;
         matrix::print(&[x, y, z]).into()
     }),
-    // The point it is applied at does not matter, as nothing spins.
+    // The point it is applied at only matters for vehicles, which can spin.
     ("ShapeBase", "applyImpulse", |vm, a| {
-        let [x, y, z] = matrix::numbers(&a[2]);
-        let mass = vm.host.mass(this(a));
+        let [at, push] = [&a[1], &a[2]].map(|text| {
+            let [x, y, z] = matrix::numbers(text);
+            V(x, y, z)
+        });
+        let push = push * (1. / vm.host.mass(this(a)).max(0.01));
         let shape = vm.host.shape(this(a));
-        shape.body.velocity = shape.body.velocity + V(x, y, z) * (1. / mass.max(0.01));
+        shape.body.velocity = shape.body.velocity + push;
         shape.item.wake();
+        vm.host.spin_vehicle(this(a), at, push);
         true.into()
     }),
     ("ShapeBase", "getEyeTransform", |vm, a| {

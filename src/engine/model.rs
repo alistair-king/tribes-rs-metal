@@ -1114,12 +1114,17 @@ impl Model {
     }
     /// Triangles that stop things, in the space of the shape.
     pub fn hull(&self) -> Vec<[Vector; 3]> {
+        self.collision(usize::MAX)
+    }
+    /// Triangles of the first collision details.
+    pub fn collision(&self, details: usize) -> Vec<[Vector; 3]> {
         let pose = self.pose(&[]);
         let mut triangles = Vec::new();
         for detail in self
             .details
             .iter()
             .filter(|d| d.size < 0. && d.subshape == 0)
+            .take(details)
         {
             let Some([objects, _]) = self.subshapes.first() else {
                 continue;

@@ -30,6 +30,7 @@ mod shape;
 mod space;
 mod targets;
 mod turret;
+mod vehicle;
 
 use super::boot::TICK;
 use super::vm::{number::to_int, Creation, Level, Objects, Vm};
@@ -137,6 +138,7 @@ pub struct Sim {
     /// Physical zones that are switched off.
     idle_zones: BTreeSet<u32>,
     turrets: HashMap<u32, turret::Turret>,
+    vehicles: HashMap<u32, vehicle::Vehicle>,
     /// State of the dice for turrets that miss.
     dice: u32,
     shots: HashMap<u32, projectile::Shot>,
@@ -171,6 +173,7 @@ impl Default for Sim {
             fields: HashMap::new(),
             idle_zones: BTreeSet::new(),
             turrets: HashMap::new(),
+            vehicles: HashMap::new(),
             dice: 1,
             shots: HashMap::new(),
             launched: Vec::new(),
@@ -534,6 +537,7 @@ impl Vm<Sim> {
         projectile::register(self);
         turret::register(self);
         deploy::register(self);
+        vehicle::register(self);
         self.host.next = ROOT;
         self.add_built_in("SimGroup", "RootGroup");
         self.host.next = FIRST_ID;
@@ -684,6 +688,7 @@ impl Vm<Sim> {
         self.host.shots.remove(&id);
         self.host.fields.remove(&id);
         self.host.turrets.remove(&id);
+        self.host.vehicles.remove(&id);
         self.host.idle_zones.remove(&id);
         self.host.input.forget(id);
         self.host.forget_events(id);
@@ -697,12 +702,17 @@ impl Vm<Sim> {
     /// One step of the simulation: what moves, then what is due.
     pub fn tick(&mut self) {
         self.show_control();
-        let player = self.host.find(connection::CLIENT);
-        let steered = player.and_then(|id| self.host.control(id));
-        let input = steered.map(|_| self.next_move());
+        let client = self.host.find(connection::CLIENT);
+        let steered = client.and_then(|id| self.host.control(id));
+        let mut moves = HashMap::new();
+        if let Some(id) = steered {
+            let input = self.next_move();
+            moves.insert(id, input);
+            self.pass_on(id, &mut moves);
+        }
         self.host.launched.clear();
         for id in self.host.active() {
-            self.tick_object(id, input.filter(|_| steered == Some(id)));
+            self.tick_object(id, moves.remove(&id));
             // A shot moves for the first time right after whoever fired it.
             for shot in std::mem::take(&mut self.host.launched) {
                 self.tick_projectile(shot);
@@ -728,6 +738,9 @@ impl Vm<Sim> {
         self.tick_shape(id, input.as_ref());
         if self.host.get(id).is_none() {
             return;
+        }
+        if self.host.is_a(id, "Vehicle") {
+            return self.tick_vehicle(id, input.as_ref());
         }
         if !self.host.is_a(id, "Player") {
             self.follow(id);

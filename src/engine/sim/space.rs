@@ -5,7 +5,7 @@
 //! without a player costs nothing.
 use super::{Data, Sim};
 use crate::{
-    collision::{World, V},
+    collision::{Block, Hull, World, V},
     engine::{
         matrix::{self, Rotation, Transform, Vector},
         model::Model,
@@ -20,8 +20,9 @@ use std::{
 };
 
 /// Objects that collide as geometry.
-const SOLID: [&str; 4] = [
+const SOLID: [&str; 5] = [
     "InteriorInstance",
+    "Vehicle",
     "TSStatic",
     "StaticShape",
     "ForceFieldBare",
@@ -43,6 +44,8 @@ pub(super) struct Space {
     changed: BTreeSet<u32>,
     hulls: HashMap<Rc<str>, (Triangles, Bounds)>,
     shapes: HashMap<Rc<str>, Option<Rc<Model>>>,
+    /// What vehicles collide with, by shape.
+    bodies: HashMap<Rc<str>, Rc<Hull>>,
     pub gravity: f32,
     /// Places to spawn on the current terrain, once something asks.
     nodes: Option<Rc<Nodes>>,
@@ -56,6 +59,7 @@ impl Default for Space {
             changed: BTreeSet::new(),
             hulls: HashMap::new(),
             shapes: HashMap::new(),
+            bodies: HashMap::new(),
             gravity: DEFAULT_GRAVITY,
             nodes: None,
         }
@@ -72,10 +76,10 @@ pub(super) struct Hit {
     pub normal: Vector,
 }
 
-fn v([x, y, z]: Vector) -> V {
+pub(super) fn v([x, y, z]: Vector) -> V {
     V(x, y, z)
 }
-fn array(V(x, y, z): V) -> Vector {
+pub(super) fn array(V(x, y, z): V) -> Vector {
     [x, y, z]
 }
 pub(super) fn center(b: Bounds) -> Vector {
@@ -85,7 +89,7 @@ fn overlap(a: Bounds, b: Bounds) -> bool {
     (0..3).all(|i| a[0][i] <= b[1][i] && b[0][i] <= a[1][i])
 }
 /// The sides of a box from 0 to 1.
-fn cube() -> Vec<[Vector; 3]> {
+pub(super) fn cube() -> Vec<[Vector; 3]> {
     let side = |axis: usize, at: f32| {
         let corner = |u: f32, v: f32| {
             let mut p = [at; 3];
@@ -206,6 +210,10 @@ impl Sim {
         found.retain(|id| self.is_boxed(*id));
         found
     }
+    pub(super) fn placed_of(&self, class: &str) -> Vec<u32> {
+        let placed = self.space.placed.iter().copied();
+        placed.filter(|id| self.is_a(*id, class)).collect()
+    }
     /// Objects that count for searches, by type.
     fn matching(&self, mask: u32) -> Vec<u32> {
         let placed = self.space.placed.iter().copied();
@@ -281,6 +289,9 @@ impl Vm<Sim> {
             [[x * -0.5, y * -0.5, 0.], [x * 0.5, y * 0.5, z]]
         } else if self.host.is_a(id, "InteriorInstance") {
             self.solid(id).1
+        } else if self.host.is_a(id, "VehicleBlocker") {
+            let [x, y, z] = self.host.floats(id, "dimensions");
+            [[-x, -y, 0.], [x, y, z]]
         } else if self.host.is_a(id, "WaterBlock") || self.host.is_a(id, "ForceFieldBare") {
             [[0.; 3], [1.; 3]]
         } else {
@@ -288,6 +299,25 @@ impl Vm<Sim> {
             self.model(&file).map_or([[0.; 3]; 2], |s| s.bounds)
         };
         bounds.map(|corner| std::array::from_fn(|i| corner[i] * scale[i]))
+    }
+    /// The body that a vehicle collides with: its first collision detail, or its
+    /// box if it has none.
+    pub(super) fn body(&mut self, id: u32) -> Rc<Hull> {
+        let file = self.shape_file(id);
+        if let Some(known) = self.host.space.bodies.get(&file) {
+            return known.clone();
+        }
+        let model = self.model(&file);
+        let triangles = model.as_ref().map(|m| m.collision(1)).unwrap_or_default();
+        let mut points: Vec<_> = triangles.into_iter().flatten().map(v).collect();
+        if points.is_empty() {
+            let [low, high] = model.map_or([[0.; 3]; 2], |m| m.bounds);
+            let corner = |p: Vector| std::array::from_fn(|i| low[i] + (high[i] - low[i]) * p[i]);
+            points = cube().into_iter().flatten().map(|p| v(corner(p))).collect();
+        }
+        let hull = Rc::new(Hull::new(&points));
+        self.host.space.bodies.insert(file, hull.clone());
+        hull
     }
     /// The upright box around an object.
     pub(super) fn world_box(&mut self, id: u32) -> Bounds {
@@ -405,8 +435,11 @@ impl Vm<Sim> {
             if self.host.space.solid.remove(&id) {
                 world.remove_object(id);
             }
+            if !self.host.space.placed.contains(&id) || self.host.is_hidden(id) {
+                continue;
+            }
             let open = self.host.is_a(id, "ForceFieldBare") && !self.host.is_closed(id);
-            if self.host.space.placed.contains(&id) && !self.host.is_hidden(id) && !open {
+            if !open {
                 let place = self.host.transform(id);
                 let scale: Vector = self.host.floats(id, "scale");
                 let point = |p: Vector| v(place.point(std::array::from_fn(|i| p[i] * scale[i])));
@@ -455,12 +488,7 @@ impl Vm<Sim> {
         exempt: &[u32],
     ) -> Option<Hit> {
         let delta: Vector = std::array::from_fn(|i| to[i] - from[i]);
-        let fixed = self.with_world(|vm, world| {
-            // Nothing needs more than one solid exemption.
-            let solid = &vm.host.space.solid;
-            let own = exempt.iter().copied().find(|id| solid.contains(id));
-            world.cast_types(v(from), v(delta), mask, own.unwrap_or(0))
-        });
+        let fixed = self.with_world(|_, world| world.cast_types(v(from), v(delta), mask, exempt));
         let mut best = fixed.map(|(point, normal, object)| Hit {
             object: object.or(self.host.terrain()).unwrap_or(0),
             point: array(point),
@@ -515,8 +543,12 @@ impl Vm<Sim> {
         turn: Rotation,
         mask: u32,
     ) -> bool {
-        let sides = matrix::transpose(turn).map(v);
-        self.with_world(|_, world| !world.touches_block(v(middle), v(half), sides, mask))
+        let block = Block {
+            center: v(middle),
+            half: v(half),
+            sides: matrix::transpose(turn).map(v),
+        };
+        self.with_world(|_, world| !world.touches_block(block, mask, &[]))
     }
     /// Objects whose boxes reach into this one.
     pub(super) fn inside(&mut self, around: Bounds, mask: u32) -> Vec<u32> {

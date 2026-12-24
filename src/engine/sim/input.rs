@@ -18,6 +18,8 @@ pub(super) struct Move {
     pub pitch: f32,
     pub yaw: f32,
     pub triggers: [bool; 6],
+    /// Turn the head only.
+    pub free_look: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -128,6 +130,7 @@ impl Vm<Sim> {
             pitch: turn(n("mvPitch") + n("mvPitchUpSpeed") - n("mvPitchDownSpeed")),
             yaw: turn(n("mvYaw") + n("mvYawLeftSpeed") - n("mvYawRightSpeed")),
             triggers: [false; 6],
+            free_look: n("mvFreeLook") != 0.,
         };
         self.set_global("mvPitch", 0u32);
         self.set_global("mvYaw", 0u32);

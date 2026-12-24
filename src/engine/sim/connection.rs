@@ -22,6 +22,8 @@ pub(super) struct Connection {
     pub(super) sensor_group: u32,
     target: Option<i32>,
     fov: Option<Rc<str>>,
+    /// Whoever buys a vehicle walks to it instead of appearing in it.
+    walks: bool,
 }
 
 /// Milliseconds.
@@ -38,12 +40,23 @@ impl Sim {
         let object = self.connections.get(&connection)?.control;
         object.filter(|id| self.get(*id).is_some())
     }
-    /// The connection that steers an object.
+    /// The connection that steers an object, perhaps through a player.
     pub fn controller(&self, object: u32) -> Option<u32> {
+        let steers = |id: u32| id == object || self.steered(id) == Some(object);
         let mut found = self.connections.iter();
         found
-            .find(|(_, c)| c.control == Some(object))
+            .find(|(_, c)| c.control.is_some_and(steers))
             .map(|(id, _)| *id)
+    }
+    /// What a player steers from its seat.
+    pub(super) fn steered(&self, player: u32) -> Option<u32> {
+        let control = self.shapes.get(&player)?.control;
+        control.filter(|id| self.get(*id).is_some())
+    }
+    /// What a player or observer looks out of.
+    pub(super) fn viewpoint(&self, id: u32) -> u32 {
+        let steered = self.steered(id).filter(|_| self.mount(id).is_some());
+        steered.unwrap_or(id)
     }
 }
 
@@ -169,6 +182,15 @@ const CALLS: &[Row] = &[
     ("GameConnection", "isAIControlled", |vm, a| {
         vm.host.is_a(this(a), "AIConnection").into()
     }),
+    ("GameConnection", "setVehicleTeleportEnabled", |vm, a| {
+        connection(vm, this(a)).walks = !truth(&a[1]);
+        ().into()
+    }),
+    ("GameConnection", "isVehicleTeleportEnabled", |vm, a| {
+        (!connection(vm, this(a)).walks).into()
+    }),
+    // For the crosshair of other computers. It ignores a local player.
+    ("GameConnection", "setObjectActiveImage", |_, _| ().into()),
     ("GameConnection", "setSensorGroup", |vm, a| {
         connection(vm, this(a)).sensor_group = to_int(&a[1]);
         ().into()

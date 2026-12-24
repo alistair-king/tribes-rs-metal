@@ -100,6 +100,14 @@ Every `thinkTimeMS` a turret checks its target and calls `selectTarget` if it ha
 
 **Deploying.** `checkDeployPos` needs 80% of the object's box to be free of buildings and static shapes. `checkDeployPurchase` looks for ground at eight points on a circle, 0.2 m up and down, and allows 0.13 m of slope for each metre. Without a mask only buildings count. `getDeployTransform` and `setDeployRotation` make the surface's normal point up.
 
+**Vehicles.** A vehicle moves in steps of 1/32 s and turns equally well around every axis, whatever its shape: forces and torques are only divided by its mass. It collides with the mesh of its first collision detail (`Collision-1`), not with its box. It bounces with `bodyRestitution` and `bodyFriction`. Losing more than `minImpactSpeed` calls `onImpact`. Whatever it hits gets `damageObject` with the speed above `collDamageThresholdVel` times `collDamageMultiplier`. Players in the way get 1.1 times its velocity and slide along the ground. A vehicle that touches something is destroyed once its up direction points below -0.25, or after it leaned over more than `stuckTimerAngle` for `stuckTimerTicks`.
+
+- *Flying.* Below `hoverHeight` the ground pushes up with `jetForce` for each 10 m missing. `createHoverHeight` takes its place while the scripts have `useCreateHeight` on. Below `maxAutoSpeed` it levels itself and slows down. `horizontalSurfaceForce` and `verticalSurfaceForce` turn the flight towards the nose. Above the mission's `flightCeiling` the thrust fades.
+- *Hovering.* Two legs, in front and at the back, grow from `stabLenMin` to `stabLenMax` with speed. The brake at rest overshoots, so a parked one trembles by about 1 cm.
+- *On wheels.* The nodes `ground0` to `ground7` are the wheels, and the sequences `spring0` and so on say how far they move. A wheel steers if it has a `turn` sequence. `tireFriction` has no effect. More than half under water it is destroyed.
+
+**Riding.** A mounted player has the velocity of the vehicle and passes the pilot's or gunner's input on to the object from `setControlObject`. Holding jump calls `doDismount` in every tick. Free look turns only the head. With `inheritEnergyFromMount`, a turret reads, uses and sets the energy of its vehicle. `isVehicleTeleportEnabled` starts out true, which puts buyers into their vehicle after a few seconds.
+
 **Finding objects.** Any text that starts with a digit is an ID, whatever follows. Scripts use the result of `containerRayCast` as an object this way.
 
 **Explosions.** `calcExplosionCoverage` gives 1 if the centre of the target's box can be seen from the point or from 1 m above it, and otherwise 0.
