@@ -3,6 +3,7 @@
 pub use crate::settings::equipment::{BackpackPanel, WeaponPanel};
 mod human;
 mod packs;
+mod replay;
 pub use human::HumanMatch;
 pub(crate) use packs::Drop as LooseItem;
 pub(crate) mod repair;
@@ -1637,7 +1638,18 @@ impl Simulation {
             recording.players.rigs = self.combat.range.rigs.clone();
             recording.apply_heights(height);
             let mut poses = [[0.; 8]; 120];
-            self.deployment_pose(&mut poses);
+            let end = self.deployment_pose(&mut poses);
+            // CTF appends the team flags after all articulated fixtures.
+            if let Some(ctf) = &self.ctf {
+                if let (Some(first), Some(second)) = (ctf.flag_mount(0), ctf.flag_mount(1)) {
+                    recording.flag_start = end.checked_sub(2);
+                    recording.players.mark_flags(
+                        &recording.flags,
+                        recording.frames().len(),
+                        [first.home.position, second.home.position],
+                    );
+                }
+            }
             let mut visitor = crate::station::Visit::default();
             self.stations.exchange_visitor(&mut visitor);
             let mut scene = crate::combat::replay::Scene::new(&mut self.world);
@@ -3133,6 +3145,21 @@ mod tests {
             sim.append_vehicle_scene(&inv, &mut mesh, &t).unwrap();
             let mut out = [[0.; 8]; 120];
             let n = sim.deployment_pose(&mut out);
+            for (_, skin) in t.ctf.as_ref().unwrap().models() {
+                let layer = mesh
+                    .names
+                    .iter()
+                    .position(|s| s == &format!("skins/{skin}.flag"))
+                    .unwrap();
+                let tile = &mesh.tiles[layer * 256 * 256 * 4..(layer + 1) * 256 * 256 * 4];
+                assert!(
+                    tile.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[3] == 255 && p[..3].iter().any(|c| *c > 64)),
+                    "{name} {skin}"
+                );
+            }
             if name == "katabatic" {
                 let snow = rain.unwrap();
                 assert_eq!(snow.count, 2000);

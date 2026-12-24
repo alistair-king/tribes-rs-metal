@@ -3296,3 +3296,17 @@ The six bits immediately before inline handles were stable across the recordings
 The release viewer on recovered Riverdance started the newly resolved return at tick 6971 and both drop and return at 38833. Repeated frames were silent and recrossing 38833 after rewind started both again.
 
 Passed 293 portable tests, 184 separate installer tests, formatting, strict Clippy, debug and release builds and git diff --check.
+
+## Replay flag carriers and jet animation
+
+The initial target table supplies player names as string handles in timestamped recordings and inline strings in compact recordings. Prefer a valid alignment with a player in the first non-reserved slot, as an earlier candidate shifted the entire Damnation roster. Resolve the full or base pickup name to a unique target. Preserve both team timelines and process drop, return and capture messages independently of render order. Use the scripted FlagImage mount and team model on the same animated bones as the visible player. While a flag is dropped or the carrier is missing, hide the home mesh. Its actual world position after a drop is still unknown.
+
+Scoped carriers can have an extra image and skin before their movement data. Observed 38 extra bits in timestamped Slapdash and Katabatic and 33 in compact Beggars Run and Drifts. Validate the slot, skin prefix and remaining tail. Short ghost indices can alias across concurrent movement tracks. For matching target IDs, follow the nearest continuous position from home or the last observed carrier point before culling. Association remains approximate, especially after a long gap or changes to the initial roster.
+
+Keep remote Move trigger 3 and the start of each linked burst. Sample the original armour jet clip, render the configured exhaust from the posed nozzle bones and suppress stride sounds during thrust. Death poses take precedence. Releasing thrust restores existing locomotion. The recording gives requested thrust, so actual energy cutoffs and coasting poses are still approximate.
+
+Surreal's cotp.flag and dsword.flag team tiles both decoded to black with zero alpha. Share the Hunters cloth reader to preserve original RGB for the flag material in live and replay scenes. The resulting tiles had RGB maxima 219 and 245 with opaque alpha. A Metal viewer probe on Surreal showed the coloured flag at tick 5669. Returning to the tick rendered a byte-identical frame. Beggars Run tick 6133 showed a flag carrier 64 ms into a jet burst, with a 32-bone pose and 34 exhaust instances on the first nozzle. The probe and images are local under ignored target.
+
+Next decode dropped flag world positions, verify possession at the start of late recordings and improve airborne poses after thrust ends.
+
+Passed 296 portable tests, 184 installer tests, cargo fmt --check, strict Clippy, debug and release builds and git diff --check.

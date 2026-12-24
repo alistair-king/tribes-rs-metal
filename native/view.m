@@ -89,6 +89,8 @@ typedef struct {
     float motion[6];
     unsigned slot, armour, pack;
     float height;
+    unsigned flags;
+    float jetSeconds, velocity[3];
     struct { float bones[36][8]; unsigned count; } death;
     float launcher[3][8];
 } ReplayActor;
@@ -2076,10 +2078,9 @@ typedef struct {
         player.targetPacks[n]=actor->pack;
         player.targetWeapons[n]=slot+1;
         memcpy(player.launcherPoses[n+1],remoteActors[n].launcher,sizeof(remoteActors[n].launcher));
-        memcpy(&player.poses[n],&remoteActors[n].death,sizeof(player.poses[n]));
         float c=cosf(p[3]),s=sinf(p[3]);
         float body[12]={p[0],p[1],p[2]+actor->height,1,0,0,actor->height,actor->armour,0,c,-s,0};
-        if (player.poses[n].count) body[3]=0;
+        if (actor->death.count) body[3]=0;
         memcpy(player.targets[n],body,sizeof(body));
         player.travel[n]=p[4];
         float flash[8]={p[0]+s,p[1]+c,p[2]+actor->height,p[5],remoteActors[n].slot,0,0,4};

@@ -3,9 +3,20 @@
 //! in the numbering, including the 32 reserved sensor group slots.
 use super::{radio::Codebook, Protocol, Reader};
 
-pub(super) fn read(bytes: &[u8], protocol: Protocol, book: Option<&Codebook>) -> Vec<Option<bool>> {
+#[derive(Default)]
+pub(super) struct Roster {
+    pub teams: Vec<Option<bool>>,
+    pub names: Vec<(usize, Name)>,
+}
+pub(super) enum Name {
+    Tag(u32),
+    Text(String),
+}
+
+pub(super) fn read(bytes: &[u8], protocol: Protocol, book: Option<&Codebook>) -> Roster {
     // Both layouts have a cleared span before the first player. Require a
     // complete table and consistent groups before accepting an alignment.
+    let mut best = Roster::default();
     for (i, &byte) in bytes.iter().enumerate().skip(12) {
         if byte == 0 || bytes[i - 12..i] != [0; 12] {
             continue;
@@ -15,21 +26,25 @@ pub(super) fn read(bytes: &[u8], protocol: Protocol, book: Option<&Codebook>) ->
             pos: i * 8 + byte.trailing_zeros() as usize,
         };
         if let Some(table) = table(&mut r, protocol, book) {
-            return table;
+            // A preceding zero span can also parse as scenery and shift
+            // the entire roster (Damnation). Prefer a player in slot 32.
+            if table.names[0].0 == 32 {
+                return table;
+            }
+            if table.names.len() > best.names.len() {
+                best = table;
+            }
         }
     }
-    Vec::new()
+    best
 }
 
-fn table(
-    r: &mut Reader<'_>,
-    protocol: Protocol,
-    book: Option<&Codebook>,
-) -> Option<Vec<Option<bool>>> {
+fn table(r: &mut Reader<'_>, protocol: Protocol, book: Option<&Codebook>) -> Option<Roster> {
     let mut slots = vec![None; 512];
     let mut groups = [None; 32];
     let mut count = 0;
-    for slot in &mut slots[32..] {
+    let mut names = Vec::new();
+    for (target, slot) in slots.iter_mut().enumerate().skip(32) {
         if r.get(1)? == 0 {
             continue;
         }
@@ -40,15 +55,19 @@ fn table(
             }
         }
         let mut fields = 0;
-        for _ in 0..5 {
+        let mut name = None;
+        for field in 0..5 {
             if r.get(1)? == 0 {
                 continue;
             }
             fields += 1;
-            if protocol == Protocol::Timestamped {
-                r.get(16)?;
+            let value = if protocol == Protocol::Timestamped {
+                Name::Tag(r.get(16)?)
             } else {
-                book?.string(r)?;
+                Name::Text(book?.string(r)?)
+            };
+            if field == 0 {
+                name = Some(value);
             }
         }
         let group = r.get(5)? as usize;
@@ -66,11 +85,15 @@ fn table(
                 return None;
             }
             *slot = Some(friendly);
+            names.push((target, name?));
             count += 1;
         }
     }
     slots[..32].copy_from_slice(&groups);
-    (count >= 2).then_some(slots)
+    (count >= 2).then_some(Roster {
+        teams: slots,
+        names,
+    })
 }
 
 // The first 32 slots are indexed by sensor group. Only infer the viewer's
@@ -124,7 +147,9 @@ mod tests {
                     w.put(42, 7);
                     w.put(0, 1);
                 }
-                let mut slots = read(&bytes, protocol, Some(&book));
+                let roster = read(&bytes, protocol, Some(&book));
+                assert_eq!(roster.names.len(), if conflict { 0 } else { 2 });
+                let mut slots = roster.teams;
                 if conflict {
                     assert!(slots.is_empty());
                 } else {
@@ -136,7 +161,7 @@ mod tests {
                     slots[1] = None;
                     assert_eq!(viewer_team(&slots), None);
                 }
-                assert!(read(&bytes[..60], protocol, Some(&book)).is_empty());
+                assert!(read(&bytes[..60], protocol, Some(&book)).teams.is_empty());
             }
         }
     }

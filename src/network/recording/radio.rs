@@ -89,7 +89,27 @@ impl Scores {
     }
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FlagState {
+    #[default]
+    Home,
+    Away,
+    Carried(usize),
+}
+#[derive(Default)]
+pub(crate) struct Flags(pub(super) [Vec<(usize, FlagState)>; 2]);
+impl Flags {
+    pub(crate) fn at(&self, team: usize, tick: usize) -> FlagState {
+        let keys = &self.0[team];
+        keys[..keys.partition_point(|(t, _)| *t <= tick)]
+            .last()
+            .map(|k| k.1)
+            .unwrap_or_default()
+    }
+}
 pub(super) struct Decoder<'a> {
+    pub(super) names: Vec<(usize, super::teams::Name)>,
+    pub(super) flags: Flags,
     book: Codebook,
     tags: BTreeMap<u32, String>,
     width: usize,
@@ -145,6 +165,8 @@ impl<'a> Decoder<'a> {
         }
         Some(Self {
             book,
+            names: vec![],
+            flags: Flags::default(),
             tags,
             width,
             marker,
@@ -417,10 +439,14 @@ impl<'a> Decoder<'a> {
         }
         // Player and team display names are handles or a literal zero.
         // The sound is already addressed to this viewer in the template.
-        for _ in 0..2 {
+        let mut player = None;
+        for index in 0..2 {
             match r.get(2)? {
                 2 => {
-                    r.get(self.width)?;
+                    let handle = r.get(self.width)?;
+                    if index == 0 {
+                        player = Some(handle);
+                    }
                 }
                 3 if r.get(9)? == 2 => {}
                 _ => return None,
@@ -433,12 +459,38 @@ impl<'a> Decoder<'a> {
         if !matches!(team, 1 | 2) {
             return None;
         }
+        let mut state = FlagState::Home;
         if name == "MsgCTFFlagCapped" {
             if r.get(4)? != 11 || r.get(7)? != 3 - team {
                 return None;
             }
         } else if name == "MsgCTFFlagTaken" {
-            self.text(r)?;
+            let base_name = self.text(r)?;
+            // Both forms refer to the target manager slot, independent of
+            // the render order and of the short-lived movement ghost index.
+            let mut matching = self.names.iter().filter(|(_, entry)| {
+                use super::teams::Name;
+                let full = match entry {
+                    Name::Tag(id) => self.tags.get(id),
+                    Name::Text(text) => Some(text),
+                };
+                full.is_some_and(|text| {
+                    let plain = text
+                        .split_once('\x08')
+                        .map_or(text.as_str(), |(_, s)| s)
+                        .split(['\x0b', '\x11'])
+                        .next()
+                        .unwrap_or_default();
+                    !base_name.is_empty() && plain == base_name
+                        || player.and_then(|id| self.tags.get(&id)) == Some(text)
+                })
+            });
+            state = match (matching.next(), matching.next()) {
+                (Some((id, _)), None) => FlagState::Carried(*id),
+                _ => FlagState::Away,
+            };
+        } else if name == "MsgCTFFlagDropped" {
+            state = FlagState::Away;
         }
         // Some servers append pickup speed or elapsed possession time.
         if count > base {
@@ -452,6 +504,7 @@ impl<'a> Decoder<'a> {
                 _ => return None,
             }
         }
+        self.flags.0[team as usize - 1].push((tick, state));
         let notice = self
             .ui
             .client_notice(&[vec![
@@ -709,6 +762,15 @@ mod tests {
                 &game,
             )
             .unwrap();
+            decoder.tags.insert(20, "\x10\x0bTag\x08Runner\x11".into());
+            decoder.names.push((
+                47,
+                if width == 16 {
+                    super::super::teams::Name::Tag(20)
+                } else {
+                    super::super::teams::Name::Text("Runner".into())
+                },
+            ));
             for (i, (event, count, sound)) in [
                 (1, 7, "taken"),
                 (1, 8, "snatch"),
@@ -785,6 +847,12 @@ mod tests {
                 }
             }
             assert_eq!(decoder.message_sounds.len(), 8);
+            assert_eq!(decoder.flags.at(0, 8), FlagState::Home);
+            assert_eq!(decoder.flags.at(0, 5), FlagState::Away);
+            assert_eq!(decoder.flags.at(0, 3), FlagState::Home);
+            assert_eq!(decoder.flags.at(0, 1), FlagState::Carried(47));
+            assert_eq!(decoder.flags.at(1, 1), FlagState::Home);
+            assert_eq!(decoder.flags.0[0].len(), 8);
         }
     }
 

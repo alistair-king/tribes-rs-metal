@@ -629,6 +629,9 @@ impl Live {
         }
         count
     }
+    pub(crate) fn flag_mount(&self, index: usize) -> Option<&FlagMount> {
+        self.flags.get(index).map(|f| &f.mount)
+    }
     pub fn models(&self) -> impl Iterator<Item = (&crate::Shape, &str)> {
         self.flags
             .iter()

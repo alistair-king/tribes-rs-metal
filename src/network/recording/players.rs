@@ -136,7 +136,21 @@ fn initial(
     bytes: &[u8],
     point: usize,
 ) -> Option<(Gear, usize)> {
-    for distance in [159, 137] {
+    // A player entering scope with a flag has another full image in
+    // slot four, including a team skin tag. The extra bits replace the
+    // empty slot's single bit. Compact skin handles have an extra flag.
+    let skin_bits = if protocol == Protocol::Timestamped {
+        16
+    } else {
+        11
+    };
+    let extra = 22 + skin_bits;
+    for (distance, flag) in [
+        (159, 0),
+        (137, 0),
+        (159 + extra, extra),
+        (137 + extra, extra),
+    ] {
         let Some(start) = point.checked_sub(distance + 62) else {
             continue;
         };
@@ -168,10 +182,10 @@ fn initial(
                 }
                 image(table, id)
             }
-            0 if distance == 137 => None,
+            0 if distance == 137 + flag => None,
             _ => continue,
         };
-        let pack = if b.pos == point - 135 {
+        let pack = if b.pos == point - 135 - flag {
             if b.get(2)? != 3 {
                 continue;
             }
@@ -181,6 +195,14 @@ fn initial(
         } else {
             None
         };
+        if flag != 0 {
+            if b.pos != point - 113 - flag || b.get(3)? != 6 || b.get(11)? == 0 || b.get(1)? != 1 {
+                continue;
+            }
+            // The final two zero bits of the image state overlap the
+            // common tail check below.
+            b.pos += skin_bits + 7;
+        }
         if b.pos == point - 113 && matches!(b.get(14)?, 0x18c0 | 0x1ac0 | 0x1bc0) {
             return Some((
                 Gear {
@@ -355,7 +377,9 @@ pub struct Actor {
     pub armour: u32,
     pub pack: u32,
     pub height: f32,
-
+    pub(crate) flags: u32,
+    pub(crate) jet_seconds: f32,
+    pub(crate) velocity: [f32; 3],
     pub death: crate::TargetPose,
     pub launcher: crate::shape::launcher::Pose,
 }
@@ -365,6 +389,7 @@ struct Sample {
     point: [f32; 3],
     yaw: f32,
     trigger: bool,
+    jet: bool,
     gear: Gear,
     identity: Option<u8>,
     death: Option<(usize, u8)>,
@@ -415,6 +440,7 @@ fn read_update(mut b: Reader, reference: [f32; 3], initial: bool) -> Option<Samp
         point,
         yaw,
         trigger: input.triggers[0],
+        jet: input.triggers[3],
         gear: Gear::default(),
         identity: None,
         scoped_dead: false,
@@ -546,6 +572,8 @@ impl Corner {
 }
 
 struct Segment {
+    flags: [u8; GAP],
+    jet_start: usize,
     entry: Corner,
     exit: Corner,
     start: usize,
@@ -1100,6 +1128,8 @@ impl Players {
                     return;
                 }
                 let mut segment = Segment {
+                    flags: [0; GAP],
+                    jet_start: t.tick,
                     entry: Corner::default(),
                     exit: Corner::default(),
                     start: t.tick,
@@ -1112,6 +1142,9 @@ impl Players {
                 };
                 if let Some(i) = t.previous {
                     let previous = &mut self.segments[i];
+                    if previous.from.jet && segment.from.jet {
+                        segment.jet_start = previous.jet_start;
+                    }
                     segment.entry = Corner::between(previous, &segment);
                     previous.exit = segment.entry;
                 }
@@ -1223,6 +1256,56 @@ impl Players {
     pub fn count(&self) -> usize {
         self.segments.len()
     }
+    // Short ghost indices can alias. Resolve each flag once in time order,
+    // before camera culling, so a seek or a change in draw order cannot
+    // move it between two tracks with the same inferred target.
+    pub(crate) fn mark_flags(
+        &mut self,
+        flags: &super::radio::Flags,
+        ticks: usize,
+        homes: [[f32; 3]; 2],
+    ) {
+        for segment in &mut self.segments {
+            segment.flags.fill(0);
+        }
+        for (team, keys) in flags.0.iter().enumerate() {
+            let mut anchor = homes[team];
+            for (i, &(start, state)) in keys.iter().enumerate() {
+                let id = match state {
+                    super::FlagState::Home => {
+                        anchor = homes[team];
+                        continue;
+                    }
+                    super::FlagState::Away => continue,
+                    super::FlagState::Carried(id) => id,
+                };
+                let end = keys.get(i + 1).map_or(ticks, |k| k.0);
+                let mut first = self.segments.partition_point(|s| s.end <= start);
+                for tick in start..end {
+                    while self.segments.get(first).is_some_and(|s| s.end <= tick) {
+                        first += 1;
+                    }
+                    let candidates = self.segments[first..]
+                        .iter_mut()
+                        .take_while(|s| s.end <= tick + GAP)
+                        .filter(|s| {
+                            s.start <= tick
+                                && tick - s.start < GAP
+                                && s.from.death.is_none()
+                                && s.from.gear.target == Some(id)
+                        });
+                    if let Some(s) = candidates.min_by(|a, b| {
+                        let cost = |s: &Segment| squared(anchor, s.pose(tick as f32).0);
+                        cost(a).total_cmp(&cost(b))
+                    }) {
+                        s.flags[tick - s.start] |= 1 << team;
+                        anchor = s.pose(tick as f32).0;
+                    }
+                }
+            }
+        }
+    }
+
     fn at_tick(&self, tick: usize) -> impl Iterator<Item = &Segment> {
         let start = self.segments.partition_point(|s| s.end <= tick);
         self.segments[start..]
@@ -1271,7 +1354,7 @@ impl Players {
         self.at_tick(tick).filter_map(move |s| {
             let per_tick = s.distance / s.duration();
             let speed = per_tick * 1000. / super::MOVE_MS as f32;
-            if s.from.death.is_some() || speed <= 1. || speed > max_speed {
+            if s.from.death.is_some() || s.from.jet || speed <= 1. || speed > max_speed {
                 return None;
             }
             let before = s.travel + (tick - s.start) as f32 * per_tick;
@@ -1344,7 +1427,16 @@ impl Players {
                 armour: class as u32,
                 pack: gear.pack.map_or(0, |p| p as u32 + 1),
                 height,
-
+                flags: s.flags.get(tick - s.start).copied().unwrap_or_default() as u32,
+                jet_seconds: if s.from.jet && s.from.death.is_none() {
+                    (time - s.jet_start as f32) * super::MOVE_MS as f32 / 1000.
+                } else {
+                    -1.
+                },
+                velocity: {
+                    let [x, y, z, _] = s.velocity();
+                    [x, y, z].map(|v| v * 1000. / super::MOVE_MS as f32)
+                },
                 launcher: self.launchers[weapon.model_slot()],
                 death,
                 motion: [
@@ -1381,6 +1473,9 @@ pub(super) mod tests {
     use crate::network::Writer;
 
     pub(in crate::network::recording) fn remote(x: u32, yaw: u32, trigger: bool) -> [u8; 32] {
+        remote_move(x, yaw, trigger, false)
+    }
+    fn remote_move(x: u32, yaw: u32, trigger: bool, jet: bool) -> [u8; 32] {
         let mut bytes = [0; 32];
         let mut b = Writer {
             bytes: &mut bytes,
@@ -1405,6 +1500,7 @@ pub(super) mod tests {
             triggers: [false; 6],
         };
         movement.triggers[0] = trigger;
+        movement.triggers[3] = jet;
         movement.write(&mut b);
         b.put(1, 1);
         b.put(0, 5);
@@ -1446,6 +1542,7 @@ pub(super) mod tests {
             point,
             yaw: 0.,
             trigger: false,
+            jet: false,
             gear: Gear::default(),
             identity: Some(159),
             scoped_dead: false,
@@ -1623,6 +1720,7 @@ pub(super) mod tests {
             point: [x, 0., 0.],
             yaw: 0.,
             trigger: false,
+            jet: false,
             gear: Gear::default(),
             death: None,
             scoped_dead: false,
@@ -1842,6 +1940,7 @@ pub(super) mod tests {
             point: [0., 0., 0.],
             yaw: 0.5,
             trigger: false,
+            jet: false,
             gear: Gear::default(),
             identity: Some(107),
             scoped_dead: false,
@@ -1966,6 +2065,7 @@ pub(super) mod tests {
                     scoped_dead: false,
                     death: (tick == 8297).then_some((8297, 26)),
                     trigger: false,
+                    jet: false,
                     gear: Gear::default(),
                 }],
             );
@@ -1984,6 +2084,7 @@ pub(super) mod tests {
             identity: Some(55),
             yaw: 1.,
             trigger: false,
+            jet: false,
             gear: Gear::default(),
             scoped_dead: false,
             death: None,
@@ -2041,6 +2142,7 @@ pub(super) mod tests {
                 tick + 1,
                 vec![Sample {
                     trigger: false,
+                    jet: false,
                     gear: Gear::default(),
                     ..next
                 }],
@@ -2061,6 +2163,7 @@ pub(super) mod tests {
             point: [0.; 3],
             yaw: 0.,
             trigger: false,
+            jet: false,
             gear: Gear::default(),
             identity: Some(7),
             scoped_dead: false,
@@ -2140,11 +2243,108 @@ pub(super) mod tests {
                 vec![Sample {
                     gear: Gear::default(),
                     trigger: false,
+                    jet: false,
                     ..next
                 }],
             );
             assert_eq!(p.deaths(), 0);
             assert_eq!(p.visitors(tick).count(), 1);
+        }
+    }
+
+    #[test]
+    fn carrier_survives_reordering_and_drops_on_the_recorded_tick() {
+        use super::super::{radio::Flags, FlagState::*};
+        let mut p = Players::default();
+        for tick in 0..=5 {
+            let mut samples = vec![];
+            for x in [1000, 2000] {
+                let packet = remote(x + tick * 20, 0, false);
+                samples.push(
+                    read_update(
+                        Reader {
+                            bytes: &packet,
+                            pos: 16,
+                        },
+                        [0.; 3],
+                        false,
+                    )
+                    .unwrap(),
+                );
+            }
+            p.link(tick as usize, samples);
+        }
+        for segment in &mut p.segments {
+            segment.from.gear.target = Some(47);
+        }
+        let flags = Flags([
+            vec![(1, Carried(47)), (3, Away), (4, Home)],
+            vec![(2, Carried(47)), (4, Home)],
+        ]);
+        p.mark_flags(&flags, 6, [[0.; 3]; 2]);
+        let mut actors = [Actor::default(); 12];
+        for (t, expected) in [(4, 0), (3, 2), (2, 3), (1, 1), (0, 0), (2, 3)] {
+            let mut eye = [0.; 7];
+            if t % 2 == 0 {
+                eye[0] = 20.;
+            }
+            assert_eq!(p.sample(t as f32, eye, &mut actors), 2);
+            for a in &actors[..2] {
+                assert_eq!(a.flags, if a.motion[0] < 15. { expected } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn remote_jet_uses_trigger_time_and_rewinds() {
+        let mut players = Players::default();
+        for tick in 1..=5 {
+            let packet = remote_move(1000 + tick * 20, 0, false, tick < 4);
+            players.observe(&packet, 5, tick as usize, [0.; 3]);
+        }
+        let mut out = [Actor::default(); 12];
+        for (tick, expected) in [(3.5, 0.080), (4., -1.), (1.5, 0.016)] {
+            assert_eq!(players.sample(tick, [0.; 7], &mut out), 1);
+            assert!((out[0].jet_seconds - expected).abs() < 0.0001);
+            assert!((out[0].velocity[0] - 6.25).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn flag_skin_preserves_initial_carrier_identity() {
+        for (protocol, bits, image) in [
+            (Protocol::Timestamped, 16, 962),
+            (Protocol::Compact, 11, 977),
+        ] {
+            let mut bytes = [0; 48];
+            let mut w = Writer {
+                bytes: &mut bytes,
+                pos: 5,
+            };
+            w.put(0x132, 9);
+            w.put(187, 11);
+            w.put(3, 2);
+            w.put(45, 9);
+            w.pos += 23;
+            w.put(0x9f, 8);
+            w.put(3, 2);
+            w.put(350, 11);
+            w.pos += 11;
+            w.put(3, 2);
+            w.put(692, 11);
+            w.pos += 9;
+            w.put(6, 3);
+            w.put(image, 11);
+            w.put(1, 1);
+            w.put(2, bits);
+            w.pos += 9;
+            w.put(0x1ac0 >> 2, 12);
+            let point = 5 + 221 + 22 + bits;
+            let (gear, start) = initial(protocol, WeaponTable::Early, &bytes, point).unwrap();
+            assert_eq!(start, 5);
+            assert_eq!(gear.target, Some(45));
+            assert_eq!(gear.weapon, Some(Weapon::Disc));
+            assert!(initial(protocol, WeaponTable::Early, &bytes, point - 1).is_none());
         }
     }
 
@@ -2201,6 +2401,7 @@ pub(super) mod tests {
                         point: [x, 0., 0.],
                         yaw: 0.,
                         trigger: false,
+                        jet: false,
                         gear: Gear::default(),
                         identity: None,
                         scoped_dead: false,
@@ -2320,6 +2521,7 @@ pub(super) mod tests {
                     identity: Some(i),
                     scoped_dead: false,
                     death: None,
+                    jet: false,
                     trigger: i == 12 && tick == 1,
                 })
                 .collect();

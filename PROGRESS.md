@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+Replay mounts CTF flags on the animated carriers, restores team cloth colours and uses recorded jet input for armour poses and nozzle exhaust. Verified on Surreal and Beggars Run, including seeking. Carrier tracking still depends on the initial roster and inferred ghost identities. Next decode dropped flag world positions, late-join state and coasting animations.
+
 CTF replay now plays drop and return sounds, including simultaneous flag events. The eight recordings yielded 342 drops and 223 returns. Next use the decoded events to show flag status in the objective HUD and check initial state for late joins.
 
 CTF playback now plays team-specific flag pickup and capture sounds from recorded messages. Eight local recordings yielded 392 pickups and 50 captures. All capture ticks matched score changes. The Beggars Run viewer verified four playback cues, repeated frames and rewinds.

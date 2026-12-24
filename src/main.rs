@@ -1267,6 +1267,15 @@ unsafe extern "C" fn replay_actors(
         };
     }
     let (count, pulse) = rec.actors(tick, out);
+    if let Desktop::Single(sim) = unsafe { &mut *desktop.cast::<Desktop>() } {
+        sim.replay_bodies(
+            rec,
+            tick,
+            &out[..count],
+            &mut player.targets,
+            &mut player.deployment,
+        );
+    }
     if let Some(frame) = rec.weapon_frame(tick) {
         *weapon = frame;
     } else {

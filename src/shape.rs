@@ -1348,6 +1348,11 @@ impl Inventory {
             } else {
                 path
             };
+            // The team flag artwork is in RGB even when alpha is zero.
+            if skin.is_some() && name.ends_with(".flag") {
+                mesh.tiles[start..].copy_from_slice(&hunters::cloth(self.asset(&path)?)?);
+                continue;
+            }
             // Fixed equipment skins store material data in alpha. Keep their
             // original RGB, but retain transparency for projected damage.
             if !(name == "skins/station_inventory" || fixture_skins.contains(&layer))

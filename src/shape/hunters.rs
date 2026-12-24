@@ -1,10 +1,10 @@
-//! Hunters cloth uses alpha for material data. ImageIO can discard even the
+//! Hunters and CTF cloth uses alpha for material data. ImageIO can discard even the
 //! straight RGB of the base image because every alpha byte is zero.
 use super::*;
 
 // The shipped skins are non-interlaced RGBA8 with unfiltered scanlines.
-fn cloth(png: &[u8]) -> io::Result<Vec<u8>> {
-    let bad = || invalid("invalid Hunters cloth PNG");
+pub(super) fn cloth(png: &[u8]) -> io::Result<Vec<u8>> {
+    let bad = || invalid("invalid flag cloth PNG");
     let word = |p: &[u8]| u32::from_be_bytes(p[..4].try_into().unwrap()) as usize;
     let mut chunks = png.strip_prefix(b"\x89PNG\r\n\x1a\n").ok_or_else(bad)?;
     let mut data = Vec::new();

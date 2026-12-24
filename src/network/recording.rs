@@ -7,6 +7,7 @@ use super::{effects::decode_effects, ControlUpdate, Reader, ServerView, MOVE_MS}
 use crate::{archive::inflate_recording, invalid};
 pub use players::{Actor, Report};
 pub use radio::Call;
+pub(crate) use radio::FlagState;
 use std::{
     f32::consts::TAU,
     io::{self, Read},
@@ -140,6 +141,8 @@ pub struct Recording {
     pub truncated: bool,
     radio: Vec<Call>,
     scores: radio::Scores,
+    pub(crate) flags: radio::Flags,
+    pub(crate) flag_start: Option<usize>,
     stations: stations::Stations,
     pub(crate) turret_shots: Vec<stations::Round>,
     pub(crate) message_sounds: Vec<(usize, String)>,
@@ -337,11 +340,15 @@ impl Recording {
         players.weapons = players::WeaponTable::detect(protocol, data);
         stations.set_turret_table(protocol, players.weapons);
         stations.packet(protocol, snapshot, 0);
-        players.teams = teams::read(snapshot, protocol, book.as_ref());
+        let roster = teams::read(snapshot, protocol, book.as_ref());
+        players.teams = roster.teams;
         players.seed(snapshot);
         let terrain_file = book.as_ref().and_then(|book| terrain_file(snapshot, book));
         let mut decoder = assets
             .and_then(|(_, settings)| radio::Decoder::new(protocol, snapshot, book?, settings));
+        if let Some(d) = &mut decoder {
+            d.names = roster.names;
+        }
         let mut previous_time = None;
         let mut fire = Vec::new();
         let mut held = Vec::new();
@@ -504,6 +511,11 @@ impl Recording {
             message_sounds: decoder
                 .as_mut()
                 .map(|d| std::mem::take(&mut d.message_sounds))
+                .unwrap_or_default(),
+            flag_start: None,
+            flags: decoder
+                .as_mut()
+                .map(|d| std::mem::take(&mut d.flags))
                 .unwrap_or_default(),
             scores: decoder
                 .as_mut()
