@@ -26,6 +26,7 @@ Read the end of the [development log](docs/development-log.md) for current work.
 - Diagnose and resolve failures independently.
 - Provide progress updates without waiting for acknowledgement.
 - Maintain PROGRESS.md with completed and outstanding work.
+- Commit and push changes at logical breakpoints.
 - If blocked on one task, continue with independent tasks.
 - Only request user input when a decision genuinely requires it.
 - Never discard existing user changes.
