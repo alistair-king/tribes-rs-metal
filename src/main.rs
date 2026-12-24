@@ -1159,10 +1159,10 @@ unsafe extern "C" fn replay_audio(
         };
     }
     mix.shots = rec.shot_mix(tick, out.eye, yaw);
-    let (deploy, error) = sim.recorded_deployment_audio(rec, mix.previous, tick, out.eye, yaw);
+    let (deploy, message) = sim.recorded_event_audio(rec, mix.previous, tick, out.eye, yaw);
     mix.deploy = deploy;
-    out.hud_sound = error.map_or(std::ptr::null(), |clip| clip.as_ptr());
-    out.hud_sound_len = error.map_or(0, |clip| clip.len());
+    out.hud_sound = message.map_or(std::ptr::null(), |clip| clip.as_ptr());
+    out.hud_sound_len = message.map_or(0, |clip| clip.len());
     mix.step = sim.remote_step(rec, tick, out.eye, yaw);
     let (ground, contact) =
         sim.replay_listener(out.eye, [x, y, z], yaw, elapsed, rec.equipment_frame(tick));

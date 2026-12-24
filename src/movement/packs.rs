@@ -577,7 +577,7 @@ impl Simulation {
             slot[7] = style;
         }
     }
-    pub fn recorded_deployment_audio(
+    pub fn recorded_event_audio(
         &self,
         recording: &crate::network::recording::Recording,
         after: usize,
@@ -590,9 +590,9 @@ impl Simulation {
             return (best, None);
         }
         let settings = &self.combat.settings;
-        let errors = &recording.deploy_errors;
-        let error = errors
-            .get(errors.partition_point(|(t, _)| *t <= after))
+        let sounds = &recording.message_sounds;
+        let message = sounds
+            .get(sounds.partition_point(|(t, _)| *t <= after))
             .filter(|(t, _)| *t <= tick)
             .and_then(|(_, path)| settings.equipment.as_ref()?.message_clip(path));
         if let Some(field) = settings.station.as_ref().and_then(|s| s.field.as_ref()) {
@@ -656,7 +656,7 @@ impl Simulation {
                 };
             }
         }
-        (best, error)
+        (best, message)
     }
     pub fn deployable_turrets(
         &self,

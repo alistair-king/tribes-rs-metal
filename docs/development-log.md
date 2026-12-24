@@ -3276,3 +3276,11 @@ Use the mission's existing objective controls, team names and both team layouts.
 A temporary AppKit probe on Beggars Run showed 0–0 before tick 3958, 0–1 at 3958, 1–1 at 5110 and 821–218 at 54088 in viewer order. Seeking back restored 0–1. Release checks compared initial, final and rewound panel pixels. Last decoded totals in team-number order were Slapdash 208–7, recovered Riverdance 24–110, Beggars Run 218–821, Katabatic 224–109, Rollercoaster 817–9 and Surreal 615–516. The two recordings without installed matching TWL terrain also passed panel checks with a temporary Katabatic scene, Damnation 621–419 and Drifts 516–7. No change to map resolution.
 
 Passed 293 portable tests, 183 separate local installer tests, formatting, strict Clippy, debug and release builds and git diff --check.
+
+## Recorded CTF flag pickup and capture sounds
+
+Decode MsgCTFFlagTaken and MsgCTFFlagCapped in timestamped and compact recordings, including packet-local tag definitions. Validate the player and team arguments, flag team and player name or scoring team. Eight-argument variants include speed or possession time. Use the viewer's recorded message template and the supplied client callbacks to select the installed WAV. Only the four stock flag pickup and capture paths are accepted. The existing HUD audio channel plays the first message crossed per render step, so simultaneous notices can compete.
+
+The eight local recordings yielded 219 flag_snatch, 173 flag_taken, 36 flag_capture and 14 flag_lost cues. All 50 capture ticks matched the independently decoded large team score increases. Score timelines were unchanged. A temporary AppKit probe on Beggars Run reported active AVAudioPlayer playback at ticks 3958, 5110, 9961 and 16292 with four distinct clip lengths. The repeated frame and direct seek to 3958 supplied no clip. Crossing 3958 again after rewind played the pickup once. No subjective mix review. Next decode drop and return messages to support complete flag status and those sounds.
+
+Passed 293 portable tests, 184 separate installer tests, formatting, strict Clippy, debug and release builds and git diff --check.

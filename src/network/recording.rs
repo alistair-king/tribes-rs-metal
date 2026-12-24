@@ -142,7 +142,7 @@ pub struct Recording {
     scores: radio::Scores,
     stations: stations::Stations,
     pub(crate) turret_shots: Vec<stations::Round>,
-    pub(crate) deploy_errors: Vec<(usize, String)>,
+    pub(crate) message_sounds: Vec<(usize, String)>,
     pub(crate) chat: Vec<(usize, String, usize)>,
     pub(crate) players: players::Players,
     fire: Vec<usize>,
@@ -501,9 +501,9 @@ impl Recording {
             stations,
             turret_shots,
             terrain_file,
-            deploy_errors: decoder
+            message_sounds: decoder
                 .as_mut()
-                .map(|d| std::mem::take(&mut d.deploy_errors))
+                .map(|d| std::mem::take(&mut d.message_sounds))
                 .unwrap_or_default(),
             scores: decoder
                 .as_mut()

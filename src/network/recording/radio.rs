@@ -1,4 +1,4 @@
-//! Recorded chat, team scores and deployment feedback. Read only the known
+//! Recorded chat, CTF flag sounds, team scores and deployment feedback. Read only the known
 //! envelopes and pass data to the installed client callbacks, never eval it.
 use super::{Protocol, Reader};
 use crate::{
@@ -96,8 +96,7 @@ pub(super) struct Decoder<'a> {
     marker: Option<u32>,
     typed: Option<u32>,
     server: Option<u32>,
-    score_command: Option<u32>,
-    pub(super) deploy_errors: Vec<(usize, String)>,
+    pub(super) message_sounds: Vec<(usize, String)>,
     pub(super) scores: Scores,
     objective_seen: [bool; 2],
     pub(super) lines: Vec<(usize, String, usize)>,
@@ -140,8 +139,7 @@ impl<'a> Decoder<'a> {
         };
         let marker = command("CannedChatMessage", 8);
         let typed = command("ChatMessage", 7);
-        let server = command("ServerMessage", 4);
-        let score_command = command("ServerMessage", 5);
+        let server = command("ServerMessage", 0);
         if marker.is_none() && typed.is_none() && server.is_none() {
             return None;
         }
@@ -152,8 +150,7 @@ impl<'a> Decoder<'a> {
             marker,
             typed,
             server,
-            score_command,
-            deploy_errors: Vec::new(),
+            message_sounds: Vec::new(),
             scores: Default::default(),
             objective_seen: [false; 2],
             lines: Vec::new(),
@@ -342,6 +339,19 @@ impl<'a> Decoder<'a> {
         }
         None
     }
+    // The integer type prefix has already been consumed.
+    fn unsigned(r: &mut Reader<'_>) -> Option<u32> {
+        if r.get(1)? != 0 {
+            return None;
+        }
+        if r.get(1)? == 1 {
+            return r.get(7);
+        }
+        if r.get(1)? != 1 {
+            return None;
+        }
+        r.get(15).filter(|&n| n >= 128)
+    }
     fn score(&mut self, r: &mut Reader<'_>, start: usize, tick: usize) -> Option<()> {
         let (id, name) = self.event_tag(r, start)?;
         if !matches!(name.as_str(), "MsgTeamScoreIs" | "MsgTeamScore") || r.get(2)? != 0 {
@@ -357,20 +367,10 @@ impl<'a> Decoder<'a> {
             2 => 1,
             _ => return None,
         };
-        if r.get(3)? != 0b011 {
+        if r.get(2)? != 3 {
             return None;
         }
-        let score = if r.get(1)? == 1 {
-            r.get(7)?
-        } else if r.get(1)? == 1 {
-            let wide = r.get(15)?;
-            if wide < 128 {
-                return None;
-            }
-            wide
-        } else {
-            return None;
-        };
+        let score = Self::unsigned(r)?;
         // The scoreboard sends 0-0 during debrief. Once objective updates
         // begin, only the objective stream drives that row of the HUD.
         if name == "MsgTeamScoreIs" {
@@ -380,6 +380,75 @@ impl<'a> Decoder<'a> {
         }
         self.tags.insert(id, name);
         self.scores.update(tick, team, score as u16);
+        Some(())
+    }
+    fn flag(&mut self, r: &mut Reader<'_>, start: usize, tick: usize, count: u32) -> Option<()> {
+        let (id, name) = self.event_tag(r, start)?;
+        let captured = match name.as_str() {
+            "MsgCTFFlagTaken" => false,
+            "MsgCTFFlagCapped" => true,
+            _ => return None,
+        };
+        let (key, msg) = self.event_tag(r, start)?;
+        let text = msg.strip_prefix('\x04')?;
+        let (_, clip) = text.split_once("~w")?;
+        if !matches!(
+            clip,
+            "fx/misc/flag_snatch.wav"
+                | "fx/misc/flag_taken.wav"
+                | "fx/misc/flag_capture.wav"
+                | "fx/misc/flag_lost.wav"
+        ) {
+            return None;
+        }
+        // Player and team display names are handles or a literal zero.
+        // The sound is already addressed to this viewer in the template.
+        for _ in 0..2 {
+            match r.get(2)? {
+                2 => {
+                    r.get(self.width)?;
+                }
+                3 if r.get(9)? == 2 => {}
+                _ => return None,
+            }
+        }
+        if r.get(4)? != 11 {
+            return None;
+        }
+        let team = r.get(7)?;
+        if !matches!(team, 1 | 2) {
+            return None;
+        }
+        if captured {
+            if r.get(4)? != 11 || r.get(7)? != 3 - team {
+                return None;
+            }
+        } else {
+            self.text(r)?;
+        }
+        // Some servers append pickup speed or elapsed possession time.
+        if count == 8 {
+            match r.get(2)? {
+                1 if r.get(1)? == 0 => {
+                    self.book.string(r)?;
+                }
+                3 => {
+                    Self::unsigned(r)?;
+                }
+                _ => return None,
+            }
+        }
+        let notice = self
+            .ui
+            .client_notice(&[vec![
+                Val::Object(1),
+                Val::Text(name.clone()),
+                Val::Text(format!(r"\c2{text}")),
+            ]])
+            .ok()?;
+        let path = notice.sound?;
+        self.tags.extend([(id, name), (key, msg)]);
+        self.message_sounds.push((tick, path));
         Some(())
     }
     fn deployment(&mut self, r: &mut Reader<'_>, start: usize, tick: usize) -> Option<()> {
@@ -409,7 +478,7 @@ impl<'a> Decoder<'a> {
         self.tags
             .extend([(name_id, name), (msg_id, msg), (audio_id, audio)]);
         if let Some(path) = notice.sound {
-            self.deploy_errors.push((tick, path));
+            self.message_sounds.push((tick, path));
         }
         Some(())
     }
@@ -418,28 +487,30 @@ impl<'a> Decoder<'a> {
         // argument count and command tag, then require every field to parse.
         let bits = 7 + self.width;
         let mask = (1 << bits) - 1;
-        let score = self.score_command;
         let mut end = 0;
         for (i, window) in bytes.windows(4).enumerate() {
             let word = u32::from_le_bytes(window.try_into().unwrap());
             for shift in 0..8 {
                 let start = i * 8 + shift;
-                let id = Some((word >> shift) & mask);
-                if start < end
-                    || (id != self.marker && id != self.typed && id != self.server && id != score)
-                {
+                let command = (word >> shift) & mask;
+                let id = Some(command);
+                let server = Some(command & !31) == self.server;
+                if start < end || (!server && id != self.marker && id != self.typed) {
                     continue;
                 }
                 let mut r = Reader {
                     bytes,
                     pos: start + bits,
                 };
-                if id == score {
-                    if self.score(&mut r, start, tick).is_some() {
-                        end = r.pos;
-                    }
-                } else if id == self.server {
-                    if self.deployment(&mut r, start, tick).is_some() {
+                if server {
+                    let count = command & 31;
+                    let parsed = match count {
+                        4 => self.deployment(&mut r, start, tick),
+                        5 => self.score(&mut r, start, tick),
+                        7 | 8 => self.flag(&mut r, start, tick, count),
+                        _ => None,
+                    };
+                    if parsed.is_some() {
                         end = r.pos;
                     }
                 } else if id == self.typed {
@@ -583,6 +654,94 @@ mod tests {
 
     #[test]
     #[ignore = "requires original installer"]
+    fn flag_audio_follows_viewer_template_in_both_protocols() {
+        let (inv, game) =
+            Inventory::load_replay_game(std::path::Path::new(crate::INSTALLER)).unwrap();
+        for (protocol, width) in [(Protocol::Timestamped, 16), (Protocol::Compact, 10)] {
+            let mut snapshot = [0; 512];
+            let mut s = Writer {
+                bytes: &mut snapshot,
+                pos: 0,
+            };
+            for (id, value) in [
+                "ServerMessage",
+                "MsgCTFFlagTaken",
+                "MsgCTFFlagCapped",
+                "\x04Your flag has been taken by %1!~wfx/misc/flag_taken.wav",
+                "\x04You took the %2 flag. (speed: %5Kph)~wfx/misc/flag_snatch.wav",
+                "\x04%1 captured the %2 flag!~wfx/misc/flag_capture.wav",
+                "\x04Your flag was captured by %1. (Held: %5)~wfx/misc/flag_lost.wav",
+                "\x04Other~wfx/misc/misc.error.wav",
+            ]
+            .iter()
+            .enumerate()
+            {
+                s.put(1, 1);
+                if width == 16 {
+                    s.put(id as u32, width);
+                }
+                text(&mut s, value);
+            }
+            let mut decoder = Decoder::new(
+                protocol,
+                &snapshot,
+                Codebook::build(&inv.radio_frequencies).unwrap(),
+                &game,
+            )
+            .unwrap();
+            for (i, sound) in ["taken", "snatch", "capture", "lost", ""]
+                .iter()
+                .enumerate()
+            {
+                let mut bytes = [0; 64];
+                let mut w = Writer {
+                    bytes: &mut bytes,
+                    pos: 3,
+                };
+                let extra = i % 2 == 1;
+                w.put(if extra { 8 } else { 7 }, 5);
+                for id in [0, if i < 2 { 1 } else { 2 }, 3 + i as u32, 20] {
+                    w.put(2, 2);
+                    w.put(id, width);
+                }
+                if matches!(i, 0 | 3) {
+                    w.put(11, 11);
+                } else {
+                    w.put(2, 2);
+                    w.put(21, width);
+                }
+                w.put(27, 11);
+                if i < 2 {
+                    w.put(1, 3);
+                    text(&mut w, "Runner");
+                } else {
+                    w.put(43, 11);
+                }
+                if extra {
+                    if i == 1 {
+                        w.put(19, 5);
+                        w.put(150, 15);
+                    } else {
+                        w.put(1, 3);
+                        text(&mut w, "0:14");
+                    }
+                }
+                let len = w.pos.div_ceil(8);
+                decoder.packet(&bytes[..len - 1], i, &mut vec![]);
+                assert_eq!(decoder.message_sounds.len(), i);
+                decoder.packet(&bytes[..len], i, &mut vec![]);
+                if !sound.is_empty() {
+                    let path = format!("fx/misc/flag_{sound}.wav");
+                    assert!(decoder.ui.message_clip(&path).unwrap().starts_with(b"RIFF"));
+                    assert_eq!(decoder.message_sounds[i], (i, path));
+                }
+            }
+            assert_eq!(decoder.message_sounds.len(), 4);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires original installer"]
     fn deployment_rejection_uses_recorded_tags_and_script_message_audio() {
         let (inv, game) =
             Inventory::load_replay_game(std::path::Path::new(crate::INSTALLER)).unwrap();
@@ -648,8 +807,8 @@ mod tests {
             decoder.packet(&repeat, 3, &mut calls);
             assert!(calls.is_empty());
             assert_eq!(decoder.lines.len(), 2);
-            assert_eq!(decoder.deploy_errors.len(), 2);
-            for (i, (tick, path)) in decoder.deploy_errors.iter().enumerate() {
+            assert_eq!(decoder.message_sounds.len(), 2);
+            for (i, (tick, path)) in decoder.message_sounds.iter().enumerate() {
                 assert_eq!(*tick, i + 2);
                 assert_eq!(
                     decoder.lines[i],
