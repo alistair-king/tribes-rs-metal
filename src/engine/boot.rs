@@ -30,6 +30,6 @@ pub fn run(vm: &mut Vm<Sim>, milliseconds: u32) {
         if vm.host.quit {
             break;
         }
-        vm.advance(TICK);
+        vm.tick();
     }
 }

@@ -43,6 +43,13 @@ impl Tags {
             None => "",
         }
     }
+    pub(super) fn expand(&self, tag: &str, args: &[Rc<str>]) -> Option<String> {
+        // Text that arrived earlier already has its words. Only the number
+        // counts, as in the original.
+        let number = tag.starts_with(MARK).then(|| Self::number(tag))?;
+        let args: Vec<_> = args.iter().map(|arg| Self::after(arg).into()).collect();
+        Some(format!("{MARK}{number} {}", self.build(number, &args)))
+    }
     /// Replace `%1` to `%9`.
     pub(super) fn build(&self, tag: &str, args: &[Rc<str>]) -> String {
         let format = self.get(tag);

@@ -3,6 +3,7 @@ use super::{
     super::number::{format_g, truncate},
     int, to_float, Objects, Rc, Row, Value, Vm,
 };
+use crate::engine::matrix::{self, Transform};
 
 const MODULUS: u32 = 0x7fff_ffff;
 const MULTIPLIER: u64 = 16807;
@@ -11,11 +12,10 @@ fn float(args: &[Rc<str>], i: usize) -> f64 {
     to_float(&args[i])
 }
 fn vector(text: &str) -> [f32; 3] {
-    let mut words = text.split_ascii_whitespace().map(|w| to_float(w) as f32);
-    std::array::from_fn(|_| words.next().unwrap_or(0.))
+    matrix::numbers(text)
 }
 pub(super) fn vector_text(v: [f32; 3]) -> Value {
-    v.map(|n| format_g(n.into())).join(" ").into()
+    matrix::print(&v).into()
 }
 fn each(a: &str, b: &str, combine: impl Fn(f32, f32) -> f32) -> Value {
     let (a, b) = (vector(a), vector(b));
@@ -31,7 +31,7 @@ fn number_text(n: f32) -> Value {
 impl<H: Objects> Vm<H> {
     /// The generator in the original executable: multiply by 16807, modulo
     /// 2^31 - 1.
-    fn next_random(&mut self) -> u32 {
+    pub fn next_random(&mut self) -> u32 {
         self.random = (u64::from(self.random) * MULTIPLIER % u64::from(MODULUS)) as u32;
         self.random
     }
@@ -164,6 +164,36 @@ pub(super) fn table<H: Objects>() -> &'static [Row<H>] {
             let mut corner = || std::array::from_fn::<f32, 3, _>(|_| n.next().unwrap_or(0.));
             let (low, high) = (corner(), corner());
             vector_text(std::array::from_fn(|i| (low[i] + high[i]) * 0.5))
+        }),
+        // This one takes degrees and keeps the axis as written.
+        ("MatrixCreate", 2, 2, |_, a| {
+            let [x, y, z, angle] = matrix::numbers(&a[1]);
+            let [px, py, pz] = vector(&a[0]);
+            matrix::print(&[px, py, pz, x, y, z, angle.to_radians()]).into()
+        }),
+        ("MatrixCreateFromEuler", 1, 1, |_, a| {
+            let place = Transform {
+                position: [0.; 3],
+                rotation: matrix::from_euler(vector(&a[0])),
+            };
+            place.to_string().into()
+        }),
+        ("MatrixMultiply", 2, 2, |_, a| {
+            let (outer, inner) = (Transform::parse(&a[0]), Transform::parse(&a[1]));
+            outer.then(inner).to_string().into()
+        }),
+        ("MatrixMulVector", 2, 2, |_, a| {
+            let turn = Transform::parse(&a[0]).rotation;
+            vector_text(matrix::apply(turn, vector(&a[1])))
+        }),
+        ("MatrixMulPoint", 2, 2, |_, a| {
+            vector_text(Transform::parse(&a[0]).point(vector(&a[1])))
+        }),
+        // Right, forward and up after turning about an axis.
+        ("VectorOrthoBasis", 1, 1, |_, a| {
+            let [x, y, z, angle] = matrix::numbers(&a[0]);
+            let sides = matrix::transpose(matrix::rotation([x, y, z], angle));
+            matrix::print(sides.as_flattened()).into()
         }),
     ]
 }

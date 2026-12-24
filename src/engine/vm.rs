@@ -512,6 +512,15 @@ impl<H: Objects> Vm<H> {
         self.set_variable(&key, value.into().into());
     }
 
+    /// A tag as it arrives over the network: its number, a space and its text,
+    /// with `%1` to `%9` filled in. None if the text is not a tag.
+    pub fn expand_tag(&self, tag: &str, args: &[Rc<str>]) -> Option<String> {
+        self.tags.expand(tag, args)
+    }
+    pub fn tagged(&self, tag: &str) -> Rc<str> {
+        self.tags.get(tag)
+    }
+
     fn activate(&mut self, package: &str) {
         let package = parser::lower(package);
         if !package.is_empty() && !self.active.contains(&package) {

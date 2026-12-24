@@ -11,6 +11,7 @@ mod image_state;
 mod interior;
 mod material;
 pub mod movement;
+mod navigation;
 pub mod network;
 mod station;
 pub use environment::rain::Rain;

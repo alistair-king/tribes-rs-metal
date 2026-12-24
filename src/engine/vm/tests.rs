@@ -284,6 +284,52 @@ fn math_functions() {
     );
 }
 
+/// The expected numbers come from the original executable.
+#[test]
+fn matrix_functions_match_the_original() {
+    let (mut vm, _folder) = machine("matrix");
+    for (call, expected) in [
+        (
+            "MatrixCreate(\"1 2 3\", \"0 0 2 0.5\")",
+            "1 2 3 0 0 2 0.00872665",
+        ),
+        ("MatrixCreateFromEuler(\"0 0 1.5\")", "0 0 0 0 0 -1 1.5"),
+        (
+            "MatrixCreateFromEuler(\"0.3 -0.4 1.1\")",
+            "0 0 0 -0.421365 0.168364 -0.891126 1.14087",
+        ),
+        (
+            "MatrixMultiply(\"1 2 3 0 0 1 1.5708\", \"0 1 0 1 0 0 0.5\")",
+            "2 2 3 0.240162 -0.240163 0.940555 1.63205",
+        ),
+        (
+            "MatrixMultiply(\"1 2 3 0 0 1 4\", \"5 1 0 0 1 0 2.5\")",
+            "-3.02502 5.13037 3 0.870436 -0.398362 0.289223 3.40479",
+        ),
+        (
+            "MatrixMulVector(\"5 6 7 0.6 0 0.8 2\", \"1 2 3\")",
+            "3.58779 0.0770039 1.05916",
+        ),
+        (
+            "MatrixMulPoint(\"5 6 7 0.6 0 0.8 2\", \"1 2 3\")",
+            "8.58779 6.077 8.05916",
+        ),
+        ("MatrixMulVector(\"0 0 0\", \"0 1 0\")", "0 1 0"),
+        (
+            "VectorOrthoBasis(\"0 0 1 1.5707963\")",
+            "0 -1 0 1 0 0 0 0 1",
+        ),
+    ] {
+        let found = vm.eval_text(&format!("return {call};"));
+        let numbers =
+            |text: &str| -> Vec<f64> { text.split(' ').map(|w| w.parse().unwrap()).collect() };
+        let (a, b) = (numbers(&found), numbers(expected));
+        assert_eq!(a.len(), b.len(), "{call}");
+        let near = a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 2e-5);
+        assert!(near, "{call}: {found}, not {expected}");
+    }
+}
+
 #[test]
 fn later_definitions_and_packages_override() {
     let (mut vm, _dir) = machine("packages");

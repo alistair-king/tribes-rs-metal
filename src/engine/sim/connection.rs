@@ -1,0 +1,228 @@
+//! Players' connections and the commands that scripts send across them.
+//!
+//! A listen server runs the server and the client scripts in one program, as
+//! in the original, so a local player still goes through every loading phase.
+//! Commands arrive in order at the next step instead of immediately.
+use super::{
+    methods::{add_rows, this, truth, Row},
+    Event, Sim, ROOT,
+};
+use crate::engine::vm::{number::to_int, Objects, Value, Vm};
+use std::rc::Rc;
+
+#[derive(Default)]
+pub(super) struct Connection {
+    /// What the player's input moves: a player, vehicle, turret or camera.
+    control: Option<u32>,
+    /// The client receives the server's objects.
+    ghosting: bool,
+    /// The controlled object that the client knows about.
+    seen: Option<u32>,
+    has_datablocks: bool,
+    pub(super) sensor_group: u32,
+    target: Option<i32>,
+    fov: Option<Rc<str>>,
+}
+
+/// Milliseconds.
+const LIGHTING_TIME: u32 = 1000;
+const SERVER: &str = "ServerConnection";
+pub(super) const CLIENT: &str = "LocalClientConnection";
+
+pub(super) fn register(vm: &mut Vm<Sim>) {
+    add_rows(vm, CALLS);
+}
+impl Sim {
+    /// The object that a connection steers.
+    pub fn control(&self, connection: u32) -> Option<u32> {
+        let object = self.connections.get(&connection)?.control;
+        object.filter(|id| self.get(*id).is_some())
+    }
+    /// The connection that steers an object.
+    pub fn controller(&self, object: u32) -> Option<u32> {
+        let mut found = self.connections.iter();
+        found
+            .find(|(_, c)| c.control == Some(object))
+            .map(|(id, _)| *id)
+    }
+}
+
+impl Vm<Sim> {
+    /// Tell the client when it gets something to control and had nothing
+    /// before. Scripts then leave the loading screen.
+    pub(super) fn show_control(&mut self) {
+        let Some(client) = self.host.find(CLIENT) else {
+            return;
+        };
+        let control = self.host.control(client);
+        let link = connection(self, client);
+        let control = control.filter(|_| link.ghosting);
+        let before = std::mem::replace(&mut link.seen, control);
+        if let (None, Some(_), Some(server)) = (before, control, self.host.find(SERVER)) {
+            self.notify(server, "initialControlSet", &[]);
+        }
+    }
+}
+
+fn connection(vm: &mut Vm<Sim>, id: u32) -> &mut Connection {
+    vm.host.connections.entry(id).or_default()
+}
+fn connect_locally(vm: &mut Vm<Sim>, a: &[Rc<str>]) -> Value {
+    let mut join = |name: &str, group: &str| {
+        let class = vm.host.classes.find("GameConnection").expect("a class");
+        let id = vm.host.insert(class, name, false);
+        vm.register_object(id);
+        let group = vm.host.find(group).expect("a built-in group");
+        vm.host.add_member(group, id);
+        id
+    };
+    join(SERVER, "ClientConnectionGroup");
+    let client = join(CLIENT, "ClientGroup");
+    vm.notify(client, "onConnect", a);
+    vm.call("LocalConnectionAccepted", &[]);
+    ().into()
+}
+/// Run a script function at the next step, unless the connection closes.
+fn send(vm: &mut Vm<Sim>, connection: u32, name: &str, args: Vec<Rc<str>>, method: bool) {
+    let event = Event {
+        target: connection,
+        name: name.into(),
+        args,
+        method,
+    };
+    vm.host.post(1, event);
+}
+/// Tags cross the network with their text. A `%1` in the text stands for the
+/// argument after it.
+fn expand(vm: &Vm<Sim>, args: &[Rc<str>]) -> Vec<Rc<str>> {
+    let mut args = args.to_vec();
+    for i in (0..args.len()).rev() {
+        if let Some(text) = vm.expand_tag(&args[i], &args[i + 1..]) {
+            args[i] = text.into();
+        }
+    }
+    args
+}
+/// The name of a command without its tag number.
+fn command(name: &str) -> &str {
+    name.split_once(' ').map_or("", |(_, name)| name)
+}
+
+const CALLS: &[Row] = &[
+    ("", "localConnect", connect_locally),
+    ("", "commandToServer", |vm, a| {
+        let client = vm.host.find(CLIENT);
+        if let Some(client) = client {
+            let mut args = expand(vm, a);
+            let name = format!("serverCmd{}", command(&args[0]));
+            args[0] = client.to_string().into();
+            send(vm, client, &name, args, false);
+        }
+        ().into()
+    }),
+    ("", "commandToClient", |vm, a| {
+        let Some(client) = vm.host.find(&a[0]) else {
+            return ().into();
+        };
+        // Computer players have no client to run a command on.
+        if &*vm.host.class(client).name == "GameConnection" {
+            let args = expand(vm, &a[1..]);
+            let name = format!("clientCmd{}", command(&args[0]));
+            send(vm, client, &name, args[1..].to_vec(), false);
+        }
+        ().into()
+    }),
+    ("NetConnection", "getAddress", |vm, a| {
+        let name = &vm.host.objects[&this(a)].name;
+        let local = [CLIENT, SERVER].contains(&&**name);
+        if local { "Local" } else { "" }.into()
+    }),
+    // A local connection has no delay and loses nothing.
+    ("NetConnection", "getPing", |_, _| 0.into()),
+    ("NetConnection", "getPacketLoss", |_, _| 0.into()),
+    ("NetConnection", "setSimulatedNetParams", |_, _| ().into()),
+    ("NetConnection", "checkMaxRate", |_, _| ().into()),
+    ("NetConnection", "transmitPaths", |_, _| ().into()),
+    ("NetConnection", "clearPaths", |_, _| ().into()),
+    ("GameConnection", "setMissionCRC", |_, _| ().into()),
+    ("GameConnection", "activateGhosting", |vm, a| {
+        connection(vm, this(a)).ghosting = true;
+        ().into()
+    }),
+    ("GameConnection", "resetGhosting", |vm, a| {
+        connection(vm, this(a)).ghosting = false;
+        ().into()
+    }),
+    // Both sides share their datablocks, so sending them takes no time.
+    ("GameConnection", "transmitDataBlocks", |vm, a| {
+        send(vm, this(a), "dataBlocksDone", vec![a[1].clone()], true);
+        ().into()
+    }),
+    ("GameConnection", "setReceivedDataBlocks", |vm, a| {
+        connection(vm, this(a)).has_datablocks = truth(&a[1]);
+        ().into()
+    }),
+    ("GameConnection", "getReceivedDataBlocks", |vm, a| {
+        connection(vm, this(a)).has_datablocks.into()
+    }),
+    ("GameConnection", "getAuthInfo", |_, _| "".into()),
+    ("GameConnection", "isAIControlled", |vm, a| {
+        vm.host.is_a(this(a), "AIConnection").into()
+    }),
+    ("GameConnection", "setSensorGroup", |vm, a| {
+        connection(vm, this(a)).sensor_group = to_int(&a[1]);
+        ().into()
+    }),
+    ("GameConnection", "getSensorGroup", |vm, a| {
+        connection(vm, this(a)).sensor_group.into()
+    }),
+    ("GameConnection", "setTargetId", |vm, a| {
+        connection(vm, this(a)).target = Some(to_int(&a[1]) as i32);
+        ().into()
+    }),
+    ("GameConnection", "getTargetId", |vm, a| {
+        connection(vm, this(a)).target.unwrap_or(-1).into()
+    }),
+    ("GameConnection", "setControlCameraFov", |vm, a| {
+        connection(vm, this(a)).fov = Some(a[1].clone());
+        ().into()
+    }),
+    ("GameConnection", "getControlCameraFov", |vm, a| {
+        let fov = connection(vm, this(a)).fov.clone();
+        fov.unwrap_or_else(|| "90".into()).into()
+    }),
+    ("GameConnection", "getControlObject", |vm, a| {
+        vm.host.control(this(a)).unwrap_or(0).into()
+    }),
+    ("GameConnection", "setControlObject", |vm, a| {
+        let object = vm.host.find(&a[1]);
+        let object = object.filter(|id| vm.host.is_a(*id, "ShapeBase"));
+        let Some(object) = object else {
+            return false.into();
+        };
+        // An object has one controller at a time.
+        if let Some(old) = vm.host.controller(object) {
+            connection(vm, old).control = None;
+        }
+        connection(vm, this(a)).control = Some(object);
+        true.into()
+    }),
+    // Nothing is lit here, but it still takes a while. Scripts look every half
+    // second whether to show the loading screen, and a faster load would leave
+    // that screen on top of the game.
+    ("", "lightScene", |vm, a| {
+        if let Some(done) = a.first() {
+            let event = Event {
+                target: ROOT,
+                name: done.clone(),
+                args: vec![],
+                method: false,
+            };
+            vm.host.post(LIGHTING_TIME, event);
+        }
+        true.into()
+    }),
+    ("ShapeBase", "getControllingClient", |vm, a| {
+        vm.host.controller(this(a)).unwrap_or(0).into()
+    }),
+];

@@ -8,6 +8,7 @@ pub(crate) mod launcher;
 pub(crate) mod nexus;
 mod power;
 pub(crate) mod sensor;
+pub(crate) mod skeleton;
 pub(crate) mod station;
 use crate::{invalid, Inventory, Mesh};
 pub use armour::Armour;
@@ -112,6 +113,15 @@ impl VehicleSpawn {
         Ok(out)
     }
 }
+/// Triangles of a shape's collision details in its own space.
+pub(crate) fn hull(data: &[u8]) -> io::Result<Vec<[V; 3]>> {
+    let model = Model::decode_mesh(data, false, None, Variant::FixtureCollision)?;
+    let triangles = model.vertices.as_chunks::<3>().0;
+    Ok(triangles
+        .iter()
+        .map(|tri| std::array::from_fn(|i| tri[i].position))
+        .collect())
+}
 impl Inventory {
     pub(crate) fn fixture_collision(
         &self,
@@ -119,17 +129,13 @@ impl Inventory {
     ) -> io::Result<Vec<[crate::collision::V; 3]>> {
         let path = format!("shapes/{}", shape.file);
         let data = self.resources.get(&path).ok_or_else(|| invalid(&path))?;
-        let model = Model::decode_mesh(data, false, None, Variant::FixtureCollision)?;
-        Ok(model
-            .vertices
-            .as_chunks::<3>()
-            .0
+        Ok(hull(data)?
             .iter()
             .map(|tri| {
                 std::array::from_fn(|i| {
                     let p = rotate(
                         shape.rotation,
-                        std::array::from_fn(|j| tri[i].position[j] * shape.scale[j]),
+                        std::array::from_fn(|j| tri[i][j] * shape.scale[j]),
                     );
                     let [x, y, z] = std::array::from_fn(|j| shape.position[j] + p[j]);
                     crate::collision::V(x, y, z)

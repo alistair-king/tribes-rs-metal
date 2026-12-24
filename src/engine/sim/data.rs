@@ -1,6 +1,9 @@
 //! Typed field values. Scripts read and write text, and each kind converts it
 //! the way the original executable does, so rounding and defaults match.
-use crate::engine::vm::number::{format_g, to_float, to_int};
+use crate::engine::{
+    matrix,
+    vm::number::{format_g, to_float, to_int},
+};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,48 +142,6 @@ fn floats(text: &str, limit: usize) -> Vec<f32> {
 /// The original keeps a matrix, so an axis that is not a unit vector changes
 /// the angle too. Go through the same steps to get the same numbers.
 fn normal_rotation(axis: [f32; 3], degrees: f32) -> [f32; 4] {
-    let half = degrees.to_radians() / 2.;
-    let [x, y, z] = axis.map(|n| n * half.sin());
-    let w = half.cos();
-    let m = [
-        [
-            1. - 2. * (y * y + z * z),
-            2. * (x * y - z * w),
-            2. * (x * z + y * w),
-        ],
-        [
-            2. * (x * y + z * w),
-            1. - 2. * (x * x + z * z),
-            2. * (y * z - x * w),
-        ],
-        [
-            2. * (x * z - y * w),
-            2. * (y * z + x * w),
-            1. - 2. * (x * x + y * y),
-        ],
-    ];
-    let trace = m[0][0] + m[1][1] + m[2][2];
-    let (w, [x, y, z]) = if trace > 0. {
-        let s = (trace + 1.).sqrt();
-        let by = 0.5 / s;
-        let part = |a: usize, b: usize| (m[a][b] - m[b][a]) * by;
-        (s * 0.5, [part(2, 1), part(0, 2), part(1, 0)])
-    } else {
-        // Half a turn or close to it: start from the largest diagonal.
-        let i = (0..3).max_by(|&a, &b| m[a][a].total_cmp(&m[b][b])).unwrap();
-        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
-        let s = (m[i][i] - m[j][j] - m[k][k] + 1.).sqrt();
-        let by = 0.5 / s;
-        let mut q = [0.; 3];
-        q[i] = s * 0.5;
-        q[j] = (m[i][j] + m[j][i]) * by;
-        q[k] = (m[i][k] + m[k][i]) * by;
-        ((m[k][j] - m[j][k]) * by, q)
-    };
-    let length = (x * x + y * y + z * z).sqrt();
-    if length < 1e-6 {
-        return [1., 0., 0., 0.];
-    }
-    let angle = (2. * w.clamp(-1., 1.).acos()).to_degrees();
-    [x / length, y / length, z / length, angle]
+    let [x, y, z, angle] = matrix::axis_angle(matrix::rotation(axis, degrees.to_radians()));
+    [x, y, z, angle.to_degrees()]
 }

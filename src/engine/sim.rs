@@ -5,11 +5,21 @@
 //! Classes carry data here. What a player or a projectile does in the world
 //! is added on top of this in later phases.
 mod calls;
+mod camera;
+mod canvas;
 mod classes;
+mod connection;
 mod data;
+mod input;
 mod methods;
 mod platform;
+mod player;
+mod search;
+mod shape;
+mod space;
+mod targets;
 
+use super::boot::TICK;
 use super::vm::{number::to_int, Creation, Level, Objects, Vm};
 use calls::Calls;
 use classes::{Class, Classes, Field};
@@ -23,7 +33,7 @@ use std::{
 pub const ROOT: u32 = u32::MAX;
 const FIRST_ID: u32 = 3;
 /// Groups and sets that exist before any script runs.
-const BUILT_IN: [(&str, &str); 17] = [
+const BUILT_IN: [(&str, &str); 18] = [
     ("SimSet", "ActiveActionMapSet"),
     ("SimSet", "GhostAlwaysSet"),
     ("SimSet", "LightSet"),
@@ -41,6 +51,7 @@ const BUILT_IN: [(&str, &str); 17] = [
     ("SimGroup", "TCPGroup"),
     ("SimGroup", "ClientConnectionGroup"),
     ("SimGroup", DATABLOCKS),
+    ("ActionMap", input::GLOBAL),
 ];
 const DATABLOCKS: &str = "DataBlockGroup";
 /// Classes whose objects call `onAdd` and `onRemove` on their datablock.
@@ -74,6 +85,8 @@ pub struct Object {
     registered: bool,
     /// Declared with `datablock` instead of `new`.
     datablock: bool,
+    /// Entry in the target list, or -1.
+    target: i32,
 }
 
 /// Something to run later. It is dropped if its object is deleted first.
@@ -100,6 +113,13 @@ pub struct Sim {
     due: HashMap<u32, u32>,
     last_event: u32,
     files: HashMap<u32, methods::TextFile>,
+    connections: BTreeMap<u32, connection::Connection>,
+    targets: targets::Targets,
+    screen: canvas::Screen,
+    shapes: HashMap<u32, shape::Shape>,
+    space: space::Space,
+    search: search::Search,
+    input: input::Input,
     /// A script asked the game to close.
     pub quit: bool,
 }
@@ -118,6 +138,13 @@ impl Default for Sim {
             due: HashMap::new(),
             last_event: 0,
             files: HashMap::new(),
+            connections: BTreeMap::new(),
+            targets: Default::default(),
+            screen: Default::default(),
+            shapes: HashMap::new(),
+            space: Default::default(),
+            search: Default::default(),
+            input: Default::default(),
             quit: false,
         }
     }
@@ -132,6 +159,13 @@ impl Sim {
     }
     pub fn is_a(&self, id: u32, class: &str) -> bool {
         self.classes.is_a(self.objects[&id].class, class)
+    }
+    /// Type bits, which searches filter by. A datablock can add its own, such
+    /// as a generator's.
+    pub fn type_mask(&self, id: u32) -> u32 {
+        let data = self.reference(id, "dataBlock");
+        let extra = data.map_or(0, |id| to_int(&self.text(id, "dynamicType")));
+        self.class(id).mask | extra
     }
     pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
         let mut ids: Vec<_> = self.objects.keys().copied().collect();
@@ -283,6 +317,7 @@ impl Sim {
                 dynamic: BTreeMap::new(),
                 registered: false,
                 datablock,
+                target: -1,
             },
         );
         id
@@ -441,6 +476,14 @@ impl Vm<Sim> {
         }
         methods::register(self);
         platform::register(self);
+        connection::register(self);
+        targets::register(self);
+        canvas::register(self);
+        search::register(self);
+        shape::register(self);
+        player::register(self);
+        camera::register(self);
+        input::register(self);
         self.host.next = ROOT;
         self.add_built_in("SimGroup", "RootGroup");
         self.host.next = FIRST_ID;
@@ -502,6 +545,9 @@ impl Vm<Sim> {
         if self.host.objects.get(&id).is_some_and(|o| o.datablock) {
             let group = self.host.find(DATABLOCKS).expect("a built-in group");
             self.host.add_member(group, id);
+        }
+        if is(self, "SceneObject") {
+            self.host.place(id);
         }
         if self.host.get(id).is_some() && is(self, "GameBase") {
             let Some(data) = self.host.reference(id, "dataBlock") else {
@@ -571,9 +617,44 @@ impl Vm<Sim> {
         }
         self.host.forget_name(id, &name);
         methods::close(self, id);
+        self.host.connections.remove(&id);
+        self.host.targets.release(id);
+        self.host.screen.forget(id);
+        self.host.displace(id);
+        self.host.shapes.remove(&id);
+        self.host.input.forget(id);
         self.host.forget_events(id);
     }
 
+    /// The bits of `$TypeMasks::<name>ObjectType` for each name.
+    fn types(&self, names: &[&str]) -> u32 {
+        let bits = |name| to_int(&self.global(&format!("TypeMasks::{name}ObjectType")));
+        names.iter().fold(0, |mask, name| mask | bits(name))
+    }
+    /// One step of the simulation: what moves, then what is due.
+    pub fn tick(&mut self) {
+        self.show_control();
+        let player = self.host.find(connection::CLIENT);
+        let steered = player.and_then(|id| self.host.control(id));
+        let input = steered.map(|_| self.next_move());
+        for id in self.host.shape_ids() {
+            // Something earlier in this tick may have deleted it.
+            if self.host.get(id).is_none() {
+                continue;
+            }
+            let input = input.filter(|_| steered == Some(id));
+            self.tick_shape(id, input.as_ref());
+            if self.host.get(id).is_none() {
+                continue;
+            }
+            if self.host.is_a(id, "Player") {
+                self.tick_player(id, input.unwrap_or_default());
+            } else if let Some(input) = input.filter(|_| self.host.is_a(id, "Camera")) {
+                self.tick_camera(id, input);
+            }
+        }
+        self.advance(TICK);
+    }
     /// Move game time forward and run what becomes due, in order.
     pub fn advance(&mut self, milliseconds: u32) {
         let end = self.host.time.saturating_add(milliseconds);

@@ -705,7 +705,8 @@ impl HumanMatch {
                         _ => {}
                     }
                 } else if c.status.health > 0. {
-                    body.step(
+                    step_player(
+                        body,
                         &scene.world,
                         c,
                         inputs[i],

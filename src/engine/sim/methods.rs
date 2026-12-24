@@ -1,5 +1,6 @@
 //! Engine calls that only involve objects, groups, time and files.
-use super::{Event, Sim, DATABLOCKS, ROOT};
+use super::{space, Event, Sim, DATABLOCKS, ROOT};
+use crate::engine::matrix::{self, Transform};
 use crate::engine::vm::{
     from_bytes,
     number::{to_float, to_int},
@@ -23,11 +24,15 @@ pub(super) fn add_rows(vm: &mut Vm<Sim>, rows: &[Row]) {
     }
 }
 
+/// A yes or no argument.
+pub(super) fn truth(text: &str) -> bool {
+    text.eq_ignore_ascii_case("true") || to_float(text) != 0.
+}
 /// The object a method was called on.
 pub(super) fn this(args: &[Rc<str>]) -> u32 {
     to_int(&args[0])
 }
-fn id_or_none(id: Option<u32>) -> Value {
+pub(super) fn id_or_none(id: Option<u32>) -> Value {
     id.map_or(Value::from(-1), Value::from)
 }
 
@@ -44,10 +49,7 @@ const OBJECTS: &[Row] = &[
         vm.host.class(this(a)).name.clone().into()
     }),
     ("SimObject", "getType", |vm, a| {
-        // A datablock can add its own type, such as a generator's.
-        let data = vm.host.reference(this(a), "dataBlock");
-        let extra = data.map_or(0, |id| to_int(&vm.host.text(id, "dynamicType")));
-        (vm.host.class(this(a)).mask | extra).into()
+        vm.host.type_mask(this(a)).into()
     }),
     ("SimObject", "getGroup", |vm, a| {
         id_or_none(vm.host.objects[&this(a)].group)
@@ -165,6 +167,7 @@ const SCENE: &[Row] = &[
     }),
     ("SceneObject", "setScale", |vm, a| {
         vm.host.set(this(a), "scale", &a[1]);
+        vm.host.moved(this(a));
         ().into()
     }),
     ("SceneObject", "getTransform", |vm, a| {
@@ -175,15 +178,29 @@ const SCENE: &[Row] = &[
         format!("{} {axis} {angle}", vm.host.text(this(a), "position")).into()
     }),
     ("SceneObject", "setTransform", |vm, a| {
-        let words: Vec<_> = a[1].split_ascii_whitespace().collect();
-        let position = words[..words.len().min(3)].join(" ");
-        vm.host.set(this(a), "position", &position);
-        if let [_, _, _, x, y, z, angle, ..] = words[..] {
-            let degrees = to_float(angle).to_degrees();
-            let rotation = format!("{x} {y} {z} {degrees}");
-            vm.host.set(this(a), "rotation", &rotation);
+        let id = this(a);
+        if a[1].split_ascii_whitespace().count() >= 7 {
+            vm.host.set_transform(id, Transform::parse(&a[1]));
+        } else {
+            vm.host.set_position(id, matrix::numbers(&a[1]));
         }
         ().into()
+    }),
+    ("SceneObject", "getForwardVector", |vm, a| {
+        let turn = vm.host.transform(this(a)).rotation;
+        matrix::print(&space::forward(turn)).into()
+    }),
+    ("SceneObject", "getObjectBox", |vm, a| {
+        let bounds = vm.object_box(this(a));
+        matrix::print(bounds.as_flattened()).into()
+    }),
+    ("SceneObject", "getWorldBox", |vm, a| {
+        let bounds = vm.world_box(this(a));
+        matrix::print(bounds.as_flattened()).into()
+    }),
+    ("SceneObject", "getWorldBoxCenter", |vm, a| {
+        let bounds = vm.world_box(this(a));
+        matrix::print(&space::center(bounds)).into()
     }),
 ];
 

@@ -41,3 +41,21 @@ These are the callbacks the server needs. The first column is the object whose m
 | Function | `AIProcessEngagement`, `AIChooseEngageWeapon`, `AIChooseObjectWeapon`, `AIProcessVehicle`, `AIPilotVehicle`, `onExit` | |
 
 Arguments were read from the values passed at each call, so check their meaning against the stock script before relying on it. A callback that no script defines is skipped without a warning.
+
+## Rules behind shapes, searches and spawning
+
+These come from reading the code of each function. The tests in `src/engine/sim/tests/play.rs` and `src/engine/vm/tests.rs` hold the ones that can be checked with numbers.
+
+**Tick.** The game runs in ticks of 32 ms. For each enabled shape a tick adds `rechargeRate` to its energy and limits the result to `maxEnergy`. It then subtracts the repair rate from the damage, and up to the datablock's `repairRate` from what a repair kit still has to give. Jets take their drain afterwards, so a jetting player loses the difference. The first tick at full energy loses the whole drain. The red and white flashes fade by 0.007 a tick.
+
+**Damage.** `applyDamage` ignores amounts of 0 or less. A changed level calls `onDamage`. Only players change state by themselves: at `maxDamage` they become `Disabled`. For everything else the scripts call `setDamageState`. Going from `Enabled` straight to `Destroyed` passes through `Disabled`, so both callbacks run. Leaving `Enabled` clears the energy and any repair in progress.
+
+**Searches.** `InitContainerRadiusSearch` looks in a cube, not a sphere, and returns the nearest box centres first. `containerSearchCurrRadDamageDist` is the distance to the centre less the shortest side of the box, and never below 0.
+
+**Spawning.** `randNode` picks a random node from the nearest indoor or outdoor zone. It ignores the radius it is given. `randNodeLoc` drops the node onto whatever is within 20 m below it and raises it by 0.2 m, more on a slope. `whereToLook` tries 64 directions and takes the one that is open for up to 60 m ahead and closed on both sides.
+
+**Matrices.** `MatrixCreate` takes degrees, unlike every other function, and keeps the axis as written. A positive angle turns clockwise. `MatrixCreateFromEuler` turns about Y, then X, then Z, the other way round.
+
+**Moves.** Each press and each release adds 1 to `$mvTriggerCount`, so an odd count means held. A count that moved from one even number to another counts as a press. Directions are rounded to sixteenths and turns to 1/65536 of a circle.
+
+**Leaving the loading screen.** `initialControlSet` runs when the client receives something to control and had nothing before. That needs `activateGhosting`. The scripts look every 500 ms whether to show the loading screen, so a load that finishes sooner would leave it on top of the game. Our `lightScene` therefore takes one second.

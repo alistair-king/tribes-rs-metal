@@ -3418,3 +3418,17 @@ The login and master servers have closed. `WONLoginResult` always reports succes
 The class files are data only. Setting a field on a live object does not yet change anything in the world, and engine variables do not convert values that scripts assign to them.
 
 Formatting, strict Clippy and all 536 tests passed, including those that need the installer. Loading all 133 mission and mode combinations twice, once with Classic, takes about five seconds in a release build.
+
+### Engine rework, phase 4, stage 1
+
+The original program with a window is a client and a server in one, and so is this engine now. `boot` with `-host -mission Katabatic CTF` runs both sets of scripts. `connection.rs` passes commands between them, and `targets.rs` and `canvas.rs` hold the target list and the state of the screen. Nothing is drawn.
+
+`input` takes a device, a key and a value, finds the binding a script made, and calls its function. `next_move` turns the `$mv` variables into a move, and `tick` applies it to whatever the player controls. `shape.rs`, `player.rs` and `camera.rs` follow the rules in [original-executable.md](original-executable.md).
+
+`space.rs` builds terrain, interiors and shape collision from the installed files when something first needs them. Moving or hiding a fixed object replaces only its own faces. Players do not collide with each other yet, and nothing reports contact to scripts.
+
+The camera's orbit distance and wall clearance, and the way liquid slows a player, are not measured against the original.
+
+Hosting a game needs two settings that the original asks for on screen: `$pref::AcceptedEULA` and `$pref::SkipIntro`. Tests set them in their own temporary user folder.
+
+Formatting, strict Clippy and all 544 tests passed, including those that need the installer. Loading Katabatic with both sets of scripts takes about 0.2 seconds, and 40 seconds of play with one player about 0.17 seconds.

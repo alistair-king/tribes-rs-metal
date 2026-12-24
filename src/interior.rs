@@ -135,6 +135,28 @@ fn floats<const N: usize>(b: &[u8]) -> io::Result<[f32; N]> {
     }
 }
 
+/// Triangles and bounds in the model's own space, for collision.
+pub(crate) fn solid(data: &[u8]) -> io::Result<(Vec<[Point; 3]>, [Point; 2])> {
+    let model = Model::read(data)?;
+    // After the versions: detail level, smallest size, then the bounds.
+    let edge = |at: usize| floats(data.get(at..at + 12).ok_or_else(|| invalid("short DIF"))?);
+    let bounds = [edge(21)?, edge(33)?];
+    let mut triangles = Vec::new();
+    for face in model.surfaces {
+        let start = word(face);
+        let strip = model
+            .indices
+            .get(start..start + face[4] as usize)
+            .ok_or_else(|| invalid("invalid DIF winding"))?;
+        let points = strip
+            .iter()
+            .map(|index| floats(at(model.points, word(index))?))
+            .collect::<io::Result<Vec<Point>>>()?;
+        triangles.extend(points.windows(3).map(|p| [p[0], p[1], p[2]]));
+    }
+    Ok((triangles, bounds))
+}
+
 struct Model<'a> {
     lights: lightmap::Maps<'a>,
     nodes: &'a [[u8; 6]],

@@ -2,6 +2,8 @@ use super::*;
 use crate::engine::{boot, install, vfs::Vfs};
 use std::path::{Path, PathBuf};
 
+mod play;
+
 struct Folder(PathBuf);
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -372,27 +374,28 @@ fn modes(text: &str) -> Vec<String> {
     modes.map(String::from).collect()
 }
 
+/// Every mission with each mode it names.
+fn missions(vm: &mut Vm<Sim>) -> Vec<(String, String)> {
+    let mut paths: Vec<_> = vm.files.find_first("missions/*.mis").into_iter().collect();
+    while let Some(path) = vm.files.find_next() {
+        paths.push(path);
+    }
+    let mut found = Vec::new();
+    for path in paths {
+        let text = crate::engine::vm::from_bytes(&vm.files.read(&path).unwrap());
+        let name = Path::new(&path).file_stem().unwrap().to_str().unwrap();
+        found.extend(modes(&text).into_iter().map(|mode| (name.to_owned(), mode)));
+    }
+    found
+}
+
 /// Load every mission in every mode it names, as a dedicated server does.
 fn load_all_missions(mods: &[&str], expected: usize) {
     let dir = folder(&format!("missions{}", mods.concat()));
     let mut vm = serve(&dir, "Katabatic", "CTF", mods);
     let first = mods.last().unwrap_or(&"base");
     assert!(vm.files.mods().starts_with(first), "{}", vm.files.mods());
-    let mut paths: Vec<_> = vm.files.find_first("missions/*.mis").into_iter().collect();
-    while let Some(path) = vm.files.find_next() {
-        paths.push(path);
-    }
-    let missions: Vec<(String, String)> = paths
-        .iter()
-        .flat_map(|path| {
-            let text = crate::engine::vm::from_bytes(&vm.files.read(path).unwrap());
-            let name = Path::new(path).file_stem().unwrap().to_str().unwrap();
-            let modes = modes(&text).into_iter();
-            modes
-                .map(|mode| (name.to_owned(), mode))
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let missions = missions(&mut vm);
     drop(vm);
 
     let next = std::sync::atomic::AtomicUsize::new(0);

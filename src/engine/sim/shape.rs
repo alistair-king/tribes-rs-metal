@@ -1,0 +1,402 @@
+//! What every shape in the world has: damage, energy, repair and a view.
+//! The rules come from the original's `ShapeBase`. What a loss of health means
+//! is decided by the scripts.
+use super::{
+    camera::Orbit,
+    input::Move,
+    methods::{add_rows, this, truth, Row},
+    space::forward,
+    Sim,
+};
+use crate::{
+    collision::V,
+    engine::{
+        matrix::{self, Transform, Vector},
+        vm::{
+            number::{to_float, to_int},
+            Value, Vm,
+        },
+    },
+    movement::body::Body,
+};
+use std::rc::Rc;
+
+/// How much the red and white flashes fade in one tick.
+const FLASH_FADE: f32 = 0.007;
+const TRIGGERS: usize = 6;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Health {
+    #[default]
+    Enabled,
+    Disabled,
+    Destroyed,
+}
+impl Health {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Enabled => "Enabled",
+            Self::Disabled => "Disabled",
+            Self::Destroyed => "Destroyed",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Shape {
+    pub damage: f32,
+    pub health: Health,
+    /// Damage removed in each tick.
+    repair_rate: f32,
+    /// Repair that a kit still has to give.
+    repair_reserve: f32,
+    pub energy: f32,
+    recharge: f32,
+    damage_flash: f32,
+    white_out: f32,
+    heat: f32,
+    hidden: bool,
+    cloaked: bool,
+    powered: bool,
+    triggers: [bool; TRIGGERS],
+    pub body: Body,
+    /// Looking down is positive.
+    pub pitch: f32,
+    pub yaw: f32,
+    pub jump_held: bool,
+    pub move_disabled: bool,
+    pub orbit: Option<Orbit>,
+}
+
+pub(super) fn register(vm: &mut Vm<Sim>) {
+    add_rows(vm, DAMAGE);
+    add_rows(vm, ENERGY);
+    add_rows(vm, STATE);
+}
+
+impl Sim {
+    pub(super) fn shape(&mut self, id: u32) -> &mut Shape {
+        self.shapes.entry(id).or_default()
+    }
+    pub(super) fn is_hidden(&self, id: u32) -> bool {
+        self.shapes.get(&id).is_some_and(|shape| shape.hidden)
+    }
+    fn data_number(&self, id: u32, name: &str) -> f32 {
+        let data = self.reference(id, "dataBlock");
+        data.map_or(0., |data| self.number(data, name))
+    }
+    fn data_is_on(&self, id: u32, name: &str) -> bool {
+        let data = self.reference(id, "dataBlock");
+        data.is_some_and(|data| self.is_on(data, name))
+    }
+    fn set_energy(&mut self, id: u32, energy: f32) {
+        let most = self.data_number(id, "maxEnergy");
+        self.shape(id).energy = energy.min(most).max(0.);
+    }
+}
+
+impl Vm<Sim> {
+    /// Call `name(datablock, object, args...)`.
+    pub(super) fn notify_data(&mut self, id: u32, name: &str, args: &[Rc<str>]) {
+        if let Some(data) = self.host.reference(id, "dataBlock") {
+            let mut all: Vec<Rc<str>> = vec![id.to_string().into()];
+            all.extend_from_slice(args);
+            self.notify(data, name, &all);
+        }
+    }
+    pub(super) fn set_damage(&mut self, id: u32, damage: f32) {
+        let damage = damage.min(self.host.data_number(id, "maxDamage")).max(0.);
+        if self.host.data_is_on(id, "isInvincible") || self.host.shape(id).damage == damage {
+            return;
+        }
+        self.host.shape(id).damage = damage;
+        self.damage_changed(id);
+    }
+    fn damage_changed(&mut self, id: u32) {
+        // Players die by themselves. Scripts decide for everything else.
+        if self.host.is_a(id, "Player") {
+            let dead = self.host.shape(id).damage >= self.host.data_number(id, "maxDamage");
+            let health = if dead {
+                Health::Disabled
+            } else {
+                Health::Enabled
+            };
+            self.set_health(id, health);
+        }
+        if self.host.get(id).is_some() {
+            self.notify_data(id, "onDamage", &[]);
+        }
+    }
+    fn set_health(&mut self, id: u32, health: Health) {
+        let old = self.host.shape(id).health;
+        if old == health {
+            return;
+        }
+        let call = match health {
+            Health::Enabled => Some("onEnabled"),
+            Health::Disabled => (old == Health::Enabled).then_some("onDisabled"),
+            Health::Destroyed => {
+                if old == Health::Enabled {
+                    self.set_health(id, Health::Disabled);
+                }
+                Some("onDestroyed")
+            }
+        };
+        if self.host.get(id).is_none() {
+            return;
+        }
+        let shape = self.host.shape(id);
+        shape.health = health;
+        if health != Health::Enabled {
+            (shape.repair_reserve, shape.energy) = (0., 0.);
+        }
+        if let Some(call) = call {
+            self.notify_data(id, call, &[old.name().into()]);
+        }
+    }
+
+    /// One tick of what all shapes share.
+    pub(super) fn tick_shape(&mut self, id: u32, input: Option<&Move>) {
+        if self.host.shape(id).health == Health::Enabled
+            && !self.host.data_is_on(id, "inheritEnergyFromMount")
+        {
+            let energy = self.host.shape(id).energy + self.host.shape(id).recharge;
+            self.host.set_energy(id, energy);
+        }
+        if !self.host.data_is_on(id, "isInvincible") {
+            self.repair(id);
+        }
+        let Some(input) = input else { return };
+        for (i, &down) in input.triggers.iter().enumerate() {
+            // A callback can delete the object.
+            if self.host.get(id).is_none() {
+                return;
+            }
+            if std::mem::replace(&mut self.host.shape(id).triggers[i], down) != down {
+                let down = if down { "1" } else { "0" };
+                self.notify_data(id, "onTrigger", &[i.to_string().into(), down.into()]);
+            }
+        }
+        if self.host.get(id).is_some() {
+            let shape = self.host.shape(id);
+            shape.damage_flash = (shape.damage_flash - FLASH_FADE).max(0.);
+            shape.white_out = (shape.white_out - FLASH_FADE).max(0.);
+        }
+    }
+    fn repair(&mut self, id: u32) {
+        let shape = self.host.shape(id);
+        // Most shapes are undamaged most of the time.
+        if shape.repair_rate == 0. && shape.repair_reserve == 0. {
+            return;
+        }
+        let most = self.host.data_number(id, "maxDamage");
+        let kit = self.host.data_number(id, "repairRate");
+        let stays_wrecked = !self.host.data_is_on(id, "renderWhenDestroyed");
+        let shape = self.host.shape(id);
+        if stays_wrecked && shape.damage >= most {
+            shape.repair_rate = 0.;
+        }
+        let old = shape.damage;
+        shape.damage = (old - shape.repair_rate).min(most).max(0.);
+        shape.repair_reserve = shape.repair_reserve.min(shape.damage);
+        if shape.repair_reserve > 0. {
+            let repaired = shape.repair_reserve.min(kit);
+            shape.damage -= repaired;
+            shape.repair_reserve -= repaired;
+        }
+        if shape.damage != old {
+            self.damage_changed(id);
+        }
+    }
+
+    /// Where a shape sees from.
+    pub(super) fn eye(&mut self, id: u32) -> Transform {
+        let file = self.shape_file(id);
+        let node = self.skeleton(&file).and_then(|s| s.node("eye"));
+        let mut place = self.host.transform(id);
+        if let Some((eye, _)) = node {
+            place.position = place.point(eye);
+        }
+        let pitch = self.host.shape(id).pitch;
+        if self.host.is_a(id, "Player") {
+            let tilt = matrix::rotation([1., 0., 0.], pitch);
+            place.rotation = matrix::multiply(place.rotation, tilt);
+        }
+        place
+    }
+    /// Where something held at a mount point is.
+    fn slot(&mut self, id: u32, slot: u32) -> Transform {
+        let file = self.shape_file(id);
+        let node = self.skeleton(&file);
+        let node = node.and_then(|s| s.node(&format!("mount{slot}")));
+        let place = self.host.transform(id);
+        node.map_or(place, |(position, axes)| {
+            place.then(Transform {
+                position,
+                rotation: matrix::transpose(axes),
+            })
+        })
+    }
+}
+
+fn number(value: f32) -> Value {
+    f64::from(value).into()
+}
+fn share(part: f32, whole: f32) -> Value {
+    number(if whole > 0. { part / whole } else { 0. })
+}
+
+const DAMAGE: &[Row] = &[
+    ("ShapeBase", "setDamageLevel", |vm, a| {
+        vm.set_damage(this(a), to_float(&a[1]) as f32);
+        ().into()
+    }),
+    ("ShapeBase", "getDamageLevel", |vm, a| {
+        number(vm.host.shape(this(a)).damage)
+    }),
+    ("ShapeBase", "getDamagePercent", |vm, a| {
+        let most = vm.host.data_number(this(a), "maxDamage");
+        share(vm.host.shape(this(a)).damage, most)
+    }),
+    ("ShapeBase", "applyDamage", |vm, a| {
+        let amount = to_float(&a[1]) as f32;
+        if amount > 0. {
+            let damage = vm.host.shape(this(a)).damage;
+            vm.set_damage(this(a), damage + amount);
+        }
+        ().into()
+    }),
+    ("ShapeBase", "applyRepair", |vm, a| {
+        let amount = to_float(&a[1]) as f32;
+        let shape = vm.host.shape(this(a));
+        if amount > 0. {
+            shape.repair_reserve = (shape.repair_reserve + amount).min(shape.damage);
+        }
+        ().into()
+    }),
+    ("ShapeBase", "setRepairRate", |vm, a| {
+        vm.host.shape(this(a)).repair_rate = (to_float(&a[1]) as f32).max(0.);
+        ().into()
+    }),
+    ("ShapeBase", "getRepairRate", |vm, a| {
+        number(vm.host.shape(this(a)).repair_rate)
+    }),
+    ("ShapeBase", "setDamageState", |vm, a| {
+        let states = [Health::Enabled, Health::Disabled, Health::Destroyed];
+        let state = states.iter().find(|s| s.name().eq_ignore_ascii_case(&a[1]));
+        if let Some(state) = state {
+            vm.set_health(this(a), *state);
+        }
+        state.is_some().into()
+    }),
+    ("ShapeBase", "getDamageState", |vm, a| {
+        vm.host.shape(this(a)).health.name().into()
+    }),
+    ("ShapeBase", "isEnabled", |vm, a| {
+        (vm.host.shape(this(a)).health == Health::Enabled).into()
+    }),
+    ("ShapeBase", "isDisabled", |vm, a| {
+        (vm.host.shape(this(a)).health == Health::Disabled).into()
+    }),
+    ("ShapeBase", "isDestroyed", |vm, a| {
+        (vm.host.shape(this(a)).health == Health::Destroyed).into()
+    }),
+    ("ShapeBase", "setDamageFlash", |vm, a| {
+        vm.host.shape(this(a)).damage_flash = (to_float(&a[1]) as f32).clamp(0., 1.);
+        ().into()
+    }),
+    ("ShapeBase", "getDamageFlash", |vm, a| {
+        number(vm.host.shape(this(a)).damage_flash)
+    }),
+    ("ShapeBase", "setWhiteOut", |vm, a| {
+        vm.host.shape(this(a)).white_out = (to_float(&a[1]) as f32).clamp(0., 1.);
+        ().into()
+    }),
+    ("ShapeBase", "getWhiteOut", |vm, a| {
+        number(vm.host.shape(this(a)).white_out)
+    }),
+];
+
+const ENERGY: &[Row] = &[
+    ("ShapeBase", "setEnergyLevel", |vm, a| {
+        vm.host.set_energy(this(a), to_float(&a[1]) as f32);
+        ().into()
+    }),
+    ("ShapeBase", "getEnergyLevel", |vm, a| {
+        number(vm.host.shape(this(a)).energy)
+    }),
+    ("ShapeBase", "getEnergyPercent", |vm, a| {
+        let most = vm.host.data_number(this(a), "maxEnergy");
+        share(vm.host.shape(this(a)).energy, most)
+    }),
+    ("ShapeBase", "setRechargeRate", |vm, a| {
+        vm.host.shape(this(a)).recharge = to_float(&a[1]) as f32;
+        ().into()
+    }),
+    ("ShapeBase", "getRechargeRate", |vm, a| {
+        number(vm.host.shape(this(a)).recharge)
+    }),
+    ("ShapeBase", "setHeat", |vm, a| {
+        vm.host.shape(this(a)).heat = to_float(&a[1]) as f32;
+        ().into()
+    }),
+    ("ShapeBase", "getHeat", |vm, a| {
+        number(vm.host.shape(this(a)).heat)
+    }),
+    ("StaticShape", "setPoweredState", |vm, a| {
+        vm.host.shape(this(a)).powered = truth(&a[1]);
+        ().into()
+    }),
+    ("StaticShape", "getPoweredState", |vm, a| {
+        vm.host.shape(this(a)).powered.into()
+    }),
+];
+
+const STATE: &[Row] = &[
+    ("ShapeBase", "hide", |vm, a| {
+        vm.host.shape(this(a)).hidden = truth(&a[1]);
+        vm.host.moved(this(a));
+        ().into()
+    }),
+    ("ShapeBase", "isHidden", |vm, a| {
+        vm.host.is_hidden(this(a)).into()
+    }),
+    ("ShapeBase", "setCloaked", |vm, a| {
+        vm.host.shape(this(a)).cloaked = truth(&a[1]);
+        ().into()
+    }),
+    ("ShapeBase", "isCloaked", |vm, a| {
+        vm.host.shape(this(a)).cloaked.into()
+    }),
+    ("ShapeBase", "setVelocity", |vm, a| {
+        let [x, y, z] = matrix::numbers(&a[1]);
+        vm.host.shape(this(a)).body.velocity = V(x, y, z);
+        true.into()
+    }),
+    ("ShapeBase", "getVelocity", |vm, a| {
+        let V(x, y, z) = vm.host.shape(this(a)).body.velocity;
+        matrix::print(&[x, y, z]).into()
+    }),
+    // The point it is applied at does not matter, as nothing spins.
+    ("ShapeBase", "applyImpulse", |vm, a| {
+        let [x, y, z] = matrix::numbers(&a[2]);
+        let mass = vm.host.data_number(this(a), "mass");
+        let body = &mut vm.host.shape(this(a)).body;
+        body.velocity = body.velocity + V(x, y, z) * (1. / mass.max(0.01));
+        true.into()
+    }),
+    ("ShapeBase", "getEyeTransform", |vm, a| {
+        vm.eye(this(a)).to_string().into()
+    }),
+    ("ShapeBase", "getEyeVector", |vm, a| {
+        let ahead: Vector = forward(vm.eye(this(a)).rotation);
+        matrix::print(&ahead).into()
+    }),
+    ("ShapeBase", "getSlotTransform", |vm, a| {
+        vm.slot(this(a), to_int(&a[1])).to_string().into()
+    }),
+    // Everything local is always up to date.
+    ("NetObject", "scopeToClient", |_, _| ().into()),
+    ("NetObject", "clearScopeToClient", |_, _| ().into()),
+    ("NetObject", "setScopeAlways", |_, _| ().into()),
+];

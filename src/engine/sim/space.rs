@@ -1,0 +1,429 @@
+//! Where things are, and what a ray or a box meets. Terrain, buildings and
+//! fixed shapes are solid geometry. Whatever moves is a box, as in the original.
+//!
+//! The geometry is built when something first asks for it, so running scripts
+//! without a player costs nothing.
+use super::{Data, Sim};
+use crate::{
+    collision::{World, V},
+    engine::{
+        matrix::{self, Rotation, Transform, Vector},
+        vm::{number::to_float, Level, Vm},
+    },
+    interior,
+    navigation::Nodes,
+    shape::{self, skeleton::Skeleton},
+};
+use std::{
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+};
+
+/// Objects that collide as geometry.
+const SOLID: [&str; 3] = ["InteriorInstance", "TSStatic", "StaticShape"];
+const DEFAULT_GRAVITY: f32 = -20.;
+
+pub(super) type Bounds = [Vector; 2];
+type Triangles = Rc<Vec<[Vector; 3]>>;
+
+pub(super) struct Space {
+    world: Option<World>,
+    /// Every object with a place in the world.
+    pub placed: BTreeSet<u32>,
+    /// Solid objects whose geometry is in `world`.
+    solid: BTreeSet<u32>,
+    /// Solid objects whose geometry is out of date.
+    changed: BTreeSet<u32>,
+    hulls: HashMap<Rc<str>, (Triangles, Bounds)>,
+    shapes: HashMap<Rc<str>, Option<Rc<Skeleton>>>,
+    pub gravity: f32,
+    /// Places to spawn on the current terrain, once something asks.
+    nodes: Option<Rc<Nodes>>,
+}
+impl Default for Space {
+    fn default() -> Self {
+        Self {
+            world: None,
+            placed: BTreeSet::new(),
+            solid: BTreeSet::new(),
+            changed: BTreeSet::new(),
+            hulls: HashMap::new(),
+            shapes: HashMap::new(),
+            gravity: DEFAULT_GRAVITY,
+            nodes: None,
+        }
+    }
+}
+impl Space {
+    fn forget_terrain(&mut self) {
+        (self.world, self.nodes) = (None, None);
+    }
+}
+pub(super) struct Hit {
+    pub object: u32,
+    pub point: Vector,
+    pub normal: Vector,
+}
+
+fn v([x, y, z]: Vector) -> V {
+    V(x, y, z)
+}
+fn array(V(x, y, z): V) -> Vector {
+    [x, y, z]
+}
+pub(super) fn center(b: Bounds) -> Vector {
+    std::array::from_fn(|i| (b[0][i] + b[1][i]) * 0.5)
+}
+fn overlap(a: Bounds, b: Bounds) -> bool {
+    (0..3).all(|i| a[0][i] <= b[1][i] && b[0][i] <= a[1][i])
+}
+/// Where a line enters a box, as a fraction of its length, and the side.
+fn enter(b: Bounds, from: Vector, delta: Vector) -> Option<(f32, Vector)> {
+    let (mut first, mut last, mut normal) = (0f32, 1f32, None);
+    for i in 0..3 {
+        if delta[i] == 0. {
+            if from[i] < b[0][i] || from[i] > b[1][i] {
+                return None;
+            }
+            continue;
+        }
+        let near = usize::from(delta[i] < 0.);
+        let (enter, leave) = (
+            (b[near][i] - from[i]) / delta[i],
+            (b[1 - near][i] - from[i]) / delta[i],
+        );
+        if enter >= first {
+            first = enter;
+            let mut side = [0.; 3];
+            side[i] = -delta[i].signum();
+            normal = Some(side);
+        }
+        last = last.min(leave);
+    }
+    // A line that starts inside does not hit the box.
+    normal.filter(|_| first <= last).map(|n| (first, n))
+}
+
+impl Sim {
+    /// Numbers of a built-in field at full precision.
+    pub(super) fn floats<const N: usize>(&self, id: u32, name: &str) -> [f32; N] {
+        let field = self.class(id).field(&name.to_ascii_lowercase());
+        let data = field.and_then(|f| self.objects[&id].fields.get(&(f.slot, 0)));
+        match data {
+            Some(Data::Floats(n)) if n.len() == N => std::array::from_fn(|i| n[i]),
+            _ => matrix::numbers(&self.text(id, name)),
+        }
+    }
+    pub(super) fn number(&self, id: u32, name: &str) -> f32 {
+        self.floats::<1>(id, name)[0]
+    }
+    pub(super) fn is_on(&self, id: u32, name: &str) -> bool {
+        to_float(&self.text(id, name)) != 0.
+    }
+    fn put_floats(&mut self, id: u32, name: &str, values: &[f32]) {
+        let slot = self.class(id).field(name).map(|f| f.slot);
+        if let (Some(slot), Some(object)) = (slot, self.objects.get_mut(&id)) {
+            object
+                .fields
+                .insert((slot, 0), Data::Floats(values.to_vec()));
+        }
+    }
+    pub(super) fn position(&self, id: u32) -> Vector {
+        self.floats(id, "position")
+    }
+    pub(super) fn transform(&self, id: u32) -> Transform {
+        let [x, y, z, degrees] = self.floats(id, "rotation");
+        Transform {
+            position: self.position(id),
+            rotation: matrix::rotation([x, y, z], degrees.to_radians()),
+        }
+    }
+    pub(super) fn set_position(&mut self, id: u32, position: Vector) {
+        self.put_floats(id, "position", &position);
+        self.moved(id);
+    }
+    pub(super) fn set_transform(&mut self, id: u32, place: Transform) {
+        let [x, y, z, angle] = matrix::axis_angle(place.rotation);
+        self.put_floats(id, "rotation", &[x, y, z, angle.to_degrees()]);
+        self.set_position(id, place.position);
+    }
+    /// Note that a solid object moved, appeared or disappeared.
+    pub(super) fn moved(&mut self, id: u32) {
+        if SOLID.iter().any(|class| self.is_a(id, class)) {
+            self.space.changed.insert(id);
+        }
+    }
+    pub(super) fn place(&mut self, id: u32) {
+        if self.is_a(id, "TerrainBlock") {
+            self.space.forget_terrain();
+        }
+        self.space.placed.insert(id);
+        self.moved(id);
+    }
+    pub(super) fn displace(&mut self, id: u32) {
+        if self.space.placed.remove(&id) {
+            if self.is_a(id, "TerrainBlock") {
+                self.space.forget_terrain();
+            }
+            self.moved(id);
+        }
+    }
+    pub(super) fn shape_ids(&self) -> Vec<u32> {
+        let placed = self.space.placed.iter().copied();
+        placed.filter(|id| self.is_a(*id, "ShapeBase")).collect()
+    }
+    /// Objects that count for searches, by type.
+    fn matching(&self, mask: u32) -> Vec<u32> {
+        let placed = self.space.placed.iter().copied();
+        placed
+            .filter(|id| self.type_mask(*id) & mask != 0 && !self.is_hidden(*id))
+            .collect()
+    }
+    fn terrain(&self) -> Option<u32> {
+        let mut placed = self.space.placed.iter().copied();
+        placed.find(|id| self.is_a(*id, "TerrainBlock"))
+    }
+}
+
+impl Vm<Sim> {
+    fn unusable(&mut self, path: &str, why: impl std::fmt::Display) {
+        self.print(Level::Warning, format!("Could not use {path}: {why}"));
+    }
+    pub(super) fn skeleton(&mut self, file: &str) -> Option<Rc<Skeleton>> {
+        if file.is_empty() {
+            return None;
+        }
+        if let Some(known) = self.host.space.shapes.get(file) {
+            return known.clone();
+        }
+        let path = format!("shapes/{file}");
+        let found = self.files.read(&path).and_then(|b| Skeleton::read(&b));
+        let found = found.map_err(|e| self.unusable(&path, e)).ok().map(Rc::new);
+        self.host.space.shapes.insert(file.into(), found.clone());
+        found
+    }
+    /// The file that gives an object its form.
+    pub(super) fn shape_file(&self, id: u32) -> Rc<str> {
+        let sim = &self.host;
+        if sim.is_a(id, "TSStatic") {
+            return sim.text(id, "shapeName");
+        }
+        let data = sim.reference(id, "dataBlock");
+        data.map_or_else(|| "".into(), |data| sim.text(data, "shapeFile"))
+    }
+    /// The space an object fills, before it is placed.
+    pub(super) fn object_box(&mut self, id: u32) -> Bounds {
+        let scale: Vector = self.host.floats(id, "scale");
+        let bounds = if self.host.is_a(id, "Player") {
+            let data = self.host.reference(id, "dataBlock");
+            let [x, y, z] = data.map_or([0.; 3], |d| self.host.floats(d, "boundingBox"));
+            [[x * -0.5, y * -0.5, 0.], [x * 0.5, y * 0.5, z]]
+        } else if self.host.is_a(id, "InteriorInstance") {
+            self.solid(id).1
+        } else if self.host.is_a(id, "WaterBlock") || self.host.is_a(id, "ForceFieldBare") {
+            [[0.; 3], [1.; 3]]
+        } else {
+            let file = self.shape_file(id);
+            self.skeleton(&file).map_or([[0.; 3]; 2], |s| s.bounds)
+        };
+        bounds.map(|corner| std::array::from_fn(|i| corner[i] * scale[i]))
+    }
+    /// The upright box around an object.
+    pub(super) fn world_box(&mut self, id: u32) -> Bounds {
+        let local = self.object_box(id);
+        let place = self.host.transform(id);
+        // Players keep an upright box that does not turn.
+        if self.host.is_a(id, "Player") {
+            return local.map(|corner| matrix::add(corner, place.position));
+        }
+        let middle = place.point(center(local));
+        let half: Vector = std::array::from_fn(|i| (local[1][i] - local[0][i]) * 0.5);
+        let reach: Vector = place
+            .rotation
+            .map(|row| (0..3).map(|i| row[i].abs() * half[i]).sum());
+        [
+            std::array::from_fn(|i| middle[i] - reach[i]),
+            std::array::from_fn(|i| middle[i] + reach[i]),
+        ]
+    }
+
+    /// Collision triangles and bounds in the object's own space.
+    fn solid(&mut self, id: u32) -> (Triangles, Bounds) {
+        let path: Rc<str> = if self.host.is_a(id, "InteriorInstance") {
+            format!("interiors/{}", self.host.text(id, "interiorFile")).into()
+        } else {
+            format!("shapes/{}", self.shape_file(id)).into()
+        };
+        if let Some(known) = self.host.space.hulls.get(&path) {
+            return known.clone();
+        }
+        let found = self.files.read(&path).and_then(|bytes| {
+            if path.starts_with("interiors/") {
+                return interior::solid(&bytes);
+            }
+            let bounds = Skeleton::read(&bytes)?.bounds;
+            // Plants and the like have no collision details.
+            Ok((shape::hull(&bytes).unwrap_or_default(), bounds))
+        });
+        let (triangles, bounds) = found.unwrap_or_else(|e| {
+            self.unusable(&path, e);
+            Default::default()
+        });
+        let solid = (Rc::new(triangles), bounds);
+        self.host.space.hulls.insert(path, solid.clone());
+        solid
+    }
+    fn build_world(&mut self) -> World {
+        // Cells must be wide enough for the largest player.
+        let sizes = self
+            .host
+            .ids()
+            .filter(|id| self.host.is_a(*id, "PlayerData"));
+        let sizes = sizes.map(|id| self.host.floats::<3>(id, "boundingBox"));
+        let pad = sizes.fold(0f32, |pad, [x, y, _]| pad.max(x).max(y)) * 0.5;
+        self.host.space.changed.clear();
+        self.host.space.solid.clear();
+        for id in self.host.space.placed.clone() {
+            self.host.moved(id);
+        }
+        let Some(terrain) = self.host.terrain() else {
+            let mut world = World::empty();
+            world.pad = world.pad.max(pad);
+            return world;
+        };
+        let path = format!("terrains/{}", self.host.text(terrain, "terrainFile"));
+        let bytes = self.files.read(&path).unwrap_or_else(|e| {
+            self.unusable(&path, e);
+            Vec::new()
+        });
+        // A version byte, then 256 rows of heights in 1/32 m.
+        let raw = bytes.get(1..131_073).unwrap_or(&[0; 131_072]);
+        let heights: Vec<_> = raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| f32::from(u16::from_le_bytes(*b)) / 32.)
+            .collect();
+        let holes = crate::empty_squares(&self.host.text(terrain, "emptySquares"));
+        World::with_terrain(
+            self.host.position(terrain),
+            self.host.number(terrain, "squareSize"),
+            &heights,
+            &holes.unwrap_or_else(|_| vec![0; heights.len()]),
+            self.host.type_mask(terrain),
+            pad,
+        )
+    }
+    pub(super) fn spawn_nodes(&mut self) -> Rc<Nodes> {
+        if let Some(nodes) = &self.host.space.nodes {
+            return nodes.clone();
+        }
+        let terrain = self.host.terrain();
+        let name = terrain.map(|id| self.host.text(id, "terrainFile"));
+        let name = name.unwrap_or_default();
+        let path = format!("terrains/{}.spn", name.trim_end_matches(".ter"));
+        let nodes = match self.files.read(&path) {
+            Ok(bytes) => Nodes::read(&bytes).unwrap_or_else(|e| {
+                self.unusable(&path, e);
+                Nodes::default()
+            }),
+            Err(_) => Nodes::default(),
+        };
+        let nodes = Rc::new(nodes);
+        self.host.space.nodes = Some(nodes.clone());
+        nodes
+    }
+    /// Use the geometry after bringing it up to date.
+    pub(super) fn with_world<R>(&mut self, run: impl FnOnce(&mut Self, &mut World) -> R) -> R {
+        let world = self.host.space.world.take();
+        let mut world = world.unwrap_or_else(|| self.build_world());
+        for id in std::mem::take(&mut self.host.space.changed) {
+            if self.host.space.solid.remove(&id) {
+                world.remove_object(id);
+            }
+            if self.host.space.placed.contains(&id) && !self.host.is_hidden(id) {
+                let place = self.host.transform(id);
+                let scale: Vector = self.host.floats(id, "scale");
+                let point = |p: Vector| v(place.point(std::array::from_fn(|i| p[i] * scale[i])));
+                let triangles: Vec<_> = self.solid(id).0.iter().map(|t| t.map(point)).collect();
+                world.insert_object(id, self.host.type_mask(id), &triangles);
+                self.host.space.solid.insert(id);
+            }
+        }
+        let result = run(self, &mut world);
+        self.host.space.world = Some(world);
+        result
+    }
+
+    /// The first thing on a line. `exempt` is ignored, usually the shooter.
+    pub(super) fn cast(
+        &mut self,
+        from: Vector,
+        to: Vector,
+        mask: u32,
+        exempt: Option<u32>,
+    ) -> Option<Hit> {
+        let delta: Vector = std::array::from_fn(|i| to[i] - from[i]);
+        let exempt = exempt.unwrap_or(0);
+        let fixed = self.with_world(|_, world| world.cast_types(v(from), v(delta), mask, exempt));
+        let mut best = fixed.map(|(point, normal, object)| Hit {
+            object: object.or(self.host.terrain()).unwrap_or(0),
+            point: array(point),
+            normal: array(normal),
+        });
+        let length = |p: Vector| (0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f32>();
+        for id in self.host.matching(mask) {
+            if id == exempt || !self.host.is_boxed(id) {
+                continue;
+            }
+            let bounds = self.world_box(id);
+            let Some((t, normal)) = enter(bounds, from, delta) else {
+                continue;
+            };
+            let point = std::array::from_fn(|i| from[i] + delta[i] * t);
+            if best
+                .as_ref()
+                .is_none_or(|b| length(point) < length(b.point))
+            {
+                best = Some(Hit {
+                    object: id,
+                    point,
+                    normal,
+                });
+            }
+        }
+        best
+    }
+    pub(super) fn is_box_empty(&mut self, middle: Vector, half: Vector, mask: u32) -> bool {
+        if self.with_world(|_, world| world.touches(v(middle), v(half), mask)) {
+            return false;
+        }
+        let around = [
+            std::array::from_fn(|i| middle[i] - half[i]),
+            std::array::from_fn(|i| middle[i] + half[i]),
+        ];
+        let boxed = self.host.matching(mask).into_iter();
+        let boxed: Vec<_> = boxed.filter(|id| self.host.is_boxed(*id)).collect();
+        !boxed.iter().any(|id| overlap(self.world_box(*id), around))
+    }
+    /// Objects whose boxes reach into this one.
+    pub(super) fn inside(&mut self, around: Bounds, mask: u32) -> Vec<u32> {
+        let mut found = self.host.matching(mask);
+        // Terrain is everywhere.
+        found.retain(|id| {
+            self.host.is_a(*id, "TerrainBlock") || overlap(self.world_box(*id), around)
+        });
+        found
+    }
+}
+impl Sim {
+    /// Movable things collide as boxes.
+    fn is_boxed(&self, id: u32) -> bool {
+        self.is_a(id, "ShapeBase") && !SOLID.iter().any(|class| self.is_a(id, class))
+    }
+}
+
+/// Where a view looks.
+pub(super) fn forward(turn: Rotation) -> Vector {
+    matrix::apply(turn, [0., 1., 0.])
+}
