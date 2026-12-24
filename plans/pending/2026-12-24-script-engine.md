@@ -1,6 +1,6 @@
 # Turning the game into a scriptable engine
 
-Date: 2026-12-24. Status: approved, phase 0 complete. Based on commit `cc09b5e`.
+Date: 2026-12-24. Status: approved, phases 0 and 1 complete. Based on commit `cc09b5e`.
 
 ## Purpose
 
@@ -132,6 +132,14 @@ This checked that the data can be read, not that every animation plays correctly
 Build `vfs` with installer, folder and `.vl2` mounts plus `setModPaths`. Script writes go only to the user data folder.
 
 → Check: a file in a mod replaces the stock copy, `findFirstFile` sees both layers, and paths such as `../` are refused.
+
+**Done.** The installer is unpacked once into `cache/`, using the file names in its own setup script. This gives the original `GameData` layout, including the Classic mod, so the engine only needs to mount folders and `.vl2` files.
+
+Decisions:
+
+- Priority, highest first: mods in `setModPaths` order, then `base`. Within a mod, the user's folder beats the original install. Within a folder, loose files beat `.vl2` files, and later archive names beat earlier ones. Torque's released source confirms that loose files beat archives. Archive name order is an assumption, which only affects three stock textures.
+- Scripts write to the first mod's folder in the user's data, never to the unpacked game.
+- The commands people play with still use the old loader. Phase 3 connects the new one.
 
 ### Phase 2: Virtual machine (medium)
 

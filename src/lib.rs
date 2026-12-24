@@ -17,6 +17,7 @@ pub use environment::rain::Rain;
 pub use environment::{emitter::EmitterFrame, Environment, LiquidType, Sky};
 #[cfg(test)]
 mod baseline;
+pub mod engine;
 pub mod script;
 pub mod settings;
 mod shape;

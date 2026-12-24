@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Engine rework phase 0 is complete on the `engine-rework` branch: script errors no longer end a match, team damage has one source, and reference traces, test mods and a model survey are in place. Next is phase 1 of [the plan](plans/pending/2026-12-24-script-engine.md), a layered file system with mod folders and `.vl2` files. Replay work is paused.
+Engine rework phases 0 and 1 are complete on the `engine-rework` branch. The new layered file system in `src/engine` mounts the unpacked game, mod folders and `.vl2` files. It is tested but not yet used by the playable commands. Next is phase 2 of [the plan](plans/pending/2026-12-24-script-engine.md), the complete script interpreter. Replay work is paused.
 
 ForceFieldBare visuals are now shared by live play, map viewing and playback. The GSI scan found 142 fields in 24 missions. Minotaur uses two permanent orange fields. Verified generator outage and restoration on Desiccator. Next compare scrolling with original footage and address physical zones and trigger events separately.
 

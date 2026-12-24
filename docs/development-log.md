@@ -3378,3 +3378,15 @@ Script errors no longer remove a game mode. CTF, Hunters and TR2 collect the fir
 `src/baseline` holds the reference traces, the fault tests and the test mods in `tests/mods`. Regenerate traces with `UPDATE_TRACES=1 cargo test --release baseline::traces -- --ignored`, and only when a change in behaviour is intended.
 
 The model survey used the sequence layout in Torque3D's [tsShape.cpp](https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/ts/tsShape.cpp). Of 244 models, 230 load geometry. All 235 in format 19 or newer have readable sequences, 324 in total. The remaining gaps are listed in the plan.
+
+### Engine rework, phase 1
+
+`engine::install` unpacks the installer once into `cache/GameData-<installer size>`, about 609 MB. The second stream is the setup script. Each of its file records holds the CRC-32 of a stream just before the destination path, and all 170 GameData records match a stream. Windows programs are skipped. The folder is renamed into place only when complete. This also recovers the Classic mod, which the old loader ignores because its scripts are loose files.
+
+`engine::vfs` indexes file names without reading archives into memory. `archive::directory` and `Entry::read` fetch single files, and share their parsing and checks with the existing `archive::visit`. Lookups ignore case, but searches return the original spelling because the server builds class names such as `CTFGame` from them. A damaged archive is reported in `problems` and skipped. Writes refuse `..`, absolute paths, drive letters and links.
+
+The mount order follows [Torque2D's resourceManager.cc](https://github.com/GarageGames/Torque2D/blob/master/engine/source/io/resource/resourceManager.cc), which adds archives first so that local files override them. The wildcard rules follow [Torque3D's findMatch.cpp](https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/core/strings/findMatch.cpp). Neither is the Tribes 2 source, so archive name order remains an assumption.
+
+The installer test compares every file the old loader keeps. Only `ds_nefblue1.png`, `ds_nefblue2.png` and `ds_nefwall1.png` differ: TR2 ships newer copies and the old loader keeps the first.
+
+Formatting, strict Clippy and all 513 tests passed, including those that need the installer.
