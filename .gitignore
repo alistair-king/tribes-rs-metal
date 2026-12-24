@@ -2,6 +2,7 @@
 /target/
 /extracted/
 /cache/
+/user/
 *.exe
 *.vl2
 .DS_Store

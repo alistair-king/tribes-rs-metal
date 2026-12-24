@@ -1044,6 +1044,38 @@ impl CtfOptions {
         ))
     }
 }
+/// Start the new engine as a dedicated server without graphics, let a few
+/// seconds pass and list the engine calls that are still missing.
+fn check_server(options: &[String]) -> io::Result<()> {
+    use tribes::engine::{boot, install};
+    let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
+    let mut args = vec!["-dedicated", "-nologin"];
+    args.extend(options.iter().map(String::as_str));
+    let mut vm = boot::boot(&game, Path::new("user"), &args)?;
+    boot::run(&mut vm, 5_000);
+    println!(
+        "{} {} with {}: {}, {} objects",
+        vm.global("CurrentMission"),
+        vm.global("CurrentMissionType"),
+        vm.files.mods(),
+        if &*vm.global("missionRunning") == "1" {
+            "running"
+        } else {
+            "not running"
+        },
+        vm.host.ids().count(),
+    );
+    println!("Calls so far to engine functions that are still to be written:");
+    for (name, count, original) in vm.coverage() {
+        let note = if original {
+            ""
+        } else {
+            "  (not in the original either)"
+        };
+        println!("{count:6} {name}{note}");
+    }
+    Ok(())
+}
 fn hunters_options(args: &[String]) -> io::Result<(&str, tribes::script::hunters::HostOptions)> {
     let mut host = tribes::script::hunters::HostOptions::default();
     let mut map = None;
@@ -1360,6 +1392,7 @@ fn main() -> io::Result<()> {
             println!("Spawn equipped {}. TR2Grenade thrown, {} of {} left, velocity {:.2?} m/s, fuse {} ms",grenade.equipped,grenade.ammo,grenade.initial,grenade.velocity,grenade.fuse_ms);
             return Ok(());
         }
+        [cmd, options @ ..] if cmd == "server" => return check_server(options),
         [cmd] if cmd == "inventory" => (None, None),
         [cmd,options@..] if cmd == "ctf" => {
             let (map,opts)=CtfOptions::parse(options)?;

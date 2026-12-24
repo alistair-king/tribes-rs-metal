@@ -3401,6 +3401,20 @@ Functions are found when called. For each namespace the newest active package wi
 
 Unknown calls, missing objects and wrong argument counts print a warning and give an empty string. `Vm::missing` counts them for the coverage report. Two guards remain: 50 million statements per outermost call and 200 nested calls. Because an unknown call no longer aborts a callback, a script on this engine keeps its timer where the old hosts lost it.
 
-`docs/engine-calls.tsv` holds the class, name, return type and argument counts that the executable registers. It was extracted by finding the registration calls, so an entry registered in an unusual way could be absent. A test compares every built-in against it.
+`src/engine/calls.tsv` holds the class, name, return type and argument counts that the executable registers. It was extracted by finding the registration calls, so an entry registered in an unusual way could be absent. A test compares every built-in against it.
 
 All `scripts/*.cs` files load in about 0.13 seconds in a release build, and a million-iteration loop with three statements takes 0.7 seconds. Formatting, strict Clippy and all 525 tests passed, including those that need the installer.
+
+### Engine rework, phase 3
+
+`engine::sim` stores objects, groups, names, fields and timed events, and `engine::boot` hands the command line to `console_start.cs`. The class tree, field defaults, type masks and engine variables are data files read from the original executable. [original-executable.md](original-executable.md) describes the method and the rules it confirmed.
+
+Three rules differ from later Torque and matter to scripts. A `ScriptObject`'s own name is not a namespace. A namespace keeps its first parent. `datablock A(B) : C` copies built-in fields only when both have the same class, but always copies added fields. Also, `-1` never finds an object, which protects scripts that ignore a failed `nameToID`.
+
+A method called as `Name.method()` receives the text `Name` as `%this`, as in the original. Built-in methods always receive the ID.
+
+The login and master servers have closed. `WONLoginResult` always reports success, and heartbeats do nothing. Calls that only concern Windows, caches or connections also do nothing, and `platform.rs` lists them all. Every other missing call prints a warning and appears in the coverage report.
+
+The class files are data only. Setting a field on a live object does not yet change anything in the world, and engine variables do not convert values that scripts assign to them.
+
+Formatting, strict Clippy and all 536 tests passed, including those that need the installer. Loading all 133 mission and mode combinations twice, once with Classic, takes about five seconds in a release build.

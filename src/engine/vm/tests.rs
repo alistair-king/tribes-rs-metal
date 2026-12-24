@@ -505,10 +505,7 @@ fn stock_and_mod_scripts_run() {
 fn argument_counts_match_the_original() {
     let (vm, _dir) = machine("arguments");
     let mut original = HashMap::new();
-    for line in include_str!("../../../docs/engine-calls.tsv")
-        .lines()
-        .skip(1)
-    {
+    for line in include_str!("../calls.tsv").lines().skip(1) {
         let [class, name, _, min, max] = line.split('\t').collect::<Vec<_>>()[..] else {
             panic!("bad row {line}");
         };

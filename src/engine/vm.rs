@@ -217,7 +217,8 @@ impl<H: Objects> Vm<H> {
             None => versions.push(Entry { package, code }),
         }
     }
-    /// Look for missing methods of `namespace` in `parent`.
+    /// Look for missing methods of `namespace` in `parent`. The first parent
+    /// stays: the original refuses to move a namespace that is in use.
     pub fn link(&mut self, namespace: &str, parent: &str) {
         let (namespace, parent) = (parser::lower(namespace), parser::lower(parent));
         // A loop would make every failed lookup endless.
@@ -228,7 +229,19 @@ impl<H: Objects> Vm<H> {
             }
             above = self.parents.get(name);
         }
-        self.parents.insert(namespace, parent);
+        let old = self.parents.entry(namespace.clone());
+        let old = old.or_insert_with(|| parent.clone()).clone();
+        if old != parent {
+            let text =
+                format!("Attempting to re-link namespace {namespace} from {old} to {parent}.");
+            self.print(Level::Warning, text);
+        }
+    }
+
+    /// A namespace and those it falls back to. The name must be lower case.
+    pub fn ancestry<'a>(&'a self, namespace: &'a str) -> impl Iterator<Item = &'a str> {
+        let above = |name: &&str| self.parents.get(*name).map(|parent| &**parent);
+        std::iter::successors(Some(namespace), above)
     }
 
     /// 0 for normal functions, then packages in the order they were activated.
@@ -366,7 +379,18 @@ impl<H: Objects> Vm<H> {
             Code::Script(function) => function,
             Code::Native { run, min, max } => {
                 if (min..=max).contains(&args.len()) {
-                    return run(self, args);
+                    if namespace.is_empty() {
+                        return run(self, args);
+                    }
+                    // Scripts may name the object. Methods always get its ID.
+                    let Some(id) = self.host.find(&args[0]) else {
+                        let text = format!("{namespace}::{name} - no object '{}'.", args[0]);
+                        self.print(Level::Warning, text);
+                        return Value::default();
+                    };
+                    let mut args = args.to_vec();
+                    args[0] = id.to_string().into();
+                    return run(self, &args);
                 }
                 let text = format!("{namespace}::{name} - wrong number of arguments.");
                 self.print(Level::Warning, text);

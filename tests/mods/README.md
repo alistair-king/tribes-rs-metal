@@ -2,7 +2,7 @@
 
 These small mods define what "fully scriptable" means for the engine rework. We wrote them, and they contain no original game files. Each folder is laid out like a real Tribes 2 mod folder.
 
-None of them work yet. `src/baseline/mods.rs` records the exact reason each one fails today. When a phase of the plan makes a mod work, its expected result changes from a failure to a pass.
+`tweak` and `timer` work on the new engine, without graphics. `src/engine/sim/tests.rs` checks them. The playable commands still use the old engine, where none of the mods work, and `src/baseline/mods.rs` records why.
 
 | Mod | Proves | Passes in phase |
 |---|---|---|

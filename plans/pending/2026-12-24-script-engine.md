@@ -1,6 +1,6 @@
 # Turning the game into a scriptable engine
 
-Date: 2026-12-24. Status: approved, phases 0 to 2 complete. Based on commit `cc09b5e`.
+Date: 2026-12-24. Status: approved, phases 0 to 3 complete. Based on commit `cc09b5e`.
 
 ## Purpose
 
@@ -150,7 +150,7 @@ Complete the syntax, value conversion, number formatting, precedence, live packa
 **Done.** All 516 stock scripts, GUI files and missions parse, plus the 522 seen with Classic active. Every file under `scripts/` except autoexec also runs from start to finish, for both. What fails is only what phase 3 onwards provides: engine classes and their methods.
 
 - The installer contains the original executable unencrypted, so the behaviour table follows that. It differs from later Torque: numbers print with six digits, integers are unsigned, and `datablock A(B) : C` puts the parent outside the brackets. KorkScript follows later Torque, so we read its source but did not run it for comparison.
-- [`docs/engine-calls.tsv`](../../docs/engine-calls.tsv) lists 1,268 functions and methods found in the executable, with argument counts. This replaces the estimate above and is the checklist for phases 3 to 6.
+- [`src/engine/calls.tsv`](../../src/engine/calls.tsv) lists 1,268 functions and methods found in the executable, with argument counts. This replaces the estimate above and is the checklist for phases 3 to 6.
 - Moved to phase 3: matrix functions, `FileObject`, `schedule` and time, because they belong with objects.
 - Two deliberate differences. A function that ends without `return` gives an empty string, where Torque leaks whatever text it handled last. A package applies to every call, where Torque can skip it for call sites that have already run.
 
@@ -159,6 +159,14 @@ Complete the syntax, value conversion, number formatting, precedence, live packa
 Build `sim`, `SimObject` to `ScriptObject`, all datablock classes, the namespace chain and the event queue. Boot `startup.cs` in dedicated mode with local stand-ins for the retired login service, then load a mission.
 
 → Check: `CreateServer` completes. Every object in the `.mis` file exists with its fields, all 84 missions have a recorded result, and the coverage report lists missing calls by frequency.
+
+**Done.** The original boot script starts a dedicated server, and all 84 mission files load in all 133 mission and mode combinations they name, with stock scripts and with Classic. A separate reader compared 15,499 objects and 123,588 fields with the files and found no differences. The `tweak` and `timer` mods pass. Try it with `cargo run --release -- server -mission Katabatic CTF -mod Classic`.
+
+- We did not have to write the datablock classes by hand. [`classes.tsv`](../../src/engine/sim/classes.tsv) holds all 287 classes with parents, 1,428 fields and defaults. [`docs/original-executable.md`](../../docs/original-executable.md) explains how they were read.
+- "Loads" means the mission starts and its scripts run. Nothing moves, collides or is powered yet, because calls such as `setRechargeRate` and `allocTarget` belong to phases 4 and 5. The `server` command lists what is missing.
+- Three calls in stock scripts fail in the original too: `findNexus` on a group, and `getDataBlock` on a water block and on a static shape.
+- Matrix functions moved to phase 4, where something uses them. `SimObject::save` and `dump` are only used by the editor and debugging, so they wait as well.
+- `-mod` must be the last option. The original boot script skips the option after the mod's name.
 
 ### Phase 4: First playable slice (large)
 
