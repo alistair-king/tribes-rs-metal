@@ -138,15 +138,20 @@ impl Vfs {
 
     /// Torque's findFirstFile. `*` also matches folder separators.
     pub fn find_first(&mut self, pattern: &str) -> Option<String> {
-        let pattern = pattern.replace('\\', "/").to_ascii_lowercase();
-        let found: Vec<_> = self
-            .items
-            .iter()
-            .filter(|(key, _)| matches(pattern.as_bytes(), key.as_bytes()))
-            .map(|(_, item)| item.name.clone())
-            .collect();
+        let found: Vec<_> = self.search(pattern).map(String::from).collect();
         self.found = found.into_iter();
         self.find_next()
+    }
+    /// Torque's getFileCount. Leaves the latest search alone.
+    pub fn count(&self, pattern: &str) -> usize {
+        self.search(pattern).count()
+    }
+    fn search(&self, pattern: &str) -> impl Iterator<Item = &str> {
+        let pattern = pattern.replace('\\', "/").to_ascii_lowercase();
+        self.items
+            .iter()
+            .filter(move |(key, _)| matches(&pattern, key))
+            .map(|(_, item)| &*item.name)
     }
     /// Continue the latest search. Torque keeps a single search as well.
     pub fn find_next(&mut self) -> Option<String> {
@@ -241,7 +246,8 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> io::Result
     Ok(())
 }
 /// `*` matches any run of characters and `?` matches one.
-fn matches(pattern: &[u8], text: &[u8]) -> bool {
+pub(super) fn matches(pattern: &str, text: &str) -> bool {
+    let (pattern, text) = (pattern.as_bytes(), text.as_bytes());
     let (mut p, mut t) = (0, 0);
     let mut retry = None;
     while t < text.len() {

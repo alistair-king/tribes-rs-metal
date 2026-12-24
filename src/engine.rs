@@ -2,3 +2,4 @@
 //! See plans/pending/2026-12-24-script-engine.md.
 pub mod install;
 pub mod vfs;
+pub mod vm;

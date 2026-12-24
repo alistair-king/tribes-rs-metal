@@ -3390,3 +3390,17 @@ The mount order follows [Torque2D's resourceManager.cc](https://github.com/Garag
 The installer test compares every file the old loader keeps. Only `ds_nefblue1.png`, `ds_nefblue2.png` and `ds_nefwall1.png` differ: TR2 ships newer copies and the old loader keeps the first.
 
 Formatting, strict Clippy and all 513 tests passed, including those that need the installer.
+
+### Engine rework, phase 2
+
+`engine::vm` is a complete TorqueScript interpreter. `lexer` and `parser` follow Torque2D's [CMDscan.l](https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/CMDscan.l) and [CMDgram.y](https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/CMDgram.y). `run` evaluates the tree with the conversions chosen by [astNodes.cc](https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/astNodes.cc). One syntax error rejects a whole file, as in the original.
+
+Points confirmed by disassembling the interpreter in the installer's Tribes 2 executable: `%g` number formatting, unsigned `%` and `>>`, 32-bit float variables, `eval` running in the caller's frame, the 16807 random generator, and the details of `getRandom`, `mMod` and `mFloatLength`. Operator precedence comes from the Torque2D grammar and was not checked in the executable. No stock script mixes `$=` and `@` in a way that would reveal a difference.
+
+Functions are found when called. For each namespace the newest active package wins, then the normal function, then the parent namespace. Engine functions use the same table, so packages can override them and still call `Parent::`. The game's objects are behind the `Objects` trait. Its methods receive the whole machine because `onAdd` and field changes can run more script.
+
+Unknown calls, missing objects and wrong argument counts print a warning and give an empty string. `Vm::missing` counts them for the coverage report. Two guards remain: 50 million statements per outermost call and 200 nested calls. Because an unknown call no longer aborts a callback, a script on this engine keeps its timer where the old hosts lost it.
+
+`docs/engine-calls.tsv` holds the class, name, return type and argument counts that the executable registers. It was extracted by finding the registration calls, so an entry registered in an unusual way could be absent. A test compares every built-in against it.
+
+All `scripts/*.cs` files load in about 0.13 seconds in a release build, and a million-iteration loop with three statements takes 0.7 seconds. Formatting, strict Clippy and all 525 tests passed, including those that need the installer.

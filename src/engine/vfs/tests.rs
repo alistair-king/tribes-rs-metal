@@ -100,7 +100,7 @@ fn wildcards_backtrack() {
         ("abc", "abcd", false),
         ("", "a", false),
     ] {
-        let result = matches(pattern.as_bytes(), text.as_bytes());
+        let result = matches(pattern, text);
         assert_eq!(result, expected, "{pattern} {text}");
     }
 }

@@ -1,6 +1,6 @@
 # Turning the game into a scriptable engine
 
-Date: 2026-12-24. Status: approved, phases 0 and 1 complete. Based on commit `cc09b5e`.
+Date: 2026-12-24. Status: approved, phases 0 to 2 complete. Based on commit `cc09b5e`.
 
 ## Purpose
 
@@ -146,6 +146,13 @@ Decisions:
 Complete the syntax, value conversion, number formatting, precedence, live packages, `eval`, `call`, `exec` and built-in functions. Functions resolve when called, not when linked. Remove the small instruction and depth limits, keeping one generous guard against endless loops.
 
 → Check: every stock script parses, or has a documented reason. A behaviour table agrees with KorkScript, and with the original executable where they might differ.
+
+**Done.** All 516 stock scripts, GUI files and missions parse, plus the 522 seen with Classic active. Every file under `scripts/` except autoexec also runs from start to finish, for both. What fails is only what phase 3 onwards provides: engine classes and their methods.
+
+- The installer contains the original executable unencrypted, so the behaviour table follows that. It differs from later Torque: numbers print with six digits, integers are unsigned, and `datablock A(B) : C` puts the parent outside the brackets. KorkScript follows later Torque, so we read its source but did not run it for comparison.
+- [`docs/engine-calls.tsv`](../../docs/engine-calls.tsv) lists 1,268 functions and methods found in the executable, with argument counts. This replaces the estimate above and is the checklist for phases 3 to 6.
+- Moved to phase 3: matrix functions, `FileObject`, `schedule` and time, because they belong with objects.
+- Two deliberate differences. A function that ends without `return` gives an empty string, where Torque leaks whatever text it handled last. A package applies to every call, where Torque can skip it for call sites that have already run.
 
 ### Phase 3: Objects and headless boot (large)
 
