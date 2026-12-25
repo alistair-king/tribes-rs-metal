@@ -103,6 +103,24 @@ fn scores_have_the_players_name() {
     assert!(line.contains("Tester"), "{line}");
 }
 
+#[test]
+#[ignore = "requires the local installer"]
+fn the_launch_menu_has_words() {
+    let (mut vm, _user) = join("launch-menu");
+    vm.eval_text(
+        "function LaunchToolbarMenu::onSelect(%this, %id, %text) { $picked = %id SPC %text; }
+        Canvas.setContent(GameGui);",
+    );
+    let menu = number(&mut vm, "LaunchToolbarMenu.getId()");
+    // The first picture sets the size of the screen.
+    picture(&mut vm, "launch-menu");
+    click(&mut vm, menu, None);
+    picture(&mut vm, "launch-menu");
+    // The list lies above, and its last row is the way out.
+    click(&mut vm, menu, Some([20, -12]));
+    assert_eq!(&*vm.global("picked"), "9 QUIT");
+}
+
 /// Every stock screen draws, though not all of them have something to show.
 #[test]
 #[ignore = "requires the local installer"]

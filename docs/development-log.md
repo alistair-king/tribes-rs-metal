@@ -3763,3 +3763,12 @@ The first recording watched by hand had no ground, and the dialog for a new warr
 The window has a timer that goes on with the game while nobody sees it. Loading a mission takes longer than the 0.1 s after which the timer takes the window for hidden. Its step then got the new meshes and pictures and drew nothing, so they were lost for good. Temporary messages in the real program showed it in both of two runs: 99 meshes lost, the ground among them. The timer came with the work on local networks, so games of one's own could be hit too.
 
 Meshes and pictures are now loaded in every step. In three runs the step without a picture still came, and no mesh was missing afterwards. No automatic test covers this, because it needs a window, and macOS didn't let us take a picture of it.
+
+### Ground in the base, and a menu of numbers
+
+Two more faults that only showed when someone looked:
+
+- A server sends the squares without ground as a list, and we kept only the first entry, 1 of 17 on Katabatic. The rest of the ground stuck through the floor of the base. In games of one's own the list comes from the mission file, so nothing was wrong there. All entries now arrive in recordings of Katabatic, Desiccator and Minotaur, and pictures before and after show the difference.
+- `ShellLaunchMenu` takes the number of an entry before its text, while the other menus take it after. We read both the same way, so the launch menu showed numbers.
+
+Both have a test now. Formatting, strict Clippy and all 188 tests passed, with recordings and installer. No independent reviewer was available.

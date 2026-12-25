@@ -112,6 +112,20 @@ fn commands_reach_the_client_scripts() {
     assert_eq!(&*vm.global("told"), "a player has 3 left|a player|3");
 }
 #[test]
+fn the_ground_has_all_its_holes() {
+    let (mut vm, _user) = machine("holes");
+    vm.eval_text("$ground = new TerrainBlock();");
+    let id = vm.global("ground").parse().unwrap();
+    for (runs, text) in [(&[223146, 747683, 5][..], "223146 747683 5"), (&[], "")] {
+        let mut fields = vec![("runs", wire::Value::Word(runs.len() as u32))];
+        fields.extend(runs.iter().map(|n| ("emptySquares", wire::Value::Word(*n))));
+        let class = "TerrainBlock";
+        let known = Default::default();
+        vm.host.fill(id, &wire::Record { class, fields }, &known);
+        assert_eq!(&*vm.host.text(id, "emptySquares"), text);
+    }
+}
+#[test]
 fn a_received_shot_flies_and_ends_where_the_server_says() {
     let (mut vm, _user) = machine("shot");
     vm.eval_text(

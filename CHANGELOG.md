@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.10 — 2026-12-26
+
+### Changed
+
+- The ground no longer sticks through buildings in recordings and on servers elsewhere. Only the first of its holes was used.
+- The launch menu shows words instead of numbers.
+
 ## 0.2.9 — 2026-12-26
 
 ### Changed

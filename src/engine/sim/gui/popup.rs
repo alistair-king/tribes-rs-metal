@@ -399,8 +399,12 @@ pub(super) const CALLS: &[Row] = &[
         }
         ().into()
     }),
+    // Unlike the other menus, this one takes the number first.
     ("ShellLaunchMenu", "add", |vm, a| {
-        add(vm, a, false);
+        let mut a = a.to_vec();
+        a.resize(3, "".into());
+        a.swap(1, 2);
+        add(vm, &a, false);
         ().into()
     }),
     ("ShellLaunchMenu", "addSeparator", |vm, a| {

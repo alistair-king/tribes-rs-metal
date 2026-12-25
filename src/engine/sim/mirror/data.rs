@@ -92,6 +92,11 @@ impl Sim {
     ) -> Vec<String> {
         let mut unknown = Vec::new();
         for group in groups(record) {
+            // How many holes the ground has. They follow if there are any.
+            if group.name == "runs" {
+                self.set(id, "emptySquares", "");
+                continue;
+            }
             let class = self.class(id);
             // Scripts number the parts of a few lists: `fogVolume1` and so on.
             let numbered = |n: usize| class.field(&format!("{}{n}", group.name)).cloned();
@@ -108,6 +113,7 @@ impl Sim {
                 (Kind::Color | Kind::Color8, _) => 4,
                 (Kind::Fixed2 | Kind::Int2, _) => 2,
                 (Kind::Int4, _) => 4,
+                (Kind::Ints, _) => group.values.len(),
                 _ => 1,
             };
             if group.name == "particles" {
