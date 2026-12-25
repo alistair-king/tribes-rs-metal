@@ -1,6 +1,6 @@
 # Playing recordings, then playing together
 
-Date: 2026-12-25. Status: proposed, waiting for approval. Based on commit `8382382`.
+Date: 2026-12-25. Status: approved on 25 December 2026, phase 1 begun. Phases run without a stop for approval. Based on commit `8382382`.
 
 ## Purpose
 
@@ -104,7 +104,7 @@ If the emulator can't run them, we go on with the end-of-packet check alone.
 3. [ ] Objects: players and items first, then projectiles, static shapes and turrets, vehicles, and the rest.
 4. [ ] The differences of protocol 48.
 
-→ Check: at least 99.9% of packets of each protocol 51 recording are read to the end, and each remaining failure is explained. The same for protocol 48, unless question 1 below is answered otherwise.
+→ Check: at least 99.9% of packets of each protocol 51 recording are read to the end, and each remaining failure is explained. The same for protocol 48.
 
 ### Phase 4: First pictures (medium)
 
@@ -158,14 +158,11 @@ Joining these needs the original handshake and today's community login, which we
 | Maps and mods of a recording aren't installed | Say which file is missing. Don't show a similar map |
 | Recordings contain names and chat of real people | They stay outside Git. Tests use small made-up packets, and those that need recordings are skipped without them |
 
-## Questions for you
-
-1. **Protocol 48:** 7 of your 19 recordings need it. Default: finish 51 first, then do 48 in phase 3.
-2. **Jumping back and forth:** the original only has pause and speed. The old player could jump. Default: leave it out at first. Jumping back is slow without extra snapshots.
-3. **Free camera:** should viewers leave the recorded player's eyes? Far away objects are missing, because the server never sent them. Default: not in part 1.
-4. **Part 2's goal:** is playing among copies of this program enough at first, or is joining original servers the real aim? Default: our own first, but with the original's message layouts, so nothing has to be redone.
-
 ## Decisions
 
 - 25 December 2026: recordings come first, multiplayer second, in one plan. Agreed with the user.
 - The old player is not ported.
+- Protocol 51 comes first, then 48, both in phase 3.
+- No jumping back and forth and no free camera in part 1.
+- **Joining servers of the original game is the long-term goal.** Our own copies come first, but every message uses the original's layout. Where our needs and the original's layout differ, the original wins.
+- The work runs without approval between phases. One exception stays: nothing connects to other people's servers before the user agrees to that step.

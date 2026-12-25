@@ -7,7 +7,7 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 ## Next
 
 1. Play it. Nobody has yet judged the sound balance, the look of the effects or how vehicles feel by hand.
-2. Recordings, then multiplayer: [the plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) waits for approval. Server and client scripts already talk only through `connection.rs`, and the format of moves is in `network.rs`.
+2. Recordings, then multiplayer: [the plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) is approved and under way. Joining original servers is the long-term goal. Server and client scripts already talk only through `connection.rs`, and the format of moves is in `network.rs`.
 3. Try more community mods, and write the calls they miss.
 
 ## Known gaps
