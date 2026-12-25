@@ -56,6 +56,8 @@ impl Vm<Sim> {
 
 const WATCH: &str = "
     function watchRecording() {
+        // Nobody needs a warrior to watch.
+        Canvas.popDialog(NewWarriorDlg);
         Canvas.pushDialog(RecordingsDlg);
         for (%i = 0; %i < RecordingsDlgList.rowCount(); %i++)
             if (getField(RecordingsDlgList.getRowTextById(%i), 0) $= $Recording)

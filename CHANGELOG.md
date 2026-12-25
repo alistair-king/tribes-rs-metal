@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.9 — 2026-12-26
+
+### Changed
+
+- The ground, buildings and other things no longer stay missing in the window after a slow start. A step that wasn't drawn threw away what it had loaded.
+- The dialog for a new warrior no longer covers a recording that is started from the command line.
+
 ## 0.2.8 — 2026-12-26
 
 ### Added

@@ -36,7 +36,7 @@ With each picture `Ears::listen` (`sound/ears.rs`) works out how loud every voic
 
 ## `native/`
 
-macOS asks for no pictures while a window is hidden. A timer in `scene.m` then keeps the game going, 30 times a second.
+macOS asks for no pictures while a window is hidden. A timer in `scene.m` then keeps the game going, 30 times a second. The same happens during a frame that takes longer than 0.1 s, such as the first one of a mission. Pictures and buffers come only once, so `scene.m` loads them in every step, drawn or not.
 
 | File | Does |
 |---|---|

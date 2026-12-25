@@ -38,11 +38,14 @@ fn recordings() -> Vec<PathBuf> {
     files
 }
 fn viewer(user: &Folder) -> Vm<Sim> {
+    let warrior = "$pref::Player0 = \"Test\\tHuman Male\\tbeagle\\tMale1\\t1\";
+        $pref::Player::Count = 1; $pref::Player::Current = 0;";
+    visitor(user, warrior)
+}
+fn visitor(user: &Folder, warrior: &str) -> Vm<Sim> {
     let prefs = user.0.join("user/base/prefs");
     std::fs::create_dir_all(&prefs).unwrap();
-    let text = "$pref::AcceptedEULA = true; $pref::SkipIntro = true;
-        $pref::Player0 = \"Test\\tHuman Male\\tbeagle\\tMale1\\t1\";
-        $pref::Player::Count = 1; $pref::Player::Current = 0;";
+    let text = format!("$pref::AcceptedEULA = true; $pref::SkipIntro = true; {warrior}");
     std::fs::write(prefs.join("clientPrefs.cs"), text).unwrap();
     boot::boot(&installed(), &user.0.join("user"), &["-nologin"]).unwrap()
 }
@@ -204,6 +207,15 @@ fn recorded_objects_come_and_go_as_listed() {
     }
 }
 
+#[test]
+#[ignore = "requires the local installer"]
+fn watching_needs_no_warrior() {
+    let user = folder("no-warrior");
+    let mut vm = visitor(&user, "");
+    assert!(is_true(&mut vm, "NewWarriorDlg.isAwake()"));
+    vm.watch(Path::new("none.rec"));
+    assert!(!is_true(&mut vm, "NewWarriorDlg.isAwake()"));
+}
 #[test]
 #[ignore = "requires recordings and the local installer"]
 fn a_recording_is_visible() {

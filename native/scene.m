@@ -80,8 +80,11 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     [texture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:pixels bytesPerRow:width * 4];
     return texture;
 }
-- (void)load:(const SceneFrame *)f commands:(id<MTLCommandBuffer>)commands {
+// Each picture and buffer comes only once, so this must see every frame, even
+// one that isn't drawn.
+- (void)load:(const SceneFrame *)f {
     if (f->imageCount) {
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
         id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
         for (size_t i = 0; i < f->imageCount; i++) {
             const SceneImage *image = f->images + i;
@@ -90,6 +93,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
             if (texture.mipmapLevelCount > 1) [blit generateMipmapsForTexture:texture];
         }
         [blit endEncoding];
+        [commands commit];
     }
     for (size_t i = 0; i < f->bufferCount; i++) {
         const SceneBuffer *b = f->buffers + i;
@@ -108,7 +112,6 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
         if (b.error) NSLog(@"Scene: %@", b.error);
         dispatch_semaphore_signal(done);
     }];
-    [self load:f commands:commands];
     turn = (turn + 1) % FramesInFlight;
     NSUInteger length = f->vertexCount * sizeof(SceneVertex);
     if (length) {
@@ -182,6 +185,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     CGSize size = self.drawableSize;
     if (size.width < 1 || size.height < 1) return NULL;
     const SceneFrame *f = game.frame(game.context, passed, size.width, size.height);
+    [renderer load:f];
     [speaker play:&f->sound];
     if (f->quit) { [self.window performClose:nil]; return NULL; }
     [self capture:f->captureMouse && self.window.isKeyWindow];
@@ -356,6 +360,7 @@ int scene_picture(const char *shader, const SceneFrame *f, uint32_t width, uint3
         pass.depthAttachment.texture = depth;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
         pass.depthAttachment.clearDepth = 1;
+        [renderer load:f];
         id<MTLCommandBuffer> commands = [renderer draw:f into:pass width:width height:height];
         [commands commit];
         [commands waitUntilCompleted];
