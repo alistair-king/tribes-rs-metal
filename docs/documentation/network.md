@@ -1,6 +1,6 @@
 # Network messages and recordings
 
-`src/network/` turns the bits that a Tribes 2 server sent into named values. It knows nothing about scripts or pictures. Nothing in the game uses it yet except `tribes recording FILE`. How we know the formats is in [network-evidence.md](../network-evidence.md).
+`src/network/` turns the bits that a Tribes 2 server sent into named values. It knows nothing about scripts or pictures. `sim/mirror` makes a game from the values, and `tribes recording FILE` counts them. How we know the formats is in [network-evidence.md](../network-evidence.md).
 
 ```text
 file.rec ── recording ──> start ───> Connection, with everything known at the start
@@ -11,7 +11,7 @@ file.rec ── recording ──> start ───> Connection, with everything k
 
 ## `recording.rs`
 
-- `Recording::open(file)` reads a `.rec` file. It has `protocol`, `length_ms` and `cut`, which says that the file ends too early. What is there can still be used.
+- `Recording::open(file)` and `Recording::parse(bytes)` read a `.rec` file. `Recording::head(bytes)` only looks up version and length. It has `protocol`, `length_ms` and `cut`, which says that the file ends too early. What is there can still be used.
 - `start(wheels)` gives a `Connection` and a `Record` with the state at the start.
 - `blocks()` iterates over `(time in ms, Block)`. A `Block` is a `Packet`, `Sent`, a `Move` or a `View`. Always use this time and don't count moves: in protocol 48 they stop while the connection stalls.
 - `wheels(files)` looks up how many wheels a model has. A message about a wheeled vehicle can't be read without it.

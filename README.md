@@ -12,11 +12,12 @@ You need your own copy of the original installer. This repository contains no ga
 - Every weapon, pack, vehicle, turret and station of the stock scripts
 - All stock game modes and missions, alone or with bots
 - Classic, a large community mod that ships inside the installer
+- Playback of `.rec` recordings of the original game, with its own Recordings screen
 
 What doesn't work yet:
 
 - **Playing over a network.** Server and client run in one program. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers it.
-- **Playing `.rec` recordings.** The program reads them completely but doesn't show them yet.
+- **Making recordings.** It can only play them.
 - Shadows, decals, reflections and light from explosions are not drawn.
 
 [PROGRESS.md](PROGRESS.md) has the full list of gaps.
@@ -74,7 +75,17 @@ Calls so far to engine functions that are still to be written:
      2 item.scopewhensensorvisible
 ```
 
-To see what a recording of the original game holds:
+To watch a recording of the original game, wherever the file is:
+
+```sh
+target/release/tribes play FILE.rec
+```
+
+Set up a warrior in the menu once before, or its dialog covers the picture. Space pauses. The plus and minus keys of the number pad change the speed, from 1/16 to 16 times. Tab shows the time, and Escape leads back to the list. Files in `user/base/recordings/` appear in that list. Open it from the menu of the **LAUNCH** button.
+
+You see what the recorded player saw. You can't jump to another time or look around by yourself. The mission of the recording must be installed, otherwise the ground is missing and the view keeps falling.
+
+To see what a recording holds without playing it:
 
 ```sh
 target/release/tribes recording FILE.rec

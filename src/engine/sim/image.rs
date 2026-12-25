@@ -113,7 +113,7 @@ impl Image {
 pub(super) struct Seen {
     pub data: Option<u32>,
     pub skin: Option<Rc<str>>,
-    /// Trigger, loaded, ammo, target and wet.
+    /// Trigger, loaded, ammo, wet and target.
     pub flags: Vec<bool>,
     /// Goes up with each shot.
     pub fire_count: u32,
@@ -339,6 +339,10 @@ impl Vm<Sim> {
                 None => return,
             }
         }
+        if self.host.mirrored {
+            // Scripts would let go of the trigger of an empty pack.
+            return;
+        }
         let data = self.host.image(id, slot).map(|i| i.model.data);
         let name = data.and_then(|data| Some(self.host.get(data)?.name.clone()));
         let text = format!("The states of {} never settle.", name.unwrap_or_default());
@@ -393,7 +397,7 @@ impl Vm<Sim> {
             return;
         };
         image.skin = skin;
-        if let [trigger, loaded, ammo, target, wet] = seen.flags[..] {
+        if let [trigger, loaded, ammo, wet, target] = seen.flags[..] {
             image.flags[TRIGGER] = trigger;
             image.flags[LOADED] = loaded;
             image.flags[AMMO] = ammo;

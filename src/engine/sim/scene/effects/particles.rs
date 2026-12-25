@@ -143,7 +143,10 @@ impl Dust {
         let textures = if animated && !frames.is_empty() {
             frames
         } else {
-            vec![vm.host.text(id, "textureName")]
+            // The first frame is another name for the same field.
+            let name = vm.host.text(id, "textureName");
+            let first = frames.into_iter().next().filter(|_| name.is_empty());
+            vec![first.unwrap_or(name)]
         };
         Self {
             drag: n("dragCoefficient"),

@@ -82,7 +82,8 @@ impl Vm<Sim> {
     pub(super) fn tick_weather(&mut self) {
         for id in self.host.space.placed.clone() {
             if self.host.is_a(id, "Lightning") {
-                if self.is_due(id, "strikesPerMinute") {
+                // A server decides where they strike.
+                if !self.host.mirrored && self.is_due(id, "strikesPerMinute") {
                     self.strike_somewhere(id);
                 }
             } else if self.host.is_a(id, "FireballAtmosphere") && self.is_due(id, "dropsPerMinute")
@@ -143,6 +144,13 @@ impl Vm<Sim> {
             None => self.bolt(id, [x, y], None),
         }
     }
+    /// Where a server says, as a part of the way from side to side.
+    pub(super) fn strike_part(&mut self, id: u32, part: [f32; 2]) {
+        let middle = self.host.position(id);
+        let size: Vector = self.host.floats(id, "scale");
+        let at = [0, 1].map(|i| middle[i] + (part[i] - 0.5) * size[i]);
+        self.bolt(id, at, None);
+    }
     fn strike_object(&mut self, id: u32, target: u32) {
         let [x, y, _] = center(self.world_box(target));
         self.bolt(id, [x, y], Some(target));
@@ -171,8 +179,7 @@ impl Vm<Sim> {
         let which = ((self.host.chance() * 8.) as u32).min(7).to_string();
         let thunder = self.host.text_at(data, "thundersounds", &which);
         if let Some(profile) = self.host.find(&thunder) {
-            let ear = self.host.find(super::connection::CLIENT);
-            let ear = ear.and_then(|client| self.host.control(client));
+            let ear = self.host.own_control();
             let far = ear.map_or(0., |ear| {
                 let at = self.host.position(ear);
                 (0..3).map(|i| (at[i] - to[i]).powi(2)).sum::<f32>().sqrt()

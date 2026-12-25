@@ -3,6 +3,7 @@
 //! is armed. Beams and guided shots have files of their own. What a hit does
 //! is up to the scripts.
 mod beam;
+mod mirrored;
 mod seeker;
 
 use super::{space::Hit, Sim};
@@ -182,6 +183,15 @@ impl Shot {
     pub(super) fn is_flying(&self) -> bool {
         !self.exploded
     }
+    /// Where a straight shot is at a time.
+    fn along(&self, time: u32) -> Option<Vector> {
+        let Flight::Straight(legs) = &self.flight else {
+            return None;
+        };
+        let leg = legs.iter().find(|leg| time <= leg.to);
+        let point = |leg: &Leg| sum(leg.start, leg.velocity, (time - leg.from) as f32 * 0.001);
+        leg.map(point).or(legs.last().map(|leg| leg.end))
+    }
 }
 
 impl Vm<Sim> {
@@ -234,6 +244,14 @@ impl Vm<Sim> {
         self.host.set_position(id, start);
         if beam {
             self.start_beam(id, data);
+        }
+    }
+    /// A shot ends without an explosion. Only the server takes its shots away.
+    fn vanish(&mut self, id: u32) {
+        if !self.host.mirrored {
+            self.delete(id);
+        } else if let Some(shot) = self.host.shots.get_mut(&id) {
+            shot.exploded = true;
         }
     }
     /// A shot disappears.
@@ -310,7 +328,7 @@ impl Vm<Sim> {
         };
         shot.ticks += 1;
         if shot.ticks >= shot.last {
-            return self.delete(id);
+            return self.vanish(id);
         }
         if shot.exploded {
             return;
@@ -339,7 +357,7 @@ impl Vm<Sim> {
             let data = self.host.reference(id, "dataBlock");
             let ends = data.is_some_and(|data| self.host.is_on(data, "explodeOnDeath"));
             if !last.hit && !ends {
-                return self.delete(id);
+                return self.vanish(id);
             }
             if let Some(object) = object {
                 self.strike(id, object, point, normal);
@@ -347,12 +365,13 @@ impl Vm<Sim> {
             return self.explode(id, point, normal, true);
         }
         let time = shot.ticks * TICK;
-        let leg = legs.iter().find(|leg| time <= leg.to);
-        let to = leg.map_or(last.end, |leg| {
-            sum(leg.start, leg.velocity, (time - leg.from) as f32 * 0.001)
-        });
+        let to = shot.along(time).unwrap_or(last.end);
         self.pass_surface(id, to);
-        let mask = self.types(&MOVING);
+        let mask = if self.host.mirrored && !self.host.data_is_on(id, "doDynamicClientHits") {
+            0
+        } else {
+            self.types(&MOVING)
+        };
         match self.cast(self.host.position(id), to, mask, spared) {
             Some(Hit {
                 object,
@@ -439,7 +458,7 @@ impl Vm<Sim> {
         if let Some(place) = place {
             self.host.set_position(id, place);
         } else if touch == Touch::Bolt {
-            return self.delete(id);
+            return self.vanish(id);
         }
         if let Some(shot) = self.host.shots.get_mut(&id) {
             shot.flight = Flight::Falling { velocity, armed };

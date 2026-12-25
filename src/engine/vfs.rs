@@ -34,6 +34,8 @@ pub struct Vfs {
     mods: Vec<String>,
     items: BTreeMap<String, Item>,
     found: std::vec::IntoIter<String>,
+    /// Files from elsewhere, with their names here.
+    lent: Vec<(String, PathBuf)>,
     /// Archives and folders that could not be read. The rest stay usable.
     pub problems: Vec<String>,
 }
@@ -48,6 +50,7 @@ impl Vfs {
             mods: vec![],
             items: BTreeMap::new(),
             found: vec![].into_iter(),
+            lent: vec![],
             problems: vec![],
         };
         vfs.set_mods(BASE)?;
@@ -86,6 +89,14 @@ impl Vfs {
                 }
             }
         }
+        for (name, path) in self.lent.clone() {
+            self.insert(name, Source::Loose(path));
+        }
+    }
+    /// Make a file from anywhere readable under a name.
+    pub fn lend(&mut self, name: String, path: &Path) {
+        self.lent.push((name.clone(), path.into()));
+        self.insert(name, Source::Loose(path.into()));
     }
     fn mount(&mut self, folder: &Path) {
         let mut loose = Vec::new();
@@ -177,6 +188,24 @@ impl Vfs {
         fs::remove_file(self.user_path(&normalize(path)?)?)?;
         self.refresh();
         Ok(())
+    }
+    pub fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let [from, to] = [from, to].map(|path| self.user_path(&normalize(path)?));
+        let (from, to) = (from?, to?);
+        if to.exists() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        fs::rename(from, to)?;
+        self.refresh();
+        Ok(())
+    }
+    /// When a file that is not in an archive was changed.
+    pub fn changed(&self, path: &str) -> Option<std::time::SystemTime> {
+        let key = normalize(path).ok()?.to_ascii_lowercase();
+        match &self.items.get(&key)?.source {
+            Source::Loose(path) => fs::metadata(path).ok()?.modified().ok(),
+            Source::Packed(..) => None,
+        }
     }
     pub fn is_writable(&self, path: &str) -> bool {
         normalize(path).is_ok_and(|name| self.user_path(&name).is_ok())

@@ -140,6 +140,10 @@ const CONTAINER: &[Row] = &[
         hit.map_or(0., |hit| hit.point[2]).into()
     }),
     ("", "setGravity", |vm, a| {
+        // Older recordings lack this value, and scripts take a line of chat.
+        if vm.host.mirrored && a[0].trim().parse::<f32>().is_err() {
+            return ().into();
+        }
         vm.host.space.gravity = to_float(&a[0]) as f32;
         ().into()
     }),

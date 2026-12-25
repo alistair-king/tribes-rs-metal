@@ -33,8 +33,7 @@ const CALLS: &[Row] = &[
     ("", "setPureServer", |_, _| true.into()),
     ("", "WONGetAuthInfo", |_, _| "".into()),
     ("", "getIRCServerList", |_, _| "".into()),
-    // There are no recordings, joysticks, force feedback or voice chat.
-    ("", "isPlayingDemo", |_, _| false.into()),
+    // There are no joysticks, force feedback or voice chat.
     ("", "isJoystickDetected", |_, _| false.into()),
     ("", "enableJoystick", |_, _| false.into()),
     ("", "disableJoystick", |_, _| ().into()),

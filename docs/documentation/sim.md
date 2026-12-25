@@ -46,6 +46,23 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 | `goals.rs`, `camera.rs`, `zoom.rs`, `animation.rs` | Tasks and waypoints, observer cameras, zoom, sequences |
 | `blast.rs` | Notes explosions and splashes for the scene |
 
+## Showing a game that runs elsewhere
+
+With `Sim::mirrored` set, `tick` calls `tick_mirror` in `mirror.rs` instead. No rule of the game runs then. Objects come from messages, and players, vehicles and shots only move on until the next message.
+
+| File | What it does |
+|---|---|
+| `mirror.rs` | `play_recording`, one tick, the recorded player's own moves and their corrections |
+| `mirror/objects.rs` | What a message says about an object: place, damage, sequences, weapons, targets |
+| `mirror/data.rs` | `Sim::fill` puts the values of a message into the fields that have the same names in scripts |
+| `mirror/events.rs` | Commands, sounds, tasks, lightning and the colours of teams. A command calls `clientCmdNAME` of the client scripts |
+| `projectile/mirrored.rs` | Shots fly on by our own rules, and messages say where they end. Hits on moving things are the server's to tell, unless the datablock has `doDynamicClientHits` |
+| `mirror/demo.rs` | The calls of the stock Recordings screen: `playDemo`, `stopDemoPlayback` and others |
+
+Chat, scores and the HUD need no code here. The stock client scripts make them from the commands, as they did in the original. At the start they read `$DemoValue0`, `$DemoValue1` and so on, which the recorded player's scripts stored in the file.
+
+`Vm::watch(file)` is behind `tribes play FILE`. It lends the file to the virtual file system under `recordings/`, picks it in the stock screen and starts it there. Nothing is copied, and the screen's DELETE button can't reach a file outside the user's folder.
+
 ## Adding an engine call
 
 Most modules end in a table. Each row has the class, or an empty text for a plain function, the name and the code:

@@ -88,6 +88,26 @@ impl Thread {
         moments.find(|(at, _)| passed(*at)).map(|(_, foot)| *foot)
     }
 }
+/// Parts of a player that stay at rest for a server and in first person, so
+/// that view and weapon do not sway.
+const SPINE: [&str; 6] = [
+    "Bip01 Pelvis",
+    "Bip01 Spine",
+    "Bip01 Spine1",
+    "Bip01 Spine2",
+    "Bip01 Neck",
+    "Bip01 Head",
+];
+/// Whose spines are at rest.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Spines {
+    /// The game goes by these.
+    #[default]
+    AllStill,
+    /// A picture shows everyone else as they move.
+    StillFor(Option<u32>),
+}
+
 /// What a player's body does.
 #[derive(Clone, Copy)]
 struct Action {
@@ -97,6 +117,8 @@ struct Action {
     waits: bool,
     /// Stay at the end.
     holds: bool,
+    /// Moves the spine for the player itself as well.
+    bends: bool,
     settle: i32,
 }
 #[derive(Clone, Copy, Default)]
@@ -212,7 +234,16 @@ impl Vm<Sim> {
             running.extend(model.find_sequence(&name).map(|sequence| (sequence, at)));
         }
         running.retain(|(sequence, _)| *sequence < model.sequences.len());
-        let pose = model.pose(&running);
+        let action = self.host.shapes.get(&id).and_then(|s| s.animation.action);
+        let still = match self.host.spines {
+            Spines::AllStill => true,
+            Spines::StillFor(viewer) => viewer == Some(id),
+        };
+        let still = still && !action.is_some_and(|action| action.bends);
+        let still = still && self.host.is_a(id, "Player");
+        let spine = SPINE.iter().filter(|_| still);
+        let spine: Vec<_> = spine.filter_map(|name| model.find_node(name)).collect();
+        let pose = model.pose_with(&running, &spine);
         Some((model, pose))
     }
     /// A named node of an object, in the object's own space.
@@ -285,6 +316,7 @@ impl Vm<Sim> {
                 own: OWN.iter().any(|own| own.eq_ignore_ascii_case(name)),
                 waits: waits || holds,
                 holds,
+                bends: false,
                 settle: SETTLE_TICKS,
             });
         }
@@ -298,7 +330,13 @@ impl Vm<Sim> {
         let others = (0..model.sequences.len()).filter(|i| !own.contains(&Some(*i)));
         own.into_iter().chain(others.map(Some)).nth(number)?
     }
-    pub(super) fn receive_action(&mut self, id: u32, number: usize, holds: bool, at: f32) {
+    pub(super) fn receive_action(
+        &mut self,
+        id: u32,
+        number: usize,
+        [holds, bends]: [bool; 2],
+        at: f32,
+    ) {
         if let Some(sequence) = self.numbered_sequence(id, number) {
             let mut thread = Thread::new(sequence);
             thread.at = at;
@@ -307,12 +345,18 @@ impl Vm<Sim> {
                 own: number < OWN.len(),
                 waits: true,
                 holds,
+                bends,
                 settle: SETTLE_TICKS,
             });
         }
     }
-    pub(super) fn receive_arm(&mut self, id: u32, number: usize) {
-        let arm = self.numbered_sequence(id, number);
+    /// Without a number it is the one that every player starts with, which
+    /// servers do not mention.
+    pub(super) fn receive_arm(&mut self, id: u32, number: Option<usize>) {
+        let arm = match number {
+            Some(number) => self.numbered_sequence(id, number),
+            None => self.shape_model(id).and_then(|m| m.find_sequence("look")),
+        };
         self.host.shape(id).animation.arm = arm;
     }
     /// The body of a player follows its movement unless a script chose a
@@ -441,12 +485,18 @@ const CALLS: &[Row] = &[
         };
         thread(vm, a).map(turn).is_some().into()
     }),
-    // Sequence, and whether to stay at its end.
+    // Sequence, whether to stay at its end, and whether the player's own view
+    // moves along.
     ("Player", "setActionThread", |vm, a| {
         let holds = a.get(2).is_some_and(|text| truth(text));
         // Scripts cannot ask for the pose at rest.
         let known = !a[1].eq_ignore_ascii_case(OWN[0]);
-        (known && vm.set_action(this(a), &a[1], true, true, holds)).into()
+        let known = known && vm.set_action(this(a), &a[1], true, true, holds);
+        let bends = a.get(3).is_some_and(|text| truth(text));
+        if let Some(action) = &mut vm.host.shape(this(a)).animation.action {
+            action.bends = if known { bends } else { action.bends };
+        }
+        known.into()
     }),
     ("Player", "setArmThread", |vm, a| {
         let model = vm.shape_model(this(a));

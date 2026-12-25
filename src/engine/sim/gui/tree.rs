@@ -118,7 +118,10 @@ impl Vm<Sim> {
             let text = self.tagged(&target.name);
             let row = self.row(id, category, Some(target.number), &target.kind, text);
             rows.extend(row.map(|mut row| {
-                if let Some(color) = self.damage_color(id, target.object) {
+                let color = target
+                    .object
+                    .and_then(|object| self.damage_color(id, object));
+                if let Some(color) = color {
                     row.color = color;
                 }
                 row

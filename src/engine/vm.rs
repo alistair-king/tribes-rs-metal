@@ -4,6 +4,7 @@
 //! Script mistakes never stop the game. They print to the console, count
 //! towards the coverage report and evaluate to an empty string, as in Torque.
 mod builtins;
+mod clock;
 pub use builtins::random;
 mod lexer;
 pub(crate) mod number;

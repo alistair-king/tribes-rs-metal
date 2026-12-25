@@ -292,6 +292,16 @@ fn files<H: Objects>() -> &'static [Row<H>] {
         ("deleteFile", 1, 1, |vm, a| {
             vm.files.remove(&a[0]).is_ok().into()
         }),
+        ("renameFile", 2, 2, |vm, a| {
+            vm.files.rename(&a[0], &a[1]).is_ok().into()
+        }),
+        ("getFileModifyTime", 1, 1, |vm, a| {
+            let changed = vm.files.changed(&a[0]);
+            changed
+                .and_then(super::clock::local)
+                .unwrap_or_default()
+                .into()
+        }),
         ("isWriteableFileName", 1, 1, |vm, a| {
             vm.files.is_writable(&a[0]).into()
         }),

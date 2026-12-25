@@ -80,19 +80,40 @@ impl Sim {
     ) -> Vec<String> {
         let mut unknown = Vec::new();
         for group in groups(record) {
-            let Some(field) = self.class(id).field(&group.name).cloned() else {
+            let class = self.class(id);
+            // Scripts number the parts of a few lists: `fogVolume1` and so on.
+            let numbered = |n: usize| class.field(&format!("{}{n}", group.name)).cloned();
+            let list: Vec<_> = (1..).map_while(numbered).collect();
+            let Some(field) = class.field(&group.name).or(list.first()).cloned() else {
                 unknown.push(group.name);
                 continue;
             };
             let parts = match (field.kind, group.values[0]) {
                 (_, Value::Place(_) | Value::Color(_) | Value::Pose(_)) => 1,
                 (Kind::Float3, _) => 3,
+                // Some come without their opacity.
+                (Kind::Color | Kind::Color8, _) if group.values.len() % 4 != 0 => 3,
                 (Kind::Color | Kind::Color8, _) => 4,
-                (Kind::Fixed2, _) => 2,
+                (Kind::Fixed2 | Kind::Int2, _) => 2,
+                (Kind::Int4, _) => 4,
                 _ => 1,
             };
+            if group.name == "particles" {
+                let found = group
+                    .values
+                    .iter()
+                    .map(|n| known.get(&(record_number(n) as u32)));
+                let names: Vec<_> = found.flatten().map(u32::to_string).collect();
+                let fields = &mut self.objects.get_mut(&id).expect("an object").fields;
+                fields.insert((field.slot, 0), Data::Text(names.join(" ").into()));
+                continue;
+            }
             for (i, values) in group.values.chunks(parts).enumerate() {
                 let index = group.slot.unwrap_or(0) + i;
+                let (field, index) = match list.get(index) {
+                    Some(field) => (field, 0),
+                    None => (&field, index),
+                };
                 let missing = values.contains(&&Value::None) || values.len() < parts;
                 if missing || index >= field.count {
                     continue;
@@ -135,6 +156,13 @@ impl Sim {
                     }
                     (Kind::Text, value) => Data::Text(record_number(value).to_string().into()),
                     _ => Data::Ints(values.iter().map(|v| int(v)).collect()),
+                };
+                let data = match data {
+                    Data::Floats(mut parts) if field.kind == Kind::Color => {
+                        parts.resize(4, 1.);
+                        Data::Floats(parts)
+                    }
+                    data => data,
                 };
                 let fields = &mut self.objects.get_mut(&id).expect("an object").fields;
                 fields.insert((field.slot, index), data);

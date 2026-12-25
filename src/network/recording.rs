@@ -14,6 +14,8 @@ use std::{io, path::Path};
 
 const SIGNATURE: &[u8] = b"\x11Tribes2 Recording";
 const VERSION: u32 = 4;
+/// What the last version of the game writes.
+pub const NEWEST: u32 = 51 << 16 | VERSION;
 /// A recording of 50 minutes takes 60 MB.
 const MOST: usize = 1 << 30;
 
@@ -50,7 +52,14 @@ impl Recording {
     pub fn open(file: &Path) -> io::Result<Self> {
         Self::parse(&std::fs::read(file)?)
     }
-    pub(super) fn parse(bytes: &[u8]) -> io::Result<Self> {
+    /// The version and the length in milliseconds, without reading further.
+    pub fn head(bytes: &[u8]) -> io::Result<(u32, u32)> {
+        let words = bytes.strip_prefix(SIGNATURE).and_then(|rest| rest.get(..8));
+        let words = words.ok_or_else(|| invalid("not a Tribes 2 recording"))?;
+        let word = |i: usize| u32::from_le_bytes(words[i..i + 4].try_into().unwrap());
+        Ok((word(0), word(4)))
+    }
+    pub fn parse(bytes: &[u8]) -> io::Result<Self> {
         let rest = bytes.strip_prefix(SIGNATURE);
         let rest = rest.ok_or_else(|| invalid("not a Tribes 2 recording"))?;
         let word = |i: usize| {

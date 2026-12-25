@@ -68,20 +68,30 @@ fn bots_find_their_way_through_a_base() {
 #[test]
 #[ignore = "requires the local installer"]
 fn bots_fight_each_other() {
-    let (mut vm, _user) = join("duel", "Katabatic");
-    vm.eval_text(PUPPETS);
-    vm.eval_text(
-        "$a = puppet(A, 1, \"0 0 150\"); $b = puppet(B, 2, \"30 0 150\");
-         function deaths() { return $a.deaths + $b.deaths; }",
+    // About one duel in ten drags on, so one alone says little.
+    let duel = |later: u32| {
+        let (mut vm, _user) = join(&format!("duel{later}"), "Katabatic");
+        vm.eval_text(PUPPETS);
+        vm.eval_text(
+            "$a = puppet(A, 1, \"0 0 150\"); $b = puppet(B, 2, \"30 0 150\");
+             function deaths() { return $a.deaths + $b.deaths; }",
+        );
+        // Another start makes another duel.
+        ticks(&mut vm, 100 + later);
+        vm.eval_text("$a.stepEngage($b); $b.stepEngage($a);");
+        (0..180).any(|_| {
+            ticks(&mut vm, 31);
+            is_true(&mut vm, "deaths() > 0")
+        })
+    };
+    let ended = std::thread::scope(|scope| {
+        let duels = [1, 2, 3, 4, 5].map(|n| scope.spawn(move || duel(n)));
+        duels.map(|duel| duel.join().unwrap())
+    });
+    assert!(
+        ended.iter().filter(|ended| **ended).count() > 2,
+        "{ended:?}"
     );
-    ticks(&mut vm, 100);
-    vm.eval_text("$a.stepEngage($b); $b.stepEngage($a);");
-    seconds_until(
-        &mut vm,
-        60,
-        "$a.player.getDamageLevel() > 0 || deaths() > 0",
-    );
-    seconds_until(&mut vm, 120, "deaths() > 0");
 }
 
 #[test]

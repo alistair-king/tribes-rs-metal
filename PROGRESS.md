@@ -7,14 +7,14 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 ## Next
 
 1. Play it. Nobody has yet judged the sound balance, the look of the effects or how vehicles feel by hand.
-2. Recordings, then multiplayer: [the plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) is under way. Every message in 19 recordings is read (phases 1 to 3). Showing them comes next. Joining original servers is the long-term goal. Server and client scripts already talk only through `connection.rs`, and the format of moves is in `network.rs`.
+2. Recordings, then multiplayer: [the plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) is under way. Recordings play to their end (phases 1 to 5), but no person has watched one yet. Two programs playing together on one Mac come next. Joining original servers is the long-term goal. Server and client scripts already talk only through `connection.rs`, and the format of moves is in `network.rs`.
 3. Try more community mods, and write the calls they miss.
 
 ## Known gaps
 
 **Engine calls**
 
-- `installThreat`, `setPersistent`, `setPowerAudioProfiles`, `scopeWhenSensorVisible`, `setPath`, `setBeaconNames`, `stripMLControlChars`, `getFileModifyTime`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
+- `installThreat`, `setPersistent`, `setPowerAudioProfiles`, `scopeWhenSensorVisible`, `setPath`, `setBeaconNames`, `stripMLControlChars`, `setObjectActiveImage`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
 - `setInvincibleMode` and `setMomentumVector` are accepted but have no effect.
 - What `setSeq` counts is unknown.
 
@@ -38,7 +38,12 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 
 **Gone with the first engine**
 
-- Playback of `.rec` recordings and the local match in two windows. Commit `0542038` still has both.
+- The local match in two windows, and jumping to another time in a recording. Commit `0542038` still has both.
+
+**Recordings**
+
+- Voices from a microphone are silent. One of our 19 recordings has some.
+- Without the mission's terrain file there is no ground.
 
 ## Earlier notes, about the first engine
 

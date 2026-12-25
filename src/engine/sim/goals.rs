@@ -151,6 +151,9 @@ impl Vm<Sim> {
         if self.host.find(client) != self.host.find(CLIENT) {
             return;
         }
+        self.clear_goals(remove);
+    }
+    pub(super) fn clear_goals(&mut self, remove: impl Fn(Kind) -> bool) {
         for (id, goal) in self.host.shown_goals() {
             if remove(goal.kind) && self.host.goals.contains_key(&id) {
                 self.end_goal(id, goal.kind);

@@ -75,7 +75,7 @@ AudioSampleEnvironment
   roomRolloff:f9*10 airAbsorption:f9*10 outsideVolumeHF:i14+-10000 flags:i3
 AudioDescription
   volume:f6 isLooping:b isLooping=1{ loopCount:w minLoopGap:w maxLoopGap:w } is3D:b
-  is3D=1{ referenceDistance:w maxDistance:w coneInsideAngle:i9 coneOutsideAngle:i9
+  is3D=1{ minDistance:w maxDistance:w coneInsideAngle:i9 coneOutsideAngle:i9
     coneOutsideVolume:f6 coneVector:n8 environmentLevel:w }
   type:i3
 AudioProfile
@@ -141,7 +141,7 @@ ParticleEmitterData : GameBaseData
   ejectionOffset?:i16*0.01 thetaMin:i8 thetaMax:i8 phiReferenceVel?:i9 phiVariance?:i9
   overrideAdvance:b orientParticles:b orientOnVelocity:b lifetimeMS:i10*32
   lifetimeVarianceMS:i10*32 useEmitterSizes:b useEmitterColors:b count:w
-  *count{ particle?:D }
+  *count{ particles?:D }
 ParticleEmissionDummyData : GameBaseData
   timeMultiple:w
 LightningData : GameBaseData
@@ -202,7 +202,15 @@ PlayerData : ShapeBaseData
   jumpDelay:i7 horizMaxSpeed:w horizResistSpeed:w horizResistFactor:w upMaxSpeed:w
   upResistSpeed:w upResistFactor:w splashVelocity:w splashAngle:w splashFreqMod:w
   splashVelEpsilon:w bubbleEmitTime:w mediumSplashSoundVelocity:w hardSplashSoundVelocity:w
-  exitSplashSoundVelocity:w footstepSplashHeight:w minImpactSpeed:w *32{ sound?:D }
+  exitSplashSoundVelocity:w footstepSplashHeight:w minImpactSpeed:w
+  jetSound?:D wetJetSound?:D LFootSoftSound?:D RFootSoftSound?:D LFootHardSound?:D
+  RFootHardSound?:D LFootMetalSound?:D RFootMetalSound?:D LFootSnowSound?:D RFootSnowSound?:D
+  LFootShallowSound?:D RFootShallowSound?:D LFootWadingSound?:D RFootWadingSound?:D
+  LFootUnderwaterSound?:D RFootUnderwaterSound?:D LFootBubblesSound?:D RFootBubblesSound?:D
+  movingBubblesSound?:D waterBreathSound?:D impactSoftSound?:D impactHardSound?:D
+  impactMetalSound?:D impactSnowSound?:D impactWaterEasy?:D impactWaterMedium?:D
+  impactWaterHard?:D exitingWater?:D skiSoftSound?:D skiHardSound?:D skiMetalSound?:D
+  skiSnowSound?:D
   boundingBox[3]:w footPuffEmitter?:D footPuffNumParts:w footPuffRadius:w decalData?:D
   decalOffset:w dustEmitter?:D splash?:D *3{ splashEmitter?:D } heatDecayPerSec:w
   heatIncreasePerSec:w groundImpactMinSpeed:w groundImpactShakeFreq[3]:w
@@ -256,7 +264,8 @@ TurretImageData : ShapeBaseImageData
   activationMS:i8*32 deactivateDelayMS:i8*32 degPerSecTheta:i11 degPerSecPhi:i11
   dontFireInsideDamageRadius:b damageRadius:w useCapacitor:b
 FlyingVehicleData : VehicleData
-  jetSound?:D engineSound?:D *4{ jetEmitters?:D } maneuveringForce:w horizontalSurfaceForce:w
+  jetSound?:D engineSound?:D forwardJetEmitter?:D
+  backwardJetEmitter?:D downJetEmitter?:D trailEmitter?:D maneuveringForce:w horizontalSurfaceForce:w
   verticalSurfaceForce:w autoInputDamping:w steeringForce:w steeringRollForce:w rollForce:w
   autoAngularForce:w rotationalDrag:w autoLinearForce:w maxAutoSpeed:w hoverHeight:w
   createHoverHeight:w minTrailSpeed:w vertThrustMultiple:w maxForwardSpeed:w
@@ -307,7 +316,7 @@ TerrainBlock
 Sky
   ?{ materialList:S fogColor[3]:w fogVolumeCount:w useSkyTextures:y renderBottomTexture:y
      SkySolidColor[3]:w windEffectPrecipitation:y
-     *fogVolumeCount{ fogVolume.distance:w fogVolume.bottom:w fogVolume.top:w
+     *fogVolumeCount{ fogVolume.x:w fogVolume.y:w fogVolume.z:w
        fogVolumeColor.r:w fogVolumeColor.g:w fogVolumeColor.b:w }
      *3{ cloudText:S cloudHeightPer:w cloudSpeed:w } windVelocity[3]:w fogPercentage:w
      ?{ storm[5]:w } }
@@ -341,8 +350,8 @@ ShapeBase : GameBase
      ?{ *4{ ?{ @slot sound.playing:b sound.playing=1{ sound:D } } } }
      ?{ *4{ ?{ @slot thread.sequence:i5 thread.state:i2 thread.forward:b thread.atEnd:b } } }
      ?{ *8{ ?{ @slot image?:D image.skin:tag image.triggerDown:b image.loaded:b image.ammo:b
-         image.target:b image.wet:b image.fireCount:i3 @initial{ image.firing:b } } } }
-     ?{ ?{ cloaked:b hidden:b fading:b fading=1{ fadeOut:b fadeTime:w } fading=0{ faded:b } }
+         image.wet:b image.target:b image.fireCount:i3 @initial{ image.firing:b } } } }
+     ?{ ?{ cloaked:b steered:b fading:b fading=1{ fadeOut:b fadeTime:w } fading=0{ visible:b } }
         ?{ ?{ shieldUp:b | shield:n8 shieldPower:f5 } } ?{ skinShift[2]:w } }
      ?{ mounted:b mounted=1{ mount:G mountNode:i5 } } }
 Trigger : GameBase
@@ -397,7 +406,7 @@ LinearProjectile : GameBase
 GrenadeProjectile : GameBase
   ?{ position[3]:w velocity[3]:w ticks:i12 armed:b ?{ endPoint[3]:w endNormal[3]:w }
      ?{ source:H sourceSlot:i3 } vehicle?:H
-   | ?{ endPoint[3]:w endNormal[3]:w } ?{ position[3]:w velocity[3]:w } }
+   | ?{ position[3]:w velocity[3]:w } ?{ endPoint[3]:w endNormal[3]:w } }
 SeekerProjectile : GameBase
   ?{ position[3]:w velocity[3]:w direction[3]:w ?{ source:H sourceSlot:i3 }
      ?{ ?{ target:H | targetPoint[3]:w } } exhausted:b
@@ -434,7 +443,7 @@ BombProjectile = GrenadeProjectile
 EnergyProjectile : GameBase
   ?{ position[3]:w velocity[3]:w ticks:i12 armed:b ?{ endPoint[3]:w endNormal[3]:w }
      ?{ source:H sourceSlot:i3 } vehicle?:H
-   | ?{ endPoint[3]:w endNormal[3]:w } ?{ position[3]:w velocity[3]:w } }
+   | ?{ position[3]:w velocity[3]:w } ?{ endPoint[3]:w endNormal[3]:w } }
 BeaconObject : StaticShape
   beaconType?:i2
 AIObjective : MissionMarker
@@ -516,7 +525,7 @@ SimDataBlockEvent
 SimpleMessageEvent
   text:S
 SimTargetAudioEvent
-  target:i9 file:N description?:D update:b update=1{ position:Q } anyway:b
+  target:i9 file:N description?:D placed:b placed=1{ position:Q } single:b
 SimVoiceStreamEvent
   stream:i7 codec:i2 part:i2 speaker:w last:b
   codec=0{ frames:i5 *frames{ size:i4 *size{ sound:i4 } } }

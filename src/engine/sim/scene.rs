@@ -1,6 +1,6 @@
 //! What the local player sees, as a list for the renderer. It is made from the
 //! same objects and files that the simulation uses, whatever they are called.
-use super::{gui::paint, sound::ears::Ears, storm, Sim};
+use super::{animation::Spines, gui::paint, sound::ears::Ears, storm, Sim};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     matrix::{self, Transform, Vector},
@@ -173,6 +173,7 @@ impl Scene {
     /// All that a viewer sees, in the view that is open.
     fn world(&mut self, vm: &mut Vm<Sim>, viewer: u32, part: f32) -> Sight {
         let sight = self.look(vm, viewer, part);
+        vm.host.spines = Spines::StillFor(first_person(vm).then_some(viewer));
         self.sky(vm, &sight);
         let first = self.feed.draws.len();
         self.terrain(vm, &sight);
@@ -185,6 +186,7 @@ impl Scene {
         // Another view of the same moment changes nothing.
         self.passed = 0.;
         self.tint(vm, &sight);
+        vm.host.spines = Spines::AllStill;
         sight
     }
 
@@ -285,7 +287,8 @@ impl Scene {
         self.places.clear();
         self.shown.clear();
         for id in vm.host.space.placed.clone() {
-            if vm.host.is_hidden(id) {
+            // Only an editor shows markers.
+            if vm.host.is_hidden(id) || vm.host.is_a(id, "MissionMarker") {
                 continue;
             }
             let mut place = vm.host.transform(id);

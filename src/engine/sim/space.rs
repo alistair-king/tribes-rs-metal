@@ -29,7 +29,7 @@ const SOLID: [&str; 5] = [
 ];
 /// Classes that do something in a tick.
 const ACTIVE: [&str; 4] = ["ShapeBase", "Trigger", "Projectile", "ForceFieldBare"];
-const DEFAULT_GRAVITY: f32 = -20.;
+pub(super) const DEFAULT_GRAVITY: f32 = -20.;
 
 pub(super) type Bounds = [Vector; 2];
 type Triangles = Rc<Vec<[Vector; 3]>>;

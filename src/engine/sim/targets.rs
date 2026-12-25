@@ -48,7 +48,7 @@ pub(super) struct Watched {
 /// A target with what players read about it. Name and type are numbers of tags.
 pub(super) struct Titled {
     pub number: u32,
-    pub object: u32,
+    pub object: Option<u32>,
     pub name: Rc<str>,
     pub kind: Rc<str>,
     pub group: u32,
@@ -115,8 +115,10 @@ fn targets() -> Vec<Target> {
 }
 impl Target {
     fn shows(&self, team: u32) -> bool {
+        // Teams see their own, which servers don't mention.
+        let own = 1u32.wrapping_shl(self.group);
         let team = 1u32.wrapping_shl(team);
-        (self.sensed.visible | self.always_visible) & !self.never_visible & team != 0
+        (own | self.sensed.visible | self.always_visible) & !self.never_visible & team != 0
     }
 }
 impl Targets {
@@ -213,6 +215,13 @@ impl Targets {
         self.looked = next;
         Some(next)
     }
+    /// The colour in which one team sees another.
+    pub(super) fn paint(&mut self, group: usize, of: usize, color: Rc<str>) {
+        let colours = self.groups.get_mut(group).map(|g| &mut g.colours);
+        if let Some(colour) = colours.and_then(|c| c.get_mut(of)) {
+            *colour = Some(color);
+        }
+    }
     pub(super) fn sensed(&mut self, id: usize, sensed: Sensed) {
         self.list[id].sensed = sensed;
     }
@@ -240,17 +249,19 @@ impl Targets {
     /// Every object that a team sees, for the command map.
     pub(super) fn titled(&self, team: u32) -> Vec<Titled> {
         let all = self.list.iter().enumerate();
-        let all = all.filter(|(_, target)| target.shows(team) && !target.kind.is_empty());
-        all.filter_map(|(number, target)| {
-            Some(Titled {
-                number: number as u32,
-                object: target.object?,
-                name: tag_number(&target.name),
-                kind: tag_number(&target.kind),
-                group: target.group,
-                datablock: Some(target.datablock.clone()).filter(|data| !data.is_empty()),
-                everyone: target.render & LISTED != 0,
-            })
+        let all = all.filter(|(_, target)| {
+            // Teammates may be too far away for us to know their objects.
+            let known = target.object.is_some() || target.group == team;
+            known && target.shows(team) && !target.kind.is_empty()
+        });
+        all.map(|(number, target)| Titled {
+            number: number as u32,
+            object: target.object,
+            name: tag_number(&target.name),
+            kind: tag_number(&target.kind),
+            group: target.group,
+            datablock: Some(target.datablock.clone()).filter(|data| !data.is_empty()),
+            everyone: target.render & LISTED != 0,
         })
         .collect()
     }
@@ -280,6 +291,11 @@ impl Targets {
         let colour = colours.and_then(|c| c.get(group as usize)?.as_deref());
         let mut parts = colour.unwrap_or("255 255 255 255").split_ascii_whitespace();
         std::array::from_fn(|_| parts.next().map_or(255, |n| to_int(n) as u8))
+    }
+    /// The voice of a target and the object that has it.
+    pub(super) fn voice(&self, target: u32) -> Option<(Rc<str>, Option<u32>)> {
+        let target = self.list.get(target as usize)?;
+        Some((target.voice.clone(), target.object))
     }
     /// The skin of an object as a tag.
     pub(super) fn skin(&self, object: u32) -> Option<Rc<str>> {

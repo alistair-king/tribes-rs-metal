@@ -139,7 +139,7 @@ fn send(vm: &mut Vm<Sim>, connection: u32, name: &str, args: Vec<Rc<str>>, metho
 }
 /// Tags cross the network with their text. A `%1` in the text stands for the
 /// argument after it.
-fn expand(vm: &Vm<Sim>, args: &[Rc<str>]) -> Vec<Rc<str>> {
+pub(super) fn expand(vm: &Vm<Sim>, args: &[Rc<str>]) -> Vec<Rc<str>> {
     let mut args = args.to_vec();
     for i in (0..args.len()).rev() {
         if let Some(text) = vm.expand_tag(&args[i], &args[i + 1..]) {
@@ -149,7 +149,7 @@ fn expand(vm: &Vm<Sim>, args: &[Rc<str>]) -> Vec<Rc<str>> {
     args
 }
 /// The name of a command without its tag number.
-fn command(name: &str) -> &str {
+pub(super) fn command(name: &str) -> &str {
     name.split_once(' ').map_or("", |(_, name)| name)
 }
 

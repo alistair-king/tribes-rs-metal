@@ -3,7 +3,11 @@
 //! messages players and items move on by themselves, as in the original client.
 //! No rule of the game is decided here.
 mod data;
+mod demo;
+mod events;
 mod objects;
+
+pub(super) use demo::register;
 
 use super::{connection::SERVER, input, Sim, TICK};
 use crate::{
@@ -18,7 +22,6 @@ use crate::{
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     io,
-    path::Path,
     rc::Rc,
 };
 
@@ -47,6 +50,8 @@ pub(super) struct Mirror {
     motions: HashMap<u32, objects::Motion>,
     /// Who sits where, while the seat may still be unknown.
     seats: HashMap<u32, Option<(u32, u32)>>,
+    /// Targets that the player's team sees, one bit for each.
+    visible: [u32; 16],
     pub report: Report,
 }
 impl Mirror {
@@ -71,8 +76,8 @@ pub struct Report {
 
 impl Vm<Sim> {
     /// Show a recording instead of a game. The rest of the tick stays the same.
-    pub fn play_recording(&mut self, file: &Path) -> io::Result<()> {
-        let recording = Rc::new(Recording::open(file)?);
+    pub fn play_recording(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let recording = Rc::new(Recording::parse(bytes)?);
         let wheels = recording::wheels(self.files.clone());
         let (link, start) = recording.start(wheels).map_err(io::Error::other)?;
         // Models may lack the sequences that this server lists for them.
@@ -98,6 +103,7 @@ impl Vm<Sim> {
             led: VecDeque::new(),
             motions: HashMap::new(),
             seats: HashMap::new(),
+            visible: [0; 16],
             report: Report::default(),
         };
         self.begin_mirror(&mut mirror, &start);
@@ -118,10 +124,13 @@ impl Vm<Sim> {
 
     /// Everything that was there when the recording began.
     fn begin_mirror(&mut self, mirror: &mut Mirror, start: &Record) {
-        let tagged = start.all("string").enumerate();
-        for (number, value) in tagged {
+        let numbers: Vec<_> = start.all("index").map(tag).collect();
+        let objects: Vec<_> = start.all("object").filter_map(record).collect();
+        // Protocol 48 numbers its texts, under the same name before the objects.
+        let (texts, numbers) = numbers.split_at(numbers.len() - objects.len());
+        for (i, value) in start.all("string").enumerate() {
             if let Value::Text(text) = value {
-                let number = start.all("index").nth(number).map_or(number as u32, tag);
+                let number = texts.get(i).copied().unwrap_or(i as u32);
                 mirror.texts.insert(number, text.as_str().into());
             }
         }
@@ -133,16 +142,26 @@ impl Vm<Sim> {
         for event in events {
             self.receive_event(mirror, event);
         }
-        let numbers: Vec<_> = start.all("index").map(tag).collect();
-        let objects: Vec<_> = start.all("object").filter_map(record).collect();
-        // Protocol 48 has numbers of texts under the same name before them.
-        let numbers = &numbers[numbers.len() - objects.len()..];
         for (number, object) in numbers.iter().zip(objects) {
             self.receive_object(mirror, *number, object, true);
         }
         let control = start.int("control").map(|n| n as u32);
         let state = start.all("state").find_map(record);
         self.receive_control(mirror, control.filter(|n| *n != u32::MAX), state, None);
+        for (i, value) in start.all("value").enumerate() {
+            if let Value::Text(text) = value {
+                self.set_global(&format!("DemoValue{i}"), text.as_str());
+            }
+        }
+        for (i, color) in start.all("groupColor").enumerate() {
+            self.receive_color(i / 32, i % 32, color);
+        }
+        let group = start.int("sensorGroup").unwrap_or(0) as u32;
+        super::connection::connection(self, mirror.server).sensor_group = group;
+        for (i, bits) in start.all("visible").take(mirror.visible.len()).enumerate() {
+            mirror.visible[i] = tag(bits);
+            self.see(mirror.server, i, tag(bits), u32::MAX);
+        }
         self.look_from(start.flag("firstPerson"), start.float("cameraFov"));
         self.take_seats(mirror);
     }
@@ -157,10 +176,16 @@ impl Vm<Sim> {
         self.replay(&mut mirror);
         self.take_seats(&mut mirror);
         self.move_ghosts(&mut mirror);
+        let (now, over) = (mirror.now, mirror.report.over);
         self.host.mirror = Some(mirror);
+        self.tick_goals();
         self.tick_weather();
         self.tick_sounds();
         self.advance(TICK);
+        self.call("demoPlaybackUpdate", &[now.to_string().into()]);
+        if self.host.mirrored && (over || self.host.stops) {
+            self.end_recording();
+        }
     }
     /// All blocks up to now.
     fn replay(&mut self, mirror: &mut Mirror) {
@@ -234,6 +259,7 @@ impl Vm<Sim> {
                 Change::Delete => self.drop_object(mirror, *number),
             }
         }
+        self.receive_view(mirror, view);
         let control = view.int("control").map(|n| n as u32);
         if control.is_some() {
             let state = view.all("state").find_map(record);
@@ -246,37 +272,6 @@ impl Vm<Sim> {
             self.host.shape(id).set_flashes(flash, white);
         }
     }
-    fn receive_event(&mut self, mirror: &mut Mirror, event: &Record) {
-        match event.class {
-            "NetStringEvent" => {
-                let index = event.int("index").unwrap_or(0) as u32;
-                let text = event.text("text").unwrap_or("");
-                mirror.texts.insert(index, text.into());
-            }
-            "GhostAlwaysObjectEvent" => {
-                let number = event.int("ghost").unwrap_or(0) as u32;
-                if let Some(object) = event.all("object").find_map(record) {
-                    self.receive_object(mirror, number, object, true);
-                }
-            }
-            "GhostingMessageEvent" if event.int("message") == Some(2) => {
-                let numbers: Vec<_> = mirror.ghosts.keys().copied().collect();
-                for number in numbers {
-                    self.drop_object(mirror, number);
-                }
-            }
-            "GravityEvent" => {
-                self.host.space.gravity = event.float("gravity").unwrap_or(0.);
-            }
-            "TargetInfoEvent" => self.receive_target(mirror, event),
-            "TargetFreeEvent" => {
-                let number = event.int("target").unwrap_or(0) as usize;
-                self.host.targets.free(number);
-            }
-            _ => {}
-        }
-    }
-
     /// Make datablocks and fill them. They refer to each other in any order.
     fn receive_datablocks<'a>(
         &mut self,
@@ -331,7 +326,7 @@ fn record(value: &Value) -> Option<&Record> {
 fn datablock(event: &Record) -> Option<&Record> {
     event.all("data").find_map(record)
 }
-fn tag(value: &Value) -> u32 {
+pub(super) fn tag(value: &Value) -> u32 {
     match value {
         Value::Tag(n) | Value::Word(n) => *n,
         Value::Number(n) => *n as u32,

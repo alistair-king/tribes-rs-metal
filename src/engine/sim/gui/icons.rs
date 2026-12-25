@@ -57,20 +57,23 @@ impl Vm<Sim> {
         let team = self.own_team();
         let mut icons = Vec::new();
         for target in self.host.targets.titled(team) {
-            let data = self.host.reference(target.object, "dataBlock");
+            let Some(object) = target.object else {
+                continue;
+            };
+            let data = self.host.reference(object, "dataBlock");
             let data = data.and_then(|data| self.host.reference(data, "cmdIcon"));
-            let Some(data) = data.filter(|_| !self.host.is_hidden(target.object)) else {
+            let Some(data) = data.filter(|_| !self.host.is_hidden(object)) else {
                 continue;
             };
             let name = target.name.clone();
             icons.push(Icon {
                 number: target.number,
-                object: target.object,
+                object,
                 name: self.tagged(&name),
                 kind: target.kind,
                 color: self.host.targets.group_color(team, target.group),
-                player: self.host.is_a(target.object, "Player"),
-                at: self.host.position(target.object),
+                player: self.host.is_a(object, "Player"),
+                at: self.host.position(object),
                 data,
                 ..Icon::none()
             });

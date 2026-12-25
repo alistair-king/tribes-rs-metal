@@ -1,6 +1,11 @@
 //! Recordings of real matches, played without a window. Set
 //! `TRIBES_RECORDINGS` to a folder with `.rec` files.
-use super::{scene::shoot, *};
+use super::{
+    bases::is_true,
+    interface::{click, key as press, number},
+    scene::shoot,
+    *,
+};
 use crate::{
     engine::sim::scene::Scene,
     network::{
@@ -35,7 +40,9 @@ fn recordings() -> Vec<PathBuf> {
 fn viewer(user: &Folder) -> Vm<Sim> {
     let prefs = user.0.join("user/base/prefs");
     std::fs::create_dir_all(&prefs).unwrap();
-    let text = "$pref::AcceptedEULA = true; $pref::SkipIntro = true;";
+    let text = "$pref::AcceptedEULA = true; $pref::SkipIntro = true;
+        $pref::Player0 = \"Test\\tHuman Male\\tbeagle\\tMale1\\t1\";
+        $pref::Player::Count = 1; $pref::Player::Current = 0;";
     std::fs::write(prefs.join("clientPrefs.cs"), text).unwrap();
     boot::boot(&installed(), &user.0.join("user"), &["-nologin"]).unwrap()
 }
@@ -80,6 +87,63 @@ fn listed(file: &Path, milliseconds: u32) -> BTreeMap<u32, String> {
 }
 
 #[test]
+fn commands_reach_the_client_scripts() {
+    let (mut vm, _user) = machine("commands");
+    vm.eval_text(
+        "function clientCmdTell(%a, %b, %c) { $told = detag(%a) @ \"|\" @ %b @ \"|\" @ %c; }",
+    );
+    let texts = [(5, "Tell"), (9, "%1 has %2 left")];
+    let texts = texts.map(|(n, text)| (n, text.into())).into();
+    let arg = |value| ("arg", value);
+    let text = |text: &str| wire::Value::Text(text.into());
+    let event = wire::Record {
+        class: "RemoteCommandEvent",
+        fields: vec![
+            arg(wire::Value::Tag(5)),
+            arg(wire::Value::Tag(9)),
+            arg(text("a player")),
+            arg(wire::Value::Number(3.)),
+        ],
+    };
+    vm.receive_command(&texts, &event);
+    assert_eq!(&*vm.global("told"), "a player has 3 left|a player|3");
+}
+#[test]
+fn a_received_shot_flies_and_ends_where_the_server_says() {
+    let (mut vm, _user) = machine("shot");
+    vm.eval_text(
+        "datablock LinearProjectileData(Disc) { dryVelocity = 100; lifetimeMS = 5000; };
+        $shot = new LinearProjectile() { dataBlock = Disc; };",
+    );
+    let id = vm.global("shot").parse().unwrap();
+    vm.host.mirrored = true;
+    let send = |vm: &mut Vm<Sim>, places: &[(&'static str, [f32; 3])], new| {
+        let places = places.iter();
+        let mut fields: Vec<_> = places
+            .map(|(n, at)| (*n, wire::Value::Place(*at)))
+            .collect();
+        fields.push(("ticks", wire::Value::Number(10.)));
+        let class = "LinearProjectile";
+        vm.receive_shot(id, &wire::Record { class, fields }, &BTreeMap::new(), new);
+    };
+    let start = [("position", [0., 0., 50.]), ("direction", [0., 1., 0.])];
+    send(&mut vm, &start, true);
+    // It is already 320 ms old, and a tick takes it on by 3.2 m.
+    assert!((vm.host.position(id)[1] - 32.).abs() < 0.01);
+    vm.tick_projectile(id);
+    assert!((vm.host.position(id)[1] - 35.2).abs() < 0.01);
+    assert!(vm.host.shots[&id].is_flying());
+    let end = [("endPoint", [0., 40., 50.]), ("endNormal", [0., -1., 0.])];
+    send(&mut vm, &end, false);
+    assert_eq!(vm.host.position(id), [0., 40., 50.]);
+    assert!(!vm.host.shots[&id].is_flying());
+    // Only the server takes it away.
+    for _ in 0..500 {
+        vm.tick_projectile(id);
+    }
+    assert!(vm.host.get(id).is_some());
+}
+#[test]
 #[ignore = "requires recordings and the local installer"]
 fn recorded_objects_come_and_go_as_listed() {
     let seconds = std::env::var("TRIBES_RECORDING_SECONDS");
@@ -93,7 +157,7 @@ fn recorded_objects_come_and_go_as_listed() {
             let i = files.iter().position(|other| other == file).unwrap();
             let user = folder(&format!("recording{i}"));
             let mut vm = viewer(&user);
-            vm.play_recording(file).unwrap();
+            vm.watch(file);
             boot::run(&mut vm, time);
             let shown = vm.mirrored_objects().into_iter();
             let shown: BTreeMap<_, _> = shown.map(|(n, class)| (n, class.to_string())).collect();
@@ -116,7 +180,11 @@ fn recorded_objects_come_and_go_as_listed() {
             );
             assert_eq!(report.unread, 0, "recording {i}");
             assert_eq!(shown, listed, "recording {i}");
-            halves.lock().unwrap().extend(at(0.5));
+            // Without the terrain of its mission a player falls for ever.
+            let mut lines = vm.console.iter();
+            if !lines.any(|(_, line)| line.contains("Could not use terrains/")) {
+                halves.lock().unwrap().extend(at(0.5));
+            }
         }
     };
     std::thread::scope(|scope| {
@@ -144,11 +212,114 @@ fn a_recording_is_visible() {
     };
     let user = folder("recording-visible");
     let mut vm = viewer(&user);
-    vm.play_recording(&file).unwrap();
-    vm.eval_text("Canvas.setContent(PlayGui);");
+    vm.watch(&file);
     let mut scene = Scene::default();
     for i in 1..=6 {
         boot::run(&mut vm, 10_000);
         shoot(&mut scene, &mut vm, 1., &format!("recording-{i}"));
     }
+}
+/// The last score of each team that the server sent, by the messages alone.
+fn last_scores(recording: &Recording) -> BTreeMap<String, String> {
+    let wheels = recording::wheels(Vfs::open(&installed(), Path::new("none")).unwrap());
+    let (mut link, start) = recording.start(wheels).unwrap();
+    let mut texts = BTreeMap::new();
+    let numbered = recording.protocol == 48;
+    let mut numbers = start.all("index");
+    for (i, text) in start.all("string").enumerate() {
+        let number = match numbers.next() {
+            Some(wire::Value::Tag(n)) if numbered => *n,
+            _ => i as u32,
+        };
+        if let wire::Value::Text(text) = text {
+            texts.insert(number, text.clone());
+        }
+    }
+    let mut scores = BTreeMap::new();
+    for block in recording.blocks() {
+        let Block::Packet(bytes) = block.unwrap().1 else {
+            continue;
+        };
+        for event in link.receive(bytes).unwrap().iter().flat_map(|p| &p.events) {
+            if let Some(number) = event.int("index") {
+                let text = event.text("text").unwrap_or_default();
+                texts.insert(number as u32, text.into());
+            }
+            let words = event.all("arg").map(|value| match value {
+                wire::Value::Text(text) => text.clone(),
+                wire::Value::Number(n) => n.to_string(),
+                wire::Value::Tag(n) => texts.get(n).cloned().unwrap_or_default(),
+                _ => String::new(),
+            });
+            let words: Vec<_> = words.collect();
+            if let [_, kind, _, team, score, ..] = &words[..] {
+                if kind == "MsgTeamScoreIs" {
+                    scores.insert(team.clone(), score.clone());
+                }
+            }
+        }
+    }
+    scores
+}
+
+/// From the list to the last second, with the buttons and keys of the screen.
+/// Set `TRIBES_WHOLE_RECORDINGS` to play all of each one.
+#[test]
+#[ignore = "requires recordings and the local installer"]
+fn the_recordings_screen_plays_to_the_end() {
+    let whole = std::env::var_os("TRIBES_WHOLE_RECORDINGS").is_some();
+    let files = recordings();
+    let next = AtomicUsize::new(0);
+    let play = || {
+        while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let i = files.iter().position(|other| other == file).unwrap();
+            let user = folder(&format!("recordings-screen{i}"));
+            let mut bytes = std::fs::read(file).unwrap();
+            if !whole {
+                bytes.truncate(1 << 19);
+            }
+            let folder = user.0.join("user/base/recordings");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("mine.rec"), &bytes).unwrap();
+            let mut vm = viewer(&user);
+            vm.eval_text("Canvas.setContent(LaunchGui); Canvas.pushDialog(RecordingsDlg);");
+            let row = "getField(RecordingsDlgList.getRowTextById(0), 0)";
+            assert_eq!(&*vm.eval_text(&format!("return {row};")), "mine");
+            shoot(&mut Scene::default(), &mut vm, 1., "recordings-screen");
+            let start = number(&mut vm, "PR_StartDemoBtn.getId()");
+            click(&mut vm, start, None);
+            assert!(is_true(&mut vm, "isPlayingDemo()"), "recording {i}");
+            press(&mut vm, "numpadadd");
+            assert_eq!(&*vm.eval_text("return $timeScale;"), "2");
+            press(&mut vm, "space");
+            assert_eq!(&*vm.eval_text("return $timeScale;"), "0");
+            press(&mut vm, "space");
+            // Look at the HUD right after each score. The end of the mission may
+            // clear it in the same tick.
+            vm.eval_text(
+                "function look(%type, %text, %team, %score) {
+                    $shown[%team] = objectiveHud.teamScore[%team].getValue();
+                    if ($shown[%team] != %score) $wrong = $wrong SPC %team SPC %score;
+                }
+                addMessageCallback('MsgTeamScoreIs', look);",
+            );
+            while is_true(&mut vm, "isPlayingDemo()") {
+                boot::run(&mut vm, 1000);
+            }
+            assert_eq!(&*vm.global("wrong"), "", "recording {i}");
+            let sent = last_scores(&Recording::parse(&bytes).unwrap());
+            println!("{i}: {sent:?}");
+            for (team, score) in sent {
+                let shown = vm.global(&format!("shown{team}"));
+                assert_eq!(*shown, score, "recording {i}, team {team}");
+            }
+            assert!(is_true(&mut vm, "RecordingsDlg.isAwake()"));
+            assert!(vm.mirrored_objects().is_empty());
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(play);
+        }
+    });
 }

@@ -211,7 +211,7 @@ impl Vm<Sim> {
         };
         let wet = splashes && self.cast_surface(from, to).is_some();
         self.host.set_position(id, hit.point);
-        if started && !wet {
+        if self.host.mirrored || started && !wet {
             self.burst(id, hit.point, hit.normal);
         } else if let Some(shot) = self.host.shots.get_mut(&id) {
             // A dud.
@@ -219,6 +219,10 @@ impl Vm<Sim> {
         }
     }
     fn burst(&mut self, id: u32, point: Vector, normal: Vector) {
+        // A message will say so.
+        if self.host.mirrored {
+            return;
+        }
         if let Some(shot) = self.host.shots.get_mut(&id) {
             shot.last = shot.ticks + LINGER_TICKS;
         }

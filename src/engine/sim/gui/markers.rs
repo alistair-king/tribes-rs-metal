@@ -70,11 +70,14 @@ impl Vm<Sim> {
             name: on("name"),
         }
     }
-    /// A name such as `Main Generator`.
+    /// A name such as `Main Generator`. Words that begin with an underscore
+    /// are for scripts only.
     fn target_name(&self, id: u32) -> String {
         let words = self.host.targets.words(id);
         let words = words.map(|tag| self.tagged(&tag));
-        words.join(" ").trim().into()
+        let shown = words.iter().filter(|word| !word.starts_with('_'));
+        let shown: Vec<_> = shown.map(|word| &**word).collect();
+        shown.join(" ").trim().into()
     }
     /// The nearest thing with a name in the middle of the view.
     fn looked_at(&mut self, p: &Painter, area: &Area, viewer: u32) -> Option<u32> {

@@ -55,6 +55,10 @@ impl Vm<Sim> {
         self.tick_beam(id);
     }
     pub(super) fn tick_beam(&mut self, id: u32) {
+        // Messages say where the beams of another game end.
+        if self.host.mirrored {
+            return;
+        }
         let Some(data) = self.host.reference(id, "dataBlock") else {
             return;
         };

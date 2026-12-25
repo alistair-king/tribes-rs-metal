@@ -52,6 +52,10 @@ Protocol 48 puts the time in front of each block. **Its moves can't serve as a c
 - `NetStringEvent` has no flag before its text, and `PlayerData` no `noFrictionOnSki`.
 - The first picture stores its texts and targets differently and says nothing about the state of the controlled object.
 
+## Two pairs we had swapped
+
+A later message of `GrenadeProjectile` and `EnergyProjectile` can hold a place with a speed, and a place with a direction. Both pairs have the same size, so the checks above can't tell them apart. In recordings the second one always has length 1, and the program hands it to the function that makes the explosion (`0x634590`). So the second pair is the explosion.
+
 ## Not confirmed
 
 - **Never seen in a recording:** `Trigger`, `Shockwave`, `Splash`, `FireballAtmosphere`, `HoverVehicle` and `AudioSampleEnvironment`. `WheeledVehicle` occurs only in protocol 48. All but `Trigger` were confirmed with random bits. `Trigger` comes from reading the code alone.

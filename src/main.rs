@@ -67,7 +67,7 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
     }
     vm.echo = true;
     if let Some(file) = recording {
-        vm.play_recording(file)?;
+        vm.watch(file);
     }
     draw::run("Tribes 2", &mut Play::new(vm))
 }

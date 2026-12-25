@@ -30,7 +30,7 @@ pub(super) fn number(vm: &mut Vm<Sim>, code: &str) -> u32 {
     text.parse().unwrap_or_else(|_| panic!("{code} is {text}"))
 }
 /// Press a key as `Play` does: the interface comes first.
-fn key(vm: &mut Vm<Sim>, action: &str) {
+pub(super) fn key(vm: &mut Vm<Sim>, action: &str) {
     if !vm.key(action) {
         vm.input("keyboard", action, 1.);
         vm.input("keyboard", action, 0.);

@@ -102,7 +102,9 @@ impl Vm<Sim> {
             mirror.ghosts.remove(&number);
             return;
         }
-        if let Some(target) = object.int("target") {
+        if self.host.is_a(id, "Projectile") {
+            self.receive_shot(id, object, &mirror.ghosts, new);
+        } else if let Some(target) = object.int("target") {
             self.host.targets.belongs(target as usize, id);
         }
         if new && object.class == "TerrainBlock" {
@@ -224,17 +226,12 @@ impl Vm<Sim> {
             }
         }
         if object.get("cloaked").is_some() {
-            let hidden = object.flag("hidden");
-            let shape = self.host.shape(id);
-            shape.cloaked = object.flag("cloaked");
-            if shape.hide(hidden) {
-                self.host.moved(id);
-            }
+            self.host.shape(id).cloaked = object.flag("cloaked");
             let fade = if object.flag("fading") {
                 let time = object.float("fadeTime").unwrap_or(0.);
                 Some((object.flag("fadeOut"), time))
             } else {
-                object.flag("faded").then_some((true, 0.))
+                (!object.flag("visible")).then_some((true, 0.))
             };
             self.host.shape(id).animation.receive_fade(fade);
         }
@@ -250,16 +247,17 @@ impl Vm<Sim> {
             return;
         };
         if let Some(action) = object.int("action") {
-            let holds = object.flag("actionHold");
+            let manner = ["actionHold", "actionFsp"].map(|name| object.flag(name));
             let at = if object.flag("actionAtEnd") {
                 1.
             } else {
                 object.float("actionPosition").unwrap_or(0.).max(0.)
             };
-            self.receive_action(id, action as usize, holds, at);
+            self.receive_action(id, action as usize, manner, at);
         }
-        if let Some(arm) = object.int("armAction") {
-            self.receive_arm(id, arm as usize);
+        let arm = object.int("armAction").map(|arm| arm as usize);
+        if arm.is_some() || object.int("datablock").is_some() {
+            self.receive_arm(id, arm);
         }
         if let Some(energy) = object.float("energy") {
             self.host.shape(id).energy = energy * self.host.number(data, "maxEnergy");
@@ -354,6 +352,10 @@ impl Vm<Sim> {
         seen: Option<u32>,
     ) {
         let id = number.and_then(|number| mirror.ghosts.get(&number).copied());
+        if id != self.host.control(mirror.server) {
+            // Where the last one went says nothing about this one.
+            mirror.led.clear();
+        }
         let link = super::super::connection::connection(self, mirror.server);
         link.steer(id);
         let (Some(id), Some(state)) = (id, state) else {
@@ -365,7 +367,8 @@ impl Vm<Sim> {
             led.next().map(|(_, place)| *place)
         });
         self.correct(mirror, id, state);
-        if let Some(at) = predicted {
+        // A camera that circles someone is off whenever that one moves.
+        if let Some(at) = predicted.filter(|_| self.host.is_a(id, "Player")) {
             let real = self.host.position(id);
             let off = (0..3).map(|i| (at[i] - real[i]).powi(2)).sum::<f32>();
             mirror.report.off.push(off.sqrt());
@@ -478,6 +481,10 @@ impl Vm<Sim> {
     pub(super) fn move_ghosts(&mut self, mirror: &mut Mirror) {
         let control = self.host.control(mirror.server);
         for id in self.host.active() {
+            if self.host.is_a(id, "Projectile") {
+                self.tick_projectile(id);
+                continue;
+            }
             if self.host.get(id).is_none() || !self.host.is_a(id, "ShapeBase") {
                 continue;
             }
@@ -551,7 +558,7 @@ impl Vm<Sim> {
                 Value::Text(text) => text.as_str().into(),
                 value => mirror.texts.get(&tag(value))?.clone(),
             };
-            Some(format!("\u{1}{}", self.add_tag(&text)).into())
+            Some(self.mark(&text))
         };
         let [name, skin, voice, kind] = ["name", "skin", "voice", "type"].map(&mut text);
         let known = &mirror.datablocks;

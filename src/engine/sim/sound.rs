@@ -2,7 +2,7 @@
 //! how loud each of them is for the player.
 use super::{
     connection::CLIENT,
-    methods::{add_rows, this, Row},
+    methods::{add_rows, this, truth, Row},
     Sim, TICK,
 };
 use crate::{
@@ -91,6 +91,8 @@ pub(super) struct Sounds {
     clips: HashMap<Rc<str>, Option<Rc<Clip>>>,
     voices: BTreeMap<u32, Voice>,
     parts: HashMap<(u32, Part), u32>,
+    /// What targets say.
+    lines: HashMap<u32, u32>,
     /// The last handle, and the last number of a voice for the speakers.
     last: [u32; 2],
     volumes: [f32; CHANNELS],
@@ -114,6 +116,7 @@ impl Default for Sounds {
             clips: HashMap::new(),
             voices: BTreeMap::new(),
             parts: HashMap::new(),
+            lines: HashMap::new(),
             last: [0; 2],
             volumes: [1.; CHANNELS],
             master: 1.,
@@ -262,6 +265,38 @@ impl Vm<Sim> {
         let handle = self.profile_voice(profile?, place)?;
         self.start_voice(handle);
         Some(handle)
+    }
+    /// A line in the voice that a target has. Without a place it comes from the
+    /// target's object. A target can be limited to a `single` line at a time.
+    pub(super) fn speak(
+        &mut self,
+        target: u32,
+        file: &str,
+        description: u32,
+        place: Option<Place>,
+        single: bool,
+    ) {
+        let Some((voice, object)) = self.host.targets.voice(target) else {
+            return;
+        };
+        let voice = self.tagged(&voice);
+        let object = object.filter(|id| self.host.get(*id).is_some());
+        let at = object.map(|id| Place::At(self.host.position(id)));
+        let Some(place) = place.or(at) else {
+            return;
+        };
+        if voice.is_empty() || file.is_empty() {
+            return;
+        }
+        let manner = Manner::read(&self.host, description);
+        let handle = self.add_voice(&format!("voice/{voice}/{file}"), manner, place);
+        if let Some(handle) = handle {
+            self.start_voice(handle);
+            if single {
+                let old = self.host.sounds.lines.insert(target, handle);
+                self.host.sounds.voices.remove(&old.unwrap_or(0));
+            }
+        }
     }
     /// Play the sound that a datablock has in a field.
     pub(super) fn sound_of(&mut self, data: u32, field: &str, place: Place) {
@@ -454,6 +489,13 @@ const CALLS: &[Row] = &[
     ("GameConnection", "play2D", |vm, a| send(vm, a, Place::Flat)),
     ("GameConnection", "play3D", |vm, a| {
         send(vm, a, Place::At(matrix::numbers(&a[2])))
+    }),
+    ("", "playTargetAudio", |vm, a| {
+        let file = vm.tagged(&a[1]);
+        if let Some(description) = vm.host.find(&a[2]) {
+            vm.speak(to_int(&a[0]), &file, description, None, truth(&a[3]));
+        }
+        ().into()
     }),
     // A handle or a profile, then a place.
     ("", "alxPlay", |vm, a| {

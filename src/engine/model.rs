@@ -1062,6 +1062,10 @@ impl Model {
     /// The model at rest, or with sequences at a part of their length. The
     /// one with the highest priority moves a node. Blends come on top.
     pub fn pose(&self, running: &[(usize, f32)]) -> Pose {
+        self.pose_with(running, &[])
+    }
+    /// The same, but only blends move the nodes that are kept `still`.
+    pub fn pose_with(&self, running: &[(usize, f32)], still: &[usize]) -> Pose {
         let running = running.iter().copied();
         let mut running: Vec<_> = running
             .filter_map(|(i, at)| {
@@ -1086,16 +1090,16 @@ impl Model {
             let places = sequence.positions.iter();
             let places = places.map(|t| (t.target, between(at.of(&t.keys), at.part)));
             if sequence.blend {
-                let still = Transform {
+                let nothing = Transform {
                     position: [0.; 3],
                     rotation: matrix::IDENTITY,
                 };
                 let mut added = vec![None; local.len()];
                 for (node, rotation) in turns {
-                    added[node].get_or_insert(still).rotation = rotation;
+                    added[node].get_or_insert(nothing).rotation = rotation;
                 }
                 for (node, position) in places {
-                    added[node].get_or_insert(still).position = position;
+                    added[node].get_or_insert(nothing).position = position;
                 }
                 for (node, added) in local.iter_mut().zip(added) {
                     if let Some(added) = added {
@@ -1103,10 +1107,10 @@ impl Model {
                     }
                 }
             } else {
-                for (node, rotation) in turns {
+                for (node, rotation) in turns.filter(|(node, _)| !still.contains(node)) {
                     local[node].rotation = rotation;
                 }
-                for (node, position) in places {
+                for (node, position) in places.filter(|(node, _)| !still.contains(node)) {
                     local[node].position = position;
                 }
             }

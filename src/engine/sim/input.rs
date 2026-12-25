@@ -92,7 +92,10 @@ impl Vm<Sim> {
             let input = &self.host.input;
             let global = self.host.find(GLOBAL);
             let wanted = |b: &&Binding| b.device == device && b.action == action;
-            let order = global.iter().chain(input.active.iter().rev());
+            // While a recording plays, the keys of a player do nothing.
+            let only = super::methods::truth(&self.global("globalActionMapOnly"));
+            let active = input.active.iter().rev().filter(|_| !only);
+            let order = global.iter().chain(active);
             let mut maps = order.filter_map(|id| input.maps.get(id));
             maps.find_map(|map| map.iter().find(wanted)).cloned()
         };

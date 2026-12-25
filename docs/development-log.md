@@ -3660,7 +3660,7 @@ Formatting, strict Clippy and all 171 tests passed, with recordings and installe
 
 ### Movement by the original's rules
 
-The recordings gave us something the first engine never had: the player's keys together with the places where the original server put the player. Our tuned movement was off by at least 7 cm at a typical correction, and often by far more. So we read the original's `updateMove`, `updatePos`, `step` and `findContact` in the disassembly and wrote them again in the same order. Now a typical correction is zero in more than half of the 19 recordings, and below 9 cm in all of them (first minute of each, median over the corrections). Runs and flights between corrections often match to the last bit.
+The recordings gave us something the first engine never had: the player's keys together with the places where the original server put the player. Our tuned movement was off by at least 7 cm at a typical correction, and often by far more. So we read the original's `updateMove`, `updatePos`, `step` and `findContact` in the disassembly and wrote them again in the same order. Now a typical correction is zero in more than half of the 19 recordings, and below 9 cm in all of them (first minute of each, median over the corrections). (The next step found that this count was too kind and too harsh at once, see there.) Runs and flights between corrections often match to the last bit.
 
 Some difference must remain. The server mostly sends a correction because something happened that the player's own program couldn't know either, such as a hit or a push. So corrections can never be zero throughout, and the plan's check "matches every correction" was too strict. The largest are hundreds of metres: those are respawns.
 
@@ -3671,5 +3671,29 @@ Four other mistakes came to light on the way:
 - Eight recordings were off by exactly 4 m. That was no mistake of ours: protocol 51 sends the point that an observer circles, protocol 48 the place of the view.
 - Our bots had learned to fly with the tuned jets. Steering sideways takes up to 80% of the lift in the original, so they hung in shafts. They now climb first and steer in short pushes.
 
-One recording came from a server with another gravity, 26.9 instead of 20. The original's scripts write that number to a second file next to the recording, which we don't have. Such recordings drift between corrections until the gravity changes.
+Eleven recordings came from servers with another gravity, 26.9 instead of 20. The test didn't know that at first. The recorded player's scripts store the number, and the stock scripts set it again when playback starts. See the next step.
 
+
+### Recordings, phases 4 and 5: they play
+
+`tribes play FILE` opens the stock Recordings screen, picks the file and starts it, so the original's scripts control playback. The chat, the scores and the HUD needed no code of their own: the server's commands call the same client scripts as in the original.
+
+A test clicks through the screen and plays all 19 recordings. After every score message the HUD shows that score. We ran it once over the whole length of all 19, which took 24 minutes. Another test compares the objects with the list of messages, and it held after five minutes of each. Both normally use the beginning of each recording, and can use more: `TRIBES_WHOLE_RECORDINGS=1` and `TRIBES_RECORDING_SECONDS=300`.
+
+Pictures from the recordings showed what the tests couldn't:
+
+- The recorded player's weapon was missing for three separate reasons. One flag we had called "hidden" really says that a client steers the player.
+- Shots appeared but never flew. A client of the original plans the path of a disc by itself, and mostly leaves hits on moving things to the server. Ours does the same now. Where both saw the same shot hit a wall, they often agree within centimetres.
+- A grenade's last message holds its place and its explosion. We had the two swapped. Both have the same size, so reading every bit correctly had not shown it. The "speed" in it was always exactly 1, which gave it away: it was a direction.
+- The mission area kept only the first of its four numbers, so the command map looked at one hill.
+- Servers don't say that you see your own team. We had hidden most teammates.
+
+Three of these mistakes were also in our own game: swaying upper bodies in first person, white squares for some particles, and diamonds at mission markers.
+
+The check of the player's movement from the last step was wrong in three ways. It ignored other gravities, counted cameras that circle somebody, and compared a new player with the place of the camera before. It now counts only the player. Two recordings are left out because the terrain of their community maps isn't installed, so the player falls. In the others the typical correction over five minutes stays below 20 cm.
+
+The test in which two bots fight began to fail. We timed 48 such duels before and after this step: medians of 50 and 45 seconds, and 5 and 4 that took more than three minutes. So the bots are no worse, and the test had relied on one lucky duel. It now runs five and wants three to end.
+
+What a message means is harder to check than where it ends. Expect more mistakes of this kind. No person has watched a recording yet, and nothing was compared with the original program's own playback.
+
+Formatting, strict Clippy and all 177 tests passed, with recordings and installer. No independent reviewer was available.

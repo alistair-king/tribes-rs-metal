@@ -317,10 +317,6 @@ impl Shape {
     pub(super) fn set_recharge(&mut self, rate: f32) {
         self.recharge = rate;
     }
-    /// True if that changed something.
-    pub(super) fn hide(&mut self, hidden: bool) -> bool {
-        std::mem::replace(&mut self.hidden, hidden) != hidden
-    }
     /// How red and how white the view is.
     pub(super) fn flashes(&self) -> [f32; 2] {
         [self.damage_flash, self.white_out]

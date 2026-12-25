@@ -168,7 +168,11 @@ pub struct Sim {
     input: input::Input,
     /// The game runs elsewhere, and messages say what happens in it.
     mirrored: bool,
+    /// Who moves the spine, which depends on who looks.
+    spines: animation::Spines,
     mirror: Option<Box<mirror::Mirror>>,
+    /// A script wants to stop the recording during its tick.
+    stops: bool,
     /// A script asked the game to close.
     pub quit: bool,
 }
@@ -212,7 +216,9 @@ impl Default for Sim {
             search: Default::default(),
             input: Default::default(),
             mirrored: false,
+            spines: Default::default(),
             mirror: None,
+            stops: false,
             quit: false,
         }
     }
@@ -583,6 +589,7 @@ impl Vm<Sim> {
         deploy::register(self);
         vehicle::register(self);
         bot::register(self);
+        mirror::register(self);
         self.host.next = ROOT;
         self.add_built_in("SimGroup", "RootGroup");
         self.host.next = FIRST_ID;

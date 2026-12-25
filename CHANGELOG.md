@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.4 — 2026-12-26
+
+### Added
+
+- Recordings of the original game play from beginning to end, with `tribes play FILE` or from the original's Recordings screen. Weapons, shots, explosions, chat, scores, sounds, the HUD and the command map all work. Space pauses, and plus and minus on the number pad change the speed.
+- The script calls `playTargetAudio`, `renameFile` and `getFileModifyTime`, and the variables `$timeScale` and `$globalActionMapOnly`.
+
+### Changed
+
+- The upper body stands still when you look through a player's eyes, as in the original, unless a sequence says otherwise. The weapon in view sways less.
+- The command map lists teammates and equipment that are out of sight. Teammates always have their marker.
+- Particles that name one picture through `animTexName` or `textureName` no longer show as white squares.
+- White diamonds no longer float where a mission has its markers.
+- Words of a target's name that begin with `_` are left out of labels.
+
 ## 0.2.3 — 2026-12-25
 
 ### Changed
