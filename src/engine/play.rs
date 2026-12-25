@@ -122,6 +122,7 @@ impl Game for Play {
                     self.vm.typed(code);
                 }
             }
+            Kind::MusicEnd => self.vm.end_music(),
             Kind::Wheel => {}
         }
     }

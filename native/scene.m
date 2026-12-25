@@ -168,6 +168,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
 @end
 @implementation GameView {
     @public SceneRenderer *renderer;
+    Speaker *speaker;
     SceneGame game;
     CFTimeInterval last;
     BOOL captured;
@@ -180,6 +181,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     CGSize size = self.drawableSize;
     if (size.width < 1 || size.height < 1) return;
     const SceneFrame *f = game.frame(game.context, passed, size.width, size.height);
+    [speaker play:&f->sound];
     if (f->quit) { [self.window performClose:nil]; return; }
     [self capture:f->captureMouse && self.window.isKeyWindow];
     MTLRenderPassDescriptor *pass = self.currentRenderPassDescriptor;
@@ -252,6 +254,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
 - (void)windowWillClose:(NSNotification *)note {
     self.paused = YES;
     [self capture:NO];
+    [speaker stop];
     [NSApp stop:nil];
     // The run loop only notices after another event.
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
@@ -273,6 +276,12 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
         view.preferredFramesPerSecond = NSScreen.mainScreen.maximumFramesPerSecond;
         view->renderer = renderer;
         view->game = *game;
+        view->speaker = [Speaker new];
+        SceneGame told = *game;
+        view->speaker.musicEnded = ^{
+            SceneEvent e = {SceneMusicEnd, 0, 0, 0, 0, 0};
+            told.event(told.context, &e);
+        };
         NSWindow *window = [[NSWindow alloc] initWithContentRect:rect
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];

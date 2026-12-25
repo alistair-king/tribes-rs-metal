@@ -9,5 +9,6 @@ pub mod model;
 mod nav;
 pub mod play;
 pub mod sim;
+pub mod speaker;
 pub mod vfs;
 pub mod vm;

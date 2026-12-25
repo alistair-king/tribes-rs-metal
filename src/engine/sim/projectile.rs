@@ -148,6 +148,12 @@ impl Sim {
     }
 }
 
+impl Shot {
+    pub(super) fn is_flying(&self) -> bool {
+        !self.exploded
+    }
+}
+
 impl Vm<Sim> {
     /// Start the flight of a new projectile.
     pub(super) fn launch(&mut self, id: u32) {
@@ -430,6 +436,7 @@ impl Vm<Sim> {
             return;
         };
         shot.exploded = true;
+        self.blast(id, point, normal);
         let point = fixed(sum(point, normal, OFF_SURFACE)).into();
         let strength = if straight { "1.000000" } else { "1.0" };
         self.notify_data(id, "onExplode", &[point, strength.into()]);

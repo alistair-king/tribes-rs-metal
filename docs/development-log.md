@@ -3601,3 +3601,15 @@ Known gaps:
 - The light on the warrior in menus is our choice.
 
 Formatting, strict Clippy and all 632 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 7, step 1: sound
+
+The new engine is no longer silent. `sim/sound.rs` keeps every voice that scripts or the engine start, `sound/steps.rs` adds the sounds of a body (steps, landing, skiing, jets, water), and `sound/ears.rs` works out what the local player hears. The result goes to `native/sound.m` as a plain list with each picture: which clip, how loud and from which side. The mixer there knows nothing about the game.
+
+What is heard comes from the scripts' datablocks: weapon states, projectiles, explosions, vehicles, buildings, emitters, menu buttons and voice chat. Which ground sounds how comes from the mission's own material list. Music plays, and scripts hear when a track ends and pick the next one. The linear fade with distance is the one that was approved for the old engine.
+
+The mixer was checked by letting it play a match with the volume at zero and counting the voices. Nobody has listened to it yet, so the balance is not confirmed. Sixteen of the 516 sound profiles name files that the game does not contain.
+
+Choices of ours, as in the old engine: structures sound like metal, landing below 5 m/s is silent, sounds from outside fade over 0.3 s indoors, and effects for rooms are approximations of the original's presets. An empty vehicle's engine is heard.
+
+Formatting, strict Clippy and all 637 tests passed, including those that need the installer. In the full run one of the new sound tests failed because it counted a sound of the match as its own. It passes since that was corrected. No independent review took place, because no reviewer was available.

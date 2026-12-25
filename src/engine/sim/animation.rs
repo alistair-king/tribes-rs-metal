@@ -60,7 +60,9 @@ impl Thread {
             self.at <= 0.
         }
     }
-    fn advance(&mut self, model: &Model) {
+    /// The result is the number of the moment that passed, if there was one.
+    fn advance(&mut self, model: &Model) -> Option<u32> {
+        let from = self.at;
         let sequence = &model.sequences[self.sequence];
         let step = STEP / sequence.duration.max(0.001);
         self.at += if self.forward { step } else { -step };
@@ -69,6 +71,21 @@ impl Thread {
         } else {
             self.at.clamp(0., 1.)
         };
+        let (low, high) = if self.forward {
+            (from, self.at)
+        } else {
+            (self.at, from)
+        };
+        // At the end of a cycle it goes on from the start.
+        let passed = |at: f32| {
+            if low <= high {
+                at > low && at <= high
+            } else {
+                at > low || at <= high
+            }
+        };
+        let mut moments = sequence.moments.iter();
+        moments.find(|(at, _)| passed(*at)).map(|(_, foot)| *foot)
     }
 }
 /// What a player's body does.
@@ -96,8 +113,8 @@ pub(super) struct Animation {
     action: Option<Action>,
     arm: Option<usize>,
     fade: Option<Fade>,
-    /// Sounds that go with the object.
-    pub sounds: [Option<u32>; SLOTS],
+    /// The foot that touches the ground in this tick, 1 for the left one.
+    pub step: Option<u32>,
     /// Ticks since the feet touched something.
     pub airborne: u32,
 }
@@ -233,7 +250,7 @@ impl Vm<Sim> {
         };
         let action = &mut self.host.shape(id).animation.action;
         let mut done = true;
-        let mut scripted = false;
+        let (mut scripted, mut step) = (false, None);
         if let Some(action) = action {
             let cyclic = |s: usize| model.sequences.get(s).is_some_and(|s| s.cyclic);
             let over = action.thread.is_over() && !cyclic(action.thread.sequence);
@@ -244,9 +261,10 @@ impl Vm<Sim> {
             }
             scripted = !action.own;
             if action.thread.sequence < model.sequences.len() {
-                action.thread.advance(&model);
+                step = action.thread.advance(&model);
             }
         }
+        self.host.shape(id).animation.step = step;
         if done && scripted {
             self.notify_data(id, "animationDone", &[]);
         }
@@ -371,21 +389,6 @@ const CALLS: &[Row] = &[
             out: truth(&a[3]),
         });
         ().into()
-    }),
-    ("ShapeBase", "playAudio", |vm, a| {
-        let slot = to_int(&a[1]) as usize;
-        let sound = crate::engine::vm::Objects::find(&vm.host, &a[2]);
-        let ok = slot < SLOTS && sound.is_some();
-        if ok {
-            vm.host.shape(this(a)).animation.sounds[slot] = sound;
-        }
-        ok.into()
-    }),
-    ("ShapeBase", "stopAudio", |vm, a| {
-        let slot = to_int(&a[1]) as usize;
-        let sounds = &mut vm.host.shape(this(a)).animation.sounds;
-        let playing = sounds.get_mut(slot).and_then(Option::take);
-        playing.is_some().into()
     }),
     // These only change how something looks.
     ("ShapeBase", "setInvincibleMode", |_, _| ().into()),

@@ -222,6 +222,10 @@ Remove the old `Simulation` path, make the new engine the default, and write the
 
 **Before the old path goes:** the new engine still has no sound, particles, explosions or precipitation. The old one has them, so they must be carried over first, or phase 7 would lose features.
 
+Progress:
+
+- Step 1, sound: done on 25 December 2026.
+
 ### Later: Multiplayer
 
 Ghosting, datablock transfer and prediction get their own plan. Phase 3 keeps server and client roles apart and sends commands through `connection`, so this can follow without another rewrite.

@@ -4,6 +4,7 @@
 use super::{
     lock::Aim,
     methods::{add_rows, this, truth, Row},
+    sound::Part,
     space::forward,
     Sim,
 };
@@ -64,6 +65,7 @@ struct State {
     loads: Option<bool>,
     spin: Rc<str>,
     script: Rc<str>,
+    sound: Option<u32>,
 }
 struct Kind {
     data: u32,
@@ -187,6 +189,7 @@ impl Vm<Sim> {
                 },
                 spin: text(self, "statespinthread", i),
                 script: text(self, "statescript", i),
+                sound: self.host.find(&text(self, "statesound", i)),
             });
         }
         for state in unknown {
@@ -252,6 +255,7 @@ impl Vm<Sim> {
         self.notify_image(id, slot, "onUnmount");
         if self.host.get(id).is_some() {
             self.host.shape(id).images[slot] = None;
+            self.set_sound(id, Part::Image(slot), None);
             self.name_barrel(id, slot, "");
         }
         true
@@ -315,6 +319,15 @@ impl Vm<Sim> {
         self.print(Level::Error, text);
     }
     fn run_state(&mut self, id: u32, slot: usize, state: &State) {
+        // A sound that goes on is not started again by the same state.
+        let lasts = state
+            .sound
+            .and_then(|id| self.host.reference(id, "description"));
+        if lasts.is_some_and(|id| self.host.is_on(id, "isLooping")) {
+            self.keep_sound(id, Part::Image(slot), state.sound);
+        } else {
+            self.set_sound(id, Part::Image(slot), state.sound);
+        }
         if !state.script.is_empty() {
             self.notify_image(id, slot, &state.script);
         }

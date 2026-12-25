@@ -1,6 +1,6 @@
 //! What the local player sees, as a list for the renderer. It is made from the
 //! same objects and files that the simulation uses, whatever they are called.
-use super::{connection::CLIENT, gui::paint, Sim};
+use super::{connection::CLIENT, gui::paint, sound::ears::Ears, Sim};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     matrix::{self, Transform, Vector},
@@ -34,6 +34,7 @@ pub struct Scene {
     interface: paint::Loaded,
     /// Where the last picture had everything.
     places: paint::Places,
+    ears: Ears,
 }
 /// The camera of one picture.
 #[derive(Clone, Copy)]
@@ -124,8 +125,9 @@ impl Scene {
         // Menus cover the game.
         let content = vm.host.screen.content();
         let playing = content.is_none_or(|id| vm.host.is_a(id, "GameTSCtrl"));
+        let mut eye = None;
         if let Some(viewer) = vm.viewer().filter(|_| playing) {
-            self.world(vm, viewer, part);
+            eye = Some(self.world(vm, viewer, part).eye);
             if vm.host.is_a(viewer, "ShapeBase") {
                 self.flash(vm, viewer, [width, height]);
             }
@@ -137,10 +139,11 @@ impl Scene {
         self.fill_windows(vm, windows, part);
         self.feed.capture_mouse = !vm.host.screen.shows_cursor();
         self.feed.quit = vm.host.quit;
+        self.ears.listen(vm, eye, &mut self.feed.speaker);
     }
 
     /// All that a viewer sees, in the view that is open.
-    fn world(&mut self, vm: &mut Vm<Sim>, viewer: u32, part: f32) {
+    fn world(&mut self, vm: &mut Vm<Sim>, viewer: u32, part: f32) -> Sight {
         let sight = self.look(vm, viewer, part);
         self.sky(vm, &sight);
         let first = self.feed.draws.len();
@@ -150,6 +153,7 @@ impl Scene {
         self.fields(vm);
         self.sort(first, &sight);
         self.tint(vm, &sight);
+        sight
     }
 
     /// Solid things first, then what shows them through, furthest first.

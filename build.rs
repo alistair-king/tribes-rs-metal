@@ -6,10 +6,11 @@ fn main() {
     println!("cargo:rerun-if-changed=native/player.h");
     println!("cargo:rerun-if-changed=native/room.h");
     println!("cargo:rerun-if-changed=native/scene.h");
+    println!("cargo:rerun-if-changed=native/sound.h");
     let out = env::var("OUT_DIR").unwrap();
     let mut ar = Command::new("ar");
     ar.args(["rcs", &format!("{out}/liblandscape.a")]);
-    for source in ["view.m", "scene.m", "inflate.c", "texture.c"] {
+    for source in ["view.m", "scene.m", "sound.m", "inflate.c", "texture.c"] {
         println!("cargo:rerun-if-changed=native/{source}");
         let object = format!("{out}/{source}.o");
         let mut clang = Command::new("xcrun");

@@ -9,6 +9,7 @@ use super::{
     connection::CLIENT,
     input::Move,
     methods::{add_rows, this, truth, Row},
+    sound::Place,
     space::{array, center, cube, v, Bounds},
     Sim,
 };
@@ -161,6 +162,12 @@ impl Sim {
             ]
         });
         pose.collect()
+    }
+}
+
+impl Vehicle {
+    pub(super) fn has_jets_on(&self) -> bool {
+        self.jets
     }
 }
 
@@ -443,6 +450,17 @@ impl Vm<Sim> {
             }
         }
         let speed = lost.length();
+        let [soft, hard] =
+            ["softImpactSpeed", "hardImpactSpeed"].map(|name| self.host.number(data, name));
+        if crash.touched && speed > soft.max(1.) {
+            let hard = hard > 0. && speed > hard;
+            let field = if hard {
+                "hardImpactSound"
+            } else {
+                "softImpactSound"
+            };
+            self.sound_of(data, field, Place::At(self.host.position(id)));
+        }
         if crash.touched && speed > self.host.number(data, "minImpactSpeed") {
             let args = [
                 "0".into(),

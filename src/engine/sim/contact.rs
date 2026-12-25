@@ -36,6 +36,7 @@ pub(super) struct Trigger {
 }
 
 pub(super) struct Liquid {
+    pub id: u32,
     pub medium: Medium,
     /// See `liquid_kind`.
     pub kind: usize,
@@ -84,6 +85,7 @@ impl Sim {
                 return None;
             }
             Some(Liquid {
+                id,
                 medium: Medium {
                     coverage: ((top - z) / height.max(0.01)).min(1.),
                     density: self.number(id, "density"),

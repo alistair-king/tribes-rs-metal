@@ -1,5 +1,9 @@
 //! The pointer and the keyboard on their way to a control.
-use super::{super::Sim, paint::Area, scroll::Part};
+use super::{
+    super::{sound::Place, Sim},
+    paint::Area,
+    scroll::Part,
+};
 use crate::engine::vm::Vm;
 
 /// Milliseconds between the presses of a double click.
@@ -103,12 +107,21 @@ impl Vm<Sim> {
         self.host.screen.mouse.over = self.target(at);
         let over = self.host.screen.mouse.over;
         if before != over && self.host.screen.cursor {
+            if let Some(id) = over.filter(|id| self.reacts(*id)) {
+                self.button_sound(id, "soundButtonOver");
+            }
             for (id, name) in [(before, "onMouseLeave"), (over, "onMouseEnter")] {
                 self.mouse_event(id, name);
             }
         }
         if let Some(held) = self.host.screen.mouse.held {
             self.drag(held);
+        }
+    }
+    /// Only the profiles of buttons have sounds.
+    fn button_sound(&mut self, id: u32, field: &str) {
+        if let Some(profile) = self.host.reference(id, "profile") {
+            self.sound_of(profile, field, Place::Flat);
         }
     }
     /// Some controls only pass the mouse on to scripts.
@@ -196,6 +209,9 @@ impl Vm<Sim> {
         mouse.twice = button == 0 && soon && mouse.last == Some(id) && !mouse.twice;
         (mouse.pressed, mouse.last) = (clock, Some(id));
         if self.reacts(id) {
+            if button == 0 {
+                self.button_sound(id, "soundButtonDown");
+            }
             self.take_press(id, button);
         }
         true

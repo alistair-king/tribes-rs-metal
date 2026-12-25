@@ -97,6 +97,8 @@ pub struct Sequence {
     decals: Vec<Track<i32>>,
     /// How far the shape moves over the ground in one run.
     pub travel: Vector,
+    /// Moments, as a part of its length, with a number: 1 and 2 are the feet.
+    pub moments: Vec<(f32, u32)>,
 }
 pub struct Model {
     /// Lowest and highest corner.
@@ -185,6 +187,9 @@ impl<'a> Stream<'a> {
     ) -> io::Result<Vec<T>> {
         (0..n).map(|_| read(self)).collect()
     }
+    fn trigger(&mut self) -> io::Result<(u32, f32)> {
+        Ok((self.int()? as u32, self.float()?))
+    }
     fn state(&mut self) -> io::Result<State> {
         Ok(State {
             visible: self.float()?,
@@ -220,6 +225,8 @@ struct Keys {
     ground: Vec<Vector>,
     states: Vec<State>,
     decals: Vec<i32>,
+    /// Bits and place.
+    triggers: Vec<(u32, f32)>,
 }
 /// A sequence as it is stored.
 struct Record {
@@ -229,6 +236,7 @@ struct Record {
     duration: f32,
     priority: i32,
     ground: Range<usize>,
+    triggers: Range<usize>,
     /// Where rotations, positions, scales, objects and decals start.
     starts: [usize; 5],
     /// Rotations, positions, scales, decals, lists, visibility, frames and
@@ -240,6 +248,7 @@ const ALIGNED: u32 = 2;
 const ARBITRARY: u32 = 4;
 const BLEND: u32 = 8;
 const CYCLIC: u32 = 16;
+const TRIGGER_ON: u32 = 1 << 31;
 
 fn record(s: &mut Stream, version: u32, named: bool) -> io::Result<Record> {
     let name = if named { s.int()? } else { 0 };
@@ -270,7 +279,9 @@ fn record(s: &mut Stream, version: u32, named: bool) -> io::Result<Record> {
         starts[3] = s.size()?;
         starts[4] = s.size()?;
     }
-    s.skip(3)?; // triggers and the start in the modelling program
+    let first = s.size()?;
+    let triggers = first..first.saturating_add(s.size()?);
+    s.skip(1)?; // the start in the modelling program
     let rotations = s.set()?;
     let (positions, scales) = if version >= 22 {
         (s.set()?, s.set()?)
@@ -291,6 +302,7 @@ fn record(s: &mut Stream, version: u32, named: bool) -> io::Result<Record> {
         duration,
         priority,
         ground,
+        triggers,
         starts,
         sets: [rotations, positions, scales, a, b, c, d, e],
     })
@@ -370,6 +382,12 @@ impl Record {
                 tracks(&all.decals, decal, n, marks, known, |k| k)?
             },
             travel: travel.unwrap_or_default(),
+            moments: {
+                let triggers = all.triggers.get(self.triggers).unwrap_or_default();
+                let on = triggers.iter().filter(|(bits, _)| bits & TRIGGER_ON != 0);
+                on.map(|(bits, at)| (*at, bits.trailing_zeros() + 1))
+                    .collect()
+            },
         })
     }
 }
@@ -525,7 +543,7 @@ impl Model {
         let n = s.count(4)?;
         keys.decals = s.list(n, Stream::int)?;
         let triggers = s.count(8)?;
-        s.skip(triggers * 2)?;
+        keys.triggers = s.list(triggers, Stream::trigger)?;
         let n = s.count(16)?;
         let details = s.list(n, |s| Ok((s.size()?, s.index()?, s.size()?, s.float()?)))?;
         let n = s.count(20)?;
@@ -666,7 +684,7 @@ impl Model {
         part(&mut w, &mut h, &mut b)?;
         keys.decals = w.list(marks, Stream::int)?;
         part(&mut w, &mut h, &mut b)?;
-        w.skip(triggers * 2)?;
+        keys.triggers = w.list(triggers, Stream::trigger)?;
         part(&mut w, &mut h, &mut b)?;
         let details = w.list(details, |w| {
             let detail = (w.size()?, w.index()?, w.int()? as usize, w.float()?);
@@ -1005,9 +1023,10 @@ impl Model {
         keys.states = s.list(n, Stream::state)?;
         let _ = objects;
         let n = s.count(24)?;
-        for _ in 0..n {
-            let title = s.text()?;
-            let record = record(s, version, false)?;
+        let records = s.list(n, |s| Ok((s.text()?, record(s, version, false)?)))?;
+        let n = s.count(8)?;
+        keys.triggers = s.list(n, Stream::trigger)?;
+        for (title, record) in records {
             let title = if alias.is_empty() {
                 title
             } else {

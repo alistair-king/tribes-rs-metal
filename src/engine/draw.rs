@@ -1,5 +1,6 @@
 //! What the native renderer in `native/scene.m` understands: pictures, vertex
 //! buffers and a list of draws. Nothing here knows about the game.
+use super::speaker::{self, Speaker};
 use crate::{engine::matrix::Transform, invalid};
 use std::{ffi::CString, io};
 
@@ -156,6 +157,7 @@ pub struct Feed {
     pub draws: Vec<Draw>,
     pub capture_mouse: bool,
     pub quit: bool,
+    pub speaker: Speaker,
     new_pictures: Vec<(u32, Picture)>,
     new_buffers: Vec<(u32, Vec<Vertex>)>,
     pictures: u32,
@@ -226,12 +228,14 @@ struct Frame {
     draw_count: usize,
     capture_mouse: u32,
     quit: u32,
+    sound: speaker::Sound,
 }
 /// Keeps the memory that a `Frame` points to.
 struct Sent {
     frame: Frame,
     _pictures: (Vec<(u32, Picture)>, Vec<NewPicture>),
     _buffers: (Vec<(u32, Vec<Vertex>)>, Vec<NewBuffer>),
+    _sound: speaker::Sent,
 }
 impl Sent {
     fn new(feed: &mut Feed) -> Self {
@@ -251,6 +255,7 @@ impl Sent {
             vertices: vertices.as_ptr(),
         });
         let sent_buffers: Vec<_> = sent.collect();
+        let (sound, sent_sound) = feed.speaker.send();
         Self {
             frame: Frame {
                 views: feed.views.as_ptr(),
@@ -265,9 +270,11 @@ impl Sent {
                 draw_count: feed.draws.len(),
                 capture_mouse: feed.capture_mouse.into(),
                 quit: feed.quit.into(),
+                sound,
             },
             _pictures: (pictures, sent_pictures),
             _buffers: (buffers, sent_buffers),
+            _sound: sent_sound,
         }
     }
 }
@@ -295,6 +302,8 @@ pub enum Kind {
     Text,
     /// The window is no longer in front.
     Focus,
+    /// The music has come to its end.
+    MusicEnd,
 }
 /// What runs in a window.
 pub trait Game {
@@ -318,6 +327,8 @@ extern "C" {
     fn picture_decode(b: *const u8, size: usize, rgba: *mut u8, width: usize, height: usize)
         -> i32;
     fn scene_run(shader: *const i8, title: *const i8, game: *const Callbacks) -> i32;
+    #[cfg(test)]
+    fn sound_check(sound: *const speaker::Sound) -> i32;
     fn scene_mode(width: i32, height: i32, full: i32);
     fn scene_screen(size: *mut i32) -> i32;
     fn scene_picture(shader: *const i8, f: *const Frame, w: u32, h: u32, rgba: *mut u8) -> i32;
@@ -367,6 +378,15 @@ pub fn screen() -> Option<[i32; 2]> {
     // SAFETY: the call writes two numbers.
     let found = unsafe { scene_screen(size.as_mut_ptr()) };
     (found != 0).then_some(size)
+}
+/// Play a feed for a moment without a window or a sound. The result is how many
+/// voices started, or nothing without a device.
+#[cfg(test)]
+pub fn check_sound(feed: &mut Feed) -> Option<i32> {
+    let sent = Sent::new(feed);
+    // SAFETY: `sent` keeps what the call reads.
+    let playing = unsafe { sound_check(&sent.frame.sound) };
+    (playing >= 0).then_some(playing)
 }
 /// Draw a feed without a window.
 pub fn picture(feed: &mut Feed, width: u32, height: u32) -> io::Result<Picture> {

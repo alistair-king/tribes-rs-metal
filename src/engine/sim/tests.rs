@@ -12,6 +12,7 @@ mod modes;
 mod mods;
 mod play;
 mod scene;
+mod sound;
 mod traces;
 mod turrets;
 mod vehicles;

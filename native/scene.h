@@ -1,6 +1,7 @@
 // What Rust hands over for one picture. The layouts match src/engine/draw.rs.
 #include <stddef.h>
 #include <stdint.h>
+#include "sound.h"
 
 typedef struct {
     float position[3], normal[3], uv[2], light[2];
@@ -48,9 +49,10 @@ typedef struct {
     const SceneDraw *draws;
     size_t drawCount;
     uint32_t captureMouse, quit;
+    SoundFrame sound;
 } SceneFrame;
 
-enum { SceneKey, SceneButton, SceneMotion, SceneWheel, SceneText, SceneFocus };
+enum { SceneKey, SceneButton, SceneMotion, SceneWheel, SceneText, SceneFocus, SceneMusicEnd };
 typedef struct {
     // For keys the Mac's key code, for text a character.
     uint32_t kind, code, down, modifiers;

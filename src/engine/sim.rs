@@ -5,6 +5,7 @@
 //! Classes carry data here. What a player or a projectile does in the world
 //! is added on top of this in later phases.
 mod animation;
+mod blast;
 mod bot;
 mod calls;
 mod camera;
@@ -29,6 +30,7 @@ pub mod scene;
 mod search;
 mod sensor;
 mod shape;
+mod sound;
 mod space;
 mod targets;
 mod turret;
@@ -137,6 +139,7 @@ pub struct Sim {
     goals: HashMap<u32, goals::Goal>,
     screen: gui::Screen,
     zoom: zoom::Zoom,
+    sounds: sound::Sounds,
     shapes: HashMap<u32, shape::Shape>,
     triggers: HashMap<u32, contact::Trigger>,
     fields: HashMap<u32, field::Field>,
@@ -151,6 +154,8 @@ pub struct Sim {
     /// State of the dice for turrets that miss.
     dice: u32,
     shots: HashMap<u32, projectile::Shot>,
+    /// The latest explosions, for the scene.
+    blasts: Vec<blast::Blast>,
     /// Fired in this tick and not moved yet.
     launched: Vec<u32>,
     space: space::Space,
@@ -179,6 +184,7 @@ impl Default for Sim {
             goals: HashMap::new(),
             screen: Default::default(),
             zoom: Default::default(),
+            sounds: Default::default(),
             shapes: HashMap::new(),
             triggers: HashMap::new(),
             fields: HashMap::new(),
@@ -190,6 +196,7 @@ impl Default for Sim {
             minds: Default::default(),
             dice: 1,
             shots: HashMap::new(),
+            blasts: Vec::new(),
             launched: Vec::new(),
             space: Default::default(),
             search: Default::default(),
@@ -548,6 +555,7 @@ impl Vm<Sim> {
         item::register(self);
         goals::register(self);
         zoom::register(self);
+        sound::register(self);
         player::register(self);
         camera::register(self);
         input::register(self);
@@ -703,6 +711,7 @@ impl Vm<Sim> {
         self.host.connections.remove(&id);
         self.host.targets.release(id);
         self.host.goals.remove(&id);
+        self.host.sounds.forget(id);
         self.host.screen.forget(id);
         self.host.displace(id);
         self.host.shapes.remove(&id);
@@ -735,6 +744,7 @@ impl Vm<Sim> {
         }
         self.tick_bots(&mut moves);
         self.host.launched.clear();
+        self.forget_blasts();
         for id in self.host.active() {
             self.tick_object(id, moves.remove(&id));
             // A shot moves for the first time right after whoever fired it.
@@ -744,6 +754,7 @@ impl Vm<Sim> {
         }
         self.tick_sensors();
         self.tick_goals();
+        self.tick_sounds();
         self.advance(TICK);
     }
     fn tick_object(&mut self, id: u32, input: Option<input::Move>) {

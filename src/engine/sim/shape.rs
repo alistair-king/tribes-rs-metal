@@ -194,6 +194,10 @@ impl Vm<Sim> {
         if health != Health::Enabled {
             (shape.repair_reserve, shape.energy) = (0., 0.);
         }
+        // Bodies stay whole unless a script says otherwise.
+        if health == Health::Destroyed && !self.host.is_a(id, "Player") {
+            self.blow_up(id);
+        }
         if let Some(call) = call {
             self.notify_data(id, call, &[old.name().into()]);
         }
@@ -410,6 +414,10 @@ const ENERGY: &[Row] = &[
     }),
 ];
 
+fn blow_up(vm: &mut Vm<Sim>, a: &[Rc<str>]) -> Value {
+    vm.blow_up(this(a));
+    ().into()
+}
 const STATE: &[Row] = &[
     ("ShapeBase", "hide", |vm, a| {
         vm.host.shape(this(a)).hidden = truth(&a[1]);
@@ -438,10 +446,10 @@ const STATE: &[Row] = &[
         let jammed = vm.host.targets.is_jammed(this(a));
         if jammed { "jammed" } else { "true" }.into()
     }),
+    ("ShapeBase", "blowup", blow_up),
+    ("Item", "blowup", blow_up),
+    ("StaticShape", "blowup", blow_up),
     // These only change how it looks, which is not drawn yet.
-    ("ShapeBase", "blowup", |_, _| ().into()),
-    ("Item", "blowup", |_, _| ().into()),
-    ("StaticShape", "blowup", |_, _| ().into()),
     ("ShapeBase", "setJammerFX", |_, _| ().into()),
     ("ShapeBase", "playShieldEffect", |_, _| ().into()),
     ("ShapeBase", "setVelocity", |vm, a| {
