@@ -14,7 +14,7 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 
 **Engine calls**
 
-- `installThreat`, `setPersistent`, `scopeWhenSensorVisible`, `setPath`, `setBeaconNames`, `stripMLControlChars`, `getFileModifyTime`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
+- `installThreat`, `setPersistent`, `setPowerAudioProfiles`, `scopeWhenSensorVisible`, `setPath`, `setBeaconNames`, `stripMLControlChars`, `getFileModifyTime`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
 - `setInvincibleMode` and `setMomentumVector` are accepted but have no effect.
 - What `setSeq` counts is unknown.
 

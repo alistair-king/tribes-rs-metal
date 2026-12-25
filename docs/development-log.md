@@ -3630,7 +3630,7 @@ Formatting, strict Clippy and all 641 tests passed, including those that need th
 
 ### Engine rework, phase 7, step 3: one engine
 
-The first engine is gone, about 65,000 lines with its tests, shaders and commands. `tribes` now opens the original menu. A new test clicks through it with the mouse: training screen, warrior setup, host, start. The match then runs.
+The first engine is gone with its tests, shaders and commands. This step takes away about 113,000 lines and adds 1,600. `tribes` now opens the original menu. A new test clicks through it with the mouse: training screen, warrior setup, host, start. The match then runs.
 
 What both engines shared was cut down to what is still used: `archive`, `audio`, `collision`, `interior`, `movement` (the solver, unchanged), `spawns`, `terrain` and the move format in `network`. The movement test used to run the first engine for comparison. Its result is now saved in `tests/traces/movement.txt`, written just before the removal.
 
