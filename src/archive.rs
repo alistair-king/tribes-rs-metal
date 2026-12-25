@@ -10,6 +10,7 @@ extern "C" {
         src: *const u8,
         len: u32,
         limit: u32,
+        cut: bool,
         output: *mut *mut u8,
         written: *mut u32,
         consumed: *mut u32,
@@ -25,6 +26,15 @@ pub fn checksum(bytes: &[u8]) -> u32 {
 
 /// Unpack one DEFLATE stream. The result includes how many bytes it took.
 pub fn inflate(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
+    let (bytes, used, _) = unpack(input, limit, false)?;
+    Ok((bytes, used))
+}
+/// The same for a stream that may have been cut off. Says if it was.
+pub fn inflate_cut(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, bool)> {
+    let (bytes, _, whole) = unpack(input, limit, true)?;
+    Ok((bytes, !whole))
+}
+fn unpack(input: &[u8], limit: usize, cut: bool) -> io::Result<(Vec<u8>, usize, bool)> {
     let mut output = std::ptr::null_mut();
     let (mut written, mut consumed) = (0, 0);
     let len = u32::try_from(input.len()).map_err(|_| invalid("input too large"))?;
@@ -35,10 +45,11 @@ pub fn inflate(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
     // inflate_one allocates and initializes exactly the reported output range
     // on completion. On failure output remains null.
     unsafe {
-        inflate_one(
+        let status = inflate_one(
             input.as_ptr(),
             len,
             cap,
+            cut,
             &mut output,
             &mut written,
             &mut consumed,
@@ -48,7 +59,7 @@ pub fn inflate(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
         }
         let bytes = std::slice::from_raw_parts(output, written as usize).to_vec();
         free(output.cast());
-        Ok((bytes, consumed as usize))
+        Ok((bytes, consumed as usize, status == 1))
     }
 }
 

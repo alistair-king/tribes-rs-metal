@@ -1,0 +1,559 @@
+# Bit layouts of the original program, protocol 51. See docs/network-evidence.md.
+#
+# name:TYPE        one value         name?:TYPE    a flag, then the value if it is set
+# name[N]:TYPE     N values          ?{ A | B }    a flag, then A if it is set, else B
+# *N{ A }          A, N times        n=1,2{ A }    A if the value n is 1 or 2
+# protocol=48{ A } A for that version only
+# @initial{ A }    A when an object is new, @update{ A } when it is not
+#
+# The place in the first three lists is the number of the class. They are in the
+# order of the bytes of their names. Those with 48: or 51: in front exist only in
+# that version.
+#
+# TYPE is  b flag   iN, sN integer and signed integer of N bits   y byte
+#          fN 0 to 1   gN -1 to 1   w 32 bits, float or integer   S string
+#          N number of a text that both sides know, 10 bits (16 in protocol 48)
+#          tag string or such a number   D datablock   G, H object (10, 11 bits)
+#          nN direction   P point, in 1/100   Q point, in 1/2   T place and turn
+#          O place, from which later P and Q count
+#          M move   c colour, 4 bytes   arg an argument of a command
+# ~{ A }           A as long as a flag before it is set
+# @name            read by code in wire.rs, since it depends on more than the bits
+# A type can end in *X or +X, which applies to the number.
+
+objects AIObjective AudioEmitter BeaconObject BombProjectile Camera Debris
+objects ELFProjectile EnergyProjectile FireballAtmosphere FlareProjectile
+objects FlyingVehicle ForceFieldBare GameBase GrenadeProjectile HoverVehicle
+objects InteriorInstance Item Lightning LinearFlareProjectile LinearProjectile Marker
+objects MissionArea MissionMarker ParticleEmissionDummy PhysicalZone Player
+objects Precipitation Projectile RepairProjectile ScopeAlwaysShape SeekerProjectile
+objects ShapeBase ShockLanceProjectile Shockwave SimpleNetObject Sky SniperProjectile
+objects SpawnSphere Splash StaticShape StationFXPersonal StationFXVehicle Sun
+objects TSStatic TargetProjectile TerrainBlock TracerProjectile Trigger Turret
+objects VehicleBlocker WaterBlock 48:Unknown WayPoint WheeledVehicle
+datablocks AudioDescription AudioEnvironment AudioProfile AudioSampleEnvironment
+datablocks BombProjectileData CameraData CannedChatItem CommanderIconData 48:Unknown
+datablocks DebrisData DecalData ELFProjectileData EffectProfile EnergyProjectileData
+datablocks ExplosionData FireballAtmosphereData FlareProjectileData FlyingVehicleData
+datablocks ForceFieldBareData GameBaseData GrenadeProjectileData HoverVehicleData
+datablocks ItemData JetEffectData LightningData LinearFlareProjectileData
+datablocks LinearProjectileData MissionMarkerData 48:Unknown 48:Unknown ParticleData
+datablocks ParticleEmissionDummyData ParticleEmitterData PlayerData PrecipitationData
+datablocks ProjectileData RepairProjectileData RunningLightData SeekerProjectileData
+datablocks SensorData ShapeBaseData ShapeBaseImageData ShockLanceProjectileData
+datablocks ShockwaveData SimDataBlock SniperProjectileData SplashData StaticShapeData
+datablocks StationFXPersonalData StationFXVehicleData TSShapeConstructor
+datablocks TargetProjectileData TracerProjectileData TriggerData TurretData
+datablocks TurretImageData 48:Unknown WheeledVehicleData
+events CRCChallengeEvent CRCChallengeResponseEvent FogChallengeEvent
+events GhostAlwaysObjectEvent GhostingMessageEvent 51:GravityEvent
+events LightningStrikeEvent NetStringEvent PathManagerEvent RemoteCommandEvent
+events RemoveClientTargetTypeEvent ResetClientTargetsEvent SensorGroupColorEvent
+events SetMissionCRCEvent SetObjectActiveImageEvent SetSensorGroupEvent
+events SetServerTargetEvent Sim2DAudioEvent Sim3DAudioEvent SimDataBlockEvent
+events SimTargetAudioEvent SimVoiceStreamEvent SimpleMessageEvent TargetFreeEvent
+events TargetInfoEvent TargetToEvent
+
+# ---- Datablocks ----
+
+SimDataBlock
+CannedChatItem
+SensorData
+GameBaseData
+AudioEnvironment
+  useRoom:b
+  useRoom=1{ room:i5 }
+  useRoom=0{ roomHF:i14+-10000 reflections:i15+-10000 reverb:i14+-10000
+    roomRolloffFactor:f8*9.9+0.1 decayTime:f8*19.9+0.1 decayHFRatio:f8*19.9+0.1
+    reflectionsDelay:f9*0.3 reverbDelay:f7*0.1 roomVolume:i14+-10000 damping:f9*2
+    environmentSize:f10*99+1 environmentDiffusion:f8 airAbsorption:f10*100+-100 flags:i6 }
+  effectVolume:f8
+AudioSampleEnvironment
+  direct:i14+-10000 directHF:i14+-10000 room:i14+-10000 roomHF:i14+-10000 obstruction:f9
+  obstructionLFRatio:f8 occlusion:f9 occlusionLFRatio:f8 occlusionRoomRatio:f9*10
+  roomRolloff:f9*10 airAbsorption:f9*10 outsideVolumeHF:i14+-10000 flags:i3
+AudioDescription
+  volume:f6 isLooping:b isLooping=1{ loopCount:w minLoopGap:w maxLoopGap:w } is3D:b
+  is3D=1{ referenceDistance:w maxDistance:w coneInsideAngle:i9 coneOutsideAngle:i9
+    coneOutsideVolume:f6 coneVector:n8 environmentLevel:w }
+  type:i3
+AudioProfile
+  environment?:D description?:D effect?:D filename:S
+EffectProfile
+  minDistance:w maxDistance:w audioScale:w directional:y effectname:S
+DecalData
+  sizeX:w sizeY:w textureName:S
+ParticleData
+  dragCoefficient:f10*5 windCoefficient?:w gravityCoefficient:g12*10 inheritedVelFactor:f9
+  constantAcceleration?:w lifetimeMS:i10*32 lifetimeVarianceMS:i10*32 spinSpeed?:w
+  ?{ spinRandomMin:i11+-1000 spinRandomMax:i11+-1000 }
+  useInvAlpha:b keys:i2+1
+  *keys{ colors.r:f7 colors.g:f7 colors.b:f7 colors.a:f7 sizes:f14*50 times:f8 }
+  frames:i6 *frames{ animTexName:S }
+CommanderIconData
+  images[5]:S
+TSShapeConstructor
+  baseShape:S count:i7 *count{ sequence:S }
+ShapeBaseData : GameBaseData
+  computeCRC:b computeCRC=1{ crc:w } shapeFile:S mass?:w drag?:w density?:w maxEnergy?:w
+  cameraMaxDist?:w cameraMinDist?:w cameraDefaultFov?:w cameraMinFov?:w cameraMaxFov?:w
+  debrisShapeName:S ?{ sensorRadius:i10 sensorColor:c } heatSignature?:w
+  cmdCategory:S cmdMiniIconName:S canControl:b canObserve:b observeThroughObject:b emap:b
+  isInvincible:b renderWhenDestroyed:b cmdIcon?:D debris?:D underwaterExplosion?:D explosion?:D
+  inheritEnergyFromMount:b firstPersonOnly:b useEyePoint:b shieldEffectLifetimeMS:w
+  ?{ shieldEffectScale[3]:w }
+  *8{ ?{ hudImageNameFriendly:S hudImageNameEnemy?:S hudRenderCenter:b hudRenderModulated:b
+    hudRenderAlways:b hudRenderDistance:b hudRenderName:b } }
+MissionMarkerData = ShapeBaseData
+CameraData = ShapeBaseData
+ShapeBaseImageData : GameBaseData
+  computeCRC:b computeCRC=1{ crc:w } shapeFile:S mountPoint:w ?{ | offset:T } firstPerson:b
+  mass:w usesEnergy:b minEnergy:w accuFire:b projectile?:D muzzleFlash?:D isSeeker:b
+  isSeeker=1{ seekRadius:w maxSeekAngle:w seekTime:w minSeekHeat:w useTargetAudio:b
+    minTargetingDistance:w }
+  cloakable:b lightType:i2 lightType=1,2,3{ lightRadius:w lightTime:w lightColor[4]:f7 }
+  shellExitDir[3]:w shellExitVariance:w shellVelocity:w casing?:D emap:b
+  *31{ ?{ stateName:S
+    stateTransitionOnNotLoaded:i5+-1 stateTransitionOnLoaded:i5+-1 stateTransitionOnNoAmmo:i5+-1
+    stateTransitionOnAmmo:i5+-1 stateTransitionOnNoTarget:i5+-1 stateTransitionOnTarget:i5+-1
+    stateTransitionOnNotWet:i5+-1 stateTransitionOnWet:i5+-1
+    stateTransitionOnTriggerUp:i5+-1 stateTransitionOnTriggerDown:i5+-1
+    stateTransitionOnTimeout:i5+-1 stateTimeoutValue?:w stateWaitForTimeout:b stateFire:b
+    stateEjectShell:b stateAllowImageChange:b stateScaleAnimation:b stateDirection:b
+    stateEnergyDrain?:w stateLoadedFlag:i3 stateSpinThread:i3 stateRecoil:i3
+    sequence?:s16 sequenceVis?:s16 stateFlashSequence:b stateIgnoreLoadedForReady:b
+    ?{ stateEmitter:D stateEmitterTime:w emitterNode:w } stateSound?:D } }
+TriggerData : GameBaseData
+  tickPeriodMS:w
+ExplosionData : GameBaseData
+  explosionShape:S soundProfile?:D particleEmitter?:D particleDensity:i14 particleRadius:w
+  faceViewer:b ?{ explosionScale[3]:i16*0.01 } playSpeed:i14*0.05 debrisThetaMin:i8
+  debrisThetaMax:i8 debrisPhiMin:i9 debrisPhiMax:i9 debrisNum:i10 debrisNumVariance:i10
+  debrisVelocity:i14*0.1 debrisVelocityVariance:i14*0.1 delayMS:i16*32 delayVariance:i16*32
+  lifetimeMS:i16*32 lifetimeVariance:i16*32 offset:w shockwaveOnTerrain:b shakeCamera:b
+  camShakeFreq[3]:w camShakeAmp[3]:w camShakeDuration:w camShakeRadius:w camShakeFalloff:w
+  shockwave?:D *1{ debris?:D } *4{ emitter?:D } *5{ subExplosion?:D } keys:i3
+  *keys{ times:f8 }
+  *keys{ sizes.x:i14*0.01 sizes.y:i14*0.01 sizes.z:i14*0.01 }
+ParticleEmitterData : GameBaseData
+  ejectionPeriodMS:i10 periodVarianceMS:i10 ejectionVelocity:i16*0.01 velocityVariance:i14*0.01
+  ejectionOffset?:i16*0.01 thetaMin:i8 thetaMax:i8 phiReferenceVel?:i9 phiVariance?:i9
+  overrideAdvance:b orientParticles:b orientOnVelocity:b lifetimeMS:i10*32
+  lifetimeVarianceMS:i10*32 useEmitterSizes:b useEmitterColors:b count:w
+  *count{ particle?:D }
+ParticleEmissionDummyData : GameBaseData
+  timeMultiple:w
+LightningData : GameBaseData
+  *8{ thunderSounds?:D } strikeTextures[8]:S strikeSound?:D
+ProjectileData : GameBaseData
+  projectileShapeName:S emitterDelay:w bubbleEmitTime:w faceViewer:b ?{ scale[3]:w }
+  baseEmitter?:D delayEmitter?:D bubbleEmitter?:D explosion?:D underwaterExplosion?:D splash?:D
+  sound?:D wetFireSound?:D fireSound?:D *6{ decalData?:D } hasLight:b
+  hasLight=1{ lightRadius:f8*20 lightColor[3]:f7 } hasLightUnderwaterColor:b
+  hasLightUnderwaterColor=1{ underWaterLightColor[3]:f7 } explodeOnWaterImpact:y
+  depthTolerance:w
+ForceFieldBareData : GameBaseData
+  fadeMS:w baseTranslucency:w powerOffTranslucency:w teamPermiable:b otherPermiable:b color:c
+  powerOffColor:c framesPerSec:w numFrames:w scrollSpeed:w umapping:w vmapping:w texture[5]:S
+PrecipitationData : GameBaseData
+  soundProfile?:D type:w maxSize:w materialList:S sizeX:w sizeY:w movingBoxPer:w divHeightVal:w
+  sizeBigBox:w topBoxSpeed:w frontBoxSpeed:w topBoxDrawPer:w bottomDrawHeight:w skipIfPer:w
+  bottomSpeedPer:w FrontSpeedPer:w FrontRadiusPer:w
+DebrisData : GameBaseData
+  elasticity:w friction:w numBounces:w bounceVariance:w minSpinSpeed:w maxSpinSpeed:w render2D:y
+  explodeOnMaxBounce:y staticOnMaxBounce:y snapOnMaxBounce:y lifetime:w lifetimeVariance:w
+  minSpin:w maxSpin:w velocity:w velocityVariance:w fade:y useRadiusMass:y baseRadius:w
+  gravModifier:w terminalVelocity:w ignoreWater:y texture:S shapeName:S *2{ emitters?:D }
+  explosion?:D
+ShockwaveData : GameBaseData
+  scale[3]:w delayMS:w delayVariance:w lifetimeMS:w lifetimeVariance:w width:w numSegments:w
+  numVertSegments:w velocity:w height:w verticalCurve:w acceleration:w texWrap:w is2D:y
+  orientToNormal:y mapToTerrain:y renderBottom:y renderSquare:y *3{ emitter?:D } colors[4]:c
+  times[4]:w texture[2]:S
+SplashData : GameBaseData
+  scale[3]:w delayMS:w delayVariance:w lifetimeMS:w lifetimeVariance:w width:w numSegments:w
+  velocity:w height:w acceleration:w texWrap:w texFactor:w ejectionFreq:w ejectionAngle:w
+  ringLifetime:w startRadius:w explosion?:D *3{ emitter?:D } colors[4]:c times[4]:w
+  texture[2]:S
+FireballAtmosphereData : GameBaseData
+  fireball?:D
+StationFXPersonalData : GameBaseData
+  delay:w fadeDelay:w lifetime:w height:w numArcSegments:w numDegrees:w trailFadeTime:w
+  leftRadius:w rightRadius:w segments:w leftNodeName:S rightNodeName:S texture[2]:S
+StationFXVehicleData : GameBaseData
+  glowTopHeight:w glowBottomHeight:w glowTopRadius:w glowBottomRadius:w numGlowSegments:w
+  glowFadeTime:w armLightDelay:w armLightLifetime:w armLightFadeTime:w lifetime:w
+  numArcSegments:w sphereColor:c spherePhiSegments:w sphereThetaSegments:w sphereRadius:w
+  sphereScale[3]:w glowNodeName:S *4{ leftNodeName:S rightNodeName:S } texture[2]:S
+JetEffectData : GameBaseData
+  coolColor:c hotColor:c activateTime:w deactivateTime:w length:w width:w speed:w stretch:w
+  yOffset:w *1{ texture?:S }
+RunningLightData : GameBaseData
+  radius:w color:c type:w length:w nodeName:S direction[3]:w offset[3]:w *1{ texture?:S }
+PlayerData : ShapeBaseData
+  protocol=51{ noFrictionOnSki:b } minLookAngle:w maxLookAngle:w maxFreelookAngle:w maxTimeScale:w
+  maxStepHeight:w jetForce:w underwaterJetForce:w underwaterVertJetFactor:w jetEnergyDrain:w
+  underwaterJetEnergyDrain:w minJetEnergy:w maxJetForwardSpeed:w maxJetHorizontalPercentage:w
+  jetEmitter?:D jetEffect?:D runForce:w runEnergyDrain:w minRunEnergy:w maxForwardSpeed:w
+  maxBackwardSpeed:w maxSideSpeed:w maxUnderwaterForwardSpeed:w maxUnderwaterBackwardSpeed:w
+  maxUnderwaterSideSpeed:w runSurfaceAngle:w recoverDelay:w recoverRunForceScale:w jumpForce:w
+  jumpEnergyDrain:w minJumpEnergy:w minJumpSpeed:w maxJumpSpeed:w jumpSurfaceAngle:w
+  jumpDelay:i7 horizMaxSpeed:w horizResistSpeed:w horizResistFactor:w upMaxSpeed:w
+  upResistSpeed:w upResistFactor:w splashVelocity:w splashAngle:w splashFreqMod:w
+  splashVelEpsilon:w bubbleEmitTime:w mediumSplashSoundVelocity:w hardSplashSoundVelocity:w
+  exitSplashSoundVelocity:w footstepSplashHeight:w minImpactSpeed:w *32{ sound?:D }
+  boundingBox[3]:w footPuffEmitter?:D footPuffNumParts:w footPuffRadius:w decalData?:D
+  decalOffset:w dustEmitter?:D splash?:D *3{ splashEmitter?:D } heatDecayPerSec:w
+  heatIncreasePerSec:w groundImpactMinSpeed:w groundImpactShakeFreq[3]:w
+  groundImpactShakeAmp[3]:w groundImpactShakeDuration:w groundImpactShakeFalloff:w
+StaticShapeData : ShapeBaseData
+  noIndividualDamage:b dynamicType:w
+ItemData : ShapeBaseData
+  friction:f10 elasticity:f10 sticky:b gravityMod?:f10 maxVelocity?:w
+  ?{ lightType:i2 lightColor[4]:f7 lightTime:w lightRadius:w lightOnlyStatic:b }
+VehicleData : ShapeBaseData
+  bodyRestitution:w bodyFriction:w softImpactSound?:D hardImpactSound?:D minImpactSpeed:w
+  softImpactSpeed:w hardImpactSpeed:w minRollSpeed:w maxSteeringAngle:w maxDrag:w minDrag:w
+  jetForce:w jetEnergyDrain:w minJetEnergy:w cameraOffset:w cameraLag:w triggerDustHeight:w
+  dustHeight:w numDmgEmitterAreas:w exitSplashSoundVelocity:w softSplashSoundVelocity:w
+  mediumSplashSoundVelocity:w hardSplashSoundVelocity:w exitingWater?:D impactWaterEasy?:D
+  impactWaterMedium?:D impactWaterHard?:D waterWakeSound?:D dustEmitter?:D
+  *3{ damageEmitter?:D } *2{ splashEmitter?:D }
+  *2{ damageEmitterOffset.x:w damageEmitterOffset.y:w damageEmitterOffset.z:w }
+  damageLevelTolerance[2]:w splashFreqMod:w splashVelEpsilon:w collDamageThresholdVel:w
+  collDamageMultiplier:w
+LinearProjectileData : ProjectileData
+  dryVelocity:w wetVelocity:w fizzleTimeMS:w lifetimeMS:w explodeOnDeath:b
+  reflectOnWaterImpactAngle:i7 deflectionOnWaterImpact:i7 fizzleUnderwaterMS:w activateDelayMS:w
+  doDynamicClientHits:b
+GrenadeProjectileData : ProjectileData
+  armingDelayMS:w muzzleVelocity:w grenadeElasticity:w grenadeFriction:w drag:w density:w
+  gravityMod:w lifetimeMS:w
+SeekerProjectileData : ProjectileData
+  lifetimeMS:w muzzleVelocity:w turningSpeed:w proximityRadius:w terrainAvoidanceSpeed:w
+  terrainScanAhead:w terrainHeightFail:w terrainAvoidanceRadius:w flareDistance:w flareAngle:w
+  useFlechette:y maxVelocity:w acceleration:w flechetteDelayMs:w exhaustTimeMs:w
+  exhaustNodeName:S casingShapeName:S casingDeb?:D puffEmitter?:D exhaustEmitter?:D
+SniperProjectileData : ProjectileData
+  maxRifleRange:w rifleHeadMultiplier:w beamColor:c fadeTime:w startBeamWidth:w endBeamWidth:w
+  pulseBeamWidth:w beamFlareAngle:w minFlareSize:w maxFlareSize:w pulseSpeed:w pulseLength:w
+  lightColor:c lightRadius:w textureName[12]:S
+RepairProjectileData : ProjectileData
+  beamRange:w beamWidth:w numSegments:w beamSpeed:w texRepeat:w blurFreq:w blurLifetime:w
+  cutoffAngle:w textures[2]:S
+TargetProjectileData : ProjectileData
+  maxRifleRange:w beamColor:c startBeamWidth:w pulseBeamWidth:w beamFlareAngle:w minFlareSize:w
+  maxFlareSize:w pulseSpeed:w pulseLength:w textureName[4]:S
+ELFProjectileData : ProjectileData
+  beamRange:w mainBeamWidth:w mainBeamSpeed:w mainBeamRepeat:w lightningWidth:w lightningDist:w
+  textures[3]:S *1{ emitter?:D }
+ShockLanceProjectileData : ProjectileData
+  zapDuration:w boltLength:w numParts:w lightningFreq:w lightningDensity:w lightningAmp:w
+  lightningWidth:w shockwave?:D *2{ startWidth:w endWidth:w boltSpeed:w texWrap:w }
+  texture[4]:S *1{ emitter?:D }
+TurretImageData : ShapeBaseImageData
+  activationMS:i8*32 deactivateDelayMS:i8*32 degPerSecTheta:i11 degPerSecPhi:i11
+  dontFireInsideDamageRadius:b damageRadius:w useCapacitor:b
+FlyingVehicleData : VehicleData
+  jetSound?:D engineSound?:D *4{ jetEmitters?:D } maneuveringForce:w horizontalSurfaceForce:w
+  verticalSurfaceForce:w autoInputDamping:w steeringForce:w steeringRollForce:w rollForce:w
+  autoAngularForce:w rotationalDrag:w autoLinearForce:w maxAutoSpeed:w hoverHeight:w
+  createHoverHeight:w minTrailSpeed:w vertThrustMultiple:w maxForwardSpeed:w
+WheeledVehicleData : VehicleData
+  tireFriction:w tireRestitution:w tireRadius:w tireLateralForce:w tireLateralDamping:w
+  tireLateralRelaxation:w tireLongitudinalForce:w tireLongitudinalDamping:w
+  tireLogitudinalRelaxation:w tireEmitter?:D jetSound?:D engineSound?:D squeelSound?:D
+  WheelImpactSound?:D springForce:w springDamping:w antiSwayForce:w antiRockForce:w
+  maxWheelSpeed:w engineTorque:w breakTorque:w staticLoadScale:w stabilizerForce:w gyroForce:w
+  gyroDamping:w
+HoverVehicleData : VehicleData
+  dragForce:w vertFactor:w floatingThrustFactor:w mainThrustForce:w reverseThrustForce:w
+  strafeThrustForce:w turboFactor:w stabLenMin:w stabLenMax:w stabSpringConstant:w
+  stabDampingConstant:w gyroDrag:w normalForce:w restorativeForce:w steeringForce:w rollForce:w
+  pitchForce:w dustTrailOffset[3]:w triggerTrailHeight:w dustTrailFreqMod:w jetSound?:D
+  engineSound?:D floatSound?:D *3{ forwardJetEmitter?:D } dustTrailEmitter?:D
+  floatingGravMag:w brakingForce:w brakingActivationSpeed:w
+LinearFlareProjectileData : LinearProjectileData
+  numFlares:w flareColor:c flareModTexture:S flareBaseTexture:S size[3]:w
+TracerProjectileData : LinearProjectileData
+  tracerLength:w tracerWidth:w tracerMinPixels:w tracerAlpha:y tracerColor:c crossViewAng:w
+  crossSize:w renderCross:y tracerTex[2]:S
+TurretData : StaticShapeData
+  thetaMin:w thetaMax:w thetaNull:w neverUpdateControl:b primaryAxis:i2 maxCapacitorEnergy:w
+  capacitorRechargeRate:w
+FlareProjectileData : GrenadeProjectileData
+  size:w useLensFlare:y texture[2]:S
+EnergyProjectileData : GrenadeProjectileData
+  crossViewAng:w crossSize:w blurLifetime:w blurWidth:w blurColor[3]:w texture[2]:S
+BombProjectileData : GrenadeProjectileData
+  minRotSpeed[3]:w maxRotSpeed[3]:w texture[2]:S
+
+# ---- Objects ----
+
+SimpleNetObject
+Marker
+  position[3]:w
+MissionArea
+  ?{ area[4]:w flightCeiling:w flightCeilingRange:w }
+InteriorInstance
+  ?{ crc:w interiorFile:S showTerrainInside:b matrix[16]:w scale[3]:w alarm:b skinBase:S
+     audioProfile?:D audioEnvironment?:D
+   | ?{ matrix[16]:w scale[3]:w } alarm:b @lights skinBase?:S
+     ?{ audioProfile?:D audioEnvironment?:D } }
+TerrainBlock
+  ?{ crc:w terrainFile:S detailTexture:S squareSize:w runs:w *runs{ emptySquares:w }
+   | ?{ runs:w *runs{ emptySquares:w } } }
+Sky
+  ?{ materialList:S fogColor[3]:w fogVolumeCount:w useSkyTextures:y renderBottomTexture:y
+     SkySolidColor[3]:w windEffectPrecipitation:y
+     *fogVolumeCount{ fogVolume.distance:w fogVolume.bottom:w fogVolume.top:w
+       fogVolumeColor.r:w fogVolumeColor.g:w fogVolumeColor.b:w }
+     *3{ cloudText:S cloudHeightPer:w cloudSpeed:w } windVelocity[3]:w fogPercentage:w
+     ?{ storm[5]:w } }
+  stormCloudsOn?:y stormFogOn?:y ?{ visibleDistance:w fogDistance:w } ?{ stormClouds[2]:w }
+  ?{ stormFog[3]:w } ?{ fade[4]:w } ?{ wind[3]:w }
+Sun
+  ?{ *5{ texture:S } }
+  ?{ direction[3]:w color[4]:w ambient[4]:w lensFlareScale:w lensFlareIntensity:w
+     frontFlareSize:w backFlareSize:w flareColor[4]:w }
+WaterBlock
+  position:T scale[3]:w surfaceTexture:S envMapTexture:S submergeTexture[2]:S liquidType:w
+  density:w viscosity:w waveMagnitude:w surfaceOpacity:w envMapIntensity:w removeWetEdges:y
+  audioEnvironment?:D
+VehicleBlocker
+  matrix[16]:w scale[3]:w dimensions[3]:w
+AudioEmitter
+  initial:b place?:T ?{ profile?:D } ?{ description?:D } fileName?:S useProfileDescription?:b
+  volume?:w isLooping?:b is3D?:b minDistance?:w maxDistance?:w coneInsideAngle?:w
+  coneOutsideAngle?:w coneOutsideVolume?:w ?{ coneVector[3]:w } loopCount?:w minLoopGap?:w
+  maxLoopGap?:w type?:w outsideAmbient?:b
+PhysicalZone
+  ?{ matrix[16]:w scale[3]:w points:w *points{ point.x:w point.y:w point.z:w } planes:w
+     *planes{ plane.x:w plane.y:w plane.z:w plane.w:w } edges:w *edges{ edge[4]:w } velocityMod:w gravityMod:w appliedForce[3]:w active:b
+   | active:b }
+TSStatic
+  matrix[16]:w scale[3]:w shapeName:S
+GameBase
+  datablock?:D ?{ target?:i9 }
+ShapeBase : GameBase
+  ?{ ?{ damage:f6 damageState:i2 blowApart:b damageDir:n8 }
+     ?{ *4{ ?{ sound.playing:b sound.playing=1{ sound:D } } } }
+     ?{ *4{ ?{ thread.sequence:i5 thread.state:i2 thread.forward:b thread.atEnd:b } } }
+     ?{ *8{ ?{ image?:D image.skin:tag image.triggerDown:b image.loaded:b image.ammo:b
+         image.target:b image.wet:b image.fireCount:i3 @initial{ image.firing:b } } } }
+     ?{ ?{ cloaked:b hidden:b fading:b fading=1{ fadeOut:b fadeTime:w } fading=0{ faded:b } }
+        ?{ ?{ shieldUp:b | shield:n8 shieldPower:f5 } } ?{ skinShift[2]:w } }
+     ?{ ?{ mount:G mountNode:i5 } } }
+Trigger : GameBase
+  place:T scale[3]:w points:w *points{ point.x:w point.y:w point.z:w } planes:w
+     *planes{ plane.x:w plane.y:w plane.z:w plane.w:w } edges:w *edges{ edge[4]:w }
+ParticleEmissionDummy : GameBase
+  matrix[16]:w scale[3]:w emitter?:D
+Lightning : GameBase
+  ?{ position[3]:w scale[3]:w strikeWidth:w chanceToHitTarget:w strikeRadius:w boltStartRadius:w
+     color[3]:w fadeColor[3]:w useFog:y strikesPerMinute:w }
+ForceFieldBare : GameBase
+  ?{ place:T scale[3]:w | ?{ place:T scale[3]:w } }
+  ?{ state:i2 state=1,2{ stateTime:w } }
+Precipitation : GameBase
+  ?{ percentage:w colorCount:w *colorCount{ color:c } offsetSpeed:w minVelocity:w maxVelocity:w
+     maxNumDrops:w maxRadius:w ?{ storm[3]:w } }
+  stormOn?:y ?{ stormTime[2]:w } percentage?:w
+Shockwave : GameBase
+  ?{ pos[3]:w normal[3]:w }
+Splash : GameBase
+  ?{ pos[3]:w }
+FireballAtmosphere : GameBase
+  ?{ dropRadius:w dropsPerMinute:w maxDropAngle:w minDropAngle:w startVelocity:w dropHeight:w
+     dropDir[3]:w }
+StationFXPersonal : GameBase
+  ?{ stationObject?:H }
+StationFXVehicle : GameBase
+  ?{ stationObject?:H }
+Camera : ShapeBase
+  controlled:b controlled=0{ ?{ position[3]:w pitch:w yaw:w } }
+Player : ShapeBase
+  impact?:i3 ?{ action:i8 actionHold:b actionAtEnd:b actionFsp:b
+    actionAtEnd=0{ actionPosition?:g6 } }
+  armAction?:i8 controlled:b
+  controlled=0{ ?{ state:i3 recover?:i7 jetting:b falling:b position:P
+      ?{ speed:i13*0.03125 heading:n10 } headX:g6 headZ:g6 rotation:f7 move:M warp:b }
+    energy:f5 }
+StaticShape : ShapeBase
+  ?{ place:T scale[3]:w } powered:b
+Item : ShapeBase
+  ?{ rotate:b static:b collideable:b ?{ scale[3]:w } } thrower?:G ?{ upright:b turn:w }
+  ?{ position[3]:w atRest:b atRest=0{ velocity[3]:w } warp:b }
+Vehicle : ShapeBase
+  jetting:b controlled:b
+  controlled=0{ steeringYaw:f9*2+-1 steeringPitch:f9*2+-1 move:M frozen:b
+    ?{ position:P rotation[4]:w linearMomentum[3]:w angularMomentum[3]:w } energy?:f8 }
+LinearProjectile : GameBase
+  ?{ ?{ endPoint:P protocol=51{ endNormal:n14 } protocol=48{ endNormal:n10 } hit:b
+      | position:P protocol=51{ direction:n14 } protocol=48{ direction:n10 } ticks:i9
+        ?{ source:G sourceSlot:i3 ?{ excessVelocity:i8 excessDirection:n7 } } vehicle?:G }
+   | endPoint:P protocol=51{ endNormal:n14 } protocol=48{ endNormal:n10 } hit:b }
+GrenadeProjectile : GameBase
+  ?{ position[3]:w velocity[3]:w ticks:i12 armed:b ?{ endPoint[3]:w endNormal[3]:w }
+     ?{ source:H sourceSlot:i3 } vehicle?:H
+   | ?{ endPoint[3]:w endNormal[3]:w } ?{ position[3]:w velocity[3]:w } }
+SeekerProjectile : GameBase
+  ?{ position[3]:w velocity[3]:w direction[3]:w ?{ source:H sourceSlot:i3 }
+     ?{ ?{ target:H | targetPoint[3]:w } } exhausted:b
+   | exploded:b exploded=1{ endPoint[3]:w endNormal[3]:w }
+     exploded=0{ position[3]:w velocity[3]:w ?{ ?{ target:H | targetPoint[3]:w } } } }
+SniperProjectile : GameBase
+  ?{ energy:f7 position[3]:w endPoint[3]:w hit:b hitWater:b ?{ source:H sourceSlot:i3 fromEye:b }
+   | ?{ source:H sourceSlot:i3 fromEye:b | position[3]:w } endPoint[3]:w hit:b }
+RepairProjectile : GameBase
+  ?{ ?{ source:H sourceSlot:i3 target:H } }
+TargetProjectile : GameBase
+  ?{ position[3]:w endPoint[3]:w hit:b ?{ source:H sourceSlot:i3 fromEye:b }
+   | ?{ source:H sourceSlot:i3 fromEye:b | position[3]:w } endPoint[3]:w hit:b }
+ELFProjectile : GameBase
+  ?{ ?{ source:H sourceSlot:i3 target:H } }
+ShockLanceProjectile : GameBase
+  target?:H ?{ position[3]:w endPoint[3]:w hit:b ?{ source:H sourceSlot:i3 } }
+MissionMarker : ShapeBase
+  ?{ place:T scale[3]:w }
+FlyingVehicle : Vehicle
+  controlled:b controlled=0{ braking:b thrust:i3 }
+WheeledVehicle : Vehicle
+  controlled=0{ braking:b ?{ @wheels } }
+HoverVehicle : Vehicle
+  thrust:i3
+Turret : StaticShape
+  capacitor?:f8 controlled:b controlled=0{ ?{ aimZ:f10 aimX:f10 heat:f8 } }
+WayPoint : MissionMarker
+  name?:S team?:w hidden?:b
+SpawnSphere : MissionMarker
+  ?{ radius:w sphereWeight:w indoorWeight:w outdoorWeight:w }
+FlareProjectile = GrenadeProjectile
+BombProjectile = GrenadeProjectile
+EnergyProjectile : GameBase
+  ?{ position[3]:w velocity[3]:w ticks:i12 armed:b ?{ endPoint[3]:w endNormal[3]:w }
+     ?{ source:H sourceSlot:i3 } vehicle?:H
+   | ?{ endPoint[3]:w endNormal[3]:w } ?{ position[3]:w velocity[3]:w } }
+BeaconObject : StaticShape
+  beaconType?:i2
+AIObjective : MissionMarker
+  unused:b
+ScopeAlwaysShape = StaticShape
+LinearFlareProjectile = LinearProjectile
+TracerProjectile = LinearProjectile
+Projectile = GameBase
+Debris = GameBase
+
+# ---- What the player's own object needs to go on by itself ----
+
+control.GameBase
+control.ShapeBase
+  energy:w recharge:w
+control.Camera : control.ShapeBase
+  position:O pitch:w yaw:w mode:i3 mode=3,4{ orbit[3]:w }
+  mode=3{ orbitOwn:b orbitObject:G } mode=4{ orbitPoint:P }
+control.Player : control.ShapeBase
+  state:i3 recover?:i7 jumpDelay?:i7
+  ?{ position:O velocity[3]:w jumpSurfaceLastContact:i4 }
+  headX:w headZ:w rotation:w ?{ controlObject:G @control } disableMove:b pilot:b
+control.Vehicle : control.ShapeBase
+  steering[2]:w position:O rotation[4]:w linearMomentum[3]:w angularMomentum[3]:w
+  disableMove:b frozen:b
+control.FlyingVehicle = control.Vehicle
+control.HoverVehicle = control.Vehicle
+control.WheeledVehicle : control.Vehicle
+  braking:b @wheels
+control.Turret : control.ShapeBase
+  state:i3 rotation[3]:w
+control.StaticShape = control.ShapeBase
+control.Item = control.ShapeBase
+
+# ---- Events ----
+
+CRCChallengeEvent
+  crc[3]:w
+CRCChallengeResponseEvent
+  crc[3]:w
+FogChallengeEvent
+  key:i16
+GhostAlwaysObjectEvent
+  ghost:G ?{ @object }
+GhostingMessageEvent
+  sequence:w message:i3 count:i11
+GravityEvent
+  gravity:w
+LightningStrikeEvent
+  ?{ lightning:H x:f10 y:f10 target?:H }
+NetStringEvent
+  index:N protocol=51{ text?:S } protocol=48{ text:S }
+PathManagerEvent
+  clear:b
+  clear=1{ paths:w *paths{ time:w points:w *points{ point[3]:w wait:w } } }
+  clear=0{ path:w time:w points:w *points{ point[3]:w wait:w } }
+RemoteCommandEvent
+  count:i5 *count{ arg:arg }
+RemoveClientTargetTypeEvent
+  type:i2
+ResetClientTargetsEvent
+  all:b
+SensorGroupColorEvent
+  group:i5 mask:w @groupcolors
+SetMissionCRCEvent
+  crc:w
+SetObjectActiveImageEvent
+  object:G image:i4
+SetSensorGroupEvent
+  group:i5
+SetServerTargetEvent
+  target?:i9 position[3]:w
+Sim2DAudioEvent
+  profile:D
+Sim3DAudioEvent
+  profile:D ?{ rotation[3]:f8 negative:b } position:Q
+SimDataBlockEvent
+  ?{ object:D class:i7 index:i11 total:i12 @datablock }
+SimpleMessageEvent
+  text:S
+SimTargetAudioEvent
+  target:i9 file:N description?:D update:b update=1{ position:Q } anyway:b
+SimVoiceStreamEvent
+  stream:i7 codec:i2 part:i2 speaker:w last:b
+  codec=0{ frames:i5 *frames{ size:i4 *size{ sound:i4 } } }
+  codec=1{ last=1{ frames:i5 *frames{ sound[7]:y } } last=0{ sound[35]:y } }
+  codec=2{ last=1{ frames:i5 *frames{ sound[9]:y } } last=0{ sound[36]:y } }
+  codec=3{ last=1{ frames:i5 *frames{ sound[33]:y } } last=0{ sound[33]:y } }
+TargetFreeEvent
+  target:i9
+TargetInfoEvent
+  target:i9 ?{ name?:N } ?{ skin?:N } ?{ skinPref?:N } ?{ voice?:N } ?{ type?:N }
+  sensorGroup?:i5 ?{ datablock?:D } render?:i9 voicePitch?:f7*1.5+0.5
+TargetToEvent
+  target?:i9 ?{ position[3]:w } assigned:b
+
+# ---- Around them ----
+
+packet
+  acknowledged:w ?{ damageFlash?:f7 whiteOut?:f7*1.5 } ?{ lockWarning:b homeWarning:b }
+  ?{ tracking:b tracking=1{ trackPoint[3]:w } lock:i2 lock=1{ lockObject?:G }
+     lock=2{ lockPoint[3]:w } }
+  pinged:b jammed:b ?{ ?{ control:G @control | origin:O } }
+  ~{ visible:i4 changes:w } fov?:i8
+start
+  protocol=51{ *1024{ string?:S } } protocol=48{ ~{ index:N string:S } }
+  datablockCount:w ~{ @event }
+  firstPerson:y cameraPosition:w cameraFov:w acknowledged:w nextMove:w lastMove:w sensorGroup:w
+  visible[16]:w moves:w *moves{ move:M } ~{ value:S }
+  *32{ *32{ groupColor?:c } }
+  *32{ ?{ visibleTo?:w friendTo?:w protocol=51{ name?:S skin?:S skinPref?:S voice?:S type?:S }
+    protocol=48{ name?:N skin?:N skinPref?:N voice?:N type?:N }
+    sensorGroup:i5
+    render:i9 voicePitch:f7*1.5+0.5 } }
+  *480{ ?{ target.visibleTo?:w target.friendTo?:w protocol=51{ target.name?:S target.skin?:S target.skinPref?:S target.voice?:S target.type?:S }
+    protocol=48{ target.name?:N target.skin?:N target.skinPref?:N target.voice?:N target.type?:N }
+    target.sensorGroup:i5 target.render:i9
+    target.datablock?:D target.voicePitch:f7*1.5+0.5 } }
+  link[38]:w ready:y rate[2]:w
+  paths:w *paths{ time:w points:w *points{ point[3]:w wait:w } }
+  protocol=48{ @strings } notices:w
+  eventSequence:w ~{ @guaranteed } ghosting:w ~{ @ghost } control:w protocol=51{ @startcontrol }
+  mission:S time:w *2{ timer.on:y timer[4]:w }

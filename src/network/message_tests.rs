@@ -1,0 +1,296 @@
+//! Everything here is made up. Recordings hold real people's names and chat.
+use super::{
+    bits::Reader,
+    packet::{Change, Connection},
+    recording::{self, Block, Recording},
+    wire::{self, Known, Value},
+    Writer,
+};
+use crate::engine::{install, vfs::Vfs};
+use std::{collections::BTreeMap, path::Path};
+
+/// Bytes from groups of bits: a value and its width.
+fn pack(bits: &[(u32, usize)]) -> Vec<u8> {
+    let size: usize = bits.iter().map(|bits| bits.1).sum();
+    let mut bytes = vec![0; size.div_ceil(8)];
+    let mut out = Writer {
+        bytes: &mut bytes,
+        pos: 0,
+    };
+    for (value, width) in bits {
+        out.put(*value, *width);
+    }
+    bytes
+}
+fn number(find: fn(u32, u32) -> Result<&'static str, String>, class: &str) -> u32 {
+    let mut numbers = 0..128;
+    numbers.find(|n| find(51, *n) == Ok(class)).unwrap()
+}
+
+#[test]
+fn packed_text() {
+    // Packed by a separate program with the same table of letters.
+    for (bytes, text) in [
+        (&[17, 86, 198, 187, 111, 183, 15][..], "Tribes 2"),
+        (
+            &[25, 118, 217, 62, 178, 183, 9, 83, 139, 181, 110, 13],
+            "base/skins~\u{1}",
+        ),
+    ] {
+        assert_eq!(Reader::new(bytes).text().unwrap(), text);
+        assert!(Reader::new(&bytes[..4]).text().is_err());
+    }
+}
+#[test]
+fn text_that_starts_like_the_last_one() {
+    let plain = |text: &str| -> Vec<(u32, usize)> {
+        let letters = text.bytes().map(|b| (b.into(), 8));
+        [(0, 1), (text.len() as u32, 8)]
+            .into_iter()
+            .chain(letters)
+            .collect()
+    };
+    let mut bits = vec![(0, 1)];
+    bits.extend(plain("flag.dts"));
+    bits.extend([(1, 1), (5, 8)]);
+    bits.extend(plain("png"));
+    let bytes = pack(&bits);
+    let mut bits = Reader::new(&bytes);
+    bits.share_text();
+    assert_eq!(bits.text().unwrap(), "flag.dts");
+    assert_eq!(bits.text().unwrap(), "flag.png");
+}
+/// The original program ran on the same bits and stopped at the same place.
+#[test]
+fn readers_stop_where_the_original_stops() {
+    fn noise(mut state: u32) -> Vec<u8> {
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state >> 16) as u8
+        };
+        (0..2000).map(|_| next()).collect()
+    }
+    let lines = include_str!("../../tests/traces/readers.txt").lines();
+    for line in lines.filter(|line| !line.starts_with('#')) {
+        let words: Vec<_> = line.split(' ').collect();
+        let numbers: Vec<u32> = words[1..].iter().map(|n| n.parse().unwrap()).collect();
+        let [new, seed, end] = numbers[..] else {
+            panic!("{line}");
+        };
+        let bytes = noise(seed);
+        let mut bits = Reader::new(&bytes);
+        // The vehicle that the original read had a model without wheels.
+        let model = wire::Record {
+            class: "WheeledVehicleData",
+            fields: vec![("shapeFile", Value::Text("none.dts".into()))],
+        };
+        let mut known = Known {
+            protocol: 51,
+            datablock: Some(0),
+            datablocks: (0..2048).map(|id| (id, model.clone())).collect(),
+            wheels: Some(Box::new(|_| Some(0))),
+            ..Known::default()
+        };
+        wire::read(&mut bits, &mut known, words[0], new == 1)
+            .unwrap_or_else(|reason| panic!("{line}: {reason}"));
+        assert_eq!(bits.pos, end as usize, "{line}");
+    }
+}
+
+/// The start of a recording in which nothing has happened yet.
+fn start() -> Vec<u8> {
+    let mut bits = vec![(0, 1); 1024 + 32 + 1];
+    bits.extend([(0, 8); 1 + 4 * 6]);
+    bits.extend([(0, 32); 16 + 1]);
+    bits.extend([(0, 1); 1 + 32 * 32 + 32 + 480]);
+    bits.extend([(0, 32); 38]);
+    bits.extend([(1, 8), (0, 32), (0, 32)]);
+    bits.extend([(0, 32), (0, 32)]);
+    bits.extend([(0, 32), (0, 1), (0, 32), (0, 1), (u32::MAX, 32)]);
+    bits.extend(
+        [(0, 9), (0, 32), (0, 8 + 128), (0, 8 + 128)]
+            .iter()
+            .flat_map(|(value, width)| {
+                let whole = std::iter::repeat_n((*value, 32), width / 32);
+                whole.chain([(*value, width % 32)])
+            }),
+    );
+    pack(&bits)
+}
+fn packet(number: u32, events: &[(u32, usize)], objects: &[(u32, usize)]) -> Vec<u8> {
+    let mut bits = vec![(1, 2), (number, 9), (0, 9), (0, 2), (0, 3), (0, 2)];
+    // The last move, no flash, warning or lock, not seen by sensors.
+    bits.extend([(7, 32), (0, 8)]);
+    bits.extend([(0, 1)]);
+    bits.extend(events);
+    bits.extend([(0, 1)]);
+    bits.extend(objects);
+    pack(&bits)
+}
+#[test]
+fn events_wait_for_earlier_ones() {
+    let (mut connection, _) = Connection::resume(51, &start(), Box::new(|_| None)).unwrap();
+    let class = number(wire::event_class, "SetSensorGroupEvent");
+    let event = |place, group| [(1, 1), (0, 1), (place, 7), (class, 6), (group, 5)];
+    let mut groups = |bytes: &[u8]| {
+        let packet = connection.receive(bytes).unwrap()?;
+        let groups = packet
+            .events
+            .iter()
+            .map(|event| event.int("group").unwrap());
+        Some(groups.collect::<Vec<_>>())
+    };
+    let late = packet(1, &event(1, 11), &[(0, 1)]);
+    assert_eq!(groups(&late), Some(vec![]));
+    assert_eq!(groups(&late), None, "it came twice");
+    let first = packet(3, &event(0, 10), &[(0, 1)]);
+    assert_eq!(groups(&first), Some(vec![10, 11]));
+    let old = packet(2, &event(2, 12), &[(0, 1)]);
+    assert_eq!(groups(&old), None, "a newer one was there before");
+}
+#[test]
+fn objects_come_change_and_go() {
+    let (mut connection, _) = Connection::resume(51, &start(), Box::new(|_| None)).unwrap();
+    let class = number(wire::object_class, "MissionArea");
+    let area = [(1, 1), (5, 32), (6, 32), (7, 32), (8, 32), (0, 32), (0, 32)];
+    let head = [(1, 1), (0, 3), (1, 1), (4, 3)];
+    let new = [&head[..], &[(0, 1), (class, 7)], &area, &[(0, 1)]].concat();
+    let change = [&head[..], &[(0, 1), (0, 1)], &[(0, 1)]].concat();
+    let gone = [&head[..], &[(1, 1)], &[(0, 1)]].concat();
+    let mut receive = |number, objects: &[_]| {
+        let packet = connection.receive(&packet(number, &[], objects));
+        let mut objects = packet.unwrap().unwrap().objects;
+        assert_eq!(objects.len(), 1);
+        objects.remove(0)
+    };
+    let (4, Change::New(object)) = receive(1, &new) else {
+        panic!("not new");
+    };
+    let sides: Vec<_> = object.all("area").cloned().collect();
+    assert_eq!(object.class, "MissionArea");
+    assert_eq!(sides, [5, 6, 7, 8].map(Value::Word));
+    assert!(matches!(receive(2, &change), (4, Change::Update(_))));
+    assert!(matches!(receive(3, &gone), (4, Change::Delete)));
+    // It is gone, so its number needs a class again.
+    assert!(matches!(receive(4, &new), (4, Change::New(_))));
+}
+#[test]
+fn nonsense_is_refused() {
+    let (mut connection, _) = Connection::resume(51, &start(), Box::new(|_| None)).unwrap();
+    assert!(connection.receive(&[]).is_err());
+    let extra = [packet(1, &[], &[(0, 1)]), vec![0; 2]].concat();
+    assert!(connection.receive(&extra).is_err());
+    let unknown = [(1, 1), (0, 3), (1, 1), (4, 3), (0, 1), (127, 7), (0, 1)];
+    assert!(connection.receive(&packet(2, &[], &unknown)).is_err());
+}
+
+/// A file with these blocks. They are stored without compression.
+fn file(protocol: u32, blocks: &[u8]) -> Vec<u8> {
+    let mut file = b"\x11Tribes2 Recording".to_vec();
+    for word in [protocol << 16 | 4, 96, 3] {
+        file.extend(word.to_le_bytes());
+    }
+    file.extend([0; 3]);
+    let size = blocks.len() as u16;
+    file.push(1);
+    file.extend(size.to_le_bytes());
+    file.extend((!size).to_le_bytes());
+    file.extend(blocks);
+    file
+}
+fn blocks(times: Option<[u32; 4]>) -> Vec<u8> {
+    let mut step = [0; 64];
+    for axis in 0..3 {
+        step[axis * 4] = 16;
+    }
+    let view = [&[1, 0, 0, 0][..], &90f32.to_le_bytes()].concat();
+    let blocks: [(u16, &[u8]); 4] = [(2, &step), (0, &[1, 2, 3]), (2, &step), (3, &view)];
+    let mut out = Vec::new();
+    for (i, (kind, body)) in blocks.iter().enumerate() {
+        out.extend(times.map_or(vec![], |times| times[i].to_le_bytes().to_vec()));
+        out.extend((kind << 12 | body.len() as u16).to_le_bytes());
+        out.extend(*body);
+    }
+    out
+}
+fn times(recording: &Recording) -> Vec<u32> {
+    recording.blocks().map(|block| block.unwrap().0).collect()
+}
+#[test]
+fn blocks_of_a_recording() {
+    let recording = Recording::parse(&file(51, &blocks(None))).unwrap();
+    assert_eq!((recording.protocol, recording.length_ms), (51, 96));
+    assert!(!recording.cut);
+    // Only moves tell the time.
+    assert_eq!(times(&recording), [0, 32, 32, 64]);
+    let all: Vec<_> = recording.blocks().map(|block| block.unwrap().1).collect();
+    assert!(matches!(&all[0], Block::Move(step) if step.axes == [16; 3]));
+    assert_eq!(all[1], Block::Packet(&[1, 2, 3]));
+    assert_eq!(all[3], Block::View(true, 90.));
+
+    // The connection stalled between the second and the third.
+    let stalled = [10, 40, 5000, 5000];
+    let recording = Recording::parse(&file(48, &blocks(Some(stalled)))).unwrap();
+    assert_eq!(times(&recording), stalled);
+}
+#[test]
+fn broken_recordings() {
+    let whole = file(51, &blocks(None));
+    let cut = Recording::parse(&whole[..whole.len() - 3]).unwrap();
+    assert!(cut.cut);
+    assert_eq!(times(&cut), [0, 32, 32]);
+    for end in [0, 10, 20, 29, 31] {
+        assert!(Recording::parse(&whole[..end]).is_err(), "{end}");
+    }
+    assert!(Recording::parse(&file(50, &blocks(None))).is_err());
+    let recording = Recording::parse(&file(51, &[0, 0x70])).unwrap();
+    assert!(recording.blocks().next().unwrap().is_err());
+}
+
+fn stock_wheels() -> wire::Wheels {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let installer = root.join(crate::INSTALLER);
+    let game = install::game_data(&installer, &root.join("cache")).unwrap();
+    recording::wheels(Vfs::open(&game, Path::new("none")).unwrap())
+}
+/// Set `TRIBES_RECORDINGS` to a folder with `.rec` files.
+#[test]
+#[ignore = "requires recordings and the local installer"]
+fn real_recordings_are_read_to_the_last_bit() {
+    let Some(folder) = std::env::var_os("TRIBES_RECORDINGS") else {
+        println!("skipped: TRIBES_RECORDINGS isn't set");
+        return;
+    };
+    let files = std::fs::read_dir(folder).unwrap();
+    let files = files.map(|file| file.unwrap().path());
+    let files: Vec<_> = files
+        .filter(|file| file.extension().is_some_and(|end| end == "rec"))
+        .collect();
+    assert!(!files.is_empty());
+    std::thread::scope(|scope| {
+        for (i, file) in files.iter().enumerate() {
+            scope.spawn(move || {
+                let recording = Recording::open(file).unwrap();
+                let wheels = stock_wheels();
+                let (mut connection, _) = recording.start(wheels).unwrap();
+                let mut faults = BTreeMap::<String, u32>::new();
+                let mut end = 0;
+                for block in recording.blocks() {
+                    let (now, block) = block.unwrap();
+                    end = now;
+                    if let Block::Packet(bytes) = block {
+                        if let Err(reason) = connection.receive(bytes) {
+                            *faults.entry(reason).or_default() += 1;
+                        }
+                    }
+                }
+                // No names of files here, since they can hold names of people.
+                assert!(faults.is_empty(), "recording {i}: {faults:?}");
+                let gap = recording.length_ms.abs_diff(end);
+                assert!(recording.cut || gap < 3000, "recording {i}: {gap} ms");
+            });
+        }
+    });
+}

@@ -1,0 +1,59 @@
+# Network messages of the original
+
+How we know the layouts in [`src/network/wire.txt`](../src/network/wire.txt), how well they are checked, and what is still a guess. The format of moves and corrections has [its own page](move-evidence.md).
+
+## Sources
+
+- **The program.** We read the disassembly of the reader of every datablock and object class. It is the program from the base installer, SHA-256 `7ad1d40a…e7f8f9`. It speaks protocol 51.
+- **19 recordings** (`.rec`) of real matches, 12 in protocol 51 and 7 in 48. They hold what one player's game received. They contain names and chat of real people, so they are not in this repository.
+- **Torque3D** for the table of letter counts behind compressed text. The table in the program is the same.
+
+We have no program that speaks protocol 48. Its differences were found by comparing recordings only.
+
+## Checks
+
+**Every packet ends where it should.** A packet has at most 7 spare bits at its end. If one field is a bit too long or short, the rest of the packet is nonsense. A mistake also spoils later packets, because they depend on what earlier ones created.
+
+| Protocol | Recordings | Packets | Not read to the end |
+|---|---|---|---|
+| 51 | 12 | 228,453 | 0 |
+| 48 | 7 | 157,751 | 0 |
+
+33 of the packets were empty or repeated and are counted as read, though we skip them as the original does.
+
+**The original stops at the same bit.** We ran the program's own readers in a CPU emulator (Unicorn 2.1.4) on the same bits as ours. Calls that don't receive the bit stream were replaced by stand-ins.
+
+| Input | Classes | Messages | Same end |
+|---|---|---|---|
+| Messages from the protocol 51 recordings, up to 1,200 of each class | 86 | 26,201 | 26,200 |
+| Random bits | 91 | 6,731 | 6,681 |
+
+The one real message without a result, a `Player`, made a stand-in fail. In the random runs, 21 failed the same way. The other 29 are `WheeledVehicle`: the original skips a vehicle's fields if the connection controls it, and we skip them if the flag in the message says so. A server sends these two in agreement, random bits don't.
+
+`tests/traces/readers.txt` keeps some of the random runs as a test. The tools for the emulator were one-off and are not in the repository.
+
+**What these checks can't show.** They prove how many bits each field has. They don't prove its meaning or scale. Names come from the fields that scripts can see, or from what the program does with the value.
+
+## The file
+
+| Part | Content |
+|---|---|
+| Header | `\x11Tribes2 Recording`, then three 32-bit numbers: protocol and version 4, length in ms, size of the first picture |
+| First picture | Shared texts, datablocks, the 512 targets, waiting events, all objects and the values scripts keep for the HUD |
+| Blocks, one DEFLATE stream | 16 bits for kind and size, then the content. Kind 0 is a packet from the server, 1 says that the game sent one, 2 is a move, 3 the view |
+
+Protocol 48 puts the time in front of each block. **Its moves can't serve as a clock.** While the connection stalls, the game makes none. In one recording that adds up to 111 seconds. The times end within 15 ms of the length in the header. Protocol 51 has no times, so we count moves. They end up to 2.5 s before the header's length, and we can't tell where the missing time was.
+
+## Differences of protocol 48
+
+- Four more datablock classes, at 8, 28, 29 and 56, and one more object class, at 51. None occurs in the recordings, so their names are unknown. `GravityEvent` doesn't exist.
+- Numbers of shared texts have 16 bits instead of 10. Skins are always such a number.
+- `LinearProjectile` sends directions with 10 and 11 bits instead of 14 and 15.
+- `NetStringEvent` has no flag before its text, and `PlayerData` no `noFrictionOnSki`.
+- The first picture stores its texts and targets differently and says nothing about the state of the controlled object.
+
+## Not confirmed
+
+- **Never seen in a recording:** `Trigger`, `Shockwave`, `Splash`, `FireballAtmosphere`, `HoverVehicle` and `AudioSampleEnvironment`. `WheeledVehicle` occurs only in protocol 48. All but `Trigger` were confirmed with random bits. `Trigger` comes from reading the code alone.
+- **Lights of buildings** that scripts can switch have flags in `InteriorInstance`. We don't read them. No building in the recordings has any. A mission with such lights would stop the reader with an error.
+- **Names that are guesses:** which of `pinged` and `jammed` is which, and `timer` and `link` in the first picture.

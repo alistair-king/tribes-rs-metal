@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 — 2026-12-25
+
+### Added
+
+- `tribes recording FILE` reads a recording of the original game to its end and says what it holds. Protocols 48 and 51 are supported. It doesn't play recordings yet.
+- The layout of every network message of the original, in `src/network/wire.txt`, with [the evidence](docs/network-evidence.md).
+
 ## 0.2.1 — 2026-12-25
 
 ### Added

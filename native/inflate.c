@@ -1,10 +1,11 @@
 #include <stdlib.h>
 #include <zlib.h>
 
+// With `cut`, input that ends too early gives what was there and Z_BUF_ERROR.
 // Caller releases successful output with free(). One extra byte distinguishes
 // exact-limit streams from oversized output, even for a zero-length payload.
 int inflate_one(const unsigned char *src, unsigned len, unsigned limit,
-                unsigned char **output, unsigned *written, unsigned *consumed) {
+                int cut, unsigned char **output, unsigned *written, unsigned *consumed) {
     z_stream z = {0};
     z.next_in = (Bytef *)src;
     z.avail_in = len;
@@ -17,7 +18,7 @@ int inflate_one(const unsigned char *src, unsigned len, unsigned limit,
         z.avail_out = cap - z.total_out;
         status = inflate(&z, Z_NO_FLUSH);
         if (z.total_out > limit) { status = Z_BUF_ERROR; break; }
-        if (status == Z_STREAM_END) {
+        if (status == Z_STREAM_END || (cut && status == Z_BUF_ERROR)) {
             *output = buf;
             *written = z.total_out;
             *consumed = z.total_in;

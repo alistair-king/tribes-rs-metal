@@ -15,7 +15,8 @@ user/NAME ───────────────────────�
 | [sim.md](sim.md) | `sim`: objects, what they do in each step, and the calls scripts can make |
 | [interface.md](interface.md) | `sim/gui`: menus and HUD |
 | [scene.md](scene.md) | `sim/scene`, `sim/sound`, `draw`, `speaker` and `native/`: what is seen and heard |
-| [shared.md](shared.md) | `collision`, `movement`, `interior`, `terrain`, `spawns`, `model`, `nav`, `matrix`, `audio`, `network` |
+| [network.md](network.md) | `network`: recordings and the messages of the original |
+| [shared.md](shared.md) | `collision`, `movement`, `interior`, `terrain`, `spawns`, `model`, `nav`, `matrix`, `audio` |
 
 ## One second in the life of the game
 

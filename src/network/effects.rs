@@ -62,20 +62,20 @@ impl MoveQueue {
     }
 }
 pub(super) fn decode_effects(bytes: &[u8], offset: usize) -> Option<(u32, PlayerEffects, usize)> {
-    let mut bits = Reader { bytes, pos: offset };
-    let next = bits.get(32)?;
+    let mut bits = Reader::at(bytes, offset);
+    let next = bits.int(32).ok()?;
     let mut effects = PlayerEffects::default();
-    if bits.get(1)? != 0 {
-        if bits.get(1)? != 0 {
-            effects.damage_flash = bits.get(7)? as f32 / 127.;
+    if bits.int(1).ok()? != 0 {
+        if bits.int(1).ok()? != 0 {
+            effects.damage_flash = bits.int(7).ok()? as f32 / 127.;
         }
-        if bits.get(1)? != 0 {
-            effects.whiteout = (f64::from(bits.get(7)?) * 1.5 / 127.) as f32;
+        if bits.int(1).ok()? != 0 {
+            effects.whiteout = (f64::from(bits.int(7).ok()?) * 1.5 / 127.) as f32;
         }
     }
-    if bits.get(1)? != 0 {
-        effects.lock_warning = bits.get(1)? != 0;
-        effects.home_warning = bits.get(1)? != 0;
+    if bits.int(1).ok()? != 0 {
+        effects.lock_warning = bits.int(1).ok()? != 0;
+        effects.home_warning = bits.int(1).ok()? != 0;
     }
     Some((next, effects, bits.pos))
 }

@@ -37,8 +37,8 @@ impl MoveQueue {
         Some(bits.pos)
     }
     pub fn read_ack(&mut self, bytes: &[u8], offset: usize) -> Option<usize> {
-        let mut bits = Reader { bytes, pos: offset };
-        self.acknowledge(bits.get(32)?).then_some(bits.pos)
+        let mut bits = Reader::at(bytes, offset);
+        self.acknowledge(bits.int(32).ok()?).then_some(bits.pos)
     }
 }
 
@@ -51,9 +51,9 @@ pub struct Inbox {
 impl Inbox {
     /// Decode into temporary state. A bad suffix must not advance the cursor.
     pub fn receive(&mut self, bytes: &[u8], offset: usize) -> Option<(ClientFields, usize)> {
-        let mut bits = Reader { bytes, pos: offset };
-        let first_person = bits.get(1)? != 0;
-        let control_value = bits.get(32)?;
+        let mut bits = Reader::at(bytes, offset);
+        let first_person = bits.int(1).ok()? != 0;
+        let control_value = bits.int(32).ok()?;
         let mut next = MoveReceiver {
             next: self.receiver.next,
         };
@@ -63,8 +63,8 @@ impl Inbox {
             return None;
         }
         bits.pos = end;
-        let fov = if bits.get(1)? != 0 {
-            Some(bits.get(8)?.clamp(1, 179) as u8)
+        let fov = if bits.int(1).ok()? != 0 {
+            Some(bits.int(8).ok()?.clamp(1, 179) as u8)
         } else {
             None
         };

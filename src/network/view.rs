@@ -32,7 +32,7 @@ pub struct ServerView {
 fn read_point(bits: &mut Reader<'_>) -> Option<[f32; 3]> {
     let mut v = [0.; 3];
     for coordinate in &mut v {
-        *coordinate = f32::from_bits(bits.get(32)?);
+        *coordinate = f32::from_bits(bits.int(32).ok()?);
         if !coordinate.is_finite() {
             return None;
         }
@@ -46,16 +46,16 @@ fn write_point(bits: &mut Writer<'_>, v: [f32; 3]) {
 }
 impl ServerView {
     pub fn read(bytes: &[u8], offset: usize) -> Option<(Self, usize)> {
-        let mut bits = Reader { bytes, pos: offset };
+        let mut bits = Reader::at(bytes, offset);
         let mut view = Self::default();
-        if bits.get(1)? != 0 {
-            if bits.get(1)? != 0 {
+        if bits.int(1).ok()? != 0 {
+            if bits.int(1).ok()? != 0 {
                 view.tracking_point = Some(read_point(&mut bits)?);
             }
-            view.locked = match bits.get(2)? {
+            view.locked = match bits.int(2).ok()? {
                 0 => LockTarget::None,
-                1 => LockTarget::Object(if bits.get(1)? != 0 {
-                    Some(bits.get(10)? as u16)
+                1 => LockTarget::Object(if bits.int(1).ok()? != 0 {
+                    Some(bits.int(10).ok()? as u16)
                 } else {
                     None
                 }),
@@ -63,12 +63,12 @@ impl ServerView {
                 _ => return None,
             };
         }
-        view.sensor_ping = bits.get(1)? != 0;
-        view.sensor_jammed = bits.get(1)? != 0;
-        view.control = if bits.get(1)? == 0 {
+        view.sensor_ping = bits.int(1).ok()? != 0;
+        view.sensor_jammed = bits.int(1).ok()? != 0;
+        view.control = if bits.int(1).ok()? == 0 {
             ControlUpdate::Absent
-        } else if bits.get(1)? != 0 {
-            ControlUpdate::Correction(bits.get(10)? as u16)
+        } else if bits.int(1).ok()? != 0 {
+            ControlUpdate::Correction(bits.int(10).ok()? as u16)
         } else {
             ControlUpdate::Reference(read_point(&mut bits)?)
         };
@@ -149,19 +149,19 @@ pub struct VisibilityDelta {
 }
 impl VisibilityDelta {
     pub fn read(bytes: &[u8], offset: usize) -> Option<(Self, usize)> {
-        let mut bits = Reader { bytes, pos: offset };
+        let mut bits = Reader::at(bytes, offset);
         let mut delta = Self::default();
         let mut next = 0;
-        while bits.get(1)? != 0 {
-            let index = bits.get(4)? as usize;
+        while bits.int(1).ok()? != 0 {
+            let index = bits.int(4).ok()? as usize;
             if index < next {
                 return None;
             }
-            delta.toggles[index] = bits.get(32)?;
+            delta.toggles[index] = bits.int(32).ok()?;
             next = index + 1;
         }
-        if bits.get(1)? != 0 {
-            delta.fov = Some(bits.get(8)?.clamp(1, 179) as u8);
+        if bits.int(1).ok()? != 0 {
+            delta.fov = Some(bits.int(8).ok()?.clamp(1, 179) as u8);
         }
         Some((delta, bits.pos))
     }

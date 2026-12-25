@@ -44,7 +44,3 @@ A player on foot. `Body::accelerate(armour, gravity, medium, push, recharge, ene
 ## `audio.rs`
 
 `playable(bytes)` turns the compressed WAV files of the game into plain ones and passes others through.
-
-## `network.rs`
-
-The format in which the original sends moves, acknowledges them and corrects the player. Nothing in the game uses it yet. It is kept, with its tests, for multiplayer. The evidence is in [move-evidence.md](../move-evidence.md).

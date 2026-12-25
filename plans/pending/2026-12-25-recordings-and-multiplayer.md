@@ -1,6 +1,6 @@
 # Playing recordings, then playing together
 
-Date: 2026-12-25. Status: approved on 25 December 2026, phase 1 begun. Phases run without a stop for approval. Based on commit `8382382`.
+Date: 2026-12-25. Status: approved on 25 December 2026, phases 1 to 3 done, phase 4 next. Phases run without a stop for approval. Based on commit `8382382`.
 
 ## Purpose
 
@@ -41,8 +41,8 @@ network ────> transport ──┘       (read exactly)              (who
 |---|---|---|
 | `src/network/bits.rs` | Reads and writes bits, compressed text and numbers | No |
 | `src/network/recording.rs` | Opens the file and returns blocks in order | No |
-| `src/network/packet.rs`, `events.rs`, `ghosts.rs` | One packet to typed messages | No |
-| `src/network/classes/*.rs` | One reader for each family of classes | No |
+| `src/network/packet.rs` | One packet to messages, with events in order and known objects | No |
+| `src/network/wire.txt`, `wire.rs` | A table with the layout of every class, and the code that reads it | No |
 | `src/engine/sim/mirror.rs` | Applies messages to objects and calls the client scripts | Yes |
 
 ### The main change in the engine
@@ -81,30 +81,36 @@ Recordings and servers are strangers' data. A message can only call functions na
 
 ### Phase 1: The file and its frame (small)
 
-1. [ ] Bring back the file reader without its guesses, including cut-off files and both protocols.
-2. [ ] Read text compression, string handles and the packet header.
-3. [ ] Add `tribes recording FILE`, which prints length, protocol, map and how much could be read.
+1. [x] Bring back the file reader without its guesses, including cut-off files and both protocols.
+2. [x] Read text compression, string handles and the packet header.
+3. [x] Add `tribes recording FILE`, which prints length, protocol, map and how much could be read.
 
 → Check: all 19 recordings open. Block counts and lengths match the header.
 
+Done on 25 December. Protocol 48 ends within 15 ms of the header's length. Protocol 51 stores no times and ends within 2.5 s. The header holds no count of blocks, so there was none to compare.
+
 ### Phase 2: Evidence from the program (medium)
 
-1. [ ] List class numbers, readers and events, and find which protocol the program speaks.
-2. [ ] Run some of the original's readers in the CPU emulator we used for the class defaults, on the same bits. They tell us where each reader stops.
-3. [ ] Write the results to `docs/network-evidence.md`.
+1. [x] List class numbers, readers and events, and find which protocol the program speaks.
+2. [x] Run some of the original's readers in the CPU emulator we used for the class defaults, on the same bits. They tell us where each reader stops.
+3. [x] Write the results to `docs/network-evidence.md`.
 
 → Check: for `Player` and one datablock, the emulator and our reader stop at the same bit on 1,000 real messages.
 
 If the emulator can't run them, we go on with the end-of-packet check alone.
 
+Done on 25 December, for all 86 classes in the protocol 51 recordings: 26,200 of 26,201 messages stop at the same bit, among them 1,199 of `Player` and all 120 of `PlayerData`. There were no more than 120 of the latter. See [the evidence](../../docs/network-evidence.md).
+
 ### Phase 3: Read everything (large)
 
-1. [ ] The snapshot: datablocks, objects, targets, strings and the stored HUD values.
-2. [ ] Events: commands, sounds, datablocks, targets, mission check.
-3. [ ] Objects: players and items first, then projectiles, static shapes and turrets, vehicles, and the rest.
-4. [ ] The differences of protocol 48.
+1. [x] The snapshot: datablocks, objects, targets, strings and the stored HUD values.
+2. [x] Events: commands, sounds, datablocks, targets, mission check.
+3. [x] Objects: players and items first, then projectiles, static shapes and turrets, vehicles, and the rest.
+4. [x] The differences of protocol 48.
 
 → Check: at least 99.9% of packets of each protocol 51 recording are read to the end, and each remaining failure is explained. The same for protocol 48.
+
+Done on 25 December. All 386,204 packets of the 19 recordings are read to the end.
 
 ### Phase 4: First pictures (medium)
 
@@ -165,4 +171,5 @@ Joining these needs the original handshake and today's community login, which we
 - Protocol 51 comes first, then 48, both in phase 3.
 - No jumping back and forth and no free camera in part 1.
 - **Joining servers of the original game is the long-term goal.** Our own copies come first, but every message uses the original's layout. Where our needs and the original's layout differ, the original wins.
+- 25 December 2026: the layouts are one table instead of a reader per class. The same table can later write packets.
 - The work runs without approval between phases. One exception stays: nothing connects to other people's servers before the user agrees to that step.

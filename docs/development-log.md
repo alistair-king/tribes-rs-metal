@@ -3647,3 +3647,13 @@ Formatting, strict Clippy and all 161 tests passed, including those that need th
 The console key did nothing in the window: the stock script binds `grave`, and our key table said `` ` ``. The interface tests opened the console directly and missed it. Bindings now accept both sets of names from the original's table, and `GlobalActionMap` comes before menus and text fields, so the same key closes the console again. The order follows Torque and was not confirmed in the executable.
 
 `$fps::real` was never set. It is now a moving average, told to scripts eight times a second. A test presses the real key code and reads the rate. Formatting, Clippy and all 162 tests passed. No independent reviewer was available.
+
+### Recordings, phases 1 to 3: every message is read
+
+`tribes recording FILE` reads the original's recordings. All 386,204 packets of 19 files are read to their last bit, in both protocols. The layouts are one table, `src/network/wire.txt`, instead of the planned reader for each class. That was less code, and the table can later write packets too.
+
+We also ran the readers of the original program in a CPU emulator on the same messages. They stop at the same bit as ours in 26,200 of 26,201 cases, over 86 classes. The last one failed in the emulator. [The evidence](network-evidence.md) lists what is still unconfirmed.
+
+Two mistakes along the way are worth knowing. The length check first compared the header with itself because of a wrong column. Done properly, it showed that protocol 48 recordings can't be timed by counting moves. And for a while the command reported "0 not read" because clean-up had removed the count, so the test with real recordings now checks the end time as well.
+
+Formatting, strict Clippy and all 171 tests passed, with recordings and installer. No independent reviewer was available.

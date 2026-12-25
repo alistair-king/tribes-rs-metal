@@ -1,9 +1,16 @@
 //! Base game move sections. See docs/move-evidence.md for the scope of
 //! the recovered format. No transport, simulation clock or input device here.
 use std::collections::VecDeque;
+pub mod bits;
 mod effects;
 mod game;
+#[cfg(test)]
+mod message_tests;
+pub mod packet;
+pub mod recording;
 mod view;
+pub mod wire;
+use bits::Reader;
 pub use effects::PlayerEffects;
 pub use game::{ClientFields, Inbox};
 pub use view::{ControlUpdate, LockTarget, ServerView, VisibilityDelta};
@@ -82,24 +89,24 @@ impl Move {
         }
     }
 
-    fn read(bits: &mut Reader) -> Option<Self> {
+    fn read(bits: &mut Reader<'_>) -> Option<Self> {
         let mut rotation = [0; 3];
         for a in &mut rotation {
-            if bits.get(1)? != 0 {
-                *a = bits.get(16)? as i16
+            if bits.int(1).ok()? != 0 {
+                *a = bits.int(16).ok()? as i16
             }
         }
         let mut axes = [0; 3];
         for x in &mut axes {
-            *x = bits.get(6)? as u8;
+            *x = bits.int(6).ok()? as u8;
             if *x > 32 {
                 return None;
             }
         }
-        let free_look = bits.get(1)? != 0;
+        let free_look = bits.int(1).ok()? != 0;
         let mut triggers = [false; 6];
         for t in &mut triggers {
-            *t = bits.get(1)? != 0;
+            *t = bits.int(1).ok()? != 0;
         }
         Some(Self {
             axes,
@@ -125,27 +132,11 @@ impl Writer<'_> {
     }
 }
 
-struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-}
-impl Reader<'_> {
-    fn get(&mut self, width: usize) -> Option<u32> {
-        let mut value = 0;
-        for i in 0..width {
-            let bit = (self.bytes.get(self.pos / 8)? >> (self.pos % 8)) & 1;
-            value |= u32::from(bit) << i;
-            self.pos += 1;
-        }
-        Some(value)
-    }
-}
-
 /// Returns the starting sequence number, moves and next bit offset.
 pub fn read_moves(bytes: &[u8], offset: usize) -> Option<(u32, Vec<Move>, usize)> {
-    let mut bits = Reader { bytes, pos: offset };
-    let start = bits.get(32)?;
-    let count = bits.get(5)? as usize;
+    let mut bits = Reader::at(bytes, offset);
+    let start = bits.int(32).ok()?;
+    let count = bits.int(5).ok()? as usize;
     if count > MAX_MOVES {
         return None;
     }

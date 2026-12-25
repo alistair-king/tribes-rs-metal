@@ -1048,6 +1048,17 @@ impl Model {
         sequences.position(|s| s.name.eq_ignore_ascii_case(name))
     }
 
+    /// The number of each wheel, its node and the sequence of its spring.
+    pub fn wheels(&self) -> Vec<(usize, usize, usize)> {
+        const MOST: usize = 8;
+        let wheel = |number| {
+            let node = self.find_node(&format!("ground{number}"))?;
+            let spring = self.find_sequence(&format!("spring{number}"))?;
+            Some((number, node, spring))
+        };
+        (0..MOST).filter_map(wheel).collect()
+    }
+
     /// The model at rest, or with sequences at a part of their length. The
     /// one with the highest priority moves a node. Blends come on top.
     pub fn pose(&self, running: &[(usize, f32)]) -> Pose {

@@ -1,6 +1,7 @@
-use std::{env, io, path::Path, process::ExitCode};
+use std::{collections::BTreeMap, env, io, path::Path, process::ExitCode};
 use tribes::{
-    engine::{boot, draw, install, play::Play, vm::Level},
+    engine::{boot, draw, install, play::Play, vfs::Vfs, vm::Level},
+    network::recording::{self, Block, Recording},
     INSTALLER,
 };
 
@@ -9,6 +10,7 @@ const HELP: &str = "\
 Usage: tribes [game] [options]     play in a window
        tribes server [options]     run a server without graphics for a moment
                                    and list the engine calls a mod still lacks
+       tribes recording FILE       show what a recording holds
 
 Options of the original game, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
@@ -28,6 +30,10 @@ fn start() -> io::Result<()> {
     match args.first().map(String::as_str) {
         Some("server") => check_server(&args[1..]),
         Some("game") => play(&args[1..]),
+        Some("recording") => match &args[1..] {
+            [file] => show_recording(Path::new(file)),
+            _ => Err(io::Error::other(HELP)),
+        },
         Some("help" | "-h" | "--help") => {
             println!("{HELP}");
             Ok(())
@@ -117,6 +123,50 @@ fn check_server(options: &[String]) -> io::Result<()> {
             "  (not in the original either)"
         };
         println!("{count:6} {name}{note}");
+    }
+    Ok(())
+}
+
+/// Read a recording to its end and say what could be read.
+fn show_recording(file: &Path) -> io::Result<()> {
+    let recording = Recording::open(file)?;
+    let time = |ms: u32| format!("{}:{:06.3}", ms / 60_000, f64::from(ms % 60_000) / 1000.);
+    println!("Protocol:  {}", recording.protocol);
+    println!("Length:    {}", time(recording.length_ms));
+    if recording.cut {
+        println!("The file ends too early.");
+    }
+    let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
+    let wheels = recording::wheels(Vfs::open(&game, Path::new("user"))?);
+    let (mut connection, start) = recording.start(wheels).map_err(io::Error::other)?;
+    println!("Mission:   {}", start.text("mission").unwrap_or("unknown"));
+    let (mut packets, mut moves, mut empty, mut end) = (0, 0, 0, 0);
+    let mut faults = BTreeMap::<String, u32>::new();
+    for block in recording.blocks() {
+        let (now, block) = block?;
+        end = now;
+        match block {
+            Block::Packet(bytes) => {
+                packets += 1;
+                match connection.receive(bytes) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => empty += 1,
+                    Err(reason) => *faults.entry(reason).or_default() += 1,
+                }
+            }
+            Block::Move(_) => moves += 1,
+            _ => {}
+        }
+    }
+    let unread: u32 = faults.values().sum();
+    println!("Read to:   {}", time(end));
+    println!("Moves:     {moves}");
+    println!("Packets:   {packets}, of which {empty} are empty or repeated");
+    println!("Not read:  {unread}");
+    let mut faults: Vec<_> = faults.into_iter().collect();
+    faults.sort_by_key(|fault| std::cmp::Reverse(fault.1));
+    for (reason, count) in faults.iter().take(20) {
+        println!("{count:>7}  {reason}");
     }
     Ok(())
 }

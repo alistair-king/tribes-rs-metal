@@ -65,8 +65,15 @@
       "id": "unicorn",
       "title": "Unicorn 2.1.4, a CPU emulator",
       "url": "https://www.unicorn-engine.org/",
-      "notes": "Ran the constructors of the original classes to get their default values.",
-      "used_in": ["src/engine/sim/classes.tsv"]
+      "notes": "Ran the constructors of the original classes to get their default values, and the readers of network messages to compare where they stop.",
+      "used_in": ["src/engine/sim/classes.tsv", "tests/traces/readers.txt"]
+    },
+    {
+      "id": "torque3d-bitstream",
+      "title": "Torque3D, bitStream.cpp",
+      "url": "https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/core/stream/bitStream.cpp",
+      "notes": "How common each letter is, for compressed text. Copyright (c) 2012 GarageGames, LLC, MIT licence. The original program has the same numbers.",
+      "used_in": ["src/network/letters.txt", "src/network/bits.rs"]
     }
   ]
 }

@@ -15,8 +15,8 @@ You need your own copy of the original installer. This repository contains no ga
 
 What doesn't work yet:
 
-- **Playing over a network.** Server and client run in one program. Multiplayer has yet to be planned.
-- **Playing `.rec` recordings.** The first engine of this project could. That part was tied to it and left with it.
+- **Playing over a network.** Server and client run in one program. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers it.
+- **Playing `.rec` recordings.** The program reads them completely but doesn't show them yet.
 - Shadows, decals, reflections and light from explosions are not drawn.
 
 [PROGRESS.md](PROGRESS.md) has the full list of gaps.
@@ -73,6 +73,14 @@ Calls so far to engine functions that are still to be written:
      4 staticshape.setpersistent
      2 item.scopewhensensorvisible
 ```
+
+To see what a recording of the original game holds:
+
+```sh
+target/release/tribes recording FILE.rec
+```
+
+It prints the protocol, length and mission, and how many packets could be read.
 
 ## Settings
 

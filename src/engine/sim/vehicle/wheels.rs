@@ -5,7 +5,6 @@ use crate::{
     engine::{model::Model, sim::Sim, vm::Vm},
 };
 
-const MOST_WHEELS: usize = 8;
 /// Two wheels whose places along the body differ by less are a pair.
 const PAIRED: f32 = 0.5;
 /// Slower than this, a wheel stands still.
@@ -51,12 +50,7 @@ impl Wheel {
 /// The wheels a model has nodes and sequences for.
 fn find(model: &Model) -> Vec<Wheel> {
     let mut wheels: Vec<Wheel> = Vec::new();
-    for number in 0..MOST_WHEELS {
-        let node = model.find_node(&format!("ground{number}"));
-        let spring = model.find_sequence(&format!("spring{number}"));
-        let (Some(node), Some(spring)) = (node, spring) else {
-            continue;
-        };
+    for (number, node, spring) in model.wheels() {
         let at = |part: f32| v(model.pose(&[(spring, part)]).nodes[node].position);
         let (free, pressed) = (at(0.), at(1.));
         let this = wheels.len();
