@@ -12,12 +12,11 @@ You need your own copy of the original installer. This repository contains no ga
 - Every weapon, pack, vehicle, turret and station of the stock scripts
 - All stock game modes and missions, alone or with bots
 - Classic, a large community mod that ships inside the installer
-- Playback of `.rec` recordings of the original game, with its own Recordings screen
+- Playback of `.rec` recordings of the original game, with its own Recordings screen, and making new ones
 
 What doesn't work yet:
 
 - **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers the rest.
-- **Making recordings.** It can only play them.
 - Shadows, decals, reflections and light from explosions are not drawn.
 
 [PROGRESS.md](PROGRESS.md) has the full list of gaps.
@@ -96,6 +95,8 @@ target/release/tribes play FILE.rec
 Set up a warrior in the menu once before, or its dialog covers the picture. Space pauses. The plus and minus keys of the number pad change the speed, from 1/16 to 16 times. Tab shows the time, and Escape leads back to the list. Files in `user/base/recordings/` appear in that list. Open it from the menu of the **LAUNCH** button.
 
 You see what the recorded player saw. You can't jump to another time or look around by yourself. The mission of the recording must be installed, otherwise the ground is missing and the view keeps falling.
+
+To make one, press F3 during a game and F4 to stop. It ends by itself when you leave the game or close the window. The files are `user/base/recordings/demo000.rec`, `demo001.rec` and so on. The recording is written when it ends, so a crash loses it. Like the original's, it holds the names and the chat of everyone in the game. Think of that before you give it to others.
 
 To see what a recording holds without playing it:
 

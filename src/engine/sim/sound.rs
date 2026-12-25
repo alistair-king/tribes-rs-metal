@@ -480,7 +480,8 @@ fn place(a: &[Rc<str>], from: usize) -> Place {
 impl Vm<Sim> {
     /// Tell a player elsewhere about a sound. False if it isn't elsewhere.
     fn post_sound(&mut self, id: u32, profile: Option<u32>, place: Place) -> bool {
-        let Some(guest) = self.host.net.guests.get_mut(&id) else {
+        let elsewhere = self.host.net.guests.contains_key(&id);
+        let Some(guest) = self.hearer(id) else {
             return false;
         };
         let number = profile.and_then(|id| guest.seen.datablocks.get(&id));
@@ -495,13 +496,13 @@ impl Vm<Sim> {
             };
             guest.peer.link.post(wire::Record { class, fields });
         }
-        true
+        elsewhere
     }
     /// Tell everyone elsewhere what a target says.
     fn post_line(&mut self, target: u32, file: &str, description: u32, single: bool) {
         let object = self.host.targets.object(target as i32);
         let at = object.map(|id| self.host.position(id));
-        for guest in self.host.net.guests.values_mut() {
+        for guest in self.host.hearers() {
             let number = |n: u32| wire::Value::Number(n.into());
             let mut fields = vec![
                 ("target", number(target)),

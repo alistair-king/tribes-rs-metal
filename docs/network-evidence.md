@@ -50,6 +50,12 @@ The one real message without a result, a `Player`, made a stand-in fail. In the 
 
 Protocol 48 puts the time in front of each block. **Its moves can't serve as a clock.** While the connection stalls, the game makes none. In one recording that adds up to 111 seconds. The times end within 15 ms of the length in the header. Protocol 51 has no times, so we count moves. They end up to 2.5 s before the header's length, and we can't tell where the missing time was.
 
+Blocks of kind 2 and 3 hold a few bytes that the original never fills: a number and a count behind the move, and what is left of its last word. They are whatever was in memory.
+
+**The connection in the first picture.** The 38 numbers called `link` have the order of Torque's `ConnectionProtocol`: the last packet from the server when each of our last 32 was sent, the last packet received, the last of ours that was answered, the last one sent, which ones arrived, the number of the connection, and up to where the server knows what arrived. In all 19 recordings, `notices` is the difference between the last one sent and the last one answered. `trip` is the time there and back in milliseconds, 27 to 361, and the part that gets lost. The comparison with Torque is from memory, the numbers are from the files.
+
+`missionCRC` was called `time` here before. It stays the same in two recordings of the same mission. `cameraSpeed` was called `cameraFov`. It is 10 in all 19, which is no angle that players use, and the first view block has the real one.
+
 ## Differences of protocol 48
 
 - Four more datablock classes, at 8, 28, 29 and 56, and one more object class, at 51. None occurs in the recordings, so their names are unknown. `GravityEvent` doesn't exist.
@@ -66,7 +72,7 @@ A later message of `GrenadeProjectile` and `EnergyProjectile` can hold a place w
 
 - **Never seen in a recording:** `Trigger`, `Shockwave`, `Splash`, `FireballAtmosphere`, `HoverVehicle` and `AudioSampleEnvironment`. `WheeledVehicle` occurs only in protocol 48. All but `Trigger` were confirmed with random bits. `Trigger` comes from reading the code alone.
 - **Lights of buildings** that scripts can switch have flags in `InteriorInstance`. We don't read them. No building in the recordings has any. A mission with such lights would stop the reader with an error.
-- **Names that are guesses:** which of `pinged` and `jammed` is which, and `timer` and `link` in the first picture.
+- **Names that are guesses:** which of `pinged` and `jammed` is which, and `timer` in the first picture.
 
 ## How a player connects
 

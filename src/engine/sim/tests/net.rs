@@ -150,7 +150,7 @@ fn objects_survive_a_packet() {
 }
 
 /// A program with a screen that is in the main menu.
-fn client(user: &Folder, name: &str) -> Vm<Sim> {
+pub(super) fn client(user: &Folder, name: &str) -> Vm<Sim> {
     let prefs = user.0.join("user/base/prefs");
     std::fs::create_dir_all(&prefs).unwrap();
     std::fs::write(
@@ -167,12 +167,12 @@ fn client(user: &Folder, name: &str) -> Vm<Sim> {
     vm
 }
 /// A server and players that connect to it, each in a program of its own.
-struct Party {
-    vms: Vec<Vm<Sim>>,
-    users: Vec<Folder>,
+pub(super) struct Party {
+    pub vms: Vec<Vm<Sim>>,
+    pub users: Vec<Folder>,
 }
 impl Party {
-    fn start(name: &str, mission: &str, players: &[&str]) -> Self {
+    pub fn start(name: &str, mission: &str, players: &[&str]) -> Self {
         let user = folder(&format!("{name}-server"));
         let mut server = serve(&user, mission, "CTF", &[]);
         server.seed_random(1);
@@ -196,12 +196,12 @@ impl Party {
         }
         party
     }
-    fn wait(&mut self, milliseconds: u32) {
+    pub fn wait(&mut self, milliseconds: u32) {
         for _ in 0..milliseconds / boot::TICK {
             self.vms.iter_mut().for_each(Vm::tick);
         }
     }
-    fn until(&mut self, seconds: u32, vm: usize, code: &str) {
+    pub fn until(&mut self, seconds: u32, vm: usize, code: &str) {
         for _ in 0..seconds * 4 {
             if is_true(&mut self.vms[vm], code) {
                 return;
@@ -211,7 +211,7 @@ impl Party {
         panic!("program {vm}: never {code}");
     }
     /// Every packet takes 150 ms each way, and one of 20 gets lost.
-    fn worsen(&mut self) {
+    pub fn worsen(&mut self) {
         let bad = "setSimulatedNetParams(0.05, 150);";
         let count = self.vms.len() - 1;
         self.until(10, 0, &format!("ClientGroup.getCount() == {count}"));
@@ -231,7 +231,7 @@ impl Party {
         }
     }
     /// Load the mission and spawn.
-    fn play(&mut self) {
+    pub fn play(&mut self) {
         for i in 1..self.vms.len() {
             self.until(60, i, "Canvas.getContent().getName() $= PlayGui");
         }
@@ -252,7 +252,7 @@ impl Party {
         off.sort_by(f32::total_cmp);
         off
     }
-    fn server(&mut self, code: &str) -> String {
+    pub fn server(&mut self, code: &str) -> String {
         self.vms[0].eval_text(code).to_string()
     }
     /// Every program shows the same score, flags and places.

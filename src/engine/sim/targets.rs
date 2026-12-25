@@ -191,6 +191,11 @@ impl Targets {
         });
         all.collect()
     }
+    /// The teams that see a target, and its friends.
+    pub(super) fn masks(&self, number: usize) -> [u32; 2] {
+        let target = &self.list[number];
+        [target.sensed.visible, target.friendly]
+    }
     /// How each team sees the others.
     pub(super) fn colours(&self) -> Vec<Vec<Option<Rc<str>>>> {
         let groups = self.groups.iter();

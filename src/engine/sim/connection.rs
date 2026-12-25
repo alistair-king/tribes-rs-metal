@@ -185,10 +185,11 @@ const CALLS: &[Row] = &[
             return ().into();
         };
         let tagged = |arg: &str| arg.starts_with('\u{1}').then(|| vm.tagged(arg).to_string());
-        if vm.host.net.guests.contains_key(&client) {
-            let texts: Vec<_> = a[1..].iter().map(|arg| tagged(arg)).collect();
-            let guest = vm.guest(client).expect("a guest");
+        let texts: Vec<_> = a[1..].iter().map(|arg| tagged(arg)).collect();
+        if let Some(guest) = vm.hearer(client) {
             guest.peer.command(&a[1..], &texts);
+        }
+        if vm.host.net.guests.contains_key(&client) {
             return ().into();
         }
         // Computer players have no client to run a command on.

@@ -5,12 +5,12 @@ mod guest;
 mod host;
 mod news;
 mod objects;
+mod tape;
 
 pub(super) use guest::{Guest, Sent};
 pub(super) use host::{open_port, register};
-pub(super) use objects::packed;
-#[cfg(test)]
-pub(super) use objects::Teller;
+pub(super) use news::painted;
+pub(super) use objects::{packed, Teller};
 
 use super::{Sim, DATABLOCKS};
 use crate::{
@@ -27,7 +27,7 @@ const FIRST_DATABLOCK: u32 = 3;
 /// Their numbers have 11 bits.
 const DATABLOCK_COUNT: usize = 2048 - FIRST_DATABLOCK as usize;
 
-fn datablock_number(class: &str) -> u32 {
+pub(super) fn datablock_number(class: &str) -> u32 {
     wire::class_number(wire::List::Datablocks, PROTOCOL, class)
 }
 

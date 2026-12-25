@@ -85,6 +85,42 @@ impl<P> Link<P> {
         self.events.push_back((self.next_event, event));
         self.next_event += 1;
     }
+    /// Everything so far has arrived. For a recording, which loses nothing.
+    pub fn arrive(&mut self) -> Vec<Fate<P>> {
+        let numbers = self.answered + 1..=self.sent;
+        self.answered = self.sent;
+        numbers.filter_map(|n| self.settle(n, true)).collect()
+    }
+    /// The other side knows of all this in another way.
+    pub fn forget_events(&mut self) {
+        self.events.clear();
+    }
+    /// The last packet sent, and the event that comes next.
+    pub fn place(&self) -> (u32, u32) {
+        let waiting = self.events.front().map(|event| event.0);
+        (self.sent, waiting.unwrap_or(self.next_event))
+    }
+    /// The texts that have a number.
+    pub fn texts(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.texts.iter().map(|(text, (n, _))| (*n, &**text))
+    }
+    /// The numbers of both directions, as a recording starts with them.
+    pub fn counts(&self) -> [u32; 38] {
+        let mut counts = [0; 38];
+        for back in 0..32.min(self.sent + 1) {
+            let slot = (self.sent - back) as usize % 32;
+            counts[slot] = self.heard[slot];
+        }
+        counts[32..].copy_from_slice(&[
+            self.inn.sequence,
+            self.answered,
+            self.sent,
+            self.arrived,
+            self.odd.into(),
+            self.told,
+        ]);
+        counts
+    }
     /// Events that haven't left yet.
     pub fn backlog(&self) -> usize {
         self.events.len()

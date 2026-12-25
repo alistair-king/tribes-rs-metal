@@ -51,6 +51,10 @@ impl Play {
             untold: 0.,
         }
     }
+    /// The window is gone.
+    pub fn close(mut self) {
+        self.vm.stop_recording();
+    }
     /// Keeps `$fps::real` up to date.
     fn count_frame(&mut self, seconds: f64) {
         if seconds <= 0. {

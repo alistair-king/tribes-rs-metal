@@ -15,6 +15,7 @@ use crate::{
     },
     network::{
         greeting::{Greeting, Numbers, PROTOCOL},
+        recording::Block,
         wire::{Record, Value},
     },
 };
@@ -198,6 +199,8 @@ impl Vm<Sim> {
                 return;
             }
             let received = online.peer.receive(&mut self.host.net, now, &bytes);
+            self.record(Block::Packet(&bytes));
+            self.record_view();
             mirror.report.packets += 1;
             match received {
                 Ok(received) => {
@@ -258,10 +261,14 @@ impl Vm<Sim> {
             class: "client",
             fields,
         };
-        let net = &mut self.host.net;
-        let result = online.peer.send(net, now, &view, |_, _| Ok(()));
-        if let Err(reason) = result {
-            mirror.report.fault.get_or_insert(reason);
+        match online.peer.packet(now, &view, |_, _| Ok(())) {
+            Ok(packet) => {
+                online.peer.send(&mut self.host.net, now, packet);
+                self.record(Block::Sent);
+            }
+            Err(reason) => {
+                mirror.report.fault.get_or_insert(reason);
+            }
         }
     }
 

@@ -15,6 +15,7 @@ mod modes;
 mod mods;
 mod net;
 mod play;
+mod recorder;
 mod scene;
 mod sound;
 mod traces;

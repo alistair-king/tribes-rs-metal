@@ -15,6 +15,7 @@ extern "C" {
         written: *mut u32,
         consumed: *mut u32,
     ) -> i32;
+    fn deflate_one(src: *const u8, len: u32, output: *mut *mut u8, written: *mut u32) -> i32;
     fn free(ptr: *mut c_void);
     fn crc32(seed: u64, src: *const u8, len: u32) -> u64;
 }
@@ -60,6 +61,22 @@ fn unpack(input: &[u8], limit: usize, cut: bool) -> io::Result<(Vec<u8>, usize, 
         let bytes = std::slice::from_raw_parts(output, written as usize).to_vec();
         free(output.cast());
         Ok((bytes, consumed as usize, status == 1))
+    }
+}
+
+/// Pack everything into one DEFLATE stream.
+pub fn deflate(input: &[u8]) -> io::Result<Vec<u8>> {
+    let len = u32::try_from(input.len()).map_err(|_| invalid("input too large"))?;
+    let (mut output, mut written) = (std::ptr::null_mut(), 0);
+    // As above: exactly the reported range, or null.
+    unsafe {
+        deflate_one(input.as_ptr(), len, &mut output, &mut written);
+        if output.is_null() {
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        let bytes = std::slice::from_raw_parts(output, written as usize).to_vec();
+        free(output.cast());
+        Ok(bytes)
     }
 }
 

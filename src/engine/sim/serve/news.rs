@@ -81,13 +81,8 @@ impl News {
                     continue;
                 }
                 mask |= 1 << of;
-                let color = color.as_ref().map(|text| {
-                    let mut parts = text.split_ascii_whitespace();
-                    let part = |_| parts.next().and_then(|n| n.parse().ok()).unwrap_or(255);
-                    Value::Color(std::array::from_fn(part))
-                });
                 fields.push(("of", number(of as u32)));
-                fields.push(("color", color.unwrap_or(Value::None)));
+                fields.push(("color", painted(color.as_deref())));
             }
             if mask != 0 {
                 let mut all = vec![("group", number(group as u32)), ("mask", Value::Word(mask))];
@@ -100,6 +95,13 @@ impl News {
             *old = new;
         }
     }
+}
+pub(in crate::engine::sim) fn painted(color: Option<&str>) -> Value {
+    color.map_or(Value::None, |text| {
+        let mut parts = text.split_ascii_whitespace();
+        let part = |_| parts.next().and_then(|n| n.parse().ok()).unwrap_or(255);
+        Value::Color(std::array::from_fn(part))
+    })
 }
 fn describe<P>(
     vm: &Vm<Sim>,

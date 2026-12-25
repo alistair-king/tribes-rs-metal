@@ -7,6 +7,7 @@ mod demo;
 mod events;
 mod objects;
 mod online;
+mod tape;
 
 pub(super) use online::{address, Joining};
 
@@ -53,6 +54,9 @@ pub(super) struct Mirror {
     seats: HashMap<u32, Option<(u32, u32)>>,
     /// Targets that the player's team sees, one bit for each.
     visible: [u32; 16],
+    /// What the server calls its latest round of objects, and its mission.
+    ghosting: u32,
+    mission: u32,
     pub report: Report,
 }
 /// Where the messages come from.
@@ -92,8 +96,14 @@ impl Mirror {
             motions: HashMap::new(),
             seats: HashMap::new(),
             visible: [0; 16],
+            ghosting: 0,
+            mission: 0,
             report: Report::default(),
         }
+    }
+    #[cfg(test)]
+    pub(super) fn ghost(&self, number: u32) -> Option<u32> {
+        self.ghosts.get(&number).copied()
     }
     /// Newer servers send what a camera circles, instead of its own place.
     fn sends_centers(&self) -> bool {
@@ -139,6 +149,14 @@ impl Vm<Sim> {
         };
         let mut mirror = Mirror::new(source, server);
         mirror.next_move = start.int("nextMove").unwrap_or(0) as u32;
+        // The server hadn't seen these yet, so corrections go on from them.
+        let moves = start.all("move").filter_map(|value| match value {
+            Value::Move(step) => Some(*step),
+            _ => None,
+        });
+        let moves: Vec<_> = moves.collect();
+        let first = mirror.next_move.saturating_sub(moves.len() as u32);
+        mirror.moves = (first..).zip(moves).collect();
         self.begin_mirror(&mut mirror, &start);
         self.host.mirror = Some(Box::new(mirror));
         Ok(())
@@ -158,7 +176,7 @@ impl Vm<Sim> {
     /// The object that messages call by this number.
     #[cfg(test)]
     pub(super) fn ghost(&self, number: u32) -> Option<u32> {
-        self.host.mirror.as_ref()?.ghosts.get(&number).copied()
+        self.host.mirror.as_ref()?.ghost(number)
     }
 
     /// Everything that was there when the recording began.
@@ -201,7 +219,7 @@ impl Vm<Sim> {
             mirror.visible[i] = tag(bits);
             self.see(mirror.server, i, tag(bits), u32::MAX);
         }
-        self.look_from(start.flag("firstPerson"), start.float("cameraFov"));
+        self.look_from(start.flag("firstPerson"), None);
         self.take_seats(mirror);
     }
 
@@ -224,6 +242,7 @@ impl Vm<Sim> {
             self.move_ghosts(&mut mirror);
             self.send_moves(&mut mirror);
         }
+        self.begin_tape(&mirror);
         let (now, over) = (mirror.now, mirror.report.over);
         self.host.mirror = Some(mirror);
         self.tick_goals();
@@ -296,6 +315,7 @@ impl Vm<Sim> {
     }
     /// The player's next move, before the server knows it.
     fn own_move(&mut self, mirror: &mut Mirror, step: Move) {
+        self.record(Block::Move(step));
         let number = mirror.next_move;
         mirror.next_move += 1;
         mirror.moves.push_back((number, step));

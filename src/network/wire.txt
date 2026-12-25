@@ -554,7 +554,7 @@ packet
 start
   protocol=51{ *1024{ string?:S } } protocol=48{ ~{ index:N string:S } }
   datablockCount:w ~{ @event }
-  firstPerson:y cameraPosition:w cameraFov:w acknowledged:w nextMove:w lastMove:w sensorGroup:w
+  firstPerson:y cameraPosition:w cameraSpeed:w acknowledged:w nextMove:w lastMove:w sensorGroup:w
   visible[16]:w moves:w *moves{ move:M } ~{ value:S }
   *32{ *32{ groupColor?:c } }
   *32{ ?{ @slot visibleTo?:w friendTo?:w protocol=51{ name?:S skin?:S skinPref?:S voice?:S type?:S }
@@ -565,8 +565,8 @@ start
     protocol=48{ target.name?:N target.skin?:N target.skinPref?:N target.voice?:N target.type?:N }
     target.sensorGroup:i5 target.render:i9
     target.datablock?:D target.voicePitch:f7*1.5+0.5 } }
-  link[38]:w ready:y rate[2]:w
+  link[38]:w ready:y trip[2]:w
   paths:w *paths{ time:w points:w *points{ point[3]:w wait:w } }
   protocol=48{ @strings } notices:w
   eventSequence:w ~{ @guaranteed } ghosting:w ~{ @ghost } control:w protocol=51{ @startcontrol }
-  mission:S time:w *2{ timer.on:y timer[4]:w }
+  mission:S missionCRC:w *2{ timer.on:y timer[4]:w }

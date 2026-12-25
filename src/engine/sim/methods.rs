@@ -253,6 +253,7 @@ const TIME: &[Row] = &[
         vm.host.due.contains_key(&this(a)).into()
     }),
     ("", "quit", |vm, _| {
+        vm.stop_recording();
         vm.host.quit = true;
         ().into()
     }),

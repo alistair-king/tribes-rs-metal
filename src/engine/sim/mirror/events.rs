@@ -10,10 +10,16 @@ use crate::{
 };
 use std::{collections::HashMap, rc::Rc};
 
+const GHOSTING: &str = "GhostingMessageEvent";
+
 impl Vm<Sim> {
     pub(super) fn receive_event(&mut self, mirror: &mut Mirror, event: &Record) {
         let number = |name| event.int(name).map(|n| n as u32);
+        if let Some(sequence) = event.get("sequence").filter(|_| event.class == GHOSTING) {
+            mirror.ghosting = tag(sequence);
+        }
         match event.class {
+            "SetMissionCRCEvent" => mirror.mission = event.get("crc").map_or(0, tag),
             "NetStringEvent" => {
                 let text = event.text("text").unwrap_or("");
                 mirror

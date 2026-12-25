@@ -2,12 +2,7 @@
 //! Only the latest state counts, so a packet holds what differs from what the
 //! player was told, and a lost packet makes that unknown again.
 use super::{
-    super::{
-        connection,
-        input::Move,
-        net::{Net, Peer},
-        Sim,
-    },
+    super::{connection, input::Move, net::Peer, Sim},
     objects::Teller,
 };
 use crate::{
@@ -190,8 +185,16 @@ impl Guest {
         self.seen.ghosts = ghosts;
         self.ghost_message(0, 0);
     }
+    /// Post what changed about targets, teams and gravity.
+    pub(super) fn tell_news(&mut self, vm: &Vm<Sim>, client: u32) {
+        let link = vm.host.connections.get(&client);
+        let group = link.map_or(0, |link| link.sensor_group);
+        let (news, seen) = (&mut self.news, &self.seen);
+        news.tell(vm, group, &seen.datablocks, &mut self.peer.link);
+    }
     /// The next packets, as many as are due.
-    pub(super) fn send(&mut self, vm: &Vm<Sim>, net: &mut Net, client: u32) -> Read<()> {
+    pub(super) fn packets(&mut self, vm: &Vm<Sim>, client: u32) -> Read<Vec<Vec<u8>>> {
+        let mut packets = Vec::new();
         let now = vm.host.time;
         let around = Around::new(vm, client);
         let runs = self.ghosting == Ghosting::On;
@@ -213,15 +216,16 @@ impl Guest {
             let done = self.next_move - self.moves.len() as u32;
             let view = seen.view(vm, client, done, self.news.has_targets(), &mut sent);
             let size = self.peer.size();
-            self.peer.send(net, now, &view, |bits, known| {
+            let packet = self.peer.packet(now, &view, |bits, known| {
                 bits.flag(runs);
                 if runs {
                     seen.write(vm, client, &around, bits, known, size, &mut sent)?;
                 }
                 Ok(sent)
             })?;
+            packets.push(packet);
         }
-        Ok(())
+        Ok(packets)
     }
     /// A packet arrived or was lost.
     pub(super) fn settle(&mut self, arrived: bool, events: &[Record], sent: Sent) {
@@ -233,6 +237,11 @@ impl Seen {
     /// The number by which the player knows an object.
     pub fn number(&self, id: u32) -> Option<u32> {
         self.numbers.get(&id).copied()
+    }
+    #[cfg(test)]
+    pub fn known(&self, number: u32) -> Option<u32> {
+        let ghost = self.ghosts.get(&number)?;
+        (ghost.stage == Stage::Known).then_some(ghost.id)
     }
     pub(super) fn forget_ghosts(&mut self) {
         self.ghosts.clear();
@@ -313,7 +322,28 @@ impl Seen {
             self.ghosts.insert(number, ghost);
         }
     }
-    fn teller<'a>(&'a self, vm: &'a Vm<Sim>, client: u32, id: u32, new: bool) -> Teller<'a> {
+    /// All objects at once, for the start of a recording.
+    pub(super) fn meet_all(&mut self, vm: &Vm<Sim>, client: u32) -> Vec<(u32, Record)> {
+        let wanted = self.wanted(vm, client, &Around::new(vm, client));
+        self.choose(&wanted);
+        let mut ghosts = std::mem::take(&mut self.ghosts);
+        for (number, ghost) in &mut ghosts {
+            ghost.stage = Stage::Known;
+            self.numbers.insert(ghost.id, *number);
+        }
+        let all = ghosts.iter_mut();
+        let all = all.map(|(number, ghost)| (*number, self.introduce(vm, client, ghost)));
+        let all = all.collect();
+        self.ghosts = ghosts;
+        all
+    }
+    pub(super) fn teller<'a>(
+        &'a self,
+        vm: &'a Vm<Sim>,
+        client: u32,
+        id: u32,
+        new: bool,
+    ) -> Teller<'a> {
         Teller {
             vm,
             ghosts: &self.numbers,

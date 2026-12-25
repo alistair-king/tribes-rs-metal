@@ -29,6 +29,7 @@ mod net;
 mod platform;
 mod player;
 mod projectile;
+mod recorder;
 pub mod scene;
 mod search;
 mod sensor;
@@ -177,6 +178,8 @@ pub struct Sim {
     spines: animation::Spines,
     mirror: Option<Box<mirror::Mirror>>,
     net: net::Net,
+    /// Writes down what the player at this computer is told.
+    recorder: Option<recorder::Recorder>,
     /// A server that the player waits for.
     joining: Option<mirror::Joining>,
     browse: browse::Browse,
@@ -232,6 +235,7 @@ impl Default for Sim {
             spines: Default::default(),
             mirror: None,
             net: Default::default(),
+            recorder: None,
             joining: None,
             browse: browse::Browse::default(),
             outbox: Vec::new(),
@@ -716,6 +720,9 @@ impl Vm<Sim> {
         }
     }
     fn unregister(&mut self, id: u32) {
+        if self.host.recorder.as_ref().is_some_and(|r| r.is_of(id)) {
+            self.stop_recording();
+        }
         self.lose_guest(id);
         if self.host.mirrored && self.host.find(connection::SERVER) == Some(id) {
             self.end_mirror();
@@ -795,8 +802,10 @@ impl Vm<Sim> {
         let client = self.host.find(connection::CLIENT);
         let steered = client.and_then(|id| self.host.control(id));
         let mut moves = HashMap::new();
+        let mut own = input::Move::default();
         if let Some(id) = steered {
             let input = self.next_move();
+            own = input;
             moves.insert(id, input);
             self.pass_on(id, &mut moves);
         }
@@ -823,6 +832,7 @@ impl Vm<Sim> {
         self.tick_sounds();
         self.advance(TICK);
         self.tell_guests();
+        self.tell_tape(&own);
     }
     fn tick_object(&mut self, id: u32, input: Option<input::Move>) {
         // Something earlier in this tick may have deleted it.

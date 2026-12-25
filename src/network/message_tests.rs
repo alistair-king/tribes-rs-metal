@@ -5,7 +5,7 @@ use super::{
     link::Link,
     packet::{Body, Change, Connection, Head, Rate},
     query::{Info, Letter, Query},
-    recording::{self, Block, Recording},
+    recording::{self, Block, Recording, Tape},
     wire::{self, Known, Value},
     Sample,
 };
@@ -617,4 +617,120 @@ fn questions_about_servers_come_back_the_same() {
     };
     assert!(long.write().len() <= 1500);
     assert!(Letter::read(&long.write()).is_ok());
+}
+/// The picture at the start of real recordings is written again, bit for bit.
+#[test]
+#[ignore = "requires recordings and the local installer"]
+fn real_starts_are_written_like_the_original() {
+    let Some(folder) = std::env::var_os("TRIBES_RECORDINGS") else {
+        println!("skipped: TRIBES_RECORDINGS isn't set");
+        return;
+    };
+    let files = std::fs::read_dir(folder).unwrap();
+    let files = files.map(|file| file.unwrap().path());
+    let files: Vec<_> = files
+        .filter(|file| file.extension().is_some_and(|end| end == "rec"))
+        .collect();
+    std::thread::scope(|scope| {
+        for (i, file) in files.iter().enumerate() {
+            scope.spawn(move || {
+                let recording = Recording::open(file).unwrap();
+                // We only make recordings of the last version.
+                if recording.protocol != 51 {
+                    return;
+                }
+                let (_, start) = recording.start(stock_wheels()).unwrap();
+                let write = |record: &wire::Record| {
+                    let mut known = Known {
+                        protocol: 51,
+                        ..Known::default()
+                    };
+                    let mut out = Writer::default();
+                    let result = wire::write(&mut out, &mut known, record, true);
+                    (out, result)
+                };
+                // Objects may be written another way with the same meaning. All
+                // that comes before them has to be the same.
+                let objects = start.fields.iter().position(|field| field.0 == "ghosting");
+                let mut before = start.clone();
+                before.fields.truncate(objects.unwrap() + 1);
+                let (out, _) = write(&before);
+                let whole = (out.pos - 1) / 8;
+                let same = out.bytes[..whole] == recording.start[..whole];
+                assert!(same, "recording {i}");
+                let (out, result) = write(&start);
+                result.unwrap_or_else(|reason| panic!("recording {i}: {reason}"));
+                let again = Connection::resume(51, &out.bytes, stock_wheels());
+                assert!(alike(&again.unwrap().1, &start), "recording {i}");
+            });
+        }
+    });
+}
+/// The blocks of real recordings, written again.
+#[test]
+#[ignore = "requires recordings"]
+fn real_blocks_are_written_like_the_original() {
+    let Some(folder) = std::env::var_os("TRIBES_RECORDINGS") else {
+        println!("skipped: TRIBES_RECORDINGS isn't set");
+        return;
+    };
+    let files = std::fs::read_dir(folder).unwrap();
+    let files = files.map(|file| file.unwrap().path());
+    std::thread::scope(|scope| {
+        for (i, file) in files.enumerate() {
+            scope.spawn(move || {
+                if file.extension().is_none_or(|end| end != "rec") {
+                    return;
+                }
+                let recording = Recording::open(&file).unwrap();
+                if recording.protocol != 51 {
+                    return;
+                }
+                let mut tape = Tape::default();
+                for block in recording.blocks() {
+                    tape.add(block.unwrap().1);
+                }
+                let (own, real) = (&tape.stream, &recording.stream);
+                assert!(own.len() <= real.len());
+                let mut at = 0;
+                while at < own.len() {
+                    let head = u16::from_le_bytes([own[at], own[at + 1]]);
+                    let end = at + 2 + usize::from(head & 0xfff);
+                    // Whatever happened to be in the original's memory.
+                    let chance =
+                        |n: usize| matches!((head >> 12, n - at), (2, 50..58 | 65) | (3, 3..6));
+                    let odd = (at..end).find(|n| own[*n] != real[*n] && !chance(*n));
+                    let odd = odd.map(|n| n - at);
+                    assert_eq!(odd, None, "recording {i}: kind {}", head >> 12);
+                    at = end;
+                }
+            });
+        }
+    });
+}
+/// What we record can be read again.
+#[test]
+fn a_recording_is_made() {
+    let step = Sample {
+        axes: [-1., 0.5, 1.],
+        rotation: [0.25, -0.5, 0.],
+        free_look: true,
+        triggers: [true, false, false, true, false, true],
+    };
+    let step = step.quantize().unwrap();
+    let blocks = [
+        Block::Packet(&[1, 2, 3]),
+        Block::View(true, 90.),
+        Block::Move(step),
+        Block::Sent,
+        Block::Move(step),
+    ];
+    let mut tape = Tape::default();
+    blocks.iter().for_each(|block| tape.add(*block));
+    let file = tape.file().unwrap();
+    assert_eq!(Recording::head(&file).unwrap(), (recording::NEWEST, 64));
+    let back = Recording::parse(&file).unwrap();
+    assert!(!back.cut);
+    let back: Vec<_> = back.blocks().map(|block| block.unwrap().1).collect();
+    assert_eq!(back, blocks);
 }

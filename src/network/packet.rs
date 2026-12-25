@@ -75,6 +75,10 @@ impl Connection {
         };
         Ok((connection, start))
     }
+    /// The number of the next event, unless later ones wait for it.
+    pub fn settled(&self) -> Option<u32> {
+        self.waiting.is_empty().then_some(self.next_event)
+    }
     /// Read a packet. It gives nothing if it holds nothing new.
     pub fn receive(&mut self, bytes: &[u8]) -> Read<Option<Packet>> {
         let bits = &mut Reader::new(bytes);

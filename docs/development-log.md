@@ -3741,3 +3741,17 @@ Then I ran the real program, which the tests don't do, and found three faults:
 A script on the same Mac got answers from a running server through 127.0.0.1, through the Mac's own address and after a call to everyone in the network. No second computer was involved, so firewalls and macOS's questions about the local network are untested.
 
 Formatting, strict Clippy and all 179 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Recordings, phase 6: making them
+
+F3 and F4 now record, on a server elsewhere and in a game on this Mac. The second case has no packets. A recording there is told what a player elsewhere would be told, so most of the code from phase 7 does the work.
+
+The writer was tried on the original's files first. The first pictures of all twelve recordings with protocol 51 come out bit for bit up to the list of objects, and the rest reads back the same, with places and directions at most one step of their coding apart. All blocks come out the same too, except for a few bytes that the original never sets. This also gave two fields of the first picture their right names.
+
+Three tests then record a match and play the file in a second program, in step with what was seen: a match with bots on this Mac, one on a server with delay and loss, and one that runs into the next mission. The player's own place was never off, and scores, flags, players and chat were the same each time.
+
+What this doesn't show: whether the original program accepts our files. We can't run it here.
+
+One of the tests failed now and then. I first blamed late answers of the server, which was wrong: the file was complete, and playback just ended in the tick of the last comparison. The match now runs on for a moment before the player leaves.
+
+Formatting, strict Clippy and all 185 tests passed, with recordings and installer. No independent reviewer was available.

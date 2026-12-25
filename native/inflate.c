@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <stdlib.h>
 #include <zlib.h>
 
@@ -35,5 +36,30 @@ int inflate_one(const unsigned char *src, unsigned len, unsigned limit,
     }
     free(buf);
     inflateEnd(&z);
+    return status;
+}
+
+// Caller releases successful output with free().
+int deflate_one(const unsigned char *src, unsigned len, unsigned char **output, unsigned *written) {
+    z_stream z = {0};
+    if (deflateInit2(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        return Z_MEM_ERROR;
+    unsigned long cap = deflateBound(&z, len);
+    unsigned char *buf = cap <= UINT_MAX ? malloc(cap) : NULL;
+    int status = Z_MEM_ERROR;
+    if (buf) {
+        z.next_in = (Bytef *)src;
+        z.avail_in = len;
+        z.next_out = buf;
+        z.avail_out = (unsigned)cap;
+        status = deflate(&z, Z_FINISH);
+    }
+    if (status == Z_STREAM_END) {
+        *output = buf;
+        *written = z.total_out;
+    } else {
+        free(buf);
+    }
+    deflateEnd(&z);
     return status;
 }

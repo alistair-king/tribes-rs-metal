@@ -288,11 +288,12 @@ impl Vm<Sim> {
             let mut guest = self.host.net.guests.remove(&id).expect("a guest");
             let mut net = std::mem::take(&mut self.host.net);
             let alive = guest.peer.is_alive(&mut net, now);
-            let group = connection::connection(self, id).sensor_group;
-            guest
-                .news
-                .tell(self, group, &guest.seen.datablocks, &mut guest.peer.link);
-            let result = guest.send(self, &mut net, id);
+            guest.tell_news(self, id);
+            let result = guest.packets(self, id).map(|packets| {
+                for packet in packets {
+                    guest.peer.send(&mut net, now, packet);
+                }
+            });
             self.host.net = net;
             self.host.net.guests.insert(id, guest);
             if let Err(reason) = &result {
@@ -303,12 +304,10 @@ impl Vm<Sim> {
             }
         }
     }
-    fn transmit_datablocks(&mut self, id: u32, sequence: Rc<str>) {
+    /// Tell a player about all datablocks that it doesn't know as they are now.
+    pub(super) fn teach(&self, guest: &mut Guest) {
         let numbered = self.host.numbered_datablocks();
         let numbers: HashMap<_, _> = numbered.iter().map(|(number, id)| (*id, *number)).collect();
-        let Some(mut guest) = self.host.net.guests.remove(&id) else {
-            return;
-        };
         let news = numbered.into_iter().filter_map(|(number, id)| {
             let record = self.host.describe_datablock(id, &numbers).record(|_| true);
             let known = guest.described.get(&number) == Some(&record);
@@ -338,12 +337,30 @@ impl Vm<Sim> {
             });
         }
         guest.seen.datablocks = numbers;
-        guest.loading = Some(sequence);
-        self.host.net.guests.insert(id, guest);
     }
     /// Run something with a player elsewhere. None for anyone else.
     pub(in crate::engine::sim) fn guest(&mut self, id: u32) -> Option<&mut Guest> {
         self.host.net.guests.get_mut(&id)
+    }
+    /// Whoever hears of what a player is told: the player if it is elsewhere, or
+    /// a recording of the one who is here.
+    pub(in crate::engine::sim) fn hearer(&mut self, id: u32) -> Option<&mut Guest> {
+        match self.host.net.guests.get_mut(&id) {
+            Some(guest) => Some(guest),
+            None => self.host.recorder.as_mut()?.guest_of(id),
+        }
+    }
+    /// The same with the rest of the game at hand.
+    fn with_hearer(&mut self, id: u32, run: impl FnOnce(&Self, &mut Guest)) {
+        if let Some(mut guest) = self.host.net.guests.remove(&id) {
+            run(self, &mut guest);
+            self.host.net.guests.insert(id, guest);
+        } else if let Some(mut recorder) = self.host.recorder.take() {
+            if let Some(guest) = recorder.guest_of(id) {
+                run(self, guest);
+            }
+            self.host.recorder = Some(recorder);
+        }
     }
     /// Send an event to a player elsewhere. False for anyone else.
     pub(in crate::engine::sim) fn post(
@@ -352,11 +369,10 @@ impl Vm<Sim> {
         class: &'static str,
         fields: Vec<(&'static str, Value)>,
     ) -> bool {
-        let Some(guest) = self.guest(id) else {
-            return false;
-        };
-        guest.peer.link.post(Record { class, fields });
-        true
+        if let Some(guest) = self.hearer(id) {
+            guest.peer.link.post(Record { class, fields });
+        }
+        self.host.net.guests.contains_key(&id)
     }
     pub(in crate::engine::sim) fn post_goal(
         &mut self,
@@ -477,15 +493,12 @@ const CALLS: &[Row] = &[
     }),
     ("GameConnection", "activateGhosting", |vm, a| {
         let id = this(a);
-        if let Some(mut guest) = vm.host.net.guests.remove(&id) {
-            guest.begin_ghosting(vm, id);
-            vm.host.net.guests.insert(id, guest);
-        }
+        vm.with_hearer(id, |vm, guest| guest.begin_ghosting(vm, id));
         connection::connection(vm, id).ghosting = true;
         ().into()
     }),
     ("GameConnection", "resetGhosting", |vm, a| {
-        if let Some(guest) = vm.guest(this(a)) {
+        if let Some(guest) = vm.hearer(this(a)) {
             guest.sequence += 1;
             guest.ghosting = Ghosting::Off;
             guest.seen.forget_ghosts();
@@ -496,8 +509,9 @@ const CALLS: &[Row] = &[
     }),
     ("GameConnection", "transmitDataBlocks", |vm, a| {
         let id = this(a);
-        if vm.guest(id).is_some() {
-            vm.transmit_datablocks(id, a[1].clone());
+        vm.with_hearer(id, |vm, guest| vm.teach(guest));
+        if let Some(guest) = vm.guest(id) {
+            guest.loading = Some(a[1].clone());
         } else {
             // One program shares its datablocks, so this takes no time.
             connection::send(vm, id, "dataBlocksDone", vec![a[1].clone()], true);
@@ -506,21 +520,21 @@ const CALLS: &[Row] = &[
     }),
     ("", "sendTargetsToClient", |vm, a| {
         let id = vm.host.find(&a[0]).unwrap_or(0);
-        if let Some(guest) = vm.guest(id) {
+        if let Some(guest) = vm.hearer(id) {
             guest.news.send_targets();
         }
         ().into()
     }),
     ("NetObject", "scopeToClient", |vm, a| {
         let id = vm.host.find(&a[1]).unwrap_or(0);
-        if let Some(guest) = vm.guest(id) {
+        if let Some(guest) = vm.hearer(id) {
             guest.seen.scoped.insert(this(a));
         }
         ().into()
     }),
     ("NetObject", "clearScopeToClient", |vm, a| {
         let id = vm.host.find(&a[1]).unwrap_or(0);
-        if let Some(guest) = vm.guest(id) {
+        if let Some(guest) = vm.hearer(id) {
             guest.seen.scoped.remove(&this(a));
         }
         ().into()

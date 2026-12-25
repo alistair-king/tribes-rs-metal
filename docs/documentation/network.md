@@ -14,6 +14,7 @@ file.rec ── recording ──> start ───> Connection, with everything k
 - `Recording::open(file)` and `Recording::parse(bytes)` read a `.rec` file. `Recording::head(bytes)` only looks up version and length. It has `protocol`, `length_ms` and `cut`, which says that the file ends too early. What is there can still be used.
 - `start(wheels)` gives a `Connection` and a `Record` with the state at the start.
 - `blocks()` iterates over `(time in ms, Block)`. A `Block` is a `Packet`, `Sent`, a `Move` or a `View`. Always use this time and don't count moves: in protocol 48 they stop while the connection stalls.
+- `Tape` is a recording in the making. `Tape::new(start)` takes the `Record` that `start` would give, `add` appends a `Block`, and `file` returns the bytes of the whole file.
 - `wheels(files)` looks up how many wheels a model has. A message about a wheeled vehicle can't be read without it.
 
 ## `packet.rs`
@@ -64,4 +65,4 @@ The four messages that find servers. `Letter::read` returns nothing for other pa
 TRIBES_RECORDINGS=~/Downloads cargo test --release recor -- --include-ignored
 ```
 
-One of these tests writes every packet of the recordings again and compares. This also plays the first minute of each and compares the player's places with the server's. `TRIBES_RECORDING_SECONDS=300` plays five minutes.
+One of these tests writes every packet of the recordings again and compares. Others do that with the first picture and with all blocks. There the bytes are the same, except for objects, which can say the same in more than one way. This also plays the first minute of each and compares the player's places with the server's. `TRIBES_RECORDING_SECONDS=300` plays five minutes.

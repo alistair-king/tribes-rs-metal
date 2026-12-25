@@ -73,7 +73,10 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
         boot::run_server(&mut vm);
         return Ok(());
     }
-    draw::run("Tribes 2", &mut Play::new(vm))
+    let mut play = Play::new(vm);
+    let result = draw::run("Tribes 2", &mut play);
+    play.close();
+    result
 }
 /// Show the licence once and give the player a name to start with.
 fn prepare_player(game: &Path, user: &Path) -> io::Result<()> {

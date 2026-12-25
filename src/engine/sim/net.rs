@@ -1,5 +1,5 @@
 //! Packets between this program and others.
-use super::{serve::Guest, to_int, Sim};
+use super::{serve::Guest, to_int, Sim, TICK};
 use crate::{
     engine::vm::Vm,
     network::{
@@ -44,6 +44,11 @@ const MOST_ASKS: u32 = 15;
 /// The original divides this by packets per second.
 const SECOND: u32 = 1024;
 /// Until both sides agree.
+/// The original never sends packets of more than 1500 bytes.
+const FILE_RATE: Rate = Rate {
+    pause: TICK,
+    size: 1000,
+};
 const FIRST_RATE: Rate = Rate {
     pause: 102,
     size: 200,
@@ -244,6 +249,19 @@ impl<P> Peer<P> {
             sent: 0,
         }
     }
+    /// No program at all, but a file. It gets a packet in every tick.
+    pub fn file(vm: &Vm<Sim>) -> Self {
+        let nowhere = SocketAddr::from(([0; 4], 0));
+        let numbers = Numbers {
+            server: 0,
+            client: 0,
+        };
+        Self {
+            rate: FILE_RATE,
+            news: [false; 2],
+            ..Self::new(nowhere, numbers, "client", vm)
+        }
+    }
     pub fn receive(&mut self, net: &mut Net, now: u32, bytes: &[u8]) -> Read<Received<Trip<P>>> {
         let received = self.link.receive(bytes)?;
         (self.heard, self.asks) = (now, 0);
@@ -309,13 +327,13 @@ impl<P> Peer<P> {
     pub fn is_due(&self, now: u32) -> bool {
         !self.link.is_full() && now >= self.sent + self.pause()
     }
-    pub fn send(
+    /// The next packet, which is due now.
+    pub fn packet(
         &mut self,
-        net: &mut Net,
         now: u32,
         view: &Record,
         more: impl FnOnce(&mut Writer, &mut Known) -> Read<P>,
-    ) -> Read<()> {
+    ) -> Read<Vec<u8>> {
         // Keep to the rhythm, even if it is no multiple of a tick.
         let pause = self.pause();
         self.sent = (self.sent + pause).clamp(now.saturating_sub(pause), now);
@@ -324,15 +342,16 @@ impl<P> Peer<P> {
             news[0].then_some(self.rate),
             news[1].then_some(self.wishes.most),
         ];
-        let bytes = self.link.send(self.size(), rates, view, |bits, known| {
+        self.link.send(self.size(), rates, view, |bits, known| {
             Ok(Trip {
                 sent: now,
                 rates: news,
                 more: more(bits, known)?,
             })
-        })?;
-        net.send_badly(now, self.address, bytes, self.bad);
-        Ok(())
+        })
+    }
+    pub fn send(&self, net: &mut Net, now: u32, packet: Vec<u8>) {
+        net.send_badly(now, self.address, packet, self.bad);
     }
     pub fn leave(&self, net: &Net, why: &str) {
         let greeting = Greeting::Leave {

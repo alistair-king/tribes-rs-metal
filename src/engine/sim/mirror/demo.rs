@@ -103,5 +103,15 @@ const CALLS: &[Row] = &[
             .map_or(0, |mirror| mirror.now)
             .into()
     }),
-    ("", "isRecordingDemo", |_, _| false.into()),
+    ("", "startRecord", |vm, a| {
+        vm.start_recording(&a[0]);
+        ().into()
+    }),
+    ("", "stopRecord", |vm, _| {
+        vm.stop_recording();
+        ().into()
+    }),
+    ("", "isRecordingDemo", |vm, _| {
+        vm.host.recorder.is_some().into()
+    }),
 ];

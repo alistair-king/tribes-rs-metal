@@ -162,7 +162,7 @@ impl Vm<Sim> {
     fn post_bolt(&mut self, id: u32, at: [f32; 2], target: Option<u32>) {
         let middle = self.host.position(id);
         let size: Vector = self.host.floats(id, "scale");
-        for guest in self.host.net.guests.values_mut() {
+        for guest in self.host.hearers() {
             let Some(storm) = guest.seen.number(id) else {
                 continue;
             };

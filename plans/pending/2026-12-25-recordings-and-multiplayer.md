@@ -136,6 +136,12 @@ The test does this for all 19 recordings. **Still open:** nobody has watched one
 
 `startRecord` needs a packet writer, which part 2 builds anyway.
 
+- [x] Record on a server elsewhere: the packets as they come, after a picture of everything known.
+- [x] Record a game on this computer. No packets exist there, so we write those that a player elsewhere would get.
+- [x] Check: our own player shows the same objects, places, HUD and chat as the game did, also with delay and loss and through a change of mission. The original's first pictures and blocks come out the same when we write them again.
+
+Open: nobody has tried a file of ours in the original program.
+
 ## Part 2: Multiplayer
 
 ### Phase 7: Two programs on one Mac (large)

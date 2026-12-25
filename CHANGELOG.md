@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.8 — 2026-12-26
+
+### Added
+
+- Making recordings, with F3 and F4 as in the original. It works in a game on this Mac and on a server elsewhere, and goes on through a change of mission. The files have the original's format.
+- `startRecord`, `stopRecord` and an honest `isRecordingDemo` for scripts.
+
+### Changed
+
+- When a recording starts, moves that the server hadn't answered yet count for the first correction, as they do in a running game.
+
 ## 0.2.7 — 2026-12-26
 
 ### Added

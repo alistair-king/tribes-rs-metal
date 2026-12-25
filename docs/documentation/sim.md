@@ -107,6 +107,15 @@ A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is d
 
 `browse.rs` finds servers. `search` calls to everyone, `tick_browse` asks each server that answered, and `queried` handles what comes in, also when others look for us. Scripts hear of changes through `updateServerBrowser` and `updateServerBrowserStatus`. `gui/browser.rs` turns the result into rows for `GuiServerBrowser`. Its columns show the field that their key says, so a player can order them.
 
+**Making a recording.** `recorder.rs` holds the `Recorder`, which `startRecord` creates, and `Picture`, everything that a recording starts with. There are two ways to fill it:
+
+| Game | Picture | Packets |
+|---|---|---|
+| On a server elsewhere | `mirror/tape.rs`, from the mirror's objects. It waits for the end of a tick in which no event is missing | As they arrive, unchanged |
+| On this computer | `serve/tape.rs`, from the game itself | There are none, so a `Guest` that is only a file gets those that a player elsewhere would get in the player's place. Each of them arrives |
+
+Whatever tells one player something goes through `hearer(id)` or `hearers()`, which include that `Guest`. A new call that sends something to players must use them too, or recordings will lack it. `stop_recording` writes the file. It also runs when the connection goes, on `quit` and when the window closes.
+
 In tests, sockets only listen on 127.0.0.1.
 
-`tests/net.rs` runs a server and players in one process, each with a `Vm` of its own.
+`tests/recorder.rs` records matches and plays the files next to what was seen. `tests/net.rs` runs a server and players in one process, each with a `Vm` of its own.
