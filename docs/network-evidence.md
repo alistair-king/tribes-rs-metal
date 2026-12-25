@@ -84,6 +84,26 @@ From reading the code between `0x5c0630` and `0x5c28d4`. Each message is one UDP
 
 If a flag for a login is set, 16 bits with a size follow, and then the login itself. We only know the way without one, as on a local network. The texts of kind 32 are what `connect` got after the password. The lowest bit of both numbers together, with exclusive or, is the second bit of every later packet.
 
+## How a player finds a server
+
+Four more messages work without a connection. Each starts with its number, a byte of flags and a key of 32 bits, and the answer repeats both. All of this is from the code at `0x5c7000` to `0x5cb160`.
+
+| Number | Message | Then |
+|---|---|---|
+| 14 | Is there a server? | |
+| 16 | Yes | `VER5`, protocol, oldest understood protocol, version of the program (25034), name of the server up to 24 letters |
+| 18 | What goes on there? | |
+| 20 | This | Mods, game type, mission, flags, players, most players, bots (a byte each), megahertz (16 bits), description, and a longer text with teams and scores |
+
+- Texts are packed like all others. With 2 in the flags they aren't, and start with their length in a byte. The long text always is plain, with 16 bits for its length.
+- The flags of the game, from the lowest bit: dedicated, password, Linux, tournament, no aliases, team damage, pure, long view.
+- To search the local network, a program sends message 14 to everyone at port 28000. Each server that answers is asked again by itself, which gives its ping.
+- A question is repeated after 800 ms, four times at most. Ten servers are asked for a sign of life at once, and two for details.
+- With 1 in the flags, some servers don't answer. That depends on a state at `0x5c0180` that we don't know. Ours always answers.
+- The original sends to `255.255.255.255`. On a Mac with several networks that can fail, so we send to the address for everyone in each network.
+
+No recording has these messages, so nothing but the code confirms them.
+
 ## What a server sends, and when
 
 From the recordings, unless it says otherwise. Our server does the same.

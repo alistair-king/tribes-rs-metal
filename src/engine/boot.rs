@@ -1,11 +1,18 @@
 //! Starts the game the way the original executable does: hand the command line
 //! to `console_start.cs` and let the scripts do the rest.
 use super::{sim::Sim, vfs::Vfs, vm::from_bytes, vm::Vm};
-use std::{io, path::Path};
+use std::{
+    io,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 const BOOT_SCRIPT: &str = "console_start.cs";
 /// The simulation runs in steps of 32 ms, as in the original.
 pub const TICK: u32 = 32;
+/// A server that is later than this doesn't try to catch up.
+const LONGEST_DELAY: Duration = Duration::from_millis(250);
 
 /// Run the boot script. `args` are the original's options, for example
 /// `-dedicated -mission Katabatic CTF` or `-mod Classic`. Put `-mod` last: the
@@ -23,6 +30,21 @@ pub fn boot(game: &Path, user: &Path, args: &[&str]) -> io::Result<Vm<Sim>> {
         return Err(io::Error::other("the boot script has a syntax error"));
     }
     Ok(vm)
+}
+/// Run a server in real time and without a window, until scripts quit.
+pub fn run_server(vm: &mut Vm<Sim>) {
+    let tick = Duration::from_millis(TICK.into());
+    let mut due = Instant::now();
+    while !vm.host.quit {
+        vm.tick();
+        due += tick;
+        let now = Instant::now();
+        if now > due + LONGEST_DELAY {
+            // Loading took a while. Don't hurry through what was missed.
+            due = now;
+        }
+        thread::sleep(due.saturating_duration_since(now));
+    }
 }
 /// Let game time pass.
 pub fn run(vm: &mut Vm<Sim>, milliseconds: u32) {

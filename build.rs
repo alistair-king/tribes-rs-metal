@@ -6,7 +6,7 @@ fn main() {
     let out = env::var("OUT_DIR").unwrap();
     let mut ar = Command::new("ar");
     ar.args(["rcs", &format!("{out}/libnative.a")]);
-    for source in ["scene.m", "sound.m", "inflate.c", "texture.c"] {
+    for source in ["scene.m", "sound.m", "inflate.c", "texture.c", "network.c"] {
         println!("cargo:rerun-if-changed=native/{source}");
         let object = format!("{out}/{source}.o");
         let mut clang = Command::new("xcrun");

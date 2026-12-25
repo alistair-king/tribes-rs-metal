@@ -45,6 +45,7 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 | `bot.rs`, `bot/` | Computer players: tasks, steps, senses, aiming, walking |
 | `goals.rs`, `camera.rs`, `zoom.rs`, `animation.rs` | Tasks and waypoints, observer cameras, zoom, sequences |
 | `blast.rs` | Notes explosions and splashes for the scene |
+| `net.rs`, `serve/`, `mirror/`, `browse.rs` | Playing over a network, see below |
 
 ## Showing a game that runs elsewhere
 
@@ -82,7 +83,7 @@ const CALLS: &[Row] = &[
 
 ## Playing over a network
 
-`net.rs` holds the socket and what both sides share. `Peer` adds the time to a `Link`: when a packet is due, how long an answer takes, and when to give up. Sockets are bound to `127.0.0.1` for now.
+`net.rs` holds the socket and what both sides share. `Peer` adds the time to a `Link`: when a packet is due, how long an answer takes, and when to give up. Packets go to and come from the local network only, which `is_near` decides.
 
 **The server** keeps running the game as before. The connection of a player from outside is a `GameConnection` like that of the local player, with a `Guest` in `Sim::net`.
 
@@ -103,5 +104,9 @@ A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is d
 `own_move` carries out a move before the server has it. When the exact state comes, `receive_control` sets it and repeats the moves that the server didn't have yet. For players that is `walk_again`, for vehicles `drive_vehicle`, for turrets `steer_turret`. `drive_vehicle` is also the first half of `tick_vehicle` on a server, which adds the triggers, crashes and damage.
 
 `Peer` keeps to the rates that both sides agreed on. `Wishes` reads them from `$pref::Net`.
+
+`browse.rs` finds servers. `search` calls to everyone, `tick_browse` asks each server that answered, and `queried` handles what comes in, also when others look for us. Scripts hear of changes through `updateServerBrowser` and `updateServerBrowserStatus`. `gui/browser.rs` turns the result into rows for `GuiServerBrowser`. Its columns show the field that their key says, so a player can order them.
+
+In tests, sockets only listen on 127.0.0.1.
 
 `tests/net.rs` runs a server and players in one process, each with a `Vm` of its own.

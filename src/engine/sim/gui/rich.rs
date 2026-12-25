@@ -193,10 +193,10 @@ impl Writer<'_> {
             match space {
                 Some(b'\n') => self.end_line(),
                 Some(b'\t') if !self.tabs.is_empty() => {
-                    let from = self.pen[0] - self.margins[0];
-                    let stop = self.tabs.iter().find(|stop| **stop > from);
-                    if let Some(stop) = stop {
-                        self.pen[0] = self.margins[0] + stop;
+                    // Margins don't move the stops.
+                    let from = self.pen[0];
+                    if let Some(stop) = self.tabs.iter().find(|stop| **stop > from) {
+                        self.pen[0] = *stop;
                     }
                 }
                 Some(space) => self.piece(&[space]),

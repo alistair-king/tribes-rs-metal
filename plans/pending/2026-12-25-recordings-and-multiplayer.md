@@ -152,11 +152,13 @@ The test does this for all 19 recordings. **Still open:** nobody has watched one
 
 1. [x] Lost, late and repeated packets.
 2. [x] The player's own movement is predicted and corrected.
-3. [ ] Hosting and joining from the original menus on a local network.
+3. [x] Hosting and joining from the original menus on a local network.
 
 → Check: the phase 7 match also finishes with 150 ms delay and 5% loss, simulated on one Mac. Then two Macs play by hand.
 
 **26 December 2026:** the first half of the check holds. `a_match_over_a_bad_network` plays with 150 ms and 5% loss in each direction, so the ping is about 350 ms. `pilots_steer_without_delay` does the same with all six vehicles.
+
+Hosting and joining from the menus works between programs on one Mac, also through its address in the local network. **Still open:** two people on two Macs.
 
 ### Phase 9: Servers of the original game (unknown size)
 

@@ -5,6 +5,7 @@ use super::{
         Sim,
     },
     art::Font,
+    browser,
     layout::int,
     look::Color,
     paint::{Area, Painter, WHITE},
@@ -22,6 +23,8 @@ pub(super) struct Row {
     pub text: Rc<str>,
     pub active: bool,
     pub style: i32,
+    /// Rows with a lower one come first, whatever the order is.
+    pub rank: u8,
 }
 struct Column {
     key: i32,
@@ -58,6 +61,9 @@ pub(super) struct List {
     styles: HashMap<i32, Style>,
     first: Order,
     second: Order,
+    /// Each column shows the field that its key says. Otherwise they show the
+    /// fields in turn.
+    keyed: bool,
 }
 
 /// What a press on a list hit.
@@ -66,7 +72,7 @@ pub(super) enum Spot {
     Cell { row: usize, column: usize },
 }
 
-fn field(text: &str, i: usize) -> &str {
+pub(super) fn field(text: &str, i: usize) -> &str {
     text.split('\t').nth(i).unwrap_or_default()
 }
 fn compare(a: &str, b: &str, numbers: bool) -> Ordering {
@@ -88,14 +94,14 @@ impl List {
         self.rows.sort_by(order);
         self.selected = self.rows.iter().position(|row| Some(row.id) == chosen);
     }
-    fn sort(&mut self) {
+    pub fn sort(&mut self) {
         let numeric = |key| {
             let column = self.columns.iter().find(|column| column.key == key);
             column.is_some_and(|column| column.flags.contains("numeric"))
         };
         let orders = [self.first, self.second].map(|order| (order, numeric(order.key)));
         self.sort_by(|a, b| {
-            let mut result = Ordering::Equal;
+            let mut result = a.rank.cmp(&b.rank);
             for (order, numbers) in orders {
                 let i = order.key.max(0) as usize;
                 let one = compare(field(&a.text, i), field(&b.text, i), numbers);
@@ -217,7 +223,10 @@ impl Vm<Sim> {
             list.rows[i].text.clone(),
         ];
         self.reveal_row(id, i);
-        self.notify(id, "onSelect", &args);
+        match self.shown_server(id) {
+            Some(address) => self.notify(id, "onSelect", &[address]),
+            None => self.notify(id, "onSelect", &args),
+        };
         if self.host.get(id).is_some() {
             self.command(id, "command");
         }
@@ -260,11 +269,15 @@ impl Vm<Sim> {
                 let args = [column.to_string(), row.to_string(), place];
                 self.notify(id, "onRightMouseDown", &args.map(Rc::from));
             }
-            Some(Spot::Cell { row, .. }) if button == 0 => {
+            Some(Spot::Cell { row, column }) if button == 0 => {
                 if &*self.host.text(id, "noSelect") == "1" {
                     return;
                 }
+                let key = self.list(id).columns.get(column).map(|column| column.key);
                 self.select_row(id, Some(row));
+                if key == Some(browser::FAVORITE) {
+                    self.toggle_favorite(id);
+                }
                 if twice && self.host.get(id).is_some() {
                     self.command(id, "altCommand");
                     self.notify(id, "onDoubleClick", &[]);
@@ -399,7 +412,9 @@ pub(super) fn paint(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
         };
         if fancy {
             place.at[0] = whole[0];
-            for (column, text) in list.columns.iter().zip(row.text.split('\t')) {
+            for (i, column) in list.columns.iter().enumerate() {
+                let i = if list.keyed { column.key as usize } else { i };
+                let text = field(&row.text, i);
                 place.size[0] = column.width;
                 if column.flags.contains("icon") {
                     icons.extend(text.split(':').map(|name| (place, Rc::from(name))));
@@ -543,6 +558,7 @@ fn add_row(vm: &mut Vm<Sim>, a: &[Rc<str>]) -> Value {
         text: a.get(2).cloned().unwrap_or_default(),
         active: true,
         style: 0,
+        rank: 0,
     };
     list.rows.insert(at, row);
     list.selected = list.selected.map(|s| if s >= at { s + 1 } else { s });
@@ -776,11 +792,17 @@ pub(super) const CALLS: &[Call] = &[
     ("ShellFancyArray", "addColumn", |vm, a| {
         let number = |i: usize| a.get(i).map_or(0, |n| int(n));
         let (least, most) = (number(4), number(5).max(1));
+        let keyed = vm.is_browser(this(a));
+        let flags = match a.get(6) {
+            None if keyed => browser::flags(number(1)).into(),
+            flags => flags.cloned().unwrap_or_default(),
+        };
+        vm.list(this(a)).keyed = keyed;
         let column = Column {
             key: number(1),
             name: a[2].clone(),
             width: number(3).clamp(least.min(most), most),
-            flags: a.get(6).cloned().unwrap_or_default(),
+            flags,
         };
         vm.list(this(a)).columns.push(column);
         vm.fit_list(this(a));

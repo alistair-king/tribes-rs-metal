@@ -21,6 +21,7 @@ use crate::{
     },
     network::{
         greeting::{Greeting, Numbers, PROTOCOL},
+        query::Letter,
         recording,
         wire::{Record, Value},
     },
@@ -48,6 +49,10 @@ impl Vm<Sim> {
     pub(in crate::engine::sim) fn listen(&mut self) {
         self.host.net.send_late(self.host.time);
         for (from, bytes) in self.host.net.take() {
+            if let Ok(Some(letter)) = Letter::read(&bytes) {
+                self.queried(from, letter);
+                continue;
+            }
             match Greeting::read(&bytes) {
                 Ok(Some(greeting)) => self.greeted(from, greeting),
                 Ok(None) => {
@@ -398,9 +403,16 @@ impl Guest {
 pub(in crate::engine::sim) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
-fn open_port(vm: &mut Vm<Sim>, port: u16) -> bool {
-    // Only programs on this Mac can connect for now.
-    let result = vm.host.net.bind(Ipv4Addr::LOCALHOST, port);
+/// Listen where `$Host::BindAddress` says, or everywhere.
+pub(in crate::engine::sim) fn open_port(vm: &mut Vm<Sim>, port: u16) -> bool {
+    let wish = vm.global("Host::BindAddress");
+    let address = match wish.parse() {
+        // Tests stay on this Mac.
+        _ if cfg!(test) => Ipv4Addr::LOCALHOST,
+        Ok(address) => address,
+        Err(_) => Ipv4Addr::UNSPECIFIED,
+    };
+    let result = vm.host.net.bind(address, port);
     if let Err(reason) = &result {
         vm.print(Level::Error, format!("Port {port} can't be used: {reason}"));
     }

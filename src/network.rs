@@ -6,6 +6,7 @@ pub mod link;
 #[cfg(test)]
 mod message_tests;
 pub mod packet;
+pub mod query;
 pub mod recording;
 pub mod wire;
 use bits::{Reader, Writer};

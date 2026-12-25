@@ -8,6 +8,7 @@ use crate::engine::vm::{number::to_int, Objects, Vm};
 use std::{collections::HashMap, rc::Rc};
 
 pub mod art;
+mod browser;
 mod chat;
 mod controls;
 pub mod display;
@@ -207,6 +208,7 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
     for table in [
         CANVAS,
         CONTROL,
+        browser::CALLS,
         controls::CALLS,
         display::CALLS,
         edit::CALLS,

@@ -44,6 +44,10 @@ The table has one layout for each class, and the lists that give classes their n
 
 `Link` is one side of a connection. `post` takes an event, and `send` puts as many into a packet as fit. If the other side doesn't confirm a packet, its events are sent again. `receive` says which of our packets arrived and which got lost, so the caller can repeat what it told about objects. Up to 30 packets may be on their way. `tag` gives a text its number the first time it is used.
 
+## `query.rs`
+
+The four messages that find servers. `Letter::read` returns nothing for other packets, so `listen` tries it first. A server's answer never gets longer than 1500 bytes. The text with the scores is cut off if necessary.
+
 ## `bits.rs`
 
 `Reader` reads numbers, directions, places and compressed text, and `Writer` writes them. `letters.txt` says how common each letter is, from which the code for compressed text follows.

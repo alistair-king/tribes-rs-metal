@@ -36,10 +36,13 @@ With each picture `Ears::listen` (`sound/ears.rs`) works out how loud every voic
 
 ## `native/`
 
+macOS asks for no pictures while a window is hidden. A timer in `scene.m` then keeps the game going, 30 times a second.
+
 | File | Does |
 |---|---|
 | `scene.m`, `scene.metal` | Window, events, Metal and the shaders |
 | `sound.m` | Mixes the voices, plays music and reports its end |
+| `network.c` | Lists the addresses that reach everyone in the networks of this Mac |
 | `texture.c` | Decodes PNG, JPEG and BMP with ImageIO |
 | `inflate.c` | Unpacks with zlib |
 

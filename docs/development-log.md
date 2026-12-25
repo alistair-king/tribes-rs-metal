@@ -3727,3 +3727,17 @@ The match also plays with 150 ms and 5% loss in each direction. Players and pilo
 - The original asks for fewer and smaller packets than we sent. With its default rates the corrections are as small as before.
 
 Formatting, strict Clippy and all 176 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Multiplayer, phase 8, second part: the local network
+
+The original menu now finds games in the local network, shows what goes on in them and joins them. A player can host from the menu and play along. Both have tests between two programs.
+
+Then I ran the real program, which the tests don't do, and found three faults:
+
+- `-dedicated`, as the README recommended since 0.2.5, opened a window that did nothing while nobody saw it. It now runs without one.
+- A hidden window stopped the game for everyone in it. With the screen locked, a host now answers within 10 ms (median of 90 questions, slowest 31).
+- `255.255.255.255` had no route on this Mac. Sending to each network's own address worked.
+
+A script on the same Mac got answers from a running server through 127.0.0.1, through the Mac's own address and after a call to everyone in the network. No second computer was involved, so firewalls and macOS's questions about the local network are untested.
+
+Formatting, strict Clippy and all 179 tests passed, with recordings and installer. No independent reviewer was available.

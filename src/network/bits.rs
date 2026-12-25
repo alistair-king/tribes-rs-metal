@@ -111,6 +111,12 @@ impl<'a> Reader<'a> {
         self.before = Some(text);
         Ok(out)
     }
+    /// A text that isn't packed, after its length in so many bits.
+    pub fn plain(&mut self, width: usize) -> Read<String> {
+        let length = self.int(width)?;
+        let letters = (0..length).map(|_| Ok(self.int(8)? as u8));
+        Ok(plain(&letters.collect::<Read<Vec<_>>>()?))
+    }
     fn letters(&mut self) -> Read<Vec<u8>> {
         let packed = self.flag()?;
         let length = self.int(8)? as usize;
@@ -217,6 +223,12 @@ impl Writer {
             self.before = None;
         }
         self.letters(&text[shared..]);
+    }
+    pub fn plain(&mut self, text: &str, width: usize, most: usize) {
+        let mut text = crate::engine::vm::to_bytes(text);
+        text.truncate(most);
+        self.int(text.len() as u32, width);
+        text.iter().for_each(|letter| self.int((*letter).into(), 8));
     }
     fn letters(&mut self, text: &[u8]) {
         let codes = &*letters::CODES;

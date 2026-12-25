@@ -69,6 +69,10 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
     if let Some(file) = recording {
         vm.watch(file);
     }
+    if given("-dedicated") {
+        boot::run_server(&mut vm);
+        return Ok(());
+    }
     draw::run("Tribes 2", &mut Play::new(vm))
 }
 /// Show the licence once and give the player a name to start with.

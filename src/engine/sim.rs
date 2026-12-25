@@ -7,6 +7,7 @@
 mod animation;
 mod blast;
 mod bot;
+mod browse;
 mod calls;
 mod camera;
 mod classes;
@@ -178,6 +179,7 @@ pub struct Sim {
     net: net::Net,
     /// A server that the player waits for.
     joining: Option<mirror::Joining>,
+    browse: browse::Browse,
     /// Commands for the server, each with the texts of its tags.
     outbox: Vec<Command>,
     /// Objects that every player should know, wherever they are.
@@ -231,6 +233,7 @@ impl Default for Sim {
             mirror: None,
             net: Default::default(),
             joining: None,
+            browse: browse::Browse::default(),
             outbox: Vec::new(),
             always_scoped: BTreeSet::new(),
             stops: false,
@@ -606,6 +609,7 @@ impl Vm<Sim> {
         bot::register(self);
         mirror::register(self);
         serve::register(self);
+        browse::register(self);
         self.host.next = ROOT;
         self.add_built_in("SimGroup", "RootGroup");
         self.host.next = FIRST_ID;
@@ -783,6 +787,7 @@ impl Vm<Sim> {
     pub fn tick(&mut self) {
         self.listen();
         self.tick_joining();
+        self.tick_browse();
         if self.host.mirrored {
             return self.tick_mirror();
         }

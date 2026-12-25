@@ -171,19 +171,32 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     Speaker *speaker;
     SceneGame game;
     CFTimeInterval last;
-    BOOL captured;
+    BOOL captured, hidden;
 }
 - (BOOL)acceptsFirstResponder { return YES; }
-- (void)drawRect:(NSRect)rect {
+// Let the game go on until now. NULL if there is nothing to draw.
+- (const SceneFrame *)step {
     CFTimeInterval now = CACurrentMediaTime();
     double passed = last ? now - last : 0;
     last = now;
     CGSize size = self.drawableSize;
-    if (size.width < 1 || size.height < 1) return;
+    if (size.width < 1 || size.height < 1) return NULL;
     const SceneFrame *f = game.frame(game.context, passed, size.width, size.height);
     [speaker play:&f->sound];
-    if (f->quit) { [self.window performClose:nil]; return; }
+    if (f->quit) { [self.window performClose:nil]; return NULL; }
     [self capture:f->captureMouse && self.window.isKeyWindow];
+    return f;
+}
+// A hidden window gets no pictures, but others may play on this server.
+- (void)stepHidden {
+    if (CACurrentMediaTime() - last > 0.1) hidden = YES;
+    if (hidden && !self.paused) [self step];
+}
+- (void)drawRect:(NSRect)rect {
+    hidden = NO;
+    const SceneFrame *f = [self step];
+    if (!f) return;
+    CGSize size = self.drawableSize;
     MTLRenderPassDescriptor *pass = self.currentRenderPassDescriptor;
     id<CAMetalDrawable> drawable = self.currentDrawable;
     if (!pass || !drawable) return;
@@ -294,7 +307,12 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
         [window makeKeyAndOrderFront:nil];
         [window makeFirstResponder:view];
         [NSApp activate];
+        // Without this macOS slows down programs that nobody sees.
+        id<NSObject> awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"A game is running"];
+        NSTimer *hidden = [NSTimer scheduledTimerWithTimeInterval:1. / 30 target:view selector:@selector(stepHidden) userInfo:nil repeats:YES];
         [NSApp run];
+        [hidden invalidate];
+        [NSProcessInfo.processInfo endActivity:awake];
         window.delegate = nil;
     }
     return 0;

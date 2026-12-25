@@ -8,7 +8,7 @@ mod events;
 mod objects;
 mod online;
 
-pub(super) use online::Joining;
+pub(super) use online::{address, Joining};
 
 use super::{connection::SERVER, input, Sim, TICK};
 use crate::{

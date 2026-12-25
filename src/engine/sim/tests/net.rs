@@ -549,3 +549,152 @@ fn pilots_steer_without_delay() {
         party.wait(4500);
     }
 }
+
+/// Find a server with the original menu, look at it and join it.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_server_in_the_local_network_is_found() {
+    let user = folder("found-server");
+    let mut server = serve(&user, "Katabatic", "CTF", &[]);
+    server.eval_text("$Host::GameName = \"Made Up\"; $ServerName = \"Made Up\"; setNetPort(0);");
+    let port = server.host.net.address().unwrap().port();
+    let player = folder("found-player");
+    let vm = client(&player, "Seeker");
+    let mut party = Party {
+        vms: vec![server, vm],
+        users: vec![user, player],
+    };
+    let ask = |party: &mut Party, code: &str| party.vms[1].eval_text(code).to_string();
+    ask(
+        &mut party,
+        &format!("$JoinGamePort = {port}; QueryServers(\"LanServers\");"),
+    );
+    party.until(5, 1, "GMJ_StatusText.getValue() $= \"One server found.\"");
+    assert_eq!(
+        ask(
+            &mut party,
+            "return GMJ_Browser.rowCount() SPC isServerQueryActive();"
+        ),
+        "1 0"
+    );
+    ask(
+        &mut party,
+        "GMJ_Browser.setSelectedRow(0); Canvas.pushDialog(ServerInfoDlg);",
+    );
+    assert_eq!(
+        ask(&mut party, "return $JoinGameAddress;"),
+        format!("IP:127.0.0.1:{port}")
+    );
+    let info = ask(&mut party, "return GMJ_Browser.getServerInfoString();");
+    assert_eq!(
+        info.lines().take(6).collect::<Vec<_>>(),
+        [
+            "Made Up",
+            &format!("127.0.0.1:{port}"),
+            "base",
+            "High Frame Rate; Dedicated; Team Damage Off",
+            "Capture the Flag",
+            "Katabatic",
+        ]
+    );
+    let shown = ask(&mut party, "return SI_ContentWindow.getText();");
+    assert!(
+        shown.contains("TEAMS") && shown.contains("Starwolf"),
+        "{shown}"
+    );
+    super::scene::picture(&mut party.vms[1], "server-info");
+    ask(&mut party, "Canvas.popDialog(ServerInfoDlg);");
+    super::scene::picture(&mut party.vms[1], "server-list");
+    // A server that is gone times out, and stays below the others.
+    let gone = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let gone = gone.local_addr().unwrap();
+    ask(
+        &mut party,
+        &format!(
+            "pushServerAddress(\"IP:{gone}\"); GMJ_Browser.selectRowByAddress(\"IP:{gone}\");"
+        ),
+    );
+    party.until(8, 1, "!isServerQueryActive()");
+    assert_eq!(
+        ask(
+            &mut party,
+            "return GMJ_Browser.getServerStatus() SPC GMJ_Browser.getSelectedRow();"
+        ),
+        "timedOut 1"
+    );
+    // Nothing leaves the local network.
+    ask(&mut party, "pushServerAddress(\"IP:192.0.2.1:28000\");");
+    assert_eq!(ask(&mut party, "return isServerQueryActive();"), "0");
+    assert_eq!(
+        ask(&mut party, "return connect(\"IP:192.0.2.1:28000\");"),
+        "0"
+    );
+    ask(
+        &mut party,
+        "GMJ_Browser.setSelectedRow(0); JoinSelectedGame();",
+    );
+    party.until(60, 1, "Canvas.getContent().getName() $= PlayGui");
+    assert_eq!(party.server("return ClientGroup.getCount();"), "1");
+    // A solo mission isn't for others, and a full search says so.
+    party.vms[0].set_global("HostGameType", "SinglePlayer");
+    ask(&mut party, &format!("queryLanServers({port});"));
+    party.until(5, 1, "GMJ_StatusText.getValue() $= \"No servers found.\"");
+}
+
+/// The host plays too, and others find the game.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_player_hosts_from_the_menu() {
+    let users = [folder("hosting-host"), folder("hosting-guest")];
+    let vms = [client(&users[0], "Host"), client(&users[1], "Guest")];
+    let mut party = Party {
+        vms: vms.into(),
+        users: users.into(),
+    };
+    party.server(
+        "$Host::Port = 0; $Host::GameName = \"Made Up\"; $Host::BotsEnabled = 0;
+         $Host::TimeLimit = 5; LaunchGame(\"HOST\"); GMH_MissionType.setSelected(CTF);",
+    );
+    party.wait(500);
+    party.server("GM_TabView.setSelectedByIndex(1); GM_HostPane.onActivate();");
+    party.server("StartHostedGame();");
+    party.until(60, 0, "Canvas.getContent().getName() $= PlayGui");
+    let port = party.vms[0].host.net.address().unwrap().port();
+    party.vms[1].eval_text(&format!(
+        "$JoinGamePort = {port}; QueryServers(\"LanServers\");"
+    ));
+    party.until(5, 1, "GMJ_StatusText.getValue() $= \"One server found.\"");
+    party.vms[1].eval_text("GMJ_Browser.setSelectedRow(0); JoinSelectedGame();");
+    party.until(60, 1, "Canvas.getContent().getName() $= PlayGui");
+    assert_eq!(party.server("return ClientGroup.getCount();"), "2");
+    for _ in 0..2 {
+        for vm in &mut party.vms {
+            vm.input("mouse", "button0", 1.);
+        }
+        party.wait(200);
+        for vm in &mut party.vms {
+            vm.input("mouse", "button0", 0.);
+        }
+        party.wait(200);
+    }
+    party.until(60, 0, "$MatchStarted");
+    party.wait(3000);
+    // The guest knows itself, but nothing about an enemy far away. What it
+    // knows is where the host has it.
+    let [host, guest] = [0, 1].map(|i| {
+        let host = &party.vms[i].host;
+        let players = host.placed_of("Player").into_iter();
+        players.map(|id| host.position(id)).collect::<Vec<_>>()
+    });
+    assert_eq!((host.len(), guest.is_empty()), (2, false));
+    let near = |a: &[f32; 3], b: &[f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.1);
+    for place in &guest {
+        assert!(
+            host.iter().any(|other| near(place, other)),
+            "{host:?} {guest:?}"
+        );
+    }
+    // The game ends for everyone when the host leaves.
+    party.server("disconnect();");
+    party.until(5, 1, "!isObject(ServerConnection)");
+}

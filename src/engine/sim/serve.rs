@@ -7,7 +7,7 @@ mod news;
 mod objects;
 
 pub(super) use guest::{Guest, Sent};
-pub(super) use host::register;
+pub(super) use host::{open_port, register};
 pub(super) use objects::packed;
 #[cfg(test)]
 pub(super) use objects::Teller;

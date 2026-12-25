@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.7 — 2026-12-26
+
+### Added
+
+- Hosting and joining in a local network from the original menus. The list shows name, ping, mission and players, and the window about a server shows teams and scores. Favorites, searching by name and entering an address work too.
+- `$Host::BindAddress` chooses the address where a server listens.
+
+### Changed
+
+- Programs now listen on all addresses of the Mac, not only for copies on the same one. They ignore everyone outside the local network.
+- With `-dedicated` no window opens, and the server runs by itself.
+- A game goes on while its window is hidden, as others may play in it.
+- Tab stops in formatted text count from the left edge, not from the margin.
+
 ## 0.2.6 — 2026-12-26
 
 ### Added

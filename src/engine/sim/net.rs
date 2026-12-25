@@ -15,9 +15,25 @@ use std::{
     collections::BTreeMap,
     hash::{BuildHasher, RandomState},
     io,
-    net::{Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     rc::Rc,
 };
+
+/// Whether an address is on this Mac or in the same local network. Nothing is
+/// sent to others or heard from them. That comes later, and only if the player
+/// wants it.
+pub(super) fn is_near(address: &SocketAddr) -> bool {
+    match address.ip() {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(_) => false,
+    }
+}
+
+/// More than any Mac has.
+const MOST_NETWORKS: usize = 16;
+extern "C" {
+    fn network_broadcasts(addresses: *mut u32, most: i32) -> i32;
+}
 
 /// Longer than any packet of the original.
 const LONGEST: usize = 1500;
@@ -70,6 +86,7 @@ impl Net {
         self.socket = None;
         let socket = UdpSocket::bind((address, port))?;
         socket.set_nonblocking(true)?;
+        socket.set_broadcast(true)?;
         self.socket = Some(socket);
         Ok(())
     }
@@ -82,7 +99,10 @@ impl Net {
         let mut buffer = [0; LONGEST];
         while let Some(socket) = &self.socket {
             match socket.recv_from(&mut buffer) {
-                Ok((size, from)) => packets.push((from, buffer[..size].to_vec())),
+                Ok((size, from)) if is_near(&from) => {
+                    packets.push((from, buffer[..size].to_vec()));
+                }
+                Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 // Someone's port is closed. That comes up as a timeout.
                 Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
@@ -93,8 +113,24 @@ impl Net {
     }
     /// A packet may get lost, so whether it left doesn't matter either.
     pub fn send(&self, to: SocketAddr, bytes: &[u8]) {
-        if let Some(socket) = &self.socket {
+        if let Some(socket) = self.socket.as_ref().filter(|_| is_near(&to)) {
             let _ = socket.send_to(bytes, to);
+        }
+    }
+    /// To every program in the local networks that listens at this port.
+    pub fn send_around(&self, port: u16, bytes: &[u8]) {
+        let Some(socket) = &self.socket else { return };
+        let mut all = [0; MOST_NETWORKS];
+        if self.address().is_some_and(|own| !own.ip().is_loopback()) {
+            // SAFETY: the call writes no more numbers than there is room for.
+            unsafe { network_broadcasts(all.as_mut_ptr(), MOST_NETWORKS as i32) };
+        }
+        let networks = all.iter().filter(|address| **address != 0);
+        let networks = networks.map(|address| (Ipv4Addr::from(*address), port).into());
+        let sent = networks.filter(|to| is_near(to) && socket.send_to(bytes, *to).is_ok());
+        if sent.count() == 0 {
+            // Without a network there may still be another copy on this Mac.
+            let _ = socket.send_to(bytes, (Ipv4Addr::LOCALHOST, port));
         }
     }
     pub fn greet(&self, to: SocketAddr, greeting: &Greeting) {

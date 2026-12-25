@@ -16,7 +16,7 @@ You need your own copy of the original installer. This repository contains no ga
 
 What doesn't work yet:
 
-- **Playing with other computers.** Several copies on one Mac can play together, see below. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers the rest.
+- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers the rest.
 - **Making recordings.** It can only play them.
 - Shadows, decals, reflections and light from explosions are not drawn.
 
@@ -75,13 +75,17 @@ Calls so far to engine functions that are still to be written:
      2 item.scopewhensensorvisible
 ```
 
-To play together on one Mac, start a server in one terminal:
+To play with others in your local network, one player opens **LAN GAME**, then **HOST**, and starts a game. The others open **LAN GAME**, then **JOIN**, choose the game in the list and click **JOIN GAME**. macOS may ask whether the program or your terminal may find devices in the local network and accept connections. Both have to be allowed.
+
+The list only finds games on port 28000, as in the original. For another port, press Insert in the list and enter the address. The program ignores everyone outside the local network. `$Host::BindAddress` in `user/base/prefs/serverPrefs.cs` can limit a server to one address of your Mac, and `$Host::Password` sets a password.
+
+A server without a window runs until you press Ctrl+C:
 
 ```sh
 target/release/tribes -dedicated -nologin -mission Katabatic CTF
 ```
 
-Then start the game as usual, open the console and type `JoinGame("IP:127.0.0.1:28000");`. Every copy with a window needs a `user` folder of its own. The menus can't find servers yet, and other computers can't join.
+Copies on the same Mac find each other in the same way. Each one with a window needs a `user` folder of its own.
 
 To watch a recording of the original game, wherever the file is:
 
@@ -111,7 +115,7 @@ Keys, mouse, sound and graphics are set in the options of the game. The scripts 
 |---|---|
 | `src/engine/` | The engine: files, script language, objects, scene and sound |
 | `src/` | What the engine is built on: archives, collision, movement, building and terrain files |
-| `native/` | The window, graphics and sound of the Mac, in Objective-C and Metal |
+| `native/` | The window, graphics, sound and networks of the Mac, in Objective-C, C and Metal |
 | `tests/mods/` | Small mods that define what "fully scriptable" means |
 | `docs/` | The [modding guide](docs/modding.md), a [page for each module](docs/documentation/README.md), and what we learned from the original program |
 | `plans/` | Plans, finished and unfinished |

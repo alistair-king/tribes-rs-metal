@@ -7,7 +7,8 @@ use crate::{
         sim::{
             connection::SERVER,
             methods::{add_rows, truth, Row},
-            net::{Bad, Peer, Wishes},
+            net::{is_near, Bad, Peer, Wishes},
+            serve::open_port,
             Sim,
         },
         vm::{Level, Objects, Vm},
@@ -49,7 +50,7 @@ pub(super) struct Online {
 }
 
 /// `IP:127.0.0.1:28000`, with or without the start and the port.
-fn address(text: &str) -> Option<SocketAddr> {
+pub(in crate::engine::sim) fn address(text: &str) -> Option<SocketAddr> {
     let text = text.trim();
     let text = match text.get(..3) {
         Some(start) if start.eq_ignore_ascii_case("ip:") => &text[3..],
@@ -61,24 +62,18 @@ fn address(text: &str) -> Option<SocketAddr> {
 
 impl Vm<Sim> {
     fn connect(&mut self, a: &[Rc<str>]) -> bool {
-        // Other people's servers come later, and only if the player wants that.
-        let found = address(&a[0]).filter(|address| address.ip().is_loopback());
-        let Some(address) = found else {
+        let Some(address) = address(&a[0]).filter(is_near) else {
             self.print(
                 Level::Error,
-                format!("{}: only servers on this Mac can be joined for now", a[0]),
+                format!("{}: not in the local network, so it can't be joined", a[0]),
             );
             return false;
         };
         if self.host.mirrored || self.host.find(SERVER).is_some() {
             return false;
         }
-        if self.host.net.address().is_none() {
-            let bound = self.host.net.bind(std::net::Ipv4Addr::LOCALHOST, 0);
-            if let Err(reason) = bound {
-                self.print(Level::Error, format!("No port can be used: {reason}"));
-                return false;
-            }
+        if self.host.net.address().is_none() && !open_port(self, 0) {
+            return false;
         }
         let class = self.host.classes.find("GameConnection").expect("a class");
         let server = self.host.insert(class, SERVER, false);

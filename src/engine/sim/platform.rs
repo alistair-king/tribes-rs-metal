@@ -4,7 +4,7 @@ use super::{
     methods::{add_rows, Row},
     Sim,
 };
-use crate::engine::vm::Vm;
+use crate::{engine::vm::Vm, network::query::VERSION};
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
@@ -27,6 +27,8 @@ const CALLS: &[Row] = &[
     ("", "startHeartbeat", |_, _| ().into()),
     ("", "stopHeartbeat", |_, _| ().into()),
     ("", "setPureServer", |_, _| true.into()),
+    ("", "queryMasterGameTypes", |_, _| ().into()),
+    ("", "getT2VersionNumber", |_, _| (VERSION as i32).into()),
     ("", "WONGetAuthInfo", |_, _| "".into()),
     ("", "getIRCServerList", |_, _| "".into()),
     // There are no joysticks, force feedback or voice chat.

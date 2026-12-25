@@ -4,6 +4,7 @@ use super::{
     greeting::{Greeting, Numbers},
     link::Link,
     packet::{Body, Change, Connection, Head, Rate},
+    query::{Info, Letter, Query},
     recording::{self, Block, Recording},
     wire::{self, Known, Value},
     Sample,
@@ -565,4 +566,55 @@ fn events_survive_a_bad_line() {
     assert!(fates.iter().map(|fate| fate.0).eq(1..=fates.len() as u32));
     let lost = fates.iter().filter(|fate| !fate.1).count();
     assert!((fates.len() / 4..fates.len() / 2).contains(&lost), "{lost}");
+}
+
+#[test]
+fn questions_about_servers_come_back_the_same() {
+    let info = Info {
+        rules: "base".into(),
+        kind: "Capture the Flag".into(),
+        mission: "Made Up".into(),
+        flags: Info::DEDICATED | Info::PURE,
+        players: 3,
+        most_players: 64,
+        bots: 2,
+        speed: 733,
+        about: "Two\nlines".into(),
+        status: "2\nOne\t1\nTwo\t0\n0".into(),
+    };
+    let pong = Query::Pong {
+        version: 25034,
+        name: "A server".into(),
+    };
+    for query in [Query::Ping, Query::Ask, pong, Query::Tell(info.clone())] {
+        for flags in [0, 2] {
+            let letter = Letter {
+                flags,
+                key: 0x1234_5678,
+                query: query.clone(),
+            };
+            let bytes = letter.write();
+            assert_eq!(Letter::read(&bytes), Ok(Some(letter)));
+            for end in 1..bytes.len() {
+                assert!(Letter::read(&bytes[..end]).is_err());
+            }
+        }
+    }
+    // The layout of the original without packed texts.
+    let ping = Letter {
+        flags: 2,
+        key: 1,
+        query: Query::Ping,
+    };
+    assert_eq!(ping.write(), [14, 2, 1, 0, 0, 0]);
+    let long = Letter {
+        flags: 0,
+        key: 1,
+        query: Query::Tell(Info {
+            status: "x".repeat(5000),
+            ..info
+        }),
+    };
+    assert!(long.write().len() <= 1500);
+    assert!(Letter::read(&long.write()).is_ok());
 }
