@@ -16,8 +16,13 @@ const LONGEST_FRAME: f64 = 0.25;
 /// One notch of a mouse wheel on Windows.
 const NOTCH: f32 = 120.;
 
+/// How much one picture counts in the average frame rate, and the seconds
+/// between updates that scripts see. Both keep the number readable.
+const FRAME_WEIGHT: f64 = 0.07;
+const RATE_UPDATE: f64 = 0.125;
+
 pub struct Play {
-    vm: Vm<Sim>,
+    pub(super) vm: Vm<Sim>,
     scene: Scene,
     /// Seconds that no tick has used yet.
     waiting: f64,
@@ -27,6 +32,9 @@ pub struct Play {
     held: HashMap<(bool, u32), String>,
     /// The interface took the last key, so its letter goes there too.
     typing: bool,
+    /// Average seconds per picture, and seconds since scripts were told.
+    frame_time: f64,
+    untold: f64,
 }
 impl Play {
     pub fn new(vm: Vm<Sim>) -> Self {
@@ -37,13 +45,31 @@ impl Play {
             scale: 1.,
             held: HashMap::new(),
             typing: false,
+            frame_time: 0.,
+            untold: 0.,
+        }
+    }
+    /// Keeps `$fps::real` up to date.
+    fn count_frame(&mut self, seconds: f64) {
+        if seconds <= 0. {
+            return;
+        }
+        if self.frame_time == 0. {
+            self.frame_time = seconds;
+        }
+        self.frame_time += (seconds - self.frame_time) * FRAME_WEIGHT;
+        self.untold += seconds;
+        if self.untold >= RATE_UPDATE {
+            self.untold = 0.;
+            let rate = format!("{:.1}", 1. / self.frame_time);
+            self.vm.set_global("fps::real", rate.as_str());
         }
     }
     fn press(&mut self, key: bool, code: u32, name: &str, modifiers: u32) {
         let device = if key { "keyboard" } else { "mouse" };
         let mut action = keys::with_modifiers(name, modifiers);
         if key {
-            self.typing = self.vm.key(&action);
+            self.typing = !self.vm.is_global(device, &action) && self.vm.key(&action);
             if self.typing {
                 return;
             }
@@ -128,6 +154,7 @@ impl Game for Play {
     }
     fn frame(&mut self, seconds: f64, size: [f32; 2]) -> &mut Feed {
         let tick = f64::from(TICK) / 1000.;
+        self.count_frame(seconds);
         self.waiting += seconds.min(LONGEST_FRAME);
         while self.waiting >= tick && !self.vm.host.quit {
             self.waiting -= tick;

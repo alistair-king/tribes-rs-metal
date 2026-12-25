@@ -4,7 +4,10 @@ use super::{
     methods::{add_rows, this, Row},
     Sim,
 };
-use crate::engine::vm::{number::to_float, to_bytes, Level, Objects, Value, Vm};
+use crate::engine::{
+    keys,
+    vm::{number::to_float, to_bytes, Level, Objects, Value, Vm},
+};
 use std::{collections::HashMap, f32::consts::TAU, rc::Rc};
 
 /// Its bindings come before those of any other map.
@@ -70,11 +73,16 @@ fn number(vm: &Vm<Sim>, name: &str) -> f32 {
 }
 
 impl Vm<Sim> {
+    /// Whether a key works everywhere, even while someone types.
+    pub fn is_global(&self, device: &str, action: &str) -> bool {
+        let map = self.host.find(GLOBAL);
+        map.is_some_and(|map| find(self, map, device, action).is_some())
+    }
     /// A key went down (1) or up (0), or an axis moved. Returns false if no
     /// binding wants it.
     pub fn input(&mut self, device_name: &str, action: &str, value: f32) -> bool {
         let device = device(device_name);
-        let action: Rc<str> = action.to_ascii_lowercase().into();
+        let action: Rc<str> = keys::spelling(action).into();
         let key = (device.clone(), action.clone());
         let axis = action.ends_with("axis");
         // A release goes where the press went, whatever is bound by now.
@@ -147,12 +155,12 @@ impl Vm<Sim> {
 }
 
 fn find<'a>(vm: &'a Vm<Sim>, map: u32, name: &str, action: &str) -> Option<&'a Binding> {
-    let (name, action) = (device(name), action.to_ascii_lowercase());
+    let (name, action) = (device(name), keys::spelling(action));
     let mut bindings = vm.host.input.maps.get(&map)?.iter();
     bindings.find(|b| b.device == name && *b.action == *action)
 }
 fn unbind(vm: &mut Vm<Sim>, map: u32, name: &str, action: &str) {
-    let (name, action) = (device(name), action.to_ascii_lowercase());
+    let (name, action) = (device(name), keys::spelling(action));
     if let Some(bindings) = vm.host.input.maps.get_mut(&map) {
         bindings.retain(|b| b.device != name || *b.action != *action);
     }
@@ -161,7 +169,7 @@ fn bind(vm: &mut Vm<Sim>, a: &[Rc<str>], command: Command) -> Binding {
     unbind(vm, this(a), &a[1], &a[2]);
     Binding {
         device: device(&a[1]),
-        action: a[2].to_ascii_lowercase().into(),
+        action: keys::spelling(&a[2]).into(),
         inverted: false,
         dead_zone: [0.; 2],
         scale: 1.,

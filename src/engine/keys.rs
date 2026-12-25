@@ -57,7 +57,7 @@ const KEYS: &[(u32, &str)] = &[
     (47, "."),
     (48, "tab"),
     (49, "space"),
-    (50, "`"),
+    (50, "grave"),
     (51, "backspace"),
     (53, "escape"),
     (56, "lshift"),
@@ -107,6 +107,31 @@ const KEYS: &[(u32, &str)] = &[
     (126, "up"),
 ];
 
+/// Other names that scripts may use for the same key.
+const ALIASES: &[(&str, &str)] = &[
+    ("`", "grave"),
+    ("tilde", "grave"),
+    ("minus", "-"),
+    ("equals", "="),
+    ("lbracket", "["),
+    ("rbracket", "]"),
+    ("backslash", "\\"),
+    ("semicolon", ";"),
+    ("apostrophe", "'"),
+    ("comma", ","),
+    ("period", "."),
+    ("slash", "/"),
+];
+
+/// One spelling for each action: lower case, with the names of `KEYS`.
+pub fn spelling(action: &str) -> String {
+    let action = action.to_ascii_lowercase();
+    let start = action.rfind(' ').map_or(0, |at| at + 1);
+    match ALIASES.iter().find(|(other, _)| *other == &action[start..]) {
+        Some((_, name)) => format!("{}{name}", &action[..start]),
+        None => action,
+    }
+}
 pub fn name(code: u32) -> Option<&'static str> {
     let found = KEYS.iter().find(|(known, _)| *known == code);
     found.map(|(_, name)| *name)

@@ -3641,3 +3641,9 @@ Startup messages of scripts never reached the terminal, which hid mistakes in mo
 Replay and the local match in two windows were dropped. [The plan](../plans/completed/2026-12-24-script-engine.md) says why.
 
 Formatting, strict Clippy and all 161 tests passed, including those that need the installer. The lower number is because 460 tests covered only the first engine. The real program was started for a few seconds with the menu, a mission and a mod, and nothing was clicked by hand. While the display sleeps, macOS asks for no pictures, and the game stands still. No independent review took place, because no reviewer was available.
+
+### Console key and frame rate
+
+The console key did nothing in the window: the stock script binds `grave`, and our key table said `` ` ``. The interface tests opened the console directly and missed it. Bindings now accept both sets of names from the original's table, and `GlobalActionMap` comes before menus and text fields, so the same key closes the console again. The order follows Torque and was not confirmed in the executable.
+
+`$fps::real` was never set. It is now a moving average, told to scripts eight times a second. A test presses the real key code and reads the rate. Formatting, Clippy and all 162 tests passed. No independent reviewer was available.

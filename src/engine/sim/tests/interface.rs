@@ -2,10 +2,14 @@
 use super::{
     bases::is_true,
     play::{join, ticks},
-    scene::picture,
+    scene::{picture, shoot},
     *,
 };
-use crate::engine::sim::scene::Scene;
+use crate::engine::{
+    draw::{Event, Game, Kind},
+    play::Play,
+    sim::scene::Scene,
+};
 
 /// Starting with `-host` leaves the player without a name.
 fn named(name: &str) -> (Vm<Sim>, Folder) {
@@ -300,4 +304,39 @@ fn the_view_zooms() {
     assert!(start > 80., "{start}");
     assert!((angle(&mut vm, 0.01) - (start - 9.)).abs() < 0.1);
     assert_eq!(angle(&mut vm, 1.), 45.);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn the_console_key_opens_a_console_that_shows_the_frame_rate() {
+    let (vm, _folder) = super::play::join("console-key");
+    let mut play = Play::new(vm);
+    let tap = |play: &mut Play| {
+        for down in [1, 0] {
+            play.event(Event {
+                kind: Kind::Key,
+                code: 50,
+                down,
+                modifiers: 0,
+                x: 0.,
+                y: 0.,
+            });
+        }
+    };
+    let open = "$ConsoleActive && ConsoleDlg.isAwake()";
+    tap(&mut play);
+    assert!(is_true(&mut play.vm, open));
+    let entry = number(&mut play.vm, "ConsoleEntry.getId()");
+    click(&mut play.vm, entry, None);
+    play.vm.eval_text(
+        "ConsoleEntry.setValue(\"metricsMain.setVisible(true);\"); ConsoleEntry::eval();",
+    );
+    // The same key closes it, even from the entry field.
+    tap(&mut play);
+    assert!(!is_true(&mut play.vm, open));
+    assert!(is_true(&mut play.vm, "metricsMain.isVisible()"));
+    for _ in 0..30 {
+        play.frame(0.02, [1280., 800.]);
+    }
+    assert_eq!(&*play.vm.global("fps::real"), "50.0");
+    shoot(&mut Scene::default(), &mut play.vm, 1., "frame-rate");
 }

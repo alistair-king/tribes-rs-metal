@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 — 2026-12-25
+
+### Added
+
+- `$fps::real` holds the frame rate. Type `metricsMain.setVisible(true);` in the console to show it during a match.
+
+### Changed
+
+- The key left of the 1 on a US keyboard opens and closes the console. Before, it did nothing, because the scripts call it `grave` or `tilde`.
+- Scripts can bind punctuation by the original's other names too, such as `minus` and `comma`.
+- Keys in `GlobalActionMap` work while a menu or a text field is open, as in the original engine.
+
 ## 0.2.0 — 2026-12-25
 
 The game now runs from its original scripts. The first engine, which called selected script functions from Rust, is gone.

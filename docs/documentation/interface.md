@@ -19,6 +19,6 @@
 
 ## Where keys go
 
-1. `Play` offers a key to `Vm::key`. A dialog, an entry field or a control with a shortcut may take it.
+1. A key in `GlobalActionMap`, such as the one for the console, skips this step. `Play` offers any other key to `Vm::key`. A dialog, an entry field or a control with a shortcut may take it.
 2. If nobody does, `Vm::input` looks it up in the active `ActionMap` objects, from the newest to `GlobalActionMap`.
 3. The script function bound to it sets variables such as `$mvForwardAction`. `next_move` reads them in the next step.
