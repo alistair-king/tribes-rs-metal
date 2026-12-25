@@ -34,6 +34,12 @@ The one real message without a result, a `Player`, made a stand-in fail. In the 
 
 **What these checks can't show.** They prove how many bits each field has. They don't prove its meaning or scale. Names come from the fields that scripts can see, or from what the program does with the value.
 
+**Writing.** We read every server packet of the 19 recordings and write it again with the same table. All of them read back as the same values, apart from places and directions that end up one step to the side. At least 98% of the packets in each recording also have exactly the original's length. Three rules came out of this comparison:
+
+- Numbers are cut off, not rounded.
+- A packet that names no place of its own sends all places exactly.
+- The first event of a packet always has its full number, even if it follows the last one.
+
 ## The file
 
 | Part | Content |
@@ -61,3 +67,19 @@ A later message of `GrenadeProjectile` and `EnergyProjectile` can hold a place w
 - **Never seen in a recording:** `Trigger`, `Shockwave`, `Splash`, `FireballAtmosphere`, `HoverVehicle` and `AudioSampleEnvironment`. `WheeledVehicle` occurs only in protocol 48. All but `Trigger` were confirmed with random bits. `Trigger` comes from reading the code alone.
 - **Lights of buildings** that scripts can switch have flags in `InteriorInstance`. We don't read them. No building in the recordings has any. A mission with such lights would stop the reader with an error.
 - **Names that are guesses:** which of `pinged` and `jammed` is which, and `timer` and `link` in the first picture.
+
+## How a player connects
+
+From reading the code between `0x5c0630` and `0x5c28d4`. Each message is one UDP packet. The first byte is its kind. All numbers after it have 32 bits. Every packet of a running game starts with a set bit, and these kinds are even, so they can't be confused.
+
+| Kind | From | Content |
+|---|---|---|
+| 26 | player | protocol 51, the player's number, password, a flag for a login |
+| 28 | server | the player's number, why not |
+| 30 | server | protocol 51, the server's number, the player's number, a flag for a login |
+| 32 | player | the server's number, the player's number, protocol 51, a flag for a login, a count and that many texts |
+| 34 | server | the server's number, the player's number, why not |
+| 36 | server | the server's number, the player's number, protocol 51, the number of the connection |
+| 38 | both | the server's number, the player's number, why it ends |
+
+If a flag for a login is set, 16 bits with a size follow, and then the login itself. We only know the way without one, as on a local network. The texts of kind 32 are what `connect` got after the password. The lowest bit of both numbers together, with exclusive or, is the second bit of every later packet.

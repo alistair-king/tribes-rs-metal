@@ -130,6 +130,111 @@ impl<'a> Reader<'a> {
             .collect()
     }
 }
+
+/// The original cuts numbers off instead of rounding them. This much is added
+/// first, so that a number that came as bits gives the same bits again.
+const NUDGE: f64 = 0.02;
+/// Shared starts of texts shorter than this aren't worth it.
+const LEAST_SHARED: usize = 3;
+const LONGEST_TEXT: usize = 255;
+
+#[derive(Default)]
+pub struct Writer {
+    pub bytes: Vec<u8>,
+    pub pos: usize,
+    before: Before,
+}
+impl Writer {
+    pub fn share_text(&mut self) {
+        self.before = Some(Vec::new());
+    }
+    pub fn int(&mut self, value: u32, width: usize) {
+        self.bytes.resize((self.pos + width).div_ceil(8), 0);
+        for i in 0..width {
+            let bit = (value >> i & 1) as u8;
+            self.bytes[self.pos / 8] |= bit << (self.pos % 8);
+            self.pos += 1;
+        }
+    }
+    pub fn flag(&mut self, on: bool) {
+        self.int(on.into(), 1);
+    }
+    pub fn signed(&mut self, value: i32, width: usize) {
+        self.flag(value < 0);
+        self.int(value.unsigned_abs(), width - 1);
+    }
+    pub fn part(&mut self, value: f64, width: usize) {
+        let steps = value.clamp(0., 1.) * f64::from(most(width));
+        self.int((steps + NUDGE) as u32, width);
+    }
+    pub fn both(&mut self, value: f64, width: usize) {
+        self.part((value + 1.) / 2., width);
+    }
+    pub fn float(&mut self, value: f32) {
+        self.int(value.to_bits(), 32);
+    }
+    pub fn point(&mut self, place: [f32; 3]) {
+        place.into_iter().for_each(|n| self.float(n));
+    }
+    pub fn direction(&mut self, way: [f32; 3], width: usize) {
+        let [x, y, z] = way.map(f64::from);
+        self.both(x.atan2(y) / std::f64::consts::PI, width + 1);
+        let up = z.atan2(x.hypot(y)) / std::f64::consts::FRAC_PI_2;
+        self.both(up, width);
+    }
+    pub fn near(&mut self, place: [f32; 3], origin: [f32; 3], step: f32) {
+        let step = f64::from(step);
+        let way: [f64; 3] =
+            std::array::from_fn(|i| (f64::from(place[i]) - f64::from(origin[i])) / step);
+        let far = way.iter().map(|n| n * n).sum::<f64>().sqrt();
+        let widths = [16, 18, 20];
+        let fits = widths
+            .iter()
+            .position(|width| far < f64::from(1 << (width - 1)));
+        self.int(fits.unwrap_or(3) as u32, 2);
+        let Some(fits) = fits else {
+            return self.point(place);
+        };
+        for n in way {
+            self.signed((n + NUDGE.copysign(n)) as i32, widths[fits]);
+        }
+    }
+    pub fn text(&mut self, text: &str) {
+        let mut text = crate::engine::vm::to_bytes(text);
+        text.truncate(LONGEST_TEXT);
+        let mut shared = 0;
+        if let Some(before) = self.before.replace(text.clone()) {
+            let alike = before.iter().zip(&text).take_while(|(a, b)| a == b);
+            shared = alike.count();
+            let worth = shared >= LEAST_SHARED;
+            self.flag(worth);
+            if worth {
+                self.int(shared as u32, 8);
+            } else {
+                shared = 0;
+            }
+        } else {
+            self.before = None;
+        }
+        self.letters(&text[shared..]);
+    }
+    fn letters(&mut self, text: &[u8]) {
+        let codes = &*letters::CODES;
+        let packed: usize = text.iter().map(|b| codes[usize::from(*b)].len()).sum();
+        let packs = packed < text.len() * 8;
+        self.flag(packs);
+        self.int(text.len() as u32, 8);
+        for letter in text {
+            if packs {
+                codes[usize::from(*letter)]
+                    .iter()
+                    .for_each(|bit| self.flag(*bit));
+            } else {
+                self.int((*letter).into(), 8);
+            }
+        }
+    }
+}
 fn most(width: usize) -> f32 {
     ((1u32 << width) - 1) as f32
 }
@@ -139,6 +244,23 @@ fn plain(bytes: &[u8]) -> String {
 
 mod letters {
     use std::sync::LazyLock;
+
+    /// The way from the root to each letter.
+    pub static CODES: LazyLock<Vec<Vec<bool>>> = LazyLock::new(|| {
+        let mut codes = vec![Vec::new(); 256];
+        let mut open = vec![(TREE.len() + 255, Vec::new())];
+        while let Some((node, way)) = open.pop() {
+            if node < 256 {
+                codes[node] = way;
+                continue;
+            }
+            for (turn, next) in TREE[node - 256].into_iter().enumerate() {
+                let way = way.iter().copied().chain([turn == 1]).collect();
+                open.push((next.into(), way));
+            }
+        }
+        codes
+    });
 
     /// Pairs of nodes. Those below 256 are letters, the last one is the root.
     pub static TREE: LazyLock<Vec<[u16; 2]>> = LazyLock::new(|| {

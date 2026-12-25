@@ -24,21 +24,25 @@ file.rec ── recording ──> start ───> Connection, with everything k
 - `events`: in the order in which they must be carried out. One that arrives too early waits.
 - `objects`: the number of each object with `Change::New`, `Update` or `Delete`.
 
+`Head` is the start of every packet, with the numbers that say what arrived. `Body` is the rest. Both can be read and written, from a server (`packet` in the table) and from a player (`client`).
+
 After an error, later packets may fail too, because objects are missing.
 
 ## `wire.txt` and `wire.rs`
 
 The table has one layout for each class, and the lists that give classes their numbers. The start of the file explains the notation. `wire::read` follows a layout and returns a `Record`, a list of names and values. Ask it with `int`, `flag`, `float`, `text` and `place`. A few things depend on more than the bits. They are steps with an `@` and live in `Reading::code`.
 
+`wire::write`, in `wire/write.rs`, goes the other way with the same table. A `Record` names its values but not the flags in front of groups. The writer looks at the next field: if a group can start with it, the group is written. So the fields must be in the table's order, and those with a `?` may be left out.
+
 `Known` is what earlier messages said: datablocks, the class of each object, and the place from which others are measured.
 
 ## `bits.rs`
 
-`Reader` reads numbers, directions, places and compressed text. `letters.txt` says how common each letter is, from which the code for compressed text follows.
+`Reader` reads numbers, directions, places and compressed text, and `Writer` writes them. `letters.txt` says how common each letter is, from which the code for compressed text follows.
 
-## `network.rs`, `game.rs`, `view.rs`, `effects.rs`
+## `network.rs`
 
-The older code for moves, their acknowledgement and corrections. It is kept, with its tests, because it can also write. It overlaps with the table and will be merged when we write packets. The evidence is in [move-evidence.md](../move-evidence.md).
+`Move` is what a player does in one tick, in the steps in which it is sent. `Sample` is the same as fractions and angles. The evidence is in [move-evidence.md](../move-evidence.md).
 
 ## Tests
 
@@ -48,4 +52,4 @@ The older code for moves, their acknowledgement and corrections. It is kept, wit
 TRIBES_RECORDINGS=~/Downloads cargo test --release recor -- --include-ignored
 ```
 
-This also plays the first minute of each and compares the player's places with the server's. `TRIBES_RECORDING_SECONDS=300` plays five minutes.
+One of these tests writes every packet of the recordings again and compares. This also plays the first minute of each and compares the player's places with the server's. `TRIBES_RECORDING_SECONDS=300` plays five minutes.

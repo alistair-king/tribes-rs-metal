@@ -17,6 +17,7 @@
 #          nN direction   P point, in 1/100   Q point, in 1/2   T place and turn
 #          O place, from which later P and Q count
 #          M move   c colour, 4 bytes   arg an argument of a command
+# name?{ A }       a flag with a name, then A if it is set
 # ~{ A }           A as long as a flag before it is set
 # @slot            which of the N this is
 # @name            read by code in wire.rs, since it depends on more than the bits
@@ -421,7 +422,7 @@ TargetProjectile : GameBase
   ?{ position[3]:w endPoint[3]:w hit:b ?{ source:H sourceSlot:i3 fromEye:b }
    | ?{ source:H sourceSlot:i3 fromEye:b | position[3]:w } endPoint[3]:w hit:b }
 ELFProjectile : GameBase
-  ?{ ?{ source:H sourceSlot:i3 target:H } }
+  aims?{ ?{ source:H sourceSlot:i3 target:H } }
 ShockLanceProjectile : GameBase
   target?:H ?{ position[3]:w endPoint[3]:w hit:b ?{ source:H sourceSlot:i3 } }
 MissionMarker : ShapeBase
@@ -542,6 +543,8 @@ TargetToEvent
 
 # ---- Around them ----
 
+client
+  firstPerson:b cameraValue:w first:w count:i5 *count{ move:M } fov?:i8
 packet
   acknowledged:w ?{ damageFlash?:f7 whiteOut?:f7*1.5 } ?{ lockWarning:b homeWarning:b }
   ?{ tracking:b tracking=1{ trackPoint[3]:w } lock:i2 lock=1{ lockObject?:G }

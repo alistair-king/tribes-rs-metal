@@ -1,5 +1,9 @@
-//! Reads the bit layouts in `wire.txt`. The table is the only place that
-//! knows them, so the same one can later write packets.
+//! Reads and writes the bit layouts in `wire.txt`. The table is the only place
+//! that knows them.
+mod write;
+
+pub use write::{class_number, write};
+
 use super::bits::{Read, Reader};
 use super::Move;
 use std::{collections::HashMap, sync::LazyLock};
@@ -119,6 +123,8 @@ struct Layout {
 enum Step {
     Field(Field),
     Either(Vec<Step>, Vec<Step>),
+    /// A flag with a name, then the steps if it is set.
+    Named(&'static str, Vec<Step>),
     Repeat(Count, Vec<Step>),
     While(Vec<Step>),
     When(&'static str, Vec<u32>, Vec<Step>),
@@ -221,6 +227,7 @@ fn steps(words: &mut dyn Iterator<Item = &'static str>) -> (Vec<Step>, bool) {
             "~" => Step::While(body),
             "@initial" => Step::New(true, body),
             "@update" => Step::New(false, body),
+            _ if head.ends_with('?') => Step::Named(head.trim_end_matches('?'), body),
             _ => match (head.strip_prefix('*'), head.split_once('=')) {
                 (Some(count), _) => {
                     let fixed = count.parse().map(Count::Fixed);
@@ -308,6 +315,13 @@ impl Reading<'_, '_> {
                 Step::Either(yes, no) => {
                     let chosen = if self.bits.flag()? { yes } else { no };
                     self.steps(chosen)?;
+                }
+                Step::Named(name, body) => {
+                    let on = self.bits.flag()?;
+                    self.push(name, Value::Number(on.into()));
+                    if on {
+                        self.steps(body)?;
+                    }
                 }
                 Step::Repeat(count, body) => {
                     let count = match count {

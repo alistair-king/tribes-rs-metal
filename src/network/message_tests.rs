@@ -1,26 +1,21 @@
 //! Everything here is made up. Recordings hold real people's names and chat.
 use super::{
-    bits::Reader,
-    packet::{Change, Connection},
+    bits::{Reader, Writer},
+    packet::{Body, Change, Connection, Head},
     recording::{self, Block, Recording},
     wire::{self, Known, Value},
-    Writer,
+    Sample,
 };
 use crate::engine::{install, vfs::Vfs};
 use std::{collections::BTreeMap, path::Path};
 
 /// Bytes from groups of bits: a value and its width.
 fn pack(bits: &[(u32, usize)]) -> Vec<u8> {
-    let size: usize = bits.iter().map(|bits| bits.1).sum();
-    let mut bytes = vec![0; size.div_ceil(8)];
-    let mut out = Writer {
-        bytes: &mut bytes,
-        pos: 0,
-    };
+    let mut out = Writer::default();
     for (value, width) in bits {
-        out.put(*value, *width);
+        out.int(*value, *width);
     }
-    bytes
+    out.bytes
 }
 fn number(find: fn(u32, u32) -> Result<&'static str, String>, class: &str) -> u32 {
     let mut numbers = 0..128;
@@ -293,4 +288,144 @@ fn real_recordings_are_read_to_the_last_bit() {
             });
         }
     });
+}
+/// If two records say the same. Places and directions may be a step apart.
+fn alike(a: &wire::Record, b: &wire::Record) -> bool {
+    let near = |a: &[f32; 3], b: &[f32; 3], step: f32| {
+        let mut pairs = a.iter().zip(b);
+        pairs.all(|(a, b)| (a - b).abs() <= step)
+    };
+    let mut pairs = a.fields.iter().zip(&b.fields);
+    a.class == b.class
+        && a.fields.len() == b.fields.len()
+        && pairs.all(|(a, b)| {
+            a.0 == b.0
+                && match (&a.1, &b.1) {
+                    (Value::Place(p), Value::Place(q)) => {
+                        let turns = ["damageDir", "shield", "excessDirection"].contains(&a.0);
+                        near(p, q, if turns { 0.06 } else { 0.011 })
+                    }
+                    (Value::Record(a), Value::Record(b)) => alike(a, b),
+                    (a, b) => a == b,
+                }
+        })
+}
+/// The records of real packets are written again. Reading that gives the same.
+#[test]
+#[ignore = "requires recordings and the local installer"]
+fn real_packets_are_written_like_the_original() {
+    let Some(folder) = std::env::var_os("TRIBES_RECORDINGS") else {
+        println!("skipped: TRIBES_RECORDINGS isn't set");
+        return;
+    };
+    let files = std::fs::read_dir(folder).unwrap();
+    let files = files.map(|file| file.unwrap().path());
+    let files: Vec<_> = files
+        .filter(|file| file.extension().is_some_and(|end| end == "rec"))
+        .collect();
+    std::thread::scope(|scope| {
+        for (i, file) in files.iter().enumerate() {
+            scope.spawn(move || {
+                let recording = Recording::open(file).unwrap();
+                let ends = [(); 3].map(|()| recording.start(stock_wheels()).unwrap().0);
+                let [mut first, mut writer, mut second] = ends.map(|end| end.known);
+                let (mut all, mut same_length) = (0, 0);
+                for block in recording.blocks() {
+                    let Block::Packet(bytes) = block.unwrap().1 else {
+                        continue;
+                    };
+                    let mut bits = Reader::new(bytes);
+                    let head = Head::read(&mut bits).unwrap();
+                    if bits.left() < 8 {
+                        continue;
+                    }
+                    let body = Body::read(&mut bits, &mut first, "packet").unwrap();
+                    let mut out = Writer::default();
+                    head.write(&mut out);
+                    body.write(&mut out, &mut writer)
+                        .unwrap_or_else(|reason| panic!("recording {i}: {reason}"));
+                    all += 1;
+                    same_length += u32::from(out.pos == bits.pos);
+                    let mut again = Reader::new(&out.bytes);
+                    assert_eq!(Head::read(&mut again).unwrap(), head);
+                    let back = Body::read(&mut again, &mut second, "packet").unwrap();
+                    assert_eq!(back.rates, body.rates);
+                    assert!(alike(&back.view, &body.view), "recording {i}: the view");
+                    assert_eq!(back.events.len(), body.events.len());
+                    assert_eq!(back.ordered.len(), body.ordered.len());
+                    let events = body.events.iter().zip(&back.events);
+                    let ordered = body.ordered.iter().zip(&back.ordered);
+                    for (a, b) in events.chain(ordered.map(|(a, b)| (&a.1, &b.1))) {
+                        assert!(alike(a, b), "recording {i}: {}", a.class);
+                    }
+                    assert_eq!(back.objects.changes.len(), body.objects.changes.len());
+                    for (a, b) in body.objects.changes.iter().zip(&back.objects.changes) {
+                        assert_eq!(a.0, b.0);
+                        let same = match (&a.1, &b.1) {
+                            (Change::New(a), Change::New(b))
+                            | (Change::Update(a), Change::Update(b)) => alike(a, b),
+                            (a, b) => a == b,
+                        };
+                        let known = first.ghosts.get(&a.0).map(|ghost| ghost.class);
+                        assert!(same, "recording {i}: {known:?}");
+                    }
+                }
+                // Distances at the limit between two sizes make the rest.
+                assert!(all - same_length <= all / 50, "{same_length} of {all}");
+            });
+        }
+    });
+}
+/// What a player sends to the server.
+#[test]
+fn what_a_player_sends() {
+    let step = Sample {
+        axes: [-1., 1., 0.],
+        rotation: [0.5, 0., -0.25],
+        free_look: true,
+        triggers: [true, false, false, false, false, true],
+    };
+    let step = step.quantize().unwrap();
+    let number = |n: u32| Value::Number(n.into());
+    let body = Body {
+        rates: [Some(3 << 10 | 32), None],
+        view: wire::Record {
+            class: "client",
+            fields: vec![
+                ("firstPerson", number(1)),
+                ("cameraValue", Value::Word(0)),
+                ("first", Value::Word(7)),
+                ("count", number(2)),
+                ("move", Value::Move(step)),
+                ("move", Value::Move(step)),
+                ("fov", Value::None),
+            ],
+        },
+        ordered: vec![127, 0, 5]
+            .into_iter()
+            .map(|place| {
+                let fields = vec![
+                    ("count", number(2)),
+                    ("arg", Value::Tag(9)),
+                    ("arg", Value::Number(-300.)),
+                ];
+                (
+                    place,
+                    wire::Record {
+                        class: "RemoteCommandEvent",
+                        fields,
+                    },
+                )
+            })
+            .collect(),
+        ..Body::default()
+    };
+    let mut known = Known {
+        protocol: 51,
+        ..Known::default()
+    };
+    let mut out = Writer::default();
+    body.write(&mut out, &mut known).unwrap();
+    let back = Body::read(&mut Reader::new(&out.bytes), &mut known, "client");
+    assert_eq!(back.unwrap(), body);
 }
