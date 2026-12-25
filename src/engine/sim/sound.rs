@@ -104,7 +104,7 @@ pub(super) struct Sounds {
     open: f32,
     dice: u32,
     steps: HashMap<u32, steps::Feet>,
-    ground: Option<(Rc<str>, Option<crate::Materials>)>,
+    ground: Option<(Rc<str>, Option<crate::terrain::Materials>)>,
     /// What footsteps on a texture sound like.
     surfaces: HashMap<Rc<str>, usize>,
 }

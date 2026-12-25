@@ -1,5 +1,7 @@
 # Weapon implementation queue
 
+> **Out of date.** This describes the first engine, which was removed on 25 December 2026. The commands in it no longer exist. It is kept as a record.
+
 The base game's `scripts/inventoryHud.cs` lists ten standard weapons in `$InvWeapon[0..9]`. The offline viewer supports the chaingun, spinfusor, grenade launcher, fusion mortar, plasma rifle, blaster, laser rifle, ELF projector, shocklance and missile launcher. All ten have an offline first pass. The targeting laser is a separate utility.
 
 ## Next milestone

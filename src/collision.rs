@@ -1,12 +1,7 @@
-// Offline collision against terrain, rendered structures and fixed turret hulls. Vegetation
-// and animated collision details are deliberately excluded from this index.
+//! Collision with the terrain and the faces of objects.
 mod hull;
 pub(crate) use hull::{add_edges, Contact, Hull, Pose};
 
-use crate::{
-    settings::ground::{Ground, Surface},
-    Mesh, Terrain,
-};
 use std::ops::{Add, Mul, Sub};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -57,23 +52,9 @@ const CELL: f32 = 8.;
 const WIDTH: usize = 256;
 
 #[derive(Clone, Copy)]
-enum Body {
-    Station(u16),
-    Geometry,
-    Static,
-    MovementOnly,
-    /// An object of the script engine, with the original's type mask.
-    Object {
-        id: u32,
-        mask: u32,
-    },
-}
-#[derive(Clone, Copy)]
 struct Triangle {
-    body: Body,
-    wreck: bool,
-    generator: u8,
-    surface: Surface,
+    /// The object and its type mask, or `None` for the terrain.
+    owner: Option<(u32, u32)>,
     a: V,
     b: V,
     c: V,
@@ -201,35 +182,6 @@ impl Triangle {
     }
 }
 
-// Internal collision bits, independent of the network representation.
-pub(crate) const TERRAIN: u32 = 1;
-pub(crate) const INTERIOR: u32 = 2;
-pub(crate) const PLAYER_MASK: u32 = 4;
-pub(crate) const DAMAGEABLE_ITEM_MASK: u32 = 4096;
-pub(crate) const ITEM_MASK: u32 = 64;
-pub(crate) const VEHICLE_MASK: u32 = 16;
-pub(crate) const TURRET_MASK: u32 = 32;
-pub(crate) const STATIC: u32 = 8;
-
-pub(crate) fn type_mask(name: &str) -> Option<u32> {
-    Some(match name {
-        "$typemasks::playerobjecttype" => PLAYER_MASK,
-        "$typemasks::staticshapeobjecttype" | "$typemasks::staticobjecttype" => STATIC,
-        "$typemasks::stationobjecttype" => 512,
-        "$typemasks::generatorobjecttype" => 1024,
-        "$typemasks::sensorobjecttype" => 2048,
-        "$typemasks::damagableitemobjecttype" => DAMAGEABLE_ITEM_MASK,
-        "$typemasks::terrainobjecttype" => TERRAIN,
-        "$typemasks::interiorobjecttype" => INTERIOR,
-        "$typemasks::vehicleobjecttype" => VEHICLE_MASK,
-        "$typemasks::turretobjecttype" => TURRET_MASK,
-        "$typemasks::itemobjecttype" => ITEM_MASK,
-        "$typemasks::forcefieldobjecttype" => 128,
-        "$typemasks::moveableobjecttype" => 256,
-        _ => return None,
-    })
-}
-
 // Reject other floors in the same grid cell before fetching a full triangle.
 #[derive(Clone, Copy)]
 struct CellFace {
@@ -239,7 +191,6 @@ struct CellFace {
 }
 
 pub(crate) struct World {
-    pub pad_fixtures: Vec<Option<usize>>,
     /// The largest body that will move here. Set it before inserting faces.
     pub(crate) pad: f32,
     pub(crate) role_size: Option<V>,
@@ -249,113 +200,18 @@ pub(crate) struct World {
     owned: std::collections::HashMap<u32, Vec<u32>>,
     /// Places in `faces` that nothing refers to.
     unused: Vec<u32>,
-    pub destroyed: u8,
-    pub generators: Vec<(u8, V, V)>,
     terrain_faces: usize,
     /// Terrain's bits in a query mask.
     terrain_mask: u32,
-    object_starts: std::collections::BTreeMap<u32, Option<u32>>,
     repeat: Option<(V, f32)>,
     faces: Vec<Triangle>,
     cells: Vec<Vec<CellFace>>,
 }
 impl World {
-    pub fn new(t: &Terrain, mesh: &Mesh, ground: &Ground) -> Self {
-        let layers: Vec<_> = t
-            .materials
-            .names
-            .iter()
-            .map(|name| ground.material(&format!("terrain/{name}"), Surface::Soft))
-            .collect();
-        let structures: Vec<_> = mesh
-            .names
-            .iter()
-            .map(|name| ground.material(name, Surface::Metal))
-            .collect();
-        // The terrain shader interpolates weights on each triangle. Use the
-        // strongest layer at its centroid for a stable contact sound.
-        let surface = |corners: [usize; 3]| {
-            let mut best = Surface::Soft;
-            let mut weight = 0u16;
-            for (i, &layer) in layers.iter().enumerate() {
-                let total = corners
-                    .iter()
-                    .map(|&j| u16::from(t.materials.weights[j][i]))
-                    .sum::<u16>();
-                if total > weight {
-                    weight = total;
-                    best = layer;
-                }
-            }
-            best
-        };
-        let mut world = Self::empty();
-        if let Some(tr2) = &t.tr2 {
-            world.pad = world.pad.max(tr2.max_radius());
-        }
-        world.insert_heights(t.origin, t.spacing, &t.heights, &t.holes, surface);
-        for &[a, b, c] in &t.crate_hulls {
-            world.insert_tagged(a, b, c, Surface::Metal, 0, Body::Static);
-        }
-        let mut bounds = [None::<(V, V)>; 8];
-        // Convert mesh offsets to face offsets while skipping degenerate triangles.
-        let mut shapes = mesh.shape_starts.iter().peekable();
-        for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
-            if let Some(live) = &t.tr2 {
-                if let Some((_, (pos, file))) = shapes.next_if(|(start, _)| **start == i * 3) {
-                    world
-                        .object_starts
-                        .insert(world.faces.len() as u32, live.mission_object(*pos, file));
-                }
-            }
-            let [a, b, c] = tri.map(|v| V(v[0], v[1], v[2]));
-            let layer = tri[0][3] as usize;
-            // DTS generators use the otherwise unused lightmap U slot.
-            let tag = if tri[0][11] == 0. {
-                tri[0][6] as i16
-            } else {
-                0
-            };
-            let bit = tag as u8;
-            if tag > 0 && bit.is_power_of_two() {
-                let (lo, hi) = bounds[bit.trailing_zeros() as usize].get_or_insert((a, a));
-                for p in [a, b, c] {
-                    *lo = V(lo.0.min(p.0), lo.1.min(p.1), lo.2.min(p.2));
-                    *hi = V(hi.0.max(p.0), hi.1.max(p.1), hi.2.max(p.2));
-                }
-            }
-            world.insert_tagged(
-                a,
-                b,
-                c,
-                structures.get(layer).copied().unwrap_or(Surface::Metal),
-                tag,
-                if tri[0][11] == 0. && tri[0][6] == 0. && tri[0][7] <= -2048. {
-                    Body::Station((((-tri[0][7] as usize) >> 11) - 1) as u16)
-                } else if tri[0][11] == 0. {
-                    Body::Static
-                } else {
-                    Body::Geometry
-                },
-            );
-        }
-        for (i, b) in bounds.into_iter().enumerate() {
-            if let Some((lo, hi)) = b {
-                world
-                    .generators
-                    .push((1 << i, (lo + hi) * 0.5, (hi - lo) * 0.5));
-            }
-        }
-        world
-    }
     pub fn empty() -> Self {
         Self {
-            destroyed: 0,
-            generators: Vec::new(),
             terrain_faces: 0,
-            terrain_mask: TERRAIN,
-            pad_fixtures: vec![],
-            object_starts: Default::default(),
+            terrain_mask: 0,
             repeat: None,
             faces: Vec::new(),
             pad: RADIUS,
@@ -366,16 +222,8 @@ impl World {
             cells: vec![Vec::new(); WIDTH * WIDTH],
         }
     }
-    /// Add the terrain, which must come before everything else. `surface` gets
-    /// the corners of each triangle.
-    fn insert_heights(
-        &mut self,
-        origin: [f32; 3],
-        spacing: f32,
-        heights: &[f32],
-        holes: &[u8],
-        surface: impl Fn([usize; 3]) -> Surface,
-    ) {
+    /// Add the terrain, which must come before everything else.
+    fn insert_heights(&mut self, origin: [f32; 3], spacing: f32, heights: &[f32], holes: &[u8]) {
         self.repeat = Some((V(origin[0], origin[1], 0.), spacing * 256.));
         let point = |x: usize, y: usize| {
             V(
@@ -391,22 +239,13 @@ impl World {
                 }
                 let b = point(x + 1, y);
                 let c = point(x, y + 1);
-                let next = (x + 1) & 255;
-                let row = 256 * ((y + 1) & 255);
-                let left = x + row;
-                let right = next + 256 * y;
-                self.insert_surface(point(x, y), b, c, surface([x + 256 * y, right, left]));
-                self.insert_surface(
-                    b,
-                    point(x + 1, y + 1),
-                    c,
-                    surface([right, next + row, left]),
-                );
+                self.insert(None, [point(x, y), b, c]);
+                self.insert(None, [b, point(x + 1, y + 1), c]);
             }
         }
         self.terrain_faces = self.faces.len();
     }
-    /// The script engine's terrain. `mask` holds its type bits.
+    /// `mask` holds the type bits of the terrain.
     pub(crate) fn with_terrain(
         origin: [f32; 3],
         spacing: f32,
@@ -418,13 +257,12 @@ impl World {
         let mut world = Self::empty();
         world.pad = world.pad.max(pad);
         world.terrain_mask = mask;
-        world.insert_heights(origin, spacing, heights, holes, |_| Surface::Soft);
+        world.insert_heights(origin, spacing, heights, holes);
         world
     }
     pub(crate) fn insert_object(&mut self, id: u32, mask: u32, triangles: &[[V; 3]]) {
-        for &[a, b, c] in triangles {
-            let body = Body::Object { id, mask };
-            let index = self.insert_tagged(a, b, c, Surface::Metal, 0, body);
+        for &face in triangles {
+            let index = self.insert(Some((id, mask)), face);
             self.owned.entry(id).or_default().extend(index);
         }
     }
@@ -444,41 +282,20 @@ impl World {
         (((x + 1024.) / CELL).floor() as usize).min(WIDTH - 1)
     }
     #[cfg(test)]
-    pub fn insert(&mut self, a: V, b: V, c: V) {
-        self.insert_surface(a, b, c, Surface::Soft);
-    }
-    #[cfg(test)]
     pub fn insert_terrain(&mut self, a: V, b: V, c: V) {
         assert_eq!(self.terrain_faces, self.faces.len());
-        self.insert(a, b, c);
+        self.insert(None, [a, b, c]);
         self.terrain_faces = self.faces.len();
     }
-    pub fn insert_surface(&mut self, a: V, b: V, c: V, surface: Surface) {
-        self.insert_tagged(a, b, c, surface, 0, Body::Geometry);
-    }
-    pub fn insert_body(&mut self, [a, b, c]: [V; 3]) {
-        self.insert_tagged(a, b, c, Surface::Metal, 0, Body::MovementOnly);
-    }
     /// Add a face. The result is its place in the list.
-    fn insert_tagged(
-        &mut self,
-        a: V,
-        b: V,
-        c: V,
-        surface: Surface,
-        tag: i16,
-        body: Body,
-    ) -> Option<u32> {
+    fn insert(&mut self, owner: Option<(u32, u32)>, [a, b, c]: [V; 3]) -> Option<u32> {
         let n = (b - a).cross(c - a);
         let length = n.length();
         if length < 1e-6 {
             return None;
         }
         let face = Triangle {
-            body,
-            generator: tag.unsigned_abs() as u8,
-            wreck: tag < 0,
-            surface,
+            owner,
             a,
             b,
             c,
@@ -546,7 +363,10 @@ impl World {
                     }
                     let i = entry.index;
                     let mut face = self.faces[i as usize];
-                    if matches!(face.body, Body::Object { id, .. } if self.passable.contains(&id)) {
+                    if face
+                        .owner
+                        .is_some_and(|(id, _)| self.passable.contains(&id))
+                    {
                         return None;
                     }
                     if offset != V::default() {
@@ -557,62 +377,16 @@ impl World {
                         face.b = face.b + offset;
                         face.c = face.c + offset;
                     }
-                    (face.wreck == (self.destroyed & face.generator != 0)).then_some(face)
+                    Some(face)
                 })
         })
     }
-    // Trace the entire segment so a fast disc cannot pass through a thin wall.
-    pub fn cast(&self, origin: V, delta: V) -> Option<V> {
-        self.cast_normal(origin, delta).map(|(point, _)| point)
-    }
-    pub fn cast_normal(&self, origin: V, delta: V) -> Option<(V, V)> {
-        self.cast_tagged(origin, delta).map(|(p, n, _)| (p, n))
-    }
-    pub fn cast_tagged(&self, origin: V, delta: V) -> Option<(V, V, u8)> {
-        self.cast_except(origin, delta, 0)
-    }
-    pub fn cast_except(&self, origin: V, delta: V, ignore: u8) -> Option<(V, V, u8)> {
-        self.cast_masked(origin, delta, ignore, u32::MAX)
-    }
-    pub fn cast_masked(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8)> {
-        self.cast_face(origin, delta, ignore, mask)
-            .map(|(p, n, g, _)| (p, n, g))
-    }
-    pub(crate) fn cast_combat(
-        &self,
-        origin: V,
-        delta: V,
-        mask: u32,
-    ) -> Option<(V, V, u8, Option<usize>)> {
-        let (p, n, g, i) = self.cast_face(origin, delta, 0, mask)?;
-        let fixture = match self.faces[i as usize].body {
-            Body::Station(pad) => self.pad_fixtures.get(pad as usize).copied().flatten(),
-            _ => None,
-        };
-        Some((p, n, g, fixture))
-    }
-    pub(crate) fn cast_object(&self, origin: V, delta: V) -> Option<(V, V, Option<u32>)> {
-        let (p, n, _, i) = self.cast_face(origin, delta, 0, u32::MAX)?;
-        let id = self
-            .object_starts
-            .range(..=i)
-            .next_back()
-            .and_then(|(_, id)| *id);
-        Some((p, n, id))
-    }
-    fn cast_face(&self, origin: V, delta: V, ignore: u8, mask: u32) -> Option<(V, V, u8, u32)> {
-        self.trace::<false, true>(origin, delta, ignore, mask, &[])
-    }
-
     fn kind(&self, index: usize) -> u32 {
-        match self.faces[index].body {
-            Body::Object { mask, .. } => mask,
-            Body::Static | Body::Station(_) => STATIC,
-            _ if index < self.terrain_faces => self.terrain_mask,
-            _ => INTERIOR,
-        }
+        self.faces[index]
+            .owner
+            .map_or(self.terrain_mask, |(_, mask)| mask)
     }
-    /// The closest hit for the script engine: the point, its normal and the
+    /// The closest hit: the point, its normal and the
     /// object, or `None` for the terrain. `exempt` is ignored.
     pub(crate) fn cast_types(
         &self,
@@ -621,13 +395,8 @@ impl World {
         mask: u32,
         exempt: &[u32],
     ) -> Option<(V, V, Option<u32>)> {
-        let (point, normal, _, index) =
-            self.trace::<false, true>(origin, delta, 0, mask, exempt)?;
-        let object = match self.faces[index as usize].body {
-            Body::Object { id, .. } => Some(id),
-            _ => None,
-        };
-        Some((point, normal, object))
+        let (point, normal, index) = self.trace::<true>(origin, delta, mask, exempt)?;
+        Some((point, normal, self.owner(index)))
     }
     /// Faces of these types near a box. One face can come up several times.
     fn around(&self, low: V, high: V, mask: u32) -> impl Iterator<Item = (usize, V)> + '_ {
@@ -673,10 +442,7 @@ impl World {
         Triangle { a, b, c, n, ..face }
     }
     fn owner(&self, index: usize) -> Option<u32> {
-        match self.faces[index].body {
-            Body::Object { id, .. } => Some(id),
-            _ => None,
-        }
+        self.faces[index].owner.map(|(id, _)| id)
     }
     /// Where a hull touches faces of these types, or is within `reach` of them.
     pub(crate) fn contacts(
@@ -760,11 +526,7 @@ impl World {
         ) + half;
         let hits = self.around(low, high, mask).filter_map(|(index, offset)| {
             let (part, normal) = self.faces[index].sweep(center - offset, half, delta)?;
-            let object = match self.faces[index].body {
-                Body::Object { id, .. } => Some(id),
-                _ => None,
-            };
-            Some((part, normal, object))
+            Some((part, normal, self.owner(index)))
         });
         // Of faces met together, take the one that is hit most squarely.
         hits.min_by(|a, b| {
@@ -779,7 +541,7 @@ impl World {
         let radius = radius + margin;
         let mut found = Vec::new();
         for face in self.nearby(feet, feet.2 - margin, feet.2 + offsets[2] + radius) {
-            let Body::Object { id, .. } = face.body else {
+            let Some((id, _)) = face.owner else {
                 continue;
             };
             let near = |offset: f32| {
@@ -793,22 +555,16 @@ impl World {
         found
     }
 
-    /// Visibility needs only an obstruction. Keep closest-hit queries independent.
-    pub(crate) fn obstructed(&self, origin: V, delta: V, mask: u32) -> bool {
-        self.trace::<true, true>(origin, delta, 0, mask, &[])
-            .is_some()
-    }
-
-    fn trace<const ANY: bool, const PRUNE: bool>(
+    /// Follow the entire segment, so that nothing fast passes a thin wall.
+    /// Without `PRUNE` it looks at every face, for tests.
+    fn trace<const PRUNE: bool>(
         &self,
         origin: V,
         delta: V,
-        ignore: u8,
         mask: u32,
         exempt: &[u32],
-    ) -> Option<(V, V, u8, u32)> {
+    ) -> Option<(V, V, usize)> {
         let mut hit = 0;
-        let mut generator = 0;
         let mut normal = UP;
         let range = |a: f32, b: f32| Self::index(a.min(b))..=Self::index(a.max(b));
         let mut nearest = 2.;
@@ -816,31 +572,7 @@ impl World {
             let origin = origin - offset;
             let end = origin + delta;
             for y in range(origin.1, end.1) {
-                let mut columns = range(origin.0, end.0);
-                if ANY && delta.1.abs() > CELL && delta.0.abs() > CELL {
-                    // Clip the segment to this row. Border cells also hold outlying
-                    // objects, so leave the outward edge unbounded. Expand for
-                    // floating point error at cell boundaries.
-                    let pad = 0.001
-                        + 8. * f32::EPSILON
-                            * (origin.0.abs()
-                                + origin.1.abs()
-                                + delta.0.abs()
-                                + delta.1.abs()
-                                + 1024.);
-                    let x_at =
-                        |y: f32| origin.0 + delta.0 * ((y - origin.1) / delta.1).clamp(0., 1.);
-                    let low = y as f32 * CELL - 1024.;
-                    let a = x_at(if y == 0 { f32::NEG_INFINITY } else { low - pad });
-                    let b = x_at(if y == WIDTH - 1 {
-                        f32::INFINITY
-                    } else {
-                        low + CELL + pad
-                    });
-                    columns = (*columns.start()).max(Self::index(a.min(b) - pad))
-                        ..=(*columns.end()).min(Self::index(a.max(b) + pad));
-                }
-                for x in columns {
+                for x in range(origin.0, end.0) {
                     for entry in &self.cells[x + WIDTH * y] {
                         let index = entry.index;
                         if offset != V::default() && index as usize >= self.terrain_faces {
@@ -853,21 +585,8 @@ impl World {
                             continue;
                         }
                         let face = self.faces[index as usize];
-                        // Weapon sweeps and repair rays use the combat object ID.
-                        if matches!(face.body, Body::MovementOnly) {
-                            continue;
-                        }
-                        if matches!(face.body, Body::Object { id, .. } if exempt.contains(&id)) {
-                            continue;
-                        }
-                        if mask != u32::MAX {
-                            let kind = self.kind(index as usize);
-                            if mask & kind == 0 {
-                                continue;
-                            }
-                        }
-                        if face.generator & ignore != 0
-                            || face.wreck != (self.destroyed & face.generator != 0)
+                        if face.owner.is_some_and(|(id, _)| exempt.contains(&id))
+                            || mask != u32::MAX && mask & self.kind(index as usize) == 0
                         {
                             continue;
                         }
@@ -884,11 +603,7 @@ impl World {
                             continue;
                         }
                         if (face.nearest(point) - point).length() < 0.0005 {
-                            if ANY {
-                                return Some((point + offset, face.n, face.generator, index));
-                            }
-                            hit = index;
-                            generator = face.generator;
+                            hit = index as usize;
                             nearest = t;
                             normal = if denom < 0. { face.n } else { face.n * -1. };
                         }
@@ -896,26 +611,7 @@ impl World {
                 }
             }
         }
-        (nearest <= 1.).then_some((origin + delta * nearest, normal, generator, hit))
-    }
-    // Recorded feet can lie slightly above or below the reconstructed
-    // mesh. Use a short vertical probe without moving the actor.
-    pub(crate) fn foot_surface(&self, feet: V) -> Option<Surface> {
-        let (_, normal, _, index) = self.cast_face(feet + UP * 0.2, UP * (-0.5), 0, u32::MAX)?;
-        (normal.2 > 0.5).then(|| self.faces[index as usize].surface)
-    }
-
-    pub fn floor(&self, p: V) -> Option<f32> {
-        self.nearby(p, f32::NEG_INFINITY, p.2)
-            .filter_map(|face| {
-                if face.n.2.abs() < 0.001 {
-                    return None;
-                }
-                let z = p.2 + (face.a - p).dot(face.n) / face.n.2;
-                let q = V(p.0, p.1, z);
-                (z <= p.2 && (face.nearest(q) - q).length() < 0.001).then_some(z)
-            })
-            .max_by(f32::total_cmp)
+        (nearest <= 1.).then_some((origin + delta * nearest, normal, hit))
     }
     // Approximate the armour volume with overlapping spheres. Keep the tested base dimensions.
     fn spheres(&self) -> (f32, [f32; 3]) {
@@ -926,13 +622,12 @@ impl World {
             (RADIUS, [RADIUS, 1.15, 1.7])
         }
     }
-    pub fn resolve(&self, feet: &mut V, velocity: &mut V) -> Option<(V, Surface)> {
+    pub fn resolve(&self, feet: &mut V, velocity: &mut V) -> Option<V> {
         let (radius, offsets) = self.spheres();
-        let mut support: Option<(V, Surface)> = None;
+        let mut support: Option<V> = None;
         for _ in 0..6 {
             let mut depth = 0.;
             let mut normal = UP;
-            let mut surface = Surface::Soft;
             for face in self.nearby(
                 *feet,
                 feet.2 + offsets[0].min(offsets[2]) - radius,
@@ -947,7 +642,6 @@ impl World {
                     let distance = delta.length();
                     if radius - distance > depth && distance > 1e-6 {
                         normal = delta * (1. / distance);
-                        surface = face.surface;
                         depth = radius - distance;
                     }
                 }
@@ -960,8 +654,8 @@ impl World {
             if into < 0. {
                 *velocity = *velocity - normal * into;
             }
-            if normal.2 > 0. && support.is_none_or(|(old, _)| normal.2 > old.2) {
-                support = Some((normal, surface));
+            if normal.2 > 0. && support.is_none_or(|old| normal.2 > old.2) {
+                support = Some(normal);
             }
         }
         support
@@ -971,58 +665,33 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    #[ignore = "requires local installer"]
-    fn interior_crates_block_motion_and_support_players() -> std::io::Result<()> {
-        let (inv, settings) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER))?;
-        let (t, _, _) = inv.hunters("agentsoffortune")?;
-        let crates: Vec<_> = t.shapes.iter().filter(|s| s.is_stackable()).collect();
-        assert_eq!(crates.len(), 16);
-        assert_eq!(t.crate_hulls.len(), 12 * crates.len());
-        // No render geometry. Test a rotated box from the actual mission.
-        let world = World::new(&t, &Mesh::default(), &settings.ground);
-        let shape = crates
-            .iter()
-            .find(|s| s.file == "stackable3m.dts" && s.rotation[2].abs() > 0.1)
-            .unwrap();
-        let [x, y, z] = shape.position;
-        let origin = V(x, y, z);
-        let [a, b, c] = crate::shape::rotate(shape.rotation, [0., 1., 0.]);
-        let outward = V(a, b, c);
-        let mut feet = origin + outward * 1.5;
-        let mut velocity = outward * (-6.);
-        world.resolve(&mut feet, &mut velocity);
-        assert!((feet - origin).dot(outward) > 1.59);
-        assert!(velocity.length() < 0.001);
-        let eye = origin + UP + outward * 1.8;
-        let hit = world.cast_masked(eye, outward * (-2.), 0, STATIC).unwrap();
-        assert!(((hit.0 - origin).dot(outward) - 1.01).abs() < 0.01);
-        assert!(world
-            .cast_masked(eye, outward * (-2.), 0, INTERIOR)
-            .is_none());
-        let mut feet = origin + UP * 2.;
-        let mut fall = UP * (-3.);
-        let (normal, _) = world.resolve(&mut feet, &mut fall).unwrap();
-        assert!(normal.2 > 0.999 && fall.length() < 0.001);
-        assert!((feet.2 - z - 2.036).abs() < 0.002);
-        Ok(())
+    /// Types of the terrain and of the objects in these tests.
+    const GROUND: u32 = 4;
+    const WALL: u32 = 8;
+
+    fn put(world: &mut World, a: V, b: V, c: V) {
+        world.insert_object(7, WALL, &[[a, b, c]]);
+    }
+    fn height(world: &World, from: V) -> Option<f32> {
+        let hit = world.cast_types(from, UP * -5., u32::MAX, &[])?;
+        Some((hit.0 .2 * 1000.).round() / 1000.)
     }
 
     #[test]
     fn stacked_floors_keep_nearest_hit_and_sphere_contacts() {
         let mut world = World::empty();
         for z in [-20., 0., 4., 20.] {
-            world.insert(V(-5., -5., z), V(5., -5., z), V(0., 5., z));
+            put(&mut world, V(-5., -5., z), V(5., -5., z), V(0., 5., z));
         }
-        assert_eq!(world.floor(V(0., 0., 3.)), Some(0.));
+        assert_eq!(height(&world, V(0., 0., 3.)), Some(0.));
         for (origin, delta) in [
             (UP * 2., UP * 30.),
             (UP * 6., UP * (-30.)),
             (UP * 2., V(1., 1., 0.)),
         ] {
             assert_eq!(
-                world.cast_face(origin, delta, 0, u32::MAX),
-                world.trace::<false, false>(origin, delta, 0, u32::MAX, &[])
+                world.trace::<true>(origin, delta, u32::MAX, &[]),
+                world.trace::<false>(origin, delta, u32::MAX, &[])
             );
         }
         let mut feet = UP * 1.8;
@@ -1033,8 +702,9 @@ mod tests {
     }
 
     #[test]
-    fn visibility_matches_full_ray() {
+    fn pruned_rays_match_full_ones() {
         let mut world = World::empty();
+        world.terrain_mask = GROUND;
         world.repeat = Some((V(-1024., -1024., 0.), 2048.));
         for x in -6..=6 {
             for y in -6..=6 {
@@ -1043,25 +713,18 @@ mod tests {
             }
         }
         for y in [-1120., 0., 1120.] {
-            world.insert(V(-8., y, -10.), V(8., y, -10.), V(0., y, 10.));
+            put(&mut world, V(-8., y, -10.), V(8., y, -10.), V(0., y, 10.));
         }
         let check = |a: V, b: V, mask| {
-            // Retain the exhaustive rectangle scan as a test oracle for
-            // closest-hit position, normal and object identity as well.
             assert_eq!(
-                world.cast_face(a, b - a, 0, mask),
-                world.trace::<false, false>(a, b - a, 0, mask, &[]),
-                "{a:?} to {b:?}"
-            );
-            assert_eq!(
-                world.obstructed(a, b - a, mask),
-                world.cast_masked(a, b - a, 0, mask).is_some(),
+                world.trace::<true>(a, b - a, mask, &[]),
+                world.trace::<false>(a, b - a, mask, &[]),
                 "{a:?} to {b:?}"
             );
         };
         for i in -48..=48 {
             let d = i as f32 * 2.;
-            for mask in [TERRAIN, INTERIOR, u32::MAX] {
+            for mask in [GROUND, WALL, u32::MAX] {
                 let a = V(d, -100., 10.);
                 let b = V(-d, 100., -10.);
                 check(a, b, mask);
@@ -1071,52 +734,16 @@ mod tests {
             }
         }
         for y in [-1120., 1120.] {
-            check(V(-55., y - 30., 0.), V(55., y + 30., 0.), INTERIOR);
+            check(V(-55., y - 30., 0.), V(55., y + 30., 0.), WALL);
         }
-        check(V(2016., -32., 30.), V(2080., 32., -30.), TERRAIN);
+        check(V(2016., -32., 30.), V(2080., 32., -30.), GROUND);
     }
 
-    #[test]
-    #[ignore = "requires local installer"]
-    fn turret_hulls() {
-        let (inv, _) = crate::Inventory::load_game(std::path::Path::new(crate::INSTALLER)).unwrap();
-        // The large base has a second, raised hull offset along local -Y.
-        for (file, faces, x, height, left, side_z) in [
-            ("turret_base_large.dts", 24, 40.55, 12.513, 38.88, 10.65),
-            ("turret_sentry.dts", 12, 40., 9.967, 39.553, 9.68),
-        ] {
-            let shape = crate::Shape {
-                file: file.into(),
-                position: [40., 20., 10.],
-                scale: [1.; 3],
-                rotation: crate::shape::mission_rotation("0 0 1 90").unwrap(),
-            };
-            let mut world = World::empty();
-            for tri in inv.fixture_collision(&shape).unwrap() {
-                world.insert_body(tri);
-            }
-            assert_eq!(world.faces.len(), faces);
-            let above = V(x, 20., 30.);
-            let top = world.floor(above).unwrap();
-            assert!((top - height).abs() < 0.001);
-            assert!(world.cast(above, UP * -40.).is_none());
-            let mut feet = V(x, 20., top - 0.05);
-            let mut velocity = UP * -4.;
-            let (normal, surface) = world.resolve(&mut feet, &mut velocity).unwrap();
-            assert!(matches!(surface, Surface::Metal) && normal.2 > 0.99 && feet.2 >= top);
-            assert!(velocity.length() < 0.001);
-            let mut feet = V(left - RADIUS + 0.1, 20., side_z - RADIUS);
-            let mut velocity = V(4., 0., 0.);
-            world.resolve(&mut feet, &mut velocity);
-            assert!((feet.0 + RADIUS - left).abs() < 0.001);
-            assert!(velocity.length() < 0.001);
-        }
-    }
     #[test]
     fn role_radius_reaches_across_cell_boundary() {
         let mut world = World::empty();
         world.pad = 3.1;
-        world.insert(V(1., -10., 0.), V(1., 10., 0.), V(1., 0., 20.));
+        put(&mut world, V(1., -10., 0.), V(1., 10., 0.), V(1., 0., 20.));
         let mut feet = V(-1., 0., 0.);
         let mut velocity = V(1., 0., 0.);
         world.resolve(&mut feet, &mut velocity);
@@ -1132,68 +759,26 @@ mod tests {
         world.repeat = Some((V(-4., -4., 0.), 8.));
         world.insert_terrain(V(-4., -4., 0.), V(4., -4., 0.), V(-4., 4., 0.));
         world.insert_terrain(V(4., -4., 0.), V(4., 4., 0.), V(-4., 4., 0.));
-        world.insert(V(-4., -4., 1.), V(4., -4., 1.), V(-4., 4., 1.));
-        assert_eq!(world.floor(V(-1., -1., 3.)), Some(1.));
+        world.terrain_mask = GROUND;
+        put(&mut world, V(-4., -4., 1.), V(4., -4., 1.), V(-4., 4., 1.));
+        assert_eq!(height(&world, V(-1., -1., 3.)), Some(1.));
         let remote = V(-17., 7., 3.);
-        assert_eq!(world.floor(remote), Some(0.));
-        assert_eq!(world.cast(remote, UP * (-5.)), Some(V(-17., 7., 0.)));
-        assert_eq!(world.cast_masked(remote, UP * (-5.), 0, INTERIOR), None);
-        assert_eq!(
-            world.cast(V(3., 1., 2.), V(4., 0., -4.)),
-            Some(V(5., 1., 0.))
-        );
+        assert_eq!(height(&world, remote), Some(0.));
+        assert_eq!(world.cast_types(remote, UP * (-5.), WALL, &[]), None);
+        let over_the_edge = world.cast_types(V(3., 1., 2.), V(4., 0., -4.), GROUND, &[]);
+        assert_eq!(over_the_edge.unwrap().0, V(5., 1., 0.));
         let mut feet = V(4.01, 1., -0.1);
         assert!(world.resolve(&mut feet, &mut V::default()).is_some());
         assert!(feet.2.abs() < 0.001);
     }
 
     #[test]
-    fn wreck_replaces_intact_collision_and_blast_can_ignore_its_source() {
-        let mut w = World::empty();
-        for (height, tag) in [(3., 1), (1., -1), (0., 0)] {
-            w.insert_tagged(
-                V(-2., -2., height),
-                V(2., -2., height),
-                V(0., 2., height),
-                Surface::Metal,
-                tag,
-                Body::Static,
-            );
-        }
-        let eye = UP * 4.;
-        assert_eq!(w.floor(eye), Some(3.));
-        assert_eq!(w.cast(eye, UP * -5.), Some(UP * 3.));
-        assert_eq!(w.cast_except(eye, UP * -5., 1).unwrap().0, V::default());
-        w.destroyed = 1;
-        assert_eq!(w.floor(eye), Some(1.));
-        assert_eq!(w.cast(eye, UP * -5.), Some(UP));
-    }
-
-    #[test]
-    fn floor_respects_triangle_edges_and_height() {
+    fn rays_respect_triangle_edges() {
         let mut world = World::empty();
-        world.insert(V(0., 0., 0.), V(8., 0., 4.), V(0., 8., 0.));
-        assert_eq!(world.floor(V(4., 1., 10.)), Some(2.));
-        assert_eq!(world.floor(V(4., 1., 1.)), None);
-        assert_eq!(world.floor(V(6., 6., 10.)), None);
-    }
-
-    #[test]
-    fn sticky_surface_mask_excludes_static_shapes_but_keeps_the_wall() {
-        let mut world = World::empty();
-        for (z, shape) in [(1., true), (0., false)] {
-            world.insert_tagged(
-                V(-1., -1., z),
-                V(1., -1., z),
-                V(0., 1., z),
-                Surface::Metal,
-                0,
-                if shape { Body::Static } else { Body::Geometry },
-            );
-        }
-        let cast = |mask| world.cast_masked(UP * 2., UP * -3., 0, mask).unwrap().0;
-        assert_eq!(cast(STATIC), UP);
-        assert_eq!(cast(TERRAIN | INTERIOR), V::default());
+        put(&mut world, V(0., 0., 0.), V(8., 0., 4.), V(0., 8., 0.));
+        assert_eq!(height(&world, V(4., 1., 6.)), Some(2.));
+        assert_eq!(height(&world, V(4., 1., 1.)), None);
+        assert_eq!(height(&world, V(6., 6., 4.)), None);
     }
 
     #[test]

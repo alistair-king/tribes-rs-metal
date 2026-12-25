@@ -21,7 +21,7 @@ use crate::{
             Value, Vm,
         },
     },
-    movement::body::Body,
+    movement::Body,
 };
 use std::rc::Rc;
 

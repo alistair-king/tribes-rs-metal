@@ -1,5 +1,7 @@
 # Playing the two-window CTF experiment
 
+> **Out of date.** This describes the first engine, which was removed on 25 December 2026. The commands in it no longer exist. It is kept as a record.
+
 Use two Terminal windows and the same release build. Run from the repository root with the original installer in place. Start the first command and wait for “Waiting on localhost” before running the second.
 
 ```sh

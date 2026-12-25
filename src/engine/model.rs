@@ -1208,20 +1208,34 @@ fn turn_between([a, b]: [Quaternion; 2], part: f32) -> Quaternion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Inventory, INSTALLER};
+    use crate::{
+        engine::{install, vfs::Vfs},
+        INSTALLER,
+    };
+    use std::path::Path;
+
+    fn files() -> Vfs {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let game = install::game_data(Path::new(INSTALLER), &root.join("cache")).unwrap();
+        Vfs::open(&game, &root.join("cache/nobody")).unwrap()
+    }
+    fn all(files: &mut Vfs, pattern: &str) -> Vec<String> {
+        let first = files.find_first(pattern);
+        let rest = std::iter::from_fn(|| files.find_next());
+        first.into_iter().chain(rest).collect()
+    }
 
     /// Every part of a file is followed by a number that must match, so a file
     /// that loads was read in step to its end.
     #[test]
     #[ignore = "requires the local installer"]
     fn every_shape_and_sequence_loads() {
-        let files = Inventory::load(std::path::Path::new(INSTALLER)).unwrap();
-        let files = files.resources;
+        let mut files = files();
         let mut unusable = Vec::new();
         let (mut shapes, mut sequences) = (0, 0);
-        for (path, bytes) in files.iter().filter(|(path, _)| path.ends_with(".dts")) {
-            let Ok(model) = Model::read(bytes) else {
-                unusable.push(&**path);
+        for path in all(&mut files, "shapes/*.dts") {
+            let Ok(model) = Model::read(&files.read(&path).unwrap()) else {
+                unusable.push(path);
                 continue;
             };
             shapes += 1;
@@ -1232,24 +1246,33 @@ mod tests {
                 }
             }
         }
-        // This file is empty.
-        assert_eq!(unusable, ["shapes/xorg2.dts"]);
         assert_eq!((shapes, sequences), (243, 328));
-        let mut man = Model::read(&files["shapes/light_male.dts"]).unwrap();
-        for (path, bytes) in files.iter().filter(|(path, _)| path.ends_with(".dsq")) {
-            man.add_sequences(bytes, "")
+        let mut man = Model::read(&files.read("shapes/light_male.dts").unwrap()).unwrap();
+        for path in all(&mut files, "shapes/*.dsq") {
+            let bytes = files.read(&path).unwrap();
+            if bytes.is_empty() {
+                unusable.push(path);
+                continue;
+            }
+            man.add_sequences(&bytes, "")
                 .unwrap_or_else(|e| panic!("{path}: {e}"));
         }
+        // These two are empty.
+        assert_eq!(
+            unusable,
+            ["shapes/xorg2.dts", "shapes/medium_male_dieslump.dsq"]
+        );
     }
     /// The hand moves up when the arm looks up.
     #[test]
     #[ignore = "requires the local installer"]
     fn sequences_move_named_nodes() {
-        let files = Inventory::load(std::path::Path::new(INSTALLER)).unwrap();
-        let mut man = Model::read(&files.resources["shapes/light_male.dts"]).unwrap();
+        let files = files();
+        let mut man = Model::read(&files.read("shapes/light_male.dts").unwrap()).unwrap();
         for (file, name) in [("root", "root"), ("lookde", "look"), ("forward", "run")] {
             let file = format!("shapes/light_male_{file}.dsq");
-            man.add_sequences(&files.resources[&file], name).unwrap();
+            man.add_sequences(&files.read(&file).unwrap(), name)
+                .unwrap();
         }
         let [root, look, run] = ["root", "look", "run"].map(|n| man.find_sequence(n).unwrap());
         let hand = man.find_node("mount0").unwrap();

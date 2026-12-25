@@ -189,23 +189,6 @@ fn installed_game_and_real_mods() {
     let boot = vfs.read_root("console_start.cs").unwrap();
     assert!(boot.windows(16).any(|w| w == b"Tribes 2 startup"));
 
-    // Compare every file the current loader keeps.
-    let old = crate::Inventory::load(installer).unwrap();
-    let mut changed = Vec::new();
-    for (path, bytes) in &old.resources {
-        if path != "startup.cs" && vfs.read(path).unwrap() != *bytes {
-            changed.push(path.as_str());
-        }
-    }
-    // TR2 ships newer copies of these. The old loader keeps the first instead.
-    assert_eq!(
-        changed,
-        [
-            "textures/lava/ds_nefblue1.png",
-            "textures/lava/ds_nefblue2.png",
-            "textures/lava/ds_nefwall1.png",
-        ]
-    );
     let stock = vfs.read("scripts/server.cs").unwrap();
     let modes = find(&mut vfs, "scripts/*Game.cs");
     assert!(modes.contains(&"scripts/CTFGame.cs".into()), "{modes:?}");

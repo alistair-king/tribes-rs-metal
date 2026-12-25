@@ -1,0 +1,34 @@
+# Changelog
+
+## 0.2.0 — 2026-12-25
+
+The game now runs from its original scripts. The first engine, which called selected script functions from Rust, is gone.
+
+### Added
+
+- An engine that runs all stock scripts from `console_start.cs` on: TorqueScript with packages and namespaces, the original class tree, datablocks and layered files with archives.
+- Mods. Put them in `user/NAME` and start with `-mod NAME`. The Classic mod runs.
+- The original interface: menus, warrior setup, hosting, HUD, inventory, scores, chat, command map, key settings.
+- Every stock weapon, pack, vehicle, turret, station and game mode, and bots, through the stock scripts.
+- Sound, music, particles, explosions, debris and weather from the scripts' datablocks.
+- `tribes server`, which runs without graphics and lists the engine calls that a mod still lacks.
+- Eight test mods, a modding guide, module documentation and this changelog.
+
+### Changed
+
+- `tribes` without a command opens the original menu. Before, it listed the contents of the installer.
+- `tribes game` is the same as `tribes`. Without `-mission` it no longer starts Katabatic by itself.
+- Weapon states last whole steps of 32 ms, as in the original. A pause between shots can be up to 96 ms longer than before.
+
+### Removed
+
+- The first engine with its commands `view`, `ctf`, `inventory`, `play`, `inspect-rec` and `check-*`.
+- Playback of `.rec` recordings, and the reader for them. Both were part of the first engine.
+- The local match in two windows (`--host-local`, `--join-local`). Multiplayer gets its own plan.
+- The developer examples `scripts` and `kork`.
+
+The last commit that still has all of these is `0542038`.
+
+## 0.1.0 — 2026-12-17 to 2026-12-24
+
+The first engine: offline matches, a map viewer and playback of recordings. See the [development log](docs/development-log.md).

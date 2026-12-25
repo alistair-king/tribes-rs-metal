@@ -12,7 +12,7 @@ use crate::{
         vm::{number::to_float, Level, Vm},
     },
     interior,
-    navigation::Nodes,
+    spawns::Nodes,
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -398,7 +398,7 @@ impl Vm<Sim> {
             return world;
         };
         let heights = self.terrain_heights(terrain);
-        let holes = crate::empty_squares(&self.host.text(terrain, "emptySquares"));
+        let holes = crate::terrain::empty_squares(&self.host.text(terrain, "emptySquares"));
         World::with_terrain(
             self.host.position(terrain),
             self.host.number(terrain, "squareSize"),

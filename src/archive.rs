@@ -1,12 +1,15 @@
-use super::{invalid, ENTRY_LIMIT};
+//! Compressed streams and `.vl2` archives, which are ZIP files.
+use crate::invalid;
 use std::{ffi::c_void, io, os::unix::fs::FileExt};
+
+/// No file of the game comes near this size.
+const ENTRY_LIMIT: usize = 32 * 1024 * 1024;
 
 extern "C" {
     fn inflate_one(
         src: *const u8,
         len: u32,
         limit: u32,
-        allow_prefix: i32,
         output: *mut *mut u8,
         written: *mut u32,
         consumed: *mut u32,
@@ -20,26 +23,8 @@ pub fn checksum(bytes: &[u8]) -> u32 {
     unsafe { crc32(0, bytes.as_ptr(), bytes.len().try_into().unwrap()) as u32 }
 }
 
+/// Unpack one DEFLATE stream. The result includes how many bytes it took.
 pub fn inflate(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
-    let (bytes, consumed, _) = inflate_stream(input, limit, false)?;
-    Ok((bytes, consumed))
-}
-
-/// A recorder may have stopped before writing the final DEFLATE block.
-/// Return the available bytes and whether the stream was cut short.
-pub(crate) fn inflate_recording(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, bool)> {
-    let (bytes, consumed, truncated) = inflate_stream(input, limit, true)?;
-    if consumed != input.len() {
-        return Err(invalid("unexpected data after recording"));
-    }
-    Ok((bytes, truncated))
-}
-
-fn inflate_stream(
-    input: &[u8],
-    limit: usize,
-    allow_prefix: bool,
-) -> io::Result<(Vec<u8>, usize, bool)> {
     let mut output = std::ptr::null_mut();
     let (mut written, mut consumed) = (0, 0);
     let len = u32::try_from(input.len()).map_err(|_| invalid("input too large"))?;
@@ -48,13 +33,12 @@ fn inflate_stream(
         .filter(|&n| n < u32::MAX)
         .ok_or_else(|| invalid("invalid limit"))?;
     // inflate_one allocates and initializes exactly the reported output range
-    // on completion or permitted EOF. On failure output remains null.
+    // on completion. On failure output remains null.
     unsafe {
-        let status = inflate_one(
+        inflate_one(
             input.as_ptr(),
             len,
             cap,
-            allow_prefix.into(),
             &mut output,
             &mut written,
             &mut consumed,
@@ -64,7 +48,7 @@ fn inflate_stream(
         }
         let bytes = std::slice::from_raw_parts(output, written as usize).to_vec();
         free(output.cast());
-        Ok((bytes, consumed as usize, status != 1))
+        Ok((bytes, consumed as usize))
     }
 }
 
@@ -208,26 +192,6 @@ pub(crate) fn directory(file: &std::fs::File) -> io::Result<Vec<Entry>> {
     parse(&read_at(file, start, len)?, count)
 }
 
-pub fn visit(
-    data: &[u8],
-    budget: &mut usize,
-    mut accept: impl FnMut(String, Vec<u8>) -> io::Result<()>,
-) -> io::Result<()> {
-    let (start, len, count) = locate(data, data.len())?;
-    for entry in parse(&data[start..start + len], count)? {
-        if entry.size > ENTRY_LIMIT.min(*budget) {
-            return Err(invalid("entry exceeds size limit"));
-        }
-        let local = data[..start]
-            .get(entry.offset..)
-            .ok_or_else(|| invalid("bad ZIP offset"))?;
-        let bytes = entry.unpack(local)?;
-        *budget -= entry.size;
-        accept(entry.name.to_ascii_lowercase(), bytes)?;
-    }
-    Ok(())
-}
-
 /// Build an uncompressed archive for tests.
 #[cfg(test)]
 pub(crate) fn store(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -268,29 +232,29 @@ mod tests {
         store(&[(std::str::from_utf8(name).unwrap(), b"abc")])
     }
 
+    fn list(zip: &[u8]) -> io::Result<Vec<Entry>> {
+        let (start, len, count) = locate(zip, zip.len())?;
+        parse(&zip[start..start + len], count)
+    }
+
     #[test]
-    fn validates_directory_payload_and_budget() {
+    fn validates_directory_and_payload() {
         let mut zip = stored(b"Test.mis");
-        let mut budget = 3;
-        visit(&zip, &mut budget, |name, bytes| {
-            assert_eq!(name, "test.mis");
-            assert_eq!(bytes, b"abc");
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(budget, 0);
-        assert!(visit(&zip, &mut budget, |_, _| Ok(())).is_err());
+        let entries = list(&zip).unwrap();
+        let [entry] = &entries[..] else { panic!() };
+        assert_eq!(entry.name, "Test.mis");
+        assert_eq!(entry.unpack(&zip).unwrap(), b"abc");
         for n in 0..zip.len() {
-            assert!(visit(&zip[..n], &mut 3, |_, _| Ok(())).is_err());
+            assert!(list(&zip[..n]).is_err());
         }
         zip[38] ^= 1;
-        assert!(visit(&zip, &mut 3, |_, _| Ok(())).is_err());
+        assert!(entry.unpack(&zip).is_err());
     }
 
     #[test]
     fn rejects_unsafe_paths() {
         for name in ["../map", "maps\\..\\map", "/map", "C:/map"] {
-            assert!(visit(&stored(name.as_bytes()), &mut 3, |_, _| Ok(())).is_err());
+            assert!(list(&stored(name.as_bytes())).is_err());
         }
     }
 }

@@ -3,7 +3,6 @@
 use std::collections::VecDeque;
 mod effects;
 mod game;
-pub mod recording;
 mod view;
 pub use effects::PlayerEffects;
 pub use game::{ClientFields, Inbox};

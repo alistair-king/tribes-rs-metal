@@ -1,6 +1,9 @@
 //! Unpack the original installer once, into the folder layout it would have
 //! created. The rest of the engine only ever sees that GameData folder.
-use crate::{archive, invalid, stream, MIB, OFFSET, STREAM_LIMIT};
+use crate::{
+    archive::{self, checksum, inflate},
+    invalid,
+};
 use std::{
     collections::HashMap,
     fs,
@@ -9,6 +12,10 @@ use std::{
 };
 
 const PREFIX: &[u8] = b"%MAINDIR%\\Tribes2\\GameData\\";
+const MIB: usize = 1024 * 1024;
+/// Where the first compressed stream starts.
+const OFFSET: usize = 15017;
+const STREAM_LIMIT: usize = 160 * MIB;
 const INSTALLER_LIMIT: usize = 640 * MIB;
 
 /// Return the unpacked GameData folder inside `cache`, creating it if needed.
@@ -31,6 +38,20 @@ pub fn game_data(installer: &Path, cache: &Path) -> io::Result<PathBuf> {
     result.map(|()| target)
 }
 
+// Decompress directly from a slice so a decoder cannot consume the next CRC.
+fn stream(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
+    let (bytes, end) = inflate(input, limit)?;
+    let crc = checksum(&bytes).to_le_bytes();
+    let tail = &input[end..];
+    if tail.starts_with(&crc) {
+        return Ok((bytes, end + 4));
+    }
+    if tail.first() == Some(&0) && tail[1..].starts_with(&crc) {
+        return Ok((bytes, end + 5));
+    }
+    Err(invalid("missing or incorrect stream CRC"))
+}
+
 fn unpack(installer: &Path, dest: &Path) -> io::Result<()> {
     let mut bytes = Vec::new();
     fs::File::open(installer)?
@@ -50,7 +71,7 @@ fn unpack(installer: &Path, dest: &Path) -> io::Result<()> {
             names = file_names(&data);
         }
         index += 1;
-        for name in names.remove(&archive::checksum(&data)).unwrap_or_default() {
+        for name in names.remove(&checksum(&data)).unwrap_or_default() {
             let path = dest.join(name);
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, &data)?;

@@ -14,14 +14,14 @@ fn named(name: &str) -> (Vm<Sim>, Folder) {
     (vm, user)
 }
 /// Click the middle of a control, or a place in it.
-fn click(vm: &mut Vm<Sim>, id: u32, place: Option<[i32; 2]>) {
+pub(super) fn click(vm: &mut Vm<Sim>, id: u32, place: Option<[i32; 2]>) {
     let rect = vm.placed(id);
     let place = place.unwrap_or(rect.size.map(|n| n / 2));
     vm.point([rect.at[0] + place[0], rect.at[1] + place[1]]);
     assert!(vm.press(0, true), "{id} is out of reach");
     vm.press(0, false);
 }
-fn number(vm: &mut Vm<Sim>, code: &str) -> u32 {
+pub(super) fn number(vm: &mut Vm<Sim>, code: &str) -> u32 {
     let text = vm.eval_text(&format!("return {code};"));
     text.parse().unwrap_or_else(|_| panic!("{code} is {text}"))
 }

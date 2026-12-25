@@ -1,12 +1,12 @@
-//! The same inputs as in `src/baseline/traces.rs`, compared with what the old
-//! engine recorded in tests/traces. Its ticks were 8 ms long, ours are 32 ms.
+//! The same inputs that the first engine of this project got, compared with what
+//! it recorded in tests/traces. Its ticks were 8 ms long, ours are 32 ms.
 use super::{
     folder,
     play::{ask, host, press, ticks, wait_for_match, ME},
     *,
 };
-use crate::collision::V;
 
+/// Ticks of the first engine in one of ours.
 const RATIO: usize = 4;
 const TICKS: usize = 312;
 
@@ -22,7 +22,7 @@ fn start(name: &str) -> (Vm<Sim>, Folder) {
     (vm, user)
 }
 /// Run, hop, jet, coast, strafe and ski: forward, right, jump and jet in each
-/// of our ticks. The saved trace changes keys between ticks, where we cannot.
+/// of our ticks.
 fn keys(tick: usize) -> [bool; 4] {
     let at = tick * RATIO;
     [
@@ -36,25 +36,15 @@ fn keys(tick: usize) -> [bool; 4] {
 type Trace = Vec<[f32; 7]>;
 
 fn old_movement() -> Trace {
-    let (inv, settings) = crate::baseline::game();
-    let mut sim = crate::baseline::ctf(&inv, &settings, "dangerouscrossing");
-    let run = |tick| {
-        let [forward, right, jump, jet] = keys(tick);
-        for _ in 0..RATIO {
-            let input = crate::movement::Input {
-                yaw: 0.4,
-                forward: f32::from(u8::from(forward)),
-                right: f32::from(u8::from(right)),
-                jump,
-                jet,
-                ..Default::default()
-            };
-            sim.advance(0.008, input);
-        }
-        let (V(x, y, z), V(a, b, c)) = sim.motion();
-        [x, y, z, a, b, c, sim.combat().energy]
+    let numbers = |line: &str| {
+        let mut words = line.split(' ').map(|word| word.parse().unwrap());
+        std::array::from_fn(|_| words.next().unwrap())
     };
-    (0..TICKS).map(run).collect()
+    saved("movement").lines().map(numbers).collect()
+}
+fn saved(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/traces");
+    std::fs::read_to_string(path.join(format!("{name}.txt"))).unwrap()
 }
 fn new_movement(vm: &mut Vm<Sim>, start: [f32; 7]) -> Trace {
     let [x, y, z, a, b, c, energy] = start;
@@ -111,8 +101,7 @@ fn movement_matches_the_old_engine() {
 fn weapons_match_the_old_engine() {
     let (mut vm, _user) = start("trace-weapons");
     vm.eval_text("$mvPitch = -1.2;");
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/traces/weapons.txt");
-    let old = std::fs::read_to_string(path).unwrap();
+    let old = saved("weapons");
     vm.eval_text("$me.setInventory(EnergyPack, 1, true);");
     for line in old.lines() {
         let name = line.split(' ').next().unwrap();
@@ -163,8 +152,7 @@ fn weapons_match_the_old_engine() {
 #[test]
 #[ignore = "requires the local installer"]
 fn a_disc_jump_matches_the_old_engine() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/traces/damage.txt");
-    let old = std::fs::read_to_string(path).unwrap();
+    let old = saved("damage");
     let numbers =
         |line: &str| -> Vec<f32> { line.split(' ').filter_map(|w| w.parse().ok()).collect() };
     let old: Vec<_> = old.lines().map(numbers).collect();
@@ -197,8 +185,7 @@ fn a_capture_scores_like_the_old_engine() {
         ));
         ticks(&mut vm, 10);
     }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/traces/capture.txt");
-    let old = std::fs::read_to_string(path).unwrap();
+    let old = saved("capture");
     for line in old.lines().skip(2) {
         let (key, value) = line.split_once(' ').unwrap();
         check(

@@ -3369,7 +3369,7 @@ Formatting, strict Clippy, debug and release builds, 307 portable tests and 187 
 
 ### Engine rework, phase 0
 
-First step of [the script engine plan](../plans/pending/2026-12-24-script-engine.md), on the `engine-rework` branch.
+First step of [the script engine plan](../plans/completed/2026-12-24-script-engine.md), on the `engine-rework` branch.
 
 Script errors no longer remove a game mode. CTF, Hunters and TR2 collect the first failure with `script::Faults`, finish the tick and report it once through `Combat::callback_failed`. Timers are isolated one by one, so a failing event does not drop others due at the same time. TR2 previously rolled back and replayed the same failing event. It now keeps the clock moving. The two-human match continues as well. A script that fails before it reschedules itself still loses that timer, because our interpreter aborts the callback where Torque would carry on. Phase 2 addresses that.
 
@@ -3627,3 +3627,17 @@ Choices of ours: bolts are visible for 0.6 s and bend at random, thunder travels
 Not drawn: decals, shadows, reflections, light from explosions, shield flashes, lens flares, puffs under feet and the glow of stations.
 
 Formatting, strict Clippy and all 641 tests passed, including those that need the installer. After that run one type got a name to satisfy Clippy, and only Clippy and the effect tests ran again. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 7, step 3: one engine
+
+The first engine is gone, about 65,000 lines with its tests, shaders and commands. `tribes` now opens the original menu. A new test clicks through it with the mouse: training screen, warrior setup, host, start. The match then runs.
+
+What both engines shared was cut down to what is still used: `archive`, `audio`, `collision`, `interior`, `movement` (the solver, unchanged), `spawns`, `terrain` and the move format in `network`. The movement test used to run the first engine for comparison. Its result is now saved in `tests/traces/movement.txt`, written just before the removal.
+
+The shorter building loader first lost the alternating direction of triangle strips, so walls had holes. No test noticed. A picture did, and a test now checks that all triangles of a base face the same way.
+
+Startup messages of scripts never reached the terminal, which hid mistakes in mods. They do now. The first example in the modding guide was run as written.
+
+Replay and the local match in two windows were dropped. [The plan](../plans/completed/2026-12-24-script-engine.md) says why.
+
+Formatting, strict Clippy and all 161 tests passed, including those that need the installer. The lower number is because 460 tests covered only the first engine. The real program was started for a few seconds with the menu, a mission and a mod, and nothing was clicked by hand. While the display sleeps, macOS asks for no pictures, and the game stands still. No independent review took place, because no reviewer was available.

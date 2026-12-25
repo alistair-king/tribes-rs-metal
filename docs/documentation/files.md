@@ -1,0 +1,39 @@
+# Files
+
+## `install.rs`
+
+`game_data(installer, cache) -> io::Result<PathBuf>` unpacks the installer once into `cache/GameData-SIZE` and returns that folder. If the folder exists, it is returned at once. It appears under its final name only when complete, so an interrupted start does no harm.
+
+The installer is a row of compressed streams. The second one is the setup script. `file_names` finds each file's checksum and destination in it, and `unpack` loops over the streams and matches them by checksum. Windows programs are skipped. Missing files are an error.
+
+## `archive.rs`
+
+Reads compressed streams and ZIP archives, with zlib from macOS (`native/inflate.c`).
+
+| Function | Does |
+|---|---|
+| `checksum(bytes)` | CRC-32 |
+| `inflate(input, limit)` | Unpacks one stream. Returns the bytes and how much of `input` it took |
+| `directory(file)` | Lists an archive on disk as `Entry` values, reading only its directory |
+| `Entry::read(file)` | Unpacks one file and checks its size and checksum |
+| `is_safe(path)` | False for absolute paths, `..` and drive letters |
+
+Sizes are limited everywhere (32 MB per file), since a mod's archive can come from anywhere.
+
+## `vfs.rs`
+
+`Vfs` shows scripts one tree of files made of layers. From lowest to highest: `base`, then the mods in reverse order of the mod path. Within one mod the installed files come before those in `user/`, and archives before loose files.
+
+| Method | Does |
+|---|---|
+| `open(game, user)` | Starts with `base` only |
+| `set_mods("a;b")` | Changes the mods, the most important one first. An unknown name is an error and changes nothing |
+| `refresh()` | Looks at the folders again |
+| `read(path)`, `is_file(path)` | Upper and lower case make no difference |
+| `read_root(name)` | Reads a file beside `base`, such as `console_start.cs` |
+| `find_first(pattern)`, `find_next()`, `count(pattern)` | Searches with `*` and `?`. Names keep their spelling, because scripts make class names from them |
+| `write(path, bytes)`, `remove(path)`, `is_writable(path)` | Only inside `user/`, in the folder of the first mod |
+
+`items` maps each lower-case path to its winning source, either a loose file or an entry in an archive. Archives that can't be read are listed in `problems` and skipped.
+
+**Used by** the VM (`exec`, file objects) and everything that loads a model, picture or sound, through `Vm::files`.

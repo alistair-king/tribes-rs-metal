@@ -1,10 +1,47 @@
 # Tribes development progress
 
-## Current checkpoint
+## Current state
 
-The whole stock interface runs from its `.gui` files and scripts on the new engine, including the command map (phase 6). Phase 7 has begun: sound, effects and weather work. Next, make the new engine the default and remove the old one.
+Tribes 2 runs from its original scripts. `tribes` opens the original menu, where a player can set up a warrior and host any stock mission in any mode. All seven phases of [the plan](plans/completed/2026-12-24-script-engine.md) are done, and the first engine is gone. The [README](README.md) says how to play, and the [modding guide](docs/modding.md) how to change the game.
 
-Engine rework phases 0 to 6 (movement, all projectiles, packs, power, stations, sensors, turrets, deployables, vehicles, bots, every game mode and the interface) are complete on the `engine-rework` branch. The new engine runs the original boot script as a dedicated server without graphics and loads every mission in every mode, for stock and Classic. Run `cargo run --release -- server -mission Katabatic CTF -mod Classic`. All other playable commands still use the old engine. Phase 4 of [the plan](plans/pending/2026-12-24-script-engine.md), the first playable slice, lets a local player join, spawn, move, fire, die, respawn and capture a flag through the stock scripts, with animated shapes. `cargo run --release -- game` shows it in a window. Replay work is paused.
+## Next
+
+1. Play it. Nobody has yet judged the sound balance, the look of the effects or how vehicles feel by hand.
+2. Plan multiplayer. Server and client scripts already talk only through `connection.rs`, and the format of moves is in `network.rs`.
+3. Try more community mods, and write the calls they miss.
+
+## Known gaps
+
+**Engine calls**
+
+- `installThreat`, `setPersistent`, `scopeWhenSensorVisible`, `setPath`, `setBeaconNames`, `stripMLControlChars`, `getFileModifyTime`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
+- `setInvincibleMode` and `setMomentumVector` are accepted but have no effect.
+- What `setSeq` counts is unknown.
+
+**Pictures**
+
+- No shadows, decals, reflections, light from explosions, shield flashes, lens flares, foot puffs or alarm lights.
+- Marks over beacons and the glow of stations are missing.
+- A weapon does not show the sequences of its states, and landing has no animation.
+
+**Interface**
+
+- Text copied in the game does not reach the Mac's clipboard, and the Mac's own pointer replaces the drawn one.
+- The mail and forum screens belong to online services that no longer exist. Their frames cannot be moved.
+- With `-mission` on the command line the player has no name. From the menu it is fine.
+
+**Rules that are our reading or a guess**
+
+- Speed of a slow fall, the diagonal of terrain squares, zones as boxes, and the hull of scaled vehicles.
+- Bots as pilots are untested.
+- Engines of empty vehicles can be heard.
+- Movement is solved in steps of 8 ms, not 32 ms, to keep the feel that was tuned.
+
+**Gone with the first engine**
+
+- Playback of `.rec` recordings and the local match in two windows. Commit `0542038` still has both.
+
+## Earlier notes, about the first engine
 
 ForceFieldBare visuals are now shared by live play, map viewing and playback. The GSI scan found 142 fields in 24 missions. Minotaur uses two permanent orange fields. Verified generator outage and restoration on Desiccator. Next compare scrolling with original footage and address physical zones and trigger events separately.
 

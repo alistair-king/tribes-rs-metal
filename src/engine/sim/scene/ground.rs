@@ -1,7 +1,7 @@
 //! Sky, terrain, buildings and water.
 use super::*;
 use crate::engine::vm::number::to_float;
-use crate::{engine::draw::Picture, interior, Materials};
+use crate::{engine::draw::Picture, interior, terrain::Materials};
 
 /// Squares along one side of the terrain, which repeats without end.
 const EDGE: usize = 256;
@@ -229,7 +229,7 @@ impl Scene {
     fn make_terrain(&mut self, vm: &mut Vm<Sim>, id: u32, file: &str) -> Option<Terrain> {
         let path = format!("terrains/{file}");
         let read = vm.files.read(&path).and_then(|bytes| {
-            let materials = Materials::parse(&bytes, "")?;
+            let materials = Materials::parse(&bytes)?;
             Ok((bytes, materials))
         });
         let (bytes, materials) = match read {
@@ -240,7 +240,7 @@ impl Scene {
             }
         };
         let square = vm.host.number(id, "squareSize");
-        let holes = crate::empty_squares(&vm.host.text(id, "emptySquares")).ok()?;
+        let holes = crate::terrain::empty_squares(&vm.host.text(id, "emptySquares")).ok()?;
         let cell = |x: usize, y: usize| (x % EDGE) + (y % EDGE) * EDGE;
         let height = |x: usize, y: usize| {
             let at = 1 + 2 * cell(x, y);

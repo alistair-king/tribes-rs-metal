@@ -18,7 +18,6 @@ extern "C" {
 
 #[derive(Default)]
 pub(super) struct Maps<'a> {
-    alarm: &'a [[u8; 1]],
     indices: &'a [[u8; 1]],
     images: Vec<Image<'a>>,
 }
@@ -43,7 +42,7 @@ impl<'a> Image<'a> {
                 return Err(invalid("oversized DIF PNG chunk"));
             }
             let chunk = r.take(4 + len)?;
-            if crate::checksum(chunk) as usize != be(r.take(4)?) {
+            if crate::archive::checksum(chunk) as usize != be(r.take(4)?) {
                 return Err(invalid("DIF PNG checksum mismatch"));
             }
             match &chunk[..4] {
@@ -112,18 +111,10 @@ impl<'a> Maps<'a> {
             images.push(Image::read(r)?);
             r.take(1)?; // per-image flag
         }
-        Ok(Self {
-            alarm,
-            indices,
-            images,
-        })
+        Ok(Self { indices, images })
     }
-    pub fn decode(&mut self, pixels: &mut Vec<u8>, powered: bool) -> io::Result<()> {
-        for &[id] in self
-            .indices
-            .iter()
-            .chain(self.alarm.iter().filter(|&&[id]| powered && id != 255))
-        {
+    pub fn decode(&mut self, pixels: &mut Vec<u8>) -> io::Result<()> {
+        for &[id] in self.indices {
             self.images
                 .get_mut(id as usize)
                 .ok_or_else(|| invalid("bad DIF lightmap index"))?
@@ -131,27 +122,12 @@ impl<'a> Maps<'a> {
         }
         Ok(())
     }
-    pub fn chart(&self, face: &[u8; 38], index: usize, sources: u8) -> io::Result<Chart> {
+    pub fn chart(&self, face: &[u8; 38], index: usize) -> io::Result<Chart> {
         let image = at(&self.images, at(self.indices, index)?[0] as usize)?;
         let layer = image
             .layer
             .ok_or_else(|| invalid("missing DIF lightmap layer"))?;
-        let mut chart = Chart::read(face, image.size, layer)?;
-        let [alarm] = *at(self.alarm, index)?;
-        if sources != 0 && alarm != 255 {
-            let alt = at(&self.images, alarm as usize)?;
-            if alt.size != image.size {
-                return Err(invalid("inconsistent DIF alarm dimensions"));
-            }
-            let alt_layer = alt
-                .layer
-                .ok_or_else(|| invalid("missing DIF alarm layer"))?;
-            // Three bytes fit exactly in the magnitude of an f32. The sign
-            // still distinguishes sunlight. Both texture IDs are one-based.
-            let bits = (layer + 1) | ((alt_layer + 1) << 8) | ((sources as usize) << 16);
-            chart.signed_layer = (bits as f32).copysign(chart.signed_layer);
-        }
-        Ok(chart)
+        Chart::read(face, image.size, layer)
     }
 }
 
@@ -160,7 +136,9 @@ pub(super) struct Chart {
     scale: [f32; 2],
     shift: [f32; 2],
     bounds: [u8; 4],
-    pub signed_layer: f32,
+    pub layer: usize,
+    /// Whether the sun shines on it as well.
+    pub sunny: bool,
 }
 
 impl Chart {
@@ -180,14 +158,13 @@ impl Chart {
                 return Err(invalid("bad DIF lightmap rectangle"));
             }
         }
-        // Zero is reserved for DTS geometry. Negative layers receive sunlight too.
-        let sign = if face[13] & 16 != 0 { -1. } else { 1. };
         Ok(Self {
             axes,
             scale,
             shift,
             bounds,
-            signed_layer: sign * (layer + 1) as f32,
+            layer,
+            sunny: face[13] & 16 != 0,
         })
     }
 
@@ -218,7 +195,7 @@ mod tests {
         ] {
             bytes.extend(((chunk.len() - 4) as u32).to_be_bytes());
             bytes.extend(chunk);
-            bytes.extend(crate::checksum(chunk).to_be_bytes());
+            bytes.extend(crate::archive::checksum(chunk).to_be_bytes());
         }
         for end in 0..bytes.len() {
             assert!(Image::read(&mut Reader(&bytes[..end])).is_err());
@@ -240,7 +217,7 @@ mod tests {
         face[24..28].copy_from_slice(&0.5f32.to_le_bytes());
         face[34..].copy_from_slice(&[16, 16, 4, 4]);
         let chart = Chart::read(&face, [64, 32], 2).unwrap();
-        assert_eq!(chart.signed_layer, -3.);
+        assert!(chart.layer == 2 && chart.sunny);
         assert_eq!(
             chart.project([7., 100., 0.25]).unwrap(),
             [16.5 / 256., 19.5 / 256.]

@@ -5,7 +5,7 @@ use crate::{
         sim::Sim,
         vm::{number::to_float, Vm},
     },
-    Materials,
+    terrain::Materials,
 };
 use std::rc::Rc;
 
@@ -62,7 +62,7 @@ impl Vm<Sim> {
         let ground = &self.host.sounds.ground;
         if ground.as_ref().is_none_or(|(known, _)| *known != file) {
             let read = self.files.read(&format!("terrains/{file}"));
-            let read = read.and_then(|bytes| Materials::parse(&bytes, ""));
+            let read = read.and_then(|bytes| Materials::parse(&bytes));
             self.host.sounds.ground = Some((file, read.ok()));
         }
         let square = self.host.number(terrain, "squareSize").max(1.);

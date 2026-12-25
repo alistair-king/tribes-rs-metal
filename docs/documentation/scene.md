@@ -1,0 +1,46 @@
+# What is seen and heard
+
+## `sim/scene.rs`
+
+`Scene::draw(vm, part, size, seconds)` fills a `Feed` with one picture. `part` says how far time is between the last two steps, from 0 to 1. `remember(vm)` notes all places before a step, so that the scene can blend.
+
+The order within a view: sky, terrain, objects, water, force fields, then everything transparent from far to near, effects, weather, and last the tint when under water.
+
+| File | Subject |
+|---|---|
+| `scene/ground.rs` | Sky, clouds, terrain, buildings, water |
+| `scene/shapes.rs` | Models with their skins and moving parts |
+| `scene/shots.rs`, `scene/fields.rs` | Tracers, bolts and beams; force fields |
+| `scene/weather.rs` | Rain, snow, lightning |
+| `scene/effects.rs`, `scene/effects/` | Particles, explosions, rings, debris and what emits them |
+| `scene/pictures.rs`, `scene/windows.rs` | Finding pictures by name; smaller views inside the interface |
+
+Effects learn about explosions from `Sim::blasts`. They remember the last number they saw, so nothing is shown twice.
+
+## `draw.rs`
+
+The border to the Mac. It has no idea what a player is.
+
+- `Feed`: new pictures and vertex buffers, a list of `Draw`, one or more `View`s, and the `Speaker`. A picture or buffer is sent once and used by number after that.
+- `Draw`: which vertices, which texture, where, in which colour, how blended, and `mode` bits such as `LIT`, `FOG` or `CUTOUT`.
+- `Game`: the trait with `event` and `frame` that `Play` implements.
+- `run(title, game)` opens the window and returns when it closes. `picture(feed, width, height)` draws without a window, for the tests.
+
+Structs that cross the border are `#[repr(C)]` and have the same layout in `native/scene.h`. The C compiler checks the sizes there.
+
+## `sim/sound.rs` and `speaker.rs`
+
+`Sounds` keeps a voice for everything that plays, by handle, as scripts see it. `sound(profile, place)` starts one, and `Place` is flat, at a point or with an object. `keep_sound` is for sounds that last as long as a state does, such as an engine. `sound/steps.rs` adds footsteps, landings and jets.
+
+With each picture `Ears::listen` (`sound/ears.rs`) works out how loud every voice is and from which side. The result is a `Speaker`: voices, echo and music. A voice that is missing from the next picture stops.
+
+## `native/`
+
+| File | Does |
+|---|---|
+| `scene.m`, `scene.metal` | Window, events, Metal and the shaders |
+| `sound.m` | Mixes the voices, plays music and reports its end |
+| `texture.c` | Decodes PNG, JPEG and BMP with ImageIO |
+| `inflate.c` | Unpacks with zlib |
+
+`build.rs` compiles them into one library and names the Apple frameworks to link.

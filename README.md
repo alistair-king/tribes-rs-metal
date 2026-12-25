@@ -1,0 +1,102 @@
+# Tribes 2 for Apple Silicon
+
+This project brings Tribes 2, a game from 2001 that no longer runs on current Macs, to Apple Silicon. It isn't a remake. The original game kept its rules in scripts written in TorqueScript, and we run those same scripts. Rust only provides the engine below them: files, the script language, objects, movement, collision, graphics and sound.
+
+This has a useful side effect. Whoever changes the scripts changes the game, so mods work here for the same reason the stock game does. See the [modding guide](docs/modding.md).
+
+You need your own copy of the original installer. This repository contains no game files.
+
+## What works
+
+- The menus, the HUD, the inventory and score screens, the command map and the chat
+- Every weapon, pack, vehicle, turret and station of the stock scripts
+- All stock game modes and missions, alone or with bots
+- Classic, a large community mod that ships inside the installer
+
+What doesn't work yet:
+
+- **Playing over a network.** Server and client run in one program. Multiplayer has yet to be planned.
+- **Playing `.rec` recordings.** The first engine of this project could. That part was tied to it and left with it.
+- Shadows, decals, reflections and light from explosions are not drawn.
+
+[PROGRESS.md](PROGRESS.md) has the full list of gaps.
+
+## Install
+
+You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. There are no other dependencies. `Cargo.toml` takes the place of a requirements file and lists none.
+
+1. Put the installer of the base game at `original/tribes2gsi.exe`. Only this installer has been tested. It is read, never run.
+2. Build:
+
+```sh
+cargo build --release
+```
+
+The first start unpacks the installer into `cache/`, which takes about 610 MB.
+
+## Play
+
+Start the program from the root of the repository, because it looks for `original/`, `cache/` and `user/` there.
+
+```sh
+target/release/tribes
+```
+
+The first time, it shows the licence of the game and asks whether you accept it. Then the original menu opens. **LAN GAME**, then **HOST**, starts a game of your own, with bots if you like.
+
+To skip the menu, name a mission and a game type:
+
+```sh
+target/release/tribes -mission Katabatic CTF
+```
+
+To play a mod, put it in `user/NAME`. Classic is already there:
+
+```sh
+target/release/tribes -mission Katabatic CTF -mod Classic
+```
+
+Keep `-mod` at the end. The original start script skips the word after the name of the mod.
+
+To see which engine calls a mod uses that we haven't written yet, let a server run for a few seconds without graphics:
+
+```sh
+target/release/tribes server -mission Katabatic CTF -mod Classic
+```
+
+The output ends like this. Errors and warnings of the scripts come before it.
+
+```text
+Katabatic CTF with Classic;base: running, 2218 objects
+Calls so far to engine functions that are still to be written:
+     6 navigationgraph.installthreat
+     4 staticshape.setpersistent
+     2 item.scopewhensensorvisible
+```
+
+## Settings
+
+Keys, mouse, sound and graphics are set in the options of the game. The scripts save them in `user/base/prefs/`. Delete `clientPrefs.cs` there to start afresh.
+
+## How the project is laid out
+
+| Folder | What is in it |
+|---|---|
+| `src/engine/` | The engine: files, script language, objects, scene and sound |
+| `src/` | What the engine is built on: archives, collision, movement, building and terrain files |
+| `native/` | The window, graphics and sound of the Mac, in Objective-C and Metal |
+| `tests/mods/` | Small mods that define what "fully scriptable" means |
+| `docs/` | The [modding guide](docs/modding.md), a [page for each module](docs/documentation/README.md), and what we learned from the original program |
+| `plans/` | Plans, finished and unfinished |
+| `original/`, `cache/`, `user/` | The installer, its unpacked files, and your settings and mods. Not part of the repository |
+
+## Test
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --release                     # without game files
+cargo test --release -- --ignored        # with the installer
+```
+
+Tests with the installer play real matches without a window. Some save pictures in `target/pictures/`.

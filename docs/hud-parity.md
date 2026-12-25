@@ -1,5 +1,7 @@
 # In-game HUD comparison
 
+> **Out of date.** This describes the first engine, which was removed on 25 December 2026. The commands in it no longer exist. It is kept as a record.
+
 Use the local installer for PlayGui, GUI profiles, scripts, texture and font data. Keep captures and extracted files outside Git. The installer verifies definitions and resources. It does not establish the final appearance of native controls at runtime.
 
 | Area | Connected | Still to compare or implement |

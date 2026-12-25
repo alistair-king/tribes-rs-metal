@@ -1,5 +1,5 @@
-//! The scriptable engine that will replace the per-callback hosts.
-//! See plans/pending/2026-12-24-script-engine.md.
+//! The engine that runs the original scripts: files (`vfs`), TorqueScript
+//! (`vm`), objects and their rules (`sim`), and what the Mac shows and plays.
 pub mod boot;
 pub mod draw;
 pub mod install;

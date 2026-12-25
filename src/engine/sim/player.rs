@@ -13,8 +13,7 @@ use crate::{
         matrix::{self, Vector},
         vm::{Objects, Vm},
     },
-    movement::body::{Body, Push},
-    settings::{ground::Surface, Armour, Underwater},
+    movement::{Armour, Body, Push, Underwater},
 };
 use std::{collections::HashMap, f32::consts::TAU};
 
@@ -51,7 +50,6 @@ impl Sim {
         let n = |name| self.number(data, name);
         let mass = self.mass(id).max(0.01);
         Armour {
-            repair_rate: n("repairRate"),
             underwater: Underwater {
                 density: n("density").max(0.01),
                 drag: n("drag"),
@@ -62,11 +60,8 @@ impl Sim {
                 vertical: n("underwaterVertJetFactor"),
                 drain: n("underwaterJetEnergyDrain"),
             },
-            camera_distance: n("cameraMaxDist"),
             mass,
-            health: n("maxDamage"),
             capacity: n("maxEnergy"),
-            recharge: 0.,
             drain: n("jetEnergyDrain"),
             min_jet: n("minJetEnergy"),
             forward: n("maxForwardSpeed"),
@@ -86,8 +81,6 @@ impl Sim {
             up_resist: n("upResistSpeed"),
             up_factor: n("upResistFactor"),
             impact: n("minImpactSpeed"),
-            // Scripts work out the damage themselves.
-            damage_scale: 0.,
         }
     }
 }
@@ -149,7 +142,7 @@ impl Vm<Sim> {
         }
         push.yaw = shape.yaw;
         // Jumping waits for a new press. The jets start again as soon as there
-        // is energy, unlike in the old game.
+        // is energy.
         shape.body.pending_jump = push.jump && !shape.jump_held;
         shape.jump_held = push.jump;
         shape.body.exhausted = false;
@@ -391,7 +384,7 @@ fn push_out(body: &mut Body, [width, length, height]: Vector, bounds: Bounds) ->
     body.pos = body.pos + normal * depth;
     body.velocity = body.velocity + normal * into;
     if normal.2 > 0. {
-        body.support = Some((normal, Surface::Soft));
+        body.support = Some(normal);
     }
     true
 }

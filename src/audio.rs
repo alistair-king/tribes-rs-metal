@@ -1,33 +1,7 @@
-// The jet loop and death cry are mono Microsoft IMA ADPCM. Expand them
-// locally to PCM16 so playback does not depend on an installed codec.
+//! Some sounds are mono Microsoft IMA ADPCM. Expand them to PCM16 here, so that
+//! playback does not depend on an installed codec.
 use crate::invalid;
 use std::{borrow::Cow, io};
-
-// Keep the voice bank compressed until the script requests a clip's length
-// or playback. A scene can share the same decoded data across clients.
-#[derive(Clone, Debug)]
-pub(crate) struct MessageClip {
-    bytes: Vec<u8>,
-    decoded: std::sync::OnceLock<Option<Vec<u8>>>,
-}
-impl From<Vec<u8>> for MessageClip {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self {
-            bytes,
-            decoded: Default::default(),
-        }
-    }
-}
-impl MessageClip {
-    pub fn samples(&self) -> Option<&[u8]> {
-        if self.bytes.get(20..22) == Some(&[1, 0]) {
-            return Some(&self.bytes);
-        }
-        self.decoded
-            .get_or_init(|| playable(&self.bytes).ok().map(Cow::into_owned))
-            .as_deref()
-    }
-}
 
 const STEPS: [i32; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,

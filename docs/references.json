@@ -1,0 +1,72 @@
+{
+  "about": "Sources used for the code in this repository. Files are relative to its root.",
+  "references": [
+    {
+      "id": "tribes2-executable",
+      "title": "Tribes2.exe inside the base game installer (SHA-256 7ad1d40a6aa74a25d089af6bd6f34fcc20a172fd5932ded82c69fca673e7f8f9)",
+      "url": null,
+      "notes": "Read by disassembly. docs/original-executable.md lists what was found and where.",
+      "used_in": ["src/engine/calls.tsv", "src/engine/sim/classes.tsv", "src/engine/sim/globals.tsv", "src/engine/sim/", "src/engine/vm/builtins/math.rs", "src/network.rs"]
+    },
+    {
+      "id": "tribes2-scripts",
+      "title": "The scripts, interface definitions and assets of Tribes 2",
+      "url": null,
+      "notes": "Read from the user's own installer while the game runs. None of them are in this repository.",
+      "used_in": ["src/engine/install.rs", "src/engine/boot.rs"]
+    },
+    {
+      "id": "torque2d-lexer",
+      "title": "Torque2D, CMDscan.l",
+      "url": "https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/CMDscan.l",
+      "used_in": ["src/engine/vm/lexer.rs"]
+    },
+    {
+      "id": "torque2d-grammar",
+      "title": "Torque2D, CMDgram.y",
+      "url": "https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/CMDgram.y",
+      "used_in": ["src/engine/vm/parser.rs"]
+    },
+    {
+      "id": "torque2d-compiler",
+      "title": "Torque2D, astNodes.cc",
+      "url": "https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/astNodes.cc",
+      "notes": "How each operator converts its operands.",
+      "used_in": ["src/engine/vm/run.rs"]
+    },
+    {
+      "id": "torque2d-files",
+      "title": "Torque2D, resourceManager.cc",
+      "url": "https://github.com/GarageGames/Torque2D/blob/master/engine/source/io/resource/resourceManager.cc",
+      "notes": "Archives are added before loose files.",
+      "used_in": ["src/engine/vfs.rs"]
+    },
+    {
+      "id": "torque3d-wildcards",
+      "title": "Torque3D, findMatch.cpp",
+      "url": "https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/core/strings/findMatch.cpp",
+      "used_in": ["src/engine/vfs.rs: matches"]
+    },
+    {
+      "id": "torque3d-shapes",
+      "title": "Torque3D, tsShape.cpp",
+      "url": "https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/ts/tsShape.cpp",
+      "notes": "Layout of sequences in .dts files.",
+      "used_in": ["src/engine/model.rs"]
+    },
+    {
+      "id": "korkscript",
+      "title": "KorkScript",
+      "url": "https://github.com/jamesu/korkscript/tree/911ee135333aa94e47c16154c011718336afbca1",
+      "notes": "Compared with the parser of the first engine. The new parser was not compared with it.",
+      "used_in": []
+    },
+    {
+      "id": "unicorn",
+      "title": "Unicorn 2.1.4, a CPU emulator",
+      "url": "https://www.unicorn-engine.org/",
+      "notes": "Ran the constructors of the original classes to get their default values.",
+      "used_in": ["src/engine/sim/classes.tsv"]
+    }
+  ]
+}

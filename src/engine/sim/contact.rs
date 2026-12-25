@@ -12,7 +12,7 @@ use crate::{
         matrix::{self, Vector},
         vm::{number::to_int, Objects, Vm},
     },
-    movement::body::Medium,
+    movement::Medium,
 };
 use std::rc::Rc;
 
