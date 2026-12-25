@@ -155,3 +155,9 @@ A bot asks its weapon whether it is ready, which means that pulling the trigger 
 **Command map.** The camera looks straight down with an angle of 90 degrees. It never goes below the highest point of the mission. Closer views narrow the angle instead. Numbers below 512 stand for targets and those from 512 for tasks and waypoints of the player.
 
 **Key settings.** `ActionMap::save` writes `// Tribes 2 Input Map File`, then `clearMap` and one line for each binding. The stock options screen looks for that first line.
+
+## Effects
+
+**Camera shake.** Along each axis the camera moves by `camShakeAmp * sin(2π * camShakeFreq * (start + t))`. The start is 0 for x and random for y and z. The view also turns by 10 degrees per unit of that movement. The strength fades with `1 / (1 + camShakeFalloff * t / duration)²` (`0x69a760`, `0x69a8d0`). Explosions scale it by `1 / (1 + 10 * distance / camShakeRadius)²` within that radius (`0x62073e`). A hard landing scales `groundImpactShakeAmp` by `(speed - groundImpactMinSpeed) / minImpactSpeed` (`0x5d85e2`).
+
+**Lightning.** A strike picks a random point in the storm's box. Among the objects within `strikeRadius` that nothing covers, the highest one may draw the bolt, with a chance of `chanceToHitTarget` (`0x628590`).

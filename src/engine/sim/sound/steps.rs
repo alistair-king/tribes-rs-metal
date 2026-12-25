@@ -124,6 +124,12 @@ impl Vm<Sim> {
             } else {
                 (speed > n(self, "splashVelocity")).then_some("impactWaterEasy")
             };
+            if feet.wet && speed > n(self, "splashVelocity") {
+                if let Some(liquid) = self.host.liquid(at, height) {
+                    let top = at[2] + height * liquid.medium.coverage;
+                    self.splash_at(data, [at[0], at[1], top]);
+                }
+            }
             if let Some(field) = field {
                 self.sound_of(data, field, place);
             }
@@ -133,6 +139,9 @@ impl Vm<Sim> {
         let landed = grounded && before.airborne && before.fall < -LAND_SPEED;
         let slides = slides && alive && !mounted;
         let step = step.filter(|_| grounded && !slides && alive);
+        if landed && -before.fall > n(self, "groundImpactMinSpeed") {
+            self.host.jolt = Some((id, -before.fall));
+        }
         let ground = match landed || slides || step.is_some() {
             true => self.surface(at),
             false => None,

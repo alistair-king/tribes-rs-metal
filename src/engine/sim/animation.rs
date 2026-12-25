@@ -184,6 +184,20 @@ impl Vm<Sim> {
         Some(pose.nodes[model.find_node(name)?])
     }
 
+    /// All nodes whose names start like this.
+    pub(super) fn nodes(&mut self, id: u32, name: &str) -> Vec<Transform> {
+        let Some((model, pose)) = self.pose(id) else {
+            return Vec::new();
+        };
+        let nodes = model.nodes.iter().zip(&pose.nodes);
+        let like = |own: &str| {
+            own.get(..name.len())
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        };
+        let found = nodes.filter(|(node, _)| like(&node.name));
+        found.map(|(_, place)| *place).collect()
+    }
+
     pub(super) fn tick_animation(&mut self, id: u32) {
         let shape = self.host.shape(id);
         if let Some(fade) = &mut shape.animation.fade {

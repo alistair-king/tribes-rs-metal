@@ -100,7 +100,8 @@ impl Scene {
             let index = i.to_string();
             let height = to_float(&vm.host.text_at(sky, "cloudheightper", &index)) as f32;
             let speed = vm.host.number(sky, &format!("cloudSpeed{}", i + 1));
-            if height <= 0. {
+            let strength = vm.host.strength(sky, storm::Part::Clouds);
+            if height <= 0. || strength <= 0. {
                 continue;
             }
             let [wx, wy, _]: Vector = vm.host.floats(sky, "windVelocity");
@@ -130,6 +131,7 @@ impl Scene {
                 texture,
                 mode: mode::ON_TOP | mode::TWO_SIDED,
                 blend: Blend::Alpha,
+                color: [1., 1., 1., strength],
                 ..behind
             };
             self.feed.draw_now(&mesh, draw);

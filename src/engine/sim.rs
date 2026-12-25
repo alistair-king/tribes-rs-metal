@@ -32,6 +32,7 @@ mod sensor;
 mod shape;
 mod sound;
 mod space;
+mod storm;
 mod targets;
 mod turret;
 mod vehicle;
@@ -139,6 +140,7 @@ pub struct Sim {
     goals: HashMap<u32, goals::Goal>,
     screen: gui::Screen,
     zoom: zoom::Zoom,
+    weather: storm::Weather,
     sounds: sound::Sounds,
     shapes: HashMap<u32, shape::Shape>,
     triggers: HashMap<u32, contact::Trigger>,
@@ -153,9 +155,11 @@ pub struct Sim {
     minds: bot::Minds,
     /// State of the dice for turrets that miss.
     dice: u32,
+    /// The last player who hit the ground hard, and how fast.
+    jolt: Option<(u32, f32)>,
     shots: HashMap<u32, projectile::Shot>,
     /// The latest explosions, for the scene.
-    blasts: Vec<blast::Blast>,
+    blasts: blast::Blasts,
     /// Fired in this tick and not moved yet.
     launched: Vec<u32>,
     space: space::Space,
@@ -184,6 +188,7 @@ impl Default for Sim {
             goals: HashMap::new(),
             screen: Default::default(),
             zoom: Default::default(),
+            weather: Default::default(),
             sounds: Default::default(),
             shapes: HashMap::new(),
             triggers: HashMap::new(),
@@ -195,8 +200,9 @@ impl Default for Sim {
             tasks: HashMap::new(),
             minds: Default::default(),
             dice: 1,
+            jolt: None,
             shots: HashMap::new(),
-            blasts: Vec::new(),
+            blasts: Default::default(),
             launched: Vec::new(),
             space: Default::default(),
             search: Default::default(),
@@ -556,6 +562,7 @@ impl Vm<Sim> {
         goals::register(self);
         zoom::register(self);
         sound::register(self);
+        storm::register(self);
         player::register(self);
         camera::register(self);
         input::register(self);
@@ -754,6 +761,7 @@ impl Vm<Sim> {
         }
         self.tick_sensors();
         self.tick_goals();
+        self.tick_weather();
         self.tick_sounds();
         self.advance(TICK);
     }

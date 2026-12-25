@@ -7,6 +7,7 @@ use std::{
 
 mod bases;
 mod bots;
+mod effects;
 mod interface;
 mod modes;
 mod mods;

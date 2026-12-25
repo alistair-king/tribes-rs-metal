@@ -390,8 +390,11 @@ fn players_do_not_run_through_each_other() {
 }
 
 pub(super) fn join(name: &str) -> (Vm<Sim>, Folder) {
+    join_on(name, "Katabatic")
+}
+pub(super) fn join_on(name: &str, mission: &str) -> (Vm<Sim>, Folder) {
     let user = folder(name);
-    let mut vm = host(&user, "Katabatic", &[]);
+    let mut vm = host(&user, mission, &[]);
     vm.seed_random(1);
     press(&mut vm, "mouse", "button0");
     wait_for_match(&mut vm);

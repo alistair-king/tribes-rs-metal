@@ -3613,3 +3613,17 @@ The mixer was checked by letting it play a match with the volume at zero and cou
 Choices of ours, as in the old engine: structures sound like metal, landing below 5 m/s is silent, sounds from outside fade over 0.3 s indoors, and effects for rooms are approximations of the original's presets. An empty vehicle's engine is heard.
 
 Formatting, strict Clippy and all 637 tests passed, including those that need the installer. In the full run one of the new sound tests failed because it counted a sound of the match as its own. It passes since that was corrected. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 7, step 2: effects and weather
+
+Shots, explosions and weather are visible. `sim/blast.rs` notes every explosion, and the files in `scene/effects/` turn the scripts' datablocks into particles, shockwaves, splashes, debris and camera shake. `scene/shots.rs` draws tracers, bolts and beams. None of this feeds back into the match.
+
+`sim/storm.rs` holds the weather that acts by itself. Lightning picks a place in its storm, may be drawn to the highest player or vehicle in the open, and lets the script do the damage. Burning rocks fall from the sky, and scripts can fade rain, clouds and fog. `scene/weather.rs` draws rain, snow and bolts. A drop ends at whatever is below it, so none fall indoors. Shapes with `renderWhenDestroyed = false` vanish when destroyed.
+
+`tests/effects.rs` fires nine weapons, lets a storm fade, has lightning hurt a player and drops rocks. The pictures it saves were looked at. They were not compared with the original game. The missile launcher only showed its refusal without a lock, so the missile's trail has not been seen.
+
+Choices of ours: bolts are visible for 0.6 s and bend at random, thunder travels at 330 m/s, and the picture of a drop depends on its number. Drops of rain leave no mark where they land, unlike in the old engine.
+
+Not drawn: decals, shadows, reflections, light from explosions, shield flashes, lens flares, puffs under feet and the glow of stations.
+
+Formatting, strict Clippy and all 641 tests passed, including those that need the installer. After that run one type got a name to satisfy Clippy, and only Clippy and the effect tests ran again. No independent review took place, because no reviewer was available.

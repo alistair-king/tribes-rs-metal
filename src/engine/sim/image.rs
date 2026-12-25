@@ -66,6 +66,10 @@ struct State {
     spin: Rc<str>,
     script: Rc<str>,
     sound: Option<u32>,
+    emitter: Option<u32>,
+    /// Seconds that the emitter works.
+    emits: f32,
+    ejects: bool,
 }
 struct Kind {
     data: u32,
@@ -79,6 +83,8 @@ pub(super) struct Image {
     model: Rc<Kind>,
     state: usize,
     delay: f32,
+    /// Game time when the state began.
+    since: u32,
     flags: [bool; CONDITIONS.len()],
     skin: u32,
     /// What to change to as soon as the current state allows it.
@@ -190,6 +196,9 @@ impl Vm<Sim> {
                 spin: text(self, "statespinthread", i),
                 script: text(self, "statescript", i),
                 sound: self.host.find(&text(self, "statesound", i)),
+                emitter: self.host.find(&text(self, "stateemitter", i)),
+                emits: number("stateemittertime"),
+                ejects: is_on("stateejectshell"),
             });
         }
         for state in unknown {
@@ -240,6 +249,7 @@ impl Vm<Sim> {
             model,
             state: 0,
             delay: 0.,
+            since: 0,
             flags,
             skin: wanted.skin,
             pending: None,
@@ -319,6 +329,13 @@ impl Vm<Sim> {
         self.print(Level::Error, text);
     }
     fn run_state(&mut self, id: u32, slot: usize, state: &State) {
+        let now = self.host.time;
+        if let Some(image) = self.host.image(id, slot) {
+            image.since = now;
+        }
+        if state.ejects {
+            self.eject(id, slot);
+        }
         // A sound that goes on is not started again by the same state.
         let lasts = state
             .sound
@@ -402,6 +419,33 @@ impl Vm<Sim> {
         }
     }
 
+    /// A spent shell flies out.
+    fn eject(&mut self, id: u32, slot: usize) {
+        let Some(data) = self.host.mounted(id, slot) else {
+            return;
+        };
+        let Some(casing) = self.host.reference(data, "casing") else {
+            return;
+        };
+        let Some(place) = self.image_node(id, slot, &["ejectPoint"]) else {
+            return;
+        };
+        let way = matrix::apply(place.rotation, self.host.floats(data, "shellExitDir"));
+        let speed = self.host.number(data, "shellVelocity");
+        let moving = super::space::array(self.host.shape(id).body.velocity);
+        let velocity = matrix::add(way.map(|n| n * speed), moving);
+        self.show(casing, place, way, velocity);
+    }
+    /// Slots and emitters of images that throw out particles now.
+    pub(super) fn image_emitters(&self, id: u32) -> Vec<(usize, u32)> {
+        let now = self.host.time;
+        let active = self.host.images(id).filter_map(|(slot, image)| {
+            let state = image.state();
+            let time = (now - image.since) as f32 / 1000.;
+            Some((slot, state.emitter.filter(|_| time < state.emits)?))
+        });
+        active.collect()
+    }
     /// Shape, place and skin of everything that shows on a shape.
     pub(super) fn carried(&mut self, id: u32) -> Vec<(Rc<str>, Transform, Rc<str>)> {
         let images = self.host.images(id);

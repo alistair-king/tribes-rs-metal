@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-The whole stock interface runs from its `.gui` files and scripts on the new engine, including the command map (phase 6). Phase 7 has begun: sound works. Next are particles, explosions and weather, then make the new engine the default and remove the old one.
+The whole stock interface runs from its `.gui` files and scripts on the new engine, including the command map (phase 6). Phase 7 has begun: sound, effects and weather work. Next, make the new engine the default and remove the old one.
 
 Engine rework phases 0 to 6 (movement, all projectiles, packs, power, stations, sensors, turrets, deployables, vehicles, bots, every game mode and the interface) are complete on the `engine-rework` branch. The new engine runs the original boot script as a dedicated server without graphics and loads every mission in every mode, for stock and Classic. Run `cargo run --release -- server -mission Katabatic CTF -mod Classic`. All other playable commands still use the old engine. Phase 4 of [the plan](plans/pending/2026-12-24-script-engine.md), the first playable slice, lets a local player join, spawn, move, fire, die, respawn and capture a flag through the stock scripts, with animated shapes. `cargo run --release -- game` shows it in a window. Replay work is paused.
 

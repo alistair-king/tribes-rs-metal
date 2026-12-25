@@ -104,6 +104,11 @@ impl Sim {
     pub(super) fn shape(&mut self, id: u32) -> &mut Shape {
         self.shapes.entry(id).or_default()
     }
+    /// From 0, unharmed, to 1.
+    pub(super) fn damage_share(&self, id: u32) -> f32 {
+        let damage = self.shapes.get(&id).map_or(0., |shape| shape.damage);
+        damage / self.data_number(id, "maxDamage").max(0.01)
+    }
     pub(super) fn is_hidden(&self, id: u32) -> bool {
         self.shapes.get(&id).is_some_and(|shape| shape.hidden)
     }

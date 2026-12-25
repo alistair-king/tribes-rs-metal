@@ -165,9 +165,28 @@ impl Sim {
     }
 }
 
-impl Vehicle {
-    pub(super) fn has_jets_on(&self) -> bool {
-        self.jets
+/// What the engine and the wheels of a vehicle are doing.
+pub(super) struct Works {
+    pub jets: bool,
+    pub axes: [f32; 2],
+    /// It has wheels.
+    pub lands: bool,
+    /// Where its wheels touch the ground.
+    pub touching: Vec<Vector>,
+}
+impl Sim {
+    pub(super) fn vehicle_works(&self, id: u32) -> Option<Works> {
+        let vehicle = self.vehicles.get(&id).filter(|_| self.is_alive(id))?;
+        let wheels = vehicle.wheels.iter().flatten();
+        Some(Works {
+            jets: vehicle.jets,
+            axes: vehicle.axes,
+            lands: vehicle
+                .wheels
+                .as_ref()
+                .is_some_and(|wheels| !wheels.is_empty()),
+            touching: wheels.filter_map(Wheel::contact).collect(),
+        })
     }
 }
 

@@ -309,6 +309,10 @@ impl Vm<Sim> {
                 self.tick_steps(id);
             } else if self.host.is_a(id, "Vehicle") {
                 self.vehicle_sounds(id);
+            } else if self.host.is_a(id, "Precipitation") {
+                let falls = self.host.strength(id, super::storm::Part::Drops) > 0.;
+                let open = falls && self.host.sounds.room.is_none();
+                self.keep_field(id, Part::Flight, open.then_some("soundProfile"));
             } else if self.host.is_a(id, "AudioEmitter") {
                 self.emit(id);
             }
@@ -366,7 +370,7 @@ impl Vm<Sim> {
         };
         let runs = self.host.is_alive(id);
         self.keep_field(id, Part::Engine, runs.then_some("engineSound"));
-        let jets = runs && self.host.vehicles.get(&id).is_some_and(|v| v.has_jets_on());
+        let jets = runs && self.host.vehicle_works(id).is_some_and(|works| works.jets);
         self.keep_field(id, Part::Jet, jets.then_some("jetSound"));
         let floats = runs && self.host.is_a(data, "HoverVehicleData");
         self.keep_field(id, Part::Slide, floats.then_some("floatSound"));

@@ -36,7 +36,7 @@ const LAST_WATER: usize = 3;
 /// Bits that directions keep when they are sent.
 const DIRECTION_BITS: u32 = 14;
 const DRIFT_BITS: u32 = 7;
-const FIXED: [&str; 4] = ["Static", "Terrain", "Interior", "ForceField"];
+pub(super) const FIXED: [&str; 4] = ["Static", "Terrain", "Interior", "ForceField"];
 const MOVING: [&str; 7] = [
     "Player",
     "Vehicle",
@@ -145,6 +145,36 @@ impl Sim {
         };
         let [x, y, z] = velocity;
         Some((super::space::v(self.position(id)), V(x, y, z)))
+    }
+}
+
+impl Sim {
+    /// Milliseconds since a shot that still flies was fired.
+    pub(super) fn shot_age(&self, id: u32) -> Option<u32> {
+        let shot = self.shots.get(&id).filter(|shot| !shot.exploded)?;
+        Some(shot.ticks * TICK)
+    }
+    pub(super) fn shot_velocity(&self, id: u32) -> Vector {
+        let Some(shot) = self.shots.get(&id) else {
+            return [0.; 3];
+        };
+        match &shot.flight {
+            Flight::Straight(legs) => {
+                let time = shot.ticks * TICK;
+                let leg = legs.iter().find(|leg| time <= leg.to).or(legs.last());
+                leg.map_or([0.; 3], |leg| leg.velocity)
+            }
+            Flight::Falling { velocity, .. } => *velocity,
+            Flight::Seeking(seeker) => seeker.velocity,
+            Flight::Beam(_) => [0.; 3],
+        }
+    }
+    /// Where a beam ends, whom it holds and how strong it is.
+    pub(super) fn beam_state(&self, id: u32) -> Option<(Vector, Option<u32>, f32)> {
+        match &self.shots.get(&id)?.flight {
+            Flight::Beam(beam) => Some((beam.end, beam.target, beam.power)),
+            _ => None,
+        }
     }
 }
 
@@ -321,6 +351,7 @@ impl Vm<Sim> {
         let to = leg.map_or(last.end, |leg| {
             sum(leg.start, leg.velocity, (time - leg.from) as f32 * 0.001)
         });
+        self.pass_surface(id, to);
         let mask = self.types(&MOVING);
         match self.cast(self.host.position(id), to, mask, spared) {
             Some(Hit {
@@ -364,6 +395,7 @@ impl Vm<Sim> {
         if let Some(hit) = surface.filter(|h| self.host.liquid_kind(h.object) > LAST_WATER) {
             return self.end(id, hit);
         }
+        self.pass_surface(id, to);
         let moving = self.types(&MOVING);
         let mask = self.types(&FIXED) | moving;
         let mut left = 1.;
@@ -411,6 +443,17 @@ impl Vm<Sim> {
         }
         if let Some(shot) = self.host.shots.get_mut(&id) {
             shot.flight = Flight::Falling { velocity, armed };
+        }
+    }
+    /// Splash where the way to a place goes into a liquid.
+    fn pass_surface(&mut self, id: u32, to: Vector) {
+        let Some(data) = self.host.reference(id, "dataBlock") else {
+            return;
+        };
+        let from = self.host.position(id);
+        let dry = self.host.liquid(from, 0.01).is_none();
+        if let Some(hit) = self.cast_surface(from, to).filter(|_| dry) {
+            self.splash_at(data, hit.point);
         }
     }
     /// A grenade goes off and disappears a moment later.

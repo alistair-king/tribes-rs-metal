@@ -225,6 +225,7 @@ Remove the old `Simulation` path, make the new engine the default, and write the
 Progress:
 
 - Step 1, sound: done on 25 December 2026.
+- Step 2, particles, explosions, shots, debris and weather: done on 25 December 2026.
 
 ### Later: Multiplayer
 

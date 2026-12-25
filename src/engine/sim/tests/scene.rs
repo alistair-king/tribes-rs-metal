@@ -10,9 +10,18 @@ use crate::engine::{
 const SIZE: [u32; 2] = [960, 600];
 
 pub(super) fn picture(vm: &mut Vm<Sim>, name: &str) -> draw::Picture {
-    let mut scene = Scene::default();
     // After a second everything has opened.
-    scene.draw(vm, 1., SIZE.map(|n| n as f32), 1.);
+    shoot(&mut Scene::default(), vm, 1., name)
+}
+/// Draw what comes some seconds after the last picture.
+pub(super) fn shoot(
+    scene: &mut Scene,
+    vm: &mut Vm<Sim>,
+    seconds: f32,
+    name: &str,
+) -> draw::Picture {
+    scene.reload();
+    scene.draw(vm, 1., SIZE.map(|n| n as f32), seconds);
     let picture = draw::picture(&mut scene.feed, SIZE[0], SIZE[1]).unwrap();
     let folder = std::path::Path::new("target/pictures");
     std::fs::create_dir_all(folder).unwrap();

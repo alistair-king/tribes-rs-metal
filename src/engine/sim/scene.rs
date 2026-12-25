@@ -1,6 +1,6 @@
 //! What the local player sees, as a list for the renderer. It is made from the
 //! same objects and files that the simulation uses, whatever they are called.
-use super::{connection::CLIENT, gui::paint, sound::ears::Ears, Sim};
+use super::{connection::CLIENT, gui::paint, sound::ears::Ears, storm, Sim};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     matrix::{self, Transform, Vector},
@@ -8,10 +8,14 @@ use crate::engine::{
 };
 use std::{collections::HashMap, rc::Rc};
 
+mod effects;
 mod fields;
 mod ground;
 pub(super) mod pictures;
+pub(super) use effects::tilt;
 mod shapes;
+mod shots;
+mod weather;
 mod windows;
 
 const NEAR: f32 = 0.05;
@@ -35,6 +39,14 @@ pub struct Scene {
     /// Where the last picture had everything.
     places: paint::Places,
     ears: Ears,
+    effects: effects::Effects,
+    drops: weather::Drops,
+    /// The material list of the drops, and its picture.
+    sheet: Option<(Rc<str>, u32)>,
+    /// Where things are in this picture.
+    shown: HashMap<u32, Transform>,
+    /// Seconds since the last picture.
+    passed: f32,
 }
 /// The camera of one picture.
 #[derive(Clone, Copy)]
@@ -93,13 +105,28 @@ impl Vm<Sim> {
         let control = self.host.control(self.host.find(CLIENT)?)?;
         Some(self.host.viewpoint(control))
     }
-    fn first_of(&self, class: &str) -> Option<u32> {
+    pub(super) fn first_of(&self, class: &str) -> Option<u32> {
         let mut placed = self.host.space.placed.iter().copied();
         placed.find(|id| self.host.is_a(*id, class))
     }
 }
 
 impl Scene {
+    /// How many particles, explosions, rings and pieces there are.
+    #[cfg(test)]
+    pub(super) fn effect_counts(&self) -> [usize; 4] {
+        self.effects.counts()
+    }
+    /// The same moment for another renderer, which has nothing loaded yet.
+    #[cfg(test)]
+    pub(super) fn reload(&mut self) {
+        *self = Self {
+            effects: std::mem::take(&mut self.effects),
+            drops: std::mem::take(&mut self.drops),
+            clock: self.clock,
+            ..Self::default()
+        };
+    }
     /// Note where things are before a tick moves them.
     pub fn remember(&mut self, vm: &mut Vm<Sim>) {
         self.before.clear();
@@ -114,6 +141,7 @@ impl Scene {
     /// next tick has passed.
     pub fn draw(&mut self, vm: &mut Vm<Sim>, part: f32, [width, height]: [f32; 2], seconds: f32) {
         self.clock += seconds;
+        self.passed = seconds;
         vm.host.screen.tick((self.clock * 1000.) as u32);
         vm.repeat_press();
         vm.zoom(seconds);
@@ -152,6 +180,10 @@ impl Scene {
         self.water(vm);
         self.fields(vm);
         self.sort(first, &sight);
+        self.effects(vm, &sight, viewer);
+        self.weather(vm, &sight);
+        // Another view of the same moment changes nothing.
+        self.passed = 0.;
         self.tint(vm, &sight);
         sight
     }
@@ -191,6 +223,7 @@ impl Scene {
         if let Some((_, before)) = self.eye_before.filter(|(id, _)| *id == viewer) {
             eye = blend(before, eye, part);
         }
+        eye = self.shake(eye);
         let fov = vm.field_of_view();
         let fov = if fov > 0. { fov } else { DEFAULT_FOV };
         let wide = (fov.clamp(5., 150.).to_radians() * 0.5).tan();
@@ -198,8 +231,10 @@ impl Scene {
         let view = &mut self.feed.view;
         if let Some(sky) = vm.first_of("Sky") {
             let [r, g, b, _] = vm.host.floats(sky, "fogColor");
-            view.fog = [r, g, b, vm.host.number(sky, "fogDistance")];
             far = vm.host.number(sky, "visibleDistance").max(1.);
+            let start = vm.host.number(sky, "fogDistance");
+            let thick = vm.host.strength(sky, storm::Part::Fog);
+            view.fog = [r, g, b, far + (start - far) * thick];
         } else {
             view.fog[3] = FAR;
         }
@@ -248,6 +283,7 @@ impl Scene {
     fn objects(&mut self, vm: &mut Vm<Sim>, sight: &Sight, viewer: u32, part: f32) {
         let first = first_person(vm);
         self.places.clear();
+        self.shown.clear();
         for id in vm.host.space.placed.clone() {
             if vm.host.is_hidden(id) {
                 continue;
@@ -257,6 +293,7 @@ impl Scene {
                 place = blend(*before, place, part);
             }
             self.places.insert(id, place.position);
+            self.shown.insert(id, place);
             let sim = &vm.host;
             if sim.is_a(id, "InteriorInstance") {
                 self.interior(vm, id, place, sight);
@@ -269,8 +306,19 @@ impl Scene {
             } else if sim.is_a(id, "Projectile") {
                 let data = sim.reference(id, "dataBlock");
                 let file = data.map(|data| sim.text(data, "projectileShapeName"));
+                if sim.shot_age(id).is_none() {
+                    continue;
+                }
                 if let Some(file) = file.filter(|file| !file.is_empty()) {
-                    self.still(vm, &file, place, [1.; 3], sight);
+                    let velocity = sim.shot_velocity(id);
+                    if !sim.is_a(id, "GrenadeProjectile") && velocity != [0.; 3] {
+                        // Its nose points along its way.
+                        let front = unit(velocity);
+                        let side = unit(cross(front, [0., 0., 1.]));
+                        place.rotation = matrix::transpose([side, front, cross(side, front)]);
+                    }
+                    let scale = data.map_or([1.; 3], |data| sim_scale(vm, data));
+                    self.still(vm, &file, place, scale, sight);
                 }
             }
         }

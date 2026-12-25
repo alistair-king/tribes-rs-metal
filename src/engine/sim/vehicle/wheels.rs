@@ -42,6 +42,12 @@ pub(super) struct Wheel {
     across: f32,
 }
 
+impl Wheel {
+    pub(super) fn contact(&self) -> Option<crate::engine::matrix::Vector> {
+        self.ground.map(|(V(x, y, z), _)| [x, y, z])
+    }
+}
+
 /// The wheels a model has nodes and sequences for.
 fn find(model: &Model) -> Vec<Wheel> {
     let mut wheels: Vec<Wheel> = Vec::new();

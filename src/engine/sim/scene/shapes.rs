@@ -2,7 +2,7 @@
 //! brings along.
 use super::*;
 use crate::engine::model::{Material, Model, Pose};
-use crate::engine::sim::gui::views;
+use crate::engine::sim::{gui::views, shape::Health};
 use std::cell::RefCell;
 
 /// One material of one frame of an object.
@@ -31,10 +31,40 @@ struct Look<'a> {
     /// Replaces `base` in the names of textures.
     skin: Option<&'a str>,
     opacity: f32,
+    /// Only what hangs on this node.
+    node: Option<usize>,
+}
+
+/// Nodes whose parts fly apart when a shape breaks.
+pub(super) fn loose_nodes(model: &Model) -> Vec<usize> {
+    let below = |parent: Option<usize>| {
+        let nodes = model.nodes.iter().enumerate();
+        let nodes = nodes.filter(move |(_, node)| node.parent == parent);
+        nodes.map(|(i, _)| i).collect::<Vec<_>>()
+    };
+    let mut nodes = below(None);
+    // A single one only holds the others together.
+    while let [only] = nodes[..] {
+        let next = below(Some(only));
+        if next.is_empty() {
+            break;
+        }
+        nodes = next;
+    }
+    nodes
+}
+fn hangs_on(model: &Model, mut node: Option<usize>, on: usize) -> bool {
+    while let Some(i) = node {
+        if i == on {
+            return true;
+        }
+        node = model.nodes[i].parent;
+    }
+    false
 }
 
 impl Scene {
-    fn parts(&mut self, vm: &mut Vm<Sim>, file: &str) -> Option<Rc<Parts>> {
+    pub(super) fn parts(&mut self, vm: &mut Vm<Sim>, file: &str) -> Option<Rc<Parts>> {
         if let Some(known) = self.shapes.get(file) {
             return known.clone();
         }
@@ -63,6 +93,55 @@ impl Scene {
                 scale,
                 skin: None,
                 opacity: 1.,
+                node: None,
+            };
+            self.model(vm, &parts, &pose, look, sight);
+        }
+    }
+    /// A shape at a part of its sequence `ambient`.
+    pub(super) fn playing(
+        &mut self,
+        vm: &mut Vm<Sim>,
+        file: &str,
+        place: Transform,
+        scale: Vector,
+        part: f32,
+        sight: &Sight,
+    ) {
+        if let Some(parts) = self.parts(vm, file) {
+            let sequence = parts.model.find_sequence("ambient").unwrap_or(0);
+            let pose = parts.model.pose(&[(sequence, part)]);
+            let look = Look {
+                place,
+                scale,
+                skin: None,
+                opacity: 1.,
+                node: None,
+            };
+            self.model(vm, &parts, &pose, look, sight);
+        }
+    }
+    /// A part of a shape, or all of it. The place is that of the part.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn piece(
+        &mut self,
+        vm: &mut Vm<Sim>,
+        file: &str,
+        node: Option<usize>,
+        place: Transform,
+        skin: Option<&str>,
+        opacity: f32,
+        sight: &Sight,
+    ) {
+        if let Some(parts) = self.parts(vm, file) {
+            let pose = parts.model.pose(&[]);
+            let own = node.map(|node| pose.nodes[node].inverse());
+            let look = Look {
+                place: own.map_or(place, |own| place.then(own)),
+                scale: [1.; 3],
+                skin,
+                opacity,
+                node,
             };
             self.model(vm, &parts, &pose, look, sight);
         }
@@ -77,7 +156,10 @@ impl Scene {
     ) {
         let file = vm.shape_file(id);
         let opacity = vm.host.shape(id).opacity();
-        if file.is_empty() || opacity <= 0. {
+        // Its pieces fly away instead.
+        let gone = vm.host.shape(id).health == Health::Destroyed
+            && !vm.host.data_is_on(id, "renderWhenDestroyed");
+        if file.is_empty() || opacity <= 0. || gone {
             return;
         }
         let skin = vm.host.targets.skin(id);
@@ -89,6 +171,7 @@ impl Scene {
                     scale: sim_scale(vm, id),
                     skin: skin.as_deref(),
                     opacity,
+                    node: None,
                 };
                 self.model(vm, &parts, &pose, look, sight);
             }
@@ -111,6 +194,7 @@ impl Scene {
                 scale: [1.; 3],
                 skin: own.as_deref().or(skin.as_deref()),
                 opacity,
+                node: None,
             };
             let pose = parts.model.pose(&[]);
             self.model(vm, &parts, &pose, look, sight);
@@ -130,6 +214,7 @@ impl Scene {
                 .map(|skin| &**skin)
                 .filter(|s| !s.is_empty()),
             opacity: 1.,
+            node: None,
         };
         let Some(body) = self.parts(vm, &format!("{}.dts", view.shape)) else {
             return;
@@ -170,7 +255,10 @@ impl Scene {
         for i in objects.clone() {
             let (object, state) = (&model.objects[i], pose.objects[i]);
             let visible = state.visible * look.opacity;
-            if visible <= 0.01 || detail.level >= object.meshes.len() {
+            let apart = look
+                .node
+                .is_some_and(|on| !hangs_on(model, object.node, on));
+            if apart || visible <= 0.01 || detail.level >= object.meshes.len() {
                 continue;
             }
             let mesh = object.meshes.start + detail.level;
