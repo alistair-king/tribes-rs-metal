@@ -24,12 +24,14 @@ mod lock;
 mod methods;
 mod mirror;
 mod mount;
+mod net;
 mod platform;
 mod player;
 mod projectile;
 pub mod scene;
 mod search;
 mod sensor;
+mod serve;
 mod shape;
 mod sound;
 mod space;
@@ -120,6 +122,8 @@ struct Event {
     method: bool,
 }
 
+type Command = (Vec<Rc<str>>, Vec<Option<String>>);
+
 pub struct Sim {
     objects: HashMap<u32, Object>,
     /// Several objects can share a name. The newest one is found.
@@ -171,6 +175,13 @@ pub struct Sim {
     /// Who moves the spine, which depends on who looks.
     spines: animation::Spines,
     mirror: Option<Box<mirror::Mirror>>,
+    net: net::Net,
+    /// A server that the player waits for.
+    joining: Option<mirror::Joining>,
+    /// Commands for the server, each with the texts of its tags.
+    outbox: Vec<Command>,
+    /// Objects that every player should know, wherever they are.
+    always_scoped: BTreeSet<u32>,
     /// A script wants to stop the recording during its tick.
     stops: bool,
     /// A script asked the game to close.
@@ -218,6 +229,10 @@ impl Default for Sim {
             mirrored: false,
             spines: Default::default(),
             mirror: None,
+            net: Default::default(),
+            joining: None,
+            outbox: Vec::new(),
+            always_scoped: BTreeSet::new(),
             stops: false,
             quit: false,
         }
@@ -590,6 +605,7 @@ impl Vm<Sim> {
         vehicle::register(self);
         bot::register(self);
         mirror::register(self);
+        serve::register(self);
         self.host.next = ROOT;
         self.add_built_in("SimGroup", "RootGroup");
         self.host.next = FIRST_ID;
@@ -696,6 +712,13 @@ impl Vm<Sim> {
         }
     }
     fn unregister(&mut self, id: u32) {
+        self.lose_guest(id);
+        if self.host.mirrored && self.host.find(connection::SERVER) == Some(id) {
+            self.end_mirror();
+            if self.host.get(id).is_none() {
+                return;
+            }
+        }
         if self.host.is_a(id, "GuiControl") {
             self.notify(id, "onRemove", &[]);
         } else if !self.host.mirrored && ANNOUNCED.iter().any(|class| self.host.is_a(id, class)) {
@@ -733,6 +756,7 @@ impl Vm<Sim> {
         self.host.forget_name(id, &name);
         methods::close(self, id);
         self.host.connections.remove(&id);
+        self.host.always_scoped.remove(&id);
         self.host.targets.release(id);
         self.host.goals.remove(&id);
         self.host.sounds.forget(id);
@@ -757,6 +781,8 @@ impl Vm<Sim> {
     }
     /// One step of the simulation: what moves, then what is due.
     pub fn tick(&mut self) {
+        self.listen();
+        self.tick_joining();
         if self.host.mirrored {
             return self.tick_mirror();
         }
@@ -770,10 +796,17 @@ impl Vm<Sim> {
             self.pass_on(id, &mut moves);
         }
         self.tick_bots(&mut moves);
+        let mut steps = self.guest_steps();
         self.host.launched.clear();
         self.forget_blasts();
         for id in self.host.active() {
-            self.tick_object(id, moves.remove(&id));
+            if let Some(steps) = steps.remove(&id) {
+                for step in steps {
+                    self.tick_object(id, Some(step));
+                }
+            } else {
+                self.tick_object(id, moves.remove(&id));
+            }
             // A shot moves for the first time right after whoever fired it.
             for shot in std::mem::take(&mut self.host.launched) {
                 self.tick_projectile(shot);
@@ -784,6 +817,7 @@ impl Vm<Sim> {
         self.tick_weather();
         self.tick_sounds();
         self.advance(TICK);
+        self.tell_guests();
     }
     fn tick_object(&mut self, id: u32, input: Option<input::Move>) {
         // Something earlier in this tick may have deleted it.
@@ -798,6 +832,15 @@ impl Vm<Sim> {
         }
         if self.host.is_a(id, "Projectile") {
             return self.tick_projectile(id);
+        }
+        if let Some(input) = input {
+            // Others go on from this, so it has to be what really happens.
+            let shape = self.host.shape(id);
+            shape.step = if shape.move_disabled {
+                input::Move::default()
+            } else {
+                input
+            };
         }
         self.tick_shape(id, input.as_ref());
         if self.host.get(id).is_none() {

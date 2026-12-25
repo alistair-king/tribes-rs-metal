@@ -3697,3 +3697,23 @@ The test in which two bots fight began to fail. We timed 48 such duels before an
 What a message means is harder to check than where it ends. Expect more mistakes of this kind. No person has watched a recording yet, and nothing was compared with the original program's own playback.
 
 Formatting, strict Clippy and all 177 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Multiplayer, phase 7: a server and players in separate programs
+
+A dedicated server and other copies of the game now play together on one Mac, over UDP and with the original's messages. The server runs the stock scripts as before. The player's program is the mirror that already showed recordings, with a socket instead of a file.
+
+Two tests play. In one, two players and a server load Katabatic, run, take a flag, capture it, shoot, and one leaves. In the other, one player watches eight bots for a minute and moves on to the next mission. After each step the programs compare score, flags and places. For the players' own moves both sides compute exactly the same.
+
+The writer was checked against the recordings again: every datablock of protocol 51 was turned into objects, described by our server and compared. That and the matches found mistakes that nothing else had shown:
+
+- Finding a class by its name took most of the server's time, up to 80 ms per tick. The names are now in a table.
+- Standing players could be half a metre off for a second. We only sent what had changed. The original repeats players even without a change, and the recordings confirm it.
+- After the first mission a player stayed on the loading screen, since `initialControlSet` was only called once.
+- A vehicle without a density in its message got 4 instead of 1. This was wrong in recordings too.
+- We had called a field of vehicles `maxSteeringAngle`, like the stock scripts. The original's name is `maxSteerinAngle`, and the values in the recordings prove that it ignores the scripts' spelling.
+
+One difference stays, because the original's messages have it: if a player doesn't know who fired a shot, it flies without the shooter's own speed on that player's screen.
+
+The port only answers programs on the same Mac. Nobody has played it by hand yet. Delay and loss were not tested in a match.
+
+Formatting, strict Clippy and all 174 tests passed, with recordings and installer. No independent reviewer was available.

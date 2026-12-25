@@ -86,5 +86,5 @@ It only sees calls that happened during those few seconds, so a function that ru
 
 - Mods that change the original program itself, by patching its memory or loading a DLL, can't work.
 - Scripts can only write inside the `user/` folder. They have no access to a shell or the network.
-- There is no multiplayer over a network yet.
+- Multiplayer only works between programs on one Mac so far. Scripts of a mod get the same calls on both sides as in the original, and a server sends its own datablocks.
 - A loop that runs for more than 50 million statements is stopped.

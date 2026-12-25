@@ -57,7 +57,7 @@ pub(super) struct Shape {
     /// Repair that a kit still has to give.
     repair_reserve: f32,
     pub energy: f32,
-    recharge: f32,
+    pub recharge: f32,
     damage_flash: f32,
     white_out: f32,
     /// From 0 to 1. Seekers follow what is warm.
@@ -67,7 +67,13 @@ pub(super) struct Shape {
     pub cloaked: bool,
     /// Hidden from ordinary sensors.
     pub passive_jammed: bool,
-    powered: bool,
+    pub powered: bool,
+    /// It broke into pieces.
+    pub blown: bool,
+    /// What scripts let it play in each slot, and how often that changed.
+    pub sounds: [(Option<u32>, u32); 4],
+    /// What its player did last.
+    pub step: Move,
     triggers: [bool; TRIGGERS],
     pub body: Body,
     /// Looking down is positive.
@@ -206,11 +212,13 @@ impl Vm<Sim> {
         }
         let shape = self.host.shape(id);
         shape.health = health;
+        shape.blown = false;
         if health != Health::Enabled {
             (shape.repair_reserve, shape.energy) = (0., 0.);
         }
         // Bodies stay whole unless a script says otherwise.
         if health == Health::Destroyed && !self.host.is_a(id, "Player") {
+            self.host.shape(id).blown = true;
             self.blow_up(id);
         }
         if let Some(call) = call {
@@ -436,6 +444,7 @@ const ENERGY: &[Row] = &[
 ];
 
 fn blow_up(vm: &mut Vm<Sim>, a: &[Rc<str>]) -> Value {
+    vm.host.shape(this(a)).blown = true;
     vm.blow_up(this(a));
     ().into()
 }
@@ -513,8 +522,4 @@ const STATE: &[Row] = &[
         let place = node.map(|node| vm.host.transform(this(a)).then(node).position);
         matrix::print(&place.unwrap_or_default()).into()
     }),
-    // Everything local is always up to date.
-    ("NetObject", "scopeToClient", |_, _| ().into()),
-    ("NetObject", "clearScopeToClient", |_, _| ().into()),
-    ("NetObject", "setScopeAlways", |_, _| ().into()),
 ];

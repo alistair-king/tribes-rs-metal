@@ -140,11 +140,13 @@ The test does this for all 19 recordings. **Still open:** nobody has watched one
 
 ### Phase 7: Two programs on one Mac (large)
 
-1. [ ] Separate what the server knows from what a client knows, using the mirror role for clients.
-2. [ ] Write packets with the same layouts: events, ghosts, corrections. Decide what each player needs to know, and how urgently.
-3. [ ] Connect, load the mission, play, leave.
+1. [x] Separate what the server knows from what a client knows, using the mirror role for clients.
+2. [x] Write packets with the same layouts: events, ghosts, corrections. Decide what each player needs to know, and how urgently.
+3. [x] Connect, load the mission, play, leave.
 
 → Check: whatever our writers write, our readers read back the same. A headless server and two clients play CTF, and all three agree on score, flags and player places.
+
+**Done on 26 December 2026.** Two tests hold the check: `two_players_and_a_server_agree`, and `a_busy_match_and_the_next_mission_reach_a_player` with eight bots and a change of mission. The programs of the tests run in one process, but talk through real UDP sockets on `127.0.0.1`. Two people haven't played by hand yet.
 
 ### Phase 8: Real networks (medium)
 

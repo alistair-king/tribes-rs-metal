@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.5 — 2026-12-26
+
+### Added
+
+- Several copies of the game can play together on one Mac. A dedicated or hosted game listens on its port, and another copy joins with `JoinGame("IP:127.0.0.1:28000");` in the console. Loading, teams, weapons, vehicles, flags, scores, chat, the change to the next mission and leaving go through the stock scripts and the original's own messages. For now the port only answers programs on the same Mac, and `connect` refuses every other address.
+- The script calls `setNetPort`, `allowConnections`, `disableCyclingConnections`, `getPing`, `getPacketLoss`, `setSimulatedNetParams`, `clearPaths`, `setMissionCRC`, `activateGhosting`, `resetGhosting`, `transmitDataBlocks`, `sendTargetsToClient`, `scopeToClient`, `clearScopeToClient` and `setScopeAlways` do their work. A server can have a password, and calls `onDrop` with the reason when a player goes.
+
+### Changed
+
+- Vehicles of a recording have the right density if it isn't in the message. They took the default of vehicles instead of the one for all shapes.
+
 ## 0.2.4 — 2026-12-26
 
 ### Added

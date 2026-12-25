@@ -6,8 +6,9 @@ mod data;
 mod demo;
 mod events;
 mod objects;
+mod online;
 
-pub(super) use demo::register;
+pub(super) use online::Joining;
 
 use super::{connection::SERVER, input, Sim, TICK};
 use crate::{
@@ -29,15 +30,15 @@ use std::{
 const MOST_MOVES: usize = 512;
 
 pub(super) struct Mirror {
-    recording: Rc<Recording>,
-    place: Bookmark,
-    link: Connection,
+    source: Source,
     /// Milliseconds of the recording that are over.
     now: u32,
     /// Its connection object.
     server: u32,
     /// Objects by their numbers in messages.
     datablocks: HashMap<u32, u32>,
+    /// Datablocks can refer to later ones, so they wait for the last.
+    arriving: Vec<Record>,
     ghosts: BTreeMap<u32, u32>,
     texts: HashMap<u32, Rc<str>>,
     /// The number of the player's next move, and those that a correction may
@@ -54,10 +55,52 @@ pub(super) struct Mirror {
     visible: [u32; 16],
     pub report: Report,
 }
+/// Where the messages come from.
+enum Source {
+    Recording {
+        recording: Rc<Recording>,
+        place: Bookmark,
+        link: Connection,
+    },
+    Online(Box<online::Online>),
+}
+impl Source {
+    fn online(&mut self) -> Option<&mut online::Online> {
+        match self {
+            Self::Online(online) => Some(online),
+            Self::Recording { .. } => None,
+        }
+    }
+}
+pub(super) fn register(vm: &mut Vm<Sim>) {
+    demo::register(vm);
+    online::register(vm);
+}
 impl Mirror {
+    fn new(source: Source, server: u32) -> Self {
+        Self {
+            source,
+            now: 0,
+            server,
+            datablocks: HashMap::new(),
+            arriving: Vec::new(),
+            ghosts: BTreeMap::new(),
+            texts: HashMap::new(),
+            next_move: 0,
+            moves: VecDeque::new(),
+            led: VecDeque::new(),
+            motions: HashMap::new(),
+            seats: HashMap::new(),
+            visible: [0; 16],
+            report: Report::default(),
+        }
+    }
     /// Newer servers send what a camera circles, instead of its own place.
     fn sends_centers(&self) -> bool {
-        self.recording.protocol >= 51
+        match &self.source {
+            Source::Recording { recording, .. } => recording.protocol >= 51,
+            Source::Online(_) => true,
+        }
     }
 }
 /// What went on, for tests and for people who wonder.
@@ -89,23 +132,13 @@ impl Vm<Sim> {
             self.host.add_member(group, server);
         }
         self.host.mirrored = true;
-        let mut mirror = Mirror {
+        let source = Source::Recording {
             recording,
             place: Bookmark::default(),
             link,
-            now: 0,
-            server,
-            datablocks: HashMap::new(),
-            ghosts: BTreeMap::new(),
-            texts: HashMap::new(),
-            next_move: start.int("nextMove").unwrap_or(0) as u32,
-            moves: VecDeque::new(),
-            led: VecDeque::new(),
-            motions: HashMap::new(),
-            seats: HashMap::new(),
-            visible: [0; 16],
-            report: Report::default(),
         };
+        let mut mirror = Mirror::new(source, server);
+        mirror.next_move = start.int("nextMove").unwrap_or(0) as u32;
         self.begin_mirror(&mut mirror, &start);
         self.host.mirror = Some(Box::new(mirror));
         Ok(())
@@ -120,6 +153,12 @@ impl Vm<Sim> {
         alive
             .map(|(number, id)| (*number, &*self.host.class(*id).name))
             .collect()
+    }
+
+    /// The object that messages call by this number.
+    #[cfg(test)]
+    pub(super) fn ghost(&self, number: u32) -> Option<u32> {
+        self.host.mirror.as_ref()?.ghosts.get(&number).copied()
     }
 
     /// Everything that was there when the recording began.
@@ -173,30 +212,49 @@ impl Vm<Sim> {
         mirror.now += TICK;
         self.host.launched.clear();
         self.forget_blasts();
-        self.replay(&mut mirror);
-        self.take_seats(&mut mirror);
-        self.move_ghosts(&mut mirror);
+        let online = mirror.source.online().is_some();
+        if online {
+            self.tick_online(&mut mirror);
+        } else {
+            self.replay(&mut mirror);
+        }
+        // A script may have left, and nothing here is of use any more.
+        if !self.host.stops {
+            self.take_seats(&mut mirror);
+            self.move_ghosts(&mut mirror);
+            self.send_moves(&mut mirror);
+        }
         let (now, over) = (mirror.now, mirror.report.over);
         self.host.mirror = Some(mirror);
         self.tick_goals();
         self.tick_weather();
         self.tick_sounds();
         self.advance(TICK);
-        self.call("demoPlaybackUpdate", &[now.to_string().into()]);
+        if online {
+            self.empty_outbox();
+        } else {
+            self.call("demoPlaybackUpdate", &[now.to_string().into()]);
+        }
         if self.host.mirrored && (over || self.host.stops) {
-            self.end_recording();
+            self.end_mirror();
         }
     }
     /// All blocks up to now.
     fn replay(&mut self, mirror: &mut Mirror) {
-        let recording = mirror.recording.clone();
-        let mut blocks = recording.blocks_from(mirror.place);
+        let Source::Recording {
+            recording, place, ..
+        } = &mirror.source
+        else {
+            return;
+        };
+        let (recording, mut next) = (recording.clone(), *place);
+        let mut blocks = recording.blocks_from(next);
         loop {
             let place = blocks.place;
             let block = match blocks.next() {
                 Some(Ok((at, _))) if at >= mirror.now => {
-                    mirror.place = place;
-                    return;
+                    next = place;
+                    break;
                 }
                 Some(Ok((_, block))) => block,
                 Some(Err(reason)) => {
@@ -206,14 +264,17 @@ impl Vm<Sim> {
                 }
                 None => {
                     mirror.report.over = true;
-                    mirror.place = place;
-                    return;
+                    next = place;
+                    break;
                 }
             };
             match block {
                 Block::Packet(bytes) => {
                     mirror.report.packets += 1;
-                    match mirror.link.receive(bytes) {
+                    let Source::Recording { link, .. } = &mut mirror.source else {
+                        return;
+                    };
+                    match link.receive(bytes) {
                         Ok(Some(packet)) => self.receive(mirror, &packet),
                         Ok(None) => {}
                         Err(reason) => {
@@ -223,33 +284,43 @@ impl Vm<Sim> {
                     }
                 }
                 Block::Move(step) => {
-                    let number = mirror.next_move;
-                    mirror.next_move += 1;
-                    mirror.moves.push_back((number, step));
-                    if mirror.moves.len() > MOST_MOVES {
-                        mirror.moves.pop_front();
-                    }
-                    self.step_control(mirror, step, false);
-                    if let Some(id) = self.host.control(mirror.server) {
-                        let place = self.host.position(id);
-                        mirror.led.push_back((number, place));
-                        if mirror.led.len() > MOST_MOVES {
-                            mirror.led.pop_front();
-                        }
-                    }
+                    self.own_move(mirror, step);
                 }
                 Block::View(first, width) => self.look_from(first, Some(width)),
                 Block::Sent => {}
+            }
+        }
+        if let Source::Recording { place, .. } = &mut mirror.source {
+            *place = next;
+        }
+    }
+    /// The player's next move, before the server knows it.
+    fn own_move(&mut self, mirror: &mut Mirror, step: Move) {
+        let number = mirror.next_move;
+        mirror.next_move += 1;
+        mirror.moves.push_back((number, step));
+        if mirror.moves.len() > MOST_MOVES {
+            mirror.moves.pop_front();
+        }
+        self.step_control(mirror, step, false);
+        if let Some(id) = self.host.control(mirror.server) {
+            let place = self.host.position(id);
+            mirror.led.push_back((number, place));
+            if mirror.led.len() > MOST_MOVES {
+                mirror.led.pop_front();
             }
         }
     }
     fn receive(&mut self, mirror: &mut Mirror, packet: &Packet) {
         let view = &packet.view;
         for event in &packet.events {
-            if let Some(data) = datablock(event) {
-                self.receive_datablocks(mirror, [(event, data)].into_iter());
+            if event.class == "SimDataBlockEvent" {
+                self.collect_datablock(mirror, event);
             } else {
                 self.receive_event(mirror, event);
+            }
+            if self.host.stops {
+                return;
             }
         }
         for (number, change) in &packet.objects {
@@ -260,6 +331,11 @@ impl Vm<Sim> {
             }
         }
         self.receive_view(mirror, view);
+        // The server has these, even if the player steers nothing.
+        let done = view.int("acknowledged").unwrap_or(0) as u32;
+        if view.int("control").is_none() {
+            mirror.moves.retain(|(number, _)| *number >= done);
+        }
         let control = view.int("control").map(|n| n as u32);
         if control.is_some() {
             let state = view.all("state").find_map(record);
@@ -270,6 +346,21 @@ impl Vm<Sim> {
             let flash = view.float("damageFlash").unwrap_or(0.);
             let white = view.float("whiteOut").unwrap_or(0.);
             self.host.shape(id).set_flashes(flash, white);
+        }
+    }
+    /// Keep datablocks until all of them are here.
+    fn collect_datablock(&mut self, mirror: &mut Mirror, event: &Record) {
+        let part = |name| event.int(name).unwrap_or(0);
+        let (index, total) = (part("index") + 1, part("total"));
+        if datablock(event).is_some() {
+            mirror.arriving.push(event.clone());
+            let args = [index, total].map(|n| n.to_string().into());
+            self.call("ClientReceivedDataBlock", &args);
+        }
+        if index >= total {
+            let events = std::mem::take(&mut mirror.arriving);
+            let datablocks = events.iter().filter_map(|e| Some((e, datablock(e)?)));
+            self.receive_datablocks(mirror, datablocks);
         }
     }
     /// Make datablocks and fill them. They refer to each other in any order.
@@ -333,7 +424,7 @@ pub(super) fn tag(value: &Value) -> u32 {
         _ => 0,
     }
 }
-fn input(step: Move) -> input::Move {
+pub(super) fn input(step: Move) -> input::Move {
     let step = step.expand();
     let [yaw, pitch, _] = step.rotation;
     input::Move {

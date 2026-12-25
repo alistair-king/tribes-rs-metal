@@ -9,8 +9,10 @@ use std::collections::BTreeMap;
 /// The side of a connection that receives.
 pub struct Connection {
     pub known: Known,
+    /// The first layout in its packets.
+    side: &'static str,
     /// The last packet that arrived.
-    sequence: u32,
+    pub sequence: u32,
     /// The next event that must be carried out, and later ones that wait.
     next_event: u32,
     waiting: BTreeMap<u32, Record>,
@@ -29,9 +31,9 @@ pub enum Change {
     Delete,
 }
 
-const SEQUENCES: u32 = 1 << 9;
+pub const SEQUENCES: u32 = 1 << 9;
 /// Packets further ahead than this are from another time.
-const AHEAD: u32 = 31;
+pub const AHEAD: u32 = 31;
 const EVENTS: u32 = 1 << 7;
 /// Where counting starts in a packet, so that the next one is the last number.
 const BEFORE_FIRST: u32 = EVENTS - 2;
@@ -39,6 +41,15 @@ const BEFORE_FIRST: u32 = EVENTS - 2;
 const END_GHOSTING: i64 = 2;
 
 impl Connection {
+    pub fn new(known: Known, side: &'static str) -> Self {
+        Self {
+            known,
+            side,
+            sequence: 0,
+            next_event: 0,
+            waiting: BTreeMap::new(),
+        }
+    }
     /// Go on from the picture at the start of a recording.
     pub fn resume(protocol: u32, start: &[u8], wheels: Wheels) -> Read<(Self, Record)> {
         let mut known = Known {
@@ -56,10 +67,9 @@ impl Connection {
             return Err("the start has no packet number".into());
         };
         let connection = Self {
-            known,
             sequence: *sequence,
             next_event: start.int("eventSequence").unwrap_or(0) as u32,
-            waiting: BTreeMap::new(),
+            ..Self::new(known, "packet")
         };
         Ok((connection, start))
     }
@@ -75,7 +85,7 @@ impl Connection {
         if ahead == 0 || head.kind != DATA {
             return Ok(None);
         }
-        let mut body = Body::read(bits, &mut self.known, "packet")?;
+        let mut body = Body::read(bits, &mut self.known, self.side)?;
         for (number, event) in body.ordered {
             let ahead = number.wrapping_sub(self.next_event) % EVENTS;
             self.waiting.insert(self.next_event + ahead, event);
@@ -105,6 +115,9 @@ pub struct Head {
     pub arrived: Vec<u8>,
 }
 pub const DATA: u32 = 0;
+/// Asks for an answer, and the answer.
+pub const PING: u32 = 1;
+pub const ACK: u32 = 2;
 impl Head {
     pub fn read(bits: &mut Reader<'_>) -> Read<Self> {
         bits.flag()?; // that this is no message from outside a connection
@@ -186,44 +199,70 @@ impl Body {
         Ok(body)
     }
     pub fn write(&self, bits: &mut Writer, known: &mut Known) -> Read<()> {
-        for rate in self.rates {
-            bits.flag(rate.is_some());
-            if let Some(rate) = rate {
-                bits.int(rate, 20);
-            }
-        }
-        bits.share_text();
-        // Until the packet names a place, all places are sent exactly.
-        known.origin = [f32::INFINITY; 3];
-        wire::write(bits, known, &self.view, false)?;
-        let mut write = |bits: &mut Writer, event: &Record| {
-            let class = wire::class_number(wire::event_class, known.protocol, event.class);
-            bits.int(class, 6);
-            wire::write(bits, known, event, true)?;
-            known.note(event);
-            Ok::<_, String>(())
-        };
+        write_view(bits, known, self.rates, &self.view)?;
         for event in &self.events {
             bits.flag(true);
-            write(bits, event)?;
+            write_event(bits, known, event)?;
         }
         bits.flag(false);
-        let mut last = None;
+        let mut order = Order::default();
         for (number, event) in &self.ordered {
-            bits.flag(true);
-            let follows = last.is_some_and(|last: u32| *number == (last + 1) % EVENTS);
-            bits.flag(follows);
-            if !follows {
-                bits.int(*number, 7);
-            }
-            last = Some(*number);
-            write(bits, event)?;
+            order.write(bits, known, *number, event)?;
         }
         bits.flag(false);
         if self.view.class == "packet" {
             self.objects.write(bits, known)?;
         }
         Ok(())
+    }
+}
+/// Everything before the events.
+pub fn write_view(
+    bits: &mut Writer,
+    known: &mut Known,
+    rates: [Option<u32>; 2],
+    view: &Record,
+) -> Read<()> {
+    for rate in rates {
+        bits.flag(rate.is_some());
+        if let Some(rate) = rate {
+            bits.int(rate, 20);
+        }
+    }
+    bits.share_text();
+    // Until the packet names a place, all places are sent exactly.
+    known.origin = [f32::INFINITY; 3];
+    wire::write(bits, known, view, false)
+}
+fn write_event(bits: &mut Writer, known: &mut Known, event: &Record) -> Read<()> {
+    let class = wire::class_number(wire::List::Events, known.protocol, event.class);
+    bits.int(class, 6);
+    wire::write(bits, known, event, true)?;
+    known.note(event);
+    Ok(())
+}
+/// Writes events with their numbers.
+#[derive(Default)]
+pub struct Order {
+    last: Option<u32>,
+}
+impl Order {
+    pub fn write(
+        &mut self,
+        bits: &mut Writer,
+        known: &mut Known,
+        number: u32,
+        event: &Record,
+    ) -> Read<()> {
+        bits.flag(true);
+        let number = number % EVENTS;
+        let follows = self.last.is_some_and(|last| number == (last + 1) % EVENTS);
+        bits.flag(follows);
+        if !follows {
+            bits.int(number, 7);
+        }
+        self.last = Some(number);
+        write_event(bits, known, event)
     }
 }
 fn event(bits: &mut Reader<'_>, known: &mut Known) -> Read<Record> {
@@ -248,24 +287,8 @@ impl Objects {
         }
         objects.width = bits.int(3)? + 3;
         while bits.flag()? {
-            let index = bits.int(objects.width as usize)?;
-            let change = if bits.flag()? {
-                known.ghosts.remove(&index);
-                Change::Delete
-            } else if let Some(ghost) = known.ghosts.get(&index).copied() {
-                known.datablock = ghost.datablock;
-                let object = wire::read(bits, known, ghost.class, false)?;
-                if object.int("datablock").is_some() {
-                    known.remember(index, &object);
-                }
-                Change::Update(object)
-            } else {
-                let class = wire::object_class(known.protocol, bits.int(7)?)?;
-                let object = wire::read(bits, known, class, true)?;
-                known.remember(index, &object);
-                Change::New(object)
-            };
-            objects.changes.push((index, change));
+            let change = Change::read(bits, known, objects.width as usize)?;
+            objects.changes.push(change);
         }
         Ok(objects)
     }
@@ -276,30 +299,64 @@ impl Objects {
         }
         bits.int(self.width - 3, 3);
         for (index, change) in &self.changes {
-            bits.flag(true);
-            bits.int(*index, self.width as usize);
-            bits.flag(*change == Change::Delete);
-            match change {
-                Change::Delete => {
-                    known.ghosts.remove(index);
-                }
-                Change::Update(object) => {
-                    let ghost = known.ghosts.get(index);
-                    known.datablock = ghost.and_then(|ghost| ghost.datablock);
-                    wire::write(bits, known, object, false)?;
-                    if object.int("datablock").is_some() {
-                        known.remember(*index, object);
-                    }
-                }
-                Change::New(object) => {
-                    let find = wire::object_class;
-                    bits.int(wire::class_number(find, known.protocol, object.class), 7);
-                    wire::write(bits, known, object, true)?;
-                    known.remember(*index, object);
-                }
-            }
+            change.write(bits, known, *index, self.width as usize)?;
         }
         bits.flag(false);
+        Ok(())
+    }
+}
+impl Change {
+    /// After the flag that says there is another one.
+    pub fn read(bits: &mut Reader<'_>, known: &mut Known, width: usize) -> Read<(u32, Self)> {
+        let index = bits.int(width)?;
+        let change = if bits.flag()? {
+            known.ghosts.remove(&index);
+            Self::Delete
+        } else if let Some(ghost) = known.ghosts.get(&index).copied() {
+            known.datablock = ghost.datablock;
+            let object = wire::read(bits, known, ghost.class, false)?;
+            if object.int("datablock").is_some() {
+                known.remember(index, &object);
+            }
+            Self::Update(object)
+        } else {
+            let class = wire::object_class(known.protocol, bits.int(7)?)?;
+            let object = wire::read(bits, known, class, true)?;
+            known.remember(index, &object);
+            Self::New(object)
+        };
+        Ok((index, change))
+    }
+    /// `width` is how many bits the numbers in this packet have.
+    pub fn write(
+        &self,
+        bits: &mut Writer,
+        known: &mut Known,
+        index: u32,
+        width: usize,
+    ) -> Read<()> {
+        bits.flag(true);
+        bits.int(index, width);
+        bits.flag(*self == Self::Delete);
+        match self {
+            Self::Delete => {
+                known.ghosts.remove(&index);
+            }
+            Self::Update(object) => {
+                let ghost = known.ghosts.get(&index);
+                known.datablock = ghost.and_then(|ghost| ghost.datablock);
+                wire::write(bits, known, object, false)?;
+                if object.int("datablock").is_some() {
+                    known.remember(index, object);
+                }
+            }
+            Self::New(object) => {
+                let find = wire::List::Objects;
+                bits.int(wire::class_number(find, known.protocol, object.class), 7);
+                wire::write(bits, known, object, true)?;
+                known.remember(index, object);
+            }
+        }
         Ok(())
     }
 }

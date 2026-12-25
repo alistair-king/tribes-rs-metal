@@ -33,7 +33,7 @@ pub(super) struct Connection {
     /// What the player's input moves: a player, vehicle, turret or camera.
     control: Option<u32>,
     /// The client receives the server's objects.
-    ghosting: bool,
+    pub(super) ghosting: bool,
     /// The controlled object that the client knows about.
     seen: Option<u32>,
     has_datablocks: bool,
@@ -44,11 +44,17 @@ pub(super) struct Connection {
     walks: bool,
 }
 impl Connection {
+    /// The angle of view that scripts want, in degrees.
+    pub(super) fn width(&self) -> Option<u32> {
+        self.fov.as_ref()?.parse::<f32>().ok().map(|n| n as u32)
+    }
     pub(super) fn steer(&mut self, object: Option<u32>) {
         self.control = object;
     }
 }
 
+/// Everything closer than this counts as seen, whatever the fog.
+pub(super) const NEAR: f32 = 250.;
 /// Milliseconds.
 const LIGHTING_TIME: u32 = 1000;
 pub(super) const SERVER: &str = "ServerConnection";
@@ -128,7 +134,13 @@ fn connect_locally(vm: &mut Vm<Sim>, a: &[Rc<str>]) -> Value {
     ().into()
 }
 /// Run a script function at the next step, unless the connection closes.
-fn send(vm: &mut Vm<Sim>, connection: u32, name: &str, args: Vec<Rc<str>>, method: bool) {
+pub(super) fn send(
+    vm: &mut Vm<Sim>,
+    connection: u32,
+    name: &str,
+    args: Vec<Rc<str>>,
+    method: bool,
+) {
     let event = Event {
         target: connection,
         name: name.into(),
@@ -156,6 +168,9 @@ pub(super) fn command(name: &str) -> &str {
 const CALLS: &[Row] = &[
     ("", "localConnect", connect_locally),
     ("", "commandToServer", |vm, a| {
+        if vm.command_server(a) {
+            return ().into();
+        }
         let client = vm.host.find(CLIENT);
         if let Some(client) = client {
             let mut args = expand(vm, a);
@@ -169,6 +184,13 @@ const CALLS: &[Row] = &[
         let Some(client) = vm.host.find(&a[0]) else {
             return ().into();
         };
+        let tagged = |arg: &str| arg.starts_with('\u{1}').then(|| vm.tagged(arg).to_string());
+        if vm.host.net.guests.contains_key(&client) {
+            let texts: Vec<_> = a[1..].iter().map(|arg| tagged(arg)).collect();
+            let guest = vm.guest(client).expect("a guest");
+            guest.peer.command(&a[1..], &texts);
+            return ().into();
+        }
         // Computer players have no client to run a command on.
         if &*vm.host.class(client).name == "GameConnection" {
             let args = expand(vm, &a[1..]);
@@ -180,28 +202,13 @@ const CALLS: &[Row] = &[
     ("NetConnection", "getAddress", |vm, a| {
         let name = &vm.host.objects[&this(a)].name;
         let local = [CLIENT, SERVER].contains(&&**name);
-        if local { "Local" } else { "" }.into()
-    }),
-    // A local connection has no delay and loses nothing.
-    ("NetConnection", "getPing", |_, _| 0.into()),
-    ("NetConnection", "getPacketLoss", |_, _| 0.into()),
-    ("NetConnection", "setSimulatedNetParams", |_, _| ().into()),
-    ("NetConnection", "checkMaxRate", |_, _| ().into()),
-    ("NetConnection", "transmitPaths", |_, _| ().into()),
-    ("NetConnection", "clearPaths", |_, _| ().into()),
-    ("GameConnection", "setMissionCRC", |_, _| ().into()),
-    ("GameConnection", "activateGhosting", |vm, a| {
-        connection(vm, this(a)).ghosting = true;
-        ().into()
-    }),
-    ("GameConnection", "resetGhosting", |vm, a| {
-        connection(vm, this(a)).ghosting = false;
-        ().into()
-    }),
-    // Both sides share their datablocks, so sending them takes no time.
-    ("GameConnection", "transmitDataBlocks", |vm, a| {
-        send(vm, this(a), "dataBlocksDone", vec![a[1].clone()], true);
-        ().into()
+        if local && !vm.host.mirrored {
+            return "Local".into();
+        }
+        let address = vm.host.peer_address(this(a));
+        address
+            .map_or(String::new(), |ip| format!("IP:{ip}"))
+            .into()
     }),
     ("GameConnection", "setReceivedDataBlocks", |vm, a| {
         connection(vm, this(a)).has_datablocks = truth(&a[1]);

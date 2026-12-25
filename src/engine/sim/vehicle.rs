@@ -67,6 +67,17 @@ pub(super) struct Vehicle {
     brakes: bool,
     wheels: Option<Vec<Wheel>>,
 }
+/// What a pilot and the others need to know about a vehicle.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Driven {
+    pub steering: [f32; 2],
+    pub axes: [f32; 2],
+    pub jets: bool,
+    pub brakes: bool,
+    pub frozen: bool,
+    pub turn: Rotation,
+    pub spin: Vector,
+}
 /// What surrounds a vehicle in this tick.
 struct Around {
     /// Downwards.
@@ -121,6 +132,26 @@ impl Sim {
         vehicle.jets = jets;
         if let Some(turn) = message.float("steeringYaw") {
             vehicle.steering = [turn, message.float("steeringPitch").unwrap_or(0.)];
+        }
+    }
+    /// Its state for messages.
+    pub(super) fn driven(&self, id: u32) -> Driven {
+        let place = self.transform(id);
+        let Some(vehicle) = self.vehicles.get(&id) else {
+            return Driven {
+                turn: place.rotation,
+                ..Driven::default()
+            };
+        };
+        let exact = vehicle.exact.filter(|(seen, _)| *seen == place);
+        Driven {
+            steering: vehicle.steering,
+            axes: vehicle.axes,
+            jets: vehicle.jets,
+            brakes: vehicle.brakes,
+            frozen: vehicle.frozen,
+            turn: exact.map_or(place.rotation, |(_, turn)| turn),
+            spin: array(vehicle.spin),
         }
     }
     /// A push away from the middle also turns a vehicle.

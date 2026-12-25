@@ -23,6 +23,7 @@ impl Vm<Sim> {
             "GhostAlwaysObjectEvent" => {
                 if let Some(object) = event.all("object").find_map(record) {
                     self.receive_object(mirror, number("ghost").unwrap_or(0), object, true);
+                    self.call("ghostAlwaysObjectReceived", &[]);
                 }
             }
             "GhostingMessageEvent" if event.int("message") == Some(2) => {
@@ -31,10 +32,26 @@ impl Vm<Sim> {
                     self.drop_object(mirror, number);
                 }
             }
+            "GhostingMessageEvent" if event.int("message") == Some(3) => {
+                let count = number("count").unwrap_or(0);
+                self.call("ghostAlwaysStarted", &[count.to_string().into()]);
+            }
+            // Everything is here, so the server can go on.
+            "GhostingMessageEvent" if event.int("message") == Some(0) => {
+                if let Some(online) = mirror.source.online() {
+                    let mut answer = event.clone();
+                    for (name, value) in &mut answer.fields {
+                        if *name == "message" {
+                            *value = Value::Number(1.);
+                        }
+                    }
+                    online.peer.link.post(answer);
+                }
+            }
             "GravityEvent" => {
                 self.host.space.gravity = event.float("gravity").unwrap_or(0.);
             }
-            "RemoteCommandEvent" => self.receive_command(&mirror.texts, event),
+            "RemoteCommandEvent" => self.receive_command(&mirror.texts, event, None),
             "TargetInfoEvent" => self.receive_target(mirror, event),
             "TargetFreeEvent" => {
                 let number = number("target").unwrap_or(0) as usize;
@@ -92,10 +109,12 @@ impl Vm<Sim> {
         }
     }
     /// Call a `clientCmd` function, as `commandToClient` does in one program.
+    /// A command from a player calls a `serverCmd` function.
     pub(in crate::engine::sim) fn receive_command(
         &mut self,
         texts: &HashMap<u32, Rc<str>>,
         event: &Record,
+        client: Option<u32>,
     ) {
         let mut args: Vec<Rc<str>> = Vec::new();
         for value in event.all("arg") {
@@ -110,8 +129,13 @@ impl Vm<Sim> {
         }
         let args = connection::expand(self, &args);
         if let Some((name, args)) = args.split_first() {
-            let name = format!("clientCmd{}", connection::command(name));
-            self.call(&name, args);
+            let name = connection::command(name);
+            if let Some(client) = client {
+                let args = [&[client.to_string().into()], args].concat();
+                self.call(&format!("serverCmd{name}"), &args);
+            } else {
+                self.call(&format!("clientCmd{name}"), args);
+            }
         }
     }
     /// A text as scripts pass it when it has a number.

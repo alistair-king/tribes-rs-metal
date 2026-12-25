@@ -24,8 +24,8 @@ impl Vm<Sim> {
         self.set_global("Recording", &*name);
         self.eval_text(WATCH);
     }
-    /// Back to the menu, with nothing left of the recorded server.
-    pub(super) fn end_recording(&mut self) {
+    /// Back to the menu, with nothing left of the recorded or real server.
+    pub(in crate::engine::sim) fn end_mirror(&mut self) {
         self.host.stops = false;
         let Some(mirror) = self.host.mirror.take() else {
             // It is in use further up. The tick ends it.
@@ -35,15 +35,22 @@ impl Vm<Sim> {
         for id in mirror.ghosts.into_values() {
             self.delete(id);
         }
-        self.delete(mirror.server);
         for id in mirror.datablocks.into_values() {
             self.delete(id);
         }
+        let online = matches!(mirror.source, super::Source::Online(_));
+        if let super::Source::Online(online) = &mirror.source {
+            online.peer.leave(&self.host.net, "");
+        }
+        self.host.outbox.clear();
         self.host.mirrored = false;
+        self.delete(mirror.server);
         self.host.targets.clear();
         self.host.space.forget_shapes();
         self.host.space.gravity = space::DEFAULT_GRAVITY;
-        self.call("demoPlaybackComplete", &[]);
+        if !online {
+            self.call("demoPlaybackComplete", &[]);
+        }
     }
 }
 
@@ -81,11 +88,14 @@ const CALLS: &[Row] = &[
     }),
     ("", "stopDemoPlayback", |vm, _| {
         if vm.host.mirrored {
-            vm.end_recording();
+            vm.end_mirror();
         }
         ().into()
     }),
-    ("", "isPlayingDemo", |vm, _| vm.host.mirrored.into()),
+    ("", "isPlayingDemo", |vm, _| {
+        let source = vm.host.mirror.as_ref().map(|mirror| &mirror.source);
+        matches!(source, Some(super::Source::Recording { .. })).into()
+    }),
     ("", "getDemoCurrentTime", |vm, _| {
         vm.host
             .mirror

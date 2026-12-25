@@ -1,6 +1,8 @@
 //! Everything here is made up. Recordings hold real people's names and chat.
 use super::{
     bits::{Reader, Writer},
+    greeting::{Greeting, Numbers},
+    link::Link,
     packet::{Body, Change, Connection, Head},
     recording::{self, Block, Recording},
     wire::{self, Known, Value},
@@ -17,9 +19,8 @@ fn pack(bits: &[(u32, usize)]) -> Vec<u8> {
     }
     out.bytes
 }
-fn number(find: fn(u32, u32) -> Result<&'static str, String>, class: &str) -> u32 {
-    let mut numbers = 0..128;
-    numbers.find(|n| find(51, *n) == Ok(class)).unwrap()
+fn number(list: wire::List, class: &str) -> u32 {
+    wire::class_number(list, 51, class)
 }
 
 #[test]
@@ -127,7 +128,7 @@ fn packet(number: u32, events: &[(u32, usize)], objects: &[(u32, usize)]) -> Vec
 #[test]
 fn events_wait_for_earlier_ones() {
     let (mut connection, _) = Connection::resume(51, &start(), Box::new(|_| None)).unwrap();
-    let class = number(wire::event_class, "SetSensorGroupEvent");
+    let class = number(wire::List::Events, "SetSensorGroupEvent");
     let event = |place, group| [(1, 1), (0, 1), (place, 7), (class, 6), (group, 5)];
     let mut groups = |bytes: &[u8]| {
         let packet = connection.receive(bytes).unwrap()?;
@@ -148,7 +149,7 @@ fn events_wait_for_earlier_ones() {
 #[test]
 fn objects_come_change_and_go() {
     let (mut connection, _) = Connection::resume(51, &start(), Box::new(|_| None)).unwrap();
-    let class = number(wire::object_class, "MissionArea");
+    let class = number(wire::List::Objects, "MissionArea");
     let area = [(1, 1), (5, 32), (6, 32), (7, 32), (8, 32), (0, 32), (0, 32)];
     let head = [(1, 1), (0, 3), (1, 1), (4, 3)];
     let new = [&head[..], &[(0, 1), (class, 7)], &area, &[(0, 1)]].concat();
@@ -428,4 +429,140 @@ fn what_a_player_sends() {
     body.write(&mut out, &mut known).unwrap();
     let back = Body::read(&mut Reader::new(&out.bytes), &mut known, "client");
     assert_eq!(back.unwrap(), body);
+}
+#[test]
+fn greetings_come_back_the_same() {
+    let numbers = Numbers {
+        server: 0x1234_5678,
+        client: 7,
+    };
+    let (protocol, client, id) = (51, 7, 1300);
+    let (password, why) = ("open".to_owned(), "CR_SERVERFULL".to_owned());
+    let args = vec!["Player".into(), "Human Male".into(), String::new()];
+    let all = [
+        Greeting::Ask {
+            protocol,
+            client,
+            password,
+        },
+        Greeting::Refuse {
+            client,
+            why: why.clone(),
+        },
+        Greeting::Answer { protocol, numbers },
+        Greeting::Join {
+            numbers,
+            protocol,
+            args,
+        },
+        Greeting::Reject {
+            numbers,
+            why: why.clone(),
+        },
+        Greeting::Accept {
+            numbers,
+            protocol,
+            id,
+        },
+        Greeting::Leave { numbers, why },
+    ];
+    for greeting in all {
+        let bytes = greeting.write();
+        assert_eq!(Greeting::read(&bytes), Ok(Some(greeting)));
+        assert!(Greeting::read(&bytes[..6]).is_err());
+    }
+    // The first message by the original, byte for byte, as its code builds it.
+    let ask = Greeting::Ask {
+        protocol,
+        client,
+        password: "ab".into(),
+    };
+    assert_eq!(ask.write()[..9], [26, 51, 0, 0, 0, 7, 0, 0, 0]);
+}
+/// Two sides that lose a third of all packets, and get some twice.
+#[test]
+fn events_survive_a_bad_line() {
+    let wheels = || [(); 2].map(|()| -> wire::Wheels { Box::new(|_| None) });
+    let mut server = Link::<u32>::new(51, true, "client", wheels());
+    let mut player = Link::<u32>::new(51, true, "packet", wheels());
+    let view = wire::Record {
+        class: "packet",
+        fields: vec![
+            ("acknowledged", Value::Word(0)),
+            ("pinged", Value::Number(0.)),
+            ("jammed", Value::Number(0.)),
+        ],
+    };
+    let steps = wire::Record {
+        class: "client",
+        fields: vec![
+            ("firstPerson", Value::Number(1.)),
+            ("cameraValue", Value::Word(0)),
+            ("first", Value::Word(0)),
+            ("count", Value::Number(0.)),
+        ],
+    };
+    let command = |text: Value| wire::Record {
+        class: "RemoteCommandEvent",
+        fields: vec![("count", Value::Number(1.)), ("arg", text)],
+    };
+    let mut dice = 1u32;
+    let mut roll = || {
+        dice = dice.wrapping_mul(48271) % 0x7fff_ffff;
+        dice % 3
+    };
+    let most = 1500;
+    let (mut texts, mut heard) = (BTreeMap::new(), Vec::new());
+    let (mut fates, mut sent) = (Vec::new(), 0);
+    for round in 0..3000 {
+        if round < most {
+            let text = server.tag(&format!("text {round}"));
+            server.post(command(text));
+        }
+        if server.is_full() {
+            let sign = server.sign(false);
+            if player.receive(&sign).unwrap().asked {
+                server
+                    .receive(&player.sign(true))
+                    .unwrap()
+                    .fates
+                    .into_iter()
+                    .for_each(|fate| fates.push((fate.rest, fate.arrived)));
+            }
+        }
+        if !server.is_full() {
+            sent += 1;
+            let bytes = server.send(60, [None; 2], &view, |bits, _| {
+                bits.flag(false);
+                Ok(sent)
+            });
+            let bytes = bytes.unwrap();
+            for _ in 0..roll() {
+                let packet = player.receive(&bytes).unwrap().packet;
+                for event in packet.into_iter().flat_map(|packet| packet.events) {
+                    let known = event.get("arg").cloned();
+                    match (event.int("index"), known) {
+                        (Some(index), _) => {
+                            texts.insert(index as u32, event.text("text").unwrap().to_owned());
+                        }
+                        (_, Some(Value::Tag(number))) => heard.push(texts[&number].clone()),
+                        _ => panic!("{event:?}"),
+                    }
+                }
+            }
+        }
+        let bytes = player
+            .send(200, [None; 2], &steps, |_, _| Ok(0))
+            .unwrap_or_default();
+        if roll() > 0 {
+            let received = server.receive(&bytes).unwrap();
+            fates.extend(received.fates.iter().map(|fate| (fate.rest, fate.arrived)));
+        }
+    }
+    let expected: Vec<_> = (0..most).map(|i| format!("text {i}")).collect();
+    assert_eq!(heard, expected);
+    // Each packet has one fate, in order. About a third got lost.
+    assert!(fates.iter().map(|fate| fate.0).eq(1..=fates.len() as u32));
+    let lost = fates.iter().filter(|fate| !fate.1).count();
+    assert!((fates.len() / 4..fates.len() / 2).contains(&lost), "{lost}");
 }

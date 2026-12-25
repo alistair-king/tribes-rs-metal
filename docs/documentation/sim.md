@@ -79,3 +79,25 @@ const CALLS: &[Row] = &[
 `a[0]` is the object, and `this(a)` gives its ID. `add_rows` in `register` adds the table, and `calls.tsv` supplies the number of arguments. A name that isn't in `calls.tsv` is refused, because the original doesn't have it either.
 
 `Vm::coverage` lists calls that scripts made and nobody has written: name, count and whether the original had it.
+
+## Playing over a network
+
+`net.rs` holds the socket and what both sides share. `Peer` adds the time to a `Link`: when a packet is due, how long an answer takes, and when to give up. Sockets are bound to `127.0.0.1` for now.
+
+**The server** keeps running the game as before. The connection of a player from outside is a `GameConnection` like that of the local player, with a `Guest` in `Sim::net`.
+
+| File | What it does |
+|---|---|
+| `serve.rs` | Which objects and datablocks messages can describe, and the numbers of datablocks |
+| `serve/host.rs` | Letting players in, their moves and commands, dropping them, and the script calls for all this |
+| `serve/guest.rs` | What one player knows. Every tick, `choose` picks the objects the player should know about, and `send` fills a packet with the most urgent changes |
+| `serve/objects.rs` | `Teller` describes an object as this player may see it |
+| `serve/fields.rs` | The value of a script field in the form of a message |
+| `serve/control.rs` | The exact state of what the player steers |
+| `serve/news.rs` | Gravity, targets and team colours, sent when they differ from what the player was told |
+
+A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is different now, the unit goes out again. If a packet is lost, its stamps are forgotten.
+
+**The player's program** is a mirror, as with a recording. `mirror/online.rs` connects, reads the server's packets into the same functions, and sends the moves. A mirror's `Source` says whether a recording or a server feeds it.
+
+`tests/net.rs` runs a server and players in one process, each with a `Vm` of its own.

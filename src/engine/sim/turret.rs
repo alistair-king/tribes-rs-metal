@@ -182,6 +182,19 @@ impl Sim {
         }
         pose
     }
+    /// How far it has turned and tilted, as parts of the whole way.
+    pub(super) fn turret_aim(&self, id: u32) -> [f32; 2] {
+        let turret = self.turrets.get(&id);
+        turret.map_or([0., 0.5], |turret| {
+            [(turret.turn / 360.).rem_euclid(1.), turret.tilt / 180.]
+        })
+    }
+    pub(super) fn receive_aim(&mut self, id: u32, [turn, tilt]: [f32; 2]) {
+        let turret = self.turret(id);
+        (turret.turn, turret.tilt) = (turn * 360., tilt * 180.);
+        // It only turns once it has unfolded.
+        turret.risen = 1.;
+    }
     /// The tilt of a turret at rest.
     fn rest(&self, id: u32) -> f32 {
         let rest = self.data_number(id, "thetaNull");

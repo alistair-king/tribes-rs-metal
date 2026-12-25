@@ -99,6 +99,13 @@ struct Pending {
     skin: u32,
 }
 impl Image {
+    /// The number of the tag that names its skin.
+    pub(super) fn skin(&self) -> u32 {
+        self.skin
+    }
+    pub(super) fn is_firing(&self) -> bool {
+        self.state().fires
+    }
     fn state(&self) -> &State {
         &self.model.states[self.state]
     }
@@ -109,7 +116,7 @@ impl Image {
     }
 }
 /// An image as a server describes it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Seen {
     pub data: Option<u32>,
     pub skin: Option<Rc<str>>,
@@ -133,6 +140,18 @@ impl Sim {
     }
     fn image(&mut self, id: u32, slot: usize) -> Option<&mut Image> {
         self.shapes.get_mut(&id)?.images.get_mut(slot)?.as_mut()
+    }
+    /// The image in a slot as clients see it.
+    pub(super) fn seen(&self, id: u32, slot: usize) -> Option<(&Image, Seen)> {
+        let image = self.images(id).find(|(i, _)| *i == slot)?.1;
+        let order = [TRIGGER, LOADED, AMMO, WET, TARGET];
+        let seen = Seen {
+            data: Some(image.model.data),
+            skin: None,
+            flags: order.map(|i| image.flags[i]).to_vec(),
+            fire_count: image.fire_count,
+        };
+        Some((image, seen))
     }
     /// The datablock of the image in a slot.
     pub(super) fn mounted(&self, id: u32, slot: usize) -> Option<u32> {
@@ -352,6 +371,11 @@ impl Vm<Sim> {
         let now = self.host.time;
         if let Some(image) = self.host.image(id, slot) {
             image.since = now;
+        }
+        if state.fires && !self.host.mirrored {
+            if let Some(image) = self.host.image(id, slot) {
+                image.fire_count += 1;
+            }
         }
         if state.ejects {
             self.eject(id, slot);

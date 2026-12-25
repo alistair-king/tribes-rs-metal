@@ -7,7 +7,7 @@ use crate::{
         matrix::{self, Transform, Vector},
         sim::{
             animation::Played, camera::Orbit, image::Seen, input as player_input, shape::Health,
-            targets::Described, Sim,
+            sound::Part, targets::Described, Sim,
         },
         vm::Vm,
     },
@@ -44,6 +44,12 @@ fn words<const N: usize>(record: &Record, name: &str) -> Option<[f32; N]> {
         *n = f32::from_bits(*bits);
     }
     Some(out)
+}
+fn float(value: &Value) -> Option<f32> {
+    match value {
+        Value::Word(bits) => Some(f32::from_bits(*bits)),
+        _ => None,
+    }
 }
 fn placed([x, y, z, a, b, c, d]: [f32; 7]) -> Transform {
     Transform {
@@ -115,6 +121,20 @@ impl Vm<Sim> {
         if let Some(place) = place(object) {
             self.host.set_transform(id, place);
         }
+        if let Some(active) = object.int("active") {
+            self.receive_zone(id, object);
+            self.host.set_idle(id, active == 0);
+        }
+        if let Some(state) = object
+            .int("state")
+            .filter(|_| object.class == "ForceFieldBare")
+        {
+            let time = object.int("stateTime").unwrap_or(0);
+            self.host.receive_gate(id, state as u32, time as u32);
+        }
+        if let (Some(turn), Some(tilt)) = (object.float("aimZ"), object.float("aimX")) {
+            self.host.receive_aim(id, [turn, tilt]);
+        }
         if self.host.is_a(id, "ShapeBase") {
             self.receive_shape(mirror, number, id, object, new);
         }
@@ -130,6 +150,19 @@ impl Vm<Sim> {
                 self.turn_camera(id, position, turn);
             }
         }
+    }
+    /// The corners of a zone. The first comes before the three next to it.
+    fn receive_zone(&mut self, id: u32, object: &Record) {
+        let parts = ["point.x", "point.y", "point.z"];
+        let [x, y, z] = parts.map(|name| object.all(name).filter_map(float).collect::<Vec<_>>());
+        if x.len() < 4 || y.len() < 4 || z.len() < 4 {
+            return;
+        }
+        let corner = |i: usize| [x[i], y[i], z[i]];
+        let edges = (1..4).flat_map(|i| (0..3).map(move |k| corner(i)[k] - corner(0)[k]));
+        let numbers: Vec<_> = corner(0).into_iter().chain(edges).collect();
+        self.host.set(id, "polyhedron", &matrix::print(&numbers));
+        self.host.moved(id);
     }
     pub(super) fn drop_object(&mut self, mirror: &mut Mirror, number: u32) {
         if let Some(id) = mirror.ghosts.remove(&number) {
@@ -165,10 +198,13 @@ impl Vm<Sim> {
         let mut slot = 0;
         let mut image: Option<Seen> = None;
         let mut thread: Option<Played> = None;
+        let known = |value| mirror.datablocks.get(&tag(value)).copied();
         for (name, value) in &object.fields {
             let on = tag(value) != 0;
             match *name {
                 "slot" => slot = tag(value) as usize,
+                "sound.playing" if !on => self.set_sound(id, Part::Slot(slot), None),
+                "sound" => self.set_sound(id, Part::Slot(slot), known(value)),
                 "thread.sequence" => {
                     thread = Some(Played {
                         sequence: tag(value) as usize,
@@ -194,7 +230,7 @@ impl Vm<Sim> {
                 "image" => {
                     let data = match value {
                         Value::None => None,
-                        value => mirror.datablocks.get(&tag(value)).copied(),
+                        value => known(value),
                     };
                     image = Some(Seen {
                         data,

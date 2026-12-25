@@ -83,3 +83,20 @@ From reading the code between `0x5c0630` and `0x5c28d4`. Each message is one UDP
 | 38 | both | the server's number, the player's number, why it ends |
 
 If a flag for a login is set, 16 bits with a size follow, and then the login itself. We only know the way without one, as on a local network. The texts of kind 32 are what `connect` got after the password. The lowest bit of both numbers together, with exclusive or, is the second bit of every later packet.
+
+## What a server sends, and when
+
+From the recordings, unless it says otherwise. Our server does the same.
+
+- **Loading.** The server sends the datablocks, then `GhostingMessageEvent` 3 with the number of objects that are always known, one `GhostAlwaysObjectEvent` for each, and message 0. The player answers with message 1 and the same sequence number. Only then do other objects follow.
+- **The next mission.** Message 2 makes the player forget all objects. Then come `SetMissionCRCEvent`, `PathManagerEvent` to clear the paths, and the loading from message 3 on.
+- **Force fields.** `state` is 0 for open, 1 for opening, 2 for closing and 3 for closed. `stateTime` is a whole number of milliseconds. A physical zone goes off with state 1 and on with 2.
+- **Zones** always have 8 points, 6 planes and 12 edges, since they are boxes.
+- **Triggers** are never sent.
+- **Players** are sent again even if nothing about them changed. The recordings have about 337,000 such updates. They matter: the player's program guesses where others go, and guesses wrong if somebody pushes against an obstacle.
+- **The speed that a shot has from its shooter** is in the same group as the shooter. If the player doesn't know the shooter, the shot flies without it on the player's screen. In a match of bots this put some shots tens of metres off. Damage isn't affected, since the server decides that.
+- **The controlled object's exact state** is in about a quarter of the packets. We send it in every one, which costs space but nothing else.
+- **`mass`, `drag`, `density` and `maxEnergy`** are left out if they have the default of `ShapeBaseData`, even in classes with another default. A reader must then set that default. Vehicles start with a density of 4 and are sent without one if a script says 1.
+- **`maxSteerinAngle`** is spelled like this in the original. The stock scripts write `maxSteeringAngle`, which does nothing. All recordings agree: every wheeled and hover vehicle has 0.785, every flying one π, and never the number in the script.
+
+The size and frequency of packets, the time without an answer after which a player is dropped, and how urgent an object is are our choice. They follow Torque's documented behaviour and were not read from the program.

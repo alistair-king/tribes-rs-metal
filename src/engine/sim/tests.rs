@@ -13,6 +13,7 @@ mod menu;
 mod mirror;
 mod modes;
 mod mods;
+mod net;
 mod play;
 mod scene;
 mod sound;

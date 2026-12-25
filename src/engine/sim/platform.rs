@@ -26,10 +26,6 @@ const CALLS: &[Row] = &[
     // So has the master server that listed games.
     ("", "startHeartbeat", |_, _| ().into()),
     ("", "stopHeartbeat", |_, _| ().into()),
-    // Nothing can connect yet.
-    ("", "setNetPort", |_, _| true.into()),
-    ("", "allowConnections", |_, _| ().into()),
-    ("", "disableCyclingConnections", |_, _| ().into()),
     ("", "setPureServer", |_, _| true.into()),
     ("", "WONGetAuthInfo", |_, _| "".into()),
     ("", "getIRCServerList", |_, _| "".into()),

@@ -3,7 +3,7 @@
 //! takes it away. Hits on things that move are mostly the server's to tell.
 use super::*;
 use crate::{
-    engine::sim::{lock::Aim, mirror::tag},
+    engine::sim::mirror::tag,
     network::wire::{Record, Value},
 };
 use std::collections::BTreeMap;
@@ -101,6 +101,9 @@ impl Vm<Sim> {
             last: u32::MAX,
             exploded: false,
             flight,
+            end: None,
+            turns: 0,
+            drift: [0.; 3],
         };
         let place = shot.along(ticks * TICK).unwrap_or(start);
         self.host.shots.insert(id, shot);

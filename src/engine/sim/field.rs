@@ -42,6 +42,42 @@ impl Sim {
         let fade = self.number(data, "fadeMS").max(1.);
         (field.shut as f32 / fade).min(1.)
     }
+    /// Its state as messages number it, and the milliseconds since it began to
+    /// open or close.
+    pub(super) fn gate(&self, id: u32, data: u32) -> (u32, u32) {
+        let field = self.fields.get(&id).copied().unwrap_or_default();
+        let fade = self.number(data, "fadeMS") as u32;
+        match field.gate {
+            Gate::Open => (0, 0),
+            Gate::Opening => (1, fade.saturating_sub(field.shut)),
+            Gate::Closing => (2, field.shut),
+            Gate::Closed => (3, 0),
+        }
+    }
+    pub(super) fn receive_gate(&mut self, id: u32, state: u32, time: u32) {
+        let data = self.reference(id, "dataBlock");
+        let fade = data.map_or(0., |data| self.number(data, "fadeMS")) as u32;
+        let (gate, shut) = match state {
+            0 => (Gate::Open, 0),
+            1 => (Gate::Opening, fade.saturating_sub(time)),
+            2 => (Gate::Closing, time),
+            _ => (Gate::Closed, fade),
+        };
+        self.turn(id, gate);
+        if let Some(field) = self.fields.get_mut(&id) {
+            field.shut = shut;
+        }
+    }
+    pub(super) fn is_idle(&self, zone: u32) -> bool {
+        self.idle_zones.contains(&zone)
+    }
+    pub(super) fn set_idle(&mut self, zone: u32, idle: bool) {
+        if idle {
+            self.idle_zones.insert(zone);
+        } else {
+            self.idle_zones.remove(&zone);
+        }
+    }
     fn turn(&mut self, id: u32, gate: Gate) {
         let field = self.fields.entry(id).or_default();
         let solid = field.gate == Gate::Closed;

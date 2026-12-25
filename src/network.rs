@@ -1,6 +1,8 @@
 //! The messages of the original game. What a player does in one tick is here.
 //! See docs/move-evidence.md and docs/network-evidence.md.
 pub mod bits;
+pub mod greeting;
+pub mod link;
 #[cfg(test)]
 mod message_tests;
 pub mod packet;

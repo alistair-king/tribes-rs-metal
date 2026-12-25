@@ -3,7 +3,6 @@
 use super::*;
 use crate::engine::{
     sim::{
-        lock::Aim,
         methods::{add_rows, this, Row},
         space::center,
     },

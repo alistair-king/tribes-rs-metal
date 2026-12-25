@@ -223,7 +223,7 @@ ItemData : ShapeBaseData
   ?{ lightType:i2 lightColor[4]:f7 lightTime:w lightRadius:w lightOnlyStatic:b }
 VehicleData : ShapeBaseData
   bodyRestitution:w bodyFriction:w softImpactSound?:D hardImpactSound?:D minImpactSpeed:w
-  softImpactSpeed:w hardImpactSpeed:w minRollSpeed:w maxSteeringAngle:w maxDrag:w minDrag:w
+  softImpactSpeed:w hardImpactSpeed:w minRollSpeed:w maxSteerinAngle:w maxDrag:w minDrag:w
   jetForce:w jetEnergyDrain:w minJetEnergy:w cameraOffset:w cameraLag:w triggerDustHeight:w
   dustHeight:w numDmgEmitterAreas:w exitSplashSoundVelocity:w softSplashSoundVelocity:w
   mediumSplashSoundVelocity:w hardSplashSoundVelocity:w exitingWater?:D impactWaterEasy?:D

@@ -56,6 +56,18 @@ pub(super) struct Titled {
     /// Lists show it to every team.
     pub everyone: bool,
 }
+/// What servers tell players about a target. The texts are tags.
+#[derive(Clone, PartialEq)]
+pub(super) struct Entry {
+    pub name: Rc<str>,
+    pub skin: Rc<str>,
+    pub voice: Rc<str>,
+    pub kind: Rc<str>,
+    pub pitch: Rc<str>,
+    pub datablock: Rc<str>,
+    pub group: u32,
+    pub render: u32,
+}
 /// What a message says about a target. The rest stays as it was.
 #[derive(Default)]
 pub(super) struct Described {
@@ -153,10 +165,46 @@ impl Targets {
         put(&mut target.kind, what.kind);
         put(&mut target.pitch, what.pitch.map(|n| n.to_string().into()));
         put(&mut target.datablock, what.datablock);
-        put(&mut target.group, what.group);
+        if let Some(group) = what.group {
+            target.group = group;
+            // Messages after the start don't say who its friends are.
+            target.friendly = self.groups.get(group as usize).map_or(0, |g| g.friendly);
+        }
         put(&mut target.render, what.render);
         put(&mut target.sensed.visible, what.visible);
         put(&mut target.friendly, what.friendly);
+    }
+    /// The whole list, as players get to know it.
+    pub(super) fn entries(&self) -> Vec<Option<Entry>> {
+        let all = self.list.iter().enumerate();
+        let all = all.map(|(i, target)| {
+            (target.used || i < TEAMS).then(|| Entry {
+                name: target.name.clone(),
+                skin: target.skin.clone(),
+                voice: target.voice.clone(),
+                kind: target.kind.clone(),
+                pitch: target.pitch.clone(),
+                datablock: target.datablock.clone(),
+                group: target.group,
+                render: target.render,
+            })
+        });
+        all.collect()
+    }
+    /// How each team sees the others.
+    pub(super) fn colours(&self) -> Vec<Vec<Option<Rc<str>>>> {
+        let groups = self.groups.iter();
+        groups.map(|group| group.colours.to_vec()).collect()
+    }
+    /// The targets that a team sees, one bit for each.
+    pub(super) fn seen_by(&self, team: u32) -> [u32; TARGETS / 32] {
+        let mut seen = [0; TARGETS / 32];
+        for (i, target) in self.list.iter().enumerate() {
+            if target.object.is_some() && target.shows(team) {
+                seen[i / 32] |= 1 << (i % 32);
+            }
+        }
+        seen
     }
     fn at(&mut self, id: &str) -> Option<&mut Target> {
         self.list.get_mut(to_int(id) as usize)
@@ -499,6 +547,4 @@ const CALLS: &[Row] = &[
         let colour = group.and_then(|g| g.colours.get(to_int(&a[1]) as usize)?.clone());
         colour.unwrap_or_else(|| "0 0 0 0".into()).into()
     }),
-    // One program holds the only list, so there is no copy to send.
-    ("", "sendTargetsToClient", |_, _| ().into()),
 ];

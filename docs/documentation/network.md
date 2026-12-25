@@ -36,6 +36,14 @@ The table has one layout for each class, and the lists that give classes their n
 
 `Known` is what earlier messages said: datablocks, the class of each object, and the place from which others are measured.
 
+`wire::build`, in `wire/build.rs`, makes such a record. It walks through a layout and asks for one value after the other. The answer comes from a function of the caller, so this module still knows nothing about the game. The result is a list of units. A unit is what a server can leave out of an update if nothing in it changed.
+
+## `greeting.rs` and `link.rs`
+
+`greeting.rs` has the messages before and after a game: asking for a place, the answer, the refusal and the goodbye.
+
+`Link` is one side of a connection. `post` takes an event, and `send` puts as many into a packet as fit. If the other side doesn't confirm a packet, its events are sent again. `receive` says which of our packets arrived and which got lost, so the caller can repeat what it told about objects. Up to 30 packets may be on their way. `tag` gives a text its number the first time it is used.
+
 ## `bits.rs`
 
 `Reader` reads numbers, directions, places and compressed text, and `Writer` writes them. `letters.txt` says how common each letter is, from which the code for compressed text follows.

@@ -6,7 +6,7 @@ mod beam;
 mod mirrored;
 mod seeker;
 
-use super::{space::Hit, Sim};
+use super::{lock::Aim, space::Hit, Sim};
 use crate::{
     collision::V,
     engine::{
@@ -82,6 +82,22 @@ pub(super) struct Shot {
     last: u32,
     exploded: bool,
     flight: Flight,
+    /// Where it went off, and the normal there.
+    end: Option<[Vector; 2]>,
+    /// Bounces so far.
+    turns: u32,
+    drift: Vector,
+}
+/// A shot as clients need to know it.
+pub(super) struct Flown {
+    pub ticks: u32,
+    pub velocity: Vector,
+    /// What it keeps of the shooter's velocity.
+    pub drift: Vector,
+    pub armed: bool,
+    pub turns: u32,
+    pub end: Option<[Vector; 2]>,
+    pub aim: Aim,
 }
 
 fn sum(a: Vector, b: Vector, part: f32) -> Vector {
@@ -117,7 +133,7 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
 
 impl Sim {
     /// The object in one of the fields that hold a number.
-    fn numbered(&self, id: u32, field: &str) -> Option<u32> {
+    pub(super) fn numbered(&self, id: u32, field: &str) -> Option<u32> {
         self.find(&self.text(id, field))
     }
     /// The part of the shooter's velocity that a shot keeps.
@@ -154,6 +170,23 @@ impl Sim {
     pub(super) fn shot_age(&self, id: u32) -> Option<u32> {
         let shot = self.shots.get(&id).filter(|shot| !shot.exploded)?;
         Some(shot.ticks * TICK)
+    }
+    pub(super) fn flown(&self, id: u32) -> Option<Flown> {
+        let shot = self.shots.get(&id)?;
+        let (armed, aim) = match &shot.flight {
+            Flight::Falling { armed, .. } => (shot.ticks > *armed, Aim::None),
+            Flight::Seeking(seeker) => (false, seeker.aim),
+            _ => (false, Aim::None),
+        };
+        Some(Flown {
+            ticks: shot.ticks,
+            velocity: self.shot_velocity(id),
+            drift: shot.drift,
+            armed,
+            turns: shot.turns,
+            end: shot.end,
+            aim,
+        })
     }
     pub(super) fn shot_velocity(&self, id: u32) -> Vector {
         let Some(shot) = self.shots.get(&id) else {
@@ -238,6 +271,9 @@ impl Vm<Sim> {
             last,
             exploded: false,
             flight,
+            end: None,
+            turns: 0,
+            drift,
         };
         self.host.shots.insert(id, shot);
         self.host.launched.push(id);
@@ -418,6 +454,7 @@ impl Vm<Sim> {
         let moving = self.types(&MOVING);
         let mask = self.types(&FIXED) | moving;
         let mut left = 1.;
+        let mut turns = 0;
         let mut place = None;
         for _ in 0..MOST_BOUNCES {
             let way = sum(to, from, -1.);
@@ -444,6 +481,7 @@ impl Vm<Sim> {
                 }
                 return;
             }
+            turns += 1;
             let normal = hit.normal;
             velocity = reflect(velocity, normal);
             if touch == Touch::Grenade {
@@ -462,6 +500,7 @@ impl Vm<Sim> {
         }
         if let Some(shot) = self.host.shots.get_mut(&id) {
             shot.flight = Flight::Falling { velocity, armed };
+            shot.turns += turns;
         }
     }
     /// Splash where the way to a place goes into a liquid.
@@ -498,6 +537,7 @@ impl Vm<Sim> {
             return;
         };
         shot.exploded = true;
+        shot.end = Some([point, normal]);
         self.blast(id, point, normal);
         let point = fixed(sum(point, normal, OFF_SURFACE)).into();
         let strength = if straight { "1.000000" } else { "1.0" };

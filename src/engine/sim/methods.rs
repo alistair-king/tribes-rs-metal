@@ -57,6 +57,10 @@ const OBJECTS: &[Row] = &[
         id_or_none(vm.host.objects[&this(a)].group)
     }),
     ("SimObject", "delete", |vm, a| {
+        if let (Some(guest), Some(why)) = (vm.guest(this(a)), a.get(1)) {
+            guest.why = why.clone();
+            guest.farewell = Some(why.clone());
+        }
         vm.delete(this(a));
         ().into()
     }),

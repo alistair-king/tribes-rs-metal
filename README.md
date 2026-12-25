@@ -16,7 +16,7 @@ You need your own copy of the original installer. This repository contains no ga
 
 What doesn't work yet:
 
-- **Playing over a network.** Server and client run in one program. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers it.
+- **Playing with other computers.** Several copies on one Mac can play together, see below. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers the rest.
 - **Making recordings.** It can only play them.
 - Shadows, decals, reflections and light from explosions are not drawn.
 
@@ -74,6 +74,14 @@ Calls so far to engine functions that are still to be written:
      4 staticshape.setpersistent
      2 item.scopewhensensorvisible
 ```
+
+To play together on one Mac, start a server in one terminal:
+
+```sh
+target/release/tribes -dedicated -nologin -mission Katabatic CTF
+```
+
+Then start the game as usual, open the console and type `JoinGame("IP:127.0.0.1:28000");`. Every copy with a window needs a `user` folder of its own. The menus can't find servers yet, and other computers can't join.
 
 To watch a recording of the original game, wherever the file is:
 

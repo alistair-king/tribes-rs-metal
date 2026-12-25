@@ -112,6 +112,8 @@ pub(super) enum Spines {
 #[derive(Clone, Copy)]
 struct Action {
     thread: Thread,
+    /// What servers call the sequence.
+    number: usize,
     own: bool,
     /// Play to the end first.
     waits: bool,
@@ -134,6 +136,7 @@ pub(super) struct Animation {
     threads: [Option<Thread>; SLOTS],
     action: Option<Action>,
     arm: Option<usize>,
+    arm_number: Option<usize>,
     fade: Option<Fade>,
     /// The foot that touches the ground in this tick, 1 for the left one.
     pub step: Option<u32>,
@@ -160,6 +163,14 @@ impl Animation {
     }
 }
 
+/// What a server says about the action of a player.
+pub(super) struct Acted {
+    pub number: usize,
+    pub holds: bool,
+    pub bends: bool,
+    pub at: f32,
+    pub over: bool,
+}
 /// A sequence as a server describes it.
 #[derive(Default)]
 pub(super) struct Played {
@@ -170,6 +181,40 @@ pub(super) struct Played {
     pub at_end: bool,
 }
 impl Animation {
+    pub(super) fn played(&self, slot: usize) -> Option<Played> {
+        let thread = self.threads.get(slot)?.as_ref()?;
+        Some(Played {
+            sequence: thread.sequence,
+            state: match thread.play {
+                Play::Runs => 0,
+                Play::Stops => 1,
+                Play::Pauses => 2,
+            },
+            forward: thread.forward,
+            at_end: thread.ended,
+        })
+    }
+    /// What a script chose for the body. Clients know the rest by themselves.
+    pub(super) fn acted(&self) -> Option<Acted> {
+        let action = self.action.filter(|action| !action.own)?;
+        Some(Acted {
+            number: action.number,
+            holds: action.holds,
+            bends: action.bends,
+            at: action.thread.at,
+            over: action.thread.is_over(),
+        })
+    }
+    /// The number of the sequence that moves the arms.
+    pub(super) fn arm_number(&self) -> Option<usize> {
+        self.arm_number
+    }
+    /// Whether it disappears, and in how many seconds. None if nothing changes.
+    pub(super) fn fading(&self) -> Option<(bool, f32)> {
+        let fade = self.fade?;
+        let runs = fade.elapsed >= fade.wait && fade.elapsed < fade.wait + fade.time;
+        runs.then_some((fade.out, fade.time))
+    }
     pub(super) fn receive(&mut self, slot: usize, played: Played) {
         let Some(thread) = self.threads.get_mut(slot) else {
             return;
@@ -313,6 +358,7 @@ impl Vm<Sim> {
             thread.at = if forward { 0. } else { 1. };
             *action = Some(Action {
                 thread,
+                number: number_of(&model, sequence),
                 own: OWN.iter().any(|own| own.eq_ignore_ascii_case(name)),
                 waits: waits || holds,
                 holds,
@@ -326,9 +372,7 @@ impl Vm<Sim> {
     /// by itself, then the others in the order of the model.
     fn numbered_sequence(&mut self, id: u32, number: usize) -> Option<usize> {
         let model = self.shape_model(id)?;
-        let own = OWN.map(|name| model.find_sequence(name));
-        let others = (0..model.sequences.len()).filter(|i| !own.contains(&Some(*i)));
-        own.into_iter().chain(others.map(Some)).nth(number)?
+        numbered(&model).nth(number).flatten()
     }
     pub(super) fn receive_action(
         &mut self,
@@ -342,6 +386,7 @@ impl Vm<Sim> {
             thread.at = at;
             self.host.shape(id).animation.action = Some(Action {
                 thread,
+                number,
                 own: number < OWN.len(),
                 waits: true,
                 holds,
@@ -436,6 +481,15 @@ impl Vm<Sim> {
     }
 }
 
+fn numbered(model: &Model) -> impl Iterator<Item = Option<usize>> {
+    let own = OWN.map(|name| model.find_sequence(name));
+    let others = (0..model.sequences.len()).filter(move |i| !own.contains(&Some(*i)));
+    own.into_iter().chain(others.map(Some))
+}
+fn number_of(model: &Model, sequence: usize) -> usize {
+    let mut all = numbered(model);
+    all.position(|own| own == Some(sequence)).unwrap_or(0)
+}
 fn thread<'a>(vm: &'a mut Vm<Sim>, a: &[Rc<str>]) -> Option<&'a mut Thread> {
     let slot = to_int(&a[1]) as usize;
     let threads = &mut vm.host.shape(this(a)).animation.threads;
@@ -500,8 +554,12 @@ const CALLS: &[Row] = &[
     }),
     ("Player", "setArmThread", |vm, a| {
         let model = vm.shape_model(this(a));
-        let sequence = model.and_then(|model| model.find_sequence(&a[1]));
-        let arm = &mut vm.host.shape(this(a)).animation.arm;
+        let sequence = model.as_ref().and_then(|model| model.find_sequence(&a[1]));
+        let animation = &mut vm.host.shape(this(a)).animation;
+        if let (Some(model), Some(sequence)) = (model, sequence) {
+            animation.arm_number = Some(number_of(&model, sequence));
+        }
+        let arm = &mut animation.arm;
         let changed = sequence.is_some() && *arm != sequence;
         *arm = sequence.or(*arm);
         changed.into()

@@ -105,7 +105,7 @@ fn commands_reach_the_client_scripts() {
             arg(wire::Value::Number(3.)),
         ],
     };
-    vm.receive_command(&texts, &event);
+    vm.receive_command(&texts, &event, None);
     assert_eq!(&*vm.global("told"), "a player has 3 left|a player|3");
 }
 #[test]

@@ -5,13 +5,25 @@ use super::super::{
     data::{Data, Kind},
     Sim,
 };
-use crate::network::wire::{Record, Value};
+use crate::{
+    engine::matrix,
+    network::wire::{Record, Value},
+};
 use std::{collections::HashMap, rc::Rc};
 
 /// Bytes of a colour become fractions.
 const FULL: f32 = 255.;
 /// Fields of images that name a state by its number.
 const TRANSITION: &str = "statetransitionon";
+
+/// Left out if they are as in `ShapeBaseData`, although some classes that
+/// inherit them start with something else.
+const BASIC: [(&str, f32); 4] = [
+    ("mass", 1.),
+    ("drag", 0.),
+    ("density", 1.),
+    ("maxenergy", 0.),
+];
 
 /// The parts of one value under one name, in order. `colors.r` and `colors.g`
 /// are parts of `colors`.
@@ -72,7 +84,7 @@ fn int(value: &Value) -> i32 {
 impl Sim {
     /// Set every built-in field that a message has a value for. `known` turns
     /// numbers of datablocks into objects. Gives back the names without a field.
-    pub(super) fn fill(
+    pub(in crate::engine::sim) fn fill(
         &mut self,
         id: u32,
         record: &Record,
@@ -108,12 +120,25 @@ impl Sim {
                 fields.insert((field.slot, 0), Data::Text(names.join(" ").into()));
                 continue;
             }
+            if let Value::Pose([x, y, z, a, b, c, d]) = group.values[0] {
+                let [i, j, k, angle] =
+                    matrix::axis_angle(matrix::from_quaternion([*a, *b, *c, *d]));
+                self.set(id, &group.name, &matrix::print(&[*x, *y, *z]));
+                let turn = matrix::print(&[i, j, k, angle.to_degrees()]);
+                self.set(id, "rotation", &turn);
+                continue;
+            }
             for (i, values) in group.values.chunks(parts).enumerate() {
                 let index = group.slot.unwrap_or(0) + i;
                 let (field, index) = match list.get(index) {
                     Some(field) => (field, 0),
                     None => (&field, index),
                 };
+                let basic = BASIC.iter().find(|(name, _)| *name == group.name);
+                if let (Value::None, Some((_, usual))) = (values[0], basic) {
+                    let fields = &mut self.objects.get_mut(&id).expect("an object").fields;
+                    fields.insert((field.slot, index), Data::Floats(vec![*usual]));
+                }
                 let missing = values.contains(&&Value::None) || values.len() < parts;
                 if missing || index >= field.count {
                     continue;

@@ -1,8 +1,10 @@
 //! Reads and writes the bit layouts in `wire.txt`. The table is the only place
 //! that knows them.
+mod build;
 mod write;
 
-pub use write::{class_number, write};
+pub use build::{build, Ask, Built, Unit};
+pub use write::{class_number, known_class, write};
 
 use super::bits::{Read, Reader};
 use super::Move;
@@ -149,27 +151,42 @@ struct Field {
 #[derive(Default)]
 struct Table {
     layouts: HashMap<&'static str, Layout>,
-    objects: Vec<&'static str>,
-    datablocks: Vec<&'static str>,
-    events: Vec<&'static str>,
+    /// For each list, protocol 48 and then the later one.
+    classes: [[Classes; 2]; 3],
+}
+/// The lists of classes that have numbers.
+#[derive(Clone, Copy)]
+pub enum List {
+    Objects,
+    Datablocks,
+    Events,
+}
+#[derive(Default)]
+struct Classes {
+    names: Vec<&'static str>,
+    numbers: HashMap<&'static str, u32>,
 }
 static TABLE: LazyLock<Table> = LazyLock::new(|| Table::parse(include_str!("wire.txt")));
 
 pub fn object_class(protocol: u32, number: u32) -> Read<&'static str> {
-    class(&TABLE.objects, protocol, number)
+    class(List::Objects, protocol, number)
+}
+/// What is sent about an object of this class to the player who steers it.
+pub fn control_layout(class: &str) -> Option<&'static str> {
+    let mut layouts = TABLE.layouts.keys().copied();
+    layouts.find(|name| name.strip_prefix("control.") == Some(class))
 }
 pub fn datablock_class(protocol: u32, number: u32) -> Read<&'static str> {
-    class(&TABLE.datablocks, protocol, number)
+    class(List::Datablocks, protocol, number)
 }
 pub fn event_class(protocol: u32, number: u32) -> Read<&'static str> {
-    class(&TABLE.events, protocol, number)
+    class(List::Events, protocol, number)
 }
-fn class(names: &[&'static str], protocol: u32, number: u32) -> Read<&'static str> {
-    let mut names = names.iter().filter_map(|name| match name.split_once(':') {
-        Some((only, name)) => (only.parse() == Ok(protocol)).then_some(name),
-        None => Some(*name),
-    });
-    let name = names.nth(number as usize);
+fn classes(list: List, protocol: u32) -> &'static Classes {
+    &TABLE.classes[list as usize][usize::from(protocol != 48)]
+}
+fn class(list: List, protocol: u32, number: u32) -> Read<&'static str> {
+    let name = classes(list, protocol).names.get(number as usize).copied();
     name.ok_or_else(|| format!("there is no class {number}"))
 }
 
@@ -185,9 +202,9 @@ impl Table {
             let mut words = line.split_ascii_whitespace();
             let name = words.next().expect("a word");
             let list = match name {
-                "objects" => &mut table.objects,
-                "datablocks" => &mut table.datablocks,
-                "events" => &mut table.events,
+                "objects" => List::Objects,
+                "datablocks" => List::Datablocks,
+                "events" => List::Events,
                 _ => {
                     let mut body = Vec::new();
                     while let Some(line) = lines.next_if(|line| line.starts_with(' ')) {
@@ -200,7 +217,20 @@ impl Table {
                     continue;
                 }
             };
-            list.extend(words);
+            for word in words {
+                let (only, name) = match word.split_once(':') {
+                    Some((only, name)) => (Some(only), name),
+                    None => (None, word),
+                };
+                for (classes, protocol) in table.classes[list as usize].iter_mut().zip(["48", "51"])
+                {
+                    if only.is_none_or(|only| only == protocol) {
+                        let number = classes.names.len() as u32;
+                        classes.numbers.entry(name).or_insert(number);
+                        classes.names.push(name);
+                    }
+                }
+            }
         }
         table
     }
@@ -435,10 +465,7 @@ impl Reading<'_, '_> {
                 let ghost = self.known.ghosts.get(&index);
                 let ghost = ghost.ok_or_else(|| format!("no object {index} to control"))?;
                 self.known.datablock = ghost.datablock;
-                let layouts = TABLE.layouts.keys();
-                let class = format!("control.{}", ghost.class);
-                let class = layouts.copied().find(|name| *name == class);
-                let class = class.ok_or("this class can't be controlled")?;
+                let class = control_layout(ghost.class).ok_or("this class can't be controlled")?;
                 self.inner("state", class, false)
             }
             "slot" => {

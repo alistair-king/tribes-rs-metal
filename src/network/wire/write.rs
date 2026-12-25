@@ -24,10 +24,16 @@ pub fn write(bits: &mut Writer, known: &mut Known, record: &Record, new: bool) -
     Ok(())
 }
 /// The number of a class in one of the table's lists.
-pub fn class_number(find: fn(u32, u32) -> Read<&'static str>, protocol: u32, class: &str) -> u32 {
-    let mut numbers = 0..128;
-    let number = numbers.find(|n| find(protocol, *n) == Ok(class));
-    number.unwrap_or_else(|| panic!("wire.txt: {class} has no number"))
+pub fn class_number(list: List, protocol: u32, class: &str) -> u32 {
+    let known = known_class(list, protocol, class);
+    known
+        .unwrap_or_else(|| panic!("wire.txt: {class} has no number"))
+        .0
+}
+/// A class with its number, if one of the lists has it.
+pub fn known_class(list: List, protocol: u32, class: &str) -> Option<(u32, &'static str)> {
+    let numbers = &classes(list, protocol).numbers;
+    numbers.get_key_value(class).map(|(name, n)| (*n, *name))
 }
 
 /// If a group starts with a field.
@@ -177,7 +183,11 @@ impl Writing<'_> {
                 }
                 Step::Either(yes, no) => {
                     // Where both can start alike, the first is for new objects.
-                    let on = self.goes_on(yes) && (self.new || !self.goes_on(no));
+                    let on = match yes.is_empty() {
+                        // The flag alone says that it is as usual.
+                        true => !self.goes_on(no),
+                        false => self.goes_on(yes) && (self.new || !self.goes_on(no)),
+                    };
                     self.bits.flag(on);
                     self.steps(if on { yes } else { no })?;
                 }
@@ -313,7 +323,7 @@ impl Writing<'_> {
             "guaranteed" => {
                 let event = self.inner("event")?.clone();
                 self.bits
-                    .int(class_number(event_class, protocol, event.class), 6);
+                    .int(class_number(List::Events, protocol, event.class), 6);
                 write(self.bits, self.known, &event, true)?;
             }
             "ghost" => {
@@ -358,7 +368,7 @@ impl Writing<'_> {
     }
     fn object(&mut self, index: u32) -> Read<()> {
         let object = self.inner("object")?.clone();
-        let number = class_number(object_class, self.known.protocol, object.class);
+        let number = class_number(List::Objects, self.known.protocol, object.class);
         self.bits.int(number, 7);
         write(self.bits, self.known, &object, true)?;
         self.known.remember(index, &object);

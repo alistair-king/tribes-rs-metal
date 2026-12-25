@@ -11,6 +11,7 @@ use crate::{
         matrix::{self, Vector},
         vm::{number::to_float, number::to_int, Objects, Value, Vm},
     },
+    network::wire,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -476,12 +477,60 @@ fn place(a: &[Rc<str>], from: usize) -> Place {
         })),
     }
 }
+impl Vm<Sim> {
+    /// Tell a player elsewhere about a sound. False if it isn't elsewhere.
+    fn post_sound(&mut self, id: u32, profile: Option<u32>, place: Place) -> bool {
+        let Some(guest) = self.host.net.guests.get_mut(&id) else {
+            return false;
+        };
+        let number = profile.and_then(|id| guest.seen.datablocks.get(&id));
+        if let Some(number) = number {
+            let mut fields = vec![("profile", wire::Value::Number((*number).into()))];
+            let class = match place {
+                Place::At(at) => {
+                    fields.push(("position", wire::Value::Place(at)));
+                    "Sim3DAudioEvent"
+                }
+                _ => "Sim2DAudioEvent",
+            };
+            guest.peer.link.post(wire::Record { class, fields });
+        }
+        true
+    }
+    /// Tell everyone elsewhere what a target says.
+    fn post_line(&mut self, target: u32, file: &str, description: u32, single: bool) {
+        let object = self.host.targets.object(target as i32);
+        let at = object.map(|id| self.host.position(id));
+        for guest in self.host.net.guests.values_mut() {
+            let number = |n: u32| wire::Value::Number(n.into());
+            let mut fields = vec![
+                ("target", number(target)),
+                ("file", guest.peer.link.tag(file)),
+            ];
+            if let Some(data) = guest.seen.datablocks.get(&description) {
+                fields.push(("description", number(*data)));
+            }
+            fields.push(("placed", number(at.is_some().into())));
+            if let Some(at) = at {
+                fields.push(("position", wire::Value::Place(at)));
+            }
+            fields.push(("single", number(single.into())));
+            guest.peer.link.post(wire::Record {
+                class: "SimTargetAudioEvent",
+                fields,
+            });
+        }
+    }
+}
 /// Send a sound to a player. Only the one at this computer hears it here.
 fn send(vm: &mut Vm<Sim>, a: &[Rc<str>], place: Place) -> Value {
+    let profile = vm.host.find(&a[1]);
+    if vm.post_sound(this(a), profile, place) {
+        return profile.is_some().into();
+    }
     if vm.host.find(CLIENT) != Some(this(a)) {
         return true.into();
     }
-    let profile = vm.host.find(&a[1]);
     vm.sound(profile, place).is_some().into()
 }
 
@@ -493,7 +542,9 @@ const CALLS: &[Row] = &[
     ("", "playTargetAudio", |vm, a| {
         let file = vm.tagged(&a[1]);
         if let Some(description) = vm.host.find(&a[2]) {
-            vm.speak(to_int(&a[0]), &file, description, None, truth(&a[3]));
+            let (target, single) = (to_int(&a[0]), truth(&a[3]));
+            vm.post_line(target, &file, description, single);
+            vm.speak(target, &file, description, None, single);
         }
         ().into()
     }),
@@ -595,12 +646,20 @@ const CALLS: &[Row] = &[
     ("ShapeBase", "playAudio", |vm, a| {
         let profile = vm.host.find(&a[2]);
         if profile.is_some() {
-            vm.set_sound(this(a), Part::Slot(to_int(&a[1]) as usize), profile);
+            let slot = to_int(&a[1]) as usize;
+            if let Some(sound) = vm.host.shape(this(a)).sounds.get_mut(slot) {
+                *sound = (profile, sound.1 + 1);
+            }
+            vm.set_sound(this(a), Part::Slot(slot), profile);
         }
         profile.is_some().into()
     }),
     ("ShapeBase", "stopAudio", |vm, a| {
-        let key = (this(a), Part::Slot(to_int(&a[1]) as usize));
+        let slot = to_int(&a[1]) as usize;
+        if let Some(sound) = vm.host.shape(this(a)).sounds.get_mut(slot) {
+            *sound = (None, sound.1 + 1);
+        }
+        let key = (this(a), Part::Slot(slot));
         let playing = vm.host.sounds.parts.contains_key(&key);
         if let Some(handle) = vm.host.sounds.parts.remove(&key) {
             vm.host.sounds.voices.remove(&handle);

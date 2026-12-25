@@ -9,6 +9,7 @@ use crate::engine::{
     matrix::{self, Vector},
     vm::{number::to_int, Objects, Vm},
 };
+use crate::network::wire::Value;
 use std::rc::Rc;
 
 const MOST: usize = 32;
@@ -146,7 +147,17 @@ impl Vm<Sim> {
             self.delete(id);
         }
     }
-    fn remove_goals(&mut self, client: &str, remove: impl Fn(Kind) -> bool) {
+    fn remove_goals(
+        &mut self,
+        client: &str,
+        remove: impl Fn(Kind) -> bool,
+        event: (&'static str, &'static str, u32),
+    ) {
+        let (class, field, value) = event;
+        let id = self.host.find(client).unwrap_or(0);
+        if self.post(id, class, vec![(field, Value::Number(value.into()))]) {
+            return;
+        }
         // Bots have no screen.
         if self.host.find(client) != self.host.find(CLIENT) {
             return;
@@ -168,12 +179,16 @@ const CALLS: &[Row] = &[
         id_or_none(vm.add_goal(Kind::Unused, to_int(&a[0]) as i32, position))
     }),
     ("", "removeClientTargetType", |vm, a| {
-        vm.remove_goals(&a[0], |kind| kind.name().eq_ignore_ascii_case(&a[1]));
+        let which = |kind: Kind| kind.name().eq_ignore_ascii_case(&a[1]);
+        let kinds = [Kind::Assigned, Kind::Potential, Kind::Waypoint];
+        let kind = kinds.into_iter().position(which).unwrap_or(0) as u32;
+        vm.remove_goals(&a[0], which, ("RemoveClientTargetTypeEvent", "type", kind));
         ().into()
     }),
     ("", "resetClientTargets", |vm, a| {
         let tasks_only = truth(&a[1]);
-        vm.remove_goals(&a[0], |kind| !tasks_only || kind != Kind::Waypoint);
+        let all = ("ResetClientTargetsEvent", "all", u32::from(!tasks_only));
+        vm.remove_goals(&a[0], |kind| !tasks_only || kind != Kind::Waypoint, all);
         ().into()
     }),
     ("ClientTarget", "createWaypoint", |vm, a| {
@@ -203,7 +218,9 @@ const CALLS: &[Row] = &[
     }),
     ("ClientTarget", "sendToServer", |vm, a| {
         let goal = vm.host.goals.get(&this(a)).cloned();
-        if let (Some(goal), Some(client)) = (goal, vm.host.find(CLIENT)) {
+        if let Some(goal) = goal.as_ref().filter(|_| vm.host.mirrored) {
+            vm.aim_at(goal.target, goal.position);
+        } else if let (Some(goal), Some(client)) = (goal, vm.host.find(CLIENT)) {
             connection(vm, client).aim = Aim {
                 target: goal.target,
                 position: goal.position,
@@ -212,7 +229,9 @@ const CALLS: &[Row] = &[
         ().into()
     }),
     ("GameConnection", "sendTargetToServer", |vm, a| {
-        if let Some(client) = vm.host.find(CLIENT) {
+        if vm.host.mirrored {
+            vm.aim_at(to_int(&a[1]) as i32, matrix::numbers(&a[2]));
+        } else if let Some(client) = vm.host.find(CLIENT) {
             connection(vm, client).aim = Aim {
                 target: to_int(&a[1]) as i32,
                 position: matrix::numbers(&a[2]),
@@ -226,14 +245,18 @@ const CALLS: &[Row] = &[
             true => Kind::Assigned,
             false => Kind::Potential,
         };
-        if vm.host.find(&a[1]) == vm.host.find(CLIENT) {
+        let to = vm.host.find(&a[1]);
+        if to.is_some_and(|to| vm.post_goal(to, kind, target, position)) {
+            return ().into();
+        }
+        if to == vm.host.find(CLIENT) {
             vm.add_goal(kind, target, position);
         }
         ().into()
     }),
     // What the player looks at, up to a kilometre away.
     ("GameConnection", "sendLOSTarget", |vm, _| {
-        let client = vm.host.find(CLIENT);
+        let client = vm.host.own_connection();
         let Some((client, viewer)) = client.and_then(|id| Some((id, vm.host.control(id)?))) else {
             return false.into();
         };
@@ -244,8 +267,12 @@ const CALLS: &[Row] = &[
             return false.into();
         };
         let target = vm.host.targets.number(hit.object);
+        let target = target.map_or(-1, |id| id as i32);
+        if vm.host.mirrored {
+            vm.aim_at(target, hit.point);
+        }
         connection(vm, client).aim = Aim {
-            target: target.map_or(-1, |id| id as i32),
+            target,
             position: hit.point,
         };
         true.into()

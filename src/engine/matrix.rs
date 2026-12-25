@@ -47,6 +47,12 @@ fn turn([x, y, z, w]: [f32; 4]) -> Rotation {
         ],
     ]
 }
+/// The other way round, as X, Y, Z and W.
+pub fn quaternion(m: Rotation) -> [f32; 4] {
+    let [x, y, z, angle] = axis_angle(m);
+    let (sin, cos) = (angle * 0.5).sin_cos();
+    [x * sin, y * sin, z * sin, cos]
+}
 /// Turn about Y, then X, then Z. These angles run the other way.
 pub fn from_euler([x, y, z]: Vector) -> Rotation {
     let turn = |axis, angle: f32| rotation(axis, -angle);

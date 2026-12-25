@@ -6,9 +6,12 @@ use super::{
     space::center,
     Sim, TICK,
 };
-use crate::engine::{
-    matrix::{self, Transform, Vector},
-    vm::{number::to_float, random, Objects, Vm},
+use crate::{
+    engine::{
+        matrix::{self, Transform, Vector},
+        vm::{number::to_float, random, Objects, Vm},
+    },
+    network::wire::{Record, Value},
 };
 use std::{collections::HashMap, f32::consts::TAU};
 
@@ -155,7 +158,31 @@ impl Vm<Sim> {
         let [x, y, _] = center(self.world_box(target));
         self.bolt(id, [x, y], Some(target));
     }
+    /// Tell everyone elsewhere where it strikes.
+    fn post_bolt(&mut self, id: u32, at: [f32; 2], target: Option<u32>) {
+        let middle = self.host.position(id);
+        let size: Vector = self.host.floats(id, "scale");
+        for guest in self.host.net.guests.values_mut() {
+            let Some(storm) = guest.seen.number(id) else {
+                continue;
+            };
+            let part = |i: usize| ((at[i] - middle[i]) / size[i].max(1.) + 0.5).clamp(0., 1.);
+            let mut fields = vec![
+                ("lightning", Value::Number(storm.into())),
+                ("x", Value::Number(part(0).into())),
+                ("y", Value::Number(part(1).into())),
+            ];
+            if let Some(target) = target.and_then(|id| guest.seen.number(id)) {
+                fields.push(("target", Value::Number(target.into())));
+            }
+            guest.peer.link.post(Record {
+                class: "LightningStrikeEvent",
+                fields,
+            });
+        }
+    }
     fn bolt(&mut self, id: u32, [x, y]: [f32; 2], target: Option<u32>) {
+        self.post_bolt(id, [x, y], target);
         let middle = self.host.position(id);
         let [_, _, tall]: Vector = self.host.floats(id, "scale");
         let (top, low) = (middle[2] + tall / 2., middle[2] - tall / 2.);
