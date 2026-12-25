@@ -2,7 +2,6 @@
 //! the player looks at. Datablocks say which picture stands for what.
 use super::{
     super::{
-        connection::CLIENT,
         goals::Kind,
         methods::{truth, Row},
         Sim,
@@ -208,7 +207,7 @@ fn center(rect: Rect) -> [i32; 2] {
 }
 
 pub(super) fn paint(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
-    let control = vm.host.find(CLIENT).and_then(|id| vm.host.control(id));
+    let control = vm.host.own_control();
     let (Some(control), Some(font)) = (control, area.look.font.clone()) else {
         return;
     };

@@ -274,6 +274,7 @@ pub fn read(
         bits,
         known,
         new,
+        slot: 0,
         record: &mut record,
     };
     reading.layout(class).map_err(|reason| {
@@ -287,6 +288,8 @@ struct Reading<'a, 'b> {
     bits: &'a mut Reader<'b>,
     known: &'a mut Known,
     new: bool,
+    /// Which repeat of a group is being read.
+    slot: u32,
     record: &'a mut Record,
 }
 impl Reading<'_, '_> {
@@ -314,7 +317,8 @@ impl Reading<'_, '_> {
                     if count > MANY {
                         return Err(format!("{count} repeats"));
                     }
-                    for _ in 0..count {
+                    for slot in 0..count {
+                        self.slot = slot;
                         self.steps(body)?;
                     }
                 }
@@ -422,6 +426,10 @@ impl Reading<'_, '_> {
                 let class = layouts.copied().find(|name| *name == class);
                 let class = class.ok_or("this class can't be controlled")?;
                 self.inner("state", class, false)
+            }
+            "slot" => {
+                self.push(name, Value::Number(self.slot.into()));
+                Ok(())
             }
             "startcontrol" if self.record.last("control")? == u32::MAX => Ok(()),
             "startcontrol" => self.code("control"),

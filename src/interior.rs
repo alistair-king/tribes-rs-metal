@@ -63,7 +63,12 @@ pub(crate) fn solid(data: &[u8]) -> io::Result<(Vec<[Point; 3]>, [Point; 2])> {
             .iter()
             .map(|index| floats(at(model.points, word(index))?))
             .collect::<io::Result<Vec<Point>>>()?;
-        triangles.extend(points.windows(3).map(|p| [p[0], p[1], p[2]]));
+        // Seen from the front, corners go round to the left. Strips start the
+        // other way, and every other triangle is turned again.
+        triangles.extend(points.windows(3).enumerate().map(|(i, p)| match i % 2 {
+            0 => [p[1], p[0], p[2]],
+            _ => [p[0], p[1], p[2]],
+        }));
     }
     Ok((triangles, bounds))
 }

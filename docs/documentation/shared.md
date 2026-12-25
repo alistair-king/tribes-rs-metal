@@ -6,22 +6,25 @@
 
 | Method | Does |
 |---|---|
-| `with_terrain(origin, spacing, heights, holes, mask, pad)` | A world with terrain. `pad` is the size of the largest body that will move in it |
+| `with_terrain(...)` | A world with terrain |
 | `insert_object(id, mask, triangles)`, `remove_object(id)` | Add or take away an object |
 | `cast_types(origin, delta, mask, exempt)` | The first hit of a ray: point, normal and object, or `None` in place of the object for terrain |
 | `sweep`, `sweep_block` | The first face that a moving box meets. The second takes a turned box |
 | `touches`, `touches_block` | Whether a box overlaps any face |
 | `contacts(hull, pose, ...)` | Where a `Hull` touches faces, for vehicles (`collision/hull.rs`) |
-| `resolve(feet, velocity)` | Pushes a player out of faces. Returns the slope underfoot |
-| `touched(feet, margin)` | Objects next to a player |
+| `faces(low, high)` | Faces near a box, with their normals. Players move against these |
 
-`mask` holds the bits of `$TypeMasks`. A player is three spheres here, not a box, as the original has it. That is part of the movement feel we tuned.
+`mask` holds the bits of `$TypeMasks`.
+
+### `collision/prism.rs`
+
+What an upright box meets on its way, by the rules of the original's `ExtrudedPolyList`. `Prism::new(low, high, way, velocity)` stretches the sides of the box along its way. `hits(faces)` returns when it first touches one, how high the obstacle is there, and the normals and owners of the faces it touches at that moment.
 
 ## `movement.rs`
 
-A player on foot. `Body::accelerate(armour, gravity, medium, push, recharge, energy)` changes speed and energy, and `Body::travel(armour, world, contact)` moves. Both cover one step of 8 ms, so the engine calls them four times per tick. `Armour` holds the script's values. `Medium` describes the liquid around the player.
+A player on foot or by jet. `Body::tick(armour, push, around, obstacles, energy)` is one tick of the original: look for ground, change speed and energy, move. It follows `updateMove`, `updatePos`, `step` and `findContact` of the original program in order and with its numbers. `Armour` holds the script's values, `Push` what the player wants, `Around` gravity, zones and liquids, and `Obstacles` the world, other players and their boxes. `Met` lists what was touched and how hard.
 
-`tests/traces/` has recordings of the first engine of this project. The movement must match them to within 1 cm.
+Real recordings check it. They say where the original server had the player, and our own ticks from the same keys must usually end at exactly that place. [network.md](network.md#tests) shows how to run that test.
 
 ## `interior.rs`, `terrain.rs`, `spawns.rs`
 

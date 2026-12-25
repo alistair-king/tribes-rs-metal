@@ -193,6 +193,12 @@ fn players_deploy_turrets_sensors_and_stations() {
                   return getWords(%hit, 1, 3);
             }
          }
+         function place(%foe, %from) {
+            for (%i = 0; %i < 8; %i++) {
+               %to = vectorAdd(%from, 25 * mCos(%i) SPC 25 * mSin(%i) SPC 10);
+               if (!containerRayCast(%from, %to, -1, $made)) %foe.setTransform(%to);
+            }
+         }
          function stand(%spot) {
             $me.setTransform(%spot SPC \"0 0 1 0\"); $me.setVelocity(\"0 0 0\");
          }",
@@ -219,7 +225,8 @@ fn players_deploy_turrets_sensors_and_stations() {
          $foe = new Player() { dataBlock = HeavyMaleHumanArmor; };
          $foe.client = $foeClient; $foeClient.player = $foe;
          $foe.team = 2; $foe.setTarget(allocTarget('Foe', '', '', '', 2, 0, 1));
-         setGravity(0); $foe.setTransform(vectorAdd($made.position, \"0 25 10\"));",
+         setGravity(0); $from = vectorAdd($made.position, \"0 0 1\");
+         place($foe, $from);",
     );
     ticks(&mut vm, 200);
     assert!(is_true(&mut vm, "$made.getTargetObject() == $foe"));
@@ -229,9 +236,15 @@ fn players_deploy_turrets_sensors_and_stations() {
     // The other kind only holds on to buildings.
     let only = deploy(&mut vm, "TurretIndoorDeployable");
     assert!(only.contains("on a solid surface"), "{only}");
-    // Not every place in the base has enough floor ahead.
+    // Not every place on this floor of the base has enough of it ahead. A wall
+    // there gets the turret instead, and then no other may be near.
     let placed = (0..10).any(|_| {
-        vm.eval_text("stand(spot($inside, 16, InteriorInstance));");
+        vm.eval_text(
+            "if (isObject($made)) $made.delete();
+             do $spot = spot($inside, 16, InteriorInstance);
+             while (mAbs(getWord($spot, 2) - getWord($inside, 2)) > 0.5);
+             stand($spot);",
+        );
         ticks(&mut vm, 20);
         deploy(&mut vm, "TurretIndoorDeployable") == "TurretDeployedFloorIndoor"
     });

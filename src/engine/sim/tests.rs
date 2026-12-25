@@ -10,6 +10,7 @@ mod bots;
 mod effects;
 mod interface;
 mod menu;
+mod mirror;
 mod modes;
 mod mods;
 mod play;

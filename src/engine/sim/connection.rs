@@ -43,6 +43,11 @@ pub(super) struct Connection {
     /// Whoever buys a vehicle walks to it instead of appearing in it.
     walks: bool,
 }
+impl Connection {
+    pub(super) fn steer(&mut self, object: Option<u32>) {
+        self.control = object;
+    }
+}
 
 /// Milliseconds.
 const LIGHTING_TIME: u32 = 1000;
@@ -53,6 +58,15 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
 impl Sim {
+    /// The connection of whoever sits at this computer, or of the player who
+    /// made a recording.
+    pub(super) fn own_connection(&self) -> Option<u32> {
+        self.find(if self.mirrored { SERVER } else { CLIENT })
+    }
+    /// What that player steers.
+    pub(super) fn own_control(&self) -> Option<u32> {
+        self.control(self.own_connection()?)
+    }
     /// The object that a connection steers.
     pub fn control(&self, connection: u32) -> Option<u32> {
         let object = self.connections.get(&connection)?.control;

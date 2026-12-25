@@ -38,6 +38,11 @@ impl Vm<Sim> {
     pub(super) fn field_of_view(&self) -> f32 {
         to_float(&self.global(GLOBAL)) as f32
     }
+    /// Take over the angle that somebody else saw.
+    pub(super) fn show_width(&mut self, width: f32) {
+        self.host.zoom.wanted = width.clamp(*ANGLES.start(), *ANGLES.end());
+        self.set_global(GLOBAL, f64::from(self.host.zoom.wanted));
+    }
     /// Get closer to what the script wants.
     pub(super) fn zoom(&mut self, seconds: f32) {
         let (now, Zoom { wanted, time }) = (self.field_of_view(), &self.host.zoom);

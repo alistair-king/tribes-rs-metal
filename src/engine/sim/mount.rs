@@ -25,7 +25,7 @@ impl Sim {
 }
 
 impl Vm<Sim> {
-    fn mount_object(&mut self, id: u32, rider: u32, node: u32) {
+    pub(super) fn mount_object(&mut self, id: u32, rider: u32, node: u32) {
         self.unmount(rider);
         if self.host.get(id).is_none() || self.host.get(rider).is_none() {
             return;

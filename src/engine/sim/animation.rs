@@ -138,6 +138,43 @@ impl Animation {
     }
 }
 
+/// A sequence as a server describes it.
+#[derive(Default)]
+pub(super) struct Played {
+    pub sequence: usize,
+    /// 0 for playing, 1 for stopped and 2 for paused.
+    pub state: u32,
+    pub forward: bool,
+    pub at_end: bool,
+}
+impl Animation {
+    pub(super) fn receive(&mut self, slot: usize, played: Played) {
+        let Some(thread) = self.threads.get_mut(slot) else {
+            return;
+        };
+        let known = thread.filter(|t| t.sequence == played.sequence);
+        let mut new = known.unwrap_or_else(|| Thread::new(played.sequence));
+        new.play = [Play::Runs, Play::Stops, Play::Pauses][played.state.min(2) as usize];
+        if new.forward != played.forward {
+            (new.forward, new.ended) = (played.forward, false);
+        }
+        if played.at_end {
+            new.at = if new.forward { 1. } else { 0. };
+        } else if new.play == Play::Stops {
+            new.at = 0.;
+        }
+        *thread = Some(new);
+    }
+    /// Whether it disappears, and in how many seconds.
+    pub(super) fn receive_fade(&mut self, fade: Option<(bool, f32)>) {
+        self.fade = fade.map(|(out, time)| Fade {
+            time,
+            out,
+            ..Fade::default()
+        });
+    }
+}
+
 pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
@@ -252,6 +289,31 @@ impl Vm<Sim> {
             });
         }
         true
+    }
+    /// Servers number the sequences of a player: first those the engine picks
+    /// by itself, then the others in the order of the model.
+    fn numbered_sequence(&mut self, id: u32, number: usize) -> Option<usize> {
+        let model = self.shape_model(id)?;
+        let own = OWN.map(|name| model.find_sequence(name));
+        let others = (0..model.sequences.len()).filter(|i| !own.contains(&Some(*i)));
+        own.into_iter().chain(others.map(Some)).nth(number)?
+    }
+    pub(super) fn receive_action(&mut self, id: u32, number: usize, holds: bool, at: f32) {
+        if let Some(sequence) = self.numbered_sequence(id, number) {
+            let mut thread = Thread::new(sequence);
+            thread.at = at;
+            self.host.shape(id).animation.action = Some(Action {
+                thread,
+                own: number < OWN.len(),
+                waits: true,
+                holds,
+                settle: SETTLE_TICKS,
+            });
+        }
+    }
+    pub(super) fn receive_arm(&mut self, id: u32, number: usize) {
+        let arm = self.numbered_sequence(id, number);
+        self.host.shape(id).animation.arm = arm;
     }
     /// The body of a player follows its movement unless a script chose a
     /// sequence that still plays.

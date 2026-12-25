@@ -73,6 +73,13 @@ const LIFT_OFF: f32 = 0.2;
 const AHEAD: f32 = 60.;
 /// Ticks after which a flight has failed.
 const FLIGHT_TICKS: i32 = 250;
+/// Metres a second off its course that don't matter on the way up.
+const DRIFT: f32 = 1.5;
+/// Metres a second over a gap: the most while still climbing, and then the
+/// least.
+const CRUISE: f32 = 5.;
+/// Slower than this, a long way over takes more energy than there is.
+const FAST: f32 = 15.;
 /// People this close are in the way.
 const CROWDED: f32 = 2.5;
 
@@ -81,7 +88,7 @@ fn energy_for(from: V, to: &Way, [lift, drain]: [f32; 2]) -> f32 {
     let climb = (to.point.2 - from.2).max(0.) + CLEARANCE + to.over;
     let gap = flat(to.point - from).length();
     // It still rises after the jets go off.
-    let time = ((climb + gap * 0.25) / (lift * 0.5 + lift * lift / (2. * GRAVITY))).sqrt();
+    let time = ((climb + gap * 0.6) / (lift * 0.5 + lift * lift / (2. * GRAVITY))).sqrt();
     (LIFT_OFF + time * drain).min(0.95)
 }
 
@@ -458,6 +465,11 @@ impl Vm<Sim> {
         let speed = flat(velocity).length();
         let top = to.2.max(flight.from.2) + CLEARANCE + flight.to.over;
         let eye = facts.eye;
+        if !flight.up && facts.grounded && (flight.from - feet).2 > STOREY {
+            // It fell to another floor. There may be a better way from here.
+            legs.planned = None;
+            return;
+        }
         if !flight.up {
             // Wait until there is enough energy for the climb, and until it
             // no longer runs somewhere else.
@@ -506,11 +518,29 @@ impl Vm<Sim> {
         // Stay in front of an edge until it is below.
         // Under a ceiling, the way up is further on.
         flight.under |= flight.held > 3 && height < -1.;
-        let steers =
-            flight.clear || flight.under || flat(to - flight.from).length() > 8. && gap > 6.;
-        let place = if steers { to } else { flight.from };
-        let push = flat(place - feet) * 1.5 - flat(velocity);
-        legs.aim(feet + push, (push.length() / 3.).min(1.));
+        let far = flat(to - flight.from).length() > 8.;
+        let steers = flight.clear || flight.under || far && gap > 6.;
+        let way = match (steers, far) {
+            (true, _) => flat(to - feet) * 1.5,
+            (_, true) => V::default(),
+            _ => flat(flight.from - feet) * 1.5,
+        };
+        let pace = way.length();
+        let pace = match flight.clear {
+            // It would come down in front of the edge otherwise.
+            true if gap > REACHED[0] => {
+                let along = flat(velocity).dot(unit(way));
+                pace.clamp(CRUISE, FAST).max(along.min(pace))
+            }
+            true => pace,
+            false => pace.min(CRUISE),
+        };
+        let way = unit(way) * pace;
+        let push = way - flat(velocity);
+        // The least step to the side takes most of the lift away.
+        let lifts = !(flight.clear && gap < CRUISE) && push.length() < DRIFT;
+        let speed = if lifts { 0. } else { push.length() / 3. };
+        legs.aim(feet + push, speed.min(1.));
         let jets = if !flight.clear {
             peak < top
         } else {

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.3 — 2026-12-25
+
+### Changed
+
+- Players run, jump, ski and jet by the original's own rules, step for step. Before, the feel was tuned by hand. In recordings of real matches we now usually end up exactly where the original server had the player. Expect small differences from version 0.2.2, most of all when you jet sideways: that costs more height now, as it did in the original.
+- Players are boxes, as in the original, and no longer three spheres. They no longer sink into some floors and slopes.
+- Bots climb and cross gaps in a way that suits the exact jets.
+- An observer who circles something stays 4 m away, not 4.5 m, and keeps off walls as in the original.
+
+### Added
+
+- A first version of `tribes play FILE`, which shows a recording. It is unfinished: weapons, chat and scores are missing or wrong.
+
+### Removed
+
+- The comparison with the hand-tuned movement of the first engine, `tests/traces/movement.txt`. Real recordings took its place.
+
 ## 0.2.2 — 2026-12-25
 
 ### Added

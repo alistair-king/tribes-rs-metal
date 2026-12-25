@@ -17,6 +17,7 @@ const DEFAULT_SPEED: f32 = 40.;
 const MAX_PITCH: f32 = 1.3962;
 /// Space to keep between the view and a wall.
 const RADIUS: f32 = 0.05;
+const AHEAD: f32 = 2.5;
 /// What stops an orbiting view.
 const BLOCKING: [&str; 6] = [
     "Terrain",
@@ -27,9 +28,14 @@ const BLOCKING: [&str; 6] = [
     "Vehicle",
 ];
 
+/// What a view circles.
+#[derive(Clone, Copy)]
 pub(super) struct Orbit {
-    target: u32,
-    distance: f32,
+    pub target: Option<u32>,
+    /// Where that is, or was at last.
+    pub point: Vector,
+    /// The original stays at the furthest distance less the nearest.
+    pub distance: f32,
 }
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
@@ -49,10 +55,8 @@ impl Vm<Sim> {
             matrix::rotation([0., 0., 1.], shape.yaw),
             matrix::rotation([1., 0., 0.], shape.pitch),
         );
-        let orbit = shape.orbit.as_ref().map(|o| (o.target, o.distance));
-        let orbit = orbit.filter(|(target, _)| self.host.get(*target).is_some());
-        let position = match orbit {
-            Some((target, distance)) => self.behind(target, forward(rotation), distance),
+        let position = match shape.orbit {
+            Some(_) => self.orbiting(id, rotation),
             None => {
                 let faster = input.triggers[0] || input.triggers[1];
                 let speed = to_float(&self.global(SPEED)) as f32;
@@ -64,16 +68,42 @@ impl Vm<Sim> {
         self.host
             .set_transform(id, Transform { position, rotation });
     }
+    /// Where a camera that circles something is, for the way it looks.
+    pub(super) fn orbiting(&mut self, id: u32, rotation: matrix::Rotation) -> Vector {
+        let mut orbit = self.host.shape(id).orbit.expect("an orbit");
+        orbit.target = orbit.target.filter(|id| self.host.get(*id).is_some());
+        if let Some(target) = orbit.target {
+            orbit.point = center(self.world_box(target));
+        }
+        self.host.shape(id).orbit = Some(orbit);
+        self.back_off(orbit.target, orbit.point, forward(rotation), orbit.distance)
+    }
     pub(super) fn behind(&mut self, target: u32, ahead: Vector, distance: f32) -> Vector {
         let mut from = center(self.world_box(target));
         from[2] += self.host.data_number(target, "cameraOffset");
-        let to = std::array::from_fn(|i| from[i] - ahead[i] * distance);
+        self.back_off(Some(target), from, ahead, distance)
+    }
+    fn back_off(
+        &mut self,
+        target: Option<u32>,
+        from: Vector,
+        ahead: Vector,
+        distance: f32,
+    ) -> Vector {
+        let at = |distance: f32| std::array::from_fn(|i| from[i] - ahead[i] * distance);
         let mask = self.types(&BLOCKING);
-        let crew = self.host.crew(target);
-        match self.cast(from, to, mask, &crew) {
-            Some(hit) => std::array::from_fn(|i| hit.point[i] + hit.normal[i] * RADIUS),
-            None => to,
-        }
+        let crew = target.map_or_else(Vec::new, |target| self.host.crew(target));
+        let dot = |a: Vector, b: Vector| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
+        // Look further than it goes, to keep off walls that are close to it.
+        let hit = self.cast(from, at(distance * AHEAD), mask, &crew);
+        let facing = hit.map(|hit| (hit.point, dot(hit.normal, ahead)));
+        at(match facing.filter(|(_, facing)| *facing > 0.01) {
+            Some((point, facing)) => {
+                let gap = dot(std::array::from_fn(|i| from[i] - point[i]), ahead);
+                (gap - RADIUS / facing).min(distance).max(0.)
+            }
+            None => distance,
+        })
     }
 }
 
@@ -88,10 +118,12 @@ const CALLS: &[Row] = &[
     // Object, transform, nearest, furthest and current distance.
     ("Camera", "setOrbitMode", |vm, a| {
         let target = vm.host.find(&a[1]);
-        vm.host.set_transform(this(a), Transform::parse(&a[2]));
-        vm.host.shape(this(a)).orbit = target.map(|target| Orbit {
+        let place = Transform::parse(&a[2]);
+        vm.host.set_transform(this(a), place);
+        vm.host.shape(this(a)).orbit = Some(Orbit {
             target,
-            distance: to_float(&a[5]) as f32,
+            point: place.position,
+            distance: (to_float(&a[4]) - to_float(&a[3])) as f32,
         });
         ().into()
     }),

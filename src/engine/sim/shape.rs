@@ -135,6 +135,12 @@ impl Sim {
         let shape = self.source(id).and_then(|id| self.shapes.get(&id));
         shape.map_or(0., |shape| shape.energy)
     }
+    /// What a shape gets back in a tick.
+    pub(super) fn refill(&mut self, id: u32) {
+        let shape = self.shape(id);
+        let energy = shape.energy + shape.recharge;
+        self.set_energy(id, energy);
+    }
     pub(super) fn set_energy(&mut self, id: u32, energy: f32) {
         let Some(id) = self.source(id).filter(|id| self.is_alive(*id)) else {
             return;
@@ -145,8 +151,12 @@ impl Sim {
 }
 
 impl Vm<Sim> {
-    /// Call `name(datablock, object, args...)`.
+    /// Call `name(datablock, object, args...)`. These scripts decide about the
+    /// game, so they only run where the game does.
     pub(super) fn notify_data(&mut self, id: u32, name: &str, args: &[Rc<str>]) {
+        if self.host.mirrored {
+            return;
+        }
         if let Some(data) = self.host.reference(id, "dataBlock") {
             let mut all: Vec<Rc<str>> = vec![id.to_string().into()];
             all.extend_from_slice(args);
@@ -301,6 +311,16 @@ impl Vm<Sim> {
 }
 
 impl Shape {
+    pub(super) fn set_flashes(&mut self, damage: f32, white: f32) {
+        (self.damage_flash, self.white_out) = (damage, white);
+    }
+    pub(super) fn set_recharge(&mut self, rate: f32) {
+        self.recharge = rate;
+    }
+    /// True if that changed something.
+    pub(super) fn hide(&mut self, hidden: bool) -> bool {
+        std::mem::replace(&mut self.hidden, hidden) != hidden
+    }
     /// How red and how white the view is.
     pub(super) fn flashes(&self) -> [f32; 2] {
         [self.damage_flash, self.white_out]

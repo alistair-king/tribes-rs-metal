@@ -1,7 +1,6 @@
 //! The play HUD: gauges, clock, compass, score window and crosshair.
 use super::{
     super::{
-        connection::CLIENT,
         methods::{this, Row},
         Sim,
     },
@@ -9,7 +8,7 @@ use super::{
     paint::{Area, Painter},
     Rect,
 };
-use crate::engine::vm::{number::to_float, Objects, Vm};
+use crate::engine::vm::{number::to_float, Vm};
 
 /// Lines in the score window.
 #[derive(Default)]
@@ -31,7 +30,7 @@ fn float_color(vm: &Vm<Sim>, id: u32, name: &str) -> Color {
 impl Vm<Sim> {
     /// What the gauges are about: a player, or what the player sits in.
     fn gauged(&self) -> Option<u32> {
-        let control = self.host.control(self.host.find(CLIENT)?)?;
+        let control = self.host.own_control()?;
         let seat = self.host.mount(control).map(|(host, _)| host);
         let seat = seat.filter(|id| self.host.is_a(*id, "Vehicle"));
         let object = seat.unwrap_or_else(|| self.host.viewpoint(control));
@@ -218,7 +217,7 @@ const COMPASS: [&[[f32; 2]]; 9] = [
 const COMPASS_CENTER: [f32; 2] = [40.5, 38.5];
 
 pub(super) fn compass(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
-    let control = vm.host.find(CLIENT).and_then(|id| vm.host.control(id));
+    let control = vm.host.own_control();
     let Some(control) = control else { return };
     let viewer = vm.host.viewpoint(control);
     let ahead = super::super::space::forward(vm.eye(viewer).rotation);

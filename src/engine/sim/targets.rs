@@ -56,6 +56,20 @@ pub(super) struct Titled {
     /// Lists show it to every team.
     pub everyone: bool,
 }
+/// What a message says about a target. The rest stays as it was.
+#[derive(Default)]
+pub(super) struct Described {
+    pub name: Option<Rc<str>>,
+    pub skin: Option<Rc<str>>,
+    pub voice: Option<Rc<str>>,
+    pub kind: Option<Rc<str>>,
+    pub pitch: Option<f32>,
+    pub datablock: Option<Rc<str>>,
+    pub group: Option<u32>,
+    pub render: Option<u32>,
+    pub visible: Option<u32>,
+    pub friendly: Option<u32>,
+}
 /// The bit of the render mask for that.
 const LISTED: u32 = 256;
 /// How a team's sensors treat the others. Each mask has a bit per team.
@@ -106,6 +120,42 @@ impl Target {
     }
 }
 impl Targets {
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub(super) fn free(&mut self, number: usize) {
+        if let Some(target) = self.list.get_mut(number) {
+            *target = Target::default();
+        }
+    }
+    /// An object says which target is its own.
+    pub(super) fn belongs(&mut self, number: usize, object: u32) {
+        self.release(object);
+        if let Some(target) = self.list.get_mut(number) {
+            target.object = Some(object);
+        }
+    }
+    pub(super) fn describe(&mut self, number: usize, what: Described) {
+        let Some(target) = self.list.get_mut(number) else {
+            return;
+        };
+        fn put<T>(field: &mut T, value: Option<T>) {
+            if let Some(value) = value {
+                *field = value;
+            }
+        }
+        target.used = true;
+        put(&mut target.name, what.name);
+        put(&mut target.skin, what.skin);
+        put(&mut target.voice, what.voice);
+        put(&mut target.kind, what.kind);
+        put(&mut target.pitch, what.pitch.map(|n| n.to_string().into()));
+        put(&mut target.datablock, what.datablock);
+        put(&mut target.group, what.group);
+        put(&mut target.render, what.render);
+        put(&mut target.sensed.visible, what.visible);
+        put(&mut target.friendly, what.friendly);
+    }
     fn at(&mut self, id: &str) -> Option<&mut Target> {
         self.list.get_mut(to_int(id) as usize)
     }

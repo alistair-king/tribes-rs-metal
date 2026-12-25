@@ -3,24 +3,22 @@ use super::{
     input::Move,
     methods::{add_rows, this, truth, Row},
     shape::Health,
-    space::{v, Bounds},
+    space::v,
     Sim,
 };
 use crate::{
-    collision::{Block, V},
+    collision::{
+        prism::{box_faces, Face},
+        Block, V,
+    },
     engine::{
-        boot::TICK,
         matrix::{self, Vector},
         vm::{Objects, Vm},
     },
-    movement::{Armour, Body, Push, Underwater},
+    movement::{Armour, Around, Obstacles, Push, STEP},
 };
 use std::{collections::HashMap, f32::consts::TAU};
 
-/// Movement steps in one tick.
-const STEPS: usize = 4;
-/// How close counts as touching.
-const TOUCH: f32 = 0.02;
 /// Farther than anything moves in a tick.
 const NEAR: f32 = 20.;
 /// Triggers that also work the image in the slot of the same number.
@@ -45,42 +43,55 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
 }
 
 impl Sim {
-    /// Forces become accelerations here, as the solver has no masses.
     fn armour(&self, id: u32, data: u32) -> Armour {
         let n = |name| self.number(data, name);
-        let mass = self.mass(id).max(0.01);
+        let ticks = |name| n(name).max(0.) as u32;
+        let slope = |name| n(name).to_radians().cos();
+        let [width, length, height] = self.floats(data, "boundingBox");
         Armour {
-            underwater: Underwater {
-                density: n("density").max(0.01),
-                drag: n("drag"),
-                forward: n("maxUnderwaterForwardSpeed"),
-                backward: n("maxUnderwaterBackwardSpeed"),
-                side: n("maxUnderwaterSideSpeed"),
-                jet: n("underwaterJetForce") / mass,
-                vertical: n("underwaterVertJetFactor"),
-                drain: n("underwaterJetEnergyDrain"),
-            },
-            mass,
-            capacity: n("maxEnergy"),
-            drain: n("jetEnergyDrain"),
+            size: V(width, length, height),
+            mass: self.mass(id).max(0.01),
+            drag: n("drag"),
+            density: n("density").max(0.01),
+            step: n("maxStepHeight"),
+            free_ski: self.is_on(data, "noFrictionOnSki"),
+            run_force: n("runForce"),
+            run_drain: n("runEnergyDrain"),
+            min_run: n("minRunEnergy"),
+            run_cos: slope("runSurfaceAngle"),
+            speeds: [
+                n("maxForwardSpeed"),
+                n("maxBackwardSpeed"),
+                n("maxSideSpeed"),
+            ],
+            wet_speeds: [
+                n("maxUnderwaterForwardSpeed"),
+                n("maxUnderwaterBackwardSpeed"),
+                n("maxUnderwaterSideSpeed"),
+            ],
+            jump_force: n("jumpForce"),
+            jump_drain: n("jumpEnergyDrain"),
+            min_jump: n("minJumpEnergy"),
+            jump_cos: slope("jumpSurfaceAngle"),
+            jump_delay: ticks("jumpDelay"),
+            jump_speeds: [n("minJumpSpeed"), n("maxJumpSpeed")],
+            jet_force: n("jetForce"),
+            wet_jet_force: n("underwaterJetForce").max(0.01),
+            wet_lift: n("underwaterVertJetFactor"),
+            jet_drain: n("jetEnergyDrain"),
+            wet_jet_drain: n("underwaterJetEnergyDrain"),
             min_jet: n("minJetEnergy"),
-            forward: n("maxForwardSpeed"),
-            backward: n("maxBackwardSpeed"),
-            side: n("maxSideSpeed"),
-            run: n("runForce") / mass,
-            jump: n("jumpForce") / mass,
-            jet: n("jetForce") / mass,
-            tilt: n("maxJetHorizontalPercentage"),
             jet_speed: n("maxJetForwardSpeed").max(0.01),
-            run_angle: n("runSurfaceAngle"),
-            jump_angle: n("jumpSurfaceAngle"),
-            horiz_max: n("horizMaxSpeed"),
-            horiz_resist: n("horizResistSpeed"),
-            horiz_factor: n("horizResistFactor"),
-            up_max: n("upMaxSpeed"),
-            up_resist: n("upResistSpeed"),
-            up_factor: n("upResistFactor"),
+            jet_share: n("maxJetHorizontalPercentage"),
+            horiz: [
+                n("horizResistSpeed"),
+                n("horizResistFactor"),
+                n("horizMaxSpeed"),
+            ],
+            up: [n("upResistSpeed"), n("upResistFactor"), n("upMaxSpeed")],
             impact: n("minImpactSpeed"),
+            recover_delay: ticks("recoverDelay"),
+            recover_scale: n("recoverRunForceScale"),
         }
     }
 }
@@ -94,9 +105,19 @@ impl Vm<Sim> {
             }
         }
         // A callback may have deleted the player.
-        if self.host.get(id).is_none() {
-            return;
+        if self.host.get(id).is_some() {
+            self.move_player(id, input);
         }
+    }
+    /// The same step once more, after a server corrected an earlier one. What
+    /// others see and hear of it has already happened.
+    pub(super) fn walk_again(&mut self, id: u32, input: Move) {
+        let animation = std::mem::take(&mut self.host.shape(id).animation);
+        self.host.refill(id);
+        self.move_player(id, input);
+        self.host.shape(id).animation = animation;
+    }
+    fn move_player(&mut self, id: u32, input: Move) {
         let Some(data) = self.host.reference(id, "dataBlock") else {
             return;
         };
@@ -111,8 +132,7 @@ impl Vm<Sim> {
             return self.tick_body(id, false, false);
         }
         let armour = self.host.armour(id, data);
-        let [width, length, height] = self.host.floats(data, "boundingBox");
-        let gravity = -self.host.space.gravity;
+        let height = armour.size.2;
         let low = self.host.number(data, "minLookAngle");
         let high = self.host.number(data, "maxLookAngle");
         // Scripts may have moved or turned the player since the last tick.
@@ -124,78 +144,52 @@ impl Vm<Sim> {
         let shape = self.host.shape(id);
         shape.body.pos = V(x, y, z);
         shape.yaw = ahead[0].atan2(ahead[1]);
-        let mut push = Push::default();
-        if shape.health == Health::Enabled {
+        let mut push = Push {
+            held: shape.move_disabled,
+            dead: shape.health != Health::Enabled,
+            ..Push::default()
+        };
+        if !push.dead {
             let yaw = if turned { 0. } else { input.yaw };
             shape.yaw = (shape.yaw + yaw).rem_euclid(TAU);
             shape.pitch = (shape.pitch + input.pitch).min(high).max(low);
-            if !shape.move_disabled {
-                let [right, forward, _] = input.axes;
-                push = Push {
-                    yaw: shape.yaw,
-                    forward,
-                    right,
-                    jump: input.triggers[JUMP],
-                    jet: input.triggers[JET],
-                };
-            }
+            [push.right, push.forward, _] = input.axes;
+            (push.jump, push.jet) = (input.triggers[JUMP], input.triggers[JET]);
         }
         push.yaw = shape.yaw;
-        // Jumping waits for a new press. The jets start again as soon as there
-        // is energy.
-        shape.body.pending_jump = push.jump && !shape.jump_held;
         shape.jump_held = push.jump;
-        shape.body.exhausted = false;
-        let jumps = shape.body.pending_jump;
 
         let yaw = shape.yaw;
         let mut body = std::mem::take(&mut shape.body);
         let mut energy = shape.energy;
-        let obstacles = self.obstacles(id, height);
-        let V(x, y, z) = body.velocity * (TICK as f32 * 0.001);
+        let others = self.players_near(id, height);
+        let V(x, y, z) = body.velocity * STEP;
         let around = self.world_box(id);
         let zones = self.zones(around, [x, y, z]);
-        let [x, y, z] = zones.force;
-        let carried = V(x, y, z) * (TICK as f32 * 0.001 / STEPS as f32 / armour.mass);
+        let liquid = self.host.liquid(place.position, height);
+        let around = Around {
+            gravity: self.host.space.gravity * zones.gravity,
+            force: v(zones.force),
+            slow: zones.speed,
+            medium: liquid.map(|l| l.medium).unwrap_or_default(),
+        };
         let passable = self.host.permeable(id);
-        let (mut touched, mut impacts) = (Vec::new(), Vec::new());
-        self.with_world(|vm, world| {
-            world.role_size = Some(V(width, length, height));
+        let fixed = self.types(&["Static"]);
+        let met = self.with_world(|_, world| {
             world.passable = passable;
-            for _ in 0..STEPS {
-                let V(x, y, z) = body.pos;
-                let liquid = vm.host.liquid([x, y, z], height);
-                let medium = liquid.map(|l| l.medium).unwrap_or_default();
-                // The shape's own tick recharges, even during jetting.
-                let gravity = gravity * zones.gravity;
-                body.accelerate(armour, gravity, medium, push, 0., &mut energy);
-                body.velocity = body.velocity + carried;
-                body.travel(&armour, world, |now, _, before| {
-                    let near = world.touched(now.pos, TOUCH);
-                    let stopped = now.velocity - before;
-                    if stopped.length() > armour.impact {
-                        impacts.push((near.first().copied(), stopped));
-                    }
-                    touched.extend(near);
-                });
-                for (other, bounds) in &obstacles {
-                    let before = body.velocity;
-                    if push_out(&mut body, [width, length, height], *bounds) {
-                        let stopped = body.velocity - before;
-                        if stopped.length() > armour.impact {
-                            impacts.push((Some(*other), stopped));
-                        }
-                        touched.push(*other);
-                    }
-                }
-            }
+            let obstacles = Obstacles {
+                world,
+                others: &others,
+                fixed,
+            };
+            let met = body.tick(&armour, push, around, &obstacles, &mut energy);
             world.passable.clear();
+            met
         });
-        body.velocity = body.velocity * zones.speed;
         let V(x, y, z) = body.pos;
+        let (jets, jumped) = (body.jetting, body.jumped);
         let shape = self.host.shape(id);
-        let jumped = jumps && !body.pending_jump && body.velocity.2 > shape.body.velocity.2;
-        shape.animation.airborne = if touched.is_empty() && body.support.is_none() {
+        shape.animation.airborne = if body.support.is_none() {
             shape.animation.airborne + 1
         } else {
             0
@@ -208,9 +202,9 @@ impl Vm<Sim> {
                 rotation: matrix::rotation([0., 0., 1.], yaw),
             },
         );
-        self.warm(id, data, push.jet && energy > armour.min_jet);
-        self.tick_body(id, push.jet && energy > armour.min_jet, jumped);
-        self.report_contacts(id, touched, impacts);
+        self.warm(id, data, jets);
+        self.tick_body(id, jets, jumped);
+        self.report_contacts(id, met.touched, met.impacts);
         for check in [Self::check_liquid, Self::check_area] {
             if self.host.get(id).is_some() {
                 check(self, id);
@@ -293,18 +287,17 @@ impl Vm<Sim> {
         };
         looks
     }
-    /// Boxes a player can bump into, close enough to matter in this tick.
-    fn obstacles(&mut self, id: u32, height: f32) -> Vec<(u32, Bounds)> {
+    /// Players to bump into, close enough to matter in this tick.
+    fn players_near(&mut self, id: u32, height: f32) -> Vec<Face> {
         let kinds = self.types(&["Player"]);
         let at = self.host.position(id);
         let mut found = Vec::new();
         for other in self.host.boxed(kinds) {
             if other != id {
-                let bounds = self.world_box(other);
-                let near =
-                    |i: usize| at[i] + NEAR > bounds[0][i] && at[i] - NEAR < bounds[1][i] + height;
+                let [low, high] = self.world_box(other);
+                let near = |i: usize| at[i] + NEAR > low[i] && at[i] - NEAR < high[i] + height;
                 if (0..3).all(near) {
-                    found.push((other, bounds));
+                    found.extend(box_faces(v(low), v(high), other, kinds));
                 }
             }
         }
@@ -358,35 +351,6 @@ impl Vm<Sim> {
         let liquid = self.host.liquid(self.host.position(id), height);
         self.wet(id, liquid);
     }
-}
-
-/// Move a body out of a box by the shortest way and stop it there.
-fn push_out(body: &mut Body, [width, length, height]: Vector, bounds: Bounds) -> bool {
-    let V(x, y, z) = body.pos;
-    let low = [x - width * 0.5, y - length * 0.5, z];
-    let high = [x + width * 0.5, y + length * 0.5, z + height];
-    let ways = (0..3).flat_map(|i| {
-        let mut up = [0.; 3];
-        up[i] = 1.;
-        let [x, y, z] = up;
-        let up = V(x, y, z);
-        [
-            (bounds[1][i] - low[i], up),
-            (high[i] - bounds[0][i], up * -1.),
-        ]
-    });
-    let (depth, normal) = ways.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-    let into = -body.velocity.dot(normal);
-    // Two players at the same spot, for example at a spawn point, can leave.
-    if depth <= 0. || into <= 0. {
-        return false;
-    }
-    body.pos = body.pos + normal * depth;
-    body.velocity = body.velocity + normal * into;
-    if normal.2 > 0. {
-        body.support = Some(normal);
-    }
-    true
 }
 
 /// The part of a player's box that a point belongs to.

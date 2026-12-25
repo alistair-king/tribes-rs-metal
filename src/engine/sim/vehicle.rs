@@ -6,7 +6,6 @@ mod rigid;
 mod wheels;
 
 use super::{
-    connection::CLIENT,
     input::Move,
     methods::{add_rows, this, truth, Row},
     sound::Place,
@@ -17,8 +16,9 @@ use crate::{
     collision::{add_edges, Block, Contact, World, V},
     engine::{
         matrix::{self, Rotation, Transform, Vector},
-        vm::{Objects, Vm},
+        vm::Vm,
     },
+    network::wire::Record,
 };
 use rigid::{Rigid, TOUCH};
 use wheels::Wheel;
@@ -113,6 +113,14 @@ impl Sim {
             torque: V::default(),
             bounce: self.number(data, "bodyRestitution"),
             friction: self.number(data, "bodyFriction"),
+        }
+    }
+    /// How a server says that a vehicle is steered.
+    pub(super) fn receive_steering(&mut self, id: u32, jets: bool, message: &Record) {
+        let vehicle = self.vehicles.entry(id).or_default();
+        vehicle.jets = jets;
+        if let Some(turn) = message.float("steeringYaw") {
+            vehicle.steering = [turn, message.float("steeringPitch").unwrap_or(0.)];
         }
     }
     /// A push away from the middle also turns a vehicle.
@@ -537,7 +545,7 @@ impl Vm<Sim> {
 impl Vm<Sim> {
     /// What the local player moves with: a body, or the vehicle it sits in.
     fn moving(&self) -> Option<u32> {
-        let id = self.host.control(self.host.find(CLIENT)?)?;
+        let id = self.host.own_control()?;
         Some(self.host.mount(id).map_or(id, |(mount, _)| mount))
     }
     /// How far its lowest point is above the terrain.

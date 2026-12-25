@@ -1,14 +1,10 @@
-//! The same inputs that the first engine of this project got, compared with what
-//! it recorded in tests/traces. Its ticks were 8 ms long, ours are 32 ms.
+//! How fast weapons fire, compared with what the first engine of this project
+//! recorded in tests/traces. Its ticks were 8 ms long, ours are 32 ms.
 use super::{
     folder,
     play::{ask, host, press, ticks, wait_for_match, ME},
     *,
 };
-
-/// Ticks of the first engine in one of ours.
-const RATIO: usize = 4;
-const TICKS: usize = 312;
 
 /// The start of a trace: on the same spot, with the same view.
 fn start(name: &str) -> (Vm<Sim>, Folder) {
@@ -21,79 +17,9 @@ fn start(name: &str) -> (Vm<Sim>, Folder) {
     vm.eval_text(&format!("$me = {ME};"));
     (vm, user)
 }
-/// Run, hop, jet, coast, strafe and ski: forward, right, jump and jet in each
-/// of our ticks.
-fn keys(tick: usize) -> [bool; 4] {
-    let at = tick * RATIO;
-    [
-        at < 750,
-        (750..1000).contains(&at),
-        (250..260).contains(&at) || at >= 1000,
-        (375..560).contains(&at),
-    ]
-}
-/// Position, velocity and energy after each of our ticks.
-type Trace = Vec<[f32; 7]>;
-
-fn old_movement() -> Trace {
-    let numbers = |line: &str| {
-        let mut words = line.split(' ').map(|word| word.parse().unwrap());
-        std::array::from_fn(|_| words.next().unwrap())
-    };
-    saved("movement").lines().map(numbers).collect()
-}
 fn saved(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/traces");
     std::fs::read_to_string(path.join(format!("{name}.txt"))).unwrap()
-}
-fn new_movement(vm: &mut Vm<Sim>, start: [f32; 7]) -> Trace {
-    let [x, y, z, a, b, c, energy] = start;
-    // A moment in the air, so that no ground is left under the feet.
-    vm.eval_text("$me.setTransform(\"0 0 600\");");
-    ticks(vm, 2);
-    vm.eval_text(&format!(
-        "$me.setTransform(\"{x} {y} {z} 0 0 1 0.4\"); $me.setVelocity(\"{a} {b} {c}\");
-         $me.setEnergyLevel({energy}); $held = 0; $held1 = 0;"
-    ));
-    let run = |tick| {
-        let [forward, right, jump, jet] = keys(tick).map(u32::from);
-        vm.eval_text(&format!(
-            "$mvForwardAction = {forward}; $mvRightAction = {right};
-             $mvTriggerCount2 += ({jump} != $held); $held = {jump};
-             $mvTriggerCount3 += ({jet} != $held1); $held1 = {jet};"
-        ));
-        ticks(vm, 1);
-        ask(
-            vm,
-            "$me.getPosition() SPC $me.getVelocity() SPC $me.getEnergyLevel()",
-        )
-    };
-    (1..TICKS).map(run).collect()
-}
-
-#[test]
-#[ignore = "requires the local installer"]
-fn movement_matches_the_old_engine() {
-    let old = old_movement();
-    let (mut vm, _user) = start("trace-movement");
-    let new = new_movement(&mut vm, old[0]);
-    // One energy unit is what a jet uses in about 40 ms.
-    let recharge = 0.256;
-    let mut jetted = 0.;
-    for (tick, (new, old)) in (1..).zip(new.iter().zip(&old[1..])) {
-        for i in 0..6 {
-            assert!(
-                (new[i] - old[i]).abs() < 0.01,
-                "{tick}: {new:?}, was {old:?}"
-            );
-        }
-        // The original also recharges during jetting, which the old engine
-        // did not. Nothing else may differ.
-        let [.., jet] = keys(tick);
-        jetted += f32::from(u8::from(jet));
-        let (now, most) = (new[6], (old[6] + jetted * recharge).min(60.));
-        assert!((now - most).abs() < 0.6, "{tick}: energy {now}, not {most}");
-    }
 }
 
 #[test]

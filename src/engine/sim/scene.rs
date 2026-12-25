@@ -1,10 +1,10 @@
 //! What the local player sees, as a list for the renderer. It is made from the
 //! same objects and files that the simulation uses, whatever they are called.
-use super::{connection::CLIENT, gui::paint, sound::ears::Ears, storm, Sim};
+use super::{gui::paint, sound::ears::Ears, storm, Sim};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     matrix::{self, Transform, Vector},
-    vm::{Objects, Vm},
+    vm::Vm,
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -102,7 +102,7 @@ fn unit(v: Vector) -> Vector {
 impl Vm<Sim> {
     /// What the local player looks through.
     fn viewer(&self) -> Option<u32> {
-        let control = self.host.control(self.host.find(CLIENT)?)?;
+        let control = self.host.own_control()?;
         Some(self.host.viewpoint(control))
     }
     pub(super) fn first_of(&self, class: &str) -> Option<u32> {

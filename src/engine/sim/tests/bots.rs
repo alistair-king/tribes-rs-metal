@@ -46,13 +46,14 @@ const TELL: &str = "function everyone() {
 #[test]
 #[ignore = "requires the local installer"]
 fn bots_find_their_way_through_a_base() {
-    // Rooms, stairs, a shaft to jet up and an outside between them.
+    // Rooms, stairs, a shaft to jet up and an outside between them. Stations
+    // look at the wall behind them.
     for mission in ["Katabatic", "Sanctuary"] {
         let (mut vm, _user) = join(&format!("ways{mission}"), mission);
         vm.eval_text(PUPPETS);
         vm.eval_text(
             "$flag = $TeamFlag[1].getPosition();
-             $station = front(first(StationInventory, 1), 1.5);
+             $station = front(first(StationInventory, 1), -2.5);
              $down = puppet(Down, 1, $flag); $down.stepMove($station, 0.5);
              $up = puppet(Up, 1, $station); $up.stepMove($flag, 0.5);",
         );

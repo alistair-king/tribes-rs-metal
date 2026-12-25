@@ -66,6 +66,11 @@ impl Default for Space {
     }
 }
 impl Space {
+    /// Read models again, for example with other sequences.
+    pub(super) fn forget_shapes(&mut self) {
+        self.shapes.clear();
+        self.bodies.clear();
+    }
     fn forget_terrain(&mut self) {
         (self.world, self.nodes) = (None, None);
     }
@@ -381,21 +386,13 @@ impl Vm<Sim> {
     }
     fn build_world(&mut self) -> World {
         // Cells must be wide enough for the largest player.
-        let sizes = self
-            .host
-            .ids()
-            .filter(|id| self.host.is_a(*id, "PlayerData"));
-        let sizes = sizes.map(|id| self.host.floats::<3>(id, "boundingBox"));
-        let pad = sizes.fold(0f32, |pad, [x, y, _]| pad.max(x).max(y)) * 0.5;
         self.host.space.changed.clear();
         self.host.space.solid.clear();
         for id in self.host.space.placed.clone() {
             self.host.moved(id);
         }
         let Some(terrain) = self.host.terrain() else {
-            let mut world = World::empty();
-            world.pad = world.pad.max(pad);
-            return world;
+            return World::empty();
         };
         let heights = self.terrain_heights(terrain);
         let holes = crate::terrain::empty_squares(&self.host.text(terrain, "emptySquares"));
@@ -405,7 +402,6 @@ impl Vm<Sim> {
             &heights,
             &holes.unwrap_or_else(|_| vec![0; heights.len()]),
             self.host.type_mask(terrain),
-            pad,
         )
     }
     /// Heights of all 256 rows of a terrain, in metres.

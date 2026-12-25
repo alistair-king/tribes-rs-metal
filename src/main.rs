@@ -10,6 +10,7 @@ const HELP: &str = "\
 Usage: tribes [game] [options]     play in a window
        tribes server [options]     run a server without graphics for a moment
                                    and list the engine calls a mod still lacks
+       tribes play FILE            watch a recording
        tribes recording FILE       show what a recording holds
 
 Options of the original game, among others:
@@ -29,7 +30,11 @@ fn start() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("server") => check_server(&args[1..]),
-        Some("game") => play(&args[1..]),
+        Some("game") => play(&args[1..], None),
+        Some("play") => match &args[1..] {
+            [file, options @ ..] => play(options, Some(Path::new(file))),
+            _ => Err(io::Error::other(HELP)),
+        },
         Some("recording") => match &args[1..] {
             [file] => show_recording(Path::new(file)),
             _ => Err(io::Error::other(HELP)),
@@ -41,12 +46,12 @@ fn start() -> io::Result<()> {
         Some(other) if !other.starts_with('-') => {
             Err(io::Error::other(format!("unknown command {other}\n{HELP}")))
         }
-        _ => play(&args),
+        _ => play(&args, None),
     }
 }
 
-/// Play in a window. Without a mission, it starts with the menu.
-fn play(options: &[String]) -> io::Result<()> {
+/// Play in a window. Without a mission or a recording, it starts with the menu.
+fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
     let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
     let user = Path::new("user");
     prepare_player(&game, user)?;
@@ -61,6 +66,9 @@ fn play(options: &[String]) -> io::Result<()> {
         eprintln!("{line}");
     }
     vm.echo = true;
+    if let Some(file) = recording {
+        vm.play_recording(file)?;
+    }
     draw::run("Tribes 2", &mut Play::new(vm))
 }
 /// Show the licence once and give the player a name to start with.

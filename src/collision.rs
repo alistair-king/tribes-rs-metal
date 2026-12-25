@@ -1,5 +1,6 @@
 //! Collision with the terrain and the faces of objects.
 mod hull;
+pub(crate) mod prism;
 pub(crate) use hull::{add_edges, Contact, Hull, Pose};
 
 use std::ops::{Add, Mul, Sub};
@@ -31,12 +32,6 @@ impl V {
     pub fn length(self) -> f32 {
         self.dot(self).sqrt()
     }
-    pub fn limited(self, max: f32) -> Self {
-        self * (max / self.length().max(max).max(1e-8))
-    }
-    pub fn planar(self, n: Self) -> Self {
-        self - n * self.dot(n)
-    }
     pub fn cross(self, b: Self) -> Self {
         Self(
             self.1 * b.2 - self.2 * b.1,
@@ -47,7 +42,8 @@ impl V {
 }
 
 pub(crate) const UP: V = V(0., 0., 1.);
-const RADIUS: f32 = 0.6;
+/// Rounding must not put a face into the cell next to its own.
+const EDGE: f32 = 0.01;
 const CELL: f32 = 8.;
 const WIDTH: usize = 256;
 
@@ -191,9 +187,6 @@ struct CellFace {
 }
 
 pub(crate) struct World {
-    /// The largest body that will move here. Set it before inserting faces.
-    pub(crate) pad: f32,
-    pub(crate) role_size: Option<V>,
     /// Script objects that whoever moves next can pass.
     pub(crate) passable: Vec<u32>,
     /// Faces of each script object.
@@ -214,8 +207,6 @@ impl World {
             terrain_mask: 0,
             repeat: None,
             faces: Vec::new(),
-            pad: RADIUS,
-            role_size: None,
             passable: vec![],
             owned: Default::default(),
             unused: vec![],
@@ -252,10 +243,8 @@ impl World {
         heights: &[f32],
         holes: &[u8],
         mask: u32,
-        pad: f32,
     ) -> Self {
         let mut world = Self::empty();
-        world.pad = world.pad.max(pad);
         world.terrain_mask = mask;
         world.insert_heights(origin, spacing, heights, holes);
         world
@@ -320,25 +309,23 @@ impl World {
     }
     fn cells_of(&self, index: u32) -> impl Iterator<Item = usize> + use<> {
         let Triangle { a, b, c, .. } = self.faces[index as usize];
-        let pad = self.pad;
-        // Pad each triangle by the body radius so a single cell lookup suffices.
         let range = |a: f32, b: f32, c: f32| {
-            Self::index(a.min(b).min(c) - pad)..=Self::index(a.max(b).max(c) + pad)
+            Self::index(a.min(b).min(c) - EDGE)..=Self::index(a.max(b).max(c) + EDGE)
         };
         let columns = range(a.0, b.0, c.0);
         range(a.1, b.1, c.1).flat_map(move |y| columns.clone().map(move |x| x + y * WIDTH))
     }
     // The central grid also holds unique mission geometry, including objects
     // beyond its edges. Reuse only the terrain prefix for neighbouring tiles.
-    fn offsets(&self, a: V, b: V, pad: f32) -> impl Iterator<Item = V> {
+    fn offsets(&self, a: V, b: V) -> impl Iterator<Item = V> {
         let (origin, span) = self.repeat.unwrap_or_default();
         let range = |lo: f32, hi: f32, base: f32| {
             let tile = |v: f32| ((v - base) / span).floor() as i32;
             if span <= 0. || !span.is_finite() {
                 return 0..=0;
             }
-            let first = tile(lo.min(hi) - pad);
-            let last = tile(lo.max(hi) + pad);
+            let first = tile(lo.min(hi));
+            let last = tile(lo.max(hi));
             if last.saturating_sub(first) > 64 {
                 return 0..=0;
             }
@@ -351,35 +338,6 @@ impl World {
                 (i != 0 || j != 0).then_some(V(i as f32 * span, j as f32 * span, 0.))
             })
         }))
-    }
-    fn nearby(&self, p: V, bottom: f32, top: f32) -> impl Iterator<Item = Triangle> + '_ {
-        self.offsets(p, p, self.pad).flat_map(move |offset| {
-            let local = p - offset;
-            self.cells[Self::index(local.0) + WIDTH * Self::index(local.1)]
-                .iter()
-                .filter_map(move |entry| {
-                    if entry.high < bottom || entry.low > top {
-                        return None;
-                    }
-                    let i = entry.index;
-                    let mut face = self.faces[i as usize];
-                    if face
-                        .owner
-                        .is_some_and(|(id, _)| self.passable.contains(&id))
-                    {
-                        return None;
-                    }
-                    if offset != V::default() {
-                        if i as usize >= self.terrain_faces {
-                            return None;
-                        }
-                        face.a = face.a + offset;
-                        face.b = face.b + offset;
-                        face.c = face.c + offset;
-                    }
-                    Some(face)
-                })
-        })
     }
     fn kind(&self, index: usize) -> u32 {
         self.faces[index]
@@ -400,7 +358,7 @@ impl World {
     }
     /// Faces of these types near a box. One face can come up several times.
     fn around(&self, low: V, high: V, mask: u32) -> impl Iterator<Item = (usize, V)> + '_ {
-        self.offsets(low, high, 0.).flat_map(move |offset| {
+        self.offsets(low, high).flat_map(move |offset| {
             let (low, high) = (low - offset, high - offset);
             let columns = Self::index(low.0)..=Self::index(high.0);
             let cells = (Self::index(low.1)..=Self::index(high.1))
@@ -416,6 +374,36 @@ impl World {
                 })
             })
         })
+    }
+    /// Every face near a box that whoever moves next can't pass.
+    pub(crate) fn faces(&self, low: V, high: V) -> Vec<prism::Face> {
+        let found = self.around(low, high, u32::MAX);
+        let mut found: Vec<_> = found
+            .filter(|(index, offset)| {
+                let face = self.faces[*index];
+                let owner = face.owner.map(|(id, _)| id);
+                let (low, high) = (low - *offset, high - *offset);
+                let apart = |axis: fn(V) -> f32| {
+                    let [a, b, c] = [face.a, face.b, face.c].map(axis);
+                    a.min(b).min(c) > axis(high) || a.max(b).max(c) < axis(low)
+                };
+                !owner.is_some_and(|id| self.passable.contains(&id))
+                    && !(apart(|v| v.0) || apart(|v| v.1) || apart(|v| v.2))
+            })
+            .collect();
+        // Large faces lie in several cells.
+        found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1 .0.total_cmp(&b.1 .0)));
+        found.dedup();
+        let faces = found.into_iter().map(|(index, offset)| {
+            let face = self.faces[index];
+            prism::Face {
+                corners: [face.a, face.b, face.c].map(|p| p + offset),
+                normal: face.n,
+                owner: self.owner(index),
+                mask: self.kind(index),
+            }
+        });
+        faces.collect()
     }
     /// Whether any face of these types reaches into a box.
     pub(crate) fn touches(&self, center: V, half: V, mask: u32) -> bool {
@@ -535,26 +523,6 @@ impl World {
                 .then(square(a.1).total_cmp(&square(b.1)))
         })
     }
-    /// Script objects within `margin` of a player at `feet`.
-    pub(crate) fn touched(&self, feet: V, margin: f32) -> Vec<u32> {
-        let (radius, offsets) = self.spheres();
-        let radius = radius + margin;
-        let mut found = Vec::new();
-        for face in self.nearby(feet, feet.2 - margin, feet.2 + offsets[2] + radius) {
-            let Some((id, _)) = face.owner else {
-                continue;
-            };
-            let near = |offset: f32| {
-                let center = feet + UP * offset;
-                (center - face.nearest(center)).length() < radius
-            };
-            if !found.contains(&id) && offsets.into_iter().any(near) {
-                found.push(id);
-            }
-        }
-        found
-    }
-
     /// Follow the entire segment, so that nothing fast passes a thin wall.
     /// Without `PRUNE` it looks at every face, for tests.
     fn trace<const PRUNE: bool>(
@@ -568,7 +536,7 @@ impl World {
         let mut normal = UP;
         let range = |a: f32, b: f32| Self::index(a.min(b))..=Self::index(a.max(b));
         let mut nearest = 2.;
-        for offset in self.offsets(origin, origin + delta, 0.) {
+        for offset in self.offsets(origin, origin + delta) {
             let origin = origin - offset;
             let end = origin + delta;
             for y in range(origin.1, end.1) {
@@ -613,53 +581,6 @@ impl World {
         }
         (nearest <= 1.).then_some((origin + delta * nearest, normal, hit))
     }
-    // Approximate the armour volume with overlapping spheres. Keep the tested base dimensions.
-    fn spheres(&self) -> (f32, [f32; 3]) {
-        if let Some(V(x, y, z)) = self.role_size {
-            let r = x.min(y) * 0.5;
-            (r, [r, z * 0.5, z - r])
-        } else {
-            (RADIUS, [RADIUS, 1.15, 1.7])
-        }
-    }
-    pub fn resolve(&self, feet: &mut V, velocity: &mut V) -> Option<V> {
-        let (radius, offsets) = self.spheres();
-        let mut support: Option<V> = None;
-        for _ in 0..6 {
-            let mut depth = 0.;
-            let mut normal = UP;
-            for face in self.nearby(
-                *feet,
-                feet.2 + offsets[0].min(offsets[2]) - radius,
-                feet.2 + offsets[0].max(offsets[2]) + radius,
-            ) {
-                for offset in offsets {
-                    let center = *feet + UP * offset;
-                    if (center - face.a).dot(face.n).abs() >= radius {
-                        continue;
-                    }
-                    let delta = center - face.nearest(center);
-                    let distance = delta.length();
-                    if radius - distance > depth && distance > 1e-6 {
-                        normal = delta * (1. / distance);
-                        depth = radius - distance;
-                    }
-                }
-            }
-            if depth <= 0. {
-                break;
-            }
-            *feet = *feet + normal * (depth + 0.00005);
-            let into = velocity.dot(normal);
-            if into < 0. {
-                *velocity = *velocity - normal * into;
-            }
-            if normal.2 > 0. && support.is_none_or(|old| normal.2 > old.2) {
-                support = Some(normal);
-            }
-        }
-        support
-    }
 }
 
 #[cfg(test)]
@@ -678,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn stacked_floors_keep_nearest_hit_and_sphere_contacts() {
+    fn stacked_floors_keep_the_nearest_hit() {
         let mut world = World::empty();
         for z in [-20., 0., 4., 20.] {
             put(&mut world, V(-5., -5., z), V(5., -5., z), V(0., 5., z));
@@ -694,11 +615,6 @@ mod tests {
                 world.trace::<false>(origin, delta, u32::MAX, &[])
             );
         }
-        let mut feet = UP * 1.8;
-        let mut velocity = UP;
-        world.resolve(&mut feet, &mut velocity);
-        assert!((feet.2 - 1.7).abs() < 0.001);
-        assert!(velocity.length() < 0.001);
     }
 
     #[test]
@@ -740,20 +656,6 @@ mod tests {
     }
 
     #[test]
-    fn role_radius_reaches_across_cell_boundary() {
-        let mut world = World::empty();
-        world.pad = 3.1;
-        put(&mut world, V(1., -10., 0.), V(1., 10., 0.), V(1., 0., 20.));
-        let mut feet = V(-1., 0., 0.);
-        let mut velocity = V(1., 0., 0.);
-        world.resolve(&mut feet, &mut velocity);
-        assert_eq!(feet.0, -1.);
-        world.role_size = Some(V(6.2, 6.2, 9.));
-        world.resolve(&mut feet, &mut velocity);
-        assert!((feet.0 + 2.1).abs() < 0.001);
-        assert_eq!(velocity.0, 0.);
-    }
-    #[test]
     fn periodic_floor_and_sweeps_do_not_duplicate_structures() {
         let mut world = World::empty();
         world.repeat = Some((V(-4., -4., 0.), 8.));
@@ -767,9 +669,14 @@ mod tests {
         assert_eq!(world.cast_types(remote, UP * (-5.), WALL, &[]), None);
         let over_the_edge = world.cast_types(V(3., 1., 2.), V(4., 0., -4.), GROUND, &[]);
         assert_eq!(over_the_edge.unwrap().0, V(5., 1., 0.));
-        let mut feet = V(4.01, 1., -0.1);
-        assert!(world.resolve(&mut feet, &mut V::default()).is_some());
-        assert!(feet.2.abs() < 0.001);
+        // Next to the border there is a floor on both sides.
+        let floor = world.faces(V(3.9, 1., -0.1), V(4.1, 1.1, 0.1));
+        let side = |x: f32| {
+            floor
+                .iter()
+                .any(|f| f.corners.iter().any(|c| (c.0 - 4.) * x > 0.))
+        };
+        assert!(side(1.) && side(-1.));
     }
 
     #[test]

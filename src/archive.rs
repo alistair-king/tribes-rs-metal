@@ -92,6 +92,7 @@ pub(crate) fn is_safe(path: &str) -> bool {
         && path.split(['/', '\\']).all(|part| part != "..")
 }
 
+#[derive(Clone)]
 pub(crate) struct Entry {
     /// Original spelling with forward slashes.
     pub name: String,

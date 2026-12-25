@@ -22,6 +22,7 @@ mod input;
 mod item;
 mod lock;
 mod methods;
+mod mirror;
 mod mount;
 mod platform;
 mod player;
@@ -165,6 +166,9 @@ pub struct Sim {
     space: space::Space,
     search: search::Search,
     input: input::Input,
+    /// The game runs elsewhere, and messages say what happens in it.
+    mirrored: bool,
+    mirror: Option<Box<mirror::Mirror>>,
     /// A script asked the game to close.
     pub quit: bool,
 }
@@ -207,6 +211,8 @@ impl Default for Sim {
             space: Default::default(),
             search: Default::default(),
             input: Default::default(),
+            mirrored: false,
+            mirror: None,
             quit: false,
         }
     }
@@ -300,7 +306,11 @@ impl Sim {
         };
         match object.fields.get(&(field.slot, element)) {
             // A deleted object leaves an empty reference.
-            Some(Data::Object(id)) => self.get(*id).map(|o| o.name.clone()).unwrap_or_default(),
+            Some(Data::Object(id)) => match self.get(*id) {
+                Some(object) if object.name.is_empty() => id.to_string().into(),
+                Some(object) => object.name.clone(),
+                None => "".into(),
+            },
             Some(data) => field.kind.print(data),
             None => field.default(element),
         }
@@ -638,7 +648,7 @@ impl Vm<Sim> {
         if is(self, "SceneObject") {
             self.host.place(id);
         }
-        if self.host.get(id).is_some() && is(self, "GameBase") {
+        if self.host.get(id).is_some() && is(self, "GameBase") && !self.host.mirrored {
             let Some(data) = self.host.reference(id, "dataBlock") else {
                 self.unregister(id);
                 return false;
@@ -681,7 +691,7 @@ impl Vm<Sim> {
     fn unregister(&mut self, id: u32) {
         if self.host.is_a(id, "GuiControl") {
             self.notify(id, "onRemove", &[]);
-        } else if ANNOUNCED.iter().any(|class| self.host.is_a(id, class)) {
+        } else if !self.host.mirrored && ANNOUNCED.iter().any(|class| self.host.is_a(id, class)) {
             if let Some(data) = self.host.reference(id, "dataBlock") {
                 self.notify(data, "onRemove", &[id.to_string().into()]);
             }
@@ -740,6 +750,9 @@ impl Vm<Sim> {
     }
     /// One step of the simulation: what moves, then what is due.
     pub fn tick(&mut self) {
+        if self.host.mirrored {
+            return self.tick_mirror();
+        }
         self.show_control();
         let client = self.host.find(connection::CLIENT);
         let steered = client.and_then(|id| self.host.control(id));

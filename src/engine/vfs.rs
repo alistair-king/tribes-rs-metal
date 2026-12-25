@@ -15,16 +15,19 @@ use std::{
 
 const BASE: &str = "base";
 
+#[derive(Clone)]
 enum Source {
     Loose(PathBuf),
     Packed(Arc<fs::File>, archive::Entry),
 }
+#[derive(Clone)]
 struct Item {
     /// Original spelling. Scripts build names such as CTFGame from it.
     name: String,
     source: Source,
 }
 
+#[derive(Clone)]
 pub struct Vfs {
     game: PathBuf,
     user: PathBuf,

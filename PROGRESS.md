@@ -35,7 +35,6 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 - Speed of a slow fall, the diagonal of terrain squares, zones as boxes, and the hull of scaled vehicles.
 - Bots as pilots are untested.
 - Engines of empty vehicles can be heard.
-- Movement is solved in steps of 8 ms, not 32 ms, to keep the feel that was tuned.
 
 **Gone with the first engine**
 

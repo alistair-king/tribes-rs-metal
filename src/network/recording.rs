@@ -80,10 +80,13 @@ impl Recording {
         Connection::resume(self.protocol, &self.start, wheels)
     }
     pub fn blocks(&self) -> Blocks<'_> {
+        self.blocks_from(Bookmark::default())
+    }
+    pub fn blocks_from(&self, place: Bookmark) -> Blocks<'_> {
         Blocks {
-            rest: &self.stream,
+            stream: &self.stream,
             timed: self.protocol == 48,
-            now: 0,
+            place,
         }
     }
 }
@@ -91,24 +94,30 @@ impl Recording {
 /// The blocks in order, each with the time it began in milliseconds. A block that was
 /// cut off ends them.
 pub struct Blocks<'a> {
-    rest: &'a [u8],
+    stream: &'a [u8],
     timed: bool,
+    /// Where the next block starts.
+    pub place: Bookmark,
+}
+#[derive(Clone, Copy, Default)]
+pub struct Bookmark {
+    byte: usize,
     now: u32,
 }
 impl<'a> Iterator for Blocks<'a> {
     type Item = io::Result<(u32, Block<'a>)>;
     fn next(&mut self) -> Option<Self::Item> {
-        let mut rest = self.rest;
+        let mut rest = &self.stream[self.place.byte..];
         if self.timed {
             let (now, after) = rest.split_first_chunk::<4>()?;
-            self.now = u32::from_le_bytes(*now);
+            self.place.now = u32::from_le_bytes(*now);
             rest = after;
         }
         let (head, rest) = rest.split_first_chunk::<2>()?;
         let head = u16::from_le_bytes(*head);
         let (body, rest) = rest.split_at_checked(usize::from(head & 0xfff))?;
-        self.rest = rest;
-        let now = self.now;
+        self.place.byte = self.stream.len() - rest.len();
+        let now = self.place.now;
         let block = match head >> 12 {
             0 => Ok(Block::Packet(body)),
             1 => Ok(Block::Sent),
@@ -122,7 +131,7 @@ impl<'a> Iterator for Blocks<'a> {
         // Protocol 51 stores no times. Its only clock is the moves, and none
         // are made while the connection stalls.
         if !self.timed && matches!(block, Ok(Block::Move(_))) {
-            self.now += MOVE_MS;
+            self.place.now += MOVE_MS;
         }
         Some(block.map(|block| (now, block)))
     }
@@ -139,7 +148,7 @@ fn movement(body: &[u8]) -> io::Result<Block<'_>> {
     Ok(Block::Move(Move {
         axes: axes.map(|n| n as u8),
         rotation: [12, 16, 20].map(|i| word(i) as i16),
-        free_look: body[48] != 0,
-        triggers: std::array::from_fn(|i| body[49 + i] != 0),
+        free_look: body[56] != 0,
+        triggers: std::array::from_fn(|i| body[57 + i] != 0),
     }))
 }

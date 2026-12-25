@@ -370,7 +370,10 @@ fn players_do_not_run_through_each_other() {
     check(
         &mut vm,
         &[
-            ("return A.getPosition() SPC A.getVelocity();", "2 0 0 0 0 0"),
+            (
+                "return A.getPosition() SPC A.getVelocity();",
+                "1.98787 0 0 -0.0100002 0 0",
+            ),
             (
                 "return $hit SPC $met;",
                 "B -20.000000 0.000000 0.000000 20.000000 AB",

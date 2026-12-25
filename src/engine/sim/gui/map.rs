@@ -1,7 +1,6 @@
 //! The command map: a view from above with an icon for each target.
 use super::{
     super::{
-        connection::CLIENT,
         goals::{Goal, Kind},
         methods::{this, truth, Row},
         space::Hit,
@@ -149,7 +148,7 @@ impl Vm<Sim> {
         self.global(name)
     }
     pub(super) fn own_team(&self) -> u32 {
-        let client = self.host.find(CLIENT);
+        let client = self.host.own_connection();
         let link = client.and_then(|id| self.host.connections.get(&id));
         link.map_or(0, |link| link.sensor_group)
     }
@@ -592,7 +591,7 @@ pub(super) const CALLS: &[Row] = &[
         ().into()
     }),
     ("GuiCommanderMap", "selectControlObject", |vm, a| {
-        let control = vm.host.find(CLIENT).and_then(|id| vm.host.control(id));
+        let control = vm.host.own_control();
         let target = control.and_then(|id| vm.host.targets.number(id));
         vm.select_none(this(a));
         if let Some(target) = target {

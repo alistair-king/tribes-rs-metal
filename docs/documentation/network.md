@@ -45,5 +45,7 @@ The older code for moves, their acknowledgement and corrections. It is kept, wit
 `message_tests.rs` uses made-up packets, and random bits on which the original program stopped at known places. To check real recordings too, name their folder:
 
 ```sh
-TRIBES_RECORDINGS=~/Downloads cargo test --release real_recordings -- --include-ignored
+TRIBES_RECORDINGS=~/Downloads cargo test --release recor -- --include-ignored
 ```
+
+This also plays the first minute of each and compares the player's places with the server's. `TRIBES_RECORDING_SECONDS=300` plays five minutes.

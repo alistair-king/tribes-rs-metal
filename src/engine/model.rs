@@ -1170,7 +1170,11 @@ impl Model {
                         .node
                         .map_or(point, |node| pose.nodes[node].point(point))
                 };
-                triangles.extend(mesh.faces.iter().map(|face| face.corners.map(place)));
+                // Files list corners the other way round.
+                triangles.extend(mesh.faces.iter().map(|face| {
+                    let [a, b, c] = face.corners.map(place);
+                    [c, b, a]
+                }));
             }
         }
         triangles

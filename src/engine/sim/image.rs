@@ -89,6 +89,8 @@ pub(super) struct Image {
     skin: u32,
     /// What to change to as soon as the current state allows it.
     pending: Option<Pending>,
+    /// Shots so far, as a server counts them.
+    fire_count: u32,
 }
 #[derive(Clone, Copy)]
 struct Pending {
@@ -105,6 +107,16 @@ impl Image {
         ways.filter_map(|(next, flag)| next[usize::from(flag)])
             .next()
     }
+}
+/// An image as a server describes it.
+#[derive(Default)]
+pub(super) struct Seen {
+    pub data: Option<u32>,
+    pub skin: Option<Rc<str>>,
+    /// Trigger, loaded, ammo, target and wet.
+    pub flags: Vec<bool>,
+    /// Goes up with each shot.
+    pub fire_count: u32,
 }
 pub(super) type Images = [Option<Image>; SLOTS];
 
@@ -218,6 +230,9 @@ impl Vm<Sim> {
     }
     /// Call `image.name(object, slot)`.
     fn notify_image(&mut self, id: u32, slot: usize, name: &str) {
+        if self.host.mirrored {
+            return;
+        }
         if let Some(data) = self.host.image(id, slot).map(|i| i.model.data) {
             let args = [id.to_string().into(), slot.to_string().into()];
             self.notify(data, name, &args);
@@ -253,6 +268,7 @@ impl Vm<Sim> {
             flags,
             skin: wanted.skin,
             pending: None,
+            fire_count: 0,
         });
         self.name_barrel(id, slot, &self.host.objects[&wanted.data].name.clone());
         self.enter(id, slot, 0, true);
@@ -347,6 +363,51 @@ impl Vm<Sim> {
         }
         if !state.script.is_empty() {
             self.notify_image(id, slot, &state.script);
+        }
+    }
+
+    pub(super) fn receive_image(&mut self, id: u32, slot: usize, seen: Seen, new: bool) {
+        if slot >= SLOTS {
+            return;
+        }
+        let Some(data) = seen.data.filter(|id| self.host.get(*id).is_some()) else {
+            self.unmount_image(id, slot);
+            return;
+        };
+        let skin = seen.skin.map_or(0, |skin| to_int(&self.add_tag(&skin)));
+        let old = self.host.image(id, slot).map(|image| image.model.data);
+        if old != Some(data) {
+            let model = Rc::new(self.image_kind(data));
+            self.host.shape(id).images[slot] = Some(Image {
+                model,
+                state: 0,
+                delay: 0.,
+                since: 0,
+                flags: [false; CONDITIONS.len()],
+                skin,
+                pending: None,
+                fire_count: seen.fire_count,
+            });
+        }
+        let Some(image) = self.host.image(id, slot) else {
+            return;
+        };
+        image.skin = skin;
+        if let [trigger, loaded, ammo, target, wet] = seen.flags[..] {
+            image.flags[TRIGGER] = trigger;
+            image.flags[LOADED] = loaded;
+            image.flags[AMMO] = ammo;
+            image.flags[TARGET] = target;
+            image.flags[WET] = wet;
+        }
+        let fired = std::mem::replace(&mut image.fire_count, seen.fire_count) != seen.fire_count;
+        let fires = image.model.states.iter().position(|state| state.fires);
+        let state = image.state;
+        if old != Some(data) {
+            self.enter(id, slot, 0, true);
+        } else if let Some(fires) = fires.filter(|fires| fired && !new && *fires != state) {
+            // It shot, whatever our own copy was doing.
+            self.enter(id, slot, fires, true);
         }
     }
 

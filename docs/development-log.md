@@ -3657,3 +3657,19 @@ We also ran the readers of the original program in a CPU emulator on the same me
 Two mistakes along the way are worth knowing. The length check first compared the header with itself because of a wrong column. Done properly, it showed that protocol 48 recordings can't be timed by counting moves. And for a while the command reported "0 not read" because clean-up had removed the count, so the test with real recordings now checks the end time as well.
 
 Formatting, strict Clippy and all 171 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Movement by the original's rules
+
+The recordings gave us something the first engine never had: the player's keys together with the places where the original server put the player. Our tuned movement was off by at least 7 cm at a typical correction, and often by far more. So we read the original's `updateMove`, `updatePos`, `step` and `findContact` in the disassembly and wrote them again in the same order. Now a typical correction is zero in more than half of the 19 recordings, and below 9 cm in all of them (first minute of each, median over the corrections). Runs and flights between corrections often match to the last bit.
+
+Some difference must remain. The server mostly sends a correction because something happened that the player's own program couldn't know either, such as a hit or a push. So corrections can never be zero throughout, and the plan's check "matches every correction" was too strict. The largest are hundreds of metres: those are respawns.
+
+Four other mistakes came to light on the way:
+
+- The reader took jump and jet from the wrong bytes of each move. Recordings of free look and triggers in `3359668` are wrong for that reason.
+- Triangles of buildings and shapes faced alternating ways. Spheres didn't mind, boxes fell through floors.
+- Eight recordings were off by exactly 4 m. That was no mistake of ours: protocol 51 sends the point that an observer circles, protocol 48 the place of the view.
+- Our bots had learned to fly with the tuned jets. Steering sideways takes up to 80% of the lift in the original, so they hung in shafts. They now climb first and steer in short pushes.
+
+One recording came from a server with another gravity, 26.9 instead of 20. The original's scripts write that number to a second file next to the recording, which we don't have. Such recordings drift between corrections until the gravity changes.
+

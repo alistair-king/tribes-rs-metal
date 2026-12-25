@@ -18,6 +18,7 @@
 #          O place, from which later P and Q count
 #          M move   c colour, 4 bytes   arg an argument of a command
 # ~{ A }           A as long as a flag before it is set
+# @slot            which of the N this is
 # @name            read by code in wire.rs, since it depends on more than the bits
 # A type can end in *X or +X, which applies to the number.
 
@@ -102,7 +103,7 @@ ShapeBaseData : GameBaseData
   isInvincible:b renderWhenDestroyed:b cmdIcon?:D debris?:D underwaterExplosion?:D explosion?:D
   inheritEnergyFromMount:b firstPersonOnly:b useEyePoint:b shieldEffectLifetimeMS:w
   ?{ shieldEffectScale[3]:w }
-  *8{ ?{ hudImageNameFriendly:S hudImageNameEnemy?:S hudRenderCenter:b hudRenderModulated:b
+  *8{ ?{ @slot hudImageNameFriendly:S hudImageNameEnemy?:S hudRenderCenter:b hudRenderModulated:b
     hudRenderAlways:b hudRenderDistance:b hudRenderName:b } }
 MissionMarkerData = ShapeBaseData
 CameraData = ShapeBaseData
@@ -113,7 +114,7 @@ ShapeBaseImageData : GameBaseData
     minTargetingDistance:w }
   cloakable:b lightType:i2 lightType=1,2,3{ lightRadius:w lightTime:w lightColor[4]:f7 }
   shellExitDir[3]:w shellExitVariance:w shellVelocity:w casing?:D emap:b
-  *31{ ?{ stateName:S
+  *31{ ?{ @slot stateName:S
     stateTransitionOnNotLoaded:i5+-1 stateTransitionOnLoaded:i5+-1 stateTransitionOnNoAmmo:i5+-1
     stateTransitionOnAmmo:i5+-1 stateTransitionOnNoTarget:i5+-1 stateTransitionOnTarget:i5+-1
     stateTransitionOnNotWet:i5+-1 stateTransitionOnWet:i5+-1
@@ -337,13 +338,13 @@ GameBase
   datablock?:D ?{ target?:i9 }
 ShapeBase : GameBase
   ?{ ?{ damage:f6 damageState:i2 blowApart:b damageDir:n8 }
-     ?{ *4{ ?{ sound.playing:b sound.playing=1{ sound:D } } } }
-     ?{ *4{ ?{ thread.sequence:i5 thread.state:i2 thread.forward:b thread.atEnd:b } } }
-     ?{ *8{ ?{ image?:D image.skin:tag image.triggerDown:b image.loaded:b image.ammo:b
+     ?{ *4{ ?{ @slot sound.playing:b sound.playing=1{ sound:D } } } }
+     ?{ *4{ ?{ @slot thread.sequence:i5 thread.state:i2 thread.forward:b thread.atEnd:b } } }
+     ?{ *8{ ?{ @slot image?:D image.skin:tag image.triggerDown:b image.loaded:b image.ammo:b
          image.target:b image.wet:b image.fireCount:i3 @initial{ image.firing:b } } } }
      ?{ ?{ cloaked:b hidden:b fading:b fading=1{ fadeOut:b fadeTime:w } fading=0{ faded:b } }
         ?{ ?{ shieldUp:b | shield:n8 shieldPower:f5 } } ?{ skinShift[2]:w } }
-     ?{ ?{ mount:G mountNode:i5 } } }
+     ?{ mounted:b mounted=1{ mount:G mountNode:i5 } } }
 Trigger : GameBase
   place:T scale[3]:w points:w *points{ point.x:w point.y:w point.z:w } planes:w
      *planes{ plane.x:w plane.y:w plane.z:w plane.w:w } edges:w *edges{ edge[4]:w }
@@ -544,11 +545,11 @@ start
   firstPerson:y cameraPosition:w cameraFov:w acknowledged:w nextMove:w lastMove:w sensorGroup:w
   visible[16]:w moves:w *moves{ move:M } ~{ value:S }
   *32{ *32{ groupColor?:c } }
-  *32{ ?{ visibleTo?:w friendTo?:w protocol=51{ name?:S skin?:S skinPref?:S voice?:S type?:S }
+  *32{ ?{ @slot visibleTo?:w friendTo?:w protocol=51{ name?:S skin?:S skinPref?:S voice?:S type?:S }
     protocol=48{ name?:N skin?:N skinPref?:N voice?:N type?:N }
     sensorGroup:i5
     render:i9 voicePitch:f7*1.5+0.5 } }
-  *480{ ?{ target.visibleTo?:w target.friendTo?:w protocol=51{ target.name?:S target.skin?:S target.skinPref?:S target.voice?:S target.type?:S }
+  *480{ ?{ @slot target.visibleTo?:w target.friendTo?:w protocol=51{ target.name?:S target.skin?:S target.skinPref?:S target.voice?:S target.type?:S }
     protocol=48{ target.name?:N target.skin?:N target.skinPref?:N target.voice?:N target.type?:N }
     target.sensorGroup:i5 target.render:i9
     target.datablock?:D target.voicePitch:f7*1.5+0.5 } }
