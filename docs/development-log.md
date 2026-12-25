@@ -3717,3 +3717,13 @@ One difference stays, because the original's messages have it: if a player doesn
 The port only answers programs on the same Mac. Nobody has played it by hand yet. Delay and loss were not tested in a match.
 
 Formatting, strict Clippy and all 174 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Multiplayer, phase 8, first part: slow networks
+
+The match also plays with 150 ms and 5% loss in each direction. Players and pilots of all six vehicles steer at once. Their own program was at most 5 cm off for vehicles and not at all for players on foot.
+
+- The first version of this test was too kind. The player's side never sent its delayed packets, so I had only set the server's delay, and the ping gave that away: 160 ms instead of over 300.
+- Our server sent the wrong angular momentum for vehicles, and a wrong tilt and unit for turrets. Recordings and the original's code settled both. The tilt was also wrong when watching recordings.
+- The original asks for fewer and smaller packets than we sent. With its default rates the corrections are as small as before.
+
+Formatting, strict Clippy and all 176 tests passed, with recordings and installer. No independent reviewer was available.

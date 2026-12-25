@@ -358,7 +358,7 @@ impl Teller<'_> {
     }
     fn turret(&self, id: u32, ask: &Ask) -> Option<Value> {
         let sim = self.sim();
-        let [turn, tilt] = sim.turret_aim(id);
+        let [turn, tilt] = sim.turret_parts(id);
         match ask.name {
             "capacitor" => {
                 let most = sim.data_number(id, "maxCapacitorEnergy");

@@ -212,8 +212,8 @@ impl Guest {
             };
             let done = self.next_move - self.moves.len() as u32;
             let view = seen.view(vm, client, done, self.news.has_targets(), &mut sent);
-            let size = self.peer.size;
-            self.peer.send(net, now, [None; 2], &view, |bits, known| {
+            let size = self.peer.size();
+            self.peer.send(net, now, &view, |bits, known| {
                 bits.flag(runs);
                 if runs {
                     seen.write(vm, client, &around, bits, known, size, &mut sent)?;

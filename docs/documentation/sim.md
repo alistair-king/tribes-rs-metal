@@ -100,4 +100,8 @@ A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is d
 
 **The player's program** is a mirror, as with a recording. `mirror/online.rs` connects, reads the server's packets into the same functions, and sends the moves. A mirror's `Source` says whether a recording or a server feeds it.
 
+`own_move` carries out a move before the server has it. When the exact state comes, `receive_control` sets it and repeats the moves that the server didn't have yet. For players that is `walk_again`, for vehicles `drive_vehicle`, for turrets `steer_turret`. `drive_vehicle` is also the first half of `tick_vehicle` on a server, which adds the triggers, crashes and damage.
+
+`Peer` keeps to the rates that both sides agreed on. `Wishes` reads them from `$pref::Net`.
+
 `tests/net.rs` runs a server and players in one process, each with a `Vm` of its own.

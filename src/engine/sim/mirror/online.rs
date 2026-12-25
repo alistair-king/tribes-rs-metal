@@ -7,7 +7,7 @@ use crate::{
         sim::{
             connection::SERVER,
             methods::{add_rows, truth, Row},
-            net::{Bad, Peer},
+            net::{Bad, Peer, Wishes},
             Sim,
         },
         vm::{Level, Objects, Vm},
@@ -24,8 +24,6 @@ const PATIENCE: u32 = 2500;
 const TRIES: u32 = 4;
 /// Moves in one packet.
 const MOST_SENT: usize = 30;
-/// Milliseconds between two packets with moves.
-const PAUSE: u32 = 32;
 const DEFAULT_PORT: u16 = 28000;
 
 /// A server that hasn't let us in yet.
@@ -166,8 +164,7 @@ impl Vm<Sim> {
         let Some(server) = self.host.find(SERVER) else {
             return;
         };
-        let mut peer = Peer::new(address, numbers, "packet", &self.files, self.host.time);
-        peer.pause = PAUSE;
+        let peer = Peer::new(address, numbers, "packet", self);
         self.host.mirrored = true;
         self.host.targets.clear();
         let online = Online {
@@ -267,7 +264,7 @@ impl Vm<Sim> {
             fields,
         };
         let net = &mut self.host.net;
-        let result = online.peer.send(net, now, [None; 2], &view, |_, _| Ok(()));
+        let result = online.peer.send(net, now, &view, |_, _| Ok(()));
         if let Err(reason) = result {
             mirror.report.fault.get_or_insert(reason);
         }
@@ -315,6 +312,13 @@ impl Vm<Sim> {
         for (args, texts) in std::mem::take(&mut self.host.outbox) {
             if let Some(online) = self.online() {
                 online.peer.command(&args, &texts);
+            }
+        }
+    }
+    pub(in crate::engine::sim) fn wish(&mut self, id: u32, wishes: Wishes) {
+        if self.host.find(SERVER) == Some(id) {
+            if let Some(online) = self.online() {
+                online.peer.set_wishes(wishes);
             }
         }
     }

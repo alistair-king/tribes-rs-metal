@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.6 — 2026-12-26
+
+### Added
+
+- Pilots and gunners of a game over the network steer without delay. Their program computes the vehicle or turret at once and corrects it when the server answers.
+- The sliders for packet rate and size in the options work, with the original's limits. By default a server now sends 16 packets of 240 bytes a second, as in the original, and not 31 of 450. While a mission loads it sends faster.
+- `setSimulatedNetParams` also delays what a player sends, not only what the server sends.
+
+### Changed
+
+- Turrets in recordings and over the network tilt their barrels correctly. The number in the message counts from the lowest to the highest tilt of that turret, not from 0 to 180 degrees.
+
 ## 0.2.5 — 2026-12-26
 
 ### Added

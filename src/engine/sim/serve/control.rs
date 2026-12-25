@@ -92,19 +92,23 @@ impl Teller<'_> {
                         "steering" => word(driven.steering[ask.nth]),
                         "rotation" => word(quaternion(driven.turn)[ask.nth]),
                         "linearMomentum" => word(velocity[ask.nth] * mass),
-                        "angularMomentum" => word(driven.spin[ask.nth] * mass),
+                        // Its inertia is always 1.
+                        "angularMomentum" => word(driven.spin[ask.nth]),
                         "frozen" => flag(driven.frozen),
                         "braking" => flag(driven.brakes),
-                        // How the wheels stand isn't needed to go on.
-                        "wheel" if ask.nth < self.wheels(id) * WHEEL_PARTS => word(0.),
+                        "wheel" if ask.nth < self.wheels(id) * WHEEL_PARTS => {
+                            let wheels = sim.wheel_state(id);
+                            let wheel = wheels.get(ask.nth / WHEEL_PARTS);
+                            word(wheel.map_or(0., |wheel| wheel[ask.nth % WHEEL_PARTS]))
+                        }
                         _ => None,
                     }
                 }
                 "control.Turret" => {
                     let [turn, tilt] = sim.turret_aim(id);
                     match (ask.name, ask.nth) {
-                        ("rotation", 0) => word(tilt),
-                        ("rotation", 2) => word(turn),
+                        ("rotation", 1) => word(turn),
+                        ("rotation", 2) => word(tilt),
                         ("rotation", _) => word(0.),
                         _ => None,
                     }

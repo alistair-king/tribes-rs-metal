@@ -19,6 +19,8 @@ pub struct Connection {
 }
 #[derive(Debug, Default)]
 pub struct Packet {
+    /// How the other side sends, and how we may at most.
+    pub rates: [Option<Rate>; 2],
     pub view: Record,
     /// The events to carry out now, in this order.
     pub events: Vec<Record>,
@@ -95,11 +97,19 @@ impl Connection {
             body.events.push(event);
         }
         Ok(Some(Packet {
+            rates: body.rates,
             view: body.view,
             events: body.events,
             objects: body.objects.changes,
         }))
     }
+}
+
+/// Milliseconds between two packets, and how many bytes one has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rate {
+    pub pause: u32,
+    pub size: u32,
 }
 
 /// What every packet starts with.
@@ -152,7 +162,7 @@ impl Head {
 #[derive(Debug, Default, PartialEq)]
 pub struct Body {
     /// How often and how much to send, if that changed.
-    pub rates: [Option<u32>; 2],
+    pub rates: [Option<Rate>; 2],
     pub view: Record,
     /// Events that may get lost.
     pub events: Vec<Record>,
@@ -173,7 +183,10 @@ impl Body {
         let mut body = Self::default();
         for rate in &mut body.rates {
             if bits.flag()? {
-                *rate = Some(bits.int(20)?);
+                *rate = Some(Rate {
+                    pause: bits.int(10)?,
+                    size: bits.int(10)?,
+                });
             }
         }
         bits.share_text();
@@ -220,13 +233,14 @@ impl Body {
 pub fn write_view(
     bits: &mut Writer,
     known: &mut Known,
-    rates: [Option<u32>; 2],
+    rates: [Option<Rate>; 2],
     view: &Record,
 ) -> Read<()> {
     for rate in rates {
         bits.flag(rate.is_some());
         if let Some(rate) = rate {
-            bits.int(rate, 20);
+            bits.int(rate.pause, 10);
+            bits.int(rate.size, 10);
         }
     }
     bits.share_text();

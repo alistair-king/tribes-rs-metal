@@ -3,7 +3,7 @@ use super::{
     bits::{Reader, Writer},
     greeting::{Greeting, Numbers},
     link::Link,
-    packet::{Body, Change, Connection, Head},
+    packet::{Body, Change, Connection, Head, Rate},
     recording::{self, Block, Recording},
     wire::{self, Known, Value},
     Sample,
@@ -389,7 +389,7 @@ fn what_a_player_sends() {
     let step = step.quantize().unwrap();
     let number = |n: u32| Value::Number(n.into());
     let body = Body {
-        rates: [Some(3 << 10 | 32), None],
+        rates: [Some(Rate { pause: 32, size: 3 }), None],
         view: wire::Record {
             class: "client",
             fields: vec![

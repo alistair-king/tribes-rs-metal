@@ -3,7 +3,7 @@
 //! a lost packet is up to the caller, since only the latest state matters.
 use super::{
     bits::{Read, Writer},
-    packet::{self, Connection, Head, Order, Packet, ACK, AHEAD, DATA, PING, SEQUENCES},
+    packet::{self, Connection, Head, Order, Packet, Rate, ACK, AHEAD, DATA, PING, SEQUENCES},
     wire::{Known, Record, Value, Wheels},
 };
 use std::collections::{HashMap, VecDeque};
@@ -186,7 +186,7 @@ impl<P> Link<P> {
     pub fn send(
         &mut self,
         size: usize,
-        rates: [Option<u32>; 2],
+        rates: [Option<Rate>; 2],
         view: &Record,
         more: impl FnOnce(&mut Writer, &mut Known) -> Read<P>,
     ) -> Read<Vec<u8>> {

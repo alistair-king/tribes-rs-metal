@@ -169,7 +169,7 @@ fn client(user: &Folder, name: &str) -> Vm<Sim> {
 /// A server and players that connect to it, each in a program of its own.
 struct Party {
     vms: Vec<Vm<Sim>>,
-    _users: Vec<Folder>,
+    users: Vec<Folder>,
 }
 impl Party {
     fn start(name: &str, mission: &str, players: &[&str]) -> Self {
@@ -181,15 +181,20 @@ impl Party {
              function pl(%i) { return ClientGroup.getObject(%i).player; }",
         );
         let port = server.host.net.address().unwrap().port();
-        let (mut vms, mut users) = (vec![server], vec![user]);
-        for player in players {
+        let mut party = Self {
+            vms: vec![server],
+            users: vec![user],
+        };
+        for (i, player) in players.iter().enumerate() {
             let user = folder(&format!("{name}-{player}"));
             let mut vm = client(&user, player);
             vm.eval_text(&format!("JoinGame(\"IP:127.0.0.1:{port}\");"));
-            vms.push(vm);
-            users.push(user);
+            party.vms.push(vm);
+            party.users.push(user);
+            // One after the other, so that everyone's number is certain.
+            party.until(10, 0, &format!("ClientGroup.getCount() == {}", i + 1));
         }
-        Self { vms, _users: users }
+        party
     }
     fn wait(&mut self, milliseconds: u32) {
         for _ in 0..milliseconds / boot::TICK {
@@ -204,6 +209,17 @@ impl Party {
             self.wait(250);
         }
         panic!("program {vm}: never {code}");
+    }
+    /// Every packet takes 150 ms each way, and one of 20 gets lost.
+    fn worsen(&mut self) {
+        let bad = "setSimulatedNetParams(0.05, 150);";
+        let count = self.vms.len() - 1;
+        self.until(10, 0, &format!("ClientGroup.getCount() == {count}"));
+        self.wait(200);
+        for i in 0..count {
+            self.server(&format!("ClientGroup.getObject({i}).{bad}"));
+            self.vms[i + 1].eval_text(&format!("ServerConnection.{bad}"));
+        }
     }
     /// Everyone presses a key for a moment.
     fn press(&mut self, device: &str, key: &str) {
@@ -221,7 +237,20 @@ impl Party {
         }
         self.press("mouse", "button0");
         self.until(60, 0, "$MatchStarted");
+        // Whoever loads first gets the first team. Here everyone has a fixed one.
+        for i in 0..self.vms.len() - 1 {
+            self.server(&format!(
+                "$one = ClientGroup.getObject({i});
+                 if ($one.team != {i} + 1) Game.clientChangeTeam($one, {i} + 1, 0);"
+            ));
+        }
         self.wait(500);
+    }
+    /// How far a player's program was from the server's answers, sorted.
+    fn corrections(&self, vm: usize) -> Vec<f32> {
+        let mut off = self.vms[vm].mirror_report().unwrap().off.clone();
+        off.sort_by(f32::total_cmp);
+        off
     }
     fn server(&mut self, code: &str) -> String {
         self.vms[0].eval_text(code).to_string()
@@ -344,7 +373,7 @@ fn two_players_and_a_server_agree() {
         // Both compute the same moves, so corrections change nothing.
         let off = &vm.mirror_report().unwrap().off;
         assert!(
-            off.len() > 50 && off.iter().all(|off| *off < 0.001),
+            off.len() > 30 && off.iter().all(|off| *off < 0.001),
             "{off:?}"
         );
     }
@@ -421,4 +450,102 @@ fn a_busy_match_and_the_next_mission_reach_a_player() {
         .iter()
         .filter(|id| party.vms[0].host.is_a(**id, "TSStatic"));
     assert_eq!(trees, real.count());
+}
+
+/// The network of `worsen` changes nothing about the match.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_match_over_a_bad_network() {
+    let mut party = Party::start("bad", "Katabatic", &["One", "Two"]);
+    party.worsen();
+    party.play();
+    party.wait(3000);
+    party.agree();
+    for key in [("keyboard", "w", 2000), ("mouse", "button1", 1500)] {
+        for vm in &mut party.vms[1..] {
+            vm.input(key.0, key.1, 1.);
+        }
+        party.wait(key.2);
+    }
+    for vm in &mut party.vms[1..] {
+        vm.input("mouse", "button1", 0.);
+        vm.input("keyboard", "w", 0.);
+    }
+    party.wait(3000);
+    party.agree();
+    for i in 1..3 {
+        // They walk and jet at once, and never have to be put right.
+        let off = party.corrections(i);
+        assert!(off.len() > 100 && off[off.len() - 1] < 0.001, "{off:?}");
+    }
+    for (flag, score) in [(2, "1"), (1, "101")] {
+        party.server(&format!(
+            "pl(0).setTransform($TeamFlag[{flag}].getPosition());"
+        ));
+        party.wait(3000);
+        party.agree();
+        assert_eq!(party.server("return $TeamScore[1];"), score);
+    }
+    let [trip, lost] = crate::engine::matrix::numbers(&party.server(
+        "return ClientGroup.getObject(0).getPing() SPC ClientGroup.getObject(0).getPacketLoss();",
+    ));
+    assert!((300. ..420.).contains(&trip) && lost < 30., "{trip} {lost}");
+    party.vms[1].eval_text("Disconnect();");
+    party.wait(2000);
+    assert_eq!(party.server("return ClientGroup.getCount();"), "1");
+}
+
+/// Pilots steer by what their own program computes, long before the server
+/// answers.
+#[test]
+#[ignore = "requires the local installer"]
+fn pilots_steer_without_delay() {
+    let mut party = Party::start("pilot", "Katabatic", &["One"]);
+    party.worsen();
+    party.play();
+    party.server(vehicles::FIELD);
+    for (kind, up) in [
+        ("ScoutFlyer", 5),
+        ("BomberFlyer", 11),
+        ("HAPCFlyer", 11),
+        ("ScoutVehicle", 5),
+        ("AssaultVehicle", 5),
+        ("MobileBaseVehicle", 5),
+    ] {
+        party.server(&format!("$me = pl(0); make({kind}, {up});"));
+        party.wait(5000);
+        party.server("$from = $car.getPosition(); board(0);");
+        assert_eq!(
+            party.server("return $me.getObjectMount() == $car;"),
+            "1",
+            "{kind}"
+        );
+        party.wait(1500);
+        party.vms[1]
+            .host
+            .mirror
+            .as_mut()
+            .unwrap()
+            .report
+            .off
+            .clear();
+        party.vms[1].input("keyboard", "e", 1.);
+        party.wait(2000);
+        party.vms[1].eval_text("$mvYaw = 2.5;");
+        party.wait(700);
+        party.vms[1].eval_text("$mvYaw = 0;");
+        party.vms[1].input("mouse", "button1", 1.);
+        party.wait(1500);
+        party.vms[1].input("mouse", "button1", 0.);
+        party.vms[1].input("keyboard", "e", 0.);
+        party.wait(1500);
+        assert_eq!(
+            party.server("return vectorDist($from, $car.getPosition()) > 15;"),
+            "1"
+        );
+        let off = party.corrections(1);
+        assert!(off.len() > 60 && off[off.len() - 1] < 0.1, "{kind} {off:?}");
+        party.server("$me.getDatablock().doDismount($me, true);");
+        party.wait(4500);
+    }
 }

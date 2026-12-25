@@ -7,7 +7,7 @@ use crate::{
         matrix::{self, Transform, Vector},
         sim::{
             animation::Played, camera::Orbit, image::Seen, input as player_input, shape::Health,
-            sound::Part, targets::Described, Sim,
+            sound::Part, targets::Described, vehicle::Driven, Sim,
         },
         vm::Vm,
     },
@@ -16,7 +16,7 @@ use crate::{
         Move,
     },
 };
-use std::f32::consts::TAU;
+use std::{collections::HashMap, f32::consts::TAU};
 
 /// The original stops guessing where a player goes after this many ticks.
 const GUESSES: u32 = 30;
@@ -133,7 +133,7 @@ impl Vm<Sim> {
             self.host.receive_gate(id, state as u32, time as u32);
         }
         if let (Some(turn), Some(tilt)) = (object.float("aimZ"), object.float("aimX")) {
-            self.host.receive_aim(id, [turn, tilt]);
+            self.host.receive_parts(id, [turn, tilt]);
         }
         if self.host.is_a(id, "ShapeBase") {
             self.receive_shape(mirror, number, id, object, new);
@@ -475,8 +475,48 @@ impl Vm<Sim> {
                 self.host.set_position(id, position);
             }
         } else if self.host.is_a(id, "Vehicle") {
-            self.receive_vehicle(mirror, id, state);
+            self.correct_vehicle(id, state);
+        } else if self.host.is_a(id, "Turret") {
+            if let Some([_, turn, tilt]) = words::<3>(state, "rotation") {
+                self.host.receive_aim(id, [turn, tilt]);
+            }
         }
+    }
+    fn correct_vehicle(&mut self, id: u32, state: &Record) {
+        let (Some(position), Some(turn)) = (state.place("position"), words::<4>(state, "rotation"))
+        else {
+            return;
+        };
+        let turn = matrix::from_quaternion(turn);
+        let mass = self.host.data_number(id, "mass").max(0.01);
+        let momentum = words::<3>(state, "linearMomentum").unwrap_or_default();
+        let [x, y, z] = momentum.map(|n| n / mass);
+        self.host.shape(id).body.velocity = V(x, y, z);
+        self.host.set_transform(
+            id,
+            Transform {
+                position,
+                rotation: turn,
+            },
+        );
+        let driven = Driven {
+            steering: words::<2>(state, "steering").unwrap_or_default(),
+            brakes: state.flag("braking"),
+            frozen: state.flag("frozen"),
+            turn,
+            spin: words::<3>(state, "angularMomentum").unwrap_or_default(),
+            ..Driven::default()
+        };
+        self.host.receive_driven(id, driven);
+        if self.host.is_a(id, "WheeledVehicle") {
+            let wheels = state.all("wheel").filter_map(|value| match value {
+                Value::Word(word) => Some(f32::from_bits(*word)),
+                _ => None,
+            });
+            let wheels: Vec<_> = wheels.collect();
+            self.receive_wheels(id, wheels.as_chunks().0);
+        }
+        self.carry(id);
     }
 
     /// One move of the recorded player. Moves that are done again after a
@@ -485,7 +525,17 @@ impl Vm<Sim> {
         let Some(id) = self.host.control(mirror.server) else {
             return;
         };
-        let step = input(step);
+        let mut steps = HashMap::from([(id, input(step))]);
+        self.pass_on(id, &mut steps);
+        let step = steps.remove(&id).unwrap_or_default();
+        for (other, step) in steps {
+            if self.host.is_a(other, "Vehicle") {
+                self.host.refill(other);
+                self.drive_vehicle(other, Some(&step));
+            } else if self.host.is_a(other, "Turret") {
+                self.steer_turret(other, &step);
+            }
+        }
         if self.host.is_a(id, "Player") {
             if again {
                 self.walk_again(id, step);
@@ -516,6 +566,7 @@ impl Vm<Sim> {
     }
     pub(super) fn move_ghosts(&mut self, mirror: &mut Mirror) {
         let control = self.host.control(mirror.server);
+        let steered = control.and_then(|id| self.host.steered(id));
         for id in self.host.active() {
             if self.host.is_a(id, "Projectile") {
                 self.tick_projectile(id);
@@ -526,7 +577,7 @@ impl Vm<Sim> {
             }
             self.tick_animation(id);
             self.tick_images(id);
-            if Some(id) == control {
+            if Some(id) == control || Some(id) == steered && self.host.is_a(id, "Vehicle") {
                 continue;
             }
             if self.host.is_a(id, "Player") {

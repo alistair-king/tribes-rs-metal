@@ -6,6 +6,7 @@ mod rigid;
 mod wheels;
 
 use super::{
+    contact::Liquid,
     input::Move,
     methods::{add_rows, this, truth, Row},
     sound::Place,
@@ -104,6 +105,17 @@ struct Crash {
     met: Vec<(u32, Option<f32>)>,
 }
 
+/// How one tick went.
+pub(super) struct Trip {
+    data: u32,
+    /// The velocity that contacts took away.
+    lost: V,
+    crash: Crash,
+    /// How much of it is under water, and in what.
+    depth: f32,
+    liquid: Option<Liquid>,
+}
+
 pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
@@ -133,6 +145,21 @@ impl Sim {
         if let Some(turn) = message.float("steeringYaw") {
             vehicle.steering = [turn, message.float("steeringPitch").unwrap_or(0.)];
         }
+    }
+    /// The exact state, from which the pilot's own program goes on.
+    pub(super) fn receive_driven(&mut self, id: u32, driven: Driven) {
+        let place = self.transform(id);
+        let vehicle = self.vehicles.entry(id).or_default();
+        vehicle.steering = driven.steering;
+        vehicle.brakes = driven.brakes;
+        vehicle.frozen = driven.frozen;
+        vehicle.spin = v(driven.spin);
+        vehicle.exact = Some((place, driven.turn));
+    }
+    /// How fast each wheel turns, and how far its tyre is bent along and across.
+    pub(super) fn wheel_state(&self, id: u32) -> Vec<[f32; 3]> {
+        let wheels = self.vehicles.get(&id).and_then(|v| v.wheels.as_ref());
+        wheels.into_iter().flatten().map(Wheel::state).collect()
     }
     /// Its state for messages.
     pub(super) fn driven(&self, id: u32) -> Driven {
@@ -231,16 +258,41 @@ impl Sim {
 
 impl Vm<Sim> {
     pub(super) fn tick_vehicle(&mut self, id: u32, input: Option<&Move>) {
-        let Some(data) = self.host.reference(id, "dataBlock") else {
-            return;
-        };
-        if self.host.vehicles.entry(id).or_default().frozen {
-            return self.carry(id);
+        let frozen = self.host.vehicles.entry(id).or_default().frozen;
+        for slot in 0..2 {
+            if !frozen && self.host.get(id).is_some() && self.host.is_alive(id) {
+                self.pull_trigger(id, slot, input.is_some_and(|i| i.triggers[slot]));
+            }
         }
-        self.steer_vehicle(id, data, input);
         if self.host.get(id).is_none() {
             return;
         }
+        let Some(trip) = self.drive_vehicle(id, input) else {
+            return;
+        };
+        self.crash(id, trip.data, trip.lost, trip.crash);
+        if self.host.get(id).is_none() {
+            return;
+        }
+        let (depth, liquid) = (trip.depth, trip.liquid);
+        let was_wet = self.host.shape(id).liquid.is_some();
+        if was_wet != liquid.is_some() {
+            self.host.shape(id).heat = if was_wet { 1. } else { 0. };
+        }
+        self.wet(id, liquid);
+        let slides = self.host.is_a(id, "WheeledVehicle");
+        if slides && depth > 0.5 && self.host.get(id).is_some() {
+            self.wreck(id, "Water");
+        }
+    }
+    /// Move without any consequences. The pilot's own program does that too.
+    pub(super) fn drive_vehicle(&mut self, id: u32, input: Option<&Move>) -> Option<Trip> {
+        let data = self.host.reference(id, "dataBlock")?;
+        if self.host.vehicles.entry(id).or_default().frozen {
+            self.carry(id);
+            return None;
+        }
+        self.steer_vehicle(id, data, input);
         let bounds = self.world_box(id);
         let [x, y, _] = center(bounds);
         let height = bounds[1][2] - bounds[0][2];
@@ -278,30 +330,17 @@ impl Vm<Sim> {
         vehicle.exact = Some((self.host.transform(id), rigid.turn));
         self.host.vehicles.insert(id, vehicle);
         self.carry(id);
-        self.crash(id, data, before - rigid.velocity, crash);
-        if self.host.get(id).is_none() {
-            return;
-        }
-        let was_wet = self.host.shape(id).liquid.is_some();
-        if was_wet != liquid.is_some() {
-            self.host.shape(id).heat = if was_wet { 1. } else { 0. };
-        }
-        self.wet(id, liquid);
-        if slides && depth > 0.5 && self.host.get(id).is_some() {
-            self.wreck(id, "Water");
-        }
+        Some(Trip {
+            data,
+            lost: before - rigid.velocity,
+            crash,
+            depth,
+            liquid,
+        })
     }
 
     /// What the pilot does. Without one, nothing is pressed.
     fn steer_vehicle(&mut self, id: u32, data: u32, input: Option<&Move>) {
-        for slot in 0..2 {
-            if self.host.get(id).is_some() && self.host.is_alive(id) {
-                self.pull_trigger(id, slot, input.is_some_and(|i| i.triggers[slot]));
-            }
-        }
-        if self.host.get(id).is_none() {
-            return;
-        }
         let n = |name| self.host.number(data, name);
         let most = n("maxSteerinAngle");
         let (least, drain) = (n("minJetEnergy"), n("jetEnergyDrain"));
@@ -332,7 +371,7 @@ impl Vm<Sim> {
     }
 
     /// Whatever sits on it moves along.
-    fn carry(&mut self, id: u32) {
+    pub(super) fn carry(&mut self, id: u32) {
         for rider in self.host.crew(id).into_iter().skip(1) {
             self.follow(rider);
         }

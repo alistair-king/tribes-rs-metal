@@ -6,7 +6,7 @@ use super::{
         goals::Kind,
         input::Move,
         methods::{add_rows, this, truth, Row},
-        net::{Bad, Peer},
+        net::{Bad, Peer, Wishes},
         Sim,
     },
     guest::{Ghosting, Guest, MOST_STEPS},
@@ -46,6 +46,7 @@ pub(in crate::engine::sim) type Steps = HashMap<u32, Vec<Move>>;
 impl Vm<Sim> {
     /// Everything that arrived since the last tick.
     pub(in crate::engine::sim) fn listen(&mut self) {
+        self.host.net.send_late(self.host.time);
         for (from, bytes) in self.host.net.take() {
             match Greeting::read(&bytes) {
                 Ok(Some(greeting)) => self.greeted(from, greeting),
@@ -148,7 +149,7 @@ impl Vm<Sim> {
         let class = self.host.classes.find("GameConnection").expect("a class");
         let id = self.host.insert(class, "", false);
         self.register_object(id);
-        let peer = Peer::new(from, numbers, "client", &self.files, self.host.time);
+        let peer = Peer::new(from, numbers, "client", self);
         let mut guest = Guest::new(peer);
         guest.seen.wheels = Some(recording::wheels(self.files.clone()));
         self.host.net.guests.insert(id, guest);
@@ -192,7 +193,7 @@ impl Vm<Sim> {
             Ok(received) => {
                 for fate in received.fates {
                     loaded |= fate.events.iter().any(is_last);
-                    guest.settle(fate.arrived, &fate.events, fate.rest.1);
+                    guest.settle(fate.arrived, &fate.events, fate.rest.more);
                 }
                 if let Some(packet) = received.packet {
                     guest.receive_moves(&packet.view);
@@ -277,7 +278,6 @@ impl Vm<Sim> {
     /// The packets of this tick.
     pub(in crate::engine::sim) fn tell_guests(&mut self) {
         let now = self.host.time;
-        self.host.net.send_late(now);
         let ids: Vec<_> = self.host.net.guests.keys().copied().collect();
         for id in ids {
             let mut guest = self.host.net.guests.remove(&id).expect("a guest");
@@ -442,7 +442,15 @@ const CALLS: &[Row] = &[
         }
         ().into()
     }),
-    ("NetConnection", "checkMaxRate", |_, _| ().into()),
+    ("NetConnection", "checkMaxRate", |vm, a| {
+        let wishes = Wishes::new(vm);
+        if let Some(guest) = vm.guest(this(a)) {
+            guest.peer.set_wishes(wishes);
+        } else {
+            vm.wish(this(a), wishes);
+        }
+        ().into()
+    }),
     // Nothing here follows the paths that a mission may have.
     ("NetConnection", "transmitPaths", |_, _| ().into()),
     ("NetConnection", "clearPaths", |vm, a| {

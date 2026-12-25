@@ -5,12 +5,10 @@ use super::{
     *,
 };
 
-/// Katabatic with `$spot`, an open place, and `make`, which puts a new vehicle
+/// Katabatic gets `$spot`, an open place, and `make`, which puts a new vehicle
 /// of team 1 so many metres above it.
-fn field(name: &str) -> (Vm<Sim>, Folder) {
-    let (mut vm, user) = join(name, "Katabatic");
-    vm.eval_text(
-        "function height(%x, %y) {
+pub(super) const FIELD: &str = "
+        function height(%x, %y) {
             return getWord(containerRayCast(%x SPC %y SPC 900, %x SPC %y SPC -900,
                $TypeMasks::TerrainObjectType), 3);
          }
@@ -33,8 +31,11 @@ fn field(name: &str) -> (Vm<Sim>, Folder) {
             $car.setTransform(vectorAdd($spot, \"0 0 \" @ %up) SPC \"0 0 1 0\");
             MissionCleanup.add($car);
          }
-         function board(%node) { Armor::onCollision($me.getDatablock(), $me, $car, %node); }",
-    );
+         function board(%node) { Armor::onCollision($me.getDatablock(), $me, $car, %node); }";
+
+fn field(name: &str) -> (Vm<Sim>, Folder) {
+    let (mut vm, user) = join(name, "Katabatic");
+    vm.eval_text(FIELD);
     (vm, user)
 }
 

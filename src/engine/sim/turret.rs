@@ -78,6 +78,15 @@ struct Order {
     tilt: f32,
     fire: bool,
 }
+impl Order {
+    fn by_hand(input: &Move) -> Self {
+        Self {
+            turn: input.yaw * HAND_SPEED,
+            tilt: input.pitch * HAND_SPEED,
+            fire: input.triggers[0],
+        }
+    }
+}
 
 fn minus(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|i| a[i] - b[i])
@@ -182,16 +191,28 @@ impl Sim {
         }
         pose
     }
-    /// How far it has turned and tilted, as parts of the whole way.
+    /// How far it has turned and tilted, in degrees.
     pub(super) fn turret_aim(&self, id: u32) -> [f32; 2] {
         let turret = self.turrets.get(&id);
-        turret.map_or([0., 0.5], |turret| {
-            [(turret.turn / 360.).rem_euclid(1.), turret.tilt / 180.]
-        })
+        turret.map_or_else(|| [0., self.rest(id)], |t| [t.turn, t.tilt])
+    }
+    /// The same as parts of the whole way, as in most messages.
+    pub(super) fn turret_parts(&self, id: u32) -> [f32; 2] {
+        let [turn, tilt] = self.turret_aim(id);
+        let [low, high] = self.tilts(id);
+        let part = (tilt - low) / (high - low).max(f32::EPSILON);
+        [(turn / 360.).rem_euclid(1.), part.clamp(0., 1.)]
+    }
+    pub(super) fn receive_parts(&mut self, id: u32, [turn, tilt]: [f32; 2]) {
+        let [low, high] = self.tilts(id);
+        self.receive_aim(id, [turn * 360., low + tilt * (high - low)]);
+    }
+    fn tilts(&self, id: u32) -> [f32; 2] {
+        ["thetaMin", "thetaMax"].map(|name| self.data_number(id, name))
     }
     pub(super) fn receive_aim(&mut self, id: u32, [turn, tilt]: [f32; 2]) {
         let turret = self.turret(id);
-        (turret.turn, turret.tilt) = (turn * 360., tilt * 180.);
+        (turret.turn, turret.tilt) = (turn, tilt);
         // It only turns once it has unfolded.
         turret.risen = 1.;
     }
@@ -251,11 +272,7 @@ impl Vm<Sim> {
             Stage::Sinking => self.sink(id),
             Stage::Ready => {
                 order = match input {
-                    Some(input) => Order {
-                        turn: input.yaw * HAND_SPEED,
-                        tilt: input.pitch * HAND_SPEED,
-                        fire: input.triggers[0],
-                    },
+                    Some(input) => Order::by_hand(input),
                     None => self.take_aim(id),
                 };
                 self.turn_barrel(id, &order);
@@ -417,10 +434,13 @@ impl Vm<Sim> {
     fn speeds(&mut self, id: u32) -> [f32; 2] {
         ["degPerSecTheta", "degPerSecPhi"].map(|name| self.barrel_number(id, name) * SECONDS)
     }
+    /// What its gunner's own program shows before the server knows.
+    pub(super) fn steer_turret(&mut self, id: u32, input: &Move) {
+        self.turn_barrel(id, &Order::by_hand(input));
+    }
     fn turn_barrel(&mut self, id: u32, order: &Order) {
         let [turn, tilt] = self.speeds(id);
-        let low = self.host.data_number(id, "thetaMin");
-        let high = self.host.data_number(id, "thetaMax");
+        let [low, high] = self.host.tilts(id);
         let turret = self.host.turret(id);
         turret.turn = (turret.turn + order.turn.clamp(-turn, turn)).rem_euclid(360.);
         turret.tilt = (turret.tilt + order.tilt.clamp(-tilt, tilt))

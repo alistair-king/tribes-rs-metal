@@ -7,7 +7,7 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 ## Next
 
 1. Play it. Nobody has yet judged the sound balance, the look of the effects or how vehicles feel by hand.
-2. Recordings, then multiplayer: [the plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) is under way. Recordings play to their end (phases 1 to 5), but no person has watched one yet. Several copies play together on one Mac (phase 7). Delay, loss and other computers on a local network come next (phase 8). Joining original servers is the long-term goal. Server and client scripts already talk only through `connection.rs`, and the format of moves is in `network.rs`.
+2. Recordings, then multiplayer: [the plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) is under way. Recordings play to their end (phases 1 to 5), but no person has watched one yet. Several copies play together on one Mac (phase 7), also with delay and loss. Other computers on a local network come next (phase 8). Joining original servers is the long-term goal. Server and client scripts already talk only through `connection.rs`, and the format of moves is in `network.rs`.
 3. Try more community mods, and write the calls they miss.
 
 ## Known gaps
@@ -43,8 +43,8 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 **Multiplayer**
 
 - Only between programs on one Mac. The server browser finds nothing.
-- Warnings about locks and homing missiles, shield flashes, changed skins of the body and the state of wheels aren't sent.
-- The rates in `$pref::Net::*` are ignored.
+- Warnings about locks and homing missiles, shield flashes, and changed skins of the body aren't sent.
+- While a mission loads, the server sends up to 8 packets per tick, more than the player asked for.
 
 **Recordings**
 

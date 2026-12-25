@@ -1,11 +1,12 @@
 //! Packets between this program and others.
-use super::serve::Guest;
+use super::{serve::Guest, to_int, Sim};
 use crate::{
-    engine::vfs::Vfs,
+    engine::vm::Vm,
     network::{
         bits::{Read, Writer},
         greeting::{Greeting, Numbers, PROTOCOL},
         link::{Link, Received},
+        packet::Rate,
         recording,
         wire::{Known, Record, Value},
     },
@@ -24,6 +25,13 @@ const LONGEST: usize = 1500;
 /// ask. Both are Torque's.
 const SILENCE: u32 = 4500;
 const MOST_ASKS: u32 = 15;
+/// The original divides this by packets per second.
+const SECOND: u32 = 1024;
+/// Until both sides agree.
+const FIRST_RATE: Rate = Rate {
+    pause: 102,
+    size: 200,
+};
 /// How much of the time of a round trip counts for the shown one.
 const SMOOTH: f32 = 0.1;
 
@@ -128,9 +136,40 @@ pub(super) struct Bad {
     pub delay: u32,
 }
 
+/// What a player's program asks for in `$pref::Net`.
+#[derive(Clone, Copy)]
+pub(super) struct Wishes {
+    /// Milliseconds between two packets to a server.
+    pub to_server: u32,
+    /// The most that may come from a server.
+    pub most: Rate,
+}
+impl Wishes {
+    /// The limits are the original's.
+    pub fn new(vm: &Vm<Sim>) -> Self {
+        let wish = |name: &str, low, high| {
+            to_int(&vm.global(&format!("pref::Net::{name}"))).clamp(low, high)
+        };
+        Self {
+            to_server: SECOND / wish("PacketRateToServer", 8, 32),
+            most: Rate {
+                pause: SECOND / wish("PacketRateToClient", 1, 32),
+                size: wish("PacketSize", 200, 450),
+            },
+        }
+    }
+}
+/// What we want to know again about a packet we sent.
+pub(super) struct Trip<P> {
+    sent: u32,
+    /// Which of the rates it announced.
+    rates: [bool; 2],
+    pub more: P,
+}
+
 /// One program at the other end. `P` is what the link remembers about packets.
 pub(super) struct Peer<P> {
-    pub link: Link<(u32, P)>,
+    pub link: Link<Trip<P>>,
     pub address: SocketAddr,
     pub numbers: Numbers,
     pub bad: Bad,
@@ -140,20 +179,19 @@ pub(super) struct Peer<P> {
     /// Milliseconds for the way there and back, and the part that gets lost.
     pub trip: f32,
     pub lost: f32,
-    /// How often we send, in milliseconds, and how much at a time.
-    pub pause: u32,
-    pub size: usize,
+    wishes: Wishes,
+    /// How we send. The other side sets this, within our own limits.
+    rate: Rate,
+    /// If the other side has to hear of our rate and of our limits.
+    news: [bool; 2],
+    /// It is a server, so the pause is up to us.
+    serves: bool,
     sent: u32,
 }
 impl<P> Peer<P> {
-    pub fn new(
-        address: SocketAddr,
-        numbers: Numbers,
-        reads: &'static str,
-        files: &Vfs,
-        now: u32,
-    ) -> Self {
-        let wheels = [0; 2].map(|_| recording::wheels(files.clone()));
+    pub fn new(address: SocketAddr, numbers: Numbers, reads: &'static str, vm: &Vm<Sim>) -> Self {
+        let now = vm.host.time;
+        let wheels = [0; 2].map(|_| recording::wheels(vm.files.clone()));
         Self {
             link: Link::new(PROTOCOL, numbers.odd(), reads, wheels),
             address,
@@ -163,21 +201,30 @@ impl<P> Peer<P> {
             asks: 0,
             trip: 0.,
             lost: 0.,
-            pause: 32,
-            size: 450,
+            wishes: Wishes::new(vm),
+            rate: FIRST_RATE,
+            news: [false, true],
+            serves: reads == "packet",
             sent: 0,
         }
     }
-    pub fn receive(&mut self, net: &mut Net, now: u32, bytes: &[u8]) -> Read<Received<(u32, P)>> {
+    pub fn receive(&mut self, net: &mut Net, now: u32, bytes: &[u8]) -> Read<Received<Trip<P>>> {
         let received = self.link.receive(bytes)?;
         (self.heard, self.asks) = (now, 0);
         for fate in &received.fates {
             let lost = if fate.arrived { 0. } else { 1. };
             self.lost += (lost - self.lost) * SMOOTH;
             if fate.arrived {
-                let trip = (now - fate.rest.0) as f32;
+                let trip = (now - fate.rest.sent) as f32;
                 self.trip += (trip - self.trip) * SMOOTH;
+            } else {
+                for (news, had) in self.news.iter_mut().zip(fate.rest.rates) {
+                    *news |= had;
+                }
             }
+        }
+        if let Some(packet) = &received.packet {
+            self.agree(packet.rates);
         }
         if received.asked {
             let answer = self.link.sign(true);
@@ -194,22 +241,59 @@ impl<P> Peer<P> {
         }
         self.asks <= MOST_ASKS
     }
+    fn agree(&mut self, [theirs, most]: [Option<Rate>; 2]) {
+        self.rate = theirs.unwrap_or(self.rate);
+        let Some(most) = most else { return };
+        let own = self.wishes.most;
+        let both = Rate {
+            pause: most.pause.max(own.pause),
+            size: most.size.min(own.size),
+        };
+        if both != self.rate {
+            self.rate = both;
+            self.news[0] = true;
+        }
+    }
+    /// The player moved a slider.
+    pub fn set_wishes(&mut self, wishes: Wishes) {
+        self.news[1] |= wishes.most != self.wishes.most;
+        self.wishes = wishes;
+    }
+    fn pause(&self) -> u32 {
+        match self.serves {
+            true => self.wishes.to_server,
+            false => self.rate.pause,
+        }
+    }
+    /// Bytes in a packet.
+    pub fn size(&self) -> usize {
+        self.rate.size as usize
+    }
     /// Whether it is time for another packet.
     pub fn is_due(&self, now: u32) -> bool {
-        !self.link.is_full() && now >= self.sent + self.pause
+        !self.link.is_full() && now >= self.sent + self.pause()
     }
     pub fn send(
         &mut self,
         net: &mut Net,
         now: u32,
-        rates: [Option<u32>; 2],
         view: &Record,
         more: impl FnOnce(&mut Writer, &mut Known) -> Read<P>,
     ) -> Read<()> {
         // Keep to the rhythm, even if it is no multiple of a tick.
-        self.sent = (self.sent + self.pause).clamp(now.saturating_sub(self.pause), now);
-        let bytes = self.link.send(self.size, rates, view, |bits, known| {
-            Ok((now, more(bits, known)?))
+        let pause = self.pause();
+        self.sent = (self.sent + pause).clamp(now.saturating_sub(pause), now);
+        let news = std::mem::take(&mut self.news);
+        let rates = [
+            news[0].then_some(self.rate),
+            news[1].then_some(self.wishes.most),
+        ];
+        let bytes = self.link.send(self.size(), rates, view, |bits, known| {
+            Ok(Trip {
+                sent: now,
+                rates: news,
+                more: more(bits, known)?,
+            })
         })?;
         net.send_badly(now, self.address, bytes, self.bad);
         Ok(())

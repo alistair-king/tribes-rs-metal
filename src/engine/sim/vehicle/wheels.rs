@@ -42,6 +42,9 @@ pub(super) struct Wheel {
 }
 
 impl Wheel {
+    pub(super) fn state(&self) -> [f32; 3] {
+        [self.speed, self.along, self.across]
+    }
     pub(super) fn contact(&self) -> Option<crate::engine::matrix::Vector> {
         self.ground.map(|(V(x, y, z), _)| [x, y, z])
     }
@@ -87,6 +90,18 @@ fn unit(a: V) -> V {
 }
 
 impl Vm<Sim> {
+    fn wheels_of(&mut self, id: u32) -> Vec<Wheel> {
+        let vehicle = self.host.vehicles.get_mut(&id);
+        let known = vehicle.and_then(|vehicle| vehicle.wheels.take());
+        known.unwrap_or_else(|| self.shape_model(id).map_or(Vec::new(), |m| find(&m)))
+    }
+    pub(in crate::engine::sim) fn receive_wheels(&mut self, id: u32, states: &[[f32; 3]]) {
+        let mut wheels = self.wheels_of(id);
+        for (wheel, state) in wheels.iter_mut().zip(states) {
+            [wheel.speed, wheel.along, wheel.across] = *state;
+        }
+        self.host.vehicles.entry(id).or_default().wheels = Some(wheels);
+    }
     pub(super) fn roll(
         &mut self,
         id: u32,
