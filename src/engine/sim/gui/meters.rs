@@ -41,15 +41,26 @@ impl Vm<Sim> {
         let [low, high] = self.host.floats::<2>(id, "range");
         let mut value = low + (high - low) * part;
         let [ticks] = self.host.ints::<1>(id, "ticks");
-        if ticks > 0 {
+        // Only shift makes it snap.
+        if ticks > 2 && self.host.screen.many {
             let step = (high - low) / (ticks + 1) as f32;
             if step != 0. {
                 value = low + ((value - low) / step).round() * step;
             }
         }
-        self.host.set(id, "value", &value.to_string());
-        self.write_variable(id);
-        self.command(id, "command");
+        self.move_slider(id, value);
+    }
+    /// The player or a script moves a slider. Its `command` waits until the
+    /// player lets go. All sliders write the same variable and none reads it.
+    pub(super) fn move_slider(&mut self, id: u32, value: f32) {
+        let [low, high] = self.host.floats::<2>(id, "range");
+        let value = value.max(low).min(high).to_string();
+        self.host.set(id, "value", &value);
+        self.set_global("value", value.as_str());
+        let code = self.host.text(id, "altCommand");
+        if !code.is_empty() {
+            self.eval_text(&code);
+        }
     }
     fn votes(&mut self, id: u32) -> &mut Votes {
         self.host.screen.votes.entry(id).or_default()

@@ -3833,3 +3833,9 @@ Some bots stood in one place for minutes. The sample was 24 matches, 3 random se
 - **A fight on a station.** Stations take the weapon away. A bot that stood on one stopped to shoot and never could.
 
 `bots_keep_moving` fails without these changes. The numbers of kills (294 before, 308 after) and points vary too much between matches to say whether bots play better.
+
+### Sliders that moved together
+
+All sliders of the stock interface name the same variable, `value`. We wrote the place of the moved one there, and all others on screen followed. `altCommand` never ran for sliders either, so the number of bots stayed the same.
+
+The original, read by disassembly: `0x4c0bd0` serves the mouse and `setValue`. It keeps the value within the range, writes `$value` and runs `altCommand`. Only when a slider appears does it leave `altCommand` out, and it then uses the value of its own (`0x4c08d0`). It never reads the variable. `command` runs when the mouse button goes up (`0x4c0b50`). Dragging snaps to the ticks only with shift, and only with more than two of them (`0x4c09e0`). Ours snapped always.

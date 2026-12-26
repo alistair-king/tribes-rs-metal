@@ -191,6 +191,8 @@ impl Vm<Sim> {
                 self.release_map(held, self.host.screen.many);
             } else if self.is_view(held) {
                 self.hold_model(held, None);
+            } else if self.host.is_a(held, "GuiSliderCtrl") {
+                self.command(held, "command");
             }
             if over && self.is_button(held) {
                 self.act(held);

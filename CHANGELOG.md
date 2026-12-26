@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.17 — 2026-12-26
+
+### Changed
+
+- Sliders move one at a time, and what belongs to them follows at once: the number of bots, the volumes, gamma and the speed of the mouse.
+
 ## 0.2.16 — 2026-12-26
 
 ### Added

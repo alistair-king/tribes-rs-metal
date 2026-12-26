@@ -46,7 +46,7 @@ impl Vm<Sim> {
     /// Read the variable that a control shows, if a script changed it.
     pub(super) fn follow_variable(&mut self, id: u32) {
         let name = self.host.text(id, "variable");
-        if name.is_empty() {
+        if name.is_empty() || self.host.is_a(id, "GuiSliderCtrl") {
             return;
         }
         let value = self.global(name.trim_start_matches('$'));
@@ -89,7 +89,9 @@ impl Vm<Sim> {
         let is = |class| self.host.is_a(id, class);
         if self.is_switch(id) {
             self.host.screen.control(id).on = super::truth(value);
-        } else if ["HudBarBaseCtrl", "GuiSliderCtrl"].into_iter().any(is) {
+        } else if is("GuiSliderCtrl") {
+            self.move_slider(id, to_float(value) as f32);
+        } else if is("HudBarBaseCtrl") {
             self.host.set(id, "value", value);
         } else {
             self.show_text(id, value);
