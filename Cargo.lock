@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "tribes"
-version = "0.2.36"
+version = "0.2.37"
 dependencies = [
  "num-bigint",
 ]

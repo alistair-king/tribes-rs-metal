@@ -52,7 +52,7 @@ macOS asks for no pictures while a window is hidden. A timer in `scene.m` then k
 | File | Does |
 |---|---|
 | `scene.m`, `scene.metal` | Window, events, Metal and the shaders. `passInto:` keeps samples and depths out of memory. If Metal reports that a picture was too much for that, the next ones store them. |
-| `sound.m` | Mixes the voices, plays music and reports its end |
+| `sound.m` | Mixes the voices, plays music and reports its end. The voices have a queue of their own, because the audio system can make it wait. If that falls behind, it skips to the newest list |
 | `network.c` | Lists the addresses that reach everyone in the networks of this Mac |
 | `texture.c` | Decodes PNG, JPEG and BMP with ImageIO |
 | `inflate.c` | Unpacks with zlib |

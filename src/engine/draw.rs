@@ -439,7 +439,7 @@ extern "C" {
         width: u32,
         height: u32,
         count: u32,
-        result: *mut [f64; 4],
+        result: *mut [f64; 5],
     ) -> i32;
     #[cfg(test)]
     fn sound_check(sound: *const speaker::Sound) -> i32;
@@ -483,9 +483,9 @@ pub fn run(title: &str, game: &mut dyn Game) -> io::Result<()> {
 }
 /// Run a game without a window for some pictures that are `seconds` apart. For
 /// each, the result has the milliseconds of the game, of loading, of listing the
-/// draws for the graphics card, and of that card.
+/// draws for the graphics card, of that card, and of the sound.
 #[cfg(test)]
-pub fn time(game: &mut dyn Game, seconds: f64, size: [u32; 2], count: usize) -> Vec<[f64; 4]> {
+pub fn time(game: &mut dyn Game, seconds: f64, size: [u32; 2], count: usize) -> Vec<[f64; 5]> {
     let shader = CString::new(SHADER).unwrap();
     let mut window = Window { game, sent: None };
     let callbacks = Callbacks {
@@ -493,7 +493,7 @@ pub fn time(game: &mut dyn Game, seconds: f64, size: [u32; 2], count: usize) -> 
         event: on_event,
         frame: on_frame,
     };
-    let mut result = vec![[0.; 4]; count];
+    let mut result = vec![[0.; 5]; count];
     let [width, height] = size;
     // SAFETY: everything passed lives until the call returns, and `result` has
     // a place for each picture.

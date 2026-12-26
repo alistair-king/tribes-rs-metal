@@ -92,12 +92,19 @@ impl Scene {
         let wind = vm.first_of("Sky");
         let wind = wind.map_or([0.; 3], |sky| vm.host.floats(sky, "windVelocity"));
 
+        // Their datablocks go when a recording or a server does.
+        let is_known = |data: u32| vm.host.get(data).is_some();
+        fx.explosions.retain(|explosion| is_known(explosion.data));
+        fx.pieces.retain(|piece| is_known(piece.data));
+
         fx.particles.step(seconds, wind);
         self.sources(vm, &mut fx, seconds, wind);
         for blast in vm.host.blasts.recent.clone() {
             if blast.number > fx.seen {
                 fx.seen = blast.number;
-                self.begin(vm, &mut fx, &blast);
+                if vm.host.get(blast.data).is_some() {
+                    self.begin(vm, &mut fx, &blast);
+                }
             }
         }
         if let Some((_, speed)) = vm.host.jolt.take().filter(|(id, _)| *id == viewer) {

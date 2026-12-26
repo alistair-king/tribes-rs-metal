@@ -16,7 +16,7 @@ const STILL: f32 = 0.5;
 
 pub(super) struct Piece {
     /// DebrisData.
-    data: u32,
+    pub(super) data: u32,
     file: Rc<str>,
     /// The part of the shape that flies, if not all of it.
     node: Option<usize>,

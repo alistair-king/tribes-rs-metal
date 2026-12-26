@@ -488,28 +488,35 @@ int scene_picture(const char *shader, const SceneFrame *f, uint32_t width, uint3
 }
 
 // Time a game without a window. For each picture the result gets the milliseconds of
-// the game, of loading, of listing the draws for the graphics card, and of that card.
+// the game, of loading, of listing the draws for the graphics card, of that card and
+// of the sound, which nobody hears.
 int scene_time(const char *shader, const SceneGame *game, double seconds, uint32_t width, uint32_t height,
                uint32_t count, double *result) {
     SceneRenderer *renderer = [[SceneRenderer alloc] initWithShader:@(shader)];
     if (!renderer) return 1;
+    Speaker *speaker = [Speaker new];
+    if (speaker.works) [speaker mute];
     id<MTLTexture> picture = [renderer pictureWithWidth:width height:height];
     for (uint32_t i = 0; i < count; i++) @autoreleasepool {
-        double *times = result + i * 4;
+        double *times = result + i * 5;
         CFTimeInterval start = CACurrentMediaTime();
         const SceneFrame *f = game->frame(game->context, seconds, width, height);
         CFTimeInterval played = CACurrentMediaTime();
         [renderer load:f];
         CFTimeInterval loaded = CACurrentMediaTime();
+        [speaker play:&f->sound];
+        CFTimeInterval sounded = CACurrentMediaTime();
         id<MTLCommandBuffer> commands = [renderer draw:f into:picture];
         [commands commit];
         CFTimeInterval listed = CACurrentMediaTime();
         [commands waitUntilCompleted];
         times[0] = (played - start) * 1000;
         times[1] = (loaded - played) * 1000;
-        times[2] = (listed - loaded) * 1000;
+        times[2] = (listed - sounded) * 1000;
         times[3] = (commands.GPUEndTime - commands.GPUStartTime) * 1000;
+        times[4] = (sounded - loaded) * 1000;
         if (commands.status != MTLCommandBufferStatusCompleted) return 2;
     }
+    [speaker stop];
     return 0;
 }

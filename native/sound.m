@@ -1,4 +1,6 @@
 // The mixer. Voices go through one bus with the effects for rooms and water.
+// Starting and stopping a voice can wait for the audio system, so all of that has a
+// queue of its own. Only music stays on the main thread, where it reports its end.
 #import "sound.h"
 
 // Every clip becomes this, which most of the original ones already are.
@@ -10,6 +12,15 @@ enum { Rate = 22050 };
 }
 @end
 @implementation SpeakerVoice
+@end
+
+// What a SoundFrame says, for later.
+@interface SpeakerList : NSObject {
+    @public NSData *voices;
+    float water, stone, hall;
+}
+@end
+@implementation SpeakerList
 @end
 
 @implementation Speaker {
@@ -25,9 +36,16 @@ enum { Rate = 22050 };
     uint32_t track, turn;
     CFTimeInterval retry;
     float water, stone, large;
+    dispatch_queue_t queue;
+    // Under @synchronized: the newest list, and files by number.
+    SpeakerList *next;
+    NSMutableDictionary<NSNumber *, NSData *> *files;
 }
 - (instancetype)init {
     self = [super init];
+    queue = dispatch_queue_create("sound", dispatch_queue_attr_make_with_qos_class(
+        DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    files = [NSMutableDictionary new];
     clips = [NSMutableDictionary new];
     voices = [NSMutableDictionary new];
     idle = [NSMutableArray new];
@@ -70,9 +88,20 @@ enum { Rate = 22050 };
     engine = nil;
     return NO;
 }
-- (BOOL)works { return [self start]; }
-- (void)mute { engine.mainMixerNode.outputVolume = 0; music.volume = 0; }
-- (NSUInteger)playing { return voices.count; }
+- (BOOL)works {
+    __block BOOL works;
+    dispatch_sync(queue, ^{ works = [self start]; });
+    return works;
+}
+- (void)mute {
+    dispatch_sync(queue, ^{ self->engine.mainMixerNode.outputVolume = 0; });
+    music.volume = 0;
+}
+- (NSUInteger)playing {
+    __block NSUInteger playing;
+    dispatch_sync(queue, ^{ playing = self->voices.count; });
+    return playing;
+}
 - (void)drop {
     for (SpeakerVoice *voice in voices.allValues) [voice->node stop];
     [voices removeAllObjects];
@@ -81,7 +110,7 @@ enum { Rate = 22050 };
     engine = nil;
 }
 - (void)stop {
-    [self drop];
+    dispatch_sync(queue, ^{ [self drop]; });
     [music stop];
     music = nil;
 }
@@ -169,16 +198,41 @@ static float sample(const uint8_t *at, uint32_t bytes) {
     return voice;
 }
 - (void)play:(const SoundFrame *)f {
-    for (size_t i = 0; i < f->clipCount; i++) {
-        AVAudioPCMBuffer *clip = [self read:f->clips[i].wav size:f->clips[i].size];
-        if (clip) clips[@(f->clips[i].id)] = clip;
-    }
     [self playMusic:f];
+    SpeakerList *list = [SpeakerList new];
+    list->voices = [NSData dataWithBytes:f->voices length:f->voiceCount * sizeof(SoundVoice)];
+    list->water = f->water;
+    list->stone = f->stone;
+    list->hall = f->hall;
+    @synchronized (self) {
+        for (size_t i = 0; i < f->clipCount; i++)
+            files[@(f->clips[i].id)] = [NSData dataWithBytes:f->clips[i].wav length:f->clips[i].size];
+        // A list that still waits is out of date. Every list has all voices.
+        BOOL waits = next != nil;
+        next = list;
+        if (waits) return;
+    }
+    dispatch_async(queue, ^{ @autoreleasepool { [self follow]; } });
+}
+- (void)follow {
+    SpeakerList *list;
+    NSDictionary<NSNumber *, NSData *> *new;
+    @synchronized (self) {
+        list = next;
+        next = nil;
+        new = files;
+        files = [NSMutableDictionary new];
+    }
+    for (NSNumber *id in new) {
+        AVAudioPCMBuffer *clip = [self read:new[id].bytes size:(uint32_t)new[id].length];
+        if (clip) clips[id] = clip;
+    }
     if (![self start]) return;
-    [self water:f->water stone:f->stone hall:f->hall];
+    [self water:list->water stone:list->stone hall:list->hall];
     turn++;
-    for (size_t i = 0; i < f->voiceCount; i++) {
-        const SoundVoice *v = f->voices + i;
+    const SoundVoice *all = list->voices.bytes;
+    for (size_t i = 0; i < list->voices.length / sizeof(SoundVoice); i++) {
+        const SoundVoice *v = all + i;
         SpeakerVoice *voice = voices[@(v->id)] ?: [self begin:v];
         if (!voice) continue;
         voice->seen = turn;

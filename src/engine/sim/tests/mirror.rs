@@ -450,3 +450,31 @@ fn recorded_sounds_can_be_heard() {
         }
     }
 }
+
+/// What the first recording leaves behind must not disturb the next one.
+#[test]
+#[ignore = "requires recordings and the local installer"]
+fn one_recording_follows_another() {
+    let files = recordings();
+    let play = &|first: usize| {
+        let user = folder(&format!("recordings-in-a-row{first}"));
+        let mut vm = viewer(&user);
+        let mut scene = Scene::default();
+        for file in files.iter().skip(first).step_by(THREADS) {
+            vm.watch(file);
+            assert!(is_true(&mut vm, "isPlayingDemo()"));
+            for _ in 0..300 {
+                boot::run(&mut vm, 64);
+                scene.draw(&mut vm, 1., [1280., 800.], 0.064);
+            }
+            // As the Escape key does.
+            vm.eval_text("stopDemoPlayback();");
+            scene.draw(&mut vm, 1., [1280., 800.], 0.064);
+        }
+    };
+    std::thread::scope(|scope| {
+        for first in 0..THREADS {
+            scope.spawn(move || play(first));
+        }
+    });
+}

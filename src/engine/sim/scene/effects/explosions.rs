@@ -19,7 +19,7 @@ const TURN: f32 = 10.;
 const FADE: f32 = 10.;
 
 pub(super) struct Explosion {
-    data: u32,
+    pub(super) data: u32,
     at: Vector,
     normal: Vector,
     /// Around the line to the viewer, so that no two look the same.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.37 — 2026-12-27
+
+### Changed
+
+- Sounds no longer hold up the picture. Starting and stopping them could take 30 ms, which made recordings skip once most sounds could be heard.
+- At most 60 raindrops or snowflakes start again in one picture, so a fast view through rain no longer stutters.
+- A second recording no longer crashes the game when explosions or debris of the first were still flying.
+
 ## 0.2.36 — 2026-12-27
 
 ### Changed

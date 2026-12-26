@@ -84,10 +84,13 @@ fn measure(name: &str, vm: Vm<Sim>) {
     let times = &times[60..];
     report("step", game.steps.split_off(16));
     report("list", game.lists.split_off(61));
-    for (i, name) in ["load", "hand over", "graphics chip"].iter().enumerate() {
+    for (i, name) in ["load", "hand over", "graphics chip", "sound"]
+        .iter()
+        .enumerate()
+    {
         report(name, times.iter().map(|t| t[i + 1]).collect());
     }
-    let processor = |t: &[f64; 4]| t[0] + t[1] + t[2];
+    let processor = |t: &[f64; 5]| t[0] + t[1] + t[2] + t[4];
     report("processor", times.iter().map(processor).collect());
     let late = times.iter().filter(|t| processor(t) > SECONDS * 1000.);
     println!("  {} of {} pictures late", late.count(), times.len());

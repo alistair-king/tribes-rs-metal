@@ -23,6 +23,9 @@ const BENDS: usize = 24;
 const NEAREST: f32 = 0.8;
 /// Roofs further up than this are not noticed.
 const SKY: f32 = 300.;
+/// Drops that can start again in one picture. Each looks for a roof, and a
+/// fast viewer leaves nearly all of them behind at once.
+const NEW_DROPS: usize = 60;
 
 /// Corners, the tile of the picture, and opacity.
 type Quad = ([Vector; 4], Option<[usize; 2]>, f32);
@@ -104,6 +107,7 @@ impl Scene {
             let drop = new(&mut drops.dice, true, i);
             drops.all.push(drop);
         }
+        let mut left = NEW_DROPS;
         for i in 0..drops.all.len() {
             let drop = &mut drops.all[i];
             for (at, speed) in drop.at.iter_mut().zip(drop.velocity) {
@@ -111,7 +115,8 @@ impl Scene {
             }
             let away = |axis: usize| (drop.at[axis] - eye[axis]).abs();
             let gone = away(0).max(away(1)) > radius;
-            if gone || drop.at[2] < drop.floor.max(eye[2] - tall) {
+            if left > 0 && (gone || drop.at[2] < drop.floor.max(eye[2] - tall)) {
+                left -= 1;
                 let drop = new(&mut drops.dice, gone, i);
                 drops.all[i] = drop;
             }
