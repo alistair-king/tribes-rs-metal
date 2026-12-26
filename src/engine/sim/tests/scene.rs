@@ -108,3 +108,34 @@ fn water_and_plants_are_visible() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires the local installer"]
+fn the_camera_keeps_up_with_a_runner() {
+    let (mut vm, _user) = join("runner");
+    vm.eval_text("$firstPerson = false; $mvForwardAction = 1;");
+    ticks(&mut vm, 40);
+    let me = vm.eval_text("return LocalClientConnection.player;");
+    let me: u32 = me.parse().unwrap();
+    let mut scene = Scene::default();
+    let (mut last, mut worst, mut way) = (None::<[f32; 3]>, 0_f32, 0.);
+    let far = |a: [f32; 3], b: [f32; 3]| {
+        let parts = (0..3).map(|i| (a[i] - b[i]).powi(2));
+        parts.sum::<f32>().sqrt()
+    };
+    for _ in 0..30 {
+        let from = vm.host.position(me);
+        scene.remember(&mut vm);
+        vm.tick();
+        way += far(from, vm.host.position(me));
+        for part in [0., 0.25, 0.5, 0.75] {
+            scene.draw(&mut vm, part, SIZE.map(|n| n as f32), 0.008);
+            let seen = scene.seen_at(me);
+            worst = worst.max(last.map_or(0., |last| far(last, seen)));
+            last = Some(seen);
+        }
+    }
+    assert!(way > 5., "it only ran {way} m");
+    // The eye bobs a little. A tick of running is about 30 cm.
+    assert!(worst < 0.04, "the runner jumps by {worst} m");
+}

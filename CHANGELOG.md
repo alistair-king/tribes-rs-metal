@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.18 — 2026-12-26
+
+### Changed
+
+- In third person, your own body no longer jerks back and forth as you move.
+
 ## 0.2.17 — 2026-12-26
 
 ### Changed

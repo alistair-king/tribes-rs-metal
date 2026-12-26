@@ -3839,3 +3839,7 @@ Some bots stood in one place for minutes. The sample was 24 matches, 3 random se
 All sliders of the stock interface name the same variable, `value`. We wrote the place of the moved one there, and all others on screen followed. `altCommand` never ran for sliders either, so the number of bots stayed the same.
 
 The original, read by disassembly: `0x4c0bd0` serves the mouse and `setValue`. It keeps the value within the range, writes `$value` and runs `altCommand`. Only when a slider appears does it leave `altCommand` out, and it then uses the value of its own (`0x4c08d0`). It never reads the variable. `command` runs when the mouse button goes up (`0x4c0b50`). Dragging snaps to the ticks only with shift, and only with more than two of them (`0x4c09e0`). Ours snapped always.
+
+### A camera that lagged and jumped
+
+Bodies are drawn between their places in the last two ticks. The camera did the same in first person only. In third person it jumped once per tick, so a runner slid back and forth in front of it by up to 42 cm. `Scene::remember` now keeps the camera's place in both views, and the rest is under 4 cm. `the_camera_keeps_up_with_a_runner` measures it.

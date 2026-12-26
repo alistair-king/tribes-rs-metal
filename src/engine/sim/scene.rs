@@ -119,6 +119,15 @@ impl Vm<Sim> {
         let control = self.host.own_control()?;
         Some(self.host.viewpoint(control))
     }
+    /// The eye of a viewer, or a place behind it.
+    fn camera(&mut self, viewer: u32) -> Transform {
+        let mut eye = self.eye(viewer);
+        if !first_person(self) {
+            let far = self.host.data_number(viewer, "cameraMaxDist");
+            eye.position = self.behind(viewer, super::space::forward(eye.rotation), far);
+        }
+        eye
+    }
     pub(super) fn first_of(&self, class: &str) -> Option<u32> {
         let mut placed = self.host.space.placed.iter().copied();
         placed.find(|id| self.host.is_a(*id, class))
@@ -130,6 +139,12 @@ impl Scene {
     #[cfg(test)]
     pub(super) fn effect_counts(&self) -> [usize; 4] {
         self.effects.counts()
+    }
+    /// From the camera to where something was drawn.
+    #[cfg(test)]
+    pub(super) fn seen_at(&self, id: u32) -> Vector {
+        let place = self.places[&id];
+        std::array::from_fn(|i| place[i] - self.feed.view.eye[i])
     }
     /// The same moment for another renderer, which has nothing loaded yet.
     #[cfg(test)]
@@ -150,9 +165,7 @@ impl Scene {
         for id in vm.host.active() {
             self.before.insert(id, vm.host.transform(id));
         }
-        // Seen from outside, the camera follows a body that is drawn smoothly.
-        let viewer = vm.viewer().filter(|_| first_person(vm));
-        self.eye_before = viewer.map(|id| (id, vm.eye(id)));
+        self.eye_before = vm.viewer().map(|id| (id, vm.camera(id)));
     }
     /// List everything for one picture. `part` is how much of the time to the
     /// next tick has passed.
@@ -240,11 +253,7 @@ impl Scene {
     }
 
     fn look(&mut self, vm: &mut Vm<Sim>, viewer: u32, part: f32) -> Sight {
-        let mut eye = vm.eye(viewer);
-        if !first_person(vm) {
-            let far = vm.host.data_number(viewer, "cameraMaxDist");
-            eye.position = vm.behind(viewer, super::space::forward(eye.rotation), far);
-        }
+        let mut eye = vm.camera(viewer);
         if let Some((_, before)) = self.eye_before.filter(|(id, _)| *id == viewer) {
             eye = blend(before, eye, part);
         }
