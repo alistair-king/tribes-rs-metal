@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.15 — 2026-12-26
+
+### Added
+
+- The MIT licence, and the notices of the Torque engines in `THIRD-PARTY.md`.
+
 ## 0.2.14 — 2026-12-26
 
 ### Changed

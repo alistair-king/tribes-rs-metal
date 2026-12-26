@@ -142,3 +142,7 @@ cargo test --release -- --ignored        # with the installer
 ```
 
 Tests with the installer play real matches without a window. Some save pictures in `target/pictures/`.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). Parts of it follow the Torque engines, see [THIRD-PARTY.md](THIRD-PARTY.md). The licence doesn't cover Tribes 2 itself or what the screenshots show of it. Those belong to their owners.
