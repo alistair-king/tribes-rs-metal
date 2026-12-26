@@ -1,6 +1,6 @@
 # Joining servers on the Internet
 
-Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 4 waits for a yes. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 4 is on hold since 27 December 2026: there is no TribesNext account, and no Windows computer to make one with the original program. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
 
 ## Purpose
 
@@ -51,6 +51,13 @@ on question(seed, sequence, textures):
 3. Compare score, places and chat with what others there see.
 
 → Check: a whole match without being dropped.
+
+**On hold.** To go on, we need:
+
+1. An account. Only the patched original can make one, or TribesNext agrees that our game does.
+2. The agreement of a server's owner. The first candidate is "Wilderzone V12 Bots", which had only bots on the public list, with the Discord at playt2.com/discord as the way to ask. It may run a changed server program, so ask that too.
+
+Asking a server for its name and map needs no account, and would be the first step after the owner's yes.
 
 ### Later
 

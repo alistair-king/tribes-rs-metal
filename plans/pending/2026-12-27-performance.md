@@ -1,0 +1,73 @@
+# Faster pictures
+
+Date: 2026-12-27. Status: waits for approval. Only the measurement exists.
+
+## Purpose
+
+Keep 120 pictures a second when a lot happens. That leaves 8.3 ms for each picture. The game step, the list of what is seen and the hand-over to Metal share one thread, so their times add up.
+
+## What we measured
+
+On an M1 Pro, on mains power, drawing 3456 × 2234 pixels into memory without a window. Each run takes 1,200 pictures that are 1/120 s of game time apart, and leaves out the first 60. A step comes with about every fourth picture. "Late" means that the processor alone took more than 8.3 ms. The recordings aren't in this table, because so far they only ran next to another measurement, which spoils the times.
+
+| Milliseconds | Katabatic, no bots | Katabatic, 16 bots | Sanctuary, 16 bots |
+|---|---|---|---|
+| Step, half are below | 0.9 | 7.9 | 4.3 |
+| Step, worst | 1.8 | 34 | 13 |
+| List, half are below | 3.9 | 6.4 | 3.1 |
+| Hand over, half are below | 0.3 | 0.4 | 0.3 |
+| Graphics chip, half are below | 3.5 | 3.6 | 3.3 |
+| Graphics chip, 99 % are below | 5.3 | 10.4 | 5.2 |
+| Late pictures of 1,140 | 0 | 303 | 75 |
+
+The player stands still after joining, so this is no average of real play. The window itself, its sound and its waiting for the screen are not in these numbers.
+
+Samples of a match with 16 bots and of a recording say where the processor's time goes:
+
+- About half is spent in `Vm::cast`, which finds the first thing on a line. Most calls come from the list of a picture, not from the game. Before each search, `Sim::matching` asks every object of the mission for its type, and `type_mask` looks up `dataBlock` and `dynamicType` by name each time.
+- Much of the rest is the same kind of work elsewhere: hashing names, comparing class names in `is_a`, and making short-lived texts.
+- We haven't yet seen what the slowest steps with bots do.
+
+## Stages
+
+Each stage ends with the measurement, the whole test suite and a commit.
+
+### Stage 1: Know the type of an object without looking it up
+
+```text
+object.type = class mask | dynamicType of its datablock
+    set when the object registers, gets a datablock, or a datablock's dynamicType changes
+type_mask(object) = object.type, or corpse if a dead player
+```
+
+→ Check: a test compares the kept type with the looked-up one for every object, during a match with bots and after a script changes `dynamicType`. The same seed gives the same match before and after.
+
+### Stage 2: Look at fewer things on a line
+
+Keep the boxes of movable things in a coarse grid, and ask only those near the line. Only if `cast` is still among the largest costs after stage 1.
+
+→ Check: random lines hit the same object at the same point as the old search does.
+
+### Stage 3: Cheaper names
+
+Compare classes by number instead of by text, and use a faster hash for names that don't come from the network. Names that a server sends keep the present hash, which nobody can slow down on purpose.
+
+→ Check: all tests, and the same match from the same seed.
+
+### Stage 4: The slowest steps
+
+Sample only steps above 8 ms and see what they do. If it is one long job, such as finding ways for bots, spread it over several steps only where the original did so too. The game must not play differently.
+
+→ Check: no step above 8 ms in the three matches. If that can't be had without changing the game, we write down why.
+
+### Stage 5: The graphics chip
+
+See what makes 1 % of the pictures take more than 10 ms in the match with bots. Check whether the window keeps its samples and depths between pictures. They would take about 250 MB at full screen, and Metal can do without.
+
+→ Check: pictures before and after are the same.
+
+## Decisions
+
+- First less work, then perhaps more threads. The step and the list could run on separate threads, but both use the same objects and scripts, so that would touch nearly everything. The measurements say that most of the present work isn't needed.
+- No lower quality, and no option to choose it, until these stages are measured.
+- Times aren't checked by tests, because they depend on the computer. `src/engine/sim/tests/speed.rs` prints them.

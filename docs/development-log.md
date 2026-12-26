@@ -3900,3 +3900,7 @@ There are two more differences. The original doesn't pass the mod on, and ours d
 ### Protection from servers
 
 Games in which one side lied to the other never crashed, which looked too good. A counter showed that the lies arrived, up to 685 in a game. The real gaps came from reading the code: queues without a limit, and the original's lobby, which pastes a text from the server into the code of a button. With the guard switched off, the test's server did run its own script on the player's side.
+
+### Where the time goes
+
+`tests/speed.rs` runs a game with the real renderer and times its parts. With 16 bots on Katabatic the processor was late for 303 of 1,140 pictures. We had suspected the bots or the graphics chip. The samples showed something plainer: about half of the processor's time goes to the search for what a line hits, because it asks every object for its type by name, and most of those searches come from drawing. [The plan](../plans/pending/2026-12-27-performance.md) starts there.

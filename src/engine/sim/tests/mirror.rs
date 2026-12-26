@@ -25,7 +25,7 @@ use std::{
 /// Recordings to play at once.
 const THREADS: usize = 6;
 
-fn recordings() -> Vec<PathBuf> {
+pub(super) fn recordings() -> Vec<PathBuf> {
     let Some(folder) = std::env::var_os("TRIBES_RECORDINGS") else {
         println!("skipped: TRIBES_RECORDINGS isn't set");
         return Vec::new();
@@ -37,7 +37,7 @@ fn recordings() -> Vec<PathBuf> {
     files.sort();
     files
 }
-fn viewer(user: &Folder) -> Vm<Sim> {
+pub(super) fn viewer(user: &Folder) -> Vm<Sim> {
     let warrior = "$pref::Player0 = \"Test\\tHuman Male\\tbeagle\\tMale1\\t1\";
         $pref::Player::Count = 1; $pref::Player::Current = 0;";
     visitor(user, warrior)

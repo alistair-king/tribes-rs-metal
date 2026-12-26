@@ -30,7 +30,7 @@ The border to the Mac. It has no idea what a player is.
 - `Feed`: new pictures and vertex buffers, a list of `Draw`, one or more `View`s, and the `Speaker`. A picture or buffer is sent once and used by number after that. `drop_buffer` and `drop_picture` give one back, and its number is used again.
 - `Draw`: which vertices, which texture, where, in which colour, how blended, and `mode` bits such as `LIT`, `FOG` or `CUTOUT`.
 - `Game`: the trait with `event` and `frame` that `Play` implements.
-- `run(title, game)` opens the window and returns when it closes. `picture(feed, width, height)` draws without a window, for the tests.
+- `run(title, game)` opens the window and returns when it closes. `picture(feed, width, height)` draws without a window, for the tests. `time(game, seconds, size, count)` runs a game that way and returns how long each picture took. `sim/tests/speed.rs` uses it.
 
 Structs that cross the border are `#[repr(C)]` and have the same layout in `native/scene.h`. The C compiler checks the sizes there.
 

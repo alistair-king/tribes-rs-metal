@@ -19,6 +19,7 @@ mod play;
 mod recorder;
 mod scene;
 mod sound;
+mod speed;
 mod traces;
 mod turrets;
 mod vehicles;

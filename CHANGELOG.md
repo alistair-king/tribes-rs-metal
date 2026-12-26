@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.29 — 2026-12-27
+
+### Added
+
+- A measurement of how long pictures take, without a window: `SPEED=1 cargo test --release --lib speed_of -- --ignored --nocapture --test-threads=1`. The game itself hasn't changed.
+- A [plan](plans/pending/2026-12-27-performance.md) for making it faster, with the first results.
+
 ## 0.2.28 — 2026-12-26
 
 ### Added

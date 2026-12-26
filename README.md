@@ -159,6 +159,12 @@ cargo test --release -- --ignored        # with the installer
 
 Tests with the installer play real matches without a window. Some save pictures in `target/pictures/`.
 
+To see how long pictures take, run this while the Mac has nothing else to do. It prints the milliseconds for each part of the work.
+
+```sh
+SPEED=1 cargo test --release --lib speed_of -- --ignored --nocapture --test-threads=1
+```
+
 ## Licence
 
 The code is under the [MIT licence](LICENSE). Parts of it follow the Torque engines, see [THIRD-PARTY.md](THIRD-PARTY.md). The licence doesn't cover Tribes 2 itself or what the screenshots show of it. Those belong to their owners.

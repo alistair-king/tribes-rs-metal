@@ -428,6 +428,16 @@ extern "C" {
         -> i32;
     fn scene_run(shader: *const i8, title: *const i8, game: *const Callbacks) -> i32;
     #[cfg(test)]
+    fn scene_time(
+        shader: *const i8,
+        game: *const Callbacks,
+        seconds: f64,
+        width: u32,
+        height: u32,
+        count: u32,
+        result: *mut [f64; 4],
+    ) -> i32;
+    #[cfg(test)]
     fn sound_check(sound: *const speaker::Sound) -> i32;
     fn scene_mode(width: i32, height: i32, full: i32);
     fn scene_screen(size: *mut i32) -> i32;
@@ -466,6 +476,36 @@ pub fn run(title: &str, game: &mut dyn Game) -> io::Result<()> {
         0 => Ok(()),
         _ => Err(io::Error::other("Metal is not available")),
     }
+}
+/// Run a game without a window for some pictures that are `seconds` apart. For
+/// each, the result has the milliseconds of the game, of loading, of listing the
+/// draws for the graphics card, and of that card.
+#[cfg(test)]
+pub fn time(game: &mut dyn Game, seconds: f64, size: [u32; 2], count: usize) -> Vec<[f64; 4]> {
+    let shader = CString::new(SHADER).unwrap();
+    let mut window = Window { game, sent: None };
+    let callbacks = Callbacks {
+        context: std::ptr::from_mut(&mut window).cast(),
+        event: on_event,
+        frame: on_frame,
+    };
+    let mut result = vec![[0.; 4]; count];
+    let [width, height] = size;
+    // SAFETY: everything passed lives until the call returns, and `result` has
+    // a place for each picture.
+    let failed = unsafe {
+        scene_time(
+            shader.as_ptr(),
+            &callbacks,
+            seconds,
+            width,
+            height,
+            count as u32,
+            result.as_mut_ptr(),
+        )
+    };
+    assert_eq!(failed, 0, "Metal is not available");
+    result
 }
 /// Give the open window another size, or the whole screen.
 pub fn set_mode(size: [i32; 2], full: bool) {
