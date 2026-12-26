@@ -358,3 +358,35 @@ fn the_console_key_opens_a_console_that_shows_the_frame_rate() {
     assert_eq!(&*play.vm.global("fps::real"), "50.0");
     shoot(&mut Scene::default(), &mut play.vm, 1., "frame-rate");
 }
+/// The menu of the Mac sends this. Nothing that scripts know may change.
+#[test]
+#[ignore = "requires the local installer"]
+fn the_mac_menu_shows_the_frame_rate() {
+    let (vm, _folder) = super::play::join("rate");
+    let mut play = Play::new(vm);
+    let state = "Canvas.getContent() SPC Canvas.getCount() SPC Canvas.isCursorOn()";
+    let before = play.vm.eval_text(state);
+    for _ in 0..30 {
+        play.frame(0.02, [1280., 800.]);
+    }
+    let without = play.frame(0., [1280., 800.]).draws.len();
+    let choose = |play: &mut Play, down| {
+        play.event(Event {
+            kind: Kind::ShowRate,
+            code: 0,
+            down,
+            modifiers: 0,
+            x: 0.,
+            y: 0.,
+        });
+    };
+    choose(&mut play, 1);
+    assert!(play.frame(0., [1280., 800.]).draws.len() > without);
+    assert_eq!(play.vm.eval_text(state), before);
+    choose(&mut play, 0);
+    assert_eq!(play.frame(0., [1280., 800.]).draws.len(), without);
+    choose(&mut play, 1);
+    shoot(&mut Scene::default(), &mut play.vm, 0., "rate-game");
+    play.vm.eval_text("Canvas.setContent(LaunchGui);");
+    shoot(&mut Scene::default(), &mut play.vm, 0., "rate-menu");
+}

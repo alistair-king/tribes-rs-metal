@@ -9,7 +9,7 @@ use super::{
 use crate::engine::{
     draw::{mode, Blend, Draw, Feed, Vertex},
     matrix::Vector,
-    vm::{to_bytes, Vm},
+    vm::{number::to_float, to_bytes, Vm},
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -183,10 +183,24 @@ pub(in super::super) fn paint(
         painter.control(vm, root, [0, 0]);
     }
     popup::paint_open(&mut painter, vm);
+    if vm.host.shows_rate {
+        painter.rate(vm);
+    }
     painter.windows
 }
 
 impl Painter<'_> {
+    /// Not a dialog as in the original, because the highest dialog gets the keys.
+    fn rate(&mut self, vm: &mut Vm<Sim>) {
+        let Some(font) = vm.font("univers", 14) else {
+            return;
+        };
+        let text = format!("{:.0} FPS", to_float(&vm.global("fps::real")));
+        let size = [font.width(&text) + 8, font.height + 4];
+        let at = [(self.clip.size[0] - size[0]) / 2, 2];
+        self.fill(Rect { at, size }, [0, 0, 0, 160]);
+        self.text(&font, at.map(|n| n + 2), &text, WHITE, &[]);
+    }
     fn control(&mut self, vm: &mut Vm<Sim>, id: u32, from: [i32; 2]) {
         if vm.host.get(id).is_none() || !vm.host.is_a(id, "GuiControl") {
             return;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.33 — 2026-12-27
+
+### Added
+
+- A menu **Diagnostics** in the menu bar of the Mac, with **Show FPS** (⌘F).
+- The first menu, with the name of the game, has **Quit** (⌘Q). The key worked before, but there was no menu.
+
 ## 0.2.32 — 2026-12-27
 
 ### Changed

@@ -57,4 +57,6 @@ macOS asks for no pictures while a window is hidden. A timer in `scene.m` then k
 | `texture.c` | Decodes PNG, JPEG and BMP with ImageIO |
 | `inflate.c` | Unpacks with zlib |
 
+`mainMenu` in `scene.m` makes the menu bar. **Show FPS** arrives as the event `ShowRate`, which sets `Sim::shows_rate`, and `Painter::rate` draws the number after everything else. The scripts have a display of their own, `show("frameCounter()")`, but that is a dialog: while it is open, Return and Escape don't reach the menu below.
+
 `build.rs` compiles them into one library and names the Apple frameworks to link.

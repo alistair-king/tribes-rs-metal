@@ -216,6 +216,8 @@ pub struct Sim {
     stops: bool,
     /// A script asked the game to close.
     pub quit: bool,
+    /// The frame rate stands above everything else on screen.
+    pub shows_rate: bool,
     /// Options for a server that takes our place after that.
     pub successor: Option<Vec<String>>,
 }
@@ -278,6 +280,7 @@ impl Default for Sim {
             always_scoped: BTreeSet::new(),
             stops: false,
             quit: false,
+            shows_rate: false,
             successor: None,
         }
     }

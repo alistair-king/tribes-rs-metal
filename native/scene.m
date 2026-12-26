@@ -256,7 +256,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     Speaker *speaker;
     SceneGame game;
     CFTimeInterval last;
-    BOOL captured, hidden;
+    BOOL captured, hidden, showsRate;
 }
 - (BOOL)acceptsFirstResponder { return YES; }
 // Let the game go on until now. NULL if there is nothing to draw.
@@ -309,11 +309,16 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     NSString *text = event.characters;
     for (NSUInteger i = 0; i < text.length; i++) [self send:SceneText code:[text characterAtIndex:i] down:YES event:event x:0 y:0];
 }
-- (BOOL)performKeyEquivalent:(NSEvent *)event {
-    // The mouse may be captured, so the close button is out of reach.
-    BOOL quit = (event.modifierFlags & NSEventModifierFlagCommand) && [event.charactersIgnoringModifiers isEqualToString:@"q"];
-    if (quit) [self.window performClose:nil];
-    return quit;
+- (void)quit:(id)sender { [self.window performClose:nil]; }
+- (void)toggleRate:(id)sender {
+    showsRate = !showsRate;
+    SceneEvent e = {SceneShowRate, 0, showsRate, 0, 0, 0};
+    game.event(game.context, &e);
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(toggleRate:))
+        item.state = showsRate ? NSControlStateValueOn : NSControlStateValueOff;
+    return YES;
 }
 - (void)keyUp:(NSEvent *)event { [self send:SceneKey code:event.keyCode down:NO event:event x:0 y:0]; }
 - (void)flagsChanged:(NSEvent *)event {
@@ -359,6 +364,19 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
 }
 @end
 
+// The mouse is often captured during a game, so everything here needs a key.
+static NSMenu *mainMenu(NSString *title, GameView *view) {
+    NSMenu *bar = [NSMenu new];
+    // macOS shows the first one under the name of the program.
+    NSMenu *program = [[NSMenu alloc] initWithTitle:title];
+    [program addItemWithTitle:[@"Quit " stringByAppendingString:title] action:@selector(quit:) keyEquivalent:@"q"].target = view;
+    NSMenu *diagnostics = [[NSMenu alloc] initWithTitle:@"Diagnostics"];
+    [diagnostics addItemWithTitle:@"Show FPS" action:@selector(toggleRate:) keyEquivalent:@"f"].target = view;
+    for (NSMenu *menu in @[program, diagnostics])
+        [bar addItemWithTitle:menu.title action:nil keyEquivalent:@""].submenu = menu;
+    return bar;
+}
+
 int scene_run(const char *shader, const char *title, const SceneGame *game) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -385,6 +403,7 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
         window.delegate = view;
         window.acceptsMouseMovedEvents = YES;
         window.title = @(title);
+        NSApp.mainMenu = mainMenu(window.title, view);
         [window center];
         [window makeKeyAndOrderFront:nil];
         [window makeFirstResponder:view];

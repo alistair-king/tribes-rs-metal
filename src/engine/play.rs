@@ -154,6 +154,7 @@ impl Game for Play {
                 }
             }
             Kind::MusicEnd => self.vm.end_music(),
+            Kind::ShowRate => self.vm.host.shows_rate = event.down != 0,
             Kind::Wheel => {}
         }
     }

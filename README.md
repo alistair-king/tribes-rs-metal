@@ -136,6 +136,10 @@ It prints the protocol, length and mission, and how many packets could be read.
 
 Keys, mouse, sound and graphics are set in the options of the game. The scripts save them in `user/base/prefs/`. Delete `clientPrefs.cs` there to start afresh.
 
+## Frame rate
+
+Choose **Diagnostics > Show FPS** in the menu bar, or press ⌘F. The key also works while the game holds the mouse. The number appears at the top of the screen until you switch it off or quit.
+
 ## How the project is laid out
 
 | Folder | What is in it |

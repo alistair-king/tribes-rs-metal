@@ -402,6 +402,8 @@ pub enum Kind {
     Focus,
     /// The music has come to its end.
     MusicEnd,
+    /// The menu of the Mac turns the frame rate on (`down`) or off.
+    ShowRate,
 }
 /// What runs in a window.
 pub trait Game {
