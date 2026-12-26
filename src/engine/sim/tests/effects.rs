@@ -508,3 +508,40 @@ fn armour_shines() {
     let [darker, brighter] = change(&dull, &shiny);
     assert!(darker + brighter > 50_000, "{darker} {brighter}");
 }
+
+/// Effects follow the time of the game, and menus that of the player.
+#[test]
+#[ignore = "requires the local installer"]
+fn effects_pause_with_the_game() {
+    let (mut vm, _user) = join("pace");
+    let mut scene = Scene::default();
+    vm.input("mouse", "button0", 1.);
+    let most = watch(&mut vm, &mut scene, 60);
+    vm.input("mouse", "button0", 0.);
+    assert!(most[1] > 0, "something explodes: {most:?}");
+    while scene.effect_counts()[1] == 0 {
+        vm.input("mouse", "button0", 1.);
+        watch(&mut vm, &mut scene, 1);
+    }
+    vm.input("mouse", "button0", 0.);
+    let before = scene.effect_counts();
+    vm.eval_text("$timeScale = 0;");
+    let clock = vm.host.screen.clock;
+    for _ in 0..100 {
+        scene.draw(&mut vm, 1., [960., 600.], 0.1);
+    }
+    assert_eq!(scene.effect_counts(), before);
+    assert!(vm.host.screen.clock >= clock + 9_000);
+    // At a quarter of the speed it takes four times as long.
+    let until_over = |vm: &mut Vm<Sim>, scene: &mut Scene, pace: f32| {
+        vm.set_global("timeScale", pace.to_string());
+        let mut scene_seconds = 0.;
+        while scene.effect_counts()[1] > 0 && scene_seconds < 100. {
+            scene.draw(vm, 1., [960., 600.], SECONDS);
+            scene_seconds += SECONDS;
+        }
+        scene_seconds
+    };
+    let slow = until_over(&mut vm, &mut scene, 0.25);
+    assert!(slow > 0.2 && slow < 100., "{slow}");
+}

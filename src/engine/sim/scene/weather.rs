@@ -77,7 +77,7 @@ impl Scene {
                 ..Drops::default()
             };
         }
-        let seconds = self.passed.min(0.25);
+        let seconds = self.passed.min(0.25 * vm.pace().max(1.) as f32);
         let eye = sight.eye.position;
         let mask = vm.types(&["Terrain", "Interior", "StaticShape", "Water", "StaticTS"]);
         drops.all.truncate(count);

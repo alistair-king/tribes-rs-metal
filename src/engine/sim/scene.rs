@@ -4,7 +4,7 @@ use super::{animation::Spines, gui::paint, sound::ears::Ears, storm, Sim};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     matrix::{self, Transform, Vector},
-    vm::Vm,
+    vm::{number::to_float, Vm},
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -29,6 +29,9 @@ const NEAR: f32 = 0.05;
 const FAR: f32 = 10_000.;
 const DEFAULT_FOV: f32 = 90.;
 
+/// What scripts offer for recordings. More would only make pictures rare.
+const FASTEST: f64 = 16.;
+
 /// What is loaded for drawing, and where everything was one tick ago.
 #[derive(Default)]
 pub struct Scene {
@@ -39,8 +42,11 @@ pub struct Scene {
     terrain: Option<(Rc<str>, Option<ground::Terrain>)>,
     before: HashMap<u32, Transform>,
     eye_before: Option<(u32, Transform)>,
-    /// Seconds, for moving clouds and water.
+    /// Seconds of the game, for moving clouds and water. A recording can pause
+    /// or slow them down.
     clock: f32,
+    /// Seconds of the player, for menus.
+    real_clock: f32,
     interface: paint::Loaded,
     /// Where the last picture had everything.
     places: paint::Places,
@@ -51,7 +57,7 @@ pub struct Scene {
     sheet: Option<(Rc<str>, u32)>,
     /// Where things are in this picture.
     shown: HashMap<u32, Transform>,
-    /// Seconds since the last picture.
+    /// Seconds of the game since the last picture.
     passed: f32,
     round_shadow: Option<u32>,
     decals: decals::Decals,
@@ -119,6 +125,10 @@ impl Vm<Sim> {
         let control = self.host.own_control()?;
         Some(self.host.viewpoint(control))
     }
+    /// How fast the game goes. Scripts slow a recording down or speed it up.
+    pub fn pace(&self) -> f64 {
+        to_float(&self.global("timeScale")).clamp(0., FASTEST)
+    }
     /// The eye of a viewer, or a place behind it.
     fn camera(&mut self, viewer: u32) -> Transform {
         let mut eye = self.eye(viewer);
@@ -156,6 +166,7 @@ impl Scene {
             decals: std::mem::take(&mut self.decals),
             stations: std::mem::take(&mut self.stations),
             clock: self.clock,
+            real_clock: self.real_clock,
             ..Self::default()
         };
     }
@@ -170,9 +181,10 @@ impl Scene {
     /// List everything for one picture. `part` is how much of the time to the
     /// next tick has passed.
     pub fn draw(&mut self, vm: &mut Vm<Sim>, part: f32, [width, height]: [f32; 2], seconds: f32) {
-        self.clock += seconds;
-        self.passed = seconds;
-        vm.host.screen.tick((self.clock * 1000.) as u32);
+        self.real_clock += seconds;
+        self.passed = seconds * vm.pace() as f32;
+        self.clock += self.passed;
+        vm.host.screen.tick((self.real_clock * 1000.) as u32);
         vm.repeat_press();
         vm.zoom(seconds);
         self.feed.clear();

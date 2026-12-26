@@ -173,3 +173,52 @@ fn a_body_seen_in_the_menu_still_runs() {
     }
     assert!(high - low > 0.5, "the foot moves by {} m", high - low);
 }
+
+/// What only the last mission needed has to leave the graphics card.
+#[test]
+#[ignore = "requires the local installer"]
+fn many_missions_need_no_more_memory() {
+    let (mut vm, _user) = join("rotation");
+    let mut scene = Scene::default();
+    let mut kept = Vec::new();
+    for mission in [
+        "Katabatic",
+        "DeathBirdsFly",
+        "Katabatic",
+        "DeathBirdsFly",
+        "Katabatic",
+    ] {
+        if !kept.is_empty() {
+            vm.eval_text(&format!("loadMission({mission}, CTF, false);"));
+            crate::engine::boot::run(&mut vm, 20_000);
+        }
+        assert_eq!(&*vm.global("CurrentMission"), mission);
+        let terrain = vm.host.terrain().expect("a terrain");
+        let file = vm.host.text(terrain, "terrainFile").to_ascii_lowercase();
+        assert!(file.contains(&mission.to_ascii_lowercase()), "{file}");
+        // Look around, so that everything near is loaded.
+        for turn in 0..4 {
+            vm.eval_text(&format!(
+                "$c = LocalClientConnection.camera; $c.setTransform(getWords($c.getTransform(), 0, 2) SPC \"0 0 1\" SPC {turn} * 1.57);
+                 LocalClientConnection.setControlObject($c);"
+            ));
+            ticks(&mut vm, 2);
+            scene.draw(&mut vm, 1., SIZE.map(|n| n as f32), 0.03);
+        }
+        let [buffers, pictures] = scene.feed.kept();
+        println!(
+            "{mission}: {} KB of vertices, {} KB of pictures",
+            buffers >> 10,
+            pictures >> 10
+        );
+        kept.push([buffers, pictures]);
+    }
+    for i in 0..2 {
+        let [second, third] = [kept[2][i], kept[4][i]];
+        assert!(third < second + (4 << 20), "{kept:?}");
+        assert!(kept[3][i] < kept[1][i] + (4 << 20), "{kept:?}");
+    }
+    // A picture still comes out after numbers were used again.
+    let picture = shoot(&mut Scene::default(), &mut vm, 1., "rotation");
+    assert!(colours(&picture, 100..500) > 50);
+}

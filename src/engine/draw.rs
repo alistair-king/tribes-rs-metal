@@ -175,19 +175,63 @@ pub struct Feed {
     pub speaker: Speaker,
     new_pictures: Vec<(u32, Picture)>,
     new_buffers: Vec<(u32, Vec<Vertex>)>,
-    pictures: u32,
-    buffers: u32,
+    pictures: Numbers,
+    buffers: Numbers,
+}
+/// Numbers of things that the graphics card keeps.
+#[derive(Default)]
+struct Numbers {
+    last: u32,
+    /// Given back, to be used again.
+    free: Vec<u32>,
+    #[cfg(test)]
+    sizes: std::collections::HashMap<u32, usize>,
+}
+impl Numbers {
+    fn take(&mut self, _size: usize) -> u32 {
+        let number = self.free.pop().unwrap_or_else(|| {
+            self.last += 1;
+            self.last
+        });
+        #[cfg(test)]
+        self.sizes.insert(number, _size);
+        number
+    }
+    fn give_back(&mut self, number: u32) {
+        self.free.push(number);
+        #[cfg(test)]
+        self.sizes.remove(&number);
+    }
 }
 impl Feed {
     pub fn add_picture(&mut self, picture: Picture) -> u32 {
-        self.pictures += 1;
-        self.new_pictures.push((self.pictures, picture));
-        self.pictures
+        let number = self.pictures.take(picture.pixels.len());
+        self.new_pictures.push((number, picture));
+        number
     }
     pub fn add_buffer(&mut self, vertices: Vec<Vertex>) -> u32 {
-        self.buffers += 1;
-        self.new_buffers.push((self.buffers, vertices));
-        self.buffers
+        let number = self.buffers.take(size_of_val(&*vertices));
+        self.new_buffers.push((number, vertices));
+        number
+    }
+    /// Nothing draws this picture any more. An empty one takes its place.
+    pub fn drop_picture(&mut self, number: u32) {
+        self.pictures.give_back(number);
+        let empty = Picture {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+        };
+        self.new_pictures.push((number, empty));
+    }
+    pub fn drop_buffer(&mut self, number: u32) {
+        self.buffers.give_back(number);
+        self.new_buffers.push((number, Vec::new()));
+    }
+    /// Bytes of all buffers and pictures that the graphics card has to keep.
+    #[cfg(test)]
+    pub fn kept(&self) -> [usize; 2] {
+        [&self.buffers, &self.pictures].map(|numbers| numbers.sizes.values().sum())
     }
     /// Draw vertices that are only for this picture.
     pub fn draw_now(&mut self, vertices: &[Vertex], draw: Draw) {

@@ -88,7 +88,7 @@ impl Scene {
     /// Move everything on and draw it. This comes after the solid things.
     pub(super) fn effects(&mut self, vm: &mut Vm<Sim>, sight: &Sight, viewer: u32) {
         let mut fx = std::mem::take(&mut self.effects);
-        let seconds = self.passed.min(LONGEST);
+        let seconds = self.passed.min(LONGEST * vm.pace().max(1.) as f32);
         let wind = vm.first_of("Sky");
         let wind = wind.map_or([0.; 3], |sky| vm.host.floats(sky, "windVelocity"));
 

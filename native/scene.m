@@ -89,6 +89,10 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
         id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
         for (size_t i = 0; i < f->imageCount; i++) {
             const SceneImage *image = f->images + i;
+            if (!image->width) {
+                [textures removeObjectForKey:@(image->id)];
+                continue;
+            }
             id<MTLTexture> texture = [self texture:image->pixels width:image->width height:image->height];
             textures[@(image->id)] = texture;
             if (texture.mipmapLevelCount > 1) [blit generateMipmapsForTexture:texture];
@@ -100,6 +104,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
         const SceneBuffer *b = f->buffers + i;
         if (b->count) buffers[@(b->id)] = [_device newBufferWithBytes:b->vertices length:b->count * sizeof(SceneVertex)
                                                               options:MTLResourceStorageModeShared];
+        else [buffers removeObjectForKey:@(b->id)];
     }
 }
 // The caller presents and commits. Nothing waits for the graphics card here

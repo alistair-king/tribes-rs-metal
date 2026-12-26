@@ -7,14 +7,12 @@ use super::{
         scene::{self, Scene},
         Sim,
     },
-    vm::{number::to_float, Vm},
+    vm::Vm,
 };
 use std::collections::HashMap;
 
 /// After a longer pause the game does not try to catch up.
 const LONGEST_FRAME: f64 = 0.25;
-/// What scripts offer for recordings. More would only make pictures rare.
-const FASTEST: f64 = 16.;
 /// One notch of a mouse wheel on Windows.
 const NOTCH: f32 = 120.;
 
@@ -162,8 +160,7 @@ impl Game for Play {
         let tick = f64::from(TICK) / 1000.;
         self.count_frame(seconds);
         // Scripts slow a recording down or speed it up.
-        let speed = to_float(&self.vm.global("timeScale")).clamp(0., FASTEST);
-        self.waiting += seconds.min(LONGEST_FRAME) * speed;
+        self.waiting += seconds.min(LONGEST_FRAME) * self.vm.pace();
         while self.waiting >= tick && !self.vm.host.quit {
             self.waiting -= tick;
             self.scene.remember(&mut self.vm);

@@ -19,6 +19,7 @@ typedef struct {
 } SceneDraw;
 _Static_assert(sizeof(SceneDraw) == 112, "Draw layout");
 
+// Without a size, the one with this number goes. The same is true for buffers.
 typedef struct {
     uint32_t id, width, height, unused;
     const uint8_t *pixels;

@@ -2,6 +2,7 @@
 use super::*;
 use crate::engine::vm::number::to_float;
 use crate::{engine::draw::Picture, interior, terrain::Materials};
+use std::collections::HashSet;
 
 /// Squares along one side of the terrain, which repeats without end.
 const EDGE: usize = 256;
@@ -176,6 +177,7 @@ impl Scene {
             .as_ref()
             .is_none_or(|(known, _)| *known != file)
         {
+            self.leave_ground(vm);
             let made = self.make_terrain(vm, id, &file);
             self.terrain = Some((file, made));
         }
@@ -231,6 +233,26 @@ impl Scene {
             }
         }
         self.terrain = Some((file, Some(terrain)));
+    }
+    /// Another mission has begun. Let go of what only the last one had.
+    fn leave_ground(&mut self, vm: &Vm<Sim>) {
+        if let Some((_, Some(old))) = self.terrain.take() {
+            self.feed.drop_buffer(old.buffer);
+        }
+        let placed = vm.host.space.placed.iter();
+        let placed = placed.filter(|id| vm.host.is_a(**id, "InteriorInstance"));
+        let used: HashSet<_> = placed.map(|id| vm.host.text(*id, "interiorFile")).collect();
+        let feed = &mut self.feed;
+        self.interiors.retain(|file, interior| {
+            let keep = used.contains(file);
+            if let Some(old) = interior.as_ref().filter(|_| !keep) {
+                feed.drop_buffer(old.buffer);
+                for light in &old.lights {
+                    feed.drop_picture(*light);
+                }
+            }
+            keep
+        });
     }
     fn make_terrain(&mut self, vm: &mut Vm<Sim>, id: u32, file: &str) -> Option<Terrain> {
         let path = format!("terrains/{file}");
