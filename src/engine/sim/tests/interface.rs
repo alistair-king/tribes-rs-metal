@@ -1,0 +1,360 @@
+//! The stock interface, used with mouse and keyboard as a player would.
+use super::{
+    bases::is_true,
+    play::{join, ticks},
+    scene::{picture, shoot},
+    *,
+};
+use crate::engine::{
+    draw::{Event, Game, Kind},
+    play::Play,
+    sim::scene::Scene,
+};
+
+/// Starting with `-host` leaves the player without a name.
+fn named(name: &str) -> (Vm<Sim>, Folder) {
+    let (mut vm, user) = join(name);
+    vm.eval_text("LocalClientConnection.name = addTaggedString(Tester);");
+    (vm, user)
+}
+/// Click the middle of a control, or a place in it.
+pub(super) fn click(vm: &mut Vm<Sim>, id: u32, place: Option<[i32; 2]>) {
+    let rect = vm.placed(id);
+    let place = place.unwrap_or(rect.size.map(|n| n / 2));
+    vm.point([rect.at[0] + place[0], rect.at[1] + place[1]]);
+    assert!(vm.press(0, true), "{id} is out of reach");
+    vm.press(0, false);
+}
+pub(super) fn number(vm: &mut Vm<Sim>, code: &str) -> u32 {
+    let text = vm.eval_text(&format!("return {code};"));
+    text.parse().unwrap_or_else(|_| panic!("{code} is {text}"))
+}
+/// Press a key as `Play` does: the interface comes first.
+pub(super) fn key(vm: &mut Vm<Sim>, action: &str) {
+    if !vm.key(action) {
+        vm.input("keyboard", action, 1.);
+        vm.input("keyboard", action, 0.);
+    }
+}
+
+#[test]
+#[ignore = "requires the local installer"]
+fn the_player_changes_equipment() {
+    let (mut vm, _user) = join("inventory-screen");
+    key(&mut vm, "numpadenter");
+    ticks(&mut vm, 8);
+    picture(&mut vm, "inventory");
+    let armor = "$Hud['inventoryScreen'].data[0, 1]";
+    let id = number(&mut vm, armor);
+    check(&mut vm, &[(&format!("return {armor}.getText();"), "Scout")]);
+    click(&mut vm, id, None);
+    picture(&mut vm, "inventory-open");
+    // The first row of the open list.
+    let height = vm.placed(id).size[1];
+    let [x, y] = vm.placed(id).at;
+    vm.point([x + 40, y + height + 12]);
+    vm.press(0, true);
+    vm.press(0, false);
+    ticks(&mut vm, 8);
+    let chosen = vm.eval_text(&format!("return {armor}.getText();"));
+    assert!(&*chosen != "Scout" && !chosen.is_empty(), "{chosen}");
+    check(
+        &mut vm,
+        &[("return LocalClientConnection.favorites[0];", &chosen)],
+    );
+}
+
+#[test]
+#[ignore = "requires the local installer"]
+fn the_player_writes_a_message() {
+    let (mut vm, _user) = named("chat");
+    let count = number(&mut vm, "HudMessageVector.getNumLines()");
+    key(&mut vm, "u");
+    assert!(is_true(&mut vm, "MessageHud.isVisible()"));
+    for letter in "Hullo ".chars() {
+        assert!(vm.typed(letter));
+    }
+    // Put right what went wrong.
+    for _ in 0.."ullo ".len() {
+        key(&mut vm, "backspace");
+    }
+    for letter in "ello all".chars() {
+        assert!(vm.typed(letter));
+    }
+    picture(&mut vm, "typing");
+    key(&mut vm, "return");
+    ticks(&mut vm, 4);
+    assert!(!vm.typed('x'), "the box is closed");
+    let line = vm.eval_text(&format!("return HudMessageVector.getLineText({count});"));
+    assert!(
+        line.contains("Tester") && line.ends_with("Hello all"),
+        "{line}"
+    );
+}
+
+#[test]
+#[ignore = "requires the local installer"]
+fn scores_have_the_players_name() {
+    let (mut vm, _user) = named("scores");
+    key(&mut vm, "f2");
+    ticks(&mut vm, 8);
+    picture(&mut vm, "score");
+    let line = vm.eval_text("return $Hud['scoreScreen'].data[0, 0].getValue();");
+    assert!(line.contains("Tester"), "{line}");
+}
+
+#[test]
+#[ignore = "requires the local installer"]
+fn the_launch_menu_has_words() {
+    let (mut vm, _user) = join("launch-menu");
+    vm.eval_text(
+        "function LaunchToolbarMenu::onSelect(%this, %id, %text) { $picked = %id SPC %text; }
+        Canvas.setContent(GameGui);",
+    );
+    let menu = number(&mut vm, "LaunchToolbarMenu.getId()");
+    // The first picture sets the size of the screen.
+    picture(&mut vm, "launch-menu");
+    click(&mut vm, menu, None);
+    picture(&mut vm, "launch-menu");
+    // The list lies above, and its last row is the way out.
+    click(&mut vm, menu, Some([20, -12]));
+    assert_eq!(&*vm.global("picked"), "9 QUIT");
+}
+
+/// Every stock screen draws, though not all of them have something to show.
+#[test]
+#[ignore = "requires the local installer"]
+fn all_screens_draw() {
+    let (mut vm, _user) = join("screens");
+    let screens = [
+        "GameGui",
+        "LobbyGui",
+        "DebriefGui",
+        "ChatGui",
+        "EmailGui",
+        "LoadingGui",
+        "TribeAndWarriorBrowserGui",
+        "TrainingGui",
+        "OptionsDlg",
+        "RemapDlg",
+        "PickTeamDlg",
+        "FilterEditDlg",
+        "CreditsGui",
+        "RecordingsDlg",
+        "CommanderMapGui",
+        "MessageBoxYesNoDlg",
+        "ConsoleDlg",
+    ];
+    for name in screens {
+        assert!(is_true(&mut vm, &format!("isObject({name})")), "{name}");
+        vm.eval_text(&format!("Canvas.setContent({name});"));
+        ticks(&mut vm, 2);
+        picture(&mut vm, &format!("screen-{name}"));
+        // Close what its script opened as well.
+        vm.eval_text("for ($i = 0; $i < 8; $i++) Canvas.popDialog();");
+    }
+}
+
+/// Number of the target of an object, as scripts know it.
+fn target(vm: &mut Vm<Sim>, object: &str) -> u32 {
+    number(vm, &format!("{object}.getTarget()"))
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn the_command_map_shows_and_commands() {
+    let (mut vm, _user) = named("command-map");
+    key(&mut vm, "c");
+    ticks(&mut vm, 12);
+    assert!(is_true(&mut vm, "CommanderMapGui.open"));
+    picture(&mut vm, "map");
+    let own = target(&mut vm, "LocalClientConnection.player");
+    assert_eq!(number(&mut vm, "CommanderTree.getNumTargets(Clients)"), 1);
+    assert_eq!(number(&mut vm, "CommanderTree.getTarget(Clients, 0)"), own);
+    assert!(number(&mut vm, "CommanderTree.getNumTargets(Support)") > 5);
+    // The map selects what the player controls when it opens.
+    let chosen = "CommanderTree.getSelectedTarget(Clients, 0)";
+    assert_eq!(number(&mut vm, chosen), own);
+
+    // A right click on the ground offers a waypoint there.
+    let map = number(&mut vm, "nameToID(CommanderMap)");
+    let rect = vm.placed(map);
+    let ground = [rect.at[0] + 60, rect.at[1] + rect.size[1] / 2];
+    right_click(&mut vm, ground);
+    assert!(is_true(&mut vm, "CMContextPopup.visible"));
+    picture(&mut vm, "map-command");
+    key(&mut vm, "w");
+    ticks(&mut vm, 1);
+    let waypoints = "CommanderTree.getNumTargets(Waypoints)";
+    assert_eq!(number(&mut vm, waypoints), 1);
+    picture(&mut vm, "map-waypoint");
+    // The same place now has the waypoint, which can go again.
+    right_click(&mut vm, ground);
+    key(&mut vm, "d");
+    ticks(&mut vm, 1);
+    assert_eq!(number(&mut vm, waypoints), 0);
+
+    // The small window shows a player from behind.
+    vm.eval_text(&format!(
+        "CommanderMapGui.openCameraControl(true); CommanderTV.watchTarget({own});"
+    ));
+    ticks(&mut vm, 4);
+    assert!(is_true(&mut vm, "CommanderTV.attached"));
+    picture(&mut vm, "map-camera");
+
+    // Without shift, a click on nothing selects nothing.
+    vm.point(ground);
+    vm.press(0, true);
+    vm.press(0, false);
+    assert_eq!(
+        number(&mut vm, "CommanderTree.getNumSelectedTargets(Clients)"),
+        0
+    );
+    // The view gets closer for as long as the key is down.
+    vm.eval_text("CommanderMap.followLastSelected(); CommanderMap.cameraMove(in, true);");
+    let mut scene = Scene::default();
+    for _ in 0..12 {
+        scene.draw(&mut vm, 1., [1280., 800.], 0.1);
+    }
+    vm.eval_text("CommanderMap.cameraMove(in, false);");
+    picture(&mut vm, "map-close");
+    key(&mut vm, "escape");
+    ticks(&mut vm, 4);
+    assert!(!is_true(&mut vm, "CommanderMapGui.open"));
+}
+fn right_click(vm: &mut Vm<Sim>, at: [i32; 2]) {
+    vm.point(at);
+    vm.press(1, true);
+    vm.press(1, false);
+    ticks(vm, 1);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn tasks_reach_the_player_and_end() {
+    let (mut vm, _user) = named("tasks");
+    vm.eval_text(
+        "$me = LocalClientConnection; $me.setTargetId(-1);
+         $me.setTargetPos(vectorAdd($me.player.position, vectorScale($me.player.getMuzzleVector(0), 60)));
+         package Count {
+            function ClientTarget::onAdd(%this, %type) { $added = %type; $goal = %this; }
+            function ClientTarget::onDie(%this, %type) { $died = %type; }
+         };
+         activatePackage(Count);
+         $me.sendTargetTo($me, true); $goal.setText(\"Over here\");",
+    );
+    ticks(&mut vm, 4);
+    let marked = picture(&mut vm, "task");
+    vm.eval_text("navHud.setMarkerTypeVisible(AssignedTask, false);");
+    let hidden = picture(&mut vm, "task-hidden");
+    assert!(marked.pixels != hidden.pixels);
+    check(&mut vm, &[("return $added;", "AssignedTask")]);
+    assert!(number(&mut vm, "$goal.getTargetId()") >= 512);
+    vm.eval_text("removeClientTargetType($me, \"AssignedTask\");");
+    check(&mut vm, &[("return $died;", "AssignedTask")]);
+    assert!(!is_true(&mut vm, "isObject($goal)"));
+    // Nobody accepts this one, so it goes away.
+    vm.eval_text("$me.sendTargetTo($me, false); $goal.addPotentialTask(); $died = \"\";");
+    check(&mut vm, &[("return $added;", "PotentialTask")]);
+    ticks(&mut vm, 32 * 40);
+    check(&mut vm, &[("return $died;", "PotentialTask")]);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn a_menu_shows_the_warrior() {
+    let (mut vm, _user) = named("warrior");
+    vm.eval_text(
+        "Canvas.setContent(TribeAndWarriorBrowserGui);
+         new GuiPlayerView(View) { profile = GuiDefaultProfile; extent = \"300 400\"; };
+         Canvas.pushDialog(View); View.setModel(\"heavy_male\", \"swolf\");",
+    );
+    let heavy = picture(&mut vm, "warrior-heavy");
+    vm.eval_text("View.setModel(\"bioderm_light\", \"base\");");
+    let light = picture(&mut vm, "warrior-light");
+    assert!(heavy.pixels != light.pixels);
+}
+
+/// Bind another key in the options, save that and load it again.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_new_key_is_kept() {
+    let (mut vm, _user) = named("remap");
+    vm.eval_text(
+        "RemapInputCtrl.mode = \"move\";
+         $i = findRemapCmdIndex(\"jump\"); RemapInputCtrl.index = $i;
+         Canvas.pushDialog(RemapDlg);",
+    );
+    assert!(vm.capture("keyboard", "lshift", true), "waits for more");
+    assert!(is_true(&mut vm, "RemapInputCtrl.isAwake()"));
+    assert!(vm.capture("keyboard", "shift f9", true));
+    let bound = "return moveMap.getCommand(keyboard, \"shift f9\");";
+    check(&mut vm, &[(bound, "jump")]);
+    assert!(!vm.capture("keyboard", "k", true), "the dialog is closed");
+    vm.eval_text(
+        "moveMap.bind(mouse, yaxis, \"SI\", 0.5, pitch);
+         moveMap.bindCmd(keyboard, f11, \"$a = \\\"b\\\";\", \"\");
+         saveMapFile(\"mine\");",
+    );
+    let file = "isMapFile(\"prefs/mine.cs\")";
+    assert!(is_true(&mut vm, file));
+    vm.eval_text("moveMap.clearMap(); exec(\"prefs/mine.cs\");");
+    check(
+        &mut vm,
+        &[
+            (bound, "jump"),
+            (
+                "return moveMap.getScale(mouse, yaxis) SPC moveMap.isInverted(mouse, yaxis);",
+                "0.5 1",
+            ),
+            ("return moveMap.getCommand(keyboard, f11);", "$a = \"b\";"),
+        ],
+    );
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn the_view_zooms() {
+    let (mut vm, _user) = named("zoom");
+    vm.eval_text("setZoomSpeed(100); setFov(45);");
+    let mut scene = Scene::default();
+    let mut angle = |vm: &mut Vm<Sim>, seconds| {
+        scene.draw(vm, 1., [640., 400.], seconds);
+        vm.eval_text("return $cameraFov;").parse::<f32>().unwrap()
+    };
+    let start = angle(&mut vm, 0.);
+    assert!(start > 80., "{start}");
+    assert!((angle(&mut vm, 0.01) - (start - 9.)).abs() < 0.1);
+    assert_eq!(angle(&mut vm, 1.), 45.);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn the_console_key_opens_a_console_that_shows_the_frame_rate() {
+    let (vm, _folder) = super::play::join("console-key");
+    let mut play = Play::new(vm);
+    let tap = |play: &mut Play| {
+        for down in [1, 0] {
+            play.event(Event {
+                kind: Kind::Key,
+                code: 50,
+                down,
+                modifiers: 0,
+                x: 0.,
+                y: 0.,
+            });
+        }
+    };
+    let open = "$ConsoleActive && ConsoleDlg.isAwake()";
+    tap(&mut play);
+    assert!(is_true(&mut play.vm, open));
+    let entry = number(&mut play.vm, "ConsoleEntry.getId()");
+    click(&mut play.vm, entry, None);
+    play.vm.eval_text(
+        "ConsoleEntry.setValue(\"metricsMain.setVisible(true);\"); ConsoleEntry::eval();",
+    );
+    // The same key closes it, even from the entry field.
+    tap(&mut play);
+    assert!(!is_true(&mut play.vm, open));
+    assert!(is_true(&mut play.vm, "metricsMain.isVisible()"));
+    for _ in 0..30 {
+        play.frame(0.02, [1280., 800.]);
+    }
+    assert_eq!(&*play.vm.global("fps::real"), "50.0");
+    shoot(&mut Scene::default(), &mut play.vm, 1., "frame-rate");
+}

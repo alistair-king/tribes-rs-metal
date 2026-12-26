@@ -1,0 +1,163 @@
+# What the original executable tells us
+
+The installer contains `Tribes2.exe` unencrypted. We read it to find out how the engine behaves where scripts cannot show it. Nothing from it is copied into the program: the tables below hold names, numbers and argument counts.
+
+| File | Contents | How it was read |
+|---|---|---|
+| `src/engine/calls.tsv` | 1,268 functions and methods with argument counts | Each is registered by a call that pushes its name, usage text and counts |
+| `src/engine/sim/classes.tsv` | 287 classes, their parents, type masks and 1,428 fields with defaults | See below |
+| `src/engine/sim/globals.tsv` | 204 variables the engine sets before any script runs | Variable registrations, with the value stored in the program |
+
+**Classes.** Each class has a small object that links it to its parent and registers its fields by name, type, offset and array size. To get defaults, we ran each class's constructor in a CPU emulator ([Unicorn](https://www.unicorn-engine.org/) 2.1.4) with memory allocation and Windows calls replaced by stand-ins. The program's own conversion code then printed each field. Twelve interface classes stopped partway, so a few of their defaults may be wrong. None of them are game objects.
+
+**Conversions.** The same method converted test values such as `"300 -1 0 0"` as a colour. The results are the expected values in `src/engine/sim/tests.rs`.
+
+Names registered in an unusual way could be missing from these tables. The extraction scripts were one-off tools and are not in the repository.
+
+## When the engine calls scripts
+
+These are the callbacks the server needs. The first column is the object whose method is called. Arguments leave out that object. The interface has about 80 more, which phase 6 will need.
+
+| Object | Callback | When |
+|---|---|---|
+| Datablock | `onNewDataBlock(obj)` | A game object is added or changes datablock |
+| Datablock | `onAdd(obj)`, `onRemove(obj)` | Only for `Player`, `Item`, `StaticShape` and its subclasses, vehicles and `ForceFieldBare` |
+| Datablock | `onDamage(obj)`, `onEnabled(obj, last)` | Damage level or state changes. We did not trace the callbacks for other states |
+| Datablock | `onCollision(obj, other)`, `onImpact(obj, other, vector, speed)` | Contact |
+| Datablock | `onTrigger(obj, number, pressed)`, `onEndSequence(obj, slot)`, `onForceUncloak(obj, reason)` | Input, animation and cloaking |
+| Datablock | `onEnterLiquid(obj, coverage, type)`, `onLeaveLiquid(obj, type)` | Players, items and vehicles |
+| Player datablock | `onEnterMissionArea(obj)`, `doDismount(obj)`, `animationDone(obj)` | We did not trace the matching leave callback |
+| Item datablock | `onStickyCollision(obj)` | A sticky item lands |
+| Image datablock | The state's script, `onMount` and `onUnmount`, each with `(obj, slot)` | Weapon images |
+| Projectile datablock | `onCollision(shot, target, modifier, position, normal)`, `onExplode(shot, position, modifier)` | |
+| ELF projectile datablock | `zapTarget(shot, target, source)`, `unzapTarget(...)` | |
+| Target's datablock | `damageObject(target, source, position, amount, type)` | Vehicle collisions |
+| Trigger datablock | `onEnterTrigger(trigger, obj)`, `onLeaveTrigger(trigger, obj)`, `onTickTrigger(trigger)` | |
+| Turret datablock | `selectTarget(turret)`, `replaceCallback(turret, barrel)` | |
+| Connection | `onConnectRequest`, `onDrop(reason)`, `dataBlocksDone(sequence)`, `initialControlSet`, `sensorPing(on)`, `sensorJammed(on)` | |
+| Connection | `onTargetLocked`, `onTrackingTarget`, `onLockWarning`, `onHomeWarning`, each with `true` or `false` | Missile locks |
+| AI connection | `onAIConnect(...)`, `onAIDrop()` | |
+| AI task | `weight(client)`, `monitor(client)`, `assume(client)`, `retire(client)` | |
+| Function | `AIProcessEngagement`, `AIChooseEngageWeapon`, `AIChooseObjectWeapon`, `AIProcessVehicle`, `AIPilotVehicle`, `onExit` | |
+
+Arguments were read from the values passed at each call, so check their meaning against the stock script before relying on it. A callback that no script defines is skipped without a warning.
+
+## Rules behind shapes, searches and spawning
+
+These come from reading the code of each function. The tests in `src/engine/sim/tests/play.rs` and `src/engine/vm/tests.rs` hold the ones that can be checked with numbers.
+
+**Tick.** The game runs in ticks of 32 ms. For each enabled shape a tick adds `rechargeRate` to its energy and limits the result to `maxEnergy`. It then subtracts the repair rate from the damage, and up to the datablock's `repairRate` from what a repair kit still has to give. Jets take their drain afterwards, so a jetting player loses the difference. The first tick at full energy loses the whole drain. The red and white flashes fade by 0.007 a tick.
+
+**Damage.** `applyDamage` ignores amounts of 0 or less. A changed level calls `onDamage`. Only players change state by themselves: at `maxDamage` they become `Disabled`. For everything else the scripts call `setDamageState`. Going from `Enabled` straight to `Destroyed` passes through `Disabled`, so both callbacks run. Leaving `Enabled` clears the energy and any repair in progress.
+
+**Searches.** `InitContainerRadiusSearch` looks in a cube, not a sphere, and returns the nearest box centres first. `containerSearchCurrRadDamageDist` is the distance to the centre less the shortest side of the box, and never below 0.
+
+**Spawning.** `randNode` picks a random node from the nearest indoor or outdoor zone. It ignores the radius it is given. `randNodeLoc` drops the node onto whatever is within 20 m below it and raises it by 0.2 m, more on a slope. `whereToLook` tries 64 directions and takes the one that is open for up to 60 m ahead and closed on both sides.
+
+**Matrices.** `MatrixCreate` takes degrees, unlike every other function, and keeps the axis as written. A positive angle turns clockwise. `MatrixCreateFromEuler` turns about Y, then X, then Z, the other way round.
+
+**Moves.** Each press and each release adds 1 to `$mvTriggerCount`, so an odd count means held. A count that moved from one even number to another counts as a press. Directions are rounded to sixteenths and turns to 1/65536 of a circle.
+
+**Leaving the loading screen.** `initialControlSet` runs when the client receives something to control and had nothing before. That needs `activateGhosting`. The scripts look every 500 ms whether to show the loading screen, so a load that finishes sooner would leave it on top of the game. Our `lightScene` therefore takes one second.
+
+**Contact.** When two objects touch, both datablocks get `onCollision`. The same pair is reported again after 250 ms at the earliest, so `setCollisionTimeout` is only for thrown items, which ignore the thrower for 15 ticks. Items and corpses count as touched when their boxes overlap the player's box. An impact faster than `minImpactSpeed`, measured straight into the surface, calls `onImpact` with the change in velocity.
+
+**Triggers.** A player who reaches into the block gets `onEnterTrigger` at once. After that an occupied trigger looks only now and then: it reports who left, then calls `onTickTrigger`. It waits until the time since the last look is more than `tickPeriodMS`, so 100 ms means every fifth tick.
+
+**Items.** A tick moves an item by 1/32 of a second, although the tick itself is 32 ms. On a hit, the speed into the surface is reversed and multiplied by `elasticity`, and `friction` times that speed is taken off the slide. An item handles three hits in a tick and then stops. It comes to rest below 0.15 m/s on something fixed, and checks every 64 ticks whether that is still there.
+
+**Images.** Every tick takes 1/32 of a second from an image's timer, although the tick is 32 ms. An image leaves its state for the first condition that applies, in the order loaded, ammo, target, wet, trigger and timeout. With `stateWaitForTimeout` it stays until the timer runs out. A trigger counts at once, a change of ammunition in the next tick. An image with `usesEnergy` has ammunition while the energy is above `minEnergy`. A new image waits as long as the current state forbids the change, but `unmountImage` always works. `mountImage` always returns false. What a player carries adds its `mass` to the player's.
+
+**Aim.** `getMuzzleVector` for a player in first person points from the muzzle to whatever is in the middle of the view, up to 500 m away. Anything nearer than 6 m counts as 6 m away. A muzzle that sticks through a wall fires from the wall.
+
+**Sequences.** A shape plays up to four sequences that scripts choose. `playThread` returns false for a slot above 3 or an unknown name, and changes nothing if that sequence already runs. Without a name it continues a paused one. `onEndSequence` comes one tick after the end is reached, and again after `setThreadDir` turns a finished sequence round. Sequences also advance by 1/32 of a second in a tick.
+
+**Bodies.** The engine picks `root`, `run`, `back`, `side`, `fall`, `jet`, `jump` and `land` by itself. It keeps a choice for four ticks and takes the direction in which the player moves fastest. After 30 ticks without ground a player counts as flying. `setActionThread` plays any other sequence of the shape's `TSShapeConstructor` to its end, and then the datablock gets `animationDone`. It refuses `root`.
+
+**Mounts.** `mountObject` takes nodes 0 to 31, first unmounts whatever is already mounted elsewhere, and calls `onMount` on the rider's datablock. The newest rider is number 0. `unmountObject` returns true whenever the object exists, even if it sat somewhere else.
+
+**Projectiles.** A projectile moves for the first time in the tick it is fired, and passes through its source for six ticks. Straight shots plan their whole path when fired, first against fixed things and then against water, and look for moving things each tick. A shot stays in the world for up to 13 ticks after its end. The speed taken over from the shooter is rounded to whole metres a second, and directions to the precision they have on the network. Grenades start 0.15 m behind the muzzle and bounce until `armingDelayMS` is over. A bounce first takes `grenadeFriction` off the slide and then multiplies the speed by `grenadeElasticity`. Grenades never call `onCollision`.
+
+**Bolts and bombs.** An energy projectile falls like a grenade but bounces without losing speed. It goes off when it touches anything that can be damaged, or anything at all after `armingDelayMS`, and it can hit whoever fired it. `onExplode` comes before `onCollision`. After five bounces in one tick it disappears. A bomb goes off at the first touch.
+
+**Beams.** A sniper shot looks once along `maxRifleRange` and calls `onCollision` if it hits something that can be damaged. It never calls `onExplode`. A targeting laser looks again every tick. Repair beams and shock lances are only pictures, and the scripts do the work. An ELF beam takes what is straight ahead, or else something within `beamHitWidth` degrees, and calls `zapTarget` and `unzapTarget` when that changes.
+
+**Missiles.** A missile starts at `muzzleVelocity`. After `flechetteDelayMs` it gains `acceleration` until it reaches `maxVelocity`. It turns by at most `turningSpeed` degrees a second. If it is still within 10 m of a target that is already behind it, it goes off. While it follows its first target it looks for a flare that no other missile follows, within `flareDistance` and `flareAngle`. A hit before the engine starts is a dud. Missiles call `onExplode` but never `onCollision`. The limit for cold targets compares degrees with radians, so only a heat close to 0 makes a difference.
+
+**Locking on.** This needs an image with `isSeeker` in slot 0. Players, vehicles, turrets and sensors count if they are hostile, warm enough, between `minTargetingDistance` and the missile's range, within half of `maxSeekAngle`, and in sight. A lock takes `seekTime` times 2 less the target's heat. An "enemy" beacon of the own team gives a place to lock on to after nine ticks. Jetting players warm up by `heatIncreasePerSec` and cool down by `heatDecayPerSec`.
+
+**Friends.** A team starts out friendly and visible only to itself. A target copies the masks of its team when it is made or changes teams, and when the masks of the team change. `isTargetFriendly` only looks at the copy, so scripts can change one target alone.
+
+**Force fields.** A field starts open. `close` and `open` take `fadeMS`, and it only stops anything once it is fully closed. It then stops every shot. Players pass if the datablock allows it for their team (`teamPermiable`) or for the others (`otherPermiable`). `isInForceField` ignores closed fields. A field is drawn as one sheet through its middle.
+
+**Physical zones.** Entering an active zone multiplies the velocity by `velocityMod` once, after the movement of that tick. The code at `0x5d8200` finds zones with a second extruded polygon list, which only reports surfaces that the player's box moves against, so being inside changes nothing. `gravityMod` and `appliedForce` count for as long as the box reaches into the zone.
+
+**Sensors.** Each target gets a new look about once a second. A sensor works while its shape is `Enabled`. It checks `detectRadius`, `detectMinVelocity`, the field of view and, with `detectsUsingLOS`, whether a shape, a building or the ground is in the way. A sensor that detects active jamming sees everything. Otherwise a jammer of the target's own team hides it, unless a sensor of the first kind looks. Cloaked and passively jammed targets need `detectsCloaked` and `detectsPassiveJammed`. An enemy jammer calls `onForceUncloak` with "jammed", and `canCloak` then returns "jammed". It hides the target too, unless it has `jamsOnlyGroup`, which even cancels the own team's jammer if that came earlier in the list. The always and never masks of the target have the last word.
+
+**Turrets.** A turret is off, rising, ready, sinking or swapping barrels. It rises for `activationMS`, and the barrel only counts as loaded from then on. Without a target it waits `deactivateDelayMS`, turns back to the front, unloads the barrel and folds up. Angles are kept in degrees: a turn around `primaryAxis` and a tilt away from it between `thetaMin` and `thetaMax`, which rests at `thetaNull` or 90. `degPerSecTheta` and `degPerSecPhi` limit both. The `turn`, `elevate` and `activate` sequences show them.
+
+Every `thinkTimeMS` a turret checks its target and calls `selectTarget` if it has no valid one. A valid target is not cloaked, seen by the turret's team, hostile, within `attackRadius` of the muzzle, and not behind ground, buildings or vehicles. Seekers also need `minSeekHeat`. The turret then aims ahead of the target with the speed and range of its projectile. It pulls the trigger once it is within `yawVariance` and `pitchVariance` and the projectile can get there. With a skill below 1 it aims beside the target by up to 0.4% of the distance, plus up to 2% for no skill at all. Someone who steers a turret turns it by 40 degrees for each radian. Barrels with `useCapacitor` need the turret's capacitor to hold `minEnergy`. `initialBarrel` always names the barrel in slot 0.
+
+**Deploying.** `checkDeployPos` needs 80% of the object's box to be free of buildings and static shapes. `checkDeployPurchase` looks for ground at eight points on a circle, 0.2 m up and down, and allows 0.13 m of slope for each metre. Without a mask only buildings count. `getDeployTransform` and `setDeployRotation` make the surface's normal point up.
+
+**Vehicles.** A vehicle moves in steps of 1/32 s and turns equally well around every axis, whatever its shape: forces and torques are only divided by its mass. It collides with the mesh of its first collision detail (`Collision-1`), not with its box. It bounces with `bodyRestitution` and `bodyFriction`. Losing more than `minImpactSpeed` calls `onImpact`. Whatever it hits gets `damageObject` with the speed above `collDamageThresholdVel` times `collDamageMultiplier`. Players in the way get 1.1 times its velocity and slide along the ground. A vehicle that touches something is destroyed once its up direction points below -0.25, or after it leaned over more than `stuckTimerAngle` for `stuckTimerTicks`.
+
+- *Flying.* Below `hoverHeight` the ground pushes up with `jetForce` for each 10 m missing. `createHoverHeight` takes its place while the scripts have `useCreateHeight` on. Below `maxAutoSpeed` it levels itself and slows down. `horizontalSurfaceForce` and `verticalSurfaceForce` turn the flight towards the nose. Above the mission's `flightCeiling` the thrust fades.
+- *Hovering.* Two legs, in front and at the back, grow from `stabLenMin` to `stabLenMax` with speed. The brake at rest overshoots, so a parked one trembles by about 1 cm.
+- *On wheels.* The nodes `ground0` to `ground7` are the wheels, and the sequences `spring0` and so on say how far they move. A wheel steers if it has a `turn` sequence. `tireFriction` has no effect. More than half under water it is destroyed.
+
+**Boxes.** `getWorldBox` of a trigger or a zone is the box around its `polyhedron`.
+
+**Riding.** A mounted player has the velocity of the vehicle and passes the pilot's or gunner's input on to the object from `setControlObject`. Holding jump calls `doDismount` in every tick. Free look turns only the head. With `inheritEnergyFromMount`, a turret reads, uses and sets the energy of its vehicle. `isVehicleTeleportEnabled` starts out true, which puts buyers into their vehicle after a few seconds.
+
+**Navigation files.** A `.nav` file belongs to a mission and is named by `GraphFile` of its `NavGraph` object. Numbers are little-endian. Version 8 holds, in this order:
+
+| Part | Content |
+|---|---|
+| Header | Version, three zeros, area as four integers |
+| Links | 60 bytes each: a room at byte 8 and one at 20, the ends of the door between them at 24 and 36 |
+| Rooms | 20 bytes each. The last 12 are the middle of the floor |
+| Volumes and planes | Planes of each room, with normals that point out of it. The ceiling is one too |
+| Grid | Origin and size of the terrain grid, then one byte of attributes and one byte of open neighbours for each point |
+| Regions | Squares of terrain with a side of 2 to the power of their level |
+| Bridges | Two indices, a height to clear in eighths of a metre, and flags. Regions come first in the numbering, then rooms |
+
+The first end of a bridge is never the lower one. Flag 1 means jets, 4 corrects a link that exists already and 8 closes the way up. The rest are tables of what can be seen from where, which we do not read. 21 stock missions and the five training missions have such a file.
+
+**Bots.** Tasks weigh themselves about once a second, and the heaviest one runs. Its script gives orders: a place to go to, a step such as `stepEngage`, and a target. The engine carries them out. Looking around, a bot checks one other player at a time, up to 300 m away and roughly in front of it. A shot goes through six stages: choose a weapon, wait for range, wait until it is loaded, find a point, aim, fire. How long each takes and how far it misses depends on the skill. A bot that has not moved for two seconds tries to get loose. It walks slowly near corners and jets when it has more energy than the way ahead needs.
+
+A bot asks its weapon whether it is ready, which means that pulling the trigger leads to a state with `stateFire`. `stateIgnoreLoadedForReady` marks states that count as loaded for this, as in the repair gun. `getAIRepairPoint` returns the node `AIRepairNode` of a shape, or `0 0 0`.
+
+**No `return`.** A function without `return`, or with an empty one, gives back whatever text the interpreter computed last. The end of a function at `0x42f629` simply hands over its text buffer. Numbers do not touch the buffer, comparing texts empties it, and a method call on a missing object leaves it alone. `BountyGame::pickTeamSpawn` forgets its `return` and only works because of this.
+
+**Finding objects.** Any text that starts with a digit is an ID, whatever follows. Scripts use the result of `containerRayCast` as an object this way.
+
+**Explosions.** `calcExplosionCoverage` gives 1 if the centre of the target's box can be seen from the point or from 1 m above it, and otherwise 0.
+
+## Interface
+
+**Pictures with marks.** Frames, buttons and bars are cut out of one picture along lines in a marker colour. A nine-part frame keeps its corners and stretches the rest.
+
+**Sizes.** A control that changes its place or size tells all its children, even if its size stays the same. Children with `center` therefore move to the middle whenever their parent is placed. `PickTeamDlg` relies on this. A text control with `autoSizeWidth` fits its text on every `setText`, on screen or not.
+
+**Pointer.** From the top dialog down, the first control without `bypassHideCursor` decides: `hideCursor` hides the pointer and lets the mouse turn the player (`0x4b00f0`).
+
+**Text with tags.** `<rmargin:n>` sets the place of the right margin, not its width, and the `%` forms count parts of the control. A change of margin or alignment does not start a new line. It only settles what was written before it.
+
+**Menus.** `setSelected` changes the text but does not call `onSelect`. `getSelected` gives 0 without a choice (`0x4c9560`). `setValue` is the same function as `setText`.
+
+**Names.** `strToPlayerName` drops leading blanks, control characters and ``, . ' ` %``, keeps one of several blanks and stops after 16 letters (`0x5bada0`).
+
+**Marks in the view.** Their opacity falls with distance, `1 - distance / markerScaleDistance`, but not below `minMarkerScale`.
+
+**Zoom.** `setFov` accepts 1 to 179 degrees and only sets the goal. The view gets there at 90 degrees per `setZoomSpeed` milliseconds, 0 to 2000, where 0 means at once (`0x5bb0a0`). `$cameraFov` holds the angle of the moment.
+
+**Command map.** The camera looks straight down with an angle of 90 degrees. It never goes below the highest point of the mission. Closer views narrow the angle instead. Numbers below 512 stand for targets and those from 512 for tasks and waypoints of the player.
+
+**Key settings.** `ActionMap::save` writes `// Tribes 2 Input Map File`, then `clearMap` and one line for each binding. The stock options screen looks for that first line.
+
+## Effects
+
+**Camera shake.** Along each axis the camera moves by `camShakeAmp * sin(2π * camShakeFreq * (start + t))`. The start is 0 for x and random for y and z. The view also turns by 10 degrees per unit of that movement. The strength fades with `1 / (1 + camShakeFalloff * t / duration)²` (`0x69a760`, `0x69a8d0`). Explosions scale it by `1 / (1 + 10 * distance / camShakeRadius)²` within that radius (`0x62073e`). A hard landing scales `groundImpactShakeAmp` by `(speed - groundImpactMinSpeed) / minImpactSpeed` (`0x5d85e2`).
+
+**Lightning.** A strike picks a random point in the storm's box. Among the objects within `strikeRadius` that nothing covers, the highest one may draw the bolt, with a chance of `chanceToHitTarget` (`0x628590`).

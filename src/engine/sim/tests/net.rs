@@ -1,0 +1,760 @@
+//! Several programs that play one game over the network.
+use super::{bases::is_true, *};
+use crate::engine::sim::serve::Teller;
+use crate::network::{
+    bits::{Reader, Writer},
+    greeting::PROTOCOL,
+    packet::Change,
+    recording::{self, Recording},
+    wire::{self, Known, Record},
+};
+
+/// Put datablocks into an empty program and take them out again.
+fn copied(vm: &mut Vm<Sim>, records: &[(u32, Record)]) -> Vec<wire::Built> {
+    let mut known = HashMap::new();
+    for (number, record) in records {
+        let class = vm.host.classes.find(record.class).unwrap();
+        known.insert(*number, vm.host.insert(class, "", true));
+    }
+    for (number, record) in records {
+        vm.host.fill(known[number], record, &known);
+    }
+    for (number, _) in records {
+        vm.register_object(known[number]);
+    }
+    let numbers = known.iter().map(|(number, id)| (*id, *number)).collect();
+    let ids = records.iter().map(|(number, _)| known[number]);
+    ids.map(|id| vm.host.describe_datablock(id, &numbers))
+        .collect()
+}
+/// Whether two values are the same as far as a message can tell.
+fn alike(a: &wire::Value, b: &wire::Value) -> bool {
+    match (a, b) {
+        (wire::Value::Number(a), wire::Value::Number(b)) => (a - b).abs() <= 1e-6 * a.abs().max(1.),
+        (wire::Value::Word(a), wire::Value::Word(b)) => {
+            a == b || (f32::from_bits(*a) - f32::from_bits(*b)).abs() < 1e-5
+        }
+        (wire::Value::Pose(a), wire::Value::Pose(b)) => {
+            a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
+        }
+        (a, b) => a == b,
+    }
+}
+/// Sums over files are of no use here. The numbers of a state's sequences need
+/// the model.
+const NOT_KEPT: [&str; 5] = [
+    "computeCRC",
+    "crc",
+    "sequence",
+    "sequenceVis",
+    "stateFlashSequence",
+];
+
+#[test]
+fn datablocks_of_the_original_survive() {
+    let Some(folder) = std::env::var_os("TRIBES_RECORDINGS") else {
+        return println!("skipped: TRIBES_RECORDINGS isn't set");
+    };
+    let mut count = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|end| end != "rec") {
+            continue;
+        }
+        let recording = Recording::open(&path).unwrap();
+        if recording.protocol != PROTOCOL {
+            continue;
+        }
+        let wheels = recording::wheels(Vfs::open(&installed(), Path::new("none")).unwrap());
+        let (_, start) = recording.start(wheels).unwrap();
+        let mut records = Vec::new();
+        for event in start.all("event") {
+            let wire::Value::Record(event) = event else {
+                continue;
+            };
+            for data in event.all("data") {
+                if let wire::Value::Record(data) = data {
+                    records.push((event.int("object").unwrap() as u32, (**data).clone()));
+                }
+            }
+        }
+        let (mut vm, _dir) = machine("copies");
+        for ((_, record), copy) in records.iter().zip(copied(&mut vm, &records)) {
+            if record.class == "TSShapeConstructor" {
+                continue;
+            }
+            count += 1;
+            let kept = |fields: &[(&'static str, wire::Value)]| -> Vec<_> {
+                let kept = fields.iter().filter(|field| !NOT_KEPT.contains(&field.0));
+                kept.cloned().collect()
+            };
+            let (old, new) = (kept(&record.fields), kept(&copy.record(|_| true).fields));
+            let same = |(a, b): &(&(&str, wire::Value), &(&str, wire::Value))| {
+                a.0 == b.0 && alike(&a.1, &b.1)
+            };
+            let odd = old.iter().zip(&new).find(|pair| !same(pair));
+            assert_eq!(odd, None, "{}", record.class);
+            assert_eq!(old.len(), new.len(), "{}", record.class);
+        }
+    }
+    assert!(count > 0);
+}
+
+/// Whatever is in a game can be described, and reads back the same.
+#[test]
+#[ignore = "requires the local installer"]
+fn objects_survive_a_packet() {
+    let user = folder("objects");
+    let vm = serve(&user, "Katabatic", "CTF", &[]);
+    let ids = vm.host.sent_objects();
+    let ghosts: HashMap<_, _> = ids.into_iter().zip(0..).collect();
+    let datablocks = vm.host.numbered_datablocks().into_iter();
+    let datablocks: HashMap<_, _> = datablocks.map(|(number, id)| (id, number)).collect();
+    let known = || Known {
+        protocol: PROTOCOL,
+        ..Known::default()
+    };
+    let (mut from, mut to) = (known(), known());
+    for (&id, &number) in &ghosts {
+        for new in [true, false] {
+            let teller = Teller {
+                vm: &vm,
+                ghosts: &ghosts,
+                datablocks: &datablocks,
+                steers: false,
+                new,
+                wheels: None,
+            };
+            let built = teller.describe(id);
+            assert_eq!(built.missing, [""; 0], "{}", vm.host.class(id).name);
+            let sent = built.record(|_| true);
+            let change = if new { Change::New } else { Change::Update }(sent.clone());
+            let mut bits = Writer::default();
+            change.write(&mut bits, &mut from, number, 10).unwrap();
+            let mut read = Reader::new(&bits.bytes);
+            assert!(read.flag().unwrap());
+            let back = Change::read(&mut read, &mut to, 10).unwrap().1;
+            assert!(read.left() < 8);
+            let (Change::New(back) | Change::Update(back)) = back else {
+                panic!("it went away");
+            };
+            // What is left out and what is empty are the same in a packet.
+            let full = |record: &Record| -> Vec<_> {
+                let fields = record.fields.iter();
+                let full = fields.filter(|field| field.1 != wire::Value::None);
+                full.map(|field| field.0).collect()
+            };
+            assert_eq!(full(&sent), full(&back), "{}", sent.class);
+        }
+    }
+}
+
+/// A program with a screen that is in the main menu.
+pub(super) fn client(user: &Folder, name: &str) -> Vm<Sim> {
+    let prefs = user.0.join("user/base/prefs");
+    std::fs::create_dir_all(&prefs).unwrap();
+    std::fs::write(
+        prefs.join("clientPrefs.cs"),
+        format!(
+            "$pref::AcceptedEULA = true; $pref::SkipIntro = true;\n\
+             $pref::Player0 = \"{name}\\tHuman Male\\tbeagle\\tMale1\\t1\";\n\
+             $pref::Player::Count = 1; $pref::Player::Current = 0;\n"
+        ),
+    )
+    .unwrap();
+    let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-nologin"]).unwrap();
+    boot::run(&mut vm, 1000);
+    vm
+}
+/// A server and players that connect to it, each in a program of its own.
+pub(super) struct Party {
+    pub vms: Vec<Vm<Sim>>,
+    pub users: Vec<Folder>,
+}
+impl Party {
+    pub fn start(name: &str, mission: &str, players: &[&str]) -> Self {
+        let user = folder(&format!("{name}-server"));
+        let mut server = serve(&user, mission, "CTF", &[]);
+        server.seed_random(1);
+        server.eval_text(
+            "setNetPort(0);
+             function pl(%i) { return ClientGroup.getObject(%i).player; }",
+        );
+        let port = server.host.net.address().unwrap().port();
+        let mut party = Self {
+            vms: vec![server],
+            users: vec![user],
+        };
+        for (i, player) in players.iter().enumerate() {
+            let user = folder(&format!("{name}-{player}"));
+            let mut vm = client(&user, player);
+            vm.eval_text(&format!("JoinGame(\"IP:127.0.0.1:{port}\");"));
+            party.vms.push(vm);
+            party.users.push(user);
+            // One after the other, so that everyone's number is certain.
+            party.until(10, 0, &format!("ClientGroup.getCount() == {}", i + 1));
+        }
+        party
+    }
+    pub fn wait(&mut self, milliseconds: u32) {
+        for _ in 0..milliseconds / boot::TICK {
+            self.vms.iter_mut().for_each(Vm::tick);
+        }
+    }
+    pub fn until(&mut self, seconds: u32, vm: usize, code: &str) {
+        for _ in 0..seconds * 4 {
+            if is_true(&mut self.vms[vm], code) {
+                return;
+            }
+            self.wait(250);
+        }
+        panic!("program {vm}: never {code}");
+    }
+    /// Every packet takes 150 ms each way, and one of 20 gets lost.
+    pub fn worsen(&mut self) {
+        let bad = "setSimulatedNetParams(0.05, 150);";
+        let count = self.vms.len() - 1;
+        self.until(10, 0, &format!("ClientGroup.getCount() == {count}"));
+        self.wait(200);
+        for i in 0..count {
+            self.server(&format!("ClientGroup.getObject({i}).{bad}"));
+            self.vms[i + 1].eval_text(&format!("ServerConnection.{bad}"));
+        }
+    }
+    /// Everyone presses a key for a moment.
+    fn press(&mut self, device: &str, key: &str) {
+        for down in [1., 0.] {
+            for vm in &mut self.vms[1..] {
+                vm.input(device, key, down);
+            }
+            self.wait(200);
+        }
+    }
+    /// Load the mission and spawn.
+    pub fn play(&mut self) {
+        for i in 1..self.vms.len() {
+            self.until(60, i, "Canvas.getContent().getName() $= PlayGui");
+        }
+        self.press("mouse", "button0");
+        self.until(60, 0, "$MatchStarted");
+        // Whoever loads first gets the first team. Here everyone has a fixed one.
+        for i in 0..self.vms.len() - 1 {
+            self.server(&format!(
+                "$one = ClientGroup.getObject({i});
+                 if ($one.team != {i} + 1) Game.clientChangeTeam($one, {i} + 1, 0);"
+            ));
+        }
+        self.wait(500);
+    }
+    /// How far a player's program was from the server's answers, sorted.
+    fn corrections(&self, vm: usize) -> Vec<f32> {
+        let mut off = self.vms[vm].mirror_report().unwrap().off.clone();
+        off.sort_by(f32::total_cmp);
+        off
+    }
+    fn shields_and_beacons_arrive(&mut self) {
+        let made = self.server(
+            "$b = new BeaconObject() { dataBlock = DeployedBeacon; };
+             $b.setTransform(pl(0).getTransform()); $b.setBeaconType(friend);
+             return pl(0).getId() SPC $b.getId();",
+        );
+        let [hit, beacon] = [0, 1].map(|i| {
+            let id = made.split(' ').nth(i).unwrap();
+            id.parse::<u32>().unwrap()
+        });
+        self.wait(500);
+        let shields = |party: &mut Self| {
+            (1..party.vms.len())
+                .map(|who| {
+                    let copy = party.copy(who, hit);
+                    party.vms[who].host.shape(copy).shield.hits
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = shields(self);
+        self.server("pl(0).playShieldEffect(\"0 0 1\");");
+        self.wait(500);
+        let after = shields(self);
+        assert!(
+            after.iter().zip(&before).all(|(a, b)| *a == b + 1),
+            "{before:?} {after:?}"
+        );
+        for who in 1..self.vms.len() {
+            let copy = self.copy(who, beacon);
+            let kind = self.vms[who].eval_text(&format!("return {copy}.getBeaconType();"));
+            assert_eq!(&*kind, "friend");
+        }
+        self.server("$b.delete();");
+
+        // A station glows, and a base loses its power.
+        let glow = self.server(
+            "$fx = new StationFXPersonal() { dataBlock = PersonalInvFX;
+                 stationObject = pl(0).getId(); };
+             return $fx.getId();",
+        );
+        for building in self.vms[0].host.placed_of("InteriorInstance") {
+            self.server(&format!("{building}.setAlarmMode(\"On\");"));
+        }
+        self.wait(500);
+        for who in 1..self.vms.len() {
+            let [glow, station] = [glow.parse().unwrap(), hit].map(|id| self.copy(who, id));
+            let host = &self.vms[who].host;
+            assert_eq!(host.numbered(glow, "stationObject"), Some(station));
+            assert!(!host.alarms.is_empty());
+        }
+        self.wait(3000);
+        assert_eq!(self.server("return isObject($fx);"), "0");
+    }
+    /// What an object of the server is in the program of a player.
+    fn copy(&self, who: usize, id: u32) -> u32 {
+        let guest = self.vms[0].host.net.guests.values().nth(who - 1).unwrap();
+        let number = guest.seen.number(id).expect("seen");
+        self.vms[who].ghost(number).expect("a copy")
+    }
+    pub fn server(&mut self, code: &str) -> String {
+        self.vms[0].eval_text(code).to_string()
+    }
+    /// Every program shows the same score, flags and places.
+    fn agree(&mut self) {
+        let (server, players) = self.vms.split_first_mut().unwrap();
+        let score = server.eval_text("return $TeamScore[1] SPC $TeamScore[2];");
+        let flags = server.eval_text(
+            "function where(%team) {
+                %flag = $TeamFlag[%team];
+                if (%flag.isHome) return \"<At Base>\";
+                if (%flag.carrier) return %flag.carrier.client.nameBase;
+                return \"<In the Field>\";
+             }
+             return where(1) SPC where(2);",
+        );
+        assert_eq!(server.host.net.guests.len(), players.len());
+        for vm in players {
+            let report = vm.mirror_report().unwrap();
+            assert_eq!((report.unread, &report.fault), (0, &None));
+            let shown = "return objectiveHud.teamScore[1].getValue()
+                SPC objectiveHud.teamScore[2].getValue();";
+            assert_eq!(vm.eval_text(shown), score);
+            let shown = "return objectiveHud.flagLocation[1].getValue()
+                SPC objectiveHud.flagLocation[2].getValue();";
+            assert_eq!(vm.eval_text(shown), flags);
+        }
+        // Corrections are spread over a few ticks.
+        let mut off = self.misplaced();
+        for _ in 0..8 {
+            if off.is_empty() {
+                return;
+            }
+            self.wait(boot::TICK);
+            let now = self.misplaced();
+            off.retain(|who, _| now.contains_key(who));
+        }
+        assert_eq!(off, HashMap::new());
+    }
+    /// Objects that a player sees elsewhere than the server, by player and
+    /// number. A player's own program is a move ahead, and shots are a tick
+    /// ahead.
+    fn misplaced(&self) -> HashMap<(usize, u32), String> {
+        let (server, players) = self.vms.split_first().unwrap();
+        let step = boot::TICK as f32 / 1000.;
+        let mut found = HashMap::new();
+        for (who, (guest, vm)) in server.host.net.guests.values().zip(players).enumerate() {
+            for &id in &server.host.space.placed {
+                // The place of these means nothing, and isn't sent.
+                if ["Sky", "Sun"].contains(&&*server.host.class(id).name) {
+                    continue;
+                }
+                let Some(copy) = guest.seen.number(id).and_then(|n| vm.ghost(n)) else {
+                    continue;
+                };
+                let (real, shown) = (server.host.position(id), vm.host.position(copy));
+                let length = |v: [f32; 3]| v.iter().map(|n| n * n).sum::<f32>().sqrt();
+                let off = length(std::array::from_fn(|i| real[i] - shown[i]));
+                let shot = server.host.is_a(id, "Projectile");
+                if shot && !(flies(server, id) && flies(vm, copy) && has_source(vm, copy)) {
+                    continue;
+                }
+                let speed = match shot {
+                    true => length(server.host.shot_velocity(id)),
+                    false => server
+                        .host
+                        .shapes
+                        .get(&id)
+                        .map_or(0., |s| s.body.velocity.length()),
+                };
+                if off > speed * step * 1.1 + 0.05 {
+                    let class = &server.host.class(id).name;
+                    found.insert((who, id), format!("{class} {off} {speed} {real:?}"));
+                }
+            }
+        }
+        found
+    }
+    fn shots(&self) -> Vec<usize> {
+        let shots = |vm: &Vm<Sim>| {
+            let ids = vm.host.shots.keys();
+            ids.filter(|id| vm.host.get(**id).is_some()).count()
+        };
+        self.vms.iter().map(shots).collect()
+    }
+}
+
+/// Each program notices the end of a shot by itself.
+fn flies(vm: &Vm<Sim>, id: u32) -> bool {
+    vm.host.shots.get(&id).is_some_and(|shot| shot.is_flying())
+}
+/// The original only says how much speed a shot has from its shooter if the
+/// player knows the shooter.
+fn has_source(vm: &Vm<Sim>, id: u32) -> bool {
+    vm.host.reference(id, "sourceObject").is_some()
+}
+
+/// The stock scripts decide everything. Only the places of the players are
+/// set by hand, to save the long way.
+#[test]
+#[ignore = "requires the local installer"]
+fn two_players_and_a_server_agree() {
+    let mut party = Party::start("ctf", "Katabatic", &["One", "Two"]);
+    party.play();
+    party.agree();
+    assert_eq!(party.server("return pl(0).team SPC pl(1).team;"), "1 2");
+
+    for vm in &mut party.vms[1..] {
+        vm.input("keyboard", "w", 1.);
+    }
+    for _ in 0..8 {
+        party.wait(300);
+        party.agree();
+    }
+    for vm in &mut party.vms[1..] {
+        vm.input("keyboard", "w", 0.);
+    }
+    for vm in &party.vms[1..] {
+        // Both compute the same moves, so corrections change nothing.
+        let off = &vm.mirror_report().unwrap().off;
+        assert!(
+            off.len() > 30 && off.iter().all(|off| *off < 0.001),
+            "{off:?}"
+        );
+    }
+
+    party.server("pl(0).setTransform($TeamFlag[2].getPosition());");
+    party.wait(1000);
+    party.agree();
+    assert_eq!(party.server("return $TeamFlag[2].carrier == pl(0);"), "1");
+    party.server("pl(0).setTransform($TeamFlag[1].getPosition());");
+    party.wait(1000);
+    party.agree();
+    assert_eq!(party.server("return $TeamScore[1];"), "101");
+
+    party.server(
+        "pl(1).setTransform(vectorAdd(pl(0).getPosition(), \"0 8 1\") SPC \"0 0 1 3.14159\");",
+    );
+    party.wait(500);
+    party.shields_and_beacons_arrive();
+    party.vms[2].input("mouse", "button0", 1.);
+    let mut most = 0;
+    for _ in 0..20 {
+        party.wait(100);
+        let shots = party.shots();
+        assert!(shots.iter().all(|n| *n == shots[0]), "{shots:?}");
+        most = most.max(shots[0]);
+    }
+    assert!(most > 0);
+    party.vms[2].input("mouse", "button0", 0.);
+    party.agree();
+
+    party.vms[1].eval_text("Disconnect();");
+    party.wait(1000);
+    assert_eq!(party.server("return ClientGroup.getCount();"), "1");
+    assert_eq!(
+        &*party.vms[2].eval_text("return PlayerListGroup.getCount();"),
+        "1"
+    );
+    let menu = "return Canvas.getContent().getName() SPC isObject(ServerConnection);";
+    assert_eq!(&*party.vms[1].eval_text(menu), "LaunchGui 0");
+    // There is nothing left of the server, so the player can join again.
+    assert!(party.vms[1].mirrored_objects().is_empty());
+}
+
+/// Bots use most of what there is: weapons, packs, stations and turrets.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_busy_match_and_the_next_mission_reach_a_player() {
+    let mut party = Party::start("busy", "Katabatic", &["One"]);
+    party.play();
+    party.server("aiConnectMultiple(8, 0.7, 0.9, -1); AISystemEnabled(true);");
+    for _ in 0..60 {
+        party.wait(1000);
+        party.agree();
+    }
+    let known = |party: &Party| {
+        let classes = party.vms[1].mirrored_objects();
+        classes.into_values().map(String::from).collect::<Vec<_>>()
+    };
+    assert!(known(&party).iter().any(|class| class == "Player"));
+    // Ends as when time runs out. The debriefing stays until the next match.
+    party.server("Game.gameOver(); loadMission(\"DeathBirdsFly\", \"CTF\", false);");
+    party.wait(1000);
+    assert_eq!(
+        &*party.vms[1].eval_text("return Canvas.getContent().getName();"),
+        "DebriefGui"
+    );
+    party.play();
+    party.agree();
+    let trees = known(&party)
+        .iter()
+        .filter(|class| *class == "TSStatic")
+        .count();
+    let real = party.vms[0].host.sent_objects();
+    let real = real
+        .iter()
+        .filter(|id| party.vms[0].host.is_a(**id, "TSStatic"));
+    assert_eq!(trees, real.count());
+}
+
+/// The network of `worsen` changes nothing about the match.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_match_over_a_bad_network() {
+    let mut party = Party::start("bad", "Katabatic", &["One", "Two"]);
+    party.worsen();
+    party.play();
+    party.wait(3000);
+    party.agree();
+    for key in [("keyboard", "w", 2000), ("mouse", "button1", 1500)] {
+        for vm in &mut party.vms[1..] {
+            vm.input(key.0, key.1, 1.);
+        }
+        party.wait(key.2);
+    }
+    for vm in &mut party.vms[1..] {
+        vm.input("mouse", "button1", 0.);
+        vm.input("keyboard", "w", 0.);
+    }
+    party.wait(3000);
+    party.agree();
+    for i in 1..3 {
+        // They walk and jet at once, and never have to be put right.
+        let off = party.corrections(i);
+        assert!(off.len() > 100 && off[off.len() - 1] < 0.001, "{off:?}");
+    }
+    for (flag, score) in [(2, "1"), (1, "101")] {
+        party.server(&format!(
+            "pl(0).setTransform($TeamFlag[{flag}].getPosition());"
+        ));
+        party.wait(3000);
+        party.agree();
+        assert_eq!(party.server("return $TeamScore[1];"), score);
+    }
+    let [trip, lost] = crate::engine::matrix::numbers(&party.server(
+        "return ClientGroup.getObject(0).getPing() SPC ClientGroup.getObject(0).getPacketLoss();",
+    ));
+    assert!((300. ..420.).contains(&trip) && lost < 30., "{trip} {lost}");
+    party.vms[1].eval_text("Disconnect();");
+    party.wait(2000);
+    assert_eq!(party.server("return ClientGroup.getCount();"), "1");
+}
+
+/// Pilots steer by what their own program computes, long before the server
+/// answers.
+#[test]
+#[ignore = "requires the local installer"]
+fn pilots_steer_without_delay() {
+    let mut party = Party::start("pilot", "Katabatic", &["One"]);
+    party.worsen();
+    party.play();
+    party.server(vehicles::FIELD);
+    for (kind, up) in [
+        ("ScoutFlyer", 5),
+        ("BomberFlyer", 11),
+        ("HAPCFlyer", 11),
+        ("ScoutVehicle", 5),
+        ("AssaultVehicle", 5),
+        ("MobileBaseVehicle", 5),
+    ] {
+        party.server(&format!("$me = pl(0); make({kind}, {up});"));
+        party.wait(5000);
+        party.server("$from = $car.getPosition(); board(0);");
+        assert_eq!(
+            party.server("return $me.getObjectMount() == $car;"),
+            "1",
+            "{kind}"
+        );
+        party.wait(1500);
+        party.vms[1]
+            .host
+            .mirror
+            .as_mut()
+            .unwrap()
+            .report
+            .off
+            .clear();
+        party.vms[1].input("keyboard", "e", 1.);
+        party.wait(2000);
+        party.vms[1].eval_text("$mvYaw = 2.5;");
+        party.wait(700);
+        party.vms[1].eval_text("$mvYaw = 0;");
+        party.vms[1].input("mouse", "button1", 1.);
+        party.wait(1500);
+        party.vms[1].input("mouse", "button1", 0.);
+        party.vms[1].input("keyboard", "e", 0.);
+        party.wait(1500);
+        assert_eq!(
+            party.server("return vectorDist($from, $car.getPosition()) > 15;"),
+            "1"
+        );
+        let off = party.corrections(1);
+        assert!(off.len() > 60 && off[off.len() - 1] < 0.1, "{kind} {off:?}");
+        party.server("$me.getDatablock().doDismount($me, true);");
+        party.wait(4500);
+    }
+}
+
+/// Find a server with the original menu, look at it and join it.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_server_in_the_local_network_is_found() {
+    let user = folder("found-server");
+    let mut server = serve(&user, "Katabatic", "CTF", &[]);
+    server.eval_text("$Host::GameName = \"Made Up\"; $ServerName = \"Made Up\"; setNetPort(0);");
+    let port = server.host.net.address().unwrap().port();
+    let player = folder("found-player");
+    let vm = client(&player, "Seeker");
+    let mut party = Party {
+        vms: vec![server, vm],
+        users: vec![user, player],
+    };
+    let ask = |party: &mut Party, code: &str| party.vms[1].eval_text(code).to_string();
+    ask(
+        &mut party,
+        &format!("$JoinGamePort = {port}; QueryServers(\"LanServers\");"),
+    );
+    party.until(5, 1, "GMJ_StatusText.getValue() $= \"One server found.\"");
+    assert_eq!(
+        ask(
+            &mut party,
+            "return GMJ_Browser.rowCount() SPC isServerQueryActive();"
+        ),
+        "1 0"
+    );
+    ask(
+        &mut party,
+        "GMJ_Browser.setSelectedRow(0); Canvas.pushDialog(ServerInfoDlg);",
+    );
+    assert_eq!(
+        ask(&mut party, "return $JoinGameAddress;"),
+        format!("IP:127.0.0.1:{port}")
+    );
+    let info = ask(&mut party, "return GMJ_Browser.getServerInfoString();");
+    assert_eq!(
+        info.lines().take(6).collect::<Vec<_>>(),
+        [
+            "Made Up",
+            &format!("127.0.0.1:{port}"),
+            "base",
+            "High Frame Rate; Dedicated; Team Damage Off",
+            "Capture the Flag",
+            "Katabatic",
+        ]
+    );
+    let shown = ask(&mut party, "return SI_ContentWindow.getText();");
+    assert!(
+        shown.contains("TEAMS") && shown.contains("Starwolf"),
+        "{shown}"
+    );
+    super::scene::picture(&mut party.vms[1], "server-info");
+    ask(&mut party, "Canvas.popDialog(ServerInfoDlg);");
+    super::scene::picture(&mut party.vms[1], "server-list");
+    // A server that is gone times out, and stays below the others.
+    let gone = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let gone = gone.local_addr().unwrap();
+    ask(
+        &mut party,
+        &format!(
+            "pushServerAddress(\"IP:{gone}\"); GMJ_Browser.selectRowByAddress(\"IP:{gone}\");"
+        ),
+    );
+    party.until(8, 1, "!isServerQueryActive()");
+    assert_eq!(
+        ask(
+            &mut party,
+            "return GMJ_Browser.getServerStatus() SPC GMJ_Browser.getSelectedRow();"
+        ),
+        "timedOut 1"
+    );
+    // Nothing leaves the local network.
+    ask(&mut party, "pushServerAddress(\"IP:192.0.2.1:28000\");");
+    assert_eq!(ask(&mut party, "return isServerQueryActive();"), "0");
+    assert_eq!(
+        ask(&mut party, "return connect(\"IP:192.0.2.1:28000\");"),
+        "0"
+    );
+    ask(
+        &mut party,
+        "GMJ_Browser.setSelectedRow(0); JoinSelectedGame();",
+    );
+    party.until(60, 1, "Canvas.getContent().getName() $= PlayGui");
+    assert_eq!(party.server("return ClientGroup.getCount();"), "1");
+    // A solo mission isn't for others, and a full search says so.
+    party.vms[0].set_global("HostGameType", "SinglePlayer");
+    ask(&mut party, &format!("queryLanServers({port});"));
+    party.until(5, 1, "GMJ_StatusText.getValue() $= \"No servers found.\"");
+}
+
+/// The host plays too, and others find the game.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_player_hosts_from_the_menu() {
+    let users = [folder("hosting-host"), folder("hosting-guest")];
+    let vms = [client(&users[0], "Host"), client(&users[1], "Guest")];
+    let mut party = Party {
+        vms: vms.into(),
+        users: users.into(),
+    };
+    party.server(
+        "$Host::Port = 0; $Host::GameName = \"Made Up\"; $Host::BotsEnabled = 0;
+         $Host::TimeLimit = 5; LaunchGame(\"HOST\"); GMH_MissionType.setSelected(CTF);",
+    );
+    party.wait(500);
+    party.server("GM_TabView.setSelectedByIndex(1); GM_HostPane.onActivate();");
+    party.server("StartHostedGame();");
+    party.until(60, 0, "Canvas.getContent().getName() $= PlayGui");
+    let port = party.vms[0].host.net.address().unwrap().port();
+    party.vms[1].eval_text(&format!(
+        "$JoinGamePort = {port}; QueryServers(\"LanServers\");"
+    ));
+    party.until(5, 1, "GMJ_StatusText.getValue() $= \"One server found.\"");
+    party.vms[1].eval_text("GMJ_Browser.setSelectedRow(0); JoinSelectedGame();");
+    party.until(60, 1, "Canvas.getContent().getName() $= PlayGui");
+    assert_eq!(party.server("return ClientGroup.getCount();"), "2");
+    for _ in 0..2 {
+        for vm in &mut party.vms {
+            vm.input("mouse", "button0", 1.);
+        }
+        party.wait(200);
+        for vm in &mut party.vms {
+            vm.input("mouse", "button0", 0.);
+        }
+        party.wait(200);
+    }
+    party.until(60, 0, "$MatchStarted");
+    party.wait(3000);
+    // The guest knows itself, but nothing about an enemy far away. What it
+    // knows is where the host has it.
+    let [host, guest] = [0, 1].map(|i| {
+        let host = &party.vms[i].host;
+        let players = host.placed_of("Player").into_iter();
+        players.map(|id| host.position(id)).collect::<Vec<_>>()
+    });
+    assert_eq!((host.len(), guest.is_empty()), (2, false));
+    let near = |a: &[f32; 3], b: &[f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.1);
+    for place in &guest {
+        assert!(
+            host.iter().any(|other| near(place, other)),
+            "{host:?} {guest:?}"
+        );
+    }
+    // The game ends for everyone when the host leaves.
+    party.server("disconnect();");
+    party.until(5, 1, "!isObject(ServerConnection)");
+}

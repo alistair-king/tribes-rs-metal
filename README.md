@@ -1,0 +1,134 @@
+# Tribes 2 for Apple Silicon
+
+This project brings Tribes 2, a game from 2001 that no longer runs on current Macs, to Apple Silicon. It isn't a remake. The original game kept its rules in scripts written in TorqueScript, and we run those same scripts. Rust only provides the engine below them: files, the script language, objects, movement, collision, graphics and sound.
+
+This has a useful side effect. Whoever changes the scripts changes the game, so mods work here for the same reason the stock game does. See the [modding guide](docs/modding.md).
+
+You need your own copy of the original installer. This repository contains no game files.
+
+## What works
+
+- The menus, the HUD, the inventory and score screens, the command map and the chat
+- Every weapon, pack, vehicle, turret and station of the stock scripts
+- All stock game modes and missions, alone or with bots
+- Classic, a large community mod that ships inside the installer
+- Playback of `.rec` recordings of the original game, with its own Recordings screen, and making new ones
+
+What doesn't work yet:
+
+- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers the rest.
+- Shadows, decals, reflections and light from explosions are not drawn.
+
+[PROGRESS.md](PROGRESS.md) has the full list of gaps.
+
+## Install
+
+You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. There are no other dependencies. `Cargo.toml` takes the place of a requirements file and lists none.
+
+1. Put the installer of the base game at `original/tribes2gsi.exe`. Only this installer has been tested. It is read, never run.
+2. Build:
+
+```sh
+cargo build --release
+```
+
+The first start unpacks the installer into `cache/`, which takes about 610 MB.
+
+## Play
+
+Start the program from the root of the repository, because it looks for `original/`, `cache/` and `user/` there.
+
+```sh
+target/release/tribes
+```
+
+The first time, it shows the licence of the game and asks whether you accept it. Then the original menu opens. **LAN GAME**, then **HOST**, starts a game of your own, with bots if you like.
+
+To skip the menu, name a mission and a game type:
+
+```sh
+target/release/tribes -mission Katabatic CTF
+```
+
+To play a mod, put it in `user/NAME`. Classic is already there:
+
+```sh
+target/release/tribes -mission Katabatic CTF -mod Classic
+```
+
+Keep `-mod` at the end. The original start script skips the word after the name of the mod.
+
+To see which engine calls a mod uses that we haven't written yet, let a server run for a few seconds without graphics:
+
+```sh
+target/release/tribes server -mission Katabatic CTF -mod Classic
+```
+
+The output ends like this. Errors and warnings of the scripts come before it.
+
+```text
+Katabatic CTF with Classic;base: running, 2218 objects
+Calls so far to engine functions that are still to be written:
+     6 navigationgraph.installthreat
+     4 staticshape.setpersistent
+     2 item.scopewhensensorvisible
+```
+
+To play with others in your local network, one player opens **LAN GAME**, then **HOST**, and starts a game. The others open **LAN GAME**, then **JOIN**, choose the game in the list and click **JOIN GAME**. macOS may ask whether the program or your terminal may find devices in the local network and accept connections. Both have to be allowed.
+
+The list only finds games on port 28000, as in the original. For another port, press Insert in the list and enter the address. The program ignores everyone outside the local network. `$Host::BindAddress` in `user/base/prefs/serverPrefs.cs` can limit a server to one address of your Mac, and `$Host::Password` sets a password.
+
+A server without a window runs until you press Ctrl+C:
+
+```sh
+target/release/tribes -dedicated -nologin -mission Katabatic CTF
+```
+
+Copies on the same Mac find each other in the same way. Each one with a window needs a `user` folder of its own.
+
+To watch a recording of the original game, wherever the file is:
+
+```sh
+target/release/tribes play FILE.rec
+```
+
+Space pauses. The plus and minus keys of the number pad change the speed, from 1/16 to 16 times. Tab shows the time, and Escape leads back to the list. Files in `user/base/recordings/` appear in that list. Open it from the menu of the **LAUNCH** button.
+
+You see what the recorded player saw. You can't jump to another time or look around by yourself. The mission of the recording must be installed, otherwise the ground is missing and the view keeps falling.
+
+To make one, press F3 during a game and F4 to stop. It ends by itself when you leave the game or close the window. The files are `user/base/recordings/demo000.rec`, `demo001.rec` and so on. The recording is written when it ends, so a crash loses it. Like the original's, it holds the names and the chat of everyone in the game. Think of that before you give it to others.
+
+To see what a recording holds without playing it:
+
+```sh
+target/release/tribes recording FILE.rec
+```
+
+It prints the protocol, length and mission, and how many packets could be read.
+
+## Settings
+
+Keys, mouse, sound and graphics are set in the options of the game. The scripts save them in `user/base/prefs/`. Delete `clientPrefs.cs` there to start afresh.
+
+## How the project is laid out
+
+| Folder | What is in it |
+|---|---|
+| `src/engine/` | The engine: files, script language, objects, scene and sound |
+| `src/` | What the engine is built on: archives, collision, movement, building and terrain files |
+| `native/` | The window, graphics, sound and networks of the Mac, in Objective-C, C and Metal |
+| `tests/mods/` | Small mods that define what "fully scriptable" means |
+| `docs/` | The [modding guide](docs/modding.md), a [page for each module](docs/documentation/README.md), and what we learned from the original program |
+| `plans/` | Plans, finished and unfinished |
+| `original/`, `cache/`, `user/` | The installer, its unpacked files, and your settings and mods. Not part of the repository |
+
+## Test
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --release                     # without game files
+cargo test --release -- --ignored        # with the installer
+```
+
+Tests with the installer play real matches without a window. Some save pictures in `target/pictures/`.

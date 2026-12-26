@@ -1,0 +1,179 @@
+# Changelog
+
+## 0.2.13 — 2026-12-26
+
+### Added
+
+- Bullet marks on the ground and on buildings, footprints, and the dust or snow that feet throw up. The option for decals works.
+- Inventory stations and vehicle pads light up when they hand something out.
+- Bases without power show their alarm lighting. `setAlarmMode` works, also on servers elsewhere.
+- Armour, items and vehicles reflect the sky, where the map names a picture for that. The option for environment maps works.
+- Rings in the lens when looking towards the sun, for maps and mods that bring their pictures.
+
+### Changed
+
+- The light of a station is deleted when it is over. It used to stay for the whole match.
+
+## 0.2.12 — 2026-12-26
+
+### Added
+
+- Players, vehicles and items cast shadows on the ground and on buildings. The slider in the options works: outlines, round shadows or none.
+- Shields light up when they take a hit, also in recordings and on servers elsewhere.
+- Marks over the beacons and target lasers of one's own team, with the distance and where to point the weapon in hand. `setBeaconNames` works.
+- Players go down after a hard landing and get up again.
+- Weapons and packs move as their states say: recoil, reloading, spinning barrels and muzzle flashes. Servers send which sequence belongs to a state.
+- Shots, items and carried things light up what is near them, as their datablocks say.
+
+## 0.2.11 — 2026-12-26
+
+### Changed
+
+- Enemies are red again in recordings and on servers elsewhere: their arrows, flags and health bars were white. Red is also what teams see before a script sets a colour.
+- Waypoints have the colours of the player's team while a camera shows the game.
+
+## 0.2.10 — 2026-12-26
+
+### Changed
+
+- The ground no longer sticks through buildings in recordings and on servers elsewhere. Only the first of its holes was used.
+- The launch menu shows words instead of numbers.
+
+## 0.2.9 — 2026-12-26
+
+### Changed
+
+- The ground, buildings and other things no longer stay missing in the window after a slow start. A step that wasn't drawn threw away what it had loaded.
+- The dialog for a new warrior no longer covers a recording that is started from the command line.
+
+## 0.2.8 — 2026-12-26
+
+### Added
+
+- Making recordings, with F3 and F4 as in the original. It works in a game on this Mac and on a server elsewhere, and goes on through a change of mission. The files have the original's format.
+- `startRecord`, `stopRecord` and an honest `isRecordingDemo` for scripts.
+
+### Changed
+
+- When a recording starts, moves that the server hadn't answered yet count for the first correction, as they do in a running game.
+
+## 0.2.7 — 2026-12-26
+
+### Added
+
+- Hosting and joining in a local network from the original menus. The list shows name, ping, mission and players, and the window about a server shows teams and scores. Favorites, searching by name and entering an address work too.
+- `$Host::BindAddress` chooses the address where a server listens.
+
+### Changed
+
+- Programs now listen on all addresses of the Mac, not only for copies on the same one. They ignore everyone outside the local network.
+- With `-dedicated` no window opens, and the server runs by itself.
+- A game goes on while its window is hidden, as others may play in it.
+- Tab stops in formatted text count from the left edge, not from the margin.
+
+## 0.2.6 — 2026-12-26
+
+### Added
+
+- Pilots and gunners of a game over the network steer without delay. Their program computes the vehicle or turret at once and corrects it when the server answers.
+- The sliders for packet rate and size in the options work, with the original's limits. By default a server now sends 16 packets of 240 bytes a second, as in the original, and not 31 of 450. While a mission loads it sends faster.
+- `setSimulatedNetParams` also delays what a player sends, not only what the server sends.
+
+### Changed
+
+- Turrets in recordings and over the network tilt their barrels correctly. The number in the message counts from the lowest to the highest tilt of that turret, not from 0 to 180 degrees.
+
+## 0.2.5 — 2026-12-26
+
+### Added
+
+- Several copies of the game can play together on one Mac. A dedicated or hosted game listens on its port, and another copy joins with `JoinGame("IP:127.0.0.1:28000");` in the console. Loading, teams, weapons, vehicles, flags, scores, chat, the change to the next mission and leaving go through the stock scripts and the original's own messages. For now the port only answers programs on the same Mac, and `connect` refuses every other address.
+- The script calls `setNetPort`, `allowConnections`, `disableCyclingConnections`, `getPing`, `getPacketLoss`, `setSimulatedNetParams`, `clearPaths`, `setMissionCRC`, `activateGhosting`, `resetGhosting`, `transmitDataBlocks`, `sendTargetsToClient`, `scopeToClient`, `clearScopeToClient` and `setScopeAlways` do their work. A server can have a password, and calls `onDrop` with the reason when a player goes.
+
+### Changed
+
+- Vehicles of a recording have the right density if it isn't in the message. They took the default of vehicles instead of the one for all shapes.
+
+## 0.2.4 — 2026-12-26
+
+### Added
+
+- Recordings of the original game play from beginning to end, with `tribes play FILE` or from the original's Recordings screen. Weapons, shots, explosions, chat, scores, sounds, the HUD and the command map all work. Space pauses, and plus and minus on the number pad change the speed.
+- The script calls `playTargetAudio`, `renameFile` and `getFileModifyTime`, and the variables `$timeScale` and `$globalActionMapOnly`.
+
+### Changed
+
+- The upper body stands still when you look through a player's eyes, as in the original, unless a sequence says otherwise. The weapon in view sways less.
+- The command map lists teammates and equipment that are out of sight. Teammates always have their marker.
+- Particles that name one picture through `animTexName` or `textureName` no longer show as white squares.
+- White diamonds no longer float where a mission has its markers.
+- Words of a target's name that begin with `_` are left out of labels.
+
+## 0.2.3 — 2026-12-25
+
+### Changed
+
+- Players run, jump, ski and jet by the original's own rules, step for step. Before, the feel was tuned by hand. In recordings of real matches we now usually end up exactly where the original server had the player. Expect small differences from version 0.2.2, most of all when you jet sideways: that costs more height now, as it did in the original.
+- Players are boxes, as in the original, and no longer three spheres. They no longer sink into some floors and slopes.
+- Bots climb and cross gaps in a way that suits the exact jets.
+- An observer who circles something stays 4 m away, not 4.5 m, and keeps off walls as in the original.
+
+### Added
+
+- A first version of `tribes play FILE`, which shows a recording. It is unfinished: weapons, chat and scores are missing or wrong.
+
+### Removed
+
+- The comparison with the hand-tuned movement of the first engine, `tests/traces/movement.txt`. Real recordings took its place.
+
+## 0.2.2 — 2026-12-25
+
+### Added
+
+- `tribes recording FILE` reads a recording of the original game to its end and says what it holds. Protocols 48 and 51 are supported. It doesn't play recordings yet.
+- The layout of every network message of the original, in `src/network/wire.txt`, with [the evidence](docs/network-evidence.md).
+
+## 0.2.1 — 2026-12-25
+
+### Added
+
+- `$fps::real` holds the frame rate. Type `metricsMain.setVisible(true);` in the console to show it during a match.
+
+### Changed
+
+- The key left of the 1 on a US keyboard opens and closes the console. Before, it did nothing, because the scripts call it `grave` or `tilde`.
+- Scripts can bind punctuation by the original's other names too, such as `minus` and `comma`.
+- Keys in `GlobalActionMap` work while a menu or a text field is open, as in the original engine.
+
+## 0.2.0 — 2026-12-25
+
+The game now runs from its original scripts. The first engine, which called selected script functions from Rust, is gone.
+
+### Added
+
+- An engine that runs all stock scripts from `console_start.cs` on: TorqueScript with packages and namespaces, the original class tree, datablocks and layered files with archives.
+- Mods. Put them in `user/NAME` and start with `-mod NAME`. The Classic mod runs.
+- The original interface: menus, warrior setup, hosting, HUD, inventory, scores, chat, command map, key settings.
+- Every stock weapon, pack, vehicle, turret, station and game mode, and bots, through the stock scripts.
+- Sound, music, particles, explosions, debris and weather from the scripts' datablocks.
+- `tribes server`, which runs without graphics and lists the engine calls that a mod still lacks.
+- Eight test mods, a modding guide, module documentation and this changelog.
+
+### Changed
+
+- `tribes` without a command opens the original menu. Before, it listed the contents of the installer.
+- `tribes game` is the same as `tribes`. Without `-mission` it no longer starts Katabatic by itself.
+- Weapon states last whole steps of 32 ms, as in the original. A pause between shots can be up to 96 ms longer than before.
+
+### Removed
+
+- The first engine with its commands `view`, `ctf`, `inventory`, `play`, `inspect-rec` and `check-*`.
+- Playback of `.rec` recordings, and the reader for them. Both were part of the first engine.
+- The local match in two windows (`--host-local`, `--join-local`). Multiplayer gets its own plan.
+- The developer examples `scripts` and `kork`.
+
+The last commit that still has all of these is `0542038`.
+
+## 0.1.0 — 2026-12-17 to 2026-12-24
+
+The first engine: offline matches, a map viewer and playback of recordings. See the [development log](docs/development-log.md).

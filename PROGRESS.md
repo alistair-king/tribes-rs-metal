@@ -1,6 +1,61 @@
 # Tribes development progress
 
-## Current checkpoint
+## Current state
+
+Tribes 2 runs from its original scripts. `tribes` opens the original menu, where a player can set up a warrior and host any stock mission in any mode. All seven phases of [the plan](plans/completed/2026-12-24-script-engine.md) are done, and the first engine is gone. The [README](README.md) says how to play, and the [modding guide](docs/modding.md) how to change the game.
+
+## Next
+
+1. Play it. Nobody has yet judged the sound balance, the look of the effects or how vehicles feel by hand.
+2. Recordings, then multiplayer: [the plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) is under way. Recordings play to their end (phases 1 to 5), and F3 makes new ones (phase 6), but no person has watched one yet. Several copies play together on one Mac (phase 7), also with delay and loss, and the menus find games in the local network (phase 8). Two people on two Macs still have to try that. Joining original servers is the long-term goal. Server and client scripts already talk only through `connection.rs`, and the format of moves is in `network.rs`.
+3. Try more community mods, and write the calls they miss.
+
+## Known gaps
+
+**Engine calls**
+
+- `launchDedicatedServer` does nothing, so **DEDICATED** in the menu for hosting fails. Start such a server from a terminal.
+- `installThreat`, `setPersistent`, `setPowerAudioProfiles`, `scopeWhenSensorVisible`, `setPath`, `stripMLControlChars`, `setObjectActiveImage`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
+- `setInvincibleMode` and `setMomentumVector` are accepted but have no effect.
+- What `setSeq` counts is unknown.
+
+**Pictures**
+
+- The rings of the sun in the lens need pictures that the game's own files do not have (`special/LensFlare/flare01` to `03`), so the maps of the game show none. The size of the rings on our screens is an assumption. The glare around the sun itself is missing.
+- Buildings do not reflect anything, though scripts describe it (`environment:`). Some of the game's skies name a picture for reflections that is not there, and then nothing shines.
+- How light from shots fades with distance is a guess. Up to 16 of them show at once.
+- Jammers look like nothing. Marks over beacons leave out the speed of the player, and aim only with grenades and straight shots.
+
+**Interface**
+
+- Text copied in the game does not reach the Mac's clipboard, and the Mac's own pointer replaces the drawn one.
+- The mail and forum screens belong to online services that no longer exist. Their frames cannot be moved.
+- With `-mission` on the command line the player has no name. From the menu it is fine.
+
+**Rules that are our reading or a guess**
+
+- Speed of a slow fall, the diagonal of terrain squares, zones as boxes, and the hull of scaled vehicles.
+- Bots as pilots are untested.
+- Engines of empty vehicles can be heard.
+
+**Gone with the first engine**
+
+- The local match in two windows, and jumping to another time in a recording. Commit `0542038` still has both.
+
+**Multiplayer**
+
+- Only between programs on one Mac. The server browser finds nothing.
+- Warnings about locks and homing missiles, and changed skins of the body aren't sent.
+- While a mission loads, the server sends up to 8 packets per tick, more than the player asked for.
+
+**Recordings**
+
+- Voices from a microphone are silent. One of our 19 recordings has some.
+- Without the mission's terrain file there is no ground.
+- Whether the original program plays the recordings we make is untested.
+- A recording is only written when it ends, so a crash loses it.
+
+## Earlier notes, about the first engine
 
 ForceFieldBare visuals are now shared by live play, map viewing and playback. The GSI scan found 142 fields in 24 missions. Minotaur uses two permanent orange fields. Verified generator outage and restoration on Desiccator. Next compare scrolling with original footage and address physical zones and trigger events separately.
 

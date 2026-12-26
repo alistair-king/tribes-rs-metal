@@ -1,0 +1,34 @@
+# How the code fits together
+
+These pages explain each part of the program: what goes in, what comes out, and what depends on what. For how to install and play, see the [README](../../README.md). For what the original program does and how we know, see [original-executable.md](../original-executable.md).
+
+```text
+installer ── install ──> cache/GameData ──┐
+                                          ├── vfs ──> vm <──> sim ──> scene ──> draw ───> native/scene.m
+user/NAME ────────────────────────────────┘          scripts  objects    └────> speaker ─> native/sound.m
+```
+
+| Page | Covers |
+|---|---|
+| [files.md](files.md) | `install`, `vfs`, `archive`: from the installer to one tree of files |
+| [vm.md](vm.md) | `vm`: the TorqueScript interpreter |
+| [sim.md](sim.md) | `sim`: objects, what they do in each step, and the calls scripts can make |
+| [interface.md](interface.md) | `sim/gui`: menus and HUD |
+| [scene.md](scene.md) | `sim/scene`, `sim/sound`, `draw`, `speaker` and `native/`: what is seen and heard |
+| [network.md](network.md) | `network`: recordings and the messages of the original |
+| [shared.md](shared.md) | `collision`, `movement`, `interior`, `terrain`, `spawns`, `model`, `nav`, `matrix`, `audio` |
+
+## One second in the life of the game
+
+1. `main.rs` unpacks the installer if needed and calls `boot::boot`. That runs the original `console_start.cs`, which loads all other scripts.
+2. `draw::run` opens the window. From then on it calls `Play` (`play.rs`) for every event and every picture.
+3. `Play` turns real time into steps of 32 ms and calls `Vm::tick` for each. This is the only place where the game changes by itself.
+4. Then `Scene::draw` lists everything the player sees and hears. It places things between the last two steps, so motion looks smooth at any frame rate.
+5. `native/scene.m` draws the list and `native/sound.m` plays it. Neither knows anything about the game.
+
+## Rules we keep
+
+- **Scripts decide, the engine carries out.** Damage, scores, prices and game modes are never written in Rust. If you find yourself typing the name of a stock weapon in `src/`, something is wrong.
+- **Any script call can delete any object.** Code that calls a script must look objects up again afterwards. That's why most functions take an ID instead of a reference.
+- **A mistake in a script never stops the game.** It prints to the console and the call gives empty text.
+- **Pictures never change the game.** Particles and explosions have their own dice, so a server without graphics plays the same match.

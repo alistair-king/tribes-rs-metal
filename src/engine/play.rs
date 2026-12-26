@@ -1,0 +1,229 @@
+//! The game in a window: real time becomes ticks, and keys become script calls.
+use super::{
+    boot::TICK,
+    draw::{self, Event, Feed, Game, Kind},
+    keys,
+    sim::{
+        scene::{self, Scene},
+        Sim,
+    },
+    vm::{number::to_float, Vm},
+};
+use std::collections::HashMap;
+
+/// After a longer pause the game does not try to catch up.
+const LONGEST_FRAME: f64 = 0.25;
+/// What scripts offer for recordings. More would only make pictures rare.
+const FASTEST: f64 = 16.;
+/// One notch of a mouse wheel on Windows.
+const NOTCH: f32 = 120.;
+
+/// How much one picture counts in the average frame rate, and the seconds
+/// between updates that scripts see. Both keep the number readable.
+const FRAME_WEIGHT: f64 = 0.07;
+const RATE_UPDATE: f64 = 0.125;
+
+pub struct Play {
+    pub(super) vm: Vm<Sim>,
+    scene: Scene,
+    /// Seconds that no tick has used yet.
+    waiting: f64,
+    /// Pixels of the window for one of the interface.
+    scale: f32,
+    /// Held keys and buttons with the action that their press started.
+    held: HashMap<(bool, u32), String>,
+    /// The interface took the last key, so its letter goes there too.
+    typing: bool,
+    /// Average seconds per picture, and seconds since scripts were told.
+    frame_time: f64,
+    untold: f64,
+}
+impl Play {
+    pub fn new(vm: Vm<Sim>) -> Self {
+        Self {
+            vm,
+            scene: Scene::default(),
+            waiting: 0.,
+            scale: 1.,
+            held: HashMap::new(),
+            typing: false,
+            frame_time: 0.,
+            untold: 0.,
+        }
+    }
+    /// The window is gone.
+    pub fn close(mut self) {
+        self.vm.stop_recording();
+    }
+    /// Keeps `$fps::real` up to date.
+    fn count_frame(&mut self, seconds: f64) {
+        if seconds <= 0. {
+            return;
+        }
+        if self.frame_time == 0. {
+            self.frame_time = seconds;
+        }
+        self.frame_time += (seconds - self.frame_time) * FRAME_WEIGHT;
+        self.untold += seconds;
+        if self.untold >= RATE_UPDATE {
+            self.untold = 0.;
+            let rate = format!("{:.1}", 1. / self.frame_time);
+            self.vm.set_global("fps::real", rate.as_str());
+        }
+    }
+    fn press(&mut self, key: bool, code: u32, name: &str, modifiers: u32) {
+        let device = if key { "keyboard" } else { "mouse" };
+        let mut action = keys::with_modifiers(name, modifiers);
+        if key {
+            self.typing = !self.vm.is_global(device, &action) && self.vm.key(&action);
+            if self.typing {
+                return;
+            }
+        }
+        // Holding shift must not stop someone from walking.
+        if !self.vm.input(device, &action, 1.) && action != name {
+            action = name.into();
+            self.vm.input(device, name, 1.);
+        }
+        self.held.insert((key, code), action);
+    }
+    fn release(&mut self, key: bool, code: u32) {
+        if let Some(action) = self.held.remove(&(key, code)) {
+            let device = if key { "keyboard" } else { "mouse" };
+            self.vm.input(device, &action, 0.);
+        }
+    }
+}
+impl Game for Play {
+    fn event(&mut self, event: Event) {
+        match event.kind {
+            Kind::Key | Kind::Button => {
+                self.vm.hold_shift(event.modifiers & keys::SHIFT != 0);
+                let key = event.kind == Kind::Key;
+                let button = format!("button{}", event.code);
+                let name = if key {
+                    keys::name(event.code)
+                } else {
+                    Some(&*button)
+                };
+                let device = if key { "keyboard" } else { "mouse" };
+                if let Some(name) = name {
+                    let action = keys::with_modifiers(name, event.modifiers);
+                    if self.vm.capture(device, &action, event.down != 0) {
+                        return;
+                    }
+                }
+                if event.down == 0 {
+                    if !key && self.vm.press(event.code, false) {
+                        return;
+                    }
+                    return self.release(key, event.code);
+                }
+                if !key && self.vm.press(event.code, true) {
+                    return;
+                }
+                if let Some(name) = name {
+                    self.press(key, event.code, name, event.modifiers);
+                }
+            }
+            Kind::Motion if event.code == 1 => {
+                for (axis, far) in [("xaxis", event.x), ("yaxis", event.y)] {
+                    if far != 0. {
+                        self.vm.input("mouse", axis, far);
+                    }
+                }
+            }
+            Kind::Motion => {
+                self.vm
+                    .point([event.x, event.y].map(|n| (n / self.scale) as i32));
+            }
+            Kind::Wheel if event.y != 0. => {
+                if !self.vm.turn(event.y.signum() as i32) {
+                    self.vm.input("mouse", "zaxis", NOTCH.copysign(event.y));
+                }
+            }
+            Kind::Focus => {
+                // Releases that happen elsewhere never arrive.
+                let held: Vec<_> = self.held.keys().copied().collect();
+                for (key, code) in held {
+                    self.release(key, code);
+                }
+            }
+            Kind::Text => {
+                if let Some(code) = char::from_u32(event.code).filter(|_| self.typing) {
+                    self.vm.typed(code);
+                }
+            }
+            Kind::MusicEnd => self.vm.end_music(),
+            Kind::Wheel => {}
+        }
+    }
+    fn frame(&mut self, seconds: f64, size: [f32; 2]) -> &mut Feed {
+        let tick = f64::from(TICK) / 1000.;
+        self.count_frame(seconds);
+        // Scripts slow a recording down or speed it up.
+        let speed = to_float(&self.vm.global("timeScale")).clamp(0., FASTEST);
+        self.waiting += seconds.min(LONGEST_FRAME) * speed;
+        while self.waiting >= tick && !self.vm.host.quit {
+            self.waiting -= tick;
+            self.scene.remember(&mut self.vm);
+            self.vm.tick();
+        }
+        if let Some(mode) = self.vm.new_mode() {
+            draw::set_mode(mode.size, mode.full);
+        }
+        self.scale = scene::scale(size[1]);
+        let part = (self.waiting / tick) as f32;
+        let seconds = seconds as f32;
+        self.scene.draw(&mut self.vm, part, size, seconds);
+        &mut self.scene.feed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::vfs::Vfs;
+
+    fn key(code: u32, down: u32, modifiers: u32) -> Event {
+        Event {
+            kind: Kind::Key,
+            code,
+            down,
+            modifiers,
+            x: 0.,
+            y: 0.,
+        }
+    }
+    #[test]
+    fn keys_reach_scripts_with_their_modifiers() {
+        let folder = std::env::temp_dir().join(format!("tribes-keys-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("base")).unwrap();
+        let files = Vfs::open(&folder, &folder).unwrap();
+        let mut vm = Vm::new(Sim::default(), files);
+        vm.start_sim();
+        vm.eval_text(
+            "function go(%on) { $go = $go @ %on; }
+             function drop(%on) { $drop = $drop @ %on; }
+             new ActionMap(Keys); Keys.bind(keyboard, \"w\", go);
+             Keys.bind(keyboard, \"ctrl f\", drop); Keys.push();",
+        );
+        let mut play = Play::new(vm);
+        // Shift changes nothing for a key without a binding of its own.
+        play.event(key(13, 1, 2));
+        play.event(key(13, 0, 0));
+        // Letting go of ctrl first still releases the same action.
+        play.event(key(3, 1, 4));
+        play.event(key(3, 0, 0));
+        assert_eq!(&*play.vm.global("go"), "10");
+        assert_eq!(&*play.vm.global("drop"), "10");
+        play.event(key(13, 1, 0));
+        let focus = Event {
+            kind: Kind::Focus,
+            ..key(0, 0, 0)
+        };
+        play.event(focus);
+        assert_eq!(&*play.vm.global("go"), "1010");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

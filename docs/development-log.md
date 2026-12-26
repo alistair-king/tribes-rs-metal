@@ -3366,3 +3366,447 @@ Execute gainPower and losePower on a visual host to determine open and closed st
 An installer scan found 142 objects across 24 mission files. The installer regression reads all their materials and checks the Minotaur transforms. Temporary Metal captures confirmed translucent orange fields from either side of Minotaur's opening, the horizontal blue field on Katabatic and a green field on Desiccator. Holding the Desiccator camera fixed while toggling the generator outage preview showed the field disappearing and returning.
 
 Formatting, strict Clippy, debug and release builds, 307 portable tests and 187 separate installer tests passed.
+
+### Engine rework, phase 0
+
+First step of [the script engine plan](../plans/completed/2026-12-24-script-engine.md), on the `engine-rework` branch.
+
+Script errors no longer remove a game mode. CTF, Hunters and TR2 collect the first failure with `script::Faults`, finish the tick and report it once through `Combat::callback_failed`. Timers are isolated one by one, so a failing event does not drop others due at the same time. TR2 previously rolled back and replayed the same failing event. It now keeps the clock moving. The two-human match continues as well. A script that fails before it reschedules itself still loses that timer, because our interpreter aborts the callback where Torque would carry on. Phase 2 addresses that.
+
+`$TeamDamage` now comes from `$Host::TeamDamageOn` everywhere. Stock is off, so damage is unchanged. With it off, projectiles.cs and weapTurretCode.cs also try to send a notice to a teammate hit by a concussion or flash grenade. Those calls are now accepted and dropped. Votes and tournament mode do not change the value yet.
+
+`src/baseline` holds the reference traces, the fault tests and the test mods in `tests/mods`. Regenerate traces with `UPDATE_TRACES=1 cargo test --release baseline::traces -- --ignored`, and only when a change in behaviour is intended.
+
+The model survey used the sequence layout in Torque3D's [tsShape.cpp](https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/ts/tsShape.cpp). Of 244 models, 230 load geometry. All 235 in format 19 or newer have readable sequences, 324 in total. The remaining gaps are listed in the plan.
+
+### Engine rework, phase 1
+
+`engine::install` unpacks the installer once into `cache/GameData-<installer size>`, about 609 MB. The second stream is the setup script. Each of its file records holds the CRC-32 of a stream just before the destination path, and all 170 GameData records match a stream. Windows programs are skipped. The folder is renamed into place only when complete. This also recovers the Classic mod, which the old loader ignores because its scripts are loose files.
+
+`engine::vfs` indexes file names without reading archives into memory. `archive::directory` and `Entry::read` fetch single files, and share their parsing and checks with the existing `archive::visit`. Lookups ignore case, but searches return the original spelling because the server builds class names such as `CTFGame` from them. A damaged archive is reported in `problems` and skipped. Writes refuse `..`, absolute paths, drive letters and links.
+
+The mount order follows [Torque2D's resourceManager.cc](https://github.com/GarageGames/Torque2D/blob/master/engine/source/io/resource/resourceManager.cc), which adds archives first so that local files override them. The wildcard rules follow [Torque3D's findMatch.cpp](https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/core/strings/findMatch.cpp). Neither is the Tribes 2 source, so archive name order remains an assumption.
+
+The installer test compares every file the old loader keeps. Only `ds_nefblue1.png`, `ds_nefblue2.png` and `ds_nefwall1.png` differ: TR2 ships newer copies and the old loader keeps the first.
+
+Formatting, strict Clippy and all 513 tests passed, including those that need the installer.
+
+### Engine rework, phase 2
+
+`engine::vm` is a complete TorqueScript interpreter. `lexer` and `parser` follow Torque2D's [CMDscan.l](https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/CMDscan.l) and [CMDgram.y](https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/CMDgram.y). `run` evaluates the tree with the conversions chosen by [astNodes.cc](https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/astNodes.cc). One syntax error rejects a whole file, as in the original.
+
+Points confirmed by disassembling the interpreter in the installer's Tribes 2 executable: `%g` number formatting, unsigned `%` and `>>`, 32-bit float variables, `eval` running in the caller's frame, the 16807 random generator, and the details of `getRandom`, `mMod` and `mFloatLength`. Operator precedence comes from the Torque2D grammar and was not checked in the executable. No stock script mixes `$=` and `@` in a way that would reveal a difference.
+
+Functions are found when called. For each namespace the newest active package wins, then the normal function, then the parent namespace. Engine functions use the same table, so packages can override them and still call `Parent::`. The game's objects are behind the `Objects` trait. Its methods receive the whole machine because `onAdd` and field changes can run more script.
+
+Unknown calls, missing objects and wrong argument counts print a warning and give an empty string. `Vm::missing` counts them for the coverage report. Two guards remain: 50 million statements per outermost call and 200 nested calls. Because an unknown call no longer aborts a callback, a script on this engine keeps its timer where the old hosts lost it.
+
+`src/engine/calls.tsv` holds the class, name, return type and argument counts that the executable registers. It was extracted by finding the registration calls, so an entry registered in an unusual way could be absent. A test compares every built-in against it.
+
+All `scripts/*.cs` files load in about 0.13 seconds in a release build, and a million-iteration loop with three statements takes 0.7 seconds. Formatting, strict Clippy and all 525 tests passed, including those that need the installer.
+
+### Engine rework, phase 3
+
+`engine::sim` stores objects, groups, names, fields and timed events, and `engine::boot` hands the command line to `console_start.cs`. The class tree, field defaults, type masks and engine variables are data files read from the original executable. [original-executable.md](original-executable.md) describes the method and the rules it confirmed.
+
+Three rules differ from later Torque and matter to scripts. A `ScriptObject`'s own name is not a namespace. A namespace keeps its first parent. `datablock A(B) : C` copies built-in fields only when both have the same class, but always copies added fields. Also, `-1` never finds an object, which protects scripts that ignore a failed `nameToID`.
+
+A method called as `Name.method()` receives the text `Name` as `%this`, as in the original. Built-in methods always receive the ID.
+
+The login and master servers have closed. `WONLoginResult` always reports success, and heartbeats do nothing. Calls that only concern Windows, caches or connections also do nothing, and `platform.rs` lists them all. Every other missing call prints a warning and appears in the coverage report.
+
+The class files are data only. Setting a field on a live object does not yet change anything in the world, and engine variables do not convert values that scripts assign to them.
+
+Formatting, strict Clippy and all 536 tests passed, including those that need the installer. Loading all 133 mission and mode combinations twice, once with Classic, takes about five seconds in a release build.
+
+### Engine rework, phase 4, stage 1
+
+The original program with a window is a client and a server in one, and so is this engine now. `boot` with `-host -mission Katabatic CTF` runs both sets of scripts. `connection.rs` passes commands between them, and `targets.rs` and `canvas.rs` hold the target list and the state of the screen. Nothing is drawn.
+
+`input` takes a device, a key and a value, finds the binding a script made, and calls its function. `next_move` turns the `$mv` variables into a move, and `tick` applies it to whatever the player controls. `shape.rs`, `player.rs` and `camera.rs` follow the rules in [original-executable.md](original-executable.md).
+
+`space.rs` builds terrain, interiors and shape collision from the installed files when something first needs them. Moving or hiding a fixed object replaces only its own faces. Players do not collide with each other yet, and nothing reports contact to scripts.
+
+The camera's orbit distance and wall clearance, and the way liquid slows a player, are not measured against the original.
+
+Hosting a game needs two settings that the original asks for on screen: `$pref::AcceptedEULA` and `$pref::SkipIntro`. Tests set them in their own temporary user folder.
+
+Formatting, strict Clippy and all 544 tests passed, including those that need the installer. Loading Katabatic with both sets of scripts takes about 0.2 seconds, and 40 seconds of play with one player about 0.17 seconds.
+
+### Engine rework, phase 4, stage 2
+
+`contact.rs` reports collisions, triggers, liquid and the edge of the mission to scripts. `item.rs` moves items. Both follow the rules in [original-executable.md](original-executable.md). `World::sweep` finds where a moving box first meets the geometry.
+
+Three things are simpler than the original. Items collide as upright boxes even when they are turned. A player bumping into another is pushed out along the shortest side of the box. The pause after a hard landing (`recoverDelay`) is missing, because the movement solver does not have it.
+
+Formatting, strict Clippy and all 551 tests passed, including those that need the installer.
+
+### Engine rework, phase 4, stage 3
+
+`image.rs` runs the state machine of weapons, packs and flags. `projectile.rs` moves linear, flare, tracer and grenade shots. Both follow the rules in [original-executable.md](original-executable.md). With them the core loop works through the stock scripts: fire, hurt, die, watch the body, click to respawn, and carry a flag home. `getDamageLocation` gives hits their names.
+
+Known gaps: energy, seeker, sniper, ELF, repair, flare and bomb projectiles do nothing yet, which includes the blaster every player starts with. The arm's pose does not move the muzzle. Force fields do not stop anyone from firing inside them. An image whose states never settle stops after 64 changes with an error, where the original would crash.
+
+Formatting, strict Clippy and all 555 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 4, stage 4
+
+`model.rs` reads every shape format in the game, 15 to 24, and the separate sequence files. It replaces `shape/skeleton.rs`. The old reader gave more than 1,700 nodes a wrong name, so stages 1 to 3 looked for eyes and mounts at missing or wrong nodes. Views and muzzles have moved slightly as a result. All 243 shapes with content load, with 328 sequences. `xorg2.dts` is empty in the installer.
+
+`animation.rs` plays sequences and calls `onEndSequence` and `animationDone`. The arm now moves the muzzle when a player looks up or down. `mount.rs` lets objects sit on others. Weapons notice when they are under water. The rules are in [original-executable.md](original-executable.md).
+
+Known gaps: the `land` sequence is never chosen, because the pause after a hard landing is still missing. `playAudio` and `startFade` store what they are told, but nothing plays or shows it yet. `setInvincibleMode` and `setMomentumVector` are accepted and ignored. A falling player is recognised by a fixed speed of 10 m/s, which was not measured against the original.
+
+Formatting, strict Clippy and all 558 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 4, stage 5
+
+`cargo run --release -- game` opens the new engine in a window, by default as a host of Katabatic. It takes the original's options, such as `-mission DustToDust CTF -mod Classic`. The first run shows the original licence in the terminal and asks for consent, because the stock licence screen is not drawn yet. Click to spawn, and Cmd-Q quits.
+
+`native/scene.m` only knows pictures, vertex buffers and draws. `sim/scene.rs` fills that list from the simulation: sky, clouds, terrain, buildings with their lightmaps, water, shapes with poses and skins, carried weapons and projectiles. No file or model name from the stock game appears there. `engine::play` turns real time into ticks and keys into script calls, and places are blended between ticks.
+
+The same list can be drawn into memory without a window. Tests do that and save the results in `target/pictures`.
+
+Not drawn yet: particles, explosions, precipitation, decals, force fields, reflections, shape shadows and team markers. There is no sound. The two bars and the dot in the middle stand in for the stock HUD until phase 6, which also means that menus open but cannot be seen.
+
+Formatting, strict Clippy and all 561 tests passed, including those that need the installer. The window also ran for a few seconds by hand. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 4, stage 6
+
+The four test mods for this phase pass: a new weapon, the same weapon from a `.vl2` file, three discs from one shot, and a new game mode from a single script file. The engine needed no change for any of them.
+
+`tests/traces.rs` compares the new engine with the old one on Dangerous Crossing.
+
+- **Movement.** The old engine ran again with keys that change only every 32 ms, as ours do. Position and speed then match to 1 cm over ten seconds of running, jumping, jetting, strafing and skiing. The saved trace itself changes keys between our ticks. That moves one landing onto another triangle of the terrain, after which the two paths drift apart.
+- **Energy.** It differs by exactly the recharge during jetting, which the original has and the old engine did not.
+- **Weapons.** Pauses are up to 80 ms longer. A state lasts whole ticks of 1/32 s, so 1.75 s are 56 ticks or 1792 ms. The old engine used 8 ms steps.
+- **Disc jump.** The upward speed is within 5%. The disc now starts at the muzzle, so it also pushes the player back. Damage is 0.49 instead of 0.43, because the original subtracts the shortest side of the box from the distance.
+- **Capture.** Score, captures and grabs are the same.
+
+The old engine's step also decided that terrain squares split along the same diagonal everywhere. The original alternates it, according to later Torque source. Changing that would change the tuned movement, so it stays for now.
+
+Formatting, strict Clippy and all 569 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 1
+
+All projectile classes now work, in `projectile.rs`, `projectile/beam.rs` and `projectile/seeker.rs`. `lock.rs` finds targets for missiles. The rules come from the original program and are in [original-executable.md](original-executable.md). Friendly targets now follow the original too: earlier, an object that changed teams could count as hostile to its new team.
+
+`tests/weapons.rs` plays the stock blaster, sniper rifle, shock lance, missile launcher, ELF projector, targeting laser and repair pack, the energy, cloaking, shield, jammer and satchel packs, three kinds of grenade, flares and mines. Damage is compared with the values in the scripts. The sniper rifle has joined the comparison with the old engine.
+
+Known gaps: missiles can lock on to targets that no sensor sees, and nothing jams a cloak, until sensors work in group 2. Beams, shield flashes and explosions are not drawn. `blowup` does nothing yet. No test covers beacon locks or a missile climbing over terrain.
+
+The old hosts for these weapons remain. The plan now says that the old path goes as a whole in phase 7, and why.
+
+Formatting, strict Clippy and all 577 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 2
+
+Power itself is entirely in the scripts, so generators and stations needed almost no engine code. `sensor.rs` decides which team sees which target, and `field.rs` runs force fields and physical zones. The rules are in [original-executable.md](original-executable.md). Missiles from anything but a player now need a sensor that sees the target.
+
+`tests/bases.rs` plays Katabatic: a base keeps its power with one of two generators, loses it with both, and gets it back. An inventory station takes a player in, repairs and resupplies them, and hands the weapon back. A sensor loses sight and a field opens when their power goes. Smaller tests cover teams at a field, slow zones and jamming. The saved pictures include a force field.
+
+Known gaps: sensors use the datablock's field of view, not a player's zoom. The flag for a target that was just pinged is not kept, as nothing shows it yet. Alarm lights do not move. The original looks through a zone's whole movement volume, while we use the box around the start and end of a tick.
+
+Formatting, strict Clippy and all 584 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 3
+
+`turret.rs` unfolds, aims and swaps barrels. `deploy.rs` checks whether something fits. The scripts still pick the target, build the shot, count deployed items and explain why a place is no good.
+
+`tests/turrets.rs` covers all of it on Katabatic. All five big barrels hit an enemy in the air. A turret loses its target when power, sight or hostility goes, and it folds up afterwards. A barrel pack swaps the barrel, a client steers a turret from the command map, and a player deploys sensors, a station and both kinds of turret.
+
+The barrel pack showed a mistake in how we looked up objects: the result of a ray cast did not work as an object. The original only looks at the first digit, and now we do too.
+
+Known gaps: sequences that belong to an image's states, such as a barrel that slides out, are not shown yet. The original has its own dice for turrets that miss, whose seed we did not look up. The `revyaxis` axis aims wrongly in the original, and we kept that.
+
+Formatting, strict Clippy and all 591 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 4
+
+`vehicle.rs` moves vehicles, with the forces in `vehicle/forces.rs` and `vehicle/wheels.rs`, and `collision/hull.rs` finds what their shape touches. The scripts create them, seat people, choose weapons and work out damage. The rules are in [original-executable.md](original-executable.md).
+
+`tests/vehicles.rs` buys a Shrike and a Wildcat on Katabatic, with and without being put into them, and leaves by jumping. All six vehicles float or stand at a sensible height, drive and turn. Gunners fire every weapon of the tank and the bomber. The mobile base unfolds when its driver leaves, and folds up again. A Shrike without shields flies into a hill, a Wildcat runs someone over, and one on its back is lost. The `vehicle` test mod works. It now sets `destroyedLevel` too, because it otherwise inherits the lower one of the Shrike.
+
+The heights and speeds in these tests are what the formulas give. There is no recording of the original to compare them with.
+
+Three mistakes outside the vehicles came to light:
+
+- Numbers read from text kept 64 bits. The original rounds them to 32, so `1.4` in a datablock equals a damage of 1.4. Before, a destroyed Shrike stayed whole.
+- Someone faster than 25 m/s on the ground had no friction and slid on for good. The second half of a step forgot the ground found in the first. The old engine shares this code, so it changes there too.
+- The energy of turrets on vehicles was always 0, so the bomber's targeting laser did not work.
+
+Known gaps: a shape's `scale` does not change its hull. Sounds, exhaust, shield flashes and explosions are missing. Liquids slow a vehicle down, but no test covers that or the wreck of a wheeled one in water.
+
+Formatting, strict Clippy and all 602 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 5
+
+Computer players now run on the stock scripts. `sim/bot.rs` and the files in `sim/bot/` carry out what the scripts order: tasks, senses, steps, shooting and walking. `nav.rs` reads the original navigation files and finds paths in them. The rules are in [original-executable.md](original-executable.md).
+
+`tests/bots.rs` plays Katabatic and Sanctuary. Bots find their way between flag and station in both directions, two of them fight until one dies, six play until a team scores, and one fetches a repair pack and repairs a generator. All stock navigation files can be read. In a longer match with eight bots, both teams grabbed, returned and captured flags. Eight bots take about 5 ms of each 32 ms tick.
+
+As a measure for walking, bots went between the flag, stations and generators of five maps. They arrived within 80 seconds on 65 of 76 routes: 20 of 20 on Katabatic, 19 of 19 on Sanctuary, 4 of 6 on Minotaur, 9 of 12 on Beggars Run and 13 of 19 on Riverdance. Each route was walked once by a bot in light armour, and there is no figure for the original. This was measured before the last changes to the energy estimate.
+
+Mistakes outside the bots that came to light:
+
+- A physical zone slowed a player down in every tick inside it, so one could get stuck in a slow force field. It should happen once, on entering.
+- `getWorldBox` of a trigger gave a point. Heavy bots waited at stations forever.
+- Someone standing still on a slope counted as falling.
+
+Known gaps: the walking itself is our own, only its rules of thumb come from the original. Bots do not avoid enemy turrets, because `installThreat` is missing, and `setPath` does nothing. No test covers bots that fly or drive. In Riverdance the navigation file leads up a shaft where our collision has a floor. Places for hiding are picked roughly.
+
+Formatting, strict Clippy and all 610 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 5, group 6
+
+All game modes now run on the stock scripts: Hunters, Team Hunters, Deathmatch, Siege, Capture and Hold, Defend and Destroy, Bounty, Rabbit and Team Rabbit 2. None needed code of its own. `tests/modes.rs` scores once in each by its own rule, for example by carrying a dead rival's flag to the Nexus, or by throwing the TR2 flag into the goal. Siege also plays its halftime and second half, up to the change of map.
+
+Three mistakes in the engine came to light:
+
+- Everyone in Bounty fell from the origin, because its spawn function has no `return`. The original gives back the last text in that case, and now we do too.
+- The admin menu's `add` was not built, so the call reached the `add` of object sets and pulled the list of clients into the menu. Siege deletes that menu at halftime, and the clients went with it. The menu functions with such names do nothing until phase 6.
+- `getTerrainHeight` was missing.
+
+`MissionGroup.findNexus()` and `TR2Game::onAIRespawn` are called by the stock scripts but exist nowhere, not even in the original. Bots do not play TR2 there either. Task markers such as the one on a bounty target need the HUD from phase 6.
+
+Formatting, strict Clippy and all 619 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 6, step 1
+
+The interface now comes from the stock `.gui` files and scripts. `sim/gui.rs` and the files in `sim/gui/` hold the control tree, the canvas with its dialogs, fonts and pictures, and the controls themselves: text with tags, entry fields, menus, lists, tabs, scroll bars, chat, meters and all parts of the play HUD. The simple HUD that stood in is gone.
+
+`tests/interface.rs` uses mouse and keyboard. A player opens the inventory screen, picks another armour from the menu, and the server hears of it. A chat message is typed, corrected and sent. The score screen lists the player. Seventeen stock screens draw without a fault. The `hud` mod adds a counter to the play HUD that follows kills.
+
+The first version of that mod could not have worked in the original either: scripts in `autoexec` run before `PlayGui` exists. It now waits for `PlayGui::onWake`, inside a package.
+
+What the original does was read from its executable, see [original-executable.md](original-executable.md). It was not compared with screenshots of the original game.
+
+Known gaps: the command map, 3D views in menus, client targets and tree controls are missing. Marks for things behind the player do not show at the edge of the screen. The Mac pointer replaces the drawn one, and copied text stays inside the game. Plain scroll bars have no arrows of their own. With `-host` the player has no name, because the stock scripts pass none.
+
+Formatting, strict Clippy and all 626 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 6, step 2
+
+The command map works. It shows the mission from above with the icons from the scripts, sensor circles, a line around the mission area and names. A right click opens the stock menu of commands, which can also place and delete waypoints. The tree beside it lists teammates and equipment by category, with their damage as a colour. The small window shows what a camera sees. For this, one picture can now hold several 3D views (`scene/windows.rs`), which menus also use to show the warrior.
+
+Tasks and waypoints are objects of their own (`sim/goals.rs`), with marks on the HUD. Marks behind the player now sit at the edge of the screen. Key settings can be changed, saved and loaded. `setFov` was missing, so nobody could zoom before. It now follows the zoom speed from the options.
+
+The new tests in `tests/interface.rs` open the map with its key, place a waypoint and delete it again, attach the camera, move closer and leave. They also follow a task until it runs out, bind a key and save it, and zoom.
+
+Known gaps:
+
+- Beacons have no marks, and `setBeaconNames` does nothing.
+- Frames in the mail and forum screens cannot be moved, and the editors' tree view is missing. The online services behind those screens are gone.
+- `setSeq` counts through the sequences of the model. Which seven the original means is unknown, and the stock scripts never call it.
+- The light on the warrior in menus is our choice.
+
+Formatting, strict Clippy and all 632 tests passed, including those that need the installer. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 7, step 1: sound
+
+The new engine is no longer silent. `sim/sound.rs` keeps every voice that scripts or the engine start, `sound/steps.rs` adds the sounds of a body (steps, landing, skiing, jets, water), and `sound/ears.rs` works out what the local player hears. The result goes to `native/sound.m` as a plain list with each picture: which clip, how loud and from which side. The mixer there knows nothing about the game.
+
+What is heard comes from the scripts' datablocks: weapon states, projectiles, explosions, vehicles, buildings, emitters, menu buttons and voice chat. Which ground sounds how comes from the mission's own material list. Music plays, and scripts hear when a track ends and pick the next one. The linear fade with distance is the one that was approved for the old engine.
+
+The mixer was checked by letting it play a match with the volume at zero and counting the voices. Nobody has listened to it yet, so the balance is not confirmed. Sixteen of the 516 sound profiles name files that the game does not contain.
+
+Choices of ours, as in the old engine: structures sound like metal, landing below 5 m/s is silent, sounds from outside fade over 0.3 s indoors, and effects for rooms are approximations of the original's presets. An empty vehicle's engine is heard.
+
+Formatting, strict Clippy and all 637 tests passed, including those that need the installer. In the full run one of the new sound tests failed because it counted a sound of the match as its own. It passes since that was corrected. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 7, step 2: effects and weather
+
+Shots, explosions and weather are visible. `sim/blast.rs` notes every explosion, and the files in `scene/effects/` turn the scripts' datablocks into particles, shockwaves, splashes, debris and camera shake. `scene/shots.rs` draws tracers, bolts and beams. None of this feeds back into the match.
+
+`sim/storm.rs` holds the weather that acts by itself. Lightning picks a place in its storm, may be drawn to the highest player or vehicle in the open, and lets the script do the damage. Burning rocks fall from the sky, and scripts can fade rain, clouds and fog. `scene/weather.rs` draws rain, snow and bolts. A drop ends at whatever is below it, so none fall indoors. Shapes with `renderWhenDestroyed = false` vanish when destroyed.
+
+`tests/effects.rs` fires nine weapons, lets a storm fade, has lightning hurt a player and drops rocks. The pictures it saves were looked at. They were not compared with the original game. The missile launcher only showed its refusal without a lock, so the missile's trail has not been seen.
+
+Choices of ours: bolts are visible for 0.6 s and bend at random, thunder travels at 330 m/s, and the picture of a drop depends on its number. Drops of rain leave no mark where they land, unlike in the old engine.
+
+Not drawn: decals, shadows, reflections, light from explosions, shield flashes, lens flares, puffs under feet and the glow of stations.
+
+Formatting, strict Clippy and all 641 tests passed, including those that need the installer. After that run one type got a name to satisfy Clippy, and only Clippy and the effect tests ran again. No independent review took place, because no reviewer was available.
+
+### Engine rework, phase 7, step 3: one engine
+
+The first engine is gone with its tests, shaders and commands. This step takes away about 113,000 lines and adds 1,600. `tribes` now opens the original menu. A new test clicks through it with the mouse: training screen, warrior setup, host, start. The match then runs.
+
+What both engines shared was cut down to what is still used: `archive`, `audio`, `collision`, `interior`, `movement` (the solver, unchanged), `spawns`, `terrain` and the move format in `network`. The movement test used to run the first engine for comparison. Its result is now saved in `tests/traces/movement.txt`, written just before the removal.
+
+The shorter building loader first lost the alternating direction of triangle strips, so walls had holes. No test noticed. A picture did, and a test now checks that all triangles of a base face the same way.
+
+Startup messages of scripts never reached the terminal, which hid mistakes in mods. They do now. The first example in the modding guide was run as written.
+
+Replay and the local match in two windows were dropped. [The plan](../plans/completed/2026-12-24-script-engine.md) says why.
+
+Formatting, strict Clippy and all 161 tests passed, including those that need the installer. The lower number is because 460 tests covered only the first engine. The real program was started for a few seconds with the menu, a mission and a mod, and nothing was clicked by hand. While the display sleeps, macOS asks for no pictures, and the game stands still. No independent review took place, because no reviewer was available.
+
+### Console key and frame rate
+
+The console key did nothing in the window: the stock script binds `grave`, and our key table said `` ` ``. The interface tests opened the console directly and missed it. Bindings now accept both sets of names from the original's table, and `GlobalActionMap` comes before menus and text fields, so the same key closes the console again. The order follows Torque and was not confirmed in the executable.
+
+`$fps::real` was never set. It is now a moving average, told to scripts eight times a second. A test presses the real key code and reads the rate. Formatting, Clippy and all 162 tests passed. No independent reviewer was available.
+
+### Recordings, phases 1 to 3: every message is read
+
+`tribes recording FILE` reads the original's recordings. All 386,204 packets of 19 files are read to their last bit, in both protocols. The layouts are one table, `src/network/wire.txt`, instead of the planned reader for each class. That was less code, and the table can later write packets too.
+
+We also ran the readers of the original program in a CPU emulator on the same messages. They stop at the same bit as ours in 26,200 of 26,201 cases, over 86 classes. The last one failed in the emulator. [The evidence](network-evidence.md) lists what is still unconfirmed.
+
+Two mistakes along the way are worth knowing. The length check first compared the header with itself because of a wrong column. Done properly, it showed that protocol 48 recordings can't be timed by counting moves. And for a while the command reported "0 not read" because clean-up had removed the count, so the test with real recordings now checks the end time as well.
+
+Formatting, strict Clippy and all 171 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Movement by the original's rules
+
+The recordings gave us something the first engine never had: the player's keys together with the places where the original server put the player. Our tuned movement was off by at least 7 cm at a typical correction, and often by far more. So we read the original's `updateMove`, `updatePos`, `step` and `findContact` in the disassembly and wrote them again in the same order. Now a typical correction is zero in more than half of the 19 recordings, and below 9 cm in all of them (first minute of each, median over the corrections). (The next step found that this count was too kind and too harsh at once, see there.) Runs and flights between corrections often match to the last bit.
+
+Some difference must remain. The server mostly sends a correction because something happened that the player's own program couldn't know either, such as a hit or a push. So corrections can never be zero throughout, and the plan's check "matches every correction" was too strict. The largest are hundreds of metres: those are respawns.
+
+Four other mistakes came to light on the way:
+
+- The reader took jump and jet from the wrong bytes of each move. Recordings of free look and triggers in `3359668` are wrong for that reason.
+- Triangles of buildings and shapes faced alternating ways. Spheres didn't mind, boxes fell through floors.
+- Eight recordings were off by exactly 4 m. That was no mistake of ours: protocol 51 sends the point that an observer circles, protocol 48 the place of the view.
+- Our bots had learned to fly with the tuned jets. Steering sideways takes up to 80% of the lift in the original, so they hung in shafts. They now climb first and steer in short pushes.
+
+Eleven recordings came from servers with another gravity, 26.9 instead of 20. The test didn't know that at first. The recorded player's scripts store the number, and the stock scripts set it again when playback starts. See the next step.
+
+
+### Recordings, phases 4 and 5: they play
+
+`tribes play FILE` opens the stock Recordings screen, picks the file and starts it, so the original's scripts control playback. The chat, the scores and the HUD needed no code of their own: the server's commands call the same client scripts as in the original.
+
+A test clicks through the screen and plays all 19 recordings. After every score message the HUD shows that score. We ran it once over the whole length of all 19, which took 24 minutes. Another test compares the objects with the list of messages, and it held after five minutes of each. Both normally use the beginning of each recording, and can use more: `TRIBES_WHOLE_RECORDINGS=1` and `TRIBES_RECORDING_SECONDS=300`.
+
+Pictures from the recordings showed what the tests couldn't:
+
+- The recorded player's weapon was missing for three separate reasons. One flag we had called "hidden" really says that a client steers the player.
+- Shots appeared but never flew. A client of the original plans the path of a disc by itself, and mostly leaves hits on moving things to the server. Ours does the same now. Where both saw the same shot hit a wall, they often agree within centimetres.
+- A grenade's last message holds its place and its explosion. We had the two swapped. Both have the same size, so reading every bit correctly had not shown it. The "speed" in it was always exactly 1, which gave it away: it was a direction.
+- The mission area kept only the first of its four numbers, so the command map looked at one hill.
+- Servers don't say that you see your own team. We had hidden most teammates.
+
+Three of these mistakes were also in our own game: swaying upper bodies in first person, white squares for some particles, and diamonds at mission markers.
+
+The check of the player's movement from the last step was wrong in three ways. It ignored other gravities, counted cameras that circle somebody, and compared a new player with the place of the camera before. It now counts only the player. Two recordings are left out because the terrain of their community maps isn't installed, so the player falls. In the others the typical correction over five minutes stays below 20 cm.
+
+The test in which two bots fight began to fail. We timed 48 such duels before and after this step: medians of 50 and 45 seconds, and 5 and 4 that took more than three minutes. So the bots are no worse, and the test had relied on one lucky duel. It now runs five and wants three to end.
+
+What a message means is harder to check than where it ends. Expect more mistakes of this kind. No person has watched a recording yet, and nothing was compared with the original program's own playback.
+
+Formatting, strict Clippy and all 177 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Multiplayer, phase 7: a server and players in separate programs
+
+A dedicated server and other copies of the game now play together on one Mac, over UDP and with the original's messages. The server runs the stock scripts as before. The player's program is the mirror that already showed recordings, with a socket instead of a file.
+
+Two tests play. In one, two players and a server load Katabatic, run, take a flag, capture it, shoot, and one leaves. In the other, one player watches eight bots for a minute and moves on to the next mission. After each step the programs compare score, flags and places. For the players' own moves both sides compute exactly the same.
+
+The writer was checked against the recordings again: every datablock of protocol 51 was turned into objects, described by our server and compared. That and the matches found mistakes that nothing else had shown:
+
+- Finding a class by its name took most of the server's time, up to 80 ms per tick. The names are now in a table.
+- Standing players could be half a metre off for a second. We only sent what had changed. The original repeats players even without a change, and the recordings confirm it.
+- After the first mission a player stayed on the loading screen, since `initialControlSet` was only called once.
+- A vehicle without a density in its message got 4 instead of 1. This was wrong in recordings too.
+- We had called a field of vehicles `maxSteeringAngle`, like the stock scripts. The original's name is `maxSteerinAngle`, and the values in the recordings prove that it ignores the scripts' spelling.
+
+One difference stays, because the original's messages have it: if a player doesn't know who fired a shot, it flies without the shooter's own speed on that player's screen.
+
+The port only answers programs on the same Mac. Nobody has played it by hand yet. Delay and loss were not tested in a match.
+
+Formatting, strict Clippy and all 174 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Multiplayer, phase 8, first part: slow networks
+
+The match also plays with 150 ms and 5% loss in each direction. Players and pilots of all six vehicles steer at once. Their own program was at most 5 cm off for vehicles and not at all for players on foot.
+
+- The first version of this test was too kind. The player's side never sent its delayed packets, so I had only set the server's delay, and the ping gave that away: 160 ms instead of over 300.
+- Our server sent the wrong angular momentum for vehicles, and a wrong tilt and unit for turrets. Recordings and the original's code settled both. The tilt was also wrong when watching recordings.
+- The original asks for fewer and smaller packets than we sent. With its default rates the corrections are as small as before.
+
+Formatting, strict Clippy and all 176 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Multiplayer, phase 8, second part: the local network
+
+The original menu now finds games in the local network, shows what goes on in them and joins them. A player can host from the menu and play along. Both have tests between two programs.
+
+Then I ran the real program, which the tests don't do, and found three faults:
+
+- `-dedicated`, as the README recommended since 0.2.5, opened a window that did nothing while nobody saw it. It now runs without one.
+- A hidden window stopped the game for everyone in it. With the screen locked, a host now answers within 10 ms (median of 90 questions, slowest 31).
+- `255.255.255.255` had no route on this Mac. Sending to each network's own address worked.
+
+A script on the same Mac got answers from a running server through 127.0.0.1, through the Mac's own address and after a call to everyone in the network. No second computer was involved, so firewalls and macOS's questions about the local network are untested.
+
+Formatting, strict Clippy and all 179 tests passed, with recordings and installer. No independent reviewer was available.
+
+### Recordings, phase 6: making them
+
+F3 and F4 now record, on a server elsewhere and in a game on this Mac. The second case has no packets. A recording there is told what a player elsewhere would be told, so most of the code from phase 7 does the work.
+
+The writer was tried on the original's files first. The first pictures of all twelve recordings with protocol 51 come out bit for bit up to the list of objects, and the rest reads back the same, with places and directions at most one step of their coding apart. All blocks come out the same too, except for a few bytes that the original never sets. This also gave two fields of the first picture their right names.
+
+Three tests then record a match and play the file in a second program, in step with what was seen: a match with bots on this Mac, one on a server with delay and loss, and one that runs into the next mission. The player's own place was never off, and scores, flags, players and chat were the same each time.
+
+What this doesn't show: whether the original program accepts our files. We can't run it here.
+
+One of the tests failed now and then. I first blamed late answers of the server, which was wrong: the file was complete, and playback just ended in the tick of the last comparison. The match now runs on for a moment before the player leaves.
+
+Formatting, strict Clippy and all 185 tests passed, with recordings and installer. No independent reviewer was available.
+
+### The missing ground
+
+The first recording watched by hand had no ground, and the dialog for a new warrior lay over it. All tests had passed, because they draw without a window.
+
+The window has a timer that goes on with the game while nobody sees it. Loading a mission takes longer than the 0.1 s after which the timer takes the window for hidden. Its step then got the new meshes and pictures and drew nothing, so they were lost for good. Temporary messages in the real program showed it in both of two runs: 99 meshes lost, the ground among them. The timer came with the work on local networks, so games of one's own could be hit too.
+
+Meshes and pictures are now loaded in every step. In three runs the step without a picture still came, and no mesh was missing afterwards. No automatic test covers this, because it needs a window, and macOS didn't let us take a picture of it.
+
+### Ground in the base, and a menu of numbers
+
+Two more faults that only showed when someone looked:
+
+- A server sends the squares without ground as a list, and we kept only the first entry, 1 of 17 on Katabatic. The rest of the ground stuck through the floor of the base. In games of one's own the list comes from the mission file, so nothing was wrong there. All entries now arrive in recordings of Katabatic, Desiccator and Minotaur, and pictures before and after show the difference.
+- `ShellLaunchMenu` takes the number of an entry before its text, while the other menus take it after. We read both the same way, so the launch menu showed numbers.
+
+Both have a test now. Formatting, strict Clippy and all 188 tests passed, with recordings and installer. No independent reviewer was available.
+
+### White enemies
+
+Messages about the colours of teams leave a colour out if it is the engine's usual one. We took that for "no colour" and drew white. Which colour is the usual one shows in the recordings: `DefaultGame` paints all other teams red, and exactly that message arrives without any colour, while green and white are written out. Our own server and recorder now leave red out as well.
+
+Waypoints now take the player's team from the connection, as the command map does. Before, a camera had no team there. That the original does the same is our reading.
+
+Formatting and strict Clippy passed. In the full run 187 of 189 tests passed. The other two, `pilots_steer_without_delay` and `a_match_elsewhere_is_recorded`, fail now and then, and each passed in later runs. The version before fails in the same two ways, 2 of 12 times for the first test:
+
+- A player who joins sometimes never gets into the game within the 10 seconds that the test allows.
+- The last correction of the `ScoutFlyer` is sometimes 0.126, above the limit of 0.1, and always the same number.
+
+Neither cause is known yet. The first may be a real fault in joining. No independent reviewer was available.
+
+### Shadows, shields and beacons
+
+These follow what the original program does, read from its machine code. No code was taken over.
+
+- A shadow falls along one fixed direction, not along the sun. `shadows.rs` draws the outline of a shape from there into a part of one shared picture and lays it on the faces of the ground and of buildings. The levels of detail for the slider are numbers in the original's classes, so they are constants here too.
+- A shield is a ball around the shape with a drifting picture. Our server counts the hits, and a message goes out when the count changes.
+- For a beacon, `beacons.rs` works out where to point the weapon in hand. It ignores the speed of the player, and knows only grenades and straight shots.
+- A landing plays the sequence `land`, and then plays it backwards at a quarter of the speed.
+
+There are pictures and tests for each, and a test over the network for shields and beacons.
+
+### Light and moving weapons
+
+- Explosions in the original have no light of their own, although we had listed that as missing. Light comes from shots with `hasLight`, from items and from carried images with a `lightType`. The shader adds up to 16 of them per view.
+- `image/motion.rs` plays the sequences that states name, scaled to the length of the state. A flash holds its sequence at a random moment and plays the one with the same name and `_vis`. A `spin` sequence follows `stateSpinThread`.
+
+### Marks, stations, alarms and reflections
+
+- Decals, dust and the glow of stations follow the original program's own numbers and shapes. Sizes, times and pictures come from the datablocks.
+- `setAlarmMode` is what scripts call when a base loses its power. A building file has a second lightmap for each face for this, which we used to skip. In the game's files most large bases have them and small structures don't.
+- The sun's rings are in place, but the pictures they name by default are not in the game's files. The test uses `Flare00`, which is.
+- Dust shows only if the foot is at most a metre above the ground, so on steep slopes there are prints without dust.
+
+Formatting, strict Clippy and the build passed. In the full run 199 of 200 tests passed. The other one was `pilots_steer_without_delay`, which fails now and then. On its own it failed 2 of 8 times, against 2 of 12 when it was measured before these effects.

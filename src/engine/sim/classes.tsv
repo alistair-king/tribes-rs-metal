@@ -1,0 +1,1740 @@
+# Built-in classes of the original executable. A class line has its name,
+# parent and type mask. Indented lines are its own fields: name, kind, count, defaults (the
+# last one repeats) and enum words. A line without a kind changes a default.
+SimObject		0
+SimDataBlock	SimObject	0
+AudioEnvironment	SimDataBlock	0
+	useRoom	bool	1	1
+	room	enum	1	GENERIC	GENERIC|PADDEDCELL|ROOM|BATHROOM|LIVINGROOM|STONEROOM|AUDITORIUM|CONCERTHALL|CAVE|ARENA|HANGAR|CARPETEDHALLWAY|HALLWAY|STONECORRIDOR|ALLEY|FOREST|CITY|MOUNTAINS|QUARRY|PLAIN|PARKINGLOT|SEWERPIPE|UNDERWATER|DRUGGED|DIZZY|PSYCHOTIC
+	roomHF	int	1	0
+	reflections	int	1	0
+	reverb	int	1	0
+	roomRolloffFactor	float	1	0.1
+	decayTime	float	1	0.1
+	decayHFRatio	float	1	0.1
+	reflectionsDelay	float	1	0
+	reverbDelay	float	1	0
+	roomVolume	int	1	0
+	effectVolume	float	1	1
+	damping	float	1	0
+	environmentSize	float	1	10
+	environmentDiffusion	float	1	1
+	airAbsorption	float	1	0
+	flags	int	1	0
+AudioSampleEnvironment	SimDataBlock	0
+	direct	int	1	0
+	directHF	int	1	0
+	room	int	1	0
+	obstruction	float	1	0
+	obstructionLFRatio	float	1	0
+	occlusion	float	1	0
+	occlusionLFRatio	float	1	0
+	occlusionRoomRatio	float	1	0
+	roomRolloff	float	1	0
+	airAbsorption	float	1	0
+	outsideVolumeHF	int	1	0
+	flags	int	1	0
+AudioDescription	SimDataBlock	0
+	volume	float	1	1
+	isLooping	bool	1	0
+	is3D	bool	1	0
+	minDistance	float	1	1
+	maxDistance	float	1	100
+	coneInsideAngle	int	1	360
+	coneOutsideAngle	int	1	360
+	coneOutsideVolume	float	1	1
+	coneVector	float3	1	0 0 1
+	environmentLevel	float	1	0
+	loopCount	int	1	-1
+	minLoopGap	int	1	0
+	maxLoopGap	int	1	0
+	type	int	1	0
+AudioProfile	SimDataBlock	0
+	filename	text	1	
+	description	object	1	
+	effect	object	1	
+	environment	object	1	
+	preload	bool	1	0
+SimVoiceStreamEvent		0
+ScriptObject	SimObject	0
+	class	text	1	
+	superClass	text	1	
+SimSet	SimObject	0
+SimGroup	SimSet	0
+FileObject	SimObject	0
+MaterialPropertyMap	SimObject	0
+GuiControl	SimGroup	33554432
+	profile	object	1	
+	horizSizing	enum	1	right	right|width|left|center|relative
+	vertSizing	enum	1	bottom	bottom|height|top|center|relative
+	position	int2	1	0 0
+	extent	int2	1	64 64
+	minExtent	int2	1	8 8
+	visible	bool	1	1
+	hideCursor	bool	1	0
+	bypassHideCursor	bool	1	0
+	variable	text	1	
+	command	text	1	
+	altCommand	text	1	
+	accelerator	text	1	
+	helpTag	int	1	0
+EditManager	GuiControl	33554432
+GuiTSCtrl	GuiControl	33554432
+EditTSCtrl	GuiTSCtrl	33554432
+	renderMissionArea	bool	1	1
+	missionAreaFillColor	color8	1	255 0 0 20
+	missionAreaFrameColor	color8	1	255 0 0 128
+	consoleFrameColor	color8	1	255 0 0 255
+	consoleFillColor	color8	1	255 0 0 120
+	consoleSphereLevel	int	1	1
+	consoleCircleSegments	int	1	32
+	consoleLineWidth	int	1	1
+TerrainEditor	EditTSCtrl	33554432
+	isDirty	bool	1	0
+	isMissionDirty	bool	1	0
+	renderBorder	bool	1	1
+	borderHeight	float	1	10
+	borderFillColor	color8	1	0 255 0 20
+	borderFrameColor	color8	1	0 255 0 128
+	borderLineMode	bool	1	0
+	selectionHidden	bool	1	0
+	enableSoftBrushes	bool	1	0
+	renderVertexSelection	bool	1	0
+	processUsesBrush	bool	1	0
+	adjustHeightVal	float	1	10
+	setHeightVal	float	1	100
+	scaleVal	float	1	1
+	smoothFactor	float	1	0.1
+	materialGroup	int	1	0
+	softSelectRadius	float	1	50
+	softSelectFilter	text	1	1.000000 0.833333 0.666667 0.500000 0.333333 0.166667 0.000000
+	softSelectDefaultFilter	text	1	1.000000 0.833333 0.666667 0.500000 0.333333 0.166667 0.000000
+	adjustHeightMouseScale	float	1	0.1
+	paintMaterial	text	1	
+WorldEditor	EditTSCtrl	33554432
+	isDirty	bool	1	0
+	planarMovement	bool	1	1
+	undoLimit	int	1	40
+	dropType	enum	1	screenCenter	atOrigin|atCamera|atCameraRot|belowCamera|screenCenter|atCentroid|toGround
+	projectDistance	float	1	2000
+	boundingBoxCollision	bool	1	1
+	renderPlane	bool	1	1
+	renderPlaneHashes	bool	1	1
+	gridColor	color8	1	255 255 255 20
+	planeDim	float	1	500
+	gridSize	float3	1	10 10 10
+	renderPopupBackground	bool	1	1
+	popupBackgroundColor	color8	1	100 100 100 255
+	popupTextColor	color8	1	255 255 0 255
+	objectTextColor	color8	1	255 255 255 255
+	objectsUseBoxCenter	bool	1	1
+	axisGizmoMaxScreenLen	int	1	200
+	axisGizmoActive	bool	1	1
+	mouseMoveScale	float	1	0.2
+	mouseRotateScale	float	1	0.01
+	mouseScaleScale	float	1	0.01
+	minScaleFactor	float	1	0.1
+	maxScaleFactor	float	1	4000
+	objSelectColor	color8	1	255 0 0 255
+	objMouseOverSelectColor	color8	1	0 0 255 255
+	objMouseOverColor	color8	1	0 255 0 255
+	showMousePopupInfo	bool	1	1
+	dragRectColor	color8	1	255 255 0 255
+	renderObjText	bool	1	1
+	renderObjHandle	bool	1	1
+	objTextFormat	text	1	$id$: $name$
+	faceSelectColor	color8	1	0 0 100 100
+	renderSelectionBox	bool	1	1
+	selectionBoxColor	color8	1	255 255 0 255
+	selectionLocked	bool	1	0
+	snapToGrid	bool	1	0
+	snapRotations	bool	1	0
+	rotationSnap	float	1	15
+	toggleIgnoreList	bool	1	0
+	renderNav	bool	1	0
+	selectHandle	text	1	common/editor/SelectHandle
+	defaultHandle	text	1	common/editor/DefaultHandle
+	lockedHandle	text	1	common/editor/LockedHandle
+GuiArrayCtrl	GuiControl	33554432
+CreatorTree	GuiArrayCtrl	33554432
+GuiTerrPreviewCtrl	GuiControl	33554432
+GuiBitmapCtrl	GuiControl	33554432
+	bitmap	text	1	
+	wrap	bool	1	0
+MissionAreaEditor	GuiBitmapCtrl	33554432
+	squareBitmap	bool	1	1
+	enableEditing	bool	1	1
+	renderCamera	bool	1	1
+	handleFrameColor	color8	1	255 255 255 255
+	handleFillColor	color8	1	0 0 0 255
+	defaultObjectColor	color8	1	0 255 0 100
+	waterObjectColor	color8	1	0 0 255 100
+	missionBoundsColor	color8	1	255 0 0 255
+	cameraColor	color8	1	255 0 0 255
+	enableMirroring	bool	1	0
+	mirrorIndex	int	1	0
+	mirrorLineColor	color8	1	255 0 255 128
+	mirrorArrowColor	color8	1	255 0 255 128
+NetConnection	SimGroup	0
+GameConnection	NetConnection	0
+AIConnection	GameConnection	0
+AITask	SimObject	0
+NetObject	SimObject	0
+SceneObject	NetObject	0
+	position	float3	1	0 0 0
+	rotation	rotation	1	1 0 0 0
+	scale	float3	1	1 1 1
+GameBase	SceneObject	1024
+	nameTag	text	1	
+	dataBlock	object	1	
+	lockCount	int	1	0
+	homingCount	int	1	0
+ShapeBase	GameBase	3072
+MissionMarker	ShapeBase	11265
+AIObjective	MissionMarker	1
+	description	text	1	
+	mode	text	1	
+	targetClient	text	1	
+	targetObject	text	1	
+	targetClientId	int	1	-1
+	targetObjectId	int	1	-1
+	location	float3	1	0 0 0
+	weightLevel1	int	1	0
+	weightLevel2	int	1	0
+	weightLevel3	int	1	0
+	weightLevel4	int	1	0
+	offense	bool	1	0
+	defense	bool	1	0
+	equipment	text	1	
+	desiredEquipment	text	1	
+	buyEquipmentSet	text	1	
+	chat	text	1	
+	issuedByHuman	bool	1	0
+	issuedByClientId	int	1	-1
+	forceClientId	int	1	-1
+	locked	bool	1	0
+AIObjectiveQ	SimSet	0
+NavigationGraph	SimObject	0
+	conjoinAngleDev	float	1	45
+	cullDensity	float	1	0.3
+	customArea	int4	1	0 0 0 0
+FloorPlan	SimObject	0
+GroundPlan	SimObject	0
+GuiControlProfile	SimObject	0
+	tab	bool	1	0
+	canKeyFocus	bool	1	0
+	modal	bool	1	1
+	opaque	bool	1	0
+	fillColor	color8	1	0 0 0 255
+	fillColorHL	color8	1	0 0 0 255
+	fillColorNA	color8	1	0 0 0 255
+	border	bool	1	0
+	borderColor	color8	1	0 0 0 255
+	borderColorHL	color8	1	0 0 0 255
+	borderColorNA	color8	1	0 0 0 255
+	fontType	text	1	Arial
+	fontSize	int	1	14
+	fontColors	color8	10	255 255 255 255
+	fontColor	color8	1	255 255 255 255
+	fontColorHL	color8	1	255 255 255 255
+	fontColorNA	color8	1	255 255 255 255
+	fontColorSEL	color8	1	255 255 255 255
+	justify	enum	1	left	left|center|right
+	textOffset	int2	1	0 0
+	bitmapBase	text	1	
+	autoSizeWidth	bool	1	0
+	autoSizeHeight	bool	1	0
+	returnTab	bool	1	0
+	numbersOnly	bool	1	0
+	cursorColor	color8	1	0 0 0 255
+	bitmap	text	1	gui/darkScroll
+	soundButtonDown	object	1	
+	soundButtonOver	object	1	
+GuiCursor	SimObject	0
+	hotSpot	int2	1	0 0
+	bitmapName	text	1	
+GuiCanvas	GuiControl	33554432
+	extent			640 480
+GuiTextCtrl	GuiControl	33554432
+	text	text	1	
+	longTextBuffer	bool	1	0
+	maxLength	int	1	255
+GuiTextEditCtrl	GuiTextCtrl	33554432
+	validate	text	1	
+	escapeCommand	text	1	
+	historySize	int	1	0
+	password	bool	1	0
+	IRCName	bool	1	0
+	tabComplete	bool	1	0
+	deniedSound	object	1	
+GuiButtonBaseCtrl	GuiControl	33554432
+	text	text	1	Button
+	groupNum	int	1	-1
+	buttonType	enum	1	PushButton	PushButton|ToggleButton|RadioButton
+GuiTextListCtrl	GuiArrayCtrl	33554432
+	enumerate	bool	1	0
+	resizeCell	bool	1	1
+	columns	ints	1	0
+	fitParentWidth	bool	1	1
+	clipColumnText	bool	1	0
+GuiButtonCtrl	GuiControl	33554432
+	text	text	1	
+	extent			140 30
+GuiRadioCtrl	GuiTextCtrl	33554432
+	groupNum	int	1	-1
+	extent			140 30
+GuiCheckBoxCtrl	GuiTextCtrl	33554432
+	extent			140 30
+GuiScrollContentCtrl	GuiControl	33554432
+GuiScrollCtrl	GuiControl	33554432
+	willFirstRespond	bool	1	1
+	hScrollBar	enum	1	alwaysOn	alwaysOn|alwaysOff|dynamic
+	vScrollBar	enum	1	alwaysOn	alwaysOn|alwaysOff|dynamic
+	constantThumbHeight	bool	1	0
+	defaultLineHeight	int	1	15
+	childMargin	int2	1	0 0
+	extent			200 200
+GuiSliderCtrl	GuiControl	33554432
+	range	fixed2	1	0.000000 1.000000
+	ticks	int	1	1000
+	value	float	1	0.5
+GuiWindowCtrl	GuiTextCtrl	33554432
+	resizeWidth	bool	1	1
+	resizeHeight	bool	1	1
+	canMove	bool	1	1
+	canClose	bool	1	1
+	canMinimize	bool	1	1
+	canMaximize	bool	1	1
+	minSize	int2	1	50 50
+	closeCommand	text	1	
+	extent			100 200
+GuiPopUpMenuCtrl	GuiTextCtrl	33554432
+	maxPopupHeight	int	1	200
+GuiFilterCtrl	GuiControl	33554432
+	controlPoints	int	1	7
+	filter	text	1	0.000000 0.166667 0.333333 0.500000 0.666667 0.833333 1.000000
+GuiBackgroundCtrl	GuiControl	33554432
+GuiTextEditSliderCtrl	GuiTextEditCtrl	33554432
+	format	text	1	
+	range	int2	1	0 0
+	increment	float	1	0
+GuiProgressCtrl	GuiControl	33554432
+GuiVoteCtrl	GuiControl	33554432
+GuiMenuBar	GuiControl	33554432
+GuiConsole	GuiArrayCtrl	33554432
+	extent			1 1
+GuiInspector	GuiControl	33554432
+	editControlOffset	int	1	5
+	entryHeight	int	1	16
+	textExtent	int	1	80
+	entrySpacing	int	1	2
+	maxMenuExtent	int	1	80
+GuiTreeView	GuiArrayCtrl	33554432
+	allowMultipleSelections	bool	1	0
+	recurseSets	bool	1	0
+GuiEditCtrl	GuiControl	33554432
+GuiConsoleTextCtrl	GuiControl	33554432
+	expression	text	1	
+DbgFileView	GuiArrayCtrl	33554432
+GuiChunkedBitmapCtrl	GuiControl	33554432
+	bitmap	text	1	
+	useVariable	bool	1	0
+GuiFadeinBitmapCtrl	GuiBitmapCtrl	33554432
+GuiControlListPopUp	GuiPopUpMenuCtrl	33554432
+GuiConsoleEditCtrl	GuiTextEditCtrl	33554432
+GuiBorderButtonCtrl	GuiButtonBaseCtrl	33554432
+GuiFrameSetCtrl	GuiControl	33554432
+	columns	ints	1	0
+	rows	ints	1	0
+	borderWidth	int	1	4
+	borderColor	color8	1	0 0 0 0
+	borderEnable	enum	1	dynamic	alwaysOn|alwaysOff|dynamic
+	borderMovable	enum	1	dynamic	alwaysOn|alwaysOff|dynamic
+	autoBalance	bool	1	0
+	fudgeFactor	int	1	0
+GuiTreeViewCtrl	GuiArrayCtrl	33554432
+	tabSize	int	1	16
+	imagesBitmap	text	1	
+	numImages	int	1	0
+	textOffset	int	1	2
+	fullRowSelect	bool	1	0
+	itemHeight	int	1	20
+	extent			80 8
+GuiMLTextCtrl	GuiControl	33554432
+	lineSpacing	int	1	2
+	allowColorChars	bool	1	0
+	maxChars	int	1	-1
+	deniedSound	object	1	
+GuiMLTextEditCtrl	GuiMLTextCtrl	33554432
+	escapeCommand	text	1	
+MessageVector	SimObject	0
+GuiMessageVectorCtrl	GuiControl	33554432
+	lineSpacing	int	1	0
+	lineContinuedIndex	int	1	10
+	allowedMatches	text	16	
+	matchColor	color8	1	0 0 255 255
+	maxColorIndex	int	1	9
+GuiMouseEventCtrl	GuiControl	33554432
+	lockMouse	bool	1	0
+GuiChatMenuTreeCtrl	GuiTreeViewCtrl	33554432
+	altFontColor	color8	1	6 215 245 255
+	altFontColorHL	color8	1	6 215 245 255
+	altFontColorSE	color8	1	25 56 68 255
+GuiInputCtrl	GuiControl	33554432
+ChannelVector	MessageVector	0
+GuiChannelVectorCtrl	GuiMessageVectorCtrl	33554432
+GuiBubbleTextCtrl	GuiTextCtrl	33554432
+GuiAviBitmapCtrl	GuiControl	33554432
+	aviFilename	text	1	
+	wavFilename	text	1	
+	swapRB	bool	1	1
+	done	bool	1	0
+	letterBox	bool	1	0
+	speed	float	1	1
+GuiConsoleVariableCtrl	GuiControl	33554432
+	expression	text	1	
+GuiDashBoardCtrl	GuiControl	33554432
+ShellBitmapButton	GuiButtonCtrl	33554432
+	simpleStyle	bool	1	0
+ShellToggleButton	GuiCheckBoxCtrl	33554432
+ShellRadioButton	GuiRadioCtrl	33554432
+ShellLaunchMenu	GuiTextCtrl	33554432
+	buttonFontType	text	1	Verdana Bold
+	buttonFontSize	int	1	14
+	buttonFontColor	color8	1	5 244 217 255
+	buttonFontColorHL	color8	1	60 140 140 255
+	rolloverBarBitmap	text	1	gui/shll_launch_rol
+	selectedBarBitmap	text	1	gui/shll_launch_act
+	separatorBitmap	text	1	gui/shll_launch_sep
+	vWipeFillBmp	text	1	gui/shll_wpvfield
+	vWipeBarBmp	text	1	gui/shll_wipefill
+ShellTextList	GuiTextListCtrl	33554432
+ShellTextEditCtrl	GuiTextEditCtrl	33554432
+	glowOffset	int2	1	0 0
+ShellScrollCtrl	GuiScrollCtrl	33554432
+	fieldBase	text	1	gui/shll_field
+ShellPopupMenu	GuiPopUpMenuCtrl	33554432
+	buttonBitmap	text	1	gui/shll_pulldown
+	rolloverBarBitmap	text	1	gui/shll_pulldownbar_rol
+	selectedBarBitmap	text	1	gui/shll_pulldownbar_act
+	noButtonStyle	bool	1	0
+ShellPaneCtrl	GuiTextCtrl	33554432
+	noTitleBar	bool	1	0
+ShellDlgFrame	GuiTextCtrl	33554432
+ShellProgressBar	GuiProgressCtrl	33554432
+	glowOffset	int2	1	9 9
+	text	text	1	
+VirtualScrollContentCtrl	GuiScrollContentCtrl	33554432
+VirtualScrollCtrl	ShellScrollCtrl	33554432
+	fieldBase			
+ShellFancyArray	GuiControl	33554432
+	startScrollRegion	int2	1	0 0
+	headerBitmap	text	1	gui/server_tabs
+	sortArrowBitmap	text	1	gui/shll_sortarrow
+	fieldBase	text	1	
+	barBase	text	1	gui/shll_bar
+	glowOffset	int	1	4
+	rowHeight	int	1	20
+	headerFontType	text	1	
+	headerFontSize	int	1	0
+	headerFontColor	color8	1	8 19 6 255
+	headerFontColorHL	color8	1	25 68 56 255
+	separatorColor	color8	1	192 192 192 255
+	drawSeparators	bool	1	0
+	headerSort	bool	1	1
+	allowReposition	bool	1	1
+	noSelect	bool	1	0
+ShellFancyArrayScrollCtrl	GuiControl	33554432
+	fixedHorizontal	bool	1	0
+	vertSpacerBitmap	text	1	gui/shll_vertspacer
+	horzSpacerBitmap	text	1	gui/shll_horzspacer
+ShellFancyTextList	ShellFancyArray	33554432
+	allowColorChars	bool	1	1
+	allowReposition			0
+ShellSliderCtrl	GuiSliderCtrl	33554432
+	usePlusMinus	bool	1	1
+ShellFieldCtrl	GuiControl	33554432
+ShellTabButton	GuiCheckBoxCtrl	33554432
+ShellTabFrame	GuiControl	33554432
+	isVertical	bool	1	1
+	useCloseButton	bool	1	0
+	edgeInset	int	1	0
+ShellWindowCtrl	GuiTextCtrl	33554432
+	frameBase	text	1	gui/window
+	borderWidth	int	1	0
+	resizeWidth	bool	1	0
+	resizeHeight	bool	1	0
+	canMove	bool	1	0
+	canClose	bool	1	0
+	closeCommand	text	1	
+ShellTabGroupCtrl	GuiControl	33554432
+	glowOffset	int	1	4
+	tabSpacing	int	1	0
+	maxTabWidth	int	1	1000
+	stretchToFit	bool	1	0
+ShellAdCtrl	GuiControl	33554432
+ShellChatMemberList	GuiTextListCtrl	33554432
+HudCtrl	GuiControl	33554432
+	fillColor	color	1	0.250000 0.250000 0.250000 0.250000
+	frameColor	color	1	0.000000 1.000000 0.000000 1.000000
+	opacity	float	1	1
+HudBitmapCtrl	HudCtrl	33554432
+	bitmap	text	1	
+	autoCenter	bool	1	0
+	autoResize	bool	1	0
+	flipVertical	bool	1	0
+	flipHorizontal	bool	1	0
+HudBitmapFrameCtrl	HudBitmapCtrl	33554432
+	subRegion	int4	1	0 0 1 1
+HudChat	HudBitmapCtrl	33554432
+	subRegion	int4	1	0 0 1 1
+HudCommandMsg	HudBitmapCtrl	33554432
+	subRegion	int4	1	0 0 1 1
+HudClock	HudBitmapFrameCtrl	33554432
+HudWeaponInvBase	HudCtrl	33554432
+	ammoOffset	int2	1	0 0
+	backGroundOffset	int2	1	0 0
+	highLightOffset	int2	1	0 0
+	iconOffset	int2	1	0 0
+	backGroundSpace	int	1	0
+HudWeapons	HudWeaponInvBase	33554432
+HudInventory	HudWeaponInvBase	33554432
+HudVehicleWeapon	HudWeaponInvBase	33554432
+HudBarBaseCtrl	HudBitmapFrameCtrl	33554432
+	displayMounted	bool	1	0
+	pulseRate	int	1	500
+	pulseThreshold	float	1	0.3
+	verticalFill	bool	1	0
+	value	float	1	0
+HudEnergy	HudBarBaseCtrl	33554432
+HudCapacitor	HudBarBaseCtrl	33554432
+HudDamage	HudBarBaseCtrl	33554432
+HudHeat	HudBarBaseCtrl	33554432
+	heatWarning	float	1	0.5
+HudCompass	HudCtrl	33554432
+	textColor	color8	1	0 255 0 255
+HudPulsingBitmap	HudBitmapCtrl	33554432
+	color	color8	1	255 255 255 255
+	pulse	bool	1	0
+	pulseRate	int	1	1000
+HudNavDisplay	HudBitmapCtrl	33554432
+	renderXYProjection	bool	1	0
+	renderEdgeMarkers	bool	1	1
+	markerHitRadius	float	1	10
+	markerAngle	float	1	45
+	markerLen	float	1	15
+	defaultMarkerColor	color8	1	0 255 0 255
+	acquireScreenRadius	int	1	15
+	playerEyeZOffset	float	1	2
+	damageRectSize	int2	1	50 12
+	infoOffset	int2	1	10 10
+	minProjectSize	int	1	10
+	acquireBoxCheckDistance	float	1	50
+	targetLockedFrameColor	color8	1	255 0 0 255
+	damageFrameColor	color8	1	255 255 255 255
+	minMarkerScale	float	1	0.5
+	markerScaleDistance	float	1	1000
+	markerImageNames	text	6	
+	markerTextEdgeOffset	int	1	2
+	renderMarkerText	bool	1	1
+	protectedStatics	bool	1	0
+	enemyBeaconColor	color8	1	0 255 0 255
+	friendBeaconColor	color8	1	255 255 0 255
+	vehicleBeaconColor	color8	1	0 255 0 255
+	imageOffset	int	1	1
+	missileMarker1	text	1	
+	missileMarker2	text	1	
+	missileFlash1	text	1	
+	missileFlash2	text	1	
+	missileMarkerHilite	text	1	
+	missileTargetRing	text	1	
+HudCrosshair	HudBitmapCtrl	33554432
+	autoCenter			1
+	autoResize			1
+HudBombSight	HudCtrl	33554432
+	Shape	text	1	
+	minDisplayHeight	float	1	10
+HudFancyCtrl	GuiControl	33554432
+HudScoreCtrl	HudCtrl	33554432
+	verticalInset	int2	1	3 0
+	horizontalInset	int2	1	2 2
+HudHelpTag	HudCtrl	33554432
+	flip	bool	1	0
+HudHorzCtrl	GuiControl	33554432
+HudZoom	HudBitmapCtrl	33554432
+HudNetDisplay	HudCtrl	33554432
+	historySize	int	1	100
+	updatePeriod	int	1	50
+	renderField	bool	6	1
+	fieldColors	color8	6	0 220 0 255|220 0 0 255|220 220 220 255|120 120 120 255|0 190 240 255|0 120 170 255
+	lowerBound	float	6	0
+	upperBound	float	6	500|100|32|4096|32|4096
+	infoCallback	bool	1	0
+	renderGraph	bool	1	1
+EffectProfile	SimDataBlock	0
+	effectname	text	1	
+	minDistance	float	1	-1
+	maxDistance	float	1	-1
+	audioScale	float	1	0.125
+	directional	bool	1	0
+InteriorInstance	SceneObject	67108873
+	interiorFile	text	1	
+	showTerrainInside	bool	1	0
+	audioProfile	object	1	
+	audioEnvironment	object	1	
+MirrorSubObject	SceneObject	1
+ActionMap	SimObject	0
+GhostingMessageEvent		0
+GhostAlwaysObjectEvent		0
+NetStringEvent		0
+PathManagerEvent		0
+Path	SimGroup	0
+Marker	SceneObject	64
+	seqNum	int	1	0
+	msToNext	int	1	1000
+CannedChatItem	SimDataBlock	0
+	name	text	1	
+	text	text	1	
+	audioFile	text	1	
+	animation	text	1	
+	teamOnly	bool	1	0
+	play3D	bool	1	0
+DecalManager	SceneObject	512
+DecalData	SimDataBlock	0
+	sizeX	float	1	1
+	sizeY	float	1	1
+	textureName	text	1	
+TerrainBlock	SceneObject	67108869
+	detailTexture	text	1	
+	terrainFile	text	1	
+	squareSize	int	1	8
+	emptySquares	ints	1	
+Sky	SceneObject	2
+	cloudText	text	3	
+	cloudHeightPer	float	3	0
+	cloudSpeed1	float	1	0.0001
+	cloudSpeed2	float	1	0.0002
+	cloudSpeed3	float	1	0.0003
+	visibleDistance	float	1	250
+	useSkyTextures	bool	1	1
+	renderBottomTexture	bool	1	0
+	SkySolidColor	color	1	0.000000 1.000000 0.000000 0.000000
+	fogDistance	float	1	250
+	fogColor	color	1	128.000000 128.000000 128.000000 1.000000
+	fogVolume1	float3	1	-1 0 0
+	fogVolume2	float3	1	-1 0 0
+	fogVolume3	float3	1	-1 0 0
+	materialList	text	1	
+	windVelocity	float3	1	1 0 0
+	windEffectPrecipitation	bool	1	0
+	fogVolumeColor1	color	1	128.000000 128.000000 128.000000 0.000000
+	fogVolumeColor2	color	1	128.000000 128.000000 128.000000 0.000000
+	fogVolumeColor3	color	1	128.000000 128.000000 128.000000 0.000000
+	high_visibleDistance	float	1	-1
+	high_fogDistance	float	1	-1
+	high_fogVolume1	float3	1	-1 0 0
+	high_fogVolume2	float3	1	-1 0 0
+	high_fogVolume3	float3	1	-1 0 0
+Sun	SceneObject	2
+	direction	float3	1	0 0.707 -0.707
+	color	color	1	0.700000 0.700000 0.700000 1.000000
+	ambient	color	1	0.300000 0.300000 0.300000 1.000000
+	texture	text	5	special/sunFlare|special/sunFlare02|special/LensFlare/flare01|special/LensFlare/flare02|special/LensFlare/flare03
+	lensFlareScale	float	1	0.7
+	lensFlareIntensity	float	1	1
+	frontFlareSize	float	1	300
+	backFlareSize	float	1	450
+	flareColor	color	1	1.000000 1.000000 1.000000 1.000000
+WaterBlock	SceneObject	16
+	liquidType	enum	1	OceanWater	Water|OceanWater|RiverWater|StagnantWater|Lava|HotLava|CrustyLava|Quicksand
+	density	float	1	1
+	viscosity	float	1	15
+	waveMagnitude	float	1	1
+	surfaceTexture	text	1	
+	surfaceOpacity	float	1	0.75
+	envMapTexture	text	1	
+	envMapIntensity	float	1	1
+	submergeTexture	text	2	
+	removeWetEdges	bool	1	1
+	audioEnvironment	object	1	
+VehicleBlocker	SceneObject	131072
+	dimensions	float3	1	0 0 0
+TCPObject	SimObject	0
+HTTPObject	TCPObject	0
+SecureHTTPObject	HTTPObject	0
+RemoteCommandEvent		0
+Terraformer		0
+SimpleMessageEvent		0
+SimpleNetObject	SimObject	0
+GameBaseData	SimDataBlock	0
+	catagory	text	1	
+	className	text	1	
+ShapeBaseData	GameBaseData	0
+	shapeFile	text	1	
+	explosion	object	1	
+	underwaterExplosion	object	1	
+	debris	object	1	
+	mass	float	1	1
+	drag	float	1	0
+	density	float	1	1
+	maxEnergy	float	1	0
+	maxDamage	float	1	1
+	disabledLevel	float	1	1
+	destroyedLevel	float	1	1
+	repairRate	float	1	0.0033
+	cameraMaxDist	float	1	0
+	cameraMinDist	float	1	0.2
+	cameraDefaultFov	float	1	90
+	cameraMinFov	float	1	5
+	cameraMaxFov	float	1	120
+	emap	bool	1	0
+	aiAvoidThis	bool	1	0
+	isInvincible	bool	1	0
+	inheritEnergyFromMount	bool	1	0
+	renderWhenDestroyed	bool	1	1
+	debrisShapeName	text	1	
+	firstPersonOnly	bool	1	0
+	useEyePoint	bool	1	0
+	sensorRadius	float	1	0
+	sensorColor	color8	1	255 0 0 200
+	cmdCategory	text	1	
+	cmdIcon	object	1	
+	cmdMiniIconName	text	1	
+	canControl	bool	1	0
+	canObserve	bool	1	0
+	observeThroughObject	bool	1	0
+	computeCRC	bool	1	0
+	heatSignature	float	1	1
+	shieldEffectLifetimeMS	int	1	300
+	shieldEffectScale	float3	1	1 1 1
+	hudImageName	text	8	
+	hudImageNameFriendly	text	8	
+	hudImageNameEnemy	text	8	
+	hudRenderCenter	bool	8	0
+	hudRenderModulated	bool	8	0
+	hudRenderAlways	bool	8	0
+	hudRenderDistance	bool	8	0
+	hudRenderName	bool	8	0
+CameraData	ShapeBaseData	0
+Camera	ShapeBase	7168
+	position			0 0 100
+PlayerData	ShapeBaseData	0
+	pickupRadius	float	1	0
+	noFrictionOnSki	bool	1	0
+	minLookAngle	float	1	-1.4
+	maxLookAngle	float	1	1.4
+	maxFreelookAngle	float	1	3
+	maxTimeScale	float	1	1.5
+	maxStepHeight	float	1	1
+	jetForce	float	1	270
+	underwaterJetForce	float	1	270
+	underwaterVertJetFactor	float	1	1.5
+	jetEnergyDrain	float	1	0.8
+	underwaterJetEnergyDrain	float	1	0.4
+	minJetEnergy	float	1	1
+	maxJetForwardSpeed	float	1	22
+	maxJetHorizontalPercentage	float	1	0.8
+	jetEmitter	object	1	
+	jetEffect	object	1	
+	runForce	float	1	360
+	runEnergyDrain	float	1	0
+	minRunEnergy	float	1	0
+	maxForwardSpeed	float	1	10
+	maxBackwardSpeed	float	1	10
+	maxSideSpeed	float	1	10
+	maxUnderwaterForwardSpeed	float	1	10
+	maxUnderwaterBackwardSpeed	float	1	10
+	maxUnderwaterSideSpeed	float	1	10
+	runSurfaceAngle	float	1	80
+	recoverDelay	int	1	30
+	recoverRunForceScale	float	1	1
+	jumpForce	float	1	75
+	jumpEnergyDrain	float	1	0
+	minJumpEnergy	float	1	0
+	minJumpSpeed	float	1	500
+	maxJumpSpeed	float	1	1000
+	jumpSurfaceAngle	float	1	78
+	jumpDelay	int	1	30
+	minImpactSpeed	float	1	25
+	boundingBox	float3	1	1 1 2.3
+	boxHeadPercentage	float	1	0.85
+	boxTorsoPercentage	float	1	0.55
+	boxHeadLeftPercentage	int	1	0
+	boxHeadRightPercentage	int	1	1
+	boxHeadBackPercentage	int	1	0
+	boxHeadFrontPercentage	int	1	1
+	horizMaxSpeed	float	1	80
+	horizResistSpeed	float	1	38
+	horizResistFactor	float	1	1
+	upMaxSpeed	float	1	80
+	upResistSpeed	float	1	38
+	upResistFactor	float	1	1
+	decalData	object	1	
+	decalOffset	float	1	0
+	footPuffEmitter	object	1	
+	footPuffNumParts	int	1	15
+	footPuffRadius	float	1	0.25
+	dustEmitter	object	1	
+	jetSound	object	1	
+	wetJetSound	object	1	
+	LFootSoftSound	object	1	
+	RFootSoftSound	object	1	
+	LFootHardSound	object	1	
+	RFootHardSound	object	1	
+	LFootMetalSound	object	1	
+	RFootMetalSound	object	1	
+	LFootSnowSound	object	1	
+	RFootSnowSound	object	1	
+	LFootShallowSound	object	1	
+	RFootShallowSound	object	1	
+	LFootWadingSound	object	1	
+	RFootWadingSound	object	1	
+	LFootUnderwaterSound	object	1	
+	RFootUnderwaterSound	object	1	
+	LFootBubblesSound	object	1	
+	RFootBubblesSound	object	1	
+	movingBubblesSound	object	1	
+	waterBreathSound	object	1	
+	impactSoftSound	object	1	
+	impactHardSound	object	1	
+	impactMetalSound	object	1	
+	impactSnowSound	object	1	
+	impactWaterEasy	object	1	
+	impactWaterMedium	object	1	
+	impactWaterHard	object	1	
+	exitingWater	object	1	
+	skiSoftSound	object	1	
+	skiHardSound	object	1	
+	skiMetalSound	object	1	
+	skiSnowSound	object	1	
+	splash	object	1	
+	splashVelocity	float	1	1
+	splashAngle	float	1	45
+	splashFreqMod	float	1	300
+	splashVelEpsilon	float	1	0.25
+	bubbleEmitTime	float	1	0.4
+	splashEmitter	object	3	
+	mediumSplashSoundVelocity	float	1	2
+	hardSplashSoundVelocity	float	1	3
+	exitSplashSoundVelocity	float	1	1
+	footstepSplashHeight	float	1	0.1
+	heatDecayPerSec	float	1	0.333333
+	heatIncreasePerSec	float	1	0.333333
+	groundImpactMinSpeed	float	1	10
+	groundImpactShakeFreq	float3	1	10 10 10
+	groundImpactShakeAmp	float3	1	20 20 20
+	groundImpactShakeDuration	float	1	1
+	groundImpactShakeFalloff	float	1	10
+	mass			9
+	maxEnergy			60
+Player	ShapeBase	19456
+	position			0 0 100
+ShowTSCtrl	GuiTSCtrl	33554432
+ShapeBaseImageData	GameBaseData	0
+	emap	bool	1	0
+	shapeFile	text	1	
+	projectile	object	1	
+	isSeeker	bool	1	0
+	useTargetAudio	bool	1	1
+	seekRadius	float	1	0
+	maxSeekAngle	float	1	0
+	seekTime	float	1	0
+	minSeekHeat	float	1	0.4
+	cloakable	bool	1	1
+	mountPoint	int	1	0
+	offset	float3	1	0 0 0
+	rotation	rotation	1	1 0 0 0
+	firstPerson	bool	1	1
+	mass	float	1	0
+	usesEnergy	bool	1	0
+	minEnergy	float	1	2
+	accuFire	bool	1	0
+	lightType	enum	1	NoLight	NoLight|ConstantLight|PulsingLight|WeaponFireLight
+	lightColor	color	1	1.000000 1.000000 1.000000 1.000000
+	lightTime	int	1	1000
+	lightRadius	float	1	10
+	casing	object	1	
+	shellExitDir	float3	1	0.707107 0 0.707107
+	shellExitVariance	float	1	20
+	shellVelocity	float	1	1
+	stateName	text	31	
+	stateTransitionOnLoaded	text	31	
+	stateTransitionOnNotLoaded	text	31	
+	stateTransitionOnAmmo	text	31	
+	stateTransitionOnNoAmmo	text	31	
+	stateTransitionOnTarget	text	31	
+	stateTransitionOnNoTarget	text	31	
+	stateTransitionOnWet	text	31	
+	stateTransitionOnNotWet	text	31	
+	stateTransitionOnTriggerUp	text	31	
+	stateTransitionOnTriggerDown	text	31	
+	stateTransitionOnTimeout	text	31	
+	stateTimeoutValue	float	31	0
+	stateWaitForTimeout	bool	31	1
+	stateFire	bool	31	0
+	stateEjectShell	bool	31	0
+	stateShockwave	bool	31	0
+	stateEnergyDrain	float	31	0
+	stateAllowImageChange	bool	31	1
+	stateDirection	bool	31	1
+	stateLoadedFlag	enum	31	Ignore	Ignore|Loaded|Empty
+	stateSpinThread	enum	31	Ignore	Ignore|Stop|SpinUp|SpinDown|FullSpeed
+	stateRecoil	enum	31	NoRecoil	NoRecoil|LightRecoil|MediumRecoil|HeavyRecoil
+	stateSequence	text	31	
+	stateSequenceRandomFlash	bool	31	0
+	stateSound	object	31	
+	stateScript	text	31	
+	stateEmitter	object	31	
+	stateEmitterTime	float	31	0
+	stateEmitterNode	int	31	0
+	stateIgnoreLoadedForReady	bool	31	0
+	minTargetingDistance	float	1	0
+	computeCRC	bool	1	0
+	muzzleFlash	object	1	
+SetSensorGroupEvent		0
+SetServerTargetEvent		0
+TargetToEvent		0
+SimDataBlockEvent		0
+Sim2DAudioEvent		0
+Sim3DAudioEvent		0
+SetObjectActiveImageEvent		0
+SetMissionCRCEvent		0
+GravityEvent		0
+StaticShapeData	ShapeBaseData	0
+	noIndividualDamage	bool	1	0
+	dynamicType	int	1	0
+StaticShape	ShapeBase	11265
+ItemData	ShapeBaseData	0
+	friction	float	1	0
+	elasticity	float	1	0
+	sticky	bool	1	0
+	gravityMod	float	1	1
+	maxVelocity	float	1	-1
+	dynamicType	int	1	0
+	pickUpName	text	1	an item
+	lightType	enum	1	NoLight	NoLight|ConstantLight|PulsingLight
+	lightColor	color	1	1.000000 1.000000 1.000000 1.000000
+	lightTime	int	1	1000
+	lightRadius	float	1	10
+	lightOnlyStatic	bool	1	0
+	drag			0.5
+	density			2
+Item	ShapeBase	35840
+	collideable	bool	1	0
+	static	bool	1	0
+	rotate	bool	1	0
+GuiTorusCtrl	GuiTSCtrl	33554432
+VehicleData	ShapeBaseData	0
+	jetForce	float	1	500
+	jetEnergyDrain	float	1	0.8
+	minJetEnergy	float	1	1
+	bodyRestitution	float	1	1
+	bodyFriction	float	1	0
+	softImpactSound	object	1	
+	hardImpactSound	object	1	
+	minImpactSpeed	float	1	25
+	softImpactSpeed	float	1	25
+	hardImpactSpeed	float	1	50
+	minRollSpeed	float	1	0
+	maxSteerinAngle	float	1	0.785
+	maxDrag	float	1	0
+	minDrag	float	1	0
+	cameraOffset	float	1	0
+	cameraLag	float	1	0
+	dustEmitter	object	1	
+	triggerDustHeight	float	1	3
+	dustHeight	float	1	1
+	damageEmitter	object	3	
+	splashEmitter	object	2	
+	damageEmitterOffset	float3	2	0 0 0
+	damageLevelTolerance	float	2	0
+	numDmgEmitterAreas	float	1	0
+	splashFreqMod	float	1	300
+	splashVelEpsilon	float	1	0.5
+	exitSplashSoundVelocity	float	1	2
+	softSplashSoundVelocity	float	1	1
+	mediumSplashSoundVelocity	float	1	2
+	hardSplashSoundVelocity	float	1	3
+	exitingWater	object	1	
+	impactWaterEasy	object	1	
+	impactWaterMedium	object	1	
+	impactWaterHard	object	1	
+	waterWakeSound	object	1	
+	collDamageThresholdVel	float	1	20
+	collDamageMultiplier	float	1	0.05
+	stuckTimerTicks	int	1	1
+	stuckTimerAngle	float	1	180
+	drag			0.7
+	density			4
+Vehicle	ShapeBase	68608
+	disableMove	bool	1	0
+FlyingVehicleData	VehicleData	0
+	jetSound	object	1	
+	engineSound	object	1	
+	maneuveringForce	float	1	0
+	horizontalSurfaceForce	float	1	0
+	verticalSurfaceForce	float	1	0
+	autoInputDamping	float	1	1
+	steeringForce	float	1	1
+	steeringRollForce	float	1	1
+	rollForce	float	1	1
+	autoAngularForce	float	1	0
+	rotationalDrag	float	1	0
+	autoLinearForce	float	1	0
+	maxAutoSpeed	float	1	0
+	maxForwardSpeed	float	1	20
+	hoverHeight	float	1	2
+	createHoverHeight	float	1	2
+	forwardJetEmitter	object	1	
+	backwardJetEmitter	object	1	
+	downJetEmitter	object	1	
+	trailEmitter	object	1	
+	minTrailSpeed	float	1	1
+	vertThrustMultiple	float	1	1
+	maxSteerinAngle			3.14159
+FlyingVehicle	Vehicle	68608
+WheeledVehicleData	VehicleData	0
+	jetSound	object	1	
+	engineSound	object	1	
+	squeelSound	object	1	
+	WheelImpactSound	object	1	
+	tireRadius	float	1	0.6
+	tireFriction	float	1	0.3
+	tireRestitution	float	1	1
+	tireLateralForce	float	1	1000
+	tireLateralDamping	float	1	100
+	tireLateralRelaxation	float	1	1
+	tireLongitudinalForce	float	1	1000
+	tireLongitudinalDamping	float	1	100
+	tireLogitudinalRelaxation	float	1	1
+	tireEmitter	object	1	
+	maxWheelSpeed	float	1	40
+	engineTorque	float	1	1
+	breakTorque	float	1	1
+	staticLoadScale	float	1	1
+	springForce	float	1	0.6
+	springDamping	float	1	0
+	antiSwayForce	float	1	1
+	antiRockForce	float	1	0
+	stabilizerForce	float	1	0
+	gyroForce	float	1	0
+	gyroDamping	float	1	0
+WheeledVehicle	Vehicle	68608
+HoverVehicleData	VehicleData	0
+	dragForce	float	1	0
+	vertFactor	float	1	0.25
+	floatingThrustFactor	float	1	0.15
+	mainThrustForce	float	1	0
+	reverseThrustForce	float	1	0
+	strafeThrustForce	float	1	0
+	turboFactor	float	1	1
+	stabLenMin	float	1	0.5
+	stabLenMax	float	1	2
+	stabSpringConstant	float	1	30
+	stabDampingConstant	float	1	10
+	gyroDrag	float	1	10
+	normalForce	float	1	30
+	restorativeForce	float	1	10
+	steeringForce	float	1	25
+	rollForce	float	1	2.5
+	pitchForce	float	1	2.5
+	jetSound	object	1	
+	engineSound	object	1	
+	floatSound	object	1	
+	dustTrailEmitter	object	1	
+	dustTrailOffset	float3	1	0 0 0
+	triggerTrailHeight	float	1	2.5
+	dustTrailFreqMod	float	1	15
+	floatingGravMag	float	1	1
+	brakingForce	float	1	0
+	brakingActivationSpeed	float	1	0
+	forwardJetEmitter	object	1	
+HoverVehicle	Vehicle	68608
+MissionArea	NetObject	2
+	area	int4	1	768 768 512 512
+	flightCeiling	float	1	2000
+	flightCeilingRange	float	1	50
+DebugView	GuiTextCtrl	33554432
+TriggerData	GameBaseData	0
+	tickPeriodMS	int	1	100
+Trigger	GameBase	1056
+	polyhedron	box	1	0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000
+Explosion	GameBase	525312
+ExplosionData	GameBaseData	0
+	explosionShape	text	1	
+	soundProfile	object	1	
+	faceViewer	bool	1	0
+	particleEmitter	object	1	
+	particleDensity	int	1	10
+	particleRadius	float	1	1
+	explosionScale	float3	1	1 1 1
+	playSpeed	float	1	1
+	emitter	object	4	
+	debris	object	1	
+	shockwave	object	1	
+	shockwaveOnTerrain	bool	1	0
+	debrisThetaMin	float	1	0
+	debrisThetaMax	float	1	90
+	debrisPhiMin	float	1	0
+	debrisPhiMax	float	1	360
+	debrisNum	int	1	1
+	debrisNumVariance	int	1	0
+	debrisVelocity	float	1	2
+	debrisVelocityVariance	float	1	0
+	subExplosion	object	5	
+	delayMS	int	1	0
+	delayVariance	int	1	0
+	lifetimeMS	int	1	1000
+	lifetimeVariance	int	1	0
+	offset	float	1	0
+	times	float	4	0|1
+	sizes	float3	4	1 1 1
+	shakeCamera	bool	1	0
+	camShakeFreq	float3	1	10 10 10
+	camShakeAmp	float3	1	1 1 1
+	camShakeDuration	float	1	1.5
+	camShakeRadius	float	1	10
+	camShakeFalloff	float	1	10
+ParticleEmitterData	GameBaseData	0
+	ejectionPeriodMS	int	1	100
+	periodVarianceMS	int	1	0
+	ejectionVelocity	float	1	2
+	velocityVariance	float	1	1
+	ejectionOffset	float	1	0
+	thetaMin	float	1	0
+	thetaMax	float	1	90
+	phiReferenceVel	float	1	0
+	phiVariance	float	1	360
+	overrideAdvance	bool	1	0
+	orientParticles	bool	1	0
+	orientOnVelocity	bool	1	1
+	particles	text	1	
+	lifetimeMS	int	1	0
+	lifetimeVarianceMS	int	1	0
+	useEmitterSizes	bool	1	0
+	useEmitterColors	bool	1	0
+ParticleData	SimDataBlock	0
+	dragCoefficient	float	1	0
+	windCoefficient	float	1	1
+	gravityCoefficient	float	1	0
+	inheritedVelFactor	float	1	0
+	constantAcceleration	float	1	0
+	lifetimeMS	int	1	1000
+	lifetimeVarianceMS	int	1	0
+	spinSpeed	float	1	0
+	spinRandomMin	float	1	0
+	spinRandomMax	float	1	0
+	useInvAlpha	bool	1	0
+	animateTexture	bool	1	0
+	framesPerSec	int	1	1
+	textureName	text	1	
+	animTexName	text	50	
+	colors	color	4	1.000000 1.000000 1.000000 1.000000
+	sizes	float	4	1
+	times	float	4	0|1|2
+ParticleEmissionDummyData	GameBaseData	0
+	timeMultiple	float	1	1
+ParticleEmissionDummy	GameBase	1026
+	emitter	object	1	
+	velocity	float	1	1
+LightningData	GameBaseData	0
+	strikeSound	object	1	
+	thunderSounds	object	8	
+	strikeTextures	text	8	
+Lightning	GameBase	1027
+	strikesPerMinute	int	1	12
+	strikeWidth	float	1	2.5
+	chanceToHitTarget	float	1	0.5
+	strikeRadius	float	1	20
+	boltStartRadius	float	1	20
+	color	color	1	1.000000 1.000000 1.000000 1.000000
+	fadeColor	color	1	0.100000 0.100000 1.000000 1.000000
+	useFog	bool	1	1
+	scale			512 512 300
+LightningStrikeEvent		0
+ProjectileData	GameBaseData	0
+	projectileShapeName	text	1	
+	emitterDelay	int	1	-1
+	velInheritFactor	float	1	1
+	directDamage	float	1	0
+	hasDamageRadius	bool	1	0
+	indirectDamage	float	1	0
+	damageRadius	float	1	0
+	radiusDamageType	int	1	0
+	kickBackStrength	float	1	0
+	baseEmitter	object	1	
+	delayEmitter	object	1	
+	bubbleEmitter	object	1	
+	explosion	object	1	
+	underwaterExplosion	object	1	
+	splash	object	1	
+	sound	object	1	
+	wetFireSound	object	1	
+	fireSound	object	1	
+	hasLight	bool	1	0
+	lightRadius	float	1	1
+	lightColor	color	1	1.000000 1.000000 1.000000 1.000000
+	hasLightUnderwaterColor	bool	1	0
+	underWaterLightColor	color	1	1.000000 1.000000 1.000000 1.000000
+	explodeOnWaterImpact	bool	1	0
+	depthTolerance	float	1	5
+	decalData	object	6	
+	bubbleEmitTime	float	1	0.5
+	faceViewer	bool	1	0
+	scale	float3	1	1 1 1
+LinearProjectileData	ProjectileData	0
+	dryVelocity	float	1	5
+	wetVelocity	float	1	5
+	fizzleTimeMS	int	1	1000
+	lifetimeMS	int	1	1000
+	explodeOnDeath	bool	1	0
+	reflectOnWaterImpactAngle	float	1	0
+	deflectionOnWaterImpact	float	1	0
+	fizzleUnderwaterMS	int	1	-1
+	activateDelayMS	int	1	-1
+	doDynamicClientHits	bool	1	0
+Projectile	GameBase	263168
+	initialPosition	float3	1	0 0 0
+	initialDirection	float3	1	0 0 1
+	sourceObject	int	1	-1
+	vehicleObject	int	1	-1
+	sourceSlot	int	1	-1
+LinearProjectile	Projectile	263168
+GrenadeProjectile	Projectile	263168
+GrenadeProjectileData	ProjectileData	0
+	armingDelayMS	int	1	3000
+	muzzleVelocity	float	1	75
+	grenadeElasticity	float	1	0.999
+	grenadeFriction	float	1	0.3
+	drag	float	1	0
+	density	float	1	1
+	gravityMod	float	1	1
+	lifetimeMS	int	1	20000
+SeekerProjectileData	ProjectileData	0
+	lifetimeMS	int	1	3000
+	muzzleVelocity	float	1	100
+	turningSpeed	float	1	180
+	terrainAvoidanceSpeed	float	1	180
+	terrainScanAhead	float	1	25
+	terrainHeightFail	float	1	2
+	terrainAvoidanceRadius	float	1	50
+	flareDistance	float	1	200
+	flareAngle	float	1	20
+	useFlechette	bool	1	0
+	maxVelocity	float	1	65
+	acceleration	float	1	10
+	flechetteDelayMs	int	1	300
+	exhaustTimeMs	int	1	1000
+	exhaustNodeName	text	1	
+	casingShapeName	text	1	
+	puffEmitter	object	1	
+	exhaustEmitter	object	1	
+	casingDeb	object	1	
+SeekerProjectile	Projectile	263168
+LinearFlareProjectileData	LinearProjectileData	0
+	numFlares	int	1	25
+	size	float	3	0.2|0.25|3
+	flareColor	color	1	0.250000 0.250000 1.000000 1.000000
+	flareModTexture	text	1	
+	flareBaseTexture	text	1	
+LinearFlareProjectile	LinearProjectile	263168
+TracerProjectileData	LinearProjectileData	0
+	tracerLength	float	1	10
+	tracerMinPixels	float	1	3
+	tracerAlpha	bool	1	0
+	tracerColor	color	1	1.000000 1.000000 1.000000 1.000000
+	tracerTex	text	2	
+	tracerWidth	float	1	0.5
+	crossViewAng	float	1	0.98
+	crossSize	float	1	0.45
+	renderCross	bool	1	1
+TracerProjectile	LinearProjectile	263168
+SniperProjectileData	ProjectileData	0
+	maxRifleRange	float	1	1000
+	rifleHeadMultiplier	float	1	1.2
+	beamColor	color	1	1.000000 0.250000 0.250000 1.000000
+	fadeTime	float	1	1
+	textureName	text	12	special/flare|special/nonlingradient|special/laserrip01|special/laserrip02|special/laserrip03|special/laserrip04|special/laserrip05|special/laserrip06|special/laserrip07|special/laserrip08|special/laserrip09|special/sniper00
+	startBeamWidth	float	1	0.25
+	endBeamWidth	float	1	0.5
+	pulseBeamWidth	float	1	0.5
+	beamFlareAngle	float	1	3
+	minFlareSize	float	1	0
+	maxFlareSize	float	1	400
+	pulseSpeed	float	1	6
+	pulseLength	float	1	0.15
+	lightColor	color	1	0.400000 0.000000 0.000000 1.000000
+	lightRadius	float	1	1
+SniperProjectile	Projectile	263168
+RepairProjectileData	ProjectileData	0
+	beamRange	float	1	10
+	beamWidth	float	1	0.15
+	beamSpeed	float	1	1
+	texRepeat	float	1	0.2
+	textures	text	2	special/redbump2|special/redflare
+	numSegments	int	1	20
+	blurFreq	float	1	10
+	blurLifetime	float	1	1
+	cutoffAngle	float	1	40
+RepairProjectile	Projectile	263168
+	targetObject	int	1	0
+TargetProjectileData	ProjectileData	0
+	maxRifleRange	float	1	1000
+	beamColor	color	1	0.100000 1.000000 0.100000 1.000000
+	textureName	text	4	
+	startBeamWidth	float	1	1
+	pulseBeamWidth	float	1	0.5
+	beamFlareAngle	float	1	3
+	minFlareSize	float	1	0
+	maxFlareSize	float	1	400
+	pulseSpeed	float	1	6
+	pulseLength	float	1	0.15
+	coupleBeam	bool	1	1
+TargetProjectile	Projectile	263168
+ELFProjectileData	ProjectileData	0
+	beamRange	float	1	10
+	beamHitWidth	float	1	30
+	textures	text	3	
+	mainBeamWidth	float	1	0.2
+	mainBeamSpeed	float	1	9
+	mainBeamRepeat	float	1	0.25
+	lightningWidth	float	1	0.15
+	lightningDist	float	1	0.15
+	emitter	object	1	
+ELFProjectile	Projectile	263168
+ShockLanceProjectileData	ProjectileData	0
+	zapDuration	float	1	0.5
+	boltLength	float	1	2
+	texture	text	4	
+	startWidth	float	2	0.2
+	endWidth	float	2	1
+	boltSpeed	float	2	1|1.2
+	texWrap	float	2	1
+	numParts	int	1	25
+	lightningFreq	float	1	10
+	lightningDensity	float	1	3
+	lightningAmp	float	1	0.5
+	lightningWidth	float	1	0.1
+	emitter	object	1	
+	shockwave	object	1	
+ShockLanceProjectile	Projectile	263168
+	targetId	int	1	0
+TurretData	StaticShapeData	0
+	thetaMin	float	1	45
+	thetaMax	float	1	135
+	thetaNull	float	1	-1
+	neverUpdateControl	bool	1	0
+	primaryAxis	enum	1	zaxis	yaxis|revyaxis|zaxis|revzaxis
+	maxCapacitorEnergy	float	1	0
+	capacitorRechargeRate	float	1	0
+TurretImageData	ShapeBaseImageData	0
+	activationMS	int	1	1000
+	deactivateDelayMS	int	1	1000
+	thinkTimeMS	int	1	100
+	degPerSecTheta	float	1	45
+	degPerSecPhi	float	1	180
+	attackRadius	float	1	40
+	damageRadius	float	1	0
+	dontFireInsideDamageRadius	bool	1	0
+	useCapacitor	bool	1	0
+	yawVariance	float	1	0.5
+	pitchVariance	float	1	0.5
+Turret	StaticShape	2108417
+	initialBarrel	text	1	
+GuiCommanderMap	GuiTSCtrl	33554432
+	defaultCursor	text	1	
+	arrowCursor	text	1	
+	handCursor	text	1	
+	moveCursor	text	1	
+	zoomCursor	text	1	
+	addCursor	text	1	
+	removeCursor	text	1	
+	mouseSelectRectColor	color8	1	255 255 0 255
+	cameraOffset	float	1	10
+	cameraZoomTime	int	1	300
+	cameraMoveTime	int	1	500
+	defaultIconName	text	1	CMDDefaultIcon
+	waypointIconName	text	1	CMDWaypointIcon
+	assignedTaskIconName	text	1	CMDAssignedTaskIcon
+	potentialTaskIconName	text	1	CMDPotentialTaskIcon
+	sensorSphereFrameAlpha	int	1	75
+	sensorSphereFillAlpha	int	1	30
+	sensorSphereDetailLevel	int	1	64
+	renderMissionArea	bool	1	1
+	missionAreaFillColor	color8	1	60 60 60 80
+	missionAreaFrameColor	color8	1	128 0 0 255
+	renderText	bool	1	1
+	textOffset	int	1	2
+	hilightedObjectColor	color8	1	244 0 0 128
+	selectedObjectColor	color8	1	255 0 255 128
+	playerMarkerAngle	float	1	30
+	playerMarkerOffset	float	1	8
+	playerMarkerLen	float	1	8
+	playerMarkerColor	color8	1	0 255 0 200
+	enableEdgeMarkers	bool	1	1
+	edgeMarkerSize	int	1	32
+	edgeMarkerTextureName	text	1	commander/gui/cmd_offscreen_arrow
+	renderSensors	bool	1	0
+	minIconSize	int	1	8
+	maxIconSize	int	1	40
+	iconProjLen	float	1	20
+	minDistanceScale	float	1	0.02
+	maxDistanceScale	float	1	0.05
+	screenFrameSize	float	1	0.05
+GameTSCtrl	GuiTSCtrl	33554432
+	beaconBaseTextureName	text	1	gui/beacon_base
+	beaconTargetTextureName	text	1	gui/crosshairs
+	beaconTargetPeriod	int	1	4000
+	beaconsVisible	bool	1	1
+	enemyBeaconLineBeginColor	color	1	0.000000 1.000000 0.000000 0.200000
+	enemyBeaconLineEndColor	color	1	0.000000 1.000000 0.000000 0.800000
+	vehicleBeaconLineBeginColor	color	1	1.000000 0.000000 0.000000 0.200000
+	vehicleBeaconLineEndColor	color	1	1.000000 0.000000 0.000000 0.800000
+	friendBeaconLineBeginColor	color	1	1.000000 1.000000 0.000000 0.200000
+	friendBeaconLineEndColor	color	1	1.000000 1.000000 0.000000 0.800000
+	beaconLineWidth	float	1	2.5
+	beaconTextYOffset	int	1	14
+	showAlternateTarget	bool	1	0
+GuiCommanderTV	GameTSCtrl	33554432
+	frameBitmap	text	1	
+	staticBitmap	text	1	
+	attached	bool	1	0
+GuiCommanderTree	GuiControl	33554432
+	backdropBitmapName	text	1	commander/gui/cmd_gradient
+	headerFontType	text	1	Arial Bold
+	entryFontType	text	1	Arial
+	clientNoneFontType	text	1	Arial Bold
+	headerFontSize	int	1	14
+	entryFontSize	int	1	13
+	clientNoneFontSize	int	1	13
+	entryIconOffset	int2	1	2 1
+	entryTextOffset	int2	1	20 3
+	headerBitmapName	text	1	commander/gui/cmd_columnheadbar
+	headerTextOffset	int2	1	10 4
+	clientNoneText	text	1	<None>
+	headerHeight	int	1	20
+	entryHeight	int	1	20
+	entryHilightColor	color8	1	0 0 255 100
+	entrySelectColor	color8	1	255 0 0 100
+	categoryOpenTime	int	1	250
+	damageColors	ints	1	0 255 0 20 255 255 0 70 255 0 0 100
+	objectControlRect	int4	1	128 2 16 16
+	objectControlBitmapName	text	1	commander/gui/cmd_control_checkbox
+GuiCommanderMapButton	GuiButtonCtrl	33554432
+	bitmap	text	1	
+	mouseRegion	int4	1	0 0 0 0
+GuiCommanderMapCheckbox	GuiCheckBoxCtrl	33554432
+	bitmap	text	1	
+	mouseRegion	int4	1	0 0 0 0
+GuiCommanderMapPopupMenu	GuiPopUpMenuCtrl	33554432
+	entryHilightColor	color8	1	0 0 255 100
+	entrySelectColor	color8	1	255 0 0 100
+	backdropBitmapName	text	1	commander/gui/cmd_gradient
+	frameOffset	int	1	2
+	frameSize	int	1	2
+GuiNoMouseCtrl	GuiControl	33554432
+	profile	object	1	
+	horizSizing	enum	1	right	right|width|left|center|relative
+	vertSizing	enum	1	bottom	bottom|height|top|center|relative
+	position	int2	1	0 0
+	extent	int2	1	64 64
+	minExtent	int2	1	8 8
+	visible	bool	1	1
+	hideCursor	bool	1	0
+	bypassHideCursor	bool	1	0
+	variable	text	1	
+	command	text	1	
+	altCommand	text	1	
+	accelerator	text	1	
+	helpTag	int	1	0
+CommanderIconData	SimDataBlock	0
+	images	text	5	
+	baseImage	text	1	
+	activeImage	text	1	
+	inactiveImage	text	1	
+	selectImage	text	1	
+	hilightImage	text	1	
+SensorData	SimDataBlock	0
+	detects	bool	1	1
+	detectsUsingLOS	bool	1	1
+	detectsActiveJammed	bool	1	0
+	detectsPassiveJammed	bool	1	0
+	detectsCloaked	bool	1	0
+	detectionPings	bool	1	1
+	detectsFOVOnly	bool	1	0
+	jams	bool	1	0
+	jamsOnlyGroup	bool	1	0
+	jamsUsingLOS	bool	1	0
+	jamRadius	float	1	0
+	detectFOV	float	1	90
+	detectRadius	float	1	250
+	detectMinVelocity	float	1	0
+	detectFOVPercent	float	1	0
+	useObjectFOV	bool	1	0
+MissionMarkerData	ShapeBaseData	0
+WayPoint	MissionMarker	11265
+	name	text	1	
+	team	int	1	0
+SpawnSphere	MissionMarker	11265
+	radius	float	1	100
+	sphereWeight	float	1	100
+	indoorWeight	float	1	100
+	outdoorWeight	float	1	100
+TargetFreeEvent		0
+TargetInfoEvent		0
+SimTargetAudioEvent		0
+SensorGroupColorEvent		0
+ResetClientTargetsEvent		0
+RemoveClientTargetTypeEvent		0
+ClientTarget	SimObject	0
+ForceFieldBareData	GameBaseData	0
+	fadeMS	int	1	1000
+	baseTranslucency	float	1	0.65
+	powerOffTranslucency	float	1	0.35
+	teamPermiable	bool	1	0
+	otherPermiable	bool	1	0
+	color	color	1	0.500000 0.500000 1.000000 1.000000
+	powerOffColor	color	1	0.250000 0.000000 0.000000 1.000000
+	texture	text	5	
+	framesPerSec	int	1	10
+	numFrames	int	1	5
+	scrollSpeed	float	1	0.5
+	umapping	float	1	1
+	vmapping	float	1	1
+ForceFieldBare	GameBase	1280
+BombSight	SceneObject	262144
+GuiLoginPasswordCtrl	ShellTextEditCtrl	33554432
+GuiServerBrowser	ShellFancyArray	33554432
+	iconBase	text	1	gui/shll_icon
+GuiEmailBrowser	ShellFancyArray	33554432
+	iconBase	text	1	gui/email
+	unreadFontType	text	1	Verdana Bold
+	unreadFontSize	int	1	12
+	unreadFontColor	color8	1	6 245 215 255
+GuiPlayerView	GuiTSCtrl	33554432
+AudioEmitter	SceneObject	64
+	profile	object	1	
+	description	object	1	
+	fileName	text	1	
+	useProfileDescription	bool	1	0
+	outsideAmbient	bool	1	1
+	volume	float	1	0
+	isLooping	bool	1	0
+	is3D	bool	1	0
+	minDistance	float	1	0
+	maxDistance	float	1	0
+	coneInsideAngle	int	1	0
+	coneOutsideAngle	int	1	0
+	coneOutsideVolume	float	1	0
+	coneVector	float3	1	0 0 0
+	loopCount	int	1	0
+	minLoopGap	int	1	0
+	maxLoopGap	int	1	0
+	type	enum	1	DefaultAudioType	DefaultAudioType|ChatAudioType|GuiAudioType|EffectAudioType|VoiceAudioType
+Precipitation	GameBase	263168
+	percentage	float	1	1
+	color1	color	1	-1.000000 0.000000 0.000000 1.000000
+	color2	color	1	-1.000000 0.000000 0.000000 1.000000
+	color3	color	1	-1.000000 0.000000 0.000000 1.000000
+	offsetSpeed	float	1	0.25
+	minVelocity	float	1	-1
+	maxVelocity	float	1	-1
+	maxNumDrops	int	1	-1
+	maxRadius	int	1	-1
+PrecipitationData	GameBaseData	0
+	soundProfile	object	1	
+	type	int	1	0
+	maxSize	float	1	1
+	materialList	text	1	
+	sizeX	float	1	1
+	sizeY	float	1	1
+	movingBoxPer	float	1	0
+	divHeightVal	float	1	0
+	sizeBigBox	float	1	0
+	topBoxSpeed	float	1	0
+	frontBoxSpeed	float	1	0
+	topBoxDrawPer	float	1	0
+	bottomDrawHeight	float	1	0
+	skipIfPer	float	1	0
+	bottomSpeedPer	float	1	0
+	FrontSpeedPer	float	1	0
+	FrontRadiusPer	float	1	0
+DebrisData	GameBaseData	4194304
+	texture	text	1	
+	emitters	object	2	
+	explosion	object	1	
+	elasticity	float	1	0.3
+	friction	float	1	0.2
+	numBounces	int	1	0
+	bounceVariance	int	1	0
+	minSpinSpeed	float	1	0
+	maxSpinSpeed	float	1	0
+	render2D	bool	1	0
+	shapeName	text	1	
+	explodeOnMaxBounce	bool	1	0
+	staticOnMaxBounce	bool	1	0
+	snapOnMaxBounce	bool	1	0
+	lifetime	float	1	3
+	lifetimeVariance	float	1	0
+	velocity	float	1	0
+	velocityVariance	float	1	0
+	fade	bool	1	1
+	useRadiusMass	bool	1	0
+	baseRadius	float	1	1
+	gravModifier	float	1	1
+	terminalVelocity	float	1	0
+	ignoreWater	bool	1	1
+Debris	GameBase	1024
+	lifetime	float	1	3.06924
+FlareProjectileData	GrenadeProjectileData	0
+	texture	text	2	
+	size	float	1	50
+	useLensFlare	bool	1	1
+FlareProjectile	GrenadeProjectile	263168
+ScopeAlwaysShape	StaticShape	11265
+PhysicalZone	SceneObject	8388608
+	velocityMod	float	1	1
+	gravityMod	float	1	1
+	appliedForce	float3	1	0 0 0
+	polyhedron	box	1	0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000 0.0000000
+ShockwaveData	GameBaseData	0
+	scale	float3	1	1 1 1
+	emitter	object	3	
+	delayMS	int	1	0
+	delayVariance	int	1	0
+	lifetimeMS	int	1	1000
+	lifetimeVariance	int	1	0
+	width	float	1	4
+	numSegments	int	1	10
+	numVertSegments	int	1	1
+	velocity	float	1	30
+	height	float	1	0
+	verticalCurve	float	1	1
+	acceleration	float	1	0
+	times	float	4	0|1
+	colors	color	4	1.000000 1.000000 1.000000 1.000000
+	texture	text	2	
+	texWrap	float	1	1
+	is2D	bool	1	0
+	mapToTerrain	bool	1	1
+	orientToNormal	bool	1	0
+	renderBottom	bool	1	0
+	renderSquare	bool	1	0
+Shockwave	GameBase	1024
+	pos	float3	1	0 0 0
+	normal	float3	1	0 0 1
+TSStatic	SceneObject	83886081
+	shapeName	text	1	
+SplashData	GameBaseData	0
+	scale	float3	1	1 1 1
+	emitter	object	3	
+	delayMS	int	1	0
+	delayVariance	int	1	0
+	lifetimeMS	int	1	1000
+	lifetimeVariance	int	1	0
+	width	float	1	4
+	numSegments	int	1	10
+	velocity	float	1	5
+	height	float	1	0
+	acceleration	float	1	0
+	times	float	4	0|1
+	colors	color	4	1.000000 1.000000 1.000000 1.000000
+	texture	text	2	
+	texWrap	float	1	1
+	texFactor	float	1	3
+	ejectionFreq	float	1	5
+	ejectionAngle	float	1	45
+	ringLifetime	float	1	1
+	startRadius	float	1	0.5
+	explosion	object	1	
+Splash	GameBase	1024
+EnergyProjectile	GrenadeProjectile	263168
+EnergyProjectileData	GrenadeProjectileData	0
+	texture	text	2	
+	crossViewAng	float	1	0.98
+	crossSize	float	1	0.45
+	blurLifetime	float	1	0.5
+	blurWidth	float	1	0.25
+	blurColor	color	1	0.400000 0.000000 0.000000 1.000000
+BanList		0
+BombProjectile	GrenadeProjectile	263168
+BombProjectileData	GrenadeProjectileData	0
+	texture	text	2	
+	minRotSpeed	float3	1	0 0 0
+	maxRotSpeed	float3	1	0 0 0
+FireballAtmosphere	GameBase	1024
+	dropRadius	float	1	600
+	dropsPerMinute	float	1	3
+	minDropAngle	float	1	0
+	maxDropAngle	float	1	30
+	startVelocity	float	1	20
+	dropHeight	float	1	500
+	dropDir	float3	1	0.5 0.5 -0.5
+FireballAtmosphereData	GameBaseData	0
+	fireball	object	1	
+StationFXPersonalData	GameBaseData	0
+	delay	float	1	0
+	fadeDelay	float	1	1.5
+	lifetime	float	1	2
+	height	float	1	2.5
+	numArcSegments	int	1	10
+	numDegrees	float	1	180
+	trailFadeTime	float	1	0.2
+	leftRadius	float	1	2
+	rightRadius	float	1	2
+	leftNodeName	text	1	
+	rightNodeName	text	1	
+	texture	text	2	
+StationFXPersonal	GameBase	1024
+	stationObject	int	1	-1
+StationFXVehicleData	GameBaseData	0
+	glowTopHeight	float	1	0.5
+	glowBottomHeight	float	1	0.1
+	glowTopRadius	float	1	8
+	glowBottomRadius	float	1	7.5
+	numGlowSegments	int	1	20
+	glowFadeTime	float	1	1
+	armLightDelay	float	1	2
+	armLightLifetime	float	1	5
+	armLightFadeTime	float	1	2
+	sphereColor	color	1	0.100000 0.100000 0.500000 1.000000
+	spherePhiSegments	int	1	13
+	sphereThetaSegments	int	1	5
+	sphereRadius	float	1	12
+	sphereScale	float3	1	1 1 0.85
+	lifetime	float	1	6
+	numArcSegments	int	1	10
+	glowNodeName	text	1	
+	leftNodeName	text	4	
+	rightNodeName	text	4	
+	texture	text	2	
+StationFXVehicle	GameBase	1024
+	stationObject	int	1	-1
+JetEffectData	GameBaseData	0
+	texture	text	1	
+	coolColor	color	1	1.000000 1.000000 1.000000 0.000000
+	hotColor	color	1	1.000000 1.000000 1.000000 1.000000
+	activateTime	float	1	0.3
+	deactivateTime	float	1	0.2
+	length	float	1	1
+	width	float	1	0.2
+	speed	float	1	1
+	stretch	float	1	1
+	yOffset	float	1	0.2
+RunningLightData	GameBaseData	0
+	texture	text	1	
+	radius	float	1	0.5
+	color	color	1	1.000000 1.000000 1.000000 1.000000
+	nodeName	text	1	
+	direction	float3	1	0 1 0
+	type	int	1	0
+	offset	float3	1	0 0 0
+	length	float	1	1
+GuiDTSView	GuiTSCtrl	33554432
+CRCChallengeEvent		0
+CRCChallengeResponseEvent		0
+FogChallengeEvent		0
+BeaconObject	StaticShape	11265
+	beaconType	enum	1	enemy	enemy|friend|vehicle
+TSShapeConstructor	SimDataBlock	0
+	baseShape	text	1	
