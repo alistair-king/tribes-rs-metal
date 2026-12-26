@@ -108,7 +108,7 @@
       "title": "wonemu",
       "url": "https://github.com/internectual/wonemu",
       "notes": "An independent program with the same login. MIT licence. Read, nothing copied.",
-      "used_in": ["docs/internet-servers.md"]
+      "used_in": ["docs/internet-servers.md", "src/engine/sim/login.rs"]
     },
     {
       "id": "t2-server-query",
@@ -123,6 +123,13 @@
       "url": "https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol",
       "notes": "The login between player and server.",
       "used_in": ["docs/internet-servers.md"]
+    },
+    {
+      "id": "num-bigint",
+      "title": "num-bigint",
+      "url": "https://github.com/rust-num/num-bigint",
+      "notes": "Large numbers, a library that we use. MIT or Apache 2.0 licence.",
+      "used_in": ["Cargo.toml", "src/engine/sim/login.rs"]
     }
   ]
 }

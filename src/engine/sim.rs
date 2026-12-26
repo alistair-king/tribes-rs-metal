@@ -22,6 +22,7 @@ mod image;
 mod input;
 mod item;
 mod lock;
+mod login;
 mod methods;
 mod mirror;
 mod mount;
@@ -195,6 +196,7 @@ pub struct Sim {
     unsaved: Vec<(Rc<str>, Vec<u8>)>,
     /// Scheduled calls that did not come to an end, so that each is told once.
     endless: BTreeSet<Rc<str>>,
+    login: login::Login,
     /// A server that the player waits for.
     joining: Option<mirror::Joining>,
     browse: browse::Browse,
@@ -259,6 +261,7 @@ impl Default for Sim {
             recorder: None,
             unsaved: Vec::new(),
             endless: BTreeSet::new(),
+            login: Default::default(),
             joining: None,
             browse: browse::Browse::default(),
             outbox: Vec::new(),
@@ -611,6 +614,7 @@ impl Vm<Sim> {
         }
         methods::register(self);
         platform::register(self);
+        login::register(self);
         connection::register(self);
         targets::register(self);
         gui::register(self);

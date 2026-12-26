@@ -21,7 +21,8 @@ Usage: tribes [game] [options]     play in a window
 Options of the original game, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
   -bot NUMBER          play against this many bots, up to 16
-  -mod NAME            load the mod in user/NAME on top of the base game";
+  -mod NAME            load the mod in user/NAME on top of the base game
+  -online              log in with a TribesNext account";
 
 fn main() -> ExitCode {
     match start() {
@@ -61,8 +62,11 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
     let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
     let user = Path::new("user");
     prepare_player(&game, user)?;
-    let mut args = vec!["-nologin"];
     let given = |name| options.iter().any(|option| option == name);
+    let mut args = Vec::new();
+    if !given("-online") {
+        args.push("-nologin");
+    }
     if given("-mission") && !given("-host") {
         args.push("-host");
     }

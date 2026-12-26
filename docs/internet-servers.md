@@ -2,7 +2,7 @@
 
 What it takes to join the servers that people still run for the original game. Researched on 26 December 2026. We didn't contact any game server, account service or list of servers.
 
-**In short:** it looks possible. The login of today's servers runs as ordinary script commands over the messages we already have. The login is still missing. A check of the files was the other obstacle, and works now. You also need an account, and we should ask the people who run the service first.
+**In short:** it looks possible. The login of today's servers runs as ordinary script commands over the messages we already have. Our program had neither that login nor the servers' check of a player's files. Both work now against servers of our own. No real server has seen them. You also need an account, and we should ask the people who run the service first.
 
 ## Where this comes from
 
@@ -41,6 +41,14 @@ An account is a certificate: name, number, two public numbers of an RSA key, and
 - The player must check that its own text comes back before it answers. Otherwise a server could use it to decrypt anything.
 - The encryption is plain RSA without padding. Private numbers are encrypted with RC4 and SHA-1. That is weak by today's standards, but it is what the servers speak. A password for this account shouldn't be used elsewhere.
 - Servers may also know clans, through a second certificate. It is optional.
+
+**Our program does this since version 0.2.27**, in `login.rs`. Start with `-online`, and the login window of the original opens the account.
+
+- `public.store` has one line per account: the certificate, with tabs between its five parts. `private.store` has the name, then a SHA-1 sum of the private number, a colon and that number encrypted with RC4. The key is the SHA-1 sum of the password followed by the first sum, as text. The first 2048 bytes of the RC4 stream aren't used.
+- A private number with an odd count of digits is stored with a wrong end. Like the patch, we try all ends until the sum fits.
+- We answer once per question, only if our own text comes back, and after a random pause.
+- The player's address, which the server sends along, isn't compared. We would have to ask a website for our own address first. The server does compare its address, and that is what keeps another server from passing our login on.
+- Neither the password nor the private number is written anywhere or sent to anyone. But scripts can read the password while the game runs, since the original's login window keeps it in `$LoginPassword`. Only use mods that you trust.
 
 The patch from 2025 adds a second login with protocol 52. [Its author writes](https://www.tribesnext.com/forum/discussion/comment/30376) that the older one still works with new servers, unless a server demands the new one. We don't know how many do.
 
@@ -88,7 +96,7 @@ An address is enough to join, so the list can wait.
 | Asking servers what goes on | Works between our copies, layout confirmed by an independent program |
 | Commands in both directions | Works |
 | Moves, prediction, loss and delay | Works in tests |
-| **Login** | **Missing**, about six commands plus RSA, SHA-1 and RC4 |
+| Login | Works against a test server, with keys that a separate program made |
 | Check of the files | Works, compared with the original's own code |
 | Addresses outside the local network | Refused on purpose, `is_near` in `net.rs` |
 | List of servers | Missing. The menu searches the local network only |

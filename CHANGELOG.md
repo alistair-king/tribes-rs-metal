@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.27 — 2026-12-26
+
+### Added
+
+- `tribes -online` shows the login window. It opens a TribesNext account from `user/public.store` and `user/private.store`, which you copy from the GameData folder of a Tribes 2 where you have logged in. Nothing is sent to TribesNext.
+- A server that asks for such an account gets the proof that it is yours. Only servers in the local network can be joined so far.
+- The first library from elsewhere, `num-bigint`, for numbers with thousands of bits.
+
 ## 0.2.26 — 2026-12-26
 
 ### Added

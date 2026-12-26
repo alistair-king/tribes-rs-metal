@@ -164,13 +164,13 @@ impl Vm<Sim> {
             if let Some(client) = client {
                 let args = [&[client.to_string().into()], args].concat();
                 self.call(&format!("serverCmd{name}"), &args);
-            } else {
+            } else if !self.hear_login(name, args) {
                 self.call(&format!("clientCmd{name}"), args);
             }
         }
     }
     /// A text as scripts pass it when it has a number.
-    pub(super) fn mark(&mut self, text: &str) -> Rc<str> {
+    pub(in crate::engine::sim) fn mark(&mut self, text: &str) -> Rc<str> {
         format!("\u{1}{}", self.add_tag(text)).into()
     }
     pub(in crate::engine::sim) fn receive_colors(&mut self, event: &Record) {

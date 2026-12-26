@@ -87,6 +87,7 @@ impl Vm<Sim> {
         }
         // Whatever waits was for a connection that never came about.
         self.host.outbox.clear();
+        self.host.login.start_over();
         let class = self.host.classes.find("GameConnection").expect("a class");
         let server = self.host.insert(class, SERVER, false);
         self.register_object(server);
@@ -239,6 +240,7 @@ impl Vm<Sim> {
         if steers && !steered {
             self.notify(mirror.server, "initialControlSet", &[]);
         }
+        self.tick_login();
         // Without an answer, more moves would only pile up.
         if mirror.moves.len() < MOST_SENT {
             let step = self.next_move();

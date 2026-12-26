@@ -9,6 +9,7 @@ mod bases;
 mod bots;
 mod effects;
 mod interface;
+mod login;
 mod menu;
 mod mirror;
 mod modes;

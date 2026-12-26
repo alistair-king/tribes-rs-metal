@@ -1,5 +1,9 @@
 [package]
 name = "tribes"
-version = "0.2.26"
+version = "0.2.27"
 edition = "2021"
 license = "MIT"
+
+[dependencies]
+# Numbers with thousands of bits, for the login of today's servers.
+num-bigint = "0.5"

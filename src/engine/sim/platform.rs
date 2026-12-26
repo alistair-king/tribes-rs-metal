@@ -19,9 +19,8 @@ const CALLS: &[Row] = &[
     ("", "isDemo", |_, _| false.into()),
     ("", "isKoreanBuild", |_, _| false.into()),
     ("", "isT2UKBuild", |_, _| false.into()),
-    // The login service has closed, so every login succeeds.
+    // The login service has closed. A server needs no account.
     ("", "WONServerLogin", |_, _| ().into()),
-    ("", "WONLoginResult", |_, _| "OK\tLocal".into()),
     ("", "WONDisableFutureCalls", |_, _| ().into()),
     // So has the master server that listed games.
     ("", "startHeartbeat", |_, _| ().into()),
@@ -29,7 +28,6 @@ const CALLS: &[Row] = &[
     ("", "setPureServer", |_, _| true.into()),
     ("", "queryMasterGameTypes", |_, _| ().into()),
     ("", "getT2VersionNumber", |_, _| (VERSION as i32).into()),
-    ("", "WONGetAuthInfo", |_, _| "".into()),
     ("", "getIRCServerList", |_, _| "".into()),
     // There are no joysticks, force feedback or voice chat.
     ("", "isJoystickDetected", |_, _| false.into()),

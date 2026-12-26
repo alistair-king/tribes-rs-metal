@@ -33,7 +33,7 @@ What I intend to do:
 
 ## Install
 
-You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. There are no other dependencies. `Cargo.toml` takes the place of a requirements file and lists none.
+You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. `Cargo.toml` takes the place of a requirements file. It lists one library, `num-bigint`, which the build downloads by itself.
 
 1. Put the installer of the base game at `original/tribes2gsi.exe`. Only this installer has been tested. It is read, never run.
 2. Build:

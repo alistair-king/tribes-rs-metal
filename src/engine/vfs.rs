@@ -164,6 +164,10 @@ impl Vfs {
             Source::Packed(file, entry) => entry.read(file),
         }
     }
+    /// Where the player's own files are.
+    pub fn user_root(&self) -> &Path {
+        &self.user
+    }
     /// The boot script and card profiles beside the mod folders.
     pub fn read_root(&self, name: &str) -> io::Result<Vec<u8>> {
         if name.contains(['/', '\\']) || !archive::is_safe(name) {

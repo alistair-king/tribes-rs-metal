@@ -1,6 +1,6 @@
 # Joining servers on the Internet
 
-Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stage 1 done. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 and 2 done. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
 
 ## Purpose
 
@@ -31,6 +31,8 @@ on question(seed, sequence, textures):
 3. Read `public.store` and `private.store`, ask for the password, keep neither in logs nor recordings.
 
 → Check: a small server for tests with a made-up key and account lets us in. It refuses a wrong password, a changed certificate and an answer that is too late.
+
+**Done on 26 December 2026.** `a_player_proves_an_account` goes the whole way with a server of ours whose script does what the research describes. `a_server_that_cheats_gets_no_answer` and `accounts_open_with_their_password` cover refusals. Changed certificates and late answers are for the server to refuse, so there is nothing to test in our player.
 
 ### Stage 3: Strangers
 
