@@ -25,7 +25,7 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 1. Take the player's keys (`input.rs`) and let bots think (`bot.rs`). Both give the same kind of `Move`.
 2. Loop over all active objects in order of their ID. `tick_object` sends each to the code for its class. A new shot moves at once, right after whoever fired it.
 3. Sensors, tasks, weather and sounds.
-4. `advance(32)`: run everything that `schedule` made due.
+4. `advance(32)`: run everything that `schedule` made due, up to `MOST_EVENTS` calls or `MAX_STEPS` steps. The rest waits for the next tick.
 
 ## Files
 
@@ -79,7 +79,7 @@ const CALLS: &[Row] = &[
 
 `a[0]` is the object, and `this(a)` gives its ID. `add_rows` in `register` adds the table, and `calls.tsv` supplies the number of arguments. A name that isn't in `calls.tsv` is refused, because the original doesn't have it either.
 
-`Vm::coverage` lists calls that scripts made and nobody has written: name, count and whether the original had it.
+`Vm::coverage` lists calls that scripts made and nobody has written: name, count and whether the original had it. `Vm::compatibility` compares all functions of the original with ours. Those that do nothing or only a part are in `gaps.tsv`, with a reason.
 
 ## Playing over a network
 

@@ -8,6 +8,7 @@ pub mod matrix;
 pub mod model;
 mod nav;
 pub mod play;
+pub mod prefs;
 pub mod sim;
 pub mod speaker;
 pub mod vfs;

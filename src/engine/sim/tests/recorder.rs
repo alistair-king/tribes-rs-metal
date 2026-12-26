@@ -244,3 +244,38 @@ fn a_recording_shows_the_next_mission() {
     vm.eval_text("quit();");
     replay("record-next-play", &saved(&user), &[moment], 2.);
 }
+
+/// Without a place to save it, scripts must not hear that it is complete.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_recording_that_cannot_be_saved_is_kept() {
+    let user = folder("record-fail");
+    let mut vm = host(&user, "Katabatic", &[]);
+    press(&mut vm, "mouse", "button0");
+    wait_for_match(&mut vm);
+    vm.eval_text(
+        "package Listen { function demoRecordComplete() { $complete++; parent::demoRecordComplete(); } };
+         activatePackage(Listen);",
+    );
+    press(&mut vm, "keyboard", "f3");
+    boot::run(&mut vm, 2000);
+    // A file is where the folder should be.
+    let recordings = user.0.join("user/base/recordings");
+    let first = saved(&user);
+    std::fs::rename(&recordings, user.0.join("away")).unwrap();
+    std::fs::write(&recordings, "").unwrap();
+    press(&mut vm, "keyboard", "f4");
+    assert_eq!(&*vm.global("complete"), "");
+    assert_eq!(&*vm.eval_text("return isRecordingDemo() @ $DemoFile;"), "0");
+    let line = "return HudMessageVector.getLineText(HudMessageVector.getNumLines() - 1);";
+    assert!(vm.eval_text(line).contains("can't be saved"));
+    // There is a place again before the program ends.
+    std::fs::remove_file(&recordings).unwrap();
+    std::fs::rename(user.0.join("away"), &recordings).unwrap();
+    vm.stop_recording();
+    let file = saved(&user);
+    assert!(file.len() > first.len(), "{} {}", first.len(), file.len());
+    assert!(vm.host.unsaved.is_empty());
+    let names = std::fs::read_dir(&recordings).unwrap().count();
+    assert_eq!(names, 1);
+}

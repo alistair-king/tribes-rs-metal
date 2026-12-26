@@ -280,10 +280,43 @@ impl Vm<Sim> {
     }
     /// Write the file. Also needed when the program ends.
     pub fn stop_recording(&mut self) {
-        if self.host.recorder.is_some() {
-            self.save_tape();
-            self.host.recorder = None;
+        self.save_the_rest();
+        if self.host.recorder.is_none() {
+            return;
+        }
+        let saved = self.save_tape();
+        let recorder = self.host.recorder.take().expect("a recorder");
+        if saved {
             self.call("demoRecordComplete", &[]);
+            return;
+        }
+        let path = recorder.path;
+        // Keep it, as there may be room for it later.
+        let kept = recorder.tape.and_then(|tape| tape.file().ok());
+        let text = if let Some(file) = kept {
+            self.host.unsaved.push((path.clone(), file));
+            format!(
+                "{path} can't be saved. It is tried again with the next recording and at the end."
+            )
+        } else {
+            format!("Nothing was recorded to {path}.")
+        };
+        self.print(Level::Error, text.clone());
+        self.set_global("DemoFile", "");
+        if self.has_function("addMessageHudLine") {
+            self.call("addMessageHudLine", &[text.into()]);
+        }
+    }
+    /// Try again to write recordings that could not be saved.
+    fn save_the_rest(&mut self) {
+        for (path, file) in std::mem::take(&mut self.host.unsaved) {
+            match self.files.write(&path, &file) {
+                Ok(()) => self.print(Level::Info, format!("Saved {path} after all.")),
+                Err(reason) => {
+                    self.print(Level::Error, format!("{path}: {reason}"));
+                    self.host.unsaved.push((path, file));
+                }
+            }
         }
     }
     pub(super) fn record(&mut self, block: Block<'_>) {

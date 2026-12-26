@@ -23,7 +23,7 @@ use tags::Tags;
 
 /// Statements one outermost call may run before it is taken for an endless
 /// loop. Loading every stock datablock stays far below this.
-const MAX_STEPS: u64 = 50_000_000;
+pub(super) const MAX_STEPS: u64 = 50_000_000;
 const MAX_CALLS: u32 = 200;
 const CONSOLE_LINES: usize = 10_000;
 
@@ -323,6 +323,21 @@ impl<H: Objects> Vm<H> {
         let result = run(self);
         self.calls -= 1;
         result
+    }
+
+    /// Steps that the last call from the engine took.
+    pub(super) fn steps_of_last_call(&self) -> u64 {
+        MAX_STEPS.saturating_sub(self.steps)
+    }
+    pub(super) fn has_function(&self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        self.lookup(&"".into(), &name, usize::MAX).is_some()
+    }
+    /// Whether the engine itself has this function, or this method of a class.
+    pub(super) fn has_native(&self, class: &str, name: &str) -> bool {
+        let named = self.functions.get(&*class.to_ascii_lowercase());
+        let versions = named.and_then(|named| named.get(&*name.to_ascii_lowercase()));
+        versions.is_some_and(|all| all.iter().any(|e| matches!(e.code, Code::Native { .. })))
     }
 
     fn call_named(&mut self, namespace: Option<&Name>, name: &str, args: &[Rc<str>]) -> Value {

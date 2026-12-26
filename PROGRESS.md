@@ -14,6 +14,7 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 
 **Engine calls**
 
+- `src/engine/sim/gaps.tsv` lists the functions that do nothing yet or only a part, and `tribes server` prints them.
 - `launchDedicatedServer` does nothing, so **DEDICATED** in the menu for hosting fails. Start such a server from a terminal.
 - `installThreat`, `setPersistent`, `setPowerAudioProfiles`, `scopeWhenSensorVisible`, `setPath`, `stripMLControlChars`, `setObjectActiveImage`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
 - `setInvincibleMode` and `setMomentumVector` are accepted but have no effect.

@@ -264,7 +264,14 @@ fn export<H: Objects>(vm: &mut Vm<H>, args: &[Rc<str>]) -> Value {
     };
     let mut bytes = Vec::new();
     if args.len() > 2 && truth(&args[2]) {
-        bytes = vm.files.read(path).unwrap_or_default();
+        match vm.files.read(path) {
+            Ok(old) => bytes = old,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                vm.print(Level::Error, format!("Unable to read {path}: {e}"));
+                return Value::default();
+            }
+        }
     }
     bytes.extend(to_bytes(&text));
     if let Err(e) = vm.files.write(path, &bytes) {

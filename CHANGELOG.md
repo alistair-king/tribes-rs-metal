@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.21 — 2026-12-26
+
+### Added
+
+- `tribes server` also says how many functions of the original engine are here, and lists those that do nothing or only a part.
+
+### Changed
+
+- Settings with accented letters no longer get lost at the start, and accepting the licence again keeps your own player. Files are replaced at once, so a failure leaves the old one.
+- Playing one mission after another no longer fills the memory with old terrain and buildings.
+- A lost packet no longer makes a server forget which objects a player knows, and packets of the last mission no longer count for the next.
+- A late or invalid request to join no longer throws out a player who is in the game.
+- Scripts that schedule themselves without end no longer freeze the game. The console names them.
+- Explosions, smoke, rain and moving clouds pause and slow down together with a recording.
+- When a recording can't be saved, the game says so, keeps it, and tries again later.
+
 ## 0.2.20 — 2026-12-26
 
 ### Changed

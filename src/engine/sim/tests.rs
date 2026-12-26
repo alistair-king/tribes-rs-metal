@@ -332,6 +332,45 @@ fn events_run_in_order() {
     assert_eq!(vm.host.time, 100);
 }
 
+/// Calls that schedule themselves at once must not stop the game. What is left
+/// comes later, in the same order.
+#[test]
+fn endless_events_leave_time_for_others() {
+    let (mut vm, _dir) = machine("endless");
+    vm.eval_text(
+        "function again() { $n++; schedule(0, 0, again); }
+         function count(%i) { $sorted = $sorted && %i == $next; $next = %i + 1; }
+         function later() { $later = getSimTime(); }
+         $sorted = true; $next = 0;
+         again(); schedule(40, 0, later);",
+    );
+    vm.advance(32);
+    assert_eq!(vm.host.time, 32);
+    let first = to_int(&vm.global("n"));
+    assert!(first > 1000, "{first}");
+    for _ in 0..3 {
+        vm.advance(32);
+    }
+    assert_eq!(vm.host.time, 128);
+    assert!(to_int(&vm.global("n")) > first);
+    assert!(to_int(&vm.global("later")) >= 40);
+    let told = vm.console.iter();
+    let told = told.filter(|(_, line)| line.contains("ran again"));
+    assert_eq!(told.count(), 1);
+
+    let (mut vm, _dir) = machine("many");
+    vm.eval_text(
+        "function count(%i) { $sorted = $sorted && %i == $next; $next = %i + 1; }
+         $sorted = true; $next = 0;
+         for ($i = 0; $i < 25000; $i++) schedule(0, 0, count, $i);",
+    );
+    for _ in 0..3 {
+        vm.advance(32);
+    }
+    assert_eq!(&*vm.global("next"), "25000");
+    assert_eq!(&*vm.global("sorted"), "1");
+}
+
 #[test]
 fn file_objects_read_and_write() {
     let (mut vm, dir) = machine("files");

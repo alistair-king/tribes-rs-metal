@@ -3851,3 +3851,15 @@ Bodies are drawn between their places in the last two ticks. The camera did the 
 ### Bodies without sequences
 
 A `TSShapeConstructor` lists the sequences of a body, and the scripts make these only when a game starts. The menu shows a warrior before that. We kept that model, which has no sequences, for the whole game, so nobody of that shape moved a leg. Now a new constructor makes the engine read its shape again, and the renderer takes the new model but keeps the meshes. `a_body_seen_in_the_menu_still_runs` shows the warrior first. The tests before it went straight to a game and never saw this.
+
+### A review of the whole engine
+
+A review found eight problems, and all were real.
+
+- *Settings.* The engine saves single-byte text, but the start read UTF-8 and took a failure for an empty file. `prefs.rs` now reads them the way the engine does. It also compares names without regard to case, because the engine saves them in lower case and the start then added a second first player.
+- *Memory.* The renderer kept the terrain of every mission. `Feed` now takes numbers back and uses them again. `many_missions_need_no_more_memory` plays five missions: 337 MB of vertices before, 70 MB after. These are the sizes of our lists, not a measurement of the graphics card.
+- *Lost farewells.* `Seen::settle` restores both directions. Object numbers start again with each mission, so packets sent before it are ignored. First descriptions travel as events, which can be sent again later. The wire format has no room for a mission there, so we count how many are on their way for each number, and only the last one counts.
+- *Joining again.* A valid number isn't enough, since a late request from an earlier attempt has one too. The player's program must have asked again after it joined. A copy of both messages that arrives late can still do harm, but the two would have to come in order.
+- *Endless calls.* A tick runs at most 10,000 scheduled calls or 50 million steps. The rest waits for the next tick, in order.
+- *Time.* `Scene` has two clocks, one for the game and one for the player.
+- *Compatibility.* `gaps.tsv` lists functions without effect as `stub`, `partial` or `ignored`. A test reads our own sources and fails when one isn't listed. It can't know whether a function that does something does all of it.

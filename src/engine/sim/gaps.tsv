@@ -1,0 +1,68 @@
+class	name	state	note
+Vehicle	blowup	stub	The explosion that clients show
+ShapeBase	setJammerFX	stub	How something in a jammer's field looks
+ShapeBase	setInvincibleMode	stub	How someone looks who can't be hurt yet
+ShapeBase	setMomentumVector	stub	Which way a disappearing body is drawn out
+Player	setPilot	stub	Tells a client which view a pilot has
+GameConnection	setObjectActiveImage	stub	The crosshair of players elsewhere
+GameConnection	scopeCommanderMap	stub	What players elsewhere see on the command map
+NetConnection	transmitPaths	stub	Paths of moving buildings for players elsewhere
+AIConnection	setPath	stub	Paths that a mission maker drew for bots
+GuiFrameSetCtrl	frameMinExtent	stub	Panes keep the sizes from their file
+	videoSetGammaCorrection	stub	Brightness of the screen
+	alxEnableEnvironmental	stub	Echoes of rooms
+	alxDisableOuterFalloffs	stub	Tuning of distant sounds
+	alxSetInnerFalloffScale	stub	Tuning of near sounds
+GameConnection	setVoiceChannels	stub	Voice chat
+GameConnection	setVoiceDecodingMask	stub	Voice chat
+GameConnection	setVoiceEncodingLevel	stub	Voice chat
+GameConnection	listenEnabled	stub	Voice chat
+	alxCaptureInit	stub	Voice chat
+	alxSetCaptureGainScale	stub	Voice chat
+GuiPlayerView	setSeq	partial	What the number counts is unknown
+	removeTaggedString	ignored	Texts keep their numbers, so nothing has to go
+GuiCanvas	repaint	ignored	Every frame is drawn from scratch
+GuiCanvas	reset	ignored	Every frame is drawn from scratch
+GuiCanvas	setCursor	ignored	The Mac draws the pointer
+GuiMLTextCtrl	setCursorPosition	ignored	Only editors show the cursor
+	audioDetect	ignored	The Mac chooses the device
+	audioSetDriver	ignored	The Mac chooses the device
+	alxGetContexti	ignored	There is one way to mix
+	alxGetContextstr	ignored	There is one way to mix
+	alxContexti	ignored	There is one way to mix
+	alxIsEnabled	ignored	Sound is always there
+	alxEnableForceFeedback	ignored	No joysticks
+ActionMap	isRelativeAxis	ignored	No joysticks
+	isJoystickDetected	ignored	No joysticks
+	enableJoystick	ignored	No joysticks
+	disableJoystick	ignored	No joysticks
+	getJoystickAxes	ignored	No joysticks
+	enableImmersion	ignored	No joysticks
+	isDemo	ignored	This is the full game
+	isKoreanBuild	ignored	This is the full game
+	isT2UKBuild	ignored	This is the full game
+	WONServerLogin	ignored	The login service has closed
+	WONDisableFutureCalls	ignored	The login service has closed
+	WONGetAuthInfo	ignored	The login service has closed
+GameConnection	getAuthInfo	ignored	The login service has closed
+	startHeartbeat	ignored	The master server has closed
+	stopHeartbeat	ignored	The master server has closed
+	queryMasterGameTypes	ignored	The master server has closed
+	getIRCServerList	ignored	The chat service has closed
+	setPureServer	ignored	Nobody else's files are compared
+	activateDirectInput	ignored	The window decides about keys and mouse
+	deactivateDirectInput	ignored	The window decides about keys and mouse
+	lockMouse	ignored	The window decides about keys and mouse
+	isDeviceFullScreenOnly	ignored	A Mac also has windows
+	setOpenGLAnisotropy	ignored	Textures are always at their best
+	setOpenGLMipReduction	ignored	Textures are always at their best
+	setOpenGLSkyMipReduction	ignored	Textures are always at their best
+	setOpenGLInteriorMipReduction	ignored	Textures are always at their best
+	setOpenGLTextureCompressionHint	ignored	Textures are always at their best
+	setShadowDetailLevel	ignored	Shadows are always at their best
+	cls	ignored	The console is a terminal
+	enableWinConsole	ignored	The console is a terminal
+	setLogMode	ignored	The console is a terminal
+	setEchoFileLoads	ignored	The console is a terminal
+	purgeResources	ignored	No such cache
+	clearTextureHolds	ignored	No such cache

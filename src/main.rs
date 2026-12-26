@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, env, io, path::Path, process::ExitCode};
 use tribes::{
-    engine::{boot, draw, install, play::Play, vfs::Vfs, vm::Level},
+    engine::{boot, draw, install, play::Play, prefs, vfs::Vfs, vm::Level},
     network::recording::{self, Block, Recording},
     INSTALLER,
 };
@@ -83,12 +83,8 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
 fn prepare_player(game: &Path, user: &Path) -> io::Result<()> {
     use std::io::Write;
     let file = user.join("base/prefs/clientPrefs.cs");
-    let mut prefs = std::fs::read_to_string(&file).unwrap_or_default();
-    let accepted = prefs.lines().any(|line| {
-        let line = line.replace(['"', ' ', ';'], "").to_ascii_lowercase();
-        line == "$pref::acceptedeula=1" || line == "$pref::acceptedeula=true"
-    });
-    if accepted {
+    let settings = prefs::read(&file)?;
+    if prefs::has_accepted(&settings) {
         return Ok(());
     }
     let licence = std::fs::read(game.join("base/EULA.txt"))?;
@@ -100,12 +96,7 @@ fn prepare_player(game: &Path, user: &Path) -> io::Result<()> {
     if !answer.trim().eq_ignore_ascii_case("yes") {
         return Err(io::Error::other("the licence was not accepted"));
     }
-    prefs.push_str("\n$pref::AcceptedEULA = \"1\";\n$pref::SkipIntro = \"1\";\n");
-    if !prefs.contains("$pref::Player0") {
-        prefs.push_str("$pref::Player0 = \"Player\\tHuman Male\\tbeagle\\tMale1\\t1\";\n");
-    }
-    std::fs::create_dir_all(file.parent().expect("a folder"))?;
-    std::fs::write(file, prefs)
+    prefs::accept(&file, settings)
 }
 /// Run a dedicated server without graphics, let a few
 /// seconds pass and list the engine calls that are still missing.
@@ -130,6 +121,16 @@ fn check_server(options: &[String]) -> io::Result<()> {
     let mistakes = vm.console.iter().filter(|(level, _)| *level != Level::Info);
     for (_, line) in mistakes {
         println!("{line}");
+    }
+    let all = vm.compatibility();
+    println!(
+        "Of the original engine's functions, {} are here, {} are not needed on a Mac today, \
+         and {} are missing. These do nothing, or only a part:",
+        all.done, all.ignored, all.missing
+    );
+    for gap in all.gaps {
+        let name = format!("{} {}", gap.class, gap.name);
+        println!("{:>8} {}  ({})", gap.state, name.trim(), gap.note);
     }
     println!("Calls so far to engine functions that are still to be written:");
     for (name, count, original) in vm.coverage() {

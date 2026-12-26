@@ -44,7 +44,7 @@ mod vehicle;
 mod zoom;
 
 use super::boot::TICK;
-use super::vm::{number::to_int, Creation, Level, Objects, Vm};
+use super::vm::{number::to_int, Creation, Level, Objects, Vm, MAX_STEPS};
 use calls::Calls;
 use classes::{Class, Classes, Field};
 use data::{Data, Kind};
@@ -53,6 +53,9 @@ use std::{
     rc::Rc,
     time::Instant,
 };
+
+/// Scheduled calls that run in one tick at most.
+const MOST_EVENTS: usize = 10_000;
 
 pub const ROOT: u32 = u32::MAX;
 /// Bits of `$TypeMasks`.
@@ -184,6 +187,10 @@ pub struct Sim {
     net: net::Net,
     /// Writes down what the player at this computer is told.
     recorder: Option<recorder::Recorder>,
+    /// Recordings that could not be saved yet, with their paths.
+    unsaved: Vec<(Rc<str>, Vec<u8>)>,
+    /// Scheduled calls that did not come to an end, so that each is told once.
+    endless: BTreeSet<Rc<str>>,
     /// A server that the player waits for.
     joining: Option<mirror::Joining>,
     browse: browse::Browse,
@@ -242,6 +249,8 @@ impl Default for Sim {
             mirror: None,
             net: Default::default(),
             recorder: None,
+            unsaved: Vec::new(),
+            endless: BTreeSet::new(),
             joining: None,
             browse: browse::Browse::default(),
             outbox: Vec::new(),
@@ -894,13 +903,22 @@ impl Vm<Sim> {
     /// Move game time forward and run what becomes due, in order.
     pub fn advance(&mut self, milliseconds: u32) {
         let end = self.host.time.saturating_add(milliseconds);
+        let (mut steps, mut names) = (0, HashMap::<_, usize>::new());
         while let Some((&(at, number), _)) = self.host.events.first_key_value() {
             if at > end || self.host.quit {
                 break;
             }
+            let run: usize = names.values().sum();
+            if run >= MOST_EVENTS || steps >= MAX_STEPS {
+                let most = names.iter().max_by_key(|(_, count)| **count);
+                let (name, count) = most.expect("a call");
+                self.warn_of_endless(name, *count, run);
+                break;
+            }
             let event = self.host.events.remove(&(at, number)).unwrap();
             self.host.due.remove(&number);
-            self.host.time = at;
+            // Those left over from the last time come late.
+            self.host.time = self.host.time.max(at);
             if self.host.get(event.target).is_none() {
                 continue;
             }
@@ -909,10 +927,44 @@ impl Vm<Sim> {
             } else {
                 self.call(&event.name, &event.args);
             }
+            steps += self.steps_of_last_call();
+            *names.entry(event.name).or_default() += 1;
         }
         self.host.time = end;
     }
+    /// Calls that schedule themselves again at once would never let time pass.
+    fn warn_of_endless(&mut self, name: &Rc<str>, count: usize, all: usize) {
+        if self.host.endless.insert(name.clone()) {
+            let text = format!(
+                "Scheduled calls don't come to an end: {count} of the last {all} ran {name}. \
+                 The rest waits for the next tick."
+            );
+            self.print(Level::Error, text);
+        }
+    }
 
+    /// Which of the original's functions this engine has.
+    pub fn compatibility(&self) -> calls::Compatibility {
+        let mut result = calls::Compatibility::default();
+        for (class, name) in self.host.calls.names() {
+            let has = self
+                .ancestry(class)
+                .any(|above| self.has_native(above, name));
+            if !has {
+                result.missing += 1;
+                continue;
+            }
+            match calls::gap(class, name) {
+                None => result.done += 1,
+                Some(gap) if gap.state == "ignored" => result.ignored += 1,
+                Some(gap) => result.gaps.push(gap),
+            }
+        }
+        result
+            .gaps
+            .sort_by_key(|gap| (gap.state, gap.class, gap.name));
+        result
+    }
     /// Calls that did nothing, most frequent first. True if the original
     /// engine has them, so they are still to be written. The rest are mistakes
     /// in the scripts, or functions a script file would have defined.

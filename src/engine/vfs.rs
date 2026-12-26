@@ -8,12 +8,34 @@
 use crate::{archive, invalid};
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 const BASE: &str = "base";
+
+/// Replace a file at once, so that a failure leaves the old one as it was.
+pub fn save(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    // Where the file is a link, what it points to changes.
+    let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let name = file.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let new = file.with_file_name(format!(
+        ".{}.{}.new",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let write = || {
+        let mut out = fs::File::create(&new)?;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+        fs::rename(&new, &file)
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&new);
+    })
+}
 
 #[derive(Clone)]
 enum Source {
@@ -177,7 +199,7 @@ impl Vfs {
         let name = normalize(path)?;
         let target = self.user_path(&name)?;
         fs::create_dir_all(target.parent().unwrap())?;
-        fs::write(&target, bytes)?;
+        save(&target, bytes)?;
         // This is the highest layer, so the new file always wins.
         self.insert(name, Source::Loose(target));
         Ok(())
