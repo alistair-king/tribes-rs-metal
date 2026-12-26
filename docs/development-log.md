@@ -3785,3 +3785,19 @@ Formatting and strict Clippy passed. In the full run 187 of 189 tests passed. Th
 - The last correction of the `ScoutFlyer` is sometimes 0.126, above the limit of 0.1, and always the same number.
 
 Neither cause is known yet. The first may be a real fault in joining. No independent reviewer was available.
+
+### Shadows, shields and beacons
+
+These follow what the original program does, read from its machine code. No code was taken over.
+
+- A shadow falls along one fixed direction, not along the sun. `shadows.rs` draws the outline of a shape from there into a part of one shared picture and lays it on the faces of the ground and of buildings. The levels of detail for the slider are numbers in the original's classes, so they are constants here too.
+- A shield is a ball around the shape with a drifting picture. Our server counts the hits, and a message goes out when the count changes.
+- For a beacon, `beacons.rs` works out where to point the weapon in hand. It ignores the speed of the player, and knows only grenades and straight shots.
+- A landing plays the sequence `land`, and then plays it backwards at a quarter of the speed.
+
+There are pictures and tests for each, and a test over the network for shields and beacons.
+
+### Light and moving weapons
+
+- Explosions in the original have no light of their own, although we had listed that as missing. Light comes from shots with `hasLight`, from items and from carried images with a `lightType`. The shader adds up to 16 of them per view.
+- `image/motion.rs` plays the sequences that states name, scaled to the length of the state. A flash holds its sequence at a random moment and plays the one with the same name and `_vis`. A `spin` sequence follows `stateSpinThread`.

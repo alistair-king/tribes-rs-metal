@@ -6,11 +6,12 @@ use crate::{
     engine::{
         matrix::{self, Transform, Vector},
         sim::{
-            animation::Played, camera::Orbit, image::Seen, input as player_input, shape::Health,
-            sound::Part, targets::Described, vehicle::Driven, Sim,
+            animation::Played, camera::Orbit, image::Seen, input as player_input, lock,
+            shape::Health, sound::Part, targets::Described, vehicle::Driven, Sim,
         },
         vm::Vm,
     },
+    movement::GETTING_UP,
     network::{
         wire::{Record, Value},
         Move,
@@ -144,6 +145,11 @@ impl Vm<Sim> {
             self.receive_vehicle(mirror, id, object);
         } else if self.host.is_a(id, "Item") {
             self.receive_item(id, object);
+        } else if self.host.is_a(id, "BeaconObject") {
+            let kind = object.int("beaconType");
+            if let Some(kind) = kind.and_then(|kind| lock::BEACONS.get(kind as usize)) {
+                self.host.set(id, "beaconType", kind);
+            }
         } else if self.host.is_a(id, "Camera") {
             if let Some(position) = object.place("position") {
                 let turn = ["pitch", "yaw"].map(|name| object.float(name).unwrap_or(0.));
@@ -271,6 +277,10 @@ impl Vm<Sim> {
             };
             self.host.shape(id).animation.receive_fade(fade);
         }
+        if let Some(normal) = object.place("shield").filter(|_| !new) {
+            let power = object.float("shieldPower").unwrap_or(1.);
+            self.host.shape(id).shield.hit(normal, power);
+        }
         if object.get("mounted").is_some() {
             let seat = object.int("mount").zip(object.int("mountNode"));
             let seat = seat.map(|(mount, node)| (mount as u32, node as u32));
@@ -310,6 +320,12 @@ impl Vm<Sim> {
         let shape = self.host.shape(id);
         shape.body.velocity = V(ahead[0] * speed, ahead[1] * speed, ahead[2] * speed);
         shape.body.support = None;
+        if let Some(state) = object.int("state") {
+            let left = object.int("recover").unwrap_or(0) as u32;
+            // Messages do not say how much of it is getting up.
+            let up = shape.body.recover.map_or(left * GETTING_UP, |(_, up)| up);
+            shape.body.recover = (state as u32 == RECOVERS).then_some((left, up));
+        }
         (shape.pitch, shape.head) = (part("headX") * look, part("headZ") * free);
         shape.yaw = yaw;
         let step = object.all("move").find_map(|value| match value {

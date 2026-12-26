@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.12 — 2026-12-26
+
+### Added
+
+- Players, vehicles and items cast shadows on the ground and on buildings. The slider in the options works: outlines, round shadows or none.
+- Shields light up when they take a hit, also in recordings and on servers elsewhere.
+- Marks over the beacons and target lasers of one's own team, with the distance and where to point the weapon in hand. `setBeaconNames` works.
+- Players go down after a hard landing and get up again.
+- Weapons and packs move as their states say: recoil, reloading, spinning barrels and muzzle flashes. Servers send which sequence belongs to a state.
+- Shots, items and carried things light up what is near them, as their datablocks say.
+
 ## 0.2.11 — 2026-12-26
 
 ### Changed

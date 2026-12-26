@@ -1048,6 +1048,11 @@ impl Model {
         sequences.position(|s| s.name.eq_ignore_ascii_case(name))
     }
 
+    /// The sequence that shows and hides the parts of another one.
+    pub fn find_flash(&self, sequence: usize) -> Option<usize> {
+        self.find_sequence(&format!("{}_vis", self.sequences.get(sequence)?.name))
+    }
+
     /// The number of each wheel, its node and the sequence of its spring.
     pub fn wheels(&self) -> Vec<(usize, usize, usize)> {
         const MOST: usize = 8;

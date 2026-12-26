@@ -3,6 +3,7 @@
 use super::{
     super::{
         goals::Kind,
+        lock,
         methods::{truth, Row},
         Sim,
     },
@@ -73,6 +74,10 @@ impl Vm<Sim> {
     /// A name such as `Main Generator`. Words that begin with an underscore
     /// are for scripts only.
     fn target_name(&self, id: u32) -> String {
+        if self.host.is_a(id, "BeaconObject") {
+            let name = &self.host.screen.beacons[lock::beacon_kind(&self.host, id)];
+            return (**name).into();
+        }
         let words = self.host.targets.words(id);
         let words = words.map(|tag| self.tagged(&tag));
         let shown = words.iter().filter(|word| !word.starts_with('_'));

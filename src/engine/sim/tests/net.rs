@@ -252,6 +252,46 @@ impl Party {
         off.sort_by(f32::total_cmp);
         off
     }
+    fn shields_and_beacons_arrive(&mut self) {
+        let made = self.server(
+            "$b = new BeaconObject() { dataBlock = DeployedBeacon; };
+             $b.setTransform(pl(0).getTransform()); $b.setBeaconType(friend);
+             return pl(0).getId() SPC $b.getId();",
+        );
+        let [hit, beacon] = [0, 1].map(|i| {
+            let id = made.split(' ').nth(i).unwrap();
+            id.parse::<u32>().unwrap()
+        });
+        self.wait(500);
+        let shields = |party: &mut Self| {
+            (1..party.vms.len())
+                .map(|who| {
+                    let copy = party.copy(who, hit);
+                    party.vms[who].host.shape(copy).shield.hits
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = shields(self);
+        self.server("pl(0).playShieldEffect(\"0 0 1\");");
+        self.wait(500);
+        let after = shields(self);
+        assert!(
+            after.iter().zip(&before).all(|(a, b)| *a == b + 1),
+            "{before:?} {after:?}"
+        );
+        for who in 1..self.vms.len() {
+            let copy = self.copy(who, beacon);
+            let kind = self.vms[who].eval_text(&format!("return {copy}.getBeaconType();"));
+            assert_eq!(&*kind, "friend");
+        }
+        self.server("$b.delete();");
+    }
+    /// What an object of the server is in the program of a player.
+    fn copy(&self, who: usize, id: u32) -> u32 {
+        let guest = self.vms[0].host.net.guests.values().nth(who - 1).unwrap();
+        let number = guest.seen.number(id).expect("seen");
+        self.vms[who].ghost(number).expect("a copy")
+    }
     pub fn server(&mut self, code: &str) -> String {
         self.vms[0].eval_text(code).to_string()
     }
@@ -391,6 +431,7 @@ fn two_players_and_a_server_agree() {
         "pl(1).setTransform(vectorAdd(pl(0).getPosition(), \"0 8 1\") SPC \"0 0 1 3.14159\");",
     );
     party.wait(500);
+    party.shields_and_beacons_arrive();
     party.vms[2].input("mouse", "button0", 1.);
     let mut most = 0;
     for _ in 0..20 {

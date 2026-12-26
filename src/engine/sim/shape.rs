@@ -48,6 +48,23 @@ impl Health {
     }
 }
 
+/// What shows when a shield takes a hit.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Shield {
+    /// Counts up, so that each is drawn once.
+    pub hits: u32,
+    pub normal: Vector,
+    pub power: f32,
+}
+impl Shield {
+    pub fn hit(&mut self, normal: Vector, power: f32) {
+        *self = Self {
+            hits: self.hits + 1,
+            normal,
+            power,
+        };
+    }
+}
 #[derive(Default)]
 pub(super) struct Shape {
     pub damage: f32,
@@ -98,6 +115,7 @@ pub(super) struct Shape {
     pub liquid: Option<usize>,
     /// Beyond the edge of the mission.
     pub outside: bool,
+    pub shield: Shield,
 }
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
@@ -479,9 +497,13 @@ const STATE: &[Row] = &[
     ("ShapeBase", "blowup", blow_up),
     ("Item", "blowup", blow_up),
     ("StaticShape", "blowup", blow_up),
-    // These only change how it looks, which is not drawn yet.
+    // Only changes how it looks, which is not drawn yet.
     ("ShapeBase", "setJammerFX", |_, _| ().into()),
-    ("ShapeBase", "playShieldEffect", |_, _| ().into()),
+    ("ShapeBase", "playShieldEffect", |vm, a| {
+        let normal = matrix::numbers(&a[1]);
+        vm.host.shape(this(a)).shield.hit(normal, 1.);
+        ().into()
+    }),
     ("ShapeBase", "setVelocity", |vm, a| {
         let [x, y, z] = matrix::numbers(&a[1]);
         let shape = vm.host.shape(this(a));

@@ -3,6 +3,7 @@
 use super::super::{
     classes::Field,
     data::{Data, Kind},
+    methods::truth,
     Sim,
 };
 use crate::{
@@ -165,13 +166,32 @@ impl Sim {
             (0..most).take_while(|i| time(i) < 1.).count()
         };
         let count = |n: usize| Some(Some(Value::Number(n as f64)));
+        let state = |name: &str| self.text_at(id, name, &ask.slot.to_string());
+        let sequence = || {
+            let shape = self.space.shapes.get(&*self.text(id, "shapeFile"))?;
+            let shape = shape.as_ref()?;
+            Some((shape, shape.find_sequence(&state("stateSequence"))?))
+        };
         let float = |n: f32| Some(Some(Value::Word(n.to_bits())));
         match (class, ask.name) {
             // Without a sum to compare there is nothing to refuse.
             (_, "computeCRC") => count(0),
             // The same for every datablock. Scripts can't change them.
             (_, "stateScaleAnimation") => count(1),
-            (_, "stateFlashSequence") => count(0),
+            // Sequences go by number.
+            ("ShapeBaseImageData", "stateFlashSequence") => {
+                let flashes = truth(&state("stateSequenceRandomFlash"));
+                count(usize::from(flashes && sequence().is_some()))
+            }
+            ("ShapeBaseImageData", "sequence") => {
+                Some(sequence().map(|(_, number)| Value::Number(number as f64)))
+            }
+            ("ShapeBaseImageData", "sequenceVis") => {
+                let flashes = truth(&state("stateSequenceRandomFlash"));
+                let found = sequence().filter(|_| flashes);
+                let found = found.and_then(|(shape, number)| shape.find_flash(number));
+                Some(found.map(|number| Value::Number(number as f64)))
+            }
             // These come twice.
             (_, "minSpin") => float(self.number(id, "minSpinSpeed")),
             (_, "maxSpin") => float(self.number(id, "maxSpinSpeed")),

@@ -31,7 +31,7 @@ const MOST_BOUNCES: usize = 5;
 const BOUNCE_GAP: f32 = 0.05;
 /// A grenade starts this far behind the muzzle.
 const SETBACK: f32 = 0.15;
-const GRAVITY: f32 = -20. * 0.4905;
+pub(super) const GRAVITY: f32 = -20. * 0.4905;
 /// Liquids up to this position in the list are water. The rest are lava.
 const LAST_WATER: usize = 3;
 /// Bits that directions keep when they are sent.

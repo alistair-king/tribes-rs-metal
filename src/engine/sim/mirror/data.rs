@@ -16,6 +16,9 @@ const FULL: f32 = 255.;
 /// Fields of images that name a state by its number.
 const TRANSITION: &str = "statetransitionon";
 
+/// The sequence of a state. Servers send its number.
+const SEQUENCE: &str = "stateSequence";
+
 /// Left out if they are as in `ShapeBaseData`, although some classes that
 /// inherit them start with something else.
 const BASIC: [(&str, f32); 4] = [
@@ -43,6 +46,13 @@ fn groups(record: &Record) -> Vec<Group<'_>> {
         }
         let name = match name.rsplit_once('.') {
             Some((name, part)) if part.len() == 1 => name,
+            _ => name,
+        };
+        let name = match (record.class, name) {
+            ("ShapeBaseImageData", "sequence") => SEQUENCE,
+            ("ShapeBaseImageData", "stateFlashSequence") => "stateSequenceRandomFlash",
+            // Follows from the other.
+            ("ShapeBaseImageData", "sequenceVis") => continue,
             _ => name,
         };
         // Only these come in groups that can be left out.
@@ -184,6 +194,9 @@ impl Sim {
                     (Kind::Color8, _) => {
                         let bytes = values.iter().map(|v| (float(v) * FULL).round() as i32);
                         Data::Ints(bytes.collect())
+                    }
+                    (Kind::Text, value) if group.name.eq_ignore_ascii_case(SEQUENCE) => {
+                        Data::Text(format!("#{}", record_number(value)).into())
                     }
                     (Kind::Text, value) => Data::Text(record_number(value).to_string().into()),
                     _ => Data::Ints(values.iter().map(|v| int(v)).collect()),

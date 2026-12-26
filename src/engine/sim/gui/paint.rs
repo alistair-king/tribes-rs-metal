@@ -2,7 +2,7 @@
 use super::{
     super::Sim,
     art::{Font, Image},
-    chat, edit, hud, lists, log,
+    beacons, chat, edit, hud, lists, log,
     look::{Color, Look},
     map, markers, meters, popup, rich, scroll, shell, slots, tabs, tree, views, Rect,
 };
@@ -112,7 +112,7 @@ const PAINTERS: &[(&str, Paint)] = &[
     ("GuiBitmapCtrl", bitmap),
     ("GuiChunkedBitmapCtrl", bitmap),
     ("GuiConsoleVariableCtrl", hud::expression),
-    ("GameTSCtrl", |_, _, _| {}),
+    ("GameTSCtrl", beacons::paint),
     ("GuiDashBoardCtrl", |_, _, _| {}),
     ("HudCtrl", hud::frame),
     ("HudBitmapCtrl", hud::bitmap),
@@ -370,6 +370,31 @@ impl Painter<'_> {
             quads.extend([a, b, c, a, c, d]);
         }
         self.quads(&quads, 0);
+    }
+    /// A line of any width.
+    pub fn line(&mut self, [from, to]: [[f32; 2]; 2], width: f32, color: Color) {
+        let along = [to[0] - from[0], to[1] - from[1]];
+        let length = along[0].hypot(along[1]).max(1e-3);
+        let [x, y] = [-along[1], along[0]].map(|n| n / length * width / 2.);
+        let corner = |[a, b]: [f32; 2], side: f32| ([a + x * side, b + y * side], [0.; 2]);
+        let [a, b] = [corner(from, -1.), corner(to, -1.)];
+        let [c, d] = [corner(to, 1.), corner(from, 1.)];
+        self.mesh(None, &[a, b, c, a, c, d], color);
+    }
+    /// A picture around a place, turned by an angle.
+    pub fn turned(&mut self, image: &Image, at: [f32; 2], angle: f32, color: Color) {
+        let (sin, cos) = angle.sin_cos();
+        let corner = |u: f32, v: f32| {
+            let x = (u - 0.5) * image.size[0] as f32;
+            let y = (v - 0.5) * image.size[1] as f32;
+            (
+                [at[0] + x * cos - y * sin, at[1] + x * sin + y * cos],
+                [u, v],
+            )
+        };
+        let [a, b] = [corner(0., 0.), corner(1., 0.)];
+        let [c, d] = [corner(1., 1.), corner(0., 1.)];
+        self.mesh(Some(image), &[a, b, c, a, c, d], color);
     }
     fn texture(&mut self, image: &Image) -> u32 {
         let feed = &mut self.feed;

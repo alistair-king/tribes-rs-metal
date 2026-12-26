@@ -1,6 +1,6 @@
 //! What messages say about an object. The layouts in `wire.txt` ask for values
 //! by name, and the answers come from the state of the game.
-use super::super::{lock::Aim, shape::Health, shape::Shape, Sim};
+use super::super::{lock::beacon_kind, lock::Aim, shape::Health, shape::Shape, Sim};
 use crate::{
     engine::{
         matrix::{quaternion, Transform, Vector},
@@ -127,6 +127,7 @@ impl Teller<'_> {
                 let slot = unit.key.1 as usize;
                 Some(sim.shapes.get(&id)?.sounds.get(slot)?.1)
             }
+            (_, "shield") => Some(sim.shapes.get(&id)?.shield.hits),
             _ if sim.is_a(id, "Projectile") => {
                 let flown = sim.flown(id)?;
                 match first.0 {
@@ -194,6 +195,10 @@ impl Teller<'_> {
             "crc" => Some(Value::Word(0)),
             "alarm" | "unused" | "hidden" => flag(false),
             "initial" => flag(true),
+            "beaconType" => {
+                let kind = beacon_kind(sim, id) as u32;
+                self.unusual(kind > 0, number(kind))
+            }
             "powered" => flag(sim.shapes.get(&id).is_some_and(|shape| shape.powered)),
             "controlled" => flag(self.steers),
             "pitch" => word(sim.shapes.get(&id).map_or(0., |shape| shape.pitch)),
@@ -318,7 +323,11 @@ impl Teller<'_> {
                     _ => flag(seen.flags[which?]),
                 }
             }
-            // What shields and beams look like isn't sent.
+            "shield" if !self.new && shape.shield.hits > 0 => {
+                Some(Value::Place(shape.shield.normal))
+            }
+            "shieldPower" => number(shape.shield.power),
+            // How jammers look isn't sent.
             _ => None,
         }
     }

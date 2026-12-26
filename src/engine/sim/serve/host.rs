@@ -305,8 +305,14 @@ impl Vm<Sim> {
         }
     }
     /// Tell a player about all datablocks that it doesn't know as they are now.
-    pub(super) fn teach(&self, guest: &mut Guest) {
+    pub(super) fn teach(&mut self, guest: &mut Guest) {
         let numbered = self.host.numbered_datablocks();
+        for (_, id) in &numbered {
+            // The numbers of sequences are in the shapes.
+            if self.host.is_a(*id, "ShapeBaseImageData") {
+                self.model(&self.host.text(*id, "shapeFile"));
+            }
+        }
         let numbers: HashMap<_, _> = numbered.iter().map(|(number, id)| (*id, *number)).collect();
         let news = numbered.into_iter().filter_map(|(number, id)| {
             let record = self.host.describe_datablock(id, &numbers).record(|_| true);
@@ -351,7 +357,7 @@ impl Vm<Sim> {
         }
     }
     /// The same with the rest of the game at hand.
-    fn with_hearer(&mut self, id: u32, run: impl FnOnce(&Self, &mut Guest)) {
+    fn with_hearer(&mut self, id: u32, run: impl FnOnce(&mut Self, &mut Guest)) {
         if let Some(mut guest) = self.host.net.guests.remove(&id) {
             run(self, &mut guest);
             self.host.net.guests.insert(id, guest);

@@ -17,6 +17,8 @@ The order within a view: sky, terrain, objects, water, force fields, then everyt
 
 Effects learn about explosions from `Sim::blasts`. They remember the last number they saw, so nothing is shown twice.
 
+`scene/shadows.rs` finds what casts a shadow (`Caster`), draws its outline with `outline` into the picture `SHADES`, and puts it on the faces below, cut to the shadow's box by `inside`. `scene/shields.rs` draws a ball for each `Shape.shield` that was hit within the datablock's `shieldEffectLifetimeMS`. `scene/lights.rs` collects the lights of shots, items and images into `View.lights`, nearest first. Marks over beacons belong to the interface: `gui/beacons.rs` paints them for `GameTSCtrl`.
+
 ## `draw.rs`
 
 The border to the Mac. It has no idea what a player is.
@@ -27,6 +29,8 @@ The border to the Mac. It has no idea what a player is.
 - `run(title, game)` opens the window and returns when it closes. `picture(feed, width, height)` draws without a window, for the tests.
 
 Structs that cross the border are `#[repr(C)]` and have the same layout in `native/scene.h`. The C compiler checks the sizes there.
+
+`Shades` holds up to 64 views from the light. They are drawn before the other views, each into its own part of one picture with the number `SHADES`.
 
 ## `sim/sound.rs` and `speaker.rs`
 

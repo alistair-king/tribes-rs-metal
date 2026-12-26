@@ -28,13 +28,16 @@ typedef struct {
     const SceneVertex *vertices;
 } SceneBuffer;
 
+enum { SceneLights = 16 };
 // The shader reads this part.
 typedef struct {
     float camera[4][4];
     float eye[4], fog[4], sun[4], sunColor[4], ambient[4];
     // Left, top, width and height in pixels.
     float area[4];
+    float lights[SceneLights][2][4];
 } SceneView;
+_Static_assert(sizeof(SceneView) == 672, "View layout");
 
 typedef struct {
     // The first one fills the window. Later ones are in front of earlier ones.
@@ -48,9 +51,17 @@ typedef struct {
     size_t vertexCount;
     const SceneDraw *draws;
     size_t drawCount;
+    // Drawn first, white on black, into a picture that the other draws can use.
+    const SceneView *shades;
+    size_t shadeCount;
+    const SceneDraw *shadeDraws;
+    size_t shadeDrawCount;
     uint32_t captureMouse, quit;
     SoundFrame sound;
 } SceneFrame;
+
+// The number of that picture, and its size.
+enum { SceneShades = 0xffffffff, SceneShadeSize = 1024 };
 
 enum { SceneKey, SceneButton, SceneMotion, SceneWheel, SceneText, SceneFocus, SceneMusicEnd };
 typedef struct {

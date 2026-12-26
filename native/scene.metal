@@ -15,6 +15,8 @@ struct Draw {
 struct View {
     float4x4 camera;
     float4 eye, fog, sun, sunColor, ambient, area;
+    // Place and reach, then colour. The last part of eye says how many.
+    struct { float4 place, color; } lights[16];
 };
 // These match src/engine/draw.rs.
 constant uint SCREEN = 1, LIT = 2, FOG = 4, CUTOUT = 8, WEIGHTED = 16, FADES = 32, BAKED = 64, CLAMPED = 2048;
@@ -47,6 +49,19 @@ vertex Point sceneVertex(uint id [[vertex_id]], const device Vertex *mesh [[buff
     return out;
 }
 
+// What shots and the like add to the light of the sun.
+static float3 lamps(constant View &view, float3 delta, float3 normal) {
+    float3 sum = 0;
+    for (int i = 0; i < int(view.eye.w); i++) {
+        float3 way = view.lights[i].place.xyz - view.eye.xyz - delta;
+        float far = length(way);
+        // Surfaces that face it nearly sideways still get most of it.
+        float faces = saturate(dot(normal, way) / max(far, 0.01) * 4);
+        sum += view.lights[i].color.rgb * faces * saturate(1 - far / view.lights[i].place.w);
+    }
+    return sum;
+}
+
 fragment float4 sceneFragment(Point in [[stage_in]], constant View &view [[buffer(1)]],
                               constant Draw &draw [[buffer(2)]],
                               texture2d<float> picture [[texture(0)]],
@@ -58,11 +73,18 @@ fragment float4 sceneFragment(Point in [[stage_in]], constant View &view [[buffe
     float4 color = texel * in.color;
     float length2 = dot(in.normal, in.normal);
     float sun = length2 > 0 ? saturate(-dot(in.normal, view.sun.xyz) / sqrt(length2)) : 0;
+    float3 side = cross(dfdx(in.delta), dfdy(in.delta));
+    float3 more = 0;
+    if (draw.mode & (BAKED | LIT)) {
+        // Buildings have no normals of their own.
+        float3 normal = length2 > 0 ? in.normal : side * (dot(side, in.delta) > 0 ? -1 : 1);
+        more = lamps(view, in.delta, normal / max(length(normal), 1e-9));
+    }
     if (draw.mode & BAKED)
-        color.rgb *= saturate(baked.sample(edge, in.light).rgb +
+        color.rgb *= saturate(more + baked.sample(edge, in.light).rgb +
                               (length2 > 0 ? view.ambient.rgb + sun * view.sunColor.rgb : 0));
     else if (draw.mode & LIT)
-        color.rgb *= saturate(view.ambient.rgb + sun * view.sunColor.rgb);
+        color.rgb *= saturate(more + view.ambient.rgb + sun * view.sunColor.rgb);
     float far = saturate((length(in.delta) - view.fog.w) / max(view.sun.w - view.fog.w, 1.0));
     if (draw.mode & FOG) color.rgb = mix(color.rgb, view.fog.rgb, far);
     if (draw.mode & FADES) color *= 1 - far;

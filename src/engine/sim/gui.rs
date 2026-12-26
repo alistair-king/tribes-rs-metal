@@ -8,6 +8,7 @@ use crate::engine::vm::{number::to_int, Objects, Vm};
 use std::{collections::HashMap, rc::Rc};
 
 pub mod art;
+mod beacons;
 mod browser;
 mod chat;
 mod controls;
@@ -67,6 +68,8 @@ pub(super) struct Screen {
     dialogs: Vec<(u32, u32)>,
     controls: HashMap<u32, Control>,
     cursor: bool,
+    /// What beacons are called, by their kind.
+    pub beacons: [Rc<str>; 3],
     /// Milliseconds, for things that blink.
     pub clock: u32,
     mouse: events::Mouse,
@@ -105,6 +108,7 @@ pub(super) struct Screen {
 impl Default for Screen {
     fn default() -> Self {
         Self {
+            beacons: ["Target Beacon", "Marker Beacon", "Bomb Target"].map(Rc::from),
             art: art::Art::default(),
             looks: HashMap::new(),
             size: [640, 480],

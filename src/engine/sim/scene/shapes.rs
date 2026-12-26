@@ -178,17 +178,17 @@ impl Scene {
         }
         // What it carries moves along with it.
         let shift = place.then(vm.host.transform(id).inverse());
-        for (file, at, tag) in vm.carried(id) {
-            let Some(parts) = self.parts(vm, &file) else {
+        for image in vm.carried(id) {
+            let Some(parts) = self.parts(vm, &image.file) else {
                 continue;
             };
             let at = if inside {
                 let now = vm.eye(id);
-                sight.eye.then(now.inverse()).then(at)
+                sight.eye.then(now.inverse()).then(image.place)
             } else {
-                shift.then(at)
+                shift.then(image.place)
             };
-            let own = vm.expand_tag(&tag, &[]);
+            let own = vm.expand_tag(&image.skin, &[]);
             let look = Look {
                 place: at,
                 scale: [1.; 3],
@@ -196,7 +196,7 @@ impl Scene {
                 opacity,
                 node: None,
             };
-            let pose = parts.model.pose(&[]);
+            let pose = parts.model.pose(&image.running);
             self.model(vm, &parts, &pose, look, sight);
         }
     }

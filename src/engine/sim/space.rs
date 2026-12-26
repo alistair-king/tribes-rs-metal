@@ -43,7 +43,7 @@ pub(super) struct Space {
     /// Solid objects whose geometry is out of date.
     changed: BTreeSet<u32>,
     hulls: HashMap<Rc<str>, (Triangles, Bounds)>,
-    shapes: HashMap<Rc<str>, Option<Rc<Model>>>,
+    pub(super) shapes: HashMap<Rc<str>, Option<Rc<Model>>>,
     /// What vehicles collide with, by shape.
     bodies: HashMap<Rc<str>, Rc<Hull>>,
     pub gravity: f32,

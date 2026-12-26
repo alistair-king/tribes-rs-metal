@@ -33,7 +33,7 @@ const FALLS: f32 = -10.;
 /// A player who moves this fast has recovered.
 const RECOVERED: f32 = 1.3;
 /// Getting up takes this many times as long as going down.
-const GETTING_UP: u32 = 4;
+pub(crate) const GETTING_UP: u32 = 4;
 
 /// The script values of an armour, and its mass with everything it carries.
 #[derive(Clone, Copy)]

@@ -15,15 +15,15 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 **Engine calls**
 
 - `launchDedicatedServer` does nothing, so **DEDICATED** in the menu for hosting fails. Start such a server from a terminal.
-- `installThreat`, `setPersistent`, `setPowerAudioProfiles`, `scopeWhenSensorVisible`, `setPath`, `setBeaconNames`, `stripMLControlChars`, `setObjectActiveImage`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
+- `installThreat`, `setPersistent`, `setPowerAudioProfiles`, `scopeWhenSensorVisible`, `setPath`, `stripMLControlChars`, `setObjectActiveImage`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
 - `setInvincibleMode` and `setMomentumVector` are accepted but have no effect.
 - What `setSeq` counts is unknown.
 
 **Pictures**
 
-- No shadows, decals, reflections, light from explosions, shield flashes, lens flares, foot puffs or alarm lights.
-- Marks over beacons and the glow of stations are missing.
-- A weapon does not show the sequences of its states, and landing has no animation.
+- No decals, reflections, lens flares, foot puffs, alarm lights or glow of stations.
+- How light from shots fades with distance is a guess. Up to 16 of them show at once.
+- Jammers look like nothing. Marks over beacons leave out the speed of the player, and aim only with grenades and straight shots.
 
 **Interface**
 
@@ -44,7 +44,7 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 **Multiplayer**
 
 - Only between programs on one Mac. The server browser finds nothing.
-- Warnings about locks and homing missiles, shield flashes, and changed skins of the body aren't sent.
+- Warnings about locks and homing missiles, and changed skins of the body aren't sent.
 - While a mission loads, the server sends up to 8 packets per tick, more than the player asked for.
 
 **Recordings**

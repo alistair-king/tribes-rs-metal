@@ -4,6 +4,7 @@ use super::{
     scene::shoot,
 };
 use crate::engine::{
+    draw::Picture,
     sim::{scene::Scene, Sim},
     vm::{number::to_float, Vm},
 };
@@ -161,4 +162,171 @@ fn rocks_fall_from_the_sky() {
     shoot(&mut scene, &mut vm, 0., "rocks");
     // Smoke, blasts and the rocks themselves.
     assert!(most[0] > 100 && most[1] > 0 && most[3] > 0, "{most:?}");
+}
+
+/// How much darker or brighter two pictures are, over all pixels.
+fn change(a: &Picture, b: &Picture) -> [u64; 2] {
+    let pairs = a.pixels.iter().zip(&b.pixels);
+    pairs.fold([0; 2], |[darker, brighter], (a, b)| {
+        let less = u64::from(a.saturating_sub(*b));
+        [darker + less, brighter + u64::from(b.saturating_sub(*a))]
+    })
+}
+/// Look at the player from the side.
+const ASIDE: &str = "$c = LocalClientConnection.camera; $c.setFlyMode();
+    $c.setTransform(vectorAdd($me.position, \"2 -7 4\") SPC \"1 0 0 0.45\");
+    LocalClientConnection.setControlObject($c);";
+
+#[test]
+#[ignore = "requires the local installer"]
+fn players_cast_shadows() {
+    let (mut vm, _user) = join("shadows");
+    let mut scene = Scene::default();
+    vm.eval_text(&format!("$me = {ME}; {ASIDE}"));
+    ticks(&mut vm, 30);
+    let mut with = |level: &str| {
+        vm.eval_text(&format!("$pref::Shadows = {level};"));
+        shoot(&mut scene, &mut vm, 0., &format!("shadow-{level}"))
+    };
+    let [none, round, outline] = ["0", "0.2", "1"].map(&mut with);
+    let [darker, brighter] = change(&none, &round);
+    assert!(
+        darker > 50_000 && brighter < darker / 50,
+        "{darker} {brighter}"
+    );
+    let [darker, brighter] = change(&none, &outline);
+    assert!(
+        darker > 50_000 && brighter < darker / 50,
+        "{darker} {brighter}"
+    );
+    assert!(round.pixels != outline.pixels);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn shields_light_up() {
+    let (mut vm, _user) = join("shields");
+    let mut scene = Scene::default();
+    vm.eval_text(&format!("$me = {ME}; {ASIDE}"));
+    ticks(&mut vm, 30);
+    let before = shoot(&mut scene, &mut vm, 0., "shield-0");
+    vm.eval_text("$me.playShieldEffect(\"0 0 1\");");
+    let mut brighter = [0.1, 0.1, 0.2].map(|seconds| {
+        let name = format!("shield-{seconds}");
+        change(&before, &shoot(&mut scene, &mut vm, seconds, &name))[1]
+    });
+    brighter[2] /= 10;
+    eprintln!("{brighter:?}");
+    assert!(brighter[0] > 50_000 && brighter[1] > 10_000, "{brighter:?}");
+    assert!(brighter[2] < brighter[1] / 10, "{brighter:?}");
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn a_hard_landing_shows() {
+    let (mut vm, _user) = join("landing");
+    vm.eval_text(&format!("$me = {ME}; $me.setVelocity(\"0 0 -60\");"));
+    let me = vm.eval_text("return $me.getId();").to_string();
+    let me: u32 = me.parse().unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..400 {
+        ticks(&mut vm, 1);
+        let animation = &vm.host.shape(me).animation;
+        let now = animation.landing();
+        if seen.last() != Some(&now) {
+            seen.push(now);
+        }
+    }
+    eprintln!("{seen:?}");
+    // Down, up again, and then something else.
+    let down = seen.iter().position(|now| *now == Some(true));
+    let down = down.expect("a landing");
+    assert_eq!(seen[down..][..3], [Some(true), Some(false), None]);
+}
+
+/// Beacons of both kinds, and where to point a grenade to hit one.
+#[test]
+#[ignore = "requires the local installer"]
+fn beacons_are_marked() {
+    let (mut vm, _user) = join("beacons");
+    let mut scene = Scene::default();
+    vm.eval_text(&format!(
+        "$firstPerson = true; $me = {ME};
+         $me.setInventory(GrenadeLauncher, 1); $me.setInventory(GrenadeLauncherAmmo, 10);
+         $me.use(GrenadeLauncher);"
+    ));
+    ticks(&mut vm, 60);
+    let none = shoot(&mut scene, &mut vm, 0., "beacon-none");
+    let mut with = |kind: &str| {
+        vm.eval_text(&format!(
+            "$b = new BeaconObject() {{ dataBlock = DeployedBeacon; }};
+             $b.setTransform(vectorAdd($me.getWorldBoxCenter(),
+                 vectorScale($me.getEyeVector(), 12)));
+             $b.setTarget($me.team);
+             $b.setBeaconType({kind});"
+        ));
+        let picture = shoot(&mut scene, &mut vm, 0., &format!("beacon-{kind}"));
+        vm.eval_text("$b.delete();");
+        change(&none, &picture)
+    };
+    let [enemy, friend] = ["enemy", "friend"].map(&mut with);
+    eprintln!("{enemy:?} {friend:?}");
+    assert!(enemy != friend && enemy[1] > 1000 && friend[1] > 1000);
+}
+
+/// A weapon moves as its states say, and its shots light up what is near.
+#[test]
+#[ignore = "requires the local installer"]
+fn weapons_move_and_shots_give_light() {
+    let (mut vm, _user) = join("firing");
+    let mut scene = Scene::default();
+    vm.eval_text(&format!(
+        "$firstPerson = true; $me = {ME};
+         $me.setInventory(Chaingun, 1); $me.setInventory(ChaingunAmmo, 100);
+         $me.setInventory(Plasma, 1); $me.setInventory(PlasmaAmmo, 10);
+         $me.use(Chaingun);"
+    ));
+    ticks(&mut vm, 60);
+    let me = vm.eval_text("return $me.getId();").to_string();
+    let me: u32 = me.parse().unwrap();
+    let mut barrel = |vm: &mut Vm<Sim>, name: &str| {
+        shoot(&mut scene, vm, 0., name);
+        let gun = vm.carried(me).into_iter().find(|image| {
+            let shape = vm.model(&image.file).unwrap();
+            shape.find_sequence("spin").is_some()
+        });
+        let gun = gun.expect("a chaingun");
+        let shape = vm.model(&gun.file).unwrap();
+        let named = |name: &str| {
+            let number = shape.find_sequence(name)?;
+            let found = gun.running.iter().find(|(own, _)| *own == number)?;
+            Some(found.1)
+        };
+        [named("spin"), named("fire"), named("fire_vis")]
+    };
+    let still = [0, 1].map(|_| {
+        ticks(&mut vm, 3);
+        barrel(&mut vm, "gun-still")
+    });
+    assert_eq!(still[0][0], still[1][0]);
+    vm.input("mouse", "button0", 1.);
+    ticks(&mut vm, 30);
+    let fires = [0, 1, 2].map(|i| {
+        ticks(&mut vm, 2);
+        barrel(&mut vm, &format!("gun-{i}"))
+    });
+    vm.input("mouse", "button0", 0.);
+    eprintln!("{still:?} {fires:?}");
+    assert!(fires[0][0] != fires[1][0] && fires[1][0] != fires[2][0]);
+    assert!(fires.iter().any(|now| now[2].is_some_and(|at| at > 0.)));
+
+    vm.eval_text("$me.use(Plasma);");
+    ticks(&mut vm, 60);
+    shoot(&mut scene, &mut vm, 0., "plasma-0");
+    vm.input("mouse", "button0", 1.);
+    let mut most = 0;
+    for i in 1..14 {
+        ticks(&mut vm, 1);
+        shoot(&mut scene, &mut vm, 0.032, &format!("plasma-{i}"));
+        most = most.max(scene.feed_lights());
+    }
+    assert!(most > 0, "no light");
 }

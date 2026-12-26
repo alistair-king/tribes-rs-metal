@@ -25,6 +25,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     id<MTLBuffer> moving[FramesInFlight];
     NSUInteger turn;
     dispatch_semaphore_t free;
+    MTLRenderPassDescriptor *shadePass;
 }
 - (instancetype)initWithShader:(NSString *)shader {
     self = [super init];
@@ -119,22 +120,62 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
             moving[turn] = [_device newBufferWithLength:length * 3 / 2 options:MTLResourceStorageModeShared];
         memcpy(moving[turn].contents, f->vertices, length);
     }
+    if (f->shadeCount && [self makeShades]) {
+        id<MTLRenderCommandEncoder> e = [commands renderCommandEncoderWithDescriptor:shadePass];
+        [self encode:e draws:f->shadeDraws count:f->shadeDrawCount views:f->shades count:f->shadeCount
+               width:SceneShadeSize height:SceneShadeSize];
+        [e endEncoding];
+    }
     pass.colorAttachments[0].clearColor = MTLClearColorMake(f->views->fog[0], f->views->fog[1], f->views->fog[2], 1);
     id<MTLRenderCommandEncoder> e = [commands renderCommandEncoderWithDescriptor:pass];
+    [self encode:e draws:f->draws count:f->drawCount views:f->views count:f->viewCount width:width height:height];
+    [e endEncoding];
+    return commands;
+}
+// The picture that shadows are drawn into.
+- (BOOL)makeShades {
+    if (shadePass) return YES;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:Color width:SceneShadeSize
+                                                                                height:SceneShadeSize mipmapped:NO];
+    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    d.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> result = [_device newTextureWithDescriptor:d];
+    d.textureType = MTLTextureType2DMultisample;
+    d.sampleCount = Samples;
+    d.usage = MTLTextureUsageRenderTarget;
+    d.storageMode = MTLStorageModeMemoryless;
+    id<MTLTexture> color = [_device newTextureWithDescriptor:d];
+    d.pixelFormat = Depth;
+    id<MTLTexture> depth = [_device newTextureWithDescriptor:d];
+    if (!result || !color || !depth) return NO;
+    shadePass = [MTLRenderPassDescriptor renderPassDescriptor];
+    shadePass.colorAttachments[0].texture = color;
+    shadePass.colorAttachments[0].resolveTexture = result;
+    shadePass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    shadePass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+    shadePass.depthAttachment.texture = depth;
+    shadePass.depthAttachment.loadAction = MTLLoadActionClear;
+    shadePass.depthAttachment.storeAction = MTLStoreActionDontCare;
+    shadePass.depthAttachment.clearDepth = 1;
+    textures[@(SceneShades)] = result;
+    return YES;
+}
+- (void)encode:(id<MTLRenderCommandEncoder>)e draws:(const SceneDraw *)draws count:(size_t)count
+         views:(const SceneView *)views count:(size_t)viewCount width:(NSUInteger)width height:(NSUInteger)height {
     [e setFragmentSamplerState:tiled atIndex:0];
     [e setFragmentSamplerState:edge atIndex:1];
     [e setFrontFacingWinding:MTLWindingClockwise];
-    size_t shown = f->viewCount;
-    for (size_t i = 0; i < f->drawCount; i++) {
-        const SceneDraw *d = f->draws + i;
-        if (d->view >= f->viewCount) continue;
+    size_t shown = viewCount;
+    for (size_t i = 0; i < count; i++) {
+        const SceneDraw *d = draws + i;
+        if (d->view >= viewCount) continue;
         if (d->view != shown) {
             shown = d->view;
-            const SceneView *view = f->views + shown;
+            const SceneView *view = views + shown;
             // Each view has its own part of the depth range.
-            double near = f->viewCount - 1 - shown;
+            double near = viewCount - 1 - shown;
             [e setViewport:(MTLViewport){view->area[0], view->area[1], view->area[2], view->area[3],
-                                         near / f->viewCount, (near + 1) / f->viewCount}];
+                                         near / viewCount, (near + 1) / viewCount}];
             [e setVertexBytes:view length:sizeof *view atIndex:1];
             [e setFragmentBytes:view length:sizeof *view atIndex:1];
         }
@@ -162,8 +203,6 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
         [e setFragmentTexture:(d->light ? textures[@(d->light)] : nil) ?: white atIndex:1];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:d->count];
     }
-    [e endEncoding];
-    return commands;
 }
 @end
 

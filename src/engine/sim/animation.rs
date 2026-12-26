@@ -23,10 +23,14 @@ const SETTLE_TICKS: i32 = 4;
 const AIR_TICKS: u32 = 30;
 /// Falling faster than this has its own sequence.
 const FALL_SPEED: f32 = -10.;
+/// Getting up after a landing looks like the landing itself, only backwards
+/// and slower.
+const RISE_PACE: f32 = 0.25;
 /// Slower than this is standing.
 const WALK_SPEED: f32 = 0.1;
 /// Sequences the engine picks by itself. Scripts choose the others.
 const OWN: [&str; 8] = ["root", "run", "back", "side", "fall", "jet", "jump", "land"];
+const LAND: usize = 7;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Play {
@@ -41,6 +45,8 @@ pub(super) struct Thread {
     pub at: f32,
     play: Play,
     forward: bool,
+    /// Of the usual speed.
+    pace: f32,
     ended: bool,
 }
 impl Thread {
@@ -50,6 +56,7 @@ impl Thread {
             at: 0.,
             play: Play::Runs,
             forward: true,
+            pace: 1.,
             ended: false,
         }
     }
@@ -64,7 +71,7 @@ impl Thread {
     fn advance(&mut self, model: &Model) -> Option<u32> {
         let from = self.at;
         let sequence = &model.sequences[self.sequence];
-        let step = STEP / sequence.duration.max(0.001);
+        let step = STEP * self.pace / sequence.duration.max(0.001);
         self.at += if self.forward { step } else { -step };
         self.at = if sequence.cyclic {
             self.at.rem_euclid(1.)
@@ -135,6 +142,8 @@ struct Fade {
 pub(super) struct Animation {
     threads: [Option<Thread>; SLOTS],
     action: Option<Action>,
+    /// After a hard landing, and whether the player already gets up.
+    landed: Option<bool>,
     arm: Option<usize>,
     arm_number: Option<usize>,
     fade: Option<Fade>,
@@ -144,6 +153,12 @@ pub(super) struct Animation {
     pub airborne: u32,
 }
 impl Animation {
+    /// Whether the player goes down after a landing, or up again.
+    #[cfg(test)]
+    pub(super) fn landing(&self) -> Option<bool> {
+        let action = self.action.filter(|action| action.number == LAND)?;
+        Some(action.thread.forward)
+    }
     /// How much of the shape shows, from 0 to 1.
     pub(super) fn opacity(&self) -> f32 {
         self.fade.map_or(1., |fade| {
@@ -410,6 +425,7 @@ impl Vm<Sim> {
         if jumped {
             self.set_action(id, "jump", true, true, false);
         }
+        self.land(id);
         let Some(model) = self.shape_model(id) else {
             return;
         };
@@ -433,8 +449,29 @@ impl Vm<Sim> {
         if done && scripted {
             self.notify_data(id, "animationDone", &[]);
         }
-        if done && self.host.get(id).is_some() && self.host.is_alive(id) {
+        let moves = self.host.shape(id).body.recover.is_none();
+        if done && moves && self.host.get(id).is_some() && self.host.is_alive(id) {
             self.pick_action(id, &model, jets);
+        }
+    }
+    /// Go down after a hard landing, and up again.
+    fn land(&mut self, id: u32) {
+        let shape = self.host.shape(id);
+        let now = shape.body.recover.map(|(_, up)| up == 0);
+        if std::mem::replace(&mut shape.animation.landed, now) == now {
+            return;
+        }
+        if now == Some(false) {
+            shape.animation.action = None;
+            self.set_action(id, "land", true, true, false);
+            return;
+        }
+        let action = &mut self.host.shape(id).animation.action;
+        if let Some(action) = action.as_mut().filter(|a| a.number == LAND) {
+            match now {
+                Some(_) => (action.thread.forward, action.thread.pace) = (false, RISE_PACE),
+                None => action.waits = false,
+            }
         }
     }
     fn pick_action(&mut self, id: u32, model: &Model, jets: bool) {

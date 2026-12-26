@@ -112,6 +112,17 @@ pub struct View {
     pub ambient: [f32; 4],
     /// Left, top, width and height in pixels.
     pub area: [f32; 4],
+    /// As many of them count as the last part of `eye` says.
+    pub lights: [Light; LIGHTS],
+}
+/// The most that a view can have.
+pub const LIGHTS: usize = 16;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Light {
+    /// Its position, and how far it reaches.
+    pub place: [f32; 4],
+    pub color: [f32; 4],
 }
 
 pub struct Picture {
@@ -155,6 +166,8 @@ pub struct Feed {
     views: Vec<View>,
     pub vertices: Vec<Vertex>,
     pub draws: Vec<Draw>,
+    /// Drawn before everything else, into the picture `SHADES`.
+    pub shades: Shades,
     pub capture_mouse: bool,
     pub quit: bool,
     pub speaker: Speaker,
@@ -197,6 +210,39 @@ impl Feed {
         self.views.clear();
         self.vertices.clear();
         self.draws.clear();
+        self.shades = Shades::default();
+    }
+}
+/// Views from the light. Each has its own part of one picture.
+#[derive(Default)]
+pub struct Shades {
+    views: Vec<View>,
+    draws: Vec<Draw>,
+}
+/// The number of the picture, how wide and high it is, and how many parts are
+/// in a row.
+pub const SHADES: u32 = u32::MAX;
+pub const SHADE_SIZE: f32 = 1024.;
+pub const SHADE_ROW: usize = 8;
+impl Shades {
+    /// Draw into a part of its own. The result is its left, top, right and
+    /// bottom in the picture, or nothing if all are taken.
+    pub fn add(&mut self, camera: [[f32; 4]; 4], draws: Vec<Draw>) -> Option<[f32; 4]> {
+        let number = self.views.len();
+        if number >= SHADE_ROW * SHADE_ROW {
+            return None;
+        }
+        let size = SHADE_SIZE / SHADE_ROW as f32;
+        let at = [number % SHADE_ROW, number / SHADE_ROW].map(|n| n as f32 * size);
+        self.views.push(View {
+            camera,
+            area: [at[0], at[1], size, size],
+            ..View::default()
+        });
+        let view = number as u32;
+        self.draws
+            .extend(draws.into_iter().map(|draw| Draw { view, ..draw }));
+        Some([at[0], at[1], at[0] + size, at[1] + size].map(|n| n / SHADE_SIZE))
     }
 }
 
@@ -226,6 +272,10 @@ struct Frame {
     vertex_count: usize,
     draws: *const Draw,
     draw_count: usize,
+    shades: *const View,
+    shade_count: usize,
+    shade_draws: *const Draw,
+    shade_draw_count: usize,
     capture_mouse: u32,
     quit: u32,
     sound: speaker::Sound,
@@ -268,6 +318,10 @@ impl Sent {
                 vertex_count: feed.vertices.len(),
                 draws: feed.draws.as_ptr(),
                 draw_count: feed.draws.len(),
+                shades: feed.shades.views.as_ptr(),
+                shade_count: feed.shades.views.len(),
+                shade_draws: feed.shades.draws.as_ptr(),
+                shade_draw_count: feed.shades.draws.len(),
                 capture_mouse: feed.capture_mouse.into(),
                 quit: feed.quit.into(),
                 sound,

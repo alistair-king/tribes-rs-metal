@@ -92,11 +92,8 @@ impl Vm<Sim> {
         let around = [from.map(|n| n - reach), from.map(|n| n + reach)];
         let mut found = Vec::new();
         for other in self.host.space.placed.clone() {
-            let beacon = self.host.is_a(other, "BeaconObject")
-                && self
-                    .host
-                    .text(other, "beaconType")
-                    .eq_ignore_ascii_case("enemy");
+            let beacon =
+                self.host.is_a(other, "BeaconObject") && beacon_kind(&self.host, other) == 0;
             if other == id || !beacon && self.host.type_mask(other) & warm == 0 {
                 continue;
             }
@@ -135,15 +132,29 @@ impl Vm<Sim> {
     }
 }
 
+/// The kinds of beacons, by their number in messages. New ones are of the
+/// first kind.
+pub(super) const BEACONS: [&str; 3] = ["enemy", "friend", "vehicle"];
+pub(super) fn beacon_kind(sim: &Sim, id: u32) -> usize {
+    let kind = sim.text(id, "beaconType");
+    let mut kinds = BEACONS.iter();
+    let kind = kinds.position(|own| own.eq_ignore_ascii_case(&kind));
+    kind.unwrap_or(0)
+}
+
 pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
 const CALLS: &[Row] = &[
     ("BeaconObject", "getBeaconType", |vm, a| {
-        vm.host.text(this(a), "beaconType").into()
+        BEACONS[beacon_kind(&vm.host, this(a))].into()
     }),
     ("BeaconObject", "setBeaconType", |vm, a| {
         vm.host.set(this(a), "beaconType", &a[1]);
+        ().into()
+    }),
+    ("", "setBeaconNames", |vm, a| {
+        vm.host.screen.beacons = [0, 1, 2].map(|i| a[i].clone());
         ().into()
     }),
     ("ShapeBase", "isLocked", |vm, a| {

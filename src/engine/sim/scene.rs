@@ -13,7 +13,10 @@ mod fields;
 mod ground;
 pub(super) mod pictures;
 pub(super) use effects::tilt;
+mod lights;
+mod shadows;
 mod shapes;
+mod shields;
 mod shots;
 mod weather;
 mod windows;
@@ -47,6 +50,9 @@ pub struct Scene {
     shown: HashMap<u32, Transform>,
     /// Seconds since the last picture.
     passed: f32,
+    round_shadow: Option<u32>,
+    /// How often each shield was hit, and the clock at the last hit.
+    shields: HashMap<u32, (u32, f32)>,
 }
 /// The camera of one picture.
 #[derive(Clone, Copy)]
@@ -123,6 +129,7 @@ impl Scene {
         *self = Self {
             effects: std::mem::take(&mut self.effects),
             drops: std::mem::take(&mut self.drops),
+            shields: std::mem::take(&mut self.shields),
             clock: self.clock,
             ..Self::default()
         };
@@ -178,10 +185,13 @@ impl Scene {
         let first = self.feed.draws.len();
         self.terrain(vm, &sight);
         self.objects(vm, &sight, viewer, part);
+        self.lights(vm, &sight);
+        self.shadows(vm, &sight);
         self.water(vm);
         self.fields(vm);
         self.sort(first, &sight);
         self.effects(vm, &sight, viewer);
+        self.shields(vm, &sight);
         self.weather(vm, &sight);
         // Another view of the same moment changes nothing.
         self.passed = 0.;

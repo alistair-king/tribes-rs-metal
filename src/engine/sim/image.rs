@@ -1,6 +1,8 @@
 //! What a shape carries: weapons, packs and flags. Each image runs the state
 //! machine from its datablock, which decides when a weapon may fire. Firing
 //! itself is up to the scripts.
+mod motion;
+
 use super::{
     lock::Aim,
     methods::{add_rows, this, truth, Row},
@@ -10,11 +12,13 @@ use super::{
 };
 use crate::engine::{
     matrix::{self, Transform, Vector},
+    model::Model,
     vm::{
         number::{to_float, to_int},
         Level, Objects, Value, Vm,
     },
 };
+use motion::{Motion, Moves};
 use std::rc::Rc;
 
 const SLOTS: usize = 8;
@@ -70,6 +74,7 @@ struct State {
     /// Seconds that the emitter works.
     emits: f32,
     ejects: bool,
+    moves: Moves,
 }
 struct Kind {
     data: u32,
@@ -78,6 +83,9 @@ struct Kind {
     /// Takes its energy from the turret's own store.
     uses_capacitor: bool,
     min_energy: f32,
+    shape: Option<Rc<Model>>,
+    /// Gives light, at least now and then.
+    lit: bool,
 }
 pub(super) struct Image {
     model: Rc<Kind>,
@@ -85,12 +93,15 @@ pub(super) struct Image {
     delay: f32,
     /// Game time when the state began.
     since: u32,
+    /// Game time of the last shot.
+    fired: Option<u32>,
     flags: [bool; CONDITIONS.len()],
     skin: u32,
     /// What to change to as soon as the current state allows it.
     pending: Option<Pending>,
     /// Shots so far, as a server counts them.
     fire_count: u32,
+    motion: Motion,
 }
 #[derive(Clone, Copy)]
 struct Pending {
@@ -125,6 +136,14 @@ pub(super) struct Seen {
     /// Goes up with each shot.
     pub fire_count: u32,
 }
+/// An image as it is drawn.
+pub(super) struct Carried {
+    pub file: Rc<str>,
+    pub place: Transform,
+    /// A tag.
+    pub skin: Rc<str>,
+    pub running: Vec<(usize, f32)>,
+}
 pub(super) type Images = [Option<Image>; SLOTS];
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
@@ -152,6 +171,16 @@ impl Sim {
             fire_count: image.fire_count,
         };
         Some((image, seen))
+    }
+    /// Images that may give light, and the milliseconds since they fired.
+    pub(super) fn lit_images(&self, id: u32) -> Vec<(u32, Option<f32>)> {
+        let lit = self.images(id).filter(|(_, image)| image.model.lit);
+        let lit = lit.filter(|(_, image)| self.get(image.model.data).is_some());
+        lit.map(|(_, image)| {
+            let fired = image.fired.map(|then| (self.time - then) as f32);
+            (image.model.data, fired)
+        })
+        .collect()
     }
     /// The datablock of the image in a slot.
     pub(super) fn mounted(&self, id: u32, slot: usize) -> Option<u32> {
@@ -193,6 +222,7 @@ impl Vm<Sim> {
     fn image_kind(&mut self, data: u32) -> Kind {
         let text = |vm: &Self, name: &str, i: usize| vm.host.text_at(data, name, &i.to_string());
         let names: Vec<_> = (0..STATES).map(|i| text(self, "statename", i)).collect();
+        let shape = self.model(&self.host.text(data, "shapeFile"));
         let mut unknown = Vec::new();
         let mut states = Vec::new();
         for (i, name) in names.iter().enumerate() {
@@ -230,6 +260,12 @@ impl Vm<Sim> {
                 emitter: self.host.find(&text(self, "stateemitter", i)),
                 emits: number("stateemittertime"),
                 ejects: is_on("stateejectshell"),
+                moves: Moves::new(
+                    shape.as_ref(),
+                    &text(self, "statesequence", i),
+                    is_on("statesequencerandomflash"),
+                    !is_on("statedirection"),
+                ),
             });
         }
         for state in unknown {
@@ -245,6 +281,8 @@ impl Vm<Sim> {
             uses_energy: self.host.is_on(data, "usesEnergy"),
             uses_capacitor: self.host.is_on(data, "useCapacitor"),
             min_energy: self.host.number(data, "minEnergy"),
+            shape,
+            lit: &*self.host.text(data, "lightType") != "NoLight",
         }
     }
     /// Call `image.name(object, slot)`.
@@ -280,10 +318,12 @@ impl Vm<Sim> {
         let mut flags = [false; CONDITIONS.len()];
         flags[LOADED] = wanted.loaded;
         self.host.shape(id).images[slot] = Some(Image {
+            motion: Motion::new(model.shape.clone()),
             model,
             state: 0,
             delay: 0.,
             since: 0,
+            fired: None,
             flags,
             skin: wanted.skin,
             pending: None,
@@ -315,6 +355,8 @@ impl Vm<Sim> {
     /// Change to a state, and on to the next one while nothing keeps the image
     /// there.
     fn enter(&mut self, id: u32, slot: usize, mut to: usize, mut fresh: bool) {
+        // Only for looks, so the game's own dice stay as they are.
+        let random = (self.host.time.wrapping_mul(2_654_435_761) >> 16) as f32 / 65_536.;
         for _ in 0..MOST_CHANGES {
             let Some(image) = self.host.image(id, slot) else {
                 return;
@@ -323,6 +365,7 @@ impl Vm<Sim> {
             let state = &model.states[to];
             if !fresh && to == image.state {
                 image.delay = state.time;
+                image.motion.enter(state, true, random);
                 self.run_state(id, slot, state);
                 return;
             }
@@ -349,6 +392,7 @@ impl Vm<Sim> {
             if turned && state.time > 0. {
                 image.delay *= 1. - left / state.time;
             }
+            image.motion.enter(state, false, random);
             self.run_state(id, slot, state);
             // The script may have taken the image away.
             let image = self.host.image(id, slot);
@@ -371,6 +415,9 @@ impl Vm<Sim> {
         let now = self.host.time;
         if let Some(image) = self.host.image(id, slot) {
             image.since = now;
+            if state.fires {
+                image.fired = Some(now);
+            }
         }
         if state.fires && !self.host.mirrored {
             if let Some(image) = self.host.image(id, slot) {
@@ -407,10 +454,12 @@ impl Vm<Sim> {
         if old != Some(data) {
             let model = Rc::new(self.image_kind(data));
             self.host.shape(id).images[slot] = Some(Image {
+                motion: Motion::new(model.shape.clone()),
                 model,
                 state: 0,
                 delay: 0.,
                 since: 0,
+                fired: None,
                 flags: [false; CONDITIONS.len()],
                 skin,
                 pending: None,
@@ -476,6 +525,7 @@ impl Vm<Sim> {
         image.delay -= seconds;
         let model = image.model.clone();
         let state = &model.states[image.state];
+        image.motion.advance(state, image.delay, seconds);
         if model.uses_energy {
             let energy = (self.host.energy(id) - state.drain * seconds).max(0.);
             self.host.set_energy(id, energy);
@@ -535,17 +585,24 @@ impl Vm<Sim> {
         });
         active.collect()
     }
-    /// Shape, place and skin of everything that shows on a shape.
-    pub(super) fn carried(&mut self, id: u32) -> Vec<(Rc<str>, Transform, Rc<str>)> {
+    /// Everything that shows on a shape.
+    pub(super) fn carried(&mut self, id: u32) -> Vec<Carried> {
         let images = self.host.images(id);
-        let images: Vec<_> = images.map(|(i, m)| (i, m.model.data, m.skin)).collect();
-        let shown = images.into_iter().filter_map(|(slot, data, skin)| {
-            self.host.get(data)?;
-            let file = self.host.text(data, "shapeFile");
-            // Without a name this is where the shape itself goes.
-            let place = self.image_node(id, slot, &[])?;
-            Some((file, place, format!("\u{1}{skin}").into()))
-        });
+        let images: Vec<_> = images
+            .map(|(i, m)| (i, m.model.data, m.skin, m.motion.running()))
+            .collect();
+        let shown = images
+            .into_iter()
+            .filter_map(|(slot, data, skin, running)| {
+                self.host.get(data)?;
+                Some(Carried {
+                    file: self.host.text(data, "shapeFile"),
+                    // Without a name this is where the shape itself goes.
+                    place: self.image_node(id, slot, &[])?,
+                    skin: format!("\u{1}{skin}").into(),
+                    running,
+                })
+            });
         shown.collect()
     }
     /// Where a named node of a carried shape is.
