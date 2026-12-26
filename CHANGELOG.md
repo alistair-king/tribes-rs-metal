@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.31 — 2026-12-27
+
+### Added
+
+- Another thread unpacks pictures before they are needed. Until now the game stopped for up to 66 ms when a weapon, an explosion or a building first came into view.
+
+### Changed
+
+- Names of fields and classes, shadows, skins and the ways of bots take much less time, with the same matches as before. With 16 bots on Katabatic, about 20 of 1,140 pictures come late at 120 a second, instead of 303.
+- Animated pictures load each frame once, however often it is shown.
+
 ## 0.2.30 — 2026-12-27
 
 ### Added

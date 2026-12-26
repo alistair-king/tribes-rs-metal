@@ -381,6 +381,9 @@ impl Scene {
         let file = vm.host.text(id, "interiorFile");
         if !self.interiors.contains_key(&file) {
             let made = self.make_interior(vm, &file).map(Rc::new);
+            for piece in made.iter().flat_map(|interior| &interior.pieces) {
+                self.ahead.want(&piece.texture);
+            }
             self.interiors.insert(file.clone(), made);
         }
         let Some(interior) = self.interiors[&file].clone() else {

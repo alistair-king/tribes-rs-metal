@@ -47,6 +47,7 @@ mod vehicle;
 mod zoom;
 
 use super::boot::TICK;
+use super::hash::Table;
 use super::vm::{number::to_int, Creation, Level, Objects, Vm, MAX_STEPS};
 use calls::Calls;
 use classes::{Class, Classes, Field};
@@ -112,7 +113,7 @@ pub struct Object {
     /// Sets other than `group` that hold this object.
     sets: Vec<u32>,
     /// Built-in fields that were set, by slot and array index.
-    fields: HashMap<(usize, usize), Data>,
+    fields: Table<(usize, usize), Data>,
     /// Fields scripts added, by lower-case name.
     dynamic: BTreeMap<Box<str>, Rc<str>>,
     /// Scripts can find an object only once it is registered.
@@ -134,7 +135,7 @@ struct Event {
 }
 
 pub struct Sim {
-    objects: HashMap<u32, Object>,
+    objects: Table<u32, Object>,
     /// Several objects can share a name. The newest one is found.
     names: HashMap<Box<str>, Vec<u32>>,
     next: u32,
@@ -148,36 +149,36 @@ pub struct Sim {
     /// In order of time, then of scheduling.
     events: BTreeMap<(u32, u32), Event>,
     /// When each pending event is due.
-    due: HashMap<u32, u32>,
+    due: Table<u32, u32>,
     last_event: u32,
-    files: HashMap<u32, methods::TextFile>,
+    files: Table<u32, methods::TextFile>,
     connections: BTreeMap<u32, connection::Connection>,
     targets: targets::Targets,
-    goals: HashMap<u32, goals::Goal>,
+    goals: Table<u32, goals::Goal>,
     screen: gui::Screen,
     zoom: zoom::Zoom,
     weather: storm::Weather,
     sounds: sound::Sounds,
-    shapes: HashMap<u32, shape::Shape>,
-    triggers: HashMap<u32, contact::Trigger>,
-    fields: HashMap<u32, field::Field>,
+    shapes: Table<u32, shape::Shape>,
+    triggers: Table<u32, contact::Trigger>,
+    fields: Table<u32, field::Field>,
     /// Physical zones that are switched off.
     idle_zones: BTreeSet<u32>,
     /// Buildings with an alarm on.
     alarms: BTreeSet<u32>,
     /// How long the light of stations has shown, in ticks.
-    glows: HashMap<u32, u32>,
-    turrets: HashMap<u32, turret::Turret>,
-    vehicles: HashMap<u32, vehicle::Vehicle>,
-    bots: HashMap<u32, bot::Bot>,
+    glows: Table<u32, u32>,
+    turrets: Table<u32, turret::Turret>,
+    vehicles: Table<u32, vehicle::Vehicle>,
+    bots: Table<u32, bot::Bot>,
     /// What bots choose between.
-    tasks: HashMap<u32, bot::Task>,
+    tasks: Table<u32, bot::Task>,
     minds: bot::Minds,
     /// State of the dice for turrets that miss.
     dice: u32,
     /// The last player who hit the ground hard, and how fast.
     jolt: Option<(u32, f32)>,
-    shots: HashMap<u32, projectile::Shot>,
+    shots: Table<u32, projectile::Shot>,
     /// The latest explosions, for the scene.
     blasts: blast::Blasts,
     /// Fired in this tick and not moved yet.
@@ -222,7 +223,7 @@ pub struct Sim {
 impl Default for Sim {
     fn default() -> Self {
         Self {
-            objects: HashMap::new(),
+            objects: Table::default(),
             names: HashMap::new(),
             next: FIRST_ID,
             kinds: 1,
@@ -231,30 +232,30 @@ impl Default for Sim {
             time: 0,
             started: Instant::now(),
             events: BTreeMap::new(),
-            due: HashMap::new(),
+            due: Table::default(),
             last_event: 0,
-            files: HashMap::new(),
+            files: Table::default(),
             connections: BTreeMap::new(),
             targets: Default::default(),
-            goals: HashMap::new(),
+            goals: Table::default(),
             screen: Default::default(),
             zoom: Default::default(),
             weather: Default::default(),
             sounds: Default::default(),
-            shapes: HashMap::new(),
-            triggers: HashMap::new(),
-            fields: HashMap::new(),
+            shapes: Table::default(),
+            triggers: Table::default(),
+            fields: Table::default(),
             idle_zones: BTreeSet::new(),
             alarms: BTreeSet::new(),
-            glows: HashMap::new(),
-            turrets: HashMap::new(),
-            vehicles: HashMap::new(),
-            bots: HashMap::new(),
-            tasks: HashMap::new(),
+            glows: Table::default(),
+            turrets: Table::default(),
+            vehicles: Table::default(),
+            bots: Table::default(),
+            tasks: Table::default(),
             minds: Default::default(),
             dice: 1,
             jolt: None,
-            shots: HashMap::new(),
+            shots: Table::default(),
             blasts: Default::default(),
             launched: Vec::new(),
             space: Default::default(),
@@ -375,6 +376,9 @@ impl Sim {
         Some((field, element))
     }
     pub fn text(&self, id: u32, name: &str) -> Rc<str> {
+        if self.class(id).field(name).is_some() {
+            return self.text_at(id, name, "");
+        }
         self.text_at(id, &name.to_ascii_lowercase(), "")
     }
     fn text_at(&self, id: u32, name: &str, index: &str) -> Rc<str> {
@@ -402,7 +406,7 @@ impl Sim {
     }
     /// The object a field such as `dataBlock` refers to.
     pub fn reference(&self, id: u32, name: &str) -> Option<u32> {
-        let field = self.class(id).field(&name.to_ascii_lowercase())?;
+        let field = self.class(id).field(name)?;
         match self.objects[&id].fields.get(&(field.slot, 0)) {
             Some(Data::Object(id)) => Some(*id).filter(|id| self.get(*id).is_some()),
             _ => None,
@@ -482,7 +486,7 @@ impl Sim {
                 group: None,
                 members: Vec::new(),
                 sets: Vec::new(),
-                fields: HashMap::new(),
+                fields: Table::default(),
                 dynamic: BTreeMap::new(),
                 registered: false,
                 datablock,
@@ -597,7 +601,7 @@ impl Objects for Sim {
                     let fields = if same {
                         parent.fields.clone()
                     } else {
-                        HashMap::new()
+                        Table::default()
                     };
                     let dynamic = parent.dynamic.clone();
                     let object = vm.host.objects.get_mut(&id).unwrap();

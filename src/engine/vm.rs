@@ -12,7 +12,7 @@ mod parser;
 mod run;
 mod tags;
 
-use super::vfs::Vfs;
+use super::{hash::Table, vfs::Vfs};
 use parser::{Function, Name, Statement};
 use run::{Flow, Variable, Want};
 use std::{
@@ -120,7 +120,7 @@ struct Entry<H: Objects> {
     package: Option<Name>,
     code: Code<H>,
 }
-type Entries<H> = HashMap<Name, Vec<Entry<H>>>;
+type Entries<H> = Table<Name, Vec<Entry<H>>>;
 
 #[derive(Default)]
 struct Frame {
@@ -145,8 +145,8 @@ pub struct Vm<H: Objects> {
     pub echo: bool,
     /// Calls the engine or scripts do not provide, with how often each ran.
     pub missing: BTreeMap<String, u32>,
-    functions: HashMap<Name, Entries<H>>,
-    parents: HashMap<Name, Name>,
+    functions: Table<Name, Entries<H>>,
+    parents: Table<Name, Name>,
     packages: BTreeSet<Name>,
     active: Vec<Name>,
     globals: BTreeMap<Name, Variable>,
@@ -178,8 +178,8 @@ impl<H: Objects> Vm<H> {
             console: VecDeque::new(),
             echo: false,
             missing: BTreeMap::new(),
-            functions: HashMap::new(),
-            parents: HashMap::new(),
+            functions: Table::default(),
+            parents: Table::default(),
             packages: BTreeSet::new(),
             active: Vec::new(),
             globals: BTreeMap::new(),

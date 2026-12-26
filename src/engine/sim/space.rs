@@ -156,7 +156,7 @@ pub(super) fn enter(b: Bounds, from: Vector, delta: Vector) -> Option<(f32, Vect
 impl Sim {
     /// Numbers of a built-in field at full precision.
     pub(super) fn floats<const N: usize>(&self, id: u32, name: &str) -> [f32; N] {
-        let field = self.class(id).field(&name.to_ascii_lowercase());
+        let field = self.class(id).field(name);
         let data = field.and_then(|f| self.objects[&id].fields.get(&(f.slot, 0)));
         match data {
             Some(Data::Floats(n)) if n.len() == N => std::array::from_fn(|i| n[i]),

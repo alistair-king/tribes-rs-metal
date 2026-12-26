@@ -1,6 +1,6 @@
 # Faster pictures
 
-Date: 2026-12-27. Status: approved on 27 December 2026. Stage 1 is done.
+Date: 2026-12-27. Status: approved on 27 December 2026. Stages 1, 3 and 4 are done, stage 2 wasn't needed.
 
 ## Purpose
 
@@ -51,17 +51,28 @@ Keep the boxes of movable things in a coarse grid, and ask only those near the l
 
 → Check: random lines hit the same object at the same point as the old search does.
 
+**Not needed.** After stage 3, `cast` was a small part of the time. A shadow that would fall out of view no longer searches for the ground, which was most of what remained.
+
 ### Stage 3: Cheaper names
 
-Compare classes by number instead of by text, and use a faster hash for names that don't come from the network. Names that a server sends keep the present hash, which nobody can slow down on purpose.
+Compare fewer class names, and use a faster hash for names that don't come from the network. Names that a server sends keep the present hash, which nobody can slow down on purpose.
 
 → Check: all tests, and the same match from the same seed.
+
+**Done on 27 December 2026,** with the same matches as before. `hash.rs` has the quick hash. Pictures and skins are found once instead of in every picture.
 
 ### Stage 4: The slowest steps
 
 Sample only steps above 8 ms and see what they do. If it is one long job, such as finding ways for bots, spread it over several steps only where the original did so too. The game must not play differently.
 
 → Check: no step above 8 ms in the three matches. If that can't be had without changing the game, we write down why.
+
+**Done on 27 December 2026.** Two causes, both measured:
+
+- *Pictures that were unpacked when first seen.* In the recordings, one weapon or building coming into view held up a picture by up to 66 ms. `scene/ahead.rs` now unpacks them beforehand on another thread, about 650 pictures or 64 MB on Katabatic. Lists of frames also loaded the same picture many times. The slowest list in two recordings is now 7 ms.
+- *Bots that choose goals.* The script `AIReassessObjective` asks for up to 190 distances at once and takes 3 to 11 ms. Finding the cell of a place is now remembered, and searches only ask about force fields where there are some. The original does this work in one step too, and to spread it out would change what the bots know when they choose, so we leave it there.
+
+With 16 bots on Katabatic, half of the steps take less than 2.4 ms and the slowest about 13 ms. About 20 of 1,140 pictures are late, instead of 303. So the check "no step above 8 ms" isn't met there. Building the program as one unit made no difference and took four times as long.
 
 ### Stage 5: The graphics chip
 

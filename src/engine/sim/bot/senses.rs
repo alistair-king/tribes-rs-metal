@@ -67,12 +67,14 @@ pub(super) struct Sight {
 impl Vm<Sim> {
     /// Whether a place belongs to the terrain and not to a building.
     fn is_outdoors(&mut self, place: V) -> bool {
-        let roof = !self.is_clear(place + UP, place + UP * 60., &["Interior"], &[]);
+        if !self.is_clear(place + UP, place + UP * 60., &["Interior"], &[]) {
+            return false;
+        }
         let known = self.graph().and_then(|graph| {
             let cell = graph.locate(place)?;
             Some(!graph.is_indoor(cell))
         });
-        known.unwrap_or(!roof) && !roof
+        known.unwrap_or(true)
     }
     pub(super) fn gather(&mut self, id: u32, body: u32) {
         let feet = v(self.host.position(body));

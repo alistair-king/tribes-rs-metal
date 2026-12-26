@@ -83,6 +83,10 @@ impl Scene {
             let now = vm.host.position(id);
             let middle = center(bounds);
             let middle = std::array::from_fn(|i| middle[i] + place.position[i] - now[i]);
+            // Wherever it falls, it would be out of view.
+            if sight.see(middle, radius * (REACH + 2.)).is_none() {
+                continue;
+            }
             let end = along(middle, WAY, radius * REACH);
             let Some(hit) = vm.cast(middle, end, surfaces, &[]) else {
                 continue;

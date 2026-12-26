@@ -527,7 +527,12 @@ fn stock_and_mod_scripts_run() {
 
     let classic = run_all_scripts("Classic");
     assert!(has(&classic, "ctfgame", "flagcap"));
-    let count = |vm: &Vm<World>| vm.functions.values().map(HashMap::len).sum::<usize>();
+    let count = |vm: &Vm<World>| {
+        vm.functions
+            .values()
+            .map(|named| named.len())
+            .sum::<usize>()
+    };
     assert!(count(&classic) > count(&vm));
 
     let mut vm = run_all_scripts("tweak");

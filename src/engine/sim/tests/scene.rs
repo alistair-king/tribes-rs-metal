@@ -248,3 +248,22 @@ fn a_terrain_is_drawn_as_its_mission_wants() {
     scene.draw(&mut vm, 1., SIZE.map(|n| n as f32), 0.03);
     assert_eq!(wide(&scene), Some(16.));
 }
+
+/// Another thread unpacks pictures before they are needed. They must be the
+/// same, and the ones that weapons need in play must be among them.
+#[test]
+#[ignore = "requires the local installer"]
+fn pictures_are_ready_before_they_are_needed() {
+    let (mut vm, _user) = join("ahead");
+    let mut scene = Scene::default();
+    let ready = scene.all_ahead(&mut vm);
+    let bytes: usize = ready.values().map(|p| p.pixels.len()).sum();
+    println!("{} pictures, {} MB", ready.len(), bytes >> 20);
+    for part in ["disc", "mortar", "vehicle"] {
+        assert!(ready.keys().any(|path| path.contains(part)), "{part}");
+    }
+    for (path, picture) in ready.iter().step_by(7) {
+        let own = draw::Picture::read(&vm.files.read(path).unwrap()).unwrap();
+        assert!(own.pixels == picture.pixels, "{path}");
+    }
+}

@@ -3,11 +3,13 @@
 use super::{animation::Spines, gui::paint, sound::ears::Ears, storm, Sim};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
+    hash::Table,
     matrix::{self, Transform, Vector},
     vm::{number::to_float, Vm},
 };
 use std::{collections::HashMap, rc::Rc};
 
+mod ahead;
 mod effects;
 mod fields;
 mod ground;
@@ -37,10 +39,11 @@ const FASTEST: f64 = 16.;
 pub struct Scene {
     pub feed: Feed,
     pictures: pictures::Pictures,
+    ahead: ahead::Ahead,
     shapes: HashMap<Rc<str>, Option<Rc<shapes::Parts>>>,
     interiors: HashMap<Rc<str>, Option<Rc<ground::Interior>>>,
     terrain: Option<(ground::Shape, Option<ground::Terrain>)>,
-    before: HashMap<u32, Transform>,
+    before: Table<u32, Transform>,
     eye_before: Option<(u32, Transform)>,
     /// Seconds of the game, for moving clouds and water. A recording can pause
     /// or slow them down.
@@ -56,7 +59,7 @@ pub struct Scene {
     /// The material list of the drops, and its picture.
     sheet: Option<(Rc<str>, u32)>,
     /// Where things are in this picture.
-    shown: HashMap<u32, Transform>,
+    shown: Table<u32, Transform>,
     /// Seconds of the game since the last picture.
     passed: f32,
     round_shadow: Option<u32>,
@@ -210,6 +213,7 @@ impl Scene {
         vm.host.screen.tick((self.real_clock * 1000.) as u32);
         vm.repeat_press();
         vm.zoom(seconds);
+        self.read_ahead(vm);
         self.feed.clear();
         self.feed.view = View {
             area: [0., 0., width, height],
@@ -313,7 +317,7 @@ impl Scene {
     fn sunlight(&mut self, vm: &Vm<Sim>) {
         let view = &mut self.feed.view;
         view.ambient = [1.; 4];
-        if let Some(sun) = vm.host.ids().find(|id| vm.host.is_a(*id, "Sun")) {
+        if let Some(sun) = vm.first_of("Sun") {
             let [x, y, z] = unit(vm.host.floats(sun, "direction"));
             view.sun = [x, y, z, 0.];
             view.sun_color = vm.host.floats(sun, "color");

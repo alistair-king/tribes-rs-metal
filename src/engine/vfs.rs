@@ -42,6 +42,16 @@ enum Source {
     Loose(PathBuf),
     Packed(Arc<fs::File>, archive::Entry),
 }
+/// One file, which another thread can read.
+pub struct File(Source);
+impl File {
+    pub fn read(&self) -> io::Result<Vec<u8>> {
+        match &self.0 {
+            Source::Loose(path) => fs::read(path),
+            Source::Packed(file, entry) => entry.read(file),
+        }
+    }
+}
 #[derive(Clone)]
 struct Item {
     /// Original spelling. Scripts build names such as CTFGame from it.
@@ -157,12 +167,12 @@ impl Vfs {
         normalize(path).is_ok_and(|key| self.items.contains_key(&key.to_ascii_lowercase()))
     }
     pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        let key = normalize(path)?.to_ascii_lowercase();
-        let item = self.items.get(&key).ok_or(io::ErrorKind::NotFound)?;
-        match &item.source {
-            Source::Loose(path) => fs::read(path),
-            Source::Packed(file, entry) => entry.read(file),
-        }
+        normalize(path)?;
+        self.file(path).ok_or(io::ErrorKind::NotFound)?.read()
+    }
+    pub fn file(&self, path: &str) -> Option<File> {
+        let key = normalize(path).ok()?.to_ascii_lowercase();
+        Some(File(self.items.get(&key)?.source.clone()))
     }
     /// Where the player's own files are.
     pub fn user_root(&self) -> &Path {

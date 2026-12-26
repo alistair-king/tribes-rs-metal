@@ -32,6 +32,7 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 | File | Subject |
 |---|---|
 | `calls.rs`, `classes.rs`, `data.rs` | The tables above, and how each type of field converts text |
+| `../hash.rs` | `Table`, a hash table with a quick hash, for keys that nobody from outside chooses |
 | `methods.rs`, `platform.rs`, `search.rs` | Calls on objects, groups, time and files; the machine; searches in the world |
 | `connection.rs` | Commands between server and client scripts, which share one program |
 | `space.rs` | Where things are. `cast(from, to, mask, exempt)` finds the first hit, `inside(box, mask)` lists what is in a box |

@@ -325,22 +325,10 @@ impl Scene {
             return Draw { mode, ..draw };
         };
         let has = |flag| material.flags & flag != 0;
-        let mut name = material.name.clone();
-        // `base.lmale` becomes the player's own skin where one exists.
-        let (folder, last) = name.rsplit_once('/').unwrap_or(("", &name));
-        if let (Some(skin), Some(kind)) = (skin, last.strip_prefix("base.")) {
-            let own = format!("{folder}/{skin}.{kind}");
-            let own = own.trim_start_matches('/').to_ascii_lowercase();
-            let paths = ["textures/", "textures/skins/"];
-            let exists = |p: &&str| {
-                let path = format!("{p}{own}");
-                vm.files.is_file(&path) || vm.files.is_file(&format!("{path}.png"))
-            };
-            if paths.iter().any(exists) {
-                name = own;
-            }
-        }
-        let texture = self.picture(vm, &name);
+        let texture = match skin {
+            Some(skin) => self.skinned(vm, &material.name, skin),
+            None => self.picture(vm, &material.name),
+        };
         let see_through = has(Material::TRANSLUCENT) || draw.color[3] < 0.99;
         let blend = if has(Material::ADDITIVE) {
             Blend::Additive

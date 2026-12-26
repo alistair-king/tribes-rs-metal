@@ -5,7 +5,7 @@
 use crate::collision::V;
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap, HashSet},
+    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
 };
 
 const VERSION: u32 = 8;
@@ -45,6 +45,8 @@ const PASSES: usize = 24;
 const SPREAD: [f32; 2] = [2., 8.];
 /// Searches worth keeping.
 const KEPT: usize = 24;
+/// Places to remember the cells of.
+const MOST_CELLS: usize = 4096;
 const NO_CELL: u32 = u32::MAX;
 
 struct Input<'a>(&'a [u8]);
@@ -432,17 +434,24 @@ impl Graph {
     pub fn locate(&self, p: V) -> Option<u32> {
         let mut best: Option<(f32, u32)> = None;
         // A cell far below counts less than one that is a step aside.
-        let mut offer = |aside: f32, floor: f32, cell: u32| {
+        // Without a number it only says whether a cell could be the best.
+        let mut offer = |aside: f32, floor: f32, cell: Option<u32>| {
             let below = (floor - p.2).max(0.);
             let far = aside * 2. + (p.2 - floor).max(0.) + below * 3.;
-            if aside + below < REACH && best.is_none_or(|(old, _)| far < old) {
+            let better = aside + below < REACH && best.is_none_or(|(old, _)| far < old);
+            if let Some(cell) = cell.filter(|_| better) {
                 best = Some((far, cell));
             }
+            better
         };
         for (i, room) in self.rooms.iter().enumerate() {
+            // Most are too far below or above, whatever their walls are.
+            if !offer(0., room.center.2, None) {
+                continue;
+            }
             let aside = room.sides().map(|(normal, offset)| p.dot(normal) + offset);
             let cell = (self.patches.len() + i) as u32;
-            offer(aside.fold(0., f32::max), room.center.2, cell);
+            offer(aside.fold(0., f32::max), room.center.2, Some(cell));
         }
         if let Some((x, y)) = self.square(p) {
             let around = (REACH / self.spacing).ceil() as usize;
@@ -458,7 +467,7 @@ impl Graph {
                         } else {
                             self.at(i, j).2
                         };
-                        offer(if here { 0. } else { gap }, height, owner);
+                        offer(if here { 0. } else { gap }, height, Some(owner));
                     }
                 }
             }
@@ -485,22 +494,38 @@ impl Graph {
     }
 }
 
+/// What a search knows about one cell.
+#[derive(Clone, Copy)]
+struct Reached {
+    cost: f32,
+    length: f32,
+    entry: V,
+    /// The cell before, and which of its links leads here.
+    before: (u32, u32),
+    done: bool,
+    /// Something closed is in the way of at least one of its links.
+    gated: bool,
+}
 /// Everything reachable from one place, found as far as it was asked for.
 struct Search {
     from: V,
     start: u32,
     blocked: Vec<u32>,
-    cost: Vec<f32>,
-    length: Vec<f32>,
-    entry: Vec<V>,
-    /// Cell before, and which of its links leads here.
-    before: Vec<(u32, u32)>,
-    done: Vec<bool>,
-    queue: BinaryHeap<Reverse<(u32, u32)>>,
+    cells: Vec<Reached>,
+    /// The bits of the cost, then the cell. One number compares faster than two.
+    queue: BinaryHeap<Reverse<u64>>,
+}
+/// Costs are not negative, so their bits sort like them.
+fn turn(cost: f32, cell: u32) -> Reverse<u64> {
+    Reverse(u64::from(cost.to_bits()) << 32 | u64::from(cell))
 }
 /// Recent searches. Bots ask about many places from the same spot.
 #[derive(Default)]
-pub(super) struct Searches(Vec<Search>);
+pub(super) struct Searches {
+    recent: Vec<Search>,
+    /// Cells of places that were asked for. Most are goals, which stay put.
+    cells: HashMap<[u32; 3], Option<u32>>,
+}
 
 /// Doors that something closes, each under the number of what closes it.
 #[derive(Default)]
@@ -518,40 +543,53 @@ impl Gates {
         let mut doors = self.doors.iter();
         doors.any(|(gate, doors)| closed.contains(gate) && doors.contains(&pair))
     }
+    fn closed<'a>(&'a self, closed: &'a [u32]) -> impl Iterator<Item = (u32, u32)> + 'a {
+        let doors = self.doors.iter().filter(|(gate, _)| closed.contains(gate));
+        doors.flat_map(|(_, doors)| doors.iter().copied())
+    }
 }
 
 impl Search {
-    fn new(graph: &Graph, from: V, start: u32, blocked: &[u32]) -> Self {
-        let cells = graph.edges.len();
+    fn new(graph: &Graph, gates: &Gates, from: V, start: u32, blocked: &[u32]) -> Self {
+        let unknown = Reached {
+            cost: f32::INFINITY,
+            length: 0.,
+            entry: from,
+            before: (NO_CELL, 0),
+            done: false,
+            gated: false,
+        };
         let mut search = Self {
             from,
             start,
             blocked: blocked.to_vec(),
-            cost: vec![f32::INFINITY; cells],
-            length: vec![0.; cells],
-            entry: vec![from; cells],
-            before: vec![(NO_CELL, 0); cells],
-            done: vec![false; cells],
+            cells: vec![unknown; graph.edges.len()],
             queue: BinaryHeap::new(),
         };
-        search.cost[start as usize] = 0.;
-        search.queue.push(Reverse((0, start)));
+        for (cell, _) in gates.closed(blocked) {
+            search.cells[cell as usize].gated = true;
+        }
+        search.cells[start as usize].cost = 0.;
+        search.queue.push(turn(0., start));
         search
     }
     /// Continue until the best way to a cell is known.
     fn reach(&mut self, graph: &Graph, gates: &Gates, end: u32) -> bool {
-        while !self.done[end as usize] {
-            let Some(Reverse((_, cell))) = self.queue.pop() else {
+        while !self.cells[end as usize].done {
+            let Some(Reverse(next)) = self.queue.pop() else {
                 return false;
             };
+            let cell = next as u32;
             let i = cell as usize;
-            if std::mem::replace(&mut self.done[i], true) {
+            if std::mem::replace(&mut self.cells[i].done, true) {
                 continue;
             }
-            let here = self.entry[i];
+            let known = self.cells[i];
+            let here = known.entry;
             for (number, edge) in graph.edges[i].iter().enumerate() {
                 let to = edge.to as usize;
-                if self.done[to] || gates.stop(&self.blocked, (cell, edge.to)) {
+                let stops = || gates.stop(&self.blocked, (cell, edge.to));
+                if self.cells[to].done || known.gated && stops() {
                     continue;
                 }
                 let (entry, length, extra) = match edge.link {
@@ -572,14 +610,16 @@ impl Search {
                         (ends[1], walk + gap, extra)
                     }
                 };
-                let cost = self.cost[i] + length + extra.max(0.);
-                if cost < self.cost[to] {
-                    self.cost[to] = cost;
-                    self.length[to] = self.length[i] + length;
-                    self.entry[to] = entry;
-                    self.before[to] = (cell, number as u32);
-                    // Costs are not negative, so their bits sort like them.
-                    self.queue.push(Reverse((cost.to_bits(), edge.to)));
+                let cost = known.cost + length + extra.max(0.);
+                if cost < self.cells[to].cost {
+                    self.cells[to] = Reached {
+                        cost,
+                        length: known.length + length,
+                        entry,
+                        before: (cell, number as u32),
+                        ..self.cells[to]
+                    };
+                    self.queue.push(turn(cost, edge.to));
                 }
             }
         }
@@ -588,18 +628,31 @@ impl Search {
 }
 
 impl Searches {
-    fn find(&mut self, graph: &Graph, from: V, blocked: &[u32]) -> Option<&mut Search> {
-        let start = graph.locate(from)?;
+    fn locate(&mut self, graph: &Graph, p: V) -> Option<u32> {
+        if self.cells.len() >= MOST_CELLS {
+            self.cells.clear();
+        }
+        let key = [p.0, p.1, p.2].map(f32::to_bits);
+        *self.cells.entry(key).or_insert_with(|| graph.locate(p))
+    }
+    fn find(
+        &mut self,
+        graph: &Graph,
+        gates: &Gates,
+        from: V,
+        blocked: &[u32],
+    ) -> Option<&mut Search> {
+        let start = self.locate(graph, from)?;
         let close =
             |s: &Search| s.start == start && (s.from - from).length() < 2. && s.blocked == *blocked;
-        let found = self.0.iter().position(close);
+        let found = self.recent.iter().position(close);
         let search = match found {
-            Some(i) => self.0.remove(i),
-            None => Search::new(graph, from, start, blocked),
+            Some(i) => self.recent.remove(i),
+            None => Search::new(graph, gates, from, start, blocked),
         };
-        self.0.insert(0, search);
-        self.0.truncate(KEPT);
-        self.0.first_mut()
+        self.recent.insert(0, search);
+        self.recent.truncate(KEPT);
+        self.recent.first_mut()
     }
     /// How far it is to walk, or nothing if there is no way.
     pub fn distance(
@@ -609,9 +662,12 @@ impl Searches {
         blocked: &[u32],
         [from, to]: [V; 2],
     ) -> Option<f32> {
-        let end = graph.locate(to)?;
-        let search = self.find(graph, from, blocked)?;
-        let last = |s: &Search| s.length[end as usize] + (to - s.entry[end as usize]).length();
+        let end = self.locate(graph, to)?;
+        let search = self.find(graph, gates, from, blocked)?;
+        let last = |s: &Search| {
+            let cell = &s.cells[end as usize];
+            cell.length + (to - cell.entry).length()
+        };
         search
             .reach(graph, gates, end)
             .then(|| last(search).max((to - from).length()))
@@ -624,15 +680,15 @@ impl Searches {
         blocked: &[u32],
         [from, to]: [V; 2],
     ) -> Option<Vec<([u32; 2], Link)>> {
-        let end = graph.locate(to)?;
-        let search = self.find(graph, from, blocked)?;
+        let end = self.locate(graph, to)?;
+        let search = self.find(graph, gates, from, blocked)?;
         if !search.reach(graph, gates, end) {
             return None;
         }
         let mut links = Vec::new();
         let mut cell = end;
         while cell != search.start {
-            let (before, number) = search.before[cell as usize];
+            let (before, number) = search.cells[cell as usize].before;
             links.push((
                 [before, cell],
                 graph.edges[before as usize][number as usize].link,

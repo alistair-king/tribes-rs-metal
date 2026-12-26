@@ -1,5 +1,6 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
+#include <pthread.h>
 #include <string.h>
 
 // Decode into a caller-sized RGBA buffer without requiring a window or a Metal device.
@@ -92,3 +93,6 @@ int picture_decode(const unsigned char *bytes, size_t size, unsigned char *rgba,
     CGImageRelease(image);
     return ok;
 }
+
+// Give this thread the cores that save power, unless nothing else needs the fast ones.
+void work_quietly(void) { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0); }

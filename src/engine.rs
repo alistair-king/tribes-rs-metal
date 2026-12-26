@@ -2,6 +2,7 @@
 //! (`vm`), objects and their rules (`sim`), and what the Mac shows and plays.
 pub mod boot;
 pub mod draw;
+mod hash;
 pub mod install;
 pub mod keys;
 pub mod matrix;
