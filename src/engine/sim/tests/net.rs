@@ -363,6 +363,11 @@ impl Party {
                 if ["Sky", "Sun"].contains(&&*server.host.class(id).name) {
                     continue;
                 }
+                // A new player's first camera stays behind. Nobody looks
+                // through it, and only some networks deliver its last place.
+                if server.host.is_a(id, "Camera") && server.host.controller(id).is_none() {
+                    continue;
+                }
                 let Some(copy) = guest.seen.number(id).and_then(|n| vm.ghost(n)) else {
                     continue;
                 };

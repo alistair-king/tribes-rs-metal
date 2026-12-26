@@ -482,9 +482,9 @@ control.Item = control.ShapeBase
 # ---- Events ----
 
 CRCChallengeEvent
-  crc[3]:w
+  seed:w unused:w sequence:w textures:b
 CRCChallengeResponseEvent
-  crc[3]:w
+  crc:w size:w sequence:w
 FogChallengeEvent
   key:i16
 GhostAlwaysObjectEvent

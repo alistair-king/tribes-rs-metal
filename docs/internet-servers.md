@@ -1,0 +1,106 @@
+# Servers on the Internet
+
+What it takes to join the servers that people still run for the original game. Researched on 26 December 2026. We didn't contact any game server, account service or list of servers.
+
+**In short:** it looks possible. The login of today's servers runs as ordinary script commands over the messages we already have. Two things block us in the program: that login, and a check of the files that we don't answer. You also need an account, and we should ask the people who run the service first.
+
+## Where this comes from
+
+- **The original program**, read by disassembly. Numbers such as `0x6a2c30` are places in it.
+- **TribesNext patch RC2a**, the copy in `original/`. We unpacked and read it, and ran nothing. It changes only three places of the game's network code (`0x5c0dde`, `0x5c0f1d`, `0x5c3a35`). The first two drop limits on which addresses may join a local game, and the third is a hook that loads its library. The format of the messages is untouched.
+- **19 recordings** of real games, mostly around 20 years old.
+- **Public pages**, listed at the end.
+
+The patch is under a licence that forbids copying it beyond its terms. Two of its files (`crypto.rb` and `certstore.rb`) are under the GPL. We describe what they do in our own words and copy neither into this repository. This is no legal advice.
+
+## Who runs it
+
+The original login service has closed. [TribesNext](https://www.tribesnext.com) replaced it and has run the accounts and the list of servers since January 2009. It is free, and expects version 25034, which is ours.
+
+We found no statement about other programs that use the service, neither for nor against.
+
+## How a player joins
+
+1. **The connection** is the one we have, protocol 51, without the flag for a login.
+2. **The login** follows as script commands. The server holds the player back until it is done, for 15 seconds at most.
+3. **Loading** is the same as on a local network, plus the check of the files.
+
+### The login
+
+An account is a certificate: name, number, two public numbers of an RSA key, and a signature by TribesNext. The matching private number stays with the player, encrypted with the password. A game server checks the signature by itself and asks nobody.
+
+| Step | From | Command | Content |
+|---|---|---|---|
+| 1 | server | `t2csri_pokeClient` | A text with its version |
+| 2 | player | `t2csri_sendCertChunk` | The certificate, in pieces of 200 letters |
+| 3 | player | `t2csri_sendChallenge` | A random number of 64 bits, then the server's address, both in hexadecimal |
+| 4 | server | `t2csri_getChallengeChunk` | The player's text, a random number of its own and the player's address, encrypted for the player's key, in pieces of 200 |
+| 5 | server | `t2csri_decryptChallenge` | That was all |
+| 6 | player | `t2csri_challengeResponse` | The part of the server, decrypted |
+
+- The player must check that its own text comes back before it answers. Otherwise a server could use it to decrypt anything.
+- The encryption is plain RSA without padding. Private numbers are encrypted with RC4 and SHA-1. That is weak by today's standards, but it is what the servers speak. A password for this account shouldn't be used elsewhere.
+- Servers may also know clans, through a second certificate. It is optional.
+
+The patch from 2025 adds a second login with protocol 52. [Its author writes](https://www.tribesnext.com/forum/discussion/comment/30376) that the older one still works with new servers, unless a server demands the new one. We don't know how many do.
+
+### The check of the files
+
+After the datablocks, the server asks for a checksum with `CRCChallengeEvent`. **Nothing in our program answers this, and without an answer the loading never goes on.** This is the biggest gap that we didn't know of.
+
+- The question has a seed, a number that isn't used, the sequence of the mission, and a flag for textures (`0x6a2c30`).
+- The player goes through datablocks 0 to 2047 in order (`0x440580`). It continues a CRC-32 over the shape file of each one that asks for it with `computeCRC`, and adds up the sizes. If the flag is set, the textures of the shape follow, as `.png` and `.bm8`. A kind of datablock that we haven't identified yet is left out of that.
+- The answer has the checksum plus the sum of sizes, the sum, and the sequence.
+- If it is wrong, the server drops the player after a random time of up to two minutes, without a reason (`0x6a2e60`). It still lets the player go on until then.
+- 4 of the 12 recordings with protocol 51 contain the question, always without textures. The answer isn't recorded, since recordings only hold what the server sent. So nothing we have can confirm our answer before a real server does.
+
+The checksum covers original files, which every player has from the installer. We read the same files, so the honest answer should be right.
+
+`wire.txt` was missing the flag at the end of the question. No recording showed it: the flag is 0, and nothing follows in those packets.
+
+## How a player finds a server
+
+`http://master.tribesnext.com/list` gives one address with a port per line, over plain HTTP. The program then asks each server itself with messages 14 and 18, which we already have.
+
+An address is enough to join, so the list can wait.
+
+## How a player gets an account
+
+| Way | What it means |
+|---|---|
+| Copy `public.store` and `private.store` from an installed Tribes 2 | Works for people who have played with the patch. Our program contacts nobody |
+| Fetch an existing account by name and password | Our program would talk to the account service. The password itself isn't sent, only a value made from it |
+| Make a new account | Only TribesNext can do that. Best done with their own program or website, not ours |
+
+## What we have
+
+| Part | State |
+|---|---|
+| Connection, protocol 51 | Works between our copies. Never tried with an original program |
+| Reading what a server sends | Every packet of 19 recordings |
+| Asking servers what goes on | Works between our copies, layout confirmed by an independent program |
+| Commands in both directions | Works |
+| Moves, prediction, loss and delay | Works in tests |
+| **Login** | **Missing**, about six commands plus RSA, SHA-1 and RC4 |
+| **Check of the files** | **Missing**, both answering and asking |
+| Addresses outside the local network | Refused on purpose, `is_near` in `net.rs` |
+| List of servers | Missing. The menu searches the local network only |
+| Maps and mods | A server's files must be installed. Missing ones are reported |
+
+## What we don't know
+
+- Whether TribesNext is fine with other programs using its service.
+- Whether a real server accepts us. Everything we send was checked against our own reading of the original.
+- How many servers and players there are today, and what they run. The [handbook](https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol) names Classic with later changes, and we only have the version from the installer.
+- Whether servers have checks of their own in their scripts.
+- How our program copes with a server that means harm. Today it only talks to people you know. Before it talks to strangers, everything it reads needs a hard look: sizes, names of files, and which script functions a server can call.
+- The bits of protocol 52.
+
+## Sources
+
+- [TribesNext](https://www.tribesnext.com)
+- [Technical Overview](https://www.tribesnext.com/forum/discussion/718/technical-overview), about accounts and certificates
+- [The patch of 2025](https://www.tribesnext.com/forum/discussion/comment/30376) and [the list of servers](https://tribesnext.com/forum/discussion/comment/30037), in the TribesNext forum
+- [wonemu](https://github.com/internectual/wonemu), an independent program with the same login, MIT licence
+- [t2_server_query_elixir](https://github.com/amineo/t2_server_query_elixir), asks servers about their game, MIT licence
+- [Modding handbook](https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol)

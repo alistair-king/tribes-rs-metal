@@ -74,6 +74,55 @@
       "url": "https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/core/stream/bitStream.cpp",
       "notes": "How common each letter is, for compressed text. Copyright (c) 2012 GarageGames, LLC, MIT licence. The original program has the same numbers.",
       "used_in": ["src/network/letters.txt", "src/network/bits.rs"]
+    },
+    {
+      "id": "tribesnext",
+      "title": "TribesNext",
+      "url": "https://www.tribesnext.com",
+      "notes": "Runs the accounts and the list of servers since 2009.",
+      "used_in": ["docs/internet-servers.md"]
+    },
+    {
+      "id": "tribesnext-technical-overview",
+      "title": "Technical Overview, TribesNext forum",
+      "url": "https://www.tribesnext.com/forum/discussion/718/technical-overview",
+      "notes": "How accounts and certificates work, by their author.",
+      "used_in": ["docs/internet-servers.md"]
+    },
+    {
+      "id": "tribesnext-qol",
+      "title": "TribesNext forum, comment 30376",
+      "url": "https://www.tribesnext.com/forum/discussion/comment/30376",
+      "notes": "The newer patch: protocol 52, and that the older login still works.",
+      "used_in": ["docs/internet-servers.md"]
+    },
+    {
+      "id": "tribesnext-master",
+      "title": "TribesNext forum, comment 30037",
+      "url": "https://tribesnext.com/forum/discussion/comment/30037",
+      "notes": "The list of servers.",
+      "used_in": ["docs/internet-servers.md"]
+    },
+    {
+      "id": "wonemu",
+      "title": "wonemu",
+      "url": "https://github.com/internectual/wonemu",
+      "notes": "An independent program with the same login. MIT licence. Read, nothing copied.",
+      "used_in": ["docs/internet-servers.md"]
+    },
+    {
+      "id": "t2-server-query",
+      "title": "t2_server_query_elixir",
+      "url": "https://github.com/amineo/t2_server_query_elixir",
+      "notes": "Asks servers about their game. MIT licence. Confirms messages 14 to 20.",
+      "used_in": ["docs/internet-servers.md"]
+    },
+    {
+      "id": "tribes2-modding-handbook",
+      "title": "Tribes 2 modding handbook, TribesNext QoL",
+      "url": "https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol",
+      "notes": "The login between player and server.",
+      "used_in": ["docs/internet-servers.md"]
     }
   ]
 }

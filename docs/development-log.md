@@ -3890,3 +3890,9 @@ The original, read by disassembly at `0x561f8e`, runs its own program again in a
 There are two more differences. The original doesn't pass the mod on, and ours does. Instead of a new window, the server replaces the game in its terminal, so that Ctrl+C reaches it and nothing runs unseen.
 
 `the_menu_starts_a_dedicated_server` clicks through the menu and starts a server with the options that come out. The real program did the same in a terminal of its own: one process from the window to the server, on port 28000, until Ctrl+C.
+
+### Servers on the Internet
+
+[The result](internet-servers.md) has what we found. The recordings showed the most important part: four of them hold a question about the player's files, which the code at `0x6a2c30` reads with one more flag than we did. The flag was 0 and last in its packet, so our check that every packet is read to its end couldn't see it. `events_follow_a_question_about_files` puts something after it.
+
+`a_match_survives_every_network` failed in about 1 of 12 runs, for another reason. A player's first camera circles the player until control goes over to them. If a packet from that short time arrives, the player's copy moves the camera 4 m back, where it stays. Nobody looks through it, so the test now skips cameras that nobody controls.

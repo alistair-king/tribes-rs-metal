@@ -147,6 +147,23 @@ fn events_wait_for_earlier_ones() {
     let old = packet(2, &event(2, 12), &[(0, 1)]);
     assert_eq!(groups(&old), None, "a newer one was there before");
 }
+/// In every recording the flag at its end is 0 and nothing follows.
+#[test]
+fn events_follow_a_question_about_files() {
+    let (mut connection, _) = Connection::resume(51, &start(), Box::new(|_| None)).unwrap();
+    let ask = number(wire::List::Events, "CRCChallengeEvent");
+    let group = number(wire::List::Events, "SetSensorGroupEvent");
+    let events = [
+        &[(1, 1), (0, 1), (0, 7), (ask, 6)][..],
+        &[(5, 32), (0, 32), (7, 32), (1, 1)],
+        &[(1, 1), (0, 1), (1, 7), (group, 6), (11, 5)],
+    ];
+    let bytes = packet(1, &events.concat(), &[(0, 1)]);
+    let events = connection.receive(&bytes).unwrap().unwrap().events;
+    assert_eq!(events[0].int("sequence"), Some(7));
+    assert_eq!(events[0].int("textures"), Some(1));
+    assert_eq!(events[1].int("group"), Some(11));
+}
 #[test]
 fn objects_come_change_and_go() {
     let (mut connection, _) = Connection::resume(51, &start(), Box::new(|_| None)).unwrap();

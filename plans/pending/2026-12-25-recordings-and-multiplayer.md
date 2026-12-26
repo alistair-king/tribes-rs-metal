@@ -170,6 +170,8 @@ Hosting and joining from the menus works between programs on one Mac, also throu
 
 Joining these needs the original handshake and today's community login, which we haven't studied. We first check what is allowed and documented, and then plan it. Nothing connects to other people's servers before you agree.
 
+**26 December 2026:** the research is done, see [Servers on the Internet](../../docs/internet-servers.md). The work has [a plan of its own](2026-12-26-internet-servers.md), which waits for approval.
+
 ## Risks
 
 | Risk | What we do |

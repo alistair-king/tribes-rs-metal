@@ -22,7 +22,7 @@ This is an unofficial fan project. It isn't connected to the makers or owners of
 
 What doesn't work yet:
 
-- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers the rest.
+- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. [What it takes](docs/internet-servers.md) is written down.
 
 What I intend to do:
 - Get networked play functioning.

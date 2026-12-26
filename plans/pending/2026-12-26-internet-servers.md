@@ -1,0 +1,65 @@
+# Joining servers on the Internet
+
+Date: 2026-12-26. Status: waits for approval. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+
+## Purpose
+
+Join a server that somebody runs for the original game, and play there. [The research](../../docs/internet-servers.md) says what that needs. Stages 1 to 3 stay on this Mac. **Stage 4 is the first that contacts anyone, and needs its own approval.**
+
+## Stages
+
+### Stage 1: The check of the files
+
+1. Our player answers `CRCChallengeEvent`.
+2. Our server asks, and calls `dataBlocksDone` only after a right answer.
+
+```text
+on question(seed, sequence, textures):
+    for each datablock 0..2047 that has computeCRC:
+        crc, size = add shape file (and its textures, if asked)
+    answer(crc + size, size, sequence)
+```
+
+→ Check: our player passes at our server, and fails if one shape file differs. The function of the original program gives the same number for the same files in the CPU emulator.
+
+### Stage 2: The login
+
+1. RSA, SHA-1 and RC4, from known libraries where one fits.
+2. The player's side of the six commands. The answer only goes out if our own text came back.
+3. Read `public.store` and `private.store`, ask for the password, keep neither in logs nor recordings.
+
+→ Check: a small server for tests with a made-up key and account lets us in. It refuses a wrong password, a changed certificate and an answer that is too late.
+
+### Stage 3: Strangers
+
+1. Limits for everything that a server can send. Broken packets by the million must not crash or fill the memory.
+2. A list of the script functions that a server may call, compared with the original.
+3. Join any address, but only after the player typed it or chose it and confirmed.
+
+→ Check: a test with random and damaged packets, and a review of the result.
+
+### Stage 4: First contact
+
+1. The user asks TribesNext whether they mind.
+2. Join one server whose owner agreed, or one that the user runs with the original program.
+3. Compare score, places and chat with what others there see.
+
+→ Check: a whole match without being dropped.
+
+### Later
+
+The list of servers in the menu, fetching an account by name, clans, protocol 52, and players of the original game on our servers.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| TribesNext doesn't want other programs | Then we stop at stage 3 and play among ourselves |
+| Something works with our copies and not with the original | Stage 4 starts with one server whose owner knows |
+| A difference in movement looks like cheating | Tell the owner beforehand |
+| A new server demands protocol 52 | Read that patch when it happens |
+
+## Open questions
+
+1. Is there an installed Tribes 2 with your account, so with `public.store` and `private.store`? Without one, stage 4 needs a new account from TribesNext.
+2. Can you run the original program with the patch on some Windows computer? It would be the best test of stages 1 and 2, with nobody else involved.

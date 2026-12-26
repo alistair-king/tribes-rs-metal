@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.25 — 2026-12-26
+
+### Added
+
+- [What it takes to join servers on the Internet](docs/internet-servers.md), and a plan for it. Nothing connects to them yet.
+
+### Changed
+
+- A server's question about our files is read to its end. One flag was missing, so messages after it in the same packet could have been lost.
+
 ## 0.2.24 — 2026-12-26
 
 ### Added
