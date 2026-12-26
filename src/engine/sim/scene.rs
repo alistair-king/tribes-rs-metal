@@ -234,7 +234,8 @@ impl Scene {
         let windows = paint::paint(vm, &mut self.feed, &mut self.interface, scale, &self.places);
         self.feed.close_view(0);
         self.fill_windows(vm, windows, part);
-        self.feed.capture_mouse = !vm.host.screen.shows_cursor();
+        // A recording has no view to turn, so the mouse stays free for the Mac.
+        self.feed.capture_mouse = !vm.host.screen.shows_cursor() && vm.host.playing.is_none();
         self.feed.quit = vm.host.quit;
         self.ears.listen(vm, eye, &mut self.feed.speaker);
     }

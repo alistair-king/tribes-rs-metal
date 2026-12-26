@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.35 — 2026-12-27
+
+### Changed
+
+- The mouse pointer stays visible and free while a recording plays, so the menu bar can be reached.
+
 ## 0.2.34 — 2026-12-27
 
 ### Added

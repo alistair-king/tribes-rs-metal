@@ -334,6 +334,10 @@ fn the_recordings_screen_plays_to_the_end() {
             let start = number(&mut vm, "PR_StartDemoBtn.getId()");
             click(&mut vm, start, None);
             assert!(is_true(&mut vm, "isPlayingDemo()"), "recording {i}");
+            assert!(!is_true(&mut vm, "Canvas.isCursorOn()"));
+            let mut scene = Scene::default();
+            scene.draw(&mut vm, 1., [1280., 800.], 0.);
+            assert!(!scene.feed.capture_mouse, "recording {i}");
             press(&mut vm, "numpadadd");
             assert_eq!(&*vm.eval_text("return $timeScale;"), "2");
             press(&mut vm, "space");

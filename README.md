@@ -118,7 +118,7 @@ To watch a recording of the original game, wherever the file is:
 target/release/tribes play FILE.rec
 ```
 
-Space pauses. The plus and minus keys of the number pad change the speed, from 1/16 to 16 times. Tab shows the time, and Escape leads back to the list. Files in `user/base/recordings/` appear in that list. Open it from the menu of the **LAUNCH** button.
+Space pauses. The plus and minus keys of the number pad change the speed, from 1/16 to 16 times. Tab shows the time, and Escape leads back to the list. The mouse pointer stays free, so you can use the menu bar. Files in `user/base/recordings/` appear in that list. Open it from the menu of the **LAUNCH** button.
 
 You see what the recorded player saw. You can't jump to another time or look around by yourself. The mission of the recording must be installed, otherwise the ground is missing and the view keeps falling.
 

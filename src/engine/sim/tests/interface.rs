@@ -370,6 +370,7 @@ fn the_mac_menu_shows_the_frame_rate_and_times() {
         play.frame(0.02, [1280., 800.]);
     }
     let without = play.frame(0., [1280., 800.]).draws.len();
+    assert!(play.frame(0., [1280., 800.]).capture_mouse);
     let send = |play: &mut Play, kind, code, down, x| {
         play.event(Event {
             kind,
