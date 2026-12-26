@@ -6,7 +6,11 @@ This project brings Tribes 2, a game from 2001 that no longer runs on current Ma
 
 This has a useful side effect. Whoever changes the scripts changes the game, so mods work here for the same reason the stock game does. See the [modding guide](docs/modding.md).
 
-You need your own copy of the original installer. This repository contains no game files.
+This repository contains no game files, only the engine.
+
+This is an unofficial fan project. It isn't connected to the makers or owners of Tribes 2, and you need your own copy of the game.
+
+[TribesNext](https://www.tribesnext.com) is the community project that keeps the original game playable online. We aren't part of it.
 
 ## What works
 
