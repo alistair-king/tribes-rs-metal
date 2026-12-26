@@ -367,8 +367,11 @@ impl Vm<Sim> {
             let most = self.host.data_number(id, "maxEnergy");
             self.host.shape(id).energy = energy * most;
         }
-        self.host
-            .receive_steering(id, object.flag("jetting"), object);
+        // One's own program knows better: this is older than the last moves.
+        if !object.flag("controlled") {
+            self.host
+                .receive_steering(id, object.flag("jetting"), object);
+        }
         let turn = words::<4>(object, "rotation");
         if let (Some(position), Some(turn)) = (object.place("position"), turn) {
             let mass = self.host.data_number(id, "mass").max(0.01);
@@ -430,12 +433,17 @@ impl Vm<Sim> {
         };
         let predicted = seen.and_then(|seen| {
             let led = mirror.led.iter().rev();
-            let mut led = led.filter(|(number, _)| *number + 1 == seen);
-            led.next().map(|(_, place)| *place)
+            let mut led = led.filter(|(number, ..)| *number + 1 == seen);
+            led.next().map(|(_, place, jets)| (*place, *jets))
         });
         self.correct(mirror, id, state);
+        // Servers don't tell this one, and jets that are on need less energy.
+        let vehicle = self.host.steered(id);
+        if let (Some(vehicle), Some((_, jets))) = (vehicle, predicted) {
+            self.host.set_jets(vehicle, jets);
+        }
         // A camera that circles someone is off whenever that one moves.
-        if let Some(at) = predicted.filter(|_| self.host.is_a(id, "Player")) {
+        if let Some((at, _)) = predicted.filter(|_| self.host.is_a(id, "Player")) {
             let real = self.host.position(id);
             let off = (0..3).map(|i| (at[i] - real[i]).powi(2)).sum::<f32>();
             mirror.report.off.push(off.sqrt());
@@ -446,9 +454,14 @@ impl Vm<Sim> {
         mirror.led.clear();
         for (number, step) in mirror.moves.clone() {
             self.step_control(mirror, step, true);
-            let place = self.host.position(id);
-            mirror.led.push_back((number, place));
+            mirror.led.push_back(self.led_to(id, number));
         }
+    }
+    /// Where a move led, and whether the jets of a vehicle were on after it.
+    pub(super) fn led_to(&self, id: u32, number: u32) -> (u32, Vector, bool) {
+        let vehicle = self.host.steered(id);
+        let jets = vehicle.is_some_and(|vehicle| self.host.driven(vehicle).jets);
+        (number, self.host.position(id), jets)
     }
     fn correct(&mut self, mirror: &mut Mirror, id: u32, state: &Record) {
         if let Some(energy) = state.float("energy") {

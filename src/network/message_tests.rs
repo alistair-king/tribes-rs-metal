@@ -480,6 +480,54 @@ fn greetings_come_back_the_same() {
     };
     assert_eq!(ask.write()[..9], [26, 51, 0, 0, 0, 7, 0, 0, 0]);
 }
+/// Numbers of events repeat after 128. One that goes out again must not share a
+/// packet with a later one that looks the same.
+#[test]
+fn a_lost_event_holds_up_later_ones() {
+    let wheels = || [(); 2].map(|()| -> wire::Wheels { Box::new(|_| None) });
+    let mut server = Link::<()>::new(51, true, "client", wheels());
+    let mut player = Link::<()>::new(51, true, "packet", wheels());
+    let view = wire::Record {
+        class: "packet",
+        fields: vec![
+            ("acknowledged", Value::Word(0)),
+            ("pinged", Value::Number(0.)),
+            ("jammed", Value::Number(0.)),
+        ],
+    };
+    let all: Vec<_> = (0..400).collect();
+    for number in &all {
+        server.post(wire::Record {
+            class: "SetMissionCRCEvent",
+            fields: vec![("crc", Value::Word(*number))],
+        });
+    }
+    let (mut heard, mut lost) = (Vec::new(), 0);
+    for round in 0..100 {
+        // The first packet has room for a few events only, and gets lost.
+        let size = if round == 0 { 20 } else { 450 };
+        let before = server.place().1;
+        let bytes = server.send(size, [None; 2], &view, |bits, _| {
+            bits.flag(false);
+            Ok(())
+        });
+        assert!(round > 0 || (1..10).contains(&(server.place().1 - before)));
+        if round > 0 {
+            let packet = player.receive(&bytes.unwrap()).unwrap().packet;
+            for event in packet.into_iter().flat_map(|packet| packet.events) {
+                match event.get("crc") {
+                    Some(Value::Word(number)) => heard.push(*number),
+                    _ => panic!("{event:?}"),
+                }
+            }
+        }
+        if round % 5 == 4 {
+            let received = server.receive(&player.sign(true)).unwrap();
+            lost += received.fates.iter().filter(|fate| !fate.arrived).count();
+        }
+    }
+    assert_eq!((lost, heard), (1, all));
+}
 /// Two sides that lose a third of all packets, and get some twice.
 #[test]
 fn events_survive_a_bad_line() {

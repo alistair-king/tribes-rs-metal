@@ -46,8 +46,9 @@ pub(super) struct Mirror {
     /// not know yet.
     next_move: u32,
     moves: VecDeque<(u32, Move)>,
-    /// Where each move led, to compare with corrections.
-    led: VecDeque<(u32, [f32; 3])>,
+    /// Where each move led, and whether jets were on, to compare with
+    /// corrections.
+    led: VecDeque<(u32, [f32; 3], bool)>,
     /// The last word on how an object moves.
     motions: HashMap<u32, objects::Motion>,
     /// Who sits where, while the seat may still be unknown.
@@ -324,8 +325,7 @@ impl Vm<Sim> {
         }
         self.step_control(mirror, step, false);
         if let Some(id) = self.host.control(mirror.server) {
-            let place = self.host.position(id);
-            mirror.led.push_back((number, place));
+            mirror.led.push_back(self.led_to(id, number));
             if mirror.led.len() > MOST_MOVES {
                 mirror.led.pop_front();
             }

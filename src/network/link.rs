@@ -233,11 +233,12 @@ impl<P> Link<P> {
         packet::write_view(&mut bits, &mut self.out, rates, view)?;
         bits.flag(false);
         let oldest = self.flying.iter().flat_map(|flying| &flying.events);
-        let oldest = oldest.map(|event| event.0).min().unwrap_or(u32::MAX);
+        let oldest = oldest.chain(self.events.front()).map(|event| event.0).min();
+        // Those that go into this packet count as well.
+        let last = oldest.unwrap_or(0) + EVENTS;
         let mut order = Order::default();
         let mut events = Vec::new();
         while bits.bytes.len() < size {
-            let last = oldest.min(self.events.front().map_or(0, |event| event.0)) + EVENTS;
             let Some((number, event)) = self.events.pop_front_if(|event| event.0 < last) else {
                 break;
             };

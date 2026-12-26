@@ -3810,3 +3810,12 @@ There are pictures and tests for each, and a test over the network for shields a
 - Dust shows only if the foot is at most a metre above the ground, so on steep slopes there are prints without dust.
 
 Formatting, strict Clippy and the build passed. In the full run 199 of 200 tests passed. The other one was `pilots_steer_without_delay`, which fails now and then. On its own it failed 2 of 8 times, against 2 of 12 when it was measured before these effects.
+
+### Two faults behind tests that failed now and then
+
+`pilots_steer_without_delay` and `a_match_elsewhere_is_recorded` failed at random. Both pointed at real faults.
+
+- **Joining could hang.** Numbers of events repeat after 128, so no event may leave that is 128 or more after the oldest one without an answer. `Link::send` worked out that limit again for each event, and by then a lost event that had just gone into the same packet no longer counted. Its later double could join it, and the receiver kept only one of the two. With 5% loss and 150 ms each way, 10 of 213 attempts to join hung. After the fix, none of 420 did. `a_lost_event_holds_up_later_ones` fails without the fix.
+- **Jets cut out for the pilot.** Jets may stay on with less energy than they need to start. Updates about a vehicle carry an older state of its jets, and the pilot's program took it over. It ignores that now. After a correction it goes back to what it had worked out for that very move, since servers don't send this. The largest correction in the test went from 0.13 m to 0.0016 m, over the 22 of 24 runs that got past joining. The other two hung as above.
+
+`game_data` unpacks behind a lock now, because the tests of one process shared a folder for it.

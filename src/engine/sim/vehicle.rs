@@ -146,6 +146,9 @@ impl Sim {
             vehicle.steering = [turn, message.float("steeringPitch").unwrap_or(0.)];
         }
     }
+    pub(super) fn set_jets(&mut self, id: u32, on: bool) {
+        self.vehicles.entry(id).or_default().jets = on;
+    }
     /// The exact state, from which the pilot's own program goes on.
     pub(super) fn receive_driven(&mut self, id: u32, driven: Driven) {
         let place = self.transform(id);

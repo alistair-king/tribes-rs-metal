@@ -19,6 +19,11 @@ What doesn't work yet:
 - **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. [The plan](plans/pending/2026-12-25-recordings-and-multiplayer.md) covers the rest.
 - Shadows, decals, reflections and light from explosions are not drawn.
 
+What I intend to do:
+- Get networked play functioning.
+- Performance optimizations (currently flat lines most situations at 120 fps on my M1 MBP).
+- MAc specific changes (screen resolutions, etc).
+
 [PROGRESS.md](PROGRESS.md) has the full list of gaps.
 
 ## Install

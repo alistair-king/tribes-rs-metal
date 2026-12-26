@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.14 — 2026-12-26
+
+### Changed
+
+- Joining a server over a network that loses packets no longer hangs at the loading screen. A lost message could go out again together with a later one that has the same number, and one of them vanished.
+- The jets of a vehicle no longer cut out for its pilot when energy is low, so the vehicle doesn't jump when the server's answer arrives.
+- Several tests can unpack the installer at the same time.
+
 ## 0.2.13 — 2026-12-26
 
 ### Added

@@ -9,6 +9,7 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 const PREFIX: &[u8] = b"%MAINDIR%\\Tribes2\\GameData\\";
@@ -23,6 +24,9 @@ const INSTALLER_LIMIT: usize = 640 * MIB;
 pub fn game_data(installer: &Path, cache: &Path) -> io::Result<PathBuf> {
     let size = fs::metadata(installer)?.len();
     let target = cache.join(format!("GameData-{size}"));
+    // Within one process, the others wait and then find it done.
+    static UNPACKING: Mutex<()> = Mutex::new(());
+    let _guard = UNPACKING.lock().unwrap_or_else(PoisonError::into_inner);
     if target.is_dir() {
         return Ok(target);
     }
