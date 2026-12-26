@@ -61,6 +61,15 @@ pub(in crate::engine::sim) fn address(text: &str) -> Option<SocketAddr> {
     known.or_else(|| Some((text.parse::<std::net::IpAddr>().ok()?, DEFAULT_PORT).into()))
 }
 
+/// What scripts tell the server, or change about the connection.
+pub(in crate::engine::sim) enum Outgoing {
+    /// With the texts of those arguments that are tags.
+    Command(Vec<Rc<str>>, Vec<Option<String>>),
+    Event(Record),
+    Wishes(Wishes),
+    Bad(Bad),
+}
+
 impl Vm<Sim> {
     fn connect(&mut self, a: &[Rc<str>]) -> bool {
         let Some(address) = address(&a[0]).filter(is_near) else {
@@ -282,10 +291,10 @@ impl Vm<Sim> {
             fields.push(("target", Value::Number(target.into())));
         }
         fields.extend(position.map(|n| ("position", Value::Word(n.to_bits()))));
-        self.tell_server(Record {
+        self.tell_server(Outgoing::Event(Record {
             class: "SetServerTargetEvent",
             fields,
-        });
+        }));
     }
     /// A `commandToServer`. False if there is no server elsewhere.
     pub(in crate::engine::sim) fn command_server(&mut self, args: &[Rc<str>]) -> bool {
@@ -297,38 +306,38 @@ impl Vm<Sim> {
                 .then(|| self.tagged(arg).to_string())
         };
         let texts: Vec<_> = args.iter().map(tagged).collect();
-        self.host.outbox.push((args.to_vec(), texts));
-        self.empty_outbox();
+        self.tell_server(Outgoing::Command(args.to_vec(), texts));
         true
     }
-    fn tell_server(&mut self, event: Record) {
-        if let Some(online) = self.online() {
-            online.peer.link.post(event);
-        }
+    /// The mirror is in use during a tick, so this may wait for its end.
+    fn tell_server(&mut self, what: Outgoing) {
+        self.host.outbox.push(what);
+        self.empty_outbox();
     }
-    /// The mirror is in use during a tick, so commands wait for its end.
     pub(super) fn empty_outbox(&mut self) {
         if self.host.mirror.is_none() {
             return;
         }
-        for (args, texts) in std::mem::take(&mut self.host.outbox) {
-            if let Some(online) = self.online() {
-                online.peer.command(&args, &texts);
+        for what in std::mem::take(&mut self.host.outbox) {
+            let Some(Online { peer, .. }) = self.online() else {
+                continue;
+            };
+            match what {
+                Outgoing::Command(args, texts) => peer.command(&args, &texts),
+                Outgoing::Event(event) => peer.link.post(event),
+                Outgoing::Wishes(wishes) => peer.set_wishes(wishes),
+                Outgoing::Bad(bad) => peer.bad = bad,
             }
         }
     }
     pub(in crate::engine::sim) fn wish(&mut self, id: u32, wishes: Wishes) {
         if self.host.find(SERVER) == Some(id) {
-            if let Some(online) = self.online() {
-                online.peer.set_wishes(wishes);
-            }
+            self.tell_server(Outgoing::Wishes(wishes));
         }
     }
     pub(in crate::engine::sim) fn set_bad(&mut self, id: u32, bad: Bad) {
         if self.host.find(SERVER) == Some(id) {
-            if let Some(online) = self.online() {
-                online.peer.bad = bad;
-            }
+            self.tell_server(Outgoing::Bad(bad));
         }
     }
 }

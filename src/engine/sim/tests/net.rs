@@ -1,6 +1,6 @@
 //! Several programs that play one game over the network.
 use super::{bases::is_true, *};
-use crate::engine::sim::serve::Teller;
+use crate::engine::sim::{net::Bad, serve::Teller};
 use crate::network::{
     bits::{Reader, Writer},
     greeting::PROTOCOL,
@@ -757,4 +757,132 @@ fn a_player_hosts_from_the_menu() {
     // The game ends for everyone when the host leaves.
     party.server("disconnect();");
     party.until(5, 1, "!isObject(ServerConnection)");
+}
+
+impl Party {
+    /// The same network in both directions, for everyone.
+    fn spoil(&mut self, bad: Bad) {
+        for guest in self.vms[0].host.net.guests.values_mut() {
+            guest.peer.bad = bad;
+        }
+        for vm in &mut self.vms[1..] {
+            let server = vm.host.find("ServerConnection").unwrap();
+            vm.set_bad(server, bad);
+        }
+    }
+    /// What the server thinks a player knows is what the player has.
+    fn know_the_same(&self) {
+        let (server, players) = self.vms.split_first().unwrap();
+        for (guest, vm) in server.host.net.guests.values().zip(players) {
+            let mut told = std::collections::BTreeMap::new();
+            for id in server.host.sent_objects() {
+                let Some(number) = guest.seen.number(id) else {
+                    continue;
+                };
+                assert_eq!(guest.seen.known(number), Some(id));
+                told.insert(number, &*server.host.class(id).name);
+            }
+            // Shots end by themselves, on each side.
+            let lasting =
+                |id: Option<u32>, vm: &Vm<Sim>| id.is_none_or(|id| !vm.host.is_a(id, "Projectile"));
+            told.retain(|number, _| lasting(guest.seen.known(*number), server));
+            let mut has = vm.mirrored_objects();
+            has.retain(|number, _| lasting(vm.ghost(*number), vm));
+            assert_eq!(told, has);
+            assert!(told.len() > 20);
+        }
+    }
+    fn calm_down(&mut self) {
+        self.wait(6000);
+        self.agree();
+        self.know_the_same();
+    }
+}
+
+/// Lost, late, doubled and overtaking packets, while objects come and go, the
+/// mission changes, and a player leaves and joins again.
+fn survive(name: &str, bad: Bad) {
+    let mut party = Party::start(name, "Katabatic", &["One", "Two"]);
+    let port = party.vms[0].host.net.address().unwrap().port();
+    party.spoil(bad);
+    party.play();
+    party.calm_down();
+    party.vms[1].input("keyboard", "f3", 1.);
+    party.vms[1].input("keyboard", "f3", 0.);
+    // Far away and back, so that objects are deleted and made again.
+    party.server("$home = pl(0).getTransform();");
+    for i in 0..12 {
+        party.server(&format!(
+            "if (isObject($b)) $b.delete();
+             $b = new BeaconObject() {{ dataBlock = DeployedBeacon; }};
+             $b.setTransform($home); $b.setBeaconType(friend);
+             pl(0).setTransform({i} % 2 ? $home : \"9000 9000 300\");"
+        ));
+        party.wait(100 + 130 * (i % 4));
+    }
+    party.server("pl(0).setTransform($home); pl(0).setVelocity(\"0 0 0\");");
+    party.vms[1].input("keyboard", "e", 1.);
+    party.wait(2000);
+    party.vms[1].input("keyboard", "e", 0.);
+    party.calm_down();
+    party.vms[1].input("keyboard", "f4", 1.);
+    party.vms[1].input("keyboard", "f4", 0.);
+    party.wait(200);
+    let file = party.users[1].0.join("user/base/recordings/demo000.rec");
+    let recording = Recording::open(&file).unwrap();
+    assert!(!recording.cut && recording.length_ms > 5000);
+
+    // Much is still on its way when the numbers begin again.
+    party.server("Game.gameOver(); loadMission(\"DeathBirdsFly\", \"CTF\", false);");
+    party.wait(4000);
+    party.play();
+    party.calm_down();
+    // The other one stays, or the server's scripts would start all over.
+    party.vms[2].eval_text("Disconnect();");
+    party.wait(300);
+    party.vms[2].eval_text(&format!("JoinGame(\"IP:127.0.0.1:{port}\");"));
+    party.until(20, 0, "ClientGroup.getCount() == 2");
+    party.wait(1000);
+    party.spoil(bad);
+    party.play();
+    party.calm_down();
+}
+
+#[test]
+#[ignore = "requires the local installer"]
+fn a_match_survives_every_network() {
+    // Loss, milliseconds each way, how much more at most, and the part of the
+    // packets that come twice and that others overtake.
+    let networks = [
+        (0.01, 15, 10, 0.01),
+        (0.05, 40, 30, 0.05),
+        (0.1, 75, 60, 0.1),
+        (0.2, 125, 100, 0.1),
+    ];
+    std::thread::scope(|scope| {
+        for (loss, delay, jitter, twice) in networks {
+            let bad = Bad {
+                loss,
+                delay,
+                jitter,
+                slow: twice,
+                twice,
+            };
+            scope.spawn(move || survive(&format!("net{delay}"), bad));
+        }
+    });
+}
+
+/// A script that a message of the server calls can still change the connection.
+#[test]
+#[ignore = "requires the local installer"]
+fn scripts_can_answer_from_within_a_message() {
+    let mut party = Party::start("answer", "Katabatic", &["One"]);
+    party.play();
+    party.vms[1]
+        .eval_text("function clientCmdSlow() { ServerConnection.setSimulatedNetParams(0, 300); }");
+    party.server("commandToClient(ClientGroup.getObject(0), 'Slow');");
+    party.wait(6000);
+    let ping = party.vms[1].eval_text("return ServerConnection.getPing();");
+    assert!(to_int(&ping) as i32 > 250, "{ping}");
 }

@@ -3863,3 +3863,15 @@ A review found eight problems, and all were real.
 - *Endless calls.* A tick runs at most 10,000 scheduled calls or 50 million steps. The rest waits for the next tick, in order.
 - *Time.* `Scene` has two clocks, one for the game and one for the player.
 - *Compatibility.* `gaps.tsv` lists functions without effect as `stub`, `partial` or `ignored`. A test reads our own sources and fails when one isn't listed. It can't know whether a function that does something does all of it.
+
+### A second review
+
+- *Callbacks.* While a tick reads messages, `Sim::mirror` is empty. Scripts called from them saw no recording. Commands to the server already waited for the end of the tick, but changes to the connection and marked targets were dropped. Both have tests that ask from inside a callback.
+- *Failure at the start.* A recording on a server elsewhere starts later than the script that asked for it, so that script can't notice a failure. We called `demoRecordComplete` as if all was well. Start and end now share `tell_of_failure`.
+- *Terrain.* The renderer compared the file only. Collision always read the holes and the size of the squares.
+- *Long frames.* The game catches up with at most a quarter of a second, but the scene's clock took the whole frame. `Play::frame` now works that out once.
+- *Networks.* The tests knew loss and a fixed delay. With more kinds of trouble they led to one mistake: a sign of life has the number of the packet before it. If it overtook that packet, we threw the packet away and still confirmed it, so the sender never repeated it. `an_overtaken_packet_counts_as_lost` shows it. The match tests alone did not fail without the fix.
+
+In the network tests, delays that vary keep the order, which makes bunches, and only some packets are overtaken. A first version gave each packet a delay of its own. A server sends several per tick while loading, so up to 75% then came too late, and loading didn't end within a minute. We believe the original also skips packets that come after a later one, but we haven't checked that in its code.
+
+A player who is alone on a dedicated server can't leave and return at once. The stock scripts start the server over and refuse everyone meanwhile. The test therefore keeps a second player in the game.

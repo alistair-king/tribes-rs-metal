@@ -39,7 +39,7 @@ pub struct Scene {
     pictures: pictures::Pictures,
     shapes: HashMap<Rc<str>, Option<Rc<shapes::Parts>>>,
     interiors: HashMap<Rc<str>, Option<Rc<ground::Interior>>>,
-    terrain: Option<(Rc<str>, Option<ground::Terrain>)>,
+    terrain: Option<(ground::Shape, Option<ground::Terrain>)>,
     before: HashMap<u32, Transform>,
     eye_before: Option<(u32, Transform)>,
     /// Seconds of the game, for moving clouds and water. A recording can pause
@@ -150,6 +150,15 @@ impl Scene {
     pub(super) fn effect_counts(&self) -> [usize; 4] {
         self.effects.counts()
     }
+    #[cfg(test)]
+    pub(super) fn ground_square(&self) -> Option<f32> {
+        self.terrain.as_ref()?.0.square()
+    }
+    /// The clocks of the game and of the player.
+    #[cfg(test)]
+    pub(in crate::engine) fn clocks(&self) -> [f32; 2] {
+        [self.clock, self.real_clock]
+    }
     /// From the camera to where something was drawn.
     #[cfg(test)]
     pub(super) fn seen_at(&self, id: u32) -> Vector {
@@ -178,11 +187,25 @@ impl Scene {
         }
         self.eye_before = vm.viewer().map(|id| (id, vm.camera(id)));
     }
+    /// The game keeps up with the clock, at its own pace.
+    #[cfg(test)]
+    pub fn draw(&mut self, vm: &mut Vm<Sim>, part: f32, size: [f32; 2], seconds: f32) {
+        let game = seconds * vm.pace() as f32;
+        self.draw_after(vm, part, size, seconds, game);
+    }
     /// List everything for one picture. `part` is how much of the time to the
-    /// next tick has passed.
-    pub fn draw(&mut self, vm: &mut Vm<Sim>, part: f32, [width, height]: [f32; 2], seconds: f32) {
+    /// next tick has passed. `seconds` went by for the player since the last
+    /// picture, and `game` in the game.
+    pub fn draw_after(
+        &mut self,
+        vm: &mut Vm<Sim>,
+        part: f32,
+        [width, height]: [f32; 2],
+        seconds: f32,
+        game: f32,
+    ) {
         self.real_clock += seconds;
-        self.passed = seconds * vm.pace() as f32;
+        self.passed = game;
         self.clock += self.passed;
         vm.host.screen.tick((self.real_clock * 1000.) as u32);
         vm.repeat_press();

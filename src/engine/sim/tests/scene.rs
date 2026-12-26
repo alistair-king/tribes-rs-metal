@@ -222,3 +222,27 @@ fn many_missions_need_no_more_memory() {
     let picture = shoot(&mut Scene::default(), &mut vm, 1., "rotation");
     assert!(colours(&picture, 100..500) > 50);
 }
+
+/// Missions can share a terrain file and still have other holes or squares.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_terrain_is_drawn_as_its_mission_wants() {
+    let (mut vm, _user) = join("holes");
+    let mut scene = Scene::default();
+    let terrain = vm.host.terrain().unwrap();
+    let mut vertices = |vm: &mut Vm<Sim>, change: &str| {
+        vm.eval_text(&format!("{terrain}.{change};"));
+        scene.draw(vm, 1., SIZE.map(|n| n as f32), 0.03);
+        scene.feed.kept()[0]
+    };
+    // 1000 squares from the first one on.
+    let whole = vertices(&mut vm, "emptySquares = \"\"");
+    let holes = vertices(&mut vm, &format!("emptySquares = {}", 1000 << 16));
+    assert!(holes < whole, "{holes} {whole}");
+    assert_eq!(vertices(&mut vm, "emptySquares = \"\""), whole);
+    let wide = |scene: &Scene| scene.ground_square();
+    assert_eq!(wide(&scene), Some(8.));
+    vm.eval_text(&format!("{terrain}.squareSize = 16;"));
+    scene.draw(&mut vm, 1., SIZE.map(|n| n as f32), 0.03);
+    assert_eq!(wide(&scene), Some(16.));
+}

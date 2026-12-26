@@ -27,6 +27,7 @@ impl Vm<Sim> {
     /// Back to the menu, with nothing left of the recorded or real server.
     pub(in crate::engine::sim) fn end_mirror(&mut self) {
         self.host.stops = false;
+        self.host.playing = None;
         let Some(mirror) = self.host.mirror.take() else {
             // It is in use further up. The tick ends it.
             self.host.stops = self.host.mirrored;
@@ -95,15 +96,10 @@ const CALLS: &[Row] = &[
         ().into()
     }),
     ("", "isPlayingDemo", |vm, _| {
-        let source = vm.host.mirror.as_ref().map(|mirror| &mirror.source);
-        matches!(source, Some(super::Source::Recording { .. })).into()
+        vm.host.playing.is_some().into()
     }),
     ("", "getDemoCurrentTime", |vm, _| {
-        vm.host
-            .mirror
-            .as_ref()
-            .map_or(0, |mirror| mirror.now)
-            .into()
+        vm.host.playing.unwrap_or(0).into()
     }),
     ("", "startRecord", |vm, a| {
         vm.start_recording(&a[0]);

@@ -160,7 +160,8 @@ impl Game for Play {
         let tick = f64::from(TICK) / 1000.;
         self.count_frame(seconds);
         // Scripts slow a recording down or speed it up.
-        self.waiting += seconds.min(LONGEST_FRAME) * self.vm.pace();
+        let game = seconds.min(LONGEST_FRAME) * self.vm.pace();
+        self.waiting += game;
         while self.waiting >= tick && !self.vm.host.quit {
             self.waiting -= tick;
             self.scene.remember(&mut self.vm);
@@ -171,8 +172,9 @@ impl Game for Play {
         }
         self.scale = scene::scale(size[1]);
         let part = (self.waiting / tick) as f32;
-        let seconds = seconds as f32;
-        self.scene.draw(&mut self.vm, part, size, seconds);
+        let (seconds, game) = (seconds as f32, game as f32);
+        let vm = &mut self.vm;
+        self.scene.draw_after(vm, part, size, seconds, game);
         &mut self.scene.feed
     }
 }
@@ -221,6 +223,27 @@ mod tests {
         };
         play.event(focus);
         assert_eq!(&*play.vm.global("go"), "1010");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+    /// After a long wait the game doesn't catch up, and its pictures don't
+    /// either.
+    #[test]
+    fn pictures_keep_to_the_time_of_the_game() {
+        let folder = std::env::temp_dir().join(format!("tribes-pace-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("base")).unwrap();
+        let mut vm = Vm::new(Sim::default(), Vfs::open(&folder, &folder).unwrap());
+        vm.start_sim();
+        let mut play = Play::new(vm);
+        let mut real = 0.;
+        for (pace, seconds) in [("1", 0.01), ("1", 2.), ("4", 2.), ("0", 1.), ("0.5", 0.1)] {
+            play.vm.set_global("timeScale", pace);
+            play.frame(seconds, [640., 480.]);
+            real += seconds as f32;
+            let game = f64::from(play.vm.host.time) / 1000. + play.waiting;
+            let [clock, player] = play.scene.clocks();
+            assert!((f64::from(clock) - game).abs() < 1e-3, "{clock} {game}");
+            assert!((player - real).abs() < 1e-3);
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

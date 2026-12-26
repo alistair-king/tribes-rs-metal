@@ -279,3 +279,36 @@ fn a_recording_that_cannot_be_saved_is_kept() {
     let names = std::fs::read_dir(&recordings).unwrap().count();
     assert_eq!(names, 1);
 }
+
+/// On a server elsewhere a recording starts later, when scripts have already
+/// said that it runs.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_recording_elsewhere_that_cannot_start_says_so() {
+    let mut party = Party::start("record-nowhere", "Katabatic", &["One"]);
+    party.play();
+    let recordings = party.users[1].0.join("user/base/recordings");
+    let _ = std::fs::remove_dir_all(&recordings);
+    std::fs::write(&recordings, "").unwrap();
+    party.vms[1].eval_text(
+        "package Listen { function demoRecordComplete() { $complete++; parent::demoRecordComplete(); } };
+         activatePackage(Listen);",
+    );
+    party.vms[1].input("keyboard", "f3", 1.);
+    party.vms[1].input("keyboard", "f3", 0.);
+    party.wait(2000);
+    let vm = &mut party.vms[1];
+    assert_eq!(&*vm.eval_text("return isRecordingDemo() @ $DemoFile;"), "0");
+    assert_eq!(&*vm.global("complete"), "");
+    let line = "return HudMessageVector.getLineText(HudMessageVector.getNumLines() - 1);";
+    assert!(vm.eval_text(line).contains("Can't record"));
+    // With a place for it the next one works.
+    std::fs::remove_file(&recordings).unwrap();
+    for key in ["f3", "f4"] {
+        party.vms[1].input("keyboard", key, 1.);
+        party.vms[1].input("keyboard", key, 0.);
+        party.wait(2000);
+    }
+    assert_eq!(&*party.vms[1].global("complete"), "1");
+    assert!(!saved(&party.users[1]).is_empty());
+}

@@ -11,6 +11,20 @@ const TILE: usize = 32;
 /// A terrain texture covers this many squares.
 const REPEAT: f32 = 8.;
 
+/// Everything that the form of a terrain depends on. Missions may share a file
+/// and still differ in the rest.
+#[derive(PartialEq)]
+pub(super) struct Shape {
+    file: Rc<str>,
+    square: f32,
+    holes: Rc<str>,
+}
+#[cfg(test)]
+impl Shape {
+    pub fn square(&self) -> Option<f32> {
+        Some(self.square)
+    }
+}
 pub(super) struct Terrain {
     buffer: u32,
     layers: Vec<Rc<str>>,
@@ -171,17 +185,21 @@ impl Scene {
 
     pub(super) fn terrain(&mut self, vm: &mut Vm<Sim>, sight: &Sight) {
         let Some(id) = vm.host.terrain() else { return };
-        let file = vm.host.text(id, "terrainFile");
+        let shape = Shape {
+            file: vm.host.text(id, "terrainFile"),
+            square: vm.host.number(id, "squareSize"),
+            holes: vm.host.text(id, "emptySquares"),
+        };
         if self
             .terrain
             .as_ref()
-            .is_none_or(|(known, _)| *known != file)
+            .is_none_or(|(known, _)| *known != shape)
         {
             self.leave_ground(vm);
-            let made = self.make_terrain(vm, id, &file);
-            self.terrain = Some((file, made));
+            let made = self.make_terrain(vm, &shape);
+            self.terrain = Some((shape, made));
         }
-        let Some((file, Some(terrain))) = self.terrain.take() else {
+        let Some((shape, Some(terrain))) = self.terrain.take() else {
             return;
         };
         let origin = vm.host.position(id);
@@ -232,7 +250,7 @@ impl Scene {
                 }
             }
         }
-        self.terrain = Some((file, Some(terrain)));
+        self.terrain = Some((shape, Some(terrain)));
     }
     /// Another mission has begun. Let go of what only the last one had.
     fn leave_ground(&mut self, vm: &Vm<Sim>) {
@@ -254,8 +272,8 @@ impl Scene {
             keep
         });
     }
-    fn make_terrain(&mut self, vm: &mut Vm<Sim>, id: u32, file: &str) -> Option<Terrain> {
-        let path = format!("terrains/{file}");
+    fn make_terrain(&mut self, vm: &mut Vm<Sim>, shape: &Shape) -> Option<Terrain> {
+        let path = format!("terrains/{}", shape.file);
         let read = vm.files.read(&path).and_then(|bytes| {
             let materials = Materials::parse(&bytes)?;
             Ok((bytes, materials))
@@ -267,8 +285,8 @@ impl Scene {
                 return None;
             }
         };
-        let square = vm.host.number(id, "squareSize");
-        let holes = crate::terrain::empty_squares(&vm.host.text(id, "emptySquares")).ok()?;
+        let square = shape.square;
+        let holes = crate::terrain::empty_squares(&shape.holes).ok()?;
         let cell = |x: usize, y: usize| (x % EDGE) + (y % EDGE) * EDGE;
         let height = |x: usize, y: usize| {
             let at = 1 + 2 * cell(x, y);

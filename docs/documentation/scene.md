@@ -2,7 +2,7 @@
 
 ## `sim/scene.rs`
 
-`Scene::draw(vm, part, size, seconds)` fills a `Feed` with one picture. `part` says how far time is between the last two steps, from 0 to 1. `remember(vm)` notes all places before a step, so that the scene can blend.
+`Scene::draw(vm, part, size, seconds)` fills a `Feed` with one picture. `part` says how far time is between the last two steps, from 0 to 1. `Play::frame` calls `draw_after`, which also takes how much time passed in the game: a long pause counts for less there, and scripts change the pace. `remember(vm)` notes all places before a step, so that the scene can blend.
 
 The order within a view: sky, terrain, objects, water, force fields, then everything transparent from far to near, effects, weather, the rings of the sun, and last the tint when under water. Marks on surfaces come before the effects.
 

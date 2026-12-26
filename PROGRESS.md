@@ -36,6 +36,7 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 **Rules that are our reading or a guess**
 
 - Speed of a slow fall, the diagonal of terrain squares, zones as boxes, and the hull of scaled vehicles.
+- Packets that come after a later one are skipped. We believe the original does the same.
 - Bots as pilots are untested.
 - Engines of empty vehicles can be heard.
 

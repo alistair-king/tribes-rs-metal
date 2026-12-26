@@ -42,6 +42,8 @@ const LONGEST: usize = 1500;
 const SILENCE: u32 = 4500;
 const MOST_ASKS: u32 = 15;
 /// The original divides this by packets per second.
+/// How much later a packet comes that others overtake: a packet or two.
+const SLOW: u32 = 40;
 const SECOND: u32 = 1024;
 /// Until both sides agree.
 /// The original never sends packets of more than 1500 bytes.
@@ -61,6 +63,8 @@ pub(super) struct Net {
     /// Held back to look like a slow network, by the time to send them.
     late: BTreeMap<(u32, u32), (SocketAddr, Vec<u8>)>,
     held: u32,
+    /// When the last of them arrives at each address.
+    last: BTreeMap<SocketAddr, u32>,
     /// Decides which packets get lost on purpose.
     dice: u32,
     secret: RandomState,
@@ -77,6 +81,7 @@ impl Default for Net {
             socket: None,
             late: BTreeMap::new(),
             held: 0,
+            last: BTreeMap::new(),
             dice: 1,
             secret: RandomState::new(),
             open: false,
@@ -143,15 +148,36 @@ impl Net {
     }
     /// Send through the network that a script asked for.
     fn send_badly(&mut self, now: u32, to: SocketAddr, bytes: Vec<u8>, bad: Bad) {
-        self.dice = (u64::from(self.dice) * 48271 % 0x7fff_ffff) as u32;
-        if (self.dice as f32) < bad.loss * 0x7fff_ffff as f32 {
+        if self.chance() < bad.loss {
             return;
         }
-        if bad.delay == 0 {
+        if bad.twice > 0. && self.chance() < bad.twice {
+            self.send_later(now, to, bytes.clone(), bad);
+        }
+        self.send_later(now, to, bytes, bad);
+    }
+    fn send_later(&mut self, now: u32, to: SocketAddr, bytes: Vec<u8>, bad: Bad) {
+        let mut due = now + bad.delay;
+        if bad.jitter > 0 {
+            due += (self.chance() * bad.jitter as f32) as u32;
+        }
+        if bad.slow > 0. && self.chance() < bad.slow {
+            due += SLOW;
+        } else if bad.jitter > 0 {
+            let last = self.last.entry(to).or_default();
+            due = due.max(*last);
+            *last = due;
+        }
+        if due == now {
             return self.send(to, &bytes);
         }
         self.held += 1;
-        self.late.insert((now + bad.delay, self.held), (to, bytes));
+        self.late.insert((due, self.held), (to, bytes));
+    }
+    /// From 0 to 1.
+    fn chance(&mut self) -> f32 {
+        self.dice = (u64::from(self.dice) * 48271 % 0x7fff_ffff) as u32;
+        self.dice as f32 / 0x7fff_ffff as f32
     }
     pub fn send_late(&mut self, now: u32) {
         while let Some(first) = self.late.first_entry() {
@@ -175,6 +201,13 @@ pub(super) struct Bad {
     pub loss: f32,
     /// Milliseconds.
     pub delay: u32,
+    /// Up to this many more. Those behind a slow packet wait for it, so they
+    /// arrive in bunches.
+    pub jitter: u32,
+    /// The part of the packets that others overtake.
+    pub slow: f32,
+    /// The part of the packets that arrive twice.
+    pub twice: f32,
 }
 
 /// What a player's program asks for in `$pref::Net`.

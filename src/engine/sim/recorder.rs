@@ -18,7 +18,7 @@ use crate::{
 use std::{collections::HashMap, rc::Rc};
 
 pub(super) struct Recorder {
-    path: Rc<str>,
+    pub path: Rc<str>,
     /// The connection of the player.
     connection: u32,
     /// None until everything is known that the first packets build on.
@@ -232,7 +232,7 @@ impl Vm<Sim> {
     pub(super) fn start_recording(&mut self, path: &str) {
         self.stop_recording();
         // Nothing else moves while a recording plays.
-        let plays = self.host.mirror.as_ref().is_some_and(|m| m.is_recording());
+        let plays = self.host.playing.is_some();
         let player = if self.host.mirrored { SERVER } else { CLIENT };
         let (Some(connection), false) = (self.host.find(player), plays) else {
             return;
@@ -301,6 +301,10 @@ impl Vm<Sim> {
         } else {
             format!("Nothing was recorded to {path}.")
         };
+        self.tell_of_failure(text);
+    }
+    /// Scripts only know recordings that succeed, or fail at once.
+    pub(super) fn tell_of_failure(&mut self, text: String) {
         self.print(Level::Error, text.clone());
         self.set_global("DemoFile", "");
         if self.has_function("addMessageHudLine") {

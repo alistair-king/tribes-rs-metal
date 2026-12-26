@@ -782,3 +782,43 @@ fn a_recording_is_made() {
     let back: Vec<_> = back.blocks().map(|block| block.unwrap().1).collect();
     assert_eq!(back, blocks);
 }
+
+/// A sign of life has the number of the packet before it. One that overtakes
+/// that packet must not make it count as arrived, as nobody reads it any more.
+#[test]
+fn an_overtaken_packet_counts_as_lost() {
+    let wheels = || [(); 2].map(|()| -> wire::Wheels { Box::new(|_| None) });
+    let mut server = Link::<()>::new(51, true, "client", wheels());
+    let mut player = Link::<()>::new(51, true, "packet", wheels());
+    let view = wire::Record {
+        class: "packet",
+        fields: vec![
+            ("acknowledged", Value::Word(0)),
+            ("pinged", Value::Number(0.)),
+            ("jammed", Value::Number(0.)),
+        ],
+    };
+    server.post(wire::Record {
+        class: "SetMissionCRCEvent",
+        fields: vec![("crc", Value::Word(7))],
+    });
+    let send = |server: &mut Link<()>| {
+        let bytes = server.send(450, [None; 2], &view, |bits, _| {
+            bits.flag(false);
+            Ok(())
+        });
+        bytes.unwrap()
+    };
+    let late = send(&mut server);
+    player.receive(&server.sign(false)).unwrap();
+    assert!(player.receive(&late).unwrap().packet.is_none());
+    let fates = server.receive(&player.sign(true)).unwrap().fates;
+    assert!(!fates[0].arrived);
+    let again = send(&mut server);
+    let packet = player.receive(&again).unwrap().packet.unwrap();
+    assert_eq!(packet.events.len(), 1);
+    // The same one once more changes nothing.
+    assert!(player.receive(&again).unwrap().packet.is_none());
+    let fates = server.receive(&player.sign(true)).unwrap().fates;
+    assert!(fates[0].arrived);
+}

@@ -13,11 +13,6 @@ use crate::{
 };
 use std::collections::HashMap;
 
-impl Mirror {
-    pub(in crate::engine::sim) fn is_recording(&self) -> bool {
-        matches!(self.source, Source::Recording { .. })
-    }
-}
 impl Vm<Sim> {
     /// A script may ask for a recording at any time. It starts at the end of a
     /// tick in which nothing waits for something that is still on its way.
@@ -78,9 +73,11 @@ impl Vm<Sim> {
             mission: mirror.mission,
         };
         let picture = picture.record(self);
+        let recorder = self.host.recorder.as_ref();
+        let path = recorder.map_or("".into(), |recorder| recorder.path.clone());
         self.load_tape(&picture);
         if self.host.recorder.is_none() {
-            self.call("demoRecordComplete", &[]);
+            self.tell_of_failure(format!("Can't record to {path}."));
         }
     }
 }

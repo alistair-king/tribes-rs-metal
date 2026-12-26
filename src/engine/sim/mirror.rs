@@ -9,7 +9,7 @@ mod objects;
 mod online;
 mod tape;
 
-pub(super) use online::{address, Joining};
+pub(super) use online::{address, Joining, Outgoing};
 
 use super::{connection::SERVER, input, Sim, TICK};
 use crate::{
@@ -143,6 +143,7 @@ impl Vm<Sim> {
             self.host.add_member(group, server);
         }
         self.host.mirrored = true;
+        self.host.playing = Some(0);
         let source = Source::Recording {
             recording,
             place: Bookmark::default(),
@@ -229,6 +230,9 @@ impl Vm<Sim> {
             return;
         };
         mirror.now += TICK;
+        if let Some(time) = &mut self.host.playing {
+            *time = mirror.now;
+        }
         self.host.launched.clear();
         self.forget_blasts();
         let online = mirror.source.online().is_some();

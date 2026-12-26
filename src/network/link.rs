@@ -163,7 +163,9 @@ impl<P> Link<P> {
             return Ok(received);
         }
         self.arrived = self.arrived.checked_shl(ahead).unwrap_or(0);
-        if head.kind == DATA {
+        // One that a sign of life with the same number has overtaken isn't read,
+        // so it has to count as lost.
+        if head.kind == DATA && ahead > 0 {
             self.arrived |= 1;
         }
         for number in self.answered + 1..=answered {

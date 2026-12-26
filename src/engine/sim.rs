@@ -127,8 +127,6 @@ struct Event {
     method: bool,
 }
 
-type Command = (Vec<Rc<str>>, Vec<Option<String>>);
-
 pub struct Sim {
     objects: HashMap<u32, Object>,
     /// Several objects can share a name. The newest one is found.
@@ -184,6 +182,9 @@ pub struct Sim {
     /// Who moves the spine, which depends on who looks.
     spines: animation::Spines,
     mirror: Option<Box<mirror::Mirror>>,
+    /// Milliseconds of the recording that plays. Scripts ask for it while the
+    /// mirror is in use.
+    playing: Option<u32>,
     net: net::Net,
     /// Writes down what the player at this computer is told.
     recorder: Option<recorder::Recorder>,
@@ -194,8 +195,8 @@ pub struct Sim {
     /// A server that the player waits for.
     joining: Option<mirror::Joining>,
     browse: browse::Browse,
-    /// Commands for the server, each with the texts of its tags.
-    outbox: Vec<Command>,
+    /// For the server, once the mirror is free.
+    outbox: Vec<mirror::Outgoing>,
     /// Objects that every player should know, wherever they are.
     always_scoped: BTreeSet<u32>,
     /// A script wants to stop the recording during its tick.
@@ -247,6 +248,7 @@ impl Default for Sim {
             mirrored: false,
             spines: Default::default(),
             mirror: None,
+            playing: None,
             net: Default::default(),
             recorder: None,
             unsaved: Vec::new(),

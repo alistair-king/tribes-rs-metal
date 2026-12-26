@@ -484,6 +484,7 @@ const CALLS: &[Row] = &[
         let bad = Bad {
             loss: to_float(&a[1]) as f32,
             delay: to_int(&a[2]),
+            ..Bad::default()
         };
         if let Some(guest) = vm.guest(this(a)) {
             guest.peer.bad = bad;

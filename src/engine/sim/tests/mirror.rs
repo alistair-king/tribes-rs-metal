@@ -368,3 +368,43 @@ fn the_recordings_screen_plays_to_the_end() {
         }
     });
 }
+
+/// Scripts that a message in the recording calls know that it plays.
+#[test]
+#[ignore = "requires recordings and the local installer"]
+fn scripts_know_the_time_of_a_recording() {
+    let Some(file) = recordings().into_iter().next() else {
+        return;
+    };
+    let user = folder("recording-time");
+    let mut vm = viewer(&user);
+    vm.eval_text(
+        "package Listen {
+            function clientCmdServerMessage(%type, %text, %a, %b, %c, %d, %e, %f, %g) {
+                $calls++;
+                $playing += isPlayingDemo();
+                $sorted = $sorted && getDemoCurrentTime() >= $time;
+                $time = getDemoCurrentTime();
+                startRecord(\"recordings/never.rec\");
+                $recording += isRecordingDemo();
+                parent::clientCmdServerMessage(%type, %text, %a, %b, %c, %d, %e, %f, %g);
+            }
+            function demoPlaybackComplete() { $after = isPlayingDemo(); }
+         };
+         activatePackage(Listen); $sorted = true; $recording = 0;",
+    );
+    vm.play_recording(&std::fs::read(file).unwrap()).unwrap();
+    while vm.host.mirrored && to_int(&vm.global("calls")) < 20 {
+        vm.tick();
+    }
+    let calls = vm.global("calls");
+    assert!(to_int(&calls) >= 20);
+    assert_eq!(vm.global("playing"), calls);
+    assert_eq!(&*vm.global("sorted"), "1");
+    assert!(to_int(&vm.global("time")) > 0);
+    assert_eq!(&*vm.global("recording"), "0");
+    vm.eval_text("stopDemoPlayback();");
+    assert_eq!(&*vm.global("after"), "0");
+    let now = vm.eval_text("return isPlayingDemo() SPC getDemoCurrentTime();");
+    assert_eq!(&*now, "0 0");
+}

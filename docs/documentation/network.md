@@ -43,7 +43,7 @@ The table has one layout for each class, and the lists that give classes their n
 
 `greeting.rs` has the messages before and after a game: asking for a place, the answer, the refusal and the goodbye.
 
-`Link` is one side of a connection. `post` takes an event, and `send` puts as many into a packet as fit. If the other side doesn't confirm a packet, its events are sent again. `receive` says which of our packets arrived and which got lost, so the caller can repeat what it told about objects. Up to 30 packets may be on their way. `tag` gives a text its number the first time it is used.
+`Link` is one side of a connection. `post` takes an event, and `send` puts as many into a packet as fit. If the other side doesn't confirm a packet, its events are sent again. `receive` says which of our packets arrived and which got lost, so the caller can repeat what it told about objects. A packet that comes after a later one isn't read and counts as lost. Up to 30 packets may be on their way. `tag` gives a text its number the first time it is used.
 
 ## `query.rs`
 

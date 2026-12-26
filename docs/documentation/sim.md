@@ -101,6 +101,8 @@ A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is d
 
 **The player's program** is a mirror, as with a recording. `mirror/online.rs` connects, reads the server's packets into the same functions, and sends the moves. A mirror's `Source` says whether a recording or a server feeds it.
 
+`Sim::mirror` is empty while a tick reads messages, and scripts run then. So what they may ask lies outside: `Sim::playing` is the time of a recording. What they tell the server waits as an `Outgoing` until the tick ends.
+
 `own_move` carries out a move before the server has it. When the exact state comes, `receive_control` sets it and repeats the moves that the server didn't have yet. For players that is `walk_again`, for vehicles `drive_vehicle`, for turrets `steer_turret`. `drive_vehicle` is also the first half of `tick_vehicle` on a server, which adds the triggers, crashes and damage.
 
 `Peer` keeps to the rates that both sides agreed on. `Wishes` reads them from `$pref::Net`.
@@ -114,8 +116,8 @@ A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is d
 | On a server elsewhere | `mirror/tape.rs`, from the mirror's objects. It waits for the end of a tick in which no event is missing | As they arrive, unchanged |
 | On this computer | `serve/tape.rs`, from the game itself | There are none, so a `Guest` that is only a file gets those that a player elsewhere would get in the player's place. Each of them arrives |
 
-Whatever tells one player something goes through `hearer(id)` or `hearers()`, which include that `Guest`. A new call that sends something to players must use them too, or recordings will lack it. `stop_recording` writes the file. It also runs when the connection goes, on `quit` and when the window closes.
+Whatever tells one player something goes through `hearer(id)` or `hearers()`, which include that `Guest`. A new call that sends something to players must use them too, or recordings will lack it. `stop_recording` writes the file. It also runs when the connection goes, on `quit` and when the window closes. A failure at the start or the end goes through `tell_of_failure`, and `demoRecordComplete` only follows a success.
 
 In tests, sockets only listen on 127.0.0.1.
 
-`tests/recorder.rs` records matches and plays the files next to what was seen. `tests/net.rs` runs a server and players in one process, each with a `Vm` of its own.
+`tests/recorder.rs` records matches and plays the files next to what was seen. `tests/net.rs` runs a server and players in one process, each with a `Vm` of its own. `Bad` in `net.rs` makes their network worse: loss, delay, bunches, packets that come twice, and packets that others overtake. Scripts can only set the first two. `a_match_survives_every_network` goes from 1% loss and 30 ms there and back to 20% and 250 ms.

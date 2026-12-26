@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.22 — 2026-12-26
+
+### Changed
+
+- Scripts that a recorded message calls can tell that a recording plays, and how far it is.
+- Scripts that a server's message calls can change the connection and mark targets. This used to be ignored.
+- When a recording of a game on another computer can't start, the game says so instead of reporting success.
+- Missions that share a terrain file but differ in its holes or the size of its squares each look as they should.
+- After a long pause, clouds and effects no longer jump ahead of the game.
+- A packet that arrives after a sign of life with the same number is sent again, and not lost for good.
+
 ## 0.2.21 — 2026-12-26
 
 ### Added
