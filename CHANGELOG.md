@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.39 — 2026-12-27
+
+### Changed
+
+- Vehicles move properly in recordings and in network games. Messages hold a vehicle's speed itself, but we took the number for speed times mass, so vehicles all but stopped after each message and then jumped.
+- Vehicles steered by others go on turning between messages.
+- Our server sends the speed and the spin of a vehicle as the original does. Together with an older version of this program, vehicles in network games move wrongly. The same goes for recordings of vehicles from matches that an older version hosted.
+
 ## 0.2.38 — 2026-12-27
 
 ### Changed

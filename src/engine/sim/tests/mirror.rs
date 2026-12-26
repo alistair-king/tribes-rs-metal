@@ -494,3 +494,77 @@ fn one_recording_follows_another() {
         }
     });
 }
+
+/// Reading these numbers as momentum once made vehicles all but stop.
+#[test]
+#[ignore = "requires recordings and the local installer"]
+fn recorded_vehicles_move_and_turn_as_fast_as_they_say() {
+    type Seen = (u32, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>);
+    let floats = |record: &wire::Record, name: &str| -> Vec<f32> {
+        let words = record.all(name).filter_map(|value| match value {
+            wire::Value::Word(word) => Some(f32::from_bits(*word)),
+            _ => None,
+        });
+        words.collect()
+    };
+    let length = |a: &[f32]| a.iter().map(|n| n * n).sum::<f32>().sqrt();
+    let (mut speeds, mut turns) = (Vec::new(), Vec::new());
+    for file in recordings() {
+        let recording = Recording::open(&file).unwrap();
+        let wheels = recording::wheels(Vfs::open(&installed(), Path::new("none")).unwrap());
+        let (mut link, _) = recording.start(wheels).unwrap();
+        let mut last: BTreeMap<u32, Seen> = BTreeMap::new();
+        for block in recording.blocks() {
+            let (time, Block::Packet(bytes)) = block.unwrap() else {
+                continue;
+            };
+            let Some(packet) = link.receive(bytes).unwrap() else {
+                continue;
+            };
+            for (number, change) in packet.objects {
+                let object = match change {
+                    Change::Update(object) => object,
+                    _ => {
+                        last.remove(&number);
+                        continue;
+                    }
+                };
+                let spin = floats(&object, "angularMomentum");
+                let Some(place) = object.place("position").filter(|_| spin.len() == 3) else {
+                    continue;
+                };
+                let velocity = floats(&object, "velocity");
+                let now = (
+                    time,
+                    place.to_vec(),
+                    floats(&object, "rotation"),
+                    velocity,
+                    spin,
+                );
+                let Some(was) = last.insert(number, now.clone()) else {
+                    continue;
+                };
+                let passed = (time - was.0) as f32 / 1000.;
+                if !(0.05..0.4).contains(&passed) {
+                    continue;
+                }
+                let way: Vec<_> = now.1.iter().zip(&was.1).map(|(a, b)| a - b).collect();
+                let dot = now.2.iter().zip(&was.2).map(|(a, b)| a * b).sum::<f32>();
+                let moved = length(&way) / passed;
+                let turned = 2. * dot.abs().min(1.).acos() / passed;
+                if moved > 10. {
+                    speeds.push(length(&now.3) / moved);
+                }
+                if turned > 0.3 {
+                    turns.push(length(&now.4) / turned);
+                }
+            }
+        }
+    }
+    for ratios in [&mut speeds, &mut turns] {
+        ratios.sort_by(f32::total_cmp);
+        assert!(ratios.len() > 1000);
+        let half = ratios[ratios.len() / 2];
+        assert!((0.9..1.1).contains(&half), "{half}");
+    }
+}

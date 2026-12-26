@@ -386,7 +386,6 @@ impl Teller<'_> {
         let sim = self.sim();
         let driven = sim.driven(id);
         let shape = sim.shapes.get(&id)?;
-        let mass = sim.data_number(id, "mass").max(0.01);
         let velocity = super::super::space::array(shape.body.velocity);
         match ask.name {
             "jetting" => flag(driven.jets),
@@ -397,8 +396,8 @@ impl Teller<'_> {
             "frozen" => flag(driven.frozen),
             "position" => Some(Value::Place(sim.position(id))),
             "rotation" => word(quaternion(driven.turn)[ask.nth]),
-            "linearMomentum" => word(velocity[ask.nth] * mass),
-            "angularMomentum" => word(driven.spin[ask.nth] * mass),
+            "velocity" => word(velocity[ask.nth]),
+            "angularMomentum" => word(driven.spin[ask.nth]),
             "energy" => number(shape.energy / self.data_number(id, "maxEnergy")),
             "braking" => flag(driven.brakes),
             // Which way it pushes: not at all, back or ahead.

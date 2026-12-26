@@ -395,10 +395,10 @@ impl Vm<Sim> {
         }
         let turn = words::<4>(object, "rotation");
         if let (Some(position), Some(turn)) = (object.place("position"), turn) {
-            let mass = self.host.data_number(id, "mass").max(0.01);
-            let momentum = words::<3>(object, "linearMomentum").unwrap_or_default();
-            let [x, y, z] = momentum.map(|n| n / mass);
+            let [x, y, z] = words::<3>(object, "velocity").unwrap_or_default();
             self.host.shape(id).body.velocity = V(x, y, z);
+            let spin = words::<3>(object, "angularMomentum");
+            self.host.receive_spin(id, spin.unwrap_or_default());
             mirror.motions.insert(id, Motion::default());
             let rotation = matrix::from_quaternion(turn);
             self.host
@@ -616,9 +616,7 @@ impl Vm<Sim> {
             return;
         };
         let turn = matrix::from_quaternion(turn);
-        let mass = self.host.data_number(id, "mass").max(0.01);
-        let momentum = words::<3>(state, "linearMomentum").unwrap_or_default();
-        let [x, y, z] = momentum.map(|n| n / mass);
+        let [x, y, z] = words::<3>(state, "velocity").unwrap_or_default();
         self.host.shape(id).body.velocity = V(x, y, z);
         self.host.set_transform(
             id,
@@ -722,7 +720,12 @@ impl Vm<Sim> {
             } else if let Some(motion) = mirror.motions.get_mut(&id) {
                 // The first tick after a message shows what it said.
                 motion.age += 1;
-                if (2..=GUESSES).contains(&motion.age) {
+                if !(2..=GUESSES).contains(&motion.age) {
+                    continue;
+                }
+                if self.host.is_a(id, "Vehicle") {
+                    self.host.coast(id);
+                } else {
                     let V(x, y, z) = self.host.shape(id).body.velocity * SECONDS;
                     let place = matrix::add(self.host.position(id), [x, y, z]);
                     self.host.set_position(id, place);

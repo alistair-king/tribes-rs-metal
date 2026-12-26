@@ -398,7 +398,7 @@ Item : ShapeBase
 Vehicle : ShapeBase
   jetting:b controlled:b
   controlled=0{ steeringYaw:f9*2+-1 steeringPitch:f9*2+-1 move:M frozen:b
-    ?{ position:P rotation[4]:w linearMomentum[3]:w angularMomentum[3]:w } energy?:f8 }
+    ?{ position:P rotation[4]:w velocity[3]:w angularMomentum[3]:w } energy?:f8 }
 LinearProjectile : GameBase
   ?{ ?{ endPoint:P protocol=51{ endNormal:n14 } protocol=48{ endNormal:n10 } hit:b
       | position:P protocol=51{ direction:n14 } protocol=48{ direction:n10 } ticks:i9
@@ -468,7 +468,7 @@ control.Player : control.ShapeBase
   ?{ position:O velocity[3]:w jumpSurfaceLastContact:i4 }
   headX:w headZ:w rotation:w ?{ controlObject:G @control } disableMove:b pilot:b
 control.Vehicle : control.ShapeBase
-  steering[2]:w position:O rotation[4]:w linearMomentum[3]:w angularMomentum[3]:w
+  steering[2]:w position:O rotation[4]:w velocity[3]:w angularMomentum[3]:w
   disableMove:b frozen:b
 control.FlyingVehicle = control.Vehicle
 control.HoverVehicle = control.Vehicle

@@ -87,11 +87,10 @@ impl Teller<'_> {
                 }
                 "control.Vehicle" | "control.WheeledVehicle" => {
                     let driven = sim.driven(id);
-                    let mass = sim.data_number(id, "mass").max(0.01);
                     match ask.name {
                         "steering" => word(driven.steering[ask.nth]),
                         "rotation" => word(quaternion(driven.turn)[ask.nth]),
-                        "linearMomentum" => word(velocity[ask.nth] * mass),
+                        "velocity" => word(velocity[ask.nth]),
                         // Its inertia is always 1.
                         "angularMomentum" => word(driven.spin[ask.nth]),
                         "frozen" => flag(driven.frozen),

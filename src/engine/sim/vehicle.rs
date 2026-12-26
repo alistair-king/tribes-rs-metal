@@ -146,6 +146,22 @@ impl Sim {
             vehicle.steering = [turn, message.float("steeringPitch").unwrap_or(0.)];
         }
     }
+    pub(super) fn receive_spin(&mut self, id: u32, spin: Vector) {
+        self.vehicles.entry(id).or_default().spin = v(spin);
+    }
+    /// Go on moving and turning as before, until the next message.
+    pub(super) fn coast(&mut self, id: u32) {
+        let Some(data) = self.reference(id, "dataBlock") else {
+            return;
+        };
+        let mut rigid = self.rigid(id, data);
+        rigid.advance(STEP);
+        let place = Transform {
+            position: array(rigid.position),
+            rotation: rigid.turn,
+        };
+        self.set_transform(id, place);
+    }
     pub(super) fn set_jets(&mut self, id: u32, on: bool) {
         self.vehicles.entry(id).or_default().jets = on;
     }

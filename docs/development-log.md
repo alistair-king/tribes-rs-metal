@@ -3927,3 +3927,13 @@ Every message without a correction does say where the player is, though: `origin
 - **What remains.** `keep_on_path` goes back to the move in question, takes the server's place, corrects the speed by how fast the difference grew, and repeats the later moves. The mean difference at a message is below 1 cm for most recordings, and up to 12 cm on maps whose terrain is missing. Before, it was up to 4 m, and 53 m without terrain.
 
 Not solved: about one hit in ten on buildings still ends slightly elsewhere. Recording 14 comes from a server with a gravity of 26.9 and doesn't say so, which costs 3 cm at a message. Pilots of vehicles aren't kept on their path, since only their corrections are compared.
+
+### Recordings: vehicles
+
+Only three of the 19 recordings have the player on a vehicle: flights as the pilot of a flyer in recordings 3 and 9, and rides as a passenger in recording 7. We compared the pilot's place with `origin` during these rides, as on foot.
+
+- **Before.** Half of the messages were more than 22 m off in recording 3 and more than 40 m in recording 9, at worst 250 m. The drift began right after each correction. The number we called `linearMomentum` and divided by the mass is the speed itself, so a flyer had 1/150 of its speed.
+- **After.** 90% of about 1,570 messages agree to within a tenth of a millimetre, so the forces on flyers match the original. 17 are more than 1 cm off, at worst 0.77 m. They come in a few short groups, and the server's next correction ends them. `keep_on_path` therefore stays limited to players on foot.
+- **Vehicles of others** had the same fault and didn't turn between messages. Now they go on moving and turning (`coast`). At a message, the typical error of their direction fell from 0.8–5.8 to 0.3–2.2 degrees in four recordings. Running the full forces with the pilot's keys instead was no clear gain.
+
+Not checked: wheeled and hover vehicles with the recorded player at the wheel, since no recording has one.
