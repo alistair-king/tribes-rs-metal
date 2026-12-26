@@ -188,6 +188,8 @@ fn recorded_objects_come_and_go_as_listed() {
     let next = AtomicUsize::new(0);
     // Half of the corrections of each recording are below this.
     let halves = Mutex::new(Vec::new());
+    // The same for nine tenths of the messages without a correction.
+    let strayed = Mutex::new(Vec::new());
     let play = || {
         while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
             let i = files.iter().position(|other| other == file).unwrap();
@@ -220,6 +222,10 @@ fn recorded_objects_come_and_go_as_listed() {
             let mut lines = vm.console.iter();
             if !lines.any(|(_, line)| line.contains("Could not use terrains/")) {
                 halves.lock().unwrap().extend(at(0.5));
+                let mut far = report.strayed.clone();
+                far.sort_by(f32::total_cmp);
+                let most = far.get(far.len() * 9 / 10);
+                strayed.lock().unwrap().extend(most.copied());
             }
         }
     };
@@ -236,6 +242,16 @@ fn recorded_objects_come_and_go_as_listed() {
         assert!(
             *last < 0.2 && halves[halves.len() / 2] < 0.001,
             "{halves:?}"
+        );
+    }
+    // Players walk where they did on the server, on the same ground. One old
+    // recording doesn't say that its gravity was different.
+    let mut strayed = strayed.into_inner().unwrap();
+    strayed.sort_by(f32::total_cmp);
+    if let Some(last) = strayed.last() {
+        assert!(
+            *last < 0.1 && strayed[strayed.len() * 3 / 4] < 0.001,
+            "{strayed:?}"
         );
     }
 }

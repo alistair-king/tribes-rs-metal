@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.38 — 2026-12-27
+
+### Changed
+
+- The recorded player stays on the path of the recording. Before, playback could drift away by many metres, for example against a wall that the player had walked around.
+- Squares of the terrain are cut in two along alternating diagonals, as in the original. All of them were cut the same way, so players, bots and vehicles touched slightly wrong ground everywhere. The drawn ground follows.
+- The keys in some recordings no longer act two or three moves early.
+
 ## 0.2.37 — 2026-12-27
 
 ### Changed

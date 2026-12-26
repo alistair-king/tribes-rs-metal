@@ -57,7 +57,7 @@ With `Sim::mirrored` set, `tick` calls `tick_mirror` in `mirror.rs` instead. No 
 
 | File | What it does |
 |---|---|
-| `mirror.rs` | `play_recording`, one tick, the recorded player's own moves and their corrections |
+| `mirror.rs` | `play_recording`, one tick, the recorded player's own moves and their corrections. `keep_on_path` in `mirror/objects.rs` compares the player's place with every other message too |
 | `mirror/objects.rs` | What a message says about an object: place, damage, sequences, weapons, targets |
 | `mirror/data.rs` | `Sim::fill` puts the values of a message into the fields that have the same names in scripts |
 | `mirror/events.rs` | Commands, sounds, tasks, lightning and the colours of teams. A command calls `clientCmdNAME` of the client scripts |

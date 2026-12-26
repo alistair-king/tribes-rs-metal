@@ -11,7 +11,7 @@ use crate::{
         },
         vm::Vm,
     },
-    movement::GETTING_UP,
+    movement::{Body, GETTING_UP},
     network::{
         wire::{Record, Value},
         Move,
@@ -24,6 +24,27 @@ const GUESSES: u32 = 30;
 const SECONDS: f32 = 0.032;
 /// The number of the state after a hard landing.
 const RECOVERS: u32 = 2;
+
+/// Metres that don't matter, and those that no mistake in speed explains.
+const STRAYS: f32 = 0.001;
+const TELEPORTS: f32 = 5.;
+
+/// What a move led to.
+pub(super) struct Led {
+    number: u32,
+    place: Vector,
+    /// Whether the jets of a vehicle were on.
+    jets: bool,
+    /// Only of players on foot.
+    stood: Option<Stood>,
+}
+#[derive(Clone)]
+struct Stood {
+    body: Body,
+    energy: f32,
+    /// Pitch, yaw and head.
+    turn: [f32; 3],
+}
 
 #[derive(Default)]
 pub(super) struct Motion {
@@ -433,8 +454,8 @@ impl Vm<Sim> {
         };
         let predicted = seen.and_then(|seen| {
             let led = mirror.led.iter().rev();
-            let mut led = led.filter(|(number, ..)| *number + 1 == seen);
-            led.next().map(|(_, place, jets)| (*place, *jets))
+            let mut led = led.filter(|led| led.number + 1 == seen);
+            led.next().map(|led| (led.place, led.jets))
         });
         self.correct(mirror, id, state);
         // Servers don't tell this one, and jets that are on need less energy.
@@ -449,19 +470,82 @@ impl Vm<Sim> {
             mirror.report.off.push(off.sqrt());
         }
         let Some(seen) = seen else { return };
-        // Do again what the server hadn't seen.
+        self.move_again(mirror, id, seen);
+    }
+    /// Do again what the server hadn't seen.
+    fn move_again(&mut self, mirror: &mut Mirror, id: u32, seen: u32) {
+        mirror.checked = seen;
         mirror.moves.retain(|(number, _)| *number >= seen);
         mirror.led.clear();
         for (number, step) in mirror.moves.clone() {
             self.step_control(mirror, step, true);
-            mirror.led.push_back(self.led_to(id, number));
+            let led = self.led_to(id, number);
+            mirror.led.push_back(led);
         }
     }
-    /// Where a move led, and whether the jets of a vehicle were on after it.
-    pub(super) fn led_to(&self, id: u32, number: u32) -> (u32, Vector, bool) {
+    pub(super) fn led_to(&mut self, id: u32, number: u32) -> Led {
         let vehicle = self.host.steered(id);
         let jets = vehicle.is_some_and(|vehicle| self.host.driven(vehicle).jets);
-        (number, self.host.position(id), jets)
+        let walks =
+            self.host.is_a(id, "Player") && self.host.mount(id).is_none() && self.host.is_alive(id);
+        let place = self.host.position(id);
+        let shape = self.host.shape(id);
+        let stood = walks.then(|| Stood {
+            body: shape.body.clone(),
+            energy: shape.energy,
+            turn: [shape.pitch, shape.yaw, shape.head],
+        });
+        Led {
+            number,
+            place,
+            jets,
+            stood,
+        }
+    }
+    /// Servers only correct what the program of that time got wrong. They tell
+    /// the player's place in all other messages, so go there if ours differs.
+    pub(super) fn keep_on_path(&mut self, mirror: &mut Mirror, seen: u32, real: Vector) {
+        let Some(id) = self.host.control(mirror.server) else {
+            return;
+        };
+        let mut led = mirror.led.iter();
+        let Some(led) = led.find(|led| led.number + 1 == seen) else {
+            return;
+        };
+        let Some(stood) = &led.stood else { return };
+        let off = V(
+            real[0] - led.place[0],
+            real[1] - led.place[1],
+            real[2] - led.place[2],
+        );
+        let far = off.length();
+        mirror.report.strayed.push(far);
+        if far < STRAYS {
+            mirror.checked = seen;
+            return;
+        }
+        let Stood {
+            mut body,
+            energy,
+            turn,
+        } = stood.clone();
+        // It got this far off since the last message.
+        let time = seen.saturating_sub(mirror.checked).max(1) as f32 * SECONDS;
+        if far < TELEPORTS {
+            body.velocity = body.velocity + off * (1. / time);
+        }
+        let shape = self.host.shape(id);
+        (shape.body, shape.energy) = (body, energy);
+        [shape.pitch, shape.yaw, shape.head] = turn;
+        let rotation = matrix::rotation([0., 0., 1.], turn[1]);
+        self.host.set_transform(
+            id,
+            Transform {
+                position: real,
+                rotation,
+            },
+        );
+        self.move_again(mirror, id, seen);
     }
     fn correct(&mut self, mirror: &mut Mirror, id: u32, state: &Record) {
         if let Some(energy) = state.float("energy") {

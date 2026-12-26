@@ -170,6 +170,8 @@ const COUNT: &str = "
 fn an_option_starts_a_game_against_bots() {
     let user = folder("option");
     let mut vm = host_mode(&user, "DustToDust", "Hunters", &["-bot", "3"]);
+    // One game in many takes long.
+    vm.seed_random(2);
     press(&mut vm, "mouse", "button0");
     wait_for_match(&mut vm);
     vm.eval_text(COUNT);

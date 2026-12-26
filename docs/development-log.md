@@ -3914,3 +3914,16 @@ The shader could discard pixels, in a mode that nothing used. That alone cost a 
 Recordings had few sounds, and matches of our own had all of them. We had named two links of `AudioProfile` wrongly in `wire.txt`: what we read as the environment was the description, with the volume in it. Between two of our own programs that goes unnoticed, because both make the same mistake. The class at the other end of a link gives it away, so `recorded_sounds_can_be_heard` now checks that. The same look at all links showed that explosion and debris were swapped in `ShapeBaseData`.
 
 With their sounds back, recordings began to skip. The measurements had never included `sound.m`: starting and stopping voices took up to 31 ms on the thread that draws. It has a queue of its own now, and `speed.rs` prints its time as well. The crash with a second recording came from pieces of explosions, which asked for a datablock that had gone with the first. `one_recording_follows_another` plays all recordings in a row.
+
+
+### Recordings: keep to the path
+
+Playback drifted: the player ran against a wall that they had walked around in the game. The recording holds the player's keys, and we work out the way from them. The server only corrects what the *original* program got wrong, so nothing put our own mistakes right, and the corrections we measured hid them.
+
+Every message without a correction does say where the player is, though: `origin`, from which nearby places are counted. After the same move it equals our own place exactly, when we do everything right. That gave us a test for every message. We compared the first two minutes of the 19 recordings, on foot. One has nobody on foot, and four lack the terrain of their mission here.
+
+- **Terrain.** 40% of the landings on terrain were wrong, against 1% of the flights. All our squares were cut along the same diagonal. The original alternates, which an earlier entry had put off. With `(x ^ y) & 1 == 0` cut from the first corner to the opposite one, 2% are wrong. Cutting them the other way round gives 93%.
+- **Keys.** Two recordings were off whenever a key changed. The number of the next move at their start left out the two and three moves that were still waiting. We count from `lastMove` now.
+- **What remains.** `keep_on_path` goes back to the move in question, takes the server's place, corrects the speed by how fast the difference grew, and repeats the later moves. The mean difference at a message is below 1 cm for most recordings, and up to 12 cm on maps whose terrain is missing. Before, it was up to 4 m, and 53 m without terrain.
+
+Not solved: about one hit in ten on buildings still ends slightly elsewhere. Recording 14 comes from a server with a gravity of 26.9 and doesn't say so, which costs 3 cm at a message. Pilots of vehicles aren't kept on their path, since only their corrections are compared.

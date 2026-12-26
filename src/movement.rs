@@ -81,7 +81,7 @@ pub(crate) struct Armour {
     pub recover_scale: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Body {
     /// Position of the feet.
     pub pos: V,

@@ -2,7 +2,7 @@
 
 ## `collision.rs`
 
-`V` is a vector. `World` holds triangles in a grid of cells 8 m wide. The terrain comes first and repeats in all directions. Every other triangle belongs to an object.
+`V` is a vector. `World` holds triangles in a grid of cells 8 m wide. The terrain comes first and repeats in all directions. `slants(x, y)` says along which diagonal a square is cut. Every other triangle belongs to an object.
 
 | Method | Does |
 |---|---|

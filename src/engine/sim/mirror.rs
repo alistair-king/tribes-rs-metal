@@ -46,9 +46,10 @@ pub(super) struct Mirror {
     /// not know yet.
     next_move: u32,
     moves: VecDeque<(u32, Move)>,
-    /// Where each move led, and whether jets were on, to compare with
-    /// corrections.
-    led: VecDeque<(u32, [f32; 3], bool)>,
+    /// Where each move led, to compare with what the server says.
+    led: VecDeque<objects::Led>,
+    /// The first move after the last one whose end the server told.
+    checked: u32,
     /// The last word on how an object moves.
     motions: HashMap<u32, objects::Motion>,
     /// Who sits where, while the seat may still be unknown.
@@ -94,6 +95,7 @@ impl Mirror {
             next_move: 0,
             moves: VecDeque::new(),
             led: VecDeque::new(),
+            checked: 0,
             motions: HashMap::new(),
             seats: HashMap::new(),
             visible: [0; 16],
@@ -123,6 +125,8 @@ pub struct Report {
     pub fault: Option<String>,
     /// How far the player's own place was off at each correction.
     pub off: Vec<f32>,
+    /// The same for messages without a correction, on foot.
+    pub strayed: Vec<f32>,
     /// Names in messages that no field has.
     pub unknown: BTreeMap<String, u32>,
     pub over: bool,
@@ -150,15 +154,15 @@ impl Vm<Sim> {
             link,
         };
         let mut mirror = Mirror::new(source, server);
-        mirror.next_move = start.int("nextMove").unwrap_or(0) as u32;
-        // The server hadn't seen these yet, so corrections go on from them.
+        // The server hadn't seen these yet, so corrections go on from them. The
+        // recording also has a number for the next one, but that can miss them.
+        let first = start.int("lastMove").unwrap_or(0) as u32;
         let moves = start.all("move").filter_map(|value| match value {
             Value::Move(step) => Some(*step),
             _ => None,
         });
-        let moves: Vec<_> = moves.collect();
-        let first = mirror.next_move.saturating_sub(moves.len() as u32);
         mirror.moves = (first..).zip(moves).collect();
+        mirror.next_move = first + mirror.moves.len() as u32;
         self.begin_mirror(&mut mirror, &start);
         self.host.mirror = Some(Box::new(mirror));
         Ok(())
@@ -359,6 +363,11 @@ impl Vm<Sim> {
         let done = view.int("acknowledged").unwrap_or(0) as u32;
         if view.int("control").is_none() {
             mirror.moves.retain(|(number, _)| *number >= done);
+        }
+        // Online the server watches this by itself.
+        let recorded = matches!(mirror.source, Source::Recording { .. });
+        if let Some(real) = view.place("origin").filter(|_| recorded) {
+            self.keep_on_path(mirror, done, real);
         }
         let control = view.int("control").map(|n| n as u32);
         if control.is_some() {

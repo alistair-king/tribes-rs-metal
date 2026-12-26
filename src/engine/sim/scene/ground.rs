@@ -1,7 +1,7 @@
 //! Sky, terrain, buildings and water.
 use super::*;
 use crate::engine::vm::number::to_float;
-use crate::{engine::draw::Picture, interior, terrain::Materials};
+use crate::{collision::slants, engine::draw::Picture, interior, terrain::Materials};
 use std::collections::HashSet;
 
 /// Squares along one side of the terrain, which repeats without end.
@@ -342,7 +342,11 @@ impl Scene {
                             high = high.max(v.position[2]);
                         }
                         // The same diagonal that things collide with.
-                        vertices.extend([a, d, b, b, d, c]);
+                        vertices.extend(if slants(x, y) {
+                            [a, d, c, a, c, b]
+                        } else {
+                            [a, d, b, b, d, c]
+                        });
                     }
                 }
                 if shows {

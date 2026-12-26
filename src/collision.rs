@@ -47,6 +47,12 @@ const EDGE: f32 = 0.01;
 const CELL: f32 = 8.;
 const WIDTH: usize = 256;
 
+/// Squares of the terrain take turns in how they are cut in two. These are cut
+/// from their first corner to the opposite one, the others across.
+pub(crate) fn slants(x: usize, y: usize) -> bool {
+    (x ^ y) & 1 == 0
+}
+
 #[derive(Clone, Copy)]
 struct Triangle {
     /// The object and its type mask, or `None` for the terrain.
@@ -230,8 +236,15 @@ impl World {
                 }
                 let b = point(x + 1, y);
                 let c = point(x, y + 1);
-                self.insert(None, [point(x, y), b, c]);
-                self.insert(None, [b, point(x + 1, y + 1), c]);
+                let (a, d) = (point(x, y), point(x + 1, y + 1));
+                let halves = if slants(x, y) {
+                    [[a, b, d], [a, d, c]]
+                } else {
+                    [[a, b, c], [b, d, c]]
+                };
+                for half in halves {
+                    self.insert(None, half);
+                }
             }
         }
         self.terrain_faces = self.faces.len();

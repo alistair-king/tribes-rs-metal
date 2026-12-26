@@ -221,7 +221,10 @@ fn land(vm: &mut Vm<Sim>) {
          function level(%x, %y) {
             for (%i = -8; %i <= 8; %i += 4) for (%j = -8; %j <= 8; %j += 4)
                if (getWord(ground(%x + %i, %y + %j), 6) < 0.995) return false;
-            return true;
+            // The turrets of a base would join in.
+            InitContainerRadiusSearch(getWords(ground(%x, %y), 1, 3), 200,
+                                      $TypeMasks::TurretObjectType);
+            return containerSearchNext() == 0;
          }
          function land() {
             for (%x = -400; %x < 400; %x += 16) for (%y = -400; %y < 400; %y += 16)
