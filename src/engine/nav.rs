@@ -41,6 +41,8 @@ const PIT: f32 = 2.;
 const SHOULDER: f32 = 0.8;
 /// Passes that straighten a path.
 const PASSES: usize = 24;
+/// Metres from the middle of a cell to the places that are tried in it.
+const SPREAD: [f32; 2] = [2., 8.];
 /// Searches worth keeping.
 const KEPT: usize = 24;
 const NO_CELL: u32 = u32::MAX;
@@ -121,7 +123,7 @@ struct Patch {
     side: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Link {
+pub(super) enum Link {
     /// Through anywhere between two points.
     Door { ends: [V; 2], jets: bool },
     /// From one point to another, `over` something this high.
@@ -381,6 +383,20 @@ impl Graph {
         );
         V(place.0, place.1, self.height(place))
     }
+    /// Places all over a cell, its middle first.
+    pub fn places(&self, cell: u32) -> Vec<V> {
+        let middle = self.center(cell);
+        let mut places = vec![middle];
+        for far in SPREAD {
+            for (x, y) in AROUND {
+                let place = self.clamp(cell, middle + V(x as f32, y as f32, 0.) * far);
+                if places.iter().all(|other| (*other - place).length() > 0.5) {
+                    places.push(place);
+                }
+            }
+        }
+        places
+    }
     pub fn is_indoor(&self, cell: u32) -> bool {
         cell as usize >= self.patches.len()
     }
@@ -600,16 +616,14 @@ impl Searches {
             .reach(graph, gates, end)
             .then(|| last(search).max((to - from).length()))
     }
-    /// A path to a place, which is its last point. A tight one cuts corners,
-    /// the other goes through the middle of every door.
-    pub fn path(
+    /// The links on the way to a place, each with the cells that it joins.
+    pub fn route(
         &mut self,
         graph: &Graph,
         gates: &Gates,
         blocked: &[u32],
         [from, to]: [V; 2],
-        tight: bool,
-    ) -> Option<Vec<Way>> {
+    ) -> Option<Vec<([u32; 2], Link)>> {
         let end = graph.locate(to)?;
         let search = self.find(graph, from, blocked)?;
         if !search.reach(graph, gates, end) {
@@ -619,11 +633,14 @@ impl Searches {
         let mut cell = end;
         while cell != search.start {
             let (before, number) = search.before[cell as usize];
-            links.push(graph.edges[before as usize][number as usize].link);
+            links.push((
+                [before, cell],
+                graph.edges[before as usize][number as usize].link,
+            ));
             cell = before;
         }
         links.reverse();
-        Some(straighten(from, to, &links, if tight { PASSES } else { 0 }))
+        Some(links)
     }
 }
 
@@ -633,8 +650,10 @@ fn inner([a, b]: [V; 2]) -> [V; 2] {
     let edge = (b - a) * (SHOULDER.min(width * 0.5) / width.max(1e-3));
     [a + edge, b - edge]
 }
-/// Pull a path tight, like a string through its doors.
-fn straighten(from: V, to: V, links: &[Link], passes: usize) -> Vec<Way> {
+/// A path to a place, which is its last point. A tight one cuts corners like a
+/// string, the other goes through the middle of every door.
+pub(super) fn straighten(from: V, to: V, links: &[Link], tight: bool) -> Vec<Way> {
+    let passes = if tight { PASSES } else { 0 };
     let mut doors = Vec::new();
     for link in links {
         match *link {
@@ -701,19 +720,14 @@ mod tests {
             ends: [V(x, -5., 0.), V(x, 5., 0.)],
             jets: false,
         };
-        let path = straighten(
-            V(0., 0., 0.),
-            V(30., 3., 0.),
-            &[door(10.), door(20.)],
-            PASSES,
-        );
+        let path = straighten(V(0., 0., 0.), V(30., 3., 0.), &[door(10.), door(20.)], true);
         assert_eq!(path.len(), 3);
         assert!((path[0].point.1 - 1.).abs() < 0.1 && (path[1].point.1 - 2.).abs() < 0.1);
         let narrow = Link::Door {
             ends: [V(10., 4., 0.), V(10., 5., 0.)],
             jets: false,
         };
-        let path = straighten(V(0., 0., 0.), V(20., 0., 0.), &[narrow], PASSES);
+        let path = straighten(V(0., 0., 0.), V(20., 0., 0.), &[narrow], true);
         // Too narrow for the shoulders, so through its middle.
         assert!((path[0].point - V(10., 4.5, 0.)).length() < 0.01);
     }

@@ -42,7 +42,7 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 | `turret.rs`, `sensor.rs`, `targets.rs` | Turrets, who sees whom, the target list |
 | `vehicle.rs`, `vehicle/`, `mount.rs` | Vehicles that fly, hover or roll, and who sits in them |
 | `item.rs`, `deploy.rs`, `field.rs`, `storm.rs` | Things that lie around, room for deployables, force fields and zones, lightning |
-| `bot.rs`, `bot/` | Computer players: tasks, steps, senses, aiming, walking |
+| `bot.rs`, `bot/` | Computer players: tasks, steps, senses, aiming, walking. `fit_leap` finds where a leap between two cells has no wall in its way, once for each leap |
 | `goals.rs`, `camera.rs`, `zoom.rs`, `animation.rs` | Tasks and waypoints, observer cameras, zoom, sequences |
 | `blast.rs` | Notes explosions and splashes for the scene |
 | `net.rs`, `serve/`, `mirror/`, `browse.rs` | Playing over a network, see below |

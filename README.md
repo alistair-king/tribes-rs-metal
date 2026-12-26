@@ -60,6 +60,14 @@ To skip the menu, name a mission and a game type:
 target/release/tribes -mission Katabatic CTF
 ```
 
+To play against bots, add how many you want, up to 16:
+
+```sh
+target/release/tribes -mission DustToDust Hunters -bot 4
+```
+
+Bots need a map with a navigation file. For Hunters those are AgentsOfFortune, Casern_Cavite, DustToDust, Escalade, Fracas, SunDried, Talus and Underhill. In the menu, choose **HOST** and switch on the bots. Maps without such a file turn grey. The sliders there set how good the bots are.
+
 To play a mod, put it in `user/NAME`. Classic is already there:
 
 ```sh

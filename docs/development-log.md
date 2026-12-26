@@ -3819,3 +3819,17 @@ Formatting, strict Clippy and the build passed. In the full run 199 of 200 tests
 - **Jets cut out for the pilot.** Jets may stay on with less energy than they need to start. Updates about a vehicle carry an older state of its jets, and the pilot's program took it over. It ignores that now. After a correction it goes back to what it had worked out for that very move, since servers don't send this. The largest correction in the test went from 0.13 m to 0.0016 m, over the 22 of 24 runs that got past joining. The other two hung as above.
 
 `game_data` unpacks behind a lock now, because the tests of one process shared a folder for it.
+
+### Hunters against bots
+
+The stock bots already played Hunters on the 8 maps with a `.nav` file. The other four (Gehenna, MyrkWood, Rasp, Rimehold) have none, and the scripts allow no bots there. `-bot NUMBER` is read by `console_start.cs`, but no script uses it. A small package in `boot.rs` now sets `$Host::BotsEnabled` and `$Host::BotCount` just before the first `CreateServer`.
+
+Some bots stood in one place for minutes. The sample was 24 matches, 3 random seeds on each of the 8 maps, with 4 bots and 5 minutes of game time each. Places were compared every 5 seconds, and only stays within 3 m for about 30 seconds or more counted. Before, that made 2220 of 28,800 seconds, and now 135. Causes:
+
+- **Leaps through walls.** The file only says which two cells a leap joins, and we took their nearest points. On SunDried the doorway was 5 m to the side. `fit_leap` now tries places all over both cells, nearest pairs first, until the way up, over and down is free. How the original picks them is unknown.
+- **Flights from the wrong floor.** A corner on a ledge above counted as reached, but no flight could begin from below. The two rules undid each other in every tick.
+- **The same failed flight again.** After one that ran out of energy, the bot now rises straight up first, and the other way round.
+- **Patrols without an end.** The script asks for 8 m and then waits until it is less than 10 m to walk. The bot stopped 8 m away in a straight line, which could be 11 m to walk.
+- **A fight on a station.** Stations take the weapon away. A bot that stood on one stopped to shoot and never could.
+
+`bots_keep_moving` fails without these changes. The numbers of kills (294 before, 308 after) and points vary too much between matches to say whether bots play better.

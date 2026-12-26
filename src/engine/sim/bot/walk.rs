@@ -1,10 +1,10 @@
 //! Getting somewhere: along the graph's paths, over gaps with the jet pack,
 //! and loose again after getting stuck.
-use super::{agree, aim::DODGE, flat, unit, Sim, CLIENTS, GRAVITY, JET, JUMP, UP};
+use super::{agree, aim::DODGE, flat, unit, Sim, CLIENTS, GRAVITY, JET, JUMP, SOLID, UP};
 use crate::{
     collision::V,
     engine::{
-        nav::Way,
+        nav::{straighten, Graph, Link, Way},
         sim::space::v,
         vm::{Objects, Vm},
     },
@@ -36,6 +36,8 @@ pub(super) const MODES: [Mode; 5] = [
 /// Path ends count as reached this close, unless told otherwise.
 pub(super) const TOLERANCE: f32 = 0.25;
 pub(super) const LEAST_TOLERANCE: f32 = 0.1;
+/// How much longer than that the way there may be.
+const DETOUR: f32 = 1.5;
 /// Slow down this close to a corner.
 const CORNER: f32 = 4.;
 const SLOW: f32 = 0.4;
@@ -69,6 +71,9 @@ const REACHED: [f32; 2] = [0.8, 3.];
 const CLEARANCE: f32 = 1.5;
 /// Energy to start with, as a share, on top of what the height takes.
 const LIFT_OFF: f32 = 0.2;
+/// Half as wide as a body, and the heights at which it is checked for walls.
+const WIDTH: f32 = 0.5;
+const LEVELS: [f32; 2] = [0.6, 2.2];
 /// Metres to look ahead for the next one.
 const AHEAD: f32 = 60.;
 /// Ticks after which a flight has failed.
@@ -134,6 +139,8 @@ pub(super) struct Legs {
     loose: i32,
     /// It got stuck, so the next path does not cut corners.
     careful: bool,
+    /// The last flight caught on something, so rise straight up first.
+    upright: bool,
     loose_to: V,
 }
 impl Default for Legs {
@@ -158,6 +165,7 @@ impl Default for Legs {
             progress: (V::default(), 0),
             loose: 0,
             careful: false,
+            upright: false,
             loose_to: V::default(),
         }
     }
@@ -308,9 +316,12 @@ impl Vm<Sim> {
             let closed = self.closed_gates(Some(body));
             let minds = &mut self.host.minds;
             let ends = [feet, goal];
-            minds
-                .searches
-                .path(&graph, &minds.gates, &closed, ends, tight)
+            let route = minds.searches.route(&graph, &minds.gates, &closed, ends)?;
+            let fitted = route
+                .into_iter()
+                .map(|(cells, link)| self.fit_leap(&graph, cells, link));
+            let links: Vec<_> = fitted.collect();
+            Some(straighten(feet, goal, &links, tight))
         });
         let straight = Way {
             point: goal,
@@ -324,6 +335,49 @@ impl Vm<Sim> {
         legs.plan_in = REPLAN_TICKS;
     }
 
+    /// The file only says which cells a leap joins. Find places in them with
+    /// nothing in the way.
+    fn fit_leap(&mut self, graph: &Graph, cells: [u32; 2], link: Link) -> Link {
+        let Link::Leap { ends, jets, over } = link else {
+            return link;
+        };
+        if !cells.iter().any(|cell| graph.is_indoor(*cell)) {
+            return link;
+        }
+        let ends = match self.host.minds.leaps.get(&cells) {
+            Some(ends) => *ends,
+            None => {
+                let [from, to] = cells.map(|cell| graph.places(cell));
+                let pairs = from.iter().flat_map(|a| to.iter().map(|b| [*a, *b]));
+                let mut pairs: Vec<_> = pairs.collect();
+                pairs.sort_by(|a, b| {
+                    let far = |[a, b]: &[V; 2]| (*b - *a).length();
+                    far(a).total_cmp(&far(b))
+                });
+                pairs.insert(0, ends);
+                let free = pairs.into_iter().find(|ends| self.can_fly(*ends, over));
+                let ends = free.unwrap_or(ends);
+                self.host.minds.leaps.insert(cells, ends);
+                ends
+            }
+        };
+        Link::Leap { ends, jets, over }
+    }
+    /// Whether a body fits through on its way up, over and down.
+    fn can_fly(&mut self, [from, to]: [V; 2], over: f32) -> bool {
+        let top = from.2.max(to.2) + over;
+        let side = unit(flat(to - from)).cross(UP) * WIDTH;
+        LEVELS.iter().all(|level| {
+            let up = |p: V, height: f32| V(p.0, p.1, height + level);
+            let way = [up(from, from.2), up(from, top), up(to, top), up(to, to.2)];
+            way.windows(2).all(|part| {
+                [side, side * -1.]
+                    .iter()
+                    .all(|side| self.is_clear(part[0] + *side, part[1] + *side, &SOLID, &[]))
+            })
+        })
+    }
+
     fn follow_path(&mut self, id: u32, body: u32, burnt: bool) {
         self.plan_path(id, body);
         let now = self.host.time;
@@ -335,7 +389,10 @@ impl Vm<Sim> {
         }
         let left = flat(legs.goal - feet).length();
         let mounts = legs.mode == Mode::Mount;
-        if left < legs.tolerance && (legs.goal.2 - feet.2).abs() < 3. && !mounts {
+        // Around a corner it is further than it looks. Scripts ask how far it
+        // is to walk, and wait for that.
+        let near = legs.remaining(feet, OPEN) < legs.tolerance + DETOUR;
+        if left < legs.tolerance && near && (legs.goal.2 - feet.2).abs() < 3. && !mounts {
             legs.set_mode(Mode::Stop);
             return;
         }
@@ -353,7 +410,9 @@ impl Vm<Sim> {
             let near = flat(gap).length();
             // In the open it may fly past a corner.
             let passed = !facts.indoors && near < PASSED && flat(onward).dot(gap) < 0.;
-            if !passed && (near > reach || gap.2.abs() > 4.) {
+            // A flight can't begin on the floor below.
+            let below = legs.path[legs.next + 1].jets && gap.2 > STOREY;
+            if below || !passed && (near > reach || gap.2.abs() > 4.) {
                 break;
             }
             legs.next += 1;
@@ -486,8 +545,9 @@ impl Vm<Sim> {
             flight.up = true;
         }
         if !flight.clear && facts.energy < 0.04 && velocity.2 < 0. {
-            // That was not enough. Rest and try again.
+            // That was not enough. Rest and try again another way.
             flight.up = false;
+            legs.upright = !legs.upright;
         }
         let height = feet.2 - to.2;
         // A ceiling may leave less room than that.
@@ -498,12 +558,13 @@ impl Vm<Sim> {
         };
         flight.clear |= feet.2 > top - 0.4 || flight.held > 3;
         // It slid back below the edge.
-        flight.clear &= height > -0.5 || gap < 0.8;
+        flight.clear &= height > -0.5 || gap < 0.8 && height > -STOREY;
         flight.stood = if facts.grounded { flight.stood + 1 } else { 0 };
         let there = facts.grounded && gap < 3. && height.abs() < 1.;
         let failed = flight.stood > 5 && !burnt && (height < -1. || flight.clear)
             || flight.ticks > FLIGHT_TICKS;
         if flight.up && there || failed {
+            legs.upright = !there && flight.up != legs.upright;
             if there && legs.next + 1 < legs.path.len() {
                 legs.next += 1;
             } else if !there {
@@ -519,8 +580,8 @@ impl Vm<Sim> {
         // Under a ceiling, the way up is further on.
         flight.under |= flight.held > 3 && height < -1.;
         let far = flat(to - flight.from).length() > 8.;
-        let steers = flight.clear || flight.under || far && gap > 6.;
-        let way = match (steers, far) {
+        let steers = flight.clear || flight.under || far && gap > 6. && !legs.upright;
+        let way = match (steers, far && !legs.upright) {
             (true, _) => flat(to - feet) * 1.5,
             (_, true) => V::default(),
             _ => flat(flight.from - feet) * 1.5,

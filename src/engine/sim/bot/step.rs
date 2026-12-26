@@ -293,7 +293,9 @@ impl Vm<Sim> {
             }
             return Status::InProgress;
         }
-        let near = engage.clear && foe.far < 15. && skill > 0.;
+        // Stations take the weapon away until one leaves them.
+        let armed = self.host.mounted(body, 0).is_some();
+        let near = engage.clear && foe.far < 15. && skill > 0. && armed;
         let bot = self.host.bot(id);
         bot.legs.goal = spot;
         let mode = if near { Mode::Stop } else { EXPRESS };

@@ -38,7 +38,7 @@ Real recordings check it. They say where the original server had the player, and
 
 ## `nav.rs`
 
-`Graph::read(bytes, spacing, terrain)` loads ways for bots from a `.nav` file. `path` and `distance` search it, and `Gates` closes doors for the other team.
+`Graph::read(bytes, spacing, terrain)` loads ways for bots from a `.nav` file. `route` and `distance` search it, `straighten` turns a route into a path, `places` offers points all over a cell, and `Gates` closes doors for the other team.
 
 ## `matrix.rs`
 

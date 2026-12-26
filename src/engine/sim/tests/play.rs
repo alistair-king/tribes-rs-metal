@@ -146,6 +146,12 @@ pub(super) fn host(user: &Folder, mission: &str, more: &[&str]) -> Vm<Sim> {
     host_mode(user, mission, "CTF", more)
 }
 pub(super) fn host_mode(user: &Folder, mission: &str, mode: &str, more: &[&str]) -> Vm<Sim> {
+    let mut args = vec!["-nologin", "-host", "-mission", mission, mode];
+    args.extend(more);
+    start(user, &args)
+}
+/// Start as someone who has played before.
+pub(super) fn start(user: &Folder, args: &[&str]) -> Vm<Sim> {
     let prefs = user.0.join("user/base/prefs");
     std::fs::create_dir_all(&prefs).unwrap();
     std::fs::write(
@@ -155,9 +161,7 @@ pub(super) fn host_mode(user: &Folder, mission: &str, mode: &str, more: &[&str])
          $pref::Player::Count = 1; $pref::Player::Current = 0;\n",
     )
     .unwrap();
-    let mut args = vec!["-nologin", "-host", "-mission", mission, mode];
-    args.extend(more);
-    let mut vm = boot::boot(&installed(), &user.0.join("user"), &args).unwrap();
+    let mut vm = boot::boot(&installed(), &user.0.join("user"), args).unwrap();
     boot::run(&mut vm, 3000);
     vm
 }

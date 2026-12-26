@@ -14,6 +14,25 @@ pub const TICK: u32 = 32;
 /// A server that is later than this doesn't try to catch up.
 const LONGEST_DELAY: Duration = Duration::from_millis(250);
 
+/// The boot script reads `-bot NUMBER`, but nothing in the original uses it.
+/// It counts for the mission of the command line, and not for later ones.
+const BOT_OPTION: &str = r#"
+    package BotOption {
+        function CreateServer(%mission, %type) {
+            deactivatePackage(BotOption);
+            if ($CmdLineBotCount !$= "" && $mission !$= "") {
+                $Host::BotsEnabled = $CmdLineBotCount > 0;
+                $Host::BotCount = $CmdLineBotCount;
+                %ways = "terrains/" @ %mission @ ".nav";
+                if ($Host::BotsEnabled && !isFile(%ways))
+                    warn(%mission SPC "has no" SPC %ways @ ", so the scripts allow no bots there.");
+            }
+            CreateServer(%mission, %type);
+        }
+    };
+    activatePackage(BotOption);
+"#;
+
 /// Run the boot script. `args` are the original's options, for example
 /// `-dedicated -mission Katabatic CTF` or `-mod Classic`. Put `-mod` last: the
 /// boot script skips the option after the mod's name.
@@ -25,6 +44,7 @@ pub fn boot(game: &Path, user: &Path, args: &[&str]) -> io::Result<Vm<Sim>> {
     for (i, arg) in args.iter().enumerate() {
         vm.set_global(&format!("Game::argv{}", i + 1), *arg);
     }
+    vm.eval_text(BOT_OPTION);
     let source = from_bytes(&vm.files.read_root(BOOT_SCRIPT)?);
     if !vm.exec_source(BOOT_SCRIPT, &source, false) {
         return Err(io::Error::other("the boot script has a syntax error"));

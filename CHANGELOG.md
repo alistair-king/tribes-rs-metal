@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.16 — 2026-12-26
+
+### Added
+
+- `-bot NUMBER` starts the mission of the command line with that many bots, as in `-mission DustToDust Hunters -bot 4`. With 0 there are none.
+
+### Changed
+
+- Bots rarely get stuck any more. They look for the opening in a wall or a ceiling before they fly through it, start flights from the right floor, finish their patrols, and leave a station before they fight.
+
 ## 0.2.15 — 2026-12-26
 
 ### Added

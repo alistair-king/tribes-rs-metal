@@ -18,13 +18,13 @@ use crate::{
     collision::V,
     engine::{
         matrix::Vector,
-        nav::{Gates, Graph, Searches},
+        nav::{straighten, Gates, Graph, Searches},
         vm::{Level, Objects, Vm},
     },
 };
 use aim::{Fight, Prey};
 use senses::{Facts, Sight};
-use std::{f32::consts::TAU, rc::Rc};
+use std::{collections::HashMap, f32::consts::TAU, rc::Rc};
 use step::Step;
 use tasks::Slicer;
 pub(super) use tasks::Task;
@@ -33,6 +33,8 @@ use walk::Legs;
 const CLIENTS: &str = "ClientGroup";
 const GRAVITY: f32 = 20.;
 const UP: V = V(0., 0., 1.);
+/// Metres up to which the length of a way is worked out exactly.
+const NEARBY: f32 = 20.;
 const JUMP: usize = 2;
 const JET: usize = 3;
 /// What nobody sees or walks through.
@@ -133,6 +135,8 @@ pub(super) struct Minds {
     /// Nothing until it was looked for.
     graph: Option<Option<Rc<Graph>>>,
     searches: Searches,
+    /// Places to leap from and to, by cells, once somebody needed them.
+    leaps: HashMap<[u32; 2], [V; 2]>,
     gates: Gates,
 }
 impl Default for Minds {
@@ -143,6 +147,7 @@ impl Default for Minds {
             fighting: Slicer::default(),
             graph: None,
             searches: Searches::default(),
+            leaps: HashMap::new(),
             gates: Gates::default(),
         }
     }
@@ -152,6 +157,7 @@ impl Minds {
     pub(super) fn forget_map(&mut self) {
         self.graph = None;
         self.searches = Searches::default();
+        self.leaps.clear();
         self.gates = Gates::default();
     }
     fn forget_gates(&mut self) {
@@ -226,7 +232,7 @@ impl Vm<Sim> {
     }
 
     /// Let every bot think, and give what it steers the resulting move.
-    pub(super) fn tick_bots(&mut self, moves: &mut std::collections::HashMap<u32, Move>) {
+    pub(super) fn tick_bots(&mut self, moves: &mut HashMap<u32, Move>) {
         let Some(group) = self.host.find(CLIENTS) else {
             return;
         };
@@ -420,10 +426,27 @@ impl Vm<Sim> {
         };
         let closed = self.closed_gates(player);
         let minds = &mut self.host.minds;
-        let far = minds
+        let ends = [from, to];
+        let far = minds.searches.distance(&graph, &minds.gates, &closed, ends);
+        let Some(far) = far else {
+            return -1.;
+        };
+        if far > NEARBY {
+            return far;
+        }
+        // The search doesn't cut corners, which matters for short ways.
+        let route = minds
             .searches
-            .distance(&graph, &minds.gates, &closed, [from, to]);
-        far.unwrap_or(-1.)
+            .route(&graph, &minds.gates, &closed, ends)
+            .unwrap_or_default();
+        let links: Vec<_> = route.into_iter().map(|(_, link)| link).collect();
+        let mut at = from;
+        let steps = straighten(from, to, &links, true).into_iter().map(|way| {
+            let step = (way.point - at).length();
+            at = way.point;
+            step
+        });
+        steps.sum::<f32>().min(far)
     }
 }
 

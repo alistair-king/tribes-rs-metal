@@ -15,6 +15,7 @@ Usage: tribes [game] [options]     play in a window
 
 Options of the original game, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
+  -bot NUMBER          play against this many bots, up to 16
   -mod NAME            load the mod in user/NAME on top of the base game";
 
 fn main() -> ExitCode {
