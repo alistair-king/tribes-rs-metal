@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.26 — 2026-12-26
+
+### Added
+
+- A server asks each player for a sum over the files of shapes, and a player answers. Real servers do this, and don't let anyone go on without an answer. Someone with other files is dropped within two minutes. `$Host::CRCTextures` includes the textures.
+- If a shape differs from the server's, the player's game says which one and leaves.
+
+### Changed
+
+- `getFileCRC` returns the same number as in the original.
+- Versions before this one can't join a server of this version.
+
 ## 0.2.25 — 2026-12-26
 
 ### Added

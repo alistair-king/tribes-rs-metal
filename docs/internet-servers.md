@@ -2,7 +2,7 @@
 
 What it takes to join the servers that people still run for the original game. Researched on 26 December 2026. We didn't contact any game server, account service or list of servers.
 
-**In short:** it looks possible. The login of today's servers runs as ordinary script commands over the messages we already have. Two things block us in the program: that login, and a check of the files that we don't answer. You also need an account, and we should ask the people who run the service first.
+**In short:** it looks possible. The login of today's servers runs as ordinary script commands over the messages we already have. The login is still missing. A check of the files was the other obstacle, and works now. You also need an account, and we should ask the people who run the service first.
 
 ## Where this comes from
 
@@ -46,15 +46,22 @@ The patch from 2025 adds a second login with protocol 52. [Its author writes](ht
 
 ### The check of the files
 
-After the datablocks, the server asks for a checksum with `CRCChallengeEvent`. **Nothing in our program answers this, and without an answer the loading never goes on.** This is the biggest gap that we didn't know of.
+After the datablocks, the server asks for a checksum with `CRCChallengeEvent`. Without an answer the loading never goes on.
 
-- The question has a seed, a number that isn't used, the sequence of the mission, and a flag for textures (`0x6a2c30`).
-- The player goes through datablocks 0 to 2047 in order (`0x440580`). It continues a CRC-32 over the shape file of each one that asks for it with `computeCRC`, and adds up the sizes. If the flag is set, the textures of the shape follow, as `.png` and `.bm8`. A kind of datablock that we haven't identified yet is left out of that.
+- The question has a seed, a number that isn't used, the sequence of the mission, and a flag for textures (`0x6a2c30`). It comes when the player has the last datablock (`0x5ffa60`).
+- The player goes through datablocks 0 to 2047 in order (`0x440580`). It continues a CRC-32 over the shape file of each `ShapeBaseData` that has one, and adds up the sizes. If the flag is set, the textures of the shape follow, as `.png` and `.bm8`, but not for `PlayerData`. Players can wear skins of their own.
+- The CRC starts with the seed and leaves out the usual last step, the complement.
 - The answer has the checksum plus the sum of sizes, the sum, and the sequence.
 - If it is wrong, the server drops the player after a random time of up to two minutes, without a reason (`0x6a2e60`). It still lets the player go on until then.
-- 4 of the 12 recordings with protocol 51 contain the question, always without textures. The answer isn't recorded, since recordings only hold what the server sent. So nothing we have can confirm our answer before a real server does.
+- Shapes with `computeCRC` have a sum of their own in the datablock. If that differs, the player's program leaves by itself and says which shape it is (`0x5e4600`).
 
-The checksum covers original files, which every player has from the installer. We read the same files, so the honest answer should be right.
+**Our program does all of this since version 0.2.26**, as a player and as a server. What confirms it:
+
+- The original's own code gives the same numbers for the 165 files of a Katabatic match, and for 1,407 with textures. It ran in a CPU emulator, where we only replaced the reading of files and the search for objects.
+- 1,274 sums in the datablocks of the recordings, for 66 shapes, equal those of the files from the installer. So those servers had the same shapes as we do.
+- 4 of the 12 recordings with protocol 51 contain the question, always without textures. The answer isn't recorded, since recordings only hold what the server sent.
+
+A server with a mod can have datablocks whose shapes we lack. Then we get dropped, like anyone else without the mod.
 
 `wire.txt` was missing the flag at the end of the question. No recording showed it: the flag is 0, and nothing follows in those packets.
 
@@ -82,7 +89,7 @@ An address is enough to join, so the list can wait.
 | Commands in both directions | Works |
 | Moves, prediction, loss and delay | Works in tests |
 | **Login** | **Missing**, about six commands plus RSA, SHA-1 and RC4 |
-| **Check of the files** | **Missing**, both answering and asking |
+| Check of the files | Works, compared with the original's own code |
 | Addresses outside the local network | Refused on purpose, `is_near` in `net.rs` |
 | List of servers | Missing. The menu searches the local network only |
 | Maps and mods | A server's files must be installed. Missing ones are reported |

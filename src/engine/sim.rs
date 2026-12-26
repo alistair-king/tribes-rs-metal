@@ -38,6 +38,7 @@ mod shape;
 mod sound;
 mod space;
 mod storm;
+mod sums;
 mod targets;
 mod turret;
 mod vehicle;

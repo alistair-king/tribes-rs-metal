@@ -41,6 +41,7 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 | `projectile.rs`, `projectile/` | Shots, beams and guided missiles |
 | `turret.rs`, `sensor.rs`, `targets.rs` | Turrets, who sees whom, the target list |
 | `vehicle.rs`, `vehicle/`, `mount.rs` | Vehicles that fly, hover or roll, and who sits in them |
+| `sums.rs` | Sums over the files of shapes, which show whether a player has the same ones as the server. `file_sum` keeps the sum of each file, and `shapes_sum` joins them for one question |
 | `item.rs`, `deploy.rs`, `field.rs`, `storm.rs` | Things that lie around, room for deployables, force fields and zones, lightning |
 | `bot.rs`, `bot/` | Computer players: tasks, steps, senses, aiming, walking. `fit_leap` finds where a leap between two cells has no wall in its way, once for each leap |
 | `goals.rs`, `camera.rs`, `zoom.rs`, `animation.rs` | Tasks and waypoints, observer cameras, zoom, sequences |

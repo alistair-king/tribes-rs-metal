@@ -22,6 +22,11 @@ fn copied(vm: &mut Vm<Sim>, records: &[(u32, Record)]) -> Vec<wire::Built> {
     for (number, _) in records {
         vm.register_object(known[number]);
     }
+    for (_, record) in records {
+        if let Some(file) = record.text("shapeFile") {
+            vm.file_sum(&format!("shapes/{file}"));
+        }
+    }
     let numbers = known.iter().map(|(number, id)| (*id, *number)).collect();
     let ids = records.iter().map(|(number, _)| known[number]);
     ids.map(|id| vm.host.describe_datablock(id, &numbers))
@@ -40,15 +45,8 @@ fn alike(a: &wire::Value, b: &wire::Value) -> bool {
         (a, b) => a == b,
     }
 }
-/// Sums over files are of no use here. The numbers of a state's sequences need
-/// the model.
-const NOT_KEPT: [&str; 5] = [
-    "computeCRC",
-    "crc",
-    "sequence",
-    "sequenceVis",
-    "stateFlashSequence",
-];
+/// The numbers of a state's sequences need the model.
+const NOT_KEPT: [&str; 3] = ["sequence", "sequenceVis", "stateFlashSequence"];
 
 #[test]
 fn datablocks_of_the_original_survive() {
@@ -79,6 +77,7 @@ fn datablocks_of_the_original_survive() {
             }
         }
         let (mut vm, _dir) = machine("copies");
+        vm.files = Vfs::open(&installed(), Path::new("none")).unwrap();
         for ((_, record), copy) in records.iter().zip(copied(&mut vm, &records)) {
             if record.class == "TSShapeConstructor" {
                 continue;
@@ -950,4 +949,97 @@ fn a_failed_attempt_leaves_nothing_to_the_next() {
     party.wait(6000);
     let ping = party.vms[2].eval_text("return ServerConnection.getPing();");
     assert!((1..200).contains(&(to_int(&ping) as i32)), "{ping}");
+}
+
+/// The code of the original gave these numbers for the same files, in an
+/// emulator.
+#[test]
+#[ignore = "requires the local installer"]
+fn sums_over_files_are_like_the_original() {
+    let user = folder("sums");
+    let mut vm = serve(&user, "Katabatic", "CTF", &[]);
+    let datablocks = vm.host.numbered_datablocks().into_iter();
+    let datablocks: Vec<_> = datablocks.map(|(_, id)| id).collect();
+    for (textures, crc, size) in [
+        (false, 905_735_317, 10_993_008),
+        (true, 685_550_457, 69_431_631),
+    ] {
+        let sum = vm.shapes_sum(84_875_350, textures, &datablocks);
+        assert_eq!((sum.crc, sum.size), (crc, size));
+    }
+}
+/// Recorded servers sent this number for their mission.
+#[test]
+fn mission_files_have_the_sum_of_the_original() {
+    let Some(folder) = std::env::var_os("TRIBES_RECORDINGS") else {
+        return println!("skipped: TRIBES_RECORDINGS isn't set");
+    };
+    let mut files = Vfs::open(&installed(), Path::new("none")).unwrap();
+    let mut count = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|end| end != "rec") {
+            continue;
+        }
+        let recording = Recording::open(&path).unwrap();
+        let wheels = recording::wheels(files.clone());
+        let (_, start) = recording.start(wheels).unwrap();
+        let mission = format!("missions/{}.mis", start.text("mission").unwrap());
+        // Others are in map packs.
+        let Some(mission) = files.find_first(&mission) else {
+            continue;
+        };
+        let sum = crate::archive::sum(&files.read(&mission).unwrap());
+        assert_eq!(start.get("missionCRC"), Some(&wire::Value::Word(sum)));
+        count += 1;
+    }
+    assert!(count > 0);
+}
+/// Let someone join who has another version of a shape. Returns what the
+/// player's program says when that is over, and whether loading went on.
+fn join_with_another(shape: &str) -> (String, bool) {
+    let mut party = Party::start("files", "Katabatic", &[]);
+    let port = party.vms[0].host.net.address().unwrap().port();
+    let mut bytes = party.vms[0].files.read(shape).unwrap();
+    // Nobody reads this far, except for the sum.
+    bytes.push(0);
+    let user = folder("files-other");
+    let file = user.0.join("user/base").join(shape);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, bytes).unwrap();
+    let mut player = client(&user, "One");
+    player.eval_text(
+        "package heard { function MessageBoxOK(%title, %text) { $told = %text; } };
+         activatePackage(heard);",
+    );
+    player.eval_text(&format!("JoinGame(\"IP:127.0.0.1:{port}\");"));
+    party.vms.push(player);
+    party.users.push(user);
+    let mut played = false;
+    for _ in 0..130 {
+        party.wait(1000);
+        played |= is_true(
+            &mut party.vms[1],
+            "Canvas.getContent().getName() $= PlayGui",
+        );
+        if is_true(&mut party.vms[1], "$told !$= \"\"") {
+            break;
+        }
+    }
+    assert_eq!(party.server("return ClientGroup.getCount();"), "0");
+    (party.vms[1].eval_text("return $told;").to_string(), played)
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn players_with_other_files_have_to_go() {
+    // The server gives the sum of this one, so the player's program knows.
+    let (told, played) = join_with_another("shapes/light_male.dts");
+    let why = "Shape \"light_male.dts\" does not match version on server.";
+    assert_eq!((&*told, played), (why, false));
+    // Only the server notices this one. It tells nobody why.
+    let (told, played) = join_with_another("shapes/heavy_male_dead.dts");
+    assert_eq!(
+        (&*told, played),
+        ("Your connection to the server was lost.", true)
+    );
 }

@@ -58,6 +58,7 @@ impl Vm<Sim> {
                     online.peer.link.post(answer);
                 }
             }
+            "CRCChallengeEvent" => self.answer_sum(mirror, event),
             "GravityEvent" => {
                 self.host.space.gravity = event.float("gravity").unwrap_or(0.);
             }
@@ -117,6 +118,26 @@ impl Vm<Sim> {
             }
             _ => {}
         }
+    }
+    /// The server wants to know whether our files are like its own.
+    fn answer_sum(&mut self, mirror: &mut Mirror, event: &Record) {
+        let Some(online) = mirror.source.online() else {
+            return;
+        };
+        let mut datablocks: Vec<_> = mirror.datablocks.iter().collect();
+        datablocks.sort_unstable();
+        let datablocks: Vec<_> = datablocks.into_iter().map(|(_, id)| *id).collect();
+        let seed = event.get("seed").map_or(0, tag);
+        let sum = self.shapes_sum(seed, event.flag("textures"), &datablocks);
+        let sequence = event.get("sequence").map_or(0, tag);
+        online.peer.link.post(Record {
+            class: "CRCChallengeResponseEvent",
+            fields: vec![
+                ("crc", Value::Word(sum.crc)),
+                ("size", Value::Word(sum.size)),
+                ("sequence", Value::Word(sequence)),
+            ],
+        });
     }
     /// Call a `clientCmd` function, as `commandToClient` does in one program.
     /// A command from a player calls a `serverCmd` function.

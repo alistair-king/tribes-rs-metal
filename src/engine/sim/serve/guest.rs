@@ -107,6 +107,10 @@ pub(in crate::engine::sim) struct Guest {
     pub(super) described: HashMap<u32, Record>,
     /// What scripts want to hear once all of them have arrived.
     pub(super) loading: Option<Rc<str>>,
+    /// The question about files that it hasn't answered yet.
+    pub(super) asked: Option<Asked>,
+    /// When it has to go, as its files are others.
+    pub(super) expires: Option<u32>,
     pub(super) news: super::news::News,
     pub seen: Seen,
     /// The player's own texts, by number.
@@ -116,6 +120,11 @@ pub(in crate::engine::sim) struct Guest {
     pub farewell: Option<Rc<str>>,
     /// The number of a new attempt to join from the same address.
     pub(super) again: Option<u32>,
+}
+pub(super) struct Asked {
+    pub seed: u32,
+    pub textures: bool,
+    pub sequence: Rc<str>,
 }
 /// What the player knows about the world.
 #[derive(Default)]
@@ -150,6 +159,8 @@ impl Guest {
             sequence: 0,
             described: HashMap::new(),
             loading: None,
+            asked: None,
+            expires: None,
             news: Default::default(),
             seen: Seen::default(),
             texts: HashMap::new(),

@@ -3,7 +3,7 @@
 //!
 //! The geometry is built when something first asks for it, so running scripts
 //! without a player costs nothing.
-use super::{Data, Sim};
+use super::{sums::Sum, Data, Sim};
 use crate::{
     collision::{Block, Hull, World, V},
     engine::{
@@ -51,6 +51,8 @@ pub(super) struct Space {
     changed: BTreeSet<u32>,
     hulls: HashMap<Rc<str>, (Triangles, Bounds)>,
     pub(super) shapes: HashMap<Rc<str>, Option<Rc<Model>>>,
+    /// The sums of files, by path. None if a file isn't there.
+    pub(super) sums: HashMap<Rc<str>, Option<Sum>>,
     /// What vehicles collide with, by shape.
     bodies: HashMap<Rc<str>, Rc<Hull>>,
     pub gravity: f32,
@@ -66,6 +68,7 @@ impl Default for Space {
             changed: BTreeSet::new(),
             hulls: HashMap::new(),
             shapes: HashMap::new(),
+            sums: HashMap::new(),
             bodies: HashMap::new(),
             gravity: DEFAULT_GRAVITY,
             nodes: None,

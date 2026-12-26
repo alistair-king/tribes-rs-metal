@@ -1,6 +1,6 @@
 # Joining servers on the Internet
 
-Date: 2026-12-26. Status: waits for approval. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stage 1 done. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
 
 ## Purpose
 
@@ -15,12 +15,14 @@ Join a server that somebody runs for the original game, and play there. [The res
 
 ```text
 on question(seed, sequence, textures):
-    for each datablock 0..2047 that has computeCRC:
+    for each ShapeBaseData in 0..2047 that has a shape:
         crc, size = add shape file (and its textures, if asked)
     answer(crc + size, size, sequence)
 ```
 
 → Check: our player passes at our server, and fails if one shape file differs. The function of the original program gives the same number for the same files in the CPU emulator.
+
+**Done on 26 December 2026.** `sums_over_files_are_like_the_original` holds the numbers from the emulator, with and without textures. `players_with_other_files_have_to_go` plays both ways to be refused. On the way we found that `getFileCRC` was wrong, which the missions of all recordings show.
 
 ### Stage 2: The login
 

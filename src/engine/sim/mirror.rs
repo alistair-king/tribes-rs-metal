@@ -385,6 +385,24 @@ impl Vm<Sim> {
             let events = std::mem::take(&mut mirror.arriving);
             let datablocks = events.iter().filter_map(|e| Some((e, datablock(e)?)));
             self.receive_datablocks(mirror, datablocks);
+            self.compare_shapes(mirror, &events);
+        }
+    }
+    /// The server gives a sum for some shapes. The original leaves if one is
+    /// different here (`0x5e4600`).
+    fn compare_shapes(&mut self, mirror: &mut Mirror, events: &[Record]) {
+        let Some(online) = mirror.source.online() else {
+            return;
+        };
+        for data in events.iter().filter_map(datablock) {
+            let (Some(crc), Some(file)) = (data.get("crc"), data.text("shapeFile")) else {
+                continue;
+            };
+            let own = self.file_sum(&format!("shapes/{file}"));
+            if own.is_none_or(|own| own.crc != tag(crc)) {
+                let why = format!("Shape \"{file}\" does not match version on server.");
+                online.over.get_or_insert(why.into());
+            }
         }
     }
     /// Make datablocks and fill them. They refer to each other in any order.

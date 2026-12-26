@@ -9,7 +9,7 @@ use super::{
         net::{Bad, Peer, Wishes},
         Sim,
     },
-    guest::{Ghosting, Guest, MOST_STEPS},
+    guest::{Asked, Ghosting, Guest, MOST_STEPS},
 };
 use crate::{
     engine::{
@@ -37,6 +37,8 @@ use std::{
 const PORT: u16 = 28000;
 /// Moves that wait for their turn.
 const MOST_WAITING: usize = 32;
+/// Milliseconds that someone with other files can stay at most.
+const MOST_PATIENCE: u32 = 120_000;
 const CYCLING: &str = "Server is cycling missions.  Please try to connect in a moment.";
 const TIMED_OUT: &str = "TimedOut";
 const LEFT: &str = "Left the game";
@@ -227,7 +229,7 @@ impl Vm<Sim> {
         let loading = guest.loading.take_if(|_| loaded);
         self.host.net.guests.insert(id, guest);
         if let Some(sequence) = loading {
-            self.notify(id, "dataBlocksDone", &[sequence]);
+            self.ask_for_sum(id, sequence);
         }
         for event in events {
             // A command may have thrown the player out.
@@ -235,6 +237,51 @@ impl Vm<Sim> {
                 self.guest_event(id, &event);
             }
         }
+    }
+    /// Has the player the same files? It only goes on with an answer.
+    fn ask_for_sum(&mut self, id: u32, sequence: Rc<str>) {
+        let seed = self.host.net.secret((id, self.host.time, "files"));
+        let textures = truth(&self.global("Host::CRCTextures"));
+        self.post(
+            id,
+            "CRCChallengeEvent",
+            vec![
+                ("seed", Value::Word(seed)),
+                ("unused", Value::Word(0)),
+                ("sequence", Value::Word(to_int(&sequence))),
+                ("textures", Value::Number(f64::from(u8::from(textures)))),
+            ],
+        );
+        let guest = self.host.net.guests.get_mut(&id).expect("a guest");
+        guest.asked = Some(Asked {
+            seed,
+            textures,
+            sequence,
+        });
+    }
+    /// Someone with other files may go on, but not for long. That is how the
+    /// original does it (`0x6a2e60`).
+    fn check_sum(&mut self, id: u32, event: &Record) {
+        let word = |name| event.get(name).map_or(0, super::super::mirror::tag);
+        let guest = self.host.net.guests.get_mut(&id).expect("a guest");
+        let sequence = word("sequence");
+        let asked = guest.asked.take_if(|a| to_int(&a.sequence) == sequence);
+        let Some(asked) = asked else {
+            return;
+        };
+        let datablocks = self.host.numbered_datablocks().into_iter();
+        let datablocks: Vec<_> = datablocks.map(|(_, id)| id).collect();
+        let own = self.shapes_sum(asked.seed, asked.textures, &datablocks);
+        if (word("crc"), word("size")) != (own.crc, own.size) {
+            let expires = self.host.time + self.next_random() % MOST_PATIENCE;
+            let guest = self.host.net.guests.get_mut(&id).expect("a guest");
+            guest.expires.get_or_insert(expires);
+            self.print(
+                Level::Warning,
+                "A player has other files and will be dropped.".into(),
+            );
+        }
+        self.notify(id, "dataBlocksDone", &[asked.sequence]);
     }
     fn guest_event(&mut self, id: u32, event: &Record) {
         let guest = self.host.net.guests.get_mut(&id).expect("a guest");
@@ -253,6 +300,7 @@ impl Vm<Sim> {
                     guest.ghosting = Ghosting::On;
                 }
             }
+            "CRCChallengeResponseEvent" => self.check_sum(id, event),
             "RemoteCommandEvent" => {
                 let texts = guest.texts.clone();
                 self.receive_command(&texts, event, Some(id));
@@ -305,6 +353,7 @@ impl Vm<Sim> {
             let mut guest = self.host.net.guests.remove(&id).expect("a guest");
             let mut net = std::mem::take(&mut self.host.net);
             let alive = guest.peer.is_alive(&mut net, now);
+            let expired = guest.expires.is_some_and(|end| now >= end);
             guest.tell_news(self, id);
             let result = guest.packets(self, id).map(|packets| {
                 for packet in packets {
@@ -318,6 +367,8 @@ impl Vm<Sim> {
             }
             if !alive || result.is_err() {
                 self.dismiss(id, TIMED_OUT, true);
+            } else if expired {
+                self.dismiss(id, "", true);
             }
         }
     }
@@ -325,9 +376,13 @@ impl Vm<Sim> {
     pub(super) fn teach(&mut self, guest: &mut Guest) {
         let numbered = self.host.numbered_datablocks();
         for (_, id) in &numbered {
+            let file = self.host.text(*id, "shapeFile");
             // The numbers of sequences are in the shapes.
             if self.host.is_a(*id, "ShapeBaseImageData") {
-                self.model(&self.host.text(*id, "shapeFile"));
+                self.model(&file);
+            }
+            if truth(&self.host.text(*id, "computeCRC")) {
+                self.file_sum(&format!("shapes/{file}"));
             }
         }
         let numbers: HashMap<_, _> = numbered.iter().map(|(number, id)| (*id, *number)).collect();

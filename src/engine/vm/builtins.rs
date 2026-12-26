@@ -293,7 +293,7 @@ fn files<H: Objects>() -> &'static [Row<H>] {
             Value::from(vm.files.count(&a[0]) as i32)
         }),
         ("getFileCRC", 1, 1, |vm, a| match vm.files.read(&a[0]) {
-            Ok(bytes) => Value::from(crate::archive::checksum(&bytes)),
+            Ok(bytes) => Value::from(crate::archive::sum(&bytes) as i32),
             Err(_) => Value::from(-1),
         }),
         ("deleteFile", 1, 1, |vm, a| {

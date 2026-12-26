@@ -18,11 +18,22 @@ extern "C" {
     fn deflate_one(src: *const u8, len: u32, output: *mut *mut u8, written: *mut u32) -> i32;
     fn free(ptr: *mut c_void);
     fn crc32(seed: u64, src: *const u8, len: u32) -> u64;
+    fn crc32_combine(first: u64, second: u64, len: i64) -> u64;
 }
 
 pub fn checksum(bytes: &[u8]) -> u32 {
     // macOS arm64 uses 64-bit unsigned long for zlib's CRC.
     unsafe { crc32(0, bytes.as_ptr(), bytes.len().try_into().unwrap()) as u32 }
+}
+
+/// What the original calls the CRC of a file. It leaves out the last step of
+/// the usual one.
+pub fn sum(bytes: &[u8]) -> u32 {
+    !checksum(bytes)
+}
+/// Go on from a sum over a file of this size.
+pub fn join_sums(before: u32, next: u32, size: u32) -> u32 {
+    unsafe { !crc32_combine((!before).into(), (!next).into(), size.into()) as u32 }
 }
 
 /// Unpack one DEFLATE stream. The result includes how many bytes it took.

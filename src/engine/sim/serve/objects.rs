@@ -191,7 +191,7 @@ impl Teller<'_> {
             "matrix" => word(matrix(place(), ask.nth)),
             "skinBase" => Some(Value::Text("base".into())),
             "fogPercentage" => Some(Value::Word(u32::MAX)),
-            // A sum to compare files with. Nobody does.
+            // A sum to compare files with. Our players don't.
             "crc" => Some(Value::Word(0)),
             "alarm" => flag(sim.alarms.contains(&id)),
             "unused" | "hidden" => flag(false),

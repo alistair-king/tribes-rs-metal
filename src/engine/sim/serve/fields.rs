@@ -174,8 +174,12 @@ impl Sim {
         };
         let float = |n: f32| Some(Some(Value::Word(n.to_bits())));
         match (class, ask.name) {
-            // Without a sum to compare there is nothing to refuse.
-            (_, "computeCRC") => count(0),
+            (_, "computeCRC") => count(usize::from(truth(&self.text(id, "computeCRC")))),
+            (_, "crc") => {
+                let path = format!("shapes/{}", self.text(id, "shapeFile"));
+                let sum = self.space.sums.get(&*path).copied().flatten();
+                Some(Some(Value::Word(sum.map_or(0, |sum| sum.crc))))
+            }
             // The same for every datablock. Scripts can't change them.
             (_, "stateScaleAnimation") => count(1),
             // Sequences go by number.
