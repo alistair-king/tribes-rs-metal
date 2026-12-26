@@ -234,6 +234,32 @@ fn the_menu_starts_a_game_against_bots() {
 
 #[test]
 #[ignore = "requires the local installer"]
+fn a_game_against_bots_ends() {
+    let user = folder("botsleave");
+    let mut vm = host_mode(&user, "DustToDust", "Hunters", &["-bot", "3"]);
+    press(&mut vm, "mouse", "button0");
+    wait_for_match(&mut vm);
+    vm.eval_text(COUNT);
+    assert_eq!(ask(&mut vm, "bots()"), [3.]);
+    // One is thrown out while the others play on.
+    vm.eval_text(
+        "for ($i = 0; !ClientGroup.getObject($i).isAIControlled(); $i++) {}
+         $gone = ClientGroup.getObject($i); $body = $gone.player;
+         $players = $HostGamePlayerCount; $gone.drop();",
+    );
+    ticks(&mut vm, 30);
+    assert_eq!(ask(&mut vm, "bots()"), [2.]);
+    assert!(is_true(&mut vm, "!isObject($gone)"));
+    assert!(is_true(&mut vm, "$HostGamePlayerCount == $players - 1"));
+    // The scripts drop bots until none is left.
+    vm.eval_text("Disconnect();");
+    ticks(&mut vm, 30);
+    assert_eq!(ask(&mut vm, "ClientGroup.getCount()"), [0.]);
+    assert!(is_true(&mut vm, "!isObject(MissionGroup)"));
+}
+
+#[test]
+#[ignore = "requires the local installer"]
 fn bots_keep_moving() {
     // Doors beside the shortest way, a hole in a ceiling, a patrol that ends
     // behind a corner, and a station that somebody occupies.

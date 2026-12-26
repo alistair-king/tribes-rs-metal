@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.19 — 2026-12-26
+
+### Changed
+
+- Leaving a game with bots no longer locks up. Bots can also be kicked.
+
 ## 0.2.18 — 2026-12-26
 
 ### Changed

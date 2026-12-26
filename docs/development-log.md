@@ -3843,3 +3843,7 @@ The original, read by disassembly: `0x4c0bd0` serves the mouse and `setValue`. I
 ### A camera that lagged and jumped
 
 Bodies are drawn between their places in the last two ticks. The camera did the same in first person only. In third person it jumped once per tick, so a runner slid back and forth in front of it by up to 42 cm. `Scene::remember` now keeps the camera's place in both views, and the rest is under 4 cm. `the_camera_keeps_up_with_a_runner` measures it.
+
+### Leaving a game with bots
+
+`DestroyServer` in the stock scripts drops bots until `ClientGroup` is empty. We had no `AIConnection::drop`, so that loop never ended. In the original, read by disassembly, it calls `onAIDrop`, says "AI Client %d is disconnected.", and removes the connection for the reason "Removed", which leads to `onDrop`. Ours does the same. `a_game_against_bots_ends` drops one bot and then leaves the game.

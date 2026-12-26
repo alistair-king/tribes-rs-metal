@@ -149,6 +149,14 @@ const CALLS: &[Row] = &[
         vm.graph();
         true.into()
     }),
+    ("AIConnection", "drop", |vm, a| {
+        let id = this(a);
+        vm.notify(id, "onAIDrop", &[]);
+        vm.print(Level::Info, format!("AI Client {id} is disconnected."));
+        vm.notify(id, "onDrop", &["Removed".into()]);
+        vm.delete(id);
+        ().into()
+    }),
     ("AIConnection", "missionCycleCleanup", |vm, a| {
         vm.clear_tasks(this(a));
         clear_step(vm, this(a));
