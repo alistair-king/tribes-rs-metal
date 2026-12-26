@@ -33,7 +33,14 @@ pub(super) struct Motion {
 }
 
 /// Fields that mean something else in messages than in scripts.
-const OWN: [&str; 5] = ["rotation", "position", "datablock", "target", "team"];
+const OWN: [&str; 6] = [
+    "rotation",
+    "position",
+    "datablock",
+    "target",
+    "team",
+    "stationObject",
+];
 
 fn words<const N: usize>(record: &Record, name: &str) -> Option<[f32; N]> {
     let mut values = record.all(name);
@@ -145,6 +152,14 @@ impl Vm<Sim> {
             self.receive_vehicle(mirror, id, object);
         } else if self.host.is_a(id, "Item") {
             self.receive_item(id, object);
+        } else if self.host.is_a(id, "InteriorInstance") && object.get("alarm").is_some() {
+            self.host.set_alarm(id, object.flag("alarm"));
+        } else if self.host.is_a(id, "StationFXPersonal") || self.host.is_a(id, "StationFXVehicle")
+        {
+            let station = object.int("stationObject").map(|number| number as u32);
+            if let Some(station) = station.and_then(|number| mirror.ghosts.get(&number)) {
+                self.host.set(id, "stationObject", &station.to_string());
+            }
         } else if self.host.is_a(id, "BeaconObject") {
             let kind = object.int("beaconType");
             if let Some(kind) = kind.and_then(|kind| lock::BEACONS.get(kind as usize)) {

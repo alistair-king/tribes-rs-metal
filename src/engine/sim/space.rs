@@ -28,7 +28,14 @@ const SOLID: [&str; 5] = [
     "ForceFieldBare",
 ];
 /// Classes that do something in a tick.
-const ACTIVE: [&str; 4] = ["ShapeBase", "Trigger", "Projectile", "ForceFieldBare"];
+const ACTIVE: [&str; 6] = [
+    "ShapeBase",
+    "Trigger",
+    "Projectile",
+    "ForceFieldBare",
+    "StationFXPersonal",
+    "StationFXVehicle",
+];
 pub(super) const DEFAULT_GRAVITY: f32 = -20.;
 
 pub(super) type Bounds = [Vector; 2];

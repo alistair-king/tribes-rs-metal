@@ -4,7 +4,7 @@
 
 `Scene::draw(vm, part, size, seconds)` fills a `Feed` with one picture. `part` says how far time is between the last two steps, from 0 to 1. `remember(vm)` notes all places before a step, so that the scene can blend.
 
-The order within a view: sky, terrain, objects, water, force fields, then everything transparent from far to near, effects, weather, and last the tint when under water.
+The order within a view: sky, terrain, objects, water, force fields, then everything transparent from far to near, effects, weather, the rings of the sun, and last the tint when under water. Marks on surfaces come before the effects.
 
 | File | Subject |
 |---|---|
@@ -17,7 +17,11 @@ The order within a view: sky, terrain, objects, water, force fields, then everyt
 
 Effects learn about explosions from `Sim::blasts`. They remember the last number they saw, so nothing is shown twice.
 
-`scene/shadows.rs` finds what casts a shadow (`Caster`), draws its outline with `outline` into the picture `SHADES`, and puts it on the faces below, cut to the shadow's box by `inside`. `scene/shields.rs` draws a ball for each `Shape.shield` that was hit within the datablock's `shieldEffectLifetimeMS`. `scene/lights.rs` collects the lights of shots, items and images into `View.lights`, nearest first. Marks over beacons belong to the interface: `gui/beacons.rs` paints them for `GameTSCtrl`.
+`scene/shadows.rs` finds what casts a shadow (`Caster`), draws its outline with `outline` into the picture `SHADES`, and puts it on the faces below, cut to the shadow's box by `inside`. `scene/shields.rs` draws a ball for each `Shape.shield` that was hit within the datablock's `shieldEffectLifetimeMS`. `scene/lights.rs` collects the lights of shots, items and images into `View.lights`, nearest first. 
+
+`scene/decals.rs` keeps flat marks for `$pref::Decal::decalTimeout`. They arrive as a `Blast` whose data is a `DecalData`, from `scar` in `projectile.rs` and from `leave_tracks` in `sound/steps.rs`. Dust of feet is a `Blast` with a `Dust`: an emitter in another colour. `scene/stations.rs` draws the light of `StationFXPersonal` and `StationFXVehicle` from strips (`curtain`), and `tick_glow` in `field.rs` deletes them. `scene/flares.rs` draws the rings of the sun. Reflections are the mode `REFLECTS` of a `Draw`, with the seventh picture of the sky's list as its second texture. A building with an alarm (`Sim::alarms`) uses the other lightmap of each `interior::Piece`.
+
+Marks over beacons belong to the interface: `gui/beacons.rs` paints them for `GameTSCtrl`.
 
 ## `draw.rs`
 

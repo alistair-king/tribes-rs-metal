@@ -285,6 +285,25 @@ impl Party {
             assert_eq!(&*kind, "friend");
         }
         self.server("$b.delete();");
+
+        // A station glows, and a base loses its power.
+        let glow = self.server(
+            "$fx = new StationFXPersonal() { dataBlock = PersonalInvFX;
+                 stationObject = pl(0).getId(); };
+             return $fx.getId();",
+        );
+        for building in self.vms[0].host.placed_of("InteriorInstance") {
+            self.server(&format!("{building}.setAlarmMode(\"On\");"));
+        }
+        self.wait(500);
+        for who in 1..self.vms.len() {
+            let [glow, station] = [glow.parse().unwrap(), hit].map(|id| self.copy(who, id));
+            let host = &self.vms[who].host;
+            assert_eq!(host.numbered(glow, "stationObject"), Some(station));
+            assert!(!host.alarms.is_empty());
+        }
+        self.wait(3000);
+        assert_eq!(self.server("return isObject($fx);"), "0");
     }
     /// What an object of the server is in the program of a player.
     fn copy(&self, who: usize, id: u32) -> u32 {

@@ -31,6 +31,8 @@ const MOST_BOUNCES: usize = 5;
 const BOUNCE_GAP: f32 = 0.05;
 /// A grenade starts this far behind the muzzle.
 const SETBACK: f32 = 0.15;
+/// The most kinds of marks that one datablock has.
+const DECALS: usize = 6;
 pub(super) const GRAVITY: f32 = -20. * 0.4905;
 /// Liquids up to this position in the list are water. The rest are lava.
 const LAST_WATER: usize = 3;
@@ -531,6 +533,30 @@ impl Vm<Sim> {
         ];
         self.notify_data(id, "onCollision", &args);
     }
+    /// One of the marks that this kind of shot leaves on ground and buildings.
+    fn scar(&mut self, id: u32, point: Vector, normal: Vector) {
+        let Some(data) = self.host.reference(id, "dataBlock") else {
+            return;
+        };
+        let decals = (0..DECALS).filter_map(|i| {
+            let name = self.host.text_at(data, "decaldata", &i.to_string());
+            self.host.find(&name)
+        });
+        let decals: Vec<_> = decals.collect();
+        if decals.is_empty() {
+            return;
+        }
+        let near = |far: f32| sum(point, normal, far);
+        let mask = self.types(&["Terrain", "Interior"]);
+        if self.cast(near(0.1), near(-0.1), mask, &[]).is_none() {
+            return;
+        }
+        // Only for looks, so the game's own dice stay as they are.
+        let dice = self.host.blasts.dice();
+        let up = std::array::from_fn(|i| dice[i] - 0.5);
+        let decal = decals[(dice[3] * decals.len() as f32) as usize % decals.len()];
+        self.stamp(decal, point, normal, up);
+    }
     fn explode(&mut self, id: u32, point: Vector, normal: Vector, straight: bool) {
         // The hit may have deleted it.
         let Some(shot) = self.host.shots.get_mut(&id) else {
@@ -539,6 +565,7 @@ impl Vm<Sim> {
         shot.exploded = true;
         shot.end = Some([point, normal]);
         self.blast(id, point, normal);
+        self.scar(id, point, normal);
         let point = fixed(sum(point, normal, OFF_SURFACE)).into();
         let strength = if straight { "1.000000" } else { "1.0" };
         self.notify_data(id, "onExplode", &[point, strength.into()]);

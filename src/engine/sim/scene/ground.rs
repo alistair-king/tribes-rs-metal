@@ -54,6 +54,12 @@ impl Scene {
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .collect();
+        // After the six sides comes what shiny things reflect. Some lists name
+        // one that is not there.
+        let around = names.get(6).copied().unwrap_or("emap");
+        let around = self.picture(vm, around);
+        let wanted = &*vm.global("pref::environmentMaps") != "0";
+        self.around = Some(around).filter(|id| *id != 0 && wanted);
         let behind = Draw {
             mode: mode::ON_TOP | mode::CLAMPED | mode::TWO_SIDED,
             place: draw::place(
@@ -346,14 +352,16 @@ impl Scene {
         if sight.see(place.point(middle), radius).is_none() {
             return;
         }
+        let alarm = vm.host.alarms.contains(&id);
         for piece in &interior.pieces {
+            let light = if alarm { piece.alarm } else { piece.light };
             let texture = self.picture(vm, &piece.texture);
             self.feed.draws.push(Draw {
                 buffer: interior.buffer,
                 first: piece.first,
                 count: piece.count,
                 texture,
-                light: interior.lights.get(piece.light).copied().unwrap_or(0),
+                light: interior.lights.get(light).copied().unwrap_or(0),
                 mode: mode::BAKED | mode::FOG | mode::WEIGHTED,
                 place: draw::place(place, scale),
                 ..Draw::default()

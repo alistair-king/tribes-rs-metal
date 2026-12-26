@@ -193,7 +193,8 @@ impl Teller<'_> {
             "fogPercentage" => Some(Value::Word(u32::MAX)),
             // A sum to compare files with. Nobody does.
             "crc" => Some(Value::Word(0)),
-            "alarm" | "unused" | "hidden" => flag(false),
+            "alarm" => flag(sim.alarms.contains(&id)),
+            "unused" | "hidden" => flag(false),
             "initial" => flag(true),
             "beaconType" => {
                 let kind = beacon_kind(sim, id) as u32;

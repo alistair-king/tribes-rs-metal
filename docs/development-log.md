@@ -3801,3 +3801,12 @@ There are pictures and tests for each, and a test over the network for shields a
 
 - Explosions in the original have no light of their own, although we had listed that as missing. Light comes from shots with `hasLight`, from items and from carried images with a `lightType`. The shader adds up to 16 of them per view.
 - `image/motion.rs` plays the sequences that states name, scaled to the length of the state. A flash holds its sequence at a random moment and plays the one with the same name and `_vis`. A `spin` sequence follows `stateSpinThread`.
+
+### Marks, stations, alarms and reflections
+
+- Decals, dust and the glow of stations follow the original program's own numbers and shapes. Sizes, times and pictures come from the datablocks.
+- `setAlarmMode` is what scripts call when a base loses its power. A building file has a second lightmap for each face for this, which we used to skip. In the game's files most large bases have them and small structures don't.
+- The sun's rings are in place, but the pictures they name by default are not in the game's files. The test uses `Flare00`, which is.
+- Dust shows only if the foot is at most a metre above the ground, so on steep slopes there are prints without dust.
+
+Formatting, strict Clippy and the build passed. In the full run 199 of 200 tests passed. The other one was `pilots_steer_without_delay`, which fails now and then. On its own it failed 2 of 8 times, against 2 of 12 when it was measured before these effects.

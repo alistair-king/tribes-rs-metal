@@ -81,6 +81,8 @@ pub(crate) struct Piece {
     pub count: u32,
     pub texture: String,
     pub light: usize,
+    /// The lightmap while an alarm is on.
+    pub alarm: usize,
 }
 /// What a building looks like in its own space.
 pub(crate) struct Looks {
@@ -94,11 +96,12 @@ pub(crate) fn looks(data: &[u8]) -> io::Result<Looks> {
     let mut model = Model::read(data)?;
     let mut pixels = Vec::new();
     model.lights.decode(&mut pixels)?;
-    let mut groups = BTreeMap::<(&str, usize), Vec<Vertex>>::new();
+    let mut groups = BTreeMap::<(&str, usize, usize), Vec<Vertex>>::new();
     for (index, face) in model.surfaces.iter().enumerate() {
         let chart = model.lights.chart(face, index)?;
         let texture = at(&model.materials, short(&face[7..]))?;
-        let group = groups.entry((texture, chart.layer)).or_default();
+        let alarm = model.lights.alarm(index)?.unwrap_or(chart.layer);
+        let group = groups.entry((texture, chart.layer, alarm)).or_default();
         let corners = model.corners(face, &chart)?;
         for (i, triangle) in corners.windows(3).enumerate() {
             let &[a, b, c] = triangle else { continue };
@@ -107,12 +110,13 @@ pub(crate) fn looks(data: &[u8]) -> io::Result<Looks> {
         }
     }
     let (mut vertices, mut pieces) = (Vec::new(), Vec::new());
-    for ((texture, light), group) in groups {
+    for ((texture, light, alarm), group) in groups {
         pieces.push(Piece {
             first: vertices.len() as u32,
             count: group.len() as u32,
             texture: texture.to_owned(),
             light,
+            alarm,
         });
         vertices.extend(group);
     }

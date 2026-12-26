@@ -33,6 +33,8 @@ struct Look<'a> {
     opacity: f32,
     /// Only what hangs on this node.
     node: Option<usize>,
+    /// Reflects what is around it.
+    shines: bool,
 }
 
 /// Nodes whose parts fly apart when a shape breaks.
@@ -94,6 +96,7 @@ impl Scene {
                 skin: None,
                 opacity: 1.,
                 node: None,
+                shines: false,
             };
             self.model(vm, &parts, &pose, look, sight);
         }
@@ -117,6 +120,7 @@ impl Scene {
                 skin: None,
                 opacity: 1.,
                 node: None,
+                shines: false,
             };
             self.model(vm, &parts, &pose, look, sight);
         }
@@ -142,6 +146,7 @@ impl Scene {
                 skin,
                 opacity,
                 node,
+                shines: false,
             };
             self.model(vm, &parts, &pose, look, sight);
         }
@@ -162,6 +167,7 @@ impl Scene {
         if file.is_empty() || opacity <= 0. || gone {
             return;
         }
+        let cloaked = vm.host.shape(id).cloaked;
         let skin = vm.host.targets.skin(id);
         let skin = skin.and_then(|tag| vm.expand_tag(&tag, &[]));
         if !inside {
@@ -172,6 +178,7 @@ impl Scene {
                     skin: skin.as_deref(),
                     opacity,
                     node: None,
+                    shines: vm.host.data_is_on(id, "emap") && !cloaked,
                 };
                 self.model(vm, &parts, &pose, look, sight);
             }
@@ -195,6 +202,7 @@ impl Scene {
                 skin: own.as_deref().or(skin.as_deref()),
                 opacity,
                 node: None,
+                shines: image.shines && !cloaked,
             };
             let pose = parts.model.pose(&image.running);
             self.model(vm, &parts, &pose, look, sight);
@@ -215,6 +223,7 @@ impl Scene {
                 .filter(|s| !s.is_empty()),
             opacity: 1.,
             node: None,
+            shines: false,
         };
         let Some(body) = self.parts(vm, &format!("{}.dts", view.shape)) else {
             return;
@@ -280,7 +289,15 @@ impl Scene {
             };
             for piece in &part.pieces {
                 let material = piece.material.and_then(|m| model.materials.get(m));
-                let draw = self.dress(vm, material, look.skin, base);
+                let mut draw = self.dress(vm, material, look.skin, base);
+                let around = self
+                    .around
+                    .filter(|_| look.shines && draw.blend == Blend::Opaque);
+                let never = |m: &Material| m.flags & Material::NEVER_REFLECTS != 0;
+                if let Some(around) = around.filter(|_| !material.is_none_or(never)) {
+                    draw.light = around;
+                    draw.mode |= mode::REFLECTS;
+                }
                 self.feed.draws.push(Draw {
                     first: piece.first,
                     count: piece.count,

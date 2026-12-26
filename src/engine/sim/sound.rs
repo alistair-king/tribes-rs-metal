@@ -108,8 +108,8 @@ pub(super) struct Sounds {
     dice: u32,
     steps: HashMap<u32, steps::Feet>,
     ground: Option<(Rc<str>, Option<crate::terrain::Materials>)>,
-    /// What footsteps on a texture sound like.
-    surfaces: HashMap<Rc<str>, usize>,
+    /// What footsteps on a texture do.
+    surfaces: HashMap<Rc<str>, steps::Surface>,
 }
 impl Default for Sounds {
     fn default() -> Self {

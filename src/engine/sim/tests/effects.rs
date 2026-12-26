@@ -330,3 +330,181 @@ fn weapons_move_and_shots_give_light() {
     }
     assert!(most > 0, "no light");
 }
+
+/// Steps on sand leave prints and dust, bullets leave holes, and all of them
+/// disappear again.
+#[test]
+#[ignore = "requires the local installer"]
+fn feet_and_bullets_leave_marks() {
+    let (mut vm, _user) = join("marks");
+    let mut scene = Scene::default();
+    vm.eval_text(&format!(
+        "$firstPerson = true; $me = {ME};
+         $me.setInventory(Chaingun, 1); $me.setInventory(ChaingunAmmo, 100);
+         $me.use(Chaingun);"
+    ));
+    ticks(&mut vm, 60);
+    shoot(&mut scene, &mut vm, 0., "holes-0");
+    vm.input("mouse", "button0", 1.);
+    for _ in 0..60 {
+        ticks(&mut vm, 1);
+        scene.draw(&mut vm, 1., [640., 400.], 0.032);
+    }
+    shoot(&mut scene, &mut vm, 0., "holes-1");
+    vm.input("mouse", "button0", 0.);
+    let holes = scene.mark_count();
+    assert!(holes > 2, "{holes}");
+    shoot(&mut scene, &mut vm, 6., "holes-2");
+    assert_eq!(scene.mark_count(), 0);
+
+    // Out on the ground, where it is flat.
+    vm.eval_text(
+        "function flat() {
+             %from = $me.getPosition();
+             %mask = $TypeMasks::TerrainObjectType | $TypeMasks::InteriorObjectType;
+             for (%i = 0; %i < 400; %i++) {
+                 %x = getWord(%from, 0) + (%i % 20) * 20 - 200;
+                 %y = getWord(%from, 1) + mFloor(%i / 20) * 20 - 200;
+                 %at = containerRayCast(%x SPC %y SPC 900, %x SPC %y SPC -100, %mask);
+                 if (%at && %at.getClassName() $= \"TerrainBlock\" && getWord(%at, 6) > 0.985)
+                     return $me.setTransform(getWords(%at, 1, 3) SPC \"0 0 1 0\");
+             }
+             error(\"no flat ground\");
+         }
+         flat(); $firstPerson = false;",
+    );
+    ticks(&mut vm, 60);
+    vm.eval_text("$mvForwardAction = 1;");
+    for _ in 0..50 {
+        scene.draw(&mut vm, 1., [640., 400.], 0.1);
+    }
+    let before = scene.effect_counts()[0];
+    let mut dust = 0;
+    for _ in 0..60 {
+        ticks(&mut vm, 1);
+        scene.draw(&mut vm, 1., [640., 400.], 0.032);
+        dust = dust.max(scene.effect_counts()[0]);
+    }
+    let c = "$c = LocalClientConnection.camera; $c.setFlyMode();
+        $c.setTransform(vectorAdd($me.getPosition(), \"0 -3 2\") SPC \"1 0 0 1\");
+        LocalClientConnection.setControlObject($c);";
+    vm.eval_text(c);
+    ticks(&mut vm, 1);
+    shoot(&mut scene, &mut vm, 0., "prints");
+    eprintln!("{holes} {} {before} {dust}", scene.mark_count());
+    assert!(scene.mark_count() > 2 && dust > before + 10);
+}
+/// What scripts make when a station works.
+#[test]
+#[ignore = "requires the local installer"]
+fn stations_glow_and_alarms_ring() {
+    let (mut vm, _user) = join("glow");
+    let mut scene = Scene::default();
+    vm.eval_text(&format!(
+        "$me = {ME};
+         function near(%name) {{
+             InitContainerRadiusSearch($me.getPosition(), 600, $TypeMasks::StaticShapeObjectType);
+             while ((%it = containerSearchNext()) != 0)
+                 if (%it.getDataBlock().getName() $= %name) return %it;
+             return 0;
+         }}
+         function look(%it, %off) {{
+             $c = LocalClientConnection.camera; $c.setFlyMode();
+             $c.setTransform(vectorAdd(%it.getPosition(), %off) SPC \"1 0 0 0.35\");
+             LocalClientConnection.setControlObject($c);
+         }}"
+    ));
+    for (name, class, data, off, late) in [
+        (
+            "StationInventory",
+            "StationFXPersonal",
+            "PersonalInvFX",
+            "0 -5 3",
+            15,
+        ),
+        (
+            "StationVehiclePad",
+            "StationFXVehicle",
+            "VehicleInvFX",
+            "0 -26 12",
+            125,
+        ),
+    ] {
+        vm.eval_text(&format!("$it = near({name}); look($it, \"{off}\");"));
+        assert_ne!(&*vm.eval_text("return $it;"), "0", "{name}");
+        ticks(&mut vm, 5);
+        let dark = shoot(&mut scene, &mut vm, 0., &format!("{class}-0"));
+        vm.eval_text(&format!(
+            "$fx = new {class}() {{ dataBlock = {data}; stationObject = $it; }};
+             $it.playThread($ActivateThread, \"activate2\");"
+        ));
+        ticks(&mut vm, 1);
+        shoot(&mut scene, &mut vm, 0., "glow-start");
+        for _ in 0..late {
+            ticks(&mut vm, 1);
+            scene.draw(&mut vm, 1., [640., 400.], 0.032);
+        }
+        let lit = shoot(&mut scene, &mut vm, 0., &format!("{class}-1"));
+        let [_, brighter] = change(&dark, &lit);
+        eprintln!("{class} {brighter}");
+        assert!(brighter > 100_000, "{class} {brighter}");
+        // It goes by itself.
+        ticks(&mut vm, 200);
+        assert_eq!(&*vm.eval_text("return isObject($fx);"), "0");
+    }
+
+    vm.eval_text("LocalClientConnection.setControlObject($me); $firstPerson = true;");
+    ticks(&mut vm, 5);
+    let calm = shoot(&mut scene, &mut vm, 0., "alarm-0");
+    // Scripts do this when a base has no power.
+    for id in vm.host.placed_of("InteriorInstance") {
+        vm.eval_text(&format!("{id}.powerCheck(0);"));
+    }
+    let alarm = shoot(&mut scene, &mut vm, 0., "alarm-1");
+    let [darker, brighter] = change(&calm, &alarm);
+    eprintln!("alarm {darker} {brighter}");
+    assert!(darker + brighter > 100_000);
+}
+/// The sun shines into the lens unless something is in front of it.
+#[test]
+#[ignore = "requires the local installer"]
+fn the_sun_flares() {
+    let (mut vm, _user) = join("flares");
+    let mut scene = Scene::default();
+    let sun = vm.first_of("Sun").unwrap();
+    vm.eval_text(&format!(
+        "$sun = {sun}; $me = {ME}; $c = LocalClientConnection.camera; $c.setFlyMode();
+         $c.setTransform(vectorAdd($me.getPosition(), \"0 0 300\") SPC \"1 0 0 0\");
+         LocalClientConnection.setControlObject($c);"
+    ));
+    ticks(&mut vm, 5);
+    let toward = "$d = vectorNormalize($sun.direction);
+        $yaw = mAtan(-getWord($d, 0), -getWord($d, 1));
+        $p = $c.getPosition();
+        $c.setTransform($p SPC \"0 0 1\" SPC $yaw);";
+    vm.eval_text(toward);
+    // The pictures of the usual rings are missing, but there is another one.
+    let nothing = shoot(&mut scene, &mut vm, 0., "flare-0");
+    vm.eval_text("for ($i = 2; $i < 5; $i++) $sun.texture[$i] = \"special/LensFlare/Flare00\";");
+    let with = shoot(&mut scene, &mut vm, 0., "flare-1");
+    vm.eval_text("$sun.lensFlareIntensity = 0;");
+    let without = shoot(&mut scene, &mut vm, 0., "flare-0");
+    assert_eq!(change(&nothing, &without), [0; 2]);
+    let [darker, brighter] = change(&without, &with);
+    eprintln!("flare {darker} {brighter}");
+    assert!(brighter > 50_000 && darker == 0, "{darker} {brighter}");
+}
+/// Armour reflects the sky, if the map has a picture for that.
+#[test]
+#[ignore = "requires the local installer"]
+fn armour_shines() {
+    let (mut vm, _user) = join_on("shiny", "Damnation");
+    let mut scene = Scene::default();
+    vm.eval_text("$firstPerson = false; $pref::environmentMaps = 0;");
+    ticks(&mut vm, 60);
+    let dull = shoot(&mut scene, &mut vm, 0., "shiny-0");
+    vm.eval_text("$pref::environmentMaps = 1;");
+    let shiny = shoot(&mut scene, &mut vm, 0., "shiny-1");
+    let [darker, brighter] = change(&dull, &shiny);
+    assert!(darker + brighter > 50_000, "{darker} {brighter}");
+}

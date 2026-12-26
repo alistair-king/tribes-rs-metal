@@ -143,6 +143,8 @@ pub(super) struct Carried {
     /// A tag.
     pub skin: Rc<str>,
     pub running: Vec<(usize, f32)>,
+    /// Reflects what is around it.
+    pub shines: bool,
 }
 pub(super) type Images = [Option<Image>; SLOTS];
 
@@ -601,6 +603,7 @@ impl Vm<Sim> {
                     place: self.image_node(id, slot, &[])?,
                     skin: format!("\u{1}{skin}").into(),
                     running,
+                    shines: self.host.is_on(data, "emap"),
                 })
             });
         shown.collect()

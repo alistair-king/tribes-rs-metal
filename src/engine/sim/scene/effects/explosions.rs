@@ -105,6 +105,19 @@ impl Scene {
             fx.pieces.push(piece);
             return;
         }
+        if vm.host.is_a(data, "DecalData") {
+            return self.decals.add(vm, blast, self.clock);
+        }
+        if let Some(dust) = blast.dust {
+            if let Some(jet) = fx.particles.jet(vm, data) {
+                let how = (dust.radius, dust.count);
+                let jet = jet.tinted(dust.color);
+                let at = blast.at.position;
+                fx.particles
+                    .burst(&jet, at, blast.normal, how, &mut fx.dice);
+            }
+            return;
+        }
         if vm.host.is_a(data, "ShapeBaseData") {
             return self.break_up(vm, fx, blast);
         }

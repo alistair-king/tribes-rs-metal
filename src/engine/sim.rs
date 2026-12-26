@@ -154,6 +154,10 @@ pub struct Sim {
     fields: HashMap<u32, field::Field>,
     /// Physical zones that are switched off.
     idle_zones: BTreeSet<u32>,
+    /// Buildings with an alarm on.
+    alarms: BTreeSet<u32>,
+    /// How long the light of stations has shown, in ticks.
+    glows: HashMap<u32, u32>,
     turrets: HashMap<u32, turret::Turret>,
     vehicles: HashMap<u32, vehicle::Vehicle>,
     bots: HashMap<u32, bot::Bot>,
@@ -218,6 +222,8 @@ impl Default for Sim {
             triggers: HashMap::new(),
             fields: HashMap::new(),
             idle_zones: BTreeSet::new(),
+            alarms: BTreeSet::new(),
+            glows: HashMap::new(),
             turrets: HashMap::new(),
             vehicles: HashMap::new(),
             bots: HashMap::new(),
@@ -781,6 +787,8 @@ impl Vm<Sim> {
         self.host.bots.remove(&id);
         self.host.tasks.remove(&id);
         self.host.idle_zones.remove(&id);
+        self.host.alarms.remove(&id);
+        self.host.glows.remove(&id);
         self.host.input.forget(id);
         self.host.forget_events(id);
     }
@@ -847,6 +855,9 @@ impl Vm<Sim> {
         }
         if self.host.is_a(id, "Projectile") {
             return self.tick_projectile(id);
+        }
+        if self.host.is_a(id, "StationFXPersonal") || self.host.is_a(id, "StationFXVehicle") {
+            return self.tick_glow(id);
         }
         if let Some(input) = input {
             // Others go on from this, so it has to be what really happens.

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.13 — 2026-12-26
+
+### Added
+
+- Bullet marks on the ground and on buildings, footprints, and the dust or snow that feet throw up. The option for decals works.
+- Inventory stations and vehicle pads light up when they hand something out.
+- Bases without power show their alarm lighting. `setAlarmMode` works, also on servers elsewhere.
+- Armour, items and vehicles reflect the sky, where the map names a picture for that. The option for environment maps works.
+- Rings in the lens when looking towards the sun, for maps and mods that bring their pictures.
+
+### Changed
+
+- The light of a station is deleted when it is over. It used to stay for the whole match.
+
 ## 0.2.12 — 2026-12-26
 
 ### Added

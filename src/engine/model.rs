@@ -71,6 +71,7 @@ impl Material {
     pub const ADDITIVE: u32 = 8;
     pub const SUBTRACTIVE: u32 = 16;
     pub const GLOWS: u32 = 32;
+    pub const NEVER_REFLECTS: u32 = 64;
     /// The name is a list of frames.
     pub const LIST: u32 = 1 << 27;
 }

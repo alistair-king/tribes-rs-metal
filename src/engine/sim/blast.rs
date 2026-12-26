@@ -17,20 +17,43 @@ const PARTS: usize = 5;
 pub struct Blast {
     /// Counts up, so that each is drawn once.
     pub number: u32,
-    /// Its class says what happens: ExplosionData, SplashData, DebrisData for a
-    /// single piece, or the datablock of a shape that breaks.
+    /// Its class says what happens: ExplosionData, SplashData, DecalData,
+    /// ParticleEmitterData for dust, DebrisData for a single piece, or the
+    /// datablock of a shape that breaks.
     pub data: u32,
     pub at: Transform,
     pub normal: Vector,
     pub velocity: Vector,
     pub skin: Option<Rc<str>>,
+    pub dust: Option<Dust>,
     /// Milliseconds of game time.
     time: u32,
+}
+/// What a foot throws up: how much, how far from it, and a colour with its
+/// opacity at the start and at the end.
+#[derive(Clone, Copy)]
+pub struct Dust {
+    pub count: u32,
+    pub radius: f32,
+    pub color: [f32; 5],
 }
 #[derive(Default)]
 pub(super) struct Blasts {
     pub recent: Vec<Blast>,
     count: u32,
+    seed: u32,
+}
+impl Blasts {
+    /// Four numbers from 0 to 1.
+    pub fn dice(&mut self) -> [f32; 4] {
+        std::array::from_fn(|_| {
+            self.seed = self
+                .seed
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223);
+            (self.seed >> 16) as f32 / 65_536.
+        })
+    }
 }
 
 fn still(position: Vector) -> Transform {
@@ -52,8 +75,20 @@ impl Vm<Sim> {
             normal,
             velocity,
             skin: None,
+            dust: None,
             time,
         });
+    }
+    /// A flat mark on a surface. `up` is where its top points.
+    pub(super) fn stamp(&mut self, decal: u32, at: Vector, normal: Vector, up: Vector) {
+        self.show(decal, still(at), normal, up);
+    }
+    /// Dust of a foot, from an emitter.
+    pub(super) fn dust(&mut self, emitter: u32, at: Vector, dust: Dust) {
+        self.show(emitter, still(at), [0., 0., 1.], [0.; 3]);
+        if let Some(blast) = self.host.blasts.recent.last_mut() {
+            blast.dust = Some(dust);
+        }
     }
     /// The explosion that suits the place, dry or under water.
     fn explode_there(&mut self, data: u32, at: Vector, normal: Vector) {

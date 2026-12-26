@@ -19,7 +19,7 @@ struct View {
     struct { float4 place, color; } lights[16];
 };
 // These match src/engine/draw.rs.
-constant uint SCREEN = 1, LIT = 2, FOG = 4, CUTOUT = 8, WEIGHTED = 16, FADES = 32, BAKED = 64, CLAMPED = 2048;
+constant uint SCREEN = 1, LIT = 2, FOG = 4, CUTOUT = 8, WEIGHTED = 16, FADES = 32, BAKED = 64, CLAMPED = 2048, REFLECTS = 4096;
 
 struct Point {
     float4 position [[position]];
@@ -69,6 +69,7 @@ fragment float4 sceneFragment(Point in [[stage_in]], constant View &view [[buffe
                               sampler tiled [[sampler(0)]], sampler edge [[sampler(1)]]) {
     float4 texel = draw.mode & CLAMPED ? picture.sample(edge, in.uv) : picture.sample(tiled, in.uv);
     if ((draw.mode & CUTOUT) && texel.a < 0.5) discard_fragment();
+    float shine = texel.a;
     if (draw.mode & WEIGHTED) texel.a = 1;
     float4 color = texel * in.color;
     float length2 = dot(in.normal, in.normal);
@@ -85,6 +86,16 @@ fragment float4 sceneFragment(Point in [[stage_in]], constant View &view [[buffe
                               (length2 > 0 ? view.ambient.rgb + sun * view.sunColor.rgb : 0));
     else if (draw.mode & LIT)
         color.rgb *= saturate(more + view.ambient.rgb + sun * view.sunColor.rgb);
+    if (draw.mode & REFLECTS) {
+        // The picture is what a mirror ball would show from here.
+        float3 axes[3] = {normalize(float3(view.camera[0][0], view.camera[1][0], view.camera[2][0])),
+                          normalize(float3(view.camera[0][1], view.camera[1][1], view.camera[2][1])),
+                          normalize(float3(view.camera[0][3], view.camera[1][3], view.camera[2][3]))};
+        float3 way = reflect(normalize(in.delta), in.normal / max(sqrt(length2), 1e-9));
+        float3 r = float3(dot(way, axes[0]), dot(way, axes[1]), 1 - dot(way, axes[2]));
+        float2 uv = r.xy / max(2 * length(r), 1e-6);
+        color.rgb = mix(color.rgb, baked.sample(edge, float2(0.5 + uv.x, 0.5 - uv.y)).rgb, shine);
+    }
     float far = saturate((length(in.delta) - view.fog.w) / max(view.sun.w - view.fog.w, 1.0));
     if (draw.mode & FOG) color.rgb = mix(color.rgb, view.fog.rgb, far);
     if (draw.mode & FADES) color *= 1 - far;

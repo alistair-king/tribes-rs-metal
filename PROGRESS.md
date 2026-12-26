@@ -21,7 +21,8 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 
 **Pictures**
 
-- No decals, reflections, lens flares, foot puffs, alarm lights or glow of stations.
+- The rings of the sun in the lens need pictures that the game's own files do not have (`special/LensFlare/flare01` to `03`), so the maps of the game show none. The size of the rings on our screens is an assumption. The glare around the sun itself is missing.
+- Buildings do not reflect anything, though scripts describe it (`environment:`). Some of the game's skies name a picture for reflections that is not there, and then nothing shines.
 - How light from shots fades with distance is a guess. Up to 16 of them show at once.
 - Jammers look like nothing. Marks over beacons leave out the speed of the player, and aim only with grenades and straight shots.
 

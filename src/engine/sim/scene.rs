@@ -13,11 +13,14 @@ mod fields;
 mod ground;
 pub(super) mod pictures;
 pub(super) use effects::tilt;
+mod decals;
+mod flares;
 mod lights;
 mod shadows;
 mod shapes;
 mod shields;
 mod shots;
+mod stations;
 mod weather;
 mod windows;
 
@@ -51,6 +54,11 @@ pub struct Scene {
     /// Seconds since the last picture.
     passed: f32,
     round_shadow: Option<u32>,
+    decals: decals::Decals,
+    /// The clock when each glow began.
+    stations: HashMap<u32, f32>,
+    /// What shiny things reflect.
+    around: Option<u32>,
     /// How often each shield was hit, and the clock at the last hit.
     shields: HashMap<u32, (u32, f32)>,
 }
@@ -130,6 +138,8 @@ impl Scene {
             effects: std::mem::take(&mut self.effects),
             drops: std::mem::take(&mut self.drops),
             shields: std::mem::take(&mut self.shields),
+            decals: std::mem::take(&mut self.decals),
+            stations: std::mem::take(&mut self.stations),
             clock: self.clock,
             ..Self::default()
         };
@@ -190,11 +200,14 @@ impl Scene {
         self.water(vm);
         self.fields(vm);
         self.sort(first, &sight);
+        self.decals(vm, &sight);
         self.effects(vm, &sight, viewer);
         self.shields(vm, &sight);
+        self.stations(vm);
         self.weather(vm, &sight);
         // Another view of the same moment changes nothing.
         self.passed = 0.;
+        self.flares(vm, &sight, viewer);
         self.tint(vm, &sight);
         vm.host.spines = Spines::AllStill;
         sight

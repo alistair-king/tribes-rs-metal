@@ -17,6 +17,7 @@ const MOST: usize = 6000;
 const KEYS: usize = 4;
 
 /// ParticleData.
+#[derive(Clone)]
 struct Dust {
     drag: f32,
     wind: f32,
@@ -41,6 +42,7 @@ struct Key {
     size: f32,
 }
 /// ParticleEmitterData.
+#[derive(Clone)]
 pub(super) struct Jet {
     /// Milliseconds, with the most it differs by.
     period: [f32; 2],
@@ -55,6 +57,20 @@ pub(super) struct Jet {
     late: bool,
     life: [f32; 2],
     kinds: Vec<Rc<Dust>>,
+}
+impl Jet {
+    /// The same in another colour, with its opacity at the start and the end.
+    pub fn tinted(&self, [r, g, b, start, end]: [f32; 5]) -> Self {
+        let mut jet = self.clone();
+        for kind in &mut jet.kinds {
+            let mut dust = (**kind).clone();
+            for (i, key) in dust.keys.iter_mut().enumerate() {
+                key.color = [r, g, b, if i == 0 { start } else { end }];
+            }
+            *kind = Rc::new(dust);
+        }
+        jet
+    }
 }
 struct Particle {
     kind: Rc<Dust>,

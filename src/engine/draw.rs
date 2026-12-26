@@ -42,6 +42,8 @@ pub mod mode {
     pub const SAME_DEPTH: u32 = 1024;
     /// The picture does not repeat.
     pub const CLAMPED: u32 = 2048;
+    /// The second picture is a mirror ball. Alpha says how much it shows.
+    pub const REFLECTS: u32 = 4096;
 }
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

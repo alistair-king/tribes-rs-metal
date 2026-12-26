@@ -166,6 +166,27 @@ impl Vm<Sim> {
     }
 }
 
+impl Sim {
+    pub(super) fn set_alarm(&mut self, id: u32, on: bool) {
+        if on {
+            self.alarms.insert(id);
+        } else {
+            self.alarms.remove(&id);
+        }
+    }
+}
+impl Vm<Sim> {
+    /// The light of a station goes by itself.
+    pub(super) fn tick_glow(&mut self, id: u32) {
+        let life = self.host.data_number(id, "lifetime");
+        let ticks = self.host.glows.entry(id).or_default();
+        *ticks += 1;
+        if (*ticks * TICK) as f32 > life * 1000. {
+            self.delete(id);
+        }
+    }
+}
+
 pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
@@ -192,8 +213,11 @@ const CALLS: &[Row] = &[
         vm.host.idle_zones.insert(this(a));
         ().into()
     }),
-    // Changes the lights of a building, which do not move yet.
-    ("InteriorInstance", "setAlarmMode", |_, _| ().into()),
+    // Changes the lights of a building.
+    ("InteriorInstance", "setAlarmMode", |vm, a| {
+        vm.host.set_alarm(this(a), a[1].eq_ignore_ascii_case("on"));
+        ().into()
+    }),
     ("ShapeBase", "isInForceField", |vm, a| {
         vm.field_around(this(a)).into()
     }),

@@ -3,6 +3,8 @@ use super::{at, floats, invalid, short, Point, Reader};
 use std::io;
 
 const EDGE: usize = 256;
+/// The number of the lightmap of faces that an alarm does not change.
+const NO_ALARM: u8 = 0xff;
 const BYTES: usize = EDGE * EDGE * 4;
 
 extern "C" {
@@ -19,6 +21,8 @@ extern "C" {
 #[derive(Default)]
 pub(super) struct Maps<'a> {
     indices: &'a [[u8; 1]],
+    /// The same while an alarm is on.
+    alarm: &'a [[u8; 1]],
     images: Vec<Image<'a>>,
 }
 
@@ -71,7 +75,7 @@ impl<'a> Image<'a> {
             return Ok(());
         }
         let offset = pixels.len();
-        if offset >= 128 * BYTES {
+        if offset >= 256 * BYTES {
             return Err(invalid("DIF lightmap budget exceeded"));
         }
         pixels.resize(offset + BYTES, 0);
@@ -111,16 +115,28 @@ impl<'a> Maps<'a> {
             images.push(Image::read(r)?);
             r.take(1)?; // per-image flag
         }
-        Ok(Self { indices, images })
+        Ok(Self {
+            indices,
+            alarm,
+            images,
+        })
     }
     pub fn decode(&mut self, pixels: &mut Vec<u8>) -> io::Result<()> {
-        for &[id] in self.indices {
+        let alarm = self.alarm.iter().filter(|[id]| *id != NO_ALARM);
+        for &[id] in self.indices.iter().chain(alarm) {
             self.images
                 .get_mut(id as usize)
                 .ok_or_else(|| invalid("bad DIF lightmap index"))?
                 .decode(pixels)?;
         }
         Ok(())
+    }
+    /// The layer of a face while an alarm is on.
+    pub fn alarm(&self, index: usize) -> io::Result<Option<usize>> {
+        match at(self.alarm, index)? {
+            [NO_ALARM] => Ok(None),
+            [id] => Ok(at(&self.images, *id as usize)?.layer),
+        }
     }
     pub fn chart(&self, face: &[u8; 38], index: usize) -> io::Result<Chart> {
         let image = at(&self.images, at(self.indices, index)?[0] as usize)?;
