@@ -111,6 +111,25 @@ fn commands_reach_the_client_scripts() {
     vm.receive_command(&texts, &event, None);
     assert_eq!(&*vm.global("told"), "a player has 3 left|a player|3");
 }
+/// As servers send what `DefaultGame::missionLoadDone` sets for team 1.
+#[test]
+fn enemies_are_red() {
+    let (mut vm, _user) = machine("colours");
+    let ask = |vm: &mut Vm<Sim>, of| vm.eval_text(&format!("return getSensorGroupColor(1, {of});"));
+    let send = |vm: &mut Vm<Sim>, of: i32, color| {
+        let of = ("of", wire::Value::Number(of.into()));
+        let fields = vec![("group", wire::Value::Number(1.)), of, ("color", color)];
+        let class = "SensorGroupColorEvent";
+        vm.receive_colors(&wire::Record { class, fields });
+    };
+    assert_eq!(&*ask(&mut vm, 2), "255 0 0 255");
+    send(&mut vm, 1, wire::Value::Color([0, 255, 0, 255]));
+    send(&mut vm, 2, wire::Value::Color([255; 4]));
+    assert_eq!(&*ask(&mut vm, 1), "0 255 0 255");
+    assert_eq!(&*ask(&mut vm, 2), "255 255 255 255");
+    send(&mut vm, 2, wire::Value::None);
+    assert_eq!(&*ask(&mut vm, 2), "255 0 0 255");
+}
 #[test]
 fn the_ground_has_all_its_holes() {
     let (mut vm, _user) = machine("holes");

@@ -3,7 +3,11 @@
 use super::{record, tag, Mirror};
 use crate::{
     engine::{
-        sim::{connection, goals, sound, targets::Sensed, Sim},
+        sim::{
+            connection, goals, sound,
+            targets::{Sensed, ENEMY},
+            Sim,
+        },
         vm::Vm,
     },
     network::wire::{Record, Value},
@@ -148,17 +152,18 @@ impl Vm<Sim> {
     pub(super) fn mark(&mut self, text: &str) -> Rc<str> {
         format!("\u{1}{}", self.add_tag(text)).into()
     }
-    pub(super) fn receive_colors(&mut self, event: &Record) {
+    pub(in crate::engine::sim) fn receive_colors(&mut self, event: &Record) {
         let group = event.int("group").unwrap_or(0) as usize;
         for (of, color) in event.all("of").zip(event.all("color")) {
             self.receive_color(group, tag(of) as usize, color);
         }
     }
     pub(super) fn receive_color(&mut self, group: usize, of: usize, color: &Value) {
-        if let Value::Color([r, g, b, a]) = color {
-            let text = format!("{r} {g} {b} {a}");
-            self.host.targets.paint(group, of, text.into());
-        }
+        let text = match color {
+            Value::Color([r, g, b, a]) => format!("{r} {g} {b} {a}").into(),
+            _ => ENEMY.into(),
+        };
+        self.host.targets.paint(group, of, text);
     }
 
     /// Which targets the player's own team sees, one bit for each.

@@ -9,6 +9,9 @@ use std::rc::Rc;
 
 const TARGETS: usize = 512;
 const TEAMS: usize = 32;
+/// How teams colour each other until a script says otherwise. Messages leave
+/// this colour out.
+pub(super) const ENEMY: &str = "255 0 0 255";
 
 /// Text fields hold tags, as scripts pass them.
 #[derive(Clone, Default)]
@@ -342,7 +345,7 @@ impl Targets {
     pub(super) fn group_color(&self, viewer: u32, group: u32) -> [u8; 4] {
         let colours = self.groups.get(viewer as usize).map(|g| &g.colours);
         let colour = colours.and_then(|c| c.get(group as usize)?.as_deref());
-        let mut parts = colour.unwrap_or("255 255 255 255").split_ascii_whitespace();
+        let mut parts = colour.unwrap_or(ENEMY).split_ascii_whitespace();
         std::array::from_fn(|_| parts.next().map_or(255, |n| to_int(n) as u8))
     }
     /// The voice of a target and the object that has it.
@@ -549,7 +552,10 @@ const CALLS: &[Row] = &[
     }),
     ("", "getSensorGroupColor", |vm, a| {
         let group = vm.host.targets.group(&a[0]);
-        let colour = group.and_then(|g| g.colours.get(to_int(&a[1]) as usize)?.clone());
-        colour.unwrap_or_else(|| "0 0 0 0".into()).into()
+        let colour = group.and_then(|g| g.colours.get(to_int(&a[1]) as usize));
+        match colour {
+            Some(colour) => colour.clone().unwrap_or_else(|| ENEMY.into()).into(),
+            None => "0 0 0 0".into(),
+        }
     }),
 ];

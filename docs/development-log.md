@@ -3772,3 +3772,16 @@ Two more faults that only showed when someone looked:
 - `ShellLaunchMenu` takes the number of an entry before its text, while the other menus take it after. We read both the same way, so the launch menu showed numbers.
 
 Both have a test now. Formatting, strict Clippy and all 188 tests passed, with recordings and installer. No independent reviewer was available.
+
+### White enemies
+
+Messages about the colours of teams leave a colour out if it is the engine's usual one. We took that for "no colour" and drew white. Which colour is the usual one shows in the recordings: `DefaultGame` paints all other teams red, and exactly that message arrives without any colour, while green and white are written out. Our own server and recorder now leave red out as well.
+
+Waypoints now take the player's team from the connection, as the command map does. Before, a camera had no team there. That the original does the same is our reading.
+
+Formatting and strict Clippy passed. In the full run 187 of 189 tests passed. The other two, `pilots_steer_without_delay` and `a_match_elsewhere_is_recorded`, fail now and then, and each passed in later runs. The version before fails in the same two ways, 2 of 12 times for the first test:
+
+- A player who joins sometimes never gets into the game within the 10 seconds that the test allows.
+- The last correction of the `ScoutFlyer` is sometimes 0.126, above the limit of 0.1, and always the same number.
+
+Neither cause is known yet. The first may be a real fault in joining. No independent reviewer was available.

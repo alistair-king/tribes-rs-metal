@@ -231,8 +231,8 @@ pub(super) fn paint(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
             least: vm.field_number(area.id, "minMarkerScale"),
         },
     };
-    let team = vm.host.targets.number(control);
-    let team = team.map_or(0, |target| vm.host.targets.team(target as i32));
+    // A camera has a team as well, but no target.
+    let team = vm.own_team();
     marks.goals(p, vm, team);
     let above = vm.field_number(area.id, "playerEyeZOffset");
     let listed = match vm.host.screen.hidden_marks[TARGET] {

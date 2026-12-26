@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.11 — 2026-12-26
+
+### Changed
+
+- Enemies are red again in recordings and on servers elsewhere: their arrows, flags and health bars were white. Red is also what teams see before a script sets a colour.
+- Waypoints have the colours of the player's team while a camera shows the game.
+
 ## 0.2.10 — 2026-12-26
 
 ### Changed
