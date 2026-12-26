@@ -7,7 +7,7 @@ use crate::{
         sim::{
             connection::SERVER,
             methods::{add_rows, truth, Row},
-            net::{is_near, Bad, Peer, Wishes},
+            net::{is_near, Bad, Line, Peer, Wishes},
             serve::open_port,
             Sim,
         },
@@ -85,6 +85,8 @@ impl Vm<Sim> {
         if self.host.net.address().is_none() && !open_port(self, 0) {
             return false;
         }
+        // Whatever waits was for a connection that never came about.
+        self.host.outbox.clear();
         let class = self.host.classes.find("GameConnection").expect("a class");
         let server = self.host.insert(class, SERVER, false);
         self.register_object(server);
@@ -170,6 +172,7 @@ impl Vm<Sim> {
             return;
         };
         let peer = Peer::new(address, numbers, "packet", self);
+        self.host.line = Some(peer.line());
         self.host.mirrored = true;
         self.host.targets.clear();
         let online = Online {
@@ -208,6 +211,7 @@ impl Vm<Sim> {
                 return;
             }
             let received = online.peer.receive(&mut self.host.net, now, &bytes);
+            self.host.line = Some(online.peer.line());
             self.record(Block::Packet(&bytes));
             self.record_view();
             mirror.report.packets += 1;
@@ -342,29 +346,12 @@ impl Vm<Sim> {
     }
 }
 impl Sim {
-    fn peer_of<T>(
-        &self,
-        id: u32,
-        guest: impl Fn(&Peer<super::super::serve::Sent>) -> T,
-        server: impl Fn(&Peer<()>) -> T,
-    ) -> Option<T> {
-        if let Some(found) = self.net.guests.get(&id) {
-            return Some(guest(&found.peer));
+    /// The line to a player or to the server.
+    pub(in crate::engine::sim) fn line(&self, id: u32) -> Option<Line> {
+        if let Some(guest) = self.net.guests.get(&id) {
+            return Some(guest.peer.line());
         }
-        match &self.mirror.as_ref().filter(|m| m.server == id)?.source {
-            Source::Online(online) => Some(server(&online.peer)),
-            Source::Recording { .. } => None,
-        }
-    }
-    pub(in crate::engine::sim) fn peer_address(&self, id: u32) -> Option<SocketAddr> {
-        self.peer_of(id, |peer| peer.address, |peer| peer.address)
-    }
-    /// Milliseconds there and back, and how much gets lost in percent.
-    pub(in crate::engine::sim) fn peer_trip(&self, id: u32) -> (u32, u32) {
-        let shown = |trip: f32, lost: f32| (trip as u32, (lost * 100.) as u32);
-        let guest = |peer: &Peer<_>| shown(peer.trip, peer.lost);
-        let trip = self.peer_of(id, guest, |peer| shown(peer.trip, peer.lost));
-        trip.unwrap_or_default()
+        self.line.filter(|_| self.find(SERVER) == Some(id))
     }
 }
 impl Joining {

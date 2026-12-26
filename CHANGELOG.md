@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.23 — 2026-12-26
+
+### Changed
+
+- Scripts that a server's message calls can ask for the address, the ping and the loss of the connection.
+- Settings from a failed attempt to join no longer apply to the next one.
+
 ## 0.2.22 — 2026-12-26
 
 ### Changed

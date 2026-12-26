@@ -3875,3 +3875,10 @@ A review found eight problems, and all were real.
 In the network tests, delays that vary keep the order, which makes bunches, and only some packets are overtaken. A first version gave each packet a delay of its own. A server sends several per tick while loading, so up to 75% then came too late, and loading didn't end within a minute. We believe the original also skips packets that come after a later one, but we haven't checked that in its code.
 
 A player who is alone on a dedicated server can't leave and return at once. The stock scripts start the server over and refuse everyone meanwhile. The test therefore keeps a second player in the game.
+
+### A third review
+
+- *Asking about the connection.* `getAddress`, `getPing` and `getPacketLoss` had the same trouble as the recordings: inside a callback they found no mirror. `Sim::line` now holds the answers, renewed with every packet, and is the only source for them.
+- *Failed attempts.* Settings that wait for the mirror stayed when an attempt to join failed, and the next connection got them. `connect` now empties the queue before it makes the new object, however the attempt before it ended.
+
+`a_body_seen_in_the_menu_still_runs` failed once by chance. The scripts choose the place where a player appears, and some face a wall, where nobody can run. The test now always gets the same place.

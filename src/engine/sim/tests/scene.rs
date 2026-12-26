@@ -157,6 +157,8 @@ fn a_body_seen_in_the_menu_still_runs() {
     let start = super::interface::number(&mut vm, "GMH_StartGameBtn.getId()");
     super::interface::click(&mut vm, start, None);
     ticks(&mut vm, 200);
+    // Always the same place, as some face a wall.
+    vm.seed_random(1);
     super::play::press(&mut vm, "mouse", "button0");
     super::play::wait_for_match(&mut vm);
     ticks(&mut vm, 60);

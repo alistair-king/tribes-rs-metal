@@ -101,7 +101,7 @@ A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is d
 
 **The player's program** is a mirror, as with a recording. `mirror/online.rs` connects, reads the server's packets into the same functions, and sends the moves. A mirror's `Source` says whether a recording or a server feeds it.
 
-`Sim::mirror` is empty while a tick reads messages, and scripts run then. So what they may ask lies outside: `Sim::playing` is the time of a recording. What they tell the server waits as an `Outgoing` until the tick ends.
+`Sim::mirror` is empty while a tick reads messages, and scripts run then. So what they may ask lies outside: `Sim::playing` is the time of a recording, and `Sim::line` the address, ping and loss of the connection. What they tell the server waits as an `Outgoing` until the tick ends. `connect` throws away what waits for an earlier attempt.
 
 `own_move` carries out a move before the server has it. When the exact state comes, `receive_control` sets it and repeats the moves that the server didn't have yet. For players that is `walk_again`, for vehicles `drive_vehicle`, for turrets `steer_turret`. `drive_vehicle` is also the first half of `tick_vehicle` on a server, which adds the triggers, crashes and damage.
 

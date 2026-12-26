@@ -262,7 +262,23 @@ pub(super) struct Peer<P> {
     serves: bool,
     sent: u32,
 }
+/// What scripts may ask about a connection.
+#[derive(Clone, Copy)]
+pub(super) struct Line {
+    pub address: SocketAddr,
+    /// Milliseconds there and back.
+    pub trip: u32,
+    /// How much gets lost, in percent.
+    pub lost: u32,
+}
 impl<P> Peer<P> {
+    pub fn line(&self) -> Line {
+        Line {
+            address: self.address,
+            trip: self.trip as u32,
+            lost: (self.lost * 100.) as u32,
+        }
+    }
     pub fn new(address: SocketAddr, numbers: Numbers, reads: &'static str, vm: &Vm<Sim>) -> Self {
         let now = vm.host.time;
         let wheels = [0; 2].map(|_| recording::wheels(vm.files.clone()));

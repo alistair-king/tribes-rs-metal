@@ -886,3 +886,63 @@ fn scripts_can_answer_from_within_a_message() {
     let ping = party.vms[1].eval_text("return ServerConnection.getPing();");
     assert!(to_int(&ping) as i32 > 250, "{ping}");
 }
+
+#[test]
+#[ignore = "requires the local installer"]
+fn scripts_know_the_line_within_a_message() {
+    let mut party = Party::start("line", "Katabatic", &["One"]);
+    party.play();
+    party.spoil(Bad {
+        loss: 0.2,
+        delay: 60,
+        ..Bad::default()
+    });
+    party.wait(6000);
+    let look = "ServerConnection.getAddress() TAB ServerConnection.getPing()
+        TAB ServerConnection.getPacketLoss()";
+    party.vms[1].eval_text(&format!(
+        "function clientCmdProbe() {{ $inside = {look}; }}"
+    ));
+    party.server("commandToClient(ClientGroup.getObject(0), 'Probe');");
+    party.until(5, 1, "$inside !$= \"\"");
+    let read = |text: &str| {
+        let words: Vec<_> = text.split('\t').map(String::from).collect();
+        let [address, ping, loss] = words.try_into().unwrap();
+        (address, to_int(&ping) as i32, to_int(&loss) as i32)
+    };
+    let inside = read(&party.vms[1].global("inside"));
+    let outside = read(&party.vms[1].eval_text(&format!("return {look};")));
+    assert!(inside.0.starts_with("IP:127.0.0.1:"), "{inside:?}");
+    assert_eq!(inside.0, outside.0);
+    assert!(inside.1 > 120 && inside.2 > 0, "{inside:?}");
+    assert!((inside.1 - outside.1).abs() < 60, "{inside:?} {outside:?}");
+    party.vms[1].eval_text("Disconnect();");
+    party.wait(200);
+    assert!(party.vms[1].host.line.is_none());
+}
+
+/// Whatever ends an attempt to join, the next one starts afresh.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_failed_attempt_leaves_nothing_to_the_next() {
+    let mut party = Party::start("attempts", "Katabatic", &["One"]);
+    let port = party.vms[0].host.net.address().unwrap().port();
+    let user = folder("attempts-Two");
+    party.vms.push(client(&user, "Two"));
+    party.users.push(user);
+    let slow = "ServerConnection.setSimulatedNetParams(0, 350);";
+    let join = format!("JoinGame(\"IP:127.0.0.1:{port}\");");
+    party.server("$Host::Password = \"secret\";");
+    // The server refuses it.
+    party.vms[2].eval_text(&format!("{join} {slow}"));
+    assert_eq!(party.vms[2].host.outbox.len(), 1);
+    party.until(5, 2, "!isObject(ServerConnection)");
+    // A script gives up.
+    party.vms[2].eval_text(&format!("{join} {slow} ServerConnection.delete();"));
+    party.server("$Host::Password = \"\";");
+    party.vms[2].eval_text(&join);
+    party.until(10, 0, "ClientGroup.getCount() == 2");
+    party.wait(6000);
+    let ping = party.vms[2].eval_text("return ServerConnection.getPing();");
+    assert!((1..200).contains(&(to_int(&ping) as i32)), "{ping}");
+}

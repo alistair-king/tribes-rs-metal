@@ -185,6 +185,8 @@ pub struct Sim {
     /// Milliseconds of the recording that plays. Scripts ask for it while the
     /// mirror is in use.
     playing: Option<u32>,
+    /// The line to the server. Scripts ask for it then, too.
+    line: Option<net::Line>,
     net: net::Net,
     /// Writes down what the player at this computer is told.
     recorder: Option<recorder::Recorder>,
@@ -249,6 +251,7 @@ impl Default for Sim {
             spines: Default::default(),
             mirror: None,
             playing: None,
+            line: None,
             net: Default::default(),
             recorder: None,
             unsaved: Vec::new(),

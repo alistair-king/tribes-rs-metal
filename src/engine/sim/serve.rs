@@ -7,7 +7,7 @@ mod news;
 mod objects;
 mod tape;
 
-pub(super) use guest::{Guest, Sent};
+pub(super) use guest::Guest;
 pub(super) use host::{open_port, register};
 pub(super) use news::painted;
 pub(super) use objects::{packed, Teller};

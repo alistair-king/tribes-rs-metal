@@ -1,5 +1,5 @@
 [package]
 name = "tribes"
-version = "0.2.22"
+version = "0.2.23"
 edition = "2021"
 license = "MIT"

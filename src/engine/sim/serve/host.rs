@@ -474,10 +474,10 @@ const CALLS: &[Row] = &[
         ().into()
     }),
     ("NetConnection", "getPing", |vm, a| {
-        vm.host.peer_trip(this(a)).0.into()
+        vm.host.line(this(a)).map_or(0, |line| line.trip).into()
     }),
     ("NetConnection", "getPacketLoss", |vm, a| {
-        vm.host.peer_trip(this(a)).1.into()
+        vm.host.line(this(a)).map_or(0, |line| line.lost).into()
     }),
     // The part that gets lost, and milliseconds on the way.
     ("NetConnection", "setSimulatedNetParams", |vm, a| {

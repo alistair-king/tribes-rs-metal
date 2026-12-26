@@ -206,9 +206,8 @@ const CALLS: &[Row] = &[
         if local && !vm.host.mirrored {
             return "Local".into();
         }
-        let address = vm.host.peer_address(this(a));
-        address
-            .map_or(String::new(), |ip| format!("IP:{ip}"))
+        let line = vm.host.line(this(a));
+        line.map_or(String::new(), |line| format!("IP:{}", line.address))
             .into()
     }),
     ("GameConnection", "setReceivedDataBlocks", |vm, a| {

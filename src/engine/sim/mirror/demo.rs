@@ -44,6 +44,7 @@ impl Vm<Sim> {
             online.peer.leave(&self.host.net, "");
         }
         self.host.outbox.clear();
+        self.host.line = None;
         self.host.mirrored = false;
         self.delete(mirror.server);
         self.host.targets.clear();
