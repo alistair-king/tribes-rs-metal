@@ -361,7 +361,7 @@ fn the_console_key_opens_a_console_that_shows_the_frame_rate() {
 /// The menu of the Mac sends this. Nothing that scripts know may change.
 #[test]
 #[ignore = "requires the local installer"]
-fn the_mac_menu_shows_the_frame_rate() {
+fn the_mac_menu_shows_the_frame_rate_and_times() {
     let (vm, _folder) = super::play::join("rate");
     let mut play = Play::new(vm);
     let state = "Canvas.getContent() SPC Canvas.getCount() SPC Canvas.isCursorOn()";
@@ -370,15 +370,20 @@ fn the_mac_menu_shows_the_frame_rate() {
         play.frame(0.02, [1280., 800.]);
     }
     let without = play.frame(0., [1280., 800.]).draws.len();
-    let choose = |play: &mut Play, down| {
+    let send = |play: &mut Play, kind, code, down, x| {
         play.event(Event {
-            kind: Kind::ShowRate,
-            code: 0,
+            kind,
+            code,
             down,
             modifiers: 0,
-            x: 0.,
+            x,
             y: 0.,
         });
+    };
+    let choose = |play: &mut Play, down| {
+        for code in [0, 1] {
+            send(play, Kind::Show, code, down, 0.);
+        }
     };
     choose(&mut play, 1);
     assert!(play.frame(0., [1280., 800.]).draws.len() > without);
@@ -386,6 +391,14 @@ fn the_mac_menu_shows_the_frame_rate() {
     choose(&mut play, 0);
     assert_eq!(play.frame(0., [1280., 800.]).draws.len(), without);
     choose(&mut play, 1);
+    for i in 0..51 {
+        play.frame(0.02, [1280., 800.]);
+        for (code, time) in [(0, 2.25), (1, 3.5)] {
+            let slow = if i == 7 { 10. } else { 0. };
+            send(&mut play, Kind::Time, code, 0, time + slow);
+        }
+    }
+    assert_eq!(play.vm.host.frame_times[3][2], "13.5");
     shoot(&mut Scene::default(), &mut play.vm, 0., "rate-game");
     play.vm.eval_text("Canvas.setContent(LaunchGui);");
     shoot(&mut Scene::default(), &mut play.vm, 0., "rate-menu");

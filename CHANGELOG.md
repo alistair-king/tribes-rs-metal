@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.34 — 2026-12-27
+
+### Added
+
+- **Diagnostics > Show Frame Times** (⌘T): a table with the time between pictures, and what the processor and the graphics chip needed for them, on average and at worst in the last second.
+
 ## 0.2.33 — 2026-12-27
 
 ### Added

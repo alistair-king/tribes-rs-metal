@@ -402,8 +402,12 @@ pub enum Kind {
     Focus,
     /// The music has come to its end.
     MusicEnd,
-    /// The menu of the Mac turns the frame rate on (`down`) or off.
-    ShowRate,
+    /// The menu of the Mac turns something on (`down`) or off: the frame rate
+    /// (`code` 0) or the table of times (1).
+    Show,
+    /// `x` milliseconds went into a picture, on the processor (`code` 0) or the
+    /// graphics chip (1).
+    Time,
 }
 /// What runs in a window.
 pub trait Game {

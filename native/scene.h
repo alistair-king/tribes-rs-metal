@@ -64,7 +64,10 @@ typedef struct {
 // The number of that picture, and its size.
 enum { SceneShades = 0xffffffff, SceneShadeSize = 1024 };
 
-enum { SceneKey, SceneButton, SceneMotion, SceneWheel, SceneText, SceneFocus, SceneMusicEnd, SceneShowRate };
+enum { SceneKey, SceneButton, SceneMotion, SceneWheel, SceneText, SceneFocus, SceneMusicEnd, SceneShow, SceneTime };
+// The code of SceneShow, and of SceneTime.
+enum { SceneRate, SceneTimes, SceneShown };
+enum { SceneProcessor, SceneGraphics };
 typedef struct {
     // For keys the Mac's key code, for text a character.
     uint32_t kind, code, down, modifiers;

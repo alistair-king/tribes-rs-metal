@@ -138,7 +138,17 @@ Keys, mouse, sound and graphics are set in the options of the game. The scripts 
 
 ## Frame rate
 
-Choose **Diagnostics > Show FPS** in the menu bar, or press ⌘F. The key also works while the game holds the mouse. The number appears at the top of the screen until you switch it off or quit.
+Choose **Diagnostics > Show FPS** in the menu bar, or press ⌘F. The key also works while the game holds the mouse. The number appears at the top of the screen until you switch it off or quit. It can't exceed the refresh rate of the screen, because the game makes one picture for each refresh.
+
+**Show Frame Times** (⌘T) says how much room is left. The table below the compass changes once a second:
+
+| Row | What it says |
+|---|---|
+| Between pictures | At 120 Hz this is 8.3 ms. If the slowest is about 16.7, the screen showed a picture twice. |
+| Processor | Work on a picture: the game, its scripts, and the list of what to draw. Waiting doesn't count. |
+| Graphics chip | Drawing it. The chip slows down to save power when it has little to do, so a low load can look slower than it is. |
+
+If one of the last two goes above the time between two refreshes, that is what held a picture up.
 
 ## How the project is laid out
 

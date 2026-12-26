@@ -16,6 +16,8 @@ use std::{collections::HashMap, rc::Rc};
 pub const WHITE: Color = [255; 4];
 /// Tint of a control that does not react.
 pub const GREY: Color = [128, 128, 128, 255];
+/// Behind numbers that must be readable on anything.
+const SHADE: Color = [0, 0, 0, 160];
 /// Characters that choose a colour, in the order of the colours.
 const CODES: [u8; 10] = [2, 3, 4, 5, 6, 7, 8, 11, 12, 14];
 const RESET: u8 = 15;
@@ -183,23 +185,44 @@ pub(in super::super) fn paint(
         painter.control(vm, root, [0, 0]);
     }
     popup::paint_open(&mut painter, vm);
-    if vm.host.shows_rate {
-        painter.rate(vm);
-    }
+    painter.diagnostics(vm);
     painter.windows
 }
 
 impl Painter<'_> {
     /// Not a dialog as in the original, because the highest dialog gets the keys.
-    fn rate(&mut self, vm: &mut Vm<Sim>) {
+    fn diagnostics(&mut self, vm: &mut Vm<Sim>) {
+        if !vm.host.shows_rate && vm.host.frame_times.is_empty() {
+            return;
+        }
         let Some(font) = vm.font("univers", 14) else {
             return;
         };
+        let line = font.height + 4;
+        if vm.host.shows_rate {
+            self.rate(vm, &font);
+        }
+        let rows = &vm.host.frame_times;
+        // The numbers end at the second and third of these.
+        let ends = [4, 156, 216];
+        let size = [ends[2] + 4, line * rows.len() as i32];
+        // Between the compass and the weapons of the original interface.
+        let at = [self.clip.size[0] - size[0] - 4, 100];
+        let [left, top] = at;
+        self.fill(Rect { at, size }, SHADE);
+        for (row, y) in rows.iter().zip((top + 2..).step_by(line as usize)) {
+            for (i, text) in row.iter().enumerate() {
+                let start = if i == 0 { 0 } else { font.width(text) };
+                self.text(&font, [left + ends[i] - start, y], text, WHITE, &[]);
+            }
+        }
+    }
+    fn rate(&mut self, vm: &mut Vm<Sim>, font: &Font) {
         let text = format!("{:.0} FPS", to_float(&vm.global("fps::real")));
         let size = [font.width(&text) + 8, font.height + 4];
         let at = [(self.clip.size[0] - size[0]) / 2, 2];
-        self.fill(Rect { at, size }, [0, 0, 0, 160]);
-        self.text(&font, at.map(|n| n + 2), &text, WHITE, &[]);
+        self.fill(Rect { at, size }, SHADE);
+        self.text(font, at.map(|n| n + 2), &text, WHITE, &[]);
     }
     fn control(&mut self, vm: &mut Vm<Sim>, id: u32, from: [i32; 2]) {
         if vm.host.get(id).is_none() || !vm.host.is_a(id, "GuiControl") {

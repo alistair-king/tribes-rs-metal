@@ -28,6 +28,10 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     MTLRenderPassDescriptor *shadePass, *pass;
     // Set when a picture was too much to draw without memory for its samples.
     _Atomic(BOOL) heavy;
+    // Milliseconds of pictures that the graphics chip has finished.
+    NSMutableArray<NSNumber *> *finished;
+    // Seconds that the last picture waited for the graphics chip.
+    @public CFTimeInterval waited;
 }
 - (instancetype)initWithShader:(NSString *)shader {
     self = [super init];
@@ -112,12 +116,15 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
 // The caller presents and commits. Nothing waits for the graphics card here
 // unless it is three pictures behind.
 - (id<MTLCommandBuffer>)draw:(const SceneFrame *)f into:(id<MTLTexture>)result {
+    CFTimeInterval start = CACurrentMediaTime();
     dispatch_semaphore_wait(free, DISPATCH_TIME_FOREVER);
+    waited = CACurrentMediaTime() - start;
     dispatch_semaphore_t done = free;
     id<MTLCommandBuffer> commands = [queue commandBuffer];
     [commands addCompletedHandler:^(id<MTLCommandBuffer> b) {
         if (b.error) NSLog(@"Scene: %@", b.error);
         if (b.error.code == MTLCommandBufferErrorMemoryless) self->heavy = YES;
+        @synchronized (self) { [self->finished addObject:@((b.GPUEndTime - b.GPUStartTime) * 1000)]; }
         dispatch_semaphore_signal(done);
     }];
     turn = (turn + 1) % FramesInFlight;
@@ -169,6 +176,13 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     shadePass.depthAttachment.clearDepth = 1;
     textures[@(SceneShades)] = result;
     return YES;
+}
+- (NSArray<NSNumber *> *)takeFinished {
+    @synchronized (self) {
+        NSArray *result = finished;
+        finished = [NSMutableArray new];
+        return result;
+    }
 }
 // Draw into a picture of this size. Its samples and depths exist only while the
 // graphics card draws, so they take no memory
@@ -256,7 +270,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     Speaker *speaker;
     SceneGame game;
     CFTimeInterval last;
-    BOOL captured, hidden, showsRate;
+    BOOL captured, hidden, shows[SceneShown];
 }
 - (BOOL)acceptsFirstResponder { return YES; }
 // Let the game go on until now. NULL if there is nothing to draw.
@@ -278,15 +292,26 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     if (CACurrentMediaTime() - last > 0.1) hidden = YES;
     if (hidden && !self.paused) [self step];
 }
+- (void)tell:(uint32_t)part time:(double)milliseconds {
+    SceneEvent e = {SceneTime, part, 0, 0, milliseconds, 0};
+    game.event(game.context, &e);
+}
 - (void)drawRect:(NSRect)rect {
     hidden = NO;
+    CFTimeInterval start = CACurrentMediaTime();
     const SceneFrame *f = [self step];
     if (!f) return;
+    CFTimeInterval work = CACurrentMediaTime() - start;
+    // This can wait for the screen.
     id<CAMetalDrawable> drawable = self.currentDrawable;
     if (!drawable) return;
+    start = CACurrentMediaTime();
     id<MTLCommandBuffer> commands = [renderer draw:f into:drawable.texture];
     [commands presentDrawable:drawable];
     [commands commit];
+    work += CACurrentMediaTime() - start - renderer->waited;
+    [self tell:SceneProcessor time:work * 1000];
+    for (NSNumber *time in [renderer takeFinished]) [self tell:SceneGraphics time:time.doubleValue];
 }
 // While the mouse turns the view, the pointer is hidden and stays put.
 - (void)capture:(BOOL)on {
@@ -310,14 +335,15 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     for (NSUInteger i = 0; i < text.length; i++) [self send:SceneText code:[text characterAtIndex:i] down:YES event:event x:0 y:0];
 }
 - (void)quit:(id)sender { [self.window performClose:nil]; }
-- (void)toggleRate:(id)sender {
-    showsRate = !showsRate;
-    SceneEvent e = {SceneShowRate, 0, showsRate, 0, 0, 0};
+// The tag of an item says what it shows.
+- (void)toggle:(NSMenuItem *)item {
+    shows[item.tag] = !shows[item.tag];
+    SceneEvent e = {SceneShow, (uint32_t)item.tag, shows[item.tag], 0, 0, 0};
     game.event(game.context, &e);
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if (item.action == @selector(toggleRate:))
-        item.state = showsRate ? NSControlStateValueOn : NSControlStateValueOff;
+    if (item.action == @selector(toggle:))
+        item.state = shows[item.tag] ? NSControlStateValueOn : NSControlStateValueOff;
     return YES;
 }
 - (void)keyUp:(NSEvent *)event { [self send:SceneKey code:event.keyCode down:NO event:event x:0 y:0]; }
@@ -371,7 +397,12 @@ static NSMenu *mainMenu(NSString *title, GameView *view) {
     NSMenu *program = [[NSMenu alloc] initWithTitle:title];
     [program addItemWithTitle:[@"Quit " stringByAppendingString:title] action:@selector(quit:) keyEquivalent:@"q"].target = view;
     NSMenu *diagnostics = [[NSMenu alloc] initWithTitle:@"Diagnostics"];
-    [diagnostics addItemWithTitle:@"Show FPS" action:@selector(toggleRate:) keyEquivalent:@"f"].target = view;
+    NSString *names[] = {@"Show FPS", @"Show Frame Times"}, *keys[] = {@"f", @"t"};
+    for (int i = 0; i < SceneShown; i++) {
+        NSMenuItem *item = [diagnostics addItemWithTitle:names[i] action:@selector(toggle:) keyEquivalent:keys[i]];
+        item.target = view;
+        item.tag = i;
+    }
     for (NSMenu *menu in @[program, diagnostics])
         [bar addItemWithTitle:menu.title action:nil keyEquivalent:@""].submenu = menu;
     return bar;

@@ -12,5 +12,6 @@ pub mod play;
 pub mod prefs;
 pub mod sim;
 pub mod speaker;
+mod times;
 pub mod vfs;
 pub mod vm;
