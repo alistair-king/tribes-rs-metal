@@ -553,6 +553,10 @@ impl<H: Objects> Vm<H> {
     pub fn add_tag(&mut self, text: &str) -> Rc<str> {
         tag_number(&self.tags.add(text))
     }
+    /// How many variables and tags there are.
+    pub fn size(&self) -> usize {
+        self.globals.len() + self.tags.len()
+    }
     pub fn tagged(&self, tag: &str) -> Rc<str> {
         self.tags.get(tag)
     }

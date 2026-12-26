@@ -41,6 +41,7 @@ mod space;
 mod storm;
 mod sums;
 mod targets;
+mod trust;
 mod turret;
 mod vehicle;
 mod zoom;
@@ -197,6 +198,7 @@ pub struct Sim {
     /// Scheduled calls that did not come to an end, so that each is told once.
     endless: BTreeSet<Rc<str>>,
     login: login::Login,
+    trust: trust::Trust,
     /// A server that the player waits for.
     joining: Option<mirror::Joining>,
     browse: browse::Browse,
@@ -262,6 +264,7 @@ impl Default for Sim {
             unsaved: Vec::new(),
             endless: BTreeSet::new(),
             login: Default::default(),
+            trust: Default::default(),
             joining: None,
             browse: browse::Browse::default(),
             outbox: Vec::new(),
@@ -615,6 +618,7 @@ impl Vm<Sim> {
         methods::register(self);
         platform::register(self);
         login::register(self);
+        trust::register(self);
         connection::register(self);
         targets::register(self);
         gui::register(self);

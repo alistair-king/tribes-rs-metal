@@ -7,7 +7,7 @@ use crate::{
         sim::{
             connection::SERVER,
             methods::{add_rows, truth, Row},
-            net::{is_near, Bad, Line, Peer, Wishes},
+            net::{Bad, Line, Peer, Wishes},
             serve::open_port,
             Sim,
         },
@@ -26,6 +26,8 @@ const PATIENCE: u32 = 2500;
 const TRIES: u32 = 4;
 /// Moves in one packet.
 const MOST_SENT: usize = 30;
+/// From a server in one tick. An honest one sends about one.
+const MOST_PACKETS: usize = 64;
 const DEFAULT_PORT: u16 = 28000;
 
 /// A server that hasn't let us in yet.
@@ -48,6 +50,8 @@ pub(super) struct Online {
     pub over: Option<Rc<str>>,
     /// Scripts know that the player has something to steer.
     pub steers: bool,
+    /// When the server last asked for a sum over our files.
+    pub summed: Option<u32>,
 }
 
 /// `IP:127.0.0.1:28000`, with or without the start and the port.
@@ -71,15 +75,15 @@ pub(in crate::engine::sim) enum Outgoing {
 }
 
 impl Vm<Sim> {
-    fn connect(&mut self, a: &[Rc<str>]) -> bool {
-        let Some(address) = address(&a[0]).filter(is_near) else {
-            self.print(
-                Level::Error,
-                format!("{}: not in the local network, so it can't be joined", a[0]),
-            );
+    pub(in crate::engine::sim) fn connect(&mut self, a: &[Rc<str>]) -> bool {
+        let Some(address) = address(&a[0]) else {
+            self.print(Level::Error, format!("{}: not an address", a[0]));
             return false;
         };
         if self.host.mirrored || self.host.find(SERVER).is_some() {
+            return false;
+        }
+        if !self.may_join(address, a) {
             return false;
         }
         if self.host.net.address().is_none() && !open_port(self, 0) {
@@ -181,16 +185,20 @@ impl Vm<Sim> {
             inbox: Vec::new(),
             over: None,
             steers: false,
+            summed: None,
         };
         let mirror = Mirror::new(Source::Online(Box::new(online)), server);
         self.host.mirror = Some(Box::new(mirror));
+        self.begin_trust();
         self.call("ServerConnectionAccepted", &[]);
     }
     /// A packet that isn't from a player.
     pub(in crate::engine::sim) fn hear_server(&mut self, from: SocketAddr, bytes: Vec<u8>) {
         let online = self.host.mirror.as_mut().and_then(|m| m.source.online());
         if let Some(online) = online.filter(|online| online.peer.address == from) {
-            online.inbox.push(bytes);
+            if online.inbox.len() < MOST_PACKETS {
+                online.inbox.push(bytes);
+            }
         }
     }
 
@@ -231,6 +239,9 @@ impl Vm<Sim> {
         let Source::Online(online) = &mut mirror.source else {
             return;
         };
+        if online.over.is_none() {
+            online.over = self.is_flooded(online.peer.link.backlog());
+        }
         if let Some(why) = online.over.take() {
             mirror.report.over = true;
             return self.lost("onConnectionToServerLost", Some(why));

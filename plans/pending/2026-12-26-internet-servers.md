@@ -1,6 +1,6 @@
 # Joining servers on the Internet
 
-Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 and 2 done. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 4 waits for a yes. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
 
 ## Purpose
 
@@ -41,6 +41,8 @@ on question(seed, sequence, textures):
 3. Join any address, but only after the player typed it or chose it and confirmed.
 
 → Check: a test with random and damaged packets, and a review of the result.
+
+**Done on 26 December 2026.** [What protects the player](../../docs/internet-servers.md#servers-that-mean-harm) lists the measures and their gaps. The review was our own, since no independent reviewer was available. It found the lobby's button, for which `texts_of_a_server_never_run` stands.
 
 ### Stage 4: First contact
 

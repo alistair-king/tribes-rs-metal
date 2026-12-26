@@ -124,6 +124,10 @@ impl Vm<Sim> {
         let Some(online) = mirror.source.online() else {
             return;
         };
+        // This takes a while, so it isn't done twice in a tick.
+        if online.summed.replace(self.host.time) == Some(self.host.time) {
+            return;
+        }
         let mut datablocks: Vec<_> = mirror.datablocks.iter().collect();
         datablocks.sort_unstable();
         let datablocks: Vec<_> = datablocks.into_iter().map(|(_, id)| *id).collect();
@@ -159,6 +163,9 @@ impl Vm<Sim> {
             });
         }
         let args = connection::expand(self, &args);
+        for arg in &args {
+            self.host.trust.hear(arg);
+        }
         if let Some((name, args)) = args.split_first() {
             let name = connection::command(name);
             if let Some(client) = client {

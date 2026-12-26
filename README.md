@@ -22,7 +22,7 @@ This is an unofficial fan project. It isn't connected to the makers or owners of
 
 What doesn't work yet:
 
-- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. [What it takes](docs/internet-servers.md) is written down.
+- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. The login and the protection against strangers are there, but we have never joined a real server. [What it takes](docs/internet-servers.md) is written down.
 
 What I intend to do:
 - Get networked play functioning.
@@ -94,7 +94,7 @@ Calls so far to engine functions that are still to be written:
 
 To play with others in your local network, one player opens **LAN GAME**, then **HOST**, and starts a game. The others open **LAN GAME**, then **JOIN**, choose the game in the list and click **JOIN GAME**. macOS may ask whether the program or your terminal may find devices in the local network and accept connections. Both have to be allowed.
 
-The list only finds games on port 28000, as in the original. For another port, press Insert in the list and enter the address. The program ignores everyone outside the local network. `$Host::BindAddress` in `user/base/prefs/serverPrefs.cs` can limit a server to one address of your Mac, and `$Host::Password` sets a password.
+The list only finds games on port 28000, as in the original. For another port, press Insert in the list and enter the address. A server outside the local network can be joined in the same way. The list doesn't ask it anything, and the game asks you before it sends the first packet. We haven't tried any real server yet. Games that you host are for the local network only. `$Host::BindAddress` in `user/base/prefs/serverPrefs.cs` can limit a server to one address of your Mac, and `$Host::Password` sets a password.
 
 A server without a window runs until you press Ctrl+C. From the menu, choose **DEDICATED** under **ADVANCED OPTIONS** in **HOST**. The game then closes, and the server goes on in the terminal that you started it from. To start one directly:
 
@@ -103,6 +103,14 @@ target/release/tribes -dedicated -nologin -mission Katabatic CTF
 ```
 
 Copies on the same Mac find each other in the same way. Each one with a window needs a `user` folder of its own.
+
+Servers on the Internet usually want a TribesNext account. Copy `public.store` and `private.store` from the GameData folder of a Tribes 2 where you have logged in to `user/`, and start with the login window:
+
+```sh
+target/release/tribes -online
+```
+
+Only the program on your Mac uses the password, and it sends nothing to TribesNext. Scripts of mods can read what you type there, so only use mods that you trust.
 
 To watch a recording of the original game, wherever the file is:
 

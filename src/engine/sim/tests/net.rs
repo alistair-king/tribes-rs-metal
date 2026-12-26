@@ -1,6 +1,6 @@
 //! Several programs that play one game over the network.
-use super::{bases::is_true, *};
-use crate::engine::sim::{net::Bad, serve::Teller};
+use super::{bases::is_true, interface::click, *};
+use crate::engine::sim::{methods::truth, net::Bad, serve::Teller};
 use crate::network::{
     bits::{Reader, Writer},
     greeting::PROTOCOL,
@@ -1042,4 +1042,180 @@ fn players_with_other_files_have_to_go() {
         (&*told, played),
         ("Your connection to the server was lost.", true)
     );
+}
+
+/// A server and a player who is about to join it.
+fn pair() -> Party {
+    let mut party = Party::start("garbled", "Katabatic", &[]);
+    let port = party.vms[0].host.net.address().unwrap().port();
+    let user = folder("garbled-player");
+    let mut player = client(&user, "One");
+    player.eval_text(&format!("JoinGame(\"IP:127.0.0.1:{port}\");"));
+    party.vms.push(player);
+    party.users.push(user);
+    party
+}
+/// Two programs in which one gets damaged packets, or well-formed ones with
+/// extreme values.
+struct Attack {
+    party: Party,
+    /// Which of them is attacked.
+    whose: usize,
+    lies: Option<(u32, u32)>,
+}
+impl Attack {
+    fn new(seed: u32) -> Self {
+        let party = pair();
+        let mut attack = Self {
+            party,
+            whose: usize::from(seed % 8 > 1),
+            lies: None,
+        };
+        // Some begin while the mission arrives, others in the running game.
+        attack.wait(300 * (seed / 2 % 16));
+        if seed.is_multiple_of(2) {
+            attack.party.vms[attack.whose].host.net.noise = Some(seed + 1);
+        } else {
+            let rate = [20, 100, 500][(seed / 8 % 3) as usize];
+            attack.lies = Some((seed + 1, rate));
+        }
+        attack
+    }
+    fn wait(&mut self, milliseconds: u32) {
+        use wire::lies::DICE;
+        for _ in 0..milliseconds / boot::TICK {
+            for (i, vm) in self.party.vms.iter_mut().enumerate() {
+                DICE.set(self.lies.filter(|_| i != self.whose));
+                vm.tick();
+                self.lies = DICE.take().or(self.lies);
+            }
+        }
+    }
+}
+/// `ATTACKS=1000:500` runs 500 others, from number 1000 on.
+#[test]
+#[ignore = "requires the local installer"]
+fn nothing_that_arrives_stops_the_game() {
+    const SIZE: [f32; 2] = [320., 200.];
+    let chosen = std::env::var("ATTACKS").unwrap_or("0:32".into());
+    let (from, count) = chosen.split_once(':').unwrap();
+    let from: u32 = from.parse().unwrap();
+    let until = from + count.parse::<u32>().unwrap();
+    let next = std::sync::atomic::AtomicU32::new(from);
+    let attack = |seed| {
+        let mut scene = crate::engine::sim::scene::Scene::default();
+        let mut attack = Attack::new(seed);
+        for i in 0..160 {
+            if i % 4 == 0 {
+                attack.party.press("mouse", "button0");
+            }
+            let start = std::time::Instant::now();
+            attack.wait(64);
+            scene.draw(&mut attack.party.vms[1], 0.5, SIZE, 0.064);
+            if i % 8 == 0 {
+                let [width, height] = SIZE.map(|n| n as u32);
+                crate::engine::draw::picture(&mut scene.feed, width, height).unwrap();
+            }
+            assert!(start.elapsed().as_secs() < 5, "attack {seed} takes long");
+        }
+        let told = wire::lies::TOLD.take();
+        assert!(told > 0 || attack.lies.is_none_or(|(_, rate)| rate > 20));
+        for vm in &mut attack.party.vms {
+            assert_eq!(&*vm.eval_text("return $broken;"), "");
+        }
+        if attack.whose == 1 && attack.lies.is_none() {
+            let report = attack.party.vms[1].mirror_report();
+            assert!(report.is_none_or(|report| report.unread > 0));
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if seed >= until {
+                    return;
+                }
+                attack(seed);
+            });
+        }
+    });
+}
+/// A server that sends new texts and questions without end.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_server_that_sends_too_much_is_left() {
+    let mut party = pair();
+    party.until(60, 1, "Canvas.getContent().getName() $= PlayGui");
+    let player = &mut party.vms[1];
+    assert!(player.is_flooded(0).is_none());
+    assert!(player.is_flooded(10_000).is_some());
+    player.eval_text("for ($i = 0; $i < 400000; $i++) $many[$i] = 1;");
+    party.wait(200);
+    let player = &mut party.vms[1];
+    assert!(player.mirror_report().is_none());
+    let shown = player.eval_text("return MBOKText.getText();");
+    assert!(shown.contains("more than any game needs"), "{shown}");
+}
+fn press_button(vm: &mut Vm<Sim>, name: &str) {
+    let id = vm.host.find(name).expect("a button");
+    click(vm, id, None);
+}
+/// The original pastes the number of a player into the code of a button.
+#[test]
+#[ignore = "requires the local installer"]
+fn texts_of_a_server_never_run() {
+    let mut party = pair();
+    party.until(60, 1, "Canvas.getContent().getName() $= PlayGui");
+    let mut kick = |number: &str| {
+        party.server(&format!(
+            "messageAll('MsgClientJoin', \"\", 'Eve', \"{number}\", 60, false, false, false, false, 7);"
+        ));
+        party.wait(1000);
+        let vm = &mut party.vms[1];
+        vm.eval_text(&format!(
+            "function lobbyPlayerVote(%a, %b, %c) {{ $voted = %c; }}
+             function setBroken(%on) {{ $broken = %on; }}
+             $broken = \"\"; $voted = \"\";
+             LobbyPlayerPopup.player = $PlayerList[\"{number}\"];
+             LobbyPlayerPopup.onSelect(3, \"\");"
+        ));
+        press_button(vm, "MBYesNoButtonYes");
+        vm.eval_text("return $broken @ \"|\" @ $voted @ \"|\" @ MBYesNoButtonYes.command;")
+    };
+    assert!(kick("4321").starts_with("|4321|"));
+    let result = kick("setBroken(1)");
+    assert!(result.starts_with("||"), "{result}");
+    assert!(result.contains("setBroken(1)"), "{result}");
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn far_servers_need_a_yes() {
+    let user = folder("far");
+    let mut vm = client(&user, "One");
+    // These addresses are reserved for examples. Nothing ticks after the yes,
+    // so nothing is sent there.
+    let far = "192.0.2.1:28000".parse().unwrap();
+    let asked = "return MessageBoxYesNoDlg.isAwake();";
+    vm.eval_text("pushServerAddress(\"IP:192.0.2.1:28000\");");
+    boot::run(&mut vm, 500);
+    assert!(!vm.host.net.may_talk(&far));
+    vm.eval_text("JoinGame(\"IP:192.0.2.1:28000\");");
+    assert!(vm.host.joining.is_none());
+    assert!(truth(&vm.eval_text(asked)));
+    press_button(&mut vm, "MBYesNoButtonNo");
+    assert!(!truth(&vm.eval_text(asked)));
+    assert!(!vm.host.net.may_talk(&far));
+
+    vm.eval_text("JoinGame(\"IP:192.0.2.1:28000\");");
+    press_button(&mut vm, "MBYesNoButtonYes");
+    assert!(vm.host.joining.is_some());
+    assert!(vm.host.net.may_talk(&far));
+    assert!(!vm.host.net.may_talk(&"192.0.2.1:28001".parse().unwrap()));
+    assert!(!vm.host.net.may_talk(&"192.0.2.2:28000".parse().unwrap()));
+
+    let mut other = client(&user, "Two");
+    for bad in ["0.0.0.0", "224.0.0.1", "255.255.255.255", "[::1]:28000"] {
+        other.eval_text(&format!("connect(\"IP:{bad}\");"));
+        assert!(!truth(&other.eval_text(asked)), "{bad}");
+    }
 }

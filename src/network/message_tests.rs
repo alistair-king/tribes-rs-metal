@@ -201,6 +201,40 @@ fn nonsense_is_refused() {
 }
 
 /// A file with these blocks. They are stored without compression.
+/// A million packets of noise, half of them with a head that fits, so that the
+/// rest is read.
+#[test]
+fn noise_by_the_million() {
+    let read = |seed: u32| {
+        let mut dice = seed + 1;
+        let mut roll = move || crate::engine::vm::random(&mut dice) >> 8;
+        let new = || Link::<()>::new(51, false, "packet", [stock_wheels(), stock_wheels()]);
+        let (mut link, mut number, mut whole) = (new(), 0, 0);
+        for i in 0..125_000u32 {
+            if i % 1000 == 0 {
+                (link, number) = (new(), 0);
+            }
+            let mut bytes: Vec<u8> = (0..roll() % 300).map(|_| roll() as u8).collect();
+            if i % 2 == 0 {
+                number = (number + 1) % 512;
+                let head = pack(&[(1, 1), (0, 1), (number, 9), (0, 9), (0, 2), (0, 3)]);
+                // The last bits of the head share a byte with what follows.
+                bytes.splice(..bytes.len().min(head.len()), head);
+            }
+            if let Ok(received) = link.receive(&bytes) {
+                whole += u32::from(received.packet.is_some());
+            }
+            assert!(link.backlog() == 0 && link.inn.known.ghosts.len() <= 1 << 10);
+            assert!(link.inn.known.datablocks.len() <= 1 << 11);
+        }
+        whole
+    };
+    let threads: Vec<_> = (0..8)
+        .map(|n| std::thread::spawn(move || read(n)))
+        .collect();
+    let whole = threads.into_iter().map(|thread| thread.join().unwrap());
+    assert!(whole.sum::<u32>() > 0);
+}
 fn file(protocol: u32, blocks: &[u8]) -> Vec<u8> {
     let mut file = b"\x11Tribes2 Recording".to_vec();
     for word in [protocol << 16 | 4, 96, 3] {

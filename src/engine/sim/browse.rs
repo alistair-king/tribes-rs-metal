@@ -2,7 +2,6 @@
 use super::{
     methods::{add_rows, Row},
     mirror,
-    net::is_near,
     serve::open_port,
     to_int, Sim,
 };
@@ -107,7 +106,11 @@ impl Browse {
 impl Vm<Sim> {
     /// Start asking one server.
     fn ask_server(&mut self, address: SocketAddr) {
-        if !is_near(&address) || self.host.net.address().is_none() && !open_port(self, 0) {
+        // The list shows it as one that wasn't asked yet.
+        if !self.host.net.may_talk(&address) {
+            return;
+        }
+        if self.host.net.address().is_none() && !open_port(self, 0) {
             return;
         }
         let key = self.host.net.secret((address, self.host.time, "query"));

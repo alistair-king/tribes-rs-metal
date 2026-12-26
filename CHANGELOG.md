@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.28 — 2026-12-26
+
+### Added
+
+- Servers outside the local network can be joined by their address, after a question that you answer with **Yes**. No real one has been tried.
+- Limits for what a server can send. If it makes far more than a game needs, or never confirms our answers, you leave it with a message.
+- Tests with a million packets of noise, and with whole games in which one side gets damaged packets or extreme values.
+
+### Changed
+
+- A button no longer runs a text that came from a server as code. The original's lobby would, when you confirm to kick a player whose number is really a piece of script.
+- `$LoginPassword` is emptied when you join a server, so that no script can read the password from then on.
+
 ## 0.2.27 — 2026-12-26
 
 ### Added

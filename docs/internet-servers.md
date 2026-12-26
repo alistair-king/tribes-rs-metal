@@ -98,9 +98,25 @@ An address is enough to join, so the list can wait.
 | Moves, prediction, loss and delay | Works in tests |
 | Login | Works against a test server, with keys that a separate program made |
 | Check of the files | Works, compared with the original's own code |
-| Addresses outside the local network | Refused on purpose, `is_near` in `net.rs` |
+| Addresses outside the local network | Joined only after the player says yes, `trust.rs` |
+| Protection from a server that means harm | See below |
 | List of servers | Missing. The menu searches the local network only |
 | Maps and mods | A server's files must be installed. Missing ones are reported |
+
+## Servers that mean harm
+
+A server is a stranger's program, and we read whatever it sends. This is what stands in its way since version 0.2.28:
+
+- **Nothing without your yes.** `Net` sends packets only to the local network and to the one server that you agreed to, and reads packets only from those. The menu lists other servers without asking them anything.
+- **Damaged and extreme packets.** A million packets of noise go through the reader in each run of the tests. `nothing_that_arrives_stops_the_game` plays 32 whole games with drawing, in which one side gets packets with flipped bits or well-formed ones with extreme numbers, and texts such as `../../../etc/passwd`. We ran several hundred more while writing it. None crashed or got stuck. That is no proof, only the lack of a counterexample.
+- **Memory.** You leave a server when its texts, variables and objects grow by more than 300,000, or when 2,000 of our answers wait for a confirmation. Four real matches grew by less than 3,000 in the four minutes that we measured. Very long texts could still take a few hundred megabytes before that, and lines of chat aren't counted.
+- **Files.** Names from a server lead only to files of the game and of `user/NAME`. The keys of an account lie outside of those.
+- **Script functions.** As in the original, a server can call every function whose name starts with `clientCmd`, 88 in the original scripts, and nothing else directly. We add the three questions of the TribesNext login. Mods can add more, so a careless mod can open a door.
+- **Texts that become code.** The original's lobby writes the number of a player, as the server sent it, into the code of the **Yes** button for kicking or banning. A server could send a piece of script instead. We remember texts from servers that call a function or set a variable, and a button that contains one doesn't run. This covers whole texts. A script that takes a text apart and puts the pieces together as code would get past it, and we found none in the original.
+
+Web links do nothing, since the program can't open web pages yet. When it can, links from servers need a question as well.
+
+No independent person has reviewed this.
 
 ## What we don't know
 
@@ -108,7 +124,6 @@ An address is enough to join, so the list can wait.
 - Whether a real server accepts us. Everything we send was checked against our own reading of the original.
 - How many servers and players there are today, and what they run. The [handbook](https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol) names Classic with later changes, and we only have the version from the installer.
 - Whether servers have checks of their own in their scripts.
-- How our program copes with a server that means harm. Today it only talks to people you know. Before it talks to strangers, everything it reads needs a hard look: sizes, names of files, and which script functions a server can call.
 - The bits of protocol 52.
 
 ## Sources

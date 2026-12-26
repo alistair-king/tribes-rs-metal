@@ -19,10 +19,9 @@ use std::{
     rc::Rc,
 };
 
-/// Whether an address is on this Mac or in the same local network. Nothing is
-/// sent to others or heard from them. That comes later, and only if the player
-/// wants it.
-pub(super) fn is_near(address: &SocketAddr) -> bool {
+/// Whether an address is on this Mac or in the same local network. `agreed` is
+/// the only other one we talk to.
+fn is_near(address: &SocketAddr) -> bool {
     match address.ip() {
         IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
         IpAddr::V6(_) => false,
@@ -55,6 +54,8 @@ const FIRST_RATE: Rate = Rate {
     pause: 102,
     size: 200,
 };
+/// Packets read at once, so that nobody can keep us busy forever.
+const MOST_AT_ONCE: usize = 512;
 /// How much of the time of a round trip counts for the shown one.
 const SMOOTH: f32 = 0.1;
 
@@ -68,12 +69,17 @@ pub(super) struct Net {
     /// Decides which packets get lost on purpose.
     dice: u32,
     secret: RandomState,
+    /// The player agreed to this server outside the local network.
+    pub agreed: Option<SocketAddr>,
     /// Others may join.
     pub open: bool,
     /// The server is between two missions.
     pub cycling: bool,
     /// Players elsewhere, by their connection objects.
     pub guests: BTreeMap<u32, Guest>,
+    /// Turns bits of arriving packets around, for tests.
+    #[cfg(test)]
+    pub noise: Option<u32>,
 }
 impl Default for Net {
     fn default() -> Self {
@@ -84,13 +90,19 @@ impl Default for Net {
             last: BTreeMap::new(),
             dice: 1,
             secret: RandomState::new(),
+            agreed: None,
             open: false,
             cycling: false,
             guests: BTreeMap::new(),
+            #[cfg(test)]
+            noise: None,
         }
     }
 }
 impl Net {
+    pub fn may_talk(&self, to: &SocketAddr) -> bool {
+        is_near(to) || self.agreed == Some(*to)
+    }
     pub fn bind(&mut self, address: Ipv4Addr, port: u16) -> io::Result<()> {
         // The old one has to go first, as it may have the same port.
         self.socket = None;
@@ -104,12 +116,13 @@ impl Net {
         self.socket.as_ref()?.local_addr().ok()
     }
     /// Whatever arrived since the last time.
-    pub fn take(&self) -> Vec<(SocketAddr, Vec<u8>)> {
+    pub fn take(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
         let mut packets = Vec::new();
         let mut buffer = [0; LONGEST];
-        while let Some(socket) = &self.socket {
+        for _ in 0..MOST_AT_ONCE {
+            let Some(socket) = &self.socket else { break };
             match socket.recv_from(&mut buffer) {
-                Ok((size, from)) if is_near(&from) => {
+                Ok((size, from)) if self.may_talk(&from) => {
                     packets.push((from, buffer[..size].to_vec()));
                 }
                 Ok(_) => {}
@@ -119,11 +132,27 @@ impl Net {
                 Err(_) => break,
             }
         }
+        #[cfg(test)]
+        for (_, bytes) in &mut packets {
+            self.disturb(bytes);
+        }
         packets
+    }
+    #[cfg(test)]
+    fn disturb(&mut self, bytes: &mut [u8]) {
+        use crate::engine::vm::random;
+        let Some(dice) = self.noise.as_mut().filter(|_| !bytes.is_empty()) else {
+            return;
+        };
+        // Mostly one bit, or the rest of the packet makes no sense either.
+        for _ in 0..[0, 0, 0, 1, 1, 1, 1, 3][(random(dice) >> 8) as usize % 8] {
+            let bit = random(dice) as usize % (bytes.len() * 8);
+            bytes[bit / 8] ^= 1 << (bit % 8);
+        }
     }
     /// A packet may get lost, so whether it left doesn't matter either.
     pub fn send(&self, to: SocketAddr, bytes: &[u8]) {
-        if let Some(socket) = self.socket.as_ref().filter(|_| is_near(&to)) {
+        if let Some(socket) = self.socket.as_ref().filter(|_| self.may_talk(&to)) {
             let _ = socket.send_to(bytes, to);
         }
     }

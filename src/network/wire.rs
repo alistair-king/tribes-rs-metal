@@ -4,6 +4,8 @@ mod build;
 mod write;
 
 pub use build::{build, Ask, Built, Unit};
+#[cfg(test)]
+pub use write::lies;
 pub use write::{class_number, known_class, write};
 
 use super::bits::{Read, Reader};

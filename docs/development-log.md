@@ -3896,3 +3896,7 @@ There are two more differences. The original doesn't pass the mod on, and ours d
 [The result](internet-servers.md) has what we found. The recordings showed the most important part: four of them hold a question about the player's files, which the code at `0x6a2c30` reads with one more flag than we did. The flag was 0 and last in its packet, so our check that every packet is read to its end couldn't see it. `events_follow_a_question_about_files` puts something after it.
 
 `a_match_survives_every_network` failed in about 1 of 12 runs, for another reason. A player's first camera circles the player until control goes over to them. If a packet from that short time arrives, the player's copy moves the camera 4 m back, where it stays. Nobody looks through it, so the test now skips cameras that nobody controls.
+
+### Protection from servers
+
+Games in which one side lied to the other never crashed, which looked too good. A counter showed that the lies arrived, up to 685 in a game. The real gaps came from reading the code: queues without a limit, and the original's lobby, which pastes a text from the server into the code of a button. With the guard switched off, the test's server did run its own script on the player's side.

@@ -251,6 +251,10 @@ impl Writing<'_> {
         let (bits, width) = (&mut *self.bits, field.width);
         let texts = self.known.text_bits();
         let origin = self.known.origin;
+        #[cfg(test)]
+        if lies::tell(field.kind, width, bits) {
+            return Ok(());
+        }
         match (field.kind, value) {
             ('w', Value::Word(n)) => bits.int(*n, 32),
             ('N', Value::Tag(n)) => bits.int(*n, texts),
@@ -406,4 +410,69 @@ fn argument(bits: &mut Writer, value: &Value, text_bits: usize) -> Read<()> {
         _ => return Err("a command can't have this argument".into()),
     }
     Ok(())
+}
+
+/// Extreme values instead of the right ones, for tests.
+#[cfg(test)]
+pub mod lies {
+    use super::Writer;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The state of the dice, and how many values are true for one lie.
+        pub static DICE: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+    }
+    thread_local! {
+        /// How many lies this thread told.
+        pub static TOLD: Cell<u32> = const { Cell::new(0) };
+    }
+    const NUMBERS: [f32; 12] = [
+        0.,
+        -0.,
+        -1.,
+        1e-30,
+        1e9,
+        -1e9,
+        f32::MAX,
+        f32::MIN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        2147483648.,
+    ];
+    const TEXTS: [&str; 8] = [
+        "",
+        "../../../etc/passwd",
+        "/etc/passwd",
+        "%n%s",
+        "\\\\..\\..",
+        "\u{1}99999999",
+        "\"; $broken = true; //",
+        "<bitmap:x><font:Arial:99999><just:right><a:x>",
+    ];
+    pub fn tell(kind: char, width: usize, bits: &mut Writer) -> bool {
+        let Some((mut dice, rate)) = DICE.get() else {
+            return false;
+        };
+        let mut roll = || (crate::engine::vm::random(&mut dice) >> 8) as usize;
+        let lie = roll().is_multiple_of(rate as usize);
+        let (which, what) = (roll(), roll() as u32);
+        DICE.set(Some((dice, rate)));
+        if !lie {
+            return false;
+        }
+        match kind {
+            'w' if which % 16 < 12 => bits.float(NUMBERS[which % 16]),
+            'w' => bits.int([what, u32::MAX, 1 << 31, 255][which % 4], 32),
+            'S' => bits.text(TEXTS[which % 8]),
+            'i' if width > 0 => {
+                let all = u32::MAX >> (32 - width);
+                bits.int([what & all, all, 0][which % 3], width);
+            }
+            'y' => bits.int(what & 255, 8),
+            _ => return false,
+        }
+        TOLD.set(TOLD.get() + 1);
+        true
+    }
 }

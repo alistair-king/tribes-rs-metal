@@ -5,7 +5,7 @@ use super::{
     methods::{add_rows, Row},
     Sim,
 };
-use crate::engine::vm::{Level, Vm};
+use crate::engine::vm::{from_bytes, to_bytes, Level, Vm};
 use num_bigint::BigUint;
 use std::{ffi::c_void, fmt::Write, fs, net::IpAddr, rc::Rc};
 
@@ -74,10 +74,6 @@ extern "C" {
         written: *mut usize,
     ) -> i32;
 }
-/// Each letter is one byte, as in the original.
-fn bytes(text: &str) -> Vec<u8> {
-    text.chars().map(|c| c as u8).collect()
-}
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
@@ -85,7 +81,7 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 fn sha1(text: &str) -> String {
-    let (data, mut out) = (bytes(text), [0; 20]);
+    let (data, mut out) = (to_bytes(text), [0; 20]);
     unsafe { CC_SHA1(data.as_ptr().cast(), data.len() as u32, out.as_mut_ptr()) };
     hex(&out)
 }
@@ -190,10 +186,8 @@ fn address(ip: IpAddr) -> Option<String> {
 
 impl Vm<Sim> {
     fn log_in(&mut self, name: &str, password: &str) {
-        let read = |file| {
-            let bytes = fs::read(self.files.user_root().join(file)).unwrap_or_default();
-            bytes.into_iter().map(char::from).collect::<String>()
-        };
+        let read =
+            |file| from_bytes(&fs::read(self.files.user_root().join(file)).unwrap_or_default());
         let account = Account::open(&read(CERTIFICATES), &read(KEYS), name, password);
         let login = &mut self.host.login;
         (login.account, login.refusal) = match account {

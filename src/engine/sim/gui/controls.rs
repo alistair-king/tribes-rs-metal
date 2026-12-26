@@ -6,7 +6,7 @@ use super::{
     },
     layout::int,
 };
-use crate::engine::vm::{number::to_float, Vm};
+use crate::engine::vm::{number::to_float, Level, Vm};
 use std::rc::Rc;
 
 /// Buttons that are on or off.
@@ -68,6 +68,10 @@ impl Vm<Sim> {
     /// Run code of a control, which finds it in `$ThisControl`.
     pub(super) fn command(&mut self, id: u32, field: &str) {
         let code = self.host.text(id, field);
+        if self.is_foreign(&code) {
+            let text = format!("Refused to run a text from the server: {code}");
+            return self.print(Level::Error, text);
+        }
         if !code.is_empty() {
             self.set_global("ThisControl", id);
             self.eval_text(&code);

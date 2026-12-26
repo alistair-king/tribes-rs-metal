@@ -42,6 +42,7 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 | `turret.rs`, `sensor.rs`, `targets.rs` | Turrets, who sees whom, the target list |
 | `vehicle.rs`, `vehicle/`, `mount.rs` | Vehicles that fly, hover or roll, and who sits in them |
 | `login.rs` | The account for servers on the Internet: opens it with the password, and answers the `t2csri_` commands of a server. `Account` holds the keys, `Login` what one connection has said so far |
+| `trust.rs` | Protection from servers of strangers: the question before joining one (`may_join`, `connectAnyway`), the limits (`is_flooded`), and texts that must not run as code (`is_foreign`) |
 | `sums.rs` | Sums over the files of shapes, which show whether a player has the same ones as the server. `file_sum` keeps the sum of each file, and `shapes_sum` joins them for one question |
 | `item.rs`, `deploy.rs`, `field.rs`, `storm.rs` | Things that lie around, room for deployables, force fields and zones, lightning |
 | `bot.rs`, `bot/` | Computer players: tasks, steps, senses, aiming, walking. `fit_leap` finds where a leap between two cells has no wall in its way, once for each leap |
@@ -85,7 +86,7 @@ const CALLS: &[Row] = &[
 
 ## Playing over a network
 
-`net.rs` holds the socket and what both sides share. `Peer` adds the time to a `Link`: when a packet is due, how long an answer takes, and when to give up. Packets go to and come from the local network only, which `is_near` decides.
+`net.rs` holds the socket and what both sides share. `Peer` adds the time to a `Link`: when a packet is due, how long an answer takes, and when to give up. Packets go to and come from the local network, which `is_near` decides, and the one server that the player agreed to, `Net::agreed`.
 
 **The server** keeps running the game as before. The connection of a player from outside is a `GameConnection` like that of the local player, with a `Guest` in `Sim::net`.
 

@@ -23,6 +23,9 @@ impl Tags {
         }
         format!("{MARK}{}", id + 1).into()
     }
+    pub(super) fn len(&self) -> usize {
+        self.text.len()
+    }
     /// The text for a tag, or for its number without the mark.
     pub(super) fn get(&self, tag: &str) -> Rc<str> {
         let id = super::number::to_int(tag.trim_start_matches(MARK)) as usize;
