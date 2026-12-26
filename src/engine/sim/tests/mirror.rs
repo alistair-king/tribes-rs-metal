@@ -412,3 +412,41 @@ fn scripts_know_the_time_of_a_recording() {
     let now = vm.eval_text("return isPlayingDemo() SPC getDemoCurrentTime();");
     assert_eq!(&*now, "0 0");
 }
+
+/// The names of links between datablocks are ours, so each must lead to the
+/// right kind of thing. Emitters leave out what is as usual.
+#[test]
+#[ignore = "requires recordings and the local installer"]
+fn recorded_sounds_can_be_heard() {
+    let links = [
+        ("AudioProfile", "description", "AudioDescription"),
+        ("AudioProfile", "effect", "EffectProfile"),
+        ("ShapeBaseData", "explosion", "ExplosionData"),
+        ("ShapeBaseData", "underwaterExplosion", "ExplosionData"),
+        ("ShapeBaseData", "debris", "DebrisData"),
+    ];
+    for (i, file) in recordings().iter().enumerate().take(THREADS) {
+        let user = folder(&format!("recorded-sounds{i}"));
+        let mut vm = viewer(&user);
+        vm.watch(file);
+        boot::run(&mut vm, 5000);
+        let all: Vec<_> = vm.host.ids().collect();
+        let mut found = [0; 5];
+        for (link, (class, field, kind)) in links.iter().enumerate() {
+            for id in all.iter().filter(|id| vm.host.is_a(**id, class)) {
+                if let Some(to) = vm.host.reference(*id, field) {
+                    assert!(vm.host.is_a(to, kind), "{class} {field} {i}");
+                    found[link] += 1;
+                }
+            }
+        }
+        assert!(found[0] > 100 && found[2] > 5 && found[4] > 5, "{found:?}");
+        let emitters = all.iter().filter(|id| vm.host.is_a(**id, "AudioEmitter"));
+        let mut emitters = emitters.peekable();
+        assert!(emitters.peek().is_some(), "recording {i}");
+        for id in emitters {
+            assert!(vm.host.number(*id, "volume") > 0., "recording {i}");
+            assert!(vm.host.is_on(*id, "isLooping"), "recording {i}");
+        }
+    }
+}

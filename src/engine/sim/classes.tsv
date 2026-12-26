@@ -1518,19 +1518,19 @@ AudioEmitter	SceneObject	64
 	fileName	text	1	
 	useProfileDescription	bool	1	0
 	outsideAmbient	bool	1	1
-	volume	float	1	0
-	isLooping	bool	1	0
-	is3D	bool	1	0
-	minDistance	float	1	0
-	maxDistance	float	1	0
-	coneInsideAngle	int	1	0
-	coneOutsideAngle	int	1	0
-	coneOutsideVolume	float	1	0
-	coneVector	float3	1	0 0 0
-	loopCount	int	1	0
+	volume	float	1	1
+	isLooping	bool	1	1
+	is3D	bool	1	1
+	minDistance	float	1	1
+	maxDistance	float	1	100
+	coneInsideAngle	int	1	360
+	coneOutsideAngle	int	1	360
+	coneOutsideVolume	float	1	1
+	coneVector	float3	1	0 0 1
+	loopCount	int	1	-1
 	minLoopGap	int	1	0
 	maxLoopGap	int	1	0
-	type	enum	1	DefaultAudioType	DefaultAudioType|ChatAudioType|GuiAudioType|EffectAudioType|VoiceAudioType
+	type	enum	1	EffectAudioType	DefaultAudioType|ChatAudioType|GuiAudioType|EffectAudioType|VoiceAudioType
 Precipitation	GameBase	263168
 	percentage	float	1	1
 	color1	color	1	-1.000000 0.000000 0.000000 1.000000

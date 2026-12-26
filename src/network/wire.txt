@@ -80,7 +80,7 @@ AudioDescription
     coneOutsideVolume:f6 coneVector:n8 environmentLevel:w }
   type:i3
 AudioProfile
-  environment?:D description?:D effect?:D filename:S
+  description?:D effect?:D environment?:D filename:S
 EffectProfile
   minDistance:w maxDistance:w audioScale:w directional:y effectname:S
 DecalData
@@ -101,7 +101,7 @@ ShapeBaseData : GameBaseData
   cameraMaxDist?:w cameraMinDist?:w cameraDefaultFov?:w cameraMinFov?:w cameraMaxFov?:w
   debrisShapeName:S ?{ sensorRadius:i10 sensorColor:c } heatSignature?:w
   cmdCategory:S cmdMiniIconName:S canControl:b canObserve:b observeThroughObject:b emap:b
-  isInvincible:b renderWhenDestroyed:b cmdIcon?:D debris?:D underwaterExplosion?:D explosion?:D
+  isInvincible:b renderWhenDestroyed:b cmdIcon?:D explosion?:D underwaterExplosion?:D debris?:D
   inheritEnergyFromMount:b firstPersonOnly:b useEyePoint:b shieldEffectLifetimeMS:w
   ?{ shieldEffectScale[3]:w }
   *8{ ?{ @slot hudImageNameFriendly:S hudImageNameEnemy?:S hudRenderCenter:b hudRenderModulated:b

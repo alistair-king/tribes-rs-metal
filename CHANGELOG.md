@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.36 — 2026-12-27
+
+### Changed
+
+- Recordings have their sounds back: weapons, jets, engines, machines, rain, wind and animals. Two links in the messages of a server had the wrong names, so most sounds played without a volume.
+- Explosions and debris of players, vehicles, turrets and buildings are no longer swapped in recordings.
+- An `AudioEmitter` starts with the values of the original, such as full volume and endless repeats.
+- Together with an older version of this program, the player who joins loses most sounds, and explosions and debris are swapped. The same goes for recordings of matches that an older version hosted.
+
 ## 0.2.35 — 2026-12-27
 
 ### Changed

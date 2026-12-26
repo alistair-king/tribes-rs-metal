@@ -3910,3 +3910,5 @@ The first fix, remembering types, halved the time of the list. After that nothin
 `the_same_seed_gives_the_same_match` prints a number for a whole match. It stayed the same through all of this, and the old code gives it too. At first it changed with every start, because the boot script takes its seed from the clock.
 
 The shader could discard pixels, in a mode that nothing used. That alone cost a third of the graphics chip's time. Probably the chip can't skip hidden surfaces in advance if a shader might still discard them.
+
+Recordings had few sounds, and matches of our own had all of them. We had named two links of `AudioProfile` wrongly in `wire.txt`: what we read as the environment was the description, with the volume in it. Between two of our own programs that goes unnoticed, because both make the same mistake. The class at the other end of a link gives it away, so `recorded_sounds_can_be_heard` now checks that. The same look at all links showed that explosion and debris were swapped in `ShapeBaseData`.
