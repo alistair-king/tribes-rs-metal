@@ -52,6 +52,7 @@ use calls::Calls;
 use classes::{Class, Classes, Field};
 use data::{Data, Kind};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
     time::Instant,
@@ -120,6 +121,8 @@ pub struct Object {
     datablock: bool,
     /// Entry in the target list, or -1.
     target: i32,
+    /// Its type bits, and the `Sim::kinds` for which they hold.
+    kind: Cell<(u32, u32)>,
 }
 
 /// Something to run later. It is dropped if its object is deleted first.
@@ -135,6 +138,8 @@ pub struct Sim {
     /// Several objects can share a name. The newest one is found.
     names: HashMap<Box<str>, Vec<u32>>,
     next: u32,
+    /// Goes up when something happens that can change the types of others.
+    kinds: u32,
     classes: Rc<Classes>,
     calls: Rc<Calls>,
     /// Milliseconds of game time.
@@ -220,6 +225,7 @@ impl Default for Sim {
             objects: HashMap::new(),
             names: HashMap::new(),
             next: FIRST_ID,
+            kinds: 1,
             classes: Classes::load().into(),
             calls: Calls::load().into(),
             time: 0,
@@ -289,15 +295,36 @@ impl Sim {
     /// Type bits, which searches filter by. A datablock can add its own, such
     /// as a generator's.
     pub fn type_mask(&self, id: u32) -> u32 {
-        let data = self.reference(id, "dataBlock");
-        let extra = data.map_or(0, |id| to_int(&self.text(id, "dynamicType")));
-        let mask = self.class(id).mask | extra;
+        let kind = &self.objects[&id].kind;
+        let mask = match kind.get() {
+            (at, mask) if at == self.kinds => mask,
+            _ => {
+                let mask = self.find_type(id);
+                kind.set((self.kinds, mask));
+                mask
+            }
+        };
         // A dead player is a corpse.
         let dead = |s: &shape::Shape| s.health != shape::Health::Enabled;
         if mask & PLAYER != 0 && self.shapes.get(&id).is_some_and(dead) {
             return mask & !PLAYER | CORPSE;
         }
         mask
+    }
+    /// The type of the class and of the datablock.
+    fn find_type(&self, id: u32) -> u32 {
+        let data = self.reference(id, "dataBlock");
+        let extra = data.map_or(0, |id| to_int(&self.text(id, "dynamicType")));
+        self.class(id).mask | extra
+    }
+    /// A field of this object has changed, or whether others can refer to it.
+    fn forget_type(&mut self, id: u32) {
+        let object = &self.objects[&id];
+        object.kind.set((0, 0));
+        // Anything can serve as a datablock if it has this field.
+        if object.dynamic.contains_key("dynamictype") || self.is_a(id, "SimDataBlock") {
+            self.kinds += 1;
+        }
     }
     pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
         let mut ids: Vec<_> = self.objects.keys().copied().collect();
@@ -386,6 +413,11 @@ impl Sim {
     }
     fn set_at(&mut self, id: u32, name: &str, index: &str, value: &str) {
         self.screen.changed(id);
+        if ["datablock", "dynamictype"].contains(&name) {
+            self.forget_type(id);
+            // It may be about to get the field.
+            self.kinds += u32::from(name == "dynamictype");
+        }
         let Some((field, element)) = self.element(id, name, index) else {
             let object = self.objects.get_mut(&id).unwrap();
             let name = dynamic_name(name, index);
@@ -455,6 +487,7 @@ impl Sim {
                 registered: false,
                 datablock,
                 target: -1,
+                kind: Cell::default(),
             },
         );
         id
@@ -665,6 +698,7 @@ impl Vm<Sim> {
         let is = |vm: &Self, class| vm.host.is_a(id, class);
         let name = self.host.objects[&id].name.clone();
         self.host.objects.get_mut(&id).unwrap().registered = true;
+        self.host.forget_type(id);
         self.host.rename(id, &name);
         let class = self.host.class(id).name.clone();
 
@@ -799,6 +833,7 @@ impl Vm<Sim> {
         for set in sets {
             self.host.remove_member(set, id);
         }
+        self.host.forget_type(id);
         self.host.forget_name(id, &name);
         methods::close(self, id);
         self.host.connections.remove(&id);

@@ -213,6 +213,7 @@ impl Sim {
             }
         }
         self.name_states(id);
+        self.forget_type(id);
         unknown
     }
     /// Ways to states that got their names after them.

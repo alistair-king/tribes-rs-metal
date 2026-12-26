@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.30 — 2026-12-27
+
+### Added
+
+- A test that plays the same match twice and compares where everything is. It prints a number to compare with other versions.
+
+### Changed
+
+- The game remembers the type of each object instead of looking it up for every search along a line. Listing what is seen takes about half as long, with the same matches as before.
+
 ## 0.2.29 — 2026-12-27
 
 ### Added

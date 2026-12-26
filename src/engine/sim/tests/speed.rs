@@ -11,7 +11,10 @@ use crate::engine::{
     draw::{self, Event, Feed, Game},
     sim::scene::Scene,
 };
-use std::time::Instant;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    time::Instant,
+};
 
 /// The whole screen of a 16 inch MacBook Pro.
 const SIZE: [u32; 2] = [3456, 2234];
@@ -97,15 +100,24 @@ fn is_wanted() -> bool {
     }
     wanted
 }
-fn measure_match(mission: &str, bots: &str) {
-    if !is_wanted() {
-        return;
-    }
+/// A match that goes the same way every time.
+fn seeded(mission: &str, bots: &str) -> (Vm<Sim>, Folder) {
     let user = folder("speed");
+    // At the start the scripts take the seed from the clock.
+    let scripts = user.0.join("user/base/scripts/autoexec");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("seed.cs"), "setRandomSeed(1);").unwrap();
     let mut vm = host_mode(&user, mission, "CTF", &["-bot", bots]);
     vm.seed_random(1);
     press(&mut vm, "mouse", "button0");
     wait_for_match(&mut vm);
+    (vm, user)
+}
+fn measure_match(mission: &str, bots: &str) {
+    if !is_wanted() {
+        return;
+    }
+    let (mut vm, _user) = seeded(mission, bots);
     ticks(&mut vm, 600);
     assert!(is_true(
         &mut vm,
@@ -153,4 +165,65 @@ fn speed_of_the_longest_recording() {
 #[ignore = "requires recordings and the local installer"]
 fn speed_of_another_recording() {
     measure_recording(1);
+}
+
+/// A number for where everything was in each second of a match, and for the
+/// scores. Compare it before and after a change that shouldn't change the game.
+fn fingerprint(mission: &str) -> Vec<u64> {
+    let (mut vm, _user) = seeded(mission, "16");
+    let mut seen = DefaultHasher::new();
+    let mut prints = Vec::new();
+    for _ in 0..40 {
+        ticks(&mut vm, 31);
+        for id in vm.host.space.placed.clone() {
+            let place = vm.host.transform(id);
+            let numbers = place.position.iter().chain(place.rotation.iter().flatten());
+            numbers.for_each(|n| n.to_bits().hash(&mut seen));
+            let (kind, hidden) = (vm.host.type_mask(id), vm.host.is_hidden(id));
+            // A dead player has another type than others.
+            if vm.host.is_alive(id) {
+                assert_eq!(kind, vm.host.find_type(id), "{id}");
+            }
+            (id, kind, hidden).hash(&mut seen);
+        }
+        vm.global("TeamScore1").hash(&mut seen);
+        prints.push(seen.finish());
+    }
+    prints
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn the_same_seed_gives_the_same_match() {
+    std::thread::scope(|scope| {
+        for mission in ["Katabatic", "Sanctuary"] {
+            scope.spawn(move || {
+                let runs = [0; 2].map(|_| scope.spawn(move || fingerprint(mission)));
+                let [a, b] = runs.map(|run| run.join().unwrap());
+                println!("{mission}: {:x} {:x} {:x}", a[4], a[19], a[39]);
+                assert_eq!(a, b, "{mission}");
+            });
+        }
+    });
+}
+/// The type of an object follows its datablock, whatever happens to that.
+#[test]
+fn types_follow_the_datablock() {
+    let (mut vm, _dir) = machine("types");
+    vm.eval_text(
+        "datablock StaticShapeData(Plain) {}; datablock StaticShapeData(Marked) { dynamicType = 64; };
+         new StaticShape(S) { dataBlock = Plain; };
+         function type() { return S.getType() & 448; }",
+    );
+    check(
+        &mut vm,
+        &[
+            ("return type();", "0"),
+            ("S.setDataBlock(Marked); return type();", "64"),
+            ("Marked.dynamicType = 128; return type();", "128"),
+            ("Marked.dynamicType = \"\"; return type();", "0"),
+            ("Plain.dynamicType = 256; return type();", "0"),
+            ("S.setDataBlock(Plain); return type();", "256"),
+            ("Plain.delete(); return type();", "0"),
+        ],
+    );
 }

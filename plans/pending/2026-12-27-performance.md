@@ -1,6 +1,6 @@
 # Faster pictures
 
-Date: 2026-12-27. Status: waits for approval. Only the measurement exists.
+Date: 2026-12-27. Status: approved on 27 December 2026. Stage 1 is done.
 
 ## Purpose
 
@@ -36,11 +36,14 @@ Each stage ends with the measurement, the whole test suite and a commit.
 
 ```text
 object.type = class mask | dynamicType of its datablock
-    set when the object registers, gets a datablock, or a datablock's dynamicType changes
+    looked up again after the object registers or gets a datablock,
+    or any datablock appears, goes or changes its dynamicType
 type_mask(object) = object.type, or corpse if a dead player
 ```
 
 → Check: a test compares the kept type with the looked-up one for every object, during a match with bots and after a script changes `dynamicType`. The same seed gives the same match before and after.
+
+**Done on 27 December 2026.** `the_same_seed_gives_the_same_match` also prints a number for where everything was during 40 seconds. It is the same for the code before and after, on both missions with 16 bots. `types_follow_the_datablock` changes and deletes datablocks. With 16 bots on Katabatic, half of the lists now take less than 3.0 ms and half of the steps less than 4.4 ms, and 104 of 1,140 pictures are late. The first measurements took another seed each time, so small differences mean nothing.
 
 ### Stage 2: Look at fewer things on a line
 
