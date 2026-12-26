@@ -1,6 +1,6 @@
 # Faster pictures
 
-Date: 2026-12-27. Status: approved on 27 December 2026. Stages 1, 3 and 4 are done, stage 2 wasn't needed.
+Date: 2026-12-27. Status: completed on 27 December 2026. Stage 2 wasn't needed, and one check of stage 4 isn't met.
 
 ## Purpose
 
@@ -79,6 +79,27 @@ With 16 bots on Katabatic, half of the steps take less than 2.4 ms and the slowe
 See what makes 1 % of the pictures take more than 10 ms in the match with bots. Check whether the window keeps its samples and depths between pictures. They would take about 250 MB at full screen, and Metal can do without.
 
 → Check: pictures before and after are the same.
+
+**Done on 27 December 2026.** The shader had a mode for discarding pixels that nothing used. Without it, half of the pictures take 2.2 ms instead of 3.5. Samples and depths did stay in memory between pictures, 248 MB at full screen, and no longer do. If Metal says that a picture is too heavy for that, the next ones store them again.
+
+Either change alone leaves all nine test pictures the same to the byte. With both, 1, 11 and 13 bytes differ in three of them, by one step of 255. We don't know why. The slowest pictures didn't change: the worst still takes about 10 ms, and we haven't found out what makes them slow.
+
+A window with Metal's own checks on ran for 20 seconds without a complaint. Nobody has looked at that window yet.
+
+## Result
+
+Milliseconds, measured like the first table but with a fixed seed.
+
+| | Katabatic, no bots | Katabatic, 16 bots | Sanctuary, 16 bots | Recording 0 | Recording 1 |
+|---|---|---|---|---|---|
+| Step, half are below | 0.4 | 2.5 | 1.5 | 1.6 | 1.6 |
+| Step, worst | 0.8 | 13 | 7.8 | 6.5 | 7.6 |
+| List, half are below | 1.0 | 1.5 | 1.0 | 1.6 | 1.4 |
+| Graphics chip, half are below | 2.2 | 2.2 | 2.1 | 3.7 | 2.3 |
+| Graphics chip, 99 % are below | 5.1 | 6.6 | 6.3 | 8.4 | 7.1 |
+| Late pictures of 1,140 | 0 | 21 | 1 | 2 | 2 |
+
+The first picture of a mission still takes 0.1 to 0.25 s. It isn't counted here.
 
 ## Decisions
 

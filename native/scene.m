@@ -25,7 +25,9 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     id<MTLBuffer> moving[FramesInFlight];
     NSUInteger turn;
     dispatch_semaphore_t free;
-    MTLRenderPassDescriptor *shadePass;
+    MTLRenderPassDescriptor *shadePass, *pass;
+    // Set when a picture was too much to draw without memory for its samples.
+    _Atomic(BOOL) heavy;
 }
 - (instancetype)initWithShader:(NSString *)shader {
     self = [super init];
@@ -109,13 +111,13 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
 }
 // The caller presents and commits. Nothing waits for the graphics card here
 // unless it is three pictures behind.
-- (id<MTLCommandBuffer>)draw:(const SceneFrame *)f into:(MTLRenderPassDescriptor *)pass
-                       width:(NSUInteger)width height:(NSUInteger)height {
+- (id<MTLCommandBuffer>)draw:(const SceneFrame *)f into:(id<MTLTexture>)result {
     dispatch_semaphore_wait(free, DISPATCH_TIME_FOREVER);
     dispatch_semaphore_t done = free;
     id<MTLCommandBuffer> commands = [queue commandBuffer];
     [commands addCompletedHandler:^(id<MTLCommandBuffer> b) {
         if (b.error) NSLog(@"Scene: %@", b.error);
+        if (b.error.code == MTLCommandBufferErrorMemoryless) self->heavy = YES;
         dispatch_semaphore_signal(done);
     }];
     turn = (turn + 1) % FramesInFlight;
@@ -131,9 +133,12 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
                width:SceneShadeSize height:SceneShadeSize];
         [e endEncoding];
     }
-    pass.colorAttachments[0].clearColor = MTLClearColorMake(f->views->fog[0], f->views->fog[1], f->views->fog[2], 1);
+    [self passInto:result].colorAttachments[0].clearColor = MTLClearColorMake(f->views->fog[0], f->views->fog[1], f->views->fog[2], 1);
     id<MTLRenderCommandEncoder> e = [commands renderCommandEncoderWithDescriptor:pass];
-    [self encode:e draws:f->draws count:f->drawCount views:f->views count:f->viewCount width:width height:height];
+    // The window's picture can go on to the screen.
+    pass.colorAttachments[0].resolveTexture = nil;
+    [self encode:e draws:f->draws count:f->drawCount views:f->views count:f->viewCount
+           width:result.width height:result.height];
     [e endEncoding];
     return commands;
 }
@@ -165,27 +170,38 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     textures[@(SceneShades)] = result;
     return YES;
 }
+// Draw into a picture of this size. Its samples and depths exist only while the
+// graphics card draws, so they take no memory
+// unless there is too much to draw.
+- (MTLRenderPassDescriptor *)passInto:(id<MTLTexture>)result {
+    id<MTLTexture> last = pass.colorAttachments[0].texture;
+    MTLStorageMode storage = heavy ? MTLStorageModePrivate : MTLStorageModeMemoryless;
+    if (last.width != result.width || last.height != result.height || last.storageMode != storage) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:Color width:result.width
+                                                                                    height:result.height mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget;
+        d.textureType = MTLTextureType2DMultisample;
+        d.sampleCount = Samples;
+        d.storageMode = storage;
+        pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = [_device newTextureWithDescriptor:d];
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+        d.pixelFormat = Depth;
+        pass.depthAttachment.texture = [_device newTextureWithDescriptor:d];
+        pass.depthAttachment.loadAction = MTLLoadActionClear;
+        pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+        pass.depthAttachment.clearDepth = 1;
+    }
+    pass.colorAttachments[0].resolveTexture = result;
+    return pass;
+}
 // A picture in memory instead of a window's.
-- (MTLRenderPassDescriptor *)passWithWidth:(NSUInteger)width height:(NSUInteger)height {
+- (id<MTLTexture>)pictureWithWidth:(NSUInteger)width height:(NSUInteger)height {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:Color width:width height:height mipmapped:NO];
     d.usage = MTLTextureUsageRenderTarget;
     d.storageMode = MTLStorageModeShared;
-    id<MTLTexture> result = [_device newTextureWithDescriptor:d];
-    d.textureType = MTLTextureType2DMultisample;
-    d.sampleCount = Samples;
-    d.storageMode = MTLStorageModePrivate;
-    id<MTLTexture> color = [_device newTextureWithDescriptor:d];
-    d.pixelFormat = Depth;
-    id<MTLTexture> depth = [_device newTextureWithDescriptor:d];
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = color;
-    pass.colorAttachments[0].resolveTexture = result;
-    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-    pass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
-    pass.depthAttachment.texture = depth;
-    pass.depthAttachment.loadAction = MTLLoadActionClear;
-    pass.depthAttachment.clearDepth = 1;
-    return pass;
+    return [_device newTextureWithDescriptor:d];
 }
 - (void)encode:(id<MTLRenderCommandEncoder>)e draws:(const SceneDraw *)draws count:(size_t)count
          views:(const SceneView *)views count:(size_t)viewCount width:(NSUInteger)width height:(NSUInteger)height {
@@ -266,11 +282,9 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     hidden = NO;
     const SceneFrame *f = [self step];
     if (!f) return;
-    CGSize size = self.drawableSize;
-    MTLRenderPassDescriptor *pass = self.currentRenderPassDescriptor;
     id<CAMetalDrawable> drawable = self.currentDrawable;
-    if (!pass || !drawable) return;
-    id<MTLCommandBuffer> commands = [renderer draw:f into:pass width:size.width height:size.height];
+    if (!drawable) return;
+    id<MTLCommandBuffer> commands = [renderer draw:f into:drawable.texture];
     [commands presentDrawable:drawable];
     [commands commit];
 }
@@ -354,8 +368,6 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
         NSRect rect = NSMakeRect(0, 0, 1280, 800);
         GameView *view = [[GameView alloc] initWithFrame:rect device:renderer.device];
         view.colorPixelFormat = Color;
-        view.depthStencilPixelFormat = Depth;
-        view.sampleCount = Samples;
         view.preferredFramesPerSecond = NSScreen.mainScreen.maximumFramesPerSecond;
         view->renderer = renderer;
         view->game = *game;
@@ -408,10 +420,9 @@ int scene_picture(const char *shader, const SceneFrame *f, uint32_t width, uint3
     @autoreleasepool {
         SceneRenderer *renderer = [[SceneRenderer alloc] initWithShader:@(shader)];
         if (!renderer) return 1;
-        MTLRenderPassDescriptor *pass = [renderer passWithWidth:width height:height];
-        id<MTLTexture> result = pass.colorAttachments[0].resolveTexture;
+        id<MTLTexture> result = [renderer pictureWithWidth:width height:height];
         [renderer load:f];
-        id<MTLCommandBuffer> commands = [renderer draw:f into:pass width:width height:height];
+        id<MTLCommandBuffer> commands = [renderer draw:f into:result];
         [commands commit];
         [commands waitUntilCompleted];
         if (commands.status != MTLCommandBufferStatusCompleted) return 2;
@@ -432,7 +443,7 @@ int scene_time(const char *shader, const SceneGame *game, double seconds, uint32
                uint32_t count, double *result) {
     SceneRenderer *renderer = [[SceneRenderer alloc] initWithShader:@(shader)];
     if (!renderer) return 1;
-    MTLRenderPassDescriptor *pass = [renderer passWithWidth:width height:height];
+    id<MTLTexture> picture = [renderer pictureWithWidth:width height:height];
     for (uint32_t i = 0; i < count; i++) @autoreleasepool {
         double *times = result + i * 4;
         CFTimeInterval start = CACurrentMediaTime();
@@ -440,7 +451,7 @@ int scene_time(const char *shader, const SceneGame *game, double seconds, uint32
         CFTimeInterval played = CACurrentMediaTime();
         [renderer load:f];
         CFTimeInterval loaded = CACurrentMediaTime();
-        id<MTLCommandBuffer> commands = [renderer draw:f into:pass width:width height:height];
+        id<MTLCommandBuffer> commands = [renderer draw:f into:picture];
         [commands commit];
         CFTimeInterval listed = CACurrentMediaTime();
         [commands waitUntilCompleted];

@@ -3903,8 +3903,10 @@ Games in which one side lied to the other never crashed, which looked too good. 
 
 ### Where the time goes
 
-`tests/speed.rs` runs a game with the real renderer and times its parts. With 16 bots on Katabatic the processor was late for 303 of 1,140 pictures. We had suspected the bots or the graphics chip. The samples showed something plainer: about half of the processor's time goes to the search for what a line hits, because it asks every object for its type by name, and most of those searches come from drawing. [The plan](../plans/pending/2026-12-27-performance.md) starts there.
+`tests/speed.rs` runs a game with the real renderer and times its parts. With 16 bots on Katabatic the processor was late for 303 of 1,140 pictures. We had suspected the bots or the graphics chip. The samples showed something plainer: about half of the processor's time goes to the search for what a line hits, because it asks every object for its type by name, and most of those searches come from drawing. [The plan](../plans/completed/2026-12-27-performance.md) starts there.
 
 The first fix, remembering types, halved the time of the list. After that nothing stood out any more, and names in general were the cost. The worst stops weren't in any average: a picture had to be unpacked the moment it was first needed. They only showed when we printed what each slow picture had loaded.
 
 `the_same_seed_gives_the_same_match` prints a number for a whole match. It stayed the same through all of this, and the old code gives it too. At first it changed with every start, because the boot script takes its seed from the clock.
+
+The shader could discard pixels, in a mode that nothing used. That alone cost a third of the graphics chip's time. Probably the chip can't skip hidden surfaces in advance if a shader might still discard them.

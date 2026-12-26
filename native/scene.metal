@@ -18,8 +18,9 @@ struct View {
     // Place and reach, then colour. The last part of eye says how many.
     struct { float4 place, color; } lights[16];
 };
-// These match src/engine/draw.rs.
-constant uint SCREEN = 1, LIT = 2, FOG = 4, CUTOUT = 8, WEIGHTED = 16, FADES = 32, BAKED = 64, CLAMPED = 2048, REFLECTS = 4096;
+// These match src/engine/draw.rs. Nothing discards pixels: having
+// that in the shader cost a third of the time, even where it wasn't used.
+constant uint SCREEN = 1, LIT = 2, FOG = 4, WEIGHTED = 16, FADES = 32, BAKED = 64, CLAMPED = 2048, REFLECTS = 4096;
 
 struct Point {
     float4 position [[position]];
@@ -68,7 +69,6 @@ fragment float4 sceneFragment(Point in [[stage_in]], constant View &view [[buffe
                               texture2d<float> baked [[texture(1)]],
                               sampler tiled [[sampler(0)]], sampler edge [[sampler(1)]]) {
     float4 texel = draw.mode & CLAMPED ? picture.sample(edge, in.uv) : picture.sample(tiled, in.uv);
-    if ((draw.mode & CUTOUT) && texel.a < 0.5) discard_fragment();
     float shine = texel.a;
     if (draw.mode & WEIGHTED) texel.a = 1;
     float4 color = texel * in.color;

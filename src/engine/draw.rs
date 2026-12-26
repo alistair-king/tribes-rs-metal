@@ -25,8 +25,6 @@ pub mod mode {
     pub const LIT: u32 = 2;
     /// Turns into the colour of the fog with distance.
     pub const FOG: u32 = 4;
-    /// Pixels are either there or not.
-    pub const CUTOUT: u32 = 8;
     /// The vertices, not the picture, say how much shows.
     pub const WEIGHTED: u32 = 16;
     /// Disappears with distance.
