@@ -97,10 +97,16 @@ impl Vm<Sim> {
                         client,
                         why: why.into(),
                     },
-                    None => Greeting::Answer {
-                        protocol: PROTOCOL,
-                        numbers: Numbers { server, client },
-                    },
+                    None => {
+                        let old = self.guest_at(from);
+                        if let Some(guest) = old.and_then(|id| self.host.net.guests.get_mut(&id)) {
+                            guest.again = Some(client);
+                        }
+                        Greeting::Answer {
+                            protocol: PROTOCOL,
+                            numbers: Numbers { server, client },
+                        }
+                    }
                 };
                 self.host.net.greet(from, &answer);
             }
@@ -126,16 +132,23 @@ impl Vm<Sim> {
             protocol: PROTOCOL,
             id,
         };
-        if let Some(id) = self.guest_at(from) {
-            if self.host.net.guests[&id].peer.numbers == numbers {
+        let old = self.guest_at(from);
+        if let Some(id) = old {
+            let guest = &self.host.net.guests[&id];
+            if guest.peer.numbers == numbers {
                 // Our answer got lost.
                 return self.host.net.greet(from, &accept(id));
             }
-            self.dismiss(id, LEFT, false);
+            // It is late, from before the player joined, unless the player has
+            // asked again since.
+            if guest.again != Some(numbers.client) {
+                return;
+            }
         }
         // Whoever knows this number can receive packets at its address.
         let known = numbers.server == self.host.net.secret((from, numbers.client));
         let count = to_int(&self.global("HostGamePlayerCount")) as i32;
+        let count = count - i32::from(old.is_some());
         let most = to_int(&self.global("Host::MaxPlayers")) as i32;
         let why = if !known || protocol != PROTOCOL {
             Some("CR_INVALID_CONNECT_PACKET")
@@ -150,6 +163,9 @@ impl Vm<Sim> {
                 why: why.into(),
             };
             return self.host.net.greet(from, &reject);
+        }
+        if let Some(id) = old {
+            self.dismiss(id, LEFT, false);
         }
         let class = self.host.classes.find("GameConnection").expect("a class");
         let id = self.host.insert(class, "", false);
@@ -550,3 +566,67 @@ const CALLS: &[Row] = &[
         ().into()
     }),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::vfs::Vfs;
+
+    /// Only a new attempt that is valid takes the place of a player.
+    #[test]
+    fn late_requests_do_not_end_a_game() {
+        let folder = std::env::temp_dir().join(format!("tribes-again-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("base")).unwrap();
+        let mut vm = Vm::new(Sim::default(), Vfs::open(&folder, &folder).unwrap());
+        vm.start_sim();
+        vm.host.net.open = true;
+        vm.eval_text(
+            "$Host::MaxPlayers = 1; $HostGamePlayerCount = 0;
+             function GameConnection::onConnect(%c) { $HostGamePlayerCount++; }
+             function GameConnection::onDrop(%c) { $HostGamePlayerCount--; }",
+        );
+        let from = SocketAddr::from(([127, 0, 0, 1], 9));
+        let ask = |vm: &mut Vm<Sim>, client| {
+            let password = String::new();
+            vm.greeted(
+                from,
+                Greeting::Ask {
+                    protocol: PROTOCOL,
+                    client,
+                    password,
+                },
+            );
+        };
+        let join = |vm: &mut Vm<Sim>, client, protocol, wrong| {
+            let server = vm.host.net.secret((from, client)) ^ wrong;
+            let numbers = Numbers { server, client };
+            let args = Vec::new();
+            vm.greeted(
+                from,
+                Greeting::Join {
+                    numbers,
+                    protocol,
+                    args,
+                },
+            );
+            vm.guest_at(from)
+        };
+        ask(&mut vm, 1);
+        ask(&mut vm, 2);
+        let player = join(&mut vm, 2, PROTOCOL, 0);
+        assert!(player.is_some());
+        // Twice the same, the late one of the first attempt, and a made-up one.
+        assert_eq!(join(&mut vm, 2, PROTOCOL, 0), player);
+        assert_eq!(join(&mut vm, 1, PROTOCOL, 0), player);
+        assert_eq!(join(&mut vm, 3, PROTOCOL, 1), player);
+        // The player's program started again. A bad request changes nothing.
+        ask(&mut vm, 4);
+        assert_eq!(join(&mut vm, 4, PROTOCOL, 1), player);
+        assert_eq!(join(&mut vm, 4, PROTOCOL - 1, 0), player);
+        let second = join(&mut vm, 4, PROTOCOL, 0);
+        assert!(second.is_some() && second != player);
+        assert_eq!(vm.host.net.guests.len(), 1);
+        assert_eq!(&*vm.global("HostGamePlayerCount"), "1");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

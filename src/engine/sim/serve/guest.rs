@@ -114,6 +114,8 @@ pub(in crate::engine::sim) struct Guest {
     /// Why it goes, for scripts and for the player if it doesn't know yet.
     pub why: Rc<str>,
     pub farewell: Option<Rc<str>>,
+    /// The number of a new attempt to join from the same address.
+    pub(super) again: Option<u32>,
 }
 /// What the player knows about the world.
 #[derive(Default)]
@@ -126,6 +128,11 @@ pub(in crate::engine::sim) struct Seen {
     /// Numbers of the datablocks.
     pub datablocks: HashMap<u32, u32>,
     packets: u32,
+    /// Packets up to this one are about an earlier mission.
+    before: u32,
+    /// First descriptions on their way outside of packets' own objects, by
+    /// number. Those of an earlier mission may still be among them.
+    announced: HashMap<u32, u32>,
     visible: [u32; 16],
     fov: Option<u32>,
     /// How many wheels a model has.
@@ -148,6 +155,7 @@ impl Guest {
             texts: HashMap::new(),
             why: "".into(),
             farewell: Some("".into()),
+            again: None,
         }
     }
     pub(super) fn ghost_message(&mut self, message: u32, count: usize) {
@@ -174,6 +182,7 @@ impl Guest {
         for (number, ghost) in &mut ghosts {
             ghost.stage = Stage::Coming;
             let object = self.seen.introduce(vm, client, ghost);
+            *self.seen.announced.entry(*number).or_default() += 1;
             self.peer.link.post(Record {
                 class: "GhostAlwaysObjectEvent",
                 fields: vec![
@@ -248,6 +257,7 @@ impl Seen {
         self.numbers.clear();
         self.scoped.clear();
         self.visible = [0; 16];
+        self.before = self.packets;
     }
 
     /// A packet arrived or was lost.
@@ -255,14 +265,27 @@ impl Seen {
         for event in events {
             if event.class == "GhostAlwaysObjectEvent" {
                 let number = event.int("ghost").unwrap_or(0) as u32;
-                if let Some(ghost) = self.ghosts.get_mut(&number) {
+                let left = self.announced.get(&number).map_or(0, |n| n - 1);
+                if left > 0 {
+                    self.announced.insert(number, left);
+                    continue;
+                }
+                self.announced.remove(&number);
+                let ghost = self.ghosts.get_mut(&number);
+                if let Some(ghost) = ghost.filter(|ghost| ghost.stage == Stage::Coming) {
                     ghost.stage = Stage::Known;
                     self.numbers.insert(ghost.id, number);
                 }
             }
         }
+        if !arrived && sent.fov {
+            self.fov = None;
+        }
+        // The numbers mean other objects since a new mission began.
+        if sent.number <= self.before {
+            return;
+        }
         for (number, stage, keys) in sent.ghosts {
-            // All of them may be gone since a new mission began.
             let Some(ghost) = self.ghosts.get_mut(&number) else {
                 continue;
             };
@@ -278,7 +301,10 @@ impl Seen {
                 (Stage::Leaving, true) if ghost.stage == stage => {
                     self.ghosts.remove(&number);
                 }
-                (Stage::Leaving, false) if ghost.stage == stage => ghost.stage = Stage::Known,
+                (Stage::Leaving, false) if ghost.stage == stage => {
+                    ghost.stage = Stage::Known;
+                    self.numbers.insert(ghost.id, number);
+                }
                 (Stage::Known, false) => {
                     for key in keys {
                         let told = ghost.told.get(&key);
@@ -293,9 +319,6 @@ impl Seen {
         if !arrived {
             for (part, changed) in sent.visible {
                 self.visible[part] ^= changed;
-            }
-            if sent.fov {
-                self.fov = None;
             }
         }
     }
@@ -565,5 +588,70 @@ impl Around {
         let at = sim.position(id);
         let square: f32 = (0..3).map(|i| (at[i] - self.from[i]).powi(2)).sum();
         square.sqrt()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(stage: Stage) -> Seen {
+        let mut seen = Seen::default();
+        seen.choose(&[70].into());
+        seen.ghosts.get_mut(&0).unwrap().stage = stage;
+        seen
+    }
+    fn sent(number: u32, stage: Stage) -> Sent {
+        Sent {
+            number,
+            ghosts: vec![(0, stage, Vec::new())],
+            ..Sent::default()
+        }
+    }
+    fn announcement() -> Record {
+        Record {
+            class: "GhostAlwaysObjectEvent",
+            fields: vec![("ghost", Value::Number(0.))],
+        }
+    }
+
+    #[test]
+    fn a_lost_farewell_leaves_the_object_known() {
+        let mut seen = seen(Stage::Leaving);
+        seen.settle(false, &[], sent(1, Stage::Leaving));
+        assert_eq!((seen.known(0), seen.number(70)), (Some(70), Some(0)));
+        seen.ghosts.get_mut(&0).unwrap().stage = Stage::Leaving;
+        seen.numbers.clear();
+        seen.settle(true, &[], sent(2, Stage::Leaving));
+        assert_eq!((seen.known(0), seen.number(70)), (None, None));
+    }
+    #[test]
+    fn packets_of_the_last_mission_change_nothing() {
+        for arrived in [true, false] {
+            for stage in [Stage::Coming, Stage::Leaving, Stage::Known] {
+                let mut seen = seen(Stage::Known);
+                seen.packets = 5;
+                seen.forget_ghosts();
+                seen.choose(&[80].into());
+                seen.ghosts.get_mut(&0).unwrap().stage = Stage::Coming;
+                let mut old = sent(5, stage);
+                old.visible.push((3, 1));
+                seen.settle(arrived, &[], old);
+                assert!(seen.ghosts[&0].stage == Stage::Coming);
+                assert_eq!((seen.number(80), seen.visible[3]), (None, 0));
+                seen.settle(true, &[], sent(6, Stage::Coming));
+                assert_eq!(seen.number(80), Some(0));
+            }
+        }
+    }
+    #[test]
+    fn announcements_of_the_last_mission_do_not_count() {
+        let mut seen = seen(Stage::Coming);
+        // One of each mission is on its way.
+        seen.announced.insert(0, 2);
+        seen.settle(true, &[announcement()], Sent::default());
+        assert_eq!(seen.number(70), None);
+        seen.settle(true, &[announcement()], Sent::default());
+        assert_eq!((seen.known(0), seen.number(70)), (Some(70), Some(0)));
     }
 }
