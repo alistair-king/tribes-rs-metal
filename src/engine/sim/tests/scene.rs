@@ -139,3 +139,37 @@ fn the_camera_keeps_up_with_a_runner() {
     // The eye bobs a little. A tick of running is about 30 cm.
     assert!(worst < 0.04, "the runner jumps by {worst} m");
 }
+
+#[test]
+#[ignore = "requires the local installer"]
+fn a_body_seen_in_the_menu_still_runs() {
+    let user = super::folder("menubody");
+    let mut vm = super::play::start(&user, &["-nologin"]);
+    let mut scene = Scene::default();
+    let mut show = |vm: &mut Vm<Sim>| scene.draw(vm, 1., SIZE.map(|n| n as f32), 0.03);
+    vm.eval_text(
+        "new GuiPlayerView(View) { extent = \"400 400\"; };
+         Canvas.pushDialog(View); View.setModel(\"light_male\", \"beagle\");",
+    );
+    show(&mut vm);
+    vm.eval_text("Canvas.popDialog(View); LaunchGame(\"HOST\");");
+    ticks(&mut vm, 10);
+    let start = super::interface::number(&mut vm, "GMH_StartGameBtn.getId()");
+    super::interface::click(&mut vm, start, None);
+    ticks(&mut vm, 200);
+    super::play::press(&mut vm, "mouse", "button0");
+    super::play::wait_for_match(&mut vm);
+    ticks(&mut vm, 60);
+    vm.eval_text("$firstPerson = false; $mvForwardAction = 1;");
+    let player = vm.eval_text("return LocalClientConnection.player;");
+    let player = player.parse().unwrap();
+    assert_eq!(&*vm.shape_file(player), "light_male.dts");
+    let (mut low, mut high) = (f32::MAX, f32::MIN);
+    for _ in 0..30 {
+        ticks(&mut vm, 1);
+        show(&mut vm);
+        let [_, y, _] = vm.node(player, "Bip01 L Foot").unwrap().position;
+        (low, high) = (low.min(y), high.max(y));
+    }
+    assert!(high - low > 0.5, "the foot moves by {} m", high - low);
+}

@@ -656,6 +656,9 @@ impl Vm<Sim> {
             if kind.is_empty() {
                 self.host.set(id, "className", &class);
             }
+        } else if is(self, "TSShapeConstructor") {
+            let file = self.host.text(id, "baseShape");
+            self.host.space.forget_shape(&file);
         } else if is(self, "ScriptObject") {
             // The object's own name is not a namespace, unlike in later Torque.
             let kind = self.host.text(id, "class");

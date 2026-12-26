@@ -78,6 +78,10 @@ impl Space {
         self.shapes.clear();
         self.bodies.clear();
     }
+    /// A script has listed sequences for a shape that menus may already show.
+    pub(super) fn forget_shape(&mut self, file: &str) {
+        self.shapes.retain(|f, _| !f.eq_ignore_ascii_case(file));
+    }
     fn forget_terrain(&mut self) {
         (self.world, self.nodes) = (None, None);
     }

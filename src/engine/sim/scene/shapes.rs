@@ -67,13 +67,19 @@ fn hangs_on(model: &Model, mut node: Option<usize>, on: usize) -> bool {
 
 impl Scene {
     pub(super) fn parts(&mut self, vm: &mut Vm<Sim>, file: &str) -> Option<Rc<Parts>> {
-        if let Some(known) = self.shapes.get(file) {
-            return known.clone();
+        let model = vm.model(file);
+        let known = self.shapes.get(file).cloned().flatten();
+        if let (Some(model), Some(known)) = (&model, &known) {
+            if Rc::ptr_eq(model, &known.model) {
+                return Some(known.clone());
+            }
         }
-        let parts = vm.model(file).map(|model| {
+        // The same file with other sequences has the same meshes.
+        let meshes = known.map(|known| known.meshes.take()).unwrap_or_default();
+        let parts = model.map(|model| {
             Rc::new(Parts {
                 model,
-                meshes: RefCell::default(),
+                meshes: meshes.into(),
             })
         });
         self.shapes.insert(file.into(), parts.clone());

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.20 — 2026-12-26
+
+### Changed
+
+- Players move their legs again in a game that starts after the menu has shown a warrior.
+
 ## 0.2.19 — 2026-12-26
 
 ### Changed

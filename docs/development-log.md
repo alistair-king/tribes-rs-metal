@@ -3847,3 +3847,7 @@ Bodies are drawn between their places in the last two ticks. The camera did the 
 ### Leaving a game with bots
 
 `DestroyServer` in the stock scripts drops bots until `ClientGroup` is empty. We had no `AIConnection::drop`, so that loop never ended. In the original, read by disassembly, it calls `onAIDrop`, says "AI Client %d is disconnected.", and removes the connection for the reason "Removed", which leads to `onDrop`. Ours does the same. `a_game_against_bots_ends` drops one bot and then leaves the game.
+
+### Bodies without sequences
+
+A `TSShapeConstructor` lists the sequences of a body, and the scripts make these only when a game starts. The menu shows a warrior before that. We kept that model, which has no sequences, for the whole game, so nobody of that shape moved a leg. Now a new constructor makes the engine read its shape again, and the renderer takes the new model but keeps the meshes. `a_body_seen_in_the_menu_still_runs` shows the warrior first. The tests before it went straight to a game and never saw this.
