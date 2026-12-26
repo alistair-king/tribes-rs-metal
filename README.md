@@ -2,7 +2,7 @@
 
 ![Dangerous Crossings](docs/images/dangerous-crossings.png)
 
-This project brings Tribes 2, a game from 2001 that no longer runs on current Macs, to Apple Silicon. It isn't a remake. The original game kept its rules in scripts written in TorqueScript, and we run those same scripts. Rust only provides the engine below them: files, the script language, objects, movement, collision, graphics and sound.
+This project brings Tribes 2, a game from 2001 that never ran on the Mac, to Apple Silicon. It isn't a remake. The original game kept its rules in scripts written in TorqueScript, and we run those same scripts. Rust only provides the engine below them: files, the script language, objects, movement, collision, graphics and sound.
 
 This has a useful side effect. Whoever changes the scripts changes the game, so mods work here for the same reason the stock game does. See the [modding guide](docs/modding.md).
 
