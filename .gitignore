@@ -1,8 +1,8 @@
 /original
 /target/
 /extracted/
-/cache/
-/user/
+/cache
+/user
 *.exe
 *.vl2
 .DS_Store
