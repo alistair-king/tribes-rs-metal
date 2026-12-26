@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, env, io, path::Path, process::ExitCode};
+use std::{
+    collections::BTreeMap,
+    env, io,
+    path::Path,
+    process::{Command, ExitCode},
+};
 use tribes::{
     engine::{boot, draw, install, play::Play, prefs, vfs::Vfs, vm::Level},
     network::recording::{self, Block, Recording},
@@ -71,13 +76,27 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
         vm.watch(file);
     }
     if given("-dedicated") {
+        eprintln!("The server runs until you press Ctrl+C.");
         boot::run_server(&mut vm);
         return Ok(());
     }
     let mut play = Play::new(vm);
     let result = draw::run("Tribes 2", &mut play);
-    play.close();
-    result
+    let successor = play.close();
+    result?;
+    match successor {
+        Some(options) => Err(become_server(&options)),
+        None => Ok(()),
+    }
+}
+/// Start over with other options, in the same terminal. Only returns if that
+/// fails.
+fn become_server(options: &[String]) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    match env::current_exe() {
+        Ok(program) => Command::new(program).arg("game").args(options).exec(),
+        Err(e) => e,
+    }
 }
 /// Show the licence once and give the player a name to start with.
 fn prepare_player(game: &Path, user: &Path) -> io::Result<()> {

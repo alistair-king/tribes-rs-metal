@@ -49,9 +49,10 @@ impl Play {
             untold: 0.,
         }
     }
-    /// The window is gone.
-    pub fn close(mut self) {
+    /// The window is gone. The result is `Sim::successor`.
+    pub fn close(mut self) -> Option<Vec<String>> {
         self.vm.stop_recording();
+        self.vm.host.successor.take()
     }
     /// Keeps `$fps::real` up to date.
     fn count_frame(&mut self, seconds: f64) {

@@ -118,6 +118,8 @@ A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is d
 
 Whatever tells one player something goes through `hearer(id)` or `hearers()`, which include that `Guest`. A new call that sends something to players must use them too, or recordings will lack it. `stop_recording` writes the file. It also runs when the connection goes, on `quit` and when the window closes. A failure at the start or the end goes through `tell_of_failure`, and `demoRecordComplete` only follows a success.
 
+`launchDedicatedServer` leaves the options of the server in `Sim::successor`. Once the window is gone, `main.rs` replaces the program with one that has these options.
+
 In tests, sockets only listen on 127.0.0.1.
 
 `tests/recorder.rs` records matches and plays the files next to what was seen. `tests/net.rs` runs a server and players in one process, each with a `Vm` of its own. `Bad` in `net.rs` makes their network worse: loss, delay, bunches, packets that come twice, and packets that others overtake. Scripts can only set the first two. `a_match_survives_every_network` goes from 1% loss and 30 ms there and back to 20% and 250 ms.

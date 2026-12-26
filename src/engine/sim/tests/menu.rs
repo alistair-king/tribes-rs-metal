@@ -102,3 +102,51 @@ fn sliders_move_one_at_a_time() {
                    SPC OP_GuiVolumeSlider.getValue()";
     assert_eq!(ask(&mut vm, volumes), [0., 0.8, 0.6]);
 }
+
+/// Choose DEDICATED, start the game and say yes to the warning. The server that
+/// then takes over has to run what was chosen.
+#[test]
+#[ignore = "requires the local installer"]
+fn the_menu_starts_a_dedicated_server() {
+    let railgun = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mods/railgun");
+    for given in [&["-nologin"][..], &["-nologin", "-mod", "railgun"]] {
+        let user = folder(&format!("dedicated{}", given.len()));
+        copy(&railgun, &user.0.join("user/railgun"));
+        let mut vm = super::play::start(&user, given);
+        vm.eval_text(
+            "LaunchGame(\"HOST\"); $Host::Dedicated = true; $Host::BotCount = 3;
+             for ($i = 0; $HostTypeName[$i] !$= \"\"; $i++)
+                if ($HostTypeName[$i] $= Hunters) GMH_MissionType.setSelected($i);
+             GMH_MissionType.onSelect(GMH_MissionType.getSelected(), Hunters);",
+        );
+        ticks(&mut vm, 10);
+        if !is_true(&mut vm, "GMH_BotsEnabledTgl.getValue()") {
+            let toggle = number(&mut vm, "GMH_BotsEnabledTgl.getId()");
+            click(&mut vm, toggle, None);
+        }
+        vm.eval_text(
+            "for ($i = 0; $i < GMH_MissionList.rowCount(); $i++) {
+                $id = GMH_MissionList.getRowId($i);
+                if ($HostMissionFile[$id] $= DustToDust) GMH_MissionList.setSelectedById($id);
+             }",
+        );
+        ticks(&mut vm, 4);
+        for button in ["GMH_StartGameBtn", "MBYesNoButtonYes"] {
+            assert!(!vm.host.quit);
+            let id = number(&mut vm, &format!("{button}.getId()"));
+            click(&mut vm, id, None);
+            ticks(&mut vm, 4);
+        }
+        assert!(vm.host.quit);
+        let options = vm.host.successor.take().expect("a server");
+        drop(vm);
+        let options: Vec<_> = options.iter().map(String::as_str).collect();
+        let mut server = boot::boot(&installed(), &user.0.join("user"), &options).unwrap();
+        boot::run(&mut server, 5000);
+        let runs = "return $CurrentMission SPC $CurrentMissionType SPC $missionRunning
+            SPC $Host::Dedicated SPC ClientGroup.getCount() SPC isObject(RailgunImage);";
+        let modded = given.len() - 1;
+        let expected = format!("DustToDust Hunters 1 1 3 {}", modded / 2);
+        assert_eq!(&*server.eval_text(runs), expected, "{options:?}");
+    }
+}

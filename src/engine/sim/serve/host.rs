@@ -14,6 +14,7 @@ use super::{
 use crate::{
     engine::{
         matrix::Vector,
+        vfs::BASE,
         vm::{
             number::{to_float, to_int},
             Level, Objects, Vm,
@@ -460,6 +461,25 @@ const CALLS: &[Row] = &[
     ("", "setNetPort", |vm, a| {
         let port = to_int(&a[0]) as u16;
         open_port(vm, port).into()
+    }),
+    // The original starts a second program right away, in a window with a
+    // console. Ours takes the place of the game in the terminal, so that Ctrl+C
+    // reaches it. The original also forgets the mod.
+    ("", "launchDedicatedServer", |vm, a| {
+        let [kind, mission, bots] = [&a[0], &a[1], &a[2]];
+        let mut options = vec!["-nologin", "-dedicated"];
+        if !a.get(3).is_some_and(|pure| truth(pure)) {
+            options.push("-nonpure");
+        }
+        let bots = to_int(bots).to_string();
+        options.extend(["-mission", mission, kind, "-bot", &bots]);
+        // The boot script skips what follows a mod, so that comes last.
+        let mods = vm.files.mods();
+        if mods != BASE {
+            options.extend(["-mod", &mods]);
+        }
+        vm.host.successor = Some(options.into_iter().map(String::from).collect());
+        true.into()
     }),
     ("", "allowConnections", |vm, a| {
         vm.host.net.open = truth(&a[0]);

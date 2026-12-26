@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-const BASE: &str = "base";
+pub const BASE: &str = "base";
 
 /// Replace a file at once, so that a failure leaves the old one as it was.
 pub fn save(file: &Path, bytes: &[u8]) -> io::Result<()> {

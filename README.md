@@ -96,7 +96,7 @@ To play with others in your local network, one player opens **LAN GAME**, then *
 
 The list only finds games on port 28000, as in the original. For another port, press Insert in the list and enter the address. The program ignores everyone outside the local network. `$Host::BindAddress` in `user/base/prefs/serverPrefs.cs` can limit a server to one address of your Mac, and `$Host::Password` sets a password.
 
-A server without a window runs until you press Ctrl+C:
+A server without a window runs until you press Ctrl+C. From the menu, choose **DEDICATED** under **ADVANCED OPTIONS** in **HOST**. The game then closes, and the server goes on in the terminal that you started it from. To start one directly:
 
 ```sh
 target/release/tribes -dedicated -nologin -mission Katabatic CTF

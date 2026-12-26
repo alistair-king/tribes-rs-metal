@@ -3882,3 +3882,11 @@ A player who is alone on a dedicated server can't leave and return at once. The 
 - *Failed attempts.* Settings that wait for the mirror stayed when an attempt to join failed, and the next connection got them. `connect` now empties the queue before it makes the new object, however the attempt before it ended.
 
 `a_body_seen_in_the_menu_still_runs` failed once by chance. The scripts choose the place where a player appears, and some face a wall, where nobody can run. The test now always gets the same place.
+
+### A dedicated server from the menu
+
+The original, read by disassembly at `0x561f8e`, runs its own program again in a new console window, with ` %s-dedicated %s-mission %s %s -bot %d`. The gaps are `-nologin ` without an online login, and `-nonpure ` unless the fourth argument is true. It gives the type before the mission, though the boot script reads them the other way round. We think nobody noticed, because the scripts then fall back to the settings that the menu has just saved. Ours gives the mission first.
+
+There are two more differences. The original doesn't pass the mod on, and ours does. Instead of a new window, the server replaces the game in its terminal, so that Ctrl+C reaches it and nothing runs unseen.
+
+`the_menu_starts_a_dedicated_server` clicks through the menu and starts a server with the options that come out. The real program did the same in a terminal of its own: one process from the window to the server, on port 28000, until Ctrl+C.

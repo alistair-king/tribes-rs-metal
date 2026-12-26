@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.24 — 2026-12-26
+
+### Added
+
+- **DEDICATED** in the menu works. The game closes, and a server with the chosen mission, bots and mod goes on in the same terminal.
+
 ## 0.2.23 — 2026-12-26
 
 ### Changed

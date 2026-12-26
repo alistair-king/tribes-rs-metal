@@ -66,3 +66,4 @@ GameConnection	getAuthInfo	ignored	The login service has closed
 	setEchoFileLoads	ignored	The console is a terminal
 	purgeResources	ignored	No such cache
 	clearTextureHolds	ignored	No such cache
+	launchDedicatedServer	partial	Starts the server only once the game quits

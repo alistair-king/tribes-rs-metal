@@ -205,6 +205,8 @@ pub struct Sim {
     stops: bool,
     /// A script asked the game to close.
     pub quit: bool,
+    /// Options for a server that takes our place after that.
+    pub successor: Option<Vec<String>>,
 }
 
 impl Default for Sim {
@@ -262,6 +264,7 @@ impl Default for Sim {
             always_scoped: BTreeSet::new(),
             stops: false,
             quit: false,
+            successor: None,
         }
     }
 }
