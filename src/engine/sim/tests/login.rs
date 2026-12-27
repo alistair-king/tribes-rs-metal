@@ -350,3 +350,66 @@ fn the_real_service_has_signed_its_address() {
     assert!(!key.has_signed("tribesnext.thyth.com:60658", SIGNED.trim()));
 }
 const SIGNED: &str = include_str!("signed_address.txt");
+
+/// The page of the list, and how often someone read it.
+fn list_page(body: String) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let page = listener.local_addr().unwrap().to_string();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let all = heard.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            all.lock().unwrap().push(line.trim().into());
+            write!(stream, "HTTP/1.0 200 OK\r\n\r\n{body}").unwrap();
+        }
+    });
+    (page, heard)
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn the_menu_lists_servers_of_the_internet() {
+    let mut party = Party::start("listed", "Katabatic", &[]);
+    party.server("$Host::GameName = \"Listed\"; $HostGameType = \"Online\";");
+    let port = party.vms[0].host.net.address().unwrap().port();
+    let (page, heard) = list_page(format!("127.0.0.1:{port}\nnonsense\n"));
+    let (mut player, user) = login_window(PUBLIC, PRIVATE);
+    player.host.listing.page = Some(page);
+    // Nobody in the local network answers at this port.
+    player.eval_text("$JoinGamePort = 9;");
+    player.eval_text(
+        "package counts { function MessageBoxOK(%a, %b, %c) { $boxes++; } };
+         activatePackage(counts);
+         $LoginName = Tester; $LoginPassword = secret; LoginProcess(false);",
+    );
+    boot::run(&mut player, 1500);
+    // Without a warrior, the menu begins with making one.
+    player.eval_text("GM_TabView.setSelected(1);");
+    party.vms.push(player);
+    party.users.push(user);
+    party.until(20, 1, "GMJ_StatusText.getValue() $= \"One server found.\"");
+    // The check for email would have come by now.
+    party.wait(6000);
+    super::scene::picture(&mut party.vms[1], "server-list");
+    assert_eq!(&*party.vms[1].eval_text("return $boxes;"), "");
+
+    // Another search asks the server again, but not for the list.
+    party.vms[1].eval_text("GMJ_Browser.runQuery();");
+    party.until(20, 1, "GMJ_StatusText.getValue() $= \"One server found.\"");
+    assert_eq!(*heard.lock().unwrap(), ["GET /list HTTP/1.0"]);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn listed_servers_are_only_asked() {
+    let user = folder("listed-far");
+    let mut vm = client(&user, "One");
+    // Reserved for examples. Nothing ticks, so nothing is sent there.
+    let far = "192.0.2.1:28000".parse().unwrap();
+    vm.host.net.listed.insert(far);
+    assert!(vm.host.net.may_ask(&far) && !vm.host.net.may_talk(&far));
+    vm.eval_text("JoinGame(\"IP:192.0.2.1:28000\");");
+    assert!(vm.host.joining.is_none());
+    assert!(is_true(&mut vm, "MessageBoxYesNoDlg.isAwake()"));
+}

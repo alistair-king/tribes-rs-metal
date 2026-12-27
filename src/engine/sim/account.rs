@@ -140,6 +140,21 @@ fn ask(address: &SocketAddr, text: &str) -> io::Result<String> {
     Ok(from_bytes(&heard).trim().into())
 }
 
+/// What a web page says, without its header. The old version of HTTP doesn't let
+/// the server cut the page into chunks.
+pub(super) fn fetch(host: &str, path: &str) -> io::Result<String> {
+    let name = host.trim_end_matches(":80");
+    let question = format!("GET {path} HTTP/1.0\r\nHost: {name}\r\nConnection: close\r\n\r\n");
+    let address = resolve(host).ok_or(io::ErrorKind::NotFound)?;
+    let page = ask(&address, &question)?;
+    let (header, body) = page.split_once("\r\n\r\n").unwrap_or((&page, ""));
+    let status = header.split_whitespace().nth(1);
+    if status != Some("200") {
+        return Err(io::Error::other("the page isn't there"));
+    }
+    Ok(body.into())
+}
+
 /// The first of its addresses that the login can deal with.
 fn resolve(name: &str) -> Option<SocketAddr> {
     name.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)
@@ -158,13 +173,7 @@ impl Service {
     }
     /// The web server isn't trusted. The address has to be signed.
     fn find(&self) -> Result<SocketAddr, Refusal> {
-        let question = format!(
-            "GET /auth HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-            self.page.trim_end_matches(":80")
-        );
-        let page = resolve(&self.page).ok_or_else(|| code("WS_TimedOut"))?;
-        let page = ask(&page, &question).map_err(timed_out)?;
-        let body = page.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+        let body = fetch(&self.page, "/auth").map_err(timed_out)?;
         let signed = body.lines().find_map(|line| line.trim().split_once('\t'));
         signed
             .filter(|(address, signature)| self.key.has_signed(address, signature))

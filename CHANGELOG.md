@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.43 — 2026-12-27
+
+### Added
+
+- The menu can show the servers on the list that TribesNext keeps. It reads the list at most once a minute, and servers on it are only asked about themselves. This is switched off for now, because it contacts the servers of strangers.
+
+### Removed
+
+- Email, chat and the browser for tribes, whose service has closed. The check for email showed an error a few seconds after each login.
+
 ## 0.2.42 — 2026-12-27
 
 ### Added

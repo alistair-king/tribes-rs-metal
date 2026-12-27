@@ -7,12 +7,13 @@ use crate::{
         greeting::{Greeting, Numbers, PROTOCOL},
         link::{Link, Received},
         packet::Rate,
+        query::Letter,
         recording,
         wire::{Known, Record, Value},
     },
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     hash::{BuildHasher, RandomState},
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
@@ -71,6 +72,8 @@ pub(super) struct Net {
     secret: RandomState,
     /// The player agreed to this server outside the local network.
     pub agreed: Option<SocketAddr>,
+    /// Servers of the list. We only ask these about themselves.
+    pub listed: HashSet<SocketAddr>,
     /// Others may join.
     pub open: bool,
     /// The server is between two missions.
@@ -91,6 +94,7 @@ impl Default for Net {
             dice: 1,
             secret: RandomState::new(),
             agreed: None,
+            listed: HashSet::new(),
             open: false,
             cycling: false,
             guests: BTreeMap::new(),
@@ -102,6 +106,9 @@ impl Default for Net {
 impl Net {
     pub fn may_talk(&self, to: &SocketAddr) -> bool {
         is_near(to) || self.agreed == Some(*to)
+    }
+    pub fn may_ask(&self, to: &SocketAddr) -> bool {
+        self.may_talk(to) || self.listed.contains(to)
     }
     pub fn bind(&mut self, address: Ipv4Addr, port: u16) -> io::Result<()> {
         // The old one has to go first, as it may have the same port.
@@ -122,7 +129,11 @@ impl Net {
         for _ in 0..MOST_AT_ONCE {
             let Some(socket) = &self.socket else { break };
             match socket.recv_from(&mut buffer) {
-                Ok((size, from)) if self.may_talk(&from) => {
+                Ok((size, from))
+                    if self.may_talk(&from)
+                        || self.may_ask(&from)
+                            && matches!(Letter::read(&buffer[..size]), Ok(Some(_))) =>
+                {
                     packets.push((from, buffer[..size].to_vec()));
                 }
                 Ok(_) => {}
@@ -153,6 +164,12 @@ impl Net {
     /// A packet may get lost, so whether it left doesn't matter either.
     pub fn send(&self, to: SocketAddr, bytes: &[u8]) {
         if let Some(socket) = self.socket.as_ref().filter(|_| self.may_talk(&to)) {
+            let _ = socket.send_to(bytes, to);
+        }
+    }
+    /// Ask a server about itself.
+    pub fn ask(&self, to: SocketAddr, bytes: &[u8]) {
+        if let Some(socket) = self.socket.as_ref().filter(|_| self.may_ask(&to)) {
             let _ = socket.send_to(bytes, to);
         }
     }

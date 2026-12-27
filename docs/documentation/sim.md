@@ -50,7 +50,7 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 | `bot.rs`, `bot/` | Computer players: tasks, steps, senses, aiming, walking. `fit_leap` finds where a leap between two cells has no wall in its way, once for each leap |
 | `goals.rs`, `camera.rs`, `zoom.rs`, `animation.rs` | Tasks and waypoints, observer cameras, zoom, sequences |
 | `blast.rs` | Notes explosions and splashes for the scene |
-| `net.rs`, `serve/`, `mirror/`, `browse.rs` | Playing over a network, see below |
+| `net.rs`, `serve/`, `mirror/`, `browse.rs`, `listing.rs` | Playing over a network, see below |
 
 ## Showing a game that runs elsewhere
 
@@ -112,7 +112,7 @@ A `Guest` remembers a stamp for each unit it sent. If the stamp of the unit is d
 
 `Peer` keeps to the rates that both sides agreed on. `Wishes` reads them from `$pref::Net`.
 
-`browse.rs` finds servers. `search` calls to everyone, `tick_browse` asks each server that answered, and `queried` handles what comes in, also when others look for us. Scripts hear of changes through `updateServerBrowser` and `updateServerBrowserStatus`. `gui/browser.rs` turns the result into rows for `GuiServerBrowser`. Its columns show the field that their key says, so a player can order them.
+`listing.rs` reads the list of servers on the Internet and hands them to `browse.rs`. `Net::listed` lets these be asked about themselves, and nothing more. `browse.rs` finds servers. `search` calls to everyone, `tick_browse` asks each server that answered, and `queried` handles what comes in, also when others look for us. Scripts hear of changes through `updateServerBrowser` and `updateServerBrowserStatus`. `gui/browser.rs` turns the result into rows for `GuiServerBrowser`. Its columns show the field that their key says, so a player can order them.
 
 **Making a recording.** `recorder.rs` holds the `Recorder`, which `startRecord` creates, and `Picture`, everything that a recording starts with. There are two ways to fill it:
 

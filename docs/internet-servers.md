@@ -75,7 +75,7 @@ A server with a mod can have datablocks whose shapes we lack. Then we get droppe
 
 ## How a player finds a server
 
-`http://master.tribesnext.com/list` gives one address with a port per line, over plain HTTP. The program then asks each server itself with messages 14 and 18, which we already have.
+`http://master.tribesnext.com/list` gives one address with a port per line, over plain HTTP. The program then asks each server itself with messages 14 and 18, which we already have. `listing.rs` does this since version 0.2.43, but `PAGE` is `None` there until the user agrees that the program asks servers of strangers.
 
 An address is enough to join, so the list can wait.
 
@@ -108,7 +108,7 @@ This follows from reading the scripts of the patch RC2a, from 2009. We ran nothi
 
 **The public key of the service** is in the patch. Its installer adds a library, `apotheosis.dll`, which joins the key into the code of the signature check when the game starts. The exponent is 3. The modulus has 4,096 bits and lies as 512 raw bytes at file offset `0x2641` of the library (`0x61e44441` in memory). The bytes have the SHA-256 sum `08e6b413ee90fb600cd4b74e4316f1bd637559d109f4c9279938b98107bad1b8`. The same key signs the address and the certificates. Two more keys beside it check updates and "delegations", by the names of their functions. On 27 December 2026 we asked `/auth` for the address, `tribesnext.thyth.com:60659`, and its signature fits this key. The service answered `AVAIL` with `AVAIL` and left the connection open.
 
-**Permission.** The maintainer of TribesNext agreed on Discord, as the user told us on 27 December 2026, that we make our own version of the registration, as long as we don't flood the server or try to exploit it. No account has been made this way yet.
+**Permission.** The maintainer of TribesNext agreed on Discord, as the user told us on 27 December 2026, that we make our own version of the registration, as long as we don't flood the server or try to exploit it. The user made the first account this way on the same day, at the first attempt.
 
 ## What we have
 
@@ -120,7 +120,7 @@ This follows from reading the scripts of the patch RC2a, from 2009. We ran nothi
 | Commands in both directions | Works |
 | Moves, prediction, loss and delay | Works in tests |
 | Login | Works against a test server, with keys that a separate program made |
-| Making an account | Works against a service of ours. Another program confirmed the numbers in our request. Never tried with the real one |
+| Making an account | Works against a service of ours. Another program confirmed the numbers in our request. The real one made an account on 27 December 2026 |
 | Check of the files | Works, compared with the original's own code |
 | Addresses outside the local network | Joined only after the player says yes, `trust.rs` |
 | Protection from a server that means harm | See below |
@@ -144,7 +144,6 @@ No independent person has reviewed this.
 
 ## What we don't know
 
-- Whether the service accepts our request for an account. Its address and first answer are as the patch of 2009 expects.
 - Whether a real server accepts us. Everything we send was checked against our own reading of the original.
 - How many servers and players there are today, and what they run. The [handbook](https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol) names Classic with later changes, and we only have the version from the installer.
 - Whether servers have checks of their own in their scripts.

@@ -54,6 +54,8 @@ pub(super) struct Browse {
     waits: Vec<Wait>,
     /// Until then, answers to a call to the whole network count.
     calls_until: u32,
+    /// The search waits for the list of servers on the Internet.
+    pub listing: bool,
     /// The search goes on.
     active: bool,
     /// Something changed since scripts last heard.
@@ -99,15 +101,19 @@ impl Browse {
             }
         }
         self.calls_until = 0;
+        self.listing = false;
+        self.news = true;
+    }
+    pub fn changed(&mut self) {
         self.news = true;
     }
 }
 
 impl Vm<Sim> {
     /// Start asking one server.
-    fn ask_server(&mut self, address: SocketAddr) {
+    pub(super) fn ask_server(&mut self, address: SocketAddr) {
         // The list shows it as one that wasn't asked yet.
-        if !self.host.net.may_talk(&address) {
+        if !self.host.net.may_ask(&address) {
             return;
         }
         if self.host.net.address().is_none() && !open_port(self, 0) {
@@ -166,6 +172,7 @@ impl Vm<Sim> {
         self.host.browse.calls_until = self.host.time + PATIENCE;
     }
     pub(super) fn tick_browse(&mut self) {
+        self.tick_listing();
         if !self.host.browse.active && !self.host.browse.news {
             return;
         }
@@ -192,7 +199,7 @@ impl Vm<Sim> {
                 key: wait.key,
                 query: wait.query.clone(),
             };
-            self.host.net.send(wait.address, &letter.write());
+            self.host.net.ask(wait.address, &letter.write());
         }
         for address in over {
             browse.waits.retain(|wait| wait.address != address);
@@ -204,7 +211,7 @@ impl Vm<Sim> {
         if !browse.news && now < browse.calls_until {
             return;
         }
-        let done = browse.waits.is_empty() && now >= browse.calls_until;
+        let done = !browse.listing && browse.waits.is_empty() && now >= browse.calls_until;
         if browse.active && (browse.news || done) {
             browse.active = !done;
             let (text, part) = browse.progress();
@@ -310,6 +317,9 @@ impl Browse {
             let done = (2. * count - asks as f32) / (2. * count);
             return (format!("Querying servers: {asks} left..."), done);
         }
+        if self.listing {
+            return ("Querying the master server...".into(), 0.);
+        }
         if self.active {
             return ("Pinging servers...".into(), 0.1);
         }
@@ -341,10 +351,11 @@ const CALLS: &[Row] = &[
         vm.search(Some(to_int(&a[0]) as u16));
         ().into()
     }),
-    // The service that listed all servers has closed. The local network is
-    // what remains.
+    // The original's list has closed, and TribesNext keeps one now. Servers in
+    // the local network aren't on it.
     ("", "queryMasterServer", |vm, a| {
         vm.search(Some(to_int(&a[0]) as u16));
+        vm.search_list();
         ().into()
     }),
     ("", "queryFavoriteServers", |vm, _| {

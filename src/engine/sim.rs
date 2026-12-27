@@ -22,6 +22,7 @@ pub mod gui;
 mod image;
 mod input;
 mod item;
+mod listing;
 mod lock;
 mod login;
 mod methods;
@@ -209,6 +210,7 @@ pub struct Sim {
     /// A server that the player waits for.
     joining: Option<mirror::Joining>,
     browse: browse::Browse,
+    listing: listing::Listing,
     /// For the server, once the mirror is free.
     outbox: Vec<mirror::Outgoing>,
     /// Objects that every player should know, wherever they are.
@@ -279,6 +281,7 @@ impl Default for Sim {
             trust: Default::default(),
             joining: None,
             browse: browse::Browse::default(),
+            listing: listing::Listing::default(),
             outbox: Vec::new(),
             always_scoped: BTreeSet::new(),
             stops: false,

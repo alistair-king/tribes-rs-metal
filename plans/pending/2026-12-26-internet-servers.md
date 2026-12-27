@@ -1,6 +1,6 @@
 # Joining servers on the Internet
 
-Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 5 gives us a way to an account, with the agreement of TribesNext. Stage 4 waits for that account and for the agreement of a server's owner. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 5 done: the user has an account. Stage 4 waits for the agreement of a server's owner. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
 
 ## Purpose
 
@@ -54,7 +54,7 @@ on question(seed, sequence, textures):
 
 **On hold.** To go on, we need:
 
-1. An account. Our game can ask for one since 27 December 2026, tested with a service of our own (see below). TribesNext agreed.
+1. An account. **Done** on 27 December 2026 (see below).
 2. The agreement of a server's owner. The first candidate is "Wilderzone V12 Bots", which had only bots on the public list, with the Discord at playt2.com/discord as the way to ask. It may run a changed server program, so ask that too.
 
 Asking a server for its name and map needs no account, and would be the first step after the owner's yes.
@@ -69,11 +69,11 @@ Approved on 27 December 2026, on this Mac only.
 
 → Check: a new account opens in a new game, and no failure damages the files. **Done.** `a_player_makes_an_account`, `failed_accounts_leave_nothing_wrong` and `the_account_service_has_its_peace` stand for it.
 
-4. TribesNext agreed on 27 December 2026, as long as nobody floods or exploits the server. The program can make accounts since version 0.2.42. **Next:** the user makes one in the login window.
+4. TribesNext agreed on 27 December 2026, as long as nobody floods or exploits the server. The program can make accounts since version 0.2.42. The user made one in the login window on the same day.
 
 ### Later
 
-The list of servers in the menu, fetching an account by name, clans, protocol 52, and players of the original game on our servers.
+Filters of the list of servers, fetching an account by name, clans, protocol 52, and players of the original game on our servers.
 
 ## Risks
 

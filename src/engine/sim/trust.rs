@@ -40,7 +40,7 @@ impl Trust {
 }
 
 /// A single computer on the Internet, as far as an address can tell.
-fn is_reachable(address: &SocketAddr) -> bool {
+pub(super) fn is_reachable(address: &SocketAddr) -> bool {
     match address {
         SocketAddr::V4(v4) => {
             let ip = v4.ip();
