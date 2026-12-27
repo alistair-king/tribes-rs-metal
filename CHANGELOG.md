@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.64 — 2026-12-28
+
+### Changed
+
+- A new name for a set of equipment stays on its tab when the inventory opens again. The old name came back until the next start, on the Mac and in browsers.
+- The loading screen no longer shows the words "Map Name" and "Mission Type" before it knows them.
+
 ## 0.2.63 — 2026-12-28
 
 ### Changed

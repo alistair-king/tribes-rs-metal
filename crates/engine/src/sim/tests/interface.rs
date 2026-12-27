@@ -83,6 +83,61 @@ fn the_player_changes_equipment() {
     );
 }
 
+/// Saving with the button and with the return key. The names are still there
+/// when the screen opens again, and so is the page of the list.
+#[test]
+#[ignore = "requires the local installer"]
+fn equipment_gets_another_name() {
+    let (mut vm, _user) = join("inventory-names");
+    let open = |vm: &mut Vm<Sim>| {
+        key(vm, "numpadenter");
+        ticks(vm, 8);
+    };
+    let part = |a, b| format!("$Hud['inventoryScreen'].staticData[{a}, {b}]");
+    let tab = |vm: &mut Vm<Sim>, i| {
+        let id = number(vm, &part(0, i));
+        vm.button_text(id).to_string()
+    };
+    open(&mut vm);
+    for (i, name, saves) in [(1, "First", "button"), (3, "Third", "button")] {
+        let id = number(&mut vm, &part(0, i));
+        click(&mut vm, id, None);
+        ticks(&mut vm, 8);
+        let id = number(&mut vm, &part(1, 1));
+        click(&mut vm, id, None);
+        key(&mut vm, "end");
+        for _ in 0..16 {
+            key(&mut vm, "backspace");
+        }
+        for letter in name.chars() {
+            assert!(vm.typed(letter));
+        }
+        if saves == "button" {
+            let id = number(&mut vm, &part(1, 0));
+            click(&mut vm, id, None);
+        } else {
+            key(&mut vm, "return");
+        }
+        ticks(&mut vm, 8);
+        let saved = format!("return $pref::FavNames[{}];", i - 1);
+        check(&mut vm, &[(&*saved, name)]);
+        assert_eq!(tab(&mut vm, i), name.to_uppercase());
+    }
+    open(&mut vm);
+    assert!(!is_true(&mut vm, "InventoryScreen.isAwake()"));
+    open(&mut vm);
+    assert_eq!([tab(&mut vm, 1), tab(&mut vm, 3)], ["FIRST", "THIRD"]);
+
+    vm.eval_text(
+        "$Hud['inventoryScreen'].staticData[0, 0].onSelect(1, \"Favorites 11 - 20\", true);",
+    );
+    let second = tab(&mut vm, 1);
+    assert_ne!(second, "FIRST");
+    open(&mut vm);
+    open(&mut vm);
+    assert_eq!(tab(&mut vm, 1), second);
+}
+
 #[test]
 #[ignore = "requires the local installer"]
 fn the_player_writes_a_message() {
