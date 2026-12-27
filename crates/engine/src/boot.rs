@@ -1,12 +1,8 @@
 //! Starts the game the way the original executable does: hand the command line
 //! to `console_start.cs` and let the scripts do the rest.
 use super::{draw::Platform, sim::Sim, vfs::Vfs, vm::from_bytes, vm::Vm};
-use std::{
-    io,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use crate::clock::Instant;
+use std::{io, path::Path, thread, time::Duration};
 
 const BOOT_SCRIPT: &str = "console_start.cs";
 /// The simulation runs in steps of 32 ms, as in the original.

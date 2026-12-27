@@ -5,49 +5,30 @@
 //! path. Within one mod the original install comes before the user's folder.
 //! Within one folder come its `.vl2` archives by name, then its loose files.
 //! Torque also loads archives first "so that local files override".
-use crate::{archive, invalid};
+use crate::{
+    archive,
+    disk::{self, Kind},
+    invalid,
+};
 use std::{
     collections::BTreeMap,
-    fs,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 pub const BASE: &str = "base";
 
-/// Replace a file at once, so that a failure leaves the old one as it was.
-pub fn save(file: &Path, bytes: &[u8]) -> io::Result<()> {
-    // Where the file is a link, what it points to changes.
-    let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let name = file.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let new = file.with_file_name(format!(
-        ".{}.{}.new",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
-    let write = || {
-        let mut out = fs::File::create(&new)?;
-        out.write_all(bytes)?;
-        out.sync_all()?;
-        fs::rename(&new, &file)
-    };
-    write().inspect_err(|_| {
-        let _ = fs::remove_file(&new);
-    })
-}
-
 #[derive(Clone)]
 enum Source {
     Loose(PathBuf),
-    Packed(Arc<fs::File>, archive::Entry),
+    Packed(disk::File, archive::Entry),
 }
 /// One file, which another thread can read.
 pub struct File(Source);
 impl File {
     pub fn read(&self) -> io::Result<Vec<u8>> {
         match &self.0 {
-            Source::Loose(path) => fs::read(path),
+            Source::Loose(path) => disk::read(path),
             Source::Packed(file, entry) => entry.read(file),
         }
     }
@@ -150,7 +131,7 @@ impl Vfs {
         }
     }
     fn mount_archive(&mut self, path: &Path) -> io::Result<()> {
-        let file = Arc::new(fs::File::open(path)?);
+        let file = disk::File::open(path)?;
         for entry in archive::directory(&file)? {
             if !entry.name.ends_with('/') {
                 self.insert(entry.name.clone(), Source::Packed(file.clone(), entry));
@@ -183,7 +164,7 @@ impl Vfs {
         if name.contains(['/', '\\']) || !archive::is_safe(name) {
             return Err(invalid("unsafe root file name"));
         }
-        fs::read(self.game.join(name))
+        disk::read(&self.game.join(name))
     }
 
     /// Torque's findFirstFile. `*` also matches folder separators.
@@ -212,8 +193,8 @@ impl Vfs {
     pub fn write(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
         let name = normalize(path)?;
         let target = self.user_path(&name)?;
-        fs::create_dir_all(target.parent().unwrap())?;
-        save(&target, bytes)?;
+        disk::make_folder(target.parent().unwrap())?;
+        disk::save(&target, bytes)?;
         // This is the highest layer, so the new file always wins.
         self.insert(name, Source::Loose(target));
         Ok(())
@@ -221,17 +202,17 @@ impl Vfs {
     /// Delete a file the user or a script saved. Original files are left alone,
     /// and any copy in a lower layer becomes visible again.
     pub fn remove(&mut self, path: &str) -> io::Result<()> {
-        fs::remove_file(self.user_path(&normalize(path)?)?)?;
+        disk::remove(&self.user_path(&normalize(path)?)?)?;
         self.refresh();
         Ok(())
     }
     pub fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
         let [from, to] = [from, to].map(|path| self.user_path(&normalize(path)?));
         let (from, to) = (from?, to?);
-        if to.exists() {
+        if disk::exists(&to) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        fs::rename(from, to)?;
+        disk::rename(&from, &to)?;
         self.refresh();
         Ok(())
     }
@@ -239,7 +220,7 @@ impl Vfs {
     pub fn changed(&self, path: &str) -> Option<std::time::SystemTime> {
         let key = normalize(path).ok()?.to_ascii_lowercase();
         match &self.items.get(&key)?.source {
-            Source::Loose(path) => fs::metadata(path).ok()?.modified().ok(),
+            Source::Loose(path) => disk::changed(path),
             Source::Packed(..) => None,
         }
     }
@@ -252,11 +233,11 @@ impl Vfs {
         for part in name.split('/') {
             path.push(part);
             // A link could lead outside the user's folder.
-            if path.is_symlink() {
+            if disk::is_link(&path) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
         }
-        if path.is_dir() {
+        if disk::is_folder(&path) {
             return Err(invalid("path is a folder"));
         }
         Ok(path)
@@ -288,27 +269,29 @@ fn folder(root: &Path, name: &str) -> Option<PathBuf> {
     if name.starts_with('.') || name.contains(['/', '\\', ':']) {
         return None;
     }
-    fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name) && e.path().is_dir())
-        .map(|e| e.path())
+    let mut paths = disk::list(root).ok()?.into_iter().filter_map(|found| {
+        let is_it = found.name.eq_ignore_ascii_case(name);
+        is_it.then(|| root.join(found.name))
+    });
+    // The folder can be a link.
+    paths.find(|path| disk::is_folder(path))
 }
 /// Collect loose files, skipping hidden files and links.
 fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
-    let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        let kind = entry.file_type()?;
-        let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with('.') {
+    let mut all = disk::list(dir)?;
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    for found in all {
+        if found.name.starts_with('.') {
             continue;
         }
-        if kind.is_dir() {
-            walk(root, &path, out)?;
-        } else if kind.is_file() {
-            let name = path.strip_prefix(root).unwrap().to_string_lossy();
-            out.push((name.into_owned(), path));
+        let path = dir.join(&found.name);
+        match found.kind {
+            Kind::Folder => walk(root, &path, out)?,
+            Kind::File => {
+                let name = path.strip_prefix(root).unwrap().to_string_lossy();
+                out.push((name.into_owned(), path));
+            }
+            Kind::Other => {}
         }
     }
     Ok(())

@@ -6,17 +6,13 @@ use super::{
     methods::{add_rows, Row},
     Sim,
 };
-use crate::vm::{from_bytes, to_bytes, Level, Vm};
-use num_bigint::BigUint;
-use std::{
-    fmt::Write as _,
-    fs,
-    io::{self, Write as _},
-    net::IpAddr,
-    os::unix::fs::OpenOptionsExt,
-    rc::Rc,
-    time::Instant,
+use crate::{
+    clock::Instant,
+    disk,
+    vm::{from_bytes, to_bytes, Level, Vm},
 };
+use num_bigint::BigUint;
+use std::{fmt::Write as _, io, net::IpAddr, rc::Rc};
 
 /// Files that Tribes 2 with the TribesNext patch keeps in its GameData folder.
 const CERTIFICATES: &str = "public.store";
@@ -194,7 +190,7 @@ fn address(ip: IpAddr) -> Option<String> {
 
 impl Vm<Sim> {
     fn account_file(&self, file: &str) -> String {
-        from_bytes(&fs::read(self.files.user_root().join(file)).unwrap_or_default())
+        from_bytes(&disk::read(&self.files.user_root().join(file)).unwrap_or_default())
     }
     pub(super) fn has_account(&self, name: &str) -> bool {
         line_of(&self.account_file(CERTIFICATES), name).is_some()
@@ -213,12 +209,8 @@ impl Vm<Sim> {
             } else {
                 "\r\n"
             };
-            let mut options = fs::OpenOptions::new();
-            // Only for the player, as it holds a key.
-            let options = options.append(true).create(true).mode(0o600);
-            let mut out = options.open(self.files.user_root().join(file))?;
-            out.write_all(&to_bytes(&format!("{gap}{line}\r\n")))?;
-            out.sync_all()?;
+            let text = to_bytes(&format!("{gap}{line}\r\n"));
+            disk::append_private(&self.files.user_root().join(file), &text)?;
         }
         Ok(())
     }

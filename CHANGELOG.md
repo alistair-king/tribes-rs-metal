@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.54 — 2026-12-27
+
+### Added
+
+- `crates/web`: the engine runs in a browser, without pictures or sound. A test plays the same match there and natively, and compares every tick.
+
+### Changed
+
+- All files go through `disk.rs` and all clocks through `clock.rs`. On a Mac they use the same calls as before. In a browser, files are in memory or read in parts from what the page provides.
+
 ## 0.2.53 — 2026-12-27
 
 ### Changed

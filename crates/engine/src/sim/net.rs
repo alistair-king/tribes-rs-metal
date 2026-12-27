@@ -1,5 +1,6 @@
 //! Packets between this program and others.
 use super::{login::hex, serve::Guest, to_int, Sim, TICK};
+use crate::clock::{SystemTime, UNIX_EPOCH};
 use crate::{
     draw::Platform,
     network::{
@@ -21,7 +22,6 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     path::Path,
     rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Whether an address is on this Mac or in the same local network. `agreed` is

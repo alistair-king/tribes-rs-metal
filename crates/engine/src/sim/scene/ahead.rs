@@ -7,6 +7,7 @@ use super::{
     pictures::{find_path, frame_names},
     Scene,
 };
+use crate::clock::Instant;
 use crate::{
     draw::{Picture, Platform},
     picture,
@@ -19,7 +20,7 @@ use std::{
     io,
     rc::Rc,
     sync::mpsc::{channel, Receiver, Sender},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Time for finding names in each picture. One file can take longer.

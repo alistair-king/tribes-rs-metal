@@ -4,7 +4,7 @@ members = ["crates/*"]
 default-members = [".", "crates/*"]
 
 [workspace.package]
-version = "0.2.53"
+version = "0.2.54"
 edition = "2021"
 license = "MIT"
 
@@ -23,3 +23,9 @@ license.workspace = true
 [dependencies]
 tribes-engine.workspace = true
 tribes-mac.workspace = true
+
+# A browser downloads it, so it should be small. Panics have to be seen.
+[profile.web]
+inherits = "release"
+debug = false
+strip = "debuginfo"

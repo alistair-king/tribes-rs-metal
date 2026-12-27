@@ -1,11 +1,8 @@
 //! Compressed streams and `.vl2` archives, which are ZIP files.
-use crate::invalid;
+use crate::{disk::File, invalid};
 use crc32fast::Hasher;
 use flate2::{write::DeflateEncoder, Compression, Decompress, FlushDecompress, Status};
-use std::{
-    io::{self, Write},
-    os::unix::fs::FileExt,
-};
+use std::io::{self, Write};
 
 /// No file of the game comes near this size.
 const ENTRY_LIMIT: usize = 32 * 1024 * 1024;
@@ -70,12 +67,7 @@ pub fn deflate(input: &[u8]) -> io::Result<Vec<u8>> {
 const TAIL: usize = 22 + 65535;
 
 // Single-disk ZIP32, stored or deflated. All offsets are widened to usize
-// before arithmetic on the 64-bit target.
-fn read_at(file: &std::fs::File, offset: usize, len: usize) -> io::Result<Vec<u8>> {
-    let mut bytes = vec![0; len];
-    file.read_exact_at(&mut bytes, offset as u64)?;
-    Ok(bytes)
-}
+// before arithmetic.
 fn slice(b: &[u8], offset: usize, len: usize) -> io::Result<&[u8]> {
     b.get(offset..offset + len)
         .ok_or_else(|| invalid("truncated ZIP record"))
@@ -136,13 +128,13 @@ impl Entry {
         Ok(bytes)
     }
     /// Read one file without loading the archive.
-    pub fn read(&self, file: &std::fs::File) -> io::Result<Vec<u8>> {
+    pub fn read(&self, file: &File) -> io::Result<Vec<u8>> {
         if self.size > ENTRY_LIMIT || self.packed > ENTRY_LIMIT {
             return Err(invalid("entry exceeds size limit"));
         }
-        let header = read_at(file, self.offset, 30)?;
+        let header = file.read_at(self.offset, 30)?;
         let len = 30 + short(&header, 26)? + short(&header, 28)? + self.packed;
-        self.unpack(&read_at(file, self.offset, len)?)
+        self.unpack(&file.read_at(self.offset, len)?)
     }
 }
 
@@ -200,11 +192,11 @@ fn parse(mut dir: &[u8], count: usize) -> io::Result<Vec<Entry>> {
 }
 
 /// List an archive on disk, reading only its directory.
-pub(crate) fn directory(file: &std::fs::File) -> io::Result<Vec<Entry>> {
-    let total = file.metadata()?.len() as usize;
+pub(crate) fn directory(file: &File) -> io::Result<Vec<Entry>> {
+    let total = file.size()? as usize;
     let tail = total.min(TAIL);
-    let (start, len, count) = locate(&read_at(file, total - tail, tail)?, total)?;
-    parse(&read_at(file, start, len)?, count)
+    let (start, len, count) = locate(&file.read_at(total - tail, tail)?, total)?;
+    parse(&file.read_at(start, len)?, count)
 }
 
 /// Build an uncompressed archive for tests.

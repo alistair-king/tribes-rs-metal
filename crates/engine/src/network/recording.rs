@@ -6,7 +6,7 @@ use super::{
     wire::{self, Known, Record, Wheels},
     Move, MOVE_MS,
 };
-use crate::{archive, invalid, model::Model, vfs::Vfs};
+use crate::{archive, disk, invalid, model::Model, vfs::Vfs};
 use std::{io, path::Path};
 
 const SIGNATURE: &[u8] = b"\x11Tribes2 Recording";
@@ -47,7 +47,7 @@ pub fn wheels(files: Vfs) -> Wheels {
 
 impl Recording {
     pub fn open(file: &Path) -> io::Result<Self> {
-        Self::parse(&std::fs::read(file)?)
+        Self::parse(&disk::read(file)?)
     }
     /// The version and the length in milliseconds, without reading further.
     pub fn head(bytes: &[u8]) -> io::Result<(u32, u32)> {

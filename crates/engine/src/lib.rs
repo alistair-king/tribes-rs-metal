@@ -5,7 +5,9 @@
 mod archive;
 mod audio;
 pub mod boot;
+mod clock;
 mod collision;
+pub mod disk;
 pub mod draw;
 mod hash;
 pub mod install;

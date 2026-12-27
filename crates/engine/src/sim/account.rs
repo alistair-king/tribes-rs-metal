@@ -6,6 +6,7 @@ use super::{
     methods::{add_rows, Row},
     Sim,
 };
+use crate::clock::Instant;
 use crate::{
     draw::Platform,
     vm::{from_bytes, to_bytes, Vm},
@@ -16,7 +17,7 @@ use std::{
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::mpsc::{channel, Receiver, TryRecvError},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The longest that the original makes.
@@ -276,7 +277,9 @@ impl Vm<Sim> {
         login.password = password.into();
         let (name, password) = (name.to_owned(), password.to_owned());
         let platform = self.platform;
-        thread::spawn(move || sender.send(service.make(platform, &name, &password)));
+        // Without a thread nobody answers, and that is an answer too.
+        let work = move || sender.send(service.make(platform, &name, &password));
+        let _ = thread::Builder::new().spawn(work);
     }
     /// Whether the service is still at work. If it is done, log in.
     pub(super) fn wait_for_account(&mut self) -> bool {

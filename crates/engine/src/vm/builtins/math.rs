@@ -3,6 +3,7 @@ use super::{
     super::number::{format_g, truncate},
     int, to_float, Objects, Rc, Row, Value, Vm,
 };
+use crate::clock;
 use crate::matrix::{self, Transform};
 
 const MODULUS: u32 = 0x7fff_ffff;
@@ -122,7 +123,7 @@ pub(super) fn table<H: Objects>() -> &'static [Row<H>] {
         }),
         ("setRandomSeed", 0, 1, |vm, a| {
             let clock = || {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+                let now = clock::SystemTime::now().duration_since(clock::UNIX_EPOCH);
                 now.map_or(1, |t| t.as_millis() as u32)
             };
             let seed = if a.is_empty() {

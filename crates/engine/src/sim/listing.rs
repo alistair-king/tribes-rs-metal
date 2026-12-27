@@ -1,12 +1,13 @@
 //! The list of servers on the Internet that TribesNext keeps. It only has
 //! addresses, so `browse.rs` asks each server about itself.
 use super::{account::fetch, trust::is_reachable, Sim};
+use crate::clock::Instant;
 use crate::vm::{Level, Vm};
 use std::{
     net::SocketAddr,
     sync::mpsc::{channel, Receiver, TryRecvError},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const PAGE: &str = "master.tribesnext.com:80";
@@ -59,7 +60,9 @@ impl Vm<Sim> {
         }
         let (sender, coming) = channel();
         (listing.coming, listing.asked) = (Some(coming), Some(Instant::now()));
-        thread::spawn(move || sender.send(fetch(&page, PATH).ok()));
+        // Without a thread nobody answers, and that is an answer too.
+        let work = move || sender.send(fetch(&page, PATH).ok());
+        let _ = thread::Builder::new().spawn(work);
     }
     /// Once the list is there, ask its servers if the search still goes on.
     pub(super) fn tick_listing(&mut self) {

@@ -1,7 +1,7 @@
 //! The player's settings before any script runs. The engine writes them later,
 //! as single-byte text with names in lower case.
 use super::{
-    vfs,
+    disk,
     vm::{from_bytes, to_bytes},
 };
 use std::{io, path::Path};
@@ -12,7 +12,7 @@ const PLAYER: &str = "$pref::player0=";
 /// No file yet is the same as an empty one. Any other failure is not, or the
 /// settings would be lost with the next save.
 pub fn read(file: &Path) -> io::Result<String> {
-    match std::fs::read(file) {
+    match disk::read(file) {
         Ok(bytes) => Ok(from_bytes(&bytes)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(e),
@@ -36,8 +36,8 @@ pub fn accept(file: &Path, mut prefs: String) -> io::Result<()> {
     if value(&prefs, PLAYER).is_none() {
         prefs.push_str("$pref::Player0 = \"Player\\tHuman Male\\tbeagle\\tMale1\\t1\";\n");
     }
-    std::fs::create_dir_all(file.parent().expect("a folder"))?;
-    vfs::save(file, &to_bytes(&prefs))
+    disk::make_folder(file.parent().expect("a folder"))?;
+    disk::save(file, &to_bytes(&prefs))
 }
 
 #[cfg(test)]

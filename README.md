@@ -24,7 +24,7 @@ This repository contains no game files, only the engine. This is an unofficial f
 
 ## Install
 
-You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. `Cargo.toml` takes the place of a requirements file. It lists one library, `num-bigint`, which the build downloads by itself.
+You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. `Cargo.toml` takes the place of a requirements file. The build downloads the few libraries it lists by itself.
 
 1. Put the installer of the base game at `original/tribes2gsi.exe`. Only this installer has been tested. It is read, never run.
 2. Build:
@@ -155,6 +155,7 @@ If one of the last two goes above the time between two refreshes, that is what h
 |---|---|
 | `crates/engine/` | The engine: script language, files, objects and their rules, network, scene and sound. It needs no Mac |
 | `crates/mac/` | The window, graphics, sound and networks of the Mac, in Rust, Objective-C, C and Metal |
+| `crates/web/` | The beginnings of a version for browsers. It can't be played yet |
 | `crates/frame/` | What these two tell each other: pictures, sounds and keys, only as data |
 | `src/main.rs` | The program that connects them |
 | `tests/mods/` | Small mods that define what "fully scriptable" means |

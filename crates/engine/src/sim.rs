@@ -51,6 +51,7 @@ mod zoom;
 use super::boot::TICK;
 use super::hash::Table;
 use super::vm::{number::to_int, Creation, Level, Objects, Vm, MAX_STEPS};
+use crate::clock::Instant;
 use calls::Calls;
 use classes::{Class, Classes, Field};
 use data::{Data, Kind};
@@ -58,7 +59,6 @@ use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
-    time::Instant,
 };
 
 /// Scheduled calls that run in one tick at most.
