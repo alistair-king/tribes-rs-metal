@@ -1,6 +1,6 @@
 # The interface
 
-`src/engine/sim/gui` shows the original `.gui` files, which are scripts that create controls. A control is an ordinary object. What it looks like and does depends on its class and its profile, which are also set by scripts.
+`crates/engine/src/sim/gui` shows the original `.gui` files, which are scripts that create controls. A control is an ordinary object. What it looks like and does depends on its class and its profile, which are also set by scripts.
 
 `Screen`, in `gui.rs`, holds the state of all controls and the canvas: the content, the dialogs above it and what has the keyboard. One pixel of the interface covers one or more of the window: `scale` in `scene.rs` keeps the interface near 800 lines, so that text stays readable on a sharp screen.
 

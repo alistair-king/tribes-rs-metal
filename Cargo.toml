@@ -1,15 +1,25 @@
-[package]
-name = "tribes"
-version = "0.2.52"
+[workspace]
+members = ["crates/*"]
+# Commands in this folder are for all of them.
+default-members = [".", "crates/*"]
+
+[workspace.package]
+version = "0.2.53"
 edition = "2021"
 license = "MIT"
 
+[workspace.dependencies]
+tribes-engine = { path = "crates/engine" }
+tribes-frame = { path = "crates/frame" }
+tribes-mac = { path = "crates/mac" }
+
+[package]
+name = "tribes"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
 [dependencies]
-crc32fast = "1.5.6"
-flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
-getrandom = "0.4.4"
-# Numbers with thousands of bits, for the login of today's servers.
-num-bigint = "0.5"
-png = "0.18.1"
-sha1_smol = "1.0.1"
-zune-jpeg = "0.5.19"
+tribes-engine.workspace = true
+tribes-mac.workspace = true

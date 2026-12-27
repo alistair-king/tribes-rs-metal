@@ -4,13 +4,13 @@ The installer contains `Tribes2.exe` unencrypted. We read it to find out how the
 
 | File | Contents | How it was read |
 |---|---|---|
-| `src/engine/calls.tsv` | 1,268 functions and methods with argument counts | Each is registered by a call that pushes its name, usage text and counts |
-| `src/engine/sim/classes.tsv` | 287 classes, their parents, type masks and 1,428 fields with defaults | See below |
-| `src/engine/sim/globals.tsv` | 204 variables the engine sets before any script runs | Variable registrations, with the value stored in the program |
+| `crates/engine/src/calls.tsv` | 1,268 functions and methods with argument counts | Each is registered by a call that pushes its name, usage text and counts |
+| `crates/engine/src/sim/classes.tsv` | 287 classes, their parents, type masks and 1,428 fields with defaults | See below |
+| `crates/engine/src/sim/globals.tsv` | 204 variables the engine sets before any script runs | Variable registrations, with the value stored in the program |
 
 **Classes.** Each class has a small object that links it to its parent and registers its fields by name, type, offset and array size. To get defaults, we ran each class's constructor in a CPU emulator ([Unicorn](https://www.unicorn-engine.org/) 2.1.4) with memory allocation and Windows calls replaced by stand-ins. The program's own conversion code then printed each field. Twelve interface classes stopped partway, so a few of their defaults may be wrong. None of them are game objects. A constructor can also copy values that the program only sets when it starts, which gives zeros here. We know of one such class, `AudioEmitter`, and corrected its fields from the start-up code at `0x67fbf8`. All 152 emitters in our recordings agree with it: a server leaves out what is as usual.
 
-**Conversions.** The same method converted test values such as `"300 -1 0 0"` as a colour. The results are the expected values in `src/engine/sim/tests.rs`.
+**Conversions.** The same method converted test values such as `"300 -1 0 0"` as a colour. The results are the expected values in `crates/engine/src/sim/tests.rs`.
 
 Names registered in an unusual way could be missing from these tables. The extraction scripts were one-off tools and are not in the repository.
 
@@ -44,7 +44,7 @@ Arguments were read from the values passed at each call, so check their meaning 
 
 ## Rules behind shapes, searches and spawning
 
-These come from reading the code of each function. The tests in `src/engine/sim/tests/play.rs` and `src/engine/vm/tests.rs` hold the ones that can be checked with numbers.
+These come from reading the code of each function. The tests in `crates/engine/src/sim/tests/play.rs` and `crates/engine/src/vm/tests.rs` hold the ones that can be checked with numbers.
 
 **Tick.** The game runs in ticks of 32 ms. For each enabled shape a tick adds `rechargeRate` to its energy and limits the result to `maxEnergy`. It then subtracts the repair rate from the damage, and up to the datablock's `repairRate` from what a repair kit still has to give. Jets take their drain afterwards, so a jetting player loses the difference. The first tick at full energy loses the whole drain. The red and white flashes fade by 0.007 a tick.
 

@@ -1,6 +1,6 @@
 # Objects and rules
 
-`Sim` (`src/engine/sim.rs`) holds every object that scripts can see, and the state of what these objects do. `Vm<Sim>` is the whole game. Most functions here are methods of `Vm<Sim>`, because they may call scripts.
+`Sim` (`crates/engine/src/sim.rs`) holds every object that scripts can see, and the state of what these objects do. `Vm<Sim>` is the whole game. Most functions here are methods of `Vm<Sim>`, because they may call scripts.
 
 ## The parts of an object
 

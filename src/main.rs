@@ -4,12 +4,16 @@ use std::{
     path::Path,
     process::{Command, ExitCode},
 };
-use tribes::{
-    engine::{boot, install, play::Play, prefs, vfs::Vfs, vm::Level},
-    mac::{self, Mac},
+use tribes_engine::{
+    boot, install,
     network::recording::{self, Block, Recording},
+    play::Play,
+    prefs,
+    vfs::Vfs,
+    vm::Level,
     INSTALLER,
 };
+use tribes_mac::Mac;
 
 /// Everything after the command goes to the original start script.
 const HELP: &str = "\
@@ -100,7 +104,7 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
         return Ok(());
     }
     let mut play = Play::new(vm);
-    let result = mac::run("Tribes 2", &mut play);
+    let result = tribes_mac::run("Tribes 2", &mut play);
     let successor = play.close();
     result?;
     match successor {

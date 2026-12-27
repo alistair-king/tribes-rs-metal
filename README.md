@@ -153,9 +153,10 @@ If one of the last two goes above the time between two refreshes, that is what h
 
 | Folder | What is in it |
 |---|---|
-| `src/engine/` | The engine: files, script language, objects, scene and sound |
-| `src/` | What the engine is built on: archives, collision, movement, building and terrain files |
-| `native/` | The window, graphics, sound and networks of the Mac, in Objective-C, C and Metal |
+| `crates/engine/` | The engine: script language, files, objects and their rules, network, scene and sound. It needs no Mac |
+| `crates/mac/` | The window, graphics, sound and networks of the Mac, in Rust, Objective-C, C and Metal |
+| `crates/frame/` | What these two tell each other: pictures, sounds and keys, only as data |
+| `src/main.rs` | The program that connects them |
 | `tests/mods/` | Small mods that define what "fully scriptable" means |
 | `docs/` | The [modding guide](docs/modding.md), a [page for each module](docs/documentation/README.md), and what we learned from the original program |
 | `plans/` | Plans, finished and unfinished |

@@ -1,0 +1,10 @@
+[package]
+name = "tribes-mac"
+description = "The window, Metal, sound and system calls of macOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tribes-frame.workspace = true

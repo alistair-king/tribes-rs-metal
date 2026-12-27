@@ -1,6 +1,6 @@
 # Network messages and recordings
 
-`src/network/` turns the bits that a Tribes 2 server sent into named values. It knows nothing about scripts or pictures. `sim/mirror` makes a game from the values, and `tribes recording FILE` counts them. How we know the formats is in [network-evidence.md](../network-evidence.md).
+`crates/engine/src/network/` turns the bits that a Tribes 2 server sent into named values. It knows nothing about scripts or pictures. `sim/mirror` makes a game from the values, and `tribes recording FILE` counts them. How we know the formats is in [network-evidence.md](../network-evidence.md).
 
 ```text
 file.rec ── recording ──> start ───> Connection, with everything known at the start

@@ -6,53 +6,53 @@
       "title": "Tribes2.exe inside the base game installer (SHA-256 7ad1d40a6aa74a25d089af6bd6f34fcc20a172fd5932ded82c69fca673e7f8f9)",
       "url": null,
       "notes": "Read by disassembly. docs/original-executable.md lists what was found and where.",
-      "used_in": ["src/engine/calls.tsv", "src/engine/sim/classes.tsv", "src/engine/sim/globals.tsv", "src/engine/sim/", "src/engine/vm/builtins/math.rs", "src/network.rs"]
+      "used_in": ["crates/engine/src/calls.tsv", "crates/engine/src/sim/classes.tsv", "crates/engine/src/sim/globals.tsv", "crates/engine/src/sim/", "crates/engine/src/vm/builtins/math.rs", "crates/engine/src/network.rs"]
     },
     {
       "id": "tribes2-scripts",
       "title": "The scripts, interface definitions and assets of Tribes 2",
       "url": null,
       "notes": "Read from the user's own installer while the game runs. None of them are in this repository.",
-      "used_in": ["src/engine/install.rs", "src/engine/boot.rs"]
+      "used_in": ["crates/engine/src/install.rs", "crates/engine/src/boot.rs"]
     },
     {
       "id": "torque2d-lexer",
       "title": "Torque2D, CMDscan.l",
       "url": "https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/CMDscan.l",
-      "used_in": ["src/engine/vm/lexer.rs"]
+      "used_in": ["crates/engine/src/vm/lexer.rs"]
     },
     {
       "id": "torque2d-grammar",
       "title": "Torque2D, CMDgram.y",
       "url": "https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/CMDgram.y",
-      "used_in": ["src/engine/vm/parser.rs"]
+      "used_in": ["crates/engine/src/vm/parser.rs"]
     },
     {
       "id": "torque2d-compiler",
       "title": "Torque2D, astNodes.cc",
       "url": "https://github.com/GarageGames/Torque2D/blob/master/engine/source/console/astNodes.cc",
       "notes": "How each operator converts its operands.",
-      "used_in": ["src/engine/vm/run.rs"]
+      "used_in": ["crates/engine/src/vm/run.rs"]
     },
     {
       "id": "torque2d-files",
       "title": "Torque2D, resourceManager.cc",
       "url": "https://github.com/GarageGames/Torque2D/blob/master/engine/source/io/resource/resourceManager.cc",
       "notes": "Archives are added before loose files.",
-      "used_in": ["src/engine/vfs.rs"]
+      "used_in": ["crates/engine/src/vfs.rs"]
     },
     {
       "id": "torque3d-wildcards",
       "title": "Torque3D, findMatch.cpp",
       "url": "https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/core/strings/findMatch.cpp",
-      "used_in": ["src/engine/vfs.rs: matches"]
+      "used_in": ["crates/engine/src/vfs.rs: matches"]
     },
     {
       "id": "torque3d-shapes",
       "title": "Torque3D, tsShape.cpp",
       "url": "https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/ts/tsShape.cpp",
       "notes": "Layout of sequences in .dts files.",
-      "used_in": ["src/engine/model.rs"]
+      "used_in": ["crates/engine/src/model.rs"]
     },
     {
       "id": "korkscript",
@@ -66,14 +66,14 @@
       "title": "Unicorn 2.1.4, a CPU emulator",
       "url": "https://www.unicorn-engine.org/",
       "notes": "Ran the constructors of the original classes to get their default values, and the readers of network messages to compare where they stop.",
-      "used_in": ["src/engine/sim/classes.tsv", "tests/traces/readers.txt"]
+      "used_in": ["crates/engine/src/sim/classes.tsv", "tests/traces/readers.txt"]
     },
     {
       "id": "torque3d-bitstream",
       "title": "Torque3D, bitStream.cpp",
       "url": "https://github.com/TorqueGameEngines/Torque3D/blob/development/Engine/source/core/stream/bitStream.cpp",
       "notes": "How common each letter is, for compressed text. Copyright (c) 2012 GarageGames, LLC, MIT licence. The original program has the same numbers.",
-      "used_in": ["src/network/letters.txt", "src/network/bits.rs"]
+      "used_in": ["crates/engine/src/network/letters.txt", "crates/engine/src/network/bits.rs"]
     },
     {
       "id": "tribesnext",
@@ -108,7 +108,7 @@
       "title": "wonemu",
       "url": "https://github.com/internectual/wonemu",
       "notes": "An independent program with the same login. MIT licence. Read, nothing copied.",
-      "used_in": ["docs/internet-servers.md", "src/engine/sim/login.rs"]
+      "used_in": ["docs/internet-servers.md", "crates/engine/src/sim/login.rs"]
     },
     {
       "id": "t2-server-query",
@@ -129,7 +129,7 @@
       "title": "num-bigint",
       "url": "https://github.com/rust-num/num-bigint",
       "notes": "Large numbers, a library that we use. MIT or Apache 2.0 licence.",
-      "used_in": ["Cargo.toml", "src/engine/sim/login.rs"]
+      "used_in": ["Cargo.toml", "crates/engine/src/sim/login.rs"]
     }
   ]
 }

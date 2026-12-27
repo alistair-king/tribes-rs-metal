@@ -1,6 +1,6 @@
 # The script language
 
-`src/engine/vm` runs TorqueScript. It knows nothing about Tribes. Engine functions are registered from outside, and objects live in a host that implements the `Objects` trait. In the game the host is `Sim`. The tests use a tiny one.
+`crates/engine/src/vm` runs TorqueScript. It knows nothing about Tribes. Engine functions are registered from outside, and objects live in a host that implements the `Objects` trait. In the game the host is `Sim`. The tests use a tiny one.
 
 | File | Does |
 |---|---|

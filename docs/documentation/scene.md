@@ -26,26 +26,43 @@ Effects learn about explosions from `Sim::blasts`. They remember the last number
 
 Marks over beacons belong to the interface: `gui/beacons.rs` paints them for `GameTSCtrl`.
 
-## `draw.rs`
+## `crates/frame`
 
-The border to the Mac. It has no idea what a player is.
+The border between the engine and a system. It has no idea what a player is. `draw.rs` in the engine passes it on and adds `place`, which makes a matrix.
 
 - `Feed`: new pictures and vertex buffers, a list of `Draw`, one or more `View`s, and the `Speaker`. A picture or buffer is sent once and used by number after that. `drop_buffer` and `drop_picture` give one back, and its number is used again.
 - `Draw`: which vertices, which texture, where, in which colour, how blended, and `mode` bits such as `LIT`, `FOG` or `BAKED`.
 - `Game`: the trait with `event` and `frame` that `Play` implements.
+- `Event`: a key with the name that scripts use, a button, a motion and so on.
+- `Platform`: what else the engine asks of a system. `boot` puts it into `Vm::platform`. Each method has an answer for a system that can't, and `NoPlatform` uses only these.
+- `speaker.rs`: the clips, voices and music that should be heard.
+
+| `Platform` | Gives |
+|---|---|
+| `screen`, `set_mode` | Sizes of the screen, and another size for the window |
+| `graphics` | Names of the graphics driver |
+| `local_time` | Date and time as Windows wrote them |
+| `networks` | Addresses that reach everyone near |
+| `new_rsa_key` | A key for a new account |
+| `work_quietly` | Less priority for a thread |
+
+## `crates/mac`
+
+`Mac` implements `Platform`. `keys.rs` knows the key codes of a Mac, `sent.rs` and `sound.rs` the layouts of `native/`.
+
 - `run(title, game)` opens the window and returns when it closes. `picture(feed, width, height)` draws without a window, for the tests. `time(game, seconds, size, count)` runs a game that way and returns how long each picture took. `sim/tests/speed.rs` uses it.
 
-Structs that cross the border are `#[repr(C)]` and have the same layout in `native/scene.h`. The C compiler checks the sizes there.
+Structs that cross into C are `#[repr(C)]` and have the same layout in `crates/mac/native/scene.h`. The C compiler checks the sizes there.
 
 `Shades` holds up to 64 views from the light. They are drawn before the other views, each into its own part of one picture with the number `SHADES`.
 
-## `sim/sound.rs` and `speaker.rs`
+## `sim/sound.rs`
 
 `Sounds` keeps a voice for everything that plays, by handle, as scripts see it. `sound(profile, place)` starts one, and `Place` is flat, at a point or with an object. `keep_sound` is for sounds that last as long as a state does, such as an engine. `sound/steps.rs` adds footsteps, landings and jets.
 
 With each picture `Ears::listen` (`sound/ears.rs`) works out how loud every voice is and from which side. The result is a `Speaker`: voices, echo and music. A voice that is missing from the next picture stops.
 
-## `native/`
+## `crates/mac/native`
 
 macOS asks for no pictures while a window is hidden. A timer in `scene.m` then keeps the game going, 30 times a second. The same happens during a frame that takes longer than 0.1 s, such as the first one of a mission. Pictures and buffers come only once, so `scene.m` loads them in every step, drawn or not.
 

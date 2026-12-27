@@ -153,7 +153,15 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "tribes"
-version = "0.2.52"
+version = "0.2.53"
+dependencies = [
+ "tribes-engine",
+ "tribes-mac",
+]
+
+[[package]]
+name = "tribes-engine"
+version = "0.2.53"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -161,7 +169,20 @@ dependencies = [
  "num-bigint",
  "png",
  "sha1_smol",
+ "tribes-frame",
+ "tribes-mac",
  "zune-jpeg",
+]
+
+[[package]]
+name = "tribes-frame"
+version = "0.2.53"
+
+[[package]]
+name = "tribes-mac"
+version = "0.2.53"
+dependencies = [
+ "tribes-frame",
 ]
 
 [[package]]

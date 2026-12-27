@@ -2,7 +2,7 @@
 
 These small mods define what "fully scriptable" means. We wrote them, and they contain no original game files. Each folder is laid out like a real Tribes 2 mod folder.
 
-`src/engine/sim/tests.rs` and `src/engine/sim/tests/mods.rs` play each of them. To try one yourself, copy it to `user/NAME` and start `target/release/tribes -mission Katabatic CTF -mod NAME`. The [modding guide](../../docs/modding.md) explains how they work.
+`crates/engine/src/sim/tests.rs` and `crates/engine/src/sim/tests/mods.rs` play each of them. To try one yourself, copy it to `user/NAME` and start `target/release/tribes -mission Katabatic CTF -mod NAME`. The [modding guide](../../docs/modding.md) explains how they work.
 
 | Mod | Proves |
 |---|---|

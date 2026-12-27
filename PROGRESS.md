@@ -14,7 +14,7 @@ Tribes 2 runs from its original scripts. `tribes` opens the original menu, where
 
 **Engine calls**
 
-- `src/engine/sim/gaps.tsv` lists the functions that do nothing yet or only a part, and `tribes server` prints them.
+- `crates/engine/src/sim/gaps.tsv` lists the functions that do nothing yet or only a part, and `tribes server` prints them.
 - `launchDedicatedServer` starts the server only once the game quits, as the stock menu does right after. The original starts it at once, next to the game.
 - `installThreat`, `setPersistent`, `setPowerAudioProfiles`, `scopeWhenSensorVisible`, `setPath`, `stripMLControlChars`, `setObjectActiveImage`, `setEnumContent` and `SimObject.save` and `dump` do nothing yet.
 - `setInvincibleMode` and `setMomentumVector` are accepted but have no effect.

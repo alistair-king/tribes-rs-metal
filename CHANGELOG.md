@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.53 — 2026-12-27
+
+### Changed
+
+- The engine is a crate of its own, `crates/engine`, and contains nothing that needs a Mac. It also compiles for Linux, but there is no window, graphics or sound for Linux. `crates/mac` has the code for macOS, `crates/frame` the data between the two, and `src/main.rs` connects them. All commands stay the same.
+
 ## 0.2.52 — 2026-12-27
 
 ### Changed
