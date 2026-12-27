@@ -18,7 +18,7 @@ This repository contains no game files, only the engine. This is an unofficial f
 - Tribes Next account registration.
 - Net play.
 - Mac specific screen resolutions, etc.
-- Achieves almost solid 120fps on the M1 Pro, at native screen ``panel resolution.
+- Achieves almost solid 120fps on the M1 Pro, at native screen panel resolution.
 
 [PROGRESS.md](PROGRESS.md) has the full list of gaps.
 
