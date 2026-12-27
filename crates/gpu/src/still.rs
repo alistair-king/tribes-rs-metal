@@ -74,12 +74,10 @@ impl Still {
         waited.map_err(io::Error::other)?;
         let bytes = buffer.slice(..).get_mapped_range();
         let bytes = bytes.map_err(io::Error::other)?;
-        let mut pixels: Vec<u8> = Vec::new();
+        let mut pixels = Vec::new();
         for line in bytes.chunks_exact(row as usize) {
             pixels.extend(&line[..width as usize * 4]);
         }
-        // As the other renderer does.
-        pixels.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
         Ok(Picture {
             width,
             height,

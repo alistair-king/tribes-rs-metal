@@ -31,7 +31,8 @@ pub(super) fn shoot(
     scene.feed.put_back(new.clone());
     let picture = tribes_mac::picture(&mut scene.feed, SIZE[0], SIZE[1]).unwrap();
     save(&picture, "pictures", name);
-    // The browser's renderer has to draw the same. Tests take turns with it.
+    // The browser's renderer has to draw the same, and nothing see-through, or
+    // the page shows. Tests take turns with it.
     static GPU: LazyLock<Mutex<Still>> = LazyLock::new(|| Mutex::new(Still::new().unwrap()));
     let gpu = GPU.lock().unwrap_or_else(PoisonError::into_inner);
     let other = gpu.picture(&scene.feed, new, SIZE).unwrap();

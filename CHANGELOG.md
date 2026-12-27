@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.59 — 2026-12-28
+
+### Changed
+
+- In a browser, parts of the ground no longer look like dark holes. They were see-through, so the page behind the game showed.
+
 ## 0.2.58 — 2026-12-27
 
 ### Added

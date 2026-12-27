@@ -89,6 +89,8 @@ Without bots, no number may differ by more than 0.001. With bots, small differen
 
 `sight.mjs` looks at Katabatic, Archipelago and DustToDust in Firefox and with Metal, at 960×600, at 1920×1200, and again at 960×600 after the graphics card has forgotten everything. It leaves the pictures in `target/pictures-web`. In Katabatic and Archipelago no colour differs by more than 2 of 255. In DustToDust 2 to 4 single pixels near the horizon differ by up to 22, where rounding decides which of two small things is in front. The test allows one in 100,000.
 
+Solid things have to be written with full alpha. Zen showed the page through the canvas wherever the first layer of the ground had no weight, although wgpu asks for an opaque canvas. Pictures that a test reads from the page don't show this, so the tests of the engine check the alpha.
+
 `import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it plays Katabatic on the real page: it walks, turns, jumps, listens, opens the menu with Escape, keeps a setting, quits, and looks for the setting after a new start. The mouse is only locked in pretence, because that needs a person's click. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
 
 Without a window, Firefox needs two settings for WebGPU, which `browser.mjs` makes in a profile of its own. A Firefox with a window has not been tested.

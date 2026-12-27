@@ -134,7 +134,11 @@ fn pixel(in: Point) -> @location(0) vec4f {
     let far = saturate((length(in.delta) - start) / max((*view).sun.w - start, 1));
     if (mode & FOG) != 0 { color = vec4f(mix(color.rgb, (*view).fog.rgb, far), color.a); }
     if (mode & FADES) != 0 { color *= 1 - far; }
-    // The first layer of a blend replaces what was there.
-    if (mode & WEIGHTED) != 0 && draws[in.number].blend == 0 { color = vec4f(color.rgb * color.a, color.a); }
+    if draws[in.number].blend == 0 {
+        // The first layer of a blend replaces what was there.
+        if (mode & WEIGHTED) != 0 { color = vec4f(color.rgb * color.a, color.a); }
+        // Browsers show the page through anything else.
+        color.a = 1;
+    }
     return color;
 }
