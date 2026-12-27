@@ -68,6 +68,22 @@ const jobs = {
     // How long the worker is busy with a picture, and how long the browser
     // takes from one to the next.
     const [busy, between] = [[], []];
+    let queue;
+    const submit = GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit = function (...all) {
+      queue = this;
+      return submit.apply(this, all);
+    };
+    look.draw(...sizes[0], 1 / 60);
+    await queue.onSubmittedWorkDone();
+    // Firefox looks only ten times a second whether the card is done, so this
+    // needs many pictures.
+    const many = 200;
+    const begun = performance.now();
+    for (let i = 0; i < many; i++) look.draw(...sizes[0], 1 / 60);
+    const filled = (performance.now() - begun) / many;
+    await queue.onSubmittedWorkDone();
+    const card = (performance.now() - begun) / many;
     let before = await new Promise(requestAnimationFrame);
     for (let i = 0; i < Number(options.get("frames")); i++) {
       const start = performance.now();
@@ -77,7 +93,7 @@ const jobs = {
       between.push(now - before);
       before = now;
     }
-    return JSON.stringify({ pictures, loaded, busy, between, megabytes: megabytes(wasm) });
+    return JSON.stringify({ pictures, loaded, busy, between, filled, card, megabytes: megabytes(wasm) });
   },
   async import(wasm) {
     const installer = await (await fetch("/installer")).blob();

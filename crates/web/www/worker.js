@@ -11,16 +11,37 @@ const tell = async () => postMessage({ ready: await isComplete() });
 
 // Pixels of the canvas.
 let size = [0, 0];
+// Tells once a second how it goes.
+class Speed {
+  since = performance.now();
+  gaps = [];
+  busy = 0;
+  add(gap, busy) {
+    this.gaps.push(gap);
+    this.busy += busy;
+    const now = performance.now();
+    if (now - this.since < 1000) return;
+    const count = this.gaps.length;
+    const rate = Math.round((count * 1000) / (now - this.since));
+    const longest = Math.round(Math.max(...this.gaps));
+    const speed = `${size.join("×")}: ${rate} pictures a second, longest wait ${longest} ms, worker ${(this.busy / count).toFixed(1)} ms`;
+    postMessage({ speed });
+    [this.since, this.gaps, this.busy] = [now, [], 0];
+  }
+}
 async function look(canvas, mission) {
   await mount();
   const view = await Look.open(canvas, mission);
   let before = performance.now();
   let told = false;
+  const speed = new Speed();
   const draw = async (now) => {
     try {
       if (view.is_lost()) await view.restore();
       if (size[0] && size[1]) {
+        const start = performance.now();
         view.draw(...size, Math.max(now - before, 0) / 1000);
+        speed.add(now - before, performance.now() - start);
         if (!told) postMessage({ looking: true });
         told = true;
       }

@@ -85,4 +85,6 @@ Looking at Katabatic from the storage, at 1920×1200 and with 600 pictures:
 | The worker is busy | 3 ms | 4 ms | 16 ms |
 | From one picture to the next | 8.3 ms | 9.1 ms | 17.2 ms |
 
-It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The screen shows 120 pictures a second, so 8.3 ms is the least possible. Nothing moves in this view except the sky, so a match will take longer. The times in `sight.mjs` are worse, because there each file comes from a server.
+It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The canvas of this test is on no page, so the table doesn't say how fast pictures reach the screen. Nothing moves in this view except the sky, so a match will take longer. The times in `sight.mjs` are worse, because there each file comes from a server.
+
+Without a pause between them, 200 pictures took Firefox 8.2 ms each at 960×600, 8.6 at 1920×1200 and 9.3 at 3456×2000. In a window of its own, the worker drew 120 a second up to 3456×2160. Neither proves that all of them arrived on the screen. On the only other visit so far, somebody found the page slow, and we don't know why yet. The page shows its own numbers in the corner for that.

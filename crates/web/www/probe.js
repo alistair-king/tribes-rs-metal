@@ -24,7 +24,9 @@ async function look(page) {
     colours = new Set(new Uint32Array(flat.getImageData(0, 0, canvas.width, canvas.height).data.buffer)).size;
     if (colours > 1000) break;
   }
-  return { colours, size: [canvas.width, canvas.height], wanted: wanted() };
+  const speed = page.getElementById("speed");
+  while (!speed.textContent.startsWith(canvas.width)) await new Promise((later) => setTimeout(later, 50));
+  return { colours, size: [canvas.width, canvas.height], wanted: wanted(), speed: speed.textContent };
 }
 
 // The real page. `until` waits for one of its parts, and `said` has everything

@@ -24,11 +24,12 @@ export function filesIn(folder) {
   });
 }
 
-// Half of the pictures took at most so long, and 95 of 100.
-export function told({ busy, between }) {
+// Half of the pictures took at most so long, and 95 of 100. The canvas is on
+// no page, so this leaves out what the browser needs to show it.
+export function told({ busy, between, card }) {
   const at = (times, part) => times.toSorted((a, b) => a - b)[Math.floor(times.length * part)].toFixed(1);
   const both = (times) => `${at(times, 0.5)} ms (95%: ${at(times, 0.95)}, longest ${at(times, 0.9999)})`;
-  return `busy ${both(busy)}, between pictures ${both(between)}`;
+  return `busy ${both(busy)}, between pictures ${both(between)}, ${card.toFixed(1)} ms each without a pause`;
 }
 
 // `profile` is the folder where Firefox keeps everything. `game` and `installer`

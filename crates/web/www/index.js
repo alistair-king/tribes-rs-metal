@@ -2,6 +2,7 @@
 const [state, choose, progress, note, look, forget] = ["state", "choose", "progress", "note", "look", "forget"].map((id) =>
   document.getElementById(id),
 );
+const speed = document.getElementById("speed");
 const input = choose.querySelector("input");
 const worker = new Worker("worker.js", { type: "module" });
 
@@ -11,12 +12,16 @@ function show(text, ...parts) {
 }
 worker.onerror = (event) => show(`This browser can't run the game: ${event.message ?? "no module workers"}`);
 worker.onmessage = ({ data }) => {
-  if (data.part !== undefined) progress.value = data.part;
+  if (data.speed) {
+    speed.hidden = false;
+    speed.textContent = data.speed;
+  } else if (data.part !== undefined) progress.value = data.part;
   else if (data.looking) {
     show("");
     document.querySelector("canvas").className = "ready";
   }
   else if (data.lookError) {
+    speed.hidden = true;
     document.querySelector("canvas")?.remove();
     show(data.lookError, look, forget);
   } else if (data.error) show(data.error, choose, note);
