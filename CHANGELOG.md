@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.52 — 2026-12-27
+
+### Changed
+
+- The engine asks for everything that only a system can do through one trait, `Platform`: the screen, the size of the window, the local time, the addresses of networks, new keys and the priority of threads. All code for macOS is in `src/mac`, and the data that both sides share is in `src/frame`.
+
 ## 0.2.51 — 2026-12-27
 
 ### Added

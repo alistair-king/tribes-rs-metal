@@ -47,7 +47,13 @@ fn visitor(user: &Folder, warrior: &str) -> Vm<Sim> {
     std::fs::create_dir_all(&prefs).unwrap();
     let text = format!("$pref::AcceptedEULA = true; $pref::SkipIntro = true; {warrior}");
     std::fs::write(prefs.join("clientPrefs.cs"), text).unwrap();
-    boot::boot(&installed(), &user.0.join("user"), &["-nologin"]).unwrap()
+    boot::boot(
+        &crate::mac::Mac,
+        &installed(),
+        &user.0.join("user"),
+        &["-nologin"],
+    )
+    .unwrap()
 }
 /// Which objects there should be after some time, going by the messages alone.
 fn listed(file: &Path, milliseconds: u32) -> BTreeMap<u32, String> {

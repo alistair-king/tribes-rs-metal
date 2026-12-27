@@ -5,7 +5,8 @@ use std::{
     process::{Command, ExitCode},
 };
 use tribes::{
-    engine::{boot, draw, install, play::Play, prefs, vfs::Vfs, vm::Level},
+    engine::{boot, install, play::Play, prefs, vfs::Vfs, vm::Level},
+    mac::{self, Mac},
     network::recording::{self, Block, Recording},
     INSTALLER,
 };
@@ -81,7 +82,7 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
         args.push("-host");
     }
     args.extend(options.iter().map(String::as_str));
-    let mut vm = boot::boot(&game, user, &args)?;
+    let mut vm = boot::boot(&Mac, &game, user, &args)?;
     for (_, line) in &vm.console {
         eprintln!("{line}");
     }
@@ -99,7 +100,7 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
         return Ok(());
     }
     let mut play = Play::new(vm);
-    let result = draw::run("Tribes 2", &mut play);
+    let result = mac::run("Tribes 2", &mut play);
     let successor = play.close();
     result?;
     match successor {
@@ -141,7 +142,7 @@ fn check_server(options: &[String]) -> io::Result<()> {
     let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
     let mut args = vec!["-dedicated", "-nologin"];
     args.extend(options.iter().map(String::as_str));
-    let mut vm = boot::boot(&game, Path::new("user"), &args)?;
+    let mut vm = boot::boot(&Mac, &game, Path::new("user"), &args)?;
     boot::run(&mut vm, 5_000);
     println!(
         "{} {} with {}: {}, {} objects",

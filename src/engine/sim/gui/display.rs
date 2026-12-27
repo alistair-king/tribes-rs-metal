@@ -2,7 +2,7 @@
 use super::super::{methods::Row, Sim};
 use super::layout::int;
 use crate::engine::{
-    draw::{self, Screen},
+    draw::Screen,
     vm::{Value, Vm},
 };
 use std::rc::Rc;
@@ -32,8 +32,9 @@ fn offered(screen: &Screen) -> Vec<[i32; 2]> {
     }
     sizes
 }
-fn sizes() -> Vec<[i32; 2]> {
-    draw::screen().map_or(PLAIN.into(), |screen| offered(&screen))
+fn sizes(vm: &Vm<Sim>) -> Vec<[i32; 2]> {
+    let screen = vm.platform.screen();
+    screen.map_or(PLAIN.into(), |screen| offered(&screen))
 }
 
 /// A size for the window that the player chose.
@@ -81,7 +82,7 @@ fn wished(vm: &Vm<Sim>) -> [i32; 2] {
 /// Begin as the settings say. If this screen doesn't have their size, take all
 /// of it, or a good part of it for a window.
 pub(super) fn restore(vm: &mut Vm<Sim>) {
-    let (mut size, full, sizes) = (wished(vm), is_full(vm), sizes());
+    let (mut size, full, sizes) = (wished(vm), is_full(vm), sizes(vm));
     if !sizes.contains(&size) {
         let most = sizes[sizes.len() - 1];
         let near = |size: &&[i32; 2]| (size[0] - most[0] * 5 / 8).abs();
@@ -95,7 +96,7 @@ pub(super) fn restore(vm: &mut Vm<Sim>) {
 /// The next size in a direction.
 fn walk(vm: &mut Vm<Sim>, by: isize) -> Value {
     let now = int(&vm.global("pref::Video::resolution"));
-    let sizes = sizes();
+    let sizes = sizes(vm);
     let near = sizes.iter().position(|size| size[0] >= now);
     let i = near.unwrap_or(sizes.len() - 1).saturating_add_signed(by);
     let full = is_full(vm);
@@ -111,20 +112,24 @@ pub(super) const CALLS: &[Row] = &[
         1 => true.into(),
         _ => choose(vm, &a[1..], 3),
     }),
-    ("", "getResolutionList", |_, _| {
-        let sizes = sizes().into_iter().map(|[w, h]| format!("{w} {h} 32"));
+    ("", "getResolutionList", |vm, _| {
+        let sizes = sizes(vm).into_iter().map(|[w, h]| format!("{w} {h} 32"));
         sizes.collect::<Vec<_>>().join("\t").into()
     }),
     ("", "getResolution", |vm, _| {
         let [w, h] = vm.host.screen.size;
         format!("{w} {h} 32").into()
     }),
-    ("", "getDesktopResolution", |_, _| {
+    ("", "getDesktopResolution", |vm, _| {
         // Without a screen every size is as good as another.
-        let [w, h] = draw::screen().map_or([i32::from(i16::MAX); 2], |screen| screen.whole);
+        let screen = vm.platform.screen();
+        let [w, h] = screen.map_or([i32::from(i16::MAX); 2], |screen| screen.whole);
         format!("{w} {h} 32").into()
     }),
-    ("", "getVideoDriverInfo", |_, _| "Apple\tMetal\t\t".into()),
+    ("", "getVideoDriverInfo", |vm, _| {
+        let [maker, name] = vm.platform.graphics();
+        format!("{maker}\t{name}\t\t").into()
+    }),
     ("", "isDeviceFullScreenOnly", |_, _| false.into()),
     ("", "isFullScreen", |vm, _| is_full(vm).into()),
     ("", "setScreenMode", |vm, a| choose(vm, a, 3)),

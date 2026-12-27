@@ -43,6 +43,7 @@ fn machine(name: &str) -> (Vm<Sim>, Folder) {
     let dir = folder(name);
     let files = Vfs::open(&dir.0.join("game"), &dir.0.join("user")).unwrap();
     let mut vm = Vm::new(Sim::default(), files);
+    vm.platform = &crate::mac::Mac;
     vm.start_sim();
     (vm, dir)
 }
@@ -412,7 +413,7 @@ fn serve(user: &Folder, mission: &str, kind: &str, more: &[&str]) -> Vm<Sim> {
         args = vec!["-con", "-nologin", "-con"];
     }
     args.extend(more);
-    let mut vm = boot::boot(&installed(), &user.0.join("user"), &args).unwrap();
+    let mut vm = boot::boot(&crate::mac::Mac, &installed(), &user.0.join("user"), &args).unwrap();
     if training {
         vm.set_global("HostGameType", kind);
         vm.call("CreateServer", &[mission.into(), kind.into()]);

@@ -4,7 +4,6 @@
 //! Script mistakes never stop the game. They print to the console, count
 //! towards the coverage report and evaluate to an empty string, as in Torque.
 mod builtins;
-mod clock;
 pub use builtins::random;
 mod lexer;
 pub(crate) mod number;
@@ -12,7 +11,11 @@ mod parser;
 mod run;
 mod tags;
 
-use super::{hash::Table, vfs::Vfs};
+use super::{
+    draw::{NoPlatform, Platform},
+    hash::Table,
+    vfs::Vfs,
+};
 use parser::{Function, Name, Statement};
 use run::{Flow, Variable, Want};
 use std::{
@@ -140,6 +143,7 @@ pub enum Level {
 pub struct Vm<H: Objects> {
     pub host: H,
     pub files: Vfs,
+    pub platform: &'static dyn Platform,
     pub console: VecDeque<(Level, String)>,
     /// Also write console lines to the terminal.
     pub echo: bool,
@@ -175,6 +179,7 @@ impl<H: Objects> Vm<H> {
         let mut vm = Self {
             host,
             files,
+            platform: &NoPlatform,
             console: VecDeque::new(),
             echo: false,
             missing: BTreeMap::new(),

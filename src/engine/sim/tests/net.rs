@@ -161,7 +161,13 @@ pub(super) fn client(user: &Folder, name: &str) -> Vm<Sim> {
         ),
     )
     .unwrap();
-    let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-nologin"]).unwrap();
+    let mut vm = boot::boot(
+        &crate::mac::Mac,
+        &installed(),
+        &user.0.join("user"),
+        &["-nologin"],
+    )
+    .unwrap();
     boot::run(&mut vm, 1000);
     vm
 }
@@ -1114,7 +1120,7 @@ fn nothing_that_arrives_stops_the_game() {
             scene.draw(&mut attack.party.vms[1], 0.5, SIZE, 0.064);
             if i % 8 == 0 {
                 let [width, height] = SIZE.map(|n| n as u32);
-                crate::engine::draw::picture(&mut scene.feed, width, height).unwrap();
+                crate::mac::picture(&mut scene.feed, width, height).unwrap();
             }
             assert!(start.elapsed().as_secs() < 5, "attack {seed} takes long");
         }

@@ -8,7 +8,7 @@ use super::{
     *,
 };
 use crate::engine::{
-    draw::{self, Event, Feed, Game},
+    draw::{Event, Feed, Game},
     sim::scene::Scene,
 };
 use std::{
@@ -74,9 +74,9 @@ fn measure(name: &str, vm: Vm<Sim>) {
         vertices: 0,
     };
     // The first pictures load everything.
-    let first = draw::time(&mut game, SECONDS, SIZE, 1)[0];
+    let first = crate::mac::time(&mut game, SECONDS, SIZE, 1)[0];
     game.scene.reload();
-    let times = draw::time(&mut game, SECONDS, SIZE, PICTURES);
+    let times = crate::mac::time(&mut game, SECONDS, SIZE, PICTURES);
     println!(
         "{name}: first picture {:.0} ms, most {} draws, {} new vertices",
         first[0], game.draws, game.vertices

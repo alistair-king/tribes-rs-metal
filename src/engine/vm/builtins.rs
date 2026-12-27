@@ -305,7 +305,7 @@ fn files<H: Objects>() -> &'static [Row<H>] {
         ("getFileModifyTime", 1, 1, |vm, a| {
             let changed = vm.files.changed(&a[0]);
             changed
-                .and_then(super::clock::local)
+                .and_then(|time| vm.platform.local_time(time))
                 .unwrap_or_default()
                 .into()
         }),

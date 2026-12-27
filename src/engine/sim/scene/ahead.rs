@@ -8,7 +8,7 @@ use super::{
     Scene,
 };
 use crate::engine::{
-    draw::Picture,
+    draw::{Picture, Platform},
     picture,
     sim::{data::Data, Sim, DATABLOCKS},
     vfs::File,
@@ -38,16 +38,12 @@ struct Helper {
     done: Receiver<(String, io::Result<Picture>)>,
 }
 impl Helper {
-    fn new() -> io::Result<Self> {
+    fn new(platform: &'static dyn Platform) -> io::Result<Self> {
         let (ask, asked) = channel::<(String, File)>();
         let (answer, done) = channel();
         // It ends when the scene goes.
         let work = move || {
-            extern "C" {
-                fn work_quietly();
-            }
-            // SAFETY: this only lowers the priority of this thread.
-            unsafe { work_quietly() };
+            platform.work_quietly();
             for (path, file) in asked {
                 let picture = file.read().and_then(|bytes| picture::read(&bytes));
                 if answer.send((path, picture)).is_err() {
@@ -106,7 +102,7 @@ impl Ahead {
             return;
         };
         if self.helper.is_none() {
-            self.helper = Helper::new().ok();
+            self.helper = Helper::new(vm.platform).ok();
         }
         if let Some(helper) = &self.helper {
             self.known.insert(path.clone());

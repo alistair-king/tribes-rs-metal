@@ -1,6 +1,6 @@
 //! Starts the game the way the original executable does: hand the command line
 //! to `console_start.cs` and let the scripts do the rest.
-use super::{sim::Sim, vfs::Vfs, vm::from_bytes, vm::Vm};
+use super::{draw::Platform, sim::Sim, vfs::Vfs, vm::from_bytes, vm::Vm};
 use std::{
     io,
     path::Path,
@@ -43,8 +43,14 @@ const INTERFACE_SIZE: &str = include_str!("sim/interface.cs");
 /// Run the boot script. `args` are the original's options, for example
 /// `-dedicated -mission Katabatic CTF` or `-mod Classic`. Put `-mod` last: the
 /// boot script skips the option after the mod's name.
-pub fn boot(game: &Path, user: &Path, args: &[&str]) -> io::Result<Vm<Sim>> {
+pub fn boot(
+    platform: &'static dyn Platform,
+    game: &Path,
+    user: &Path,
+    args: &[&str],
+) -> io::Result<Vm<Sim>> {
     let mut vm = Vm::new(Sim::default(), Vfs::open(game, user)?);
+    vm.platform = platform;
     vm.start_sim();
     vm.set_global("Game::argc", args.len() as u32 + 1);
     vm.set_global("Game::argv0", "Tribes2.exe");

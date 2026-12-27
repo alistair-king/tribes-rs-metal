@@ -18,7 +18,7 @@ The tests of the engine draw real pictures, so they need `tribes-mac`. If that n
 ## Steps
 
 - [x] 1. Replace calls to the system with Rust where that is possible: compression, pictures, SHA-1, RC4, random numbers. *Check:* the same results as macOS for all pictures, archives and logins.
-- [ ] 2. A `Platform` trait for the rest, still in one crate. *Check:* no call to macOS outside the files for the Mac.
+- [x] 2. A `Platform` trait for the rest, still in one crate. *Check:* no call to macOS outside the files for the Mac.
 - [ ] 3. Split into the four crates. *Check:* all tests pass, the pictures of the tests are identical, and frames take no longer.
 - [ ] 4. Compile the engine for Linux. *Check:* `cargo check` passes without code for the Mac.
 

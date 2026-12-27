@@ -21,7 +21,13 @@ fn a_player_hosts_from_the_menu() {
          $pref::Player::Count = 1; $pref::Player::Current = 0;\n",
     )
     .unwrap();
-    let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-nologin"]).unwrap();
+    let mut vm = boot::boot(
+        &crate::mac::Mac,
+        &installed(),
+        &user.0.join("user"),
+        &["-nologin"],
+    )
+    .unwrap();
     boot::run(&mut vm, 1000);
     let mut scene = Scene::default();
     let mut show = |vm: &mut Vm<Sim>, name| {
@@ -141,7 +147,13 @@ fn the_menu_starts_a_dedicated_server() {
         let options = vm.host.successor.take().expect("a server");
         drop(vm);
         let options: Vec<_> = options.iter().map(String::as_str).collect();
-        let mut server = boot::boot(&installed(), &user.0.join("user"), &options).unwrap();
+        let mut server = boot::boot(
+            &crate::mac::Mac,
+            &installed(),
+            &user.0.join("user"),
+            &options,
+        )
+        .unwrap();
         boot::run(&mut server, 5000);
         let runs = "return $CurrentMission SPC $CurrentMissionType SPC $missionRunning
             SPC $Host::Dedicated SPC ClientGroup.getCount() SPC isObject(RailgunImage);";
@@ -162,7 +174,13 @@ fn the_settings_decide_about_the_screen() {
     let start = |settings: &str, option: &str| {
         let own = "$pref::AcceptedEULA = true; $pref::SkipIntro = true;";
         std::fs::write(prefs.join("clientPrefs.cs"), format!("{own}{settings}")).unwrap();
-        let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-nologin", option]).unwrap();
+        let mut vm = boot::boot(
+            &crate::mac::Mac,
+            &installed(),
+            &user.0.join("user"),
+            &["-nologin", option],
+        )
+        .unwrap();
         let mode = vm.new_mode().unwrap();
         (vm, mode)
     };

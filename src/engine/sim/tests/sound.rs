@@ -1,7 +1,6 @@
 //! What can be heard, checked by the lists that go to the speakers.
 use super::play::{join, press, ticks, ME};
 use crate::engine::{
-    draw,
     sim::{scene::Scene, sound::ears::Ears, Sim},
     speaker::{Echo, Speaker},
     vm::Vm,
@@ -134,7 +133,7 @@ fn the_mixer_plays_a_match() {
     assert!(!speaker.voices.is_empty());
     assert!(speaker.music.track.len() > 100_000);
     let wanted = speaker.voices.len() as i32;
-    if let Some(playing) = draw::check_sound(&mut scene.feed) {
+    if let Some(playing) = crate::mac::check_sound(&mut scene.feed) {
         assert_eq!(playing, wanted);
     } else {
         eprintln!("no sound device");

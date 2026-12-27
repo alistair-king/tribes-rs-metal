@@ -360,6 +360,7 @@ fn the_console_key_opens_a_console_that_shows_the_frame_rate() {
         for down in [1, 0] {
             play.event(Event {
                 kind: Kind::Key,
+                name: "grave",
                 code: 50,
                 down,
                 modifiers: 0,
@@ -402,6 +403,7 @@ fn the_mac_menu_shows_the_frame_rate_and_times() {
     let send = |play: &mut Play, kind, code, down, x| {
         play.event(Event {
             kind,
+            name: "",
             code,
             down,
             modifiers: 0,

@@ -158,7 +158,13 @@ fn login_window(public: &str, private: &str) -> (Vm<Sim>, Folder) {
     std::fs::write(prefs.join("clientPrefs.cs"), settings).unwrap();
     std::fs::write(user.0.join("user/public.store"), public).unwrap();
     std::fs::write(user.0.join("user/private.store"), private).unwrap();
-    let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-online"]).unwrap();
+    let mut vm = boot::boot(
+        &crate::mac::Mac,
+        &installed(),
+        &user.0.join("user"),
+        &["-online"],
+    )
+    .unwrap();
     boot::run(&mut vm, 3000);
     assert!(is_true(&mut vm, "LoginDlg.isAwake()"));
     (vm, user)
@@ -167,7 +173,7 @@ fn login_window(public: &str, private: &str) -> (Vm<Sim>, Folder) {
 /// Stands in for the service that makes accounts. `mood` says how it behaves.
 /// Every line that it hears is kept.
 fn account_service(mood: &'static str) -> (Service, Arc<Mutex<Vec<String>>>) {
-    let own = Key::new().unwrap();
+    let own = Key::new(&crate::mac::Mac).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let service = Service {
@@ -204,7 +210,7 @@ fn account_service(mood: &'static str) -> (Service, Arc<Mutex<Vec<String>>>) {
                     format!("{text}\t{}", own.sign(&text).unwrap())
                 }
                 _ => {
-                    let other = Key::new().unwrap();
+                    let other = Key::new(&crate::mac::Mac).unwrap();
                     let signer = if mood == "false page" { &other } else { &own };
                     let address = format!("localhost:{}", address.port());
                     let signature = signer.sign(&address).unwrap();
@@ -292,7 +298,13 @@ fn a_player_makes_an_account() {
     let (service, _) = account_service("friendly");
     std::fs::remove_file(user.0.join("user/private.store")).unwrap();
     std::fs::remove_file(user.0.join("user/public.store")).unwrap();
-    let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-online"]).unwrap();
+    let mut vm = boot::boot(
+        &crate::mac::Mac,
+        &installed(),
+        &user.0.join("user"),
+        &["-online"],
+    )
+    .unwrap();
     boot::run(&mut vm, 3000);
     vm.host.login.service = Some(service);
     assert_eq!(sign_up(&mut vm, "Second", "geheim"), "in");

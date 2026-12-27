@@ -6,7 +6,10 @@ use super::{
     methods::{add_rows, Row},
     Sim,
 };
-use crate::engine::vm::{from_bytes, to_bytes, Vm};
+use crate::engine::{
+    draw::Platform,
+    vm::{from_bytes, to_bytes, Vm},
+};
 use num_bigint::BigUint;
 use std::{
     io::{self, Read, Write},
@@ -17,7 +20,7 @@ use std::{
 };
 
 /// The longest that the original makes.
-const KEY_BITS: i32 = 1024;
+const KEY_BITS: u32 = 1024;
 /// Letters in a name and in a password, by the rules of the service and the
 /// width of the original's fields.
 const NAME: [usize; 2] = [4, 16];
@@ -62,14 +65,10 @@ pub(super) struct Key {
 }
 impl Key {
     /// `None` if the system can't.
-    pub fn new() -> Option<Self> {
-        extern "C" {
-            fn new_rsa_key(bits: i32, out: *mut u8, most: usize) -> usize;
-        }
-        let mut data = [0; 4096];
-        let length = unsafe { new_rsa_key(KEY_BITS, data.as_mut_ptr(), data.len()) };
+    pub fn new(platform: &dyn Platform) -> Option<Self> {
+        let data = platform.new_rsa_key(KEY_BITS)?;
         // A sequence: version, modulus, both exponents, and more.
-        let (_, mut rest) = split(&data[..length])?;
+        let (_, mut rest) = split(&data)?;
         let mut next = || {
             let (after, number) = split(rest)?;
             rest = after;
@@ -180,7 +179,7 @@ impl Service {
             .and_then(|(address, _)| resolve(address))
             .ok_or_else(|| told("The address of the account service isn't signed by TribesNext."))
     }
-    fn make(&self, name: &str, password: &str) -> Result<Made, Refusal> {
+    fn make(&self, platform: &dyn Platform, name: &str, password: &str) -> Result<Made, Refusal> {
         let address = self.find()?;
         let answer = ask(&address, &format!("NAME\t{name}\n")).map_err(timed_out)?;
         match answer.as_str() {
@@ -192,16 +191,20 @@ impl Service {
             _ => return Err(told("The service gave an answer that we don't know.")),
         }
         // The files of the original can't hold an odd count of digits.
-        let mut keys = std::iter::repeat_with(Key::new).take(100).flatten();
+        let mut keys = std::iter::repeat_with(|| Key::new(platform))
+            .take(100)
+            .flatten();
         let key = keys.find(|key| key.private.to_str_radix(16).len() % 2 == 0);
-        let key = key.ok_or_else(|| told("macOS couldn't make a key."))?;
+        let key = key.ok_or_else(|| told("This computer couldn't make a key."))?;
         let locked = lock(&key.private.to_str_radix(16), password)
-            .ok_or_else(|| told("macOS couldn't encrypt the key."))?;
+            .ok_or_else(|| told("This computer couldn't encrypt the key."))?;
         let [exponent, modulus] =
             [&key.public.exponent, &key.public.modulus].map(|n| n.to_str_radix(16));
         let proof = sha1(&format!("{SALT}{}{password}", name.to_ascii_lowercase()));
         let wish = format!("{name}\t{exponent}\t{modulus}\t{locked}\t{proof}");
-        let signature = key.sign(&wish).ok_or_else(|| told("macOS failed."))?;
+        let signature = key
+            .sign(&wish)
+            .ok_or_else(|| told("This computer couldn't sign the name."))?;
         let own = format!("{name}\t{locked}");
         let answer = ask(&address, &format!("SIGN\t{wish}\t{signature}\n"));
         // Whatever happened, the key could be all that is left of an account.
@@ -272,7 +275,8 @@ impl Vm<Sim> {
         (login.making, login.tried) = (Some(making), Some(Instant::now()));
         login.password = password.into();
         let (name, password) = (name.to_owned(), password.to_owned());
-        thread::spawn(move || sender.send(service.make(&name, &password)));
+        let platform = self.platform;
+        thread::spawn(move || sender.send(service.make(platform, &name, &password)));
     }
     /// Whether the service is still at work. If it is done, log in.
     pub(super) fn wait_for_account(&mut self) -> bool {

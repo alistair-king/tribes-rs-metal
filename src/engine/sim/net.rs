@@ -1,7 +1,7 @@
 //! Packets between this program and others.
 use super::{login::hex, serve::Guest, to_int, Sim, TICK};
 use crate::{
-    engine::vm::Vm,
+    engine::{draw::Platform, vm::Vm},
     network::{
         bits::{Read, Writer},
         greeting::{Greeting, Numbers, PROTOCOL},
@@ -30,12 +30,6 @@ fn is_near(address: &SocketAddr) -> bool {
         IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
         IpAddr::V6(_) => false,
     }
-}
-
-/// More than any Mac has.
-const MOST_NETWORKS: usize = 16;
-extern "C" {
-    fn network_broadcasts(addresses: *mut u32, most: i32) -> i32;
 }
 
 /// Longer than any packet of the original.
@@ -198,15 +192,13 @@ impl Net {
         }
     }
     /// To every program in the local networks that listens at this port.
-    pub fn send_around(&self, port: u16, bytes: &[u8]) {
+    pub fn send_around(&self, platform: &dyn Platform, port: u16, bytes: &[u8]) {
         let Some(socket) = &self.socket else { return };
-        let mut all = [0; MOST_NETWORKS];
+        let mut networks = Vec::new();
         if self.address().is_some_and(|own| !own.ip().is_loopback()) {
-            // SAFETY: the call writes no more numbers than there is room for.
-            unsafe { network_broadcasts(all.as_mut_ptr(), MOST_NETWORKS as i32) };
+            networks = platform.networks();
         }
-        let networks = all.iter().filter(|address| **address != 0);
-        let networks = networks.map(|address| (Ipv4Addr::from(*address), port).into());
+        let networks = networks.into_iter().map(|address| (address, port).into());
         let sent = networks.filter(|to| is_near(to) && socket.send_to(bytes, *to).is_ok());
         if sent.count() == 0 {
             // Without a network there may still be another copy on this Mac.

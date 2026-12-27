@@ -1,7 +1,7 @@
 //! The game in a window: real time becomes ticks, and keys become script calls.
 use super::{
     boot::TICK,
-    draw::{self, Event, Feed, Game, Kind},
+    draw::{Event, Feed, Game, Kind, SHIFT},
     keys,
     sim::{
         scene::{self, Scene},
@@ -108,14 +108,11 @@ impl Game for Play {
     fn event(&mut self, event: Event) {
         match event.kind {
             Kind::Key | Kind::Button => {
-                self.vm.hold_shift(event.modifiers & keys::SHIFT != 0);
+                self.vm.hold_shift(event.modifiers & SHIFT != 0);
                 let key = event.kind == Kind::Key;
                 let button = format!("button{}", event.code);
-                let name = if key {
-                    keys::name(event.code)
-                } else {
-                    Some(&*button)
-                };
+                let name = if key { event.name } else { &*button };
+                let name = (!name.is_empty()).then_some(name);
                 let device = if key { "keyboard" } else { "mouse" };
                 if let Some(name) = name {
                     let action = keys::with_modifiers(name, event.modifiers);
@@ -196,7 +193,7 @@ impl Game for Play {
             self.vm.tick();
         }
         if let Some(mode) = self.vm.new_mode() {
-            draw::set_mode(mode.size, mode.full);
+            self.vm.platform.set_mode(mode.size, mode.full);
         }
         self.scale = scene::interface_scale(&self.vm, size);
         let part = (self.waiting / tick) as f32;
@@ -212,10 +209,11 @@ mod tests {
     use super::*;
     use crate::engine::vfs::Vfs;
 
-    fn key(code: u32, down: u32, modifiers: u32) -> Event {
+    fn key(name: &'static str, down: u32, modifiers: u32) -> Event {
         Event {
             kind: Kind::Key,
-            code,
+            name,
+            code: name.bytes().map(u32::from).sum(),
             down,
             modifiers,
             x: 0.,
@@ -237,17 +235,17 @@ mod tests {
         );
         let mut play = Play::new(vm);
         // Shift changes nothing for a key without a binding of its own.
-        play.event(key(13, 1, 2));
-        play.event(key(13, 0, 0));
+        play.event(key("w", 1, 2));
+        play.event(key("w", 0, 0));
         // Letting go of ctrl first still releases the same action.
-        play.event(key(3, 1, 4));
-        play.event(key(3, 0, 0));
+        play.event(key("f", 1, 4));
+        play.event(key("f", 0, 0));
         assert_eq!(&*play.vm.global("go"), "10");
         assert_eq!(&*play.vm.global("drop"), "10");
-        play.event(key(13, 1, 0));
+        play.event(key("w", 1, 0));
         let focus = Event {
             kind: Kind::Focus,
-            ..key(0, 0, 0)
+            ..key("", 0, 0)
         };
         play.event(focus);
         assert_eq!(&*play.vm.global("go"), "1010");

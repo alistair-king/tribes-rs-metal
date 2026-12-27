@@ -168,7 +168,9 @@ impl Vm<Sim> {
             key: 0,
             query: Query::Ping,
         };
-        self.host.net.send_around(port, &ping.write());
+        self.host
+            .net
+            .send_around(self.platform, port, &ping.write());
         self.host.browse.calls_until = self.host.time + PATIENCE;
     }
     pub(super) fn tick_browse(&mut self) {

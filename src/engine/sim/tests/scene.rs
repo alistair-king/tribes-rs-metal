@@ -22,7 +22,7 @@ pub(super) fn shoot(
 ) -> draw::Picture {
     scene.reload();
     scene.draw(vm, 1., SIZE.map(|n| n as f32), seconds);
-    let picture = draw::picture(&mut scene.feed, SIZE[0], SIZE[1]).unwrap();
+    let picture = crate::mac::picture(&mut scene.feed, SIZE[0], SIZE[1]).unwrap();
     let folder = std::path::Path::new("target/pictures");
     std::fs::create_dir_all(folder).unwrap();
     let mut file = format!("P6 {} {} 255\n", SIZE[0], SIZE[1]).into_bytes();

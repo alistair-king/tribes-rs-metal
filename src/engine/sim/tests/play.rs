@@ -161,7 +161,7 @@ pub(super) fn start(user: &Folder, args: &[&str]) -> Vm<Sim> {
          $pref::Player::Count = 1; $pref::Player::Current = 0;\n",
     )
     .unwrap();
-    let mut vm = boot::boot(&installed(), &user.0.join("user"), args).unwrap();
+    let mut vm = boot::boot(&crate::mac::Mac, &installed(), &user.0.join("user"), args).unwrap();
     boot::run(&mut vm, 3000);
     vm
 }
