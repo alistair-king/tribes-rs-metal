@@ -17,6 +17,8 @@ use wgpu::{BufferUsages, Device, Queue, TextureFormat, TextureUsages, TextureVie
 
 const SAMPLES: u32 = 4;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
+/// Every graphics card can find constants that start at a multiple of this.
+const STEP: usize = 256;
 
 /// Types that only hold numbers, without gaps between them.
 trait Plain: Copy {}
@@ -26,6 +28,17 @@ impl Plain for Draw {}
 fn bytes<T: Plain>(items: &[T]) -> &[u8] {
     // SAFETY: `Plain` types have no gaps, so every byte has a value.
     unsafe { std::slice::from_raw_parts(items.as_ptr().cast(), size_of_val(items)) }
+}
+/// Where an item starts if each one starts at a multiple of `STEP`.
+const fn start<T>(number: usize) -> usize {
+    number * size_of::<T>().next_multiple_of(STEP)
+}
+fn spread<T: Plain>(items: &[T]) -> Vec<u8> {
+    let mut all = vec![0; start::<T>(items.len())];
+    for (i, item) in items.iter().enumerate() {
+        all[start::<T>(i)..][..size_of::<T>()].copy_from_slice(bytes(std::slice::from_ref(item)));
+    }
+    all
 }
 const _: () = assert!(size_of::<Vertex>() == 44);
 const _: () = assert!(size_of::<View>() == 672);
@@ -67,8 +80,8 @@ struct Lists {
 }
 impl Lists {
     fn new(device: &Device, pipelines: &Pipelines) -> Self {
-        let new = |size| Moving::new(device, BufferUsages::STORAGE, size as u64);
-        let (views, draws) = (new(size_of::<View>()), new(size_of::<Draw>()));
+        let new = |size| Moving::new(device, BufferUsages::UNIFORM, size as u64);
+        let (views, draws) = (new(start::<View>(1)), new(start::<Draw>(1)));
         let group = pipelines.lists(device, &views.buffer, &draws.buffer);
         Self {
             views,
@@ -85,8 +98,8 @@ impl Lists {
         draws: &[Draw],
     ) {
         let grown = [
-            self.views.fill(device, queue, bytes(views)),
-            self.draws.fill(device, queue, bytes(draws)),
+            self.views.fill(device, queue, &spread(views)),
+            self.draws.fill(device, queue, &spread(draws)),
         ];
         if grown.contains(&true) {
             self.group = pipelines.lists(device, &self.views.buffer, &self.draws.buffer);
@@ -254,7 +267,6 @@ impl Renderer {
         draws: &[Draw],
         [width, height]: [u32; 2],
     ) {
-        pass.set_bind_group(0, &lists.group, &[]);
         // What is set already doesn't have to be set again.
         let (mut shown, mut state, mut pictures, mut mesh, mut limits) =
             (None, None, None, None, None);
@@ -304,8 +316,9 @@ impl Renderer {
             if limits.replace(clip) != Some(clip) {
                 pass.set_scissor_rect(x, y, wide, high);
             }
-            let i = i as u32;
-            pass.draw(draw.first..draw.first + draw.count, i..i + 1);
+            let places = [start::<View>(draw.view as usize), start::<Draw>(i)];
+            pass.set_bind_group(0, &lists.group, &places.map(|at| at as u32));
+            pass.draw(draw.first..draw.first + draw.count, 0..1);
         }
     }
 }

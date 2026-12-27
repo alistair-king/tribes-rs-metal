@@ -15,8 +15,10 @@ struct Draw {
     place: array<vec4f, 3>,
     clip: vec4f,
 }
-@group(0) @binding(0) var<storage, read> views: array<View>;
-@group(0) @binding(1) var<storage, read> draws: array<Draw>;
+// Constants, although lists would be simpler: looking these up in a list for
+// each pixel takes the graphics card much longer.
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<uniform> draw: Draw;
 @group(0) @binding(2) var tiled: sampler;
 @group(0) @binding(3) var edge: sampler;
 @group(1) @binding(0) var picture: texture_2d<f32>;
@@ -45,39 +47,34 @@ struct Point {
     @location(2) color: vec4f,
     @location(3) normal: vec3f,
     @location(4) delta: vec3f,
-    @location(5) @interpolate(flat) number: u32,
 }
 
 @vertex
-fn corner(v: Vertex, @builtin(instance_index) number: u32) -> Point {
-    let draw = &draws[number];
-    let view = &views[(*draw).view];
+fn corner(v: Vertex) -> Point {
     var out: Point;
-    out.number = number;
     out.uv = v.uv;
     out.light = v.light;
-    out.color = v.color * (*draw).color;
+    out.color = v.color * draw.color;
     let p = vec4f(v.position, 1);
     let n = vec4f(v.normal, 0);
-    if ((*draw).mode & SCREEN) != 0 {
-        out.position = vec4f(p.x / (*view).area.z * 2 - 1, 1 - p.y / (*view).area.w * 2, 0, 1);
+    if (draw.mode & SCREEN) != 0 {
+        out.position = vec4f(p.x / view.area.z * 2 - 1, 1 - p.y / view.area.w * 2, 0, 1);
         return out;
     }
-    let place = (*draw).place;
+    let place = draw.place;
     let world = vec3f(dot(place[0], p), dot(place[1], p), dot(place[2], p));
     out.normal = vec3f(dot(place[0], n), dot(place[1], n), dot(place[2], n));
-    out.delta = world - (*view).eye.xyz;
-    out.position = (*view).camera * vec4f(world, 1);
+    out.delta = world - view.eye.xyz;
+    out.position = view.camera * vec4f(world, 1);
     return out;
 }
 
 // What shots and the like add to the light of the sun.
-fn lamps(number: u32, delta: vec3f, normal: vec3f) -> vec3f {
-    let view = &views[number];
+fn lamps(delta: vec3f, normal: vec3f) -> vec3f {
     var sum = vec3f(0);
-    for (var i = 0; i < i32((*view).eye.w); i++) {
-        let light = (*view).lights[i];
-        let way = light.place.xyz - (*view).eye.xyz - delta;
+    for (var i = 0; i < i32(view.eye.w); i++) {
+        let light = view.lights[i];
+        let way = light.place.xyz - view.eye.xyz - delta;
         let far = length(way);
         // Surfaces that face it nearly sideways still get most of it.
         let faces = saturate(dot(normal, way) / max(far, 0.01) * 4);
@@ -88,9 +85,7 @@ fn lamps(number: u32, delta: vec3f, normal: vec3f) -> vec3f {
 
 @fragment
 fn pixel(in: Point) -> @location(0) vec4f {
-    let mode = draws[in.number].mode;
-    let number = draws[in.number].view;
-    let view = &views[number];
+    let mode = draw.mode;
     var texel: vec4f;
     if (mode & CLAMPED) != 0 {
         texel = textureSampleLevel(picture, edge, in.uv, 0);
@@ -102,8 +97,8 @@ fn pixel(in: Point) -> @location(0) vec4f {
     var color = texel * in.color;
     let length2 = dot(in.normal, in.normal);
     var sun = 0.0;
-    if length2 > 0 { sun = saturate(-dot(in.normal, (*view).sun.xyz) / sqrt(length2)); }
-    let sunlight = (*view).ambient.rgb + sun * (*view).sun_color.rgb;
+    if length2 > 0 { sun = saturate(-dot(in.normal, view.sun.xyz) / sqrt(length2)); }
+    let sunlight = view.ambient.rgb + sun * view.sun_color.rgb;
     var more = vec3f(0);
     if (mode & (BAKED | LIT)) != 0 {
         // Buildings have no normals of their own.
@@ -112,7 +107,7 @@ fn pixel(in: Point) -> @location(0) vec4f {
             let side = cross(dpdx(in.delta), dpdy(in.delta));
             normal = select(side, -side, dot(side, in.delta) > 0);
         }
-        more = lamps(number, in.delta, normal / max(length(normal), 1e-9));
+        more = lamps(in.delta, normal / max(length(normal), 1e-9));
     }
     if (mode & BAKED) != 0 {
         let light = textureSampleLevel(baked, edge, in.light, 0).rgb;
@@ -122,7 +117,7 @@ fn pixel(in: Point) -> @location(0) vec4f {
     }
     if (mode & REFLECTS) != 0 {
         // The picture is what a mirror ball would show from here.
-        let camera = transpose((*view).camera);
+        let camera = transpose(view.camera);
         let way = reflect(normalize(in.delta), in.normal / max(sqrt(length2), 1e-9));
         let r = vec3f(dot(way, normalize(camera[0].xyz)), dot(way, normalize(camera[1].xyz)),
                       1 - dot(way, normalize(camera[3].xyz)));
@@ -130,11 +125,11 @@ fn pixel(in: Point) -> @location(0) vec4f {
         let mirror = textureSampleLevel(baked, edge, vec2f(0.5 + uv.x, 0.5 - uv.y), 0).rgb;
         color = vec4f(mix(color.rgb, mirror, shine), color.a);
     }
-    let start = (*view).fog.w;
-    let far = saturate((length(in.delta) - start) / max((*view).sun.w - start, 1));
-    if (mode & FOG) != 0 { color = vec4f(mix(color.rgb, (*view).fog.rgb, far), color.a); }
+    let start = view.fog.w;
+    let far = saturate((length(in.delta) - start) / max(view.sun.w - start, 1));
+    if (mode & FOG) != 0 { color = vec4f(mix(color.rgb, view.fog.rgb, far), color.a); }
     if (mode & FADES) != 0 { color *= 1 - far; }
-    if draws[in.number].blend == 0 {
+    if draw.blend == 0 {
         // The first layer of a blend replaces what was there.
         if (mode & WEIGHTED) != 0 { color = vec4f(color.rgb * color.a, color.a); }
         // Browsers show the page through anything else.

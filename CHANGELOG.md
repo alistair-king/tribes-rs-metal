@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.63 — 2026-12-28
+
+### Changed
+
+- In a browser the graphics card needs about a quarter less time for a large picture. On large screens the game is sharper: it may have 3072×1800 pixels, up from 2560×1600.
+
 ## 0.2.62 — 2026-12-28
 
 ### Added

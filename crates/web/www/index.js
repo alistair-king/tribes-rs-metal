@@ -12,7 +12,7 @@ const options = asked.get("options")?.split(" ") ?? [];
 
 // A large screen with twice the pixels has too many to draw 120 times a second.
 // The browser stretches the picture. The address index.html?full draws them all.
-const MOST_PIXELS = asked.has("full") ? Infinity : 2560 * 1600;
+const MOST_PIXELS = asked.has("full") ? Infinity : 3072 * 1800;
 
 let keys;
 let sound;

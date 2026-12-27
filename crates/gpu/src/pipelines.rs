@@ -2,7 +2,7 @@
 //! because making one later would hold up a picture.
 use crate::{DEPTH, SAMPLES};
 use std::collections::HashMap;
-use tribes_frame::{mode, Blend, Draw, Vertex};
+use tribes_frame::{mode, Blend, Draw, Vertex, View};
 use wgpu::{
     BindGroupLayout, BindingType, BlendFactor, CompareFunction, Device, ShaderStages, TextureFormat,
 };
@@ -88,10 +88,10 @@ impl Pipelines {
                 entries: &entries,
             })
         };
-        let list = BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
+        let one = |size| BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: true,
+            min_binding_size: wgpu::BufferSize::new(size as u64),
         };
         let sampler = BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
         let picture = BindingType::Texture {
@@ -101,8 +101,8 @@ impl Pipelines {
         };
         let (both, pixels) = (ShaderStages::VERTEX_FRAGMENT, ShaderStages::FRAGMENT);
         let lists = layout(&[
-            (both, list),
-            (both, list),
+            (both, one(size_of::<View>())),
+            (both, one(size_of::<Draw>())),
             (pixels, sampler),
             (pixels, sampler),
         ]);
@@ -152,18 +152,26 @@ impl Pipelines {
     pub fn get(&self, kind: Kind) -> &wgpu::RenderPipeline {
         &self.all[&kind]
     }
+    /// Each draw picks its view and itself by where they start.
     pub fn lists(
         &self,
         device: &Device,
         views: &wgpu::Buffer,
         draws: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
+        let one = |buffer, size| {
+            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(size as u64),
+            })
+        };
         bind(
             device,
             &self.lists,
             &[
-                views.as_entire_binding(),
-                draws.as_entire_binding(),
+                one(views, size_of::<View>()),
+                one(draws, size_of::<Draw>()),
                 wgpu::BindingResource::Sampler(&self.tiled),
                 wgpu::BindingResource::Sampler(&self.edge),
             ],
