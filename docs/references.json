@@ -130,6 +130,13 @@
       "url": "https://github.com/rust-num/num-bigint",
       "notes": "Large numbers, a library that we use. MIT or Apache 2.0 licence.",
       "used_in": ["Cargo.toml", "crates/engine/src/sim/login.rs"]
+    },
+    {
+      "id": "wgpu",
+      "title": "wgpu, a WebGPU implementation in Rust (MIT or Apache-2.0)",
+      "url": "https://github.com/gfx-rs/wgpu",
+      "notes": "Used as a library. It draws in browsers, and on a Mac only in tests.",
+      "used_in": ["crates/gpu/src/", "crates/web/src/screen.rs"]
     }
   ]
 }

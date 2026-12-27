@@ -155,8 +155,9 @@ If one of the last two goes above the time between two refreshes, that is what h
 |---|---|
 | `crates/engine/` | The engine: script language, files, objects and their rules, network, scene and sound. It needs no Mac |
 | `crates/mac/` | The window, graphics, sound and networks of the Mac, in Rust, Objective-C, C and Metal |
-| `crates/web/` | The beginnings of a version for browsers. It can't be played yet |
-| `crates/frame/` | What these two tell each other: pictures, sounds and keys, only as data |
+| `crates/web/` | The beginnings of a version for browsers. It shows a mission, but can't be played yet |
+| `crates/gpu/` | Graphics for browsers, with WebGPU |
+| `crates/frame/` | What the engine and the others tell each other: pictures, sounds and keys, only as data |
 | `src/main.rs` | The program that connects them |
 | `tests/mods/` | Small mods that define what "fully scriptable" means |
 | `docs/` | The [modding guide](docs/modding.md), a [page for each module](docs/documentation/README.md), and what we learned from the original program |

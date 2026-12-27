@@ -1,11 +1,20 @@
 // Serves target/web to a Firefox without a window, and gets answers from it.
 import { spawn } from "node:child_process";
-import { createReadStream, readdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 
 const FIREFOX = process.env.FIREFOX ?? "/Applications/Firefox.app/Contents/MacOS/firefox";
 const PATIENCE = 60_000;
+// Without a window Firefox has no process for graphics, so WebGPU has to run in
+// the main one. A normal Firefox doesn't need this.
+// The profile remembers settings, so each start has to have all of them.
+const settings = (webgpu, inMain) => `
+user_pref("dom.webgpu.enabled", ${webgpu});
+user_pref("dom.webgpu.allow-in-parent", ${inMain});
+user_pref("layers.gpu-process.enabled", ${!inMain});
+`;
+const GRAPHICS = { yes: settings(true, true), "no card": settings(true, false), "no WebGPU": settings(false, false) };
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 
 export function filesIn(folder) {
@@ -15,9 +24,17 @@ export function filesIn(folder) {
   });
 }
 
+// Half of the pictures took at most so long, and 95 of 100.
+export function told({ busy, between }) {
+  const at = (times, part) => times.toSorted((a, b) => a - b)[Math.floor(times.length * part)].toFixed(1);
+  const both = (times) => `${at(times, 0.5)} ms (95%: ${at(times, 0.95)}, longest ${at(times, 0.9999)})`;
+  return `busy ${both(busy)}, between pictures ${both(between)}`;
+}
+
 // `profile` is the folder where Firefox keeps everything. `game` and `installer`
 // are what the page may have. The result asks for one job after the other.
-export async function start({ profile, game, installer }) {
+export async function start({ profile, game, installer, graphics = "yes" }) {
+  writeFileSync(join(profile, "user.js"), GRAPHICS[graphics]);
   const files = game ? filesIn(game) : [];
   const known = new Set(files.map((file) => file.path));
   let asked = 0;

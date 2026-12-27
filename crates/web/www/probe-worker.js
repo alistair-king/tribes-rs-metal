@@ -1,4 +1,4 @@
-import init, { add_file, Match } from "./tribes_web.js";
+import init, { add_file, Look, Match } from "./tribes_web.js";
 import { importGame, isComplete, keep, mount, walk } from "./store.js";
 
 // Reads a part of a file from the server and waits for it. Only a test may.
@@ -40,6 +40,44 @@ const jobs = {
     const times = [loaded - start, performance.now() - loaded, megabytes(wasm), start - mounting];
     if (options.get("from") === "store") await keep();
     return [times.map(Math.round).join(" "), ...lines].join("\n");
+  },
+  // Pictures of a mission from a fixed place. In between the graphics card
+  // forgets everything.
+  async sight(wasm, options) {
+    await (options.get("from") === "store" ? mount() : mountRemote());
+    const canvas = new OffscreenCanvas(1, 1);
+    const start = performance.now();
+    const look = await Look.open(canvas, options.get("mission"));
+    const loaded = performance.now() - start;
+    const sizes = options.get("sizes").split(" ").map((size) => size.split("x").map(Number));
+    const pictures = [];
+    for (const [i, [width, height]] of sizes.entries()) {
+      if (i === sizes.length - 1) {
+        look.lose();
+        for (let tries = 0; !look.is_lost(); tries++) {
+          if (tries > 100) throw new Error("the browser never told about the loss");
+          await new Promise((later) => setTimeout(later, 20));
+        }
+        await look.restore();
+      }
+      look.draw(width, height, i ? 0 : 1);
+      const flat = new OffscreenCanvas(width, height).getContext("2d");
+      flat.drawImage(canvas, 0, 0);
+      pictures.push(new Uint8Array(flat.getImageData(0, 0, width, height).data.buffer).toBase64());
+    }
+    // How long the worker is busy with a picture, and how long the browser
+    // takes from one to the next.
+    const [busy, between] = [[], []];
+    let before = await new Promise(requestAnimationFrame);
+    for (let i = 0; i < Number(options.get("frames")); i++) {
+      const start = performance.now();
+      look.draw(...sizes[0], 1 / 60);
+      busy.push(performance.now() - start);
+      const now = await new Promise(requestAnimationFrame);
+      between.push(now - before);
+      before = now;
+    }
+    return JSON.stringify({ pictures, loaded, busy, between, megabytes: megabytes(wasm) });
   },
   async import(wasm) {
     const installer = await (await fetch("/installer")).blob();

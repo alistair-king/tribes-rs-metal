@@ -174,8 +174,7 @@ impl Scene {
         std::array::from_fn(|i| place[i] - self.feed.view.eye[i])
     }
     /// The same moment for another renderer, which has nothing loaded yet.
-    #[cfg(test)]
-    pub(super) fn reload(&mut self) {
+    pub fn reload(&mut self) {
         *self = Self {
             effects: std::mem::take(&mut self.effects),
             drops: std::mem::take(&mut self.drops),

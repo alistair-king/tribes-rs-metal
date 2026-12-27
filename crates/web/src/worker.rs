@@ -1,16 +1,19 @@
 //! What `www/worker.js` calls.
-use crate::probe::Probe;
+use crate::{probe::Probe, screen::Screen, sight::Sight};
 use std::{
     io,
     path::Path,
     time::{Duration, SystemTime},
 };
 use tribes_engine::{disk, install::Unpacker};
+use tribes_gpu::wgpu::web_sys::OffscreenCanvas;
 use wasm_bindgen::prelude::*;
 
 /// Where the files are for the engine.
 const GAME: &str = "game";
 const USER: &str = "user";
+/// For looking at a mission. The page keeps nothing of it.
+const VISITOR: &str = "visitor";
 
 #[wasm_bindgen]
 extern "C" {
@@ -137,5 +140,38 @@ impl Match {
     }
     pub fn console(&self) -> String {
         self.0.console()
+    }
+}
+
+/// A mission on a canvas, from a fixed place.
+#[wasm_bindgen]
+pub struct Look {
+    sight: Sight,
+    screen: Screen,
+}
+#[wasm_bindgen]
+impl Look {
+    pub async fn open(canvas: OffscreenCanvas, mission: String) -> Result<Look, JsError> {
+        // Without WebGPU there is no need to load anything.
+        let screen = Screen::open(canvas).await.map_err(|e| JsError::new(&e))?;
+        let sight = Sight::new(Path::new(GAME), Path::new(VISITOR), &mission);
+        let sight = sight.map_err(told)?;
+        Ok(Self { sight, screen })
+    }
+    /// `seconds` is the time since the last picture.
+    pub fn draw(&mut self, width: u32, height: u32, seconds: f32) {
+        let size = [width, height];
+        self.screen.draw(self.sight.feed(size, seconds), size);
+    }
+    pub fn is_lost(&self) -> bool {
+        self.screen.is_lost()
+    }
+    pub async fn restore(&mut self) -> Result<(), JsError> {
+        let restored = self.screen.restore().await;
+        self.sight.reload();
+        restored.map_err(|e| JsError::new(&e))
+    }
+    pub fn lose(&self) {
+        self.screen.lose();
     }
 }

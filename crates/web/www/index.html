@@ -10,6 +10,8 @@
   input { display: block; margin: 1rem auto 0; }
   progress { width: 100%; }
   button { font: inherit; padding: .4rem 1rem; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; visibility: hidden; }
+  canvas.ready { visibility: visible; }
   [hidden] { display: none; }
 </style>
 <h1>Tribes 2</h1>
@@ -20,6 +22,7 @@
 </label>
 <progress id="progress" max="1" value="0" hidden></progress>
 <p id="note" hidden>You need the original installer. It stays on this computer: the page only unpacks it into the storage of your browser, which takes about 610 MB.</p>
+<button id="look" hidden>Look at Katabatic</button>
 <button id="forget" hidden>Remove the game from this browser</button>
 <script type="module" src="index.js"></script>
 </html>

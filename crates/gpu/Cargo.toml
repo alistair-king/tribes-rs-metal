@@ -13,4 +13,4 @@ tribes-frame.workspace = true
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "metal", "wgsl"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-wgpu = { version = "31.0.1", default-features = false, features = ["std", "webgpu"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "webgpu", "wgsl"] }

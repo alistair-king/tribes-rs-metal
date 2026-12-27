@@ -43,7 +43,7 @@ const TELL: &str = r#"
 "#;
 
 pub struct Probe {
-    vm: Vm<Sim>,
+    pub(crate) vm: Vm<Sim>,
     tick: u32,
 }
 impl Probe {

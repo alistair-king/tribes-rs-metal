@@ -223,6 +223,10 @@ impl Renderer {
         drop(pass);
         self.queue.submit([commands.finish()]);
     }
+    /// Show a picture of a window or a page that is done.
+    pub fn present(&self, picture: wgpu::SurfaceTexture) {
+        self.queue.present(picture);
+    }
     fn draw_shades(&mut self, feed: &Feed, commands: &mut wgpu::CommandEncoder) {
         let size = [SHADE_SIZE as u32; 2];
         if self.shades.is_none() {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.56 — 2026-12-27
+
+### Added
+
+- `crates/gpu` draws with WebGPU. The tests draw all their pictures with it and with Metal, and compare them.
+- The page for browsers shows Katabatic from a fixed place once the game is unpacked.
+
 ## 0.2.55 — 2026-12-27
 
 ### Added

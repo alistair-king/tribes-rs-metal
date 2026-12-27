@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { filesIn, start } from "./browser.mjs";
+import { filesIn, start, told } from "./browser.mjs";
 
 const [installer, game] = process.argv.slice(2);
 const profile = mkdtempSync(join(tmpdir(), "tribes-import-"));
@@ -18,8 +18,11 @@ try {
   console.log(`half an installer: ${broken.refusal}`);
   const said = JSON.parse(await browser.ask({ job: "page" }));
   // The installer ends with files that nobody needs.
-  const [part] = said.splice(5, 1);
+  const [part, seen] = said.splice(5, 2);
   assert.ok(part > 0.99 && part <= 1, `${part}`);
+  assert.deepEqual(seen.size, seen.wanted, JSON.stringify(seen));
+  assert.ok(seen.colours > 1000, JSON.stringify(seen));
+  console.log(`the page shows a mission: ${JSON.stringify(seen)}`);
   assert.deepEqual(said, [
     "The game isn't here yet.",
     "Unpacking…",
@@ -42,6 +45,20 @@ try {
   });
   assert.deepEqual(files, Object.fromEntries(sums));
   console.log(`${sums.length} files are the same after a new start`);
+
+  browser.stop();
+  // The page has to say why it can't show anything.
+  for (const graphics of ["no WebGPU", "no card"]) {
+    browser = await start({ profile, graphics });
+    const said = await browser.ask({ job: "refusal" });
+    browser.stop();
+    assert.ok(said.includes("WebGPU is missing or switched off"), said);
+    console.log(`${graphics}: ${said}`);
+  }
+  browser = await start({ profile });
+
+  const times = JSON.parse(await browser.ask({ job: "sight", from: "store", mission: "Katabatic", sizes: "1920x1200 1920x1200", frames: 600 }));
+  console.log(`looking from the storage: loading ${Math.round(times.loaded)} ms, ${times.megabytes} MB, ${told(times)}`);
 
   const match = () => browser.ask({ job: "match", from: "store", mission: "Katabatic", bots: "0" });
   const [first, ...ticks] = (await match()).split("\n");

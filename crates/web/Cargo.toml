@@ -16,3 +16,9 @@ tribes-frame.workspace = true
 [target.'cfg(target_family = "wasm")'.dependencies]
 # The tool of the same name has to have the same version, see build.sh.
 wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4"
+tribes-gpu.workspace = true
+
+# To compare the browser's pictures with.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tribes-mac.workspace = true

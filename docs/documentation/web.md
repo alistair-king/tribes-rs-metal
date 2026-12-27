@@ -1,6 +1,6 @@
 # In a browser
 
-`crates/web` runs the engine in a browser. There is no picture or sound yet, so it can't be played. The [plan](../../plans/pending/2026-12-27-web-port.md) says what comes next.
+`crates/web` runs the engine in a browser. It shows a mission from a fixed place, without sound, and can't be played yet. The [plan](../../plans/pending/2026-12-27-web-port.md) says what comes next.
 
 ## How it works
 
@@ -15,6 +15,17 @@ What a browser doesn't have:
 | Threads | The engine unpacks pictures when it needs them. Account and server list give no answer |
 | UDP and TCP | Sockets fail to open. A game with yourself and bots needs none |
 | The same rounding | Sine, tangent and others differ from the Mac's in the last digit |
+
+## Pictures
+
+`crates/gpu` draws the same `Feed` as `crates/mac`, but with WebGPU, through the library `wgpu`. `scene.wgsl` follows `scene.metal` line by line. Two things work differently:
+
+- WebGPU makes no smaller copies of a picture for things far away. `mips.wgsl` draws them.
+- A draw finds its values in one long list, by the number of its instance.
+
+On a Mac `wgpu` uses Metal, so the engine's tests draw each of their 126 pictures with both renderers. No colour differs by more than 2 of 255, and the tests allow 3. The game for the Mac doesn't contain `wgpu`; only the tests use it.
+
+In a browser, `screen.rs` draws on a canvas that the page has handed to the worker. If the graphics card forgets everything, for example after a driver has crashed, it starts again on the same canvas and the scene sends all pictures once more. `sight.rs` is the view from a fixed place. The canvas has one pixel for each of the screen's, also on screens with twice as many.
 
 ## The files of the game
 
@@ -39,8 +50,9 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d target/web
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.131 --locked --root target/tools
 crates/web/build.sh
-cargo build --release -p tribes-web --example probe
+cargo build --release -p tribes-web --examples
 node crates/web/tests/probe.mjs cache/GameData-564721416 Katabatic 0
+node crates/web/tests/sight.mjs cache/GameData-564721416
 node crates/web/tests/import.mjs original/tribes2gsi.exe cache/GameData-564721416
 ```
 
@@ -48,7 +60,11 @@ node crates/web/tests/import.mjs original/tribes2gsi.exe cache/GameData-56472141
 
 Without bots, no number may differ by more than 0.001. With bots, small differences grow, because bots answer each other. The test then only says when the two went apart.
 
-`import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it plays from them and looks for the settings. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
+`sight.mjs` looks at Katabatic, Archipelago and DustToDust in Firefox and with Metal, at 960×600, at 1920×1200, and again at 960×600 after the graphics card has forgotten everything. It leaves the pictures in `target/pictures-web`. In Katabatic and Archipelago no colour differs by more than 2 of 255. In DustToDust 2 to 4 single pixels near the horizon differ by up to 22, where rounding decides which of two small things is in front. The test allows one in 100,000.
+
+`import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it looks at Katabatic, plays from the storage and looks for the settings. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
+
+Without a window, Firefox needs two settings for WebGPU, which `browser.mjs` makes in a profile of its own. A Firefox with a window has not been tested.
 
 Only Firefox has been tested. Safari and Chromium should have everything this needs, but nobody has tried.
 
@@ -61,3 +77,12 @@ Results on 27 December 2026 with Firefox 152 on the same Mac:
 | Katabatic, 4 bots | above 0.001 from tick 140 | 0.95 ms | 1.58 ms | 4.0 s | 104 MB |
 
 A tick may take 32 ms. The files came from a server on the same computer, so loading says little about a real visit. One of 14 runs got no answer from Firefox. We don't know why, and it didn't happen again.
+
+Looking at Katabatic from the storage, at 1920×1200 and with 600 pictures:
+
+| | Half of them | 95 of 100 | Longest |
+|---|---|---|---|
+| The worker is busy | 3 ms | 4 ms | 16 ms |
+| From one picture to the next | 8.3 ms | 9.1 ms | 17.2 ms |
+
+It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The screen shows 120 pictures a second, so 8.3 ms is the least possible. Nothing moves in this view except the sky, so a match will take longer. The times in `sight.mjs` are worse, because there each file comes from a server.
