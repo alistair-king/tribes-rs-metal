@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { filesIn, start, told } from "./browser.mjs";
+import { filesIn, HAND, start, told } from "./browser.mjs";
 
 const [installer, game] = process.argv.slice(2);
 const profile = mkdtempSync(join(tmpdir(), "tribes-import-"));
@@ -45,7 +45,7 @@ try {
 
   browser.stop();
   // The page has to say why it can't show anything.
-  for (const graphics of ["no WebGPU", "no card"]) {
+  for (const graphics of HAND ? [] : ["no WebGPU", "no card"]) {
     browser = await start({ profile, graphics });
     const { said, licence } = JSON.parse(await browser.ask({ job: "refusal" }));
     browser.stop();
@@ -74,6 +74,7 @@ try {
   const names = written.map((path) => path.toLowerCase());
   assert.equal(new Set(names).size, names.length, "one file for each name");
   console.log(`kept: ${written.join(", ")}`);
+  if (HAND) console.log(`removed again: ${await browser.ask({ job: "clean" })}`);
   browser.stop();
 } finally {
   rmSync(profile, { recursive: true, force: true });

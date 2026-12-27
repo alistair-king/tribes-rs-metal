@@ -1,11 +1,14 @@
 // Serves target/web to a Firefox without a window, and gets answers from it.
+// With HAND=PORT a person opens the page in any browser instead. It goes from
+// one job to the next by itself, also to those of the next test.
 import { spawn } from "node:child_process";
 import { createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 
 const FIREFOX = process.env.FIREFOX ?? "/Applications/Firefox.app/Contents/MacOS/firefox";
-const PATIENCE = 60_000;
+export const HAND = Number(process.env.HAND ?? 0);
+const PATIENCE = HAND ? 3_600_000 : 60_000;
 // Without a window Firefox has no process for graphics, so WebGPU has to run in
 // the main one. A normal Firefox doesn't need this.
 // The profile remembers settings, so each start has to have all of them.
@@ -43,6 +46,14 @@ export async function start({ profile, game, installer, graphics = "yes" }) {
   const known = new Set(files.map((file) => file.path));
   let asked = 0;
   let result;
+  // By hand: the next page, and who waits for it.
+  let next;
+  let waiting;
+  const go = () => {
+    if (!next || !waiting) return;
+    waiting.end(next);
+    next = waiting = undefined;
+  };
   const server = createServer((request, response) => {
     asked++;
     const path = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
@@ -50,6 +61,9 @@ export async function start({ profile, game, installer, graphics = "yes" }) {
       let text = "";
       request.setEncoding("utf8").on("data", (part) => (text += part));
       request.on("end", () => (response.end(), result.resolve(text)));
+    } else if (path === "/next") {
+      waiting = response;
+      go();
     } else if (path === "/files") {
       response.end(JSON.stringify(files));
     } else if (path === "/installer" && installer) {
@@ -68,7 +82,7 @@ export async function start({ profile, game, installer, graphics = "yes" }) {
     }
   });
   // The storage of a browser belongs to one port.
-  await new Promise((ready) => server.listen(start.port ?? 0, "127.0.0.1", ready));
+  await new Promise((ready) => server.listen(start.port ?? HAND, "127.0.0.1", ready));
   start.port = server.address().port;
 
   return {
@@ -78,6 +92,15 @@ export async function start({ profile, game, installer, graphics = "yes" }) {
       asked = 0;
       let said = "";
       const page = `http://127.0.0.1:${start.port}/probe.html?${new URLSearchParams(options)}`;
+      if (HAND) {
+        next = `${page}&hand`;
+        go();
+        const late = setTimeout(() => result.resolve(`error no answer after ${asked} requests`), PATIENCE);
+        const answer = await result.promise;
+        clearTimeout(late);
+        if (answer.startsWith("error")) throw new Error(answer);
+        return answer;
+      }
       const browser = spawn(FIREFOX, ["--headless", "--no-remote", "--profile", profile, page], {
         stdio: ["ignore", "ignore", "pipe"],
       });

@@ -5,13 +5,14 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { start, told } from "./browser.mjs";
+import { HAND, start, told } from "./browser.mjs";
 
 // Of 255. The same as for the renderers on a Mac.
 const ALLOWED = 3;
 // Where two small things meet, rounding decides which one a pixel shows. That
-// may happen to so many of all colours.
-const RARE = 1e-5;
+// may happen to so many of all colours. Safari rounds positions differently, so
+// there it happens along many edges.
+const RARE = HAND ? 5e-4 : 1e-5;
 // The second is as large as on a screen with twice the pixels. Before the last
 // one the graphics card forgets everything.
 const SIZES = ["960x600", "1920x1200", "960x600"];

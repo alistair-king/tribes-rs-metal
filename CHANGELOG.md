@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.61 — 2026-12-28
+
+### Added
+
+- The tests for browsers can run in any browser that a person opens, with `HAND=PORT`. Safari 26.6.2 passes them.
+
 ## 0.2.60 — 2026-12-28
 
 ### Changed

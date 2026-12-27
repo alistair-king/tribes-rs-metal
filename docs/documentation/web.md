@@ -95,7 +95,16 @@ Solid things have to be written with full alpha. Zen showed the page through the
 
 Without a window, Firefox needs two settings for WebGPU, which `browser.mjs` makes in a profile of its own. A Firefox with a window has not been tested.
 
-Only Firefox has been tested. Safari and Chromium should have everything this needs, but nobody has tried.
+With `HAND=PORT` a person opens the page in any browser instead, at `http://127.0.0.1:PORT/probe.html?hand`. It goes from one job to the next by itself, also to those of the next test with the same port, and asks for a click before it plays with sound. In the end `import.mjs` removes the game from that browser. The two refusals without WebGPU are left out.
+
+Safari 26.6.2 passed all of this on 28 December 2026, on macOS 26.6.2:
+
+- The match in Katabatic differs from the Mac's by at most 0.0001, first at tick 93, as in Firefox. A tick takes 0.42 ms.
+- Up to 0.034% of all colours differ by more than 3 of 255, along edges. Safari rounds positions differently.
+- Unpacking takes 3 seconds and 278 MB. Loading Katabatic from the storage takes 1 second.
+- It draws about 60 pictures a second, where Firefox draws 120. The worker is busy for 3 to 4 ms with each, so the engine is not what limits it. Safari holds pages at about 60 unless **Prefer Page Rendering Updates near 60fps** is [switched off among its feature flags](https://www.macrumors.com/how-to/enable-smoother-120hz-browsing-in-safari/). We have not tried that.
+
+Chromium has not been tested.
 
 Results on 27 December 2026 with Firefox 152 on the same Mac:
 

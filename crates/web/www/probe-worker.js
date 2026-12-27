@@ -109,6 +109,14 @@ const jobs = {
     for await (const { path } of walk("game")) left.push(path);
     return JSON.stringify({ refusal, left, complete: await isComplete() });
   },
+  // Leave nothing behind in the browser of a person.
+  async clean() {
+    const root = await navigator.storage.getDirectory();
+    const names = [];
+    for await (const name of root.keys()) names.push(name);
+    for (const name of names) await root.removeEntry(name, { recursive: true });
+    return JSON.stringify(names);
+  },
   async list() {
     const files = {};
     for (const folder of ["game", "user"]) {

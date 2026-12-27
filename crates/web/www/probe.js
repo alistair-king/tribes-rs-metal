@@ -1,9 +1,23 @@
 // Does one job in a worker, or with the real page, and sends the answer to
 // tests/browser.mjs.
-const report = (text) => {
-  document.getElementById("state").textContent = text.slice(0, 200);
-  fetch("/result", { method: "POST", body: text });
+const asked = new URLSearchParams(location.search);
+const job = asked.get("job");
+// A person opened this page, and nobody closes the browser after a job.
+const byHand = asked.has("hand");
+const state = (text) => (document.getElementById("state").textContent = text.slice(0, 200));
+const report = async (text) => {
+  state(text);
+  await fetch("/result", { method: "POST", body: text });
+  if (byHand) await goOn();
 };
+// The server may be gone for a while between two tests.
+async function goOn() {
+  for (;;) {
+    const page = await fetch("/next").then((answer) => answer.text(), () => "");
+    if (page) return location.replace(page);
+    await wait(500);
+  }
+}
 
 const wait = (milliseconds) => new Promise((later) => setTimeout(later, milliseconds));
 // Wait until something is true, or give up.
@@ -110,6 +124,10 @@ async function play() {
   const click = () => (mouse("mousedown"), mouse("mouseup"));
 
   await shows("play");
+  if (byHand) {
+    state("Please click anywhere above the game, so that it may make a noise.");
+    await new Promise((clicked) => document.addEventListener("click", clicked, { once: true }));
+  }
   await begin(part);
   await until("a picture", () => page.querySelector("canvas.ready"));
   result.setting = await ask("return $pref::fromTheTest;");
@@ -175,8 +193,10 @@ async function play() {
 }
 
 const pages = { page: usePage, refusal, play };
-const job = new URLSearchParams(location.search).get("job");
-if (pages[job]) {
+if (!job) {
+  state("Waiting for a test…");
+  goOn();
+} else if (pages[job]) {
   pages[job]().then(report, (e) => report(`error ${e} ${e.stack}`));
 } else {
   const worker = new Worker(new URL("probe-worker.js", import.meta.url), { type: "module" });
