@@ -12,7 +12,7 @@ What a browser doesn't have:
 
 | Missing | What happens |
 |---|---|
-| Threads | The engine unpacks pictures when it needs them. Account and server list give no answer |
+| Threads | The engine unpacks pictures itself, one at a time and ahead. Account and server list give no answer |
 | UDP and TCP | Sockets fail to open. A game with yourself and bots needs none |
 | The same rounding | Sine, tangent and others differ from the Mac's in the last digit |
 
@@ -31,6 +31,8 @@ Choose the installer once, then click **Play**. The address takes some additions
 | `index.html?options=-mission Katabatic CTF -bot 4` | The same options as on a Mac, here a match against bots |
 | `index.html?speed` | Shows once a second how fast pictures come |
 | `index.html?full` | Draws every pixel of a large screen |
+
+`index.html` draws the start page like a window of the game, only with CSS. It brings none of the game's pictures and fonts, because we may not pass them on.
 
 Only a page may lock the mouse and open an audio device, so the work is split:
 

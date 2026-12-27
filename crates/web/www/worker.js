@@ -98,7 +98,8 @@ onmessage = ({ data }) => {
   else if (data.check)
     next(async () => {
       await mount();
-      postMessage({ licence: licence() ?? "" });
+      const text = licence();
+      postMessage({ licence: text ? new TextDecoder("windows-1252").decode(text) : "" });
     }, "stopped");
   else if (data.play)
     next(async () => {

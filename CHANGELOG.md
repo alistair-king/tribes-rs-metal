@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.65 — 2026-12-28
+
+### Changed
+
+- The start page in a browser looks like the windows of the game. While the game loads, a bar shows that something happens.
+- The licence on that page has its quotation marks. They were shown as unknown characters.
+
 ## 0.2.64 — 2026-12-28
 
 ### Changed

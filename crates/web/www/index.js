@@ -3,7 +3,7 @@ import { Input } from "./input.js";
 import { Sound } from "./sound.js";
 
 const part = (id) => document.getElementById(id);
-const PARTS = ["choose", "progress", "note", "licence", "accept", "play", "forget"];
+const PARTS = ["choose", "progress", "wait", "note", "licence", "accept", "play", "forget"];
 const input = part("choose").querySelector("input");
 const worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
 // index.html?options=-mission Katabatic CTF -bot 4
@@ -82,11 +82,11 @@ for (const name of ["dragenter", "dragover", "dragleave", "drop"]) {
 const tell = (...event) => worker.postMessage({ event });
 part("play").onclick = () => {
   sound = new Sound(() => tell("music_ended"));
-  show("Loading…");
+  show("Loading…", "wait");
   worker.postMessage({ check: true });
 };
 part("accept").onclick = () => {
-  show("Loading…");
+  show("Loading…", "wait");
   start(true);
 };
 // The canvas fills the page.

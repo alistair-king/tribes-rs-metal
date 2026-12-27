@@ -34,15 +34,16 @@ impl Platform for Browser {
 
 const SETTINGS: &str = "base/prefs/clientPrefs.cs";
 
-/// The licence of the game, if the player has not accepted it yet.
+/// The licence of the game, if the player has not accepted it yet, as a text of
+/// Windows.
 #[wasm_bindgen]
-pub fn licence() -> Result<Option<String>, JsError> {
+pub fn licence() -> Result<Option<Vec<u8>>, JsError> {
     let settings = prefs::read(&Path::new(USER).join(SETTINGS)).map_err(told)?;
     if prefs::has_accepted(&settings) {
         return Ok(None);
     }
-    let text = disk::read(&Path::new(GAME).join("base/EULA.txt")).map_err(told)?;
-    Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+    let text = disk::read(&Path::new(GAME).join("base/EULA.txt"));
+    Ok(Some(text.map_err(told)?))
 }
 #[wasm_bindgen]
 pub fn accept_licence() -> Result<(), JsError> {
