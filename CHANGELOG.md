@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.60 — 2026-12-28
+
+### Changed
+
+- After a new build of the page for browsers, loading it again is enough. Browsers went on with the old engine, because its address was the same.
+
 ## 0.2.59 — 2026-12-28
 
 ### Changed

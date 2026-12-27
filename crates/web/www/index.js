@@ -5,7 +5,7 @@ import { Sound } from "./sound.js";
 const part = (id) => document.getElementById(id);
 const PARTS = ["choose", "progress", "note", "licence", "accept", "play", "forget"];
 const input = part("choose").querySelector("input");
-const worker = new Worker("worker.js", { type: "module" });
+const worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
 // index.html?options=-mission Katabatic CTF -bot 4
 const asked = new URLSearchParams(location.search);
 const options = asked.get("options")?.split(" ") ?? [];

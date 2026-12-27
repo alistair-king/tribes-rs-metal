@@ -179,7 +179,7 @@ const job = new URLSearchParams(location.search).get("job");
 if (pages[job]) {
   pages[job]().then(report, (e) => report(`error ${e} ${e.stack}`));
 } else {
-  const worker = new Worker("probe-worker.js", { type: "module" });
+  const worker = new Worker(new URL("probe-worker.js", import.meta.url), { type: "module" });
   worker.onerror = (event) => report(`error ${event.message}`);
   worker.onmessage = (event) => report(event.data);
   worker.postMessage(location.search);
