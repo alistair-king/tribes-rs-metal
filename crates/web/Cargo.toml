@@ -23,3 +23,4 @@ tribes-gpu.workspace = true
 # To compare the browser's pictures with.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 tribes-mac.workspace = true
+tribes-gpu.workspace = true

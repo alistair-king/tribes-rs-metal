@@ -63,6 +63,8 @@ pub struct Scene {
     drops: weather::Drops,
     /// The material list of the drops, and its picture.
     sheet: Option<(Rc<str>, u32)>,
+    /// The list of the sky, and the names in it.
+    sky: Option<(Rc<str>, Rc<[String]>)>,
     /// Where things are in this picture.
     shown: Table<u32, Transform>,
     /// Seconds of the game since the last picture.

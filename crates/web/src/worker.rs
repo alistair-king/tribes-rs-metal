@@ -1,11 +1,12 @@
 //! What `www/worker.js` calls.
-use crate::{probe::Probe, screen::Screen, sight::Sight, GAME, USER};
+use crate::{probe::Probe, screen::Screen, sight::Sight, speed, GAME, USER};
 use std::{
     io,
     path::Path,
     time::{Duration, SystemTime},
 };
-use tribes_engine::{disk, install::Unpacker};
+use tribes_engine::{disk, install::Unpacker, play::Play};
+use tribes_frame::Game;
 use tribes_gpu::wgpu::web_sys::OffscreenCanvas;
 use wasm_bindgen::prelude::*;
 
@@ -22,6 +23,8 @@ extern "C" {
     fn write(this: &Handle, bytes: &[u8]) -> Result<(), JsValue>;
     #[wasm_bindgen(js_namespace = console)]
     fn error(text: &str);
+    #[wasm_bindgen(js_namespace = performance)]
+    fn now() -> f64;
 }
 
 struct Remote {
@@ -170,5 +173,37 @@ impl Look {
     }
     pub fn lose(&self) {
         self.screen.lose();
+    }
+}
+
+/// A game on a canvas, to time its pictures.
+#[wasm_bindgen]
+pub struct Timed {
+    play: Play,
+    screen: Screen,
+}
+#[wasm_bindgen]
+impl Timed {
+    /// `what` is a recording, or a mission and the number of bots.
+    pub async fn open(canvas: OffscreenCanvas, what: Vec<String>) -> Result<Timed, JsError> {
+        let screen = Screen::open(canvas).await.map_err(|e| JsError::new(&e))?;
+        let (game, user) = (Path::new(GAME), Path::new(USER));
+        let play = match &what[..] {
+            [mission, bots] => speed::fight(game, user, mission, bots),
+            [file] => speed::watch(game, user, Path::new(file)),
+            _ => return Err(JsError::new("needs a recording, or a mission and bots")),
+        };
+        let play = play.map_err(told)?;
+        Ok(Self { play, screen })
+    }
+    /// The next picture. The result is the milliseconds of the game and of
+    /// handing it over.
+    pub fn draw(&mut self, width: u32, height: u32) -> Vec<f64> {
+        let size = [width, height];
+        let start = now();
+        let feed = self.play.frame(speed::SECONDS, size.map(|n| n as f32));
+        let played = now();
+        self.screen.draw(feed, size);
+        vec![played - start, now() - played]
     }
 }

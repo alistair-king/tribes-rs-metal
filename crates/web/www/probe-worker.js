@@ -1,4 +1,4 @@
-import init, { add_file, Look, Match } from "./tribes_web.js";
+import init, { add_file, Look, Match, Timed } from "./tribes_web.js";
 import { importGame, isComplete, keep, mount, walk } from "./store.js";
 
 // Reads a part of a file from the server and waits for it. Only a test may.
@@ -94,6 +94,26 @@ const jobs = {
       before = now;
     }
     return JSON.stringify({ pictures, loaded, busy, between, filled, card, megabytes: megabytes(wasm) });
+  },
+  // How long each picture takes, and how long the browser takes from one to the
+  // next. Every picture has the same share of the game's time, late or not.
+  async speed(wasm, options) {
+    await importGame(await (await fetch("/installer")).blob(), () => {});
+    await mount();
+    const size = options.get("recording");
+    if (size) add_file("one.rec", new Remote("/recording"), Number(size), 0);
+    const what = size ? ["one.rec"] : [options.get("mission"), options.get("bots")];
+    const [width, height] = options.get("size").split("x").map(Number);
+    const timed = await Timed.open(new OffscreenCanvas(1, 1), what);
+    const times = [];
+    let before = await new Promise(requestAnimationFrame);
+    for (let i = 0; i < Number(options.get("pictures")); i++) {
+      const [game, hand] = timed.draw(width, height);
+      const now = await new Promise(requestAnimationFrame);
+      times.push([game, hand, now - before]);
+      before = now;
+    }
+    return JSON.stringify({ times, megabytes: megabytes(wasm) });
   },
   async import(wasm) {
     const installer = await (await fetch("/installer")).blob();

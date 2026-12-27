@@ -3,6 +3,9 @@
 //!
 //! It goes by names in datablocks and in the objects of the mission. What isn't
 //! ready in time is unpacked when it is needed, so this never changes a picture.
+//!
+//! A browser has no other thread for it. There each picture of the game leaves
+//! time for one of these.
 use super::{
     pictures::{find_path, frame_names},
     Scene,
@@ -46,8 +49,7 @@ impl Helper {
         let work = move || {
             platform.work_quietly();
             for (path, file) in asked {
-                let picture = file.read().and_then(|bytes| picture::read(&bytes));
-                if answer.send((path, picture)).is_err() {
+                if answer.send((path, unpack(&file))).is_err() {
                     break;
                 }
             }
@@ -56,6 +58,10 @@ impl Helper {
         name.spawn(work)?;
         Ok(Self { ask, done })
     }
+}
+
+fn unpack(file: &File) -> io::Result<Picture> {
+    picture::read(&file.read()?)
 }
 
 #[derive(Default)]
@@ -83,12 +89,16 @@ impl Ahead {
     }
     fn receive(&mut self) {
         let Some(helper) = &self.helper else { return };
-        for (path, picture) in helper.done.try_iter() {
-            // Whoever needs a broken one says so. Others came too late.
-            if let (Ok(picture), false) = (picture, self.used.contains(&path)) {
-                self.size += picture.pixels.len();
-                self.ready.insert(path, picture);
-            }
+        let done: Vec<_> = helper.done.try_iter().collect();
+        for (path, picture) in done {
+            self.keep(path, picture);
+        }
+    }
+    fn keep(&mut self, path: String, picture: io::Result<Picture>) {
+        // Whoever needs a broken one says so. Others came too late.
+        if let (Ok(picture), false) = (picture, self.used.contains(&path)) {
+            self.size += picture.pixels.len();
+            self.ready.insert(path, picture);
         }
     }
     pub fn want(&mut self, name: &str) {
@@ -105,9 +115,11 @@ impl Ahead {
         if self.helper.is_none() {
             self.helper = Helper::new(vm.platform).ok();
         }
+        self.known.insert(path.clone());
         if let Some(helper) = &self.helper {
-            self.known.insert(path.clone());
             let _ = helper.ask.send((path, file));
+        } else {
+            self.keep(path, unpack(&file));
         }
     }
     /// Look at what is new since the last time.

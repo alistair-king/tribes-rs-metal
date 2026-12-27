@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.62 — 2026-12-28
+
+### Added
+
+- `crates/web/tests/speed.mjs` times the same recording or match in a browser and on the Mac, with Metal and with wgpu.
+
+### Changed
+
+- In a browser the game hardly stops any more when an explosion or a weapon first comes into view. Its pictures are unpacked before they are needed, as on the Mac.
+- The list of the sky's pictures is read once and not for every picture, on the Mac as well.
+
 ## 0.2.61 — 2026-12-28
 
 ### Added

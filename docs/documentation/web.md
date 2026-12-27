@@ -81,6 +81,7 @@ cargo build --release -p tribes-web --examples
 node crates/web/tests/probe.mjs cache/GameData-564721416 Katabatic 0
 node crates/web/tests/sight.mjs cache/GameData-564721416
 node crates/web/tests/import.mjs original/tribes2gsi.exe cache/GameData-564721416
+node crates/web/tests/speed.mjs original/tribes2gsi.exe cache/GameData-564721416 1920x1200 2400 Sanctuary 16
 ```
 
 `build.sh` puts the page into `target/web`, and all but the HTML files into a folder there that is named after their contents. When a page is loaded again, browsers ask only for the page itself and may take the rest from their memory, so a new build needs new addresses. `probe.mjs` serves it to Firefox without a window, and gives it the files of the game from this computer. Both play the match of `probe.rs` with the same keys, and the test compares what every player does in each of 1,200 ticks. Set `FIREFOX` if it isn't in `/Applications`. The last number is how many bots play.
@@ -133,4 +134,18 @@ Neither proves that all of them arrived on the screen. Zen 1.27.1b, a browser ma
 
 The snow in Katabatic is slow by itself: the mission lets it fall at 0.25 to 1.5 metres a second. It says little about how fast the page is.
 
-A match in Katabatic with 8 bots, at 2632×1556 in Firefox without a window, was drawn 117 to 120 times a second for 35 seconds, with 3 to 4 ms of work in the worker. While it loads, single pictures take up to 0.35 s. There is no other thread that could unpack pictures.
+A match in Katabatic with 8 bots, at 2632×1556 in Firefox without a window, was drawn 117 to 120 times a second for 35 seconds, with 3 to 4 ms of work in the worker. The first picture takes about 0.25 s, because everything in view loads for it.
+
+`speed.mjs` times a recording, or a mission with bots, in Firefox and then with Metal and wgpu on the Mac. Each picture is 1/120 s of the game after the one before, however long it takes, so all three go through the same moments. These are the milliseconds for the first 20 seconds of the longest recording, without the first 60 pictures (Firefox 157 without a window, M1 Pro, 28 December 2026, one run each):
+
+| At 1920×1200 | Firefox | Metal | wgpu on the Mac |
+| --- | --- | --- | --- |
+| Processor, half of the pictures | 2.8 | 1.7 | 1.9 |
+| Processor, 99 of 100 | 10.0 | 5.3 | 5.4 |
+| Processor, longest | 37 | 13 | 28 |
+| Longer than 16.7 | 1 of 2,340 | 0 | 2 |
+| Graphics chip, half | not measured | 1.1 | 2.0 |
+
+At 4112×2410 the processor needs as long as before, and the graphics chip 2.5 with Metal and 5.0 with wgpu. In Sanctuary with 16 bots at that size it is 2.3 and 9.1. Metal's number is what the chip reports, and wgpu's is how long the program waits for it, so the two are not quite the same thing. Why wgpu needs so much longer is not known. The canvas is on no page here, so this doesn't show how fast pictures reach a screen.
+
+Before pictures were unpacked ahead, 5 pictures in the first 16 seconds of that recording took 16 or longer, and the longest 54. That was counted with extra timers in the engine.

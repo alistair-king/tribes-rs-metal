@@ -8,7 +8,7 @@ import { extname, join, normalize } from "node:path";
 
 const FIREFOX = process.env.FIREFOX ?? "/Applications/Firefox.app/Contents/MacOS/firefox";
 export const HAND = Number(process.env.HAND ?? 0);
-const PATIENCE = HAND ? 3_600_000 : 60_000;
+const PATIENCE = HAND ? 3_600_000 : 180_000;
 // Without a window Firefox has no process for graphics, so WebGPU has to run in
 // the main one. A normal Firefox doesn't need this.
 // The profile remembers settings, so each start has to have all of them.
@@ -16,6 +16,7 @@ const settings = (webgpu, inMain) => `
 user_pref("dom.webgpu.enabled", ${webgpu});
 user_pref("dom.webgpu.allow-in-parent", ${inMain});
 user_pref("layers.gpu-process.enabled", ${!inMain});
+user_pref("privacy.reduceTimerPrecision", false);
 user_pref("media.volume_scale", "0.0");
 user_pref("media.autoplay.default", 0);
 user_pref("media.autoplay.blocking_policy", 0);
@@ -40,7 +41,7 @@ export function told({ busy, between, card }) {
 
 // `profile` is the folder where Firefox keeps everything. `game` and `installer`
 // are what the page may have. The result asks for one job after the other.
-export async function start({ profile, game, installer, graphics = "yes" }) {
+export async function start({ profile, game, installer, recording, graphics = "yes" }) {
   writeFileSync(join(profile, "user.js"), GRAPHICS[graphics]);
   const files = game ? filesIn(game) : [];
   const known = new Set(files.map((file) => file.path));
@@ -68,10 +69,11 @@ export async function start({ profile, game, installer, graphics = "yes" }) {
       response.end(JSON.stringify(files));
     } else if (path === "/installer" && installer) {
       createReadStream(installer).pipe(response);
-    } else if (path.startsWith("/game/") && known.has(path.slice(6))) {
+    } else if (path === "/recording" ? recording : path.startsWith("/game/") && known.has(path.slice(6))) {
+      const file = path === "/recording" ? recording : join(game, path.slice(6));
       const [, start, end] = request.headers.range.match(/(\d+)-(\d+)/).map(Number);
       response.writeHead(206, { "Content-Length": end - start + 1 });
-      createReadStream(join(game, path.slice(6)), { start, end }).pipe(response);
+      createReadStream(file, { start, end }).pipe(response);
     } else {
       try {
         const body = readFileSync(join("target/web", normalize(path)));
