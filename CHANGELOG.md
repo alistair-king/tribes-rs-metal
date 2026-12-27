@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.58 — 2026-12-27
+
+### Added
+
+- The game can be played in a browser, alone or with bots: with the keyboard, the mouse, sound and music. Settings stay in the browser.
+
+### Removed
+
+- The page for browsers no longer shows a mission from a fixed place, only the tests do.
+
 ## 0.2.57 — 2026-12-27
 
 ### Added

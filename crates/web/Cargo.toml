@@ -17,6 +17,7 @@ tribes-frame.workspace = true
 # The tool of the same name has to have the same version, see build.sh.
 wasm-bindgen = "=0.2.131"
 wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
 tribes-gpu.workspace = true
 
 # To compare the browser's pictures with.

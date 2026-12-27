@@ -387,6 +387,57 @@ fn the_console_key_opens_a_console_that_shows_the_frame_rate() {
     assert_eq!(&*play.vm.global("fps::real"), "50.0");
     shoot(&mut Scene::default(), &mut play.vm, 1., "frame-rate");
 }
+/// More pictures a second must not make anyone faster.
+#[test]
+#[ignore = "requires the local installer"]
+fn movement_does_not_depend_on_the_frame_rate() {
+    // From some milliseconds on: a key (or a turn of the mouse), and how far.
+    let moves = [
+        (320, "e", 1.),
+        (960, "", 200.),
+        (1600, "space", 1.),
+        (2240, "space", 0.),
+        (3200, "", -500.),
+        (4800, "e", 0.),
+    ];
+    let walk = |rate: f64| {
+        let (vm, _folder) = super::play::join(&format!("rate-{rate}"));
+        let mut play = Play::new(vm);
+        play.ask("$from = LocalClientConnection.player.getTransform();");
+        let start = play.vm.host.time;
+        let mut left = moves.iter().peekable();
+        while play.vm.host.time - start < 6400 {
+            let now = play.vm.host.time - start;
+            while let Some((_, name, far)) = left.next_if(|m| m.0 <= now) {
+                let kind = if name.is_empty() {
+                    Kind::Motion
+                } else {
+                    Kind::Key
+                };
+                play.event(Event {
+                    kind,
+                    name,
+                    code: name.len().max(1) as u32,
+                    down: (*far > 0.).into(),
+                    modifiers: 0,
+                    x: *far,
+                    y: 0.,
+                });
+            }
+            play.frame(1. / rate, [640., 400.]);
+        }
+        let player = "LocalClientConnection.player";
+        let place = format!("return {player}.getTransform() SPC {player}.getVelocity();");
+        let far = play.ask(&format!(
+            "return vectorDist($from, {player}.getTransform());"
+        ));
+        assert!(far.parse::<f32>().unwrap() > 5., "{far}");
+        (play.vm.host.time - start, play.ask(&place))
+    };
+    let slow = walk(60.);
+    assert_eq!(slow, walk(120.));
+    assert_eq!(slow, walk(144.));
+}
 /// The menu of the Mac sends this. Nothing that scripts know may change.
 #[test]
 #[ignore = "requires the local installer"]

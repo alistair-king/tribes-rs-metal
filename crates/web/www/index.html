@@ -10,10 +10,12 @@
   input { display: block; margin: 1rem auto 0; }
   progress { width: 100%; }
   button { font: inherit; padding: .4rem 1rem; }
+  pre { max-height: 50vh; overflow: auto; padding: 1rem; white-space: pre-wrap; background: #18242a; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; visibility: hidden; }
   canvas.ready { visibility: visible; }
-  #speed { position: fixed; top: 0; right: 0; margin: 0; padding: .2rem .6rem; font: .8rem ui-monospace, monospace; background: #10181ccc; }
-  [hidden] { display: none; }
+  #speed { position: fixed; top: 0; right: 0; margin: 0; padding: .2rem .6rem; font: .8rem ui-monospace, monospace; background: #10181ccc; pointer-events: none; }
+  #invitation { position: fixed; inset: 0; display: grid; place-content: center; margin: 0; font-size: 1.5rem; background: #10181c99; cursor: pointer; }
+  [hidden] { display: none !important; }
 </style>
 <h1>Tribes 2</h1>
 <p id="state" role="status">Looking for the game…</p>
@@ -23,8 +25,11 @@
 </label>
 <progress id="progress" max="1" value="0" hidden></progress>
 <p id="note" hidden>You need the original installer. It stays on this computer: the page only unpacks it into the storage of your browser, which takes about 610 MB.</p>
-<p id="speed" hidden></p>
-<button id="look" hidden>Look at Katabatic</button>
+<pre id="licence" tabindex="0" hidden></pre>
+<button id="accept" hidden>I accept this licence</button>
+<button id="play" hidden>Play</button>
 <button id="forget" hidden>Remove the game from this browser</button>
+<p id="invitation" hidden>Click to go on playing</p>
+<p id="speed" hidden></p>
 <script type="module" src="index.js"></script>
 </html>

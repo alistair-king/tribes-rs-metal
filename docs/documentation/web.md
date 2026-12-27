@@ -1,10 +1,10 @@
 # In a browser
 
-`crates/web` runs the engine in a browser. It shows a mission from a fixed place, without sound, and can't be played yet. The [plan](../../plans/pending/2026-12-27-web-port.md) says what comes next.
+`crates/web` runs the engine in a browser. It can be played alone or with bots, but not with others. The [plan](../../plans/pending/2026-12-27-web-port.md) says what comes next.
 
 ## How it works
 
-The engine runs in a web worker. Scripts expect to read a file at once, and only a worker can do that. `worker.rs` is what JavaScript calls: `add_file` puts a file of the game in place, and `Match` plays. A file is any object with `read(bytes, offset)` that answers immediately.
+The engine runs in a web worker. Scripts expect to read a file at once, and only a worker can do that. `worker.rs` and `player.rs` are what JavaScript calls: `add_file` puts a file of the game in place, and `Player` is the game. A file is any object with `read(bytes, offset)` that answers immediately.
 
 `build.rs` gives the program 8 MB of stack, as much as on a Mac, because scripts call scripts.
 
@@ -15,6 +15,39 @@ What a browser doesn't have:
 | Threads | The engine unpacks pictures when it needs them. Account and server list give no answer |
 | UDP and TCP | Sockets fail to open. A game with yourself and bots needs none |
 | The same rounding | Sine, tangent and others differ from the Mac's in the last digit |
+
+## Playing
+
+Build the page as below, serve it and open `http://localhost:8000`:
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 -d target/web
+```
+
+Choose the installer once, then click **Play**. The address takes some additions:
+
+| Address | What it does |
+|---|---|
+| `index.html?options=-mission Katabatic CTF -bot 4` | The same options as on a Mac, here a match against bots |
+| `index.html?speed` | Shows once a second how fast pictures come |
+| `index.html?full` | Draws every pixel of a large screen |
+
+Only a page may lock the mouse and open an audio device, so the work is split:
+
+| File | What it does |
+|---|---|
+| `worker.js` | Runs the engine for each picture, passes on what the player did since the last one, and saves new files every two seconds |
+| `input.js` | Keys, mouse and wheel. `keys.rs` turns the browser's names of keys into those of scripts |
+| `sound.js` | Plays the list of voices with Web Audio, and the music |
+
+- A browser frees the mouse on Escape and keeps the key to itself. The page then tells the game about it, so that the menu opens.
+- To lock the mouse, a browser wants a click shortly before. If it refuses, the page asks for one. That click doesn't reach the game.
+- Shortcuts with Command stay with the browser. All other keys go to the game. The page asks before it closes, because Ctrl+W is one of them in some browsers.
+- While the page is hidden the game stands still, and so does the sound. It doesn't catch up later.
+- Closing the page loses what the game wrote in the last two seconds.
+- Rooms sound a little different from the Mac, which brings its own echoes. The page makes them from noise.
+
+Not there yet: other players, new accounts, choosing a resolution or the whole screen in the game's settings (use the browser for that), and a way to bring in recordings, maps or mods.
 
 ## Pictures
 
@@ -38,12 +71,6 @@ A player chooses the installer once. `store.js` keeps everything in the browser'
 
 The browser may delete all this if it needs room. `index.js` asks it not to, but it can refuse. Then the player has to choose the installer again, and settings are lost.
 
-`index.html` is the page for players. To look at it, build it as below and open `http://localhost:8000` after this:
-
-```sh
-python3 -m http.server 8000 --bind 127.0.0.1 -d target/web
-```
-
 ## Build and test
 
 ```sh
@@ -62,7 +89,7 @@ Without bots, no number may differ by more than 0.001. With bots, small differen
 
 `sight.mjs` looks at Katabatic, Archipelago and DustToDust in Firefox and with Metal, at 960×600, at 1920×1200, and again at 960×600 after the graphics card has forgotten everything. It leaves the pictures in `target/pictures-web`. In Katabatic and Archipelago no colour differs by more than 2 of 255. In DustToDust 2 to 4 single pixels near the horizon differ by up to 22, where rounding decides which of two small things is in front. The test allows one in 100,000.
 
-`import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it looks at Katabatic, plays from the storage and looks for the settings. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
+`import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it plays Katabatic on the real page: it walks, turns, jumps, listens, opens the menu with Escape, keeps a setting, quits, and looks for the setting after a new start. The mouse is only locked in pretence, because that needs a person's click. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
 
 Without a window, Firefox needs two settings for WebGPU, which `browser.mjs` makes in a profile of its own. A Firefox with a window has not been tested.
 
@@ -85,10 +112,12 @@ Looking at Katabatic from the storage with Firefox 157, at 1920×1200 and with 6
 | The worker is busy | 3 ms | 4 ms | 16 ms |
 | From one picture to the next | 8.3 ms | 9.1 ms | 17.2 ms |
 
-It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The canvas of this test is on no page, so the table doesn't say how fast pictures reach the screen. Nothing moves in this view except the sky, so a match will take longer. The times in `sight.mjs` are worse, because there each file comes from a server.
+It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The canvas of this test is on no page, so the table doesn't say how fast pictures reach the screen. Nothing moves in this view except the sky. The times in `sight.mjs` are worse, because there each file comes from a server.
 
 Without a pause between them, 200 pictures took Firefox 8.2 ms each at 960×600, 8.6 at 1920×1200 and 9.3 at 3456×2000. In a window of its own, the worker drew 120 a second up to 3456×2160. At 4112×2410, the whole screen of a MacBook Pro with small text, a picture takes 12 ms in both Firefox and Zen. That is too long for 120 a second, which is why the page draws fewer pixels. The number in the corner hides this: it counts pictures that are drawn, and they wait in line. On that screen a new size took up to 460 ms to arrive with all pixels, and 14 to 26 ms with the limit (Firefox 157).
 
 Neither proves that all of them arrived on the screen. Zen 1.27.1b, a browser made from Firefox, also drew about 120 a second for 45 seconds at 2400×1508, and in short samples most looks found a new picture. The page shows its own numbers in the corner.
 
 The snow in Katabatic is slow by itself: the mission lets it fall at 0.25 to 1.5 metres a second. It says little about how fast the page is.
+
+A match in Katabatic with 8 bots, at 2632×1556 in Firefox without a window, was drawn 117 to 120 times a second for 35 seconds, with 3 to 4 ms of work in the worker. While it loads, single pictures take up to 0.35 s. There is no other thread that could unpack pictures.

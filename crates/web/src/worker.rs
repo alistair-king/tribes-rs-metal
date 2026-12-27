@@ -1,5 +1,5 @@
 //! What `www/worker.js` calls.
-use crate::{probe::Probe, screen::Screen, sight::Sight};
+use crate::{probe::Probe, screen::Screen, sight::Sight, GAME, USER};
 use std::{
     io,
     path::Path,
@@ -9,9 +9,6 @@ use tribes_engine::{disk, install::Unpacker};
 use tribes_gpu::wgpu::web_sys::OffscreenCanvas;
 use wasm_bindgen::prelude::*;
 
-/// Where the files are for the engine.
-const GAME: &str = "game";
-const USER: &str = "user";
 /// For looking at a mission. The page keeps nothing of it.
 const VISITOR: &str = "visitor";
 
@@ -51,7 +48,7 @@ impl disk::Source for Remote {
     }
 }
 
-fn told(e: io::Error) -> JsError {
+pub fn told(e: io::Error) -> JsError {
     JsError::new(&e.to_string())
 }
 

@@ -18,17 +18,14 @@ try {
   console.log(`half an installer: ${broken.refusal}`);
   const said = JSON.parse(await browser.ask({ job: "page" }));
   // The installer ends with files that nobody needs.
-  const [part, seen] = said.splice(5, 2);
+  const [part] = said.splice(5, 1);
   assert.ok(part > 0.99 && part <= 1, `${part}`);
-  assert.deepEqual(seen.size, seen.wanted, JSON.stringify(seen));
-  assert.ok(seen.colours > 1000, JSON.stringify(seen));
-  console.log(`the page shows a mission: ${JSON.stringify(seen)}`);
   assert.deepEqual(said, [
     "The game isn't here yet.",
     "Unpacking…",
     "That didn't work: invalid installer size",
     "Unpacking…",
-    "The game is unpacked and ready. It can't be played in a browser yet.",
+    "The game is unpacked and ready.",
     "The game isn't here yet.",
   ]);
   console.log("the page takes an installer, refuses others and removes the game");
@@ -50,9 +47,11 @@ try {
   // The page has to say why it can't show anything.
   for (const graphics of ["no WebGPU", "no card"]) {
     browser = await start({ profile, graphics });
-    const said = await browser.ask({ job: "refusal" });
+    const { said, licence } = JSON.parse(await browser.ask({ job: "refusal" }));
     browser.stop();
     assert.ok(said.includes("WebGPU is missing or switched off"), said);
+    // The player accepts the licence once, and the browser remembers it.
+    assert.ok(graphics === "no WebGPU" ? licence > 1000 : licence === 0, `${licence}`);
     console.log(`${graphics}: ${said}`);
   }
   browser = await start({ profile });
@@ -60,14 +59,19 @@ try {
   const times = JSON.parse(await browser.ask({ job: "sight", from: "store", mission: "Katabatic", sizes: "1920x1200 1920x1200", frames: 600 }));
   console.log(`looking from the storage: loading ${Math.round(times.loaded)} ms, ${times.megabytes} MB, ${told(times)}`);
 
-  const match = () => browser.ask({ job: "match", from: "store", mission: "Katabatic", bots: "0" });
-  const [first, ...ticks] = (await match()).split("\n");
-  assert.equal(ticks.length, 1200);
-  console.log(`match: loading, ticks, memory in MB, opening files: ${first}`);
+  // Play twice. The second time, what the first one kept has to be there.
+  for (const again of [false, true]) {
+    const played = JSON.parse(await browser.ask({ job: "play" }));
+    console.log(`played: ${JSON.stringify(played)}`);
+    assert.equal(played.setting, again ? "kept" : "");
+    assert.equal(played.invited, false);
+    assert.ok(played.walked > 3 && played.stood < 1 && played.turned > 0.1 && played.flew > 2);
+    assert.ok(played.clips > 0 && played.loudest > 0.001 && played.audio === "running");
+    assert.ok(played.menu && played.freed);
+  }
   const after = JSON.parse(await browser.ask({ job: "list" })).files;
   const written = Object.keys(after).filter((path) => path.startsWith("user/"));
   const names = written.map((path) => path.toLowerCase());
-  assert.ok(names.includes("user/base/prefs/clientprefs.cs"), written.join());
   assert.equal(new Set(names).size, names.length, "one file for each name");
   console.log(`kept: ${written.join(", ")}`);
   browser.stop();

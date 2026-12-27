@@ -13,6 +13,9 @@ const settings = (webgpu, inMain) => `
 user_pref("dom.webgpu.enabled", ${webgpu});
 user_pref("dom.webgpu.allow-in-parent", ${inMain});
 user_pref("layers.gpu-process.enabled", ${!inMain});
+user_pref("media.volume_scale", "0.0");
+user_pref("media.autoplay.default", 0);
+user_pref("media.autoplay.blocking_policy", 0);
 `;
 const GRAPHICS = { yes: settings(true, true), "no card": settings(true, false), "no WebGPU": settings(false, false) };
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };

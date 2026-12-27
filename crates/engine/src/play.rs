@@ -53,6 +53,14 @@ impl Play {
             times: None,
         }
     }
+    /// The next picture is for a renderer that has nothing loaded yet.
+    pub fn reload(&mut self) {
+        self.scene.reload();
+    }
+    /// Run a script, as the console does.
+    pub fn ask(&mut self, script: &str) -> String {
+        self.vm.eval_text(script).to_string()
+    }
     /// The window is gone. The result is `Sim::successor`.
     pub fn close(mut self) -> Option<Vec<String>> {
         self.vm.stop_recording();

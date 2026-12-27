@@ -36,6 +36,19 @@ const CLOSED_SERVICES: &str = include_str!("sim/closed.cs");
 /// Adds the size of the interface to the settings.
 const INTERFACE_SIZE: &str = include_str!("sim/interface.cs");
 
+/// The options that a player gave, with those that nobody wants to type.
+pub fn complete(options: &[String]) -> Vec<&str> {
+    let given = |name| options.iter().any(|option| option == name);
+    let mut args = Vec::new();
+    if !given("-online") {
+        args.push("-nologin");
+    }
+    if given("-mission") && !given("-host") {
+        args.push("-host");
+    }
+    args.extend(options.iter().map(String::as_str));
+    args
+}
 /// Run the boot script. `args` are the original's options, for example
 /// `-dedicated -mission Katabatic CTF` or `-mod Classic`. Put `-mod` last: the
 /// boot script skips the option after the mod's name.
