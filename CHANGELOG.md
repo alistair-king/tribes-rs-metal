@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.66 — 2026-12-28
+
+### Changed
+
+- Once the game is unpacked, the start page in a browser shows the background with which the game is about to open, and its title in the game's own letters. Both come from the player's copy.
+
 ## 0.2.65 — 2026-12-28
 
 ### Changed

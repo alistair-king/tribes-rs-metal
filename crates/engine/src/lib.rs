@@ -27,6 +27,7 @@ mod terrain;
 mod times;
 pub mod vfs;
 pub mod vm;
+pub mod welcome;
 
 use std::io;
 use tribes_frame::speaker;

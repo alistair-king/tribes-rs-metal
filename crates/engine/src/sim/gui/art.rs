@@ -46,6 +46,32 @@ impl Font {
     pub fn width(&self, text: &str) -> i32 {
         to_bytes(text).iter().map(|code| self.advance(*code)).sum()
     }
+    /// A text in black, on nothing.
+    pub fn picture(&self, text: &str) -> Picture {
+        let size = [self.width(text).max(1), self.height.max(1)];
+        let mut pixels = vec![0; (size[0] * size[1]) as usize * 4];
+        let mut pen = 0;
+        for code in to_bytes(text) {
+            let Some(glyph) = self.glyph(code) else {
+                continue;
+            };
+            let corner = [pen + glyph.origin[0], self.baseline - glyph.origin[1]];
+            for (x, y) in (0..glyph.size[1]).flat_map(|y| (0..glyph.size[0]).map(move |x| (x, y))) {
+                let at = [corner[0] + x, corner[1] + y];
+                if (0..2).all(|i| (0..size[i]).contains(&at[i])) {
+                    let covers = self.image.pixel(glyph.from[0] + x, glyph.from[1] + y)[3];
+                    let alpha = &mut pixels[(at[1] * size[0] + at[0]) as usize * 4 + 3];
+                    *alpha = covers.max(*alpha);
+                }
+            }
+            pen += glyph.advance;
+        }
+        Picture {
+            width: size[0] as u32,
+            height: size[1] as u32,
+            pixels,
+        }
+    }
     /// A font for tests in which every letter is this wide.
     #[cfg(test)]
     pub fn even(width: i32) -> Self {
@@ -66,7 +92,7 @@ impl Font {
     }
     /// Read a `.gft` file: numbers, glyph records, a picture, and the glyph
     /// of each character code.
-    fn read(bytes: &[u8], id: u32) -> Option<Self> {
+    pub fn read(bytes: &[u8], id: u32) -> Option<Self> {
         let word = |at: usize| {
             let bytes = bytes.get(at..at + 4)?.try_into().ok()?;
             Some(u32::from_le_bytes(bytes) as usize)

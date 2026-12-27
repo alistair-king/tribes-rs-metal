@@ -19,7 +19,7 @@ pub fn read(file: &Path) -> io::Result<String> {
     }
 }
 /// The value of a setting, without quotes. The last line counts.
-fn value(prefs: &str, name: &str) -> Option<String> {
+pub(crate) fn value(prefs: &str, name: &str) -> Option<String> {
     let lines = prefs.lines().map(|line| {
         let line = line.replace(['"', ' ', ';'], "");
         line.to_ascii_lowercase()

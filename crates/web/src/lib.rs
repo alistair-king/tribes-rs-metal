@@ -9,6 +9,8 @@ mod screen;
 pub mod sight;
 pub mod speed;
 #[cfg(target_family = "wasm")]
+mod welcome;
+#[cfg(target_family = "wasm")]
 mod worker;
 
 /// Where the files are for the engine.

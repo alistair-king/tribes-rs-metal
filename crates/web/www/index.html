@@ -4,7 +4,8 @@
 <meta name="viewport" content="width=device-width">
 <title>Tribes 2</title>
 <style>
-  /* Looks like the windows of the game, whose own pictures and fonts can't be here. */
+  /* Looks like the windows of the game, whose own pictures and fonts can't be
+     here. Once the player's copy is unpacked, two of them come from there. */
   :root { color-scheme: dark; --text: #a9f0ee; --glow: #b4e6ea; --teal: #037676; --field: #0b1a1b; --narrow: "Univers Condensed", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; }
   * { box-sizing: border-box; }
   body {
@@ -23,7 +24,8 @@
     font: 900 1.25rem/1.9rem "Eurostile Extended", "Helvetica Neue", Arial, sans-serif; letter-spacing: 0;
     background: linear-gradient(#03909c, #038d99 60%, #057e88);
   }
-  h1 span { display: inline-block; transform: scaleX(1.45); }
+  #plain { display: inline-block; transform: scaleX(1.45); }
+  #title { display: block; height: 1.9rem; margin: auto; padding: .2rem 0; }
   #window { position: relative; display: grid; gap: 1rem; padding: 1.25rem; text-align: center; background: linear-gradient(#1b474b, #121e1f 40%, #121e1f 60%, #265156); }
   #window > p { margin: 0; }
   #note { font-size: .875rem; color: #7dbebc; }
@@ -62,7 +64,7 @@
   [hidden] { display: none !important; }
 </style>
 <main>
-  <h1><span>TRIBES 2</span></h1>
+  <h1><span id="plain">TRIBES 2</span><img id="title" alt="TRIBES 2" hidden></h1>
   <div id="window">
     <p id="state" role="status">Looking for the game…</p>
     <label id="choose" hidden>

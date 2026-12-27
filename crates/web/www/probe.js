@@ -132,6 +132,7 @@ async function play() {
   await begin(part);
   await until("a picture", () => page.querySelector("canvas.ready"));
   result.setting = await ask("return $pref::fromTheTest;");
+  result.title = part("title").naturalWidth;
 
   await until("the invitation", () => !part("invitation").hidden);
   refuses = false;

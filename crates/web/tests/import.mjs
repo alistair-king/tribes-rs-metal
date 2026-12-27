@@ -65,6 +65,7 @@ try {
     console.log(`played: ${JSON.stringify(played)}`);
     assert.equal(played.setting, again ? "kept" : "");
     assert.equal(played.invited, false);
+    assert.ok(played.title > 50, "the page has the title from the game");
     assert.ok(played.walked > 3 && played.stood < 1 && played.turned > 0.1 && played.flew > 2);
     assert.ok(played.clips > 0 && played.loudest > 0.001 && played.audio === "running");
     assert.ok(played.menu && played.freed);

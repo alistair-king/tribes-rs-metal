@@ -1,5 +1,5 @@
 // The engine. It can only be asked one thing after the other.
-import init, { accept_licence, licence, Player } from "./tribes_web.js";
+import init, { accept_licence, licence, Player, welcome } from "./tribes_web.js";
 import { forgetGame, importGame, isComplete, keep, mount } from "./store.js";
 
 // Milliseconds between looks for files that the game wrote.
@@ -9,7 +9,23 @@ let last = init();
 const next = (work, tell = "error") => {
   last = last.then(work).catch((e) => postMessage({ [tell]: `That didn't work: ${e.message ?? e}` }));
 };
-const tell = async () => postMessage({ ready: await isComplete() });
+const tell = async () => {
+  const ready = await isComplete();
+  postMessage({ ready, dress: ready && (await dress().catch((e) => console.warn(`The page stays plain: ${e.message ?? e}`))) });
+};
+// Pictures for the page from the player's own copy.
+async function dress() {
+  await mount();
+  const seen = welcome("TRIBES 2");
+  const file = (pixels, width) => {
+    const picture = new ImageData(new Uint8ClampedArray(pixels), width);
+    const canvas = new OffscreenCanvas(picture.width, picture.height);
+    canvas.getContext("2d").putImageData(picture, 0, 0);
+    return canvas.convertToBlob();
+  };
+  const background = await file(seen.background, seen.background_width);
+  return { background, title: await file(seen.title, seen.title_width) };
+}
 
 // Tells once a second how it goes.
 class Speed {

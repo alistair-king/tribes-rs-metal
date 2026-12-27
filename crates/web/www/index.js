@@ -28,6 +28,14 @@ const answers = {
   error: (text) => show(text, "choose", "note"),
   ready: (ready) =>
     ready ? show("The game is unpacked and ready.", "play", "forget") : show("The game isn't here yet.", "choose", "note"),
+  dress(pictures) {
+    const { background, title } = pictures || {};
+    // The game stretches it in the same way.
+    document.body.style.background = background ? `url(${URL.createObjectURL(background)}) 0 0 / 100% 100% fixed` : "";
+    if (title) part("title").src = URL.createObjectURL(title);
+    part("title").hidden = !title;
+    part("plain").hidden = Boolean(title);
+  },
   licence(text) {
     if (!text) return start(false);
     part("licence").textContent = text;

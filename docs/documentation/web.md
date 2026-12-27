@@ -32,7 +32,7 @@ Choose the installer once, then click **Play**. The address takes some additions
 | `index.html?speed` | Shows once a second how fast pictures come |
 | `index.html?full` | Draws every pixel of a large screen |
 
-`index.html` draws the start page like a window of the game, only with CSS. It brings none of the game's pictures and fonts, because we may not pass them on.
+`index.html` draws the start page like a window of the game, only with CSS. It brings none of the game's pictures and fonts, because we may not pass them on. Once the game is unpacked, `welcome` reads two of them from the player's copy: the background that `console_start.cs` is about to choose, and the title in the font of the game's windows. The page gets plain pixels, because the background files have a wrong gamma, which the game ignores and a browser would not. If that fails, the page stays plain.
 
 Only a page may lock the mouse and open an audio device, so the work is split:
 
