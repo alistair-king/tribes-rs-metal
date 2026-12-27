@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.45 — 2026-12-27
+
+### Added
+
+- `-log FILE` writes all packets from and to a server to a new file, to find out why a connection fails. The file contains the chat and the names of others, so don't share it.
+- The terminal says when a server sends something that we can't read.
+
+### Changed
+
+- Closing the window tells the server that you leave. Before, your player stayed there until the server gave up waiting.
+
 ## 0.2.44 — 2026-12-27
 
 ### Changed

@@ -98,6 +98,8 @@ The list only finds games on port 28000, as in the original. For another port, p
 
 After a login with `-online`, the list shows the servers that TribesNext knows. The game asks each of them for its name, map and players, so they see the address of your connection, but not your name. It reads TribesNext's list at most once a minute. **CHANGE FILTER** has no effect on this list yet. We haven't joined any of these servers yet.
 
+If a connection fails, start with `-log FILE` as well. That writes every packet from and to the server to a new file. It contains the chat and the names of others, so keep it to yourself.
+
 Games that you host are for the local network only. `$Host::BindAddress` in `user/base/prefs/serverPrefs.cs` can limit a server to one address of your Mac, and `$Host::Password` sets a password.
 
 A server without a window runs until you press Ctrl+C. From the menu, choose **DEDICATED** under **ADVANCED OPTIONS** in **HOST**. The game then closes, and the server goes on in the terminal that you started it from. To start one directly:

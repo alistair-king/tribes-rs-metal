@@ -1,6 +1,6 @@
 # Servers on the Internet
 
-What it takes to join the servers that people still run for the original game. Researched on 26 December 2026. We didn't contact any game server, account service or list of servers.
+What it takes to join the servers that people still run for the original game. Researched on 26 December 2026. Back then we didn't contact any game server, account service or list of servers. Later contacts have a date below.
 
 **In short:** it looks possible. The login of today's servers runs as ordinary script commands over the messages we already have. Our program had neither that login nor the servers' check of a player's files. Both work now against servers of our own. No real server has seen them. You also need an account, and we should ask the people who run the service first.
 
@@ -116,7 +116,7 @@ This follows from reading the scripts of the patch RC2a, from 2009. We ran nothi
 |---|---|
 | Connection, protocol 51 | Works between our copies. Never tried with an original program |
 | Reading what a server sends | Every packet of 19 recordings |
-| Asking servers what goes on | Works between our copies, layout confirmed by an independent program |
+| Asking servers what goes on | Works with real servers |
 | Commands in both directions | Works |
 | Moves, prediction, loss and delay | Works in tests |
 | Login | Works against a test server, with keys that a separate program made |
@@ -124,14 +124,14 @@ This follows from reading the scripts of the patch RC2a, from 2009. We ran nothi
 | Check of the files | Works, compared with the original's own code |
 | Addresses outside the local network | Joined only after the player says yes, `trust.rs` |
 | Protection from a server that means harm | See below |
-| List of servers | Missing. The menu searches the local network only |
+| List of servers | Works, all 35 answered on 27 December 2026 |
 | Maps and mods | A server's files must be installed. Missing ones are reported |
 
 ## Servers that mean harm
 
 A server is a stranger's program, and we read whatever it sends. This is what stands in its way since version 0.2.28:
 
-- **Nothing without your yes.** `Net` sends packets only to the local network and to the one server that you agreed to, and reads packets only from those. The menu lists other servers without asking them anything.
+- **Nothing without your yes.** `Net` sends packets only to the local network and to the one server that you agreed to, and reads packets only from those. Servers on TribesNext's list are asked about themselves, and only answers to that are read.
 - **Damaged and extreme packets.** A million packets of noise go through the reader in each run of the tests. `nothing_that_arrives_stops_the_game` plays 32 whole games with drawing, in which one side gets packets with flipped bits or well-formed ones with extreme numbers, and texts such as `../../../etc/passwd`. We ran several hundred more while writing it. None crashed or got stuck. That is no proof, only the lack of a counterexample.
 - **Memory.** You leave a server when its texts, variables and objects grow by more than 300,000, or when 2,000 of our answers wait for a confirmation. Four real matches grew by less than 3,000 in the four minutes that we measured. Very long texts could still take a few hundred megabytes before that, and lines of chat aren't counted.
 - **Files.** Names from a server lead only to files of the game and of `user/NAME`. The keys of an account lie outside of those.

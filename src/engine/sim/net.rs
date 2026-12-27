@@ -1,5 +1,5 @@
 //! Packets between this program and others.
-use super::{serve::Guest, to_int, Sim, TICK};
+use super::{login::hex, serve::Guest, to_int, Sim, TICK};
 use crate::{
     engine::vm::Vm,
     network::{
@@ -14,10 +14,13 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, HashSet},
+    fs::File,
     hash::{BuildHasher, RandomState},
-    io,
+    io::{self, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    path::Path,
     rc::Rc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Whether an address is on this Mac or in the same local network. `agreed` is
@@ -74,6 +77,8 @@ pub(super) struct Net {
     pub agreed: Option<SocketAddr>,
     /// Servers of the list. We only ask these about themselves.
     pub listed: HashSet<SocketAddr>,
+    /// Where to write down all packets, to study a connection later.
+    log: Option<File>,
     /// Others may join.
     pub open: bool,
     /// The server is between two missions.
@@ -95,6 +100,7 @@ impl Default for Net {
             secret: RandomState::new(),
             agreed: None,
             listed: HashSet::new(),
+            log: None,
             open: false,
             cycling: false,
             guests: BTreeMap::new(),
@@ -147,6 +153,9 @@ impl Net {
         for (_, bytes) in &mut packets {
             self.disturb(bytes);
         }
+        for (from, bytes) in &packets {
+            self.note_packet("from", from, bytes);
+        }
         packets
     }
     #[cfg(test)]
@@ -165,7 +174,22 @@ impl Net {
     pub fn send(&self, to: SocketAddr, bytes: &[u8]) {
         if let Some(socket) = self.socket.as_ref().filter(|_| self.may_talk(&to)) {
             let _ = socket.send_to(bytes, to);
+            self.note_packet("to", &to, bytes);
         }
+    }
+    fn note_packet(&self, way: &str, other: &SocketAddr, bytes: &[u8]) {
+        if self.log.is_some() {
+            self.note(&format!("{way} {other} {}", hex(bytes)));
+        }
+    }
+    /// Add a line to the log. A full disk is no reason to stop the game.
+    pub fn note(&self, text: &str) {
+        let Some(mut log) = self.log.as_ref() else {
+            return;
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.unwrap_or_default().as_millis();
+        let _ = log.write_all(format!("{now} {text}\n").as_bytes());
     }
     /// Ask a server about itself.
     pub fn ask(&self, to: SocketAddr, bytes: &[u8]) {
@@ -237,6 +261,14 @@ impl Net {
     /// A number that nobody else can guess.
     pub fn secret(&self, about: impl std::hash::Hash) -> u32 {
         self.secret.hash_one(about) as u32
+    }
+}
+
+impl Vm<Sim> {
+    /// Write all packets to a new file. They hold what others say in the chat.
+    pub fn log_packets(&mut self, file: &Path) -> io::Result<()> {
+        self.host.net.log = Some(File::create_new(file)?);
+        Ok(())
     }
 }
 

@@ -56,6 +56,7 @@ impl Play {
     /// The window is gone. The result is `Sim::successor`.
     pub fn close(mut self) -> Option<Vec<String>> {
         self.vm.stop_recording();
+        self.vm.hang_up();
         self.vm.host.successor.take()
     }
     /// Keeps `$fps::real` up to date.

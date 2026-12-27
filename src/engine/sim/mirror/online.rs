@@ -110,6 +110,13 @@ impl Vm<Sim> {
         });
         true
     }
+    /// Tell the server that the player goes. Otherwise it would wait for more
+    /// packets for a while, with the player still standing there.
+    pub fn hang_up(&mut self) {
+        if let Some(server) = self.host.find(SERVER).filter(|_| self.host.mirrored) {
+            self.delete(server);
+        }
+    }
     /// Ask again if there was no answer.
     pub(in crate::engine::sim) fn tick_joining(&mut self) {
         let now = self.host.time;
@@ -231,6 +238,11 @@ impl Vm<Sim> {
                     }
                 }
                 Err(reason) => {
+                    self.host.net.note(&format!("unread {reason}"));
+                    if mirror.report.unread == 0 {
+                        let text = format!("The server sent something unknown: {reason}");
+                        self.print(Level::Error, text);
+                    }
                     mirror.report.unread += 1;
                     mirror.report.fault.get_or_insert(reason);
                 }
@@ -259,6 +271,8 @@ impl Vm<Sim> {
         }
     }
     fn lost(&mut self, call: &str, why: Option<Rc<str>>) {
+        let reason = why.as_deref().unwrap_or("no reason");
+        self.host.net.note(&format!("over {call} {reason}"));
         self.call(call, &why.into_iter().collect::<Vec<_>>());
     }
     pub(super) fn send_moves(&mut self, mirror: &mut Mirror) {

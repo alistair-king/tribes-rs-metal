@@ -1,6 +1,6 @@
 # Joining servers on the Internet
 
-Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 5 done: the user has an account. Stage 4 waits for the agreement of a server's owner. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 5 done: the user has an account. Stage 4 is next: the first join. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
 
 ## Purpose
 
@@ -52,12 +52,12 @@ on question(seed, sequence, textures):
 
 → Check: a whole match without being dropped.
 
-**On hold.** To go on, we need:
+**What it needed:**
 
 1. An account. **Done** on 27 December 2026 (see below).
-2. The agreement of a server's owner. The first candidate is "Wilderzone V12 Bots", which had only bots on the public list, with the Discord at playt2.com/discord as the way to ask. It may run a changed server program, so ask that too.
+2. The agreement of a server's owner. **Done** on 27 December 2026: the admin of Wilderzone agreed on Discord, as the user told us, as long as we don't exploit the server or interfere with its operation. We use "Wilderzone V12 Bots", where only bots play. One join at a time, by the user, with `-log`. We study a failure here before the next attempt.
 
-Asking a server for its name and map needs no account, and would be the first step after the owner's yes.
+Asking a server for its name and map worked with all 35 servers on 27 December 2026.
 
 ### Stage 5: Making an account
 

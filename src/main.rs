@@ -22,7 +22,8 @@ Options of the original game, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
   -bot NUMBER          play against this many bots, up to 16
   -mod NAME            load the mod in user/NAME on top of the base game
-  -online              log in with a TribesNext account";
+  -online              log in with a TribesNext account
+  -log FILE            write all network packets to a new file";
 
 fn main() -> ExitCode {
     match start() {
@@ -62,6 +63,15 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
     let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
     let user = Path::new("user");
     prepare_player(&game, user)?;
+    let mut options = options.to_vec();
+    let mut log = None;
+    if let Some(i) = options.iter().position(|option| option == "-log") {
+        // The original doesn't know this option.
+        log = options.drain(i..options.len().min(i + 2)).nth(1);
+        if log.is_none() {
+            return Err(io::Error::other(HELP));
+        }
+    }
     let given = |name| options.iter().any(|option| option == name);
     let mut args = Vec::new();
     if !given("-online") {
@@ -76,6 +86,10 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
         eprintln!("{line}");
     }
     vm.echo = true;
+    if let Some(file) = log {
+        let result = vm.log_packets(Path::new(&file));
+        result.map_err(|e| io::Error::other(format!("{file}: {e}")))?;
+    }
     if let Some(file) = recording {
         vm.watch(file);
     }

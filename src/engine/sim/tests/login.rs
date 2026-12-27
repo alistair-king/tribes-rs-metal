@@ -77,6 +77,8 @@ fn send_locked(party: &mut Party, text: &str) {
 #[ignore = "requires the local installer"]
 fn a_player_proves_an_account() {
     let mut party = meet("secret");
+    let log = party.users[1].0.join("log.txt");
+    party.vms[1].log_packets(&log).unwrap();
     party.until(10, 0, "$question !$= \"\"");
     let certificate = PUBLIC.lines().next().unwrap();
     assert_eq!(party.server("return $certificate;"), certificate);
@@ -89,6 +91,14 @@ fn a_player_proves_an_account() {
     party.until(60, 1, "Canvas.getContent().getName() $= PlayGui");
     assert_eq!(party.server("return $answers;"), "1");
 
+    // The log has both sides, and no log takes the place of another file.
+    let text = std::fs::read_to_string(&log).unwrap();
+    for way in [" from 127.0.0.1:", " to 127.0.0.1:"] {
+        assert!(text.lines().filter(|line| line.contains(way)).count() > 20);
+    }
+    assert!(!text.contains("unread"));
+    assert!(party.vms[1].log_packets(&log).is_err());
+
     // The server can't have more decrypted, not even with the old question.
     send_locked(&mut party, &format!("{question}abc"));
     party.wait(1500);
@@ -97,6 +107,11 @@ fn a_player_proves_an_account() {
         &*party.vms[1].eval_text("return getField(WONGetAuthInfo(), 3);"),
         "1234567"
     );
+
+    // Someone who closes the window is gone at once.
+    assert_eq!(party.server("return ClientGroup.getCount();"), "1");
+    party.vms[1].hang_up();
+    party.until(1, 0, "ClientGroup.getCount() == 0");
 }
 #[test]
 #[ignore = "requires the local installer"]
