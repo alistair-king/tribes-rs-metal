@@ -53,6 +53,7 @@ const CALLS: &[Row] = &[
     ("", "cls", |_, _| ().into()),
     ("", "enableWinConsole", |_, _| ().into()),
     ("", "setLogMode", |_, _| ().into()),
+    ("", "setPowerAudioProfiles", |_, _| ().into()),
     ("", "setEchoFileLoads", |_, _| ().into()),
     ("", "purgeResources", |_, _| ().into()),
     ("", "clearTextureHolds", |_, _| ().into()),

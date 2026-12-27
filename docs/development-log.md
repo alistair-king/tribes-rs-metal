@@ -3955,3 +3955,8 @@ The number of bumps grows because more messages have an exact place before them.
 The solids were a red herring at first. They are right, but hardly helped. The cause was a detail of how faces are cut: the original marks a new corner as outside of one plane only, and we tested it against all of them. At slanted walls this decides whether a bump comes now or a moment later. Whole faces then brought contacts with floors that the player only slides along, until we used the group bytes that we had skipped in the files.
 
 Not solved: most of what is left are tight corners with several bounces in one tick, and steps. Five of 18 bumps on slanted sides of stations and other shapes are wrong too. Vehicles, shots and rays still use the faces that are drawn.
+
+### Two messages in the terminal explained
+
+- `setPowerAudioProfiles` (`0x6884f0`) stores two sounds at `0x9a7340` and `0x9a7344`. No other place in the program has these addresses, so the original never plays them. We ignore the call.
+- `Unable to find object: '4966' attempting to call function 'setvalue'` comes from the original's `PlayGui.gui`, lines 44 to 49. The developers saved the numbers of their own text fields in it. A score that arrives before `MsgClientReady` goes to those numbers. Once the display is built, the scores are right, as a join of our own server showed.

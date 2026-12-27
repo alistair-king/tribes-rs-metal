@@ -62,6 +62,7 @@ GameConnection	getAuthInfo	ignored	The login service has closed
 	cls	ignored	The console is a terminal
 	enableWinConsole	ignored	The console is a terminal
 	setLogMode	ignored	The console is a terminal
+	setPowerAudioProfiles	ignored	The original only stores the sounds and never plays them
 	setEchoFileLoads	ignored	The console is a terminal
 	purgeResources	ignored	No such cache
 	clearTextureHolds	ignored	No such cache

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.46 — 2026-12-27
+
+### Changed
+
+- `setPowerAudioProfiles` no longer shows up as an unknown command. The original keeps the two sounds and never plays them (`0x6884f0`), so nothing is missing.
+
 ## 0.2.45 — 2026-12-27
 
 ### Added
