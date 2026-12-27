@@ -136,9 +136,10 @@ pub(crate) struct Obstacles<'a> {
     pub fixed: u32,
 }
 impl Obstacles<'_> {
-    fn near(&self, low: V, high: V) -> Vec<Face> {
-        let mut faces = self.world.faces(low, high);
-        faces.extend(self.others);
+    /// For a movement, only those that can matter for it.
+    fn near(&self, low: V, high: V, way: Option<V>) -> Vec<Face> {
+        let mut faces = self.world.walls(low, high, way);
+        faces.extend(self.others.iter().cloned());
         faces
     }
 }
@@ -199,7 +200,7 @@ impl Body {
         let high = V(high.0, high.1, self.pos.2 + REACH);
         let planes = sides(low, high);
         let mut best: Option<V> = None;
-        for face in obstacles.near(low, high) {
+        for face in obstacles.near(low, high, None) {
             if clip(&face, &planes).is_empty() {
                 continue;
             }
@@ -420,7 +421,7 @@ impl Body {
             if short && slow == 1. {
                 let (low, high) = a.bounds(end);
                 let planes = sides(low, high);
-                let mut faces = obstacles.near(low, high).into_iter();
+                let mut faces = obstacles.near(low, high, None).into_iter();
                 if faces.all(|face| clip(&face, &planes).is_empty()) {
                     at = end;
                     break;
@@ -434,6 +435,7 @@ impl Body {
             let faces = obstacles.near(
                 least(low, low + way - MARGIN),
                 most(high, high + way + MARGIN),
+                Some(self.velocity),
             );
             let hits = Prism::new(low, high, way, self.velocity).hits(&faces);
             if hits.list.is_empty() || hits.time >= 1. {
@@ -491,7 +493,7 @@ impl Body {
         let (low, high) = a.bounds(*at + self.velocity * left);
         let high = high + UP * (a.step + GAP);
         let planes = sides(low, high);
-        let faces = obstacles.world.faces(low, high).into_iter();
+        let faces = obstacles.world.walls(low, high, None).into_iter();
         let points = faces
             .filter(|face| face.mask & obstacles.fixed != 0)
             .flat_map(|face| clip(&face, &planes));

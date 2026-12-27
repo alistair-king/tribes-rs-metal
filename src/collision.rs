@@ -2,6 +2,7 @@
 mod hull;
 pub(crate) mod prism;
 pub(crate) use hull::{add_edges, Contact, Hull, Pose};
+use prism::Corners;
 
 use std::ops::{Add, Mul, Sub};
 
@@ -192,7 +193,63 @@ struct CellFace {
     high: f32,
 }
 
+/// Upright, along the axes.
+#[derive(Clone, Copy)]
+struct Bounds {
+    low: V,
+    high: V,
+}
+impl Bounds {
+    /// Around some points.
+    fn new(points: impl Iterator<Item = V> + Clone) -> Self {
+        let ends = |start: f32, pick: fn(f32, f32) -> f32| {
+            let pick = |a: V, b: V| V(pick(a.0, b.0), pick(a.1, b.1), pick(a.2, b.2));
+            points.clone().fold(V(start, start, start), pick)
+        };
+        Self {
+            low: ends(f32::MAX, f32::min),
+            high: ends(f32::MIN, f32::max),
+        }
+    }
+    fn meets(&self, low: V, high: V) -> bool {
+        self.low.0 <= high.0
+            && self.low.1 <= high.1
+            && self.low.2 <= high.2
+            && self.high.0 >= low.0
+            && self.high.1 >= low.1
+            && self.high.2 >= low.2
+    }
+}
+/// A convex part of an object.
+pub(crate) struct Part {
+    bounds: Bounds,
+    /// Each with a bit for every group that it belongs to.
+    faces: Vec<(prism::Face, u8)>,
+    /// Normals, with the groups that count when something moves against them.
+    planes: Vec<(V, u8)>,
+}
+impl Part {
+    pub fn new(faces: Vec<(prism::Face, u8)>, planes: Vec<(V, u8)>) -> Self {
+        let corners = faces.iter().flat_map(|(face, _)| face.corners.iter());
+        Self {
+            bounds: Bounds::new(corners.copied()),
+            faces,
+            planes,
+        }
+    }
+    /// The faces that matter for a movement, or all.
+    fn against(&self, way: Option<V>) -> impl Iterator<Item = &prism::Face> {
+        let planes = self.planes.iter();
+        let met = planes.filter(|(normal, _)| way.is_none_or(|way| normal.dot(way) < 0.));
+        let groups = met.fold(0, |all, (_, groups)| all | groups);
+        let faces = self.faces.iter();
+        let faces = faces.filter(move |(_, own)| way.is_none() || own & groups != 0);
+        faces.map(|(face, _)| face)
+    }
+}
 pub(crate) struct World {
+    /// What players collide with instead of the faces of these objects.
+    parts: std::collections::BTreeMap<u32, (Bounds, Vec<Part>)>,
     /// Script objects that whoever moves next can pass.
     pub(crate) passable: Vec<u32>,
     /// Faces of each script object.
@@ -209,6 +266,7 @@ pub(crate) struct World {
 impl World {
     pub fn empty() -> Self {
         Self {
+            parts: Default::default(),
             terrain_faces: 0,
             terrain_mask: 0,
             repeat: None,
@@ -268,8 +326,15 @@ impl World {
             self.owned.entry(id).or_default().extend(index);
         }
     }
+    pub(crate) fn insert_parts(&mut self, id: u32, parts: Vec<Part>) {
+        let ends = parts
+            .iter()
+            .flat_map(|part| [part.bounds.low, part.bounds.high]);
+        self.parts.insert(id, (Bounds::new(ends), parts));
+    }
     /// The places of its faces in the list are used again.
     pub(crate) fn remove_object(&mut self, object: u32) {
+        self.parts.remove(&object);
         let Some(owned) = self.owned.remove(&object) else {
             return;
         };
@@ -410,13 +475,28 @@ impl World {
         let faces = found.into_iter().map(|(index, offset)| {
             let face = self.faces[index];
             prism::Face {
-                corners: [face.a, face.b, face.c].map(|p| p + offset),
+                corners: Corners::Three([face.a, face.b, face.c].map(|p| p + offset)),
                 normal: face.n,
                 owner: self.owner(index),
                 mask: self.kind(index),
             }
         });
         faces.collect()
+    }
+    /// The same with the parts of objects that have any instead of their faces.
+    /// As in the original, a part comes with all of its faces, or for a movement
+    /// with those in the same groups as a face that is turned against it.
+    pub(crate) fn walls(&self, low: V, high: V, way: Option<V>) -> Vec<prism::Face> {
+        let mut faces = self.faces(low, high);
+        let whole = |face: &prism::Face| !face.owner.is_some_and(|id| self.parts.contains_key(&id));
+        faces.retain(whole);
+        for (id, (bounds, parts)) in &self.parts {
+            if !self.passable.contains(id) && bounds.meets(low, high) {
+                let near = parts.iter().filter(|part| part.bounds.meets(low, high));
+                faces.extend(near.flat_map(|part| part.against(way).cloned()));
+            }
+        }
+        faces
     }
     /// Whether any face of these types reaches into a box.
     pub(crate) fn touches(&self, center: V, half: V, mask: u32) -> bool {
@@ -750,6 +830,47 @@ mod tests {
             (ahead(&world, 8, &[]), world.faces.len()),
             (Some((3., Some(9))), faces)
         );
+    }
+
+    #[test]
+    fn players_collide_with_parts_instead_of_faces() {
+        let mut world = World::empty();
+        let seen = [[V(-5., 3., -1.), V(5., 3., -1.), V(0., 3., 9.)]];
+        world.insert_object(7, 8, &seen);
+        let face = |y: f32, normal| {
+            let corners = [V(-5., y, -1.), V(5., y, -1.), V(5., y, 9.), V(-5., y, 9.)];
+            prism::Face {
+                corners: Corners::More(corners.into()),
+                normal,
+                owner: Some(7),
+                mask: 8,
+            }
+        };
+        let [front, back] = [V(0., -1., 0.), V(0., 1., 0.)];
+        let faces = vec![(face(5., front), 1), (face(6., back), 2)];
+        world.insert_parts(7, vec![Part::new(faces, vec![(front, 1), (back, 2)])]);
+        let walls = |world: &World, high, way| {
+            let faces = world.walls(V::default(), high, way);
+            faces
+                .iter()
+                .map(|face| face.corners[0].1)
+                .collect::<Vec<_>>()
+        };
+        let far = V(1., 9., 1.);
+        assert_eq!(walls(&world, far, None), [5., 6.]);
+        // Only what is turned against the movement.
+        assert_eq!(walls(&world, far, Some(V(0., 2., 0.))), [5.]);
+        assert!(walls(&world, far, Some(V(2., 0., 0.))).is_empty());
+        assert!(walls(&world, V(1., 4., 1.), None).is_empty());
+        // Everything else meets what can be seen.
+        assert_eq!(world.faces(V::default(), far).len(), 1);
+        let hit = world.cast_types(UP, V(0., 9., 0.), u32::MAX, &[]);
+        assert_eq!(hit.unwrap().0 .1, 3.);
+        world.passable = vec![7];
+        assert!(walls(&world, far, None).is_empty());
+        world.passable.clear();
+        world.remove_object(7);
+        assert!(walls(&world, far, None).is_empty());
     }
 
     #[test]

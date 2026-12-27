@@ -3926,7 +3926,7 @@ Every message without a correction does say where the player is, though: `origin
 - **Keys.** Two recordings were off whenever a key changed. The number of the next move at their start left out the two and three moves that were still waiting. We count from `lastMove` now.
 - **What remains.** `keep_on_path` goes back to the move in question, takes the server's place, corrects the speed by how fast the difference grew, and repeats the later moves. The mean difference at a message is below 1 cm for most recordings, and up to 12 cm on maps whose terrain is missing. Before, it was up to 4 m, and 53 m without terrain.
 
-Not solved: about one hit in ten on buildings still ends slightly elsewhere. Recording 14 comes from a server with a gravity of 26.9 and doesn't say so, which costs 3 cm at a message. Pilots of vehicles aren't kept on their path, since only their corrections are compared.
+Not solved here: about one hit in ten on buildings still ended slightly elsewhere (see [below](#recordings-buildings)). Recording 14 comes from a server with a gravity of 26.9 and doesn't say so, which costs 3 cm at a message. Pilots of vehicles aren't kept on their path, since only their corrections are compared.
 
 ### Recordings: vehicles
 
@@ -3937,3 +3937,21 @@ Only three of the 19 recordings have the player on a vehicle: flights as the pil
 - **Vehicles of others** had the same fault and didn't turn between messages. Now they go on moving and turning (`coast`). At a message, the typical error of their direction fell from 0.8–5.8 to 0.3–2.2 degrees in four recordings. Running the full forces with the pilot's keys instead was no clear gain.
 
 Not checked: wheeled and hover vehicles with the recorded player at the wheel, since no recording has one.
+
+### Recordings: buildings
+
+Messages with an exact place before them tell what one bump did. We compared the first four minutes of 15 recordings. A bump counts as wrong if the player ends more than 2 mm away from the recorded place.
+
+| Step | Bumps with buildings | Wrong |
+|---|---|---|
+| Before | 518 | 66 (12.7%) |
+| Solids of the building files, as triangles | 530 | 62 (11.7%) |
+| Whole faces, and planes that cut nothing left out | 536 | 65 (12.1%) |
+| New corners marked as in the original | 588 | 39 (6.6%) |
+| Groups of planes | 599 | 26 (4.3%) |
+
+The number of bumps grows because more messages have an exact place before them.
+
+The solids were a red herring at first. They are right, but hardly helped. The cause was a detail of how faces are cut: the original marks a new corner as outside of one plane only, and we tested it against all of them. At slanted walls this decides whether a bump comes now or a moment later. Whole faces then brought contacts with floors that the player only slides along, until we used the group bytes that we had skipped in the files.
+
+Not solved: most of what is left are tight corners with several bounces in one tick, and steps. Five of 18 bumps on slanted sides of stations and other shapes are wrong too. Vehicles, shots and rays still use the faces that are drawn.

@@ -3,6 +3,8 @@ use crate::{engine::draw::Vertex, invalid};
 use std::{collections::BTreeMap, io};
 
 mod lightmap;
+mod solids;
+pub(crate) use solids::Part;
 
 type Point = [f32; 3];
 
@@ -46,8 +48,15 @@ fn floats<const N: usize>(b: &[u8]) -> io::Result<[f32; N]> {
     }
 }
 
-/// Triangles and bounds in the model's own space, for collision.
-pub(crate) fn solid(data: &[u8]) -> io::Result<(Vec<[Point; 3]>, [Point; 2])> {
+/// What stops things, in the model's own space.
+pub(crate) struct Solid {
+    /// Triangles of the faces that can be seen.
+    pub seen: Vec<[Point; 3]>,
+    /// Players collide with these instead.
+    pub parts: Vec<Part>,
+    pub bounds: [Point; 2],
+}
+pub(crate) fn solid(data: &[u8]) -> io::Result<Solid> {
     let model = Model::read(data)?;
     // After the versions: detail level, smallest size, then the bounds.
     let edge = |at: usize| floats(data.get(at..at + 12).ok_or_else(|| invalid("short DIF"))?);
@@ -70,7 +79,11 @@ pub(crate) fn solid(data: &[u8]) -> io::Result<(Vec<[Point; 3]>, [Point; 2])> {
             _ => [p[0], p[1], p[2]],
         }));
     }
-    Ok((triangles, bounds))
+    Ok(Solid {
+        seen: triangles,
+        parts: model.solids.parts(&model)?,
+        bounds,
+    })
 }
 
 /// Pixels along each side of a lightmap.
@@ -125,12 +138,13 @@ pub(crate) fn looks(data: &[u8]) -> io::Result<Looks> {
         vertices,
         pieces,
         lights: pixels.chunks(size).map(<[u8]>::to_vec).collect(),
-        bounds: solid(data)?.1,
+        bounds: solid(data)?.bounds,
     })
 }
 
 struct Model<'a> {
     lights: lightmap::Maps<'a>,
+    solids: solids::Solids<'a>,
     normals: &'a [[u8; 12]],
     planes: &'a [[u8; 6]],
     points: &'a [[u8; 12]],
@@ -180,8 +194,10 @@ impl<'a> Model<'a> {
         r.records::<12>()?; // portals
         let surfaces = r.records()?;
         let lights = lightmap::Maps::read(&mut r, surfaces.len())?;
+        let solids = solids::Solids::read(&mut r)?;
         Ok(Self {
             lights,
+            solids,
             normals,
             planes,
             points,
@@ -192,19 +208,17 @@ impl<'a> Model<'a> {
         })
     }
 
+    /// Planes are shared by faces on both sides.
+    fn normal(&self, plane: usize) -> io::Result<Point> {
+        let normal: Point = floats(at(self.normals, short(at(self.planes, plane & 0x7fff)?))?)?;
+        Ok(normal.map(|n| if plane & 0x8000 == 0 { n } else { -n }))
+    }
     /// The corners of a face, a strip of triangles.
     fn corners(&self, face: &[u8; 38], chart: &lightmap::Chart) -> io::Result<Vec<Vertex>> {
         let start = word(face);
-        let plane_id = short(&face[5..]);
-        let plane = at(self.planes, plane_id & 0x7fff)?;
-        let normal: Point = floats(at(self.normals, short(plane))?)?;
-        let sign = if plane_id & 0x8000 != 0 { -1. } else { 1. };
+        let normal = self.normal(short(&face[5..]))?;
         // Only faces in the sun have a normal, and get its light.
-        let normal = if chart.sunny {
-            normal.map(|n| n * sign)
-        } else {
-            [0.; 3]
-        };
+        let normal = if chart.sunny { normal } else { [0.; 3] };
         let uv: [f32; 8] = floats(at(self.texgen, word(&face[9..]))?)?;
         let strip = self
             .indices
@@ -253,6 +267,35 @@ mod tests {
         }
         assert!(fronts[0].max(fronts[1]) > 50, "{fronts:?}");
         assert_eq!(fronts[0].min(fronts[1]), 0, "{fronts:?}");
+    }
+
+    #[test]
+    #[ignore = "requires the local installer"]
+    fn buildings_have_solid_parts() {
+        use crate::engine::{install, vfs::Vfs};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let game = install::game_data(crate::INSTALLER.as_ref(), &root.join("cache")).unwrap();
+        let mut files = Vfs::open(&game, &root.join("cache/nobody")).unwrap();
+        let first = files.find_first("interiors/*.dif");
+        let names = std::iter::successors(first, |_| files.find_next()).collect::<Vec<_>>();
+        assert!(names.len() > 300, "{}", names.len());
+        let mut with_parts = 0;
+        for name in &names {
+            let parts = solid(&files.read(name).unwrap()).unwrap().parts;
+            with_parts += usize::from(!parts.is_empty());
+            for part in &parts {
+                for side in &part.sides {
+                    let along = |p: &Point| (0..3).map(|i| p[i] * side.normal[i]).sum::<f32>();
+                    let far = along(&side.corners[0]);
+                    let flat = |p| (along(p) - far).abs() < 0.05;
+                    assert!(side.corners.iter().all(flat), "{name}");
+                    let own = |plane: &&(Point, u8)| plane.0 == side.normal;
+                    let own = part.planes.iter().find(own).expect(name);
+                    assert_ne!(own.1 & side.groups, 0, "{name}");
+                }
+            }
+        }
+        assert!(with_parts * 10 > names.len() * 9, "{with_parts}");
     }
 
     #[test]

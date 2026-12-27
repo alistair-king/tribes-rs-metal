@@ -60,10 +60,16 @@ fn bots_find_their_way_through_a_base() {
              $up = puppet(Up, 1, $station); $up.stepMove($flag, 0.5);",
         );
         assert!(is_true(&mut vm, "AIGetPathDistance($flag, $station) > 30"));
-        for (bot, goal) in [("$down", "$station"), ("$up", "$flag")] {
-            let there = format!("vectorDist({bot}.player.getPosition(), {goal}) < 2.5");
-            seconds_until(&mut vm, 60, &there);
-        }
+        // One can jump past its goal while the other is still on the way.
+        vm.eval_text(
+            "function watch() {
+                $there[0] |= vectorDist($down.player.getPosition(), $station) < 2.5;
+                $there[1] |= vectorDist($up.player.getPosition(), $flag) < 2.5;
+                schedule(100, 0, watch);
+             }
+             watch();",
+        );
+        seconds_until(&mut vm, 60, "$there[0] && $there[1]");
     }
 }
 

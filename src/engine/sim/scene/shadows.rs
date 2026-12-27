@@ -2,7 +2,7 @@
 //! always fall the same way, and only on the ground and on buildings.
 use super::*;
 use crate::{
-    collision::V,
+    collision::{prism::Corners, V},
     engine::{
         draw::{Picture, SHADES},
         sim::space::{array, center, v},
@@ -167,7 +167,10 @@ impl Scene {
                     ..Vertex::default()
                 }
             };
-            let part = inside(face.corners.map(own));
+            let Corners::Three(corners) = face.corners else {
+                continue;
+            };
+            let part = inside(corners.map(own));
             for i in 1..part.len().saturating_sub(1) {
                 vertices.extend([part[0], part[i], part[i + 1]].map(corner));
             }

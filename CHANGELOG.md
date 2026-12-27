@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.40 — 2026-12-27
+
+### Changed
+
+- Players collide with the solid parts of a building, as in the original, and no longer with the walls that are drawn. That includes walls that can't be seen.
+- Bumps into buildings end where they did in the original more often, above all at slanted walls. In our recordings about 4% are still off by more than 2 mm, down from 13%.
+
 ## 0.2.39 — 2026-12-27
 
 ### Changed

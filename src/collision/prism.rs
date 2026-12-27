@@ -2,6 +2,7 @@
 //! `ExtrudedPolyList`. Every side that faces forward becomes a prism, and faces
 //! are cut to the prisms.
 use super::{UP, V};
+use std::{ops::Deref, rc::Rc};
 
 /// Points up to this far outside still count as inside.
 const SLACK: f32 = 0.01;
@@ -10,10 +11,24 @@ const SAME: f32 = 0.0001;
 /// More are never looked at.
 const MOST_HITS: usize = 64;
 
+#[derive(Clone)]
+pub(crate) enum Corners {
+    Three([V; 3]),
+    More(Rc<[V]>),
+}
+impl Deref for Corners {
+    type Target = [V];
+    fn deref(&self) -> &[V] {
+        match self {
+            Self::Three(corners) => corners,
+            Self::More(corners) => corners,
+        }
+    }
+}
 /// A flat face with the object that it belongs to, or `None` for the terrain.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Face {
-    pub corners: [V; 3],
+    pub corners: Corners,
     pub normal: V,
     pub owner: Option<u32>,
     /// The types of its object.
@@ -68,7 +83,7 @@ pub(crate) fn box_faces(low: V, high: V, owner: u32, mask: u32) -> Vec<Face> {
     ];
     let halves = quads.into_iter().flat_map(|([a, b, c, d], normal)| {
         [[a, b, c], [a, c, d]].map(|corners| Face {
-            corners: corners.map(|i| p[i]),
+            corners: Corners::Three(corners.map(|i| p[i])),
             normal,
             owner: Some(owner),
             mask,
@@ -89,23 +104,21 @@ fn corners(a: V, b: V) -> [V; 8] {
     ]
 }
 /// Cut off everything in front of a plane.
-fn cut(points: &mut Vec<V>, plane: &Plane, outside: impl Fn(usize, V) -> bool) {
-    let mut kept = Vec::with_capacity(points.len() + 1);
-    let Some(last) = points.len().checked_sub(1) else {
+fn cut(points: &mut Vec<V>, plane: &Plane) {
+    let Some(mut from) = points.last().copied() else {
         return;
     };
-    let mut before = last;
-    for i in 0..points.len() {
-        let (from, to) = (points[before], points[i]);
-        let out = outside(i, to);
-        if out != outside(before, from) {
+    let mut kept = Vec::with_capacity(points.len() + 1);
+    let outside = |p: V| plane.distance(p) > 0.;
+    for to in points.iter().copied() {
+        if outside(to) != outside(from) {
             let way = to - from;
             kept.push(from + way * (-plane.distance(from) / plane.normal.dot(way)));
         }
-        if !out {
+        if !outside(to) {
             kept.push(to);
         }
-        before = i;
+        from = to;
     }
     *points = kept;
 }
@@ -113,7 +126,7 @@ fn cut(points: &mut Vec<V>, plane: &Plane, outside: impl Fn(usize, V) -> bool) {
 pub(crate) fn clip(face: &Face, planes: &[Plane]) -> Vec<V> {
     let mut points = face.corners.to_vec();
     for plane in planes {
-        cut(&mut points, plane, |_, p| plane.distance(p) > 0.);
+        cut(&mut points, plane);
         if points.len() < 3 {
             return Vec::new();
         }
@@ -199,47 +212,57 @@ impl Prism {
     }
     /// When a side first meets a face, and how high the face is on the way.
     fn meet(&self, side: &Side, face: &Face) -> Option<(f32, f32)> {
-        let mut points = face.corners.to_vec();
         // Whole corners count as inside a little too early on one side of a
         // plane, and a little too late on the other.
         let outside = |p: V, (plane, reverse): (usize, bool)| {
             (self.planes[plane].distance(p) >= SLACK) != reverse
         };
-        let mut fresh = vec![false; points.len()];
-        for bound in &side.bounds {
-            if points
-                .iter()
-                .zip(&fresh)
-                .all(|(p, fresh)| !fresh && outside(*p, *bound))
-            {
-                return None;
+        // Every corner has a bit for each bound that it is outside of.
+        let bits = |p: &V| {
+            let bounds = side.bounds.iter().enumerate();
+            bounds.fold(0u32, |bits, (i, b)| bits | u32::from(outside(*p, *b)) << i)
+        };
+        let mut points: Vec<_> = face.corners.iter().map(|p| (*p, bits(p))).collect();
+        let any = points.iter().fold(0, |all, p| all | p.1);
+        let every = points.iter().fold(u32::MAX, |all, p| all & p.1);
+        if every != 0 {
+            return None;
+        }
+        let bound = |i: usize| {
+            let (plane, reverse) = side.bounds[i];
+            let plane = self.planes[plane];
+            if reverse {
+                plane.flipped()
+            } else {
+                plane
             }
-            let plane = self.planes[bound.0];
-            let plane = if bound.1 { plane.flipped() } else { plane };
-            let out: Vec<_> = points
-                .iter()
-                .zip(&fresh)
-                .map(|(p, fresh)| {
-                    if *fresh {
-                        plane.distance(*p) > 0.
-                    } else {
-                        outside(*p, *bound)
-                    }
-                })
-                .collect();
-            if !out.contains(&true) {
-                continue;
+        };
+        for i in (0..side.bounds.len()).filter(|i| any >> i & 1 != 0) {
+            let plane = bound(i);
+            let out = |p: &(V, u32)| p.1 >> i & 1 != 0;
+            let mut kept = Vec::with_capacity(points.len() + 1);
+            let mut from = *points.last()?;
+            for to in points {
+                if out(&from) != out(&to) {
+                    let way = to.0 - from.0;
+                    let p = from.0 + way * (-plane.distance(from.0) / plane.normal.dot(way));
+                    // As in the original, only the first of the bounds that a new
+                    // corner is outside of counts, even if that one cuts nothing.
+                    let first = (i + 1..side.bounds.len()).find(|i| bound(*i).distance(p) > 0.);
+                    kept.push((p, first.map_or(0, |i| 1 << i)));
+                }
+                if !out(&to) {
+                    kept.push(to);
+                }
+                from = to;
             }
-            let old = points.clone();
-            cut(&mut points, &plane, |i, _| out[i]);
+            points = kept;
             if points.len() < 3 {
                 return None;
             }
-            let known = |p: &V| old.iter().position(|q| q == p).is_some_and(|i| !fresh[i]);
-            fresh = points.iter().map(|p| !known(p)).collect();
         }
         let (mut nearest, mut height) = (1e30f32, -1e30f32);
-        for p in points {
+        for (p, _) in points {
             let distance = side.plane.distance(p);
             if distance <= nearest {
                 nearest = distance.max(0.);
@@ -307,7 +330,7 @@ mod tests {
         let [a, b, c] = corners;
         let normal = (b - a).cross(c - a);
         Face {
-            corners,
+            corners: Corners::Three(corners),
             normal: normal * (1. / normal.length()),
             owner: None,
             mask: 1,
@@ -338,6 +361,26 @@ mod tests {
         let hits = |y| Prism::new(LOW, HIGH, way, way).hits(&[wall(y)]);
         assert_eq!(hits(0.).time, 0.5);
         assert!(hits(2.).list.is_empty());
+    }
+    /// Several sides of the box can meet a face. The one hit most squarely tells when.
+    #[test]
+    fn a_whole_face_counts_once() {
+        let corners = [
+            V(2., -9., -9.),
+            V(2., 9., -9.),
+            V(2., 9., 9.),
+            V(2., -9., 9.),
+        ];
+        let wall = Face {
+            corners: Corners::More(corners.into()),
+            normal: V(-1., 0., 0.),
+            owner: None,
+            mask: 1,
+        };
+        let way = V(3., 1., 0.);
+        let found = Prism::new(LOW, HIGH, way, way).hits(&[wall]);
+        assert_eq!((found.time, found.list.len()), (0.5, 1));
+        assert_eq!(found.list[0].normal, V(-1., 0., 0.));
     }
     #[test]
     fn faces_are_cut_to_a_box() {

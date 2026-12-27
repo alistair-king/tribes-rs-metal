@@ -5,7 +5,10 @@
 //! without a player costs nothing.
 use super::{sums::Sum, Data, Sim};
 use crate::{
-    collision::{Block, Hull, World, V},
+    collision::{
+        prism::{Corners, Face},
+        Block, Hull, Part, World, V,
+    },
     engine::{
         matrix::{self, Rotation, Transform, Vector},
         model::Model,
@@ -39,7 +42,14 @@ const ACTIVE: [&str; 6] = [
 pub(super) const DEFAULT_GRAVITY: f32 = -20.;
 
 pub(super) type Bounds = [Vector; 2];
-type Triangles = Rc<Vec<[Vector; 3]>>;
+type Triangles = Vec<[Vector; 3]>;
+#[derive(Default)]
+struct Solid {
+    triangles: Triangles,
+    /// What players collide with instead, if there is any.
+    parts: Vec<interior::Part>,
+    bounds: Bounds,
+}
 
 pub(super) struct Space {
     world: Option<World>,
@@ -49,7 +59,7 @@ pub(super) struct Space {
     solid: BTreeSet<u32>,
     /// Solid objects whose geometry is out of date.
     changed: BTreeSet<u32>,
-    hulls: HashMap<Rc<str>, (Triangles, Bounds)>,
+    hulls: HashMap<Rc<str>, Rc<Solid>>,
     pub(super) shapes: HashMap<Rc<str>, Option<Rc<Model>>>,
     /// The sums of files, by path. None if a file isn't there.
     pub(super) sums: HashMap<Rc<str>, Option<Sum>>,
@@ -309,7 +319,7 @@ impl Vm<Sim> {
             let [x, y, z] = data.map_or([0.; 3], |d| self.host.floats(d, "boundingBox"));
             [[x * -0.5, y * -0.5, 0.], [x * 0.5, y * 0.5, z]]
         } else if self.host.is_a(id, "InteriorInstance") {
-            self.solid(id).1
+            self.solid(id).bounds
         } else if self.host.is_a(id, "VehicleBlocker") {
             let [x, y, z] = self.host.floats(id, "dimensions");
             [[-x, -y, 0.], [x, y, z]]
@@ -369,10 +379,14 @@ impl Vm<Sim> {
         ]
     }
 
-    /// Collision triangles and bounds in the object's own space.
-    fn solid(&mut self, id: u32) -> (Triangles, Bounds) {
+    /// What an object collides with, in its own space.
+    fn solid(&mut self, id: u32) -> Rc<Solid> {
         if self.host.is_a(id, "ForceFieldBare") {
-            return (Rc::new(cube()), [[0.; 3], [1.; 3]]);
+            return Rc::new(Solid {
+                triangles: cube(),
+                parts: Vec::new(),
+                bounds: [[0.; 3], [1.; 3]],
+            });
         }
         let path: Rc<str> = if self.host.is_a(id, "InteriorInstance") {
             format!("interiors/{}", self.host.text(id, "interiorFile")).into()
@@ -384,17 +398,25 @@ impl Vm<Sim> {
         }
         let found = self.files.read(&path).and_then(|bytes| {
             if path.starts_with("interiors/") {
-                return interior::solid(&bytes);
+                let solid = interior::solid(&bytes)?;
+                return Ok(Solid {
+                    triangles: solid.seen,
+                    parts: solid.parts,
+                    bounds: solid.bounds,
+                });
             }
             // Plants and the like have no collision details.
             let model = Model::read(&bytes)?;
-            Ok((model.hull(), model.bounds))
+            Ok(Solid {
+                triangles: model.hull(),
+                parts: Vec::new(),
+                bounds: model.bounds,
+            })
         });
-        let (triangles, bounds) = found.unwrap_or_else(|e| {
+        let solid = Rc::new(found.unwrap_or_else(|e| {
             self.unusable(&path, e);
             Default::default()
-        });
-        let solid = (Rc::new(triangles), bounds);
+        }));
         self.host.space.hulls.insert(path, solid.clone());
         solid
     }
@@ -468,8 +490,34 @@ impl Vm<Sim> {
                 let place = self.host.transform(id);
                 let scale: Vector = self.host.floats(id, "scale");
                 let point = |p: Vector| v(place.point(std::array::from_fn(|i| p[i] * scale[i])));
-                let triangles: Vec<_> = self.solid(id).0.iter().map(|t| t.map(point)).collect();
-                world.insert_object(id, self.host.type_mask(id), &triangles);
+                let solid = self.solid(id);
+                let mask = self.host.type_mask(id);
+                let triangles: Vec<_> = solid.triangles.iter().map(|t| t.map(point)).collect();
+                world.insert_object(id, mask, &triangles);
+                let turned = |normal: Vector| {
+                    let normal = std::array::from_fn(|i| normal[i] / scale[i]);
+                    let normal = v(matrix::apply(place.rotation, normal));
+                    normal * (1. / normal.length())
+                };
+                let parts = solid.parts.iter().map(|part| {
+                    let faces = part.sides.iter().map(|side| {
+                        let face = Face {
+                            corners: Corners::More(
+                                side.corners.iter().map(|p| point(*p)).collect(),
+                            ),
+                            normal: turned(side.normal),
+                            owner: Some(id),
+                            mask,
+                        };
+                        (face, side.groups)
+                    });
+                    let planes = part.planes.iter().map(|(n, groups)| (turned(*n), *groups));
+                    Part::new(faces.collect(), planes.collect())
+                });
+                let parts: Vec<_> = parts.collect();
+                if !parts.is_empty() {
+                    world.insert_parts(id, parts);
+                }
                 self.host.space.solid.insert(id);
             }
         }

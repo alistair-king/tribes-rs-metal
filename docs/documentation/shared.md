@@ -12,13 +12,15 @@
 | `sweep`, `sweep_block` | The first face that a moving box meets. The second takes a turned box |
 | `touches`, `touches_block` | Whether a box overlaps any face |
 | `contacts(hull, pose, ...)` | Where a `Hull` touches faces, for vehicles (`collision/hull.rs`) |
-| `faces(low, high)` | Faces near a box, with their normals. Players move against these |
+| `faces(low, high)` | Faces near a box, with their normals |
+| `insert_parts(id, parts)` | Gives an object convex parts. Players collide with these, and everything else with its faces |
+| `walls(low, high, way)` | What players move against: `faces`, with the parts of objects that have any. With a way, only faces that can matter for that movement |
 
 `mask` holds the bits of `$TypeMasks`.
 
 ### `collision/prism.rs`
 
-What an upright box meets on its way, by the rules of the original's `ExtrudedPolyList`. `Prism::new(low, high, way, velocity)` stretches the sides of the box along its way. `hits(faces)` returns when it first touches one, how high the obstacle is there, and the normals and owners of the faces it touches at that moment.
+What an upright box meets on its way, by the rules of the original's `ExtrudedPolyList`. `Prism::new(low, high, way, velocity)` stretches the sides of the box along its way. `hits(faces)` returns when it first touches one, how high the obstacle is there, and the normals and owners of the faces it touches at that moment. A face can have any number of corners and counts as a whole.
 
 ## `movement.rs`
 
@@ -28,7 +30,7 @@ Real recordings check it. They say where the original server had the player, and
 
 ## `interior.rs`, `terrain.rs`, `spawns.rs`
 
-- `solid(bytes)` returns a building's triangles and bounds for collision, `looks(bytes)` its vertices, pieces and lightmaps for drawing. Both read the most detailed level only.
+- `solid(bytes)` returns a building's triangles, convex parts and bounds for collision, `looks(bytes)` its vertices, pieces and lightmaps for drawing. Both read the most detailed level only. `interior/solids.rs` reads the parts, which follow the lightmaps in the file.
 - `Materials::parse(bytes)` reads which pictures cover a terrain and how strongly. `empty_squares(runs)` lists the holes.
 - `Nodes::read(bytes)` reads places to spawn from a `.spn` file.
 
