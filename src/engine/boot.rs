@@ -37,6 +37,8 @@ const BOT_OPTION: &str = r#"
 const NEW_ACCOUNT: &str = include_str!("sim/account.cs");
 /// Takes the pages out of the menu whose service has closed.
 const CLOSED_SERVICES: &str = include_str!("sim/closed.cs");
+/// Adds the size of the interface to the settings.
+const INTERFACE_SIZE: &str = include_str!("sim/interface.cs");
 
 /// Run the boot script. `args` are the original's options, for example
 /// `-dedicated -mission Katabatic CTF` or `-mod Classic`. Put `-mod` last: the
@@ -56,6 +58,7 @@ pub fn boot(game: &Path, user: &Path, args: &[&str]) -> io::Result<Vm<Sim>> {
     }
     vm.eval_text(NEW_ACCOUNT);
     vm.eval_text(CLOSED_SERVICES);
+    vm.eval_text(INTERFACE_SIZE);
     Ok(vm)
 }
 /// Run a server in real time and without a window, until scripts quit.

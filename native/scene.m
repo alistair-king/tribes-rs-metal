@@ -291,8 +291,14 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     if (wished.width > 0) [self.window setContentSize:[self convertSizeFromBacking:wished]];
     wished = NSZeroSize;
 }
-- (void)windowDidEnterFullScreen:(NSNotification *)note { [self measure]; }
-- (void)windowDidExitFullScreen:(NSNotification *)note { [self fit]; [self measure]; }
+// The player can also use the green button.
+- (void)tellFull {
+    [self measure];
+    SceneEvent e = {SceneFull, 0, self.isFull, 0, 0, 0};
+    if (!self.paused) game.event(game.context, &e);
+}
+- (void)windowDidEnterFullScreen:(NSNotification *)note { [self tellFull]; }
+- (void)windowDidExitFullScreen:(NSNotification *)note { [self fit]; [self tellFull]; }
 - (BOOL)acceptsFirstResponder { return YES; }
 // Let the game go on until now. NULL if there is nothing to draw.
 - (const SceneFrame *)step {
@@ -483,6 +489,7 @@ static GameView *openView(void) {
 // Give the open window another size in pixels, or the whole screen.
 void scene_mode(int32_t width, int32_t height, int32_t full) {
     GameView *view = openView();
+    if (!view) return;
     if (full) view->across = width;
     else view->wished = NSMakeSize(width, height);
     // A window only takes another size once it is one.
@@ -494,6 +501,8 @@ void scene_mode(int32_t width, int32_t height, int32_t full) {
 // The screen with the window: its pixels, those that a full window gets, and
 // the sizes that macOS knows for it. The result is how many of those there are.
 int scene_screen(int32_t *whole, int32_t *open, int32_t *sizes, int32_t most) {
+    // Tests run many games at once, and macOS answers only the main thread.
+    if (!NSThread.isMainThread) return 0;
     NSScreen *screen = openView().window.screen ?: NSScreen.mainScreen;
     if (!screen) return 0;
     double scale = screen.backingScaleFactor;

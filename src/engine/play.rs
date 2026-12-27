@@ -165,6 +165,7 @@ impl Game for Play {
                 }
             }
             Kind::MusicEnd => self.vm.end_music(),
+            Kind::Full => self.vm.set_global("pref::Video::fullScreen", event.down),
             Kind::Show if event.code == 0 => self.vm.host.shows_rate = event.down != 0,
             Kind::Show => {
                 self.times = (event.down != 0).then(Times::default);
@@ -197,7 +198,7 @@ impl Game for Play {
         if let Some(mode) = self.vm.new_mode() {
             draw::set_mode(mode.size, mode.full);
         }
-        self.scale = scene::scale(size[1]);
+        self.scale = scene::interface_scale(&self.vm, size);
         let part = (self.waiting / tick) as f32;
         let (seconds, game) = (seconds as f32, game as f32);
         let vm = &mut self.vm;

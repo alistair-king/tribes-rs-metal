@@ -15,10 +15,24 @@
 | `shell.rs` | The green and blue frames of the menus |
 | `hud.rs`, `slots.rs`, `markers.rs` | Gauges, compass and clock; weapons and items; marks over players |
 | `map.rs`, `icons.rs`, `tree.rs`, `views.rs` | The command map, and views of the world or of a model inside other controls |
-| `display.rs` | Resolution and full screen, as scripts see them. `offered` picks the sizes of `draw::screen` that have the shape of the screen. Sizes are pixels. In full screen only the width counts, and `measure` in `scene.m` finds the height |
+| `display.rs` | Resolution and full screen, as scripts see them. `offered` picks the sizes of `draw::screen` that have the shape of the screen. Sizes are pixels. In full screen only the width counts, and `measure` in `scene.m` finds the height. `restore` begins with the size in the settings |
 
 ## Where keys go
 
 1. A key in `GlobalActionMap`, such as the one for the console, skips this step. `Play` offers any other key to `Vm::key`. A dialog, an entry field or a control with a shortcut may take it.
 2. If nobody does, `Vm::input` looks it up in the active `ActionMap` objects, from the newest to `GlobalActionMap`.
 3. The script function bound to it sets variables such as `$mvForwardAction`. `next_move` reads them in the next step.
+
+## Screen sizes
+
+`sim/interface.cs` adds **Interface** to the settings, stored in `$pref::Video::interfaceSize`: 0 automatic, 1 smaller, 2 larger. `interface_scale` in `scene.rs` turns it into whole steps, and always leaves room for the 640 × 480 of the original.
+
+Milliseconds of the graphics chip per picture, in Katabatic with 16 bots, 1,140 pictures without a window on an M1 Pro, one run each on 27 December 2026:
+
+| Pixels | Mean | 99% below |
+|---|---|---|
+| 1728 × 1085 | 1.1 | 2.5 |
+| 3456 × 2170 | 2.4 | 6.4 |
+| 4112 × 2582 | 3.1 | 7.9 |
+
+At 120 pictures per second there are 8.3 ms for each. Between 25 and 30 pictures were late at every size, because the processor needed longer for them. So a smaller size spares the graphics chip, but doesn't remove those.

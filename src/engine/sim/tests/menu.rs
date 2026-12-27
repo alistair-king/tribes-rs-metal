@@ -6,7 +6,7 @@ use super::{
     scene::shoot,
     *,
 };
-use crate::engine::sim::scene::Scene;
+use crate::engine::sim::scene::{interface_scale, Scene};
 
 #[test]
 #[ignore = "requires the local installer"]
@@ -149,4 +149,55 @@ fn the_menu_starts_a_dedicated_server() {
         let expected = format!("DustToDust Hunters 1 1 3 {}", modded / 2);
         assert_eq!(&*server.eval_text(runs), expected, "{options:?}");
     }
+}
+
+/// The first picture asks the window for the size and the screen of the
+/// settings.
+#[test]
+#[ignore = "requires the local installer"]
+fn the_settings_decide_about_the_screen() {
+    let user = folder("screen");
+    let prefs = user.0.join("user/base/prefs");
+    std::fs::create_dir_all(&prefs).unwrap();
+    let start = |settings: &str, option: &str| {
+        let own = "$pref::AcceptedEULA = true; $pref::SkipIntro = true;";
+        std::fs::write(prefs.join("clientPrefs.cs"), format!("{own}{settings}")).unwrap();
+        let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-nologin", option]).unwrap();
+        let mode = vm.new_mode().unwrap();
+        (vm, mode)
+    };
+    let unknown = "$pref::Video::resolution = \"641 481 32\"; $pref::Video::fullScreen = 1;";
+    let (mut vm, most) = start(unknown, "-f");
+    let list = vm.eval_text("return getResolutionList(OpenGL);");
+    let sizes: Vec<_> = list.split('\t').collect();
+    let text = |size: [i32; 2]| format!("{} {} 32", size[0], size[1]);
+    assert!(most.full);
+    assert_eq!(text(most.size), *sizes.last().unwrap());
+    let (_, window) = start(unknown, "-w");
+    assert!(!window.full && sizes.contains(&&*text(window.size)));
+    let known = format!(
+        "$pref::Video::resolution = \"{}\"; $pref::Video::fullScreen = 1;",
+        sizes[0]
+    );
+    let (mut vm, least) = start(&known, "-f");
+    assert_eq!((text(least.size), least.full), (sizes[0].into(), true));
+
+    // The settings offer the same, and a click on APPLY changes it.
+    boot::run(&mut vm, 1000);
+    vm.eval_text(
+        "Canvas.pushDialog(OptionsDlg); OP_VideoTab.setValue(true); OP_VideoPane.setVisible(true);",
+    );
+    vm.eval_text("OP_ResMenu.setSelected(1); OptionsDlg.applyGraphicChanges();");
+    assert_eq!(text(vm.new_mode().unwrap().size), sizes[1]);
+    assert!(!is_true(&mut vm, "OP_BPPMenu.isVisible()"));
+
+    let mut scale = |choice: u32, size| {
+        vm.eval_text(&format!("OP_InterfaceMenu.setSelected({choice}); OP_InterfaceMenu.onSelect({choice}, OP_InterfaceMenu.getText());"));
+        interface_scale(&vm, size)
+    };
+    let retina = [3456., 2170.];
+    assert_eq!([0, 1, 2].map(|i| scale(i, retina)), [3., 2., 4.]);
+    // There is always room for the original's smallest screen.
+    assert_eq!([0, 1, 2].map(|i| scale(i, [960., 600.])), [1., 1., 1.]);
+    super::scene::picture(&mut vm, "video-settings");
 }

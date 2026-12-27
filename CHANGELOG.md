@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.48 — 2026-12-27
+
+### Added
+
+- **Interface** in **SETTINGS** makes menus and HUD smaller or larger, without changing the resolution. It takes the place of the bit depth, which a Mac doesn't have.
+
+### Changed
+
+- The game starts with the resolution and the full screen of the settings. The original's options `-f` and `-w` start it in full screen or in a window once. Before, it always began in a window of 1280 × 800.
+- The green button of the window counts as a change of **FULL SCREEN**.
+
 ## 0.2.47 — 2026-12-27
 
 ### Changed

@@ -140,6 +140,8 @@ Keys, mouse, sound and graphics are set in the options of the game. The scripts 
 
 ## Frame rate
 
+Choose the resolution and full screen under **VIDEO** in **SETTINGS**, and click **APPLY CHANGES**. The list has the sizes of your own screen, in pixels. The game starts with them the next time. **Interface** makes menus and HUD smaller or larger. Start with `-w` for a window or `-f` for full screen.
+
 Choose **Diagnostics > Show FPS** in the menu bar, or press ⌘F. The key also works while the game holds the mouse. The number appears at the top of the screen until you switch it off or quit. It can't exceed the refresh rate of the screen, because the game makes one picture for each refresh.
 
 **Show Frame Times** (⌘T) says how much room is left. The table below the compass changes once a second:

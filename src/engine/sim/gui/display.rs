@@ -12,7 +12,7 @@ const DEVICE: &str = "OpenGL";
 /// Offered if there is no screen.
 const PLAIN: [[i32; 2]; 3] = [[1280, 800], [1920, 1200], [2560, 1600]];
 /// The interface needs this much room.
-const LEAST: [i32; 2] = [640, 480];
+pub const LEAST: [i32; 2] = [640, 480];
 /// How far the shape of a size may be from that of the screen.
 const SKEW: f32 = 0.03;
 
@@ -72,6 +72,26 @@ fn choose(vm: &mut Vm<Sim>, a: &[Rc<str>], full: usize) -> Value {
 fn is_full(vm: &Vm<Sim>) -> bool {
     super::truth(&vm.global("pref::Video::fullScreen"))
 }
+/// The size in the settings.
+fn wished(vm: &Vm<Sim>) -> [i32; 2] {
+    let wish = vm.global("pref::Video::resolution");
+    let mut words = wish.split(' ').map(int);
+    [0; 2].map(|_| words.next().unwrap_or(0))
+}
+/// Begin as the settings say. If this screen doesn't have their size, take all
+/// of it, or a good part of it for a window.
+pub(super) fn restore(vm: &mut Vm<Sim>) {
+    let (mut size, full, sizes) = (wished(vm), is_full(vm), sizes());
+    if !sizes.contains(&size) {
+        let most = sizes[sizes.len() - 1];
+        let near = |size: &&[i32; 2]| (size[0] - most[0] * 5 / 8).abs();
+        size = match full {
+            true => most,
+            false => *sizes.iter().min_by_key(near).unwrap_or(&most),
+        };
+    }
+    show(vm, size, full);
+}
 /// The next size in a direction.
 fn walk(vm: &mut Vm<Sim>, by: isize) -> Value {
     let now = int(&vm.global("pref::Video::resolution"));
@@ -113,10 +133,7 @@ pub(super) const CALLS: &[Row] = &[
     ("", "nextResolution", |vm, _| walk(vm, 1)),
     ("", "prevResolution", |vm, _| walk(vm, -1)),
     ("", "toggleFullScreen", |vm, _| {
-        let wish = vm.global("pref::Video::resolution");
-        let mut words = wish.split(' ').map(int);
-        let size = [0; 2].map(|_| words.next().unwrap_or(0));
-        let full = is_full(vm);
+        let (size, full) = (wished(vm), is_full(vm));
         show(vm, size, !full)
     }),
 ];

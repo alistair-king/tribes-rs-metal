@@ -408,6 +408,8 @@ pub enum Kind {
     /// `x` milliseconds went into a picture, on the processor (`code` 0) or the
     /// graphics chip (1).
     Time,
+    /// The window fills the whole screen (`down`) or no longer does.
+    Full,
 }
 /// What runs in a window.
 pub trait Game {
@@ -526,7 +528,8 @@ pub struct Screen {
     /// What macOS could switch the screen to, in no order.
     pub sizes: Vec<[i32; 2]>,
 }
-/// The screen with the window, or the main one before there is a window.
+/// The screen with the window, or the main one before there is a window. Only
+/// the main thread gets an answer.
 pub fn screen() -> Option<Screen> {
     let ([mut whole, mut open], mut sizes) = ([[0; 2]; 2], vec![[0; 2]; MOST_SIZES]);
     // SAFETY: the call writes two numbers each, and no more sizes than fit.

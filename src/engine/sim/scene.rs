@@ -1,6 +1,11 @@
 //! What the local player sees, as a list for the renderer. It is made from the
 //! same objects and files that the simulation uses, whatever they are called.
-use super::{animation::Spines, gui::paint, sound::ears::Ears, storm, Sim};
+use super::{
+    animation::Spines,
+    gui::{display, paint},
+    sound::ears::Ears,
+    storm, Sim,
+};
 use crate::engine::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     hash::Table,
@@ -229,7 +234,7 @@ impl Scene {
                 self.flash(vm, viewer, [width, height]);
             }
         }
-        let scale = scale(height);
+        let scale = interface_scale(vm, [width, height]);
         vm.resize_canvas([width, height].map(|n| (n / scale) as i32));
         let windows = paint::paint(vm, &mut self.feed, &mut self.interface, scale, &self.places);
         self.feed.close_view(0);
@@ -428,10 +433,21 @@ impl Scene {
         );
     }
 }
-/// Pixels of the window for one of the interface, which was made for screens
-/// of 480 to 1024 lines.
-pub fn scale(height: f32) -> f32 {
+/// Pixels of the window for one of the original, which was made for screens of
+/// 480 to 1024 lines.
+fn scale(height: f32) -> f32 {
     (height / 800.).round().max(1.)
+}
+/// The same for menus and HUD. The player can have one step less or more.
+pub fn interface_scale(vm: &Vm<Sim>, [width, height]: [f32; 2]) -> f32 {
+    let step = match &*vm.global("pref::Video::interfaceSize") {
+        "1" => -1.,
+        "2" => 1.,
+        _ => 0.,
+    };
+    let [w, h] = display::LEAST.map(|n| n as f32);
+    let most = (width / w).min(height / h).floor();
+    (scale(height) + step).min(most).max(1.)
 }
 /// Scripts have this variable, but it is empty until something sets it.
 fn first_person(vm: &Vm<Sim>) -> bool {

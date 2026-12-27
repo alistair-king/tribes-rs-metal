@@ -327,6 +327,7 @@ const CANVAS: &[Row] = &[
         if vm.host.find("Canvas").is_none() {
             let canvas = vm.add_built_in("GuiCanvas", "Canvas");
             vm.host.add_member(ROOT, canvas);
+            display::restore(vm);
         }
         true.into()
     }),
