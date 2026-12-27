@@ -28,7 +28,10 @@
   #title { display: block; height: 1.9rem; margin: auto; padding: .2rem 0; }
   #window { position: relative; display: grid; gap: 1rem; padding: 1.25rem; text-align: center; background: linear-gradient(#1b474b, #121e1f 40%, #121e1f 60%, #265156); }
   #window > p { margin: 0; }
-  #note { font-size: .875rem; color: #7dbebc; }
+  #note { font-size: .875rem; color: #7dbebc; text-wrap: balance; }
+  #note span { display: block; margin-top: .75rem; text-wrap: balance; }
+  #note a { color: var(--text); }
+  #note a:hover, #note a:focus-visible { color: #fff; }
   code { font: inherit; color: #fff; }
 
   button, .button {
@@ -74,7 +77,8 @@
     </label>
     <progress id="progress" max="1" value="0" aria-label="Unpacked" hidden></progress>
     <progress id="wait" aria-label="Loading" hidden></progress>
-    <p id="note" hidden>You need the original installer. It stays on this computer: the page only unpacks it into the storage of your browser, which takes about 610 MB.</p>
+    <p id="note" hidden>You need the original installer. It stays on this computer: the page only unpacks it into the storage of your browser, which takes about 610 MB. You can remove it from this page at any time.
+      <span><a href="https://www.tribesnext.com/" target="_blank" rel="noopener">TribesNext</a> is the community project that keeps the original game playable online.</span></p>
     <pre id="licence" tabindex="0" hidden></pre>
     <div class="buttons">
       <button id="accept" hidden>I accept this licence</button>

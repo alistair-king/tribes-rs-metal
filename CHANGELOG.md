@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.67 — 2026-12-28
+
+### Added
+
+- Before the game is unpacked, the start page in a browser links to TribesNext, and says that the player can remove the unpacked game again.
+
 ## 0.2.66 — 2026-12-28
 
 ### Changed
