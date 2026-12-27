@@ -19,15 +19,11 @@ This is an unofficial fan project. It isn't connected to the makers or owners of
 - All stock game modes and missions, alone or with bots
 - Classic, a large community mod that ships inside the installer
 - Playback of `.rec` recordings of the original game, with its own Recordings screen, and making new ones
+- Tribes 2 Next account registration.
+- Net play.
 
-What doesn't work yet:
-
-- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. The menu lists the real servers after a login. On 27 December 2026 we joined two of them for the first time, and it worked. We haven't studied a whole match yet. [What it takes](docs/internet-servers.md) is written down.
-
-What I intend to do:
-- Get networked play functioning.
-- Performance optimizations (currently flat lines most situations at 120 fps on my M1 MBP).
-- MAc specific changes (screen resolutions, etc).
+What I still intend to do:
+- Mac specific changes (screen resolutions, etc).
 
 [PROGRESS.md](PROGRESS.md) has the full list of gaps.
 
