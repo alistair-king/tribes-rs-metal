@@ -78,7 +78,7 @@ Results on 27 December 2026 with Firefox 152 on the same Mac:
 
 A tick may take 32 ms. The files came from a server on the same computer, so loading says little about a real visit. One of 14 runs got no answer from Firefox. We don't know why, and it didn't happen again.
 
-Looking at Katabatic from the storage, at 1920×1200 and with 600 pictures:
+Looking at Katabatic from the storage with Firefox 157, at 1920×1200 and with 600 pictures:
 
 | | Half of them | 95 of 100 | Longest |
 |---|---|---|---|
@@ -87,4 +87,6 @@ Looking at Katabatic from the storage, at 1920×1200 and with 600 pictures:
 
 It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The canvas of this test is on no page, so the table doesn't say how fast pictures reach the screen. Nothing moves in this view except the sky, so a match will take longer. The times in `sight.mjs` are worse, because there each file comes from a server.
 
-Without a pause between them, 200 pictures took Firefox 8.2 ms each at 960×600, 8.6 at 1920×1200 and 9.3 at 3456×2000. In a window of its own, the worker drew 120 a second up to 3456×2160. Neither proves that all of them arrived on the screen. On the only other visit so far, somebody found the page slow, and we don't know why yet. The page shows its own numbers in the corner for that.
+Without a pause between them, 200 pictures took Firefox 8.2 ms each at 960×600, 8.6 at 1920×1200 and 9.3 at 3456×2000. In a window of its own, the worker drew 120 a second up to 3456×2160. Neither proves that all of them arrived on the screen. Zen 1.27.1b, a browser made from Firefox, also drew about 120 a second for 45 seconds at 2400×1508, and in short samples most looks found a new picture. The page shows its own numbers in the corner.
+
+The snow in Katabatic is slow by itself: the mission lets it fall at 0.25 to 1.5 metres a second. It says little about how fast the page is.
