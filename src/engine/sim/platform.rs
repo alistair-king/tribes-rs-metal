@@ -21,7 +21,6 @@ const CALLS: &[Row] = &[
     ("", "isT2UKBuild", |_, _| false.into()),
     // The login service has closed. A server needs no account.
     ("", "WONServerLogin", |_, _| ().into()),
-    ("", "WONDisableFutureCalls", |_, _| ().into()),
     // So has the master server that listed games.
     ("", "startHeartbeat", |_, _| ().into()),
     ("", "stopHeartbeat", |_, _| ().into()),

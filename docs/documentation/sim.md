@@ -43,7 +43,7 @@ What an object does in the world is kept beside it, by ID: `shapes`, `shots`, `t
 | `turret.rs`, `sensor.rs`, `targets.rs` | Turrets, who sees whom, the target list |
 | `vehicle.rs`, `vehicle/`, `mount.rs` | Vehicles that fly, hover or roll, and who sits in them |
 | `login.rs` | The account for servers on the Internet: opens it with the password, and answers the `t2csri_` commands of a server. `Account` holds the keys, `Login` what one connection has said so far |
-| `account.rs`, `account.cs` | Makes an account: `Service` finds the signed address of the service and asks it in a thread of its own, and `WONLoginResult` waits for the answer. `Key` is an RSA key that macOS makes (`native/keys.c`). The script shortens the original's window. Only tests set a `Service` |
+| `account.rs`, `account.cs` | Makes an account: `Service` finds the signed address of the service and asks it in a thread of its own, and `WONLoginResult` waits for the answer. `Key` is an RSA key that macOS makes (`native/keys.c`). The script shortens the original's window. The service is known only while the login window is there, and tests have one of their own |
 | `trust.rs` | Protection from servers of strangers: the question before joining one (`may_join`, `connectAnyway`), the limits (`is_flooded`), and texts that must not run as code (`is_foreign`) |
 | `sums.rs` | Sums over the files of shapes, which show whether a player has the same ones as the server. `file_sum` keeps the sum of each file, and `shapes_sum` joins them for one question |
 | `item.rs`, `deploy.rs`, `field.rs`, `storm.rs` | Things that lie around, room for deployables, force fields and zones, lightning |

@@ -1,6 +1,6 @@
 # Joining servers on the Internet
 
-Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 4 is on hold since 27 December 2026: there is no TribesNext account, and no Windows computer to make one with the original program. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 5 gives us a way to an account, with the agreement of TribesNext. Stage 4 waits for that account and for the agreement of a server's owner. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
 
 ## Purpose
 
@@ -54,7 +54,7 @@ on question(seed, sequence, textures):
 
 **On hold.** To go on, we need:
 
-1. An account. Our game can ask for one since 27 December 2026, tested with a service of our own (see below). TribesNext has to agree first.
+1. An account. Our game can ask for one since 27 December 2026, tested with a service of our own (see below). TribesNext agreed.
 2. The agreement of a server's owner. The first candidate is "Wilderzone V12 Bots", which had only bots on the public list, with the Discord at playt2.com/discord as the way to ask. It may run a changed server program, so ask that too.
 
 Asking a server for its name and map needs no account, and would be the first step after the owner's yes.
@@ -67,9 +67,9 @@ Approved on 27 December 2026, on this Mac only.
 2. Our own version behind the original's window, `WONStartCreateAccount`.
 3. A service for tests that signs, refuses, cheats and stays silent.
 
-→ Check: a new account opens in a new game, and no failure damages the files. **Done.** `a_player_makes_an_account`, `failed_accounts_leave_nothing_wrong` and `no_account_is_made_by_accident` stand for it.
+→ Check: a new account opens in a new game, and no failure damages the files. **Done.** `a_player_makes_an_account`, `failed_accounts_leave_nothing_wrong` and `the_account_service_has_its_peace` stand for it.
 
-4. The user asks TribesNext. If they agree: put the key of the service (found, see the research) and its address in, ask whether a name is free, then make one account. **Needs its own approval.**
+4. TribesNext agreed on 27 December 2026, as long as nobody floods or exploits the server. The program can make accounts since version 0.2.42. **Next:** the user makes one in the login window.
 
 ### Later
 
@@ -79,7 +79,7 @@ The list of servers in the menu, fetching an account by name, clans, protocol 52
 
 | Risk | What we do |
 |---|---|
-| TribesNext doesn't want other programs | Then we stop at stage 3 and play among ourselves |
+| Our program bothers TribesNext | No automatic attempts, a pause between them, and no tests with the real service |
 | Something works with our copies and not with the original | Stage 4 starts with one server whose owner knows |
 | A difference in movement looks like cheating | Tell the owner beforehand |
 | A new server demands protocol 52 | Read that patch when it happens |

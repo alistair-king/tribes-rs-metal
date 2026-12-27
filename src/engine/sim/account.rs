@@ -1,6 +1,6 @@
-//! Making an account at the service that signs them. docs/internet-servers.md
-//! describes how. The program doesn't know the real service yet, so this only
-//! ever talks to the one of the tests.
+//! Making an account at TribesNext, who agreed on 27 December 2026 as long as
+//! nobody floods their server. So nothing here tries again by itself.
+//! docs/internet-servers.md describes the steps.
 use super::{
     login::{lock, number, sha1, Refusal},
     methods::{add_rows, Row},
@@ -27,15 +27,21 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const SILENCE: Duration = Duration::from_millis(700);
 /// No answer is longer than this, in bytes.
 const LONGEST: usize = 16 * 1024;
+/// From one attempt to the next. This also holds up scripts that ask in a loop.
+const PAUSE: Duration = Duration::from_secs(60);
 /// Part of the value that proves the password to the service.
 const SALT: &str = "3.14159265";
+
+const PAGE: &str = "www.tribesnext.com:80";
+/// The key of the service in the patch, in hexadecimal.
+const EXPONENT: u8 = 3;
+const MODULUS: &str = include_str!("account_key.txt");
 
 /// Who makes accounts, and how to know their signature.
 #[derive(Clone)]
 pub(super) struct Service {
     /// The web server that knows the address of the service.
-    pub page: SocketAddr,
-    pub host: String,
+    pub page: String,
     pub key: PublicKey,
 }
 #[derive(Clone)]
@@ -45,7 +51,7 @@ pub(super) struct PublicKey {
 }
 impl PublicKey {
     /// Whether the owner of the key has signed a text.
-    fn has_signed(&self, text: &str, signature: &str) -> bool {
+    pub fn has_signed(&self, text: &str, signature: &str) -> bool {
         let sum = number(signature).map(|sign| sign.modpow(&self.exponent, &self.modulus));
         sum.is_some() && sum == number(&sha1(text))
     }
@@ -134,19 +140,35 @@ fn ask(address: &SocketAddr, text: &str) -> io::Result<String> {
     Ok(from_bytes(&heard).trim().into())
 }
 
+/// The first of its addresses that the login can deal with.
+fn resolve(name: &str) -> Option<SocketAddr> {
+    name.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)
+}
+
 impl Service {
+    pub fn real() -> Option<Self> {
+        let key = PublicKey {
+            exponent: EXPONENT.into(),
+            modulus: number(MODULUS.trim())?,
+        };
+        Some(Self {
+            page: PAGE.into(),
+            key,
+        })
+    }
     /// The web server isn't trusted. The address has to be signed.
     fn find(&self) -> Result<SocketAddr, Refusal> {
         let question = format!(
             "GET /auth HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-            self.host
+            self.page.trim_end_matches(":80")
         );
-        let page = ask(&self.page, &question).map_err(timed_out)?;
+        let page = resolve(&self.page).ok_or_else(|| code("WS_TimedOut"))?;
+        let page = ask(&page, &question).map_err(timed_out)?;
         let body = page.split_once("\r\n\r\n").map_or("", |(_, body)| body);
         let signed = body.lines().find_map(|line| line.trim().split_once('\t'));
         signed
             .filter(|(address, signature)| self.key.has_signed(address, signature))
-            .and_then(|(address, _)| address.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4))
+            .and_then(|(address, _)| resolve(address))
             .ok_or_else(|| told("The address of the account service isn't signed by TribesNext."))
     }
     fn make(&self, name: &str, password: &str) -> Result<Made, Refusal> {
@@ -223,18 +245,22 @@ impl Vm<Sim> {
         } else if self.has_account(name) {
             Some("You already have this account. Log in with it.")
         } else if self.host.login.service.is_none() {
-            Some("This program can't make accounts yet.")
+            Some("Accounts can only be made in the login window.")
+        } else if self.host.login.making.is_some()
+            || matches!(self.host.login.tried, Some(tried) if tried.elapsed() < PAUSE)
+        {
+            Some("Please wait a minute before the next attempt.")
         } else {
             None
         };
         let login = &mut self.host.login;
-        (login.account, login.making) = (None, None);
+        login.account = None;
         login.refusal = refusal.map(told);
         let Some(service) = login.service.clone().filter(|_| refusal.is_none()) else {
             return;
         };
         let (sender, making) = channel();
-        login.making = Some(making);
+        (login.making, login.tried) = (Some(making), Some(Instant::now()));
         login.password = password.into();
         let (name, password) = (name.to_owned(), password.to_owned());
         thread::spawn(move || sender.send(service.make(&name, &password)));
@@ -273,14 +299,17 @@ impl Vm<Sim> {
 }
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
-    // Not in the original.
-    vm.register("", "canCreateAccount", 0, 0, |vm, _| {
-        vm.host.login.service.is_some().into()
-    });
     add_rows(vm, CALLS);
 }
 /// The name of the warrior, the CD key and the email are of no use today.
-const CALLS: &[Row] = &[("", "WONStartCreateAccount", |vm, a| {
-    vm.create_account(&a[0], &a[2]);
-    ().into()
-})];
+const CALLS: &[Row] = &[
+    ("", "WONStartCreateAccount", |vm, a| {
+        vm.create_account(&a[0], &a[2]);
+        ().into()
+    }),
+    // The boot script calls this when the login window goes, before any mod runs.
+    ("", "WONDisableFutureCalls", |vm, _| {
+        vm.host.login.service = None;
+        ().into()
+    }),
+];

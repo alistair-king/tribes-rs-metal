@@ -110,9 +110,9 @@ Servers on the Internet usually want a TribesNext account. Copy `public.store` a
 target/release/tribes -online
 ```
 
-The window for a new account is there too, but switched off until TribesNext agrees that this program may use its service.
+Without an account, choose **CREATE NEW ACCOUNT** in that window. TribesNext agreed that this program may ask for one. They allow about one new account a week for each connection, so check the name before you submit. Use a password that you use nowhere else, because the connection isn't encrypted. The account goes to `user/public.store` and `user/private.store`. Keep a copy of both.
 
-Only the program on your Mac uses the password, and it sends nothing to TribesNext. Scripts of mods can read what you type there, so only use mods that you trust.
+To log in, only the program on your Mac uses the password, and it sends nothing to TribesNext. To make an account, it sends values made from the password, but not the password itself. Scripts of mods can read what you type there, so only use mods that you trust.
 
 To watch a recording of the original game, wherever the file is:
 

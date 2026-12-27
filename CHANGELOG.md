@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.42 — 2026-12-27
+
+### Added
+
+- Start with `-online` and choose **CREATE NEW ACCOUNT** to make an account at TribesNext, who agreed to this. The program waits a minute between attempts, never tries again by itself, and forgets the service once the login window closes.
+
 ## 0.2.41 — 2026-12-27
 
 ### Added

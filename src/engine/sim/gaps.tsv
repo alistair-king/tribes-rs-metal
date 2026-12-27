@@ -42,7 +42,6 @@ ActionMap	isRelativeAxis	ignored	No joysticks
 	isKoreanBuild	ignored	This is the full game
 	isT2UKBuild	ignored	This is the full game
 	WONServerLogin	ignored	The login service has closed
-	WONDisableFutureCalls	ignored	The login service has closed
 	WONInit	ignored	The login service has closed
 GameConnection	getAuthInfo	ignored	The login service has closed
 	startHeartbeat	ignored	The master server has closed

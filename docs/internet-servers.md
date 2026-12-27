@@ -85,11 +85,11 @@ An address is enough to join, so the list can wait.
 |---|---|
 | Copy `public.store` and `private.store` from an installed Tribes 2 | Works for people who have played with the patch. Our program contacts nobody |
 | Fetch an existing account by name and password | Our program would talk to the account service. The password itself isn't sent, only a value made from it |
-| Make a new account | Only TribesNext can sign one. Our program can ask for it since version 0.2.41, but that is switched off until they agree |
+| Make a new account | Only TribesNext can sign one. Our program can ask for it since version 0.2.42 |
 
 ### How an account is made
 
-This follows from reading the scripts of the patch RC2a, from 2009. We ran nothing, copied no code and contacted nobody. The patch from 2025 may do it differently.
+This follows from reading the scripts of the patch RC2a, from 2009. We ran nothing and copied no code. The patch from 2025 may do it differently.
 
 1. `GET /auth` from `www.tribesnext.com` over plain HTTP. The answer is a line with the address of the account service, a tab, and a signature over the SHA-1 sum of the address.
 2. Each question to the service is one line over TCP, on a connection of its own. The service doesn't say when it is done. The patch hangs up 0.7 seconds after the last line.
@@ -104,11 +104,11 @@ This follows from reading the scripts of the patch RC2a, from 2009. We ran nothi
 - A comment in the patch says that `REJECTED` means an account from the same address in the last week, or five in total.
 - Whoever listens to the connection, and the service itself, can try passwords against the proof and the locked number. So the password must be one that isn't used elsewhere.
 
-**Our program** checks the signature on the address and on the certificate, and that the certificate has our name and key. macOS makes the key, with 1,024 bits, the longest that the patch offers. If the answer to `SIGN` is missing or wrong, the account may exist all the same, so the key goes to `private.store` and the player is told. `account.rs` contains neither the address nor the key of the real service.
+**Our program** checks the signature on the address and on the certificate, and that the certificate has our name and key. macOS makes the key, with 1,024 bits, the longest that the patch offers. If the answer to `SIGN` is missing or wrong, the account may exist all the same, so the key goes to `private.store` and the player is told. A minute has to pass between attempts, nothing is tried again by itself, and the program forgets the service when the login window closes.
 
-**The public key of the service** is in the patch. Its installer adds a library, `apotheosis.dll`, which joins the key into the code of the signature check when the game starts. The exponent is 3. The modulus has 4,096 bits and lies as 512 raw bytes at file offset `0x2641` of the library (`0x61e44441` in memory). The bytes have the SHA-256 sum `08e6b413ee90fb600cd4b74e4316f1bd637559d109f4c9279938b98107bad1b8`. The same key signs the address and the certificates. Two more keys beside it check updates and "delegations", by the names of their functions. We haven't seen a real signature yet, so the first answer to `GET /auth` will be the proof.
+**The public key of the service** is in the patch. Its installer adds a library, `apotheosis.dll`, which joins the key into the code of the signature check when the game starts. The exponent is 3. The modulus has 4,096 bits and lies as 512 raw bytes at file offset `0x2641` of the library (`0x61e44441` in memory). The bytes have the SHA-256 sum `08e6b413ee90fb600cd4b74e4316f1bd637559d109f4c9279938b98107bad1b8`. The same key signs the address and the certificates. Two more keys beside it check updates and "delegations", by the names of their functions. On 27 December 2026 we asked `/auth` for the address, `tribesnext.thyth.com:60659`, and its signature fits this key. The service answered `AVAIL` with `AVAIL` and left the connection open.
 
-To switch it on, we need the agreement of TribesNext. The first request should be a question for a name, since that makes nothing.
+**Permission.** The maintainer of TribesNext agreed on Discord, as the user told us on 27 December 2026, that we make our own version of the registration, as long as we don't flood the server or try to exploit it. No account has been made this way yet.
 
 ## What we have
 
@@ -120,7 +120,7 @@ To switch it on, we need the agreement of TribesNext. The first request should b
 | Commands in both directions | Works |
 | Moves, prediction, loss and delay | Works in tests |
 | Login | Works against a test server, with keys that a separate program made |
-| Making an account | Works against a service of ours. Another program confirmed the numbers in our request. Switched off |
+| Making an account | Works against a service of ours. Another program confirmed the numbers in our request. Never tried with the real one |
 | Check of the files | Works, compared with the original's own code |
 | Addresses outside the local network | Joined only after the player says yes, `trust.rs` |
 | Protection from a server that means harm | See below |
@@ -144,7 +144,7 @@ No independent person has reviewed this.
 
 ## What we don't know
 
-- Whether TribesNext is fine with other programs using its service.
+- Whether the service accepts our request for an account. Its address and first answer are as the patch of 2009 expects.
 - Whether a real server accepts us. Everything we send was checked against our own reading of the original.
 - How many servers and players there are today, and what they run. The [handbook](https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol) names Classic with later changes, and we only have the version from the installer.
 - Whether servers have checks of their own in their scripts.

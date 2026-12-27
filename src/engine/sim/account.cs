@@ -2,11 +2,6 @@
 // Show the rest only, and say where it goes.
 package NewAccount {
     function CreateAccount() {
-        if (!canCreateAccount()) {
-            LoginMessageBox("NOT YET", "This program can't make accounts yet. Copy one"
-                SPC "from a Tribes 2 where you have logged in.", "OK");
-            return;
-        }
         Parent::CreateAccount();
         // The button waits for these. Nobody gets them.
         $CreateAccountWarriorName = "none";

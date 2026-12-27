@@ -156,8 +156,7 @@ fn account_service(mood: &'static str) -> (Service, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let service = Service {
-        page: address,
-        host: "accounts.test".into(),
+        page: address.to_string(),
         key: own.public.clone(),
     };
     let heard = Arc::new(Mutex::new(Vec::new()));
@@ -317,17 +316,37 @@ fn failed_accounts_leave_nothing_wrong() {
     }
     assert!(heard.lock().unwrap().is_empty());
 }
-/// Until TribesNext agrees, the program doesn't even know where to ask.
+/// TribesNext asked us not to flood their server.
 #[test]
 #[ignore = "requires the local installer"]
-fn no_account_is_made_by_accident() {
+fn the_account_service_has_its_peace() {
+    let (service, heard) = account_service("taken");
     let (mut vm, _user) = login_window(PUBLIC, PRIVATE);
-    vm.eval_text("CreateAccount();");
-    assert!(is_true(
-        &mut vm,
-        "LoginMessageBoxDlg.isAwake() && !CreateAccountDlg.isAwake()"
-    ));
+    assert!(
+        vm.host.login.service.is_none(),
+        "tests don't know the real one"
+    );
+    vm.host.login.service = Some(service);
+    assert!(sign_up(&mut vm, "New One", "geheim").contains("already taken"));
+    // The second attempt comes too early, and later there is no service.
+    assert!(sign_up(&mut vm, "New Two", "geheim").contains("wait a minute"));
+    assert_eq!(heard.lock().unwrap().len(), 2);
+    vm.eval_text("$LoginName = Tester; $LoginPassword = secret; LoginProcess(false);");
+    boot::run(&mut vm, 3000);
+    vm.host.login.tried = None;
     vm.eval_text("WONStartCreateAccount(Someone, Someone, geheim, 0, 0, 0);");
     let result = vm.eval_text("return WONLoginResult();");
-    assert!(result.contains("can't make accounts yet"), "{result}");
+    assert!(
+        result.contains("only be made in the login window"),
+        "{result}"
+    );
+    assert_eq!(heard.lock().unwrap().len(), 2);
 }
+/// What www.tribesnext.com/auth said on 27 December 2026.
+#[test]
+fn the_real_service_has_signed_its_address() {
+    let key = Service::real().unwrap().key;
+    assert!(key.has_signed("tribesnext.thyth.com:60659", SIGNED.trim()));
+    assert!(!key.has_signed("tribesnext.thyth.com:60658", SIGNED.trim()));
+}
+const SIGNED: &str = include_str!("signed_address.txt");

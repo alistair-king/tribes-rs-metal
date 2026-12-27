@@ -16,6 +16,7 @@ use std::{
     net::IpAddr,
     os::unix::fs::OpenOptionsExt,
     rc::Rc,
+    time::Instant,
 };
 
 /// Files that Tribes 2 with the TribesNext patch keeps in its GameData folder.
@@ -54,8 +55,10 @@ pub(super) struct Login {
     pub account: Option<Account>,
     /// Why the last attempt failed, for `WONLoginResult`.
     pub refusal: Option<Refusal>,
-    /// Where to make accounts. Nothing sets this outside of the tests.
+    /// Where to make accounts, while the login window is there.
     pub service: Option<Service>,
+    /// When the last attempt began.
+    pub tried: Option<Instant>,
     /// An account that isn't ready yet, and its password.
     pub making: Option<Making>,
     pub password: String,
@@ -341,7 +344,11 @@ pub(super) fn register(vm: &mut Vm<Sim>) {
     add_rows(vm, CALLS);
 }
 const CALLS: &[Row] = &[
-    ("", "WONInit", |_, _| ().into()),
+    ("", "WONInit", |vm, _| {
+        // Tests have a service of their own.
+        vm.host.login.service = Service::real().filter(|_| !cfg!(test));
+        ().into()
+    }),
     ("", "WONStartLogin", |vm, a| {
         vm.log_in(&a[0], &a[1]);
         ().into()
