@@ -1,22 +1,12 @@
 // DIF 44, first detail. PNGs are embedded without length prefixes.
 use super::{at, floats, invalid, short, Point, Reader};
+use crate::engine::picture;
 use std::io;
 
 const EDGE: usize = 256;
 /// The number of the lightmap of faces that an alarm does not change.
 const NO_ALARM: u8 = 0xff;
 const BYTES: usize = EDGE * EDGE * 4;
-
-extern "C" {
-    fn decode_rgba(
-        bytes: *const u8,
-        size: usize,
-        pixels: *mut u8,
-        width: usize,
-        height: usize,
-        stride: usize,
-    ) -> i32;
-}
 
 #[derive(Default)]
 pub(super) struct Maps<'a> {
@@ -78,20 +68,13 @@ impl<'a> Image<'a> {
         if offset >= 256 * BYTES {
             return Err(invalid("DIF lightmap budget exceeded"));
         }
-        pixels.resize(offset + BYTES, 0);
+        let picture = picture::read(self.png)?;
         // Native resolution in a padded layer prevents filtering across charts.
-        let ok = unsafe {
-            decode_rgba(
-                self.png.as_ptr(),
-                self.png.len(),
-                pixels[offset..].as_mut_ptr(),
-                self.size[0],
-                self.size[1],
-                EDGE * 4,
-            )
-        };
-        if ok != 1 {
-            return Err(invalid("DIF lightmap decode failed"));
+        pixels.resize(offset + BYTES, 0);
+        let rows = picture.pixels.chunks_exact(self.size[0] * 4);
+        let (layer, _) = pixels[offset..].as_chunks_mut::<{ EDGE * 4 }>();
+        for (to, from) in layer.iter_mut().zip(rows) {
+            to[..from.len()].copy_from_slice(from);
         }
         self.layer = Some(offset / BYTES);
         Ok(())

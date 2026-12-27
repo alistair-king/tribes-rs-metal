@@ -1,10 +1,7 @@
 //! What the native renderer in `native/scene.m` understands: pictures, vertex
 //! buffers and a list of draws. Nothing here knows about the game.
-use super::{
-    png,
-    speaker::{self, Speaker},
-};
-use crate::{engine::matrix::Transform, invalid};
+use super::speaker::{self, Speaker};
+use crate::engine::matrix::Transform;
 use std::{ffi::CString, io};
 
 const SHADER: &str = include_str!("../../native/scene.metal");
@@ -133,33 +130,6 @@ pub struct Picture {
     pub height: u32,
     /// Four bytes a pixel. Colour is not multiplied by alpha.
     pub pixels: Vec<u8>,
-}
-impl Picture {
-    /// Decode any format the system knows, such as PNG, JPEG and BMP.
-    pub fn read(bytes: &[u8]) -> io::Result<Self> {
-        png::read(bytes).map_or_else(|| Self::read_with_system(bytes), Ok)
-    }
-    pub(super) fn read_with_system(bytes: &[u8]) -> io::Result<Self> {
-        let (mut width, mut height) = (0, 0);
-        let bad = || invalid("not a usable picture");
-        // SAFETY: both functions read `bytes.len()` bytes, and the second one
-        // writes width * height * 4 bytes, the length of `pixels`.
-        unsafe {
-            if picture_size(bytes.as_ptr(), bytes.len(), &mut width, &mut height) != 1 {
-                return Err(bad());
-            }
-            let mut pixels = vec![0; width as usize * height as usize * 4];
-            let (w, h) = (width as usize, height as usize);
-            if picture_decode(bytes.as_ptr(), bytes.len(), pixels.as_mut_ptr(), w, h) != 1 {
-                return Err(bad());
-            }
-            Ok(Self {
-                width,
-                height,
-                pixels,
-            })
-        }
-    }
 }
 
 /// Everything for the next picture. Pictures and buffers stay loaded, the rest
@@ -435,9 +405,6 @@ struct Callbacks {
     frame: unsafe extern "C" fn(*mut std::ffi::c_void, f64, f32, f32) -> *const Frame,
 }
 extern "C" {
-    fn picture_size(bytes: *const u8, size: usize, width: *mut u32, height: *mut u32) -> i32;
-    fn picture_decode(b: *const u8, size: usize, rgba: *mut u8, width: usize, height: usize)
-        -> i32;
     fn scene_run(shader: *const i8, title: *const i8, game: *const Callbacks) -> i32;
     #[cfg(test)]
     fn scene_time(

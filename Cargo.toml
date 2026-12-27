@@ -1,9 +1,15 @@
 [package]
 name = "tribes"
-version = "0.2.50"
+version = "0.2.51"
 edition = "2021"
 license = "MIT"
 
 [dependencies]
+crc32fast = "1.5.6"
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+getrandom = "0.4.4"
 # Numbers with thousands of bits, for the login of today's servers.
 num-bigint = "0.5"
+png = "0.18.1"
+sha1_smol = "1.0.1"
+zune-jpeg = "0.5.19"

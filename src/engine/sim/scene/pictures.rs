@@ -1,6 +1,6 @@
 //! Finds the picture that a name in a shape, a building or a script means.
 use super::Scene;
-use crate::engine::{draw::Picture, sim::Sim, vm::Vm};
+use crate::engine::{picture, sim::Sim, vm::Vm};
 use std::collections::HashMap;
 
 const EXTENSIONS: [&str; 4] = ["png", "jpg", "bmp", "gif"];
@@ -134,7 +134,7 @@ impl Scene {
         if path.ends_with(".ifl") {
             return self.frames(vm, &String::from_utf8_lossy(&bytes), &path);
         }
-        match Picture::read(&bytes) {
+        match picture::read(&bytes) {
             Ok(picture) => Found::Picture(self.feed.add_picture(picture)),
             Err(e) => {
                 vm.unusable(&path, e);

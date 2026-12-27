@@ -263,7 +263,7 @@ fn pictures_are_ready_before_they_are_needed() {
         assert!(ready.keys().any(|path| path.contains(part)), "{part}");
     }
     for (path, picture) in ready.iter().step_by(7) {
-        let own = draw::Picture::read(&vm.files.read(path).unwrap()).unwrap();
+        let own = crate::engine::picture::read(&vm.files.read(path).unwrap()).unwrap();
         assert!(own.pixels == picture.pixels, "{path}");
     }
 }

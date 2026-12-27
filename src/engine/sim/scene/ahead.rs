@@ -9,6 +9,7 @@ use super::{
 };
 use crate::engine::{
     draw::Picture,
+    picture,
     sim::{data::Data, Sim, DATABLOCKS},
     vfs::File,
     vm::{Objects, Vm},
@@ -48,7 +49,7 @@ impl Helper {
             // SAFETY: this only lowers the priority of this thread.
             unsafe { work_quietly() };
             for (path, file) in asked {
-                let picture = file.read().and_then(|bytes| Picture::read(&bytes));
+                let picture = file.read().and_then(|bytes| picture::read(&bytes));
                 if answer.send((path, picture)).is_err() {
                     break;
                 }

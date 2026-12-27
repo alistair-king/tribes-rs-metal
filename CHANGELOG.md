@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.51 — 2026-12-27
+
+### Added
+
+- Small Rust libraries read pictures and archives: `flate2`, `crc32fast`, `png`, `zune-jpeg`, `sha1_smol` and `getrandom`.
+
+### Changed
+
+- Pictures, archives and logins no longer use macOS. This is the first step to an engine that doesn't need a Mac. JPEG pictures differ from before by 0.6 of 255 on average, and eight grey pictures are no longer made lighter.
+
+### Removed
+
+- `native/texture.c` and `native/inflate.c`.
+
 ## 0.2.50 — 2026-12-27
 
 ### Changed

@@ -3,6 +3,7 @@
 use super::super::{scene::pictures, Sim};
 use crate::engine::{
     draw::Picture,
+    picture,
     vm::{to_bytes, Vm},
 };
 use std::{collections::HashMap, rc::Rc};
@@ -76,7 +77,7 @@ impl Font {
         }
         let records = bytes.get(16..16 + count * 9)?.as_chunks::<9>().0;
         let codes = bytes.len().checked_sub(512)?;
-        let mut picture = Picture::read(bytes.get(20 + count * 9..codes)?).ok()?;
+        let mut picture = picture::read(bytes.get(20 + count * 9..codes)?).ok()?;
         // Grey levels say how much of each pixel the letter covers.
         for pixel in picture.pixels.as_chunks_mut::<4>().0 {
             *pixel = [255, 255, 255, pixel[0]];
@@ -172,7 +173,7 @@ impl Vm<Sim> {
             return image.clone();
         }
         let picture = pictures::path(self, name, false).and_then(|path| {
-            let picture = self.files.read(&path).and_then(|b| Picture::read(&b));
+            let picture = self.files.read(&path).and_then(|b| picture::read(&b));
             picture.map_err(|e| self.unusable(&path, e)).ok()
         });
         let art = &mut self.host.screen.art;

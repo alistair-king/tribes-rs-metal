@@ -9,7 +9,6 @@ use super::{
 use crate::engine::vm::{from_bytes, to_bytes, Level, Vm};
 use num_bigint::BigUint;
 use std::{
-    ffi::c_void,
     fmt::Write as _,
     fs,
     io::{self, Write as _},
@@ -78,22 +77,6 @@ impl Login {
     }
 }
 
-extern "C" {
-    fn CC_SHA1(data: *const c_void, len: u32, out: *mut u8) -> *mut u8;
-    fn CCCrypt(
-        operation: u32,
-        algorithm: u32,
-        options: u32,
-        key: *const c_void,
-        key_len: usize,
-        start: *const c_void,
-        input: *const c_void,
-        input_len: usize,
-        output: *mut c_void,
-        output_len: usize,
-        written: *mut usize,
-    ) -> i32;
-}
 pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
@@ -101,31 +84,28 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     })
 }
 pub(super) fn sha1(text: &str) -> String {
-    let (data, mut out) = (to_bytes(text), [0; 20]);
-    unsafe { CC_SHA1(data.as_ptr().cast(), data.len() as u32, out.as_mut_ptr()) };
-    hex(&out)
+    sha1_smol::Sha1::from(to_bytes(text)).digest().to_string()
 }
-fn rc4(key: &str, data: &[u8]) -> Option<Vec<u8>> {
-    const ENCRYPT: u32 = 0;
-    const RC4: u32 = 4;
-    let input = [&[0; SKIPPED], data].concat();
-    let (mut out, mut written) = (vec![0; input.len()], 0);
-    let status = unsafe {
-        CCCrypt(
-            ENCRYPT,
-            RC4,
-            0,
-            key.as_ptr().cast(),
-            key.len(),
-            std::ptr::null(),
-            input.as_ptr().cast(),
-            input.len(),
-            out.as_mut_ptr().cast(),
-            out.len(),
-            &mut written,
-        )
+/// Locking and unlocking are the same. Not safe today, but the service asks
+/// for it.
+fn rc4(key: &str, data: &[u8]) -> Vec<u8> {
+    let key = key.as_bytes();
+    let mut state: [u8; 256] = std::array::from_fn(|i| i as u8);
+    let mut j = 0u8;
+    for i in 0..state.len() {
+        j = j.wrapping_add(state[i]).wrapping_add(key[i % key.len()]);
+        state.swap(i, j.into());
+    }
+    let (mut i, mut j) = (0u8, 0u8);
+    let mut next = || {
+        i = i.wrapping_add(1);
+        j = j.wrapping_add(state[usize::from(i)]);
+        state.swap(i.into(), j.into());
+        let at = state[usize::from(i)].wrapping_add(state[usize::from(j)]);
+        state[usize::from(at)]
     };
-    (status == 0 && written == input.len()).then(|| out.split_off(SKIPPED))
+    (0..SKIPPED).for_each(|_| _ = next());
+    data.iter().map(|byte| byte ^ next()).collect()
 }
 pub(super) fn number(text: &str) -> Option<BigUint> {
     let plain = text.len() <= LONGEST && text.bytes().all(|b| b.is_ascii_hexdigit());
@@ -185,7 +165,7 @@ impl Account {
 pub(super) fn lock(private: &str, password: &str) -> Option<String> {
     let sum = sha1(private);
     let bytes = number(private)?.to_bytes_be();
-    let locked = rc4(&sha1(&format!("{password}{sum}")), &bytes)?;
+    let locked = rc4(&sha1(&format!("{password}{sum}")), &bytes);
     Some(format!("{sum}:{}", hex(&locked)))
 }
 /// The private number of an account, in hexadecimal.
@@ -194,7 +174,7 @@ fn unlock(sum: &str, locked: &str, password: &str) -> Result<String, Refusal> {
     let pairs = pairs.map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok());
     let locked: Option<Vec<u8>> = pairs.collect();
     let locked = locked.ok_or(Refusal::Broken)?;
-    let clear = rc4(&sha1(&format!("{password}{sum}")), &locked).ok_or(Refusal::Broken)?;
+    let clear = rc4(&sha1(&format!("{password}{sum}")), &locked);
     let clear = hex(&clear);
     // A number with an odd count of digits was stored with a wrong end.
     let start = &clear[..clear.len().saturating_sub(2)];
@@ -332,12 +312,7 @@ impl Vm<Sim> {
 }
 /// Nobody can guess this, unlike the numbers that scripts get.
 fn random() -> u64 {
-    extern "C" {
-        fn arc4random_buf(out: *mut c_void, len: usize);
-    }
-    let mut n = 0u64;
-    unsafe { arc4random_buf((&raw mut n).cast(), size_of_val(&n)) };
-    n
+    getrandom::u64().expect("the system has random numbers")
 }
 
 pub(super) fn register(vm: &mut Vm<Sim>) {
@@ -393,6 +368,12 @@ Odd One\t7654321\t10001\tfb4f4175bcfd169bfc9516c973a7a79b075e4f4e0962bdf1bfd8acd
 Tester\t61b07b91ddf9b0e3a16da4e88836dec3d706f9db:fbd28862cd77521c68c6bdeb5f2e6da7bba92c268c39a9187225df329f12a94754bdfe34c586de4bcf58e2122f3d5fe806786e12e306da5459616d79ed16956b\r
 Odd One\t4293f9f593a3aea64f96b07bc0071c19abff6f34:d7ceed39c9442f0adf1ca2ca672b8b010865d019aac4c93f521efa2c5f821969ba8930b7f6924912ff1588d8ec3e7cbcd371657ce947b347fbafd72b3b6b8c12\r
 ";
+
+    #[test]
+    fn rc4_gives_what_macos_gave() {
+        let locked = rc4("0123456789abcdef0123456789abcdef01234567", b"Shazbot, foe");
+        assert_eq!(hex(&locked), "b101bf845827aa14a78ca4c9");
+    }
 
     /// What a server does with the key in a certificate.
     pub fn encrypt(certificate: &str, text: &str) -> String {

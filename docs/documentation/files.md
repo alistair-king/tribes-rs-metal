@@ -8,7 +8,7 @@ The installer is a row of compressed streams. The second one is the setup script
 
 ## `archive.rs`
 
-Reads compressed streams and ZIP archives, with zlib from macOS (`native/inflate.c`).
+Reads compressed streams and ZIP archives, with `flate2`.
 
 | Function | Does |
 |---|---|

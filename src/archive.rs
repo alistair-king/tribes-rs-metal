@@ -1,29 +1,20 @@
 //! Compressed streams and `.vl2` archives, which are ZIP files.
 use crate::invalid;
-use std::{ffi::c_void, io, os::unix::fs::FileExt};
+use crc32fast::Hasher;
+use flate2::{write::DeflateEncoder, Compression, Decompress, FlushDecompress, Status};
+use std::{
+    io::{self, Write},
+    os::unix::fs::FileExt,
+};
 
 /// No file of the game comes near this size.
 const ENTRY_LIMIT: usize = 32 * 1024 * 1024;
 
-extern "C" {
-    fn inflate_one(
-        src: *const u8,
-        len: u32,
-        limit: u32,
-        cut: bool,
-        output: *mut *mut u8,
-        written: *mut u32,
-        consumed: *mut u32,
-    ) -> i32;
-    fn deflate_one(src: *const u8, len: u32, output: *mut *mut u8, written: *mut u32) -> i32;
-    fn free(ptr: *mut c_void);
-    fn crc32(seed: u64, src: *const u8, len: u32) -> u64;
-    fn crc32_combine(first: u64, second: u64, len: i64) -> u64;
-}
+/// Room for the start of what comes out of a stream.
+const FIRST_ROOM: usize = 65536;
 
 pub fn checksum(bytes: &[u8]) -> u32 {
-    // macOS arm64 uses 64-bit unsigned long for zlib's CRC.
-    unsafe { crc32(0, bytes.as_ptr(), bytes.len().try_into().unwrap()) as u32 }
+    crc32fast::hash(bytes)
 }
 
 /// What the original calls the CRC of a file. It leaves out the last step of
@@ -33,7 +24,9 @@ pub fn sum(bytes: &[u8]) -> u32 {
 }
 /// Go on from a sum over a file of this size.
 pub fn join_sums(before: u32, next: u32, size: u32) -> u32 {
-    unsafe { !crc32_combine((!before).into(), (!next).into(), size.into()) as u32 }
+    let mut sum = Hasher::new_with_initial(!before);
+    sum.combine(&Hasher::new_with_initial_len(!next, size.into()));
+    !sum.finalize()
 }
 
 /// Unpack one DEFLATE stream. The result includes how many bytes it took.
@@ -47,48 +40,30 @@ pub fn inflate_cut(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, bool)> {
     Ok((bytes, !whole))
 }
 fn unpack(input: &[u8], limit: usize, cut: bool) -> io::Result<(Vec<u8>, usize, bool)> {
-    let mut output = std::ptr::null_mut();
-    let (mut written, mut consumed) = (0, 0);
-    let len = u32::try_from(input.len()).map_err(|_| invalid("input too large"))?;
-    let cap = u32::try_from(limit)
-        .ok()
-        .filter(|&n| n < u32::MAX)
-        .ok_or_else(|| invalid("invalid limit"))?;
-    // inflate_one allocates and initializes exactly the reported output range
-    // on completion. On failure output remains null.
-    unsafe {
-        let status = inflate_one(
-            input.as_ptr(),
-            len,
-            cap,
-            cut,
-            &mut output,
-            &mut written,
-            &mut consumed,
-        );
-        if output.is_null() {
-            return Err(invalid("invalid, truncated or oversized DEFLATE stream"));
+    let bad = || invalid("invalid, truncated or oversized DEFLATE stream");
+    let mut stream = Decompress::new(false);
+    let mut output = Vec::with_capacity(FIRST_ROOM.min(limit.saturating_add(1)));
+    loop {
+        let rest = &input[stream.total_in() as usize..];
+        let status = stream.decompress_vec(rest, &mut output, FlushDecompress::None);
+        if output.len() > limit {
+            return Err(bad());
         }
-        let bytes = std::slice::from_raw_parts(output, written as usize).to_vec();
-        free(output.cast());
-        Ok((bytes, consumed as usize, status == 1))
+        match status.map_err(|_| bad())? {
+            Status::StreamEnd => return Ok((output, stream.total_in() as usize, true)),
+            _ if output.len() == output.capacity() => output.reserve(output.len().max(1)),
+            Status::BufError if cut => return Ok((output, stream.total_in() as usize, false)),
+            Status::BufError => return Err(bad()),
+            Status::Ok => {}
+        }
     }
 }
 
 /// Pack everything into one DEFLATE stream.
 pub fn deflate(input: &[u8]) -> io::Result<Vec<u8>> {
-    let len = u32::try_from(input.len()).map_err(|_| invalid("input too large"))?;
-    let (mut output, mut written) = (std::ptr::null_mut(), 0);
-    // As above: exactly the reported range, or null.
-    unsafe {
-        deflate_one(input.as_ptr(), len, &mut output, &mut written);
-        if output.is_null() {
-            return Err(io::ErrorKind::OutOfMemory.into());
-        }
-        let bytes = std::slice::from_raw_parts(output, written as usize).to_vec();
-        free(output.cast());
-        Ok(bytes)
-    }
+    let mut packed = DeflateEncoder::new(Vec::new(), Compression::default());
+    packed.write_all(input)?;
+    packed.finish()
 }
 
 // End record plus the longest possible comment.
