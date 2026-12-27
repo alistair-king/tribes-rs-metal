@@ -78,3 +78,26 @@ fn the_page_learns_what_changed() {
     assert_eq!(own(), [(new, Some(4)), (old, None)]);
     assert_eq!(own(), []);
 }
+#[test]
+fn the_case_of_letters_does_not_matter() {
+    let root = folder("Case");
+    let [old, new] = ["Base/prefs/Old.cs", "base/Prefs/old.cs"].map(|name| root.join(name));
+    memory::make_folder(old.parent().unwrap()).unwrap();
+    memory::save(&old, b"old").unwrap();
+    memory::make_folder(new.parent().unwrap()).unwrap();
+    memory::save(&new, b"new").unwrap();
+    assert_eq!(memory::read(&old).unwrap(), b"new");
+    let names = |folder: &str| {
+        let found = memory::list(&root.join(folder)).unwrap().into_iter();
+        found.map(|found| found.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(""), ["Base"]);
+    assert_eq!(names("BASE/PREFS"), ["Old.cs"]);
+    // Another spelling is all that changes here.
+    memory::rename(&old, &old.with_file_name("OLD.cs")).unwrap();
+    assert_eq!(names("base/prefs"), ["OLD.cs"]);
+    assert_eq!(memory::read(&old).unwrap(), b"new");
+    // The rename can't work, so nothing changes.
+    assert!(memory::rename(&old, &root.join("none/old.cs")).is_err());
+    assert_eq!(memory::read(&old).unwrap(), b"new");
+}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Tribes 2</title>
+<style>
+  body { max-width: 36rem; margin: 3rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui; color: #dde6ea; background: #10181c; }
+  label { display: block; padding: 2rem 1rem; border: 2px dashed #4a6a78; border-radius: .5rem; text-align: center; cursor: pointer; }
+  label.over, label:focus-within { border-color: #7fd0ee; }
+  input { display: block; margin: 1rem auto 0; }
+  progress { width: 100%; }
+  button { font: inherit; padding: .4rem 1rem; }
+  [hidden] { display: none; }
+</style>
+<h1>Tribes 2</h1>
+<p id="state" role="status">Looking for the game…</p>
+<label id="choose" hidden>
+  Drop <code>tribes2gsi.exe</code> here, or choose it.
+  <input type="file" accept=".exe">
+</label>
+<progress id="progress" max="1" value="0" hidden></progress>
+<p id="note" hidden>You need the original installer. It stays on this computer: the page only unpacks it into the storage of your browser, which takes about 610 MB.</p>
+<button id="forget" hidden>Remove the game from this browser</button>
+<script type="module" src="index.js"></script>
+</html>

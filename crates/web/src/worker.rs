@@ -5,7 +5,7 @@ use std::{
     path::Path,
     time::{Duration, SystemTime},
 };
-use tribes_engine::disk;
+use tribes_engine::{disk, install::Unpacker};
 use wasm_bindgen::prelude::*;
 
 /// Where the files are for the engine.
@@ -14,10 +14,12 @@ const USER: &str = "user";
 
 #[wasm_bindgen]
 extern "C" {
-    /// A file that can be read at once, such as a `FileSystemSyncAccessHandle`.
+    /// A file that can be read or written at once.
     pub type Handle;
     #[wasm_bindgen(method, catch)]
     fn read(this: &Handle, bytes: &mut [u8], offset: f64) -> Result<f64, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    fn write(this: &Handle, bytes: &[u8]) -> Result<(), JsValue>;
     #[wasm_bindgen(js_namespace = console)]
     fn error(text: &str);
 }
@@ -54,13 +56,71 @@ fn told(e: io::Error) -> JsError {
 fn start() {
     std::panic::set_hook(Box::new(|panic| error(&panic.to_string())));
 }
-/// Add a file of the game. `changed` is in milliseconds since 1970.
+/// Put a file in place: `game/base/audio.vl2`, or one of the player's in
+/// `user/`. `changed` is in milliseconds since 1970.
 #[wasm_bindgen]
 pub fn add_file(path: &str, handle: Handle, size: f64, changed: f64) {
     let size = size as u64;
     let changed = SystemTime::UNIX_EPOCH + Duration::from_millis(changed as u64);
-    let path = Path::new(GAME).join(path);
-    disk::add(&path, Remote { handle, size }, changed);
+    disk::add(Path::new(path), Remote { handle, size }, changed);
+}
+
+/// A file that the game wrote, or deleted if it has no data.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Change {
+    pub path: String,
+    pub data: Option<Vec<u8>>,
+}
+/// What the game wrote since the last call.
+#[wasm_bindgen]
+pub fn changes() -> Result<Vec<Change>, JsError> {
+    let changes = disk::changes().into_iter().map(|(path, file)| {
+        let data = file.map(|file| file.read_at(0, file.size()? as usize));
+        Ok(Change {
+            path: path.to_string_lossy().into_owned(),
+            data: data.transpose()?,
+        })
+    });
+    changes.collect::<io::Result<_>>().map_err(told)
+}
+
+/// Takes the installer apart, one file at a time, so that the page can open the
+/// places for them in between.
+#[wasm_bindgen]
+pub struct Import {
+    unpacker: Unpacker,
+    data: Vec<u8>,
+}
+#[wasm_bindgen]
+impl Import {
+    #[wasm_bindgen(constructor)]
+    pub fn new(handle: Handle, size: f64) -> Result<Import, JsError> {
+        let path = Path::new("installer");
+        let size = size as u64;
+        disk::add(path, Remote { handle, size }, SystemTime::UNIX_EPOCH);
+        Ok(Self {
+            unpacker: Unpacker::open(path).map_err(told)?,
+            data: Vec::new(),
+        })
+    }
+    /// Unpack the next file. The result is its names, or nothing at the end.
+    pub fn step(&mut self) -> Result<Option<Vec<String>>, JsError> {
+        // Two large ones at once would take twice the room.
+        self.data = Vec::new();
+        let Some(files) = self.unpacker.next() else {
+            return Ok(None);
+        };
+        let (names, data) = files.map_err(told)?;
+        self.data = data;
+        Ok(Some(names))
+    }
+    pub fn write(&self, to: &Handle) -> Result<(), JsValue> {
+        to.write(&self.data)
+    }
+    /// How much of the installer is done, from 0 to 1.
+    pub fn part(&self) -> f64 {
+        self.unpacker.done as f64 / self.unpacker.size as f64
+    }
 }
 
 #[wasm_bindgen]

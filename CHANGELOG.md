@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.55 — 2026-12-27
+
+### Added
+
+- A page unpacks the installer into the storage of a browser. The game loads from there and keeps its settings there.
+
+### Changed
+
+- The installer is read in pieces, not all at once. The first start needs much less memory.
+
 ## 0.2.54 — 2026-12-27
 
 ### Added

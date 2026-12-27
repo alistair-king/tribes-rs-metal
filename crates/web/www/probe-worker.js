@@ -1,4 +1,5 @@
 import init, { add_file, Match } from "./tribes_web.js";
+import { importGame, isComplete, keep, mount, walk } from "./store.js";
 
 // Reads a part of a file from the server and waits for it. Only a test may.
 class Remote {
@@ -18,23 +19,59 @@ class Remote {
     return part.length;
   }
 }
+async function mountRemote() {
+  const files = await (await fetch("/files")).json();
+  for (const { path, size, changed } of files) {
+    add_file(`game/${path}`, new Remote(`/game/${encodeURIComponent(path)}`), size, changed);
+  }
+}
+const megabytes = (wasm) => Math.round(wasm.memory.buffer.byteLength / 1e6);
 
-onmessage = async (event) => {
-  try {
-    const options = new URLSearchParams(event.data);
-    const wasm = await init();
-    const files = await (await fetch("/files")).json();
-    for (const { path, size, changed } of files) {
-      add_file(path, new Remote(`/game/${encodeURIComponent(path)}`), size, changed);
-    }
+const jobs = {
+  // Play with files from the server, or with those in the browser.
+  async match(wasm, options) {
+    const mounting = performance.now();
+    await (options.get("from") === "store" ? mount() : mountRemote());
     const start = performance.now();
     const match = new Match(options.get("mission"), options.get("bots"));
     const loaded = performance.now();
     const lines = [];
     for (let line; (line = match.step()) !== undefined; ) lines.push(line);
-    const [load, play] = [loaded - start, performance.now() - loaded].map(Math.round);
-    const size = Math.round(wasm.memory.buffer.byteLength / 1e6);
-    postMessage([`${load} ${play} ${size}`, ...lines].join("\n"));
+    const times = [loaded - start, performance.now() - loaded, megabytes(wasm), start - mounting];
+    if (options.get("from") === "store") await keep();
+    return [times.map(Math.round).join(" "), ...lines].join("\n");
+  },
+  async import(wasm) {
+    const installer = await (await fetch("/installer")).blob();
+    const start = performance.now();
+    let steps = 0;
+    await importGame(installer, () => steps++);
+    return JSON.stringify({ milliseconds: performance.now() - start, megabytes: megabytes(wasm), steps });
+  },
+  async broken() {
+    const installer = (await (await fetch("/installer")).blob()).slice(0, 5e7);
+    const refusal = await importGame(installer, () => {}).then(() => "none", (e) => e.message);
+    const left = [];
+    for await (const { path } of walk("game")) left.push(path);
+    return JSON.stringify({ refusal, left, complete: await isComplete() });
+  },
+  async list() {
+    const files = {};
+    for (const folder of ["game", "user"]) {
+      for await (const { path, file } of walk(folder)) {
+        const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+        files[path] = sum.toHex?.() ?? [...sum].map((n) => n.toString(16).padStart(2, "0")).join("");
+      }
+    }
+    return JSON.stringify({ files, complete: await isComplete() });
+  },
+};
+
+onmessage = async (event) => {
+  try {
+    const options = new URLSearchParams(event.data);
+    const wasm = await init();
+    postMessage(await jobs[options.get("job")](wasm, options));
   } catch (e) {
     postMessage(`error ${e} ${e.stack}`);
   }

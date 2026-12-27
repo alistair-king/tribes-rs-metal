@@ -4,7 +4,7 @@
 
 `game_data(installer, cache) -> io::Result<PathBuf>` unpacks the installer once into `cache/GameData-SIZE` and returns that folder. If the folder exists, it is returned at once. It appears under its final name only when complete, so an interrupted start does no harm.
 
-The installer is a row of compressed streams. The second one is the setup script. `file_names` finds each file's checksum and destination in it, and `unpack` loops over the streams and matches them by checksum. Windows programs are skipped. Missing files are an error.
+The installer is a row of compressed streams. The second one is the setup script. `file_names` finds each file's checksum and destination in it, and `Unpacker` goes through the streams and matches them by checksum. It is an iterator over the files, reads 1 MB at a time and has one file in memory. Windows programs are skipped. Missing files are an error.
 
 ## `disk.rs`
 
@@ -13,7 +13,7 @@ Everything the game reads or writes goes through these functions: `read`, `save`
 - `disk/native.rs` uses real files. `save` replaces a file at once, so a failure leaves the old one.
 - `disk/memory.rs` is for browsers, which can't open files at once. The page calls `add` with a `Source` for each file before the game starts. Nothing is read until the game needs it. `changes` tells the page what the game wrote, so that it can be kept.
 
-Only `install.rs` and the packet log still use `std::fs`. A browser needs neither.
+Only writing the unpacked game in `install.rs` and the packet log still use `std::fs`. A browser needs neither.
 
 ## `archive.rs`
 

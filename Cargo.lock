@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "tribes"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "tribes-engine",
  "tribes-mac",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "tribes-engine"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -277,18 +277,18 @@ dependencies = [
 
 [[package]]
 name = "tribes-frame"
-version = "0.2.54"
+version = "0.2.55"
 
 [[package]]
 name = "tribes-mac"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "tribes-frame",
 ]
 
 [[package]]
 name = "tribes-web"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "tribes-engine",
  "tribes-frame",

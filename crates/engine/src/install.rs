@@ -1,13 +1,14 @@
 //! Unpack the original installer once, into the folder layout it would have
 //! created. The rest of the engine only ever sees that GameData folder.
 use crate::{
-    archive::{self, checksum, inflate},
+    archive::{self, checksum},
+    disk::File,
     invalid,
 };
+use flate2::{Decompress, FlushDecompress, Status};
 use std::{
     collections::HashMap,
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
@@ -17,6 +18,8 @@ const MIB: usize = 1024 * 1024;
 /// Where the first compressed stream starts.
 const OFFSET: usize = 15017;
 const STREAM_LIMIT: usize = 160 * MIB;
+/// Read at once.
+const PIECE: usize = MIB;
 const INSTALLER_LIMIT: usize = 640 * MIB;
 
 /// Return the unpacked GameData folder inside `cache`, creating it if needed.
@@ -42,52 +45,112 @@ pub fn game_data(installer: &Path, cache: &Path) -> io::Result<PathBuf> {
     result.map(|()| target)
 }
 
-// Decompress directly from a slice so a decoder cannot consume the next CRC.
-fn stream(input: &[u8], limit: usize) -> io::Result<(Vec<u8>, usize)> {
-    let (bytes, end) = inflate(input, limit)?;
-    let crc = checksum(&bytes).to_le_bytes();
-    let tail = &input[end..];
-    if tail.starts_with(&crc) {
-        return Ok((bytes, end + 4));
-    }
-    if tail.first() == Some(&0) && tail[1..].starts_with(&crc) {
-        return Ok((bytes, end + 5));
-    }
-    Err(invalid("missing or incorrect stream CRC"))
-}
-
 fn unpack(installer: &Path, dest: &Path) -> io::Result<()> {
-    let mut bytes = Vec::new();
-    fs::File::open(installer)?
-        .take(INSTALLER_LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() <= OFFSET || bytes.len() > INSTALLER_LIMIT {
-        return Err(invalid("invalid installer size"));
-    }
-    let mut pos = OFFSET;
-    let mut names = HashMap::new();
-    let mut index = 0;
-    while pos < bytes.len() {
-        let (data, used) = stream(&bytes[pos..], STREAM_LIMIT)?;
-        pos += used;
-        // The second stream is the setup script. It names all later files.
-        if index == 1 {
-            names = file_names(&data);
-        }
-        index += 1;
-        for name in names.remove(&checksum(&data)).unwrap_or_default() {
+    for files in Unpacker::open(installer)? {
+        let (names, data) = files?;
+        for name in names {
             let path = dest.join(name);
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, &data)?;
         }
     }
-    if names.is_empty() && index > 1 {
-        return Ok(());
+    Ok(())
+}
+
+/// Files that are the same, by their names in GameData, and what is in them.
+pub type Files = (Vec<String>, Vec<u8>);
+/// Takes the installer apart, one file after the other. A mistake is the last
+/// item, and without one the game is complete.
+pub struct Unpacker {
+    installer: File,
+    /// How many bytes are done, and how many there are.
+    pub done: usize,
+    pub size: usize,
+    names: HashMap<u32, Vec<String>>,
+    index: usize,
+}
+impl Unpacker {
+    pub fn open(installer: &Path) -> io::Result<Self> {
+        let installer = File::open(installer)?;
+        let size = installer.size()?;
+        if size <= OFFSET as u64 || size > INSTALLER_LIMIT as u64 {
+            return Err(invalid("invalid installer size"));
+        }
+        Ok(Self {
+            installer,
+            done: OFFSET,
+            size: size as usize,
+            names: HashMap::new(),
+            index: 0,
+        })
     }
-    Err(invalid(&format!(
-        "incomplete or unsupported installer, {} files missing",
-        names.len()
-    )))
+    /// One DEFLATE stream, with the checksum of what it holds behind it.
+    fn stream(&mut self) -> io::Result<(Vec<u8>, u32)> {
+        let bad = || invalid("invalid, truncated or oversized DEFLATE stream");
+        let mut stream = Decompress::new(false);
+        let mut data = Vec::with_capacity(PIECE);
+        let mut end = false;
+        while !end {
+            let at = self.done + stream.total_in() as usize;
+            let piece = self.installer.read_at(at, PIECE.min(self.size - at))?;
+            let before = (stream.total_in(), data.len());
+            let status = stream.decompress_vec(&piece, &mut data, FlushDecompress::None);
+            end = status.map_err(|_| bad())? == Status::StreamEnd;
+            if data.len() > STREAM_LIMIT {
+                return Err(bad());
+            }
+            if data.len() == data.capacity() {
+                data.reserve(data.len());
+            } else if !end && before == (stream.total_in(), data.len()) {
+                return Err(bad());
+            }
+        }
+        self.done += stream.total_in() as usize;
+        let sum = checksum(&data);
+        // Some have a zero before it.
+        let tail = self
+            .installer
+            .read_at(self.done, 5.min(self.size - self.done))?;
+        let gap = match &tail[..] {
+            tail if tail.starts_with(&sum.to_le_bytes()) => 0,
+            [0, tail @ ..] if tail.starts_with(&sum.to_le_bytes()) => 1,
+            _ => return Err(invalid("missing or incorrect stream CRC")),
+        };
+        self.done += gap + 4;
+        Ok((data, sum))
+    }
+    fn step(&mut self) -> io::Result<Option<Files>> {
+        while self.done < self.size {
+            let (data, sum) = self.stream()?;
+            // The second stream is the setup script. It names all later files.
+            if self.index == 1 {
+                self.names = file_names(&data);
+            }
+            self.index += 1;
+            if let Some(names) = self.names.remove(&sum) {
+                return Ok(Some((names, data)));
+            }
+        }
+        if self.names.is_empty() && self.index > 1 {
+            return Ok(None);
+        }
+        Err(invalid(&format!(
+            "incomplete or unsupported installer, {} files missing",
+            self.names.len()
+        )))
+    }
+}
+impl Iterator for Unpacker {
+    type Item = io::Result<Files>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let step = self.step().transpose();
+        if matches!(step, Some(Err(_))) {
+            // Nothing follows a mistake, so the end isn't one either.
+            (self.done, self.index) = (self.size, 2);
+            self.names.clear();
+        }
+        step
+    }
 }
 
 /// Each install record ends with the file's CRC-32 and its destination.
@@ -139,6 +202,23 @@ mod tests {
         assert_eq!(names.len(), 2);
         assert_eq!(names[&7], ["base/scripts.vl2", "Classic/copy.vl2"]);
         assert_eq!(names[&8], ["console_start.cs"]);
+    }
+    /// What was unpacked before must come out again, byte by byte.
+    #[test]
+    #[ignore = "requires the local installer"]
+    fn the_installer_unpacks_to_the_same_files() {
+        let root = Path::new(crate::ROOT);
+        let installer = root.join(crate::INSTALLER);
+        let game = game_data(&installer, &root.join("cache")).unwrap();
+        let mut count = 0;
+        for files in Unpacker::open(&installer).unwrap() {
+            let (names, data) = files.unwrap();
+            for name in names {
+                assert!(fs::read(game.join(&name)).unwrap() == data, "{name}");
+                count += 1;
+            }
+        }
+        assert_eq!(count, 134);
     }
     #[test]
     fn a_broken_installer_leaves_nothing_behind() {
