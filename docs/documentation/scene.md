@@ -55,7 +55,7 @@ macOS asks for no pictures while a window is hidden. A timer in `scene.m` then k
 | `sound.m` | Mixes the voices, plays music and reports its end. The voices have a queue of their own, because the audio system can make it wait. If that falls behind, it skips to the newest list |
 | `network.c` | Lists the addresses that reach everyone in the networks of this Mac |
 | `keys.c` | New RSA keys, made by the Security framework of macOS |
-| `texture.c` | Decodes PNG, JPEG and BMP with ImageIO |
+| `texture.c` | Decodes PNG, JPEG and BMP with ImageIO. `src/engine/png.rs` reads PNG files with alpha instead, because ImageIO makes pixels black where alpha is 0 |
 | `inflate.c` | Unpacks with zlib |
 
 `mainMenu` in `scene.m` makes the menu bar. Its switches arrive as the event `Show`. `Sim::shows_rate` and `Sim::frame_times` say what is on, and `Painter::diagnostics` draws it after everything else. `scene.m` reports the milliseconds of each picture as `Time`, without the waiting for the screen or the graphics chip, and `times.rs` makes a table of each second. The scripts have a display of their own, `show("frameCounter()")`, but that is a dialog: while it is open, Return and Escape don't reach the menu below.

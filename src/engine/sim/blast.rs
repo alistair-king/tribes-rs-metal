@@ -115,10 +115,9 @@ impl Vm<Sim> {
             let place = self.host.transform(id);
             let velocity = super::space::array(self.host.shape(id).body.velocity);
             self.show(data, place, up, velocity);
-            let skin = self.host.targets.skin(id);
-            let skin = skin.and_then(|tag| self.expand_tag(&tag, &[]));
+            let skin = self.skin(id);
             if let Some(blast) = self.host.blasts.recent.last_mut() {
-                blast.skin = skin.map(|skin| skin.as_str().into());
+                blast.skin = skin;
             }
         }
     }

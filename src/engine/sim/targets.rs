@@ -353,15 +353,22 @@ impl Targets {
         let target = self.list.get(target as usize)?;
         Some((target.voice.clone(), target.object))
     }
-    /// The skin of an object as a tag.
-    pub(super) fn skin(&self, object: u32) -> Option<Rc<str>> {
-        self.of(object).map(|target| target.skin.clone())
-    }
     /// Forget a deleted object.
     pub(super) fn release(&mut self, object: u32) {
         for target in &mut self.list {
             target.object = target.object.filter(|id| *id != object);
         }
+    }
+}
+
+impl Vm<Sim> {
+    /// The name of an object's skin. Many flags can share one target.
+    pub(super) fn skin(&self, object: u32) -> Option<Rc<str>> {
+        let target = usize::try_from(self.host.get(object)?.target).ok()?;
+        self.skin_name(&self.host.targets.list.get(target)?.skin)
+    }
+    pub(super) fn skin_name(&self, tag: &str) -> Option<Rc<str>> {
+        Some(self.tagged(tag)).filter(|name| !name.is_empty())
     }
 }
 

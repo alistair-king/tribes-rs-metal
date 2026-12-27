@@ -214,3 +214,46 @@ fn a_thrown_flag_scores_in_tr2() {
         [200., 0., 1.]
     );
 }
+
+/// Flags of a kind share one target, which names the picture on them.
+#[test]
+#[ignore = "requires the local installer"]
+fn hunters_flags_have_their_colours() {
+    let (mut vm, _user) = join_mode("flag-colours", "DustToDust", "Hunters");
+    vm.eval_text(
+        "function flag(%data, %right) {
+            %ahead = $me.getForwardVector();
+            %side = getWord(%ahead, 1) SPC -getWord(%ahead, 0) SPC 0;
+            %at = vectorAdd($me.getPosition(), vectorScale(%ahead, 6));
+            %at = vectorAdd(%at, vectorScale(%side, %right));
+            %flag = new Item() { dataBlock = %data; static = 1; position = vectorAdd(%at, \"0 0 1\"); };
+            %flag.setTarget(%data.target);
+            return %flag;
+         }",
+    );
+    let mut flags = Vec::new();
+    for (kind, right) in [(1, -2.4), (2, -0.8), (4, 0.8), (8, 2.4)] {
+        // Another one of its kind comes later and doesn't take the colour.
+        for right in [right, 50.] {
+            let id = vm.eval_text(&format!("return flag(HuntersFlag{kind}, {right});"));
+            flags.push(id.parse().unwrap());
+        }
+    }
+    ticks(&mut vm, 4);
+    let skins: Vec<_> = flags.iter().map(|id| vm.skin(*id)).collect();
+    let names = [None, Some("Blue"), Some("Yellow"), Some("Green")];
+    let expected: Vec<_> = names.iter().flat_map(|name| [*name; 2]).collect();
+    let found: Vec<_> = skins.iter().map(Option::as_deref).collect();
+    assert_eq!(found, expected);
+
+    // Count the pixels in which a colour stands out.
+    let picture = super::scene::picture(&mut vm, "flags");
+    let pixels = picture.pixels.as_chunks::<4>().0;
+    let count = |test: fn(i32, i32, i32) -> bool| {
+        let own = pixels.iter().map(|p| p.map(i32::from));
+        own.filter(|[r, g, b, _]| test(*r, *g, *b)).count()
+    };
+    assert!(count(|r, g, b| r > 2 * g && r > 2 * b && r > 90 && (g - b).abs() < 20) > 300);
+    assert!(count(|r, g, b| b > r + 25 && b > g + 10) > 300);
+    assert!(count(|r, g, b| g > r + 15 && g > b + 40) > 300);
+}

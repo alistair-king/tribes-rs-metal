@@ -174,8 +174,7 @@ impl Scene {
             return;
         }
         let cloaked = vm.host.shape(id).cloaked;
-        let skin = vm.host.targets.skin(id);
-        let skin = skin.and_then(|tag| vm.expand_tag(&tag, &[]));
+        let skin = vm.skin(id);
         if !inside {
             if let (Some(parts), Some((_, pose))) = (self.parts(vm, &file), vm.pose(id)) {
                 let look = Look {
@@ -201,7 +200,7 @@ impl Scene {
             } else {
                 shift.then(image.place)
             };
-            let own = vm.expand_tag(&image.skin, &[]);
+            let own = vm.skin_name(&image.skin);
             let look = Look {
                 place: at,
                 scale: [1.; 3],

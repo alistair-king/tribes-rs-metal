@@ -141,6 +141,9 @@ impl Vm<Sim> {
             self.receive_shot(id, object, &mirror.ghosts, new);
         } else if let Some(target) = object.int("target") {
             self.host.targets.belongs(target as usize, id);
+            if let Some(object) = self.host.objects.get_mut(&id) {
+                object.target = target as i32;
+            }
         }
         if new && object.class == "TerrainBlock" {
             // It always lies around the middle of the world.

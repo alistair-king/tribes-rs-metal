@@ -1,6 +1,9 @@
 //! What the native renderer in `native/scene.m` understands: pictures, vertex
 //! buffers and a list of draws. Nothing here knows about the game.
-use super::speaker::{self, Speaker};
+use super::{
+    png,
+    speaker::{self, Speaker},
+};
 use crate::{engine::matrix::Transform, invalid};
 use std::{ffi::CString, io};
 
@@ -134,6 +137,9 @@ pub struct Picture {
 impl Picture {
     /// Decode any format the system knows, such as PNG, JPEG and BMP.
     pub fn read(bytes: &[u8]) -> io::Result<Self> {
+        png::read(bytes).map_or_else(|| Self::read_with_system(bytes), Ok)
+    }
+    pub(super) fn read_with_system(bytes: &[u8]) -> io::Result<Self> {
         let (mut width, mut height) = (0, 0);
         let bad = || invalid("not a usable picture");
         // SAFETY: both functions read `bytes.len()` bytes, and the second one

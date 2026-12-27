@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.50 — 2026-12-27
+
+### Changed
+
+- Flags in Hunters have their cloth again, in red, blue, yellow and green. They were black, because macOS drops the colour of a pixel with an alpha of 0. In this game, alpha can also say how much a surface shines. 67 pictures were affected.
+- Players and flags wear their team's colours, also in recordings. Before, everyone had the plain skin, because the name of a skin came with an internal number.
+
 ## 0.2.49 — 2026-12-27
 
 ### Changed
