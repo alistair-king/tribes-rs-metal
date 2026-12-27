@@ -111,6 +111,13 @@ pub fn add(path: &Path, source: impl Source + 'static, changed: SystemTime) {
     // This only fails for a name that a folder has.
     let _ = tree.put(path, File(Arc::new(source)), changed);
 }
+/// Forget all files, and which of them have changed.
+pub fn clear() {
+    let mut tree = tree();
+    tree.files.clear();
+    tree.folders.clear();
+    tree.changed.clear();
+}
 /// Every file that was written since the last call, or `None` if it is gone.
 pub fn changes() -> Vec<(PathBuf, Option<File>)> {
     let mut tree = tree();

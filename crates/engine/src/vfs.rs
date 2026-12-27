@@ -29,7 +29,7 @@ impl File {
     pub fn read(&self) -> io::Result<Vec<u8>> {
         match &self.0 {
             Source::Loose(path) => disk::read(path),
-            Source::Packed(file, entry) => entry.read(file),
+            Source::Packed(file, entry) => entry.read(file, archive::ENTRY_LIMIT),
         }
     }
 }

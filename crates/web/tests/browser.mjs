@@ -40,8 +40,8 @@ export function told({ busy, between, card }) {
 }
 
 // `profile` is the folder where Firefox keeps everything. `game` and `installer`
-// are what the page may have. The result asks for one job after the other.
-export async function start({ profile, game, installer, recording, graphics = "yes" }) {
+// are what the page may have, and `bring` files of the player by their names. The result asks for one job after the other.
+export async function start({ profile, game, installer, recording, bring = {}, graphics = "yes" }) {
   writeFileSync(join(profile, "user.js"), GRAPHICS[graphics]);
   const files = game ? filesIn(game) : [];
   const known = new Set(files.map((file) => file.path));
@@ -69,6 +69,8 @@ export async function start({ profile, game, installer, recording, graphics = "y
       response.end(JSON.stringify(files));
     } else if (path === "/installer" && installer) {
       createReadStream(installer).pipe(response);
+    } else if (path.startsWith("/bring/") && bring[path.slice(7)]) {
+      createReadStream(bring[path.slice(7)]).pipe(response);
     } else if (path === "/recording" ? recording : path.startsWith("/game/") && known.has(path.slice(6))) {
       const file = path === "/recording" ? recording : join(game, path.slice(6));
       const [, start, end] = request.headers.range.match(/(\d+)-(\d+)/).map(Number);

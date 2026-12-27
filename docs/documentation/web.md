@@ -38,7 +38,7 @@ Only a page may lock the mouse and open an audio device, so the work is split:
 
 | File | What it does |
 |---|---|
-| `worker.js` | Runs the engine for each picture, passes on what the player did since the last one, and saves new files every two seconds |
+| `worker.js` | Runs the engine for each picture, passes on what the player did since the last one, and saves what the game wrote |
 | `input.js` | Keys, mouse and wheel. `keys.rs` turns the browser's names of keys into those of scripts |
 | `sound.js` | Plays the list of voices with Web Audio, and the music |
 
@@ -46,10 +46,37 @@ Only a page may lock the mouse and open an audio device, so the work is split:
 - To lock the mouse, a browser wants a click shortly before. If it refuses, the page asks for one. That click doesn't reach the game.
 - Shortcuts with Command stay with the browser. All other keys go to the game. The page asks before it closes, because Ctrl+W is one of them in some browsers.
 - While the page is hidden the game stands still, and so does the sound. It doesn't catch up later.
-- Closing the page loses what the game wrote in the last two seconds.
+- The scripts save all settings only when the game quits. The page does the same when it hides or closes, except while a recording plays. In Chrome a tenth of a second between the question whether to leave and the answer was enough. If the browser closes without asking, the last changes can be lost. A recording that is being made is lost.
 - Rooms sound a little different from the Mac, which brings its own echoes. The page makes them from noise.
 
-Not there yet: other players, new accounts, choosing a resolution or the whole screen in the game's settings (use the browser for that), and a way to bring in recordings, maps or mods.
+Not there yet: other players, new accounts, and choosing a resolution or the whole screen in the game's settings (use the browser for that).
+
+## Recordings, maps, mods and settings
+
+Drop them on the start page, or choose them there. The page looks at what is inside:
+
+| What | Where it goes |
+|---|---|
+| `.rec`, also in a folder or a `.zip` | `user/base/recordings/`. If the name is taken, the new one gets a number |
+| `.vl2` alone, at the top of a `.zip`, or in a folder `base` | `user/base/`, as a map pack. One with the same name is replaced |
+| A folder with `scripts`, `missions` and the like or with archives in it, also in a `.zip` | `user/NAME/`, as a mod. An older version goes, but its settings and recordings stay |
+| `NAME/prefs/*.cs` and nothing of the above | `user/NAME/prefs/`, as settings |
+
+A folder that only holds map packs therefore looks like a mod. Choose the `.vl2` files themselves instead.
+
+**Save my settings** gives a `.zip` with the `prefs` folders. Unpacked into `user/` it also works on a Mac, and the page takes a `.zip` made from those folders. It can contain passwords that you typed into the game, such as the one of a server that you host. Settings are scripts, so only take those of people whose mods you would run.
+
+**Watch** plays a recording without a mod, as `tribes play` does. It is grey if the map isn't there. Recordings made here are only in the browser, so **Save** those that you want to keep.
+
+| File | What it does |
+|---|---|
+| `parcel.rs` | `Parcel` holds what the player chose. `sort` says where each file goes, and `copy` hands it over in pieces |
+| `shelf.rs` | `list` finds everything that is there, `settings` packs the settings |
+| `things.rs` | What `worker.js` calls of both |
+| `store.js` | `add`, `removeThing` and `fileAt` change the storage |
+| `shelf.js` | The list on the page, and what is chosen or dropped |
+
+The first two run without a browser, so `cargo test -p tribes-web` tests them.
 
 ## Pictures
 
@@ -70,6 +97,7 @@ A player chooses the installer once. `store.js` keeps everything in the browser'
 2. The file `complete` comes last. Without it the game doesn't count as there. If anything goes wrong, all of `game/` is removed.
 3. `mount` gives the engine all files of `game/` and `user/`. Reading one takes a part of it with `FileReaderSync`.
 4. `keep` writes what the game changed to `user/`.
+5. Removing the game leaves `user/`. The page then says how much that is, and can remove it too.
 
 The browser may delete all this if it needs room. `index.js` asks it not to, but it can refuse. Then the player has to choose the installer again, and settings are lost.
 
@@ -82,7 +110,7 @@ crates/web/build.sh
 cargo build --release -p tribes-web --examples
 node crates/web/tests/probe.mjs cache/GameData-564721416 Katabatic 0
 node crates/web/tests/sight.mjs cache/GameData-564721416
-node crates/web/tests/import.mjs original/tribes2gsi.exe cache/GameData-564721416
+node crates/web/tests/import.mjs original/tribes2gsi.exe cache/GameData-564721416 [RECORDING]
 node crates/web/tests/speed.mjs original/tribes2gsi.exe cache/GameData-564721416 1920x1200 2400 Sanctuary 16
 ```
 
@@ -94,7 +122,7 @@ Without bots, no number may differ by more than 0.001. With bots, small differen
 
 Solid things have to be written with full alpha. Zen showed the page through the canvas wherever the first layer of the ground had no weight, although wgpu asks for an opaque canvas. Firefox does the same. Pictures that a test reads from the page don't show this, so the tests of the engine check the alpha.
 
-`import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it plays Katabatic on the real page: it walks, turns, jumps, listens, opens the menu with Escape, keeps a setting, quits, and looks for the setting after a new start. The mouse is only locked in pretence, because that needs a person's click. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
+`import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it plays Katabatic on the real page: it walks, turns, jumps, listens, opens the menu with Escape, keeps a setting, leaves, and looks for the setting after a new start, once after quitting and once after closing the page. Then it brings a mod, a map pack and a recording, uses them, takes the settings out and in again, and removes everything. The recording has to be one whose map comes with the game; without one that part is left out. The mouse is only locked in pretence, because that needs a person's click. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
 
 Without a window, Firefox needs two settings for WebGPU, which `browser.mjs` makes in a profile of its own. A Firefox with a window has not been tested.
 

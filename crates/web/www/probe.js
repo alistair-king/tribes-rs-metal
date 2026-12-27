@@ -153,10 +153,12 @@ async function play() {
   await wait(1500);
   key("keyup", "KeyE", "e");
   result.walked = far(before, await place());
-  await wait(1000);
-  before = await place();
-  await wait(500);
-  result.stood = far(before, await place());
+  // The way may have led over an edge. Whoever lands without a key held stops.
+  await until("the player to stand", async () => {
+    before = await place();
+    await wait(500);
+    return (result.stood = far(before, await place())) < 0.01;
+  }, 10);
   for (let i = 0; i < 20; i++) mouse("mousemove", { movementX: 10, movementY: 0 });
   await wait(200);
   result.turned = Math.abs((await place())[6] - before[6]);
@@ -186,15 +188,123 @@ async function play() {
   result.menu = await until("the menu", async () => (await ask("return Canvas.getContent().getName();")) === "LobbyGui");
   await wait(300);
   result.freed = part("invitation").hidden;
-  await ask('$pref::fromTheTest = "kept"; export("$pref::*", "prefs/ClientPrefs.cs", false);');
-  // Time for the page to put the file away.
-  await wait(3000);
+  // No script saves this now. It has to survive both ways to leave.
+  await ask(`$pref::fromTheTest = "${asked.get("setting")}";`);
+  if (asked.get("leave") === "close") {
+    view.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    // As long as a quick person needs for the question of the browser.
+    await wait(300);
+    frame.remove();
+    return JSON.stringify(result);
+  }
   await ask("quit();");
   await until("a new page", () => frame.contentDocument !== page && part("play") && !part("play").hidden);
   return JSON.stringify(result);
 }
 
-const pages = { page: usePage, refusal, play };
+// Bring files, use them, and take the settings along.
+async function shelf() {
+  const result = {};
+  const { frame, part, shows } = await openPage();
+  const view = () => frame.contentWindow;
+  const bring = async (name) => new File([await (await fetch(`/bring/${name}`)).blob()], name);
+  // The page tells what became of the files.
+  const news = () => until("news", () => !part("shelf").hidden && part("news").textContent);
+  const add = async (...files) => {
+    const chosen = new DataTransfer();
+    for (const file of files) chosen.items.add(file);
+    const input = part("shelf").querySelector("input");
+    input.files = chosen.files;
+    input.dispatchEvent(new Event("change"));
+    return news();
+  };
+  const rows = () => [...part("things").querySelectorAll(".thing")].map((row) => row.querySelector("p").textContent);
+  const press = (row, label) => {
+    const buttons = [...part("things").querySelectorAll(".thing")[row].querySelectorAll("button")];
+    buttons.find((button) => button.textContent === label).click();
+  };
+  const ask = (script) =>
+    new Promise((answer) => {
+      const { worker } = view().game;
+      worker.addEventListener("message", function listen({ data }) {
+        if (data.answer === undefined) return;
+        worker.removeEventListener("message", listen);
+        answer(data.answer);
+      });
+      worker.postMessage({ ask: script });
+    });
+  // Start, look at something, and leave again.
+  const visit = async (start, look) => {
+    const page = frame.contentDocument;
+    start();
+    await until("the licence or a picture", () => !part("accept").hidden || page.querySelector("canvas.ready"));
+    if (!part("accept").hidden) part("accept").click();
+    await until("a picture", () => page.querySelector("canvas.ready"));
+    const seen = await look();
+    ask("quit();");
+    await until("a new page", () => frame.contentDocument !== page && part("shelf") && !part("shelf").hidden);
+    return seen;
+  };
+
+  await shows("shelf");
+  result.added = await add(await bring("newmode.zip"), await bring("Pack.vl2"), new File(["no"], "notes.txt"));
+  const script = await bring("fast.cs");
+  Object.defineProperty(script, "webkitRelativePath", { value: "Fast/scripts/autoexec/fast.cs" });
+  view().game.shelf().choose([script]);
+  result.folder = await news();
+  result.rows = rows();
+  const mod = () => part("mods").querySelector("select");
+  result.mods = [...mod().options].map((option) => option.value);
+  mod().value = "Fast";
+  mod().dispatchEvent(new Event("change"));
+  result.paths = await visit(() => part("play").click(), () => ask("return getModPaths() SPC $Fast;"));
+  result.chosen = mod().value;
+
+  if (asked.has("recording")) {
+    result.recording = (await add(await bring("one.rec"))) === "Added the recording one.";
+    result.again = (await add(await bring("one.rec"))) === "Added the recording one.";
+    result.names = rows().slice(0, 2).map((text) => text.split(/\d+:/)[0]);
+    result.watched = await visit(
+      () => press(0, "Watch"),
+      () => until("the recording", async () => Number(await ask("return isPlayingDemo() * getDemoCurrentTime();")) > 1000),
+    );
+    for (let i = 0; i < 2; i++) {
+      view().confirm = () => true;
+      const count = rows().length;
+      press(0, "Remove");
+      await until("one less", () => rows().length === count - 1);
+    }
+  }
+
+  // Take the settings, lose them, and bring them back.
+  let taken;
+  view().HTMLAnchorElement.prototype.click = function () {
+    taken = { name: this.download, blob: fetch(this.href).then((answer) => answer.blob()) };
+  };
+  part("settings").click();
+  await until("the settings", () => taken);
+  const prefs = async () => {
+    let folder = await navigator.storage.getDirectory();
+    for (const name of ["user", "base", "prefs"]) folder = await folder.getDirectoryHandle(name);
+    return folder;
+  };
+  const read = async () => (await (await (await prefs()).getFileHandle("clientPrefs.cs")).getFile()).text();
+  const before = await read();
+  await (await prefs()).removeEntry("clientPrefs.cs");
+  result.settings = await add(new File([await taken.blob], taken.name));
+  result.same = before.length > 100 && before === (await read());
+
+  view().confirm = () => true;
+  while (rows().length) {
+    const count = rows().length;
+    press(0, "Remove");
+    await until("one less", () => rows().length === count - 1);
+  }
+  result.left = [...mod().options].map((option) => option.value);
+  return JSON.stringify(result);
+}
+
+const pages = { page: usePage, refusal, play, shelf };
 if (!job) {
   state("Waiting for a test…");
   goOn();

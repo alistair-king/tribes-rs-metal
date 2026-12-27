@@ -11,7 +11,7 @@ file.rec ── recording ──> start ───> Connection, with everything k
 
 ## `recording.rs`
 
-- `Recording::open(file)` and `Recording::parse(bytes)` read a `.rec` file. `Recording::head(bytes)` only looks up version and length. It has `protocol`, `length_ms` and `cut`, which says that the file ends too early. What is there can still be used.
+- `Recording::open(file)` and `Recording::parse(bytes)` read a `.rec` file. `Recording::opening(file)` reads only the start, which has the mission. `Recording::head(bytes)` only looks up version and length. It has `protocol`, `length_ms` and `cut`, which says that the file ends too early. What is there can still be used.
 - `start(wheels)` gives a `Connection` and a `Record` with the state at the start.
 - `blocks()` iterates over `(time in ms, Block)`. A `Block` is a `Packet`, `Sent`, a `Move` or a `View`. Always use this time and don't count moves: in protocol 48 they stop while the connection stalls.
 - `Tape` is a recording in the making. `Tape::new(start)` takes the `Record` that `start` would give, `add` appends a `Block`, and `file` returns the bytes of the whole file.

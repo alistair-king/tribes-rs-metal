@@ -1,10 +1,12 @@
 // The page: it takes the installer, then shows the game, which runs in worker.js.
 import { Input } from "./input.js";
+import { Shelf, size } from "./shelf.js";
 import { Sound } from "./sound.js";
 
 const part = (id) => document.getElementById(id);
-const PARTS = ["choose", "progress", "wait", "note", "licence", "accept", "play", "forget"];
+const PARTS = ["choose", "progress", "wait", "note", "licence", "accept", "play", "forget", "mods", "shelf", "left"];
 const input = part("choose").querySelector("input");
+const READY = ["mods", "play", "shelf", "forget"];
 const worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
 // index.html?options=-mission Katabatic CTF -bot 4
 const asked = new URLSearchParams(location.search);
@@ -16,8 +18,10 @@ const MOST_PIXELS = asked.has("full") ? Infinity : 3072 * 1800;
 
 let keys;
 let sound;
+// A recording that starts instead of the menu.
+let recording;
 // For tests, and whoever likes to look.
-window.game = { worker, sound: () => sound };
+window.game = { worker, sound: () => sound, shelf: () => shelf };
 
 function show(text, ...ids) {
   part("state").textContent = text;
@@ -27,7 +31,19 @@ const answers = {
   part: (done) => (part("progress").value = done),
   error: (text) => show(text, "choose", "note"),
   ready: (ready) =>
-    ready ? show("The game is unpacked and ready.", "play", "forget") : show("The game isn't here yet.", "choose", "note"),
+    ready ? show("The game is unpacked and ready.", ...READY) : show("The game isn't here yet.", "choose", "note"),
+  // What stays when the game is removed.
+  left(bytes) {
+    part("left").hidden = !bytes;
+    part("left").querySelector("span").textContent = size(bytes);
+  },
+  things: (things) => shelf.show(things),
+  news: (text) => (part("news").textContent = text),
+  file({ name, blob }) {
+    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  },
   dress(pictures) {
     const { background, title } = pictures || {};
     // The game stretches it in the same way.
@@ -78,31 +94,51 @@ function take(file) {
   worker.postMessage({ installer: file });
 }
 input.onchange = () => take(input.files[0]);
-part("forget").onclick = () => worker.postMessage({ forget: true });
+part("forget").onclick = () => send({ forget: true });
+part("left").querySelector("button").onclick = () =>
+  confirm("Remove your settings, recordings, maps and mods from this browser?") && worker.postMessage({ forgetAll: true });
+
+const send = (message) => {
+  part("news").textContent = "";
+  if (message.parcels) {
+    navigator.storage.persist?.();
+    part("progress").value = 0;
+    show("Adding…", "progress");
+  }
+  worker.postMessage(message);
+};
+const shelf = new Shelf(part, send, (path) => begin(path));
 for (const name of ["dragenter", "dragover", "dragleave", "drop"]) {
   document.addEventListener(name, (event) => {
     event.preventDefault();
-    part("choose").classList.toggle("over", name === "dragenter" || name === "dragover");
-    if (name === "drop" && !part("choose").hidden) take(event.dataTransfer.files[0]);
+    for (const id of ["choose", "shelf"]) part(id).classList.toggle("over", name === "dragenter" || name === "dragover");
+    if (name !== "drop") return;
+    if (!part("choose").hidden) take(event.dataTransfer.files[0]);
+    else if (!part("shelf").hidden) shelf.drop(event.dataTransfer).catch((e) => answers.news(`That didn't work: ${e.message}`));
   });
 }
 
 const tell = (...event) => worker.postMessage({ event });
-part("play").onclick = () => {
+part("play").onclick = () => begin();
+function begin(path) {
+  recording = path;
   sound = new Sound(() => tell("music_ended"));
   show("Loading…", "wait");
   worker.postMessage({ check: true });
-};
+}
 part("accept").onclick = () => {
   show("Loading…", "wait");
   start(true);
 };
+const save = () => worker.postMessage({ save: true });
 // The canvas fills the page.
 function start(accepted) {
   const canvas = document.createElement("canvas");
   part("invitation").before(canvas);
   const pixels = canvas.transferControlToOffscreen();
-  worker.postMessage({ play: pixels, options, accepted }, [pixels]);
+  // The start script skips what follows the mod, so that comes last.
+  const mod = !recording && shelf.mod.value && !options.includes("-mod") ? ["-mod", shelf.mod.value] : [];
+  worker.postMessage({ play: pixels, options: recording ? [] : [...options, ...mod], recording, accepted }, [pixels]);
   new ResizeObserver(([entry]) => {
     const exact = entry.devicePixelContentBoxSize?.[0];
     const { width, height } = entry.contentRect;
@@ -113,6 +149,10 @@ function start(accepted) {
   keys = new Input(canvas, tell, (shown) => (part("invitation").hidden = !shown));
   document.addEventListener("visibilitychange", () => {
     sound.pause(document.hidden);
-    if (document.hidden) tell("release");
+    if (!document.hidden) return;
+    tell("release");
+    save();
   });
+  // While the browser asks whether to leave, the worker goes on.
+  window.addEventListener("beforeunload", save);
 }

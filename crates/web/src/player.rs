@@ -33,6 +33,7 @@ impl Platform for Browser {
 }
 
 const SETTINGS: &str = "base/prefs/clientPrefs.cs";
+const SAVE: &str = r#"if (!isPlayingDemo()) export("$pref::*", "prefs/ClientPrefs.cs", false);"#;
 
 /// The licence of the game, if the player has not accepted it yet, as a text of
 /// Windows.
@@ -64,14 +65,22 @@ pub struct Player {
 }
 #[wasm_bindgen]
 impl Player {
-    /// `options` are the same as on a Mac.
-    pub async fn open(canvas: OffscreenCanvas, options: Vec<String>) -> Result<Player, JsError> {
+    /// `options` are the same as on a Mac. `recording` is one to watch.
+    pub async fn open(
+        canvas: OffscreenCanvas,
+        options: Vec<String>,
+        recording: Option<String>,
+    ) -> Result<Player, JsError> {
         // Without WebGPU there is no need to load anything.
         let screen = Screen::open(canvas).await.map_err(|e| JsError::new(&e))?;
         let options = boot::complete(&options);
         let vm = boot::boot(&Browser, Path::new(GAME), Path::new(USER), &options);
+        let mut vm = vm.map_err(told)?;
+        if let Some(file) = recording {
+            vm.watch(Path::new(&file));
+        }
         Ok(Self {
-            play: Play::new(vm.map_err(told)?),
+            play: Play::new(vm),
             screen,
             size: [1.; 2],
             speaker: Speaker::default(),
@@ -204,6 +213,15 @@ impl Player {
     }
     pub fn music_ended(&mut self) {
         self.tell(event(Kind::MusicEnd));
+    }
+
+    /// Save all settings, as scripts do when the game quits. A page may close
+    /// without a word. What a recording has set isn't the player's.
+    pub fn save(&mut self) {
+        self.play.ask(SAVE);
+    }
+    pub fn close(self) {
+        self.play.close();
     }
 
     pub fn is_lost(&self) -> bool {

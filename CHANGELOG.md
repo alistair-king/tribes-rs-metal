@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.68 — 2026-12-28
+
+### Added
+
+- The start page in a browser takes recordings, map packs and mods, dropped or chosen, and lists them. Recordings can be watched and saved from there, and one says if its map is missing.
+- A list next to **Play** chooses the mod, and the browser remembers it.
+- **Save my settings** puts all settings into a file, which the page and a Mac can take back.
+
+### Changed
+
+- When the game ends, it calls `onExit`, as the original does. The scripts save all settings there. Before, only screens that save by themselves did, also on a Mac.
+- The page in a browser saves files as soon as the game writes them, and all settings when it hides or closes.
+
 ## 0.2.67 — 2026-12-28
 
 ### Added

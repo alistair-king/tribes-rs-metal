@@ -20,16 +20,22 @@ extern "C" {
     #[wasm_bindgen(method, catch)]
     fn read(this: &Handle, bytes: &mut [u8], offset: f64) -> Result<f64, JsValue>;
     #[wasm_bindgen(method, catch)]
-    fn write(this: &Handle, bytes: &[u8]) -> Result<(), JsValue>;
+    pub fn write(this: &Handle, bytes: &[u8]) -> Result<(), JsValue>;
     #[wasm_bindgen(js_namespace = console)]
     fn error(text: &str);
     #[wasm_bindgen(js_namespace = performance)]
     fn now() -> f64;
 }
 
-struct Remote {
+pub struct Remote {
     handle: Handle,
     size: u64,
+}
+impl Remote {
+    pub fn new(handle: Handle, size: f64) -> Self {
+        let size = size as u64;
+        Self { handle, size }
+    }
 }
 // SAFETY: a worker without shared memory has only one thread.
 unsafe impl Send for Remote {}
@@ -63,9 +69,13 @@ fn start() {
 /// `user/`. `changed` is in milliseconds since 1970.
 #[wasm_bindgen]
 pub fn add_file(path: &str, handle: Handle, size: f64, changed: f64) {
-    let size = size as u64;
     let changed = SystemTime::UNIX_EPOCH + Duration::from_millis(changed as u64);
-    disk::add(Path::new(path), Remote { handle, size }, changed);
+    disk::add(Path::new(path), Remote::new(handle, size), changed);
+}
+/// Forget all files, to put them in place anew.
+#[wasm_bindgen]
+pub fn clear_files() {
+    disk::clear();
 }
 
 /// A file that the game wrote, or deleted if it has no data.
@@ -99,8 +109,7 @@ impl Import {
     #[wasm_bindgen(constructor)]
     pub fn new(handle: Handle, size: f64) -> Result<Import, JsError> {
         let path = Path::new("installer");
-        let size = size as u64;
-        disk::add(path, Remote { handle, size }, SystemTime::UNIX_EPOCH);
+        disk::add(path, Remote::new(handle, size), SystemTime::UNIX_EPOCH);
         Ok(Self {
             unpacker: Unpacker::open(path).map_err(told)?,
             data: Vec::new(),
