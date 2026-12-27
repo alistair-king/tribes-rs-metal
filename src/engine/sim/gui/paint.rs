@@ -228,7 +228,7 @@ impl Painter<'_> {
         if vm.host.get(id).is_none() || !vm.host.is_a(id, "GuiControl") {
             return;
         }
-        if &*vm.host.text(id, "visible") != "1" {
+        if !vm.shows(id) {
             return;
         }
         vm.follow_variable(id);

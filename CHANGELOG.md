@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.49 — 2026-12-27
+
+### Changed
+
+- The inventory screen appears every time. Before, it only did the first time, and later the HUD disappeared without it. Scripts hide a dialog before they close it, and the original draws an open dialog all the same.
+- An action has one key, as in the original: a new one replaces the old one, and the settings show it. Before, all keys stayed, and the settings showed the oldest. If your saved keys have several for one action, the last one counts.
+
 ## 0.2.48 — 2026-12-27
 
 ### Added

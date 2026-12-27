@@ -7,7 +7,7 @@
 | File | Subject |
 |---|---|
 | `layout.rs` | Places and sizes. `placed(id)` gives a control's rectangle on the screen |
-| `events.rs` | `point`, `press`, `key`, `typed`: from the mouse and keyboard to a control. Each returns whether the interface used the event |
+| `events.rs` | `point`, `press`, `key`, `typed`: from the mouse and keyboard to a control. Each returns whether the interface used the event. An open dialog shows even if its `visible` is off (`shows` in `gui.rs`) |
 | `paint.rs` | `paint(vm, feed, art, scale, places)` draws all that is visible. Each class has a function here or in its own file |
 | `look.rs`, `art.rs` | Profiles; pictures and fonts |
 | `controls.rs`, `edit.rs`, `lists.rs`, `scroll.rs`, `tabs.rs`, `popup.rs`, `meters.rs`, `log.rs` | Text and buttons, entry fields, lists, scrolling, tabs, menus, sliders, the console |
@@ -20,7 +20,7 @@
 ## Where keys go
 
 1. A key in `GlobalActionMap`, such as the one for the console, skips this step. `Play` offers any other key to `Vm::key`. A dialog, an entry field or a control with a shortcut may take it.
-2. If nobody does, `Vm::input` looks it up in the active `ActionMap` objects, from the newest to `GlobalActionMap`.
+2. If nobody does, `Vm::input` looks it up in the active `ActionMap` objects, from the newest to `GlobalActionMap`. Within a map, `bind` gives a function one key and frees its old one.
 3. The script function bound to it sets variables such as `$mvForwardAction`. `next_move` reads them in the next step.
 
 ## Screen sizes

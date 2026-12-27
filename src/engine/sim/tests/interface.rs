@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::engine::{
-    draw::{Event, Game, Kind},
+    draw::{Event, Game, Kind, Picture},
     play::Play,
     sim::scene::Scene,
 };
@@ -43,7 +43,26 @@ fn the_player_changes_equipment() {
     let (mut vm, _user) = join("inventory-screen");
     key(&mut vm, "numpadenter");
     ticks(&mut vm, 8);
-    picture(&mut vm, "inventory");
+    let first = picture(&mut vm, "inventory");
+    // It also appears when it opens again.
+    key(&mut vm, "numpadenter");
+    ticks(&mut vm, 8);
+    let closed = picture(&mut vm, "inventory-closed");
+    key(&mut vm, "numpadenter");
+    ticks(&mut vm, 8);
+    let again = picture(&mut vm, "inventory-again");
+    let middle = |p: &Picture| {
+        let row = (p.height / 2 * p.width) as usize * 4;
+        p.pixels[row..row + p.width as usize * 4].to_vec()
+    };
+    let changed = |a: &Picture, b: &Picture| {
+        let (a, b) = (middle(a), middle(b));
+        a.iter()
+            .zip(&b)
+            .filter(|(a, b)| a.abs_diff(**b) > 24)
+            .count()
+    };
+    assert!(changed(&closed, &again) > 4 * changed(&first, &again).max(100));
     let armor = "$Hud['inventoryScreen'].data[0, 1]";
     let id = number(&mut vm, armor);
     check(&mut vm, &[(&format!("return {armor}.getText();"), "Scout")]);
@@ -286,7 +305,16 @@ fn a_new_key_is_kept() {
     assert!(is_true(&mut vm, "RemapInputCtrl.isAwake()"));
     assert!(vm.capture("keyboard", "shift f9", true));
     let bound = "return moveMap.getCommand(keyboard, \"shift f9\");";
-    check(&mut vm, &[(bound, "jump")]);
+    check(
+        &mut vm,
+        &[
+            (bound, "jump"),
+            // The old key is free, and the settings show the new one.
+            ("return moveMap.getCommand(keyboard, space);", ""),
+            ("return moveMap.getBinding(jump);", "keyboard\tshift f9"),
+            ("return getField(buildFullMapString($i), 1);", "shift f9"),
+        ],
+    );
     assert!(!vm.capture("keyboard", "k", true), "the dialog is closed");
     vm.eval_text(
         "moveMap.bind(mouse, yaxis, \"SI\", 0.5, pitch);

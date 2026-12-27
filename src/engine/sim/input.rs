@@ -43,6 +43,11 @@ struct Binding {
     scale: f32,
     command: Command,
 }
+impl Binding {
+    fn calls(&self, function: &str) -> bool {
+        matches!(&self.command, Command::Function(name) if name.eq_ignore_ascii_case(function))
+    }
+}
 #[derive(Default)]
 pub(super) struct Input {
     maps: HashMap<u32, Vec<Binding>>,
@@ -244,6 +249,10 @@ const CALLS: &[Row] = &[
     // Device, action, then optional flags with their values, then a function.
     ("ActionMap", "bind", |vm, a| {
         let function = a.last().expect("a function name").clone();
+        // A function has one key in each map. The last one counts.
+        if let Some(bindings) = vm.host.input.maps.get_mut(&this(a)) {
+            bindings.retain(|b| function.is_empty() || !b.calls(&function));
+        }
         let mut binding = bind(vm, a, Command::Function(function));
         if a.len() > 4 {
             let flags = a[3].to_ascii_uppercase();
@@ -287,16 +296,12 @@ const CALLS: &[Row] = &[
         vm.host.input.active.retain(|id| *id != this(a));
         ().into()
     }),
-    // Device and action pairs that call this function.
+    // Device and action that call this function.
     ("ActionMap", "getBinding", |vm, a| {
         let bindings = vm.host.input.maps.get(&this(a));
-        let calls = |b: &&Binding| match &b.command {
-            Command::Function(name) => name.eq_ignore_ascii_case(&a[1]),
-            Command::Code { .. } => false,
-        };
-        let found = bindings.into_iter().flatten().filter(calls);
-        let pairs = found.map(|b| format!("{}\t{}", b.device, b.action));
-        pairs.collect::<Vec<_>>().join("\t").into()
+        let found = bindings.into_iter().flatten().find(|b| b.calls(&a[1]));
+        let pair = found.map(|b| format!("{}\t{}", b.device, b.action));
+        pair.unwrap_or_default().into()
     }),
     ("ActionMap", "getCommand", |vm, a| {
         match find(vm, this(a), &a[1], &a[2]).map(|b| &b.command) {

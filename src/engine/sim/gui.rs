@@ -159,6 +159,9 @@ impl Screen {
         let dialogs = self.dialogs.iter().map(|(_, id)| *id);
         self.content.into_iter().chain(dialogs).collect()
     }
+    fn is_root(&self, id: u32) -> bool {
+        self.content == Some(id) || self.dialogs.iter().any(|(_, dialog)| *dialog == id)
+    }
     pub(super) fn forget(&mut self, id: u32) {
         self.content = self.content.filter(|content| *content != id);
         self.focus = self.focus.filter(|focus| *focus != id);
@@ -273,6 +276,11 @@ impl Vm<Sim> {
             self.host.screen.mouse.forget(id);
             self.notify(id, "onSleep", &[]);
         }
+    }
+    /// Scripts hide a dialog before they close it, and don't show it again when
+    /// they open it. The original only asks what is inside.
+    fn shows(&self, id: u32) -> bool {
+        &*self.host.text(id, "visible") == "1" || self.host.screen.is_root(id)
     }
     fn members(&self, id: u32) -> Vec<u32> {
         let object = self.host.get(id);

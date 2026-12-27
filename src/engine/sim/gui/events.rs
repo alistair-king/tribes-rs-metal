@@ -324,7 +324,7 @@ impl Vm<Sim> {
         found.is_some()
     }
     fn accelerated(&self, id: u32, action: &str) -> Option<u32> {
-        if &*self.host.text(id, "visible") != "1" {
+        if !self.shows(id) {
             return None;
         }
         let key = self.host.text(id, "accelerator");
@@ -344,7 +344,7 @@ impl Vm<Sim> {
     }
     /// Controls that the tab key reaches, in order.
     fn tabs(&mut self, id: u32, found: &mut Vec<u32>) {
-        if !self.host.is_a(id, "GuiControl") || &*self.host.text(id, "visible") != "1" {
+        if !self.host.is_a(id, "GuiControl") || !self.shows(id) {
             return;
         }
         if self.look(id).tab && self.host.screen.is_active(id) {
