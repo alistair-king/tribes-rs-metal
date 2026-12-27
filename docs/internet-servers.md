@@ -75,7 +75,7 @@ A server with a mod can have datablocks whose shapes we lack. Then we get droppe
 
 ## How a player finds a server
 
-`http://master.tribesnext.com/list` gives one address with a port per line, over plain HTTP. The program then asks each server itself with messages 14 and 18, which we already have. `listing.rs` does this since version 0.2.43, but `PAGE` is `None` there until the user agrees that the program asks servers of strangers.
+`http://master.tribesnext.com/list` gives one address with a port per line, over plain HTTP. The program then asks each server itself with messages 14 and 18, which we already have. `listing.rs` does this since version 0.2.44, after the user agreed. On 27 December 2026 the list had 35 servers, and all of them answered both messages. So real servers understand our questions, and we understand their answers.
 
 An address is enough to join, so the list can wait.
 

@@ -9,9 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Where the list is. `None` until the user agrees that the program asks
-/// servers of strangers.
-const PAGE: Option<&str> = None;
+const PAGE: &str = "master.tribesnext.com:80";
 const PATH: &str = "/list";
 /// Until we ask for the list again. The servers themselves are asked each time.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -28,7 +26,7 @@ impl Default for Listing {
     fn default() -> Self {
         Self {
             // Tests have a list of their own.
-            page: PAGE.filter(|_| !cfg!(test)).map(Into::into),
+            page: (!cfg!(test)).then(|| PAGE.into()),
             servers: Vec::new(),
             asked: None,
             coming: None,

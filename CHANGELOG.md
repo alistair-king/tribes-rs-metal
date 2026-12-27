@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.44 — 2026-12-27
+
+### Changed
+
+- The menu shows the servers on TribesNext's list after a login with `-online`. In the first real search, all 35 answered.
+
 ## 0.2.43 — 2026-12-27
 
 ### Added
