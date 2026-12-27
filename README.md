@@ -9,8 +9,6 @@ This has a useful side effect. Whoever changes the scripts changes the game, so 
 This repository contains no game files, only the engine. This is an unofficial fan project. It isn't connected to the makers or owners of Tribes 2, and you need your own copy of the game.
  [TribesNext](https://www.tribesnext.com) is the community project that keeps the original game playable online. We aren't part of it.
 
-PErfomance wise, this
-
 ## What works
 
 - The menus, the HUD, the inventory and score screens, the command map and the chat
@@ -20,7 +18,7 @@ PErfomance wise, this
 - Tribes Next account registration.
 - Net play.
 - Mac specific screen resolutions, etc.
-- Achieves almost solid 120fps on the M1 Pro, at native screen panel resolution.
+- Achieves almost solid 120fps on the M1 Pro, at native screen ``panel resolution.
 
 [PROGRESS.md](PROGRESS.md) has the full list of gaps.
 
