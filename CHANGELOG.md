@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.47 — 2026-12-27
+
+### Changed
+
+- **SETTINGS** offers the sizes that macOS knows for your screen, instead of eight fixed ones.
+- The chosen size counts in full screen too. The game draws that many pixels, and macOS enlarges the picture. Before, full screen ignored it.
+- A size now means pixels in a window as well, so 2560 × 1600 on a Retina screen is what 1280 × 800 was before.
+
 ## 0.2.46 — 2026-12-27
 
 ### Changed

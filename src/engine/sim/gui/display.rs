@@ -2,25 +2,39 @@
 use super::super::{methods::Row, Sim};
 use super::layout::int;
 use crate::engine::{
-    draw,
+    draw::{self, Screen},
     vm::{Value, Vm},
 };
 use std::rc::Rc;
 
 /// Scripts compare this name with those of old drivers.
 const DEVICE: &str = "OpenGL";
-/// Sizes that the settings offer. Wider ones than in the original fit today's
-/// screens.
-const SIZES: [[i32; 2]; 8] = [
-    [640, 480],
-    [800, 600],
-    [1024, 768],
-    [1152, 864],
-    [1280, 800],
-    [1440, 900],
-    [1600, 1000],
-    [1920, 1080],
-];
+/// Offered if there is no screen.
+const PLAIN: [[i32; 2]; 3] = [[1280, 800], [1920, 1200], [2560, 1600]];
+/// The interface needs this much room.
+const LEAST: [i32; 2] = [640, 480];
+/// How far the shape of a size may be from that of the screen.
+const SKEW: f32 = 0.03;
+
+/// The sizes of a screen that have its shape, one for each width.
+fn offered(screen: &Screen) -> Vec<[i32; 2]> {
+    let shape = |[w, h]: [i32; 2]| w as f32 / h.max(1) as f32;
+    let skew = |size| (shape(size) / shape(screen.open) - 1.).abs();
+    let mut sizes = screen.sizes.clone();
+    sizes.retain(|size| {
+        let fits = (0..2).all(|i| (LEAST[i]..=screen.whole[i]).contains(&size[i]));
+        fits && skew(*size) < SKEW
+    });
+    sizes.sort_by(|a, b| a[0].cmp(&b[0]).then(skew(*a).total_cmp(&skew(*b))));
+    sizes.dedup_by_key(|size| size[0]);
+    if sizes.is_empty() {
+        sizes.push(screen.open);
+    }
+    sizes
+}
+fn sizes() -> Vec<[i32; 2]> {
+    draw::screen().map_or(PLAIN.into(), |screen| offered(&screen))
+}
 
 /// A size for the window that the player chose.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,11 +74,12 @@ fn is_full(vm: &Vm<Sim>) -> bool {
 }
 /// The next size in a direction.
 fn walk(vm: &mut Vm<Sim>, by: isize) -> Value {
-    let now = vm.host.screen.size[0];
-    let near = SIZES.iter().position(|size| size[0] >= now);
-    let i = near.unwrap_or(SIZES.len() - 1).saturating_add_signed(by);
+    let now = int(&vm.global("pref::Video::resolution"));
+    let sizes = sizes();
+    let near = sizes.iter().position(|size| size[0] >= now);
+    let i = near.unwrap_or(sizes.len() - 1).saturating_add_signed(by);
     let full = is_full(vm);
-    match SIZES.get(i) {
+    match sizes.get(i) {
         Some(size) => show(vm, *size, full),
         None => false.into(),
     }
@@ -77,8 +92,8 @@ pub(super) const CALLS: &[Row] = &[
         _ => choose(vm, &a[1..], 3),
     }),
     ("", "getResolutionList", |_, _| {
-        let sizes = SIZES.map(|[w, h]| format!("{w} {h} 32"));
-        sizes.join("\t").into()
+        let sizes = sizes().into_iter().map(|[w, h]| format!("{w} {h} 32"));
+        sizes.collect::<Vec<_>>().join("\t").into()
     }),
     ("", "getResolution", |vm, _| {
         let [w, h] = vm.host.screen.size;
@@ -86,7 +101,7 @@ pub(super) const CALLS: &[Row] = &[
     }),
     ("", "getDesktopResolution", |_, _| {
         // Without a screen every size is as good as another.
-        let [w, h] = draw::screen().unwrap_or([i32::from(i16::MAX); 2]);
+        let [w, h] = draw::screen().map_or([i32::from(i16::MAX); 2], |screen| screen.whole);
         format!("{w} {h} 32").into()
     }),
     ("", "getVideoDriverInfo", |_, _| "Apple\tMetal\t\t".into()),
@@ -98,7 +113,39 @@ pub(super) const CALLS: &[Row] = &[
     ("", "nextResolution", |vm, _| walk(vm, 1)),
     ("", "prevResolution", |vm, _| walk(vm, -1)),
     ("", "toggleFullScreen", |vm, _| {
-        let (size, full) = (vm.host.screen.size, is_full(vm));
+        let wish = vm.global("pref::Video::resolution");
+        let mut words = wish.split(' ').map(int);
+        let size = [0; 2].map(|_| words.next().unwrap_or(0));
+        let full = is_full(vm);
         show(vm, size, !full)
     }),
 ];
+
+#[test]
+fn sizes_have_the_shape_of_the_screen() {
+    // Like a MacBook Pro, with a camera at the top.
+    let mac = Screen {
+        whole: [4112, 2658],
+        open: [4112, 2582],
+        sizes: vec![
+            [3456, 2234],
+            [3456, 2160],
+            [1728, 1117],
+            [1728, 1080],
+            [1280, 800],
+            [1280, 800],
+            [1024, 768],
+            [480, 300],
+            [5120, 3200],
+            [4112, 2570],
+        ],
+    };
+    let expected = [[1280, 800], [1728, 1080], [3456, 2160], [4112, 2570]];
+    assert_eq!(offered(&mac), expected);
+    let odd = Screen {
+        whole: [1000, 3000],
+        open: [1000, 3000],
+        sizes: vec![[1280, 720]],
+    };
+    assert_eq!(offered(&odd), [[1000, 3000]]);
+}

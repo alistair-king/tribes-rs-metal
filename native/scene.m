@@ -271,7 +271,28 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     SceneGame game;
     CFTimeInterval last;
     BOOL captured, hidden, shows[SceneShown];
+    // Pixels across the whole screen, or 0 for as many as macOS uses.
+    int32_t across;
+    // What the window gets once it is no longer full.
+    NSSize wished;
 }
+- (BOOL)isFull { return (self.window.styleMask & NSWindowStyleMaskFullScreen) != 0; }
+// How many pixels to draw. The height follows from the shape of the screen, so
+// that nothing gets stretched, and macOS enlarges the picture.
+- (void)measure {
+    NSSize points = self.bounds.size, size = [self convertSizeToBacking:points];
+    if (points.width < 1 || points.height < 1) return;
+    if (self.isFull && across > 0) size = NSMakeSize(across, round(across * points.height / points.width));
+    if (!CGSizeEqualToSize(size, self.drawableSize)) self.drawableSize = size;
+}
+- (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; [self measure]; }
+- (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; [self measure]; }
+- (void)fit {
+    if (wished.width > 0) [self.window setContentSize:[self convertSizeFromBacking:wished]];
+    wished = NSZeroSize;
+}
+- (void)windowDidEnterFullScreen:(NSNotification *)note { [self measure]; }
+- (void)windowDidExitFullScreen:(NSNotification *)note { [self fit]; [self measure]; }
 - (BOOL)acceptsFirstResponder { return YES; }
 // Let the game go on until now. NULL if there is nothing to draw.
 - (const SceneFrame *)step {
@@ -356,8 +377,10 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
 }
 - (void)moved:(NSEvent *)event {
     if (captured) { [self send:SceneMotion code:1 down:NO event:event x:event.deltaX y:event.deltaY]; return; }
-    NSPoint p = [self convertPointToBacking:[self convertPoint:event.locationInWindow fromView:nil]];
-    [self send:SceneMotion code:0 down:NO event:event x:p.x y:self.drawableSize.height - p.y];
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    NSSize points = self.bounds.size, size = self.drawableSize;
+    [self send:SceneMotion code:0 down:NO event:event x:p.x / points.width * size.width
+             y:(1 - p.y / points.height) * size.height];
 }
 - (void)button:(NSEvent *)event down:(BOOL)down {
     if (!captured) [self moved:event];
@@ -417,6 +440,7 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
         NSRect rect = NSMakeRect(0, 0, 1280, 800);
         GameView *view = [[GameView alloc] initWithFrame:rect device:renderer.device];
         view.colorPixelFormat = Color;
+        view.autoResizeDrawable = NO;
         view.preferredFramesPerSecond = NSScreen.mainScreen.maximumFramesPerSecond;
         view->renderer = renderer;
         view->game = *game;
@@ -450,19 +474,45 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
     return 0;
 }
 
-// Give the open window another size, or the whole screen.
-void scene_mode(int32_t width, int32_t height, int32_t full) {
-    NSWindow *window = NSApp.windows.firstObject;
-    if (((window.styleMask & NSWindowStyleMaskFullScreen) != 0) != (full != 0)) [window toggleFullScreen:nil];
-    if (!full) [window setContentSize:NSMakeSize(width, height)];
+static GameView *openView(void) {
+    for (NSWindow *window in NSApp.windows)
+        if ([window.contentView isKindOfClass:GameView.class]) return (GameView *)window.contentView;
+    return nil;
 }
 
-// Size of the main screen. False if there is none.
-int scene_screen(int32_t *size) {
-    NSSize screen = NSScreen.mainScreen.frame.size;
-    size[0] = (int32_t)screen.width;
-    size[1] = (int32_t)screen.height;
-    return NSScreen.mainScreen != nil;
+// Give the open window another size in pixels, or the whole screen.
+void scene_mode(int32_t width, int32_t height, int32_t full) {
+    GameView *view = openView();
+    if (full) view->across = width;
+    else view->wished = NSMakeSize(width, height);
+    // A window only takes another size once it is one.
+    if (view.isFull != (full != 0)) [view.window toggleFullScreen:nil];
+    else if (!full) [view fit];
+    [view measure];
+}
+
+// The screen with the window: its pixels, those that a full window gets, and
+// the sizes that macOS knows for it. The result is how many of those there are.
+int scene_screen(int32_t *whole, int32_t *open, int32_t *sizes, int32_t most) {
+    NSScreen *screen = openView().window.screen ?: NSScreen.mainScreen;
+    if (!screen) return 0;
+    double scale = screen.backingScaleFactor;
+    NSSize size = screen.frame.size;
+    whole[0] = open[0] = (int32_t)(size.width * scale);
+    whole[1] = (int32_t)(size.height * scale);
+    // Nothing is drawn beside the camera.
+    open[1] = (int32_t)((size.height - screen.safeAreaInsets.top) * scale);
+    CGDirectDisplayID display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    NSDictionary *all = @{(__bridge id)kCGDisplayShowDuplicateLowResolutionModes: @YES};
+    NSArray *modes = CFBridgingRelease(CGDisplayCopyAllDisplayModes(display, (__bridge CFDictionaryRef)all));
+    int count = 0;
+    for (id one in modes) {
+        CGDisplayModeRef mode = (__bridge CGDisplayModeRef)one;
+        int32_t both[2][2] = {{(int32_t)CGDisplayModeGetWidth(mode), (int32_t)CGDisplayModeGetHeight(mode)},
+                              {(int32_t)CGDisplayModeGetPixelWidth(mode), (int32_t)CGDisplayModeGetPixelHeight(mode)}};
+        for (int i = 0; i < 2 && count < most; i++, count++) memcpy(sizes + 2 * count, both[i], sizeof both[i]);
+    }
+    return count;
 }
 
 // Draw one picture into memory as RGBA, without a window.

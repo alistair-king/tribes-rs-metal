@@ -444,7 +444,7 @@ extern "C" {
     #[cfg(test)]
     fn sound_check(sound: *const speaker::Sound) -> i32;
     fn scene_mode(width: i32, height: i32, full: i32);
-    fn scene_screen(size: *mut i32) -> i32;
+    fn scene_screen(whole: *mut i32, open: *mut i32, sizes: *mut [i32; 2], most: i32) -> i32;
     fn scene_picture(shader: *const i8, f: *const Frame, w: u32, h: u32, rgba: *mut u8) -> i32;
 }
 
@@ -511,17 +511,35 @@ pub fn time(game: &mut dyn Game, seconds: f64, size: [u32; 2], count: usize) -> 
     assert_eq!(failed, 0, "Metal is not available");
     result
 }
-/// Give the open window another size, or the whole screen.
+/// Give the open window another size in pixels, or the whole screen.
 pub fn set_mode(size: [i32; 2], full: bool) {
-    // SAFETY: plain numbers. Without a window this does nothing.
+    // SAFETY: plain numbers, and the game runs in its window.
     unsafe { scene_mode(size[0], size[1], i32::from(full)) }
 }
-/// Size of the main screen, if there is one.
-pub fn screen() -> Option<[i32; 2]> {
-    let mut size = [0; 2];
-    // SAFETY: the call writes two numbers.
-    let found = unsafe { scene_screen(size.as_mut_ptr()) };
-    (found != 0).then_some(size)
+/// More sizes than macOS knows for any screen.
+const MOST_SIZES: usize = 1024;
+/// Everything here is in pixels.
+pub struct Screen {
+    pub whole: [i32; 2],
+    /// Without the part beside the camera, where nothing is drawn.
+    pub open: [i32; 2],
+    /// What macOS could switch the screen to, in no order.
+    pub sizes: Vec<[i32; 2]>,
+}
+/// The screen with the window, or the main one before there is a window.
+pub fn screen() -> Option<Screen> {
+    let ([mut whole, mut open], mut sizes) = ([[0; 2]; 2], vec![[0; 2]; MOST_SIZES]);
+    // SAFETY: the call writes two numbers each, and no more sizes than fit.
+    let count = unsafe {
+        scene_screen(
+            whole.as_mut_ptr(),
+            open.as_mut_ptr(),
+            sizes.as_mut_ptr(),
+            MOST_SIZES as i32,
+        )
+    };
+    sizes.truncate(count as usize);
+    (count > 0).then_some(Screen { whole, open, sizes })
 }
 /// Play a feed for a moment without a window or a sound. The result is how many
 /// voices started, or nothing without a device.

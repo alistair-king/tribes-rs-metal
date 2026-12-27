@@ -15,7 +15,7 @@
 | `shell.rs` | The green and blue frames of the menus |
 | `hud.rs`, `slots.rs`, `markers.rs` | Gauges, compass and clock; weapons and items; marks over players |
 | `map.rs`, `icons.rs`, `tree.rs`, `views.rs` | The command map, and views of the world or of a model inside other controls |
-| `display.rs` | Resolution and full screen, as scripts see them |
+| `display.rs` | Resolution and full screen, as scripts see them. `offered` picks the sizes of `draw::screen` that have the shape of the screen. Sizes are pixels. In full screen only the width counts, and `measure` in `scene.m` finds the height |
 
 ## Where keys go
 
