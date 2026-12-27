@@ -540,3 +540,16 @@ fn the_mac_menu_shows_the_frame_rate_and_times() {
     play.vm.eval_text("Canvas.setContent(LaunchGui);");
     shoot(&mut Scene::default(), &mut play.vm, 0., "rate-menu");
 }
+
+/// The scripts save what the player changed when the game ends.
+#[test]
+#[ignore = "requires the local installer"]
+fn leaving_the_game_saves_the_settings() {
+    let user = folder("leave");
+    let mut vm = super::mirror::viewer(&user);
+    vm.eval_text("$pref::fromTheTest = 5;");
+    crate::play::Play::new(vm).close();
+    let file = user.0.join("user/base/prefs/clientPrefs.cs");
+    let settings = std::fs::read_to_string(file).unwrap().to_lowercase();
+    assert!(settings.contains("$pref::fromthetest = 5;"), "{settings}");
+}

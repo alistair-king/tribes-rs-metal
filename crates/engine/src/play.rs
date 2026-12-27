@@ -65,6 +65,8 @@ impl Play {
     pub fn close(mut self) -> Option<Vec<String>> {
         self.vm.stop_recording();
         self.vm.hang_up();
+        // The scripts save all settings there.
+        self.vm.call("onExit", &[]);
         self.vm.host.successor.take()
     }
     /// Keeps `$fps::real` up to date.
