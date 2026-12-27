@@ -69,7 +69,7 @@ Approved on 27 December 2026, on this Mac only.
 
 → Check: a new account opens in a new game, and no failure damages the files. **Done.** `a_player_makes_an_account`, `failed_accounts_leave_nothing_wrong` and `no_account_is_made_by_accident` stand for it.
 
-4. The user asks TribesNext. If they agree: take the key of the service from the patch, ask whether a name is free, then make one account. **Needs its own approval.**
+4. The user asks TribesNext. If they agree: put the key of the service (found, see the research) and its address in, ask whether a name is free, then make one account. **Needs its own approval.**
 
 ### Later
 

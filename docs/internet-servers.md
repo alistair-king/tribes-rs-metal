@@ -106,7 +106,9 @@ This follows from reading the scripts of the patch RC2a, from 2009. We ran nothi
 
 **Our program** checks the signature on the address and on the certificate, and that the certificate has our name and key. macOS makes the key, with 1,024 bits, the longest that the patch offers. If the answer to `SIGN` is missing or wrong, the account may exist all the same, so the key goes to `private.store` and the player is told. `account.rs` contains neither the address nor the key of the real service.
 
-To switch it on, we need the agreement of TribesNext, and the public key of the service. The patch keeps that key inside the program, and we haven't looked for it. The first request should be a question for a name, since that makes nothing.
+**The public key of the service** is in the patch. Its installer adds a library, `apotheosis.dll`, which joins the key into the code of the signature check when the game starts. The exponent is 3. The modulus has 4,096 bits and lies as 512 raw bytes at file offset `0x2641` of the library (`0x61e44441` in memory). The bytes have the SHA-256 sum `08e6b413ee90fb600cd4b74e4316f1bd637559d109f4c9279938b98107bad1b8`. The same key signs the address and the certificates. Two more keys beside it check updates and "delegations", by the names of their functions. We haven't seen a real signature yet, so the first answer to `GET /auth` will be the proof.
+
+To switch it on, we need the agreement of TribesNext. The first request should be a question for a name, since that makes nothing.
 
 ## What we have
 

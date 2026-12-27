@@ -10,7 +10,7 @@ use crate::engine::vm::{from_bytes, to_bytes, Vm};
 use num_bigint::BigUint;
 use std::{
     io::{self, Read, Write},
-    net::{SocketAddr, TcpStream},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::mpsc::{channel, Receiver, TryRecvError},
     thread,
     time::{Duration, Instant},
@@ -146,7 +146,7 @@ impl Service {
         let signed = body.lines().find_map(|line| line.trim().split_once('\t'));
         signed
             .filter(|(address, signature)| self.key.has_signed(address, signature))
-            .and_then(|(address, _)| address.parse().ok())
+            .and_then(|(address, _)| address.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4))
             .ok_or_else(|| told("The address of the account service isn't signed by TribesNext."))
     }
     fn make(&self, name: &str, password: &str) -> Result<Made, Refusal> {

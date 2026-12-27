@@ -192,7 +192,8 @@ fn account_service(mood: &'static str) -> (Service, Arc<Mutex<Vec<String>>>) {
                 _ => {
                     let other = Key::new().unwrap();
                     let signer = if mood == "false page" { &other } else { &own };
-                    let signature = signer.sign(&address.to_string()).unwrap();
+                    let address = format!("localhost:{}", address.port());
+                    let signature = signer.sign(&address).unwrap();
                     format!("HTTP/1.1 200 OK\r\nServer: x\r\n\r\n{address}\t{signature}")
                 }
             };
