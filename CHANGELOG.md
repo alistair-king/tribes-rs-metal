@@ -8,7 +8,7 @@
 
 ### Changed
 
-- The installer is read in pieces, not all at once. The first start needs much less memory.
+- The installer is read in pieces, not all at once, so that a browser has room for it.
 
 ## 0.2.54 — 2026-12-27
 
