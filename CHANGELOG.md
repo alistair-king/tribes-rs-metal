@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.57 — 2026-12-27
+
+### Added
+
+- The page for browsers shows how fast pictures come.
+
+### Changed
+
+- The page for browsers draws at most 2560×1600 pixels and stretches them. On a whole large screen, pictures came up to half a second late.
+
 ## 0.2.56 — 2026-12-27
 
 ### Added

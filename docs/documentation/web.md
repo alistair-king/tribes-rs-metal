@@ -25,7 +25,7 @@ What a browser doesn't have:
 
 On a Mac `wgpu` uses Metal, so the engine's tests draw each of their 126 pictures with both renderers. No colour differs by more than 2 of 255, and the tests allow 3. The game for the Mac doesn't contain `wgpu`; only the tests use it.
 
-In a browser, `screen.rs` draws on a canvas that the page has handed to the worker. If the graphics card forgets everything, for example after a driver has crashed, it starts again on the same canvas and the scene sends all pictures once more. `sight.rs` is the view from a fixed place. The canvas has one pixel for each of the screen's, also on screens with twice as many.
+In a browser, `screen.rs` draws on a canvas that the page has handed to the worker. If the graphics card forgets everything, for example after a driver has crashed, it starts again on the same canvas and the scene sends all pictures once more. `sight.rs` is the view from a fixed place. The canvas has one pixel for each of the screen's, also on screens with twice as many, but at most 2560×1600 in all. Beyond that the browser stretches it. `index.html?full` draws every pixel.
 
 ## The files of the game
 
@@ -87,6 +87,8 @@ Looking at Katabatic from the storage with Firefox 157, at 1920×1200 and with 6
 
 It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The canvas of this test is on no page, so the table doesn't say how fast pictures reach the screen. Nothing moves in this view except the sky, so a match will take longer. The times in `sight.mjs` are worse, because there each file comes from a server.
 
-Without a pause between them, 200 pictures took Firefox 8.2 ms each at 960×600, 8.6 at 1920×1200 and 9.3 at 3456×2000. In a window of its own, the worker drew 120 a second up to 3456×2160. Neither proves that all of them arrived on the screen. Zen 1.27.1b, a browser made from Firefox, also drew about 120 a second for 45 seconds at 2400×1508, and in short samples most looks found a new picture. The page shows its own numbers in the corner.
+Without a pause between them, 200 pictures took Firefox 8.2 ms each at 960×600, 8.6 at 1920×1200 and 9.3 at 3456×2000. In a window of its own, the worker drew 120 a second up to 3456×2160. At 4112×2410, the whole screen of a MacBook Pro with small text, a picture takes 12 ms in both Firefox and Zen. That is too long for 120 a second, which is why the page draws fewer pixels. The number in the corner hides this: it counts pictures that are drawn, and they wait in line. On that screen a new size took up to 460 ms to arrive with all pixels, and 14 to 26 ms with the limit (Firefox 157).
+
+Neither proves that all of them arrived on the screen. Zen 1.27.1b, a browser made from Firefox, also drew about 120 a second for 45 seconds at 2400×1508, and in short samples most looks found a new picture. The page shows its own numbers in the corner.
 
 The snow in Katabatic is slow by itself: the mission lets it fall at 0.25 to 1.5 metres a second. It says little about how fast the page is.

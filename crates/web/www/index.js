@@ -37,7 +37,11 @@ function take(file) {
   worker.postMessage({ installer: file });
 }
 input.onchange = () => take(input.files[0]);
-// The canvas fills the page, with one pixel for each of the screen's.
+// A large screen with twice the pixels has too many to draw 120 times a second.
+// The browser stretches the picture. The address index.html?full draws them all.
+const MOST_PIXELS = new URLSearchParams(location.search).has("full") ? Infinity : 2560 * 1600;
+
+// The canvas fills the page.
 look.onclick = () => {
   const canvas = document.createElement("canvas");
   document.body.append(canvas);
@@ -48,7 +52,8 @@ look.onclick = () => {
     const exact = entry.devicePixelContentBoxSize?.[0];
     const { width, height } = entry.contentRect;
     const size = exact ? [exact.inlineSize, exact.blockSize] : [width, height].map((n) => Math.round(n * devicePixelRatio));
-    worker.postMessage({ size });
+    const scale = Math.min(1, Math.sqrt(MOST_PIXELS / (size[0] * size[1] || 1)));
+    worker.postMessage({ size: size.map((n) => Math.round(n * scale)) });
   }).observe(canvas);
 };
 forget.onclick = () => worker.postMessage({ forget: true });
