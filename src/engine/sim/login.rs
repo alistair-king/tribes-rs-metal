@@ -2,12 +2,21 @@
 //! the proof that it is the player's own. docs/internet-servers.md describes
 //! it. This talks to the server of the game and to nobody else.
 use super::{
+    account::{Made, Making, Service},
     methods::{add_rows, Row},
     Sim,
 };
 use crate::engine::vm::{from_bytes, to_bytes, Level, Vm};
 use num_bigint::BigUint;
-use std::{ffi::c_void, fmt::Write, fs, net::IpAddr, rc::Rc};
+use std::{
+    ffi::c_void,
+    fmt::Write as _,
+    fs,
+    io::{self, Write as _},
+    net::IpAddr,
+    os::unix::fs::OpenOptionsExt,
+    rc::Rc,
+};
 
 /// Files that Tribes 2 with the TribesNext patch keeps in its GameData folder.
 const CERTIFICATES: &str = "public.store";
@@ -36,12 +45,20 @@ pub(super) enum Refusal {
     NoAccount,
     WrongPassword,
     Broken,
+    /// One that the original's scripts have a text for.
+    Code(&'static str),
+    Told(String),
 }
 #[derive(Default)]
 pub(super) struct Login {
-    account: Option<Account>,
+    pub account: Option<Account>,
     /// Why the last attempt failed, for `WONLoginResult`.
-    refusal: Option<Refusal>,
+    pub refusal: Option<Refusal>,
+    /// Where to make accounts. Nothing sets this outside of the tests.
+    pub service: Option<Service>,
+    /// An account that isn't ready yet, and its password.
+    pub making: Option<Making>,
+    pub password: String,
     /// What the server has to send back, once we have asked.
     asked: Option<String>,
     /// What came back so far.
@@ -80,7 +97,7 @@ fn hex(bytes: &[u8]) -> String {
         text
     })
 }
-fn sha1(text: &str) -> String {
+pub(super) fn sha1(text: &str) -> String {
     let (data, mut out) = (to_bytes(text), [0; 20]);
     unsafe { CC_SHA1(data.as_ptr().cast(), data.len() as u32, out.as_mut_ptr()) };
     hex(&out)
@@ -107,26 +124,27 @@ fn rc4(key: &str, data: &[u8]) -> Option<Vec<u8>> {
     };
     (status == 0 && written == input.len()).then(|| out.split_off(SKIPPED))
 }
-fn number(text: &str) -> Option<BigUint> {
+pub(super) fn number(text: &str) -> Option<BigUint> {
     let plain = text.len() <= LONGEST && text.bytes().all(|b| b.is_ascii_hexdigit());
     BigUint::parse_bytes(text.as_bytes(), 16).filter(|_| plain)
 }
 
+/// Both files have a line for each account, and later lines count.
+fn line_of(lines: &str, name: &str) -> Option<String> {
+    let of = |line: &&str| {
+        let own = line.split('\t').next().unwrap_or_default();
+        own.eq_ignore_ascii_case(name)
+    };
+    lines.lines().map(str::trim).rfind(of).map(String::from)
+}
 impl Account {
-    /// Both files have a line for each account, and later lines count.
     pub fn open(
         certificates: &str,
         keys: &str,
         name: &str,
         password: &str,
     ) -> Result<Self, Refusal> {
-        let find = |lines: &str| {
-            let of = |line: &&str| {
-                let own = line.split('\t').next().unwrap_or_default();
-                own.eq_ignore_ascii_case(name)
-            };
-            lines.lines().map(str::trim).rfind(of).map(String::from)
-        };
+        let find = |lines| line_of(lines, name);
         let certificate = find(certificates).ok_or(Refusal::NoAccount)?;
         let key = find(keys).ok_or(Refusal::NoAccount)?;
         let fields: Vec<_> = certificate.split('\t').collect();
@@ -160,6 +178,13 @@ impl Account {
         Some(clear.to_str_radix(16))
     }
 }
+/// The other way round.
+pub(super) fn lock(private: &str, password: &str) -> Option<String> {
+    let sum = sha1(private);
+    let bytes = number(private)?.to_bytes_be();
+    let locked = rc4(&sha1(&format!("{password}{sum}")), &bytes)?;
+    Some(format!("{sum}:{}", hex(&locked)))
+}
 /// The private number of an account, in hexadecimal.
 fn unlock(sum: &str, locked: &str, password: &str) -> Result<String, Refusal> {
     let pairs = locked.as_bytes().chunks(2);
@@ -185,9 +210,37 @@ fn address(ip: IpAddr) -> Option<String> {
 }
 
 impl Vm<Sim> {
-    fn log_in(&mut self, name: &str, password: &str) {
-        let read =
-            |file| from_bytes(&fs::read(self.files.user_root().join(file)).unwrap_or_default());
+    fn account_file(&self, file: &str) -> String {
+        from_bytes(&fs::read(self.files.user_root().join(file)).unwrap_or_default())
+    }
+    pub(super) fn has_account(&self, name: &str) -> bool {
+        line_of(&self.account_file(CERTIFICATES), name).is_some()
+    }
+    /// Add an account to the two files, the key first.
+    pub(super) fn keep_account(&self, made: &Made) -> io::Result<()> {
+        let certificate = made.certificate.as_ref();
+        let lines = [
+            Some((KEYS, &made.key)),
+            certificate.map(|c| (CERTIFICATES, c)),
+        ];
+        for (file, line) in lines.into_iter().flatten() {
+            let before = self.account_file(file);
+            let gap = if before.is_empty() || before.ends_with('\n') {
+                ""
+            } else {
+                "\r\n"
+            };
+            let mut options = fs::OpenOptions::new();
+            // Only for the player, as it holds a key.
+            let options = options.append(true).create(true).mode(0o600);
+            let mut out = options.open(self.files.user_root().join(file))?;
+            out.write_all(&to_bytes(&format!("{gap}{line}\r\n")))?;
+            out.sync_all()?;
+        }
+        Ok(())
+    }
+    pub(super) fn log_in(&mut self, name: &str, password: &str) {
+        let read = |file| self.account_file(file);
         let account = Account::open(&read(CERTIFICATES), &read(KEYS), name, password);
         let login = &mut self.host.login;
         (login.account, login.refusal) = match account {
@@ -295,6 +348,9 @@ const CALLS: &[Row] = &[
     }),
     // A status, a number, a code that scripts know, and a text for all others.
     ("", "WONLoginResult", |vm, _| {
+        if vm.wait_for_account() {
+            return "Waiting\tMaking your account. This can take a minute.".into();
+        }
         match &vm.host.login.refusal {
             None => "OK\tLocal".into(),
             Some(Refusal::WrongPassword) => "Failed\t0\tWS_AuthServ_BadPassword".into(),
@@ -305,6 +361,8 @@ const CALLS: &[Row] = &[
             Some(Refusal::Broken) => {
                 format!("Failed\t0\t\tuser/{CERTIFICATES} or user/{KEYS} is damaged.").into()
             }
+            Some(Refusal::Code(code)) => format!("Failed\t0\t{code}").into(),
+            Some(Refusal::Told(text)) => format!("Failed\t0\t\t{text}").into(),
         }
     }),
     // Name, tag of a clan, where that goes, number. Then the count of clans.

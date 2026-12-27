@@ -4,6 +4,7 @@
 //!
 //! Classes carry data here. What a player or a projectile does in the world
 //! is added on top of this in later phases.
+mod account;
 mod animation;
 mod blast;
 mod bot;
@@ -661,6 +662,7 @@ impl Vm<Sim> {
         methods::register(self);
         platform::register(self);
         login::register(self);
+        account::register(self);
         trust::register(self);
         connection::register(self);
         targets::register(self);

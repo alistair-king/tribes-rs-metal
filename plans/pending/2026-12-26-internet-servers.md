@@ -54,10 +54,22 @@ on question(seed, sequence, textures):
 
 **On hold.** To go on, we need:
 
-1. An account. Only the patched original can make one, or TribesNext agrees that our game does.
+1. An account. Our game can ask for one since 27 December 2026, tested with a service of our own (see below). TribesNext has to agree first.
 2. The agreement of a server's owner. The first candidate is "Wilderzone V12 Bots", which had only bots on the public list, with the Discord at playt2.com/discord as the way to ask. It may run a changed server program, so ask that too.
 
 Asking a server for its name and map needs no account, and would be the first step after the owner's yes.
+
+### Stage 5: Making an account
+
+Approved on 27 December 2026, on this Mac only.
+
+1. Describe how the patch does it, without copying code.
+2. Our own version behind the original's window, `WONStartCreateAccount`.
+3. A service for tests that signs, refuses, cheats and stays silent.
+
+→ Check: a new account opens in a new game, and no failure damages the files. **Done.** `a_player_makes_an_account`, `failed_accounts_leave_nothing_wrong` and `no_account_is_made_by_accident` stand for it.
+
+4. The user asks TribesNext. If they agree: take the key of the service from the patch, ask whether a name is free, then make one account. **Needs its own approval.**
 
 ### Later
 

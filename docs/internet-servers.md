@@ -85,7 +85,28 @@ An address is enough to join, so the list can wait.
 |---|---|
 | Copy `public.store` and `private.store` from an installed Tribes 2 | Works for people who have played with the patch. Our program contacts nobody |
 | Fetch an existing account by name and password | Our program would talk to the account service. The password itself isn't sent, only a value made from it |
-| Make a new account | Only TribesNext can do that. Best done with their own program or website, not ours |
+| Make a new account | Only TribesNext can sign one. Our program can ask for it since version 0.2.41, but that is switched off until they agree |
+
+### How an account is made
+
+This follows from reading the scripts of the patch RC2a, from 2009. We ran nothing, copied no code and contacted nobody. The patch from 2025 may do it differently.
+
+1. `GET /auth` from `www.tribesnext.com` over plain HTTP. The answer is a line with the address of the account service, a tab, and a signature over the SHA-1 sum of the address.
+2. Each question to the service is one line over TCP, on a connection of its own. The service doesn't say when it is done. The patch hangs up 0.7 seconds after the last line.
+
+| Question | Answers |
+|---|---|
+| `NAME`, name | `SUCCESS`, `TAKEN`, `INVALID`, `TOOSHORT`, `TOOLONG` |
+| `SIGN`, name, exponent, modulus, locked private number, proof, signature | The certificate, or `REJECTED`, `INVALIDNAME`, `SIGNERROR` |
+| `RECOVER`, name, time, sum | `CERT:` and `EXP:` lines, or an error. We don't use this yet |
+
+- Tabs stand between the fields, and numbers are hexadecimal. The locked number looks as in `private.store`. The proof is the SHA-1 sum of `3.14159265`, the name in small letters and the password. The signature covers everything from the name to the proof, and shows that the player has the key.
+- A comment in the patch says that `REJECTED` means an account from the same address in the last week, or five in total.
+- Whoever listens to the connection, and the service itself, can try passwords against the proof and the locked number. So the password must be one that isn't used elsewhere.
+
+**Our program** checks the signature on the address and on the certificate, and that the certificate has our name and key. macOS makes the key, with 1,024 bits, the longest that the patch offers. If the answer to `SIGN` is missing or wrong, the account may exist all the same, so the key goes to `private.store` and the player is told. `account.rs` contains neither the address nor the key of the real service.
+
+To switch it on, we need the agreement of TribesNext, and the public key of the service. The patch keeps that key inside the program, and we haven't looked for it. The first request should be a question for a name, since that makes nothing.
 
 ## What we have
 
@@ -97,6 +118,7 @@ An address is enough to join, so the list can wait.
 | Commands in both directions | Works |
 | Moves, prediction, loss and delay | Works in tests |
 | Login | Works against a test server, with keys that a separate program made |
+| Making an account | Works against a service of ours. Another program confirmed the numbers in our request. Switched off |
 | Check of the files | Works, compared with the original's own code |
 | Addresses outside the local network | Joined only after the player says yes, `trust.rs` |
 | Protection from a server that means harm | See below |

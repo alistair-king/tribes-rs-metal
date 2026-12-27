@@ -5,7 +5,19 @@ use super::{
     net::{client, Party},
     *,
 };
-use crate::engine::sim::login::tests::{encrypt, PRIVATE, PUBLIC};
+use crate::engine::sim::{
+    account::{Key, Service},
+    login::{
+        sha1,
+        tests::{encrypt, PRIVATE, PUBLIC},
+    },
+};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    os::unix::fs::PermissionsExt,
+    sync::{Arc, Mutex},
+};
 
 /// Keeps players waiting until their account is certain.
 const SERVER: &str = r#"
@@ -103,16 +115,7 @@ fn a_server_that_cheats_gets_no_answer() {
 #[test]
 #[ignore = "requires the local installer"]
 fn the_login_window_opens_the_account() {
-    let user = folder("login-window");
-    let prefs = user.0.join("user/base/prefs");
-    std::fs::create_dir_all(&prefs).unwrap();
-    let settings = "$pref::AcceptedEULA = true; $pref::SkipIntro = true;";
-    std::fs::write(prefs.join("clientPrefs.cs"), settings).unwrap();
-    std::fs::write(user.0.join("user/public.store"), PUBLIC).unwrap();
-    std::fs::write(user.0.join("user/private.store"), PRIVATE).unwrap();
-    let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-online"]).unwrap();
-    boot::run(&mut vm, 3000);
-    assert!(is_true(&mut vm, "LoginDlg.isAwake()"));
+    let (mut vm, _user) = login_window(PUBLIC, PRIVATE);
     let mut log_in = |name: &str, password: &str| {
         vm.eval_text(&format!(
             "$LoginName = \"{name}\"; $LoginPassword = \"{password}\"; LoginProcess(false);"
@@ -129,4 +132,201 @@ fn the_login_window_opens_the_account() {
     assert!(log_in("Tester", "word").contains("check your login name and password"));
     assert!(log_in("Nobody", "word").contains("public.store"));
     assert_eq!(log_in("Tester", "secret"), "GameGui");
+}
+
+/// The game in front of its login window, with these files of accounts.
+fn login_window(public: &str, private: &str) -> (Vm<Sim>, Folder) {
+    let user = folder("login-window");
+    let prefs = user.0.join("user/base/prefs");
+    std::fs::create_dir_all(&prefs).unwrap();
+    let settings = "$pref::AcceptedEULA = true; $pref::SkipIntro = true;";
+    std::fs::write(prefs.join("clientPrefs.cs"), settings).unwrap();
+    std::fs::write(user.0.join("user/public.store"), public).unwrap();
+    std::fs::write(user.0.join("user/private.store"), private).unwrap();
+    let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-online"]).unwrap();
+    boot::run(&mut vm, 3000);
+    assert!(is_true(&mut vm, "LoginDlg.isAwake()"));
+    (vm, user)
+}
+
+/// Stands in for the service that makes accounts. `mood` says how it behaves.
+/// Every line that it hears is kept.
+fn account_service(mood: &'static str) -> (Service, Arc<Mutex<Vec<String>>>) {
+    let own = Key::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = Service {
+        page: address,
+        host: "accounts.test".into(),
+        key: own.public.clone(),
+    };
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let kept = heard.clone();
+    std::thread::spawn(move || {
+        // The service may never hang up.
+        let mut open = Vec::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let line = line.trim_end();
+            kept.lock().unwrap().push(line.to_owned());
+            let fields: Vec<_> = line.split('\t').collect();
+            let answer = match (fields[0], mood) {
+                ("NAME", "taken") => "TAKEN".into(),
+                ("NAME", _) => "SUCCESS".into(),
+                ("SIGN", "rejects") => "REJECTED".into(),
+                ("SIGN", "silent") => continue,
+                ("SIGN", _) => {
+                    // The key in the request has signed it.
+                    let (wish, signature) = line[5..].rsplit_once('\t').unwrap();
+                    let certificate = format!("x\t1\t{}\t{}", fields[2], fields[3]);
+                    assert_eq!(encrypt(&certificate, signature), plain(&sha1(wish)));
+                    let modulus = match mood {
+                        "cheats" => fields[3].replace('1', "2"),
+                        _ => fields[3].into(),
+                    };
+                    let text = format!("{}\t4711\t{}\t{modulus}", fields[1], fields[2]);
+                    format!("{text}\t{}", own.sign(&text).unwrap())
+                }
+                _ => {
+                    let other = Key::new().unwrap();
+                    let signer = if mood == "false page" { &other } else { &own };
+                    let signature = signer.sign(&address.to_string()).unwrap();
+                    format!("HTTP/1.1 200 OK\r\nServer: x\r\n\r\n{address}\t{signature}")
+                }
+            };
+            stream.write_all(format!("{answer}\n").as_bytes()).unwrap();
+            open.push(stream);
+        }
+    });
+    (service, heard)
+}
+/// Hexadecimal without leading zeros.
+fn plain(number: &str) -> &str {
+    number.trim_start_matches('0')
+}
+/// Fill in the window as a player would, and wait for what it says.
+fn sign_up(vm: &mut Vm<Sim>, name: &str, password: &str) -> String {
+    vm.eval_text("CreateAccount();");
+    boot::run(vm, 100);
+    assert!(is_true(vm, "CreateAccountDlg.isAwake()"));
+    assert!(!is_true(vm, "WarriorNameEntry.isVisible()"));
+    vm.eval_text(&format!(
+        "$CreateAccountLoginName = \"{name}\"; $CreateAccountAgeGood = true;
+         $CreateAccountPassword = $CreateAccountConfirmPassword = \"{password}\";"
+    ));
+    boot::run(vm, 1500);
+    assert!(is_true(vm, "CreateAccountSubmitBtn.isActive()"));
+    super::scene::picture(vm, "new-account");
+    vm.eval_text("CreateAccountDlg.onSubmit();");
+    for _ in 0..3000 {
+        boot::run(vm, 100);
+        if !is_true(vm, "isObject(LoginDlg)") {
+            return "in".into();
+        }
+        if is_true(vm, "LoginMessageBoxDlg.isAwake()") {
+            let told = vm.eval_text("return LoginMessageBoxText.getText();");
+            vm.eval_text("LoginMessageBoxButtonProcess(); CreateAccountDlg.onCancel();");
+            return told.to_string();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("still waiting");
+}
+
+#[test]
+#[ignore = "requires the local installer"]
+fn a_player_makes_an_account() {
+    let (service, heard) = account_service("friendly");
+    // The last line of the old file has no end.
+    let (mut vm, user) = login_window(PUBLIC.trim_end(), PRIVATE.trim_end());
+    vm.host.login.service = Some(service);
+    assert_eq!(sign_up(&mut vm, "New One", "geheim"), "in");
+    assert_eq!(
+        &*vm.eval_text("return getField(WONGetAuthInfo(), 0) SPC getField(WONGetAuthInfo(), 3);"),
+        "New One 4711"
+    );
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 3);
+    assert_eq!(heard[1], "NAME\tNew One");
+    let proof = sha1("3.14159265new onegeheim");
+    assert_eq!(heard[2].split('\t').nth(5), Some(&*proof));
+    assert!(heard.iter().all(|line| !line.contains("geheim")));
+
+    // All accounts open in a new game.
+    let read = |file: &str| std::fs::read_to_string(user.0.join("user").join(file)).unwrap();
+    let mode = |file: &str| {
+        let data = std::fs::metadata(user.0.join("user").join(file)).unwrap();
+        data.permissions().mode() & 0o777
+    };
+    assert_eq!(read("private.store").lines().count(), 3);
+    assert!(!read("private.store").contains("geheim"));
+    let (mut vm, fresh) = login_window(&read("public.store"), &read("private.store"));
+    for (name, password) in [
+        ("new one", "geheim"),
+        ("Tester", "secret"),
+        ("Odd One", "word"),
+    ] {
+        vm.eval_text(&format!("WONStartLogin(\"{name}\", {password}, false);"));
+        assert!(vm.eval_text("return WONLoginResult();").starts_with("OK"));
+    }
+    drop(fresh);
+
+    // Files that didn't exist are for the player only.
+    let (service, _) = account_service("friendly");
+    std::fs::remove_file(user.0.join("user/private.store")).unwrap();
+    std::fs::remove_file(user.0.join("user/public.store")).unwrap();
+    let mut vm = boot::boot(&installed(), &user.0.join("user"), &["-online"]).unwrap();
+    boot::run(&mut vm, 3000);
+    vm.host.login.service = Some(service);
+    assert_eq!(sign_up(&mut vm, "Second", "geheim"), "in");
+    assert_eq!(mode("private.store"), 0o600);
+}
+#[test]
+#[ignore = "requires the local installer"]
+fn failed_accounts_leave_nothing_wrong() {
+    for (mood, told, kept) in [
+        ("taken", "already taken", 2),
+        ("rejects", "one a week", 2),
+        ("false page", "signed by TribesNext", 2),
+        ("silent", "may exist or not", 3),
+        ("cheats", "may exist or not", 3),
+    ] {
+        let (service, _) = account_service(mood);
+        let (mut vm, user) = login_window(PUBLIC, PRIVATE);
+        vm.host.login.service = Some(service);
+        let answer = sign_up(&mut vm, "New One", "geheim");
+        assert!(answer.contains(told), "{mood}: {answer}");
+        let read = |file: &str| std::fs::read_to_string(user.0.join("user").join(file)).unwrap();
+        assert_eq!(read("public.store"), PUBLIC, "{mood}");
+        assert_eq!(read("private.store").lines().count(), kept, "{mood}");
+    }
+    // What needs no service to know.
+    let (service, heard) = account_service("friendly");
+    let (mut vm, _user) = login_window(PUBLIC, PRIVATE);
+    vm.host.login.service = Some(service);
+    for (name, password, told) in [
+        ("abc", "geheim", "4 to 16"),
+        ("abcd", "short", "6 to 16"),
+        ("tester", "geheim", "already have"),
+    ] {
+        let answer = sign_up(&mut vm, name, password);
+        assert!(answer.contains(told), "{answer}");
+    }
+    assert!(heard.lock().unwrap().is_empty());
+}
+/// Until TribesNext agrees, the program doesn't even know where to ask.
+#[test]
+#[ignore = "requires the local installer"]
+fn no_account_is_made_by_accident() {
+    let (mut vm, _user) = login_window(PUBLIC, PRIVATE);
+    vm.eval_text("CreateAccount();");
+    assert!(is_true(
+        &mut vm,
+        "LoginMessageBoxDlg.isAwake() && !CreateAccountDlg.isAwake()"
+    ));
+    vm.eval_text("WONStartCreateAccount(Someone, Someone, geheim, 0, 0, 0);");
+    let result = vm.eval_text("return WONLoginResult();");
+    assert!(result.contains("can't make accounts yet"), "{result}");
 }

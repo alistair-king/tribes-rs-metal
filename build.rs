@@ -6,7 +6,14 @@ fn main() {
     let out = env::var("OUT_DIR").unwrap();
     let mut ar = Command::new("ar");
     ar.args(["rcs", &format!("{out}/libnative.a")]);
-    for source in ["scene.m", "sound.m", "inflate.c", "texture.c", "network.c"] {
+    for source in [
+        "scene.m",
+        "sound.m",
+        "inflate.c",
+        "texture.c",
+        "network.c",
+        "keys.c",
+    ] {
         println!("cargo:rerun-if-changed=native/{source}");
         let object = format!("{out}/{source}.o");
         let mut clang = Command::new("xcrun");
@@ -41,6 +48,7 @@ fn main() {
         "CoreGraphics",
         "CoreFoundation",
         "ImageIO",
+        "Security",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

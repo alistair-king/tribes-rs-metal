@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.41 — 2026-12-27
+
+### Added
+
+- The original's window for a new account can make one the way TribesNext does. It is switched off: the program doesn't know the address or the key of the real service, so **CREATE NEW ACCOUNT** only says that it can't do this yet. We tested it with a service of our own.
+
 ## 0.2.40 — 2026-12-27
 
 ### Changed

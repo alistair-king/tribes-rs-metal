@@ -33,6 +33,9 @@ const BOT_OPTION: &str = r#"
     activatePackage(BotOption);
 "#;
 
+/// Changes the window for a new account, once the boot script has made it.
+const NEW_ACCOUNT: &str = include_str!("sim/account.cs");
+
 /// Run the boot script. `args` are the original's options, for example
 /// `-dedicated -mission Katabatic CTF` or `-mod Classic`. Put `-mod` last: the
 /// boot script skips the option after the mod's name.
@@ -49,6 +52,7 @@ pub fn boot(game: &Path, user: &Path, args: &[&str]) -> io::Result<Vm<Sim>> {
     if !vm.exec_source(BOOT_SCRIPT, &source, false) {
         return Err(io::Error::other("the boot script has a syntax error"));
     }
+    vm.eval_text(NEW_ACCOUNT);
     Ok(vm)
 }
 /// Run a server in real time and without a window, until scripts quit.

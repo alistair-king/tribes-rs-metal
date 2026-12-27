@@ -382,7 +382,7 @@ fn real_packets_are_written_like_the_original() {
                 let recording = Recording::open(file).unwrap();
                 let ends = [(); 3].map(|()| recording.start(stock_wheels()).unwrap().0);
                 let [mut first, mut writer, mut second] = ends.map(|end| end.known);
-                let (mut all, mut same_length) = (0, 0);
+                let (mut all, mut same_length, mut without_group) = (0, 0, 0);
                 for block in recording.blocks() {
                     let Block::Packet(bytes) = block.unwrap().1 else {
                         continue;
@@ -399,6 +399,7 @@ fn real_packets_are_written_like_the_original() {
                         .unwrap_or_else(|reason| panic!("recording {i}: {reason}"));
                     all += 1;
                     same_length += u32::from(out.pos == bits.pos);
+                    without_group += u32::from(out.pos + 6 == bits.pos);
                     let mut again = Reader::new(&out.bytes);
                     assert_eq!(Head::read(&mut again).unwrap(), head);
                     let back = Body::read(&mut again, &mut second, "packet").unwrap();
@@ -423,8 +424,12 @@ fn real_packets_are_written_like_the_original() {
                         assert!(same, "recording {i}: {known:?}");
                     }
                 }
-                // Distances at the limit between two sizes make the rest.
-                assert!(all - same_length <= all / 50, "{same_length} of {all}");
+                // Some servers keep sending the six groups of `ShapeBase` with nothing in
+                // them, which we leave out. Distances at the limit between two sizes
+                // make the rest.
+                let other = all - same_length - without_group;
+                assert!(other <= all / 50, "{other} of {all}");
+                assert!(without_group <= all / 10, "{without_group} of {all}");
             });
         }
     });

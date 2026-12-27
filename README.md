@@ -110,6 +110,8 @@ Servers on the Internet usually want a TribesNext account. Copy `public.store` a
 target/release/tribes -online
 ```
 
+The window for a new account is there too, but switched off until TribesNext agrees that this program may use its service.
+
 Only the program on your Mac uses the password, and it sends nothing to TribesNext. Scripts of mods can read what you type there, so only use mods that you trust.
 
 To watch a recording of the original game, wherever the file is:
