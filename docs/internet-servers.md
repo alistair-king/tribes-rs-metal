@@ -2,7 +2,7 @@
 
 What it takes to join the servers that people still run for the original game. Researched on 26 December 2026. Back then we didn't contact any game server, account service or list of servers. Later contacts have a date below.
 
-**In short:** it looks possible. The login of today's servers runs as ordinary script commands over the messages we already have. Our program had neither that login nor the servers' check of a player's files. Both work now against servers of our own. No real server has seen them. You also need an account, and we should ask the people who run the service first.
+**In short:** it looks possible. The login of today's servers runs as ordinary script commands over the messages we already have. Our program had neither that login nor the servers' check of a player's files. Both work now against servers of our own. Real servers accepted us on 27 December 2026, see below. You also need an account, and we should ask the people who run the service first.
 
 ## Where this comes from
 
@@ -114,12 +114,12 @@ This follows from reading the scripts of the patch RC2a, from 2009. We ran nothi
 
 | Part | State |
 |---|---|
-| Connection, protocol 51 | Works between our copies. Never tried with an original program |
+| Connection, protocol 51 | Works between our copies and with two real servers |
 | Reading what a server sends | Every packet of 19 recordings |
 | Asking servers what goes on | Works with real servers |
 | Commands in both directions | Works |
 | Moves, prediction, loss and delay | Works in tests |
-| Login | Works against a test server, with keys that a separate program made |
+| Login | Works against a test server and with two real servers |
 | Making an account | Works against a service of ours. Another program confirmed the numbers in our request. The real one made an account on 27 December 2026 |
 | Check of the files | Works, compared with the original's own code |
 | Addresses outside the local network | Joined only after the player says yes, `trust.rs` |
@@ -144,7 +144,7 @@ No independent person has reviewed this.
 
 ## What we don't know
 
-- Whether a real server accepts us. Everything we send was checked against our own reading of the original.
+- How well a long match goes. On 27 December 2026 the user joined two servers, "PyroLAN Tribes 2" twice and "Fission Core | CTF" once, and reported that everything worked. The terminal showed the whole way into the game each time, and no packet that we couldn't read. There is no log of the packets, and we don't know how long each visit was.
 - How many servers and players there are today, and what they run. The [handbook](https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol) names Classic with later changes, and we only have the version from the installer.
 - Whether servers have checks of their own in their scripts.
 - The bits of protocol 52.

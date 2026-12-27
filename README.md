@@ -22,7 +22,7 @@ This is an unofficial fan project. It isn't connected to the makers or owners of
 
 What doesn't work yet:
 
-- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. The menu lists the real servers after a login, and the protection against strangers is there, but we have never joined one of them. [What it takes](docs/internet-servers.md) is written down.
+- **Playing over the Internet.** Macs in the same local network can play together, see below, but no two people have tried it yet. The menu lists the real servers after a login. On 27 December 2026 we joined two of them for the first time, and it worked. We haven't studied a whole match yet. [What it takes](docs/internet-servers.md) is written down.
 
 What I intend to do:
 - Get networked play functioning.
@@ -96,9 +96,7 @@ To play with others in your local network, one player opens **LAN GAME**, then *
 
 The list only finds games on port 28000, as in the original. For another port, press Insert in the list and enter the address. A server outside the local network can be joined in the same way. The game asks you before it joins one.
 
-After a login with `-online`, the list shows the servers that TribesNext knows. The game asks each of them for its name, map and players, so they see the address of your connection, but not your name. It reads TribesNext's list at most once a minute. **CHANGE FILTER** has no effect on this list yet. We haven't joined any of these servers yet.
-
-If a connection fails, start with `-log FILE` as well. That writes every packet from and to the server to a new file. It contains the chat and the names of others, so keep it to yourself.
+After a login with `-online`, the list shows the servers that TribesNext knows. The game asks each of them for its name, map and players, so they see the address of your connection, but not your name. It reads TribesNext's list at most once a minute. **CHANGE FILTER** has no effect on this list yet. If a connection fails, start with `-log FILE` as well. That writes every packet from and to the server to a new file. It contains the chat and the names of others, so keep it to yourself.
 
 Games that you host are for the local network only. `$Host::BindAddress` in `user/base/prefs/serverPrefs.cs` can limit a server to one address of your Mac, and `$Host::Password` sets a password.
 
