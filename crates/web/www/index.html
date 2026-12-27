@@ -64,7 +64,9 @@
   .thing button { min-width: 0; padding: .1rem .7rem; font-size: .875rem; }
   button:disabled { opacity: .4; cursor: default; box-shadow: none; }
   .pick { position: relative; }
-  input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  #choices { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem 1.5rem; font-size: .875rem; }
+  #choices input { accent-color: #1da980; vertical-align: -2px; }
+  [type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
   progress { appearance: none; width: 100%; height: 1.4rem; padding: 3px; border: 1px solid #3c6a78; background: var(--field); }
   progress::-webkit-progress-bar { background: none; }
@@ -102,6 +104,11 @@
       <button id="accept" hidden>I accept this licence</button>
       <label id="mods" hidden>Mod <select></select></label>
       <button id="play" hidden>Play</button>
+    </div>
+    <div id="choices" hidden>
+      <label><input type="checkbox" name="fullscreen"> Full screen</label>
+      <label title="Sharper on a large screen, but slower"><input type="checkbox" name="full"> Draw every pixel</label>
+      <label><input type="checkbox" name="speed"> Show the speed</label>
     </div>
     <p id="news" role="status"></p>
     <section id="shelf" hidden>

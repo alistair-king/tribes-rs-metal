@@ -7,12 +7,14 @@ const held = (event) => (event.shiftKey ? 2 : 0) | (event.ctrlKey ? 4 : 0) | (ev
 const BUTTONS = [0, 2, 1];
 
 export class Input {
-  // `invite` shows or hides a request to click.
-  constructor(canvas, tell, invite) {
-    [this.canvas, this.tell, this.invite] = [canvas, tell, invite];
+  // `invite` shows or hides a request to click, and `back` is for the click with
+  // which the player returns to the game.
+  constructor(canvas, tell, invite, back) {
+    [this.canvas, this.tell, this.invite, this.back] = [canvas, tell, invite, back];
     this.wanted = false;
     this.leaves = false;
-    this.escaped = -Infinity;
+    // When the page heard of the key, and when it had to guess.
+    this.escaped = this.guessed = -Infinity;
     window.addEventListener("keydown", (event) => this.keyDown(event));
     window.addEventListener("keyup", (event) => tell("key", event.code, false, held(event)));
     window.addEventListener("blur", () => tell("release"));
@@ -23,6 +25,7 @@ export class Input {
     document.addEventListener("contextmenu", (event) => event.preventDefault());
     document.addEventListener("wheel", (event) => this.wheel(event), { passive: false });
     document.addEventListener("pointerlockchange", () => this.lockChanged());
+    document.addEventListener("fullscreenchange", () => document.fullscreenElement || this.escape());
     // Ctrl+W and the like are also keys of the game.
     window.addEventListener("beforeunload", (event) => this.leaves || event.preventDefault());
   }
@@ -50,9 +53,14 @@ export class Input {
     this.invite(this.wanted && !locked);
     if (locked && !this.wanted) document.exitPointerLock();
     // The browser keeps the Escape that frees the mouse. The game needs it too.
-    if (!locked && this.wanted && document.hasFocus() && performance.now() - this.escaped > 200) this.escape();
+    if (!locked && this.wanted) this.escape();
   }
+  // The browser took the key to free the mouse or to leave the whole screen. It
+  // may do both at once, or tell about the key as well.
   escape() {
+    const now = performance.now();
+    if (!document.hasFocus() || now - Math.max(this.escaped, this.guessed) < 200) return;
+    this.guessed = now;
     this.tell("key", "Escape", true, 0);
     this.tell("key", "Escape", false, 0);
   }
@@ -61,7 +69,10 @@ export class Input {
     // keys go up while it is held.
     if (event.metaKey) return this.tell("release");
     event.preventDefault();
-    if (event.code === "Escape") this.escaped = performance.now();
+    if (event.code === "Escape") {
+      this.escaped = performance.now();
+      if (this.escaped - this.guessed < 200) return;
+    }
     if (!event.repeat) this.tell("key", event.code, true, held(event));
     // Names of keys are longer than one character.
     if ([...event.key].length === 1) this.tell("text", event.key.codePointAt(0));
@@ -75,7 +86,7 @@ export class Input {
     event.preventDefault();
     window.focus();
     // This click only gives the mouse back.
-    if (down && this.wanted && !this.isLocked()) return this.capture(true);
+    if (down && this.wanted && !this.isLocked()) return this.capture(true).then(this.back);
     if (!this.isLocked()) this.move(event);
     const button = BUTTONS[event.button] ?? event.button;
     this.tell("button", button, down, held(event));

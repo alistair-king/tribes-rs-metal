@@ -72,7 +72,8 @@ try {
     // Some start in front of a wall.
     assert.ok(played.walked > 1 && played.stood < 0.01 && played.turned > 0.1 && played.flew > 2);
     assert.ok(played.clips > 0 && played.loudest > 0.001 && played.audio === "running");
-    assert.ok(played.menu && played.freed);
+    assert.ok(played.menu && played.freed && played.once && played.back);
+    assert.ok(played.filled && played.remembered === (before !== ""));
   }
   browser.stop();
 

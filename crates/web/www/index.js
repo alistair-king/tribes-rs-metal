@@ -1,20 +1,22 @@
 // The page: it takes the installer, then shows the game, which runs in worker.js.
+import { Choices, fillScreen } from "./choices.js";
 import { Input } from "./input.js";
 import { Shelf, size } from "./shelf.js";
 import { Sound } from "./sound.js";
 
 const part = (id) => document.getElementById(id);
-const PARTS = ["choose", "progress", "wait", "note", "licence", "accept", "play", "forget", "mods", "shelf", "left"];
+const PARTS = ["choose", "progress", "wait", "note", "licence", "accept", "play", "forget", "mods", "choices", "shelf", "left"];
 const input = part("choose").querySelector("input");
-const READY = ["mods", "play", "shelf", "forget"];
+const READY = ["mods", "play", "choices", "shelf", "forget"];
 const worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
 // index.html?options=-mission Katabatic CTF -bot 4
 const asked = new URLSearchParams(location.search);
 const options = asked.get("options")?.split(" ") ?? [];
 
 // A large screen with twice the pixels has too many to draw 120 times a second.
-// The browser stretches the picture. The address index.html?full draws them all.
-const MOST_PIXELS = asked.has("full") ? Infinity : 3072 * 1800;
+// The browser stretches the picture, unless the player wants them all.
+const MOST_PIXELS = 3072 * 1800;
+const choices = new Choices(part("choices"), asked);
 
 let keys;
 let sound;
@@ -64,7 +66,7 @@ const answers = {
   sound: (heard) => sound.play(heard),
   capture: (wanted) => keys.capture(wanted),
   speed(text) {
-    part("speed").hidden = !asked.has("speed");
+    part("speed").hidden = !choices.has("speed");
     part("speed").textContent = text;
   },
   unkept: (text) => console.warn(`Settings: ${text}`),
@@ -73,6 +75,7 @@ const answers = {
     sound?.pause(true);
     keys?.capture(false);
     if (keys) keys.leaves = true;
+    if (document.fullscreenElement) document.exitFullscreen();
     show(`${text} Load this page again to start over.`);
   },
   ended() {
@@ -122,6 +125,7 @@ const tell = (...event) => worker.postMessage({ event });
 part("play").onclick = () => begin();
 function begin(path) {
   recording = path;
+  if (choices.has("fullscreen")) fillScreen();
   sound = new Sound(() => tell("music_ended"));
   show("Loading…", "wait");
   worker.postMessage({ check: true });
@@ -143,10 +147,10 @@ function start(accepted) {
     const exact = entry.devicePixelContentBoxSize?.[0];
     const { width, height } = entry.contentRect;
     const size = exact ? [exact.inlineSize, exact.blockSize] : [width, height].map((n) => Math.round(n * devicePixelRatio));
-    const scale = Math.min(1, Math.sqrt(MOST_PIXELS / (size[0] * size[1] || 1)));
+    const scale = choices.has("full") ? 1 : Math.min(1, Math.sqrt(MOST_PIXELS / (size[0] * size[1] || 1)));
     worker.postMessage({ size: size.map((n) => Math.round(n * scale)) });
   }).observe(canvas);
-  keys = new Input(canvas, tell, (shown) => (part("invitation").hidden = !shown));
+  keys = new Input(canvas, tell, (shown) => (part("invitation").hidden = !shown), () => choices.has("fullscreen") && fillScreen());
   document.addEventListener("visibilitychange", () => {
     sound.pause(document.hidden);
     if (!document.hidden) return;

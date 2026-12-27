@@ -108,6 +108,14 @@ async function play() {
     if (refuses) throw new Error("no click");
     lock(this);
   };
+  // The same for the whole screen.
+  let whole = null;
+  const fill = (to) => {
+    whole = to;
+    page.dispatchEvent(new Event("fullscreenchange"));
+  };
+  Object.defineProperty(page, "fullscreenElement", { get: () => whole });
+  page.documentElement.requestFullscreen = async () => fill(page.documentElement);
   const { worker, sound } = view.game;
   const ask = (script) =>
     new Promise((answer) => {
@@ -129,8 +137,12 @@ async function play() {
     state("Please click anywhere above the game, so that it may make a noise.");
     await new Promise((clicked) => document.addEventListener("click", clicked, { once: true }));
   }
+  const box = part("choices").querySelector("[name=fullscreen]");
+  result.remembered = box.checked;
+  if (!box.checked) box.click();
   await begin(part);
   await until("a picture", () => page.querySelector("canvas.ready"));
+  result.filled = Boolean(whole);
   result.setting = await ask("return $pref::fromTheTest;");
   result.title = part("title").naturalWidth;
 
@@ -183,11 +195,23 @@ async function play() {
   Object.assign(result, { flew: highest, loudest, clips: sound().clips.size, audio: audio.state });
   result.speed = part("speed").textContent;
 
-  // The browser frees the mouse on Escape and says nothing about the key.
+  // Some browsers free the mouse on Escape, leave the whole screen as well, and
+  // say nothing about the key. The game must hear of it once.
   lock(null);
+  fill(null);
   result.menu = await until("the menu", async () => (await ask("return Canvas.getContent().getName();")) === "LobbyGui");
   await wait(300);
   result.freed = part("invitation").hidden;
+  const shown = () => ask("return Canvas.getContent().getName();");
+  result.once = (await shown()) === "LobbyGui";
+  // Back to the game. The click brings the mouse and the whole screen back.
+  refuses = true;
+  key("keydown", "Escape", "Escape");
+  key("keyup", "Escape", "Escape");
+  await until("the game", async () => (await shown()) === "PlayGui" && !part("invitation").hidden);
+  refuses = false;
+  mouse("mousedown");
+  result.back = await until("both", () => Boolean(locked && whole));
   // No script saves this now. It has to survive both ways to leave.
   await ask(`$pref::fromTheTest = "${asked.get("setting")}";`);
   if (asked.get("leave") === "close") {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.69 — 2026-12-28
+
+### Added
+
+- The start page in a browser has options for the full screen, for drawing every pixel and for showing the speed. The browser remembers them.
+
 ## 0.2.68 — 2026-12-28
 
 ### Added

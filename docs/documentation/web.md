@@ -29,8 +29,17 @@ Choose the installer once, then click **Play**. The address takes some additions
 | Address | What it does |
 |---|---|
 | `index.html?options=-mission Katabatic CTF -bot 4` | The same options as on a Mac, here a match against bots |
-| `index.html?speed` | Shows once a second how fast pictures come |
-| `index.html?full` | Draws every pixel of a large screen |
+| `index.html?speed` | Switches on **Show the speed** |
+| `index.html?full` | Switches on **Draw every pixel** |
+| `index.html?fullscreen` | Switches on **Full screen** |
+
+The last three are also on the start page, below **Play**, and the browser remembers what is chosen there:
+
+| Option | What it does |
+|---|---|
+| **Full screen** | Fills the screen from the click on **Play** or **Watch** on. Hold Escape to leave it |
+| **Draw every pixel** | Sharper on a large screen, but slower. Otherwise the page draws at most 3072×1800 pixels, and the browser stretches them |
+| **Show the speed** | Shows once a second how fast pictures come |
 
 `index.html` draws the start page like a window of the game, only with CSS. It brings none of the game's pictures and fonts, because we may not pass them on. Once the game is unpacked, `welcome` reads two of them from the player's copy: the background that `console_start.cs` is about to choose, and the title in the font of the game's windows. The page gets plain pixels, because the background files have a wrong gamma, which the game ignores and a browser would not. If that fails, the page stays plain.
 
@@ -43,13 +52,14 @@ Only a page may lock the mouse and open an audio device, so the work is split:
 | `sound.js` | Plays the list of voices with Web Audio, and the music |
 
 - A browser frees the mouse on Escape and keeps the key to itself. The page then tells the game about it, so that the menu opens.
+- Escape also leads out of the full screen, but the game needs it for its menu. `choices.js` asks the browser to leave the key to the page: [Firefox](https://groups.google.com/a/mozilla.org/g/dev-platform/c/UKCVUBRrWQk) and Safari have `keyboardLock` for that, [Chrome](https://developer.chrome.com/blog/better-full-screen-mode) has `navigator.keyboard.lock`. In a browser without either, the menu opens and the full screen ends. The click that leads back into the game brings it back.
 - To lock the mouse, a browser wants a click shortly before. If it refuses, the page asks for one. That click doesn't reach the game.
 - Shortcuts with Command stay with the browser. All other keys go to the game. The page asks before it closes, because Ctrl+W is one of them in some browsers.
 - While the page is hidden the game stands still, and so does the sound. It doesn't catch up later.
 - The scripts save all settings only when the game quits. The page does the same when it hides or closes, except while a recording plays. In Chrome a tenth of a second between the question whether to leave and the answer was enough. If the browser closes without asking, the last changes can be lost. A recording that is being made is lost.
 - Rooms sound a little different from the Mac, which brings its own echoes. The page makes them from noise.
 
-Not there yet: other players, new accounts, and choosing a resolution or the whole screen in the game's settings (use the browser for that).
+Not there yet: other players, new accounts, and choosing a resolution or the full screen in the game's own settings (use the start page for that).
 
 ## Recordings, maps, mods and settings
 
@@ -87,7 +97,7 @@ The first two run without a browser, so `cargo test -p tribes-web` tests them.
 
 On a Mac `wgpu` uses Metal, so the engine's tests draw each of their 126 pictures with both renderers. No colour differs by more than 2 of 255, and the tests allow 3. The game for the Mac doesn't contain `wgpu`; only the tests use it.
 
-In a browser, `screen.rs` draws on a canvas that the page has handed to the worker. If the graphics card forgets everything, for example after a driver has crashed, it starts again on the same canvas and the scene sends all pictures once more. `sight.rs` is the view from a fixed place. The canvas has one pixel for each of the screen's, also on screens with twice as many, but at most 2560×1600 in all. Beyond that the browser stretches it. `index.html?full` draws every pixel.
+In a browser, `screen.rs` draws on a canvas that the page has handed to the worker. If the graphics card forgets everything, for example after a driver has crashed, it starts again on the same canvas and the scene sends all pictures once more. `sight.rs` is the view from a fixed place. The canvas has one pixel for each of the screen's, also on screens with twice as many, but at most 3072×1800 in all. Beyond that the browser stretches it. **Draw every pixel** lifts this limit.
 
 ## The files of the game
 
@@ -122,7 +132,7 @@ Without bots, no number may differ by more than 0.001. With bots, small differen
 
 Solid things have to be written with full alpha. Zen showed the page through the canvas wherever the first layer of the ground had no weight, although wgpu asks for an opaque canvas. Firefox does the same. Pictures that a test reads from the page don't show this, so the tests of the engine check the alpha.
 
-`import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it plays Katabatic on the real page: it walks, turns, jumps, listens, opens the menu with Escape, keeps a setting, leaves, and looks for the setting after a new start, once after quitting and once after closing the page. Then it brings a mod, a map pack and a recording, uses them, takes the settings out and in again, and removes everything. The recording has to be one whose map comes with the game; without one that part is left out. The mouse is only locked in pretence, because that needs a person's click. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
+`import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it plays Katabatic on the real page: it walks, turns, jumps, listens, opens the menu with Escape, keeps a setting, leaves, and looks for the setting after a new start, once after quitting and once after closing the page. Then it brings a mod, a map pack and a recording, uses them, takes the settings out and in again, and removes everything. The recording has to be one whose map comes with the game; without one that part is left out. The mouse is only locked in pretence, and so is the full screen, because browsers refuse both to a window that nobody sees. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
 
 Without a window, Firefox needs two settings for WebGPU, which `browser.mjs` makes in a profile of its own. A Firefox with a window has not been tested.
 
