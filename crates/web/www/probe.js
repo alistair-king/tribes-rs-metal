@@ -8,7 +8,8 @@ const state = (text) => (document.getElementById("state").textContent = text.sli
 const report = async (text) => {
   state(text);
   await fetch("/result", { method: "POST", body: text });
-  if (byHand) await goOn();
+  // After the last job this browser must not take those of another one.
+  if (byHand && job !== "clean") await goOn();
 };
 // The server may be gone for a while between two tests.
 async function goOn() {

@@ -4,7 +4,7 @@
 
 ### Added
 
-- The tests for browsers can run in any browser that a person opens, with `HAND=PORT`. Safari 26.6.2 passes them.
+- The tests for browsers can run in any browser that a person opens, with `HAND=PORT`. Safari 26.6.2 and Chrome 159 pass them.
 
 ## 0.2.60 — 2026-12-28
 

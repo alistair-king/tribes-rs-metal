@@ -104,7 +104,9 @@ Safari 26.6.2 passed all of this on 28 December 2026, on macOS 26.6.2:
 - Unpacking takes 3 seconds and 278 MB. Loading Katabatic from the storage takes 1 second.
 - It draws about 60 pictures a second, where Firefox draws 120. The worker is busy for 3 to 4 ms with each, so the engine is not what limits it. Safari holds pages at about 60 unless **Prefer Page Rendering Updates near 60fps** is [switched off among its feature flags](https://www.macrumors.com/how-to/enable-smoother-120hz-browsing-in-safari/). We have not tried that.
 
-Chromium has not been tested.
+Chrome for Testing 159.0.8154.112 passed it too, on the same day and Mac. Its pictures and the match are as close to the Mac's as Firefox's, a tick takes 0.64 ms, and it draws 120 pictures a second at 1920×1200, with 3 to 4 ms of work in the worker. Unpacking takes 3 seconds, loading Katabatic from the storage 1 second.
+
+Use another port for each browser, or close the page of the last one. Two pages with the same port take jobs from each other.
 
 Results on 27 December 2026 with Firefox 152 on the same Mac:
 
