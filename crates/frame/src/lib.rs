@@ -118,6 +118,7 @@ pub struct Light {
     pub color: [f32; 4],
 }
 
+#[derive(Clone)]
 pub struct Picture {
     pub width: u32,
     pub height: u32,
@@ -145,6 +146,7 @@ pub struct Feed {
     pictures: Numbers,
     buffers: Numbers,
 }
+#[derive(Clone)]
 pub struct New {
     pub pictures: Vec<(u32, Picture)>,
     pub buffers: Vec<(u32, Vec<Vertex>)>,
@@ -228,6 +230,11 @@ impl Feed {
             pictures: std::mem::take(&mut self.new_pictures),
             buffers: std::mem::take(&mut self.new_buffers),
         }
+    }
+    /// For another renderer, after `take_new`.
+    pub fn put_back(&mut self, new: New) {
+        self.new_pictures = new.pictures;
+        self.new_buffers = new.buffers;
     }
     /// Forget the last picture's draws.
     pub fn clear(&mut self) {

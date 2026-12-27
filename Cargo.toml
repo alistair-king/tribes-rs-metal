@@ -10,6 +10,7 @@ license = "MIT"
 
 [workspace.dependencies]
 tribes-engine = { path = "crates/engine" }
+tribes-gpu = { path = "crates/gpu" }
 tribes-frame = { path = "crates/frame" }
 tribes-mac = { path = "crates/mac" }
 
