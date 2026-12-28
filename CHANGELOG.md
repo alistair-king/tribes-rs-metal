@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.75 — 2026-12-28
+
+### Changed
+
+- In a browser, a page that closed while it noted down how to install a mod could no longer start the game. Such a note is now thrown away, and the older version of the mod stays.
+- In a browser, a file that couldn't be deleted is tried again later, as those that couldn't be written.
+- An account at TribesNext is only asked for if there is room to save it. If saving it fails all the same, it stays in memory, and submitting again saves it without asking for another.
+
 ## 0.2.74 — 2026-12-28
 
 ### Changed

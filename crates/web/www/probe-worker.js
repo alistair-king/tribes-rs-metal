@@ -167,6 +167,18 @@ const jobs = {
     await keep([]);
     results.again = (await files())[prefs];
 
+    // A file that the game deleted, but not the storage.
+    const spare = "user/base/prefs/spare.cs";
+    await keep([{ path: spare, data: bytes("x") }]);
+    results.stuck = [await broken(FileSystemDirectoryHandle, "removeEntry", 0, () => keep([{ path: spare }]))];
+    results.stuck.push(spare in (await files()));
+    await keep([]);
+    results.stuck.push(spare in (await files()));
+    // A new file is there completely or not at all.
+    await broken(FileSystemWritableFileStream, "write", 0, () => keep([{ path: spare, data: bytes("y") }]));
+    results.stuck.push(spare in (await files()));
+    await keep([{ path: spare }]);
+
     results.base = [];
     for (const name of ["user/base", "user/Base", "user", "game/base"]) results.base.push(await fails(removeThing(name)));
 
@@ -180,6 +192,15 @@ const jobs = {
       [await broken(FileSystemSyncAccessHandle, "write", 1, replace), await files()],
       [await broken(FileSystemWritableFileStream, "write", 0, replace), await files()],
     ];
+    // As if the page had closed while it wrote the list.
+    results.list = [];
+    for (const text of ["", '{"gone":["user/Fast/scr']) {
+      const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("new", { create: true });
+      const stream = await (await folder.getFileHandle("ready", { create: true })).createWritable();
+      await stream.write(text);
+      await stream.close();
+      results.list.push([await fails(mount()), await files()]);
+    }
     // As if the page had closed between the two files.
     results.stopped = await broken(FileSystemFileHandle, "move", 1, replace);
     await mount();

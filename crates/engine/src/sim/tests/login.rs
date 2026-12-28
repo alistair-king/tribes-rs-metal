@@ -373,6 +373,52 @@ fn leaving_keeps_an_account_in_the_making() {
         assert_eq!(asked, kept == 3);
     }
 }
+/// The service gives an account only once, so it must not get lost here.
+#[test]
+#[ignore = "requires the local installer"]
+fn an_account_survives_files_that_cannot_be_written() {
+    let (service, heard) = account_service("slow");
+    let (mut vm, user) = login_window(PUBLIC, PRIVATE);
+    vm.host.login.service = Some(service);
+    let path = |file: &str| user.0.join("user").join(file);
+    let allow = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(path("private.store"), mode).unwrap();
+    };
+    let create = "WONStartCreateAccount(\"New One\", x, geheim, 0, 0, 0);";
+    let result = |vm: &mut Vm<Sim>| loop {
+        let result = vm.eval_text("return WONLoginResult();");
+        if !result.starts_with("Waiting") {
+            return result.to_string();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    // Known before anyone is asked.
+    allow(0o400);
+    vm.eval_text(create);
+    assert!(result(&mut vm).contains("no way to save"));
+    assert!(heard.lock().unwrap().is_empty());
+
+    allow(0o600);
+    vm.eval_text(create);
+    allow(0o400);
+    for _ in 0..2 {
+        assert!(result(&mut vm).contains("submit again"));
+        vm.eval_text(create);
+    }
+    allow(0o600);
+    // The pause is only for the service, which hears nothing of this.
+    vm.eval_text(create);
+    assert!(result(&mut vm).starts_with("OK"));
+    let name = vm.eval_text("return getField(WONGetAuthInfo(), 0);");
+    assert_eq!(&*name, "New One");
+    assert_eq!(heard.lock().unwrap().len(), 3);
+    for file in ["public.store", "private.store"] {
+        let lines = std::fs::read_to_string(path(file)).unwrap();
+        assert_eq!(lines.lines().count(), 3, "{file}");
+    }
+    assert!(!path("account.new").exists());
+}
 /// TribesNext asked us not to flood their server.
 #[test]
 #[ignore = "requires the local installer"]

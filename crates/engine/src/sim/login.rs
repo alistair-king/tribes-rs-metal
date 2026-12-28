@@ -15,6 +15,9 @@ use num_bigint::BigUint;
 use std::{fmt::Write as _, io, net::IpAddr, rc::Rc};
 
 /// Files that Tribes 2 with the TribesNext patch keeps in its GameData folder.
+/// Shows whether there is room for more than an account, in bytes.
+const TRIAL: &str = "account.new";
+const ROOM: usize = 16 * 1024;
 const CERTIFICATES: &str = "public.store";
 const KEYS: &str = "private.store";
 /// Letters in one command. The limit of the original is 255.
@@ -57,6 +60,8 @@ pub(super) struct Login {
     /// An account that isn't ready yet, and its password.
     pub making: Option<Making>,
     pub password: String,
+    /// A new account that is in no file yet.
+    pub unsaved: Option<Made>,
     /// What the server has to send back, once we have asked.
     asked: Option<String>,
     /// What came back so far.
@@ -195,6 +200,17 @@ impl Vm<Sim> {
     pub(super) fn has_account(&self, name: &str) -> bool {
         line_of(&self.account_file(CERTIFICATES), name).is_some()
     }
+    /// Whether both files would take an account, as far as one can know.
+    pub(super) fn make_room_for_account(&self) -> io::Result<()> {
+        let root = self.files.user_root();
+        for file in [KEYS, CERTIFICATES] {
+            disk::append_private(&root.join(file), b"")?;
+        }
+        let trial = root.join(TRIAL);
+        let wrote = disk::append_private(&trial, &[0; ROOM]);
+        let _ = disk::remove(&trial);
+        wrote
+    }
     /// Add an account to the two files, the key first.
     pub(super) fn keep_account(&self, made: &Made) -> io::Result<()> {
         let certificate = made.certificate.as_ref();
@@ -317,6 +333,8 @@ const CALLS: &[Row] = &[
         ().into()
     }),
     ("", "WONStartLogin", |vm, a| {
+        // It may be the new one.
+        let _ = vm.save_account();
         vm.log_in(&a[0], &a[1]);
         ().into()
     }),

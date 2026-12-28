@@ -17,6 +17,7 @@ try {
   assert.deepEqual(seen.first, base);
   assert.deepEqual(seen.full, [[full, "old"], [full, "old"]]);
   assert.equal(seen.again, "close", "the last settings are kept once there is room");
+  assert.deepEqual(seen.stuck, ["no room", true, false, false]);
   assert.ok(seen.base.every((said) => said.endsWith("is not a mod.")), `${seen.base}`);
 
   const own = { ...base, [prefs]: "close", "user/Fast/prefs/own.cs": "mine", "user/Fast/recordings/a.rec": "tape" };
@@ -25,6 +26,7 @@ try {
   assert.deepEqual(seen.mod, before);
   assert.deepEqual(seen.half.map(([, files]) => files), [before, before]);
   assert.ok(seen.half.every(([said]) => said === full), JSON.stringify(seen.half));
+  assert.deepEqual(seen.list, [["", before], ["", before]]);
   assert.notEqual(seen.stopped, "");
   assert.deepEqual(seen.finished, after);
   assert.ok(!seen.left.includes("new"), `${seen.left}`);

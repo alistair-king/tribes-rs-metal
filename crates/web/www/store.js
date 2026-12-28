@@ -39,12 +39,12 @@ async function place(path) {
   return { folder: await open(parts), name };
 }
 async function remove(path) {
-  // Nothing brings it back later.
-  for (const own of unkept.keys()) if (own === path || own.startsWith(`${path}/`)) unkept.delete(own);
   const { folder, name } = await place(path);
   await folder.removeEntry(name, { recursive: true }).catch((e) => {
     if (e.name !== "NotFoundError") throw e;
   });
+  // Nothing brings it back later. If this failed, it is still to be done.
+  for (const own of unkept.keys()) if (own === path || own.startsWith(`${path}/`)) unkept.delete(own);
 }
 const full = () => new Error("The storage of the browser is full.");
 const clearer = (e) => (e.name === "QuotaExceededError" ? full() : e);
@@ -53,12 +53,15 @@ const clearer = (e) => (e.name === "QuotaExceededError" ? full() : e);
 async function replace(path, data) {
   const { folder, name } = await place(path);
   const file = await folder.getFileHandle(name, { create: true });
-  const stream = await file.createWritable();
+  let stream;
   try {
+    stream = await file.createWritable();
     await stream.write(data);
     await stream.close();
   } catch (e) {
-    await stream.abort().catch(() => {});
+    await stream?.abort().catch(() => {});
+    // A new file is there from the start, but empty.
+    if (!(await file.getFile()).size) await folder.removeEntry(name).catch(() => {});
     throw clearer(e);
   }
 }
@@ -165,8 +168,9 @@ async function settle() {
       if (e.name !== "NotFoundError") throw e;
     });
   const ready = await find("ready");
-  if (ready) {
-    const { gone, places } = JSON.parse(await (await ready.getFile()).text());
+  const list = ready && whole(await (await ready.getFile()).text());
+  if (list) {
+    const { gone, places } = list;
     for (const path of gone) await remove(path);
     for (const [i, path] of places.entries()) {
       const file = path && (await find(`${i}`));
@@ -178,6 +182,15 @@ async function settle() {
     }
   }
   await remove(NEW);
+}
+// The list, or nothing if the page closed while it was written. Then the files
+// of the player are still as they were.
+function whole(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 // `base` has the player's maps, and other folders aren't mods at all.
 function mustBeMod(folder) {

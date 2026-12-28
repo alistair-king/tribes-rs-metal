@@ -107,7 +107,7 @@ A player chooses the installer once. `store.js` keeps everything in the browser'
 2. The file `complete` comes last. Without it the game doesn't count as there. If anything goes wrong, all of `game/` is removed.
 3. `mount` gives the engine all files of `game/` and `user/`. Reading one takes a part of it with `FileReaderSync`.
 4. `keep` writes what the game changed to `user/`. The browser puts a new file in place of the old one only when it is complete. What fails stays in the memory of the worker and is tried again when the page hides, the game ends or there may be more room.
-5. `add` first puts everything that the player brings into `new/`, then the list `new/ready` of what goes where. Only then `settle` removes the older version of a mod and moves the files. If the page closes in the middle, the next `mount` goes on with the list. Without a list, `new/` is removed. So a mod needs room for both versions for a moment.
+5. `add` first puts everything that the player brings into `new/`, then the list `new/ready` of what goes where. Only then `settle` removes the older version of a mod and moves the files. If the page closes in the middle, the next `mount` goes on with the list. Without a complete list, `new/` is removed. So a mod needs room for both versions for a moment.
 6. Removing the game leaves `user/`. The page then says how much that is, and can remove it too.
 
 The browser may delete all this if it needs room. `index.js` asks it not to, but it can refuse. Then the player has to choose the installer again, and settings are lost.

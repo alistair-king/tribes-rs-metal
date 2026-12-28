@@ -267,6 +267,9 @@ impl Service {
 
 impl Vm<Sim> {
     fn create_account(&mut self, name: &str, password: &str) {
+        if self.host.login.unsaved.is_some() {
+            return self.finish_account(password);
+        }
         let name = name.trim();
         let fits = |text: &str, [least, most]: [usize; 2]| {
             (least..=most).contains(&text.len()) && text.bytes().all(|b| (b' '..=b'~').contains(&b))
@@ -286,10 +289,16 @@ impl Vm<Sim> {
         } else {
             None
         };
+        let refusal = refusal.map(told).or_else(|| {
+            let error = self.make_room_for_account().err()?;
+            Some(Refusal::Told(format!(
+                "There would be no way to save the account: {error}"
+            )))
+        });
         let login = &mut self.host.login;
         login.account = None;
-        login.refusal = refusal.map(told);
-        let Some(service) = login.service.clone().filter(|_| refusal.is_none()) else {
+        login.refusal = refusal;
+        let Some(service) = login.service.clone().filter(|_| login.refusal.is_none()) else {
             return;
         };
         let (sender, answer) = channel();
@@ -318,37 +327,53 @@ impl Vm<Sim> {
         };
         self.host.login.making = None;
         let password = std::mem::take(&mut self.host.login.password);
-        let refusal = match made {
-            Err(refusal) => refusal,
-            Ok(made) => match self.keep_account(&made) {
-                Err(error) => Refusal::Told(format!("Couldn't save the account: {error}")),
-                Ok(()) => match &made.certificate {
-                    Some(certificate) => {
-                        let name = certificate.split('\t').next().unwrap_or_default();
-                        self.log_in(name, &password);
-                        return false;
-                    }
-                    None => told(
-                        "The service gave no proper answer, so the account may exist or not. Your key is in user/private.store. Keep that file.",
-                    ),
-                },
-            },
+        match made {
+            Err(refusal) => self.host.login.refusal = Some(refusal),
+            Ok(made) => {
+                self.host.login.unsaved = Some(made);
+                self.finish_account(&password);
+            }
+        }
+        false
+    }
+    /// Save the new account and log in.
+    fn finish_account(&mut self, password: &str) {
+        let made = self.host.login.unsaved.as_ref();
+        let certificate = made.and_then(|made| made.certificate.clone());
+        let refusal = match (self.save_account(), certificate) {
+            (Err(error), _) => Refusal::Told(format!(
+                "Couldn't save the new account: {error}. Don't quit the game. Once that is solved, submit again. This only saves it."
+            )),
+            (Ok(()), Some(certificate)) => {
+                let name = certificate.split('\t').next().unwrap_or_default();
+                return self.log_in(name, password);
+            }
+            (Ok(()), None) => told(
+                "The service gave no proper answer, so the account may exist or not. Your key is in user/private.store. Keep that file.",
+            ),
         };
         self.host.login.refusal = Some(refusal);
-        false
+    }
+    /// The service won't give it again, so it stays here until it is saved.
+    pub(super) fn save_account(&mut self) -> io::Result<()> {
+        if let Some(made) = &self.host.login.unsaved {
+            self.keep_account(made)?;
+        }
+        self.host.login.unsaved = None;
+        Ok(())
     }
     /// The game ends. An account that the service may be making is worth the
     /// wait, because its key is nowhere else.
     pub fn keep_last_account(&mut self) {
         let making = self.host.login.making.take();
-        let Some(making) = making.filter(|m| m.decided.swap(true, Ordering::Relaxed)) else {
-            return;
-        };
-        self.print(Level::Info, "Waiting for the new account…".into());
-        if let Ok(Ok(made)) = making.answer.recv() {
-            if let Err(error) = self.keep_account(&made) {
-                self.print(Level::Error, format!("Couldn't save the account: {error}"));
+        if let Some(making) = making.filter(|m| m.decided.swap(true, Ordering::Relaxed)) {
+            self.print(Level::Info, "Waiting for the new account…".into());
+            if let Ok(Ok(made)) = making.answer.recv() {
+                self.host.login.unsaved = Some(made);
             }
+        }
+        if let Err(error) = self.save_account() {
+            self.print(Level::Error, format!("Couldn't save the account: {error}"));
         }
     }
 }
