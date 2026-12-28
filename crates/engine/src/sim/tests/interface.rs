@@ -442,7 +442,7 @@ fn the_console_key_opens_a_console_that_shows_the_frame_rate() {
     assert_eq!(&*play.vm.global("fps::real"), "50.0");
     shoot(&mut Scene::default(), &mut play.vm, 1., "frame-rate");
 }
-/// More pictures a second must not make anyone faster.
+/// More frames a second must not make anyone faster.
 #[test]
 #[ignore = "requires the local installer"]
 fn movement_does_not_depend_on_the_frame_rate() {

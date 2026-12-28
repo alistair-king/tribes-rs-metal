@@ -1,6 +1,6 @@
 // Time the same game in Firefox, and on this Mac with Metal and with wgpu.
-//   node crates/web/tests/speed.mjs INSTALLER GAMEDATA SIZE PICTURES RECORDING
-//   node crates/web/tests/speed.mjs INSTALLER GAMEDATA SIZE PICTURES MISSION BOTS
+//   node crates/web/tests/speed.mjs INSTALLER GAMEDATA SIZE FRAMES RECORDING
+//   node crates/web/tests/speed.mjs INSTALLER GAMEDATA SIZE FRAMES MISSION BOTS
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { start } from "./browser.mjs";
 
-// At 60 pictures a second, one that takes longer than this comes late.
+// At 60 frames a second, one that takes longer than this comes late.
 const LATE = 1000 / 60;
 // Everything loads for the first ones.
 const FIRST = 60;
@@ -17,7 +17,7 @@ const [installer, game, size, pictures, ...what] = process.argv.slice(2);
 const own = mkdtempSync(join(tmpdir(), "tribes-speed-"));
 
 function tell(name, times, columns) {
-  console.log(`${name}: first picture ${Math.round(times[0][0] + times[0][1])} ms`);
+  console.log(`${name}: first frame ${Math.round(times[0][0] + times[0][1])} ms`);
   const row = (name, values) => {
     const sorted = values.toSorted((a, b) => a - b);
     const at = (part) => sorted[Math.floor((sorted.length - 1) * part)].toFixed(1).padStart(6);

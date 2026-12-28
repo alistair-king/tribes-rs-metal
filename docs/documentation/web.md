@@ -39,7 +39,7 @@ The last three are also on the start page, below **Play**, and the browser remem
 |---|---|
 | **Full screen** | Fills the screen from the click on **Play** or **Watch** on. Hold Escape to leave it |
 | **Draw every pixel** | Sharper on a large screen, but slower. Otherwise the page draws at most 3072×1800 pixels, and the browser stretches them |
-| **Show the speed** | Shows once a second how fast pictures come |
+| **Show the speed** | Shows once a second how fast frames come |
 
 `index.html` draws the start page like a window of the game, only with CSS. It brings none of the game's pictures and fonts, because we may not pass them on. Once the game is unpacked, `welcome` reads two of them from the player's copy: the background that `console_start.cs` is about to choose, and the title in the font of the game's windows. The page gets plain pixels, because the background files have a wrong gamma, which the game ignores and a browser would not. If that fails, the page stays plain.
 
@@ -47,7 +47,7 @@ Only a page may lock the mouse and open an audio device, so the work is split:
 
 | File | What it does |
 |---|---|
-| `worker.js` | Runs the engine for each picture, passes on what the player did since the last one, and saves what the game wrote |
+| `worker.js` | Runs the engine for each frame, passes on what the player did since the last one, and saves what the game wrote |
 | `input.js` | Keys, mouse and wheel. `keys.rs` turns the browser's names of keys into those of scripts |
 | `sound.js` | Plays the list of voices with Web Audio, and the music |
 
@@ -146,9 +146,9 @@ Safari 26.6.2 passed all of this on 28 December 2026, on macOS 26.6.2:
 - The match in Katabatic differs from the Mac's by at most 0.0001, first at tick 93, as in Firefox. A tick takes 0.42 ms.
 - Up to 0.034% of all colours differ by more than 3 of 255, along edges. Safari rounds positions differently.
 - Unpacking takes 3 seconds and 278 MB. Loading Katabatic from the storage takes 1 second.
-- It draws about 60 pictures a second, where Firefox draws 120. The worker is busy for 3 to 4 ms with each, so the engine is not what limits it. Safari holds pages at about 60 unless **Prefer Page Rendering Updates near 60fps** is [switched off among its feature flags](https://www.macrumors.com/how-to/enable-smoother-120hz-browsing-in-safari/). We have not tried that.
+- It draws about 60 frames a second, where Firefox draws 120. The worker is busy for 3 to 4 ms with each, so the engine is not what limits it. Safari holds pages at about 60 unless **Prefer Page Rendering Updates near 60fps** is [switched off among its feature flags](https://www.macrumors.com/how-to/enable-smoother-120hz-browsing-in-safari/). We have not tried that.
 
-Chrome for Testing 159.0.8154.112 passed it too, on the same day and Mac. Its pictures and the match are as close to the Mac's as Firefox's, a tick takes 0.64 ms, and it draws 120 pictures a second at 1920×1200, with 3 to 4 ms of work in the worker. Unpacking takes 3 seconds, loading Katabatic from the storage 1 second.
+Chrome for Testing 159.0.8154.112 passed it too, on the same day and Mac. Its pictures and the match are as close to the Mac's as Firefox's, a tick takes 0.64 ms, and it draws 120 frames a second at 1920×1200, with 3 to 4 ms of work in the worker. Unpacking takes 3 seconds, loading Katabatic from the storage 1 second.
 
 Use another port for each browser, or close the page of the last one. Two pages with the same port take jobs from each other.
 
@@ -162,39 +162,39 @@ Results on 27 December 2026 with Firefox 152 on the same Mac:
 
 A tick may take 32 ms. The files came from a server on the same computer, so loading says little about a real visit. One of 14 runs got no answer from Firefox. We don't know why, and it didn't happen again.
 
-Looking at Katabatic from the storage with Firefox 157, at 1920×1200 and with 600 pictures:
+Looking at Katabatic from the storage with Firefox 157, at 1920×1200 and with 600 frames:
 
 | | Half of them | 95 of 100 | Longest |
 |---|---|---|---|
 | The worker is busy | 3 ms | 4 ms | 16 ms |
-| From one picture to the next | 8.3 ms | 9.1 ms | 17.2 ms |
+| From one frame to the next | 8.3 ms | 9.1 ms | 17.2 ms |
 
-It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The canvas of this test is on no page, so the table doesn't say how fast pictures reach the screen. Nothing moves in this view except the sky. The times in `sight.mjs` are worse, because there each file comes from a server.
+It loaded in 0.8 s and needed 244 MB, without what the graphics card holds. The canvas of this test is on no page, so the table doesn't say how fast frames reach the screen. Nothing moves in this view except the sky. The times in `sight.mjs` are worse, because there each file comes from a server.
 
-Without a pause between them, 200 pictures took Firefox 8.2 ms each at 960×600, 8.6 at 1920×1200 and 9.3 at 3456×2000. In a window of its own, the worker drew 120 a second up to 3456×2160. At 4112×2410, the whole screen of a MacBook Pro with small text, a picture takes 12 ms in both Firefox and Zen. That was too long for 120 a second, which is why the page draws at most 3072×1800 pixels. Later the graphics became faster, see below, but that size is still at the edge. The number in the corner hides this: it counts pictures that are drawn, and they wait in line. On that screen a new size took up to 460 ms to arrive with all pixels, and 14 to 26 ms with the limit (Firefox 157).
+Without a pause between them, 200 frames took Firefox 8.2 ms each at 960×600, 8.6 at 1920×1200 and 9.3 at 3456×2000. In a window of its own, the worker drew 120 a second up to 3456×2160. At 4112×2410, the whole screen of a MacBook Pro with small text, a frame takes 12 ms in both Firefox and Zen. That was too long for 120 a second, which is why the page draws at most 3072×1800 pixels. Later the graphics became faster, see below, but that size is still at the edge. The number in the corner hides this: it counts frames that are drawn, and they wait in line. On that screen a new size took up to 460 ms to arrive with all pixels, and 14 to 26 ms with the limit (Firefox 157).
 
-Neither proves that all of them arrived on the screen. Zen 1.27.1b, a browser made from Firefox, also drew about 120 a second for 45 seconds at 2400×1508, and in short samples most looks found a new picture. The page shows its own numbers in the corner.
+Neither proves that all of them arrived on the screen. Zen 1.27.1b, a browser made from Firefox, also drew about 120 a second for 45 seconds at 2400×1508, and in short samples most looks found a new frame. The page shows its own numbers in the corner.
 
 The snow in Katabatic is slow by itself: the mission lets it fall at 0.25 to 1.5 metres a second. It says little about how fast the page is.
 
-A match in Katabatic with 8 bots, at 2632×1556 in Firefox without a window, was drawn 117 to 120 times a second for 35 seconds, with 3 to 4 ms of work in the worker. The first picture takes about 0.25 s, because everything in view loads for it.
+A match in Katabatic with 8 bots, at 2632×1556 in Firefox without a window, was drawn 117 to 120 times a second for 35 seconds, with 3 to 4 ms of work in the worker. The first frame takes about 0.25 s, because everything in view loads for it.
 
-`speed.mjs` times a recording, or a mission with bots, in Firefox and then with Metal and wgpu on the Mac. Each picture is 1/120 s of the game after the one before, however long it takes, so all three go through the same moments. These are the milliseconds for the first 20 seconds of the longest recording, without the first 60 pictures (Firefox 157 without a window, M1 Pro, 28 December 2026, one run each):
+`speed.mjs` times a recording, or a mission with bots, in Firefox and then with Metal and wgpu on the Mac. Each frame is 1/120 s of the game after the one before, however long it takes, so all three go through the same moments. These are the milliseconds for the first 20 seconds of the longest recording, without the first 60 frames (Firefox 157 without a window, M1 Pro, 28 December 2026, one run each):
 
 | At 1920×1200 | Firefox | Metal | wgpu on the Mac |
 | --- | --- | --- | --- |
-| Processor, half of the pictures | 2.8 | 1.7 | 1.9 |
+| Processor, half of the frames | 2.8 | 1.7 | 1.9 |
 | Processor, 99 of 100 | 10.0 | 5.3 | 5.4 |
 | Processor, longest | 37 | 13 | 28 |
 | Longer than 16.7 | 1 of 2,340 | 0 | 2 |
 
-At 4112×2410 the processor needs as long as before. The canvas is on no page here, so this doesn't show how fast pictures reach a screen. For the graphics chip, `speed.mjs` shows with Metal what the chip reports, and with wgpu how long the program waits, so don't compare the two. When a program waits for both, a picture of 4112×2410 from the start of a match without bots takes this long (half of 400 pictures, in milliseconds):
+At 4112×2410 the processor needs as long as before. The canvas is on no page here, so this doesn't show how fast frames reach a screen. For the graphics chip, `speed.mjs` shows with Metal what the chip reports, and with wgpu how long the program waits, so don't compare the two. When a program waits for both, a frame of 4112×2410 from the start of a match without bots takes this long (half of 400 frames, in milliseconds):
 
 | | Metal | wgpu before | wgpu now |
 | --- | --- | --- | --- |
 | Sanctuary | 2.9 | 4.3 | 3.2 |
 | Katabatic | 3.0 | 4.5 | 3.35 |
 
-Before, `scene.wgsl` looked up the settings of its draw in a list, for each pixel. Now each draw gets them as constants (`var<uniform>`), as with Metal. Without a pause between them, pictures of Katabatic at that size went from 10.8 to 8.2 ms in Firefox and from 9.9 to 8.3 in Chrome 159. At 1920×1200 the processor is the limit, so nothing changed there. The checks that wgpu puts into shaders cost 0.25 ms or less, and memory for samples that never leaves the chip changed nothing.
+Before, `scene.wgsl` looked up the settings of its draw in a list, for each pixel. Now each draw gets them as constants (`var<uniform>`), as with Metal. Without a pause between them, frames of Katabatic at that size went from 10.8 to 8.2 ms in Firefox and from 9.9 to 8.3 in Chrome 159. At 1920×1200 the processor is the limit, so nothing changed there. The checks that wgpu puts into shaders cost 0.25 ms or less, and memory for samples that never leaves the chip changed nothing.
 
-Before pictures were unpacked ahead, 5 pictures in the first 16 seconds of that recording took 16 or longer, and the longest 54. That was counted with extra timers in the engine.
+Before pictures were unpacked ahead, 5 frames in the first 16 seconds of that recording took 16 or longer, and the longest 54. That was counted with extra timers in the engine.

@@ -1,7 +1,7 @@
 //! Where the time of a picture goes, for the menu **Diagnostics**.
 
 /// What a row is about, in the order of `Row`.
-const ROWS: [&str; 3] = ["Between pictures", "Processor", "Graphics chip"];
+const ROWS: [&str; 3] = ["Between frames", "Processor", "Graphics chip"];
 
 #[derive(Clone, Copy)]
 pub enum Row {
@@ -63,11 +63,11 @@ mod tests {
         }
         assert!(times.add(Row::Processor, 12.).is_none());
         let table = times.add(Row::Picture, 20.).unwrap();
-        assert_eq!(table[1], ["Between pictures", "10.1", "20.0"]);
+        assert_eq!(table[1], ["Between frames", "10.1", "20.0"]);
         assert_eq!(table[2], ["Processor", "2.1", "12.0"]);
         assert_eq!(table[3], ["Graphics chip", "-", "-"]);
         let next = times.add(Row::Picture, 1000.).unwrap();
-        assert_eq!(next[1], ["Between pictures", "1000.0", "1000.0"]);
+        assert_eq!(next[1], ["Between frames", "1000.0", "1000.0"]);
         assert_eq!(next[2][1], "-");
     }
 }

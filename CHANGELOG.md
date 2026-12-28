@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.76 — 2026-12-28
+
+### Changed
+
+- What the game draws in a second is called frames, no longer pictures: in the table of **Show Frame Times**, in the speed that the browser shows, and in the documentation.
+
 ## 0.2.75 — 2026-12-28
 
 ### Changed

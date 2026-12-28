@@ -28,7 +28,7 @@
 
 `sim/interface.cs` adds **Interface** to the settings, stored in `$pref::Video::interfaceSize`: 0 automatic, 1 smaller, 2 larger. `interface_scale` in `scene.rs` turns it into whole steps, and always leaves room for the 640 × 480 of the original.
 
-Milliseconds of the graphics chip per picture, in Katabatic with 16 bots, 1,140 pictures without a window on an M1 Pro, one run each on 27 December 2026:
+Milliseconds of the graphics chip per frame, in Katabatic with 16 bots, 1,140 frames without a window on an M1 Pro, one run each on 27 December 2026:
 
 | Pixels | Mean | 99% below |
 |---|---|---|
@@ -36,4 +36,4 @@ Milliseconds of the graphics chip per picture, in Katabatic with 16 bots, 1,140 
 | 3456 × 2170 | 2.4 | 6.4 |
 | 4112 × 2582 | 3.1 | 7.9 |
 
-At 120 pictures per second there are 8.3 ms for each. Between 25 and 30 pictures were late at every size, because the processor needed longer for them. So a smaller size spares the graphics chip, but doesn't remove those.
+At 120 frames per second there are 8.3 ms for each. Between 25 and 30 frames were late at every size, because the processor needed longer for them. So a smaller size spares the graphics chip, but doesn't remove those.

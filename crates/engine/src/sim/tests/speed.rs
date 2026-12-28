@@ -1,4 +1,4 @@
-//! How long pictures take. These only print, since times depend on the computer.
+//! How long frames take. These only print, since times depend on the computer.
 //! They need `SPEED=1` and a run of their own, or other tests spoil the times:
 //! `SPEED=1 cargo test --release --lib speed_of -- --ignored --nocapture --test-threads=1`
 use super::{
@@ -19,7 +19,7 @@ use std::{
 /// The whole screen of a 16 inch MacBook Pro.
 const SIZE: [u32; 2] = [3456, 2234];
 const SECONDS: f64 = 1. / 120.;
-const PICTURES: usize = 1200;
+const FRAMES: usize = 1200;
 
 struct Timed {
     vm: Vm<Sim>,
@@ -73,12 +73,12 @@ fn measure(name: &str, vm: Vm<Sim>) {
         draws: 0,
         vertices: 0,
     };
-    // The first pictures load everything.
+    // The first frames load everything.
     let first = tribes_mac::time(&mut game, SECONDS, SIZE, 1)[0];
     game.scene.reload();
-    let times = tribes_mac::time(&mut game, SECONDS, SIZE, PICTURES);
+    let times = tribes_mac::time(&mut game, SECONDS, SIZE, FRAMES);
     println!(
-        "{name}: first picture {:.0} ms, most {} draws, {} new vertices",
+        "{name}: first frame {:.0} ms, most {} draws, {} new vertices",
         first[0], game.draws, game.vertices
     );
     let times = &times[60..];
@@ -93,7 +93,7 @@ fn measure(name: &str, vm: Vm<Sim>) {
     let processor = |t: &[f64; 5]| t[0] + t[1] + t[2] + t[4];
     report("processor", times.iter().map(processor).collect());
     let late = times.iter().filter(|t| processor(t) > SECONDS * 1000.);
-    println!("  {} of {} pictures late", late.count(), times.len());
+    println!("  {} of {} frames late", late.count(), times.len());
 }
 
 fn is_wanted() -> bool {

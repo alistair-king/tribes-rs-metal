@@ -45,7 +45,7 @@ class Speed {
     const count = this.gaps.length;
     const rate = Math.round((count * 1000) / (now - this.since));
     const longest = Math.round(Math.max(...this.gaps));
-    const speed = `${size.join("×")}: ${rate} pictures a second, longest wait ${longest} ms, worker ${(this.busy / count).toFixed(1)} ms`;
+    const speed = `${size.join("×")}: ${rate} frames per second, longest wait ${longest} ms, worker ${(this.busy / count).toFixed(1)} ms`;
     postMessage({ speed });
     [this.since, this.gaps, this.busy] = [now, [], 0];
   }

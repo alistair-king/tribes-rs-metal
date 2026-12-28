@@ -2,7 +2,7 @@
 
 ## `sim/scene.rs`
 
-`Scene::draw(vm, part, size, seconds)` fills a `Feed` with one picture. `part` says how far time is between the last two steps, from 0 to 1. `Play::frame` calls `draw_after`, which also takes how much time passed in the game: a long pause counts for less there, and scripts change the pace. `remember(vm)` notes all places before a step, so that the scene can blend.
+`Scene::draw(vm, part, size, seconds)` fills a `Feed` with one frame. `part` says how far time is between the last two steps, from 0 to 1. `Play::frame` calls `draw_after`, which also takes how much time passed in the game: a long pause counts for less there, and scripts change the pace. `remember(vm)` notes all places before a step, so that the scene can blend.
 
 The order within a view: sky, terrain, objects, water, force fields, then everything transparent from far to near, effects, weather, the rings of the sun, and last the tint when under water. Marks on surfaces come before the effects.
 
@@ -16,7 +16,7 @@ The order within a view: sky, terrain, objects, water, force fields, then everyt
 | `scene/pictures.rs`, `scene/windows.rs` | Finding pictures by name; smaller views inside the interface |
 | `scene/ahead.rs` | Unpacking pictures on another thread before they are needed |
 
-`Scene::read_ahead` runs for every picture, for about 0.3 ms at most unless a single file takes longer. It looks at the texts in the fields of new datablocks and objects. Any that names a shape or a picture goes to the thread `pictures`. `find_picture` takes what is ready and unpacks the rest itself, so the thread never changes what is shown. A browser has no threads, so there `Ahead::ask` unpacks the file itself, usually one for each picture of the game.
+`Scene::read_ahead` runs for every frame, for about 0.3 ms at most unless a single file takes longer. It looks at the texts in the fields of new datablocks and objects. Any that names a shape or a picture goes to the thread `pictures`. `find_picture` takes what is ready and unpacks the rest itself, so the thread never changes what is shown. A browser has no threads, so there `Ahead::ask` unpacks the file itself, usually one for each frame of the game.
 
 Effects learn about explosions from `Sim::blasts`. They remember the last number they saw, so nothing is shown twice.
 
@@ -50,7 +50,7 @@ The border between the engine and a system. It has no idea what a player is. `dr
 
 `Mac` implements `Platform`. `keys.rs` knows the key codes of a Mac, `sent.rs` and `sound.rs` the layouts of `native/`.
 
-- `run(title, game)` opens the window and returns when it closes. `picture(feed, width, height)` draws without a window, for the tests. `time(game, seconds, size, count)` runs a game that way and returns how long each picture took. `sim/tests/speed.rs` uses it.
+- `run(title, game)` opens the window and returns when it closes. `picture(feed, width, height)` draws without a window, for the tests. `time(game, seconds, size, count)` runs a game that way and returns how long each frame took. `sim/tests/speed.rs` uses it.
 
 Structs that cross into C are `#[repr(C)]` and have the same layout in `crates/mac/native/scene.h`. The C compiler checks the sizes there.
 
@@ -60,20 +60,20 @@ Structs that cross into C are `#[repr(C)]` and have the same layout in `crates/m
 
 `Sounds` keeps a voice for everything that plays, by handle, as scripts see it. `sound(profile, place)` starts one, and `Place` is flat, at a point or with an object. `keep_sound` is for sounds that last as long as a state does, such as an engine. `sound/steps.rs` adds footsteps, landings and jets.
 
-With each picture `Ears::listen` (`sound/ears.rs`) works out how loud every voice is and from which side. The result is a `Speaker`: voices, echo and music. A voice that is missing from the next picture stops.
+With each frame `Ears::listen` (`sound/ears.rs`) works out how loud every voice is and from which side. The result is a `Speaker`: voices, echo and music. A voice that is missing from the next frame stops.
 
 ## `crates/mac/native`
 
-macOS asks for no pictures while a window is hidden. A timer in `scene.m` then keeps the game going, 30 times a second. The same happens during a frame that takes longer than 0.1 s, such as the first one of a mission. Pictures and buffers come only once, so `scene.m` loads them in every step, drawn or not.
+macOS asks for no frames while a window is hidden. A timer in `scene.m` then keeps the game going, 30 times a second. The same happens during a frame that takes longer than 0.1 s, such as the first one of a mission. Pictures and buffers come only once, so `scene.m` loads them in every step, drawn or not.
 
 | File | Does |
 |---|---|
-| `scene.m`, `scene.metal` | Window, events, Metal and the shaders. `passInto:` keeps samples and depths out of memory. If Metal reports that a picture was too much for that, the next ones store them. |
+| `scene.m`, `scene.metal` | Window, events, Metal and the shaders. `passInto:` keeps samples and depths out of memory. If Metal reports that a frame was too much for that, the next ones store them. |
 | `sound.m` | Mixes the voices, plays music and reports its end. The voices have a queue of their own, because the audio system can make it wait. If that falls behind, it skips to the newest list |
 | `network.c` | Lists the addresses that reach everyone in the networks of this Mac |
 | `keys.c` | New RSA keys, made by the Security framework of macOS |
 | `thread.c` | Gives a thread the cores that save power |
 
-`mainMenu` in `scene.m` makes the menu bar. Its switches arrive as the event `Show`. `Sim::shows_rate` and `Sim::frame_times` say what is on, and `Painter::diagnostics` draws it after everything else. `scene.m` reports the milliseconds of each picture as `Time`, without the waiting for the screen or the graphics chip, and `times.rs` makes a table of each second. The scripts have a display of their own, `show("frameCounter()")`, but that is a dialog: while it is open, Return and Escape don't reach the menu below.
+`mainMenu` in `scene.m` makes the menu bar. Its switches arrive as the event `Show`. `Sim::shows_rate` and `Sim::frame_times` say what is on, and `Painter::diagnostics` draws it after everything else. `scene.m` reports the milliseconds of each frame as `Time`, without the waiting for the screen or the graphics chip, and `times.rs` makes a table of each second. The scripts have a display of their own, `show("frameCounter()")`, but that is a dialog: while it is open, Return and Escape don't reach the menu below.
 
 `build.rs` compiles them into one library and names the Apple frameworks to link.
