@@ -132,6 +132,19 @@ impl Transform {
     pub fn point(&self, p: Vector) -> Vector {
         add(apply(self.rotation, p), self.position)
     }
+    /// The box around a box in this place, from its lowest to its highest
+    /// corner.
+    pub fn around(&self, own: [Vector; 2]) -> [Vector; 2] {
+        let mut bounds = [[f32::MAX; 3], [f32::MIN; 3]];
+        for i in 0..8 {
+            let corner = self.point(std::array::from_fn(|axis| own[i >> axis & 1][axis]));
+            for axis in 0..3 {
+                bounds[0][axis] = bounds[0][axis].min(corner[axis]);
+                bounds[1][axis] = bounds[1][axis].max(corner[axis]);
+            }
+        }
+        bounds
+    }
 }
 impl std::fmt::Display for Transform {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {

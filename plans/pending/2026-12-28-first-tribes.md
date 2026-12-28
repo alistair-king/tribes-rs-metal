@@ -57,7 +57,7 @@ Readers return the types that drawing and collision already use. Code of the two
 - [x] 4. **Walk, ski and jet.** Movement and collision from the original program and the values in `ArmorData.cs`. *Check:* speeds and heights computed by the original code, run in the emulator, match ours.
 - [ ] 5. **The game's rules.** Data blocks, items, weapons, damage, turrets, stations, vehicles, flags. *Check:* a server without a window plays Capture the Flag by the original scripts, with no unknown function. In five parts:
   - [x] 1. **The server.** *Check:* every mission starts by `console.cs` and `server.cs`; players join, spawn with the gear of the scripts, die, come back, and the next mission loads.
-  - [ ] 2. **Things in the world.** Items, flags, power, stations and damage. *Check:* a player takes a flag home and scores, and buys at a station.
+  - [x] 2. **Things in the world.** Items, flags, power, stations and damage. *Check:* a player takes a flag home and scores, and buys at a station.
   - [ ] 3. **Weapons.** Projectiles and explosions. *Check:* every weapon does the damage that its data block says.
   - [ ] 4. **Turrets, sensors, vehicles and moving things.** *Check:* turrets shoot at the other team, and lifts and doors move.
   - [ ] 5. **Bots and a whole match.** *Check:* the one of step 5.
@@ -81,9 +81,11 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 - **Turns.** Of 296 stations, generators and panels that stand on the floor of a turned building, 293 do so with our direction, and 110 with the opposite one.
 - **Triangles of the ground.** The program cuts each square as we draw it: 1,500 random places have the same height and slope.
 - **Movement.** The rules are in [the notes on the program](../../docs/original-executable.md#how-players-of-the-first-tribes-move). In 217 of 222 random walks, every tick is within a millimetre of what the original code computes. The other five end up to four centimetres apart. At all 2,370 places where players can start, they land on something.
-- **Missing in the movement.** Nobody can jump during the landing animation in the original. This waits for animations. So far only light armor is used, and damage from landing isn't counted.
+- **Missing in the movement.** Nobody can jump during the landing animation in the original. This waits for animations. So far only light armor is used.
 - **Rules in scripts.** Deathmatch missions replace the function that hands out the starting gear, so players there begin with only a blaster. This and the training missions work without any code of ours for them.
-- **Still unknown to the engine** on the way through all missions: `AI::*`, `Moveable::*`, `Control::*Visible`, `GameBase::throw`, `startFadeOut` and `playSound`, and `issueCommand`. The test lists them, and each part of step 5 shortens the list.
+- **Still unknown to the engine** on the way through all missions: `AI::*`, `Moveable::*` and `Control::*Visible`. The test lists them, and each part of step 5 shortens the list.
+- **`True` in conditions.** Stations only work if `"True"` counts on both sides of `&&`, as they ask `%thread == 1 && GameBase::isActive(%this)`. That comes from the scripts, not yet from the code of the program.
+- **Things in the world.** The rules are in [the notes on the program](../../docs/original-executable.md#things-in-the-world-of-the-first-tribes). Players don't block each other yet.
 - **Not compared with the original yet.** Joining goes by our reading of the program and by its scripts. Nobody ran the original server next to ours.
 - **Left out so far.** Lamps that a mission adds (`SimLight`), snow and rain, stars, moving parts of shapes, and the lens flare.
 

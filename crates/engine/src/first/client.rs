@@ -2,6 +2,7 @@
 use super::{
     functions::{id_text, text_of, FAILED},
     inventory,
+    player::Move,
     world::{self, Fields, World, MANAGER},
 };
 use crate::vm::{number::to_int, Creation, Native, Objects, Value, Vm};
@@ -42,6 +43,8 @@ pub struct Client {
     pub calls: Vec<Vec<Rc<str>>>,
     /// Lines of text for the player, each with its kind.
     pub messages: Vec<(i32, Rc<str>)>,
+    /// Orders from the map of the commander, and what became of them.
+    pub orders: Vec<Vec<Rc<str>>>,
     /// The server is ready to show its objects.
     wants_objects: bool,
 }
@@ -101,6 +104,10 @@ pub(super) const TABLE: &[Row] = &[
     ("remoteEval", 2, usize::MAX, |vm, a| {
         with(vm, &a[0], |client| client.calls.push(a[1..].to_vec()))
     }),
+    ("issueCommand", 6, 7, |vm, a| order(vm, &a[1], a)),
+    ("issueCommandI", 6, 7, |vm, a| order(vm, &a[1], a)),
+    ("issueTargCommand", 5, 6, |vm, a| order(vm, &a[1], a)),
+    ("setCommandStatus", 3, 3, |vm, a| order(vm, &a[0], a)),
     // The player list, which a server only passes on.
     ("setClientScoreHeading", 1, 1, |_, _| "True".into()),
     ("setTeamScoreHeading", 1, 1, |_, _| "True".into()),
@@ -314,6 +321,9 @@ fn with(vm: &mut Vm<World>, client: &str, change: impl FnOnce(&mut Client)) -> V
     }
     text_of(is_known)
 }
+fn order(vm: &mut Vm<World>, client: &str, args: &[Rc<str>]) -> Value {
+    with(vm, client, |client| client.orders.push(args.to_vec()))
+}
 fn shop(
     vm: &mut Vm<World>,
     args: &[Rc<str>],
@@ -404,6 +414,14 @@ pub fn remote(vm: &mut Vm<World>, client: u32, name: &str, args: &[Rc<str>]) -> 
 pub fn watcher_fires(vm: &mut Vm<World>, client: u32, is_down: bool) {
     let name = if is_down { "triggerDown" } else { "triggerUp" };
     vm.call_in("Observer", name, &[id_text(client)]);
+}
+/// What the keys of a player want until the next call.
+pub fn steer(vm: &mut Vm<World>, client: u32, wish: Move) {
+    let controlled = vm.host.server.client_by_id(client).and_then(|c| c.control);
+    let base = controlled.and_then(|id| vm.host.base_mut(id));
+    if let Some(body) = base.and_then(|base| base.body.as_mut()) {
+        body.wish = wish;
+    }
 }
 /// Programs of players on this computer see all objects at once.
 pub(super) fn show_objects(vm: &mut Vm<World>) {

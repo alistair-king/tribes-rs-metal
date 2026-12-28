@@ -183,6 +183,22 @@ Read from the program, and used in `first/`:
 - **Items.** A player has eight places where something can be mounted. An item without `imageType` can't be. Whoever has none left loses it from there as well. `useItem` and `dropItem` only run the script if there is one.
 - **Later calls.** `schedule` can name an object, and the call is dropped when that object is gone.
 
+## Things in the world of the first Tribes
+
+Read from the program, and used in `first/space.rs`, `first/base.rs` and `first/ray.rs`:
+
+- **Touching.** `onCollision` runs for both sides, at most once a second for each pair. Items ignore a dead player.
+- **Damage from landing.** Only the speed into the surface above `minDamageSpeed` counts, times `damageScale`. The kind of damage is 0.
+- **Loose items.** Mass and friction are 1 and elasticity is 0.2 if the data block doesn't say more. At a surface an item loses its speed into it and gets back the part that elasticity names. Friction takes at most that speed times `friction` from the rest. An item rests once it touches something and no part of its speed is above twice what gravity adds in a tick. Items of a map that turn never fall.
+- **Throwing.** An item starts in the middle of the player's box, with the player's speed plus force divided by mass. For one second the thrower can't pick it up.
+- **Repairs.** Ordered ones take away `repairRate` a second, which is 0.1 if the data block doesn't say more. Automatic ones take away 0.008 times their rate in each tick. `maxDamage` is 1 if it is missing.
+- **Animations.** A shape has three places for them. `playSequence` with a name starts it from the beginning, unless the same one is running. Without a name the old one goes on. `onEndSequence` runs for those that don't repeat.
+- **Areas.** `onEnter` runs at once, `onContact` again after each `rate` seconds, and `onLeave` a quarter of a second after the last touch.
+- **Explosions.** The distance goes from the middle of the box, less its longest side, and is at least one metre. Damage and push shrink evenly to nothing at the radius. They also count only as far as the object can be seen from there. For most things that is all or nothing. A player has four points for it, each worth a quarter: at a quarter and three quarters of the height, and left and right at five eighths.
+- **Lines of sight.** `GameBase::getLOSInfo` starts in the middle of the box, for players at the eyes, and leaves the result in `$los::position`, `$los::normal` and `$los::object`.
+
+Not compared with the original: how far a loose item moves before it looks for a surface again, and what it does at shapes. Players don't block each other yet.
+
 ## How players of the first Tribes move
 
 This part is about `Tribes.exe` of the first game (1998), not about Tribes 2. Addresses are those of the program in `tribes_fullgame.zip`. Values in *italics* come from the data block in `ArmorData.cs`. Gravity is `contGravity` of the mission.

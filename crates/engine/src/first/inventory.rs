@@ -2,9 +2,13 @@
 //! items.
 use super::{
     functions::{id_text, number, text_of, truth, FAILED},
+    player::Player,
     world::{self, Base, World},
 };
-use crate::vm::{number::to_int, Level, Native, Value, Vm};
+use crate::{
+    matrix,
+    vm::{number::to_int, Level, Native, Value, Vm},
+};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// Places on a player where something can be mounted.
@@ -22,6 +26,14 @@ pub(super) struct Gear {
     /// The vehicle and the seat in it.
     mount: Option<(u32, i32)>,
     animation: i32,
+}
+impl Gear {
+    pub fn is_dead(&self) -> bool {
+        self.is_dead
+    }
+    pub fn is_mounted(&self) -> bool {
+        self.mount.is_some()
+    }
 }
 struct Mounted {
     item: u32,
@@ -118,8 +130,11 @@ pub(super) const PLAYER: &[Row] = &[
         let Some(id) = player(vm, &a[0]) else {
             return "False".into();
         };
-        let gear = &mut vm.host.base_mut(id).unwrap().gear;
-        if !std::mem::replace(&mut gear.is_dead, true) {
+        let data = vm.host.data(id);
+        let most = data.map_or(0., |data| vm.host.max_damage(data));
+        let base = vm.host.base_mut(id).unwrap();
+        if !std::mem::replace(&mut base.gear.is_dead, true) {
+            base.damage = most;
             world::callback(vm, id, "onKilled", &[]);
         }
         "True".into()
@@ -151,6 +166,37 @@ pub(super) const PLAYER: &[Row] = &[
             gear.mount = vehicle.map(|vehicle| (vehicle, seat));
         })
     }),
+    ("applyImpulse", 2, 2, |vm, a| {
+        if let Some(id) = player(vm, &a[0]) {
+            let mass = vm
+                .host
+                .data(id)
+                .map_or(0., |data| vm.host.number(data, "mass"));
+            let base = vm.host.base_mut(id).unwrap();
+            let push = matrix::numbers::<3>(&a[1]).map(|n| n / mass.max(f32::MIN_POSITIVE));
+            base.velocity = matrix::add(base.velocity, push);
+        }
+        "False".into()
+    }),
+    ("isExposed", 1, 1, |vm, a| {
+        text_of(gear(vm, &a[0]).is_some_and(|gear| gear.mount.is_none()))
+    }),
+    ("isCrouching", 1, 1, |vm, a| {
+        moves(vm, &a[0]).map_or(FAILED.into(), |player| text_of(player.is_crouching))
+    }),
+    ("isJetting", 1, 1, |vm, a| {
+        text_of(moves(vm, &a[0]).is_some_and(|player| player.is_jetting))
+    }),
+    // In ticks.
+    ("getLastContactCount", 1, 1, |vm, a| {
+        moves(vm, &a[0]).map_or(FAILED.into(), |player| player.air_ticks.into())
+    }),
+    ("blowUp", 1, 1, |_, _| "True".into()),
+    ("getNextMountedItem", 2, 2, |vm, a| {
+        // There is no waiting yet, so nothing is next.
+        slot(vm, &a[1]);
+        FAILED.into()
+    }),
     ("isAiControlled", 1, 1, |_, _| "False".into()),
 ];
 pub(super) const ITEM: &[Row] = &[
@@ -173,6 +219,21 @@ pub(super) const ITEM: &[Row] = &[
     }),
     ("hide", 2, 2, |vm, a| {
         native(vm, &a[0], "hidden", a[1].clone())
+    }),
+    ("getVelocity", 1, 1, |vm, a| {
+        let id = vm.host.object(&a[0]);
+        let base = id.and_then(|id| vm.host.base(id));
+        matrix::print(&base.map_or([0.; 3], |base| base.velocity)).into()
+    }),
+    ("setVelocity", 2, 2, |vm, a| {
+        let id = vm.host.object(&a[0]);
+        let base = id.and_then(|id| vm.host.base_mut(id));
+        let is_known = base.is_some();
+        if let Some(base) = base {
+            base.velocity = matrix::numbers(&a[1]);
+            base.is_resting = false;
+        }
+        text_of(is_known)
     }),
 ];
 
@@ -214,6 +275,10 @@ fn slot(vm: &mut Vm<World>, text: &str) -> Option<usize> {
 fn gear<'a>(vm: &'a Vm<World>, text: &str) -> Option<&'a Gear> {
     let base: &Base = vm.host.base(player(vm, text)?)?;
     Some(&base.gear)
+}
+fn moves<'a>(vm: &'a Vm<World>, text: &str) -> Option<&'a Player> {
+    let base = vm.host.base(player(vm, text)?)?;
+    base.body.as_ref().map(|body| &body.player)
 }
 fn change(vm: &mut Vm<World>, text: &str, change: impl FnOnce(&mut Gear)) -> Value {
     let id = player(vm, text);

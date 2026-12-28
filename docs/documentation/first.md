@@ -24,7 +24,9 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 - **`first/server.rs`**: `start(game, user, mission)` runs `console.cs` as `Tribes.exe -dedicated MISSION` would, and the scripts do the rest. `advance(vm, seconds)` lets time pass in steps of 32 ms and runs what `schedule` planned. `Server` keeps the time, these calls, the clients and the scores.
 - **`first/client.rs`**: `join(vm, person)` and `leave(vm, client)` tell the scripts about a player. `remote` runs a `remote…` function as a player's program would. `Client` holds the team, the body, what the player steers, and the messages and calls that wait for the player's program. There is no network yet.
 - **`first/inventory.rs`**: `Gear` is what a player carries and holds. Items have functions by their own name, by their class name, or as `Item::…`.
-- **`first/base.rs`**: the `GameBase::` functions: place, team, power, damage and energy.
+- **`first/base.rs`**: the `GameBase::` functions: place, team, power, damage and energy. `hurt` tells the scripts about damage, and `explode` does so for everything around.
+- **`first/space.rs`**: `tick(vm)` is one step of 32 ms for everything that is there: players, loose items, touches, areas, the border of the mission, energy, repairs and animations. It calls the scripts, which decide what follows. `throw` lets a player lose an item.
+- **`first/ray.rs`**: `cast(world, from, to, except)` returns the first `Hit` on a line: the ground, a building, a shape, a player or an item. `view` says where an object looks from and in which direction.
 - **`first/functions.rs`**: `register` adds all functions of the engine that the scripts of a server call. The rest is about objects, groups, texts, vectors and files. Functions that only matter for a screen do nothing.
 
 ## What is seen
@@ -32,14 +34,14 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 - **`first/palette.rs`**: `Palettes::read` reads a `.ppl` file, `picture(bytes, palettes)` turns a picture with one byte for each pixel into colours, and `Kind` says how it is blended. `Palettes::haze` is what things far away turn into.
 - **`first/materials.rs`**: `read` reads a list of pictures or plain colours (`.dml`). The ground, the sky, shapes and buildings all use it.
 - **`first/ground.rs`**: `read(list, block)` gives heights, one `Square` for each 8 metres and the light at each corner. `Square::uv` turns and flips the picture. `lzh.rs` unpacks the data.
-- **`model/first.rs`**: reads shapes (`.dts`, versions 5 to 8) into the `Model` that Tribes 2 uses. `Model::read` chooses the reader by the first four bytes. Each level of detail becomes a part of its own. Sequences are not read yet.
+- **`model/first.rs`**: reads shapes (`.dts`, versions 5 to 8) into the `Model` that Tribes 2 uses. `Model::read` chooses the reader by the first four bytes. Each level of detail becomes a part of its own. Of the sequences it reads name, length and whether they repeat, but not the movement.
 - **`interior/first.rs`**: `index` reads which files belong to a building (`.dis`). `looks` puts form (`.dig`), light (`.dil`) and materials together to triangles and sheets of light. A mission can replace the light of single surfaces.
 - **`first/scene.rs`**: `Scene::load` turns the objects of a mission into buffers and pictures. `Scene::draw(eye, size)` lists what a camera sees: the ring of the sky, nine copies of the ground, buildings and shapes, and last whatever is see-through, from far to near.
 - **`first/viewer.rs`**: `Viewer` walks or flies through a mission, and `F` changes between them. It implements `Game`, as `Play` does for Tribes 2. `warnings` lists what a mission needs and doesn't get.
 
 ## How a player moves
 
-- **`first/player.rs`**: `Player::tick(wish, armor, solids, gravity)` moves a player by one tick of 32 ms. `Move` is what the player wants, and `Armor::read` takes the values from a `PlayerData` block. `damage` says what a hard landing costs. Nothing uses it before step 5.
+- **`first/player.rs`**: `Player::tick(wish, armor, solids, gravity)` moves a player by one tick of 32 ms. `Move` is what the player wants, and `Armor::read` takes the values from a `PlayerData` block. `damage` says what a hard landing costs, and `touched` what the player ran into.
 - **`first/collision.rs`**: `Solids::load` collects what stops a player, except items and shapes with `disableCollision`. `Solids::near` picks what is close, and `Near::touch(feet)` returns a `Contact` for each surface. Against the ground and shapes the player counts as a ball, against buildings as a box.
 - **`first/walls.rs`**: `Walls::touch` cuts the box by the tree of a building and tells which surfaces the pieces inside of walls belong to. `interior::first::walls` reads the tree.
 - **`first/walker.rs`**: `Walker` runs the ticks for the window and shows places between them. It runs `Player::onAdd` of the scripts, which sets how fast energy comes back.
@@ -50,7 +52,7 @@ The [notes on the original program](../original-executable.md#how-players-of-the
 
 ## Tests
 
-`first/tests.rs` needs the ZIP file. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
+`first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions and areas. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
 
 Two files hold numbers that the original program worked out in an emulator. `walks.txt` has 56 random walks on made-up ground and in buildings of the game, and `balls.txt` has 300 balls next to triangles. To compare with other walks, name a file in `WALKS`.
 

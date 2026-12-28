@@ -125,6 +125,8 @@ pub struct Player {
     pub has_contact: bool,
     /// Damage from hitting something too fast during the last tick.
     pub damage: f32,
+    /// The objects that the player ran into or stood on in the last tick.
+    pub touched: Vec<u32>,
     /// How well the feet hold, from 0 to 1.
     grip: f32,
     /// Slow enough to stand still on a slope.
@@ -133,7 +135,7 @@ pub struct Player {
     /// since then.
     jump_normal: Vector,
     jump_ticks: u32,
-    air_ticks: u32,
+    pub air_ticks: u32,
 }
 impl Player {
     pub fn new(position: Vector, armor: &Armor) -> Self {
@@ -147,6 +149,7 @@ impl Player {
             is_crouching: false,
             has_contact: false,
             damage: 0.,
+            touched: Vec::new(),
             grip: 0.,
             rests: false,
             jump_normal: [0.; 3],
@@ -161,6 +164,7 @@ impl Player {
 
     pub fn tick(&mut self, wish: &Move, armor: &Armor, solids: &Solids, gravity: Vector) {
         self.damage = 0.;
+        self.touched.clear();
         let speed = self.wanted_speed(wish, armor);
         let [side, ahead] = wish.way;
         // The player turns after all of this was worked out.
@@ -360,6 +364,9 @@ impl Player {
         }
         let mut pushed = false;
         for contact in &meeting.contacts {
+            if contact.object != 0 && !self.touched.contains(&contact.object) {
+                self.touched.push(contact.object);
+            }
             pushed |= self.push(contact, around.armor);
         }
         pushed.then(|| along(self.position, self.velocity, TICK - meeting.start))

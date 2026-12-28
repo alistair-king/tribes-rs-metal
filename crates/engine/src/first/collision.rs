@@ -42,10 +42,10 @@ pub(super) fn point(at: &Transform, p: Vector) -> Vector {
         cut(turned.sum::<f64>() + f64::from(at.position[i]))
     })
 }
-fn minus(a: Vector, b: Vector) -> Vector {
+pub(super) fn minus(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|i| a[i] - b[i])
 }
-fn cross(a: Vector, b: Vector) -> Vector {
+pub(super) fn cross(a: Vector, b: Vector) -> Vector {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -64,6 +64,8 @@ pub struct Contact {
     pub height: Option<f32>,
     /// It can be part of a step. Shapes can't.
     pub is_step: bool,
+    /// The object, or 0 for the ground.
+    pub object: u32,
 }
 /// How much room a player takes: half of the width and depth, and the height.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -93,24 +95,17 @@ impl Form {
     }
 }
 pub(super) struct Thing {
-    at: Transform,
+    pub(super) object: u32,
+    pub(super) at: Transform,
     /// From the mission to its own space.
-    back: Transform,
+    pub(super) back: Transform,
     /// In the mission.
-    bounds: [Vector; 2],
-    form: Rc<Form>,
+    pub(super) bounds: [Vector; 2],
+    pub(super) form: Rc<Form>,
 }
 impl Thing {
     pub(super) fn new(at: Transform, form: Rc<Form>) -> Self {
-        let own = form.bounds();
-        let mut bounds = [[f32::MAX; 3], [f32::MIN; 3]];
-        for i in 0..8 {
-            let corner = at.point(std::array::from_fn(|axis| own[i >> axis & 1][axis]));
-            for axis in 0..3 {
-                bounds[0][axis] = bounds[0][axis].min(corner[axis]);
-                bounds[1][axis] = bounds[1][axis].max(corner[axis]);
-            }
-        }
+        let bounds = at.around(form.bounds());
         let turn_back = Transform {
             position: [0.; 3],
             rotation: matrix::transpose(at.rotation),
@@ -120,6 +115,7 @@ impl Thing {
             ..turn_back
         };
         Self {
+            object: 0,
             at,
             back,
             bounds,
@@ -134,12 +130,26 @@ pub struct Solids {
     pub(super) corner: Vector,
     pub(super) ground: Ground,
     pub(super) things: Vec<Thing>,
+    pub(super) forms: Forms,
 }
+/// What was already read from files.
+type Forms = HashMap<String, Option<Rc<Form>>>;
 impl Solids {
     pub fn load(vm: &mut Vm<World>) -> io::Result<Self> {
         let (corner, ground) = world::ground(vm)?;
-        let mut forms = HashMap::<String, Option<Rc<Form>>>::new();
-        let mut things = Vec::new();
+        let mut solids = Self {
+            corner,
+            ground,
+            things: Vec::new(),
+            forms: Forms::new(),
+        };
+        solids.refresh(vm);
+        Ok(solids)
+    }
+    /// Look again at what stands where.
+    pub(super) fn refresh(&mut self, vm: &mut Vm<World>) {
+        let Self { things, forms, .. } = self;
+        things.clear();
         for (id, file) in world::things(vm) {
             let world = &vm.host;
             let data = world.data(id);
@@ -154,13 +164,11 @@ impl Solids {
                 });
                 forms.insert(file.clone(), form.ok());
             }
-            things.extend(forms[&file].clone().map(|form| Thing::new(at, form)));
+            things.extend(forms[&file].clone().map(|form| Thing {
+                object: id,
+                ..Thing::new(at, form)
+            }));
         }
-        Ok(Self {
-            corner,
-            ground,
-            things,
-        })
     }
     /// What a player can meet on the way to `to` and one step further.
     pub(super) fn near(&self, to: Vector, step: Vector, size: Size) -> Near<'_> {
@@ -245,6 +253,7 @@ impl Near<'_> {
                     distance,
                     height: None,
                     is_step: true,
+                    object: 0,
                 });
             }
         }
@@ -262,6 +271,7 @@ impl Near<'_> {
                         distance: 1.,
                         height: Some(touch.height),
                         is_step: true,
+                        object: thing.object,
                     }));
                 }
                 Form::Shape(_, triangles) => {
@@ -273,6 +283,7 @@ impl Near<'_> {
                         distance,
                         height: None,
                         is_step: false,
+                        object: thing.object,
                     }));
                 }
             }

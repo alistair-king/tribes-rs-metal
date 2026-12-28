@@ -1,8 +1,9 @@
 //! The objects of the first game. Each one is in a group, and scripts reach it
 //! by its number, or by its name and the names of its groups.
 use super::{
+    collision,
     ground::{self, Ground},
-    inventory, server,
+    inventory, server, space,
 };
 use crate::{
     invalid,
@@ -62,6 +63,10 @@ pub struct World {
     /// Where scripts put objects that have no group. None is the top.
     pub(super) instant: Option<u32>,
     pub(super) server: server::Server,
+    pub(super) space: space::Space,
+    pub(super) solids: Option<Rc<collision::Solids>>,
+    /// Something that players can run into is new, gone or somewhere else.
+    pub(super) is_changed: bool,
 }
 struct Object {
     class: Rc<str>,
@@ -97,10 +102,19 @@ pub(super) struct Base {
     pub repairs: f32,
     pub energy: f32,
     /// The animations by their slots.
-    pub threads: [Thread; 4],
+    pub threads: [Thread; 3],
     pub is_target: bool,
     /// What a player carries.
     pub gear: inventory::Gear,
+    pub velocity: Vector,
+    /// The size of the shape.
+    pub bounds: [Vector; 2],
+    pub radius: f32,
+    /// Who threw it, and when.
+    pub thrown: Option<(u32, f64)>,
+    /// It lies still until something moves it.
+    pub is_resting: bool,
+    pub body: Option<Box<space::Body>>,
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum State {
@@ -115,6 +129,8 @@ pub(super) struct Thread {
     pub sequence: Rc<str>,
     pub is_playing: bool,
     pub is_backward: bool,
+    /// From 0 to 1.
+    pub position: f32,
 }
 fn is_one_of(class: &str, all: &[&str]) -> bool {
     all.iter().any(|known| class.eq_ignore_ascii_case(known))
@@ -150,6 +166,17 @@ impl World {
     }
     pub fn number(&self, id: u32, field: &str) -> f32 {
         self.floats::<1>(id, field)[0]
+    }
+    /// A number of a data block that doesn't have to give it.
+    pub(super) fn number_or(&self, data: u32, field: &str, usual: f32) -> f32 {
+        match self.text(data, field) {
+            "" => usual,
+            _ => self.number(data, field),
+        }
+    }
+    /// The damage that a shape can take.
+    pub(super) fn max_damage(&self, data: u32) -> f32 {
+        self.number_or(data, "maxDamage", 1.)
     }
     pub fn place(&self, id: u32) -> Transform {
         let [position, rotation] = match self.base(id) {
@@ -200,11 +227,16 @@ impl World {
             object.fields.insert(field.into(), value);
         }
     }
-    /// The box around an object. Only players have a size so far.
+    /// The box around an object.
     pub(super) fn bounds(&self, id: u32) -> [Vector; 2] {
-        let position = self.place(id).position;
-        let data = self.data(id).filter(|_| self.is_a(id, "Player"));
-        let size = |field| data.map_or(0., |data| self.number(data, field));
+        let place = self.place(id);
+        let position = place.position;
+        let data = self.data(id);
+        let Some(data) = data.filter(|_| self.is_a(id, "Player")) else {
+            let own = self.base(id).map_or([[0.; 3]; 2], |base| base.bounds);
+            return place.around(own);
+        };
+        let size = |field| self.number(data, field);
         let [x, y] = ["boxWidth", "boxDepth"].map(|field| size(field) * 0.5);
         [
             matrix::add(position, [-x, -y, 0.]),
@@ -389,6 +421,7 @@ impl Objects for World {
         }
         let group = group.or(vm.host.instant);
         vm.host.put(id, group);
+        vm.host.is_changed = true;
         if has_base {
             super::base::join_group(vm, id);
         }
@@ -405,10 +438,12 @@ fn read_base(vm: &mut Vm<World>, id: u32) -> bool {
         return false;
     }
     let map_name = world.text(id, "name").into();
+    let most = data.map_or(0., |data| world.number(data, "maxEnergy"));
     let [position, rotation] = ["position", "rotation"].map(|field| world.floats(id, field));
     let base = world.base_mut(id).unwrap();
     base.data = data;
     base.map_name = map_name;
+    base.energy = most;
     base.position = position;
     base.rotation = rotation;
     true
@@ -439,6 +474,7 @@ pub(super) fn delete(vm: &mut Vm<World>, id: u32) {
     }
     world.objects.remove(&id);
     world.server.forget(id);
+    world.is_changed = true;
     if world.instant == Some(id) {
         world.instant = None;
     }

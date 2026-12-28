@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.3 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 5, part 2: things in the world. Players take flags home and score, buy at stations, drop things and pick them up, get hurt by hard landings and explosions, and enter areas that call the scripts. Energy, repairs and the animations that scripts wait for run too. Weapons, turrets, moving things and bots are still missing.
+
+### Changed
+
+- In the scripts of the first Tribes, `"True"` also counts as true on both sides of `&&` and `||`, not only alone in a condition.
+
 ## 0.3.2 — 2026-12-28
 
 ### Added

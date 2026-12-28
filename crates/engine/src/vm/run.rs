@@ -244,6 +244,13 @@ impl<H: Objects> Vm<H> {
                     }))
                 }
             }
+            // In the first game, "True" counts here as well.
+            Expr::Both(a, b) if self.language == Language::First => {
+                Value::Int(u32::from(self.truth(a) && self.truth(b)))
+            }
+            Expr::Either(a, b) if self.language == Language::First => {
+                Value::Int(u32::from(self.truth(a) || self.truth(b)))
+            }
             // These return an operand, not always 0 or 1.
             Expr::Both(a, b) => match self.int(a) {
                 0 => Value::Int(0),

@@ -1,4 +1,6 @@
 //! What needs the game itself.
+mod play;
+
 use super::*;
 use crate::{
     disk::File,
@@ -585,6 +587,7 @@ fn players_move_as_in_the_original() {
             corner: [0.; 3],
             ground,
             things: thing.into_iter().collect(),
+            forms: Default::default(),
         };
         let armor = Armor::read(&vm.host, vm.host.find(armor).unwrap());
         let [x, y, z, vx, vy, vz, left] = numbers(start);
@@ -752,7 +755,7 @@ fn a_player_walks_and_jets_in_the_window() {
 }
 
 /// Functions that later parts bring: moving things, bots, and a few more.
-const NOT_YET: [&str; 17] = [
+const NOT_YET: [&str; 12] = [
     "ai::callwithid",
     "ai::directivetarget",
     "ai::directivetargetlaser",
@@ -762,14 +765,9 @@ const NOT_YET: [&str; 17] = [
     "ai::spawn",
     "control::getvisible",
     "control::setvisible",
-    "gamebase::playsound",
-    "gamebase::startfadeout",
-    "gamebase::throw",
-    "issuecommand",
     "moveable::getposition",
     "moveable::getwaypointcount",
     "moveable::movetowaypoint",
-    "player::applyimpulse",
 ];
 /// Two players join, spawn and get their things. One of them dies and comes
 /// back, the next mission starts, and one leaves. All by the game's scripts.

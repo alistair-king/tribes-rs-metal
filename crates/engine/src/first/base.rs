@@ -1,11 +1,13 @@
 //! What scripts can do with everything that has a place: teams, power, damage
 //! and animations. Each rule comes from the original program.
 use super::{
+    collision::dot,
     functions::{id_text, number, text_of, truth, FAILED},
+    ray, space,
     world::{self, State, Thread, World},
 };
 use crate::{
-    matrix,
+    matrix::{self, Vector},
     vm::{number::to_int, Native, Value, Vm},
 };
 use std::rc::Rc;
@@ -14,6 +16,17 @@ use std::rc::Rc;
 const DAMAGE_LEVELS: [f32; 2] = [0.5, 0.75];
 /// Shapes that react to power, and that can be active.
 const POWERED: [&str; 4] = ["StaticShape", "Turret", "Sensor", "Moveable"];
+
+/// What explosions can damage.
+const BREAKABLE: [&str; 7] = [
+    "Player",
+    "Moveable",
+    "StaticShape",
+    "Turret",
+    "Sensor",
+    "Mine",
+    "Flier",
+];
 
 type Row = (&'static str, usize, usize, Native<World>);
 
@@ -25,10 +38,10 @@ pub(super) const TABLE: &[Row] = &[
         vector(vm, &a[0], |base| base.rotation)
     }),
     ("setPosition", 2, 2, |vm, a| {
-        change(vm, &a[0], |base| base.position = matrix::numbers(&a[1]))
+        moved(vm, &a[0], |base| base.position = matrix::numbers(&a[1]))
     }),
     ("setRotation", 2, 2, |vm, a| {
-        change(vm, &a[0], |base| base.rotation = matrix::numbers(&a[1]))
+        moved(vm, &a[0], |base| base.rotation = matrix::numbers(&a[1]))
     }),
     ("getTeam", 1, 1, |vm, a| {
         if let Some(base) = base(vm, &a[0]) {
@@ -93,7 +106,42 @@ pub(super) const TABLE: &[Row] = &[
         set_active(vm, id, truth(&a[1]));
         text_of(vm.host.base(id).is_some_and(|base| base.is_active))
     }),
+    ("throw", 4, 4, |vm, a| {
+        let [thing, by] = [0, 1].map(|i| vm.host.object(&a[i]));
+        let both = thing.zip(by);
+        if let Some((thing, by)) = both {
+            space::throw(vm, thing, by, number(&a[2]), truth(&a[3]));
+        }
+        text_of(both.is_some())
+    }),
+    ("getLOSInfo", 2, 3, ray::LOOK),
+    ("applyRadiusDamage", 6, 6, |vm, a| {
+        let [radius, value, force] = [2, 3, 4].map(|i| number(&a[i]));
+        let (kind, by) = (to_int(&a[0]) as i32, to_int(&a[5]));
+        explode(vm, kind, matrix::numbers(&a[1]), [radius, value, force], by);
+        "true".into()
+    }),
+    ("getRadius", 1, 1, |vm, a| {
+        base(vm, &a[0]).map_or("false".into(), |base| base.radius.into())
+    }),
+    ("isAtRest", 1, 1, |vm, a| {
+        text_of(base(vm, &a[0]).is_some_and(|base| base.is_resting))
+    }),
+    ("activateShield", 2, 3, |_, _| "True".into()),
+    // Nobody sees or hears these on a server.
+    ("startFadeIn", 1, 1, |_, _| "True".into()),
+    ("startFadeOut", 1, 1, |_, _| "True".into()),
+    ("playSound", 2, 3, |_, _| "True".into()),
     // Damage and energy.
+    ("applyDamage", 7, 7, |vm, a| {
+        let Some(id) = vm.host.object(&a[0]) else {
+            return "False".into();
+        };
+        let [place, way, push] = [3, 4, 5].map(|i| matrix::numbers(&a[i]));
+        let (kind, by) = (to_int(&a[1]) as i32, to_int(&a[6]));
+        hurt(vm, id, kind, number(&a[2]), place, [way, push], by);
+        "True".into()
+    }),
     ("getDamageLevel", 1, 1, |vm, a| {
         base(vm, &a[0]).map_or(0., |base| base.damage).into()
     }),
@@ -153,7 +201,13 @@ pub(super) const TABLE: &[Row] = &[
     ("playSequence", 2, 3, |vm, a| {
         thread(vm, a, |thread| {
             if let Some(name) = a.get(2) {
-                thread.sequence = name.clone();
+                if thread.is_playing && thread.sequence.eq_ignore_ascii_case(name) {
+                    return;
+                }
+                *thread = Thread {
+                    sequence: name.clone(),
+                    ..Thread::default()
+                };
             }
             thread.is_playing = true;
         })
@@ -178,6 +232,18 @@ fn change(vm: &mut Vm<World>, text: &str, change: impl FnOnce(&mut world::Base))
     let known = base.is_some();
     base.map(change);
     text_of(known)
+}
+/// Put something elsewhere. Loose things start to fall.
+fn moved(vm: &mut Vm<World>, text: &str, how: impl FnOnce(&mut world::Base)) -> Value {
+    if let Some(id) = vm.host.object(text) {
+        let is_loose = ["Player", "Item", "Mine", "ObserverCamera"];
+        let is_loose = is_loose.iter().any(|class| vm.host.is_a(id, class));
+        vm.host.is_changed |= !is_loose;
+    }
+    change(vm, text, |base| {
+        how(base);
+        base.is_resting = false;
+    })
 }
 fn vector(vm: &Vm<World>, text: &str, which: impl FnOnce(&world::Base) -> matrix::Vector) -> Value {
     matrix::print(&base(vm, text).map_or([0.; 3], which)).into()
@@ -286,10 +352,123 @@ pub(super) fn set_active(vm: &mut Vm<World>, id: u32, is_active: bool) {
     world::callback(vm, id, name, &[]);
 }
 
+/// Tell the scripts about damage. They decide what it does. `ways` are the
+/// direction it comes from and the push.
+pub(super) fn hurt(
+    vm: &mut Vm<World>,
+    id: u32,
+    kind: i32,
+    value: f32,
+    place: Vector,
+    ways: [Vector; 2],
+    by: u32,
+) {
+    let mut args: Vec<Rc<str>> = vec![kind.to_string().into(), value.to_string().into()];
+    args.extend(
+        [place, ways[0], ways[1]]
+            .iter()
+            .map(|v| matrix::print(v).into()),
+    );
+    if vm.host.is_a(id, "Player") {
+        args.extend(hit_place(&vm.host, id, place).map(Rc::from));
+    }
+    args.push(id_text(by));
+    world::callback(vm, id, "onDamage", &args);
+}
+/// Damage to everything around that isn't behind something. It gets less
+/// with the distance, and so does the push.
+pub(super) fn explode(
+    vm: &mut Vm<World>,
+    kind: i32,
+    from: Vector,
+    [radius, value, force]: [f32; 3],
+    by: u32,
+) {
+    for id in vm.host.all(&BREAKABLE).collect::<Vec<_>>() {
+        if vm.host.base(id).is_none() {
+            continue;
+        }
+        let [low, high] = vm.host.bounds(id);
+        let away: Vector = std::array::from_fn(|i| (low[i] + high[i]) * 0.5 - from[i]);
+        let size = (0..3).map(|i| high[i] - low[i]).fold(0., f32::max);
+        let distance = (dot(away, away).sqrt() - size).max(1.);
+        if distance >= radius {
+            continue;
+        }
+        let part = (radius - distance) / radius * exposed(&vm.host, id, from);
+        if part > 0. {
+            let way = away.map(|n| n / distance);
+            let push = way.map(|n| n * force * part);
+            hurt(vm, id, kind, value * part, from, [way, push], by);
+        }
+    }
+}
+/// How much of an object can be seen from a place, from 0 to 1. Four points
+/// count for a player: two in the middle and two at the sides.
+fn exposed(world: &World, id: u32, from: Vector) -> f32 {
+    let sees = |to: Vector| ray::cast(world, from, to, id).is_none();
+    let [low, high] = world.bounds(id);
+    let middle: Vector = std::array::from_fn(|i| (low[i] + high[i]) * 0.5);
+    if !world.is_a(id, "Player") {
+        return f32::from(u8::from(sees(middle)));
+    }
+    let height = high[2] - low[2];
+    let turned = world.place(id).rotation;
+    let side = (high[0] - low[0]) * 0.25;
+    let points = [(0., 0.25), (0., 0.75), (-side, 0.625), (side, 0.625)];
+    let seen = points.iter().filter(|(side, up)| {
+        let [x, y, _] = matrix::apply(turned, [*side, 0., 0.]);
+        sees([middle[0] + x, middle[1] + y, low[2] + height * up])
+    });
+    seen.count() as f32 * 0.25
+}
+/// Which part of a player a place belongs to: the height, and the side.
+fn hit_place(world: &World, id: u32, place: Vector) -> [&'static str; 2] {
+    let (at, data) = (world.place(id), world.data(id));
+    let away: Vector = std::array::from_fn(|i| place[i] - at.position[i]);
+    let [x, y, z] = matrix::apply(matrix::transpose(at.rotation), away);
+    let value = |field| data.map_or(0., |data| world.number(data, field));
+    let part = z / value("boxNormalHeight");
+    if part <= value("boxNormalHeadPercentage") {
+        let height = if part <= value("boxNormalTorsoPercentage") {
+            "legs"
+        } else {
+            "torso"
+        };
+        let side = match (y >= 0., x <= 0.) {
+            (true, true) => "front_left",
+            (true, false) => "front_right",
+            (false, true) => "back_left",
+            (false, false) => "back_right",
+        };
+        return [height, side];
+    }
+    let end = |field, size| (value(field) - 0.5) * value(size);
+    let row = if y < end("boxHeadBackPercentage", "boxWidth") {
+        0
+    } else if y <= end("boxHeadFrontPercentage", "boxWidth") {
+        1
+    } else {
+        2
+    };
+    let column = if x < end("boxHeadLeftPercentage", "boxDepth") {
+        0
+    } else if x <= end("boxHeadRightPercentage", "boxDepth") {
+        1
+    } else {
+        2
+    };
+    let sides = [
+        ["left_back", "middle_back", "right_back"],
+        ["left_middle", "middle_middle", "right_middle"],
+        ["left_front", "middle_front", "right_front"],
+    ];
+    ["head", sides[row][column]]
+}
 /// The damage from which on a shape is disabled and destroyed.
 fn levels(vm: &Vm<World>, data: u32) -> [f32; 2] {
     let world = &vm.host;
-    let most = world.number(data, "maxDamage");
+    let most = world.max_damage(data);
     let text = world.text(data, "damageLevel").replace(',', " ");
     let parts = if text.is_empty() {
         DAMAGE_LEVELS
@@ -309,7 +488,7 @@ pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     let Some(data) = vm.host.data(id) else {
         return;
     };
-    let most = vm.host.number(data, "maxDamage");
+    let most = vm.host.max_damage(data);
     let [disabled, destroyed] = levels(vm, data);
     let has_states = POWERED.iter().any(|class| vm.host.is_a(id, class));
     let base = vm.host.base_mut(id).unwrap();

@@ -6,7 +6,7 @@ use crate::matrix::{self, Transform, Vector};
 
 /// How far behind a plane a corner has to be.
 const BEHIND: f64 = 1e-5;
-/// The first numbers of what is empty come before what is solid.
+/// The number of the first solid part. The empty parts come after all of them.
 const FIRST_SOLID: usize = 0x2b;
 
 pub(crate) struct Walls {
@@ -26,6 +26,12 @@ pub(crate) struct Touch {
     pub height: f32,
 }
 impl Walls {
+    /// The planes around a part of the building, if it is solid.
+    pub(super) fn solid(&self, leaf: i16) -> Option<&[usize]> {
+        let number = (-(i32::from(leaf) + 1)) as usize;
+        let planes = self.solid.get(number.checked_sub(FIRST_SOLID)?);
+        planes.map(Vec::as_slice)
+    }
     /// `at` is the place of the box inside of the building.
     pub fn touch(&self, [low, high]: [Vector; 2], at: &Transform) -> Touch {
         let first = point(at, low);
@@ -96,12 +102,8 @@ impl Cut<'_> {
             return;
         }
         let Ok(i) = usize::try_from(node) else {
-            let solid = (-(i32::from(node) + 1)) as usize;
             let walls = self.walls;
-            if let Some(planes) = solid
-                .checked_sub(FIRST_SOLID)
-                .and_then(|i| walls.solid.get(i))
-            {
+            if let Some(planes) = walls.solid(node) {
                 self.inside(planes, edges);
             }
             return;

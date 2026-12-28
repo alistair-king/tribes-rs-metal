@@ -1,0 +1,560 @@
+//! What happens on a mission by itself, tick by tick: players and loose things
+//! move and touch others, triggers notice them, and animations end. Follows
+//! the original program, see `docs/original-executable.md`.
+use super::{
+    base,
+    collision::{along, dot, Size, Solids},
+    functions::id_text,
+    player::{Armor, Move, Player, TICK},
+    walker::EYES,
+    world::{self, World},
+};
+use crate::{
+    matrix::{self, Vector},
+    model::Model,
+    vm::{Level, Vm},
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    f32::consts::{PI, TAU},
+    rc::Rc,
+};
+
+/// Seconds until the same two objects can touch again.
+const TOUCH_AGAIN: f64 = 1.;
+/// Seconds after the last contact until something counts as gone.
+const TRIGGER_LEAVE: f64 = 0.25;
+/// Seconds in which nobody can catch what they threw.
+const THROWN: f64 = 1.;
+/// Radians in a second.
+const TURNING: f32 = 3.;
+/// Damage that repairs take away in a second, without this value.
+const REPAIR: f32 = 0.1;
+/// Of the repair rate, in each tick.
+const AUTO_REPAIR: f32 = 0.008;
+/// Metres between two looks at what is there: usually, and after a contact.
+const STEP: f32 = 0.3;
+const SMALL_STEP: f32 = 0.09;
+/// How often the way of a loose thing can change in one tick.
+const TRIES: usize = 3;
+/// A push has to end a little above the surface.
+const APART: f32 = 1e-4;
+/// Loose things of a data block without these values.
+const FRICTION: f32 = 1.;
+const ELASTICITY: f32 = 0.2;
+/// Animations at the same time.
+const SLOTS: usize = 3;
+/// The kind of damage from a hard landing, in the scripts.
+const LANDING: i32 = 0;
+
+/// What the engine needs to know to move things.
+#[derive(Default)]
+pub(super) struct Space {
+    /// The ground of this mission.
+    land: u32,
+    gravity: Vector,
+    looks: HashMap<String, Look>,
+    /// When two objects touched last.
+    touched: HashMap<(u32, u32), f64>,
+    /// Who is inside of each trigger.
+    inside: BTreeMap<(u32, u32), Visit>,
+}
+/// What counts of a shape without drawing it.
+#[derive(Clone, Default)]
+struct Look {
+    bounds: [Vector; 2],
+    radius: f32,
+    /// Their lengths, for those that end.
+    sequences: HashMap<String, Option<f32>>,
+    /// The height of the eyes, for players.
+    eyes: f32,
+}
+struct Visit {
+    until: f64,
+    /// The next time to tell the scripts about it.
+    next: f64,
+}
+/// How a player moves.
+pub(super) struct Body {
+    pub player: Player,
+    armor: Armor,
+    /// The data block that `armor` comes from.
+    data: Option<u32>,
+    pub wish: Move,
+    is_outside: bool,
+    /// How far above the feet the eyes are.
+    pub eyes: f32,
+}
+impl Body {
+    /// How far up the player looks.
+    pub fn pitch(&self) -> f32 {
+        self.player.turned[1]
+    }
+}
+
+/// Let one tick pass.
+pub(super) fn tick(vm: &mut Vm<World>) {
+    let mut space = std::mem::take(&mut vm.host.space);
+    if let Err(e) = space.refresh(vm) {
+        vm.print(Level::Warning, e.to_string());
+    }
+    space.move_players(vm);
+    space.move_items(vm);
+    space.triggers(vm);
+    space.pass_time(vm);
+    vm.host.space = space;
+}
+
+impl Space {
+    fn refresh(&mut self, vm: &mut Vm<World>) -> std::io::Result<()> {
+        let Some(land) = vm.host.all(&["SimTerrain"]).next() else {
+            *self = Self::default();
+            vm.host.solids = None;
+            return Ok(());
+        };
+        if self.land != land {
+            *self = Self {
+                land,
+                gravity: vm.host.floats(land, "contGravity"),
+                ..Self::default()
+            };
+            vm.host.solids = Some(Solids::load(vm)?.into());
+        } else if vm.host.is_changed {
+            let solids = vm.host.solids.take();
+            if let Some(mut solids) = solids.and_then(Rc::into_inner) {
+                solids.refresh(vm);
+                vm.host.solids = Some(solids.into());
+            }
+        }
+        if std::mem::take(&mut vm.host.is_changed) {
+            for (id, file) in world::things(vm) {
+                if vm.host.base(id).is_some() {
+                    let look = self.look(vm, file);
+                    let base = vm.host.base_mut(id).unwrap();
+                    base.bounds = look.bounds;
+                    base.radius = look.radius;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn look(&mut self, vm: &Vm<World>, file: String) -> &Look {
+        self.looks.entry(file).or_insert_with_key(|file| {
+            let model = vm.files.read(file).and_then(|bytes| Model::read(&bytes));
+            let Ok(model) = model else {
+                return Look::default();
+            };
+            let sequences = model.sequences.iter().map(|sequence| {
+                let name = sequence.name.to_ascii_lowercase();
+                (name, (!sequence.cyclic).then_some(sequence.duration))
+            });
+            let mut nodes = model.nodes.iter();
+            let eyes = nodes.position(|node| node.name.starts_with(EYES));
+            Look {
+                eyes: eyes.map_or(0., |node| model.pose(&[]).nodes[node].position[2]),
+                bounds: model.bounds,
+                radius: model.radius,
+                sequences: sequences.collect(),
+            }
+        })
+    }
+    /// Tell the scripts that something was touched, but not all the time.
+    fn touch(&mut self, vm: &mut Vm<World>, id: u32, by: u32) {
+        let now = vm.host.server.time;
+        let is_there = |id| vm.host.base(id).is_some();
+        if !is_there(id) || !is_there(by) {
+            return;
+        }
+        let until = self.touched.entry((id, by)).or_insert(f64::MIN);
+        if now > *until {
+            *until = now + TOUCH_AGAIN;
+            world::callback(vm, id, "onCollision", &[id_text(by)]);
+        }
+    }
+
+    /// How a player moves, made anew for other armor.
+    fn body(&mut self, vm: &mut Vm<World>, id: u32) -> Option<Box<Body>> {
+        let base = vm.host.base_mut(id)?;
+        if base.gear.is_mounted() {
+            return None;
+        }
+        let data = base.data;
+        let old = base.body.take();
+        if old.as_ref().is_some_and(|old| old.data == data) {
+            return old;
+        }
+        let position = base.position;
+        let armor = Armor::read(&vm.host, data?);
+        let file = vm.host.text(data?, "shapeFile").to_ascii_lowercase();
+        let eyes = self.look(vm, format!("{file}.dts")).eyes;
+        let mut body = Body {
+            player: Player::new(position, &armor),
+            armor,
+            data,
+            wish: Move::default(),
+            is_outside: false,
+            eyes,
+        };
+        if let Some(old) = old {
+            body.wish = old.wish;
+            body.is_outside = old.is_outside;
+            body.player.turned = old.player.turned;
+        }
+        Some(Box::new(body))
+    }
+
+    fn move_players(&mut self, vm: &mut Vm<World>) {
+        let Some(solids) = vm.host.solids.clone() else {
+            return;
+        };
+        let mut touched = Vec::new();
+        let mut hurt = Vec::new();
+        let players: Vec<_> = vm.host.all(&["Player"]).collect();
+        for id in &players {
+            let Some(mut body) = self.body(vm, *id) else {
+                continue;
+            };
+            let recharge = vm.host.number(*id, world::RECHARGE);
+            let base = vm.host.base_mut(*id).unwrap();
+            let wish = if base.control == 0 || base.gear.is_dead() {
+                Move::default()
+            } else {
+                body.wish
+            };
+            let player = &mut body.player;
+            player.position = base.position;
+            player.velocity = base.velocity;
+            player.turned[0] = base.rotation[2];
+            player.energy = base.energy;
+            player.recharge = recharge;
+            player.tick(&wish, &body.armor, &solids, self.gravity);
+            base.position = player.position;
+            base.velocity = player.velocity;
+            base.rotation = [0., 0., player.turned[0]];
+            base.energy = player.energy;
+            if player.damage > 0. {
+                hurt.push((*id, player.damage));
+            }
+            touched.extend(player.touched.iter().map(|thing| (*thing, *id)));
+            base.body = Some(body);
+        }
+        for (id, damage) in hurt {
+            let Some(base) = vm.host.base(id) else {
+                continue;
+            };
+            let (place, owner) = (base.position, base.owner);
+            base::hurt(
+                vm,
+                id,
+                LANDING,
+                damage,
+                place,
+                [[0., 0., 1.], [0.; 3]],
+                owner,
+            );
+        }
+        for (thing, player) in touched {
+            self.touch(vm, thing, player);
+            self.touch(vm, player, thing);
+        }
+        for (i, a) in players.iter().enumerate() {
+            for b in &players[i + 1..] {
+                if meet(vm.host.bounds(*a), vm.host.bounds(*b)) {
+                    self.touch(vm, *a, *b);
+                    self.touch(vm, *b, *a);
+                }
+            }
+        }
+        for id in players {
+            check_area(vm, id);
+        }
+    }
+
+    fn move_items(&mut self, vm: &mut Vm<World>) {
+        let now = vm.host.server.time;
+        let items: Vec<_> = vm.host.all(&["Item", "Mine"]).collect();
+        for id in items {
+            if vm.host.flag(id, "hidden") {
+                continue;
+            }
+            let turns = vm.host.flag(id, "rotates");
+            let Some(base) = vm.host.base_mut(id) else {
+                continue;
+            };
+            base.thrown.take_if(|(_, time)| *time + THROWN < now);
+            let thrower = base.thrown.map(|(thrower, _)| thrower);
+            if turns {
+                base.rotation[2] = (base.rotation[2] + TURNING * TICK).rem_euclid(TAU);
+            } else if !base.is_resting {
+                self.fall(vm, id);
+            }
+            let bounds = vm.host.bounds(id);
+            let players = vm.host.all(&["Player"]).filter(|player| {
+                Some(*player) != thrower
+                    && is_alive(&vm.host, *player)
+                    && meet(bounds, vm.host.bounds(*player))
+            });
+            for player in players.collect::<Vec<_>>() {
+                self.touch(vm, id, player);
+            }
+        }
+    }
+    /// Loose things fall, bounce and come to rest.
+    fn fall(&self, vm: &mut Vm<World>, id: u32) {
+        let Some(solids) = vm.host.solids.clone() else {
+            return;
+        };
+        let data = vm.host.data(id);
+        let value = |field, usual| data.map_or(usual, |data| vm.host.number_or(data, field, usual));
+        let friction = value("friction", FRICTION);
+        let elasticity = value("elasticity", ELASTICITY);
+        let base = vm.host.base_mut(id).unwrap();
+        let [low, high] = base.bounds;
+        // The box doesn't turn, and its lowest point is where feet would be.
+        let side = |axis: usize| high[axis].max(-low[axis]);
+        let size = Size([side(0), side(1), high[2] - low[2]]);
+        let before = base.velocity;
+        base.velocity = along(base.velocity, self.gravity, TICK);
+        let mut hit = false;
+        let mut left = TICK;
+        let mut step = STEP;
+        let mut speed = matrix::add(before, base.velocity).map(|n| n * 0.5);
+        for _ in 0..TRIES {
+            let way = speed.map(|n| n * left);
+            let count = (dot(way, way).sqrt() / step).ceil();
+            let feet = matrix::add(base.position, [0., 0., low[2]]);
+            let near = solids.near(matrix::add(feet, way), way, size);
+            let part = way.map(|n| n / count);
+            let mut blocked = false;
+            for i in 0..count as usize {
+                let next = matrix::add(base.position, part);
+                let contacts = near.touch(matrix::add(next, [0., 0., low[2]]));
+                for contact in &contacts {
+                    let into = dot(base.velocity, contact.normal);
+                    if contact.distance >= 0. && into < 0. {
+                        base.velocity =
+                            bounce(base.velocity, contact.normal, [friction, elasticity]);
+                        blocked = true;
+                    }
+                }
+                if blocked {
+                    left *= 1. - i as f32 / count;
+                    break;
+                }
+                base.position = next;
+            }
+            hit |= blocked;
+            if !blocked {
+                let slow = self.gravity.map(f32::abs).into_iter().fold(0., f32::max) * TICK * 2.;
+                base.is_resting = hit && base.velocity.iter().all(|n| n.abs() < slow);
+                return;
+            }
+            speed = base.velocity;
+            step = SMALL_STEP;
+        }
+        base.velocity = [0.; 3];
+        base.is_resting = true;
+    }
+
+    fn triggers(&mut self, vm: &mut Vm<World>) {
+        let now = vm.host.server.time;
+        let triggers: Vec<_> = vm.host.all(&["Trigger"]).collect();
+        for id in &triggers {
+            let data = vm.host.data(*id);
+            let rate = data.map_or(0., |data| vm.host.number(data, "rate"));
+            let back = vm.host.place(*id).inverse();
+            let [x, y, z, east, north, up] = vm.host.floats(*id, "boundingBox");
+            let own = [[x, y, z], [east, north, up]];
+            let players = vm.host.all(&["Player"]);
+            let players: Vec<_> = players
+                .filter(|player| meet(own, back.around(vm.host.bounds(*player))))
+                .collect();
+            for player in players {
+                let key = (*id, player);
+                let until = now + TRIGGER_LEAVE;
+                if let Some(visit) = self.inside.get_mut(&key) {
+                    visit.until = until;
+                    continue;
+                }
+                let next = now + f64::from(rate);
+                self.inside.insert(key, Visit { until, next });
+                world::callback(vm, *id, "onEnter", &[id_text(player)]);
+            }
+        }
+        let is_there = |id| vm.host.base(id).is_some();
+        self.inside
+            .retain(|(trigger, player), _| is_there(*trigger) && is_there(*player));
+        for (id, player) in self.inside.keys().copied().collect::<Vec<_>>() {
+            let visit = self.inside.get_mut(&(id, player)).unwrap();
+            if visit.until <= now {
+                self.inside.remove(&(id, player));
+                world::callback(vm, id, "onLeave", &[id_text(player)]);
+            } else if visit.next <= now {
+                let data = vm.host.data(id);
+                let rate = data.map_or(0., |data| vm.host.number(data, "rate"));
+                visit.next = now + f64::from(rate);
+                world::callback(vm, id, "onContact", &[id_text(player)]);
+            }
+        }
+    }
+
+    /// Energy, repairs and animations.
+    fn pass_time(&mut self, vm: &mut Vm<World>) {
+        let shapes = [
+            "StaticShape",
+            "Turret",
+            "Sensor",
+            "Moveable",
+            "Player",
+            "Flier",
+        ];
+        for id in vm.host.all(&shapes).collect::<Vec<_>>() {
+            // A script of another object can delete this one.
+            let Some(data) = vm.host.data(id) else {
+                continue;
+            };
+            repair(vm, id, data);
+            if !vm.host.is_a(id, "Player") {
+                let recharge = vm.host.number(id, world::RECHARGE);
+                let most = vm.host.number(data, "maxEnergy");
+                if let Some(base) = vm.host.base_mut(id) {
+                    base.energy = (base.energy + recharge * TICK).min(most).max(0.);
+                }
+            }
+            self.animate(vm, id, data);
+        }
+    }
+    fn animate(&mut self, vm: &mut Vm<World>, id: u32, data: u32) {
+        let plays = |base: &world::Base| base.threads.iter().any(|thread| thread.is_playing);
+        if !vm.host.base(id).is_some_and(plays) {
+            return;
+        }
+        let file = vm.host.text(data, "shapeFile").to_ascii_lowercase();
+        let look = self.look(vm, format!("{file}.dts")).clone();
+        for slot in 0..SLOTS {
+            let Some(base) = vm.host.base_mut(id) else {
+                return;
+            };
+            let thread = &mut base.threads[slot];
+            let name = thread.sequence.to_ascii_lowercase();
+            // Those that start again never end.
+            let Some(Some(length)) = look.sequences.get(&name) else {
+                continue;
+            };
+            if !thread.is_playing {
+                continue;
+            }
+            let part = if *length > 0. { TICK / length } else { 1. };
+            let is_over = if thread.is_backward {
+                thread.position = (thread.position - part).max(0.);
+                thread.position == 0.
+            } else {
+                thread.position = (thread.position + part).min(1.);
+                thread.position == 1.
+            };
+            if is_over {
+                thread.is_playing = false;
+                world::callback(vm, id, "onEndSequence", &[id_text(slot as u32)]);
+            }
+        }
+    }
+}
+
+fn is_alive(world: &World, player: u32) -> bool {
+    world.base(player).is_some_and(|base| !base.gear.is_dead())
+}
+fn bounce(velocity: Vector, normal: Vector, [friction, elasticity]: [f32; 2]) -> Vector {
+    let into = -dot(velocity, normal);
+    let mut velocity = along(velocity, normal, into + APART);
+    // What is left goes along the surface.
+    let speed = dot(velocity, velocity).sqrt();
+    let part = if speed > into * friction {
+        into * friction / speed
+    } else {
+        1.
+    };
+    velocity = velocity.map(|n| n * (1. - part));
+    along(velocity, normal, (into + APART) * elasticity)
+}
+/// Repairs that were ordered go as fast as the data block allows. Others go
+/// on all the time.
+fn repair(vm: &mut Vm<World>, id: u32, data: u32) {
+    let fastest = vm.host.number_or(data, "repairRate", REPAIR) * TICK;
+    let Some(base) = vm.host.base_mut(id) else {
+        return;
+    };
+    let mut damage = base.damage;
+    if base.repairs != 0. {
+        let now = base.repairs.min(fastest);
+        damage -= now;
+        base.repairs -= now;
+        if damage < 0. {
+            base.repairs = 0.;
+        }
+    }
+    damage -= base.repair_rate.max(0.) * AUTO_REPAIR;
+    if base.damage > 0. && damage != base.damage {
+        base::set_damage(vm, id, damage.max(0.));
+    }
+}
+
+/// Whether two boxes have something in common.
+fn meet([low, high]: [Vector; 2], [from, to]: [Vector; 2]) -> bool {
+    (0..3).all(|i| from[i] <= high[i] && to[i] >= low[i])
+}
+/// Tell the scripts when a player leaves the area of the mission.
+fn check_area(vm: &mut Vm<World>, id: u32) {
+    let area = vm.host.all(&["MissionCenterPos"]).next();
+    let Some(area) = area.filter(|_| vm.host.base(id).is_some()) else {
+        return;
+    };
+    let start = ["x", "y"].map(|field| vm.host.number(area, field));
+    let size = ["w", "h"].map(|field| vm.host.number(area, field));
+    let base = vm.host.base_mut(id).unwrap();
+    let is_outside = (0..2).any(|i| {
+        let from = base.position[i] - start[i];
+        from < 0. || from > size[i]
+    });
+    let Some(body) = &mut base.body else {
+        return;
+    };
+    if std::mem::replace(&mut body.is_outside, is_outside) != is_outside {
+        let name = if is_outside {
+            "leaveMissionArea"
+        } else {
+            "enterMissionArea"
+        };
+        vm.call_in("Player", name, &[id_text(id)]);
+    }
+}
+
+/// Give something a push away from a player, forward or anywhere.
+pub(super) fn throw(vm: &mut Vm<World>, id: u32, by: u32, force: f32, anywhere: bool) {
+    let mut random = || vm.next_random() as f32 / i32::MAX as f32;
+    let numbers: [f32; 4] = std::array::from_fn(|_| random());
+    let world = &mut vm.host;
+    let [low, high] = world.bounds(by);
+    let place: Vector = std::array::from_fn(|i| (low[i] + high[i]) * 0.5);
+    let way = if anywhere {
+        let side = |n: f32| (n * 2. - 1.) * 0.733;
+        [side(numbers[0]), side(numbers[1]), 0.5 + numbers[2] * 0.5]
+    } else {
+        // A little higher than the player looks.
+        let look = world.base(by).and_then(|base| base.body.as_ref());
+        let look = look.map_or(0., |body| body.pitch());
+        let up = look + look.cos() * 0.5;
+        let turned = world.place(by).rotation;
+        matrix::apply(turned, [0., up.cos(), up.sin()])
+    };
+    let mass = world.data(id).map_or(1., |data| world.number(data, "mass"));
+    let mass = if mass > 0. { mass } else { 1. };
+    let own = world.base(by).map_or([0.; 3], |base| base.velocity);
+    let time = world.server.time;
+    if let Some(base) = world.base_mut(id) {
+        base.velocity = along(own, way, force / mass);
+        base.rotation = [0., 0., numbers[3] * TAU - PI];
+        base.position = place;
+        base.is_resting = false;
+        base.thrown = Some((by, time));
+    }
+}

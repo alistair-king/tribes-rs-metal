@@ -1,4 +1,5 @@
-//! Shapes of the first game. Their sequences are not read yet.
+//! Shapes of the first game. Of their sequences, only the names and lengths
+//! are read yet.
 use super::*;
 use crate::first::{materials, stored};
 
@@ -56,7 +57,11 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             [number(s)?, number(s)?, number(s)?, number(s)?, number(s)?];
         Ok((index(name)?, usize::try_from(parent).ok(), index(place)?))
     })?;
-    s.skip(sequences * 8)?;
+    let sequences = s.list(sequences, |s| {
+        let (name, cyclic, duration) = (s.size()?, s.int()? != 0, s.float()?);
+        s.skip(5)?;
+        Ok((name, cyclic, duration))
+    })?;
     for _ in 0..parts * 3 {
         number(s)?;
     }
@@ -156,6 +161,24 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             position,
         });
     }
+    model.sequences = sequences
+        .into_iter()
+        .map(|(title, cyclic, duration)| Sequence {
+            name: name(title),
+            duration,
+            cyclic,
+            blend: false,
+            priority: 0,
+            keys: 0,
+            rotations: Vec::new(),
+            positions: Vec::new(),
+            scales: Vec::new(),
+            states: Vec::new(),
+            decals: Vec::new(),
+            travel: [0.; 3],
+            moments: Vec::new(),
+        })
+        .collect();
     // Each level of detail is what hangs on a node of its own. Some parts are
     // there in every one.
     let hangs_on = |mut node: usize, on: Option<usize>| loop {

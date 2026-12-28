@@ -14,7 +14,7 @@ use std::io;
 /// What a new player wears in the scripts of the game.
 const ARMOR: &str = "larmor";
 /// The node of the shape where the eyes are, followed by a number.
-const EYES: &str = "dummy eye";
+pub(super) const EYES: &str = "dummy eye";
 /// After a longer pause, the player doesn't catch up.
 const MOST_TICKS: f32 = 10.;
 

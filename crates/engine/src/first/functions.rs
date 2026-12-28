@@ -27,7 +27,10 @@ const MASKS: [(&str, u32); 8] = [
     ("Flier", 1 << 29),
 ];
 /// Screens, keys and sounds of a player's program. A server has none.
-const ONLY_FOR_PLAYERS: [&str; 13] = [
+const ONLY_FOR_PLAYERS: [&str; 16] = [
+    "playSound",
+    "playVoice",
+    "Interior::setLightTime",
     "Client::limitCommandBandwidth",
     "setMaterialProperty",
     "addCMCommand",
@@ -151,6 +154,8 @@ const TABLE: &[Row] = &[
         let id = vm.host.object(&a[0]);
         id.map_or("False".into(), |id| vm.host.class(id).into())
     }),
+    // Only for how a shield looks.
+    ("findPointOnSphere", 4, 4, |_, a| a[2].clone().into()),
     ("containerBoxFillSet", 6, 7, |vm, a| {
         let set = vm.host.object(&a[0]).filter(|set| vm.host.is_set(*set));
         let Some(set) = set else {
