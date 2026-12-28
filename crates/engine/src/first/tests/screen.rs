@@ -801,3 +801,228 @@ fn settings_have_pages() {
     assert_eq!(count, 11);
     let _ = std::fs::remove_dir_all(user);
 }
+/// Press the mouse where it is, or drag it from one place to another.
+fn point(program: &mut Program, at: [f32; 2]) {
+    let [x, y] = at;
+    let event = Event {
+        x,
+        y,
+        ..input(Kind::Motion, "", 0, 0)
+    };
+    screen::event(&mut program.vm, &event);
+}
+fn drag(program: &mut Program, code: u32, from: [f32; 2], to: [f32; 2]) {
+    point(program, from);
+    send(program, Kind::Button, "button", code, 1);
+    point(program, to);
+    send(program, Kind::Button, "button", code, 0);
+}
+fn named(program: &Program, name: &str) -> u32 {
+    let mut all = program.vm.host.controls().into_iter();
+    let found = all.find(|(_, class, own, _)| **own == *name || *class == name);
+    found.unwrap_or_else(|| panic!("no control {name}")).0
+}
+fn messages(program: &Program) -> Vec<&str> {
+    let all = program.vm.host.local.chat.messages.iter();
+    all.map(|(_, text)| &**text).collect()
+}
+/// What a match says that it can't do.
+fn failures(program: &Program, earlier: usize) -> Vec<&str> {
+    let warnings = program.warnings().into_iter().skip(earlier);
+    warnings
+        .filter(|line| !line.starts_with("Missing file"))
+        .collect()
+}
+
+/// Buy at a station with the original page alone.
+#[test]
+#[ignore = "requires the first game"]
+fn a_station_sells_on_its_page() {
+    let (mut program, user, body) = match_begun();
+    let earlier = program.warnings().len();
+    let count = |program: &mut Program, item: &str| {
+        let code = format!("return Player::getItemCount({body}, {item});");
+        program.vm.eval_text(&code).to_string()
+    };
+    let row = |program: &Program, list: u32, item: &str| {
+        let line = screen::shop::row_of(&program.vm.host, list, item)?;
+        let area = program.vm.host.area(list);
+        let high = program.vm.host.screens.at(list).list.high.unwrap();
+        let down = line as i32 * high + high / 2;
+        Some([area.at[0] as f32 + 30., (area.at[1] + down) as f32])
+    };
+    // Far from a station, nothing is for sale.
+    hold(&mut program, "i", 0.2);
+    assert_eq!(pages(&program), ["cmdinventorygui"]);
+    let [has, sells] = ["InventoryList", "BuyList"].map(|name| named(&program, name));
+    assert!(row(&program, has, "Chaingun").is_some());
+    assert!(program.vm.host.screens.at(sells).list.lines.is_empty());
+    shoot(&mut program, "shop-empty");
+    hold(&mut program, "i", 0.2);
+    assert_eq!(pages(&program), ["playgui"]);
+
+    let world = &program.vm.host;
+    let team = world.base(body).unwrap().team;
+    let is_station = |id: &u32| {
+        let data = world.data(*id).map(|data| world.name(data));
+        data.as_deref() == Some("InventoryStation") && world.base(*id).unwrap().team == team
+    };
+    let station = world.all(&["StaticShape"]).find(is_station).unwrap();
+    let place = world.place(station);
+    let turned = world.base(station).unwrap().rotation;
+    let base = program.vm.host.base_mut(body).unwrap();
+    (base.position, base.velocity) = (place.point([0., -3., 0.5]), [0.; 3]);
+    base.rotation = turned;
+    hold(&mut program, "w", 1.);
+    wait(&mut program, 2.);
+    if pages(&program) != ["cmdinventorygui"] {
+        hold(&mut program, "i", 0.2);
+    }
+    wait(&mut program, 0.5);
+    shoot(&mut program, "shop");
+    // Sell a weapon with its button, and buy another one with two clicks.
+    let at = row(&program, has, "Chaingun").unwrap();
+    drag(&mut program, 0, at, at);
+    wait(&mut program, 0.6);
+    let model = &program.vm.host.screens.models[&named(&program, "ItemView")];
+    assert_ne!(model.file, "logo.dts");
+    let sell = button(&program, "BTN_Sell");
+    click(&mut program, sell);
+    wait(&mut program, 0.2);
+    assert_eq!(count(&mut program, "Chaingun"), "0");
+    assert!(row(&program, has, "Chaingun").is_none());
+    let at = row(&program, sells, "PlasmaGun").unwrap();
+    for _ in 0..2 {
+        drag(&mut program, 0, at, at);
+    }
+    wait(&mut program, 0.6);
+    assert_eq!(count(&mut program, "PlasmaGun"), "1");
+    // Everything that the player has can be marked, and bought again later.
+    let mark = named(&program, "MarkFavoritesButton");
+    click(&mut program, mark);
+    shoot(&mut program, "shop-bought");
+    assert!(program.vm.host.screens.favorites.len() > 2);
+    program
+        .vm
+        .eval_text(&format!("Player::setItemCount({body}, PlasmaGun, 0);"));
+    let again = named(&program, "BuyFavoritesButton");
+    click(&mut program, again);
+    wait(&mut program, 0.2);
+    assert_eq!(count(&mut program, "PlasmaGun"), "1");
+    let failed = failures(&program, earlier);
+    assert!(failed.is_empty(), "{failed:#?}");
+    let _ = std::fs::remove_dir_all(user);
+}
+
+/// Order a bot and oneself around on the map with the original page alone.
+#[test]
+#[ignore = "requires the first game"]
+fn orders_are_given_on_the_map() {
+    let (mut program, user, body) = match_begun();
+    let start = program.vm.host.place(body);
+    let place = matrix::print(&start.point([2., 5., 0.5]));
+    program.vm.eval_text(&format!(
+        "AI::spawn(Helper, larmor, \"{place}\", \"0 0 0\", Helper, male1); $Test::id = AI::getId(Helper); GameBase::setTeam($Test::id, GameBase::getTeam({body}));"
+    ));
+    let helper: u32 = program.vm.global("Test::id").parse().unwrap();
+    let own = program.vm.host.local.client().unwrap();
+    let earlier = program.warnings().len();
+    hold(&mut program, "c", 0.2);
+    assert_eq!(pages(&program), ["commandgui"]);
+    wait(&mut program, 0.5);
+    shoot(&mut program, "map");
+    let list = named(&program, "FearGui::CommandTeamCtrl");
+    let line = |program: &Program, client: u32| {
+        let lines = screen::map_lines(&program.vm.host);
+        let line = lines.iter().position(|id| *id == client).unwrap();
+        let high = program.vm.host.screens.at(list).list.high.unwrap();
+        let [x, y] = program.vm.host.area(list).at;
+        [x as f32 + 40., (y + line as i32 * high + high / 2) as f32]
+    };
+    let map = program
+        .vm
+        .host
+        .area(named(&program, "FearGui::TSCommander"));
+    let on_map = |part: [f32; 2]| [0, 1].map(|i| map.at[i] as f32 + map.size[i] as f32 * part[i]);
+    let order = |program: &mut Program, client: u32, key: &'static str, to: [f32; 2]| {
+        let at = line(program, client);
+        drag(program, 0, at, at);
+        wait(program, 0.6);
+        hold(program, key, 0.1);
+        drag(program, 0, on_map(to), on_map(to));
+        wait(program, 0.2);
+    };
+    let known = |program: &Program, client: u32| {
+        let client = program.vm.host.server.client_by_id(client).unwrap();
+        let order = client.order.as_ref();
+        order.map(|order| (order.icon, order.point, order.is_accepted))
+    };
+    order(&mut program, helper, "d", [0.25, 0.75]);
+    let (icon, point, is_accepted) = known(&program, helper).unwrap();
+    assert_eq!((icon, is_accepted), (2, false));
+    assert!((240..272).contains(&point[0]), "{point:?}");
+    assert!((240..272).contains(&point[1]), "{point:?}");
+    assert!(messages(&program).contains(&"Cmd. to Helper: Defend waypoint"));
+    shoot(&mut program, "map-order");
+    // The player gives an order to nobody else, and it counts at once.
+    order(&mut program, own, "a", [0.5, 0.25]);
+    assert!(matches!(known(&program, own), Some((1, _, true))));
+    assert!(messages(&program).contains(&"Somebody: Attack enemy forces"));
+    // Look closer, and move the map with the right button.
+    let zoom = button(&program, "MO_Zoom");
+    click(&mut program, zoom);
+    let middle = on_map([0.5, 0.5]);
+    for _ in 0..2 {
+        drag(&mut program, 0, middle, middle);
+        wait(&mut program, 0.4);
+    }
+    click(&mut program, zoom);
+    let far = on_map([0.9, 0.9]);
+    drag(&mut program, 1, middle, far);
+    let center = button(&program, "MO_Center");
+    click(&mut program, center);
+    wait(&mut program, 2.);
+    shoot(&mut program, "map-close");
+    // What the camera of the page shows.
+    let camera = named(&program, "TVButton");
+    click(&mut program, camera);
+    wait(&mut program, 0.5);
+    let steered_now = steered(&program);
+    assert!(program.vm.host.is_a(steered_now, "ObserverCamera"));
+    shoot(&mut program, "map-camera");
+    for (name, pictures) in [("turrets", "CMDP_Controllables"), ("items", "CMDP_Objects")] {
+        let tab = button(&program, pictures);
+        click(&mut program, tab);
+        wait(&mut program, 0.2);
+        shoot(&mut program, &format!("map-{name}"));
+    }
+    hold(&mut program, "c", 0.2);
+    assert_eq!(pages(&program), ["playgui"]);
+    assert_eq!(steered(&program), body);
+    // The compass points there, until the player is done with it.
+    let way = gauges::way(&program.vm.host).unwrap();
+    assert!(way[0].hypot(way[1]) > 10.);
+    shoot(&mut program, "display-order");
+    let done = "remoteEval(2048, CStatus, 0, \"Objective complete\");";
+    program.vm.eval_text(done);
+    wait(&mut program, 0.2);
+    assert!(known(&program, own).is_none());
+    assert!(messages(&program).contains(&"Somebody: Objective complete"));
+    let failed = failures(&program, earlier);
+    assert!(failed.is_empty(), "{failed:#?}");
+    let _ = std::fs::remove_dir_all(user);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn objectives_can_be_read() {
+    let (mut program, user, _) = match_begun();
+    let earlier = program.warnings().len();
+    hold(&mut program, "o", 0.2);
+    assert_eq!(pages(&program), ["cmdobjectivesgui"]);
+    shoot(&mut program, "objectives");
+    let page = named(&program, "FearGui::FGHCommandObjectivePage");
+    assert!(program.vm.host.screens.at(page).rect.size[1] > 100);
+    let failed = failures(&program, earlier);
+    assert!(failed.is_empty(), "{failed:#?}");
+    let _ = std::fs::remove_dir_all(user);
+}

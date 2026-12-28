@@ -2,9 +2,9 @@
 use super::{
     call_if_known, find, functions, gauges, helpers, hide,
     lists::{self, LINE},
-    push,
+    map, push,
     settings::{self, ITEM, KEY},
-    show, Control, BUTTON, MASTERS,
+    shop, show, Control, BUTTON, MASTERS,
 };
 use crate::{
     draw::{Event, Kind, CTRL, SHIFT},
@@ -16,6 +16,19 @@ use std::rc::Rc;
 /// Shows the menu of the server.
 const MENU: &str = "FearGui::MenuDisplayCtrl";
 const LEFT_BUTTON: u32 = 0;
+const RIGHT_BUTTON: u32 = 1;
+/// What can be pressed although its file doesn't say so.
+const PRESSED: [&str; 9] = [
+    MENU,
+    map::MAP,
+    map::MENU,
+    map::PLAYERS,
+    map::TURRETS,
+    map::ITEMS,
+    shop::HAS,
+    shop::SELLS,
+    shop::VIEW,
+];
 /// What the numbers that controls send are for.
 const PAGES: std::ops::Range<u32> = 100_002..109_999;
 const CLOSE: std::ops::Range<u32> = 110_001..110_003;
@@ -105,15 +118,19 @@ pub fn event(vm: &mut Vm<World>, event: &Event) -> bool {
         settings::answer(vm, button, event);
         return true;
     }
+    vm.host.screens.modifiers = event.modifiers;
     let is_down = event.down != 0;
     match event.kind {
         Kind::Motion if event.code == 0 => moved(vm, [event.x, event.y].map(|n| n as i32)),
         Kind::Button if event.code == LEFT_BUTTON && is_down => pressed(vm),
         Kind::Button if event.code == LEFT_BUTTON => released(vm),
+        Kind::Button if event.code == RIGHT_BUTTON => pushed(vm, is_down),
         Kind::Wheel => wheel(vm, event.y),
         Kind::Text => return typed(vm, event.code),
         Kind::Key if is_down => return key(vm, event.name, event.modifiers),
-        Kind::Focus => vm.host.screens.held = None,
+        Kind::Focus => {
+            (vm.host.screens.held, vm.host.screens.pushed) = (None, None);
+        }
         _ => return false,
     }
     true
@@ -125,7 +142,7 @@ fn control_at(world: &World, at: [i32; 2]) -> Option<u32> {
     let mut found = None;
     loop {
         let control = world.screens.at(id);
-        if control.is_active || control.is_scroll() || control.is(MENU) {
+        if control.is_active || control.is_scroll() || PRESSED.contains(&control.class) {
             found = Some(id);
         }
         if let Some(scroll) = lists::scroll(world, id) {
@@ -133,7 +150,11 @@ fn control_at(world: &World, at: [i32; 2]) -> Option<u32> {
                 return found;
             }
         }
-        let holds = |id: &&u32| world.screens.at(**id).is_visible && world.area(**id).holds(at);
+        let holds = |id: &&u32| {
+            let control = world.screens.at(**id);
+            // Texts in the middle lie over the buttons of pages.
+            control.is_visible && !control.is("CenterPrint") && world.area(**id).holds(at)
+        };
         match world.members(Some(id)).iter().rev().find(holds) {
             Some(inner) => id = *inner,
             None => return found,
@@ -141,10 +162,30 @@ fn control_at(world: &World, at: [i32; 2]) -> Option<u32> {
     }
 }
 fn moved(vm: &mut Vm<World>, at: [i32; 2]) {
-    vm.host.screens.pointer = at;
+    let old = std::mem::replace(&mut vm.host.screens.pointer, at);
     vm.host.screens.over = control_at(&vm.host, at);
+    let by = [0, 1].map(|i| at[i] - old[i]);
     if let Some(id) = vm.host.screens.held {
-        drag(vm, id);
+        if vm.host.screens.at(id).is(shop::VIEW) {
+            shop::drag(&mut vm.host, id, by, false);
+        } else {
+            drag(vm, id);
+        }
+    }
+    if let Some(id) = vm.host.screens.pushed {
+        match vm.host.screens.at(id).class {
+            shop::VIEW => shop::drag(&mut vm.host, id, by, true),
+            map::MAP => map::drag(vm, by),
+            _ => {}
+        }
+    }
+}
+/// The right button, which only the map and models use.
+fn pushed(vm: &mut Vm<World>, is_down: bool) {
+    let hit = control_at(&vm.host, vm.host.screens.pointer).filter(|_| is_down);
+    vm.host.screens.pushed = hit;
+    if hit.is_some_and(|id| vm.host.screens.at(id).is(map::MAP)) {
+        map::pressed(vm, true);
     }
 }
 /// Move the bar of a scroll box or a slider to the mouse.
@@ -224,6 +265,14 @@ fn pressed(vm: &mut Vm<World>) {
         } else if let Some(key) = gauges::entry_at(&vm.host, line) {
             chat::press(vm, key);
         }
+    } else if [shop::HAS, shop::SELLS].contains(&control.class) {
+        shop::pressed(vm, id);
+    } else if control.is(map::MAP) {
+        map::pressed(vm, false);
+    } else if control.is(map::MENU) {
+        map::pressed_menu(vm, id);
+    } else if map::LISTS.contains(&control.class) {
+        map::pressed_list(vm, id);
     } else if control.is_edit() {
         let letters = to_bytes(&control.text).len();
         vm.host.screens.at_mut(id).chosen = [letters; 2];
@@ -253,6 +302,7 @@ fn released(vm: &mut Vm<World>) {
     let Some(id) = vm.host.screens.held.take() else {
         return;
     };
+    map::released(vm);
     let control = vm.host.screens.at(id);
     if vm.host.screens.over != Some(id) && !control.is_slider() {
         return;

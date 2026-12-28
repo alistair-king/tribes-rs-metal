@@ -178,8 +178,8 @@ impl Program {
             Err(e) => self.vm.print(Level::Error, e.to_string()),
         }
     }
-    /// The mission through the eyes of the player, whose place it returns.
-    fn draw_world(&mut self, size: [f32; 2]) -> Option<Aim> {
+    /// Bring the scene up to date, and return where the player looks from.
+    fn look(&mut self) -> Option<Aim> {
         let (_, scene) = self.scene.as_mut()?;
         let part = (self.rest / f64::from(TICK)) as f32;
         let before = &self.before;
@@ -192,7 +192,6 @@ impl Program {
         let time = self.vm.host.server.time + self.rest;
         let place = |id| places.get(&id).copied();
         scene.follow(&mut self.vm, &mut self.feed, Some(&aim), time, place);
-        scene.draw(&mut self.feed, aim.eye, aim.wide, size);
         Some(aim)
     }
 }
@@ -228,15 +227,23 @@ impl Game for Program {
             area: [0., 0., size[0], size[1]],
             ..View::default()
         };
-        let aim = match screen::shows_world(&self.vm.host) {
-            true => self.draw_world(size),
+        let aim = match screen::needs_world(&self.vm.host) {
+            true => self.look(),
             false => None,
         };
+        let has_world = screen::shows_world(&self.vm.host);
+        if let (Some(aim), Some((_, scene))) = (aim.filter(|_| has_world), &self.scene) {
+            let area = [0., 0., size[0], size[1]];
+            scene.draw(&mut self.feed, aim.eye, aim.wide, area);
+        }
         let eye = aim.as_ref().map(|aim| aim.eye);
         sounds::listen(&mut self.vm, eye, &mut self.feed.speaker);
         let (vm, art, feed) = (&mut self.vm, &mut self.art, &mut self.feed);
-        screen::draw(vm, art, feed, self.scale, aim);
+        let windows = screen::draw(vm, art, feed, self.scale, aim);
         self.feed.close_view(0);
+        if let Some((_, scene)) = &mut self.scene {
+            scene.fill_windows(&mut self.vm, &mut self.feed, windows, aim);
+        }
         self.feed.capture_mouse = !self.vm.host.screens.shows_cursor;
         self.feed.quit = self.vm.host.screens.wants_to_quit;
         &mut self.feed

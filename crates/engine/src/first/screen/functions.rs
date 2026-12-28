@@ -1,5 +1,5 @@
 //! What scripts can do with screens.
-use super::{find, hide, input, lists, push, show, Control};
+use super::{find, hide, input, lists, map, push, shop, show, Control};
 use crate::{
     first::{
         functions::{text_of, truth, FAILED},
@@ -26,6 +26,10 @@ pub fn register(vm: &mut Vm<World>) {
         ("FGSlider", SLIDER),
         ("FGMasterList", MASTER_LIST),
         ("Client", keys::CLIENT),
+        ("", map::TABLE),
+        ("Client", map::CLIENT),
+        ("ShapeView", shop::MODEL),
+        ("CmdInventory", shop::INVENTORY),
     ] {
         for &(name, min, max, run) in table {
             vm.register(class, name, min, max, run);
@@ -103,6 +107,9 @@ pub(super) fn value(vm: &Vm<World>, id: u32) -> Rc<str> {
             _ => control.position.to_string(),
         }
         .into();
+    }
+    if [shop::HAS, shop::SELLS].contains(&control.class) {
+        return control.list.id().to_string().into();
     }
     match control.is_text_list() || control.is(super::MASTERS) {
         true => control.list.text(),

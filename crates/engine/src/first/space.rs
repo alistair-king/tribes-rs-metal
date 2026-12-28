@@ -4,7 +4,7 @@
 use super::{
     base, bots,
     collision::{along, dot, Size, Solids},
-    effects,
+    command, effects,
     functions::id_text,
     moving,
     player::{Armor, Move, Player, TICK},
@@ -61,7 +61,7 @@ pub(super) struct Space {
     /// Who is inside of each trigger.
     inside: BTreeMap<(u32, u32), Visit>,
     /// Whom the sensors looked for last.
-    looked: usize,
+    looked: [usize; 2],
     /// The bot that looked for enemies last.
     thought: usize,
 }
@@ -189,6 +189,7 @@ pub(super) fn tick(vm: &mut Vm<World>) {
     }
     space.move_players(vm);
     space.move_items(vm);
+    command::tick(&mut vm.host);
     sensors::tick(&mut vm.host, &mut space.looked);
     turrets::tick(vm);
     shots::tick(vm, space.gravity);

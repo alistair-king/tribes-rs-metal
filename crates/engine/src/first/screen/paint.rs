@@ -3,9 +3,9 @@ use super::{
     art::{Art, Font, Sprite},
     input,
     lists::{self, EDGE, LINE},
-    markup,
+    map, markup,
     settings::{self, ITEM, KEY},
-    Rect, BUTTON, MASTERS,
+    shop, Rect, BUTTON, MASTERS,
 };
 use crate::{
     draw::{mode, Blend, Draw, Feed, Vertex},
@@ -58,10 +58,33 @@ pub(super) struct Painter<'a> {
     is_behind: bool,
     /// Where the player looks at the mission from.
     pub aim: Option<Aim>,
+    windows: Vec<Window>,
+}
+/// A part of a page that shows something of the mission or a shape.
+pub(in crate::first) struct Window {
+    /// So many draws are behind it.
+    pub after: usize,
+    /// Left, top, width and height, and what shows of it, in pixels.
+    pub area: [f32; 4],
+    pub clip: [f32; 4],
+    pub scenery: Scenery,
+}
+pub(in crate::first) enum Scenery {
+    /// From above, between two corners.
+    Map([[f32; 2]; 2]),
+    Model(shop::Model),
+    /// What the player sees.
+    Camera,
 }
 
 /// Draw the page and its dialogs. The system draws the pointer.
-pub fn draw(vm: &mut Vm<World>, art: &mut Art, feed: &mut Feed, scale: f32, aim: Option<Aim>) {
+pub(in crate::first) fn draw(
+    vm: &mut Vm<World>,
+    art: &mut Art,
+    feed: &mut Feed,
+    scale: f32,
+    aim: Option<Aim>,
+) -> Vec<Window> {
     let pages = vm.host.screens.open.clone();
     let clip = Rect {
         at: [0; 2],
@@ -73,7 +96,8 @@ pub fn draw(vm: &mut Vm<World>, art: &mut Art, feed: &mut Feed, scale: f32, aim:
     let palette = palette.and_then(|number| vm.numbered_text(number).cloned());
     // In a match the mission has the colours.
     let has_world = super::shows_world(&vm.host);
-    let mission = vm.host.all(&["SimPalette"]).next().filter(|_| has_world);
+    let mission = vm.host.all(&["SimPalette"]).next();
+    let mission = mission.filter(|_| super::needs_world(&vm.host));
     let mission = mission.map(|id| vm.host.text(id, "fileName").into());
     let palette = mission.or(palette).unwrap_or_else(|| PALETTE.into());
     art.set_palette(&vm.files, feed, &palette);
@@ -85,6 +109,7 @@ pub fn draw(vm: &mut Vm<World>, art: &mut Art, feed: &mut Feed, scale: f32, aim:
         clip,
         is_behind: false,
         aim,
+        windows: Vec::new(),
     };
     for (i, page) in pages.iter().enumerate() {
         // The scores are above the mission, not instead of it.
@@ -92,9 +117,28 @@ pub fn draw(vm: &mut Vm<World>, art: &mut Art, feed: &mut Feed, scale: f32, aim:
         painter.control(*page);
     }
     painter.unfolded();
+    painter.windows
 }
 
 impl Painter<'_> {
+    pub(super) fn window(&mut self, area: Rect, scenery: Scenery) {
+        let scaled = |rect: Rect| {
+            let [x, y] = rect.at;
+            let [w, h] = rect.size;
+            [x, y, w, h].map(|n| n as f32 * self.scale)
+        };
+        let clip = self.clip.both(area);
+        if clip.size.contains(&0) {
+            return;
+        }
+        let [x, y, w, h] = scaled(clip);
+        self.windows.push(Window {
+            after: self.feed.draws.len(),
+            area: scaled(area),
+            clip: [x, y, x + w, y + h],
+            scenery,
+        });
+    }
     pub(super) fn quad(&mut self, rect: Rect, texture: u32, [u, v]: [[f32; 2]; 2], color: [u8; 4]) {
         let clip = self.clip;
         if rect.both(clip).size.contains(&0) {
@@ -180,7 +224,7 @@ impl Painter<'_> {
         self.line([left, top + 1], [left, bottom - 1], color);
         self.line([right, top + 1], [right, bottom - 1], color);
     }
-    fn stretch(&mut self, sprite: Sprite, rect: Rect) {
+    pub(super) fn stretch(&mut self, sprite: Sprite, rect: Rect) {
         self.quad(rect, sprite.texture, [[0., 1.]; 2], WHITE);
     }
     pub(super) fn sprite(&mut self, sprite: Sprite, at: [i32; 2]) {
@@ -195,7 +239,7 @@ impl Painter<'_> {
     pub(super) fn picture(&mut self, name: &str) -> Option<Sprite> {
         self.art.picture(&self.vm.files, self.feed, name)
     }
-    fn list(&mut self, number: u32) -> Rc<[Sprite]> {
+    pub(super) fn list(&mut self, number: u32) -> Rc<[Sprite]> {
         match self.vm.numbered_text(number).cloned() {
             Some(name) => self.art.list(&self.vm.files, self.feed, &name),
             None => Rc::default(),
@@ -204,7 +248,7 @@ impl Painter<'_> {
     pub(super) fn font(&mut self, name: &str) -> Option<Rc<Font>> {
         self.art.font(&self.vm.files, self.feed, name)
     }
-    fn font_numbered(&mut self, number: u32) -> Option<Rc<Font>> {
+    pub(super) fn font_numbered(&mut self, number: u32) -> Option<Rc<Font>> {
         let name = self.vm.numbered_text(number).cloned()?;
         self.font(&name)
     }
@@ -249,7 +293,11 @@ impl Painter<'_> {
         let (opaque, fill) = (control.number("opaque"), control.number("fill"));
         let (border, color) = (control.number("border"), control.number("borderColor"));
         let class = control.class;
-        if opaque != 0 && !class.ends_with("ShellBorder") {
+        // These draw their own background.
+        let has_own = class.ends_with("ShellBorder")
+            || class == "FearGui::FGCommandPanel"
+            || map::LISTS.contains(&class);
+        if opaque != 0 && !has_own {
             self.fill(area, fill);
         }
         if border != 0 {
@@ -266,12 +314,25 @@ impl Painter<'_> {
         for member in self.vm.host.members(Some(id)).to_vec() {
             self.control(member);
         }
+        if class == map::PAGE {
+            self.page_frame(area);
+        }
         self.clip = around;
     }
     /// What the class of a control adds.
     fn look(&mut self, id: u32, class: &str, area: Rect) {
         let control = self.vm.host.screens.at(id);
         match class {
+            map::PAGE | map::CAMERA => self.fill(area, 0),
+            map::MAP => self.map(),
+            map::MENU => self.command_menu(id, area),
+            map::PLAYERS | map::TURRETS | map::ITEMS => self.command_list(id, class, area),
+            shop::HAS | shop::SELLS => self.items(id, class, area),
+            shop::VIEW => self.model(id, area),
+            "SimGui::TSControl" if self.is_camera(id) => self.window(area, Scenery::Camera),
+            "FearGui::FGCommandPanel" => self.panel_with_corners(area),
+            "FearGui::FGCurrentCommand" => self.current_command(id, area),
+            "FearGui::FGHCommandObjectivePage" => self.objectives(id, area),
             BUTTON => self.button(id, area),
             "FearGui::MMShellBorder" | "FearGui::FGShellBorder" => self.border(id, area),
             "SimGui::BitmapCtrl" | "FearGui::FGBitmapCtrl" => self.bitmap(id, area),
@@ -295,6 +356,11 @@ impl Painter<'_> {
             _ if control.is_slider() => self.slider(id, area),
             _ => {}
         }
+    }
+    fn is_camera(&self, id: u32) -> bool {
+        let world = &self.vm.host;
+        let around = world.group(id).and_then(|id| world.screens.get(id));
+        around.is_some_and(|around| around.is(map::CAMERA))
     }
     fn is_usable(&self, id: u32) -> bool {
         self.vm.host.screens.at(id).is_active && !self.is_behind

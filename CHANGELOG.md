@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.11 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 6, part 5: the pages for the inventory, the objectives and the commander. At a station you buy and sell with the mouse, and keep favourites. What you select turns in front of you.
+- The commander's map of the first Tribes. It shows the mission from above, with your team, what its sensors see, and their range. You zoom, move the map, select players and give them orders. An order shows on the compass, with the distance.
+- Cameras and turrets can be watched from the commander's page.
+
+### Fixed
+
+- Pages in a match of the first Tribes use the colours of the mission, as in the original.
+- Text in the middle of the screen no longer keeps the mouse from the buttons under it.
+
 ## 0.3.10 — 2026-12-28
 
 ### Added

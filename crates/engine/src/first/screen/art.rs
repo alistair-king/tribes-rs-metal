@@ -57,7 +57,8 @@ impl Font {
 pub struct Art {
     palettes: Option<(String, Palettes)>,
     pictures: HashMap<String, Option<Sprite>>,
-    lists: HashMap<String, Rc<[Sprite]>>,
+    /// By name, and whether they have holes.
+    lists: HashMap<(String, bool), Rc<[Sprite]>>,
     fonts: HashMap<String, Option<Rc<Font>>>,
 }
 impl Art {
@@ -123,18 +124,34 @@ impl Art {
     }
     /// The pictures of a `.pba` file.
     pub fn list(&mut self, files: &Vfs, feed: &mut Feed, name: &str) -> Rc<[Sprite]> {
-        let name = name.to_ascii_lowercase();
-        if let Some(known) = self.lists.get(&name) {
+        self.list_with(files, feed, name, false)
+    }
+    /// The same for pictures with holes.
+    pub fn cut_out_list(&mut self, files: &Vfs, feed: &mut Feed, name: &str) -> Rc<[Sprite]> {
+        self.list_with(files, feed, name, true)
+    }
+    fn list_with(
+        &mut self,
+        files: &Vfs,
+        feed: &mut Feed,
+        name: &str,
+        has_holes: bool,
+    ) -> Rc<[Sprite]> {
+        let key = (name.to_ascii_lowercase(), has_holes);
+        if let Some(known) = self.lists.get(&key) {
             return known.clone();
         }
         let Some((_, palettes)) = &self.palettes else {
             return Rc::default();
         };
-        let bytes = files.read(&name).unwrap_or_default();
+        let bytes = files.read(name).unwrap_or_default();
         let pictures = parts(&bytes).unwrap_or_default();
-        let pictures = pictures.iter().map(|bytes| add(feed, bytes, palettes));
+        let pictures = pictures.iter().map(|bytes| match has_holes {
+            true => Ok(sprite(feed, palette::cut_out(bytes, palettes)?)),
+            false => add(feed, bytes, palettes),
+        });
         let list: Rc<[Sprite]> = pictures.collect::<io::Result<_>>().unwrap_or_default();
-        self.lists.insert(name, list.clone());
+        self.lists.insert(key, list.clone());
         list
     }
     pub fn font(&mut self, files: &Vfs, feed: &mut Feed, name: &str) -> Option<Rc<Font>> {

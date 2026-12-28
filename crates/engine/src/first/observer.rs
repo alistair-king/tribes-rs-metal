@@ -47,6 +47,8 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
         let [moves, turns] = [3, 4].map(|i| a.get(i).is_some_and(|text| truth(text)));
         set(vm, &a[0], place, View::Free { moves, turns })
     }),
+    // Whose damage the display would show, which has only the player's own.
+    ("setDamageObject", 2, 2, |_, _| "true".into()),
     ("setOrbitObject", 5, 6, |vm, a| {
         let Some(target) = target(&vm.host, &a[1]) else {
             return "false".into();

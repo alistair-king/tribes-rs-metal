@@ -1,23 +1,18 @@
 //! The players that are connected to a server, and their teams.
 use super::{
-    bots,
-    functions::{id_text, number, text_of, truth, FAILED},
+    command,
+    functions::{id_text, text_of, truth, FAILED},
     inventory, local, observer,
     player::Move,
     world::{self, Fields, World, MANAGER},
 };
-use crate::{
-    matrix,
-    vm::{number::to_int, Creation, Native, Objects, Value, Vm},
-};
+use crate::vm::{number::to_int, Creation, Native, Objects, Value, Vm};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
 pub(super) const FIRST: u32 = 2049;
-/// Orders from the map count the area of the mission in so many steps.
-const WAYPOINTS: f32 = 1024.;
 
 /// What a player chooses before joining.
 #[derive(Clone, Default)]
@@ -44,7 +39,7 @@ pub struct Client {
     pub(super) screen: i32,
     /// What a station offers, and what its list marks as affordable.
     shopping: BTreeSet<u32>,
-    buying: BTreeSet<u32>,
+    pub(super) buying: BTreeSet<u32>,
     pub(super) score: (Rc<str>, i32),
     /// The player sees the scores.
     pub(super) shows_scores: bool,
@@ -53,8 +48,11 @@ pub struct Client {
     pub calls: Vec<Vec<Rc<str>>>,
     /// Lines of text for the player, each with its kind and its sender.
     pub messages: Vec<(i32, u32, Rc<str>)>,
-    /// Orders from the map of the commander, and what became of them.
-    pub orders: Vec<Vec<Rc<str>>>,
+    /// What the commander wants, and how many orders there were.
+    pub(super) order: Option<command::Order>,
+    pub(super) commands: u32,
+    /// Another client whose orders count more.
+    pub(super) leader: Option<u32>,
     /// The server is ready to show its objects.
     wants_objects: bool,
     /// The computer plays, so there is no program to tell anything.
@@ -95,28 +93,10 @@ pub(super) const TABLE: &[Row] = &[
     ("spawnPlayer", 3, 3, |vm, a| {
         spawn(vm, a).map_or(FAILED.into(), Value::from)
     }),
-    ("waypointToWorld", 1, 1, |vm, a| {
-        let [x, y, _]: [f32; 3] = matrix::numbers(&a[0]);
-        let [start, size] = area(&vm.host).unwrap_or_default();
-        let place = |i: usize, n: f32| start[i] + size[i] * n / WAYPOINTS;
-        format!("{} {} 0", place(0, x), place(1, y)).into()
-    }),
     ("startGhosting", 1, 1, |vm, a| {
         with(vm, &a[0], |client| client.wants_objects = true)
     }),
     ("remoteEval", 2, usize::MAX, |vm, a| ask(vm, a)),
-    ("issueCommand", 6, 7, |vm, a| {
-        let [start, size] = area(&vm.host).unwrap_or_default();
-        let way = [0, 1].map(|i| (number(&a[4 + i]) - start[i]) / size[i] * WAYPOINTS);
-        command_bot(vm, a, way.map(|n| n as i32));
-        order(vm, &a[1], a)
-    }),
-    ("issueCommandI", 6, 7, |vm, a| {
-        command_bot(vm, a, [4, 5].map(|i| to_int(&a[i]) as i32));
-        order(vm, &a[1], a)
-    }),
-    ("issueTargCommand", 5, 6, |vm, a| order(vm, &a[1], a)),
-    ("setCommandStatus", 3, 3, |vm, a| order(vm, &a[0], a)),
     // The player list, which a server only passes on.
     ("setClientScoreHeading", 1, 1, |vm, a| {
         vm.host.server.headings[0] = a[0].clone();
@@ -326,38 +306,6 @@ fn with(vm: &mut Vm<World>, client: &str, change: impl FnOnce(&mut Client)) -> V
     }
     text_of(is_known)
 }
-/// The corner and the size of the area of the mission.
-fn area(world: &World) -> Option<[[f32; 2]; 2]> {
-    let area = world.all(&["MissionCenterPos"]).next()?;
-    Some([["x", "y"], ["w", "h"]].map(|fields| fields.map(|field| world.number(area, field))))
-}
-/// Orders of players of the same team reach the scripts of a bot.
-fn command_bot(vm: &mut Vm<World>, args: &[Rc<str>], [x, y]: [i32; 2]) {
-    let [by, to] = [0, 1].map(|i| vm.host.server.client(&args[i]));
-    let (Some(by), Some(to)) = (by, to.filter(|to| to.is_bot)) else {
-        return;
-    };
-    let name = bots::name(&vm.host, to.id);
-    let is_own = if by.id == to.id { "2" } else { "1" };
-    let same_team = by.team == to.team;
-    if let Some(name) = name.filter(|_| same_team) {
-        let count = to.orders.len().to_string();
-        let args = [
-            name,
-            id_text(by.id),
-            args[2].clone(),
-            format!("{x} {y}").into(),
-            FAILED.into(),
-            args[3].clone(),
-            is_own.into(),
-            count.into(),
-        ];
-        vm.call_in("AI", "onCommand", &args);
-    }
-}
-fn order(vm: &mut Vm<World>, client: &str, args: &[Rc<str>]) -> Value {
-    with(vm, client, |client| client.orders.push(args.to_vec()))
-}
 fn shop(
     vm: &mut Vm<World>,
     args: &[Rc<str>],
@@ -381,17 +329,19 @@ fn shop(
         }
     })
 }
-pub(super) fn set_team(vm: &mut Vm<World>, client: u32, team: i32) {
+pub(super) fn set_team(vm: &mut Vm<World>, id: u32, team: i32) {
     if team < -1 || team >= vm.host.all(&["TeamGroup"]).count() as i32 {
         return;
     }
-    let Some(client) = vm.host.server.client_mut(client) else {
+    let Some(client) = vm.host.server.client_mut(id) else {
         return;
     };
     if std::mem::replace(&mut client.team, team) == team {
         return;
     }
-    if let Some(owned) = client.owned {
+    let owned = client.owned;
+    command::forget(&mut vm.host, id);
+    if let Some(owned) = owned {
         super::base::set_team(vm, owned, team);
     }
 }
@@ -480,6 +430,7 @@ pub fn leave(vm: &mut Vm<World>, id: u32) {
         return;
     }
     vm.call_in("Server", "onClientDisconnect", &[id_text(id)]);
+    command::forget(&mut vm.host, id);
     let clients = &mut vm.host.server.clients;
     let place = clients.iter().position(|client| client.id == id);
     let client = place.map(|place| clients.remove(place));

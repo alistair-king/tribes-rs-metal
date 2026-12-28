@@ -290,7 +290,7 @@ fn all_missions_can_be_seen() {
             position,
             rotation: crate::matrix::IDENTITY,
         };
-        scene.draw(&mut feed, eye, 1., [960., 600.]);
+        scene.draw(&mut feed, eye, 1., [0., 0., 960., 600.]);
         assert!(feed.draws.len() > 30, "{mission}");
         for (level, line) in &vm.console {
             if *level != crate::vm::Level::Info {

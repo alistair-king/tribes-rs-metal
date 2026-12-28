@@ -6,6 +6,7 @@ mod bots;
 mod chat;
 pub mod client;
 pub mod collision;
+mod command;
 mod effects;
 mod functions;
 pub mod ground;

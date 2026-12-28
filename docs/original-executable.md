@@ -317,6 +317,32 @@ We read this in the program and didn't run it. How the open list of a combo box 
 - **Chat** (0x4a5dcc, 0x4a3710). A key changes its size between 3, 5 and 20 lines. The program keeps 256 lines.
 - **Menus of keys** (0x401f34 to 0x402438) come from `newObject(…, ChatMenu, …)` and `addCMCommand` of the scripts. A letter in the text chooses the line.
 
+## The pages in a match of the first Tribes
+
+Used in `first/screen/shop.rs`, `first/screen/map.rs`, `first/screen/commander.rs` and `first/command.rs`.
+
+**The metal around the pages** consists of 15 pictures in `CmdViewCtrl.PBA` (number 170012).
+
+**The panel beside the map** (0x4a102c) is one solid shape with five corners, 9 pixels cut off, in colour 0xf7 of the main palette with a line in 0xf8. It draws no background of its own class.
+
+**Lists of items** show every item type with `showInventory`, in groups by `heading`. The first letter of a heading only gives the order. The value of a list is the number of the item type, or -1.
+
+**The turning shape** turns by 0.1 radians every 33 ms. The mouse turns it by 0.01 radians for each pixel, and the right button moves it closer or away.
+
+**The map.**
+
+- Places are sent as 10 bits for each direction. Targets have numbers: 0 to 127 are players, and 128 to 255 other things.
+- It zooms by 2, up to four times, around the mouse, and glides there in 250 ms. The right button moves it.
+- A click selects what is within 3 pixels. A target of an order may be 4 pixels away.
+
+**Orders.** The commander, the server and the players themselves can always give one. Others are refused if the receiver has a commander or an order of their own.
+
+**The compass** shows the way to the order as a triangle in colour 0xfc, and the distance in whole metres.
+
+**Who is seen** (0x439b4c). Of the fixed things, the program looks at one in each tick. Their own team always sees them, others by sensors or by the eyes of players.
+
+**Assumed, not read:** at which damage the icons change, and the angle from which the turning shape is seen.
+
 ## How players of the first Tribes look
 
 - **Which animation** (0x41067c, every 65 ms). The list *animData* of the armor has 51 lines, and the program uses fixed numbers in it: 0 stands, 1 to 4 run, 8 to 13 crouch, 14 falls, 19 jets, 22 to 24 sit, 25 to 37 die. In this order: what a script asked for with `Player::setAnimation`, until it ends; sitting; the jet; falling at 10 metres a second or more; and otherwise the one whose feet go where the player goes, if that is faster than 0.35 metres a second.

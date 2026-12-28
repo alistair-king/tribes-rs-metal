@@ -25,6 +25,8 @@ pub struct Server {
     pub(super) clients: Vec<Client>,
     pub(super) objectives: Objectives,
     pub(super) scores: BTreeMap<i32, (Rc<str>, i32)>,
+    /// What the map shows besides players. Its place is its number.
+    pub(super) marks: Vec<Option<u32>>,
     /// Above the scores of the players and of the teams.
     pub(super) headings: [Rc<str>; 2],
 }

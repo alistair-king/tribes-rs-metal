@@ -445,6 +445,12 @@ impl Objects for World {
         };
         if request.datablock {
             let id = FIRST_DATA + world.data.len() as u32;
+            let mut object = object;
+            if object.class.eq_ignore_ascii_case("ItemData") {
+                // Scripts ask for it, and most data blocks don't say it.
+                let field = "showinventory".into();
+                object.fields.insert(field, "True".into());
+            }
             world.data.push(object);
             let name = request.name.to_ascii_lowercase();
             world.data_names.insert(name, id);
@@ -580,6 +586,7 @@ pub(super) fn end_server(vm: &mut Vm<World>) {
     world.server = server::Server::default();
     world.bots.clear();
     world.space = space::Space::default();
+    world.screens.map = Default::default();
     world.sounds.end_match();
     world.solids = None;
     for file in volumes {

@@ -16,6 +16,8 @@ pub const BAR: i32 = 18;
 pub struct List {
     pub lines: Vec<Line>,
     pub selected: Option<usize>,
+    /// Height of a line, if it isn't the usual one.
+    pub high: Option<i32>,
 }
 pub struct Line {
     pub text: Rc<str>,

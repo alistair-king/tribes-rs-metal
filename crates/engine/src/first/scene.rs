@@ -1,6 +1,7 @@
 //! A mission as a list for the renderer.
 mod effects;
 mod figures;
+mod windows;
 
 use self::figures::{Figure, Rows};
 use super::{
@@ -659,11 +660,8 @@ impl Scene {
     }
 
     /// List everything that the camera sees, as the view of the feed.
-    pub fn draw(&self, feed: &mut Feed, eye: Transform, wide: f32, [width, height]: [f32; 2]) {
-        feed.view = View {
-            area: [0., 0., width, height],
-            ..self.view
-        };
+    pub fn draw(&self, feed: &mut Feed, eye: Transform, wide: f32, area: [f32; 4]) {
+        feed.view = View { area, ..self.view };
         let sight = Sight::aim(&mut feed.view, eye, wide, NEAR, self.far);
         feed.view.eye[3] = self.lit as f32;
         self.draw_sky(feed, eye.position);
@@ -693,12 +691,46 @@ impl Scene {
             }
         }
         let mut see_through = Vec::new();
+        self.show(&self.things, &sight, &mut draws, &mut see_through);
+        for band in &self.bands {
+            let first = feed.vertices.len() as u32;
+            let corner = |i: usize| Vertex {
+                position: band.corners[i],
+                uv: band.uvs[i],
+                color: [255; 4],
+                ..Vertex::default()
+            };
+            let corners = [0, 1, 2, 0, 2, 3].map(corner);
+            feed.vertices.extend(corners);
+            let nearest = band.corners.iter().filter_map(|p| sight.see(*p, 1.));
+            see_through.push((
+                nearest.fold(self.far, f32::min),
+                Draw {
+                    first,
+                    count: 6,
+                    ..band.look
+                },
+            ));
+        }
+        see_through.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+        draws.extend(see_through.into_iter().map(|(_, draw)| draw));
+        feed.draws.extend(draws);
+    }
+    /// List shapes and buildings. What lets light through comes later, with how
+    /// far away it is.
+    fn show(
+        &self,
+        things: &[Placed],
+        sight: &Sight,
+        draws: &mut Vec<Draw>,
+        see_through: &mut Vec<(f32, Draw)>,
+    ) {
         for Placed {
             at,
             pose,
             thing,
             alpha,
-        } in &self.things
+        } in things
         {
             let Some(ahead) = sight.see(at.point(thing.center), thing.radius) else {
                 continue;
@@ -742,29 +774,6 @@ impl Scene {
                 }
             }
         }
-        for band in &self.bands {
-            let first = feed.vertices.len() as u32;
-            let corner = |i: usize| Vertex {
-                position: band.corners[i],
-                uv: band.uvs[i],
-                color: [255; 4],
-                ..Vertex::default()
-            };
-            let corners = [0, 1, 2, 0, 2, 3].map(corner);
-            feed.vertices.extend(corners);
-            let nearest = band.corners.iter().filter_map(|p| sight.see(*p, 1.));
-            see_through.push((
-                nearest.fold(self.far, f32::min),
-                Draw {
-                    first,
-                    count: 6,
-                    ..band.look
-                },
-            ));
-        }
-        see_through.sort_by(|(a, _), (b, _)| b.total_cmp(a));
-        draws.extend(see_through.into_iter().map(|(_, draw)| draw));
-        feed.draws.extend(draws);
     }
     /// The same ring as in the original: the pictures reach from an eighth of
     /// the size below the camera to six eighths above it.

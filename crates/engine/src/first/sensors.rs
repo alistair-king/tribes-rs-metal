@@ -19,8 +19,9 @@ const SMALLEST: f32 = 0.0287;
 /// Metres, for data blocks without a value.
 const RANGE: f32 = 100.;
 
-/// Look for some of those who move, one after the other.
-pub(super) fn tick(world: &mut World, turn: &mut usize) {
+/// Look for some of those who move, and for one thing that doesn't, one after
+/// the other.
+pub(super) fn tick(world: &mut World, [turn, still]: &mut [usize; 2]) {
     let is_there = |base: &world::Base| !base.gear.is_mounted() && !base.gear.is_dead();
     let all = world.all(&["Player", "Flier"]);
     let all: Vec<_> = all
@@ -32,6 +33,15 @@ pub(super) fn tick(world: &mut World, turn: &mut usize) {
         let (seen, is_jammed) = seen_by(world, id);
         let base = world.base_mut(id).unwrap();
         (base.seen_by, base.is_jammed) = (seen, is_jammed);
+    }
+    let marks: Vec<_> = world.server.marks.iter().flatten().copied().collect();
+    if !marks.is_empty() {
+        *still = (*still + 1) % marks.len();
+        let id = marks[*still];
+        let (seen, _) = seen_by(world, id);
+        if let Some(base) = world.base_mut(id) {
+            base.seen_by = seen;
+        }
     }
 }
 /// The teams that see an object, one bit for each, and whether something

@@ -7,7 +7,7 @@ use super::{
     Rect,
 };
 use crate::{
-    first::{chat, local::Aim, ray, sensors, world::World},
+    first::{chat, command, local::Aim, ray, sensors, world::World},
     matrix::{self, Vector},
     vm::to_bytes,
 };
@@ -41,8 +41,10 @@ const KINDS: [&str; 5] = [
 ];
 const SMALL: &str = "if_g_8.pft";
 /// Heights of the lines that the mouse can choose.
-const MENU_LINE: i32 = 13;
+pub(super) const MENU_LINE: i32 = 13;
 const SCORE_LINE: i32 = 15;
+/// An order that leads no further than this has no direction.
+const ARRIVED: f32 = 2.;
 /// The highest number that gauges show.
 const MOST: i32 = 999;
 
@@ -80,6 +82,14 @@ pub(in crate::first) fn levels(world: &World) -> Option<[f32; 2]> {
     let energy = base.energy / world.number(data, "maxEnergy").max(1.);
     let health = 1. - base.damage / world.max_damage(data).max(f32::MIN_POSITIVE);
     Some([energy, health].map(|part| part.clamp(0., 1.)))
+}
+/// Metres from here to where an order wants the player.
+pub(in crate::first) fn way(world: &World) -> Option<[f32; 2]> {
+    let client = world.server.client_by_id(world.local.client()?)?;
+    let order = client.order.as_ref().filter(|order| order.icon != -1)?;
+    let to = command::place(world, order.point.map(|n| n as f32));
+    let at = world.place(client.owned?).position;
+    Some([0, 1].map(|i| to[i] - at[i]))
 }
 /// One row of the list of weapons.
 #[derive(Debug, PartialEq)]
@@ -337,7 +347,7 @@ fn wrap<'a>(font: &Font, text: &'a [u8], width: i32) -> Vec<&'a [u8]> {
 }
 
 impl Painter<'_> {
-    fn cut_out(&mut self, name: &str) -> Option<Sprite> {
+    pub(super) fn cut_out(&mut self, name: &str) -> Option<Sprite> {
         self.art.cut_out(&self.vm.files, self.feed, name)
     }
     /// Where a gauge of this size belongs.
@@ -494,13 +504,28 @@ impl Painter<'_> {
         }
         let ahead = |far: f32| [middle[0], middle[1] - far];
         self.stroke(ahead(14.), ahead(29.), RED);
-        // Orders of the commander will give a place to go to.
+        // An order leads somewhere.
+        let mut far = "000".to_owned();
+        if let Some([east, north]) = way(&self.vm.host) {
+            let metres = east.hypot(north);
+            if metres > ARRIVED {
+                far = format!("{metres:.0}");
+                // From straight ahead to the left.
+                let angle = (-east).atan2(north) - sin.atan2(cos);
+                let (sin, cos) = angle.sin_cos();
+                let corner = |[x, y]: [f32; 2]| {
+                    [middle[0] + x * cos + y * sin, middle[1] - x * sin + y * cos]
+                };
+                let color = self.art.color(GREEN);
+                self.shape(&[[6., -16.], [-6., -16.], [0., -24.]].map(corner), color);
+            }
+        }
         if let Some(font) = self.font(SMALL) {
             let at = [
-                middle[0] as i32 - font.width("000") / 2 + 1,
+                middle[0] as i32 - font.width(&far) / 2 + 1,
                 middle[1] as i32 - font.height / 2 + 3,
             ];
-            self.text(Some(&font), at, "000");
+            self.text(Some(&font), at, &far);
         }
     }
     fn ping(&mut self, id: u32) {
@@ -528,7 +553,7 @@ impl Painter<'_> {
         };
         self.centred(name, [0, 1].map(|i| area.at[i] + area.size[i] / 2));
     }
-    fn centred(&mut self, name: &str, middle: [i32; 2]) {
+    pub(super) fn centred(&mut self, name: &str, middle: [i32; 2]) {
         if let Some(picture) = self.cut_out(name) {
             self.sprite(picture, [0, 1].map(|i| middle[i] - picture.size[i] / 2));
         }

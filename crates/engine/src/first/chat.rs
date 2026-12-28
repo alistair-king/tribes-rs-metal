@@ -189,6 +189,16 @@ pub(super) fn escape(vm: &mut Vm<World>) -> bool {
     is_done
 }
 
+/// Open a menu that stays, or close it. One that is open already keeps its
+/// place.
+pub(super) fn keep_open(world: &mut World, id: u32, is_open: bool) {
+    let mode = if is_open { Mode::Stays } else { Mode::Off };
+    let menu = world.local.chat.menus.entry(id).or_default();
+    if menu.mode != mode {
+        menu.set_mode(mode);
+    }
+}
+
 fn menu<'a>(vm: &'a mut Vm<World>, name: &str) -> Option<&'a mut Menu> {
     let id = vm.host.object(name)?;
     let is_menu = vm.host.is_a(id, "ChatMenu");

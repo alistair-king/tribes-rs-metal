@@ -1,5 +1,5 @@
 //! What the program itself does for some pages, beside their scripts.
-use super::{find, functions, hide, input, settings};
+use super::{find, functions, hide, input, map, settings};
 use crate::{first::world::World, vm::Vm};
 
 /// A page has just opened.
@@ -28,6 +28,9 @@ pub(super) fn message(vm: &mut Vm<World>, number: u32) -> bool {
     if on("CreateServerGui") && is(vm, "IDCTG_SERVER_CREATE") {
         vm.eval_text("$SinglePlayer=false;createServer($pref::lastMission);");
         return true;
+    }
+    if on("CommandGui") || on("commandGui") {
+        return map::message(vm, number);
     }
     if !on("PlayerSetupGui") {
         return settings::message(vm, number);

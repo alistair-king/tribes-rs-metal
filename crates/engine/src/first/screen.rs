@@ -2,30 +2,40 @@
 //! Its files hold trees of controls, and its scripts decide what they do.
 //! Every control is an object of the world. What only screens need is here.
 mod art;
+mod commander;
 pub mod file;
 mod functions;
 pub(super) mod gauges;
 mod helpers;
 mod input;
 mod lists;
+mod map;
 mod markup;
 mod paint;
 mod settings;
+pub(super) mod shop;
 
 use super::world::{self, World};
 use crate::vm::{Level, Vm};
 use file::{Field, Stored};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
 };
 
 pub use art::Art;
 pub(super) use functions::register;
 pub use input::event;
-pub(super) use paint::draw;
+pub(super) use paint::{draw, Scenery, Window};
 #[cfg(test)]
 pub(super) use settings::wanted;
+
+/// The players in the list beside the map.
+#[cfg(test)]
+pub(super) fn map_lines(world: &World) -> Vec<u32> {
+    let lines = map::lines(world, map::PLAYERS).into_iter();
+    lines.map(|(mark, _)| mark.id).collect()
+}
 
 /// Bits of `flags`.
 const VISIBLE: u32 = 1;
@@ -171,6 +181,17 @@ pub struct Screens {
     pub(super) over: Option<u32>,
     pub(super) held: Option<u32>,
     pub(super) focus: Option<u32>,
+    /// What the right button was pressed on.
+    pub(super) pushed: Option<u32>,
+    /// Shift and others, when the last event came.
+    pub(super) modifiers: u32,
+    /// What was clicked last, which line of it and when.
+    clicked: Option<(u32, u32, f64)>,
+    pub(super) map: map::Map,
+    /// The shapes on pages.
+    pub(super) models: HashMap<u32, shop::Model>,
+    /// The numbers of the items that the player marked.
+    pub(super) favorites: BTreeSet<u32>,
     /// The combo box whose list is open.
     pub(super) unfolded: Option<u32>,
     /// The button that waits for a key.
@@ -185,10 +206,12 @@ pub struct Screens {
 impl Screens {
     pub(super) fn forget(&mut self, id: u32) {
         self.controls.remove(&id);
+        self.models.remove(&id);
         self.open.retain(|open| *open != id);
         for kept in [
             &mut self.over,
             &mut self.held,
+            &mut self.pushed,
             &mut self.focus,
             &mut self.unfolded,
             &mut self.waiting,
@@ -206,6 +229,18 @@ impl Screens {
     }
     fn at_mut(&mut self, id: u32) -> &mut Control {
         self.controls.get_mut(&id).unwrap()
+    }
+    /// A line of a control was clicked. True for the second time in a row.
+    fn is_double(&mut self, id: u32, line: u32) -> bool {
+        /// Seconds between two clicks.
+        const SOON: f64 = 0.5;
+        let time = self.at(id).age;
+        let known = self.clicked.take();
+        let is_double = known.is_some_and(|(control, before, then)| {
+            (control, before) == (id, line) && time - then < SOON
+        });
+        self.clicked = (!is_double).then_some((id, line, time));
+        is_double
     }
 }
 impl World {
@@ -274,6 +309,11 @@ impl World {
 pub(super) fn shows_world(world: &World) -> bool {
     let page = world.screens.open.first();
     page.is_some_and(|page| world.screens.at(*page).class == "SimGui::TSControl")
+}
+/// The open page has views of the mission, or is one.
+pub(super) fn needs_world(world: &World) -> bool {
+    let page = world.screens.open.first();
+    page.is_some_and(|page| world.screens.at(*page).class == map::PAGE) || shows_world(world)
 }
 /// The first control of a class on the page.
 fn of_class(world: &World, class: &str) -> Option<u32> {
@@ -395,8 +435,11 @@ pub fn set_size(world: &mut World, size: [i32; 2]) {
 }
 /// Call a script function if there is one.
 fn call_if_known(vm: &mut Vm<World>, class: &str, name: &str) {
+    call_if_there(vm, class, name, &[]);
+}
+fn call_if_there(vm: &mut Vm<World>, class: &str, name: &str, args: &[Rc<str>]) {
     if !class.is_empty() && vm.has_in(class, name) {
-        vm.call_in(class, name, &[]);
+        vm.call_in(class, name, args);
     }
 }
 /// Show another page. All dialogs close.
@@ -419,6 +462,7 @@ pub(super) fn show(vm: &mut Vm<World>, file: &str) -> bool {
     }
     if let Some(old) = old {
         settings::closed(vm, old);
+        map::closed(vm, old);
         call_if_known(vm, &vm.host.name(old), "onClose");
     }
     let world = &mut vm.host;
@@ -477,6 +521,11 @@ pub fn advance(vm: &mut Vm<World>, seconds: f64) {
         };
         let before = control.age;
         control.age += seconds;
+        match control.class {
+            shop::HAS | shop::SELLS | shop::VIEW => shop::tick(&mut vm.host, id, seconds),
+            _ => map::tick(vm, id),
+        }
+        let control = vm.host.screens.at(id);
         // Films don't play yet, so they are over at once.
         if control.is("FearGui::SmackerCtrl") && before == 0. && seconds > 0. {
             input::act(vm, id);
