@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.70 — 2026-12-28
+
+### Changed
+
+- The project is called `tribes2-rs` now, because it isn't only for the Mac. The README covers the browser version too.
+
 ## 0.2.69 — 2026-12-28
 
 ### Added
