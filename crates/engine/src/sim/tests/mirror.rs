@@ -536,6 +536,10 @@ fn one_recording_follows_another() {
 #[test]
 #[ignore = "requires recordings and the local installer"]
 fn recorded_vehicles_move_and_turn_as_fast_as_they_say() {
+    let files = recordings();
+    if files.is_empty() {
+        return;
+    }
     type Seen = (u32, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>);
     let floats = |record: &wire::Record, name: &str| -> Vec<f32> {
         let words = record.all(name).filter_map(|value| match value {
@@ -546,7 +550,7 @@ fn recorded_vehicles_move_and_turn_as_fast_as_they_say() {
     };
     let length = |a: &[f32]| a.iter().map(|n| n * n).sum::<f32>().sqrt();
     let (mut speeds, mut turns) = (Vec::new(), Vec::new());
-    for file in recordings() {
+    for file in files {
         let recording = Recording::open(&file).unwrap();
         let wheels = recording::wheels(Vfs::open(&installed(), Path::new("none")).unwrap());
         let (mut link, _) = recording.start(wheels).unwrap();
@@ -600,7 +604,7 @@ fn recorded_vehicles_move_and_turn_as_fast_as_they_say() {
     }
     for ratios in [&mut speeds, &mut turns] {
         ratios.sort_by(f32::total_cmp);
-        assert!(ratios.len() > 1000);
+        assert!(ratios.len() > 1000, "too few vehicles in the recordings");
         let half = ratios[ratios.len() / 2];
         assert!((0.9..1.1).contains(&half), "{half}");
     }
