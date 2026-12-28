@@ -8,6 +8,7 @@ use super::{
     player::TICK,
     ray,
     sensors::{self, middle},
+    sounds,
     world::World,
 };
 use crate::{
@@ -263,6 +264,7 @@ fn laser(
     let way = minus(to, from).map(|n| n * part);
     let ends = [from, matrix::add(from, way)];
     effects::beam(&mut vm.host, data, by, ends, hit.is_some());
+    sounds::play_field(vm, data, "hitSoundId", sounds::Place::At(ends[1]));
     let Some(hit) = hit else {
         return;
     };

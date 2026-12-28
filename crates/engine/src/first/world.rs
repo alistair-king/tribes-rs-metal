@@ -30,7 +30,7 @@ const FIRST_DATA: u32 = 1 << 24;
 const FIRST_OBJECT: u32 = 8193;
 
 /// What has a shape in its data block.
-const SHAPES: [&str; 7] = [
+pub(super) const SHAPES: [&str; 7] = [
     "StaticShape",
     "Turret",
     "Sensor",
@@ -82,6 +82,7 @@ pub struct World {
     /// The shapes that were needed, by their files.
     pub(super) looks: HashMap<String, Rc<space::Look>>,
     pub(super) effects: super::effects::Effects,
+    pub(super) sounds: super::sounds::Sounds,
     pub(super) solids: Option<Rc<collision::Solids>>,
     /// Something that players can run into is new, gone or somewhere else.
     pub(super) is_changed: bool,
@@ -579,6 +580,7 @@ pub(super) fn end_server(vm: &mut Vm<World>) {
     world.server = server::Server::default();
     world.bots.clear();
     world.space = space::Space::default();
+    world.sounds.end_match();
     world.solids = None;
     for file in volumes {
         vm.files.unmount_volume(&file);

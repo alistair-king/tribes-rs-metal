@@ -39,7 +39,7 @@ const WIDEST: f32 = 0.996;
 #[derive(Default)]
 pub(super) struct Barrel {
     /// Radians to the left and up, from where it stands.
-    turned: [f32; 2],
+    pub turned: [f32; 2],
     phase: Phase,
     /// From 0 to 1.
     opened: f32,
@@ -47,10 +47,25 @@ pub(super) struct Barrel {
     until: f64,
     /// The next time it can fire.
     next: f64,
+    /// How often it has.
+    pub fired: u32,
     /// Whom a script wants it to shoot at.
     chosen: Option<u32>,
     /// What still comes out of it, and until when.
     beam: Option<(u32, f64)>,
+}
+impl Barrel {
+    /// Whether it unfolds or folds up, if it does either.
+    pub fn opens(&self) -> Option<bool> {
+        match self.phase {
+            Phase::Opening => Some(true),
+            Phase::Closing => Some(false),
+            _ => None,
+        }
+    }
+    pub fn beams(&self) -> bool {
+        self.beam.is_some()
+    }
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Phase {
@@ -398,6 +413,7 @@ impl Turret {
             most => energy.min(most),
         };
         let fired = shots::fire(vm, shot, self.id, at, [1., used]);
+        barrel.fired += 1;
         if let Some((fired, object)) = fired.zip(object) {
             shots::aim_at(&mut vm.host, fired, object);
         }

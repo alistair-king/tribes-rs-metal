@@ -68,8 +68,13 @@ pub(super) struct Flight {
     ceiling: Option<f32>,
     /// The next time it can fire, and how often it has.
     next: f64,
-    shots: usize,
+    pub shots: usize,
     passengers: i32,
+}
+impl Flight {
+    pub fn pushes(&self) -> bool {
+        self.wanted != 0.
+    }
 }
 
 type Row = (&'static str, usize, usize, Native<World>);

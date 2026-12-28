@@ -55,6 +55,8 @@ pub(super) struct Mounted {
     pub phase: Phase,
     /// Seconds until the phase is over.
     pub left: f32,
+    /// How often it fired.
+    pub fired: u32,
     /// What comes next, once this has fired.
     pub next: Option<u32>,
     /// The object of a weapon that keeps on firing.

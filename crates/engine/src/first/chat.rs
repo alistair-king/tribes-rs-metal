@@ -2,6 +2,7 @@
 //! of the screen and menus that keys choose from.
 use super::{
     functions::{id_text, number, text_of, truth},
+    sounds,
     world::World,
 };
 use crate::vm::{number::to_int, Native, Vm};
@@ -224,11 +225,18 @@ pub(super) fn receive(vm: &mut Vm<World>, sender: u32, kind: i32, text: Rc<str>)
         return;
     }
     let sender = vm.host.server.client_by_id(sender);
+    let from = sender.map(|sender| sender.id);
     let text = match sender.map(|sender| sender.person.name.clone()) {
         Some(name) => format!("{name}: {text}"),
         None => text.to_string(),
     };
     vm.host.local.chat.add(kind, &text);
+    if let Some((_, sound)) = text
+        .split_once(SOUND)
+        .filter(|(_, sound)| !sound.is_empty())
+    {
+        sounds::message(vm, from, sound);
+    }
 }
 
 #[cfg(test)]

@@ -336,6 +336,22 @@ We read this in the program and didn't run it. How the open list of a combo box 
 
 Not drawn yet: flying debris, shadows, marks of bullets on walls, and the shield around a player that is hit.
 
+## Sound of the first Tribes
+
+- **How loud.** Everything counts in steps of 100 decibels: 0 is full, 1 is silent. A sound starts at *baseVolume* − log2(setting) · 0.069, where the setting is `$pref::sfx3DVolume` for sounds with a place and `$pref::sfx2DVolume` for others, and at least 0.01. From *minDistance* to *maxDistance* it falls evenly in decibels, and beyond that it is silent. The side that is turned away gets up to 20 decibels less.
+- **Voices** use the data block `Profile3dVoice`. Each client says one line at a time. `~w` at the end of a message names a sound that has no place.
+- **Landing.** The list of animations has a sound for it, but the program never chooses that animation by itself. So there is none.
+
+The music came from the CD and isn't in the installer.
+
+## Settings of the first Tribes
+
+- **Start values** are in the program (0x424380 and 0x51f9a0), not in a script. `onExit` in `GUI.CS` writes all `pref::` variables to `config\ClientPrefs.cs`, without the `$` in the pattern.
+- **A button for a key** (`FearGui::CFGButton`, message 140410) looks for the binding with its *command*, or with its action and value, and for the release if it has one.
+- **After a click** it waits. Escape cancels, and the key of the console is ignored. Shift, Control and Alt only count by themselves when they go up again. If another button of the page has the key, that one loses it, and a text says so.
+- **Files.** Opening the page saves the keys as `temp\tempCFG.cs`, and closing it as `config\config.cs`. CANCEL (140427) runs the first one again, DEFAULTS (140426) runs `sae.cs`.
+- `Client::getMouseXAxisFlip` answers True if the binding has *no* `Flip`.
+
 ## The camera of the first Tribes
 
 Who doesn't play steers an `ObserverCamera` (its step is at 0x435124).
@@ -372,4 +388,4 @@ What a player touches depends on the kind of thing:
 
 Two things are easy to miss. The program picks buildings and shapes near the end of the way only. And turning a number into a whole one (0x487bcc) leaves the processor cutting digits off instead of rounding, for the rest of the game. Without that, players drift apart by a millimetre within a second.
 
-**How this was checked.** We ran the original code for the tick in an emulator, with its own code for the ground and buildings, on 228 random walks of 110 ticks on average. We replaced sound, animation and memory, and wrote the choice of what is near ourselves. In 222 of these walks we compared every tick, and 217 of them stay within a millimetre and a millimetre per second. The other five end between a millimetre and four centimetres apart. We think that a difference in the last digit decides there whether a surface is touched, but didn't follow each one. The ball agrees in all 300 cases. We didn't run the program's choice of the detail and the nodes of a shape. A player also can't jump during the landing animation, which waits until we read animations.
+**How this was checked.** We ran the original code for the tick in an emulator, with its own code for the ground and buildings, on 228 random walks of 110 ticks on average. We replaced sound, animation and memory, and wrote the choice of what is near ourselves. In 222 of these walks we compared every tick, and 217 of them stay within a millimetre and a millimetre per second. The other five end between a millimetre and four centimetres apart. We think that a difference in the last digit decides there whether a surface is touched, but didn't follow each one. The ball agrees in all 300 cases. We didn't run the program's choice of the detail and the nodes of a shape. A player can't jump during the landing animation either, but only a script could start that one.

@@ -247,7 +247,8 @@ fn truth(text: &str) -> bool {
 
 /// Write matching globals as a script that sets them again.
 fn export<H: Objects>(vm: &mut Vm<H>, args: &[Rc<str>]) -> Value {
-    let pattern = lower(&args[0]);
+    // The first game leaves out the sign.
+    let pattern = format!("${}", lower(&args[0]).trim_start_matches('$'));
     let mut text = String::new();
     for (name, value) in &vm.globals {
         if crate::vfs::matches(&pattern, name) {

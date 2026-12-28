@@ -132,6 +132,9 @@ const CLASSES: &[Class] = &[
     ("FGCc", "FearGui::TSCommander", "SGts", &[]),
     ("FGcm", "FearGui::FGChatMenu", CONTROL, &[N("_"), S("_")]),
     ("FGst", "FearGui::FGSimpleText", TEXT, &[]),
+    ("FGcf", "FearGui::CFGButton", TEXT, &[
+        N("_"), S("map"), N("downAction"), N("downValue"), N("upAction"), N("upValue"), N("_"),
+    ]),
     ("FGcz", "FearGui::FGCurrentCommand", TEXT, &[]),
     ("FGtc", "FearGui::FGIRCTopicCtrl", TEXT, &[]),
     ("MebT", "MEButton", TEXT, &[]),
@@ -141,7 +144,7 @@ const CLASSES: &[Class] = &[
     ("Merb", "MERadio", TEXT, &[B("isOn")]),
     ("SGtk", "SimGui::TestCheck", TEXT, &[B("isOn")]),
     ("SGtr", "SimGui::TestRadial", TEXT, &[B("isOn")]),
-    ("FGmi", "FearGui::FGMenuItem", TEXT, &[N("page"), B("isOpen"), B("_")]),
+    ("FGmi", "FearGui::FGMenuItem", TEXT, &[N("page"), B("isOn"), B("_")]),
     ("FGtb", "FearGui::FGTab", TEXT, &[N("page"), N("isOn")]),
     ("FGte", "FearGui::TestEdit", "SGte", &[]),
     ("FGit", "FearGui::FGIRCTextEdit", "SGte", &[]),

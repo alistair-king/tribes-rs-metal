@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.10 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 6, part 4: sound. You hear steps, jets, weapons, explosions, turrets, vehicles, lifts, machines and voices, from their direction and with their distance.
+- The settings of the first Tribes. You can change keys, mouse, sound and full screen on the original pages. They are saved when you quit, and the volume starts at full, as in the original.
+
+### Fixed
+
+- `export` of the first Tribes saves something: its scripts leave out the `$` of the variables.
+
 ## 0.3.9 — 2026-12-28
 
 ### Added

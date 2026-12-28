@@ -1,6 +1,6 @@
 # The first Tribes
 
-Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, and run a server on the same machine that you play on. Sound, the settings, and the screens for the inventory and the commander are still missing. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
+Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, and run a server on the same machine that you play on. The screens for the inventory and the commander are still missing. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
 
 `tribes first MISSION` goes through these parts:
 
@@ -69,7 +69,10 @@ The [notes on the original program](../original-executable.md#how-players-of-the
 Between the player and the server:
 
 - **`first/local.rs`**: the player's end of the connection. `connect` of the scripts works for `LOOPBACK`, this machine, and any other address answers with `TimedOut`. `step` passes calls and messages on in both directions and opens the page that the server wants (`show_page`). `act` does what an action of a key means, `steer` hands the keys to the server's player or camera, and `eye` says where to look from. Leaving runs `deleteServer`, which removes everything that the server made (`world::begin_server` and `end_server`).
-- **`first/keys.rs`**: `Keys` holds the key maps that the scripts make with `newActionMap`, `bindAction` and `bindCommand`. `event` finds the binding, in the map for playing or the one for the other pages. A key that isn't bound goes to the page.
+- **`first/keys.rs`**: `Keys` holds the key maps that the scripts make with `newActionMap`, `bindAction` and `bindCommand`. `event` finds the binding, in the map for playing or the one for the other pages. A key that isn't bound goes to the page. For the settings, `key_of` finds the key that does something, `set_key` and `free` change it, and `save` writes the maps as a script.
+- **`first/sounds.rs`**: `Sounds` holds what plays now. Scripts start sounds with `playSound` and `playVoice`; `tick` lets them end, and `listen` works out how loud each one is and from which side. `first/sounds/watch.rs` compares objects with the tick before to find what makes a sound: animations, jets, weapons, lifts, vehicles, turrets and shots. `first/sounds/floor.rs` says what the feet stand on, which decides the sound of a step.
+
+`SETTINGS` in `program.rs` has what the original program starts with. `config.cs` and `ClientPrefs.cs` replace it with what the player chose, and `Program::close` runs `onExit`, which saves both.
 
 The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 
@@ -77,6 +80,7 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 - **`file.rs`**: `read(bytes)` takes a `.gui` file apart.
 - **`functions.rs`**: `Control::`, `TextList::`, `FGCombo::` and the other functions that scripts call.
 - **`helpers.rs`**: the few things that the original program itself does on a page, such as adding a player.
+- **`settings.rs`**: the page with the settings: the menu at the left, the buttons that wait for a new key, and going back to the old ones.
 - **`input.rs`**: `event(vm, event)` passes on mouse and keys. `act` runs what a control does.
 - **`lists.rs`**: lists, combo boxes and scroll bars.
 - **`markup.rs`**: `lay_out(text, width, fonts, picture)` breaks texts with marks such as `<f1>` into lines.
@@ -90,7 +94,7 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 
 `first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions, areas, each weapon fired at another player, every lift and door of all missions, turrets that shoot at one team and not at the other, and vehicles that are bought, flown, crashed and left. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
 
-`first/tests/screen.rs` reads all screens, clicks every button of nine pages and compares where it leads with its script, and goes from the first start to the page where a match begins. It hosts a match by the menu, walks, fires, visits the lobby, leaves, checks that nothing of the server remains, and hosts again. It also waits for the next mission, and flies and circles with the camera. It compares the gauges with the server, fires every weapon and looks for its traces, and lets bots stand, run and die for pictures (`first-weapon-*.ppm`, `first-bots-*.ppm`).
+`first/tests/screen.rs` reads all screens, clicks every button of nine pages and compares where it leads with its script, and goes from the first start to the page where a match begins. It hosts a match by the menu, walks, fires, visits the lobby, leaves, checks that nothing of the server remains, and hosts again. It also waits for the next mission, and flies and circles with the camera. It compares the gauges with the server, fires every weapon and looks for its traces, and lets bots stand, run and die for pictures (`first-weapon-*.ppm`, `first-bots-*.ppm`). For sound, it looks for the file of every `SoundData` and listens to steps, jets, shots, voices and a death. For the settings, it opens all eleven pages, changes keys, starts the program again and walks with the new key.
 
 Two files hold numbers that the original program worked out in an emulator. `walks.txt` has 56 random walks on made-up ground and in buildings of the game, and `balls.txt` has 300 balls next to triangles. To compare with other walks, name a file in `WALKS`.
 

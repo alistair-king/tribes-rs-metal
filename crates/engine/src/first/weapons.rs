@@ -219,6 +219,7 @@ fn enter(vm: &mut Vm<World>, id: u32, slot: usize, phase: Phase) {
     };
     if let Some(held) = self::held(vm, id, slot) {
         held.left = left;
+        held.fired += u32::from(phase == Fire);
     }
     match phase {
         Fire if image.kind == SUSTAINED => start(vm, id, slot, &image),

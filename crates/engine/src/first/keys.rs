@@ -1,9 +1,13 @@
 //! Which keys do what. Scripts bind them in maps: one for the whole match, one
 //! for playing and one for the pages of a match.
-use super::{functions::number, local, world::World};
+use super::{
+    functions::{number, text_of},
+    local,
+    world::World,
+};
 use crate::{
     draw::{Event, Kind, ALT, CTRL, SHIFT},
-    vm::{Native, Vm},
+    vm::{escape, to_bytes, Level, Native, Vm},
 };
 use std::{collections::HashSet, rc::Rc};
 
@@ -41,7 +45,7 @@ enum Moment {
     Move,
 }
 #[derive(Clone)]
-enum Effect {
+pub(super) enum Effect {
     /// The number of an action and its value. Of a mouse axis, how much each
     /// step counts.
     Action(u32, f32),
@@ -52,6 +56,15 @@ fn usual(name: &str) -> &str {
     match name {
         "pageup" => "prior",
         "pagedown" => "next",
+        "return" => "enter",
+        "'" => "quote",
+        "," => "comma",
+        "." => "period",
+        "numpadmult" => "numpad*",
+        "numpadadd" => "numpad+",
+        "numpadminus" => "numpad-",
+        "numpaddivide" => "numpad/",
+        "numpaddecimal" => "decimal",
         name => name,
     }
 }
@@ -92,22 +105,223 @@ fn read(args: &[Rc<str>]) -> Option<(Trigger, &[Rc<str>])> {
         key: if is_mouse {
             numbered(key)
         } else {
-            key.to_ascii_lowercase()
+            usual(&key.to_ascii_lowercase()).into()
         },
         modifiers: before.iter().map(modifier).fold(0, |all, one| all | one),
     };
     Some((trigger, effect))
 }
-fn bind(vm: &mut Vm<World>, trigger: Trigger, effect: Effect) {
-    let keys = &mut vm.host.local.keys;
+impl Trigger {
+    fn is_key(&self, key: &Key) -> bool {
+        self.moment != Moment::Move
+            && self.is_mouse == key.is_mouse
+            && self.key == key.name
+            && self.modifiers == key.modifiers
+    }
+}
+impl Effect {
+    /// Whether it does the same, as far as the settings can tell.
+    fn is_like(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Action(a, x), Self::Action(b, y)) => a == b && (x - y).abs() < 0.01,
+            (Self::Script(a), Self::Script(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        }
+    }
+}
+/// A key or a button of the mouse, with what is held down beside it.
+#[derive(PartialEq)]
+pub(super) struct Key {
+    is_mouse: bool,
+    name: String,
+    modifiers: u32,
+}
+impl Key {
+    pub fn of_keyboard(name: &str, modifiers: u32) -> Self {
+        Self {
+            is_mouse: false,
+            name: usual(name).into(),
+            modifiers: modifiers & (SHIFT | CTRL | ALT),
+        }
+    }
+    pub fn of_mouse(button: u32, modifiers: u32) -> Self {
+        Self {
+            is_mouse: true,
+            name: format!("button{button}"),
+            modifiers: modifiers & (SHIFT | CTRL | ALT),
+        }
+    }
+    /// The pictures of the keys beside it, and its own name.
+    pub fn label(&self) -> (Vec<&'static str>, String) {
+        let pictures = [
+            (SHIFT, "I_Shift.BMP"),
+            (CTRL, "I_Ctrl.BMP"),
+            (ALT, "I_Alt.BMP"),
+        ];
+        let pictures = pictures.into_iter();
+        let pictures = pictures.filter(|(modifier, _)| self.modifiers & modifier != 0);
+        let name = match &*self.name {
+            "button0" => "L Button".into(),
+            "button1" => "R Button".into(),
+            "button2" => "C Button".into(),
+            name => {
+                let (first, rest) = name.split_at(1);
+                first.to_ascii_uppercase() + rest
+            }
+        };
+        (pictures.map(|(_, picture)| picture).collect(), name)
+    }
+}
+/// What a key has to do in a map when it goes down and up.
+pub(super) struct Wanted {
+    pub map: Rc<str>,
+    pub down: Option<Effect>,
+    pub up: Option<Effect>,
+}
+fn map_named<'a>(world: &'a World, name: &str) -> Option<&'a Map> {
+    let mut maps = world.local.keys.maps.iter();
+    maps.find(|map| map.name.eq_ignore_ascii_case(name))
+}
+/// The first key that does what is wanted.
+pub(super) fn key_of(world: &World, wanted: &Wanted) -> Option<Key> {
+    let bindings = &map_named(world, &wanted.map)?.bindings;
+    let does = |moment: Moment, effect: &Option<Effect>, trigger: &Trigger| {
+        let Some(effect) = effect else { return true };
+        bindings.iter().any(|binding| {
+            let own = &binding.trigger;
+            own.moment == moment
+                && (own.is_mouse, &own.key, own.modifiers)
+                    == (trigger.is_mouse, &trigger.key, trigger.modifiers)
+                && binding.effect.is_like(effect)
+        })
+    };
+    let mut triggers = bindings.iter().map(|binding| &binding.trigger);
+    let found = triggers.find(|trigger| {
+        trigger.moment != Moment::Move
+            && does(Moment::Down, &wanted.down, trigger)
+            && does(Moment::Up, &wanted.up, trigger)
+    })?;
+    Some(Key {
+        is_mouse: found.is_mouse,
+        name: found.key.clone(),
+        modifiers: found.modifiers,
+    })
+}
+/// No key does it any more.
+pub(super) fn free(world: &mut World, wanted: &Wanted) {
+    if let Some(key) = key_of(world, wanted) {
+        edit(world, &wanted.map, false);
+        let keys = &mut world.local.keys;
+        let bindings = &mut keys.maps[keys.edited].bindings;
+        bindings.retain(|binding| !binding.trigger.is_key(&key));
+    }
+}
+pub(super) fn set_key(world: &mut World, wanted: &Wanted, key: Key) {
+    free(world, wanted);
+    edit(world, &wanted.map, false);
+    let moments = [(Moment::Down, &wanted.down), (Moment::Up, &wanted.up)];
+    for (moment, effect) in moments {
+        let trigger = Trigger {
+            moment,
+            is_mouse: key.is_mouse,
+            key: key.name.clone(),
+            modifiers: key.modifiers,
+        };
+        if let Some(effect) = effect.clone() {
+            bind(world, trigger, effect);
+        }
+    }
+}
+/// Write the maps of the game as a script that binds everything again.
+pub(super) fn save(vm: &mut Vm<World>, file: &str) {
+    save_maps(vm, file, &[EVERYWHERE, PLAYING, PAGES]);
+}
+fn save_maps(vm: &mut Vm<World>, file: &str, names: &[&str]) {
+    let mut text = String::new();
+    for name in names {
+        let Some(map) = map_named(&vm.host, name) else {
+            vm.print(Level::Warning, format!("Unknown map '{name}'"));
+            continue;
+        };
+        text += &format!("NewActionMap(\"{}\");\r\n", map.name);
+        for binding in &map.bindings {
+            text += &line(vm, binding);
+        }
+    }
+    if let Err(e) = vm.files.write(file, &to_bytes(&text)) {
+        vm.print(Level::Error, format!("Error creating file '{file}': {e}"));
+    }
+}
+fn line(vm: &Vm<World>, Binding { trigger, effect }: &Binding) -> String {
+    let device = if trigger.is_mouse {
+        "mouse0"
+    } else {
+        "keyboard0"
+    };
+    let moment = match trigger.moment {
+        Moment::Down => "make, ",
+        Moment::Up => "break, ",
+        Moment::Move => "",
+    };
+    let modifiers = [(SHIFT, "shift, "), (CTRL, "control, "), (ALT, "alt, ")];
+    let modifiers = modifiers.into_iter();
+    let modifiers = modifiers.filter(|(modifier, _)| trigger.modifiers & modifier != 0);
+    let modifiers: String = modifiers.map(|(_, name)| name).collect();
+    let key = match trigger.key.as_str() {
+        key if key.len() == 1 => format!("\"{}\"", escape(key)),
+        key => key.into(),
+    };
+    let start = format!("({device}, {moment}{modifiers}{key}, TO, ");
+    match effect {
+        Effect::Script(script) => format!("bindCommand{start}\"{}\");\r\n", escape(script)),
+        Effect::Action(action, value) => {
+            let name = vm.name_of_number(*action);
+            let action = name.unwrap_or_else(|| action.to_string());
+            let value = match trigger.moment {
+                Moment::Move if *value < 0. => format!("Flip, Scale, {:.6}", -value),
+                Moment::Move => format!("Scale, {value:.6}"),
+                _ => format!("{value:.6}"),
+            };
+            format!("bindAction{start}{action}, {value});\r\n")
+        }
+    }
+}
+/// How the mouse turns the player, along one of its axes.
+fn mouse(world: &World, map: &str, axis: &str) -> f32 {
+    let bindings = map_named(world, map).map(|map| &map.bindings);
+    let mut bindings = bindings.into_iter().flatten();
+    let found = bindings.find(|binding| {
+        let trigger = &binding.trigger;
+        trigger.moment == Moment::Move && trigger.is_mouse && trigger.key == axis
+    });
+    match found.map(|binding| &binding.effect) {
+        Some(Effect::Action(_, scale)) => *scale,
+        _ => 0.,
+    }
+}
+pub(super) const CLIENT: &[(&str, usize, usize, Native<World>)] = &[
+    ("getMouseSensitivity", 1, 1, |vm, a| {
+        let scale = mouse(&vm.host, &a[0], "xaxis0").abs();
+        format!("{scale:.6}").into()
+    }),
+    // The program calls what scripts write as `Flip` the usual way.
+    ("getMouseXAxisFlip", 1, 1, |vm, a| {
+        text_of(mouse(&vm.host, &a[0], "xaxis0") > 0.)
+    }),
+    ("getMouseYAxisFlip", 1, 1, |vm, a| {
+        text_of(mouse(&vm.host, &a[0], "yaxis0") > 0.)
+    }),
+];
+fn bind(world: &mut World, trigger: Trigger, effect: Effect) {
+    let keys = &mut world.local.keys;
     let Some(map) = keys.maps.get_mut(keys.edited) else {
         return;
     };
     map.bindings.retain(|binding| binding.trigger != trigger);
     map.bindings.push(Binding { trigger, effect });
 }
-fn edit(vm: &mut Vm<World>, name: &Rc<str>, is_new: bool) {
-    let keys = &mut vm.host.local.keys;
+fn edit(world: &mut World, name: &Rc<str>, is_new: bool) {
+    let keys = &mut world.local.keys;
     let mut maps = keys.maps.iter();
     let known = maps.position(|map| map.name.eq_ignore_ascii_case(name));
     keys.edited = known.unwrap_or(keys.maps.len());
@@ -122,11 +336,16 @@ fn edit(vm: &mut Vm<World>, name: &Rc<str>, is_new: bool) {
 }
 pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
     ("newActionMap", 1, 1, |vm, a| {
-        edit(vm, &a[0], true);
+        edit(&mut vm.host, &a[0], true);
         "True".into()
     }),
     ("editActionMap", 1, 1, |vm, a| {
-        edit(vm, &a[0], false);
+        edit(&mut vm.host, &a[0], false);
+        "True".into()
+    }),
+    ("saveActionMap", 2, usize::MAX, |vm, a| {
+        let names: Vec<_> = a[1..].iter().map(|name| &**name).collect();
+        save_maps(vm, &a[0], &names);
         "True".into()
     }),
     ("bindAction", 4, usize::MAX, |vm, a| {
@@ -145,16 +364,16 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
                 scale
             }
         } else {
-            options.first().map_or(1., |value| number(value))
+            options.first().map_or(0., |value| number(value))
         };
-        bind(vm, trigger, Effect::Action(action, value));
+        bind(&mut vm.host, trigger, Effect::Action(action, value));
         "True".into()
     }),
     ("bindCommand", 4, usize::MAX, |vm, a| {
         let Some((trigger, [script, ..])) = read(a) else {
             return "False".into();
         };
-        bind(vm, trigger, Effect::Script(script.clone()));
+        bind(&mut vm.host, trigger, Effect::Script(script.clone()));
         "True".into()
     }),
 ];

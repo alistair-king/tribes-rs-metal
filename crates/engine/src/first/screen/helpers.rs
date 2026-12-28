@@ -1,5 +1,5 @@
 //! What the program itself does for some pages, beside their scripts.
-use super::{find, functions, hide, input};
+use super::{find, functions, hide, input, settings};
 use crate::{first::world::World, vm::Vm};
 
 /// A page has just opened.
@@ -7,6 +7,7 @@ pub(super) fn opened(vm: &mut Vm<World>, page: u32) {
     if &*vm.host.name(page) == "quitGui" {
         vm.host.screens.wants_to_quit = true;
     }
+    settings::opened(vm, page);
     if &*vm.host.name(page) == "ConnectGui" {
         let mode = vm.global("pref::PlayGameMode").to_ascii_uppercase();
         let choice = match &*mode {
@@ -29,7 +30,7 @@ pub(super) fn message(vm: &mut Vm<World>, number: u32) -> bool {
         return true;
     }
     if !on("PlayerSetupGui") {
-        return false;
+        return settings::message(vm, number);
     }
     let name = find(vm, "IDCTG_PLYR_CFG_TEXT_EDIT");
     let name = name.map(|id| functions::value(vm, id));

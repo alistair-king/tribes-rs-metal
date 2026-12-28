@@ -3,11 +3,13 @@ use super::{
     art::{Art, Font, Sprite},
     input,
     lists::{self, EDGE, LINE},
-    markup, Rect, BUTTON,
+    markup,
+    settings::{self, ITEM, KEY},
+    Rect, BUTTON, MASTERS,
 };
 use crate::{
     draw::{mode, Blend, Draw, Feed, Vertex},
-    first::{local::Aim, world::World},
+    first::{keys, local::Aim, world::World},
     vm::{to_bytes, Vm},
 };
 use std::rc::Rc;
@@ -283,6 +285,9 @@ impl Painter<'_> {
             "SimGui::SimpleText" | "FearGui::FGSimpleText" => {
                 self.simple_text(id, area, class.contains("FG"));
             }
+            KEY => self.key(id, area),
+            ITEM => self.item(id, area),
+            MASTERS => self.masters(id, area),
             _ if control.is_formatted() => self.formatted(id, area),
             _ if control.is_text_list() => self.text_list(id, area),
             _ if control.is_combo() => self.combo(id, area),
@@ -541,6 +546,11 @@ impl Painter<'_> {
             return;
         };
         let width = font.width(&text);
+        settings::follow(&mut self.vm.host, id);
+        let area = Rect {
+            at: self.vm.host.area(id).at,
+            ..area
+        };
         if align == 0 {
             // Files hold the width of the text they were saved with.
             let known = &mut self.vm.host.screens.at_mut(id).rect.size[0];
@@ -560,6 +570,105 @@ impl Painter<'_> {
             self.text(Some(&font), [x + 1, y], &text);
         } else {
             self.text(Some(&font), [x, y], &text);
+        }
+    }
+    /// A text with a black one behind it.
+    fn shaded(&mut self, font: &Rc<Font>, shadow: &str, [x, y]: [i32; 2], text: &str) {
+        let shadow = self.font(shadow);
+        self.text(shadow.as_ref(), [x - 1, y + 1], text);
+        self.text(Some(font), [x, y], text);
+    }
+    /// What a button for a key does, and below it the key.
+    fn key(&mut self, id: u32, area: Rect) {
+        const SHADOW: &str = "sf_black_9b.pft";
+        let control = self.vm.host.screens.at(id);
+        let title = control.text.clone();
+        let key = keys::key_of(&self.vm.host, &settings::wanted(control));
+        let usable = self.is_usable(id);
+        let waits = self.vm.host.screens.waiting == Some(id);
+        let state = match usable {
+            false => "NA",
+            true if waits || self.is_over(id) => "ON",
+            true => "DF",
+        };
+        let picture = self.picture(&format!("CFG_Controls_{state}.BMP"));
+        let [title_font, key_font] = match (usable, &key) {
+            (true, Some(_)) => ["sf_white_9b.pft", "sf_yellow200_9b.pft"],
+            _ => ["sf_grey100_9b.pft"; 2],
+        };
+        let fonts = [title_font, key_font].map(|name| self.font(name));
+        let (Some(picture), [Some(title_font), Some(key_font)]) = (picture, fonts) else {
+            return;
+        };
+        let middle = |wide: i32| area.at[0] + (area.size[0] - wide) / 2;
+        let (y, high) = (area.at[1], title_font.height);
+        self.sprite(picture, [middle(picture.size[0]), y + high - 1]);
+        let x = middle(title_font.width(&title) + 1);
+        self.shaded(&title_font, SHADOW, [x, y], &title);
+        let Some(key) = key else { return };
+        let (pictures, name) = key.label();
+        let pictures = pictures.into_iter();
+        let pictures: Vec<_> = pictures.filter_map(|name| self.picture(name)).collect();
+        let beside: i32 = pictures.iter().map(|picture| picture.size[0] + 2).sum();
+        let mut x = middle(beside + key_font.width(&name) + 1);
+        let y = y + high + 1;
+        for picture in pictures {
+            if usable {
+                self.sprite(picture, [x, y + 4]);
+            }
+            x += picture.size[0] + 2;
+        }
+        self.shaded(&key_font, SHADOW, [x, y], &name);
+    }
+    /// A line of the menu at the left. Those inside of another stand further
+    /// to the right.
+    fn item(&mut self, id: u32, area: Rect) {
+        let control = self.vm.host.screens.at(id);
+        let (text, is_on) = (control.text.clone(), control.is_on);
+        let world = &self.vm.host;
+        let is_heading = !world.members(Some(id)).is_empty();
+        let around = world.groups(id);
+        let around = around.filter(|id| world.screens.get(*id).is_some_and(|c| c.is(ITEM)));
+        let depth = around.count() as i32 + 1;
+        let font = match () {
+            _ if self.is_behind => "sf_grey100_10b.pft",
+            _ if is_heading => "sf_orange255_10.pft",
+            _ if is_on => "sf_white_10.pft",
+            _ => "sf_orange214_10.pft",
+        };
+        let picture = self.picture("MNU_Expand_DF.BMP");
+        let (Some(font), Some(picture)) = (self.font(font), picture) else {
+            return;
+        };
+        let [wide, high] = picture.size;
+        let at = [
+            area.at[0] + depth * wide,
+            area.at[1] + (high - font.height) / 2 - 2,
+        ];
+        self.shaded(&font, "sf_black_10.pft", at, &text);
+    }
+    /// Names on the left, addresses beside them.
+    fn masters(&mut self, id: u32, area: Rect) {
+        let list = &self.vm.host.screens.at(id).list;
+        let selected = list.selected;
+        let lines: Vec<_> = list.lines.iter().map(|line| line.text.clone()).collect();
+        let fonts = LIST.map(|name| self.font(name));
+        let names = lines.iter().filter_map(|line| line.split('\t').next());
+        let widths = names.filter_map(|name| Some(fonts[0].as_ref()?.width(name)));
+        let names = widths.max().unwrap_or(0) + 10;
+        for (i, text) in lines.iter().enumerate() {
+            let [x, y] = [area.at[0], area.at[1] + i as i32 * LINE];
+            let is_on = selected == Some(i);
+            if is_on {
+                let size = [area.size[0], LINE];
+                self.fill(Rect { at: [x, y], size }, CHOSEN);
+            }
+            let font = fonts[usize::from(is_on)].as_ref();
+            let mut x = x + 10;
+            for part in text.split('\t') {
+                self.text(font, [x, y], part);
+                x += names;
+            }
         }
     }
     fn formatted(&mut self, id: u32, area: Rect) {
@@ -696,7 +805,7 @@ impl Painter<'_> {
     fn slider(&mut self, id: u32, area: Rect) {
         let off = !self.is_usable(id);
         let control = self.vm.host.screens.at(id);
-        let [start, range] = ["start", "range"].map(|field| f32::from_bits(control.number(field)));
+        let [start, range] = control.ends();
         let part = (control.position - start) / if range == 0. { 1. } else { range };
         let pictures = self.art.list(&self.vm.files, self.feed, SLIDER);
         if pictures.len() < 14 {

@@ -78,14 +78,15 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
     })?;
     let sequences = s.list(sequences, |s| {
         let (name, cyclic, duration) = (s.size()?, s.int()? != 0, s.float()?);
-        s.skip(3)?; // which one counts more, and when feet touch the ground
+        s.skip(1)?; // which one counts more
+        let marks = (s.size()?, s.size()?);
         let (count, first) = (s.size()?, s.int()?);
         // Its parts for materials.
         let parts = match count {
             0 => 0..0,
             count => index(first)?..index(first)? + count,
         };
-        Ok((name, cyclic, duration, parts))
+        Ok((name, cyclic, duration, marks, parts))
     })?;
     // The sequence, how many keys there are, and the first one.
     let parts = s.list(parts, |s| Ok([size(s)?, size(s)?, size(s)?]))?;
@@ -166,7 +167,8 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
                 13
             },
     )?;
-    s.skip(moments * 2)?;
+    // Those that count backwards don't differ for the feet.
+    let moments = s.list(moments, |s| Ok((s.float()?.abs(), s.int()? as u32)))?;
     s.skip(1)?; // the number of materials that skins don't replace
     let always = if version > 5 { s.index()? } else { None };
     let mut read = Vec::new();
@@ -209,7 +211,7 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
     }
     model.sequences = sequences
         .iter()
-        .map(|&(title, cyclic, duration, _)| Sequence {
+        .map(|&(title, cyclic, duration, (first, count), _)| Sequence {
             name: name(title),
             duration,
             cyclic,
@@ -222,7 +224,7 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             states: Vec::new(),
             decals: Vec::new(),
             travel: [0.; 3],
-            moments: Vec::new(),
+            moments: moments.iter().skip(first).take(count).copied().collect(),
             moves: Vec::new(),
             shows: Vec::new(),
             swaps: Vec::new(),

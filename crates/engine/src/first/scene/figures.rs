@@ -8,7 +8,7 @@ use crate::{
         effects::stem,
         functions::truth,
         inventory::SLOTS,
-        posture,
+        posture, sounds,
         weapons::{Phase, MOUNTS},
         world::World,
     },
@@ -258,9 +258,29 @@ pub(super) struct Figure {
     is_asked: bool,
     held: [Option<Held>; SLOTS],
     flame: f32,
+    /// The animation has just begun.
+    is_new: bool,
 }
 impl Figure {
+    /// The feet that touch the ground after `before`, 1 is the right one.
+    fn steps(&self, model: &Model, rows: &Rows, before: f32) -> Vec<u32> {
+        let row = &rows.0[self.number];
+        let Some(sequence) = row.sequence.map(|i| &model.sequences[i]) else {
+            return Vec::new();
+        };
+        let (from, to) = match row.is_backward {
+            true => (self.at, before),
+            false => (before, self.at),
+        };
+        let passes = |at: f32| match from <= to {
+            true => at > from && at <= to,
+            false => at > from || at <= to,
+        };
+        let moments = sequence.moments.iter().filter(|(at, _)| passes(*at));
+        moments.map(|(_, foot)| *foot).collect()
+    }
     fn start(&mut self, rows: &Rows, number: usize) {
+        self.is_new = true;
         self.before = Some((self.number, self.at));
         self.change = CHANGE;
         self.number = number;
@@ -402,7 +422,21 @@ impl Scene {
             asked: if doing.is_dead { 0 } else { doing.asked.1 },
             ..Figure::default()
         });
+        let before = (figure.number, figure.at);
         figure.advance(&rows, &doing, seconds);
+        let steps = match before.0 == figure.number && !doing.is_dead {
+            true => figure.steps(model, &rows, before.1),
+            false => Vec::new(),
+        };
+        for foot in steps {
+            sounds::step(vm, id, data, foot);
+        }
+        if std::mem::take(&mut figure.is_new) {
+            let row = vm.host.text(data, &format!("animData{}", figure.number));
+            let name = row.split('\t').nth(1).unwrap_or_default();
+            let sound = vm.host.find_data(name);
+            sounds::play(vm, sound, sounds::Place::With(id));
+        }
         let pose = figure.pose(model, &rows, &doing, seen);
         // What the hands hold points exactly where the player looks.
         let aims = !doing.is_dead && rows.0[figure.number].looks[seen as usize];

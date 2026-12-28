@@ -5,6 +5,7 @@ use super::{
     collision::{along, dot, minus, Contact, Form, Size},
     functions::{id_text, number, text_of, truth},
     player::TICK,
+    sounds::Motion,
     world::{self, State, World},
 };
 use crate::{
@@ -43,6 +44,13 @@ enum Going {
     Stop,
 }
 impl Route {
+    pub(super) fn motion(&self) -> Motion {
+        match self.going {
+            Going::Stop => Motion::Rests,
+            _ if self.is_blocked => Motion::Blocked,
+            _ => Motion::Runs,
+        }
+    }
     /// How position and angles change until the next waypoint.
     fn change(&self) -> [Vector; 2] {
         let next = self.points.get(self.last + 1).unwrap_or(&self.points[0]);

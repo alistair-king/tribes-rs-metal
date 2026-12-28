@@ -2,7 +2,9 @@
 use super::{
     call_if_known, find, functions, gauges, helpers, hide,
     lists::{self, LINE},
-    push, show, Control, BUTTON,
+    push,
+    settings::{self, ITEM, KEY},
+    show, Control, BUTTON, MASTERS,
 };
 use crate::{
     draw::{Event, Kind, CTRL, SHIFT},
@@ -24,6 +26,12 @@ const COMMANDS: std::ops::Range<u32> = 120_001..129_999;
 pub(super) fn act(vm: &mut Vm<World>, id: u32) {
     let control = vm.host.screens.at(id);
     let number = control.number("message");
+    if control.is(KEY) {
+        return settings::ask(vm, id);
+    }
+    if control.is(ITEM) {
+        return settings::choose(vm, id);
+    }
     if control.is(BUTTON) {
         if !control.is_active {
             return;
@@ -93,6 +101,10 @@ pub fn event(vm: &mut Vm<World>, event: &Event) -> bool {
     if vm.host.screens.open.is_empty() {
         return false;
     }
+    if let Some(button) = vm.host.screens.waiting {
+        settings::answer(vm, button, event);
+        return true;
+    }
     let is_down = event.down != 0;
     match event.kind {
         Kind::Motion if event.code == 0 => moved(vm, [event.x, event.y].map(|n| n as i32)),
@@ -156,10 +168,16 @@ fn drag(vm: &mut Vm<World>, id: u32) {
     let control = vm.host.screens.at(id);
     if control.is_slider() {
         let area = vm.host.area(id);
-        let [start, range] = ["start", "range"].map(|field| f32::from_bits(control.number(field)));
+        let ([start, range], steps) = (control.ends(), control.steps);
         let ends = area.size[1];
         let part = (at[0] - area.at[0] - ends) as f32 / (area.size[0] - 2 * ends).max(1) as f32;
-        vm.host.screens.at_mut(id).position = start + range * part.clamp(0., 1.);
+        let position = start + range * part.clamp(0., 1.);
+        let position = if steps > 1 {
+            position.round()
+        } else {
+            position
+        };
+        vm.host.screens.at_mut(id).position = position;
     }
 }
 fn pressed(vm: &mut Vm<World>) {
@@ -190,7 +208,7 @@ fn pressed(vm: &mut Vm<World>) {
         }
     } else if control.is_combo() {
         sound(vm, "Button3.wav");
-    } else if control.is_text_list() {
+    } else if control.is_text_list() || control.is(MASTERS) {
         let line = (at[1] - vm.host.area(id).at[1]) / LINE;
         if (line as usize) < control.list.lines.len() {
             choose(vm, id, line as usize);
@@ -245,7 +263,7 @@ fn released(vm: &mut Vm<World>) {
             vm.host.screens.at_mut(id).scrolled = 0;
             vm.host.screens.sounds.push("Button5.wav");
         }
-    } else if control.is(BUTTON) || control.is_slider() {
+    } else if control.is(BUTTON) || control.is_slider() || control.is(KEY) || control.is(ITEM) {
         act(vm, id);
     }
 }

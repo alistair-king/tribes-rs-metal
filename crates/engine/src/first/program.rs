@@ -5,7 +5,7 @@ use super::{
     player::TICK,
     scene::Scene,
     screen::{self, Art, USUAL},
-    server,
+    server, sounds,
     world::World,
 };
 use crate::{
@@ -18,17 +18,23 @@ use std::{collections::HashMap, io, path::Path};
 
 /// What the window of the original does and ours has no use for: drivers,
 /// music from a disc and the services on the internet of 1998.
-const UNUSED: [&str; 27] = [
+const UNUSED: [&str; 31] = [
     "newClient",
     "deleteClient",
     "inputActivate",
     "inputDeactivate",
     "setWindowedDevice",
-    "setFullscreenMode",
     "setFSResolution",
     "setGamma",
     "resetUpdateRegion",
     "flushTextureCache",
+    "newSfx",
+    "sfxSetFormat",
+    "sfxOpen",
+    "sfxClose",
+    "sfxAdd2Dprofile",
+    "sfxAdd3Dprofile",
+    "sfxAddPair",
     "newRedBook",
     "rbSetVolume",
     "rbSetPlayMode",
@@ -39,13 +45,39 @@ const UNUSED: [&str; 27] = [
     "ircAway",
     "messageCanvasDevice",
     "HTMLOpen",
-    "editActionMap",
-    "saveActionMap",
     "setMaterialProperty",
     "windowsKeyboardEnable",
     "loadObject",
     "rebuildCommandMap",
     "resetPlayDelegate",
+];
+
+/// What the original program starts with, before its scripts read what the
+/// player chose.
+const SETTINGS: [(&str, &str); 23] = [
+    ("damageSkinDetail", "2"),
+    ("dynamicLightDistance", "10000000000"),
+    ("freeLook", "True"),
+    ("HrlmDetail", "1"),
+    ("interiorLightUpdateMS", "67"),
+    ("InteriorTextureDetail", "0"),
+    ("LagTimeout", "700"),
+    ("mapFilter", "1"),
+    ("mapNames", "True"),
+    ("maxNumSmokePuffs", "100"),
+    ("NumDecals", "50"),
+    ("playerShapeDetail", "1"),
+    ("sfx2DVolume", "1"),
+    ("sfx3DVolume", "1"),
+    ("shadowDetailMask", "0"),
+    ("shadowDetailScale", "1"),
+    ("skyDetail", "1"),
+    ("staticShapeDetail", "1"),
+    ("TerrainDetail", "1"),
+    ("TerrainTextureDetail", "1"),
+    ("useCustomSkins", "True"),
+    ("vehicleShapeDetail", "1"),
+    ("weatherPrecipitation", "True"),
 ];
 
 pub struct Program {
@@ -60,6 +92,8 @@ pub struct Program {
     scene: Option<(u32, Scene)>,
     /// Where things were one tick ago that are now somewhere else.
     before: HashMap<u32, Transform>,
+    /// The size of the window, for when it no longer has the whole screen.
+    window: [i32; 2],
 }
 impl Program {
     /// `options` are those of the original command line.
@@ -69,12 +103,16 @@ impl Program {
         for name in UNUSED {
             vm.register("", name, 0, usize::MAX, |_, _| ().into());
         }
+        vm.host.sounds.is_on = true;
         screen::register(&mut vm);
         local::register(&mut vm);
         vm.register("", "quit", 0, 0, |vm, _| {
             vm.host.screens.wants_to_quit = true;
             ().into()
         });
+        for (name, value) in SETTINGS {
+            vm.set_global(&format!("pref::{name}"), value);
+        }
         server::run(&mut vm, options)?;
         Ok(Self {
             vm,
@@ -84,7 +122,27 @@ impl Program {
             rest: 0.,
             scene: None,
             before: HashMap::new(),
+            window: USUAL,
         })
+    }
+    /// The window is gone, and scripts save the settings.
+    pub fn close(mut self) {
+        self.vm.call("onExit", &[]);
+    }
+    /// Scripts may want the whole screen, or only a window.
+    fn set_mode(&mut self, size: [f32; 2]) {
+        let screens = &mut self.vm.host.screens;
+        if !screens.is_full {
+            self.window = size.map(|n| n as i32);
+        }
+        let wanted = screens.wants_full.take();
+        let Some(full) = wanted.filter(|full| *full != screens.is_full) else {
+            return;
+        };
+        let platform = self.vm.platform;
+        let whole = platform.screen().map(|screen| screen.whole);
+        let size = whole.filter(|_| full).unwrap_or(self.window);
+        platform.set_mode(size, full);
     }
     /// Lines of the console that say what is missing.
     pub fn warnings(&self) -> Vec<&str> {
@@ -99,6 +157,7 @@ impl Program {
             server::advance(&mut self.vm, f64::from(TICK));
             local::step(&mut self.vm);
             screen::advance(&mut self.vm, f64::from(TICK));
+            sounds::tick(&mut self.vm);
             self.before = places;
         }
     }
@@ -140,6 +199,10 @@ impl Program {
 impl Game for Program {
     fn event(&mut self, event: Event) {
         let mut event = event;
+        if event.kind == Kind::Full {
+            self.vm.host.screens.is_full = event.down != 0;
+            return;
+        }
         if event.kind == Kind::Motion && event.code == 0 {
             event.x /= self.scale;
             event.y /= self.scale;
@@ -149,6 +212,7 @@ impl Game for Program {
         }
     }
     fn frame(&mut self, seconds: f64, size: [f32; 2]) -> &mut Feed {
+        self.set_mode(size);
         // As large as fits. A wider window shows a wider page.
         self.scale = (size[0] / USUAL[0] as f32).min(size[1] / USUAL[1] as f32);
         let page = size.map(|n| (n / self.scale).round() as i32);
@@ -168,6 +232,8 @@ impl Game for Program {
             true => self.draw_world(size),
             false => None,
         };
+        let eye = aim.as_ref().map(|aim| aim.eye);
+        sounds::listen(&mut self.vm, eye, &mut self.feed.speaker);
         let (vm, art, feed) = (&mut self.vm, &mut self.art, &mut self.feed);
         screen::draw(vm, art, feed, self.scale, aim);
         self.feed.close_view(0);

@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     draw::{Event, Game, Kind},
     first::{
-        chat, local,
+        chat, keys, local,
         program::Program,
         screen::{self, file, gauges},
         shots,
@@ -469,10 +469,8 @@ fn gauges_show_what_the_server_knows() {
     );
     // Part of the user's own files, and sounds.
     let warnings = program.warnings().into_iter().skip(earlier);
-    let is_known = |line: &&str| line.starts_with("Missing file") || line.contains("command sfx");
-    let new: Vec<_> = warnings
-        .filter(|line| !is_known(line) && !line.contains("newsfx"))
-        .collect();
+    let is_known = |line: &&str| line.starts_with("Missing file");
+    let new: Vec<_> = warnings.filter(|line| !is_known(line)).collect();
     assert!(new.is_empty(), "{new:#?}");
     let _ = std::fs::remove_dir_all(user);
 }
@@ -592,5 +590,214 @@ fn bodies_move_with_their_players() {
     program.event(input(Kind::Button, "button1", 1, 0));
     wait(&mut program, 5.);
     assert!(program.vm.host.effects.all.is_empty());
+    let _ = std::fs::remove_dir_all(user);
+}
+
+/// Every sound that the scripts name must be there, and a match must be heard.
+#[test]
+#[ignore = "requires the first game"]
+fn a_match_is_heard() {
+    let (mut program, user) = menu();
+    program
+        .vm
+        .eval_text("AddPlayerConfig(\"Somebody\"); $PCFG::Voice = \"male1\";");
+    let body = host(&mut program);
+    let world = &program.vm.host;
+    let all: Vec<_> = world.all_data("SoundData").collect();
+    let files = all
+        .iter()
+        .map(|id| world.text(*id, "wavFileName").to_owned());
+    let mut missing: Vec<_> = files
+        .filter(|file| !program.vm.files.is_file(file))
+        .collect();
+    missing.sort();
+    println!("{} sounds, missing: {missing:?}", all.len());
+    assert!(all.len() > 100);
+
+    let run = |program: &mut Program, code: String| program.vm.eval_text(&code);
+    let playing = |program: &Program| -> Vec<String> {
+        let playing = program.vm.host.sounds.playing();
+        playing.into_iter().map(str::to_lowercase).collect()
+    };
+    // What was heard at any time in between.
+    let hear = |program: &mut Program, seconds: f64| {
+        let mut heard = std::collections::BTreeSet::new();
+        for _ in 0..(seconds / 0.032) as usize {
+            program.frame(0.032, [960., 600.]);
+            heard.extend(playing(program));
+        }
+        heard
+    };
+    wait(&mut program, 1.);
+    program.event(input(Kind::Key, "w", 0, 1));
+    let steps = hear(&mut program, 1.5);
+    println!("walks: {steps:?}");
+    program.event(input(Kind::Key, "w", 0, 0));
+    program.event(input(Kind::Button, "button1", 1, 1));
+    let jets = hear(&mut program, 0.5);
+    println!("jets: {jets:?}");
+    program.event(input(Kind::Button, "button1", 1, 0));
+    let falls = hear(&mut program, 2.);
+    println!("falls: {falls:?}");
+    run(
+        &mut program,
+        format!("Player::setItemCount({body}, DiscLauncher, 1); Player::setItemCount({body}, DiscAmmo, 9); Player::mountItem({body}, DiscLauncher, 0);"),
+    );
+    hear(&mut program, 1.5);
+    program.event(input(Kind::Button, "button0", 0, 1));
+    let shoots = hear(&mut program, 1.);
+    println!("shoots: {shoots:?}");
+    program.event(input(Kind::Button, "button0", 0, 0));
+    let client = program.vm.host.local.client().unwrap();
+    run(
+        &mut program,
+        format!("playVoice({client}, \"hello\"); messageAll(0, \"~wflag1.wav\");"),
+    );
+    let says = hear(&mut program, 0.3);
+    println!("says: {says:?}");
+    assert!(steps.len() > 1 && !jets.is_empty() && shoots.len() > 2);
+    assert!(says.contains("flag1.wav") && says.contains("male1.whello.wav"));
+    run(&mut program, format!("remoteKill({client});"));
+    let dies = hear(&mut program, 1.);
+    println!("dies: {dies:?}");
+    assert!(dies.contains("player_death.wav"));
+    let _ = std::fs::remove_dir_all(user);
+}
+
+/// The buttons for keys on the page with the settings.
+fn key_button(program: &Program, title: &str) -> u32 {
+    let world = &program.vm.host;
+    let mut all = world.controls().into_iter();
+    let found = all.find(|(id, class, _, _)| {
+        *class == "FearGui::CFGButton" && &*world.screens.at(*id).text == title
+    });
+    found.unwrap().0
+}
+fn open_settings(program: &mut Program) {
+    load(program, "Options");
+}
+/// A changed key must work, and still be there after a restart.
+#[test]
+#[ignore = "requires the first game"]
+fn a_changed_key_stays() {
+    let (mut program, user) = menu();
+    let earlier = program.warnings().len();
+    open_settings(&mut program);
+    shoot(&mut program, "settings-keys");
+    // The buttons of all pages have the keys that the game starts with.
+    let shown = |program: &Program, title: &str| {
+        let button = key_button(program, title);
+        let control = program.vm.host.screens.at(button);
+        let key = keys::key_of(&program.vm.host, &screen::wanted(control));
+        key.map(|key| {
+            let (beside, name) = key.label();
+            format!("{}{name}", beside.join("+"))
+        })
+    };
+    let titles = [
+        "Forward",
+        "JetPack",
+        "Jump",
+        "Drop Weapon",
+        "Throw Mine",
+        "Vote Yes",
+    ];
+    let names = titles.map(|title| shown(&program, title));
+    let expected = ["W", "R Button", "Space", "I_Ctrl.BMPW", "M", "I_Ctrl.BMPY"];
+    assert_eq!(names, expected.map(|name| Some(name.to_owned())));
+    // Another key for one of them, which takes it from something else.
+    let press = |program: &mut Program, key: &'static str, modifiers: u32| {
+        for down in [1, 0] {
+            let mut event = input(Kind::Key, key, 0, down);
+            // Shift itself is no longer held when it goes up.
+            event.modifiers = if key == "lshift" { 0 } else { modifiers };
+            program.event(event);
+        }
+    };
+    let forward = key_button(&program, "Forward");
+    click(&mut program, forward);
+    press(&mut program, "s", 0);
+    // Texts get their width from the first picture.
+    for _ in 0..2 {
+        shoot(&mut program, "settings-changed");
+    }
+    assert_eq!(shown(&program, "Forward").as_deref(), Some("S"));
+    assert_eq!(shown(&program, "Backward"), None);
+    // Escape keeps the old one.
+    click(&mut program, forward);
+    press(&mut program, "escape", 0);
+    assert_eq!(shown(&program, "Forward").as_deref(), Some("S"));
+    // A key that stands beside others can also be one by itself.
+    let jump = key_button(&program, "Jump");
+    click(&mut program, jump);
+    press(&mut program, "lshift", crate::draw::SHIFT);
+    assert_eq!(shown(&program, "Jump").as_deref(), Some("Lshift"));
+    let run = |program: &mut Program, code: &str| program.vm.eval_text(code);
+    run(
+        &mut program,
+        "Control::setValue(IDCTG_OPTS_CFG_MOUSE_SENSITIVE, 0.5); OptionsMovement::updateMouse(); $pref::sfx2dVolume = 0.25;",
+    );
+    let warnings: Vec<_> = program.warnings().into_iter().skip(earlier).collect();
+    assert!(warnings.is_empty(), "{warnings:#?}");
+    program.close();
+
+    let mut program = Program::start(&installed(), &user, &[]).unwrap();
+    program.advance(0.1);
+    assert_eq!(&*program.vm.global("pref::sfx2dVolume"), "0.25");
+    let sensitivity = run(
+        &mut program,
+        "return Client::getMouseSensitivity(\"playMap.sae\");",
+    );
+    assert_eq!(&*sensitivity, "0.002100");
+    program.vm.eval_text("AddPlayerConfig(\"Somebody\");");
+    let body = host(&mut program);
+    wait(&mut program, 1.);
+    let start = program.vm.host.place(body);
+    let ahead = |program: &Program| start.inverse().point(program.vm.host.place(body).position)[1];
+    hold(&mut program, "s", 1.);
+    assert!(ahead(&program) > 3., "{}", ahead(&program));
+    let before = ahead(&program);
+    hold(&mut program, "w", 1.);
+    assert!((ahead(&program) - before).abs() < 2.);
+    // The keys that the game came with.
+    open_settings(&mut program);
+    run(
+        &mut program,
+        "Control::performClick(IDCTG_OPTS_CTRL_CFG_DEFAULTS);",
+    );
+    assert_eq!(shown(&program, "Forward").as_deref(), Some("W"));
+    run(
+        &mut program,
+        "Control::performClick(IDCTG_OPTS_CTRL_CFG_REVERT);",
+    );
+    assert_eq!(shown(&program, "Forward").as_deref(), Some("S"));
+    let _ = std::fs::remove_dir_all(user);
+}
+/// Every page of the settings must show.
+#[test]
+#[ignore = "requires the first game"]
+fn settings_have_pages() {
+    let (mut program, user) = menu();
+    open_settings(&mut program);
+    let world = &program.vm.host;
+    let all = world.controls().into_iter();
+    let items: Vec<_> = all
+        .filter(|(_, class, ..)| *class == "FearGui::FGMenuItem")
+        .collect();
+    let mut count = 0;
+    for (id, ..) in items {
+        let name = program.vm.host.screens.at(id).text.to_string();
+        if !program.vm.host.members(Some(id)).is_empty() {
+            continue;
+        }
+        click(&mut program, id);
+        let name = name.replace([' ', '.'], "");
+        shoot(
+            &mut program,
+            &format!("settings-page-{}", name.to_lowercase()),
+        );
+        count += 1;
+    }
+    assert_eq!(count, 11);
     let _ = std::fs::remove_dir_all(user);
 }

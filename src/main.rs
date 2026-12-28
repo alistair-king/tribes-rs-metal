@@ -133,7 +133,10 @@ fn play_first(options: &[String]) -> io::Result<()> {
         eprintln!("{line}");
     }
     program.vm.echo = true;
-    tribes_mac::run("Tribes", &mut program)
+    program.vm.platform = &Mac;
+    let result = tribes_mac::run("Tribes", &mut program);
+    program.close();
+    result
 }
 /// Walk through a mission of the first game, or look at it from the air.
 fn explore(mission: &str) -> io::Result<()> {

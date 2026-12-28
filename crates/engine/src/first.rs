@@ -26,6 +26,7 @@ pub mod screen;
 mod sensors;
 pub mod server;
 mod shots;
+mod sounds;
 mod space;
 mod turrets;
 pub mod unpack;

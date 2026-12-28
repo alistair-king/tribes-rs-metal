@@ -3,6 +3,7 @@ use super::{find, hide, input, lists, push, show, Control};
 use crate::{
     first::{
         functions::{text_of, truth, FAILED},
+        keys,
         world::World,
     },
     vm::{
@@ -22,6 +23,9 @@ pub fn register(vm: &mut Vm<World>) {
         ("TextList", TEXT_LIST),
         ("FGTextList", FG_TEXT_LIST),
         ("FGCombo", COMBO),
+        ("FGSlider", SLIDER),
+        ("FGMasterList", MASTER_LIST),
+        ("Client", keys::CLIENT),
     ] {
         for &(name, min, max, run) in table {
             vm.register(class, name, min, max, run);
@@ -36,6 +40,22 @@ const TABLE: &[Row] = &[
     }),
     ("GuiPushDialog", 2, 2, |vm, a| text_of(push(vm, &a[1]))),
     ("GuiPopDialog", 1, 2, |vm, _| text_of(hide(vm))),
+    // Neither has a driver of its own here.
+    ("isGfxDriver", 2, 2, |_, a| {
+        text_of(a[1].eq_ignore_ascii_case("Software"))
+    }),
+    ("setFullscreenDevice", 2, 2, |_, a| {
+        text_of(a[1].eq_ignore_ascii_case("Software"))
+    }),
+    ("isVirtualFS", 1, 1, |_, _| text_of(false)),
+    ("isFullscreenMode", 1, 1, |vm, _| {
+        let screens = &vm.host.screens;
+        text_of(screens.wants_full.unwrap_or(screens.is_full))
+    }),
+    ("setFullscreenMode", 2, 2, |vm, a| {
+        vm.host.screens.wants_full = Some(truth(&a[1]));
+        text_of(true)
+    }),
     ("cursorOn", 1, 1, |vm, _| {
         vm.host.screens.shows_cursor = true;
         ().into()
@@ -78,9 +98,13 @@ pub(super) fn value(vm: &Vm<World>, id: u32) -> Rc<str> {
         .into();
     }
     if control.fields.contains_key("position") || control.fields.contains_key("end") {
-        return format!("{:.6}", control.position).into();
+        return match control.steps {
+            0 | 1 => format!("{:.6}", control.position),
+            _ => control.position.to_string(),
+        }
+        .into();
     }
-    match control.is_text_list() {
+    match control.is_text_list() || control.is(super::MASTERS) {
         true => control.list.text(),
         false => control.text.clone(),
     }
@@ -185,6 +209,52 @@ const FG_TEXT_LIST: &[Row] = &[("sort", 1, 1, |vm, a| {
         vm.host.screens.at_mut(id).list.sort();
     }))
 })];
+
+const SLIDER: &[Row] = &[("setDiscretePositions", 2, 2, |vm, a| {
+    let steps = to_int(&a[1]);
+    text_of(with(
+        vm,
+        "FGSlider::setDiscretePositions",
+        &a[0],
+        |vm, id| {
+            vm.host.screens.at_mut(id).steps = steps;
+        },
+    ))
+})];
+/// Lines have a name and an address.
+#[rustfmt::skip]
+const MASTER_LIST: &[Row] = &[
+    ("clear", 1, 1, |vm, a| {
+        text_of(with(vm, "FGMasterList::clear", &a[0], |vm, id| {
+            vm.host.screens.at_mut(id).list.clear();
+        }))
+    }),
+    ("addEntry", 4, 4, |vm, a| {
+        text_of(with(vm, "FGMasterList::addEntry", &a[0], |vm, id| {
+            let text = format!("{}\t{}", a[1], a[2]);
+            vm.host.screens.at_mut(id).list.add(&text, to_int(&a[3]) as i32);
+        }))
+    }),
+    ("deleteEntry", 2, 2, |vm, a| {
+        text_of(with(vm, "FGMasterList::deleteEntry", &a[0], |vm, id| {
+            let list = &mut vm.host.screens.at_mut(id).list;
+            let entry = to_int(&a[1]) as i32;
+            list.lines.retain(|line| line.id != entry);
+            list.selected = None;
+        }))
+    }),
+    ("setSelected", 2, 2, |vm, a| {
+        text_of(with(vm, "FGMasterList::setSelected", &a[0], |vm, id| {
+            let list = &mut vm.host.screens.at_mut(id).list;
+            let entry = to_int(&a[1]) as i32;
+            list.selected = list.lines.iter().position(|line| line.id == entry);
+        }))
+    }),
+    ("getSelected", 1, 1, |vm, a| {
+        let id = control(vm, &a[0]).map_or(-1, |control| control.list.id());
+        id.to_string().into()
+    }),
+];
 
 /// The text that a combo box shows is the one of the selected line.
 fn update(vm: &mut Vm<World>, id: u32) {

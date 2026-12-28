@@ -6,6 +6,7 @@
 mod builtins;
 pub use builtins::random;
 mod lexer;
+pub(crate) use lexer::escape;
 pub(crate) mod number;
 mod parser;
 mod run;
@@ -606,6 +607,12 @@ impl<H: Objects> Vm<H> {
     pub(crate) fn number_named(&self, name: &str) -> Option<u32> {
         let found = self.numbered.get(name.to_ascii_lowercase().as_str())?;
         Some(found.0)
+    }
+    /// The name that stands for such a number.
+    pub(crate) fn name_of_number(&self, number: u32) -> Option<String> {
+        let mut all = self.numbered.iter();
+        let (name, _) = all.find(|(_, value)| value.0 == number)?;
+        Some(name.to_ascii_uppercase())
     }
     /// The text for such a number, if it has one.
     pub(crate) fn numbered_text(&self, number: u32) -> Option<&Name> {

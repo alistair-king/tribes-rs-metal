@@ -1,7 +1,7 @@
 //! What weapons leave behind for the eyes only: explosions, smoke and the
 //! beams of lasers. Follows the original program, see
 //! `docs/original-executable.md`.
-use super::{space, world::World};
+use super::{sounds, space, world::World};
 use crate::{matrix::Vector, vm::Vm};
 use std::{f32::consts::TAU, rc::Rc};
 
@@ -75,6 +75,7 @@ pub(super) fn explosion(vm: &mut Vm<World>, name: &str, at: Vector, ahead: Vecto
     let more = (world.effects.roll() * cycle as f32) as u32;
     let data = first + more.min(cycle.saturating_sub(1));
     let file = format!("{}.dts", stem(world.text(data, "shapeName")));
+    sounds::play_field(vm, data, "soundId", sounds::Place::At(at));
     let length = space::look(vm, &file).first;
     let world = &mut vm.host;
     let seconds = length * world.number_or(data, "timeScale", 1.);

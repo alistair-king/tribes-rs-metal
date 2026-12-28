@@ -133,10 +133,9 @@ pub(super) const TABLE: &[Row] = &[
         text_of(base(vm, &a[0]).is_some_and(|base| base.is_resting))
     }),
     ("activateShield", 2, 3, |_, _| "True".into()),
-    // Nobody sees or hears these on a server.
+    // Nobody sees these on a server.
     ("startFadeIn", 1, 1, |_, _| "True".into()),
     ("startFadeOut", 1, 1, |_, _| "True".into()),
-    ("playSound", 2, 3, |_, _| "True".into()),
     // Damage and energy.
     ("applyDamage", 7, 7, |vm, a| {
         let Some(id) = vm.host.object(&a[0]) else {

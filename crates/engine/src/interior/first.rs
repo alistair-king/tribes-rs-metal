@@ -155,6 +155,19 @@ impl<'a> Form<'a> {
     }
 }
 
+/// The corners of each surface and the number of its material.
+pub(crate) fn surfaces(form: &[u8]) -> io::Result<Vec<(Vec<Point>, usize)>> {
+    let form = Form::read(form)?;
+    let surfaces = form.surfaces.iter().map(|surface| {
+        let first = word(surface, 8);
+        let corners = form.corners.get(first..first + usize::from(surface[16]));
+        let corners = corners.ok_or_else(|| invalid("bad reference in a building"))?;
+        let corners = corners.iter();
+        let corners = corners.map(|corner| super::floats(at(form.points, short(corner, 0))?));
+        Ok((corners.collect::<io::Result<_>>()?, surface[1].into()))
+    });
+    surfaces.collect()
+}
 /// Where walls are.
 pub(crate) fn walls(form: &[u8]) -> io::Result<Walls> {
     let form = Form::read(form)?;

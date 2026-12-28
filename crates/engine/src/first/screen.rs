@@ -10,6 +10,7 @@ mod input;
 mod lists;
 mod markup;
 mod paint;
+mod settings;
 
 use super::world::{self, World};
 use crate::vm::{Level, Vm};
@@ -23,6 +24,8 @@ pub use art::Art;
 pub(super) use functions::register;
 pub use input::event;
 pub(super) use paint::draw;
+#[cfg(test)]
+pub(super) use settings::wanted;
 
 /// Bits of `flags`.
 const VISIBLE: u32 = 1;
@@ -63,6 +66,8 @@ pub(super) struct Control {
     /// Of a gauge or a slider.
     pub position: f32,
     pub list: lists::List,
+    /// How many places a slider has, if it doesn't stop everywhere.
+    pub steps: u32,
     /// The letters that are selected in a text, the cursor being the second.
     pub chosen: [usize; 2],
     /// Pixels that are out of sight at the top.
@@ -93,6 +98,7 @@ impl Control {
             text,
             fields,
             position: 0.,
+            steps: 0,
             list: lists::List::default(),
             chosen: [0; 2],
             scrolled: 0,
@@ -129,6 +135,13 @@ impl Control {
     fn is_slider(&self) -> bool {
         self.fields.contains_key("range")
     }
+    /// Where a slider begins, and how far it goes.
+    fn ends(&self) -> [f32; 2] {
+        match self.steps {
+            0 | 1 => ["start", "range"].map(|field| f32::from_bits(self.number(field))),
+            steps => [0., steps as f32 - 1.],
+        }
+    }
     fn is_formatted(&self) -> bool {
         self.is("FearGuiFormattedText")
     }
@@ -137,6 +150,8 @@ impl Control {
         self.is(BUTTON) && (self.number("group") != 0 || self.number("isCheck") != 0)
     }
 }
+/// The list of servers that know the servers of the game.
+const MASTERS: &str = "FearGui::MasterServerList";
 pub(super) const BUTTON: &str = "FearGui::FGUniversalButton";
 
 #[derive(Default)]
@@ -158,7 +173,12 @@ pub struct Screens {
     pub(super) focus: Option<u32>,
     /// The combo box whose list is open.
     pub(super) unfolded: Option<u32>,
+    /// The button that waits for a key.
+    pub(super) waiting: Option<u32>,
     pub wants_to_quit: bool,
+    /// Whether the window has the whole screen, and whether it should.
+    pub(super) is_full: bool,
+    pub(super) wants_full: Option<bool>,
     /// Sounds of buttons, for whoever plays them.
     pub sounds: Vec<&'static str>,
 }
@@ -171,6 +191,7 @@ impl Screens {
             &mut self.held,
             &mut self.focus,
             &mut self.unfolded,
+            &mut self.waiting,
             &mut self.window,
         ] {
             kept.take_if(|kept| *kept == id);
@@ -397,6 +418,7 @@ pub(super) fn show(vm: &mut Vm<World>, file: &str) -> bool {
         hide(vm);
     }
     if let Some(old) = old {
+        settings::closed(vm, old);
         call_if_known(vm, &vm.host.name(old), "onClose");
     }
     let world = &mut vm.host;
