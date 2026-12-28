@@ -3,7 +3,7 @@
 use super::{
     bots, collision,
     ground::{self, Ground},
-    inventory, moving,
+    inventory, local, moving,
     player::Move,
     screen, server, shots, space, turrets, vehicles,
 };
@@ -75,6 +75,9 @@ pub struct World {
     pub(super) server: server::Server,
     pub(super) bots: Vec<bots::Bot>,
     pub(super) screens: screen::Screens,
+    pub(super) local: local::Local,
+    /// Objects after this one belong to the server in the same program.
+    before_server: Option<u32>,
     pub(super) space: space::Space,
     /// The shapes that were needed, by their files.
     pub(super) looks: HashMap<String, Rc<space::Look>>,
@@ -233,6 +236,14 @@ impl World {
         if let Some(object) = self.get_mut(id) {
             object.name = name.into();
         }
+    }
+    /// Everything that the engine can move, and where it is.
+    pub(super) fn moving_places(&self) -> HashMap<u32, Transform> {
+        let ids = self
+            .objects
+            .iter()
+            .filter(|(_, object)| object.base.is_some());
+        ids.map(|(id, _)| (*id, self.place(*id))).collect()
     }
     pub(super) fn base(&self, id: u32) -> Option<&Base> {
         self.objects.get(&id)?.base.as_deref()
@@ -529,6 +540,39 @@ impl World {
             self.take(id, self.group(id));
             self.objects.remove(&id);
         }
+    }
+}
+/// A server starts in the program of a player.
+pub(super) fn begin_server(world: &mut World) {
+    world.before_server = Some(world.last);
+}
+/// It ends with all that it had. No script sees that.
+pub(super) fn end_server(vm: &mut Vm<World>) {
+    let world = &mut vm.host;
+    let Some(before) = world.before_server.take() else {
+        return;
+    };
+    let is_there = |id: &u32| *id <= before || world.screens.controls.contains_key(id);
+    let gone = world.objects.keys().filter(|id| !is_there(id));
+    let gone: std::collections::BTreeSet<_> = gone.copied().collect();
+    let volumes = world.objects.iter().filter(|(id, _)| gone.contains(id));
+    let volumes = volumes.filter(|(_, object)| object.class.eq_ignore_ascii_case("SimVolume"));
+    let volumes = volumes.filter_map(|(_, object)| object.fields.get("filename").cloned());
+    let volumes: Vec<_> = volumes.collect();
+    world.objects.retain(|id, _| !gone.contains(id));
+    for object in world.objects.values_mut() {
+        object.members.retain(|member| !gone.contains(member));
+    }
+    world.top.retain(|id| !gone.contains(id));
+    world.instant.take_if(|id| gone.contains(id));
+    world.data.clear();
+    world.data_names.clear();
+    world.server = server::Server::default();
+    world.bots.clear();
+    world.space = space::Space::default();
+    world.solids = None;
+    for file in volumes {
+        vm.files.unmount_volume(&file);
     }
 }
 /// Delete an object and everything in it.

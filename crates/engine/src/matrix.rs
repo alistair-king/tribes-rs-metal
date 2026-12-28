@@ -152,3 +152,27 @@ impl std::fmt::Display for Transform {
         f.write_str(&print(&[x, y, z, ax, ay, az, angle]))
     }
 }
+/// Between two places. Turns are small, so mixing the axes is enough.
+pub fn blend(a: Transform, b: Transform, part: f32) -> Transform {
+    let far = (0..3).map(|i| (a.position[i] - b.position[i]).powi(2));
+    // Something that far away jumped there.
+    if far.sum::<f32>() > 400. {
+        return b;
+    }
+    let mix = |a: Vector, b: Vector| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part);
+    // Columns are the axes.
+    let (from, to) = (transpose(a.rotation), transpose(b.rotation));
+    let y = unit(mix(from[1], to[1]));
+    let x = unit(cross(y, mix(from[2], to[2])));
+    Transform {
+        position: mix(a.position, b.position),
+        rotation: transpose([x, y, cross(x, y)]),
+    }
+}
+pub fn cross([a, b, c]: Vector, [x, y, z]: Vector) -> Vector {
+    [b * z - c * y, c * x - a * z, a * y - b * x]
+}
+pub fn unit(v: Vector) -> Vector {
+    let length = v.iter().map(|n| n * n).sum::<f32>().sqrt();
+    v.map(|n| n / length.max(1e-6))
+}

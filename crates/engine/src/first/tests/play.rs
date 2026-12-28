@@ -366,6 +366,12 @@ impl Duel {
         let base = game.vm.host.base_mut(game.body).unwrap();
         base.energy = 60.;
     }
+    /// Turn to the left.
+    fn turn(&mut self, by: f32) {
+        let base = self.game.vm.host.base_mut(self.game.body).unwrap();
+        base.rotation[2] += by;
+        base.body.as_mut().unwrap().player.turned[0] += by;
+    }
     fn fire(&mut self, seconds: f64) {
         for fire in [true, false] {
             let wish = player::Move {
@@ -406,7 +412,12 @@ fn weapons_do_the_damage_of_their_data() {
                 "Ready"
             }
         );
+        // It shoots straight on from the right hand, half a metre beside the
+        // eyes, and not at what they see.
+        let beside = if weapon == "Chaingun" { 0.06 } else { 0. };
+        duel.turn(beside);
         duel.fire(if weapon == "Chaingun" { 0.6 } else { 0.1 });
+        duel.turn(-beside);
         if ammo.is_empty() {
             let used = 60. - duel.game.body().energy;
             assert!((4. ..=6.).contains(&used), "{weapon} {used}");

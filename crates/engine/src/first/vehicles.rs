@@ -124,12 +124,7 @@ fn node(vm: &mut Vm<World>, id: u32, seat: i32) -> Option<Transform> {
     let look = look_of(vm, data);
     match seat {
         ..=EXIT => look.nodes.get("dummy exit").copied(),
-        // Its name goes on with the detail that it belongs to.
-        PILOT => {
-            let mut nodes = look.nodes.iter();
-            let found = nodes.find(|(name, _)| name.starts_with("dummy pilot"));
-            found.map(|(_, at)| *at)
-        }
+        PILOT => look.nodes.get("dummy pilot").copied(),
         _ => {
             let name = format!("dummy passenger{}", seat - 1);
             look.nodes.get(&name).copied()

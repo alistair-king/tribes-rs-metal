@@ -302,7 +302,24 @@ This too is about `Tribes.exe` of 1998.
 - **Marks in texts** (0x54c2bc). `<f1>` chooses a font, `<jc>` centres, `<s3>` sets the space between lines in halves of a line, `<l5>` and `<r5>` move the margins, `<v…>` stands for the value of a variable, and `<b4,0:file.bmp>` is a picture with text beside it.
 - **Fonts** (`.pft`). The size that is written for the picture with the letters is 32 bytes too small. The sizes of the parts inside are right.
 
+- **Pages of a match** (0x4dc2d8). The server sets a mode for each player. 1 is `loadPlayGui()`, 2 `command.gui`, 3 and 5 `CmdObjectives.gui`, 4 `CmdInventory.gui`. In the lobby the program only remembers the mode.
+- **Escape** (0x4dca00) calls `EnterLobbyMode()`, and `Client::exitLobbyMode` goes back to the page of the mode.
+- **Joining.** For each part of the data blocks the program calls `dataGotBlock(name, part)`, and then `dataFinished()` (0x4031ac). `onConnection` gets `Accepted`, `Rejected`, `Dropped` or `TimedOut`.
+- **Texts in one line** hold the width of what was written in them when the file was saved. So a longer text has to widen them, or it is cut off.
+
 We read this in the program and didn't run it. How the open list of a combo box and the cursor in a text field look is partly our choice.
+
+## The camera of the first Tribes
+
+Who doesn't play steers an `ObserverCamera` (its step is at 0x435124).
+
+- **Flying** (`Observer::setFlyMode`): 10 metres a second along the way it looks, 30 with the jet. It can look up and down by 80 degrees. The scripts say whether it can move and whether it can turn. A camera that can't turn can't move either.
+- **Circling** (`Observer::setOrbitObject`): around the middle of the object's box, at the distance that the script gives. Forwards and backwards change the distance, between the two limits of the script.
+- A distance of 0 looks through the eyes of the object, and less than 0 from that far behind it.
+
+Eyes and hands of a player are nodes such as `dummy eye36`. Each level of detail has its own, with its size as the number, and all are in the same place.
+
+If ground or a building is behind the object, the camera comes closer, so that 2.5 centimetres are left to the wall (0x4493d8). The view from behind a player works the same way.
 
 ## How players of the first Tribes move
 

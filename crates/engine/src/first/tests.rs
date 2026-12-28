@@ -282,14 +282,16 @@ fn all_missions_can_be_seen() {
             without_ground.push(&**mission);
             continue;
         }
-        let mut scene = scene::Scene::load(&mut vm).unwrap_or_else(|e| panic!("{mission}: {e}"));
+        let mut feed = crate::draw::Feed::default();
+        let scene =
+            scene::Scene::load(&mut vm, &mut feed).unwrap_or_else(|e| panic!("{mission}: {e}"));
         let (position, _) = scene.start;
         let eye = crate::matrix::Transform {
             position,
             rotation: crate::matrix::IDENTITY,
         };
-        scene.draw(eye, [960., 600.]);
-        assert!(scene.feed.draws.len() > 30, "{mission}");
+        scene.draw(&mut feed, eye, [960., 600.]);
+        assert!(feed.draws.len() > 30, "{mission}");
         for (level, line) in &vm.console {
             if *level != crate::vm::Level::Info {
                 warnings.entry(line.clone()).or_default().push(mission);

@@ -492,7 +492,13 @@ impl Painter<'_> {
         let Some(font) = self.font_numbered(font) else {
             return;
         };
-        let room = area.size[0] - font.width(&text);
+        let width = font.width(&text);
+        if align == 0 {
+            // Files hold the width of the text they were saved with.
+            let known = &mut self.vm.host.screens.at_mut(id).rect.size[0];
+            *known = width.max(*known);
+        }
+        let room = area.size[0] - width;
         let x = area.at[0]
             + match align {
                 1 => room,

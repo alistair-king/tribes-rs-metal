@@ -2,7 +2,7 @@
 //! `console.cs` and `server.cs` decide what happens.
 use super::{
     client::{self, Client, Objectives},
-    functions,
+    functions, observer,
     player::TICK,
     space,
     world::World,
@@ -107,6 +107,7 @@ pub(super) fn register(vm: &mut Vm<World>) {
     for name in [
         "newServer",
         "focusServer",
+        "focusClient",
         "deleteServer",
         "resetPlayerManager",
         "resetGhostManagers",
@@ -133,5 +134,6 @@ pub fn advance(vm: &mut Vm<World>, seconds: f64) {
         }
         client::show_objects(vm);
         space::tick(vm);
+        observer::tick(vm);
     }
 }

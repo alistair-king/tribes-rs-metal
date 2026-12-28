@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.8 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 6, part 2: from the menu into a match. "Host game" starts a server on your own Mac and lets you join it, all by the original scripts. You look around with the camera, fire to get on your feet, and then walk, jet, use weapons with the original keys, open the lobby with Escape, go back or leave. The next mission follows by itself. Other players, shots and the display aren't drawn yet.
+- The camera of those who only watch flies or circles a player, as the scripts say.
+
+### Changed
+
+- Players of the first Tribes see, aim and fire from the height of their eyes and hands. Before, all of that started at their feet, also for bots.
+
 ## 0.3.7 — 2026-12-28
 
 ### Added

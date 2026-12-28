@@ -19,6 +19,7 @@ const CHANGE: &str = "f";
 
 pub struct Viewer {
     scene: Scene,
+    pub(super) feed: Feed,
     walker: Walker,
     flies: bool,
     jets: bool,
@@ -39,8 +40,9 @@ impl Viewer {
     }
     pub fn new(mut vm: Vm<World>) -> io::Result<Self> {
         // The scripts look for settings that a new player doesn't have.
+        let mut feed = Feed::default();
         let before = vm.console.len();
-        let scene = Scene::load(&mut vm)?;
+        let scene = Scene::load(&mut vm, &mut feed)?;
         let (start, turn) = scene.start;
         let walker = Walker::new(&mut vm, start)?;
         let warnings = vm.console.iter().skip(before);
@@ -48,6 +50,7 @@ impl Viewer {
         let warnings = warnings.map(|(_, line)| line.clone()).collect();
         Ok(Self {
             scene,
+            feed,
             position: matrix::add(start, [0., 0., walker.eyes]),
             walker,
             flies: false,
@@ -140,8 +143,10 @@ impl Game for Viewer {
             self.position = self.walker.walk(seconds as f32, &wish, [-right, up]);
         }
         let eye = self.eye();
-        self.scene.draw(eye, size);
-        self.scene.feed.capture_mouse = self.looking;
-        &mut self.scene.feed
+        self.feed.clear();
+        self.scene.draw(&mut self.feed, eye, size);
+        self.feed.close_view(0);
+        self.feed.capture_mouse = self.looking;
+        &mut self.feed
     }
 }

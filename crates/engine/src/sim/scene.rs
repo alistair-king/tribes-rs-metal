@@ -9,7 +9,7 @@ use super::{
 use crate::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     hash::Table,
-    matrix::{self, Transform, Vector},
+    matrix::{self, cross, unit, Transform, Vector},
     sight::{Sight, FAR, NEAR},
     vm::{number::to_float, Vm},
 };
@@ -75,30 +75,6 @@ pub struct Scene {
     around: Option<u32>,
     /// How often each shield was hit, and the clock at the last hit.
     shields: HashMap<u32, (u32, f32)>,
-}
-/// Between two places. Turns are small, so mixing the axes is enough.
-fn blend(a: Transform, b: Transform, part: f32) -> Transform {
-    let far = (0..3).map(|i| (a.position[i] - b.position[i]).powi(2));
-    // Something that far away jumped there.
-    if far.sum::<f32>() > 400. {
-        return b;
-    }
-    let mix = |a: Vector, b: Vector| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part);
-    // Columns are the axes.
-    let (from, to) = (matrix::transpose(a.rotation), matrix::transpose(b.rotation));
-    let y = unit(mix(from[1], to[1]));
-    let x = unit(cross(y, mix(from[2], to[2])));
-    Transform {
-        position: mix(a.position, b.position),
-        rotation: matrix::transpose([x, y, cross(x, y)]),
-    }
-}
-fn cross([a, b, c]: Vector, [x, y, z]: Vector) -> Vector {
-    [b * z - c * y, c * x - a * z, a * y - b * x]
-}
-fn unit(v: Vector) -> Vector {
-    let length = v.iter().map(|n| n * n).sum::<f32>().sqrt();
-    v.map(|n| n / length.max(1e-6))
 }
 
 impl Vm<Sim> {
@@ -273,7 +249,7 @@ impl Scene {
     fn look(&mut self, vm: &mut Vm<Sim>, viewer: u32, part: f32) -> Sight {
         let mut eye = vm.camera(viewer);
         if let Some((_, before)) = self.eye_before.filter(|(id, _)| *id == viewer) {
-            eye = blend(before, eye, part);
+            eye = matrix::blend(before, eye, part);
         }
         eye = self.shake(eye);
         let fov = vm.field_of_view();
@@ -314,7 +290,7 @@ impl Scene {
             }
             let mut place = vm.host.transform(id);
             if let Some(before) = self.before.get(&id) {
-                place = blend(*before, place, part);
+                place = matrix::blend(*before, place, part);
             }
             self.places.insert(id, place.position);
             self.shown.insert(id, place);

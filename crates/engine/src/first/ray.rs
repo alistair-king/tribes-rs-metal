@@ -8,7 +8,7 @@ use super::{
     world::World,
 };
 use crate::{
-    matrix::{self, Vector},
+    matrix::{self, Transform, Vector},
     vm::{Native, Vm},
 };
 
@@ -72,6 +72,22 @@ pub(super) fn cast_to(
         );
     }
     first
+}
+/// A camera that far behind a place, or closer so that no wall is between.
+pub(super) fn behind(world: &World, at: Transform, far: f32, except: u32) -> Transform {
+    /// Metres that are left to the wall.
+    const GAP: f32 = 0.025;
+    let ahead = matrix::apply(at.rotation, [0., 1., 0.]);
+    let reach = far * 2.5;
+    let hit = cast_to(world, at.position, at.point([0., -reach, 0.]), except, &[]);
+    let room = hit.map_or(far, |hit| match dot(ahead, hit.normal) {
+        facing if facing < 0.01 => far,
+        facing => (hit.part * reach - GAP / facing).min(far).max(0.),
+    });
+    Transform {
+        position: at.point([0., -room, 0.]),
+        ..at
+    }
 }
 /// Where a line enters a box, and the side.
 pub(super) fn boxed([low, high]: [Vector; 2], from: Vector, way: Vector) -> Option<(f32, Vector)> {
@@ -271,8 +287,9 @@ pub(super) fn view(world: &World, id: u32, turned: Option<&str>) -> [Vector; 2] 
     let mut rotation = at.rotation;
     let from = match base.and_then(|base| base.body.as_ref()) {
         Some(body) => {
-            rotation = matrix::multiply(rotation, matrix::from_euler([body.pitch(), 0., 0.]));
-            matrix::add(at.position, [0., 0., body.eyes])
+            let eye = body.eye(at);
+            rotation = eye.rotation;
+            eye.position
         }
         None => {
             let [low, high] = world.bounds(id);

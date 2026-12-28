@@ -248,6 +248,11 @@ impl World {
         all
     }
 }
+/// The open page has the mission behind it.
+pub(super) fn shows_world(world: &World) -> bool {
+    let page = world.screens.open.first();
+    page.is_some_and(|page| world.screens.at(*page).class == "SimGui::TSControl")
+}
 /// The control that scripts mean: by its number, by the name of that number or
 /// by its own name.
 pub(super) fn find(vm: &Vm<World>, text: &str) -> Option<u32> {

@@ -1,20 +1,24 @@
 //! The program of a player: it starts with the original script, which opens
 //! the menu, and it shows the screens in a window.
 use super::{
+    local,
+    player::TICK,
+    scene::Scene,
     screen::{self, Art, USUAL},
     server,
     world::World,
 };
 use crate::{
     draw::{Event, Feed, Game, Kind, View},
+    matrix::{self, Transform},
     vfs::Vfs,
     vm::{Level, Vm},
 };
-use std::{io, path::Path};
+use std::{collections::HashMap, io, path::Path};
 
 /// What the window of the original does and ours has no use for: drivers,
 /// music from a disc and the services on the internet of 1998.
-const UNUSED: [&str; 26] = [
+const UNUSED: [&str; 27] = [
     "newClient",
     "deleteClient",
     "inputActivate",
@@ -34,13 +38,14 @@ const UNUSED: [&str; 26] = [
     "ircEcho",
     "ircAway",
     "messageCanvasDevice",
-    "disconnect",
-    "deleteServer",
     "HTMLOpen",
     "editActionMap",
     "saveActionMap",
     "setMaterialProperty",
     "windowsKeyboardEnable",
+    "loadObject",
+    "rebuildCommandMap",
+    "resetPlayDelegate",
 ];
 
 pub struct Program {
@@ -51,6 +56,10 @@ pub struct Program {
     scale: f32,
     /// Seconds that are not a whole step yet.
     rest: f64,
+    /// The mission, and the number of its ground.
+    scene: Option<(u32, Scene)>,
+    /// Where things were one tick ago that are now somewhere else.
+    before: HashMap<u32, Transform>,
 }
 impl Program {
     /// `options` are those of the original command line.
@@ -61,6 +70,7 @@ impl Program {
             vm.register("", name, 0, usize::MAX, |_, _| ().into());
         }
         screen::register(&mut vm);
+        local::register(&mut vm);
         vm.register("", "quit", 0, 0, |vm, _| {
             vm.host.screens.wants_to_quit = true;
             ().into()
@@ -72,6 +82,8 @@ impl Program {
             feed: Feed::default(),
             scale: 1.,
             rest: 0.,
+            scene: None,
+            before: HashMap::new(),
         })
     }
     /// Lines of the console that say what is missing.
@@ -81,8 +93,49 @@ impl Program {
         lines.map(|(_, line)| line.as_str()).collect()
     }
     pub fn advance(&mut self, seconds: f64) {
-        server::advance(&mut self.vm, seconds);
-        screen::advance(&mut self.vm, seconds);
+        for _ in 0..(seconds / f64::from(TICK)).round() as u32 {
+            let places = self.vm.host.moving_places();
+            local::steer(&mut self.vm);
+            server::advance(&mut self.vm, f64::from(TICK));
+            local::step(&mut self.vm);
+            screen::advance(&mut self.vm, f64::from(TICK));
+            self.before = places;
+        }
+    }
+    /// Get the pictures and shapes of a new mission.
+    fn load(&mut self) {
+        let is_new = std::mem::take(&mut self.vm.host.local.has_objects);
+        let land = self.vm.host.all(&["SimTerrain"]).next();
+        let known = self.scene.as_ref().map(|(land, _)| *land);
+        if known.is_some() && (known != land || is_new) {
+            let (_, scene) = self.scene.take().unwrap();
+            scene.unload(&mut self.feed);
+        }
+        let Some(land) = land.filter(|_| is_new && self.scene.is_none()) else {
+            return;
+        };
+        match Scene::load(&mut self.vm, &mut self.feed) {
+            Ok(scene) => self.scene = Some((land, scene)),
+            Err(e) => self.vm.print(Level::Error, e.to_string()),
+        }
+    }
+    /// The mission through the eyes of the player.
+    fn draw_world(&mut self, size: [f32; 2]) {
+        let Some((_, scene)) = &mut self.scene else {
+            return;
+        };
+        let part = (self.rest / f64::from(TICK)) as f32;
+        let before = &self.before;
+        let world = &self.vm.host;
+        let places: HashMap<_, _> = before
+            .iter()
+            .map(|(id, old)| (*id, matrix::blend(*old, world.place(*id), part)))
+            .collect();
+        let Some(eye) = local::eye(world, |id| places.get(&id).copied()) else {
+            return;
+        };
+        scene.follow(&mut self.vm, &mut self.feed, |id| places.get(&id).copied());
+        scene.draw(&mut self.feed, eye, size);
     }
 }
 impl Game for Program {
@@ -92,7 +145,9 @@ impl Game for Program {
             event.x /= self.scale;
             event.y /= self.scale;
         }
-        screen::event(&mut self.vm, &event);
+        if !local::event(&mut self.vm, &event) {
+            screen::event(&mut self.vm, &event);
+        }
     }
     fn frame(&mut self, seconds: f64, size: [f32; 2]) -> &mut Feed {
         // As large as fits. A wider window shows a wider page.
@@ -101,15 +156,18 @@ impl Game for Program {
         screen::set_size(&mut self.vm.host, page);
         // After a long pause the game doesn't catch up.
         self.rest += seconds.min(0.25);
-        let steps = (self.rest / f64::from(super::player::TICK)).floor();
-        let time = steps * f64::from(super::player::TICK);
+        let time = (self.rest / f64::from(TICK)).floor() * f64::from(TICK);
         self.rest -= time;
         self.advance(time);
+        self.load();
         self.feed.clear();
         self.feed.view = View {
             area: [0., 0., size[0], size[1]],
             ..View::default()
         };
+        if screen::shows_world(&self.vm.host) {
+            self.draw_world(size);
+        }
         screen::draw(&mut self.vm, &mut self.art, &mut self.feed, self.scale);
         self.feed.close_view(0);
         self.feed.capture_mouse = !self.vm.host.screens.shows_cursor;

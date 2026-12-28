@@ -2,7 +2,7 @@
 use super::{
     bots,
     functions::{id_text, number, text_of, FAILED},
-    inventory,
+    inventory, local, observer,
     player::Move,
     world::{self, Fields, World, MANAGER},
 };
@@ -37,9 +37,11 @@ pub struct Client {
     pub(super) owned: Option<u32>,
     /// What the keys of the player move.
     pub(super) control: Option<u32>,
-    camera: Option<u32>,
+    pub(super) camera: Option<u32>,
+    /// How the camera moves.
+    pub(super) view: observer::View,
     has_data: bool,
-    screen: i32,
+    pub(super) screen: i32,
     /// What a station offers, and what its list marks as affordable.
     shopping: BTreeSet<u32>,
     buying: BTreeSet<u32>,
@@ -86,6 +88,12 @@ pub(super) const TABLE: &[Row] = &[
         let item = place.and_then(|place| vm.host.all_data("ItemData").nth(place));
         item.map_or("".into(), |item| vm.host.name(item)).into()
     }),
+    // By what players call it.
+    ("getItemType", 1, 1, |vm, a| {
+        let is = |id: &u32| vm.host.text(*id, "description").eq_ignore_ascii_case(&a[0]);
+        let place = vm.host.all_data("ItemData").position(|id| is(&id));
+        place.map_or(FAILED.into(), |place| place.into())
+    }),
     ("spawnPlayer", 3, 3, |vm, a| {
         spawn(vm, a).map_or(FAILED.into(), Value::from)
     }),
@@ -98,13 +106,7 @@ pub(super) const TABLE: &[Row] = &[
     ("startGhosting", 1, 1, |vm, a| {
         with(vm, &a[0], |client| client.wants_objects = true)
     }),
-    ("remoteEval", 2, usize::MAX, |vm, a| {
-        with(vm, &a[0], |client| {
-            if !client.is_bot {
-                client.calls.push(a[1..].to_vec());
-            }
-        })
-    }),
+    ("remoteEval", 2, usize::MAX, |vm, a| ask(vm, a)),
     ("issueCommand", 6, 7, |vm, a| {
         let [start, size] = area(&vm.host).unwrap_or_default();
         let way = [0, 1].map(|i| (number(&a[4 + i]) - start[i]) / size[i] * WAYPOINTS);
@@ -263,34 +265,6 @@ pub(super) const CLIENT: &[Row] = &[
         shop(vm, a, |client| &mut client.buying, false)
     }),
 ];
-pub(super) const OBSERVER: &[Row] = &[
-    ("setFlyMode", 3, 5, |vm, a| {
-        let camera = vm
-            .host
-            .server
-            .client(&a[0])
-            .and_then(|client| client.camera);
-        let Some(base) = camera.and_then(|camera| vm.host.base_mut(camera)) else {
-            return "false".into();
-        };
-        base.position = crate::matrix::numbers(&a[1]);
-        base.rotation = crate::matrix::numbers(&a[2]);
-        "true".into()
-    }),
-    ("setOrbitObject", 5, 6, |vm, a| {
-        let client = vm.host.server.client(&a[0]);
-        let camera = client.and_then(|client| client.camera);
-        let target = vm.host.object(&a[1]);
-        let Some((camera, target)) = camera.zip(target) else {
-            return "false".into();
-        };
-        let place = vm.host.place(target).position;
-        if let Some(base) = vm.host.base_mut(camera) {
-            base.position = place;
-        }
-        "true".into()
-    }),
-];
 pub(super) const TEAM: &[Row] = &[
     // Without a line, all of them go.
     ("setObjective", 1, 3, |vm, a| {
@@ -440,8 +414,23 @@ pub(super) fn add_bot(world: &mut World, person: Person, body: u32) -> u32 {
     (base.owner, base.control) = (id, id);
     id
 }
-/// A player joins from this computer. Returns the number of the client.
+/// Run a function in the program of a player.
+pub(super) fn ask(vm: &mut Vm<World>, args: &[Rc<str>]) -> Value {
+    with(vm, &args[0], |client| {
+        if !client.is_bot {
+            client.calls.push(args[1..].to_vec());
+        }
+    })
+}
+/// A player joins from this computer and gets everything at once. Returns the
+/// number of the client.
 pub fn join(vm: &mut Vm<World>, person: Person) -> u32 {
+    let id = arrive(vm, person);
+    remote(vm, id, "DataFinished", &[]);
+    show_objects(vm);
+    id
+}
+pub(super) fn arrive(vm: &mut Vm<World>, person: Person) -> u32 {
     let id = free_id(&vm.host);
     let request = Creation {
         class: "ObserverCamera",
@@ -464,8 +453,6 @@ pub fn join(vm: &mut Vm<World>, person: Person) -> u32 {
     // The newest one is the first in the list.
     vm.host.server.clients.insert(0, client);
     vm.call_in("Server", "onClientConnect", &[id_text(id)]);
-    remote(vm, id, "DataFinished", &[]);
-    show_objects(vm);
     id
 }
 pub fn leave(vm: &mut Vm<World>, id: u32) {
@@ -508,6 +495,10 @@ pub(super) fn show_objects(vm: &mut Vm<World>) {
         wants.then_some(client.id)
     });
     for client in ready.collect::<Vec<_>>() {
-        remote(vm, client, "CGADone", &[]);
+        if vm.host.local.client() == Some(client) {
+            local::got_objects(vm);
+        } else {
+            remote(vm, client, "CGADone", &[]);
+        }
     }
 }

@@ -1,6 +1,6 @@
 # The first Tribes
 
-Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, show its missions, let one player move through them, and run a server that players join. It isn't a game yet. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
+Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, and run a server on the same machine that you play on. The display in a match, weapons to see and sound are still missing. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
 
 `tribes first MISSION` goes through these parts:
 
@@ -33,6 +33,7 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 - **`first/turrets.rs`**: `tick` lets each turret `guard` by itself, or lets a player `steer` it. `Barrel` is what it remembers: its angles, how far it is open and when it can fire again.
 - **`first/vehicles.rs`**: `tick` flies all vehicles and takes along who sits in them. `Flight` holds speed, lean and the next shot. `mount` puts a player into a seat or lets them out, and `fits` tells whether there is room at a place. `Base::wish` is what the keys of whoever steers it want.
 - **`first/bots.rs`**: the `AI::` functions. `tick` lets each `Bot` think: `look_around` chooses whom to fight, `goal` says where to go, and `act` does it. `Skill` holds what `AI::setVar` sets. A bot is also a `Client`, and it goes when its body does.
+- **`first/observer.rs`**: the camera of those who only watch. `View` says whether it flies or circles an object, and `tick` moves every camera that someone steers.
 - **`first/ray.rs`**: `cast(world, from, to, except)` returns the first `Hit` on a line: the ground, a building, a shape, a player or an item. `cast_to` does the same with only some of the loose things. `view` says where an object looks from and in which direction.
 - **`first/functions.rs`**: `register` adds all functions of the engine that the scripts of a server call. The rest is about objects, groups, texts, vectors and files. Functions that only matter for a screen do nothing.
 
@@ -43,7 +44,7 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 - **`first/ground.rs`**: `read(list, block)` gives heights, one `Square` for each 8 metres and the light at each corner. `Square::uv` turns and flips the picture. `lzh.rs` unpacks the data.
 - **`model/first.rs`**: reads shapes (`.dts`, versions 5 to 8) into the `Model` that Tribes 2 uses. `Model::read` chooses the reader by the first four bytes. Each level of detail becomes a part of its own. Of the sequences it reads name, length, whether they repeat, and how they move nodes. `Model::pose` applies that. Changing pictures and hidden parts are not read yet.
 - **`interior/first.rs`**: `index` reads which files belong to a building (`.dis`). `looks` puts form (`.dig`), light (`.dil`) and materials together to triangles and sheets of light. A mission can replace the light of single surfaces.
-- **`first/scene.rs`**: `Scene::load` turns the objects of a mission into buffers and pictures. `Scene::draw(eye, size)` lists what a camera sees: the ring of the sky, nine copies of the ground, buildings and shapes, and last whatever is see-through, from far to near.
+- **`first/scene.rs`**: `Scene::load` reads ground and sky of a mission. `follow` takes over which objects are there now, where they are and how their animations stand, and reads each new shape or building once. `unload` gives everything back. `Scene::draw(feed, eye, size)` lists what a camera sees: the ring of the sky, nine copies of the ground, buildings and shapes, and last whatever is see-through, from far to near.
 - **`first/viewer.rs`**: `Viewer` walks or flies through a mission, and `F` changes between them. It implements `Game`, as `Play` does for Tribes 2. `warnings` lists what a mission needs and doesn't get.
 
 ## How a player moves
@@ -59,9 +60,14 @@ The [notes on the original program](../original-executable.md#how-players-of-the
 
 ## The screens
 
-`Program` in **`first/program.rs`** is the player's side: `start(game, user, options)` runs `console.cs` as `Tribes.exe` would, and the scripts open the menu. It is a `Game`, so a window gives it events and asks it for pictures. The page is always 480 high and is enlarged to the window. Player and server share one script engine. Functions for drivers, disc music and old internet services do nothing.
+`Program` in **`first/program.rs`** is the player's side: `start(game, user, options)` runs `console.cs` as `Tribes.exe` would, and the scripts open the menu. It is a `Game`, so a window gives it events and asks it for pictures. The page is always 480 high and is enlarged to the window. Player and server share one script engine, as in the original when you host yourself. `advance` runs both in steps of 32 ms, and `draw_world` shows places between two of them. Functions for drivers, disc music and old internet services do nothing.
 
-All in **`first/screen/`**, with the state in `first/screen.rs`:
+Between the player and the server:
+
+- **`first/local.rs`**: the player's end of the connection. `connect` of the scripts works for `LOOPBACK`, this machine, and any other address answers with `TimedOut`. `step` passes calls and messages on in both directions and opens the page that the server wants (`show_page`). `act` does what an action of a key means, `steer` hands the keys to the server's player or camera, and `eye` says where to look from. Leaving runs `deleteServer`, which removes everything that the server made (`world::begin_server` and `end_server`).
+- **`first/keys.rs`**: `Keys` holds the key maps that the scripts make with `newActionMap`, `bindAction` and `bindCommand`. `event` finds the binding, in the map for playing or the one for the other pages. A key that isn't bound goes to the page.
+
+The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 
 - **`screen.rs`**: `Control` is one part of a page, and `Screens` holds them all, the open page, its dialogs, and what the mouse is over or holds. `show` opens a page and calls `onClose` and `onOpen` of the scripts. `push` and `hide` are for dialogs. `find` gets the control that a script means by number, by the name of the number, or by name.
 - **`file.rs`**: `read(bytes)` takes a `.gui` file apart.
@@ -77,7 +83,7 @@ All in **`first/screen/`**, with the state in `first/screen.rs`:
 
 `first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions, areas, each weapon fired at another player, every lift and door of all missions, turrets that shoot at one team and not at the other, and vehicles that are bought, flown, crashed and left. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
 
-`first/tests/screen.rs` reads all screens, clicks every button of nine pages and compares where it leads with its script, and goes from the first start to the page where a match begins.
+`first/tests/screen.rs` reads all screens, clicks every button of nine pages and compares where it leads with its script, and goes from the first start to the page where a match begins. It hosts a match by the menu, walks, fires, visits the lobby, leaves, checks that nothing of the server remains, and hosts again. It also waits for the next mission, and flies and circles with the camera.
 
 Two files hold numbers that the original program worked out in an emulator. `walks.txt` has 56 random walks on made-up ground and in buildings of the game, and `balls.txt` has 300 balls next to triangles. To compare with other walks, name a file in `WALKS`.
 

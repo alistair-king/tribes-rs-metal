@@ -1,7 +1,7 @@
 //! Functions for scripts of the first game that don't belong to one kind of
 //! object: groups, texts, vectors, files and time.
 use super::{
-    base, bots, client, inventory, moving, turrets, vehicles,
+    base, bots, client, inventory, moving, observer, turrets, vehicles,
     world::{self, World, MANAGER},
 };
 use crate::{
@@ -59,7 +59,7 @@ pub(super) fn register(vm: &mut Vm<World>) {
         ("", TABLE),
         ("", client::TABLE),
         ("Client", client::CLIENT),
-        ("Observer", client::OBSERVER),
+        ("Observer", observer::TABLE),
         ("Team", client::TEAM),
         ("GameBase", base::TABLE),
         ("Turret", turrets::TABLE),

@@ -63,7 +63,7 @@ Readers return the types that drawing and collision already use. Code of the two
   - [x] 5. **Bots and a whole match.** *Check:* the one of step 5.
 - [ ] 6. **Screens and sound.** Main menu, options, in-game display, inventory, commander map. *Check:* start the game, choose a map, play, and quit, only with the original screens. Approved on 28 December 2026. In five parts:
   - [x] 1. **Menus.** Read the `.gui` files, draw their controls, and pass on mouse and keys. *Check:* the files are read to the last byte; the main menu opens by `console.cs`, and every button leads where its script says. (70 of the 76 files are read. The other six are older than the program, which has no use for them. Films don't play and are skipped.)
-  - [ ] 2. **From the menu into a match.** The player's program and the server run together, as in the original. *Check:* "Host game" with a chosen map ends in a match with the player in it, who can walk, shoot and leave.
+  - [x] 2. **From the menu into a match.** The player's program and the server run together, as in the original. *Check:* "Host game" with a chosen map ends in a match with the player in it, who can walk, shoot and leave. (Keys that you change and other settings aren't saved yet; that belongs to part 4.)
   - [ ] 3. **The display in a match, and what weapons look like.** Health, energy, weapon, compass, chat, scores; explosions, tracers and beams. *Check:* each gauge shows what the server knows; pictures to compare.
   - [ ] 4. **Settings, keys and sound.** *Check:* a changed key works and is still there after a restart; every sound that scripts play is found.
   - [ ] 5. **Inventory, objectives and the commander map.** *Check:* buy at a station and give an order, only with the original screens.

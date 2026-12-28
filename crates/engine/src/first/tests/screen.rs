@@ -1,11 +1,13 @@
 //! The original screens.
 use super::*;
 use crate::{
-    draw::{Event, Kind},
+    draw::{Event, Game, Kind},
     first::{
+        local,
         program::Program,
         screen::{self, file},
     },
+    matrix::Vector,
 };
 
 #[test]
@@ -51,8 +53,8 @@ fn pages(program: &Program) -> Vec<String> {
     let pages = program.vm.host.pages();
     pages.iter().map(|name| name.to_lowercase()).collect()
 }
-fn send(program: &mut Program, kind: Kind, name: &'static str, code: u32, down: u32) {
-    let event = Event {
+fn input(kind: Kind, name: &'static str, code: u32, down: u32) -> Event {
+    Event {
         kind,
         name,
         code,
@@ -60,21 +62,19 @@ fn send(program: &mut Program, kind: Kind, name: &'static str, code: u32, down: 
         modifiers: 0,
         x: 0.,
         y: 0.,
-    };
-    screen::event(&mut program.vm, &event);
+    }
+}
+fn send(program: &mut Program, kind: Kind, name: &'static str, code: u32, down: u32) {
+    screen::event(&mut program.vm, &input(kind, name, code, down));
 }
 /// Press the left button on the middle of a control.
 fn click(program: &mut Program, id: u32) {
     let area = program.vm.host.area(id);
     let [x, y] = [0, 1].map(|i| (area.at[i] + area.size[i] / 2) as f32);
     let event = Event {
-        kind: Kind::Motion,
-        name: "",
-        code: 0,
-        down: 0,
-        modifiers: 0,
         x,
         y,
+        ..input(Kind::Motion, "", 0, 0)
     };
     screen::event(&mut program.vm, &event);
     send(program, Kind::Button, "button0", 0, 1);
@@ -223,5 +223,146 @@ fn the_menu_can_be_left() {
     let yes = button(&program, "BTN_OK");
     click(&mut program, yes);
     assert!(program.vm.host.screens.wants_to_quit);
+    let _ = std::fs::remove_dir_all(user);
+}
+/// Let time pass as a window does.
+fn wait(program: &mut Program, seconds: f64) {
+    for _ in 0..(seconds * 60.).round() as u32 {
+        program.frame(1. / 60., [960., 600.]);
+    }
+}
+fn hold(program: &mut Program, name: &'static str, seconds: f64) {
+    let kind = match name {
+        "button0" => Kind::Button,
+        _ => Kind::Key,
+    };
+    for down in [1, 0] {
+        program.event(input(kind, name, 0, down));
+        wait(program, seconds * f64::from(down));
+    }
+}
+/// What the keys move.
+fn steered(program: &Program) -> u32 {
+    let world = &program.vm.host;
+    let client = world.server.client_by_id(world.local.client().unwrap());
+    client.unwrap().control.unwrap()
+}
+fn far(a: Vector, b: Vector) -> f32 {
+    let far = (0..3).map(|i| (a[i] - b[i]).powi(2));
+    far.sum::<f32>().sqrt()
+}
+/// The new player looks around first. A shot puts it on its feet, and then all
+/// wait for the match to begin.
+fn enter(program: &mut Program) -> u32 {
+    assert_eq!(pages(program), ["playgui"]);
+    assert!(program.vm.host.is_a(steered(program), "ObserverCamera"));
+    hold(program, "button0", 0.1);
+    let warm_up: f64 = program.vm.global("Server::warmupTime").parse().unwrap();
+    wait(program, warm_up + 1.);
+    let body = steered(program);
+    assert!(program.vm.host.is_a(body, "Player"));
+    body
+}
+fn host(program: &mut Program) -> u32 {
+    load(program, "CreateServer");
+    let host = button(program, "BTN_Host");
+    click(program, host);
+    assert_eq!(pages(program), ["loadinggui"]);
+    wait(program, 1.);
+    enter(program)
+}
+fn match_begun() -> (Program, std::path::PathBuf, u32) {
+    let (mut program, user) = menu();
+    program.vm.eval_text("AddPlayerConfig(\"Somebody\");");
+    let body = host(&mut program);
+    (program, user, body)
+}
+#[test]
+#[ignore = "requires the first game"]
+fn a_match_from_the_menu_and_back() {
+    let (mut program, user, mut body) = match_begun();
+    for round in 0..2 {
+        shoot(&mut program, &format!("match-{round}"));
+        let place = |program: &Program| program.vm.host.place(body).position;
+        let energy = |program: &Program| program.vm.host.base(body).unwrap().energy;
+        let start = place(&program);
+        let eye = local::eye(&program.vm.host, |_| None).unwrap();
+        assert!((1.5..2.).contains(&(eye.position[2] - start[2])));
+        hold(&mut program, "w", 1.);
+        let walked = far(place(&program), start);
+        assert!((3. ..30.).contains(&walked), "walked {walked}");
+        // The blaster needs energy.
+        hold(&mut program, "1", 0.1);
+        wait(&mut program, 1.);
+        let before = energy(&program);
+        hold(&mut program, "button0", 0.2);
+        assert!(energy(&program) < before, "no shot");
+
+        hold(&mut program, "escape", 0.1);
+        assert_eq!(pages(&program), ["lobbygui"]);
+        let back = button(&program, "BTN_ReturnToGame");
+        click(&mut program, back);
+        wait(&mut program, 0.1);
+        assert_eq!(pages(&program), ["playgui"]);
+        hold(&mut program, "escape", 0.1);
+        shoot(&mut program, "lobby");
+        let end = button(&program, "BTN_Disconnect");
+        click(&mut program, end);
+        wait(&mut program, 0.1);
+        let world = &program.vm.host;
+        assert!(world.all(&["Player", "SimTerrain"]).next().is_none());
+        assert_eq!(world.all_data("ItemData").count(), 0);
+        assert!(world.server.clients.is_empty());
+        if round == 0 {
+            body = host(&mut program);
+        }
+    }
+    let _ = std::fs::remove_dir_all(user);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn the_next_mission_follows() {
+    let (mut program, user, old) = match_begun();
+    let first = program.vm.global("missionName");
+    program.vm.eval_text("Server::nextMission();");
+    wait(&mut program, 1.);
+    assert_eq!(pages(&program), ["cmdobjectivesgui"]);
+    assert!(program.vm.host.base(old).is_none());
+    // Eighteen seconds for the scores.
+    wait(&mut program, 19.);
+    assert_ne!(program.vm.global("missionName"), first);
+    enter(&mut program);
+    shoot(&mut program, "next");
+    let _ = std::fs::remove_dir_all(user);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn who_only_watches_flies_or_circles() {
+    let (mut program, user, body) = match_begun();
+    let id = program.vm.host.local.client().unwrap();
+    let place = |program: &Program| program.vm.host.place(steered(program)).position;
+    let target = program.vm.host.place(body).position;
+    program.vm.eval_text(&format!(
+        "Client::setControlObject({id}, Client::getObserverCamera({id}));
+        Observer::setFlyMode({id}, \"{} {} 200\", \"0 0 0\", true, true);",
+        target[0], target[1]
+    ));
+    let start = place(&program);
+    hold(&mut program, "w", 1.);
+    let flown = far(place(&program), start);
+    assert!((9.5..10.6).contains(&flown), "flew {flown}");
+
+    program.vm.eval_text(&format!(
+        "Observer::setOrbitObject({id}, {body}, 5, 5, 15);"
+    ));
+    let middle = |program: &Program| {
+        let [low, high] = program.vm.host.bounds(body);
+        std::array::from_fn(|i| (low[i] + high[i]) * 0.5)
+    };
+    wait(&mut program, 0.1);
+    assert!((far(place(&program), middle(&program)) - 5.).abs() < 0.01);
+    // Back, but not further than the script allows.
+    hold(&mut program, "s", 2.);
+    assert!((far(place(&program), middle(&program)) - 15.).abs() < 0.01);
     let _ = std::fs::remove_dir_all(user);
 }

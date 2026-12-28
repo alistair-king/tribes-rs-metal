@@ -1,4 +1,4 @@
-//! A mission as a list for the renderer. Nothing in it moves yet.
+//! A mission as a list for the renderer.
 use super::{
     ground::{Ground, CORNERS, EDGE},
     materials,
@@ -43,12 +43,24 @@ struct Body {
 struct Detail {
     /// Smallest size on screen in pixels.
     size: f32,
-    bodies: Vec<(Transform, Rc<Body>)>,
+    /// The node of each body.
+    bodies: Vec<(usize, Body)>,
 }
+/// What is drawn for all objects with the same file.
 struct Thing {
     center: Vector,
     radius: f32,
     details: Vec<Detail>,
+    /// Buildings have none.
+    model: Option<Model>,
+    /// Where the nodes are without any animation.
+    still: Rc<[Transform]>,
+}
+/// One object of the mission.
+struct Placed {
+    at: Transform,
+    nodes: Rc<[Transform]>,
+    thing: Rc<Thing>,
 }
 struct Tile {
     center: Vector,
@@ -66,12 +78,15 @@ struct Sky {
 }
 
 pub struct Scene {
-    pub feed: Feed,
     /// Where a player starts, and how far it is turned to the right.
     pub start: (Vector, f32),
     palettes: Palettes,
     pictures: HashMap<String, Option<Texture>>,
-    things: Vec<(Transform, Rc<Thing>)>,
+    /// By file.
+    known: HashMap<String, Option<Rc<Thing>>>,
+    things: Vec<Placed>,
+    buffers: Vec<u32>,
+    lights: Vec<u32>,
     ground: Vec<Tile>,
     ground_buffer: u32,
     /// The south west corner of each copy of the ground.
@@ -82,7 +97,7 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn load(vm: &mut Vm<World>) -> io::Result<Self> {
+    pub fn load(vm: &mut Vm<World>, feed: &mut Feed) -> io::Result<Self> {
         let missing = |what: &str| invalid(&format!("the mission has no {what}"));
         let world = &vm.host;
         let first = |class: &str| world.all(&[class]).next();
@@ -115,11 +130,13 @@ impl Scene {
             matrix::add(corner, [by[0], by[1], 0.])
         };
         let mut scene = Self {
-            feed: Feed::default(),
             start: ([0.; 3], 0.),
             palettes,
             pictures: HashMap::new(),
+            known: HashMap::new(),
             things: Vec::new(),
+            buffers: Vec::new(),
+            lights: Vec::new(),
             ground: Vec::new(),
             ground_buffer: 0,
             copies: (0..9).map(copy).collect(),
@@ -128,9 +145,9 @@ impl Scene {
             far,
         };
         scene.start = scene.start(vm, &ground, corner);
-        scene.cover(vm, &ground)?;
-        scene.sky(vm);
-        scene.place(vm);
+        scene.cover(vm, feed, &ground)?;
+        scene.sky(vm, feed);
+        scene.follow(vm, feed, |_| None);
         Ok(scene)
     }
     fn start(&self, vm: &Vm<World>, ground: &Ground, corner: Vector) -> (Vector, f32) {
@@ -151,7 +168,7 @@ impl Scene {
         ([at(0), at(1), corner[2] + middle + ABOVE], 0.)
     }
 
-    fn picture(&mut self, vm: &mut Vm<World>, name: &str) -> Option<Texture> {
+    fn picture(&mut self, vm: &mut Vm<World>, feed: &mut Feed, name: &str) -> Option<Texture> {
         if let Some(known) = self.pictures.get(name) {
             return *known;
         }
@@ -161,7 +178,7 @@ impl Scene {
             Ok((picture, kind)) => Some(Texture {
                 size: [picture.width, picture.height],
                 kind,
-                id: self.feed.add_picture(picture),
+                id: feed.add_picture(picture),
             }),
             Err(e) => {
                 vm.print(Level::Warning, format!("Could not use {name}: {e}"));
@@ -172,7 +189,7 @@ impl Scene {
         texture
     }
     /// Nothing for materials without a picture and a colour, which don't show.
-    fn dress(&mut self, vm: &mut Vm<World>, material: &Material) -> Option<Draw> {
+    fn dress(&mut self, vm: &mut Vm<World>, feed: &mut Feed, material: &Material) -> Option<Draw> {
         if material.name.is_empty() && material.color.is_none() {
             return None;
         }
@@ -182,7 +199,7 @@ impl Scene {
         };
         if let Some([r, g, b]) = material.color {
             look.color = [r, g, b, 255].map(|n| f32::from(n) / 255.);
-        } else if let Some(texture) = self.picture(vm, &material.name) {
+        } else if let Some(texture) = self.picture(vm, feed, &material.name) {
             look.texture = texture.id;
             look.blend = match texture.kind {
                 Kind::Solid => Blend::Opaque,
@@ -199,11 +216,11 @@ impl Scene {
         Some(look)
     }
 
-    fn cover(&mut self, vm: &mut Vm<World>, ground: &Ground) -> io::Result<()> {
+    fn cover(&mut self, vm: &mut Vm<World>, feed: &mut Feed, ground: &Ground) -> io::Result<()> {
         let (list, _) = materials::read(&vm.files.read(&ground.materials)?)?;
         let textures: Vec<_> = list
             .iter()
-            .map(|material| self.picture(vm, &material.name))
+            .map(|material| self.picture(vm, feed, &material.name))
             .collect();
         let mut vertices = Vec::new();
         for start in 0..(EDGE / TILE).pow(2) {
@@ -281,11 +298,11 @@ impl Scene {
                 parts,
             });
         }
-        self.ground_buffer = self.feed.add_buffer(vertices);
+        self.ground_buffer = self.buffer(feed, vertices);
         Ok(())
     }
 
-    fn sky(&mut self, vm: &mut Vm<World>) {
+    fn sky(&mut self, vm: &mut Vm<World>, feed: &mut Feed) {
         let Some(id) = vm.host.all(&["Sky"]).next() else {
             return;
         };
@@ -317,7 +334,7 @@ impl Scene {
         let names: Vec<_> = wanted.into_iter().map(chosen).collect();
         let sides = names
             .iter()
-            .map(|name| self.picture(vm, (*name)?))
+            .map(|name| self.picture(vm, feed, (*name)?))
             .collect();
         // The left edge of the first picture, at its top and at its bottom.
         let first = names.iter().flatten().next();
@@ -343,32 +360,73 @@ impl Scene {
         });
     }
 
-    fn place(&mut self, vm: &mut Vm<World>) {
-        let mut known = HashMap::<String, Option<Rc<Thing>>>::new();
+    /// Take over what is there now and where it is. `place` knows better for
+    /// things on their way from one tick to the next.
+    pub fn follow(
+        &mut self,
+        vm: &mut Vm<World>,
+        feed: &mut Feed,
+        place: impl Fn(u32) -> Option<Transform>,
+    ) {
+        self.things.clear();
         for (id, file) in world::things(vm) {
-            if !known.contains_key(&file) {
+            if !self.known.contains_key(&file) {
                 let made = if file.ends_with(".dts") {
-                    self.shape(vm, &file)
+                    self.shape(vm, feed, &file)
                 } else {
-                    self.building(vm, &file)
+                    self.building(vm, feed, &file)
                 };
                 let made = made.map(Rc::new).map_err(|e| {
                     vm.print(Level::Warning, format!("Could not use {file}: {e}"));
                 });
-                known.insert(file.clone(), made.ok());
+                self.known.insert(file.clone(), made.ok());
             }
-            if let Some(thing) = &known[&file] {
-                self.things.push((vm.host.place(id), thing.clone()));
-            }
+            let Some(thing) = &self.known[&file] else {
+                continue;
+            };
+            let running = thing.model.as_ref().map(|model| {
+                let threads = vm.host.base(id).into_iter().flat_map(|base| &base.threads);
+                let threads = threads.filter(|thread| !thread.sequence.is_empty());
+                let known = |name: &str| {
+                    let mut all = model.sequences.iter();
+                    all.position(|sequence| sequence.name.eq_ignore_ascii_case(name))
+                };
+                let running = threads.filter_map(|t| Some((known(&t.sequence)?, t.position)));
+                (model, running.collect::<Vec<_>>())
+            });
+            let nodes = match running {
+                Some((model, running)) if !running.is_empty() => model.pose(&running).nodes.into(),
+                _ => thing.still.clone(),
+            };
+            self.things.push(Placed {
+                at: place(id).unwrap_or_else(|| vm.host.place(id)),
+                nodes,
+                thing: thing.clone(),
+            });
         }
     }
-    fn shape(&mut self, vm: &mut Vm<World>, file: &str) -> io::Result<Thing> {
+    /// The graphics card can forget all of it.
+    pub fn unload(self, feed: &mut Feed) {
+        let textures = self.pictures.values().flatten().map(|texture| texture.id);
+        for picture in textures.chain(self.lights) {
+            feed.drop_picture(picture);
+        }
+        for buffer in self.buffers {
+            feed.drop_buffer(buffer);
+        }
+    }
+    fn buffer(&mut self, feed: &mut Feed, vertices: Vec<Vertex>) -> u32 {
+        let buffer = feed.add_buffer(vertices);
+        self.buffers.push(buffer);
+        buffer
+    }
+    fn shape(&mut self, vm: &mut Vm<World>, feed: &mut Feed, file: &str) -> io::Result<Thing> {
         let model = Model::read(&vm.files.read(file)?)?;
         let pose = model.pose(&[]);
         let looks: Vec<_> = model
             .materials
             .iter()
-            .map(|material| self.dress(vm, material))
+            .map(|material| self.dress(vm, feed, material))
             .collect();
         let mut details = Vec::new();
         for detail in &model.details {
@@ -389,10 +447,10 @@ impl Scene {
                     })
                 };
                 let body = Body {
-                    buffer: self.feed.add_buffer(vertices),
+                    buffer: self.buffer(feed, vertices),
                     parts: pieces.iter().filter_map(part).collect(),
                 };
-                bodies.push((pose.nodes[node], Rc::new(body)));
+                bodies.push((node, body));
             }
             details.push(Detail {
                 size: detail.size,
@@ -403,9 +461,11 @@ impl Scene {
             center: model.center,
             radius: model.radius,
             details,
+            still: pose.nodes.into(),
+            model: Some(model),
         })
     }
-    fn building(&mut self, vm: &mut Vm<World>, file: &str) -> io::Result<Thing> {
+    fn building(&mut self, vm: &mut Vm<World>, feed: &mut Feed, file: &str) -> io::Result<Thing> {
         let index = interior::first::index(&vm.files.read(file)?)?;
         let read = |name: &str| {
             let bytes = vm.files.read(name);
@@ -417,19 +477,20 @@ impl Scene {
             .then(|| read(&index.light))
             .transpose()?;
         let list = read(&index.materials)?;
-        let size = |name: &str| self.picture(vm, name).map(|texture| texture.size);
+        let size = |name: &str| self.picture(vm, feed, name).map(|texture| texture.size);
         let looks = interior::first::looks(&form, &light, changed.as_deref(), &list, size)?;
         let lights: Vec<_> = looks
             .lights
             .into_iter()
             .map(|pixels| {
-                self.feed.add_picture(Picture {
+                feed.add_picture(Picture {
                     width: interior::LIGHT_EDGE,
                     height: interior::LIGHT_EDGE,
                     pixels,
                 })
             })
             .collect();
+        self.lights.extend(&lights);
         let mut parts = Vec::new();
         for piece in &looks.pieces {
             let material = Material {
@@ -437,7 +498,7 @@ impl Scene {
                 flags: Material::GLOWS,
                 color: None,
             };
-            let Some(mut look) = self.dress(vm, &material) else {
+            let Some(mut look) = self.dress(vm, feed, &material) else {
                 continue;
             };
             look.light = lights[piece.light];
@@ -455,7 +516,7 @@ impl Scene {
             rotation: matrix::IDENTITY,
         };
         let body = Body {
-            buffer: self.feed.add_buffer(looks.vertices),
+            buffer: self.buffer(feed, looks.vertices),
             parts,
         };
         Ok(Thing {
@@ -463,20 +524,21 @@ impl Scene {
             radius: half.iter().map(|n| n * n).sum::<f32>().sqrt(),
             details: vec![Detail {
                 size: 0.,
-                bodies: vec![(still, Rc::new(body))],
+                bodies: vec![(0, body)],
             }],
+            model: None,
+            still: [still].into(),
         })
     }
 
-    /// List everything that the camera sees.
-    pub fn draw(&mut self, eye: Transform, [width, height]: [f32; 2]) {
-        self.feed.clear();
-        self.feed.view = View {
+    /// List everything that the camera sees, as the view of the feed.
+    pub fn draw(&self, feed: &mut Feed, eye: Transform, [width, height]: [f32; 2]) {
+        feed.view = View {
             area: [0., 0., width, height],
             ..self.view
         };
-        let sight = Sight::aim(&mut self.feed.view, eye, WIDE, NEAR, self.far);
-        self.draw_sky(eye.position);
+        let sight = Sight::aim(&mut feed.view, eye, WIDE, NEAR, self.far);
+        self.draw_sky(feed, eye.position);
         let mut draws = Vec::new();
         for corner in &self.copies {
             for tile in &self.ground {
@@ -503,7 +565,7 @@ impl Scene {
             }
         }
         let mut see_through = Vec::new();
-        for (at, thing) in &self.things {
+        for Placed { at, nodes, thing } in &self.things {
             let Some(ahead) = sight.see(at.point(thing.center), thing.radius) else {
                 continue;
             };
@@ -512,7 +574,7 @@ impl Scene {
                 continue;
             };
             for (node, body) in &detail.bodies {
-                let place = draw::place(at.then(*node), [1.; 3]);
+                let place = draw::place(at.then(nodes[*node]), [1.; 3]);
                 for part in &body.parts {
                     let draw = Draw {
                         buffer: body.buffer,
@@ -531,12 +593,11 @@ impl Scene {
         }
         see_through.sort_by(|(a, _), (b, _)| b.total_cmp(a));
         draws.extend(see_through.into_iter().map(|(_, draw)| draw));
-        self.feed.draws.extend(draws);
-        self.feed.close_view(0);
+        feed.draws.extend(draws);
     }
     /// The same ring as in the original: the pictures reach from an eighth of
     /// the size below the camera to six eighths above it.
-    fn draw_sky(&mut self, eye: Vector) {
+    fn draw_sky(&self, feed: &mut Feed, eye: Vector) {
         let Some(sky) = &self.sky else { return };
         const SIDES: usize = 16;
         // How far away it is only matters next to its size.
@@ -570,7 +631,7 @@ impl Scene {
                 caps.extend(corners.map(|at| vertex(at, [0.; 2], color)));
             }
         }
-        self.feed.draw_now(&caps, base);
+        feed.draw_now(&caps, base);
         let white = [255; 3];
         for (i, texture) in sky.sides.iter().enumerate() {
             let Some(texture) = texture else { continue };
@@ -590,7 +651,7 @@ impl Scene {
                 },
                 ..base
             };
-            self.feed.draw_now(&[a, b, c, a, c, d], look);
+            feed.draw_now(&[a, b, c, a, c, d], look);
         }
     }
 }

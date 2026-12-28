@@ -72,7 +72,8 @@ pub(super) struct Look {
     radius: f32,
     /// Their lengths, for those that end.
     pub sequences: HashMap<String, Option<f32>>,
-    /// Where things can be mounted, by name. No animation counts here.
+    /// Where things can be mounted, by name, also without the number at its
+    /// end. No animation counts here.
     pub nodes: HashMap<String, Transform>,
     pub aim: Option<Aim>,
 }
@@ -146,6 +147,14 @@ impl Body {
     /// Look somewhere else while sitting.
     pub fn look(&mut self, more: [f32; 2]) {
         self.player.turn(more);
+    }
+    /// Where the eyes are and where they look, with the feet at a place.
+    pub fn eye(&self, feet: Transform) -> Transform {
+        let tilt = matrix::from_euler([self.pitch(), 0., 0.]);
+        Transform {
+            position: matrix::add(feet.position, [0., 0., self.eyes]),
+            rotation: matrix::multiply(feet.rotation, tilt),
+        }
     }
     /// How far up the player looks.
     pub fn pitch(&self) -> f32 {
@@ -540,12 +549,25 @@ fn look(vm: &mut Vm<World>, file: &str) -> Rc<Look> {
                 .nodes
                 .iter()
                 .map(|node| node.name.to_ascii_lowercase());
+            let mut nodes: HashMap<_, _> = names.zip(model.pose(&[]).nodes).collect();
+            // Each level of detail has its own hands and eyes, named after its
+            // size. Those of the best one count.
+            let size = |name: &str| {
+                let short = name.trim_end_matches(|c: char| c.is_ascii_digit());
+                let size = name[short.len()..].parse::<u32>().ok()?;
+                Some((size, short.to_owned(), nodes[name]))
+            };
+            let mut sizes: Vec<_> = nodes.keys().filter_map(|name| size(name)).collect();
+            sizes.sort_by_key(|(size, ..)| std::cmp::Reverse(*size));
+            for (_, short, at) in sizes {
+                nodes.entry(short).or_insert(at);
+            }
             Look {
                 aim: Aim::of(&model),
                 bounds: model.bounds,
                 radius: model.radius,
                 sequences: sequences.collect(),
-                nodes: names.zip(model.pose(&[]).nodes).collect(),
+                nodes,
             }
         },
     );
