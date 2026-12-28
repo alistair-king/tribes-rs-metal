@@ -1,7 +1,7 @@
 //! Players and things in a mission, by the scripts of the game.
 
 use super::*;
-use crate::matrix::{add, Vector};
+use crate::matrix::{self, add, Vector};
 
 /// A player in light armor on Raindance, where the match has just begun.
 struct Match {
@@ -10,12 +10,18 @@ struct Match {
     body: u32,
 }
 impl Match {
-    fn begin() -> Self {
-        let mut vm = begin("Raindance");
+    /// Where the scripts let the player start.
+    fn on(mission: &str) -> Self {
+        let mut vm = begin(mission);
         let client = client::join(&mut vm, client::Person::default());
         server::advance(&mut vm, 21.);
         client::watcher_fires(&mut vm, client, false);
         let body = vm.host.server.client_by_id(client).unwrap().owned.unwrap();
+        Self { vm, client, body }
+    }
+    fn begin() -> Self {
+        let mut new = Self::on("Raindance");
+        let (vm, body) = (&new.vm, new.body);
         // The scripts choose a random place to start, so this takes an open
         // and flat one.
         let world = &vm.host;
@@ -26,7 +32,6 @@ impl Match {
             let is_flat = hit.object == land && hit.normal[2] > 0.99;
             is_flat.then_some([x, y, 1000.5 - hit.part * 2000.])
         });
-        let mut new = Match { vm, client, body };
         new.put(place.unwrap());
         new.wait(2.);
         assert!(new.body().velocity[2].abs() < 0.1, "stands on the ground");
@@ -62,6 +67,30 @@ impl Match {
         };
         let found = world.all(&[class]).find(is_it);
         found.unwrap_or_else(|| panic!("no {data} of team {team}"))
+    }
+    /// Walk into a station.
+    fn enter(&mut self, station: u32) {
+        let place = self.vm.host.place(station);
+        let turned = self.vm.host.base(station).unwrap().rotation;
+        self.put(place.point([0., -3., 0.5]));
+        self.vm.host.base_mut(self.body).unwrap().rotation = turned;
+        self.steer(player::Move {
+            way: [0., 1.],
+            ..Default::default()
+        });
+        self.wait(1.);
+        self.steer(player::Move::default());
+        self.wait(2.);
+    }
+    fn steer(&mut self, wish: player::Move) {
+        client::steer(&mut self.vm, self.client, wish);
+    }
+    fn buy(&mut self, item: &str) {
+        let world = &self.vm.host;
+        let is_wanted = |id| &*world.name(id) == item;
+        let number = world.all_data("ItemData").position(is_wanted);
+        let number = number.unwrap().to_string().into();
+        client::remote(&mut self.vm, self.client, "BuyItem", &[number]);
     }
     fn was_told(&self, text: &str) -> bool {
         let client = self.vm.host.server.client_by_id(self.client).unwrap();
@@ -101,28 +130,14 @@ fn players_buy_at_a_station() {
     let mut game = Match::begin();
     let station = game.find("StaticShape", "InventoryStation", game.body().team);
     let place = game.vm.host.place(station);
-    let turned = game.vm.host.base(station).unwrap().rotation;
     let is_active = |game: &Match| game.vm.host.base(station).unwrap().is_active;
-    game.put(place.point([0., -3., 0.5]));
-    game.vm.host.base_mut(game.body).unwrap().rotation = turned;
-    let walk = player::Move {
-        way: [0., 1.],
-        ..Default::default()
-    };
     assert!(!is_active(&game));
-    client::steer(&mut game.vm, game.client, walk);
-    game.wait(1.);
-    client::steer(&mut game.vm, game.client, player::Move::default());
-    game.wait(2.);
+    game.enter(station);
     assert!(is_active(&game));
     assert!(game.was_told("Station Access On"));
     // Light armor carries three weapons, and the player has as many.
-    let world = &game.vm.host;
-    let is_wanted = |item| &*world.name(item) == "PlasmaGun";
-    let number = world.all_data("ItemData").position(is_wanted);
-    let number = number.unwrap().to_string();
     let buy = |game: &mut Match| {
-        client::remote(&mut game.vm, game.client, "BuyItem", &[(&*number).into()]);
+        game.buy("PlasmaGun");
         game.count("PlasmaGun")
     };
     assert_eq!(buy(&mut game), "0");
@@ -595,5 +610,334 @@ fn mines_and_hand_grenades_explode() {
             duel.data(class, "damageType")
         );
         assert_eq!(duel.game.number("Test::by"), duel.game.client as f32);
+    }
+}
+
+/// The missions with lifts and doors.
+const MOVING: [&str; 13] = [
+    "StrungOut",
+    "Broadside",
+    "TempleOfDoom",
+    "Blastside",
+    "Mudslide",
+    "AntHill",
+    "Citadels",
+    "FreeForAll",
+    "Fallen",
+    "Siege",
+    "scarabrae",
+    "HammerDown",
+    "Rollercoaster",
+];
+/// Puts the player on a lift, or lets them walk into a door from one of its
+/// sides. Returns how many of its waypoints it passed.
+fn use_it(game: &mut Match, lift: u32, side: Option<f32>) -> f32 {
+    let team = game.vm.host.base(lift).unwrap().team;
+    let [low, high] = game.vm.host.bounds(lift);
+    let middle: Vector = std::array::from_fn(|i| (low[i] + high[i]) * 0.5);
+    let mut start = [middle[0], middle[1], high[2] + 0.2];
+    let mut wish = player::Move::default();
+    if let Some(side) = side {
+        // Doors are thin along one axis of their own.
+        let data = game.vm.host.data(lift).unwrap();
+        let look = space::look_of(&mut game.vm, data);
+        let size: Vector = std::array::from_fn(|i| look.bounds[1][i] - look.bounds[0][i]);
+        let axis = usize::from(size[1] < size[0]);
+        let mut way = [0.; 3];
+        way[axis] = side;
+        let way = crate::matrix::apply(game.vm.host.place(lift).rotation, way);
+        start = add([middle[0], middle[1], low[2] + 0.3], way.map(|n| n * 2.));
+        let left = way[0].atan2(-way[1]);
+        let base = game.vm.host.base_mut(game.body).unwrap();
+        base.rotation = [0., 0., left];
+        wish.way = [0., 1.];
+    }
+    if !game.vm.host.text(lift, "triggerOpen").is_empty() {
+        // An area next to it opens it.
+        let world = &game.vm.host;
+        let around = world.members(world.group(lift));
+        let area = around.iter().find(|id| world.is_a(**id, "Trigger"));
+        start = world.place(*area.unwrap()).position;
+        wish = player::Move::default();
+    }
+    let base = game.vm.host.base_mut(game.body).unwrap();
+    if team >= 0 {
+        base.team = team;
+    }
+    game.put(start);
+    client::steer(&mut game.vm, game.client, wish);
+    let id = lift.to_string();
+    let first: f32 = game
+        .asks("Moveable", "getPosition", &[&id])
+        .parse()
+        .unwrap();
+    let height = game.vm.host.place(lift).position[2];
+    let mut most = 0f32;
+    for _ in 0..120 {
+        game.wait(0.1);
+        let now: f32 = game
+            .asks("Moveable", "getPosition", &[&id])
+            .parse()
+            .unwrap();
+        most = most.max((now - first).abs());
+        let lifted = game.vm.host.place(lift).position[2] - height;
+        let climbed = game.body().position[2] - start[2];
+        // Whoever stands on a lift goes up with it.
+        if side.is_none() && now > first {
+            assert!((lifted - climbed).abs() < 0.6, "{lifted} {climbed}");
+        }
+    }
+    client::steer(&mut game.vm, game.client, player::Move::default());
+    most
+}
+#[test]
+#[ignore = "requires the first game"]
+fn lifts_and_doors_move() {
+    let play = |mission: &str| {
+        let mut game = Match::on(mission);
+        // The player shall survive all of this.
+        game.vm
+            .eval_text("function Player::onDamage() {} function Player::onKilled() {}");
+        for lift in game.vm.host.all(&["Moveable"]).collect::<Vec<_>>() {
+            let name = game.vm.host.name(game.vm.host.data(lift).unwrap());
+            if game.vm.host.base(lift).unwrap().route.is_none() {
+                // A single one has no path.
+                assert_eq!((mission, &*name), ("Fallen", "elevator4x4"));
+                continue;
+            }
+            let sides: &[_] = if name.starts_with("Door") {
+                &[Some(1.), Some(-1.)]
+            } else {
+                &[None]
+            };
+            let moved = sides.iter().map(|side| use_it(&mut game, lift, *side));
+            let most = moved.fold(0., f32::max);
+            // The longest lifts take more than these twelve seconds.
+            assert!(most > 0.95, "{mission} {name} moved only {most}");
+        }
+    };
+    std::thread::scope(|scope| {
+        for mission in MOVING {
+            scope.spawn(move || play(mission));
+        }
+    });
+}
+
+/// A place in the open that a turret can shoot at, about this far away.
+fn before(game: &mut Match, turret: u32, far: f32) -> Vector {
+    let world = &game.vm.host;
+    let from = sensors::middle(world, turret);
+    let place = (0..512).find_map(|i| {
+        let (sin, cos) = (i as f32 * 0.1).sin_cos();
+        let far = far * (1. - (i / 128) as f32 * 0.2);
+        let [x, y] = [from[0] + cos * far, from[1] + sin * far];
+        // Outside, or else under a roof.
+        let z = if i % 128 < 64 { 1000. } else { from[2] };
+        let hit = ray::cast(world, [x, y, z], [x, y, z - 2000.], game.body)?;
+        let place = [x, y, z + 0.2 - hit.part * 2000.];
+        let middle = add(place, [0., 0., 1.2]);
+        let own = world.place(turret).inverse().point(middle);
+        let [_, up] = sensors::angles(own);
+        let is_open = hit.normal[2] > 0.95
+            && (-0.6..0.9).contains(&up)
+            && vehicles::fits(&game.vm, game.body, place)
+            && sensors::is_free(world, from, middle, [turret, game.body]);
+        is_open.then_some(place)
+    });
+    place.expect("an open place")
+}
+impl Match {
+    /// The damage after some seconds in front of a turret, and how often it
+    /// has fired or how long.
+    fn stands_before(&mut self, turret: u32, far: f32, speed: f32) -> (f32, u32) {
+        let place = before(self, turret, far);
+        self.put(place);
+        let energy = |game: &Match| game.vm.host.base(turret).unwrap().energy;
+        let (mut times, mut last) = (0, energy(self));
+        for _ in 0..300 {
+            // Rockets only follow whoever used the jet.
+            let time = self.vm.host.server.time;
+            self.vm.host.base_mut(self.body).unwrap().gear.jetted = time;
+            // Some only notice who moves.
+            if speed > 0. {
+                self.put(place);
+                self.vm.host.base_mut(self.body).unwrap().velocity[0] = speed;
+            }
+            self.wait(0.032);
+            let now = energy(self);
+            times += u32::from(now < last);
+            last = now;
+            if self.body().gear.is_dead() {
+                break;
+            }
+        }
+        (self.body().damage, times)
+    }
+}
+#[test]
+#[ignore = "requires the first game"]
+fn turrets_shoot_at_the_other_team() {
+    for (mission, name, far, speed, shots) in [
+        ("Raindance", "PlasmaTurret", 60., 0., 5..13),
+        ("Stonehenge", "ELFTurret", 20., 0., 100..301),
+        ("Raindance", "RocketTurret", 100., 0., 1..4),
+        ("Stonehenge", "IndoorTurret", 12., 2.5, 10..25),
+        ("Stonehenge", "IndoorTurret", 12., 0., 0..1),
+    ] {
+        let mut game = Match::on(mission);
+        let team = game.body().team;
+        let [own, other] = [team, 1 - team].map(|team| game.find("Turret", name, team));
+        assert_eq!(game.stands_before(own, far, speed), (0., 0), "own {name}");
+        // Without power it can't do anything.
+        game.asks("GameBase", "setActive", &[&other.to_string(), "False"]);
+        assert_eq!(
+            game.stands_before(other, far, speed),
+            (0., 0),
+            "dark {name}"
+        );
+        game.asks("GameBase", "setActive", &[&other.to_string(), "True"]);
+        let (damage, fired) = game.stands_before(other, far, speed);
+        assert!(shots.contains(&fired), "{name}: {fired}");
+        assert_eq!(damage > 0.3, fired > 0, "{name}: {damage}");
+    }
+}
+
+#[test]
+#[ignore = "requires the first game"]
+fn players_buy_and_fly_vehicles() {
+    let mut game = Match::begin();
+    let station = game.find("StaticShape", "VehicleStation", game.body().team);
+    game.enter(station);
+    // Every kind of vehicle costs energy of the team.
+    for team in 0..2 {
+        game.vm.set_global(&format!("TeamEnergy{team}"), "100000");
+    }
+    game.buy("ScoutVehicle");
+    game.wait(3.5);
+    let scout = game.vm.host.all(&["Flier"]).next().expect("a vehicle");
+    let base = |game: &Match| {
+        let base = game.vm.host.base(scout).unwrap();
+        (base.position, base.velocity, base.rotation)
+    };
+    // Whoever touches it sits down in it.
+    let place = game.vm.host.place(scout).point([0., 0., 1.5]);
+    let start = base(&game).0;
+    game.put(place);
+    game.wait(0.5);
+    assert!(game.body().gear.is_mounted());
+    assert_eq!(game.vm.host.base(scout).unwrap().control, game.client);
+    assert_eq!(base(&game).0, start);
+
+    let up = player::Move {
+        jet: true,
+        ..Default::default()
+    };
+    let ahead = player::Move {
+        way: [0., 1.],
+        ..Default::default()
+    };
+    game.steer(up);
+    game.wait(2.);
+    // As fast as `maxVertical`, less the `lift` that it loses in each tick.
+    assert_eq!(base(&game).1, [0., 0., 9.25]);
+    game.steer(ahead);
+    game.wait(0.992);
+    // It gains `accel` in each tick.
+    assert!((base(&game).1[1] - 31. * 0.4).abs() < 0.01);
+    // It leans to the side and turns that way.
+    let turn = player::Move {
+        turn: [0.05, 0.],
+        fire: true,
+        ..ahead
+    };
+    game.steer(turn);
+    game.wait(0.992);
+    let (_, _, [_, bank, yaw]) = base(&game);
+    assert!(bank < -0.1 && yaw > 0.1, "{bank} {yaw}");
+    let away = collision::minus(game.body().position, base(&game).0);
+    assert!(collision::dot(away, away) < 1., "sits in it");
+    let rockets = game.vm.host.all(&["Rocket"]).count();
+    assert_eq!(rockets, 1, "one in two seconds");
+
+    // Jumping leads out of it.
+    game.steer(player::Move {
+        jump: true,
+        ..Default::default()
+    });
+    game.wait(0.064);
+    game.steer(player::Move::default());
+    game.wait(0.5);
+    assert!(!game.body().gear.is_mounted());
+    let client = game.client.to_string();
+    let steered = game.asks("Client", "getControlObject", &[&client]);
+    assert_eq!(steered, game.body.to_string());
+    let (was, _, _) = base(&game);
+    game.wait(8.);
+    let (now, speed, _) = base(&game);
+    assert!(speed[1].abs() < 0.1 && now[2] < was[2], "it comes down");
+    let solids = game.vm.host.solids.as_ref().unwrap();
+    let (ground, _) = solids.ground([now[0], now[1]]).unwrap();
+    assert_eq!(now[2], ground + 2.);
+}
+
+#[test]
+#[ignore = "requires the first game"]
+fn vehicles_carry_passengers_and_crash() {
+    let mut game = Match::begin();
+    let place = add(game.body().position, [0., 0., 60.]);
+    let team = game.body().team.to_string();
+    let args = ["", "flier", "LAPC", "true"];
+    let name = game.vm.call("newObject", &args.map(Into::into)).to_string();
+    let id = game.vm.host.object(&name).unwrap();
+    assert_eq!(&*game.vm.call("getObjectType", &[(&*name).into()]), "Flier");
+    game.asks("GameBase", "setTeam", &[&name, &team]);
+    game.asks("GameBase", "setPosition", &[&name, &matrix::print(&place)]);
+    // Only light armor can fly it, so others are passengers.
+    let body = game.body.to_string();
+    game.asks("Player", "setArmor", &[&body, "marmor"]);
+    let ride = |game: &Match| game.body().gear.mount;
+    game.wait(0.1);
+    let on = game.vm.host.place(id).point([-2., 0., 1.]);
+    game.put(on);
+    game.wait(0.1);
+    assert_eq!(ride(&game), Some((id, 2)));
+    game.steer(player::Move {
+        jump: true,
+        ..Default::default()
+    });
+    game.wait(0.064);
+    assert_eq!(ride(&game), None);
+    assert!(game.body().velocity[2] > 5., "jumps off");
+    game.steer(player::Move::default());
+
+    // Straight down at full speed.
+    let client = game.client.to_string();
+    game.asks("Client", "setControlObject", &[&client, &name]);
+    game.steer(player::Move {
+        way: [0., 1.],
+        turn: [0., -0.1],
+        ..Default::default()
+    });
+    let damage = |game: &Match| game.vm.host.base(id).map(|base| base.damage);
+    let hits = (0..120).any(|_| {
+        game.wait(0.25);
+        damage(&game) != Some(0.)
+    });
+    assert!(hits, "comes down");
+    // At most `groundDamageScale` of the damage it can take.
+    let after = damage(&game).unwrap();
+    assert!((0.01..0.75).contains(&after), "{after}");
+    // Nothing stays of a destroyed one, and the pilot can walk again.
+    game.asks("GameBase", "setDamageLevel", &[&name, "9"]);
+    assert_eq!(damage(&game), None);
+    let steered = game.asks("Client", "getControlObject", &[&client]);
+    assert_eq!(steered, body);
+}
+#[test]
+fn angles_of_a_rotation_come_back() {
+    for angles in [[0.3, -0.2, 1.4], [-1.2, 0.5, -2.9], [0., 0., 3.]] {
+        let back = vehicles::euler(matrix::from_euler(angles));
+        let is_close = (0..3).all(|i| (back[i] - angles[i]).abs() < 1e-5);
+        assert!(is_close, "{angles:?} {back:?}");
     }
 }

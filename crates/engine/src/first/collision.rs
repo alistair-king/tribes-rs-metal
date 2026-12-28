@@ -171,6 +171,18 @@ impl Solids {
             }));
         }
     }
+    /// Something is at another place now.
+    pub(super) fn put(&mut self, object: u32, at: Transform) {
+        for thing in &mut self.things {
+            if thing.object == object {
+                let form = thing.form.clone();
+                *thing = Thing {
+                    object,
+                    ..Thing::new(at, form)
+                };
+            }
+        }
+    }
     /// What a player can meet on the way to `to` and one step further.
     pub(super) fn near(&self, to: Vector, step: Vector, size: Size) -> Near<'_> {
         let [low, high] = size.bounds();
@@ -241,6 +253,10 @@ impl Near<'_> {
     /// Everything that a player with the feet at `at` is in touch with. For the
     /// ground and for shapes the player is a ball. For buildings it is a box,
     /// which never turns with the player.
+    /// Leave out things that don't count.
+    pub(super) fn keep(&mut self, counts: impl Fn(&Thing) -> bool) {
+        self.things.retain(|thing| counts(thing));
+    }
     pub fn touch(&self, at: Vector) -> Vec<Contact> {
         let mut found = Vec::new();
         let half = self.size.half();

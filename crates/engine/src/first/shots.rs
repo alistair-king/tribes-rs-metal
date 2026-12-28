@@ -4,7 +4,9 @@ use super::{
     base,
     collision::{along, dot, minus},
     functions::id_text,
+    player::TICK,
     ray,
+    sensors::{self, middle},
     world::World,
 };
 use crate::{
@@ -14,10 +16,11 @@ use crate::{
 use std::{f32::consts::PI, rc::Rc};
 
 /// Classes of objects that fly. Their data blocks have `Data` at the end.
-const CLASSES: [&str; 6] = [
+const CLASSES: [&str; 7] = [
     "Bullet",
     "Rocket",
     "Grenade",
+    "SeekingMissile",
     "TargetLaser",
     "Lightning",
     "RepairEffect",
@@ -34,6 +37,8 @@ const APART: f32 = 0.01;
 const FAR: f32 = 4000.;
 /// Seconds between two looks for a target.
 const LOOK_AGAIN: f64 = 0.1;
+/// Seconds between two questions of a missile about its target.
+const ASK_AGAIN: f64 = 0.15;
 /// For data blocks without these values.
 const ELASTICITY: f32 = 0.5;
 
@@ -57,6 +62,12 @@ enum Kind {
     },
     Grenade {
         has_bounced: bool,
+    },
+    /// It follows a target, as far as the scripts say how well.
+    Seeking {
+        target: Option<u32>,
+        part: f32,
+        next: f64,
     },
     /// These stay with the weapon.
     Pointer,
@@ -108,6 +119,12 @@ pub(super) fn fire(
         // The scripts say how far it flies at best.
         speed = (number("maxLevelFlightDist").abs() * 20.).sqrt();
         Kind::Grenade { has_bounced: false }
+    } else if is("SeekingMissile") {
+        Kind::Seeking {
+            target: None,
+            part: 1.,
+            next: now,
+        }
     } else if is("TargetLaser") {
         Kind::Pointer
     } else if is("Lightning") {
@@ -160,6 +177,13 @@ pub(super) fn fire(
     base.velocity = velocity;
     base.credit = credit;
     Some(id)
+}
+/// Tell a missile what to follow.
+pub(super) fn aim_at(world: &mut World, id: u32, object: u32) {
+    let shot = world.base_mut(id).and_then(|base| base.shot.as_mut());
+    if let Some(Kind::Seeking { target, .. }) = shot.map(|shot| &mut shot.kind) {
+        *target = Some(object);
+    }
 }
 /// A beam goes along with its weapon.
 pub(super) fn point(world: &mut World, id: u32, at: Transform) {
@@ -246,6 +270,10 @@ pub(super) fn tick(vm: &mut Vm<World>, gravity: Vector) {
                 }
                 stays
             }
+            Kind::Seeking { target, part, next } => {
+                let stays = seek(vm, id, data, &mut shot, target, part, next);
+                stays && fly(vm, id, data, &mut shot, time)
+            }
             Kind::Pointer => vm.host.base(shot.by).is_some(),
             Kind::Lightning { target, next } => {
                 lightning(vm, id, data, &mut shot, target, next, time)
@@ -261,7 +289,7 @@ pub(super) fn tick(vm: &mut Vm<World>, gravity: Vector) {
 /// Its time is over. Grenades explode then.
 fn is_late(vm: &mut Vm<World>, id: u32, data: u32, shot: &Shot, time: f64) -> bool {
     let is_late = time - shot.start > f64::from(vm.host.number(data, "totalTime"));
-    if is_late && matches!(shot.kind, Kind::Grenade { .. }) {
+    if is_late && matches!(shot.kind, Kind::Grenade { .. } | Kind::Seeking { .. }) {
         explode(vm, id, data);
     }
     is_late
@@ -291,6 +319,73 @@ fn fly(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, time: f64) -> bo
         return false;
     }
     vm.host.base_mut(id).unwrap().position = to;
+    true
+}
+/// Turn a missile towards its target. False if it was close enough to explode.
+fn seek(
+    vm: &mut Vm<World>,
+    id: u32,
+    data: u32,
+    shot: &mut Shot,
+    target: Option<u32>,
+    mut part: f32,
+    mut next: f64,
+) -> bool {
+    let Some(object) = target.filter(|target| vm.host.base(*target).is_some()) else {
+        shot.kind = Kind::Seeking {
+            target: None,
+            part,
+            next,
+        };
+        return true;
+    };
+    if shot.now >= next {
+        next = shot.now + ASK_AGAIN;
+        let name = "updateTargetPercentage";
+        if vm.has_in("SeekingMissile", name) {
+            let answer = vm.call_in("SeekingMissile", name, &[id_text(object)]);
+            part = super::functions::number(&answer);
+        }
+    }
+    let (world, base) = (&vm.host, vm.host.base(id).unwrap());
+    let number = |field| world.number(data, field);
+    let (from, before) = (base.position, base.velocity);
+    let Some(followed) = world.base(object) else {
+        return true;
+    };
+    let speed = number("muzzleVelocity").max(f32::MIN_POSITIVE);
+    let to = middle(world, object);
+    let mut way = minus(to, from);
+    let far = dot(way, way).sqrt();
+    if far < number("proximityDist") {
+        explode(vm, id, data);
+        return false;
+    }
+    if sensors::is_free(world, from, to, [id, object]) {
+        way = along(way, followed.velocity, far / speed);
+    }
+    let unit = |v: Vector| v.map(|n| n / dot(v, v).sqrt().max(f32::MIN_POSITIVE));
+    let (ahead, wanted) = (unit(before), unit(way));
+    let cos = dot(ahead, wanted);
+    let mut target = Some(object);
+    if cos < 0. {
+        // It never comes back to a target behind it.
+        target = None;
+    } else {
+        let [wide, narrow] = ["nonSeekingTurningRadius", "seekingTurningRadius"].map(number);
+        let radius = (wide + (narrow - wide) * part).max(f32::MIN_POSITIVE);
+        let most = speed / (2. * PI * radius) * TICK;
+        let angle = cos.min(1.).acos();
+        let new = if angle <= most {
+            wanted
+        } else {
+            // Part of the way in the plane of both.
+            let side = unit(along(wanted, ahead, -cos));
+            along(ahead.map(|n| n * most.cos()), side, most.sin())
+        };
+        vm.host.base_mut(id).unwrap().velocity = new.map(|n| n * speed);
+    }
+    shot.kind = Kind::Seeking { target, part, next };
     true
 }
 fn place(from: Vector, to: Vector, part: f32) -> Vector {
@@ -381,8 +476,7 @@ fn strike(vm: &mut Vm<World>, id: u32, data: u32, hit: &ray::Hit, at: Vector) {
 }
 /// Damage everything around, as the data block says.
 pub(super) fn explode(vm: &mut Vm<World>, id: u32, data: u32) {
-    let [low, high] = vm.host.bounds(id);
-    let middle = std::array::from_fn(|i| (low[i] + high[i]) * 0.5);
+    let middle = middle(&vm.host, id);
     let number = |field| vm.host.number(data, field);
     let numbers = ["explosionRadius", "damageValue", "kickBackStrength"].map(number);
     let kind = number("damageType") as i32;
@@ -438,12 +532,8 @@ fn catch(world: &World, data: u32, shot: &Shot) -> Option<(u32, Vector)> {
     let ahead = matrix::apply(shot.at.rotation, [0., 1., 0.]);
     let length = world.number(data, "boltLength");
     let to = along(from, ahead, length);
-    let middle = |id| -> Vector {
-        let [low, high] = world.bounds(id);
-        std::array::from_fn(|i| (low[i] + high[i]) * 0.5)
-    };
-    let hits = |to| ray::cast_to(world, from, to, shot.by, &["Player", "Mine", "Flier"]);
-    let is_free = |id| hits(middle(id)).is_none_or(|hit| hit.object == id);
+    let hits = |to| ray::cast_to(world, from, to, shot.by, &["Player", "Mine"]);
+    let is_free = |id| hits(middle(world, id)).is_none_or(|hit| hit.object == id);
     let straight = hits(to).filter(|hit| is_breakable(world, hit.object));
     if let Some(hit) = straight {
         let place = place(from, to, hit.part);
@@ -456,7 +546,7 @@ fn catch(world: &World, data: u32, shot: &Shot) -> Option<(u32, Vector)> {
         if id == shot.by || !is_there {
             continue;
         }
-        let way = minus(middle(id), from);
+        let way = minus(middle(world, id), from);
         let distance = dot(way, ahead);
         let part = distance / dot(way, way).sqrt().max(f32::MIN_POSITIVE);
         // The program prefers what is furthest to the side.
@@ -465,7 +555,7 @@ fn catch(world: &World, data: u32, shot: &Shot) -> Option<(u32, Vector)> {
             best = Some((part, id));
         }
     }
-    best.map(|(_, id)| (id, middle(id)))
+    best.map(|(_, id)| (id, middle(world, id)))
 }
 
 /// Look for something to repair. The scripts do the rest.
@@ -489,7 +579,7 @@ fn repair(
         _ => {
             let [from, ahead] = ray::view(&vm.host, shot.by, None);
             let to = along(from, ahead, vm.host.number(data, "boltLength"));
-            let loose = ["Player", "Mine", "Flier"];
+            let loose = ["Player", "Mine"];
             let hit = ray::cast_to(&vm.host, from, to, shot.by, &loose);
             hit.map(|hit| hit.object)
                 .filter(|id| is_breakable(&vm.host, *id))

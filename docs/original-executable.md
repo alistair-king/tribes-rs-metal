@@ -199,6 +199,53 @@ Read from the program, and used in `first/space.rs`, `first/base.rs` and `first/
 
 Not compared with the original: how far a loose item moves before it looks for a surface again, and what it does at shapes. Players don't block each other yet.
 
+## How the first Tribes calculates and compares
+
+Read from the program's compiler, and used in `vm/run.rs`:
+
+- **Kinds.** `+ - * /` and a minus sign work with decimals. `% & | ^ << >>`, comparisons, `&& || ! ~` give whole numbers. Everything else, variables too, is text.
+- **Comparing.** Two numbers of one kind compare as they are, and a number and a text as decimals. Two texts compare as numbers if both only hold digits, signs, points and `e`. If one is `True` or `False`, their truth counts. Otherwise the texts themselves compare, in any case.
+- **Truth.** A text `True` counts as 1 wherever a number is needed. `true` without quotes is an ordinary word.
+
+## Lifts and doors of the first Tribes
+
+Read from the program, and used in `first/moving.rs`. Values in *italics* are fields of the data block.
+
+- A `Moveable` takes the first `SimPath` in its group, and then calls `onNewPath`. It goes from point to point in a straight line at *speed*, and turns evenly at the same time. Without a distance a part takes one second.
+- At each point it calls `onWaypoint`, at the ends also `onLast` or `onFirst`. It stops at the point that `moveToWaypoint` named, or at the end, unless the script has turned it round.
+- It only moves while it is active and enabled.
+- With *displace*, it takes along what stands on it and pushes away what is in the way. Only the ground and buildings hold that back. Whoever still doesn't fit is given to `onBlocker`. Without *displace*, it waits. *blockForward* and *blockBackward* say in which direction it can be stopped at all. All three are on if the data block doesn't name them.
+
+## Sensors and turrets of the first Tribes
+
+Read from the program (0x438d90 to 0x439dbf and 0x4525b6 to 0x456cb0), and used in `first/sensors.rs` and `first/turrets.rs`.
+
+**Who is seen.** In each tick the program looks at one thing, and at one player out of sixteen, but at least one. Their own team always sees them. Another team does if one of its active sensors notices them, or one of its players.
+
+- A sensor notices what is within *range* of it. With *dopplerVelocity*, only what moves at least that fast. With *castLOS*, only what nothing hides. Turrets are sensors too.
+- Jammers (*supression*) and the packs of players hide what is close to them, whatever the team. Sensors with *supressable* don't notice it then. Jammers never notice anything themselves.
+- A player notices what is within 45 degrees of the middle, larger than 0.0287 of the picture, and not hidden. Within one metre nothing else counts.
+
+**Whom a turret chooses.** First the player that `Turret::setTarget` named, and then the nearest one of another team who is alive, seen by its team, within *gunRange* (or *range*), within the angles that its barrel can reach, and not hidden. The script `verifyTarget` can refuse. Passengers count as their vehicle. Without *projectileType* it has no target.
+
+**How it shoots.** It opens when a target is there, and folds up three seconds after the last one was near. It turns by *speed* radians a second and aims at where the target will be when the shot arrives. Once it points there, it fires every *reloadDelay* seconds, if it has *minGunEnergy*. A shot takes up to *maxGunEnergy*. How far the barrel goes up and down comes from the animation `elevate` of its shape. A turret with *isSustained* fires for *firingTimeMS* and uses *energyRate* a second.
+
+**Guided missiles** turn towards where the target will be. How tightly they can turn lies between *nonSeekingTurningRadius* and *seekingTurningRadius*. The script `SeekingMissile::updateTargetPercentage` says how much of it, every 150 ms. A target that is behind the missile is lost for good. They explode within *proximityDist*, on contact, or when their time is over.
+
+## Vehicles of the first Tribes
+
+Read from the program (0x42e308 to 0x430534 and 0x445074 to 0x446600), and used in `first/vehicles.rs`.
+
+- **Speed.** Forward leads to *maxSpeed*, backward to *minSpeed*, and neither to 0. Each tick changes the speed by *accel*. Slowing down takes half of that in each tick, and one and a half without a pilot or when flying backward.
+- **Up and down.** The jet adds 1.25 metres per second in each tick, up to *maxVertical*, and *lift* is what it loses in each. At speed some of the way up or down is lost too. The ceiling is the highest place of the ground, less half of the lowest, plus *maxAlt*.
+- **Turning.** The mouse leans a vehicle to the side, and it turns by a fifteenth of that in each tick. The faster it flies, the less the mouse does, down to a third. Beyond *maxPitch* and *maxBank* half of the rest goes back in each tick. It really turns by at most 0.0125 radians in a tick.
+- **Landing.** Without speed it stays two metres above the ground, or above what is less than five metres below.
+- **Running into things.** Others get *ramDamage* times the part of *maxSpeed*, but nothing below a quarter of it, and the vehicle half of that. At the ground or a building it slides along if the angle is flat, and otherwise stops. Above a third of its highest speed that costs up to *groundDamageScale* of what it can take, by speed and angle.
+- **Seats** are nodes of the shape: `dummy exit`, `dummy pilot…` and `dummy passenger1` and so on. Whoever sits in one goes along, and passengers can look around. Jumping calls `jump` for the pilot and `passengerJump` for the others.
+- **Firing.** Its muzzles take turns, each shot *reloadDelay* seconds after the last.
+
+Not compared with the original by running it: everything in the last three sections. Three things are our own choice. A vehicle is as wide as its box but doesn't turn that box. It doesn't bob on the ground. And it is deleted when it is destroyed; we didn't find the place where the program removes it.
+
 ## Weapons of the first Tribes
 
 Read from the program, and used in `first/weapons.rs` and `first/shots.rs`. Values in *italics* come from the data blocks in `item.cs` and `baseProjData.cs`.

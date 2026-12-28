@@ -93,7 +93,7 @@ pub(super) fn tick(vm: &mut Vm<World>) {
             continue;
         };
         let is_steered = base.control != 0 && !base.gear.is_dead();
-        let fires = is_steered && base.body.as_ref().is_some_and(|body| body.wish.fire);
+        let fires = is_steered && base.wish.fire;
         if std::mem::replace(&mut base.gear.fires, fires) != fires {
             trigger(vm, id, 0, fires);
         }
@@ -355,7 +355,7 @@ fn muzzle(vm: &mut Vm<World>, id: u32, image: &Image) -> Transform {
     place.then(hand).then(own).then(end)
 }
 /// Turned so that ahead is there.
-fn towards(from: Vector, to: Vector) -> Option<matrix::Rotation> {
+pub(super) fn towards(from: Vector, to: Vector) -> Option<matrix::Rotation> {
     let way: Vector = std::array::from_fn(|i| to[i] - from[i]);
     let square: f32 = way.iter().map(|n| n * n).sum();
     if square < TOO_CLOSE {

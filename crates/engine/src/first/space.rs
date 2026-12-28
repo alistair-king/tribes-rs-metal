@@ -5,8 +5,9 @@ use super::{
     base,
     collision::{along, dot, Size, Solids},
     functions::id_text,
+    moving,
     player::{Armor, Move, Player, TICK},
-    shots,
+    sensors, shots, turrets, vehicles,
     walker::EYES,
     weapons,
     world::{self, World},
@@ -59,16 +60,68 @@ pub(super) struct Space {
     touched: HashMap<(u32, u32), f64>,
     /// Who is inside of each trigger.
     inside: BTreeMap<(u32, u32), Visit>,
+    /// Whom the sensors looked for last.
+    looked: usize,
 }
 /// What counts of a shape without drawing it.
 #[derive(Default)]
 pub(super) struct Look {
-    bounds: [Vector; 2],
+    pub bounds: [Vector; 2],
     radius: f32,
     /// Their lengths, for those that end.
-    sequences: HashMap<String, Option<f32>>,
+    pub sequences: HashMap<String, Option<f32>>,
     /// Where things can be mounted, by name. No animation counts here.
     pub nodes: HashMap<String, Transform>,
+    pub aim: Option<Aim>,
+}
+/// How the barrel of a turret goes up and down.
+pub(super) struct Aim {
+    /// The lowest and the highest angle, in radians.
+    pub limits: [f32; 2],
+    /// Where its end is at angles from one to the other.
+    ends: [Vector; AIMS],
+}
+const AIMS: usize = 9;
+impl Aim {
+    fn of(model: &Model) -> Option<Self> {
+        let is_named = |name: &str, other: &str| name.eq_ignore_ascii_case(other);
+        let sequence = |name| model.sequences.iter().position(|s| is_named(&s.name, name));
+        let muzzle = "dummy muzzle";
+        let muzzle = model
+            .nodes
+            .iter()
+            .position(|node| is_named(&node.name, muzzle))?;
+        let elevate = sequence("elevate")?;
+        // It only aims once it is open.
+        let mut running: Vec<_> = sequence("power")
+            .map(|open| (open, 1.))
+            .into_iter()
+            .collect();
+        running.push((elevate, 0.));
+        let last = running.len() - 1;
+        let ends: [Transform; AIMS] = std::array::from_fn(|i| {
+            running[last].1 = i as f32 / (AIMS - 1) as f32;
+            model.pose(&running).nodes[muzzle]
+        });
+        let up = |at: &Transform| sensors::angles(matrix::apply(at.rotation, [0., 1., 0.]))[1];
+        Some(Self {
+            limits: [up(&ends[0]), up(&ends[AIMS - 1])],
+            ends: ends.map(|at| at.position),
+        })
+    }
+    /// The end of the barrel at an angle.
+    pub fn end(&self, angle: f32) -> Vector {
+        let [low, high] = self.limits;
+        let part = if high > low {
+            (angle - low) / (high - low)
+        } else {
+            0.
+        };
+        let at = part.clamp(0., 1.) * (AIMS - 1) as f32;
+        let i = (at as usize).min(AIMS - 2);
+        let [a, b] = [self.ends[i], self.ends[i + 1]];
+        std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * (at - i as f32))
+    }
 }
 struct Visit {
     until: f64,
@@ -83,12 +136,15 @@ pub(super) struct Body {
     mass: f32,
     /// The data block that `armor` comes from.
     data: Option<u32>,
-    pub wish: Move,
     is_outside: bool,
     /// How far above the feet the eyes are.
     pub eyes: f32,
 }
 impl Body {
+    /// Look somewhere else while sitting.
+    pub fn look(&mut self, more: [f32; 2]) {
+        self.player.turn(more);
+    }
     /// How far up the player looks.
     pub fn pitch(&self) -> f32 {
         self.player.turned[1]
@@ -101,9 +157,16 @@ pub(super) fn tick(vm: &mut Vm<World>) {
     if let Err(e) = space.refresh(vm) {
         vm.print(Level::Warning, e.to_string());
     }
+    moving::tick(vm);
     weapons::tick(vm);
+    for (id, by) in vehicles::tick(vm) {
+        space.touch(vm, id, by);
+        space.touch(vm, by, id);
+    }
     space.move_players(vm);
     space.move_items(vm);
+    sensors::tick(&mut vm.host, &mut space.looked);
+    turrets::tick(vm);
     shots::tick(vm, space.gravity);
     space.triggers(vm);
     space.pass_time(vm);
@@ -178,12 +241,10 @@ impl Space {
             mass: armor.mass,
             armor,
             data,
-            wish: Move::default(),
             is_outside: false,
             eyes: eyes.map_or(0., |node| node.position[2]),
         };
         if let Some(old) = old {
-            body.wish = old.wish;
             body.is_outside = old.is_outside;
             body.player.turned = old.player.turned;
         }
@@ -194,6 +255,7 @@ impl Space {
         let Some(solids) = vm.host.solids.clone() else {
             return;
         };
+        let time = vm.host.server.time;
         let mut touched = Vec::new();
         let mut hurt = Vec::new();
         let players: Vec<_> = vm.host.all(&["Player"]).collect();
@@ -206,7 +268,7 @@ impl Space {
             let wish = if base.control == 0 || base.gear.is_dead() {
                 Move::default()
             } else {
-                body.wish
+                base.wish
             };
             body.armor.mass = body.mass + base.gear.load;
             let player = &mut body.player;
@@ -220,6 +282,9 @@ impl Space {
             base.velocity = player.velocity;
             base.rotation = [0., 0., player.turned[0]];
             base.energy = player.energy;
+            if player.is_jetting {
+                base.gear.jetted = time;
+            }
             if player.damage > 0. {
                 hurt.push((*id, player.damage));
             }
@@ -473,6 +538,7 @@ fn look(vm: &mut Vm<World>, file: &str) -> Rc<Look> {
                 .iter()
                 .map(|node| node.name.to_ascii_lowercase());
             Look {
+                aim: Aim::of(&model),
                 bounds: model.bounds,
                 radius: model.radius,
                 sequences: sequences.collect(),

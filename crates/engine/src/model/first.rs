@@ -1,5 +1,5 @@
-//! Shapes of the first game. Of their sequences, only the names and lengths
-//! are read yet.
+//! Shapes of the first game. Of their sequences, only what moves nodes is read
+//! yet.
 use super::*;
 use crate::first::{materials, stored};
 
@@ -51,21 +51,42 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             s.int()
         }
     };
+    // Those of big shapes only fit without a sign.
+    let size = |s: &mut Stream| {
+        if short {
+            Ok(s.short()?.into())
+        } else {
+            s.size()
+        }
+    };
     let index = |n: i32| usize::try_from(n).map_err(|_| bad());
     let nodes = s.list(nodes, |s| {
-        let [name, parent, _, _, place] =
+        let [name, parent, count, first, place] =
             [number(s)?, number(s)?, number(s)?, number(s)?, number(s)?];
-        Ok((index(name)?, usize::try_from(parent).ok(), index(place)?))
+        // Its parts in sequences. Without any, the first one means nothing.
+        let parts = match index(count)? {
+            0 => 0..0,
+            count => index(first)?..index(first)? + count,
+        };
+        let parent = usize::try_from(parent).ok();
+        Ok((index(name)?, parent, index(place)?, parts))
     })?;
     let sequences = s.list(sequences, |s| {
         let (name, cyclic, duration) = (s.size()?, s.int()? != 0, s.float()?);
         s.skip(5)?;
         Ok((name, cyclic, duration))
     })?;
-    for _ in 0..parts * 3 {
-        number(s)?;
-    }
-    s.skip(keys * if short { 2 } else { 3 })?;
+    // The sequence, how many keys there are, and the first one.
+    let parts = s.list(parts, |s| Ok([size(s)?, size(s)?, size(s)?]))?;
+    let keys = s.list(keys, |s| {
+        // Some have no real time.
+        let at = f32::from_bits(s.int()? as u32);
+        let at = if at.is_finite() { at } else { 0. };
+        let place = size(s)?;
+        // The other number is for pictures.
+        s.take(if short { 2 } else { 4 })?;
+        Ok((at, place))
+    })?;
     let places = s.list(places, |s| {
         let turn = if version < 7 {
             s.floats()?
@@ -149,7 +170,7 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
         materials,
     };
     let name = |i: usize| names.get(i).cloned().unwrap_or_default();
-    for (i, &(title, parent, place)) in nodes.iter().enumerate() {
+    for (i, &(title, parent, place, _)) in nodes.iter().enumerate() {
         let &(rotation, position) = places.get(place).ok_or_else(bad)?;
         if parent.is_some_and(|parent| parent >= i) {
             return Err(bad());
@@ -177,15 +198,32 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             decals: Vec::new(),
             travel: [0.; 3],
             moments: Vec::new(),
+            moves: Vec::new(),
         })
         .collect();
+    for (node, (.., own)) in nodes.iter().enumerate() {
+        for part in parts.get(own.clone()).ok_or_else(bad)? {
+            let [sequence, count, first] = *part;
+            let keys = keys.get(first..first + count).ok_or_else(bad)?;
+            let keys = keys.iter().map(|&(at, place)| {
+                let &(rotation, position) = places.get(place).ok_or_else(bad)?;
+                Ok((at, rotation, position))
+            });
+            let keys: Vec<_> = keys.collect::<io::Result<_>>()?;
+            let sequence = model.sequences.get_mut(sequence);
+            let sequence = sequence.ok_or_else(bad)?;
+            if !keys.is_empty() {
+                sequence.moves.push(KeyedMove { node, keys });
+            }
+        }
+    }
     // Each level of detail is what hangs on a node of its own. Some parts are
     // there in every one.
     let hangs_on = |mut node: usize, on: Option<usize>| loop {
         if Some(node) == on {
             return true;
         }
-        match nodes.get(node).and_then(|(_, parent, _)| *parent) {
+        match nodes.get(node).and_then(|(_, parent, ..)| *parent) {
             Some(parent) => node = parent,
             None => return false,
         }

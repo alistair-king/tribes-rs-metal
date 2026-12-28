@@ -159,6 +159,11 @@ impl Player {
             air_ticks: 0,
         }
     }
+    /// Look further to the left and up.
+    pub fn turn(&mut self, [left, up]: [f32; 2]) {
+        self.turned[0] = (self.turned[0] + left).rem_euclid(std::f32::consts::TAU);
+        self.turned[1] = (self.turned[1] + up).clamp(-STEEPEST_LOOK, STEEPEST_LOOK);
+    }
     /// To the right, forward and up, without looking up or down.
     fn axes(&self) -> matrix::Rotation {
         matrix::from_euler([0., 0., self.turned[0]])
@@ -178,9 +183,7 @@ impl Player {
         }
         let push = self.jet(wish.jet, way, armor);
 
-        let [left, up] = wish.turn;
-        self.turned[0] = (self.turned[0] + left).rem_euclid(std::f32::consts::TAU);
-        self.turned[1] = (self.turned[1] + up).clamp(-STEEPEST_LOOK, STEEPEST_LOOK);
+        self.turn(wish.turn);
         let more = f64::from(self.recharge) * f64::from(TICK);
         self.energy = cut(f64::from(self.energy) + more).clamp(0., armor.max_energy);
         self.is_crouching =

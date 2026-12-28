@@ -3,7 +3,7 @@
 use super::{
     collision::dot,
     functions::{id_text, number, text_of, truth, FAILED},
-    ray, shots, space,
+    moving, ray, shots, space, vehicles,
     world::{self, State, Thread, World},
 };
 use crate::{
@@ -78,6 +78,10 @@ pub(super) const TABLE: &[Row] = &[
         let id = vm.host.object(&a[0]);
         let result = id.and_then(|id| world::callback(vm, id, &a[1], &a[2..]));
         result.unwrap_or_default().into()
+    }),
+    ("testPosition", 2, 2, |vm, a| {
+        let id = vm.host.object(&a[0]);
+        text_of(id.is_some_and(|id| vehicles::fits(vm, id, matrix::numbers(&a[1]))))
     }),
     ("getOwnerClient", 1, 1, |vm, a| {
         client_text(base(vm, &a[0]).map(|base| base.owner))
@@ -344,6 +348,9 @@ pub(super) fn set_active(vm: &mut Vm<World>, id: u32, is_active: bool) {
         return;
     }
     base.is_active = is_active;
+    if !is_active {
+        moving::stop(&mut vm.host, id);
+    }
     let name = if is_active {
         "onActivate"
     } else {
@@ -495,6 +502,10 @@ fn state_name(state: State) -> &'static str {
         State::Destroyed => "Destroyed",
     }
 }
+/// Whether it is gone once it is destroyed.
+fn is_one_off(world: &World, id: u32) -> bool {
+    world.is_a(id, "Mine") || world.is_a(id, "Flier")
+}
 pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     let Some(data) = vm.host.data(id) else {
         return;
@@ -502,7 +513,7 @@ pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     let most = vm.host.max_damage(data);
     let [disabled, destroyed] = levels(vm, data);
     let has_states =
-        POWERED.iter().any(|class| vm.host.is_a(id, class)) || vm.host.is_a(id, "Mine");
+        POWERED.iter().any(|class| vm.host.is_a(id, class)) || is_one_off(&vm.host, id);
     let base = vm.host.base_mut(id).unwrap();
     base.damage = damage.max(0.).min(most);
     if !has_states {
@@ -521,9 +532,15 @@ pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     }
     if state != State::Enabled {
         base.is_active = false;
+        moving::stop(&mut vm.host, id);
     }
     let name = format!("on{}", state_name(state));
     world::callback(vm, id, &name, &[]);
+    // Nothing stays of a vehicle.
+    if state == State::Destroyed && vm.host.is_a(id, "Flier") {
+        world::delete(vm, id);
+        return;
+    }
     // Mines and hand grenades blow up then.
     if state == State::Destroyed && vm.host.is_a(id, "Mine") {
         shots::explode(vm, id, data);

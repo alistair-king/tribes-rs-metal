@@ -419,8 +419,8 @@ pub fn watcher_fires(vm: &mut Vm<World>, client: u32, is_down: bool) {
 pub fn steer(vm: &mut Vm<World>, client: u32, wish: Move) {
     let controlled = vm.host.server.client_by_id(client).and_then(|c| c.control);
     let base = controlled.and_then(|id| vm.host.base_mut(id));
-    if let Some(body) = base.and_then(|base| base.body.as_mut()) {
-        body.wish = wish;
+    if let Some(base) = base {
+        base.wish = wish;
     }
 }
 /// Programs of players on this computer see all objects at once.

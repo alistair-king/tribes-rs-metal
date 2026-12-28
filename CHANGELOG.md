@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.5 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 5, part 4: turrets, sensors, vehicles and moving things. Turrets open, aim ahead of enemies that their team sees, and fire. That includes the rocket turret with its guided missiles and the ELF turret. Lifts carry players, and doors and force fields open. Players buy vehicles at a station, get in, fly, fire, take passengers, crash and get out. All of this works on the server and in the tests, and is not drawn in the window yet.
+
+### Changed
+
+- Scripts of the first Tribes compare as the original does: numbers as numbers and texts as texts, without a difference between upper and lower case. Force fields and some doors never opened before because of this.
+- `getObjectType` returns the usual spelling of a class, however a script wrote it.
+
 ## 0.3.4 — 2026-12-28
 
 ### Added

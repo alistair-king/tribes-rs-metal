@@ -117,6 +117,26 @@ pub struct Sequence {
     pub travel: Vector,
     /// Moments, as a part of its length, with a number: 1 and 2 are the feet.
     pub moments: Vec<(f32, u32)>,
+    /// In the first game, each node has keys of its own.
+    moves: Vec<KeyedMove>,
+}
+/// How a node moves: parts of the length, each with what it is there.
+struct KeyedMove {
+    node: usize,
+    keys: Vec<(f32, Quaternion, Vector)>,
+}
+impl KeyedMove {
+    fn at(&self, part: f32) -> Transform {
+        let next = self.keys.partition_point(|(at, ..)| *at <= part);
+        let last = self.keys.len() - 1;
+        let [a, b] = [next.saturating_sub(1), next.min(last)].map(|i| &self.keys[i]);
+        let way = b.0 - a.0;
+        let part = if way > 0. { (part - a.0) / way } else { 0. };
+        Transform {
+            position: between([a.2, b.2], part),
+            rotation: matrix::from_quaternion(turn_between([a.1, b.1], part)),
+        }
+    }
 }
 pub struct Model {
     /// Lowest and highest corner.
@@ -400,6 +420,7 @@ impl Record {
                 tracks(&all.decals, decal, n, marks, known, |k| k)?
             },
             travel: travel.unwrap_or_default(),
+            moves: Vec::new(),
             moments: {
                 let triggers = all.triggers.get(self.triggers).unwrap_or_default();
                 let on = triggers.iter().filter(|(bits, _)| bits & TRIGGER_ON != 0);
@@ -1127,6 +1148,8 @@ impl Model {
     /// The same, but only blends move the nodes that are kept `still`.
     pub fn pose_with(&self, running: &[(usize, f32)], still: &[usize]) -> Pose {
         let running = running.iter().copied();
+        let moving = running.clone();
+        let moving = moving.filter_map(|(i, at)| Some((self.sequences.get(i)?, at)));
         let mut running: Vec<_> = running
             .filter_map(|(i, at)| {
                 let sequence = self.sequences.get(i).filter(|s| s.keys > 0)?;
@@ -1139,6 +1162,11 @@ impl Model {
             rotation: matrix::from_quaternion(node.rotation),
         };
         let mut local: Vec<_> = self.nodes.iter().map(rest).collect();
+        for (sequence, at) in moving {
+            for moved in &sequence.moves {
+                local[moved.node] = moved.at(at);
+            }
+        }
         let mut scales = vec![[1.; 3]; local.len()];
         let mut objects: Vec<_> = self.objects.iter().map(|o| o.state).collect();
         let mut decals: Vec<_> = self.decals.iter().map(|d| d.frame).collect();

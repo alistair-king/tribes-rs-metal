@@ -5,7 +5,7 @@ use super::{
     parser::{Expr, Name, Object, Op, Statement},
     Creation, Language, Level, Objects, Value, Vm,
 };
-use std::rc::Rc;
+use std::{cmp::Ordering, rc::Rc};
 
 /// The type an expression's context asks for.
 #[derive(Clone, Copy, PartialEq)]
@@ -22,16 +22,32 @@ pub(super) enum Flow {
     Return(Rc<str>),
 }
 
-/// Text is the same in any case, numbers in any spelling, and `true` is 1.
-fn same_loosely(a: &str, b: &str) -> bool {
-    let number = |text: &str| match text.trim() {
-        text if text.eq_ignore_ascii_case("true") => Some(1.),
-        text if text.eq_ignore_ascii_case("false") => Some(0.),
-        text => text.parse::<f64>().ok(),
+/// How two texts of the first game compare: as numbers if both look like one,
+/// as yes or no if one of them is `True` or `False`, or else as text.
+fn compare_texts(a: &str, b: &str) -> Ordering {
+    let is_number = |text: &str| {
+        let fits = |c: u8| c.is_ascii_digit() || b".eE+-".contains(&c);
+        !text.is_empty() && text.bytes().all(fits)
+    };
+    let number = |text: &str| match text {
+        _ if is_number(text) => Some((to_float(text), false)),
+        _ if text.eq_ignore_ascii_case("true") => Some((1., true)),
+        _ if text.eq_ignore_ascii_case("false") => Some((0., true)),
+        _ => None,
     };
     match (number(a), number(b)) {
-        (Some(a), Some(b)) => a == b,
-        _ => a.eq_ignore_ascii_case(b),
+        (Some((a, false)), Some((b, false))) => a.partial_cmp(&b).unwrap_or(Ordering::Greater),
+        (Some((a, _)), Some((b, _))) if (a != 0.) == (b != 0.) => Ordering::Equal,
+        (Some(_), Some(_)) => Ordering::Greater,
+        _ => a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()),
+    }
+}
+/// In the first game, `True` is 1 wherever a number is needed.
+fn older_number(text: &str) -> f64 {
+    if text.eq_ignore_ascii_case("true") {
+        1.
+    } else {
+        to_float(text)
     }
 }
 
@@ -154,13 +170,34 @@ impl<H: Objects> Vm<H> {
             _ => unreachable!("text was requested"),
         }
     }
+    /// Whether something is worked out as a number. In the first game all
+    /// variables are text.
+    fn is_text(&self, expr: &Expr) -> bool {
+        let is_kept = matches!(expr, Expr::Assign(..) | Expr::Update(..));
+        self.language == Language::First
+            && (is_kept || matches!(natural(expr), None | Some(Want::Text)))
+    }
+    fn compare(&mut self, a: &Expr, b: &Expr) -> Option<Ordering> {
+        if self.is_text(a) && self.is_text(b) {
+            let a = self.text(a);
+            return Some(compare_texts(&a, &self.next_text(b)));
+        }
+        let a = self.float(a);
+        a.partial_cmp(&self.float(b))
+    }
     fn float(&mut self, expr: &Expr) -> f64 {
+        if self.is_text(expr) {
+            return older_number(&self.text(expr));
+        }
         match self.eval(expr, Want::Float) {
             Value::Float(n) => n,
             _ => unreachable!("a float was requested"),
         }
     }
     fn int(&mut self, expr: &Expr) -> u32 {
+        if self.is_text(expr) {
+            return truncate(older_number(&self.text(expr)));
+        }
         match self.eval(expr, Want::Int) {
             Value::Int(n) => n,
             _ => unreachable!("an integer was requested"),
@@ -170,10 +207,6 @@ impl<H: Objects> Vm<H> {
     fn truth(&mut self, expr: &Expr) -> bool {
         match natural(expr) {
             Some(Want::Int) => self.int(expr) != 0,
-            _ if self.language == Language::First => {
-                let text = self.text(expr);
-                text.eq_ignore_ascii_case("true") || to_float(&text) != 0.
-            }
             _ => self.float(expr) != 0.,
         }
     }
@@ -222,6 +255,24 @@ impl<H: Objects> Vm<H> {
             }
             Expr::Assign(target, value) => self.assign(target, value, want),
             Expr::Update(op, target, value) => self.update(*op, target, value),
+            Expr::Binary(op, a, b)
+                if self.language == Language::First && natural(expr) == Some(Want::Float) =>
+            {
+                let a = self.float(a);
+                Value::Float(math(*op, a, self.float(b)))
+            }
+            Expr::Binary(op, a, b)
+                if self.language == Language::First && operand(*op) == Want::Float =>
+            {
+                let order = self.compare(a, b);
+                self.last = "".into();
+                Value::Int(u32::from(order.is_some_and(|order| match op {
+                    Op::Less => order.is_lt(),
+                    Op::LessEqual => order.is_le(),
+                    Op::Greater => order.is_gt(),
+                    _ => order.is_ge(),
+                })))
+            }
             // Torque evaluates the right side first. It matters when both
             // sides call something like getRandom.
             Expr::Binary(op, a, b) => {
@@ -267,10 +318,9 @@ impl<H: Objects> Vm<H> {
                 Value::Int(u32::from(equal == *same))
             }
             Expr::Same(same, a, b) => {
-                let a = self.text(a);
-                let b = self.next_text(b);
+                let order = self.compare(a, b);
                 self.last = "".into();
-                Value::Int(u32::from(same_loosely(&a, &b) == *same))
+                Value::Int(u32::from(order.is_some_and(Ordering::is_eq) == *same))
             }
             Expr::List(values) => {
                 let values = values.iter().map(|value| self.text(value));
@@ -325,9 +375,12 @@ impl<H: Objects> Vm<H> {
     fn assign(&mut self, target: &Expr, value: &Expr, want: Want) -> Value {
         match target {
             Expr::Variable(name, index) => {
-                let kind = natural(value)
-                    .or((want != Want::Nothing).then_some(want))
-                    .unwrap_or(Want::Text);
+                let kind = match natural(value) {
+                    _ if self.language == Language::First => Want::Text,
+                    Some(kind) => kind,
+                    None if want != Want::Nothing => want,
+                    None => Want::Text,
+                };
                 let value = self.eval(value, kind);
                 let name = self.name_with(name, index);
                 self.set_variable(&name, value.clone().into());
@@ -347,7 +400,10 @@ impl<H: Objects> Vm<H> {
     }
     fn update(&mut self, op: Op, target: &Expr, value: &Expr) -> Value {
         let kind = operand(op);
-        let value = self.eval(value, kind);
+        let value = match kind {
+            Want::Int => Value::Int(self.int(value)),
+            _ => Value::Float(self.float(value)),
+        };
         let apply = |old: Value| match (old, value) {
             (Value::Float(a), Value::Float(b)) => Value::Float(math(op, a, b)),
             (Value::Int(a), Value::Int(b)) => Value::Int(bits(op, a, b)),

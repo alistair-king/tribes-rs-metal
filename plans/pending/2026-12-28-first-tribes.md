@@ -59,7 +59,7 @@ Readers return the types that drawing and collision already use. Code of the two
   - [x] 1. **The server.** *Check:* every mission starts by `console.cs` and `server.cs`; players join, spawn with the gear of the scripts, die, come back, and the next mission loads.
   - [x] 2. **Things in the world.** Items, flags, power, stations and damage. *Check:* a player takes a flag home and scores, and buys at a station.
   - [x] 3. **Weapons.** Projectiles and explosions. *Check:* every weapon does the damage that its data block says.
-  - [ ] 4. **Turrets, sensors, vehicles and moving things.** *Check:* turrets shoot at the other team, and lifts and doors move.
+  - [x] 4. **Turrets, sensors, vehicles and moving things.** *Check:* turrets shoot at the other team, and lifts and doors move.
   - [ ] 5. **Bots and a whole match.** *Check:* the one of step 5.
 - [ ] 6. **Screens and sound.** Main menu, options, in-game display, inventory, commander map. *Check:* start the game, choose a map, play, and quit, only with the original screens.
 - [ ] 7. **Training missions and bots.** *Check:* all eight training missions can be finished.
@@ -72,7 +72,7 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 
 - **Files.** All 8,547 entries are read. Of the 3,425 pictures, 146 name palette 0, which no file has. They are parts of the in-game display, so step 6 has to find out what the program does with them. All others decode. The marks between the parts of a ground block are for the editor.
 - **Ground.** The rule for turned and flipped pictures was found by matching the edges of neighbours. With it, 2,500 random pairs on Raindance have no visible seam.
-- **Language.** Four scripts in `scripts.vol` and most of `ted.vol` are for a console that was gone before the game came out. Nothing runs them. How the original compares with `==` is an assumption so far: numbers as numbers, everything else as text in any case, and `true` as 1. Step 5 checks it against the program.
+- **Language.** Four scripts in `scripts.vol` and most of `ted.vol` are for a console that was gone before the game came out. Nothing runs them. How it calculates and compares is now read from the program, see [the notes](../../docs/original-executable.md#how-the-first-tribes-calculates-and-compares).
 - **Light in buildings.** `.dil` files have no public description. Their layout is known now, and tested on all 1,636.
   A building on a mission can have a small `.dil` file of its own. It only replaces the surfaces whose light differs there, and names them by where their light starts in the whole file. This holds for all 1,110 such files.
 - **Shapes and buildings.** All 209 shapes and 733 of 736 buildings are read. The other three name a file that the game doesn't have. For 37 shapes the stored size is wrong, but they look whole.
@@ -83,10 +83,11 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 - **Movement.** The rules are in [the notes on the program](../../docs/original-executable.md#how-players-of-the-first-tribes-move). In 217 of 222 random walks, every tick is within a millimetre of what the original code computes. The other five end up to four centimetres apart. At all 2,370 places where players can start, they land on something.
 - **Missing in the movement.** Nobody can jump during the landing animation in the original. This waits for animations. So far only light armor is used.
 - **Rules in scripts.** Deathmatch missions replace the function that hands out the starting gear, so players there begin with only a blaster. This and the training missions work without any code of ours for them.
-- **Still unknown to the engine** on the way through all missions: `AI::*`, `Moveable::*` and `Control::*Visible`. The test lists them, and each part of step 5 shortens the list.
-- **`True` in conditions.** Stations only work if `"True"` counts on both sides of `&&`, as they ask `%thread == 1 && GameBase::isActive(%this)`. That comes from the scripts, not yet from the code of the program.
+- **Still unknown to the engine** on the way through all missions: `AI::*` and `Control::*Visible`. The test lists them, and each part of step 5 shortens the list.
+- **`True` in conditions.** Stations only work if `"True"` counts on both sides of `&&`, as they ask `%thread == 1 && GameBase::isActive(%this)`. The program does the same: a text `True` counts as 1 wherever it needs a number.
 - **Things in the world.** The rules are in [the notes on the program](../../docs/original-executable.md#things-in-the-world-of-the-first-tribes). Players don't block each other yet.
-- **Weapons.** The rules are in [the notes on the program](../../docs/original-executable.md#weapons-of-the-first-tribes). The tests fire each weapon at another player and compare the damage, the kind of damage and who gets the credit with the data blocks. Missiles that follow a target belong to turrets, so part 4 adds them. Explosions, tracers and beams aren't drawn yet.
+- **Weapons.** The rules are in [the notes on the program](../../docs/original-executable.md#weapons-of-the-first-tribes). The tests fire each weapon at another player and compare the damage, the kind of damage and who gets the credit with the data blocks. Explosions, tracers and beams aren't drawn yet.
+- **Turrets, sensors, lifts and vehicles.** The rules are in the notes on the program, for [lifts and doors](../../docs/original-executable.md#lifts-and-doors-of-the-first-tribes), [sensors and turrets](../../docs/original-executable.md#sensors-and-turrets-of-the-first-tribes) and [vehicles](../../docs/original-executable.md#vehicles-of-the-first-tribes). On a mission the plasma, ELF, rocket and indoor turrets hurt an enemy, and leave their own team and anyone alone while they are switched off. Vehicles are bought at a station of Raindance. The box around a vehicle doesn't turn with it yet.
 - **Not compared with the original yet.** Joining goes by our reading of the program and by its scripts. Nobody ran the original server next to ours.
 - **Left out so far.** Lamps that a mission adds (`SimLight`), snow and rain, stars, moving parts of shapes, and the lens flare.
 

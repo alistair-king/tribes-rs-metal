@@ -3,7 +3,9 @@
 use super::{
     collision,
     ground::{self, Ground},
-    inventory, server, shots, space,
+    inventory, moving,
+    player::Move,
+    server, shots, space, turrets, vehicles,
 };
 use crate::{
     invalid,
@@ -28,13 +30,14 @@ const FIRST_DATA: u32 = 1 << 24;
 const FIRST_OBJECT: u32 = 8193;
 
 /// What has a shape in its data block.
-const SHAPES: [&str; 6] = [
+const SHAPES: [&str; 7] = [
     "StaticShape",
     "Turret",
     "Sensor",
     "Item",
     "Moveable",
     "Mine",
+    "Flier",
 ];
 /// What has a place, a team and calls from the engine.
 const BASES: [&str; 11] = [
@@ -124,6 +127,14 @@ pub(super) struct Base {
     /// It lies still until something moves it.
     pub is_resting: bool,
     pub body: Option<Box<space::Body>>,
+    /// What the keys of the player who steers it want.
+    pub wish: Move,
+    /// The teams that see it, one bit for each.
+    pub seen_by: u32,
+    pub barrel: Option<turrets::Barrel>,
+    pub flight: Option<Box<vehicles::Flight>>,
+    /// The way of a lift or a door.
+    pub route: Option<Box<moving::Route>>,
     /// The client who gets the credit for what it does.
     pub credit: u32,
     /// How it flies, for what comes out of a weapon.
@@ -387,8 +398,11 @@ impl Objects for World {
     }
     fn create(vm: &mut Vm<Self>, request: &Creation) -> Option<u32> {
         let world = &mut vm.host;
+        // Scripts see the usual spelling, however they wrote it.
+        let known = BASES.iter().chain(&GROUPS);
+        let mut known = known.filter(|class| request.class.eq_ignore_ascii_case(class));
         let object = Object {
-            class: request.class.into(),
+            class: known.next().copied().unwrap_or(request.class).into(),
             name: request.name.into(),
             group: None,
             members: Vec::new(),

@@ -756,7 +756,7 @@ fn a_player_walks_and_jets_in_the_window() {
 }
 
 /// Functions that later parts bring: moving things, bots, and a few more.
-const NOT_YET: [&str; 12] = [
+const NOT_YET: [&str; 9] = [
     "ai::callwithid",
     "ai::directivetarget",
     "ai::directivetargetlaser",
@@ -766,9 +766,6 @@ const NOT_YET: [&str; 12] = [
     "ai::spawn",
     "control::getvisible",
     "control::setvisible",
-    "moveable::getposition",
-    "moveable::getwaypointcount",
-    "moveable::movetowaypoint",
 ];
 /// Two players join, spawn and get their things. One of them dies and comes
 /// back, the next mission starts, and one leaves. All by the game's scripts.

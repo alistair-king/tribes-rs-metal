@@ -34,7 +34,7 @@ fn between(from: Vector, way: Vector, part: f32) -> Vector {
 }
 
 /// What counts as a box for a line.
-pub(super) const LOOSE: [&str; 4] = ["Player", "Item", "Mine", "Flier"];
+pub(super) const LOOSE: [&str; 3] = ["Player", "Item", "Mine"];
 
 /// The first thing between two places, except for one object. Loose things
 /// and players count as boxes.

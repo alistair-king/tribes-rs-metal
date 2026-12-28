@@ -588,6 +588,8 @@ impl Parser {
                     return Ok(Expr::Call(namespace, name, self.list(")")?));
                 }
                 match word.to_ascii_lowercase().as_str() {
+                    // The first game has no words for these.
+                    _ if self.language == Language::First => Expr::Word(word),
                     "true" => Expr::Int(1),
                     "false" => Expr::Int(0),
                     _ => Expr::Word(word),

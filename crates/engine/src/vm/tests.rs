@@ -632,6 +632,12 @@ fn the_older_language() {
         $pref::[Free] = Mission:: @ "x";
         $out = Terrain::Flat::make("a") @ Late::one() @ Pref::twice(2);
         $same = ("Yes" == yes) @ (1 == "1.0") @ (true == "True") @ ("" == "0") @ ("a" != "b");
+        // As the original compares: with a number both sides count as numbers.
+        $number = (!"1" == "") @ ("a" + 0 == "") @ ("" == 0) @ ("1e1" == 10) @ (True + 1 == 2);
+        $yes = (True == "5") @ (False == "0") @ ("5" == True) @ (False == "") @ (True == "yes");
+        $order = ("b" > "a") @ ("10" > "9") @ ("a" < 0) @ ("abc" >= "abd") @ (-1 < "");
+        $third = 1 / 3;
+        $short = ($third == 0.333333);
         if ("True") $true = 1;
         if ("no") $no = 1;"##,
     );
@@ -643,6 +649,10 @@ fn the_older_language() {
     assert_eq!(&*vm.global("pref::free"), "Mission::x");
     assert_eq!(&*vm.global("out"), "aTerrain::Flat!late4x");
     assert_eq!(&*vm.global("same"), "11101");
+    assert_eq!(&*vm.global("number"), "11111");
+    assert_eq!(&*vm.global("yes"), "11100");
+    assert_eq!(&*vm.global("order"), "11001");
+    assert_eq!(&*vm.global("short"), "1");
     assert_eq!((&*vm.global("true"), &*vm.global("no")), ("1", ""));
     let (number, text) = &vm.numbered["idgui_main"];
     assert_eq!((*number, text.as_deref()), (100_100, Some("gui\\Main.gui")));

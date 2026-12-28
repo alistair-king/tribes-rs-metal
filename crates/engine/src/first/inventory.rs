@@ -3,6 +3,7 @@
 use super::{
     functions::{id_text, number, text_of, truth, FAILED},
     player::Player,
+    vehicles,
     weapons::{self, Phase},
     world::{self, Base, World},
 };
@@ -27,9 +28,11 @@ pub(super) struct Gear {
     is_dead: bool,
     flash: f32,
     /// How well sensors can see the player, from the jammers around.
-    suppression: i32,
+    pub suppression: i32,
     /// The vehicle and the seat in it.
-    mount: Option<(u32, i32)>,
+    pub mount: Option<(u32, i32)>,
+    /// When the jet was on last.
+    pub jetted: f64,
     animation: i32,
 }
 impl Gear {
@@ -177,11 +180,13 @@ pub(super) const PLAYER: &[Row] = &[
         mount.map_or(FAILED.into(), |(vehicle, _)| vehicle.into())
     }),
     ("setMountObject", 3, 3, |vm, a| {
+        let Some(id) = player(vm, &a[0]) else {
+            return "True".into();
+        };
         let vehicle = vm.host.object(&a[1]);
         let seat = to_int(&a[2]) as i32;
-        change(vm, &a[0], |gear| {
-            gear.mount = vehicle.map(|vehicle| (vehicle, seat));
-        })
+        vehicles::mount(vm, id, vehicle.map(|vehicle| (vehicle, seat)));
+        "True".into()
     }),
     ("applyImpulse", 2, 2, |vm, a| {
         if let Some(id) = player(vm, &a[0]) {
@@ -203,6 +208,11 @@ pub(super) const PLAYER: &[Row] = &[
     }),
     ("isJetting", 1, 1, |vm, a| {
         text_of(moves(vm, &a[0]).is_some_and(|player| player.is_jetting))
+    }),
+    // In milliseconds.
+    ("lastJetTime", 1, 1, |vm, a| {
+        let time = gear(vm, &a[0]).map_or(0., |gear| gear.jetted);
+        ((time * 1000.) as i32).into()
     }),
     // In ticks.
     ("getLastContactCount", 1, 1, |vm, a| {
