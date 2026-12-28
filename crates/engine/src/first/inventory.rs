@@ -3,6 +3,7 @@
 use super::{
     functions::{id_text, number, text_of, truth, FAILED},
     player::Player,
+    weapons::{self, Phase},
     world::{self, Base, World},
 };
 use crate::{
@@ -12,13 +13,17 @@ use crate::{
 use std::{collections::BTreeMap, rc::Rc};
 
 /// Places on a player where something can be mounted.
-const SLOTS: usize = 8;
+pub(super) const SLOTS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Gear {
     /// How many of each item, by its data block.
     counts: BTreeMap<u32, i32>,
-    mounted: [Option<Mounted>; SLOTS],
+    pub mounted: [Option<Mounted>; SLOTS],
+    /// The button for the weapon was down in the last tick.
+    pub fires: bool,
+    /// The mass of everything that is mounted.
+    pub load: f32,
     is_dead: bool,
     flash: f32,
     /// How well sensors can see the player, from the jammers around.
@@ -31,13 +36,24 @@ impl Gear {
     pub fn is_dead(&self) -> bool {
         self.is_dead
     }
+    pub fn count(&self, item: u32) -> i32 {
+        self.counts.get(&item).copied().unwrap_or(0)
+    }
     pub fn is_mounted(&self) -> bool {
         self.mount.is_some()
     }
 }
-struct Mounted {
-    item: u32,
-    is_triggered: bool,
+#[derive(Default)]
+pub(super) struct Mounted {
+    pub item: u32,
+    pub is_triggered: bool,
+    pub phase: Phase,
+    /// Seconds until the phase is over.
+    pub left: f32,
+    /// What comes next, once this has fired.
+    pub next: Option<u32>,
+    /// The object of a weapon that keeps on firing.
+    pub beam: Option<u32>,
 }
 
 type Row = (&'static str, usize, usize, Native<World>);
@@ -103,19 +119,19 @@ pub(super) const PLAYER: &[Row] = &[
     }),
     ("getItemState", 2, 2, |vm, a| {
         let slot = slot(vm, &a[1]);
-        let is_mounted = mounted(vm, &a[0], slot).is_some();
-        if is_mounted { "Activate" } else { "False" }.into()
+        let mounted = mounted(vm, &a[0], slot);
+        mounted.map_or("False".into(), |mounted| {
+            format!("{:?}", mounted.phase).into()
+        })
     }),
     ("trigger", 2, 3, |vm, a| {
         let place = player(vm, &a[0]).zip(slot(vm, &a[1]));
-        let base = place.and_then(|(id, slot)| Some((vm.host.base_mut(id)?, slot)));
-        let Some((base, slot)) = base else {
+        let Some((id, slot)) = place else {
             return "False".into();
         };
-        if let Some(mounted) = &mut base.gear.mounted[slot] {
-            let is_on = a.get(2).map(|text| truth(text));
-            mounted.is_triggered = is_on.unwrap_or(!mounted.is_triggered);
-        }
+        let is_on = a.get(2).map(|text| truth(text));
+        let was_on = mounted(vm, &a[0], Some(slot)).is_some_and(|mounted| mounted.is_triggered);
+        weapons::trigger(vm, id, slot, is_on.unwrap_or(!was_on));
         "True".into()
     }),
     ("isTriggered", 2, 2, |vm, a| {
@@ -135,6 +151,7 @@ pub(super) const PLAYER: &[Row] = &[
         let base = vm.host.base_mut(id).unwrap();
         if !std::mem::replace(&mut base.gear.is_dead, true) {
             base.damage = most;
+            weapons::trigger(vm, id, 0, false);
             world::callback(vm, id, "onKilled", &[]);
         }
         "True".into()
@@ -193,9 +210,9 @@ pub(super) const PLAYER: &[Row] = &[
     }),
     ("blowUp", 1, 1, |_, _| "True".into()),
     ("getNextMountedItem", 2, 2, |vm, a| {
-        // There is no waiting yet, so nothing is next.
-        slot(vm, &a[1]);
-        FAILED.into()
+        let slot = slot(vm, &a[1]);
+        let next = mounted(vm, &a[0], slot).and_then(|mounted| mounted.next);
+        next.map_or(FAILED.into(), |item| vm.host.name(item)).into()
     }),
     ("isAiControlled", 1, 1, |_, _| "False".into()),
 ];
@@ -349,28 +366,63 @@ fn mount(vm: &mut Vm<World>, id: u32, item: u32, slot: usize) -> bool {
     if vm.host.text(item, "imageType").is_empty() {
         return false;
     }
-    let is_same = |mounted: &Mounted| mounted.item == item;
-    let gear = &vm.host.base(id).unwrap().gear;
-    if gear.mounted[slot].as_ref().is_some_and(is_same) {
-        return true;
+    let gear = &mut vm.host.base_mut(id).unwrap().gear;
+    if let Some(mounted) = &mut gear.mounted[slot] {
+        if mounted.item == item {
+            mounted.next = None;
+            return true;
+        }
+        // It fires first.
+        if matches!(mounted.phase, Phase::Fire | Phase::Reload) {
+            mounted.next = Some(item);
+            return true;
+        }
     }
-    if let Some(old) = gear.mounted[slot].as_ref().map(|old| old.item) {
-        callback(vm, id, old, "onUnmount", &[]);
-    }
+    change_mounted(vm, id, item, slot);
+    true
+}
+/// Mount something in place of what is there.
+pub(super) fn change_mounted(vm: &mut Vm<World>, id: u32, item: u32, slot: usize) {
+    unmount(vm, id, slot);
     let Some(base) = vm.host.base_mut(id) else {
-        return false;
+        return;
     };
     base.gear.mounted[slot] = Some(Mounted {
         item,
-        is_triggered: false,
+        ..Mounted::default()
     });
+    weigh(&mut vm.host, id);
+    weapons::begin(vm, id, slot);
     callback(vm, id, item, "onMount", &[]);
-    true
 }
 fn unmount(vm: &mut Vm<World>, id: u32, slot: usize) -> bool {
-    let old = vm.host.base_mut(id).unwrap().gear.mounted[slot].take();
+    weapons::end(vm, id, slot);
+    let base = vm.host.base_mut(id);
+    let old = base.and_then(|base| base.gear.mounted[slot].take());
     if let Some(old) = &old {
+        weigh(&mut vm.host, id);
         callback(vm, id, old.item, "onUnmount", &[]);
     }
     old.is_some()
+}
+fn weigh(world: &mut World, id: u32) {
+    let mounted = world
+        .base(id)
+        .into_iter()
+        .flat_map(|base| &base.gear.mounted);
+    let mass = mounted.flatten().filter_map(|mounted| {
+        let image = world.find_data(world.text(mounted.item, "imageType"))?;
+        Some(world.number(image, "mass"))
+    });
+    let load = mass.sum();
+    if let Some(base) = world.base_mut(id) {
+        base.gear.load = load;
+    }
+}
+/// A shot takes one of them.
+pub(super) fn use_one(vm: &mut Vm<World>, id: u32, item: u32) {
+    if let Some(base) = vm.host.base_mut(id) {
+        let count = base.gear.counts.entry(item).or_default();
+        *count = (*count - 1).max(0);
+    }
 }

@@ -194,10 +194,43 @@ Read from the program, and used in `first/space.rs`, `first/base.rs` and `first/
 - **Repairs.** Ordered ones take away `repairRate` a second, which is 0.1 if the data block doesn't say more. Automatic ones take away 0.008 times their rate in each tick. `maxDamage` is 1 if it is missing.
 - **Animations.** A shape has three places for them. `playSequence` with a name starts it from the beginning, unless the same one is running. Without a name the old one goes on. `onEndSequence` runs for those that don't repeat.
 - **Areas.** `onEnter` runs at once, `onContact` again after each `rate` seconds, and `onLeave` a quarter of a second after the last touch.
-- **Explosions.** The distance goes from the middle of the box, less its longest side, and is at least one metre. Damage and push shrink evenly to nothing at the radius. They also count only as far as the object can be seen from there. For most things that is all or nothing. A player has four points for it, each worth a quarter: at a quarter and three quarters of the height, and left and right at five eighths.
+- **Explosions.** The distance goes from the middle of the box, less its longest side, and is at least one metre. Damage and push shrink evenly to nothing at the radius. They also count only as far as the object can be seen from there. Only the ground, buildings, shapes and other players hide a player (mask 0x800086 in 0x4114b8), but anything hides other objects (0x44df84). For those it is all or nothing. A player has four points for it, each worth a quarter: at a quarter and three quarters of the height, and left and right at five eighths.
 - **Lines of sight.** `GameBase::getLOSInfo` starts in the middle of the box, for players at the eyes, and leaves the result in `$los::position`, `$los::normal` and `$los::object`.
 
 Not compared with the original: how far a loose item moves before it looks for a surface again, and what it does at shapes. Players don't block each other yet.
+
+## Weapons of the first Tribes
+
+Read from the program, and used in `first/weapons.rs` and `first/shots.rs`. Values in *italics* come from the data blocks in `item.cs` and `baseProjData.cs`.
+
+**States.** Each of a player's eight slots has a state: Activate, Fire, NoAmmo, Idle, Ready, Reload, SpinUp or SpinDown. It moves on every tick, and at once when the trigger changes.
+
+- After mounting, *activateTime* passes. Then a single shot weapon is Ready, one that spins is Idle, and the disc launcher reloads.
+- Fire lasts *fireTime* and Reload *reloadTime*. The disc launcher then spins up. A spinning weapon keeps firing until the trigger or the ammunition ends, and then spins down. If it is triggered before it stands still, spinning up takes only the missing part of the time.
+- A sustained weapon fires as long as it is triggered, but at least *fireTime*.
+- Without *ammoType* a weapon needs more energy than *minEnergy*. A shot takes up to *maxEnergy*, and a sustained weapon that much a second.
+- Another weapon has to wait while this one fires or reloads.
+- If a data block doesn't say more, *activateTime* is 0.5, *fireTime* 0.2, *reloadTime* 1, *spinUpTime* and *spinDownTime* 2, *minEnergy* 2 and *maxEnergy* 10.
+
+**Aim.** A shot starts at the node `dummyalways muzzle` of the weapon, which sits at a node of the player's shape. With *accuFire* it goes to what the eyes see within 1200 metres, unless that is nearer than the root of two metres. Otherwise it goes where the weapon points.
+
+**Speed.** A shot has *muzzleVelocity* plus the shooter's speed times *inheritedVelocityScale*. *aimDeflection* turns it by a random angle around each axis. Whoever fired it can't be hit, except with *collideWithOwner* after *ownerGraceMS*.
+
+**What flies.**
+
+- **Bullets** fly straight. With *damageClass* 0 they damage only what they hit, with 1 everything within *explosionRadius*. After *totalTime* they are gone.
+- **Rockets and discs** move in steps of 33 ms, but each step counts as a thirtieth of a second. They get faster by *acceleration* / *mass* until they reach *terminalVelocity*.
+- **Grenades and mortars** use the same steps. They start with the root of 20 · *maxLevelFlightDist*, whatever the gravity of the mission is. They bounce, and *elasticity* says how much speed stays. After *liveTime* the next touch sets them off, and *totalTime* does so in any case.
+
+**What is there at once.**
+
+- The **laser** reaches as far as one can see, but at most 4000 metres. Its damage is the energy used times *damageConversion*, and once more times the part of *maxEnergy* that was there.
+- The **ELF gun** looks for a target every tenth of a second: first straight ahead over *boltLength*, then within *coneAngle* to each side. Of several it takes the one furthest to the side. It calls `Lightning::damageTarget` in each tick.
+- The **repair gun** also looks every tenth of a second, from the eyes. It calls `onAcquire`, `checkDone` and `onRelease` of its data block, and the scripts do the rest.
+
+**Mines and hand grenades** are objects that scripts throw. They explode when their damage reaches the level for destroyed (0x458838). They notice players within *triggerRadius* of their middle (0x44f3b7).
+
+Not compared with the original by running it: all of the above comes from reading. Which test the program uses between that ball and a player is our reading of its setup, not of the test itself. The steps between two bounces of a grenade are limited to ten in ours.
 
 ## How players of the first Tribes move
 

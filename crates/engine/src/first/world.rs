@@ -3,7 +3,7 @@
 use super::{
     collision,
     ground::{self, Ground},
-    inventory, server, space,
+    inventory, server, shots, space,
 };
 use crate::{
     invalid,
@@ -28,7 +28,14 @@ const FIRST_DATA: u32 = 1 << 24;
 const FIRST_OBJECT: u32 = 8193;
 
 /// What has a shape in its data block.
-const SHAPES: [&str; 5] = ["StaticShape", "Turret", "Sensor", "Item", "Moveable"];
+const SHAPES: [&str; 6] = [
+    "StaticShape",
+    "Turret",
+    "Sensor",
+    "Item",
+    "Moveable",
+    "Mine",
+];
 /// What has a place, a team and calls from the engine.
 const BASES: [&str; 11] = [
     "StaticShape",
@@ -64,6 +71,8 @@ pub struct World {
     pub(super) instant: Option<u32>,
     pub(super) server: server::Server,
     pub(super) space: space::Space,
+    /// The shapes that were needed, by their files.
+    pub(super) looks: HashMap<String, Rc<space::Look>>,
     pub(super) solids: Option<Rc<collision::Solids>>,
     /// Something that players can run into is new, gone or somewhere else.
     pub(super) is_changed: bool,
@@ -115,6 +124,10 @@ pub(super) struct Base {
     /// It lies still until something moves it.
     pub is_resting: bool,
     pub body: Option<Box<space::Body>>,
+    /// The client who gets the credit for what it does.
+    pub credit: u32,
+    /// How it flies, for what comes out of a weapon.
+    pub shot: Option<Box<shots::Shot>>,
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum State {
@@ -197,7 +210,8 @@ impl World {
         object.is_some_and(|object| object.class.eq_ignore_ascii_case(class))
     }
     pub(super) fn class(&self, id: u32) -> Rc<str> {
-        self.objects[&id].class.clone()
+        self.get(id)
+            .map_or("".into(), |object| object.class.clone())
     }
     pub(super) fn name(&self, id: u32) -> Rc<str> {
         self.get(id).map_or("".into(), |object| object.name.clone())
@@ -450,6 +464,35 @@ fn read_base(vm: &mut Vm<World>, id: u32) -> bool {
 }
 pub(super) fn team_of(vm: &Vm<World>, id: u32) -> Option<i32> {
     vm.host.team_of(id)
+}
+impl World {
+    /// Something that comes out of a weapon. No script sees it begin or end.
+    pub(super) fn put_shot(&mut self, class: &str, data: u32, shot: shots::Shot) -> u32 {
+        self.last = self.last.max(FIRST_OBJECT - 1) + 1;
+        let base = Base {
+            team: -1,
+            data: Some(data),
+            shot: Some(shot.into()),
+            ..Base::default()
+        };
+        let object = Object {
+            class: class.into(),
+            name: "".into(),
+            group: None,
+            members: Vec::new(),
+            fields: Fields::new(),
+            base: Some(base.into()),
+        };
+        self.objects.insert(self.last, object);
+        self.put(self.last, self.object("MissionCleanup"));
+        self.last
+    }
+    pub(super) fn remove_shot(&mut self, id: u32) {
+        if self.objects.contains_key(&id) {
+            self.take(id, self.group(id));
+            self.objects.remove(&id);
+        }
+    }
 }
 /// Delete an object and everything in it.
 pub(super) fn delete(vm: &mut Vm<World>, id: u32) {

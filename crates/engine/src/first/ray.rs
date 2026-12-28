@@ -33,16 +33,29 @@ fn between(from: Vector, way: Vector, part: f32) -> Vector {
     std::array::from_fn(|i| from[i] + way[i] * part)
 }
 
+/// What counts as a box for a line.
+pub(super) const LOOSE: [&str; 4] = ["Player", "Item", "Mine", "Flier"];
+
 /// The first thing between two places, except for one object. Loose things
 /// and players count as boxes.
 pub(super) fn cast(world: &World, from: Vector, to: Vector, except: u32) -> Option<Hit> {
+    cast_to(world, from, to, except, &LOOSE)
+}
+/// The same with only some of the loose things.
+pub(super) fn cast_to(
+    world: &World,
+    from: Vector,
+    to: Vector,
+    except: u32,
+    loose: &[&str],
+) -> Option<Hit> {
     let mut first = None;
     if let Some(solids) = &world.solids {
         let land = world.all(&["SimTerrain"]).next().unwrap_or(0);
         first = solids.cast(from, to, except);
         first = nearest(first, solids.ground_hit(from, to, land));
     }
-    for id in world.all(&["Player", "Item", "Mine", "Flier"]) {
+    for id in world.all(loose) {
         let base = world.base(id);
         let is_there = base.is_some_and(|base| !base.gear.is_dead() && !base.gear.is_mounted());
         if id == except || !is_there || world.flag(id, "hidden") {

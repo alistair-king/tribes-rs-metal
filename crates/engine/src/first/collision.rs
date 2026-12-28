@@ -153,7 +153,8 @@ impl Solids {
         for (id, file) in world::things(vm) {
             let world = &vm.host;
             let data = world.data(id);
-            if world.is_item(id) || data.is_some_and(|id| world.flag(id, "disableCollision")) {
+            let is_loose = world.is_item(id) || world.is_a(id, "Mine");
+            if is_loose || data.is_some_and(|id| world.flag(id, "disableCollision")) {
                 continue;
             }
             let at = world.place(id);

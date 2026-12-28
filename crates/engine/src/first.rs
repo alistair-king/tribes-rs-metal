@@ -14,12 +14,14 @@ pub mod player;
 mod ray;
 mod scene;
 pub mod server;
+mod shots;
 mod space;
 pub mod unpack;
 pub mod viewer;
 pub mod volume;
 mod walker;
 pub(crate) mod walls;
+mod weapons;
 pub mod world;
 
 use crate::invalid;

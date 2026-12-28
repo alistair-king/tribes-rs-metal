@@ -6,11 +6,13 @@ use super::{
     collision::{along, dot, Size, Solids},
     functions::id_text,
     player::{Armor, Move, Player, TICK},
+    shots,
     walker::EYES,
+    weapons,
     world::{self, World},
 };
 use crate::{
-    matrix::{self, Vector},
+    matrix::{self, Transform, Vector},
     model::Model,
     vm::{Level, Vm},
 };
@@ -53,21 +55,20 @@ pub(super) struct Space {
     /// The ground of this mission.
     land: u32,
     gravity: Vector,
-    looks: HashMap<String, Look>,
     /// When two objects touched last.
     touched: HashMap<(u32, u32), f64>,
     /// Who is inside of each trigger.
     inside: BTreeMap<(u32, u32), Visit>,
 }
 /// What counts of a shape without drawing it.
-#[derive(Clone, Default)]
-struct Look {
+#[derive(Default)]
+pub(super) struct Look {
     bounds: [Vector; 2],
     radius: f32,
     /// Their lengths, for those that end.
     sequences: HashMap<String, Option<f32>>,
-    /// The height of the eyes, for players.
-    eyes: f32,
+    /// Where things can be mounted, by name. No animation counts here.
+    pub nodes: HashMap<String, Transform>,
 }
 struct Visit {
     until: f64,
@@ -78,6 +79,8 @@ struct Visit {
 pub(super) struct Body {
     pub player: Player,
     armor: Armor,
+    /// Without what the player carries.
+    mass: f32,
     /// The data block that `armor` comes from.
     data: Option<u32>,
     pub wish: Move,
@@ -98,8 +101,10 @@ pub(super) fn tick(vm: &mut Vm<World>) {
     if let Err(e) = space.refresh(vm) {
         vm.print(Level::Warning, e.to_string());
     }
+    weapons::tick(vm);
     space.move_players(vm);
     space.move_items(vm);
+    shots::tick(vm, space.gravity);
     space.triggers(vm);
     space.pass_time(vm);
     vm.host.space = space;
@@ -113,6 +118,7 @@ impl Space {
             return Ok(());
         };
         if self.land != land {
+            vm.host.looks.clear();
             *self = Self {
                 land,
                 gravity: vm.host.floats(land, "contGravity"),
@@ -129,7 +135,7 @@ impl Space {
         if std::mem::take(&mut vm.host.is_changed) {
             for (id, file) in world::things(vm) {
                 if vm.host.base(id).is_some() {
-                    let look = self.look(vm, file);
+                    let look = look(vm, &file);
                     let base = vm.host.base_mut(id).unwrap();
                     base.bounds = look.bounds;
                     base.radius = look.radius;
@@ -137,26 +143,6 @@ impl Space {
             }
         }
         Ok(())
-    }
-    fn look(&mut self, vm: &Vm<World>, file: String) -> &Look {
-        self.looks.entry(file).or_insert_with_key(|file| {
-            let model = vm.files.read(file).and_then(|bytes| Model::read(&bytes));
-            let Ok(model) = model else {
-                return Look::default();
-            };
-            let sequences = model.sequences.iter().map(|sequence| {
-                let name = sequence.name.to_ascii_lowercase();
-                (name, (!sequence.cyclic).then_some(sequence.duration))
-            });
-            let mut nodes = model.nodes.iter();
-            let eyes = nodes.position(|node| node.name.starts_with(EYES));
-            Look {
-                eyes: eyes.map_or(0., |node| model.pose(&[]).nodes[node].position[2]),
-                bounds: model.bounds,
-                radius: model.radius,
-                sequences: sequences.collect(),
-            }
-        })
     }
     /// Tell the scripts that something was touched, but not all the time.
     fn touch(&mut self, vm: &mut Vm<World>, id: u32, by: u32) {
@@ -185,15 +171,16 @@ impl Space {
         }
         let position = base.position;
         let armor = Armor::read(&vm.host, data?);
-        let file = vm.host.text(data?, "shapeFile").to_ascii_lowercase();
-        let eyes = self.look(vm, format!("{file}.dts")).eyes;
+        let look = look_of(vm, data?);
+        let eyes = look.nodes.get(EYES);
         let mut body = Body {
             player: Player::new(position, &armor),
+            mass: armor.mass,
             armor,
             data,
             wish: Move::default(),
             is_outside: false,
-            eyes,
+            eyes: eyes.map_or(0., |node| node.position[2]),
         };
         if let Some(old) = old {
             body.wish = old.wish;
@@ -221,6 +208,7 @@ impl Space {
             } else {
                 body.wish
             };
+            body.armor.mass = body.mass + base.gear.load;
             let player = &mut body.player;
             player.position = base.position;
             player.velocity = base.velocity;
@@ -289,10 +277,14 @@ impl Space {
                 self.fall(vm, id);
             }
             let bounds = vm.host.bounds(id);
+            let data = vm.host.data(id);
+            let feels = data.map_or(0., |data| vm.host.number(data, "triggerRadius"));
+            let middle: Vector = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) * 0.5);
             let players = vm.host.all(&["Player"]).filter(|player| {
                 Some(*player) != thrower
                     && is_alive(&vm.host, *player)
-                    && meet(bounds, vm.host.bounds(*player))
+                    && (meet(bounds, vm.host.bounds(*player))
+                        || distance(middle, vm.host.bounds(*player)) < feels)
             });
             for player in players.collect::<Vec<_>>() {
                 self.touch(vm, id, player);
@@ -429,8 +421,7 @@ impl Space {
         if !vm.host.base(id).is_some_and(plays) {
             return;
         }
-        let file = vm.host.text(data, "shapeFile").to_ascii_lowercase();
-        let look = self.look(vm, format!("{file}.dts")).clone();
+        let look = look_of(vm, data);
         for slot in 0..SLOTS {
             let Some(base) = vm.host.base_mut(id) else {
                 return;
@@ -460,8 +451,46 @@ impl Space {
     }
 }
 
+/// The shape of a data block.
+pub(super) fn look_of(vm: &mut Vm<World>, data: u32) -> Rc<Look> {
+    let file = vm.host.text(data, "shapeFile").to_ascii_lowercase();
+    look(vm, &format!("{file}.dts"))
+}
+fn look(vm: &mut Vm<World>, file: &str) -> Rc<Look> {
+    if let Some(look) = vm.host.looks.get(file) {
+        return look.clone();
+    }
+    let model = vm.files.read(file).and_then(|bytes| Model::read(&bytes));
+    let look = model.map_or_else(
+        |_| Look::default(),
+        |model| {
+            let sequences = model.sequences.iter().map(|sequence| {
+                let name = sequence.name.to_ascii_lowercase();
+                (name, (!sequence.cyclic).then_some(sequence.duration))
+            });
+            let names = model
+                .nodes
+                .iter()
+                .map(|node| node.name.to_ascii_lowercase());
+            Look {
+                bounds: model.bounds,
+                radius: model.radius,
+                sequences: sequences.collect(),
+                nodes: names.zip(model.pose(&[]).nodes).collect(),
+            }
+        },
+    );
+    let look = Rc::new(look);
+    vm.host.looks.insert(file.into(), look.clone());
+    look
+}
 fn is_alive(world: &World, player: u32) -> bool {
     world.base(player).is_some_and(|base| !base.gear.is_dead())
+}
+/// From a place to a box.
+fn distance(from: Vector, [low, high]: [Vector; 2]) -> f32 {
+    let away: Vector = std::array::from_fn(|i| from[i] - from[i].clamp(low[i], high[i]));
+    dot(away, away).sqrt()
 }
 fn bounce(velocity: Vector, normal: Vector, [friction, elasticity]: [f32; 2]) -> Vector {
     let into = -dot(velocity, normal);
@@ -550,11 +579,13 @@ pub(super) fn throw(vm: &mut Vm<World>, id: u32, by: u32, force: f32, anywhere: 
     let mass = if mass > 0. { mass } else { 1. };
     let own = world.base(by).map_or([0.; 3], |base| base.velocity);
     let time = world.server.time;
+    let credit = world.base(by).map_or(0, |base| base.owner);
     if let Some(base) = world.base_mut(id) {
         base.velocity = along(own, way, force / mass);
         base.rotation = [0., 0., numbers[3] * TAU - PI];
         base.position = place;
         base.is_resting = false;
         base.thrown = Some((by, time));
+        base.credit = credit;
     }
 }

@@ -26,7 +26,9 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 - **`first/inventory.rs`**: `Gear` is what a player carries and holds. Items have functions by their own name, by their class name, or as `Item::…`.
 - **`first/base.rs`**: the `GameBase::` functions: place, team, power, damage and energy. `hurt` tells the scripts about damage, and `explode` does so for everything around.
 - **`first/space.rs`**: `tick(vm)` is one step of 32 ms for everything that is there: players, loose items, touches, areas, the border of the mission, energy, repairs and animations. It calls the scripts, which decide what follows. `throw` lets a player lose an item.
-- **`first/ray.rs`**: `cast(world, from, to, except)` returns the first `Hit` on a line: the ground, a building, a shape, a player or an item. `view` says where an object looks from and in which direction.
+- **`first/weapons.rs`**: what is mounted goes from one `Phase` to the next: ready, fire, reload, spin up and so on. `tick` moves all of them on, `trigger` presses or releases, and `aim` says where a shot starts and where it goes. Images without a projectile call `onFire`, `onActivate` and the like in the scripts instead.
+- **`first/shots.rs`**: `fire` makes a projectile from its data block, and `tick` moves all that are on their way. `strike` handles a hit and `explode` an explosion. Beams (ELF gun, repair gun, target laser) stay with their weapon: `point` turns them and `release` ends them. A laser hits at once and leaves no object.
+- **`first/ray.rs`**: `cast(world, from, to, except)` returns the first `Hit` on a line: the ground, a building, a shape, a player or an item. `cast_to` does the same with only some of the loose things. `view` says where an object looks from and in which direction.
 - **`first/functions.rs`**: `register` adds all functions of the engine that the scripts of a server call. The rest is about objects, groups, texts, vectors and files. Functions that only matter for a screen do nothing.
 
 ## What is seen
@@ -52,7 +54,7 @@ The [notes on the original program](../original-executable.md#how-players-of-the
 
 ## Tests
 
-`first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions and areas. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
+`first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions, areas, and each weapon fired at another player. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
 
 Two files hold numbers that the original program worked out in an emulator. `walks.txt` has 56 random walks on made-up ground and in buildings of the game, and `balls.txt` has 300 balls next to triangles. To compare with other walks, name a file in `WALKS`.
 

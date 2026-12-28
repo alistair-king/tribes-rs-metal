@@ -3,7 +3,7 @@
 use super::{
     collision::dot,
     functions::{id_text, number, text_of, truth, FAILED},
-    ray, space,
+    ray, shots, space,
     world::{self, State, Thread, World},
 };
 use crate::{
@@ -18,7 +18,7 @@ const DAMAGE_LEVELS: [f32; 2] = [0.5, 0.75];
 const POWERED: [&str; 4] = ["StaticShape", "Turret", "Sensor", "Moveable"];
 
 /// What explosions can damage.
-const BREAKABLE: [&str; 7] = [
+pub(super) const BREAKABLE: [&str; 7] = [
     "Player",
     "Moveable",
     "StaticShape",
@@ -406,10 +406,21 @@ pub(super) fn explode(
 /// How much of an object can be seen from a place, from 0 to 1. Four points
 /// count for a player: two in the middle and two at the sides.
 fn exposed(world: &World, id: u32, from: Vector) -> f32 {
-    let sees = |to: Vector| ray::cast(world, from, to, id).is_none();
+    let is_player = world.is_a(id, "Player");
+    // For players only other players count, and not things that lie around.
+    let loose = if is_player {
+        &["Player"]
+    } else {
+        &ray::LOOSE[..]
+    };
+    let sees = |to: Vector| {
+        let hit = ray::cast_to(world, from, to, id, loose);
+        // What explodes doesn't hide what is around it.
+        hit.is_none_or(|hit| hit.part == 0.)
+    };
     let [low, high] = world.bounds(id);
     let middle: Vector = std::array::from_fn(|i| (low[i] + high[i]) * 0.5);
-    if !world.is_a(id, "Player") {
+    if !is_player {
         return f32::from(u8::from(sees(middle)));
     }
     let height = high[2] - low[2];
@@ -490,7 +501,8 @@ pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     };
     let most = vm.host.max_damage(data);
     let [disabled, destroyed] = levels(vm, data);
-    let has_states = POWERED.iter().any(|class| vm.host.is_a(id, class));
+    let has_states =
+        POWERED.iter().any(|class| vm.host.is_a(id, class)) || vm.host.is_a(id, "Mine");
     let base = vm.host.base_mut(id).unwrap();
     base.damage = damage.max(0.).min(most);
     if !has_states {
@@ -512,4 +524,9 @@ pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     }
     let name = format!("on{}", state_name(state));
     world::callback(vm, id, &name, &[]);
+    // Mines and hand grenades blow up then.
+    if state == State::Destroyed && vm.host.is_a(id, "Mine") {
+        shots::explode(vm, id, data);
+        world::delete(vm, id);
+    }
 }

@@ -42,7 +42,7 @@ pub struct Armor {
     sideways: f32,
     ground_force: f32,
     traction: f32,
-    mass: f32,
+    pub mass: f32,
     density: f32,
     jet_force: f32,
     jet_speed: f32,
@@ -93,6 +93,8 @@ pub struct Move {
     pub jet: bool,
     pub jump: bool,
     pub crouch: bool,
+    /// Holds the button for the weapon.
+    pub fire: bool,
 }
 
 /// What stays the same during a tick, for moving.

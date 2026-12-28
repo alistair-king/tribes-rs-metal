@@ -608,6 +608,7 @@ fn players_move_as_in_the_original() {
                 jet: jet > 0.,
                 jump: jump > 0.,
                 crouch: crouch > 0.,
+                fire: false,
             };
             for _ in 0..count as u32 {
                 player.tick(&wish, &armor, &solids, [0., 0., -20.]);

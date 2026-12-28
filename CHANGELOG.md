@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.4 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 5, part 3: weapons. All weapons of the players fire, reload, spin and run out as their data blocks say, and bullets, plasma, discs, grenades, mortars and lasers do the damage that is written there. The ELF gun drains, the repair gun repairs, and mines and hand grenades go off. They work on the server and in the tests. In the window you can't fire yet.
+
+### Changed
+
+- What players of the first Tribes carry now adds to their mass, so they accelerate less.
+- Explosions of the first Tribes: only other players, buildings, shapes and the ground protect a player. Everything else is also protected by loose things.
+
 ## 0.3.3 — 2026-12-28
 
 ### Added
