@@ -212,7 +212,7 @@ fn script<H: Objects>() -> &'static [Row<H>] {
         ("compile", 1, 1, |vm, a| {
             let source = vm.files.read(&a[0]).map(|b| super::from_bytes(&b));
             source
-                .is_ok_and(|s| super::parser::parse(&s).is_ok())
+                .is_ok_and(|s| super::parser::parse(&s, vm.language).is_ok())
                 .into()
         }),
         ("activatePackage", 1, 1, |vm, a| {

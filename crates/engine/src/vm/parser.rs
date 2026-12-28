@@ -1,5 +1,8 @@
 //! Syntax tree, following the grammar and precedence in Torque's CMDgram.y.
-use super::lexer::{tokens, Token};
+use super::{
+    lexer::{tokens, Token},
+    Language,
+};
 use std::rc::Rc;
 
 pub(super) type Name = Rc<str>;
@@ -40,6 +43,10 @@ pub(super) enum Expr {
     Both(Box<Expr>, Box<Expr>),
     Either(Box<Expr>, Box<Expr>),
     SameText(bool, Box<Expr>, Box<Expr>),
+    /// The `==` of the first Tribes, which compares text and numbers.
+    Same(bool, Box<Expr>, Box<Expr>),
+    /// Values in braces, for a field of the first Tribes.
+    List(Vec<Expr>),
     /// Joined with nothing, or with the space, tab, newline or `_` given.
     Join(Option<char>, Box<Expr>, Box<Expr>),
     Negate(Box<Expr>),
@@ -81,6 +88,8 @@ pub(super) enum Statement {
     Continue,
     Return(Option<Expr>),
     Function(Rc<Function>),
+    /// A numbered text of the first Tribes, such as the file of a menu.
+    Numbered(Name, u32, Option<Name>),
 }
 #[derive(Debug)]
 pub(super) struct Function {
@@ -98,9 +107,10 @@ const TERNARY: u8 = 1;
 const UNARY: u8 = 13;
 
 /// Parse a file. As in Torque, one syntax error rejects all of it.
-pub(super) fn parse(source: &str) -> Result<Vec<Statement>, String> {
+pub(super) fn parse(source: &str, language: Language) -> Result<Vec<Statement>, String> {
     let mut parser = Parser {
-        tokens: tokens(source)?,
+        language,
+        tokens: tokens(source, language)?,
         at: 0,
         depth: 0,
     };
@@ -119,6 +129,7 @@ pub(super) fn lower(name: &str) -> Name {
 }
 
 struct Parser {
+    language: Language,
     tokens: Vec<(Token, u32)>,
     at: usize,
     depth: u32,
@@ -205,6 +216,8 @@ impl Parser {
         let mut name = lower(&self.word()?);
         if self.eat("::") {
             namespace = std::mem::replace(&mut name, lower(&self.word()?));
+        } else if let Some((first, last)) = name.clone().rsplit_once("::") {
+            (namespace, name) = (first.into(), last.into());
         }
         self.expect("(")?;
         let mut params = Vec::new();
@@ -258,6 +271,11 @@ impl Parser {
         self.nested(Self::bare_statement)
     }
     fn bare_statement(&mut self) -> Parsed<Statement> {
+        if self.language == Language::First {
+            if let Some(statement) = self.first_statement()? {
+                return Ok(statement);
+            }
+        }
         if self.eat_word("if") {
             let test = self.condition()?;
             let yes = self.block()?;
@@ -308,6 +326,7 @@ impl Parser {
         if self.eat_word("return") {
             return Ok(Statement::Return(self.optional(";")?));
         }
+        let first = self.language == Language::First;
         let statement = if self.eat_word("break") {
             Statement::Break
         } else if self.eat_word("continue") {
@@ -317,8 +336,93 @@ impl Parser {
         } else {
             Statement::Expr(self.expr()?)
         };
-        self.expect(";")?;
+        // Some files of the first game end without the last one.
+        if !(first && *self.peek() == Token::End) {
+            self.expect(";")?;
+        }
         Ok(statement)
+    }
+    /// What only the first Tribes has.
+    fn first_statement(&mut self) -> Parsed<Option<Statement>> {
+        if self.is_word("function") {
+            return self.function(None).map(Some);
+        }
+        if self.eat(";") {
+            return Ok(Some(Statement::Expr(Expr::Int(0))));
+        }
+        let Token::Word(word) = self.peek().clone() else {
+            return Ok(None);
+        };
+        let next = self.peek_at(1).clone();
+        let statement = if next == Token::Symbol("=") {
+            self.at += 2;
+            let Token::Int(number) = self.next() else {
+                return Err("expected a number".into());
+            };
+            let mut text = None;
+            if self.eat(",") {
+                let Token::Text(found) = self.next() else {
+                    return Err("expected a text".into());
+                };
+                text = Some(found);
+            }
+            Statement::Numbered(lower(&word), number, text)
+        } else if word.eq_ignore_ascii_case("instant") {
+            self.at += 1;
+            Statement::Expr(Expr::New(Box::new(self.block_object(false)?)))
+        } else if matches!(next, Token::Word(_)) && *self.peek_at(2) == Token::Symbol("{") {
+            Statement::Expr(Expr::New(Box::new(self.block_object(true)?)))
+        } else {
+            return Ok(None);
+        };
+        self.expect(";")?;
+        Ok(Some(statement))
+    }
+    /// A class, perhaps a name, and fields in braces. Mission files have more
+    /// objects in it.
+    fn block_object(&mut self, datablock: bool) -> Parsed<Object> {
+        self.nested(|p| p.bare_block_object(datablock))
+    }
+    fn bare_block_object(&mut self, datablock: bool) -> Parsed<Object> {
+        let class = Expr::Word(self.word()?);
+        let name = match self.peek().clone() {
+            Token::Word(name) | Token::Text(name) => {
+                self.at += 1;
+                name
+            }
+            _ => "".into(),
+        };
+        let (mut fields, mut children) = (Vec::new(), Vec::new());
+        // Without anything in it, an object needs no braces.
+        let empty = !datablock && self.is(";");
+        if !empty {
+            self.expect("{")?;
+        }
+        while !empty && !self.eat("}") {
+            if self.eat_word("instant") {
+                children.push(self.block_object(false)?);
+            } else {
+                let name = lower(&self.word()?);
+                let index = self.index()?.map(|index| *index);
+                self.expect("=")?;
+                let value = if self.eat("{") {
+                    Expr::List(self.list("}")?)
+                } else {
+                    self.expr()?
+                };
+                fields.push((name, index, value));
+            }
+            self.expect(";")?;
+        }
+        Ok(Object {
+            class,
+            name: Expr::Text(name),
+            parent: None,
+            args: Vec::new(),
+            fields,
+            children,
+            datablock,
+        })
     }
     fn switch(&mut self, text: bool) -> Parsed<Statement> {
         let value = self.condition()?;
@@ -409,6 +513,9 @@ impl Parser {
                 "&&" => Expr::Both(left_box, right),
                 "$=" => Expr::SameText(true, left_box, right),
                 "!$=" => Expr::SameText(false, left_box, right),
+                "==" | "!=" if self.language == Language::First => {
+                    Expr::Same(operator == "==", left_box, right)
+                }
                 "@" => Expr::Join(None, left_box, right),
                 "SPC" => Expr::Join(Some(' '), left_box, right),
                 "TAB" => Expr::Join(Some('\t'), left_box, right),
@@ -473,7 +580,12 @@ impl Parser {
                     return Ok(Expr::Call(Some(lower(&word)), name, self.list(")")?));
                 }
                 if self.eat("(") {
-                    return Ok(Expr::Call(None, lower(&word), self.list(")")?));
+                    // The first Tribes has `::` inside of the word.
+                    let (namespace, name) = match word.rsplit_once("::") {
+                        Some((namespace, name)) => (Some(lower(namespace)), lower(name)),
+                        None => (None, lower(&word)),
+                    };
+                    return Ok(Expr::Call(namespace, name, self.list(")")?));
                 }
                 match word.to_ascii_lowercase().as_str() {
                     "true" => Expr::Int(1),

@@ -471,7 +471,7 @@ fn every_stock_and_classic_script_parses() {
     let game = install::game_data(&root.join(crate::INSTALLER), &root.join("cache")).unwrap();
     let mut files = Vfs::open(&game, &root.join("tests/mods")).unwrap();
     let boot = files.read_root("console_start.cs").unwrap();
-    parser::parse(&from_bytes(&boot)).unwrap();
+    parser::parse(&from_bytes(&boot), Language::Second).unwrap();
     for (mods, expected) in [("base", 516), ("Classic", 522)] {
         files.set_mods(mods).unwrap();
         let (mut failed, mut total) = (Vec::new(), 0);
@@ -479,7 +479,7 @@ fn every_stock_and_classic_script_parses() {
             let mut next = files.find_first(pattern);
             while let Some(path) = next {
                 let source = from_bytes(&files.read(&path).unwrap());
-                if let Err(e) = parser::parse(&source) {
+                if let Err(e) = parser::parse(&source, Language::Second) {
                     failed.push(format!("{path}: {e}"));
                 }
                 total += 1;
@@ -602,4 +602,111 @@ fn functions_without_return_give_back_the_last_text() {
             ("return lost();", "kept"),
         ],
     );
+}
+
+/// A machine for the first Tribes, with nothing else in it.
+fn first_vm(name: &str) -> (PathBuf, Vm<World>) {
+    let folder = std::env::temp_dir().join(format!("tribes-vm-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("base")).unwrap();
+    std::fs::write(folder.join("base/scripts.vol"), "").unwrap();
+    let files = Vfs::open(&folder, &folder).unwrap();
+    (folder, Vm::new(World::default(), files))
+}
+#[test]
+fn the_older_language() {
+    let (folder, mut vm) = first_vm("first");
+    vm.eval_text(
+        r##"# A remark
+        IDGUI_MAIN = 00100100, "gui\\Main.gui"; IDRGN_BEG = 00000001;
+        PlayerData Light { speed = 40 * 9; center = { 0, 0.5, -1 }; anim[3] = { "side left", none }; };
+        instant SimGroup "Mission" {
+            size = "5 6";
+            instant Marker { name = "a"; };
+            instant Marker "One" { name = "b"; };
+        };
+        function Terrain::Flat::make(%a) {
+            function Late::one() { return "late"; };
+            return %a $+ Terrain::Flat @ "!";
+        }
+        function Pref::twice(%a) { return %a + %a @ "x"; }
+        $pref::[Free] = Mission:: @ "x";
+        $out = Terrain::Flat::make("a") @ Late::one() @ Pref::twice(2);
+        $same = ("Yes" == yes) @ (1 == "1.0") @ (true == "True") @ ("" == "0") @ ("a" != "b");
+        if ("True") $true = 1;
+        if ("no") $no = 1;"##,
+    );
+    assert!(
+        vm.console.iter().all(|(level, _)| *level == Level::Info),
+        "{:?}",
+        vm.console
+    );
+    assert_eq!(&*vm.global("pref::free"), "Mission::x");
+    assert_eq!(&*vm.global("out"), "aTerrain::Flat!late4x");
+    assert_eq!(&*vm.global("same"), "11101");
+    assert_eq!((&*vm.global("true"), &*vm.global("no")), ("1", ""));
+    let (number, text) = &vm.numbered["idgui_main"];
+    assert_eq!((*number, text.as_deref()), (100_100, Some("gui\\Main.gui")));
+    assert_eq!(vm.numbered["idrgn_beg"], (1, None));
+    let light = vm.host.find("Light").unwrap();
+    let fields = &vm.host.objects[&light].fields;
+    assert_eq!(&*fields["speed"], "360");
+    assert_eq!(&*fields["center"], "0\t0.5\t-1");
+    assert!(fields
+        .iter()
+        .any(|(name, value)| name.starts_with("anim") && &**value == "side left\tnone"));
+    let mission = vm.host.find("Mission").unwrap();
+    assert_eq!(&*vm.host.objects[&mission].fields["size"], "5 6");
+    assert_eq!(
+        vm.host.objects[&vm.host.find("One").unwrap()].group,
+        Some(mission)
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+/// These were for a console that was gone before the game came out. Nothing runs
+/// them. The ground editor in `ted.vol` has more of the kind.
+const LEFT_OVER: [&str; 4] = ["changemission.cs", "keys.cs", "loadshow.cs", "trees.cs"];
+#[test]
+#[ignore = "requires the first game"]
+fn all_scripts_and_missions_of_the_first_game_are_valid() {
+    let game = crate::first::tests::installed();
+    let mut files = Vfs::open(&game, Path::new("none")).unwrap();
+    let mut volumes = Vec::new();
+    let mut next = files.find_first("*.vol");
+    while let Some(name) = next {
+        volumes.push(name);
+        next = files.find_next();
+    }
+    let mut counts = BTreeMap::new();
+    let mut bad = Vec::new();
+    let mut check = |place: &str, name: &str, bytes: Vec<u8>| {
+        let (_, kind) = name.rsplit_once('.').unwrap();
+        *counts.entry(kind.to_ascii_lowercase()).or_insert(0) += 1;
+        if let Err(e) = parser::parse(&from_bytes(&bytes), Language::First) {
+            bad.push((place.to_owned(), name.to_ascii_lowercase(), e));
+        }
+    };
+    for volume in &volumes {
+        let mut one = Vfs::open(&game, Path::new("none")).unwrap();
+        let before = one.count("*.cs");
+        one.mount_volume(volume).unwrap();
+        let mut found = one.find_first("*.cs");
+        for _ in 0..before {
+            found = one.find_next();
+        }
+        while let Some(name) = found {
+            check(volume, &name, one.read(&name).unwrap());
+            found = one.find_next();
+        }
+    }
+    for pattern in ["*.cs", "*.mis", "*.dsc"] {
+        let mut found = files.find_first(pattern);
+        while let Some(name) = found {
+            check("", &name, files.read(&name).unwrap());
+            found = files.find_next();
+        }
+    }
+    bad.retain(|(place, _, _)| place != "ted.vol");
+    let names: Vec<_> = bad.iter().map(|(_, name, _)| &**name).collect();
+    assert_eq!(names, LEFT_OVER, "{bad:?}");
+    assert_eq!((counts["cs"], counts["mis"]), (170, 46));
 }

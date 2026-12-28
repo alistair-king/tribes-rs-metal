@@ -3,7 +3,7 @@
 use super::{
     number::{format_g, to_float, to_int, truncate},
     parser::{Expr, Name, Object, Op, Statement},
-    Creation, Level, Objects, Value, Vm,
+    Creation, Language, Level, Objects, Value, Vm,
 };
 use std::rc::Rc;
 
@@ -20,6 +20,19 @@ pub(super) enum Flow {
     Break,
     Continue,
     Return(Rc<str>),
+}
+
+/// Text is the same in any case, numbers in any spelling, and `true` is 1.
+fn same_loosely(a: &str, b: &str) -> bool {
+    let number = |text: &str| match text.trim() {
+        text if text.eq_ignore_ascii_case("true") => Some(1.),
+        text if text.eq_ignore_ascii_case("false") => Some(0.),
+        text => text.parse::<f64>().ok(),
+    };
+    match (number(a), number(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a.eq_ignore_ascii_case(b),
+    }
 }
 
 /// A stored variable keeps the type it was assigned.
@@ -78,6 +91,7 @@ fn natural(expr: &Expr) -> Option<Want> {
         | Expr::Both(..)
         | Expr::Either(..)
         | Expr::SameText(..)
+        | Expr::Same(..)
         | Expr::Not(_)
         | Expr::Complement(_)
         | Expr::New(_) => Some(Want::Int),
@@ -96,6 +110,7 @@ fn natural(expr: &Expr) -> Option<Want> {
         | Expr::Tag(_)
         | Expr::Word(_)
         | Expr::Join(..)
+        | Expr::List(_)
         | Expr::Call(..)
         | Expr::Method(..) => Some(Want::Text),
     }
@@ -155,6 +170,10 @@ impl<H: Objects> Vm<H> {
     fn truth(&mut self, expr: &Expr) -> bool {
         match natural(expr) {
             Some(Want::Int) => self.int(expr) != 0,
+            _ if self.language == Language::First => {
+                let text = self.text(expr);
+                text.eq_ignore_ascii_case("true") || to_float(&text) != 0.
+            }
             _ => self.float(expr) != 0.,
         }
     }
@@ -239,6 +258,16 @@ impl<H: Objects> Vm<H> {
                 let equal = a.eq_ignore_ascii_case(&self.next_text(b));
                 self.last = "".into();
                 Value::Int(u32::from(equal == *same))
+            }
+            Expr::Same(same, a, b) => {
+                let a = self.text(a);
+                let b = self.next_text(b);
+                self.last = "".into();
+                Value::Int(u32::from(same_loosely(&a, &b) == *same))
+            }
+            Expr::List(values) => {
+                let values = values.iter().map(|value| self.text(value));
+                Value::Text(values.collect::<Vec<_>>().join("\t").into())
             }
             Expr::Join(between, a, b) => {
                 let mut text = String::from(&*self.text(a));
@@ -461,6 +490,9 @@ impl<H: Objects> Vm<H> {
                     Some(value) => self.text(value),
                     None => self.last.clone(),
                 })
+            }
+            Statement::Numbered(name, number, text) => {
+                self.numbered.insert(name.clone(), (*number, text.clone()));
             }
             Statement::Function(function) => {
                 if !self.no_calls {

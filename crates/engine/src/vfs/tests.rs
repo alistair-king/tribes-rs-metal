@@ -208,3 +208,33 @@ fn installed_game_and_real_mods() {
     assert_eq!(with_mod.len(), modes.len() + 1);
     assert!(with_mod.contains(&"scripts/ArenaGame.cs".into()));
 }
+
+/// The first game has no paths, and its volumes count from when they are mounted.
+#[test]
+fn files_of_the_first_game_have_bare_names() {
+    use crate::first::volume::tests::store;
+    let dir = Folder::new("first");
+    let volume = store(&[("GUI.cs", b"volume"), ("Main.gui", b"m")]);
+    let other = store(&[("gui.cs", b"other"), ("only.cs", b"o")]);
+    dir.put("game/base/scripts.vol", &volume);
+    dir.put("game/base/missions/Other.vol", &other);
+    dir.put("game/base/missions/One.mis", b"one");
+    dir.put("game/config/keys.cs", b"keys");
+    let mut vfs = dir.open();
+    assert!(vfs.is_first());
+    assert_eq!(vfs.read("One.mis").unwrap(), b"one");
+    assert_eq!(vfs.read("missions\\one.mis").unwrap(), b"one");
+    assert_eq!(vfs.read("KEYS.cs").unwrap(), b"keys");
+    assert!(!vfs.is_file("gui.cs"));
+    vfs.mount_volume("scripts.vol").unwrap();
+    vfs.mount_volume("other.vol").unwrap();
+    assert_eq!(vfs.read("gui\\main.gui").unwrap(), b"m");
+    assert_eq!(vfs.read("gui.cs").unwrap(), b"volume");
+    assert_eq!(vfs.count("*.gui"), 1);
+    vfs.unmount_volume("scripts.vol");
+    assert_eq!(vfs.read("gui.cs").unwrap(), b"other");
+    dir.put("user/base/gui.cs", b"mine");
+    vfs.refresh();
+    assert_eq!(vfs.read("gui.cs").unwrap(), b"mine");
+    assert!(vfs.mount_volume("none.vol").is_err());
+}

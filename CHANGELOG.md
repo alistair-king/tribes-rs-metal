@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — unreleased
+
+### Added
+
+- The first Tribes, step 1: its game folder is found and unpacked from `original/tribes_fullgame.zip`, and its volumes, palettes, pictures and ground can be read.
+- The first Tribes, step 2: the script machine reads the older form of the language. All missions and all scripts that the game runs are valid.
+
 ## 0.2.77 — 2026-12-28
 
 ### Changed

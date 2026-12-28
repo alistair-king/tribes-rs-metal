@@ -140,9 +140,19 @@ pub enum Level {
     Error,
 }
 
+/// Which game the scripts are for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Language {
+    /// Tribes 2 and later Torque.
+    Second,
+    /// The first Tribes, from before there were objects in scripts.
+    First,
+}
+
 pub struct Vm<H: Objects> {
     pub host: H,
     pub files: Vfs,
+    language: Language,
     pub platform: &'static dyn Platform,
     pub console: VecDeque<(Level, String)>,
     /// Also write console lines to the terminal.
@@ -156,6 +166,8 @@ pub struct Vm<H: Objects> {
     globals: BTreeMap<Name, Variable>,
     frames: Vec<Frame>,
     tags: Tags,
+    /// Texts of the first Tribes, with their numbers.
+    numbered: BTreeMap<Name, (u32, Option<Name>)>,
     random: u32,
     /// The last text a script computed. A function without `return` gives it
     /// back, and stock scripts depend on that.
@@ -176,7 +188,14 @@ pub fn tag_number(tag: &str) -> Rc<str> {
 }
 impl<H: Objects> Vm<H> {
     pub fn new(host: H, files: Vfs) -> Self {
+        let language = if files.is_first() {
+            Language::First
+        } else {
+            Language::Second
+        };
         let mut vm = Self {
+            language,
+            numbered: BTreeMap::new(),
             host,
             files,
             platform: &NoPlatform,
@@ -469,7 +488,7 @@ impl<H: Objects> Vm<H> {
     }
     /// Run a script that is not in the mod folders, such as the boot script.
     pub fn exec_source(&mut self, name: &str, source: &str, no_calls: bool) -> bool {
-        let statements = match parser::parse(source) {
+        let statements = match parser::parse(source, self.language) {
             Ok(statements) => statements,
             Err(e) => {
                 self.print(Level::Error, format!("{name}: {e}"));
@@ -482,7 +501,7 @@ impl<H: Objects> Vm<H> {
     }
     /// Run code given as text. It shares the caller's local variables.
     pub fn eval_text(&mut self, source: &str) -> Rc<str> {
-        match parser::parse(source) {
+        match parser::parse(source, self.language) {
             Ok(statements) => self.run_top(&statements, false),
             Err(e) => {
                 self.print(Level::Error, format!("<input>: {e}"));

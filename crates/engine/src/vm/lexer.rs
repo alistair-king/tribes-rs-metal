@@ -1,4 +1,5 @@
 //! Tokens, following the flex rules in Torque's CMDscan.l.
+use super::Language;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -23,7 +24,8 @@ const SYMBOLS: [&str; 48] = [
 ];
 
 /// Return each token with its line number.
-pub(super) fn tokens(source: &str) -> Result<Vec<(Token, u32)>, String> {
+pub(super) fn tokens(source: &str, language: Language) -> Result<Vec<(Token, u32)>, String> {
+    let older = language == Language::First;
     let mut out: Vec<(Token, u32)> = Vec::new();
     let mut rest = source;
     let mut line = 1;
@@ -37,7 +39,7 @@ pub(super) fn tokens(source: &str) -> Result<Vec<(Token, u32)>, String> {
             return Ok(out);
         };
         let error = |what: &str| Err(format!("line {line}: {what}"));
-        if rest.starts_with("//") {
+        if rest.starts_with("//") || (older && rest.starts_with('#')) {
             rest = &rest[rest.find(['\r', '\n']).unwrap_or(rest.len())..];
             continue;
         }
@@ -73,11 +75,19 @@ pub(super) fn tokens(source: &str) -> Result<Vec<(Token, u32)>, String> {
             }
             b'$' | b'%' if b.get(1).is_some_and(|&c| starts_word(c)) => {
                 let end = 1 + count(&b[1..], |c| in_word(c) || c == b':');
-                let name = rest[..end].trim_end_matches(':');
+                let mut name = &rest[..end];
+                if !older {
+                    name = name.trim_end_matches(':');
+                }
                 (
                     Token::Variable(name.to_ascii_lowercase().into()),
                     name.len(),
                 )
+            }
+            // There, `::` is a part of the name like any letter.
+            c if older && starts_word(c) => {
+                let end = count(b, |c| in_word(c) || c == b':');
+                (Token::Word(rest[..end].into()), end)
             }
             c if starts_word(c) => {
                 let mut end = count(b, in_word);
@@ -86,6 +96,7 @@ pub(super) fn tokens(source: &str) -> Result<Vec<(Token, u32)>, String> {
                 }
                 (Token::Word(rest[..end].into()), end)
             }
+            b'$' if older && b.get(1) == Some(&b'+') => (Token::Symbol("@"), 2),
             _ => match SYMBOLS.iter().find(|s| rest.starts_with(**s)) {
                 Some(symbol) => (Token::Symbol(symbol), symbol.len()),
                 None => return error("illegal character"),

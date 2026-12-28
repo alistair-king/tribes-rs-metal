@@ -50,8 +50,8 @@ Readers return the types that drawing and collision already use. Code of the two
 
 ## Steps
 
-- [ ] 1. **Files.** Find the game in the ZIP or in a folder; read volumes, palettes and pictures. *Check:* all 8,547 entries can be listed and read, all pictures decode, and some match what a public tool shows.
-- [ ] 2. **Language.** *Check:* all game scripts and missions parse, a list explains each exception, and the tests of Tribes 2 don't change.
+- [x] 1. **Files.** Find the game in the ZIP or in a folder; read volumes, palettes and pictures. *Check:* all 8,547 entries can be listed and read, all pictures decode, and some match what a public tool shows.
+- [x] 2. **Language.** *Check:* all game scripts and missions parse, a list explains each exception, and the tests of Tribes 2 don't change.
 - [ ] 3. **A map to look at.** Ground, sky, buildings and models on a mission, with a free camera. *Check:* every mission loads; pictures of three maps for you to compare with your memory.
 - [ ] 4. **Walk, ski and jet.** Movement and collision from the original program and the values in `ArmorData.cs`. *Check:* speeds and heights computed by the original code, run in the emulator, match ours.
 - [ ] 5. **The game's rules.** Data blocks, items, weapons, damage, turrets, stations, vehicles, flags. *Check:* a server without a window plays Capture the Flag by the original scripts, with no unknown function.
@@ -61,6 +61,13 @@ Readers return the types that drawing and collision already use. Code of the two
 - [ ] 9. **Playing with others.** Only after step 8, and first only between our own programs on this Mac.
 
 Each step ends with all tests, for both games, and a commit. Step 3 is the first point where there is something to see, and step 5 the first where it is a game.
+
+## Findings
+
+- **Files.** All 8,547 entries are read. Of the 3,425 pictures, 146 name palette 0, which no file has. They are parts of the in-game display, so step 6 has to find out what the program does with them. All others decode. The marks between the parts of a ground block are for the editor.
+- **Ground.** The rule for turned and flipped pictures was found by matching the edges of neighbours. With it, 2,500 random pairs on Raindance have no visible seam.
+- **Language.** Four scripts in `scripts.vol` and most of `ted.vol` are for a console that was gone before the game came out. Nothing runs them. How the original compares with `==` is an assumption so far: numbers as numbers, everything else as text in any case, and `true` as 1. Step 5 checks it against the program.
+- **Light in buildings.** `.dil` files have no public description. Their layout is known now, and tested on all 1,636.
 
 ## Risks
 

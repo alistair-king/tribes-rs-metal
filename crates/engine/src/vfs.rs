@@ -5,9 +5,13 @@
 //! path. Within one mod the original install comes before the user's folder.
 //! Within one folder come its `.vl2` archives by name, then its loose files.
 //! Torque also loads archives first "so that local files override".
+//!
+//! The first Tribes knows files by their bare names. Its scripts mount volumes
+//! one by one, and loose files hide what is in them.
 use crate::{
     archive,
     disk::{self, Kind},
+    first::{unpack, volume},
     invalid,
 };
 use std::{
@@ -17,11 +21,14 @@ use std::{
 };
 
 pub const BASE: &str = "base";
+/// Folders of the first game beside the mods, which its scripts search as well.
+const SEARCHED: [&str; 2] = ["config", "recordings"];
 
 #[derive(Clone)]
 enum Source {
     Loose(PathBuf),
     Packed(disk::File, archive::Entry),
+    Held(disk::File, volume::Entry),
 }
 /// One file, which another thread can read.
 pub struct File(Source);
@@ -30,6 +37,7 @@ impl File {
         match &self.0 {
             Source::Loose(path) => disk::read(path),
             Source::Packed(file, entry) => entry.read(file, archive::ENTRY_LIMIT),
+            Source::Held(file, entry) => file.read_at(entry.at, entry.size),
         }
     }
 }
@@ -49,6 +57,10 @@ pub struct Vfs {
     found: std::vec::IntoIter<String>,
     /// Files from elsewhere, with their names here.
     lent: Vec<(String, PathBuf)>,
+    /// For the first game: the path of each loose file by its bare name.
+    bare: Option<BTreeMap<String, String>>,
+    /// What scripts mounted, by the names of the volumes. The first one wins.
+    volumes: Vec<(String, BTreeMap<String, Item>)>,
     /// Archives and folders that could not be read. The rest stay usable.
     pub problems: Vec<String>,
 }
@@ -64,6 +76,8 @@ impl Vfs {
             items: BTreeMap::new(),
             found: vec![].into_iter(),
             lent: vec![],
+            bare: unpack::is_game(game).then(BTreeMap::new),
+            volumes: vec![],
             problems: vec![],
         };
         vfs.set_mods(BASE)?;
@@ -95,6 +109,16 @@ impl Vfs {
     pub fn refresh(&mut self) {
         self.items.clear();
         self.problems.clear();
+        if let Some(bare) = &mut self.bare {
+            bare.clear();
+            for name in SEARCHED {
+                for root in [self.game.clone(), self.user.clone()] {
+                    if let Some(path) = folder(&root, name) {
+                        self.mount(&path);
+                    }
+                }
+            }
+        }
         for name in self.mods.clone().iter().rev() {
             for root in [self.game.clone(), self.user.clone()] {
                 if let Some(path) = folder(&root, name) {
@@ -110,6 +134,46 @@ impl Vfs {
     pub fn lend(&mut self, name: String, path: &Path) {
         self.lent.push((name.clone(), path.into()));
         self.insert(name, Source::Loose(path.into()));
+    }
+    /// Whether this is the first Tribes.
+    pub fn is_first(&self) -> bool {
+        self.bare.is_some()
+    }
+    /// Make the files of a volume readable by their bare names. The volume can
+    /// be anywhere in the tree.
+    pub fn mount_volume(&mut self, name: &str) -> io::Result<()> {
+        let key = bare_name(name);
+        if self.volumes.iter().any(|(known, _)| *known == key) {
+            return Ok(());
+        }
+        let item = self.item(name).ok_or(io::ErrorKind::NotFound)?;
+        let Source::Loose(path) = &item.source else {
+            return Err(invalid("a volume inside of another one"));
+        };
+        let file = disk::File::open(path)?;
+        let files = volume::directory(&file)?.into_iter().map(|entry| {
+            let name = entry.name.clone();
+            let source = Source::Held(file.clone(), entry);
+            (name.to_ascii_lowercase(), Item { name, source })
+        });
+        self.volumes.push((key, files.collect()));
+        Ok(())
+    }
+    pub fn unmount_volume(&mut self, name: &str) {
+        let key = bare_name(name);
+        self.volumes.retain(|(known, _)| *known != key);
+    }
+    fn item(&self, path: &str) -> Option<&Item> {
+        let key = normalize(path).ok()?.to_ascii_lowercase();
+        let loose = self.items.get(&key);
+        loose.or_else(|| {
+            let name = bare_name(&key);
+            let loose = self.bare.as_ref()?.get(&name);
+            let mut volumes = self.volumes.iter();
+            loose
+                .and_then(|key| self.items.get(key))
+                .or_else(|| volumes.find_map(|(_, files)| files.get(&name)))
+        })
     }
     fn mount(&mut self, folder: &Path) {
         let mut loose = Vec::new();
@@ -140,20 +204,22 @@ impl Vfs {
         Ok(())
     }
     fn insert(&mut self, name: String, source: Source) {
-        self.items
-            .insert(name.to_ascii_lowercase(), Item { name, source });
+        let key = name.to_ascii_lowercase();
+        if let Some(bare) = &mut self.bare {
+            bare.insert(bare_name(&key), key.clone());
+        }
+        self.items.insert(key, Item { name, source });
     }
 
     pub fn is_file(&self, path: &str) -> bool {
-        normalize(path).is_ok_and(|key| self.items.contains_key(&key.to_ascii_lowercase()))
+        self.item(path).is_some()
     }
     pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         normalize(path)?;
         self.file(path).ok_or(io::ErrorKind::NotFound)?.read()
     }
     pub fn file(&self, path: &str) -> Option<File> {
-        let key = normalize(path).ok()?.to_ascii_lowercase();
-        Some(File(self.items.get(&key)?.source.clone()))
+        Some(File(self.item(path)?.source.clone()))
     }
     /// Where the player's own files are.
     pub fn user_root(&self) -> &Path {
@@ -179,8 +245,10 @@ impl Vfs {
     }
     fn search(&self, pattern: &str) -> impl Iterator<Item = &str> {
         let pattern = pattern.replace('\\', "/").to_ascii_lowercase();
+        let volumes = self.volumes.iter().flat_map(|(_, files)| files);
         self.items
             .iter()
+            .chain(volumes)
             .filter(move |(key, _)| matches(&pattern, key))
             .map(|(_, item)| &*item.name)
     }
@@ -218,10 +286,9 @@ impl Vfs {
     }
     /// When a file that is not in an archive was changed.
     pub fn changed(&self, path: &str) -> Option<std::time::SystemTime> {
-        let key = normalize(path).ok()?.to_ascii_lowercase();
-        match &self.items.get(&key)?.source {
+        match &self.item(path)?.source {
             Source::Loose(path) => disk::changed(path),
-            Source::Packed(..) => None,
+            Source::Packed(..) | Source::Held(..) => None,
         }
     }
     pub fn is_writable(&self, path: &str) -> bool {
@@ -248,6 +315,11 @@ fn has_extension(name: &str, extension: &str) -> bool {
     Path::new(name)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+}
+/// The last part of a path, as a key.
+fn bare_name(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    name.to_ascii_lowercase()
 }
 /// Accept either slash and redundant separators. Refuse to leave the tree.
 fn normalize(path: &str) -> io::Result<String> {

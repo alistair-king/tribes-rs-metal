@@ -9,6 +9,7 @@ mod clock;
 mod collision;
 pub mod disk;
 pub mod draw;
+pub mod first;
 mod hash;
 pub mod install;
 mod interior;
