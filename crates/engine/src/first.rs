@@ -2,13 +2,41 @@
 //! older forms. The readers here and in `model` and `interior` turn them into
 //! what drawing and collision already use.
 pub mod ground;
-mod lzh;
+pub(crate) mod lzh;
+pub(crate) mod materials;
 pub mod palette;
+mod scene;
 pub mod unpack;
+pub mod viewer;
 pub mod volume;
+pub mod world;
+
+use crate::invalid;
+use std::io;
 
 /// Where the ZIP file with the game is expected.
 pub const ARCHIVE: &str = "original/tribes_fullgame.zip";
+
+/// An object as the first game stores it: the version, what it holds and what
+/// follows it.
+pub(crate) fn stored<'a>(bytes: &'a [u8], class: &str) -> io::Result<(u32, &'a [u8], &'a [u8])> {
+    let bad = || invalid(&format!("expected a stored {class}"));
+    let body = bytes.strip_prefix(b"PERS").ok_or_else(bad)?;
+    let (size, body) = body.split_first_chunk().ok_or_else(bad)?;
+    // The highest bit asks for alignment, which nothing here needs.
+    let size = (u32::from_le_bytes(*size) & !(1 << 31)) as usize;
+    let (body, rest) = body.split_at_checked(size).ok_or_else(bad)?;
+    let (length, body) = body.split_first_chunk().ok_or_else(bad)?;
+    let length = usize::from(u16::from_le_bytes(*length));
+    let (name, body) = body
+        .split_at_checked(length.next_multiple_of(2))
+        .ok_or_else(bad)?;
+    if &name[..length] != class.as_bytes() {
+        return Err(bad());
+    }
+    let (version, body) = body.split_first_chunk().ok_or_else(bad)?;
+    Ok((u32::from_le_bytes(*version), body, rest))
+}
 
 #[cfg(test)]
 pub(crate) mod tests;

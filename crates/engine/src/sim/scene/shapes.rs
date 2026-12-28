@@ -1,17 +1,10 @@
 //! Shapes: players, weapons, items, vehicles, plants and anything else a mod
 //! brings along.
 use super::*;
-use crate::model::{Material, Model, Pose};
+use crate::model::{Material, Model, Piece, Pose};
 use crate::sim::{gui::views, shape::Health};
 use std::cell::RefCell;
 
-/// One material of one frame of an object.
-#[derive(Clone, Copy)]
-struct Piece {
-    first: u32,
-    count: u32,
-    material: Option<usize>,
-}
 #[derive(Clone)]
 struct Part {
     buffer: u32,
@@ -362,35 +355,7 @@ impl Scene {
             return Some(known.clone());
         }
         let shape = parts.model.meshes.get(mesh)?.as_ref()?;
-        let point = |corner: u16| {
-            let i = usize::from(corner) + frame * shape.frame;
-            Some(Vertex {
-                position: *shape.positions.get(i)?,
-                normal: shape.normals.get(i).copied().unwrap_or_default(),
-                uv: *shape
-                    .uvs
-                    .get(usize::from(corner) + uv_frame * shape.uv_frame)?,
-                light: [0.; 2],
-                color: [255; 4],
-            })
-        };
-        let mut faces = shape.faces.clone();
-        faces.sort_by_key(|face| face.material);
-        let (mut vertices, mut pieces) = (Vec::new(), Vec::<Piece>::new());
-        for face in faces {
-            let [Some(a), Some(b), Some(c)] = face.corners.map(point) else {
-                continue;
-            };
-            match pieces.last_mut().filter(|p| p.material == face.material) {
-                Some(piece) => piece.count += 3,
-                None => pieces.push(Piece {
-                    first: vertices.len() as u32,
-                    count: 3,
-                    material: face.material,
-                }),
-            }
-            vertices.extend([a, b, c]);
-        }
+        let (vertices, pieces) = shape.triangles(frame, uv_frame);
         let part = Part {
             buffer: self.feed.add_buffer(vertices),
             pieces,

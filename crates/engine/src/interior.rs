@@ -2,6 +2,7 @@
 use crate::{draw::Vertex, invalid};
 use std::{collections::BTreeMap, io};
 
+pub(crate) mod first;
 mod lightmap;
 mod solids;
 pub(crate) use solids::Part;

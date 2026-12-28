@@ -141,8 +141,9 @@ pub fn read(list: &[u8], block: &[u8]) -> io::Result<Ground> {
             .collect(),
     })
 }
-/// Four bits for each of blue, green, red and one that isn't used.
+/// Four bits for each of blue, green and red, and for how bright they are
+/// together. Missions with a coloured sun show which is which.
 pub(crate) fn light_color(bytes: [u8; 2]) -> [u8; 3] {
     let n = u16::from_le_bytes(bytes);
-    [12, 8, 4].map(|shift| (n >> shift & 15) as u8 * 17)
+    [8, 4, 0].map(|shift| (n >> shift & 15) as u8 * 17)
 }

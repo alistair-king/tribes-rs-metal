@@ -22,6 +22,7 @@ pub mod network;
 mod picture;
 pub mod play;
 pub mod prefs;
+mod sight;
 pub mod sim;
 mod spawns;
 mod terrain;

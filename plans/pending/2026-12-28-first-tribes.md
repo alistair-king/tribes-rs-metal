@@ -33,9 +33,10 @@ The language differs in a few ways: `::` inside any name, blocks such as `Player
 
 ```
 crates/engine/src/
-  vm/              one machine, two forms of the language
-  formats/first/   volume, palette, picture, model, building, ground, screen
-  sim/first/       classes and functions that only the first game has
+  vm/                one machine, two forms of the language
+  first/             volume, palette, material, ground; the mission, its scene and the camera
+  model/first.rs     reads a shape into the same `Model`
+  interior/first.rs  reads a building
 ```
 
 ```
@@ -52,7 +53,7 @@ Readers return the types that drawing and collision already use. Code of the two
 
 - [x] 1. **Files.** Find the game in the ZIP or in a folder; read volumes, palettes and pictures. *Check:* all 8,547 entries can be listed and read, all pictures decode, and some match what a public tool shows.
 - [x] 2. **Language.** *Check:* all game scripts and missions parse, a list explains each exception, and the tests of Tribes 2 don't change.
-- [ ] 3. **A map to look at.** Ground, sky, buildings and models on a mission, with a free camera. *Check:* every mission loads; pictures of three maps for you to compare with your memory.
+- [x] 3. **A map to look at.** Ground, sky, buildings and models on a mission, with a free camera. *Check:* every mission loads; pictures of three maps for you to compare with your memory.
 - [ ] 4. **Walk, ski and jet.** Movement and collision from the original program and the values in `ArmorData.cs`. *Check:* speeds and heights computed by the original code, run in the emulator, match ours.
 - [ ] 5. **The game's rules.** Data blocks, items, weapons, damage, turrets, stations, vehicles, flags. *Check:* a server without a window plays Capture the Flag by the original scripts, with no unknown function.
 - [ ] 6. **Screens and sound.** Main menu, options, in-game display, inventory, commander map. *Check:* start the game, choose a map, play, and quit, only with the original screens.
@@ -68,6 +69,13 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 - **Ground.** The rule for turned and flipped pictures was found by matching the edges of neighbours. With it, 2,500 random pairs on Raindance have no visible seam.
 - **Language.** Four scripts in `scripts.vol` and most of `ted.vol` are for a console that was gone before the game came out. Nothing runs them. How the original compares with `==` is an assumption so far: numbers as numbers, everything else as text in any case, and `true` as 1. Step 5 checks it against the program.
 - **Light in buildings.** `.dil` files have no public description. Their layout is known now, and tested on all 1,636.
+  A building on a mission can have a small `.dil` file of its own. It only replaces the surfaces whose light differs there, and names them by where their light starts in the whole file. This holds for all 1,110 such files.
+- **Shapes and buildings.** All 209 shapes and 733 of 736 buildings are read. The other three name a file that the game doesn't have. For 37 shapes the stored size is wrong, but they look whole.
+- **Missions.** All 46 load, and no picture, shape or building that they name is missing. Only the scripts of the training missions ask for functions that come with step 5.
+- **Sun and ground.** The light stored for the ground fits the sun of the mission in the 44 missions compared: 0.05 off on average, on a scale from 0 to 1, and 0.14 if the rows ran the other way. The rest should be shadows, which the comparison leaves out.
+- **Turns.** Of 296 stations, generators and panels that stand on the floor of a turned building, 293 do so with our direction, and 110 with the opposite one.
+- **Not checked yet.** Which way each square of the ground is cut into two triangles is taken from Tribes 2. Step 4 needs the answer from the program, because players would sink in or float.
+- **Left out so far.** Lamps that a mission adds (`SimLight`), snow and rain, stars, moving parts of shapes, and the lens flare.
 
 ## Risks
 

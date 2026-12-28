@@ -477,6 +477,13 @@ impl<H: Objects> Vm<H> {
 
     /// Run a script file. False if it is missing or has a syntax error.
     pub fn exec(&mut self, path: &str, no_calls: bool) -> bool {
+        // The first game leaves out the ending.
+        let with_ending = format!("{path}.cs");
+        let path = if self.language == Language::First && !path.contains('.') {
+            &with_ending
+        } else {
+            path
+        };
         let bytes = match self.files.read(path) {
             Ok(bytes) => bytes,
             Err(_) => {

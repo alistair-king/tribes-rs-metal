@@ -10,6 +10,7 @@ use crate::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     hash::Table,
     matrix::{self, Transform, Vector},
+    sight::{Sight, FAR, NEAR},
     vm::{number::to_float, Vm},
 };
 use std::{collections::HashMap, rc::Rc};
@@ -31,9 +32,6 @@ mod stations;
 mod weather;
 mod windows;
 
-const NEAR: f32 = 0.05;
-/// The sky has no size, so nothing may clip it.
-const FAR: f32 = 10_000.;
 const DEFAULT_FOV: f32 = 90.;
 
 /// What scripts offer for recordings. More would only make pictures rare.
@@ -78,32 +76,6 @@ pub struct Scene {
     /// How often each shield was hit, and the clock at the last hit.
     shields: HashMap<u32, (u32, f32)>,
 }
-/// The camera of one picture.
-#[derive(Clone, Copy)]
-struct Sight {
-    eye: Transform,
-    /// Half the width and height of the view one metre ahead.
-    reach: [f32; 2],
-    /// Pixels that one metre covers one metre ahead.
-    pixels: f32,
-    far: f32,
-}
-impl Sight {
-    /// How far ahead a ball is, or nothing if it is out of view.
-    fn see(&self, center: Vector, radius: f32) -> Option<f32> {
-        let from = self.eye.position;
-        let away = std::array::from_fn(|i| center[i] - from[i]);
-        let [x, y, z] = matrix::apply(matrix::transpose(self.eye.rotation), away);
-        let outside =
-            |side: f32, reach: f32| (side.abs() - y * reach) / (1. + reach * reach).sqrt() > radius;
-        let hidden = y < -radius
-            || y > self.far + radius
-            || outside(x, self.reach[0])
-            || outside(z, self.reach[1]);
-        (!hidden).then(|| y.max(NEAR))
-    }
-}
-
 /// Between two places. Turns are small, so mixing the axes is enough.
 fn blend(a: Transform, b: Transform, part: f32) -> Transform {
     let far = (0..3).map(|i| (a.position[i] - b.position[i]).powi(2));
@@ -319,7 +291,7 @@ impl Scene {
             view.fog[3] = FAR;
         }
         self.sunlight(vm);
-        self.aim(eye, wide, NEAR, far)
+        Sight::aim(&mut self.feed.view, eye, wide, NEAR, far)
     }
     fn sunlight(&mut self, vm: &Vm<Sim>) {
         let view = &mut self.feed.view;
@@ -331,35 +303,6 @@ impl Scene {
             view.ambient = vm.host.floats(sun, "ambient");
         }
     }
-    /// Point the open view. `wide` is half of what it shows from left to right,
-    /// one metre ahead.
-    fn aim(&mut self, eye: Transform, wide: f32, near: f32, far: f32) -> Sight {
-        let view = &mut self.feed.view;
-        let [_, _, width, height] = view.area;
-        let reach = [wide, wide * height / width.max(1.)];
-        let [x, y, z] = matrix::transpose(eye.rotation);
-        let place = |axis: Vector| -(0..3).map(|i| axis[i] * eye.position[i]).sum::<f32>();
-        let deep = FAR / (FAR - near);
-        let rows = [
-            [x.map(|n| n / reach[0]), [place(x) / reach[0], 0., 0.]],
-            [z.map(|n| n / reach[1]), [place(z) / reach[1], 0., 0.]],
-            [y.map(|n| n * deep), [(place(y) - near) * deep, 0., 0.]],
-            [y, [place(y), 0., 0.]],
-        ];
-        view.camera = std::array::from_fn(|column| {
-            rows.map(|[axis, [offset, ..]]| axis.get(column).copied().unwrap_or(offset))
-        });
-        let [ex, ey, ez] = eye.position;
-        view.eye = [ex, ey, ez, 0.];
-        view.sun[3] = far;
-        Sight {
-            eye,
-            reach,
-            pixels: width * 0.5 / wide,
-            far,
-        }
-    }
-
     fn objects(&mut self, vm: &mut Vm<Sim>, sight: &Sight, viewer: u32, part: f32) {
         let first = first_person(vm);
         self.places.clear();

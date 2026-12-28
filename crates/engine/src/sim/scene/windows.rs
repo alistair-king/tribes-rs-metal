@@ -50,7 +50,13 @@ impl Scene {
             return;
         };
         self.sunlight(vm);
-        let sight = self.aim(from.eye(), from.wide, MAP_NEAR, MAP_FAR);
+        let sight = Sight::aim(
+            &mut self.feed.view,
+            from.eye(),
+            from.wide,
+            MAP_NEAR,
+            MAP_FAR,
+        );
         let first = self.feed.draws.len();
         self.terrain(vm, &sight);
         for id in vm.host.space.placed.clone() {
@@ -72,7 +78,7 @@ impl Scene {
         self.feed.view.sun = [x, y, z, 0.];
         self.feed.view.sun_color = [0.7, 0.7, 0.7, 1.];
         self.feed.view.ambient = [0.4, 0.4, 0.4, 1.];
-        let sight = self.aim(eye, views::Model::wide(), NEAR, FAR);
+        let sight = Sight::aim(&mut self.feed.view, eye, views::Model::wide(), NEAR, FAR);
         let first = self.feed.draws.len();
         self.menu_model(vm, look, &sight);
         self.sort(first, &sight);

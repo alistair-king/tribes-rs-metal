@@ -1,7 +1,9 @@
 //! Shapes (`.dts`) and the sequences that belong to them (`.dsq`), whatever
 //! they show. Players use rigid parts, so skins are not supported.
+mod first;
+
 use super::matrix::{self, Transform, Vector};
-use crate::invalid;
+use crate::{draw::Vertex, invalid};
 use std::{io, ops::Range};
 
 /// Positions, normals or texture coordinates of one frame lie together.
@@ -14,6 +16,13 @@ pub struct Mesh {
     /// Texture coordinates in one frame.
     pub uv_frame: usize,
     pub faces: Vec<Face>,
+}
+/// Triangles of one material, among those of a mesh.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub first: u32,
+    pub count: u32,
+    pub material: Option<usize>,
 }
 #[derive(Clone, Copy)]
 pub struct Face {
@@ -33,6 +42,12 @@ pub struct Object {
     /// One mesh for each level of detail.
     pub meshes: Range<usize>,
     state: State,
+}
+impl Object {
+    /// Without any sequence.
+    pub fn visible(&self) -> bool {
+        self.state.visible > 0.
+    }
 }
 /// Marks that sequences place on an object, such as scorches.
 pub struct Decal {
@@ -65,6 +80,8 @@ pub struct Material {
     /// Without extension.
     pub name: String,
     pub flags: u32,
+    /// Instead of a picture. Only the first game has it.
+    pub color: Option<[u8; 3]>,
 }
 impl Material {
     pub const TRANSLUCENT: u32 = 4;
@@ -443,6 +460,39 @@ fn sorted(clusters: &[[usize; 3]], all: Vec<Vec<Face>>) -> Vec<Vec<Face>> {
     kept.map(|(faces, _)| faces).collect()
 }
 impl Mesh {
+    /// What to draw of one frame, sorted by material.
+    pub fn triangles(&self, frame: usize, uv_frame: usize) -> (Vec<Vertex>, Vec<Piece>) {
+        let point = |corner: u16| {
+            let i = usize::from(corner) + frame * self.frame;
+            Some(Vertex {
+                position: *self.positions.get(i)?,
+                normal: self.normals.get(i).copied().unwrap_or_default(),
+                uv: *self
+                    .uvs
+                    .get(usize::from(corner) + uv_frame * self.uv_frame)?,
+                light: [0.; 2],
+                color: [255; 4],
+            })
+        };
+        let mut faces = self.faces.clone();
+        faces.sort_by_key(|face| face.material);
+        let (mut vertices, mut pieces) = (Vec::new(), Vec::<Piece>::new());
+        for face in faces {
+            let [Some(a), Some(b), Some(c)] = face.corners.map(point) else {
+                continue;
+            };
+            match pieces.last_mut().filter(|p| p.material == face.material) {
+                Some(piece) => piece.count += 3,
+                None => pieces.push(Piece {
+                    first: vertices.len() as u32,
+                    count: 3,
+                    material: face.material,
+                }),
+            }
+            vertices.extend([a, b, c]);
+        }
+        (vertices, pieces)
+    }
     fn new(
         positions: Vec<Vector>,
         normals: Vec<Vector>,
@@ -482,6 +532,7 @@ fn materials(s: &mut Stream, version: u32) -> io::Result<Vec<Material>> {
         Ok(Material {
             name: name.replace('\\', "/"),
             flags: 0,
+            color: None,
         })
     })?;
     for material in &mut list {
@@ -494,6 +545,9 @@ fn materials(s: &mut Stream, version: u32) -> io::Result<Vec<Material>> {
 
 impl Model {
     pub fn read(bytes: &[u8]) -> io::Result<Self> {
+        if bytes.starts_with(b"PERS") {
+            return first::read(bytes);
+        }
         let mut s = Stream(bytes);
         match s.int()? as u32 & 255 {
             version @ 15..=18 => Self::streamed(s, version),

@@ -11,7 +11,14 @@ const HEAD: usize = 52;
 const RECORD: usize = 256 * 4 + 8;
 const LARGEST: usize = 4096;
 
-pub struct Palettes(HashMap<i32, Colors>);
+/// The palette of most things. It also has the colour of the haze.
+const MAIN: i32 = -1;
+
+pub struct Palettes {
+    colors: HashMap<i32, Colors>,
+    /// What things far away turn into.
+    pub haze: [u8; 3],
+}
 impl Palettes {
     pub fn read(bytes: &[u8]) -> io::Result<Self> {
         let bad = || invalid("not a file of palettes");
@@ -26,12 +33,18 @@ impl Palettes {
             let colors = record.as_chunks().0.first_chunk().copied();
             Some((number(record, 1024)? as i32, colors?))
         };
-        records
+        let colors: HashMap<_, _> = records
             .iter()
             .map(palette)
             .collect::<Option<_>>()
-            .map(Self)
-            .ok_or_else(bad)
+            .ok_or_else(bad)?;
+        let haze = number(bytes, 16).ok_or_else(bad)? as usize;
+        let haze = colors.get(&MAIN).and_then(|main| main.get(haze));
+        let [r, g, b, _] = haze.copied().unwrap_or_default();
+        Ok(Self {
+            colors,
+            haze: [r, g, b],
+        })
     }
 }
 
@@ -90,7 +103,7 @@ pub fn picture(bytes: &[u8], palettes: &Palettes) -> io::Result<(Picture, Kind)>
     let row = across.next_multiple_of(4);
     let dots = dots.get(..row * down).ok_or_else(bad)?;
     let palette = palette.map_or(-1, |n| n as i32);
-    let colors = palettes.0.get(&palette);
+    let colors = palettes.colors.get(&palette);
     let colors = colors.ok_or_else(|| invalid(&format!("palette {palette} is missing")))?;
     let kind = Kind::of(flags);
     let dots = dots.chunks_exact(row).flat_map(|row| &row[..across]);

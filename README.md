@@ -140,6 +140,17 @@ target/release/tribes recording FILE.rec
 
 It prints the protocol, length and mission, and how many packets could be read.
 
+### The first Tribes
+
+Support for Starsiege: Tribes from 1998 has just begun. So far you can fly through its missions, where nothing moves yet. Put `tribes_fullgame.zip` into `original/`, then:
+
+```sh
+target/release/tribes first              # list the missions
+target/release/tribes first Raindance    # fly through one
+```
+
+The mouse turns the camera, `W` `A` `S` `D` fly, the space bar and `C` go up and down, and Shift makes it five times as fast. Escape gives the mouse back, and a click takes it again. The [plan](plans/pending/2026-12-28-first-tribes.md) says what comes next.
+
 ## In a browser
 
 The page runs the same engine and the same scripts. You need a browser with WebGPU. We tested Firefox, Chrome and Safari on a Mac with Apple Silicon, and nothing on other systems yet.

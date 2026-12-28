@@ -137,6 +137,17 @@
       "url": "https://github.com/gfx-rs/wgpu",
       "notes": "Used as a library. It draws in browsers, and on a Mac only in tests.",
       "used_in": ["crates/gpu/src/", "crates/web/src/screen.rs"]
+    },
+    {
+      "id": "tribes1-format-notes",
+      "title": "Notes on the file formats of Starsiege: Tribes, by jamesu",
+      "url": "https://gist.github.com/jamesu/9d25c16d5d11b402f9dc75d11df76177",
+      "notes": "No licence, so only a hint. Every format was checked against the files of the game. The notes swap the object records of shapes of version 7 and 8, and leave out the light of buildings.",
+      "used_in": [
+        "crates/engine/src/first/",
+        "crates/engine/src/model/first.rs",
+        "crates/engine/src/interior/first.rs"
+      ]
     }
   ]
 }

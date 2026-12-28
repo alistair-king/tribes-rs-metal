@@ -38,6 +38,7 @@ Its tests draw real pictures with `tribes-mac`, so they need a Mac. File names o
 | [scene.md](scene.md) | `sim/scene`, `sim/sound`, `crates/frame` and `crates/mac`: what is seen and heard |
 | [web.md](web.md) | `crates/web`: the engine in a browser |
 | [network.md](network.md) | `network`: recordings and the messages of the original |
+| [first.md](first.md) | `first`, `model/first`, `interior/first`: the first Tribes |
 | [shared.md](shared.md) | `collision`, `movement`, `interior`, `terrain`, `spawns`, `model`, `nav`, `matrix`, `audio` |
 
 ## One second in the life of the game

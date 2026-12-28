@@ -1,11 +1,12 @@
 # Changelog
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-28
 
 ### Added
 
 - The first Tribes, step 1: its game folder is found and unpacked from `original/tribes_fullgame.zip`, and its volumes, palettes, pictures and ground can be read.
 - The first Tribes, step 2: the script machine reads the older form of the language. All missions and all scripts that the game runs are valid.
+- The first Tribes, step 3: `tribes first MISSION` flies through a mission with a free camera, and `tribes first` lists all 46. It shows the ground, the sky, buildings with their light, and everything with a shape. Nothing moves yet, and nothing stops the camera.
 
 ## 0.2.77 — 2026-12-28
 

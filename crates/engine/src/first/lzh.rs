@@ -141,7 +141,7 @@ impl Bits<'_> {
 }
 
 /// Unpack this many bytes. Also says how many were read.
-pub(super) fn unpack(bytes: &[u8], size: usize) -> io::Result<(Vec<u8>, usize)> {
+pub(crate) fn unpack(bytes: &[u8], size: usize) -> io::Result<(Vec<u8>, usize)> {
     let mut bits = Bits { bytes, at: 0 };
     let mut tree = Tree::new();
     // Copies can reach before the start, where the window holds spaces.

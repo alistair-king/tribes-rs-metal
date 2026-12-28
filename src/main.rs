@@ -1,11 +1,13 @@
 use std::{
     collections::BTreeMap,
     env, io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 use tribes_engine::{
-    boot, install,
+    boot,
+    first::{self, unpack, viewer::Viewer, world},
+    install,
     network::recording::{self, Block, Recording},
     play::Play,
     prefs,
@@ -15,6 +17,8 @@ use tribes_engine::{
 };
 use tribes_mac::Mac;
 
+/// Files of the player that belong to the first game.
+const FIRST_USER: &str = "user/first";
 /// Everything after the command goes to the original start script.
 const HELP: &str = "\
 Usage: tribes [game] [options]     play in a window
@@ -22,6 +26,8 @@ Usage: tribes [game] [options]     play in a window
                                    and list the engine calls a mod still lacks
        tribes play FILE            watch a recording
        tribes recording FILE       show what a recording holds
+       tribes first [MISSION]      fly through a mission of the first Tribes,
+                                   or list its missions
 
 Options of the original game, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
@@ -50,6 +56,11 @@ fn start() -> io::Result<()> {
         },
         Some("recording") => match &args[1..] {
             [file] => show_recording(Path::new(file)),
+            _ => Err(io::Error::other(HELP)),
+        },
+        Some("first") => match &args[1..] {
+            [] => list_first_missions(),
+            [mission] => fly(mission),
             _ => Err(io::Error::other(HELP)),
         },
         Some("help" | "-h" | "--help") => {
@@ -102,6 +113,26 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
         Some(options) => Err(become_server(&options)),
         None => Ok(()),
     }
+}
+fn first_game() -> io::Result<PathBuf> {
+    unpack::game_data(Path::new(first::ARCHIVE), Path::new("cache"))
+}
+fn list_first_missions() -> io::Result<()> {
+    for mission in world::missions(&first_game()?, Path::new(FIRST_USER))? {
+        println!("{mission}");
+    }
+    Ok(())
+}
+/// Look at a mission of the first game with a free camera.
+fn fly(mission: &str) -> io::Result<()> {
+    let mut viewer = Viewer::open(&first_game()?, Path::new(FIRST_USER), mission)?;
+    for line in &viewer.warnings {
+        eprintln!("{line}");
+    }
+    println!(
+        "W A S D to fly, space and C for up and down, Shift for faster, Escape for the mouse."
+    );
+    tribes_mac::run("Tribes", &mut viewer)
 }
 /// Start over with other options, in the same terminal. Only returns if that
 /// fails.
