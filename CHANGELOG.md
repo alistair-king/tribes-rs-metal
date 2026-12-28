@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.7 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 6, part 1: the menus. `tribes first` runs the original start script, which opens the original menu with its own pictures and fonts. You can add a player, choose a mission and read its briefing. "Host game" gets as far as the loading page. On the options page the tabs are empty, and the server list and chat do nothing yet.
+
+### Changed
+
+- `tribes first` opens the menu. `tribes first missions` lists the missions.
+
 ## 0.3.6 — 2026-12-28
 
 ### Added

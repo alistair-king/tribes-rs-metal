@@ -168,6 +168,8 @@ pub struct Vm<H: Objects> {
     tags: Tags,
     /// Texts of the first Tribes, with their numbers.
     numbered: BTreeMap<Name, (u32, Option<Name>)>,
+    /// The same texts by their numbers. The last script decides.
+    number_texts: HashMap<u32, Name>,
     random: u32,
     /// The last text a script computed. A function without `return` gives it
     /// back, and stock scripts depend on that.
@@ -196,6 +198,7 @@ impl<H: Objects> Vm<H> {
         let mut vm = Self {
             language,
             numbered: BTreeMap::new(),
+            number_texts: HashMap::new(),
             host,
             files,
             platform: &NoPlatform,
@@ -598,6 +601,15 @@ impl<H: Objects> Vm<H> {
     /// with `%1` to `%9` filled in. None if the text is not a tag.
     pub fn expand_tag(&self, tag: &str, args: &[Rc<str>]) -> Option<String> {
         self.tags.expand(tag, args)
+    }
+    /// The number behind a name like `IDGUI_MAIN_MENU` in the first Tribes.
+    pub(crate) fn number_named(&self, name: &str) -> Option<u32> {
+        let found = self.numbered.get(name.to_ascii_lowercase().as_str())?;
+        Some(found.0)
+    }
+    /// The text for such a number, if it has one.
+    pub(crate) fn numbered_text(&self, number: u32) -> Option<&Name> {
+        self.number_texts.get(&number)
     }
     /// The number of a tag for this text.
     pub fn add_tag(&mut self, text: &str) -> Rc<str> {

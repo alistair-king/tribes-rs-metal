@@ -6,7 +6,7 @@ use std::{
 };
 use tribes_engine::{
     boot,
-    first::{self, unpack, viewer::Viewer, world},
+    first::{self, program::Program, unpack, viewer::Viewer, world},
     install,
     network::recording::{self, Block, Recording},
     play::Play,
@@ -26,8 +26,9 @@ Usage: tribes [game] [options]     play in a window
                                    and list the engine calls a mod still lacks
        tribes play FILE            watch a recording
        tribes recording FILE       show what a recording holds
-       tribes first [MISSION]      walk through a mission of the first Tribes,
-                                   or list its missions
+       tribes first [options]      open the menu of the first Tribes
+       tribes first missions       list its missions
+       tribes first MISSION        walk through one of them
 
 Options of the original game, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
@@ -59,8 +60,9 @@ fn start() -> io::Result<()> {
             _ => Err(io::Error::other(HELP)),
         },
         Some("first") => match &args[1..] {
-            [] => list_first_missions(),
-            [mission] => explore(mission),
+            [command] if command == "missions" => list_first_missions(),
+            [mission] if !mission.starts_with('-') => explore(mission),
+            options if options.iter().all(|option| option.starts_with('-')) => play_first(options),
             _ => Err(io::Error::other(HELP)),
         },
         Some("help" | "-h" | "--help") => {
@@ -122,6 +124,16 @@ fn list_first_missions() -> io::Result<()> {
         println!("{mission}");
     }
     Ok(())
+}
+/// Start the first game as its own program does.
+fn play_first(options: &[String]) -> io::Result<()> {
+    let options: Vec<_> = options.iter().map(String::as_str).collect();
+    let mut program = Program::start(&first_game()?, Path::new(FIRST_USER), &options)?;
+    for line in program.warnings() {
+        eprintln!("{line}");
+    }
+    program.vm.echo = true;
+    tribes_mac::run("Tribes", &mut program)
 }
 /// Walk through a mission of the first game, or look at it from the air.
 fn explore(mission: &str) -> io::Result<()> {

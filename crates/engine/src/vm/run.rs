@@ -556,6 +556,9 @@ impl<H: Objects> Vm<H> {
             }
             Statement::Numbered(name, number, text) => {
                 self.numbered.insert(name.clone(), (*number, text.clone()));
+                if let Some(text) = text.clone().filter(|text| !text.is_empty()) {
+                    self.number_texts.insert(*number, text);
+                }
             }
             Statement::Function(function) => {
                 if !self.no_calls {

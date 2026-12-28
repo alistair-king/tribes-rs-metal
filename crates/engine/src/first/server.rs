@@ -77,27 +77,27 @@ impl Server {
 /// Start a server with a mission. `user` holds what the scripts write.
 pub fn start(game: &Path, user: &Path, mission: &str) -> io::Result<Vm<World>> {
     let mut vm = Vm::new(World::default(), Vfs::open(game, user)?);
-    functions::register(&mut vm);
     register(&mut vm);
-    let arguments = ["Tribes", "-dedicated", mission];
-    for (i, argument) in arguments.into_iter().enumerate() {
-        vm.set_global(&format!("cargv{i}"), argument);
+    run(&mut vm, &["-dedicated", mission])?;
+    let loaded = vm.global("missionName");
+    if !loaded.eq_ignore_ascii_case(mission) || vm.host.object("MissionGroup").is_none() {
+        return Err(invalid(&format!("no mission {mission}")));
+    }
+    Ok(vm)
+}
+/// Run the first script of the game with the options of a command line.
+pub(super) fn run(vm: &mut Vm<World>, options: &[&str]) -> io::Result<()> {
+    for (i, argument) in ["Tribes"].iter().chain(options).enumerate() {
+        vm.set_global(&format!("cargv{i}"), *argument);
     }
     let script = from_bytes(&vm.files.read_root(START)?);
     if !vm.exec_source(START, &script, false) {
         return Err(invalid(&format!("{START} can't be read")));
     }
-    let loaded = vm.global("missionName");
-    if !loaded.eq_ignore_ascii_case(mission) || vm.host.object("MissionGroup").is_none() {
-        for (_, l) in &vm.console {
-            println!("CON {l}");
-        }
-        println!("MIS {:?}", vm.missing);
-        return Err(invalid(&format!("no mission {mission}")));
-    }
-    Ok(vm)
+    Ok(())
 }
-fn register(vm: &mut Vm<World>) {
+pub(super) fn register(vm: &mut Vm<World>) {
+    functions::register(vm);
     vm.register("", "resetSimTime", 0, 0, |vm, _| {
         vm.host.server.time = 0.;
         "true".into()

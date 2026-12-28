@@ -5,7 +5,7 @@ use super::{
     ground::{self, Ground},
     inventory, moving,
     player::Move,
-    server, shots, space, turrets, vehicles,
+    screen, server, shots, space, turrets, vehicles,
 };
 use crate::{
     invalid,
@@ -74,6 +74,7 @@ pub struct World {
     pub(super) instant: Option<u32>,
     pub(super) server: server::Server,
     pub(super) bots: Vec<bots::Bot>,
+    pub(super) screens: screen::Screens,
     pub(super) space: space::Space,
     /// The shapes that were needed, by their files.
     pub(super) looks: HashMap<String, Rc<space::Look>>,
@@ -228,6 +229,11 @@ impl World {
     pub(super) fn name(&self, id: u32) -> Rc<str> {
         self.get(id).map_or("".into(), |object| object.name.clone())
     }
+    pub(super) fn set_name(&mut self, id: u32, name: &str) {
+        if let Some(object) = self.get_mut(id) {
+            object.name = name.into();
+        }
+    }
     pub(super) fn base(&self, id: u32) -> Option<&Base> {
         self.objects.get(&id)?.base.as_deref()
     }
@@ -310,6 +316,7 @@ impl World {
     fn is_group(&self, id: u32) -> bool {
         self.get(id)
             .is_some_and(|object| is_one_of(&object.class, &GROUPS))
+            || self.screens.controls.contains_key(&id)
     }
     pub(super) fn group(&self, id: u32) -> Option<u32> {
         self.get(id)?.group
@@ -502,6 +509,21 @@ impl World {
         self.put(self.last, self.object("MissionCleanup"));
         self.last
     }
+    /// A control of a screen, last in the one around it.
+    pub(super) fn put_control(&mut self, class: &str, name: &str, group: Option<u32>) -> u32 {
+        let object = Object {
+            class: class.into(),
+            name: name.into(),
+            group: None,
+            members: Vec::new(),
+            fields: Fields::new(),
+            base: None,
+        };
+        self.last = self.last.max(FIRST_OBJECT - 1) + 1;
+        self.objects.insert(self.last, object);
+        self.put(self.last, group);
+        self.last
+    }
     pub(super) fn remove_shot(&mut self, id: u32) {
         if self.objects.contains_key(&id) {
             self.take(id, self.group(id));
@@ -532,6 +554,7 @@ pub(super) fn delete(vm: &mut Vm<World>, id: u32) {
     }
     world.objects.remove(&id);
     world.server.forget(id);
+    world.screens.forget(id);
     bots::forget(world, id);
     world.is_changed = true;
     if world.instant == Some(id) {

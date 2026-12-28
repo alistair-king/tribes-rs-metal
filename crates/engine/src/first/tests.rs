@@ -1,5 +1,6 @@
 //! What needs the game itself.
 mod play;
+mod screen;
 
 use super::*;
 use crate::{
@@ -14,13 +15,17 @@ use std::{collections::BTreeMap, path::PathBuf};
 fn nobody() -> PathBuf {
     std::env::temp_dir().join("no-such-player")
 }
-/// Start a server. What its scripts write goes away again.
-fn begin(mission: &str) -> Vm<world::World> {
+/// A new folder for a player of this test.
+fn somebody() -> PathBuf {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     let name = format!("tribes-first-{}-{number}", std::process::id());
-    let user = std::env::temp_dir().join(name);
+    std::env::temp_dir().join(name)
+}
+/// Start a server. What its scripts write goes away again.
+fn begin(mission: &str) -> Vm<world::World> {
+    let user = somebody();
     let vm = server::start(&installed(), &user, mission).unwrap();
     let _ = std::fs::remove_dir_all(user);
     vm
@@ -246,8 +251,7 @@ fn all_buildings_can_be_read() {
 }
 
 /// Pictures of a mission, also saved in `target/pictures` for a person.
-fn shoot(viewer: &mut viewer::Viewer, name: &str) -> crate::draw::Picture {
-    use crate::draw::Game;
+fn shoot(viewer: &mut impl crate::draw::Game, name: &str) -> crate::draw::Picture {
     let feed = viewer.frame(0., [960., 600.]);
     // The next picture needs everything again.
     let new = feed.take_new();

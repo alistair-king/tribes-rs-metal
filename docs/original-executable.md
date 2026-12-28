@@ -291,6 +291,19 @@ Read from the program, and used in `first/weapons.rs` and `first/shots.rs`. Valu
 
 Not compared with the original by running it: all of the above comes from reading. Which test the program uses between that ball and a player is our reading of its setup, not of the test itself. The steps between two bounces of a grenade are limited to ten in ours.
 
+## The screens of the first Tribes
+
+This too is about `Tribes.exe` of 1998.
+
+- **Numbers.** The `*.strings.cs` files give names to numbers, and often a file. Fonts are 15xxxx, pictures 16xxxx, lists of pictures 17xxxx and palettes 18xxxx. Pages are 100001 to 109999, dialogs 110000 to 119999 and script lines 120000 to 129999.
+- **What a click does** (0x53a260). First the control's own command runs, then `Name::onAction`, and then its number is sent. The canvas (0x5356f4) opens the page or dialog, or runs the line, that belongs to it. 110001 and 110002 close a dialog.
+- **Opening a page** (0x5357d0). The page gets the name of its file with `Gui`. The old one gets `onClose`, the new one `onOpen`. For some pages the program has a helper of its own, for example for new players (0x4dbdc8) and for hosting (0x4da420).
+- **Buttons** (0x49f21c, 0x49f2ac). Their pictures are `NAME_DF`, `ON`, `NA`, `BD` and `BO`: normal, chosen or under the mouse, not usable, behind a dialog, and chosen behind a dialog.
+- **Marks in texts** (0x54c2bc). `<f1>` chooses a font, `<jc>` centres, `<s3>` sets the space between lines in halves of a line, `<l5>` and `<r5>` move the margins, `<v…>` stands for the value of a variable, and `<b4,0:file.bmp>` is a picture with text beside it.
+- **Fonts** (`.pft`). The size that is written for the picture with the letters is 32 bytes too small. The sizes of the parts inside are right.
+
+We read this in the program and didn't run it. How the open list of a combo box and the cursor in a text field look is partly our choice.
+
 ## How players of the first Tribes move
 
 This part is about `Tribes.exe` of the first game (1998), not about Tribes 2. Addresses are those of the program in `tribes_fullgame.zip`. Values in *italics* come from the data block in `ArmorData.cs`. Gravity is `contGravity` of the mission.

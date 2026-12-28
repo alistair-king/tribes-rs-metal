@@ -46,6 +46,12 @@ impl Palettes {
             haze: [r, g, b],
         })
     }
+    /// A colour of the main palette, as screens name them.
+    pub fn color(&self, number: u8) -> [u8; 4] {
+        let main = self.colors.get(&MAIN);
+        let [r, g, b, _] = main.map_or([0; 4], |main| main[usize::from(number)]);
+        [r, g, b, 255]
+    }
 }
 
 /// How a picture mixes with what is behind it.
@@ -76,6 +82,35 @@ fn number(bytes: &[u8], at: usize) -> Option<u32> {
 }
 /// A picture with the colours of its palette. Smaller copies are left out.
 pub fn picture(bytes: &[u8], palettes: &Palettes) -> io::Result<(Picture, Kind)> {
+    let dots = dots(bytes)?;
+    let colors = palettes.colors.get(&dots.palette);
+    let missing = || invalid(&format!("palette {} is missing", dots.palette));
+    let colors = colors.ok_or_else(missing)?;
+    let kind = Kind::of(dots.flags);
+    let color = |dot: &u8| {
+        let mut color = colors[usize::from(*dot)];
+        if !matches!(kind, Kind::Cut | Kind::Translucent) {
+            color[3] = 255;
+        }
+        color
+    };
+    let [width, height] = dots.size;
+    let picture = Picture {
+        width,
+        height,
+        pixels: dots.rows.iter().flat_map(color).collect(),
+    };
+    Ok((picture, kind))
+}
+/// A picture before it has colours.
+pub(super) struct Dots {
+    pub size: [u32; 2],
+    /// One byte for each pixel.
+    pub rows: Vec<u8>,
+    flags: u32,
+    palette: i32,
+}
+pub(super) fn dots(bytes: &[u8]) -> io::Result<Dots> {
     let bad = || invalid("not a picture of the first game");
     if !bytes.starts_with(b"PBMP") {
         return Err(bad());
@@ -102,27 +137,13 @@ pub fn picture(bytes: &[u8], palettes: &Palettes) -> io::Result<(Picture, Kind)>
     }
     let row = across.next_multiple_of(4);
     let dots = dots.get(..row * down).ok_or_else(bad)?;
-    let palette = palette.map_or(-1, |n| n as i32);
-    let colors = palettes.colors.get(&palette);
-    let colors = colors.ok_or_else(|| invalid(&format!("palette {palette} is missing")))?;
-    let kind = Kind::of(flags);
-    let dots = dots.chunks_exact(row).flat_map(|row| &row[..across]);
-    let color = |dot: &u8| {
-        let mut color = colors[usize::from(*dot)];
-        if !matches!(kind, Kind::Cut | Kind::Translucent) {
-            color[3] = 255;
-        }
-        color
-    };
-    let pixels = dots.flat_map(color).collect();
-    Ok((
-        Picture {
-            width,
-            height,
-            pixels,
-        },
-        kind,
-    ))
+    let rows = dots.chunks_exact(row).flat_map(|row| &row[..across]);
+    Ok(Dots {
+        size: [width, height],
+        rows: rows.copied().collect(),
+        flags,
+        palette: palette.map_or(MAIN, |n| n as i32),
+    })
 }
 
 #[cfg(test)]

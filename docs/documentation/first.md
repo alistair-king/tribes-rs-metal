@@ -57,9 +57,27 @@ The [notes on the original program](../original-executable.md#how-players-of-the
 
 `sight.rs` (which part of the world a camera sees) and `Mesh::triangles` serve both games.
 
+## The screens
+
+`Program` in **`first/program.rs`** is the player's side: `start(game, user, options)` runs `console.cs` as `Tribes.exe` would, and the scripts open the menu. It is a `Game`, so a window gives it events and asks it for pictures. The page is always 480 high and is enlarged to the window. Player and server share one script engine. Functions for drivers, disc music and old internet services do nothing.
+
+All in **`first/screen/`**, with the state in `first/screen.rs`:
+
+- **`screen.rs`**: `Control` is one part of a page, and `Screens` holds them all, the open page, its dialogs, and what the mouse is over or holds. `show` opens a page and calls `onClose` and `onOpen` of the scripts. `push` and `hide` are for dialogs. `find` gets the control that a script means by number, by the name of the number, or by name.
+- **`file.rs`**: `read(bytes)` takes a `.gui` file apart.
+- **`functions.rs`**: `Control::`, `TextList::`, `FGCombo::` and the other functions that scripts call.
+- **`helpers.rs`**: the few things that the original program itself does on a page, such as adding a player.
+- **`input.rs`**: `event(vm, event)` passes on mouse and keys. `act` runs what a control does.
+- **`lists.rs`**: lists, combo boxes and scroll bars.
+- **`markup.rs`**: `lay_out(text, width, fonts, picture)` breaks texts with marks such as `<f1>` into lines.
+- **`art.rs`**: `Art` reads pictures, lists of pictures and fonts, with the colours of the page's palette.
+- **`paint.rs`**: `draw(vm, art, feed, scale)` draws the page and its dialogs.
+
 ## Tests
 
 `first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions, areas, each weapon fired at another player, every lift and door of all missions, turrets that shoot at one team and not at the other, and vehicles that are bought, flown, crashed and left. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
+
+`first/tests/screen.rs` reads all screens, clicks every button of nine pages and compares where it leads with its script, and goes from the first start to the page where a match begins.
 
 Two files hold numbers that the original program worked out in an emulator. `walks.txt` has 56 random walks on made-up ground and in buildings of the game, and `balls.txt` has 300 balls next to triangles. To compare with other walks, name a file in `WALKS`.
 

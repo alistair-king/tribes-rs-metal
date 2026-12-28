@@ -142,14 +142,15 @@ It prints the protocol, length and mission, and how many packets could be read.
 
 ### The first Tribes
 
-Support for Starsiege: Tribes from 1998 has just begun. So far you can walk, jump, ski and jet through its missions, but nothing else moves yet. Put `tribes_fullgame.zip` into `original/`, then:
+Support for Starsiege: Tribes from 1998 has just begun. So far its original menu opens, and you can walk, jump, ski and jet through its missions. You can't get from the menu into a match yet. Put `tribes_fullgame.zip` into `original/`, then:
 
 ```sh
-target/release/tribes first              # list the missions
+target/release/tribes first              # open the original menu
+target/release/tribes first missions     # list the missions
 target/release/tribes first Raindance    # walk through one
 ```
 
-The mouse turns you, `W` `A` `S` `D` walk, the space bar jumps, the right mouse button is the jet, and `X` crouches. To ski, hold the space bar while you go downhill. `F` changes between walking and flying: there the space bar and `C` go up and down, and Shift makes it five times as fast. Escape gives the mouse back, and a click takes it again. The [plan](plans/pending/2026-12-28-first-tribes.md) says what comes next.
+In a mission, the mouse turns you, `W` `A` `S` `D` walk, the space bar jumps, the right mouse button is the jet, and `X` crouches. To ski, hold the space bar while you go downhill. `F` changes between walking and flying: there the space bar and `C` go up and down, and Shift makes it five times as fast. Escape gives the mouse back, and a click takes it again. The [plan](plans/pending/2026-12-28-first-tribes.md) says what comes next.
 
 ## In a browser
 
