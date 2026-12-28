@@ -185,6 +185,37 @@ fn a_received_shot_flies_and_ends_where_the_server_says() {
     }
     assert!(vm.host.get(id).is_some());
 }
+/// Servers with the Classic scripts set gravity to -26.9.
+#[test]
+fn grenades_fall_with_the_gravity_of_the_server() {
+    let (mut vm, _user) = machine("grenade-gravity");
+    vm.eval_text(
+        "datablock GrenadeProjectileData(Shell) { gravityMod = 1.1; lifetimeMS = 9000; };
+        $shot = new GrenadeProjectile() { dataBlock = Shell; };",
+    );
+    let id = vm.global("shot").parse().unwrap();
+    vm.host.mirrored = true;
+    for (gravity, fall) in [(-20., 10.791), (-26.9, 14.514)] {
+        vm.eval_text(&format!("setGravity({gravity});"));
+        let fields = vec![
+            ("position", wire::Value::Place([0., 0., 500.])),
+            ("velocity", wire::Value::Place([50., 0., 0.])),
+        ];
+        let class = "GrenadeProjectile";
+        vm.receive_shot(id, &wire::Record { class, fields }, &BTreeMap::new(), true);
+        for _ in 0..50 {
+            vm.tick_projectile(id);
+        }
+        // Speed changes before the place does in every tick.
+        let time = 50. * 0.032;
+        let low = 500. - fall * time * (time + 0.032) / 2.;
+        let [x, _, z] = vm.host.position(id);
+        assert!(
+            (x - 80.).abs() < 0.01 && (z - low).abs() < 0.01,
+            "{x} {z} {low}"
+        );
+    }
+}
 #[test]
 #[ignore = "requires recordings and the local installer"]
 fn recorded_objects_come_and_go_as_listed() {

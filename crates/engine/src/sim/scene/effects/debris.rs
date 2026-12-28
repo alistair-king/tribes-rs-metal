@@ -1,5 +1,5 @@
 //! Pieces that fly about: parts of something that broke, and spent shells.
-use super::{add, dot, length, particles::Sprite, particles::GRAVITY, unit};
+use super::{add, dot, length, particles::Sprite, unit};
 use super::{shapes, Dice, Effects, Flow, Path, Scene, Sight};
 use crate::{
     draw::Blend,
@@ -168,7 +168,7 @@ impl Piece {
             return true;
         }
         let n = |vm: &Vm<Sim>, name| vm.host.number(self.data, name);
-        self.velocity[2] += GRAVITY * n(vm, "gravModifier") * seconds;
+        self.velocity[2] += vm.host.space.light_gravity() * n(vm, "gravModifier") * seconds;
         let most = n(vm, "terminalVelocity");
         let speed = length(self.velocity);
         if most > 0. && speed > most {

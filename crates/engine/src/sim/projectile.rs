@@ -31,7 +31,6 @@ const BOUNCE_GAP: f32 = 0.05;
 const SETBACK: f32 = 0.15;
 /// The most kinds of marks that one datablock has.
 const DECALS: usize = 6;
-pub(super) const GRAVITY: f32 = -20. * 0.4905;
 /// Liquids up to this position in the list are water. The rest are lava.
 const LAST_WATER: usize = 3;
 /// Bits that directions keep when they are sent.
@@ -442,7 +441,7 @@ impl Vm<Sim> {
         if liquid.is_some_and(|liquid| liquid.kind <= LAST_WATER) {
             velocity = sum(velocity, velocity, -15. * n("drag") * step);
         }
-        velocity[2] += GRAVITY * n("gravityMod") * step;
+        velocity[2] += self.host.space.light_gravity() * n("gravityMod") * step;
         let mut to = sum(from, velocity, step);
 
         // Lava sets it off.

@@ -307,3 +307,28 @@ fn bots_keep_moving() {
     // Seconds beyond the first thirty in one place, of 1200 in each game.
     assert!(seconds.iter().sum::<f32>() < 100., "{seconds:?}");
 }
+
+/// Triangles over players need a clear view, and go when the player dies.
+#[test]
+#[ignore = "requires the local installer"]
+fn the_dead_and_the_hidden_have_no_marks() {
+    let (mut vm, _user) = join("marks", "Katabatic");
+    vm.eval_text(PUPPETS);
+    vm.eval_text(
+        "$me = LocalClientConnection.player;
+         $foe = puppet(Foe, 2, vectorAdd(front($me, 12), \"0 0 3\")).player;",
+    );
+    let [me, foe] = ["$me", "$foe"].map(|name| number(&mut vm, name));
+    let marked = |vm: &mut crate::vm::Vm<super::Sim>| {
+        let eye = vm.eye(me).position;
+        [vm.can_be_marked(foe), vm.in_sight(eye, me, foe)]
+    };
+    assert_eq!(marked(&mut vm), [true, true]);
+    vm.eval_text("$foe.setCloaked(true);");
+    assert_eq!(marked(&mut vm), [false, true]);
+    vm.eval_text("$foe.setCloaked(false); $at = $foe.getPosition();");
+    vm.eval_text("$foe.setTransform(vectorAdd($at, \"0 0 -40\"));");
+    assert_eq!(marked(&mut vm), [true, false]);
+    vm.eval_text("$foe.setTransform($at); $foe.applyDamage(100);");
+    assert_eq!(marked(&mut vm), [false, true]);
+}

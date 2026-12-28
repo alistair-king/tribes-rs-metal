@@ -523,7 +523,7 @@ impl Vm<Sim> {
             return (time <= life).then(|| after(time));
         }
         if is("GrenadeProjectileData") {
-            let fall = 0.4905 * 20. * n("gravityMod");
+            let fall = -self.host.space.light_gravity() * n("gravityMod");
             let time = lob(way, velocity, n("muzzleVelocity"), fall)?;
             let mut aim: Vector = after(time);
             aim[2] += fall * 0.5 * time;

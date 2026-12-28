@@ -1,7 +1,7 @@
 //! Marks over the beacons and target lasers of the player's own side. Where a
 //! weapon has to point to hit one, there is a second mark.
 use super::{
-    super::{lock, projectile::GRAVITY, Sim},
+    super::{lock, Sim},
     look::Color,
     paint::{Area, Painter},
 };
@@ -32,7 +32,7 @@ fn aim(vm: &Vm<Sim>, shot: u32, from: Vector, to: Vector) -> Option<Vector> {
         let slope = slope(
             [flat, way[2]],
             n("muzzleVelocity"),
-            -GRAVITY * n("gravityMod"),
+            -vm.host.space.light_gravity() * n("gravityMod"),
         )?;
         let [x, y] = [way[0], way[1]].map(|n| n / flat.max(1e-3));
         let long = slope.hypot(1.);

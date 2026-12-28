@@ -78,6 +78,8 @@ These come from reading the code of each function. The tests in `crates/engine/s
 
 **Projectiles.** A projectile moves for the first time in the tick it is fired, and passes through its source for six ticks. Straight shots plan their whole path when fired, first against fixed things and then against water, and look for moving things each tick. A shot stays in the world for up to 13 ticks after its end. The speed taken over from the shooter is rounded to whole metres a second, and directions to the precision they have on the network. Grenades start 0.15 m behind the muzzle and bounce until `armingDelayMS` is over. A bounce first takes `grenadeFriction` off the slide and then multiplies the speed by `grenadeElasticity`. Grenades never call `onCollision`.
 
+**Gravity.** Shots, debris and particles fall with 0.4905 of the gravity that `setGravity` or a `GravityEvent` sets (`0x633f02`, `0x6860d2`, `0x62592a`). At the usual -20 that is 9.81. In our recordings, the servers with -26.9 let grenades fall at 13.195 for each `gravityMod`, which is the same share.
+
 **Bolts and bombs.** An energy projectile falls like a grenade but bounces without losing speed. It goes off when it touches anything that can be damaged, or anything at all after `armingDelayMS`, and it can hit whoever fired it. `onExplode` comes before `onCollision`. After five bounces in one tick it disappears. A bomb goes off at the first touch.
 
 **Beams.** A sniper shot looks once along `maxRifleRange` and calls `onCollision` if it hits something that can be damaged. It never calls `onExplode`. A targeting laser looks again every tick. Repair beams and shock lances are only pictures, and the scripts do the work. An ELF beam takes what is straight ahead, or else something within `beamHitWidth` degrees, and calls `zapTarget` and `unzapTarget` when that changes.
@@ -151,6 +153,8 @@ A bot asks its weapon whether it is ready, which means that pulling the trigger 
 **Names.** `strToPlayerName` drops leading blanks, control characters and ``, . ' ` %``, keeps one of several blanks and stops after 16 letters (`0x5bada0`).
 
 **Marks in the view.** Their opacity falls with distance, `1 - distance / markerScaleDistance`, but not below `minMarkerScale`.
+
+Players who are corpses or cloaked get no marks (`0x5042c2`, `0x5042d7`). The other marks need a sensor that sees the target and a free line from the eye, no longer than the visible distance (`0x503f00`). For a player the line ends at the eye, for anything else at the middle of its box. A mark with `hudRenderAlways`, or bit 256 of the render mask, needs neither and brings the other marks of its target along.
 
 **Zoom.** `setFov` accepts 1 to 179 degrees and only sets the goal. The view gets there at 90 degrees per `setZoomSpeed` milliseconds, 0 to 2000, where 0 means at once (`0x5bb0a0`). `$cameraFov` holds the angle of the moment.
 

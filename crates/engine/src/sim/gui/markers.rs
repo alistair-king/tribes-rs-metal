@@ -5,6 +5,7 @@ use super::{
         goals::Kind,
         lock,
         methods::{truth, Row},
+        targets::LISTED,
         Sim,
     },
     art::Font,
@@ -29,6 +30,17 @@ struct Style {
     name: bool,
 }
 const STYLES: usize = 8;
+/// What hides most marks behind it.
+const SOLID: [&str; 8] = [
+    "Environment",
+    "Terrain",
+    "Interior",
+    "Water",
+    "StaticShape",
+    "Player",
+    "Item",
+    "Vehicle",
+];
 /// Marks far away are fainter.
 struct Fade {
     reach: f32,
@@ -84,6 +96,31 @@ impl Vm<Sim> {
         let shown: Vec<_> = shown.map(|word| &**word).collect();
         shown.join(" ").trim().into()
     }
+    /// The dead and the cloaked carry no marks and don't tell their names.
+    pub(in crate::sim) fn can_be_marked(&self, id: u32) -> bool {
+        let hidden = |id| self.host.shapes.get(&id).is_some_and(|s| s.cloaked);
+        let player = self.host.is_a(id, "Player");
+        !self.host.is_hidden(id) && !(player && (!self.host.is_alive(id) || hidden(id)))
+    }
+    /// Whether nothing is between a place and something else, and it isn't too
+    /// far away.
+    pub(in crate::sim) fn in_sight(&mut self, eye: Vector, viewer: u32, id: u32) -> bool {
+        let at = if self.host.is_a(id, "Player") {
+            self.eye(id).position
+        } else {
+            let [low, high] = self.world_box(id);
+            std::array::from_fn(|i| (low[i] + high[i]) / 2.)
+        };
+        let sky = self.first_of("Sky");
+        let reach = sky.map(|sky| self.host.number(sky, "visibleDistance"));
+        if reach.is_some_and(|reach| distance(eye, at) > reach) {
+            return false;
+        }
+        let mounts = [viewer, id].map(|id| self.host.mount(id).map_or(id, |(host, _)| host));
+        let mask = self.types(&SOLID);
+        let exempt = [viewer, id, mounts[0], mounts[1]];
+        self.cast(eye, at, mask, &exempt).is_none()
+    }
     /// The nearest thing with a name in the middle of the view.
     fn looked_at(&mut self, p: &Painter, area: &Area, viewer: u32) -> Option<u32> {
         let reach = self.field_number(area.id, "acquireScreenRadius");
@@ -96,7 +133,7 @@ impl Vm<Sim> {
         let shapes = self.host.targets.listed(viewer);
         let shapes = shapes.into_iter().filter(|(id, visible, ..)| {
             let marker = self.host.is_a(*id, "MissionMarker");
-            *visible && !own.contains(id) && !marker && !self.host.is_hidden(*id)
+            *visible && !own.contains(id) && !marker && self.can_be_marked(*id)
         });
         let mut near: Vec<_> = shapes
             .collect::<Vec<_>>()
@@ -133,6 +170,16 @@ struct Marks<'a> {
     margin: i32,
 }
 impl Marks<'_> {
+    /// Whether a mark over a place could be in view.
+    fn is_near_view(&self, p: &Painter, at: Vector) -> bool {
+        let Rect { at: low, size } = self.area.rect;
+        let is_near = |i: usize, n: f32| {
+            let beside = n - low[i] as f32;
+            (-(size[i] as f32)..2. * size[i] as f32).contains(&beside)
+        };
+        let place = p.project(at);
+        place.is_some_and(|[x, y]| is_near(0, x) && is_near(1, y))
+    }
     /// A picture with a line above and one below. Unless `edge` is set it has
     /// to be in view.
     fn draw(
@@ -246,23 +293,28 @@ pub(super) fn paint(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
     };
     for (id, visible, friendly, mask) in listed {
         let data = vm.host.reference(id, "dataBlock");
-        let Some(data) = data.filter(|_| id != control && !vm.host.is_hidden(id)) else {
+        let Some(data) = data.filter(|_| id != control && vm.can_be_marked(id)) else {
             continue;
         };
-        for i in (0..STYLES).filter(|i| mask & 1 << i != 0) {
+        let [low, high] = vm.world_box(id);
+        let at = p.shown(vm, id, low, high);
+        let styles = (0..STYLES).filter(|i| mask & 1 << i != 0);
+        let styles: Vec<_> = styles.map(|i| (i, vm.style(data, i))).collect();
+        // One that always shows brings the others along.
+        let always = mask & LISTED != 0 || styles.iter().any(|(_, style)| style.always);
+        let seen = visible && marks.is_near_view(p, at);
+        if styles.is_empty() || !always && !(seen && vm.in_sight(eye, control, id)) {
+            continue;
+        }
+        for (i, style) in styles {
             let side = if friendly { "friendly" } else { "enemy" };
             let field = format!("hudimagename{side}");
             let name = vm.host.text_at(data, &field, &i.to_string());
-            let style = vm.style(data, i);
-            if !(visible || style.always) {
-                continue;
-            }
             let Some(image) = vm.image(&name) else {
                 continue;
             };
-            let [low, high] = vm.world_box(id);
-            let mut at = p.shown(vm, id, low, high);
             let far = distance(eye, at);
+            let mut at = at;
             if !style.centered {
                 let middle = (low[2] + high[2]) / 2.;
                 at[2] += vm.eye(id).position[2] - middle + above;

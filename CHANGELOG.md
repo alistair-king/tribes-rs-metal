@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.72 — 2026-12-28
+
+### Changed
+
+- Grenades, mortars, debris and smoke fall with the gravity that the server sets. On servers with the Classic scripts they fell too slowly, so explosions happened below the end of the trail.
+- Triangles and names disappear when a player dies, and don't show for cloaked players.
+- As in the original, triangles need a clear line of sight and don't show beyond the visible distance. Marks that always show, such as those of flag carriers, still do.
+
 ## 0.2.71 — 2026-12-28
 
 ### Changed

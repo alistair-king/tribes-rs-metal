@@ -97,6 +97,7 @@ impl Scene {
         fx.explosions.retain(|explosion| is_known(explosion.data));
         fx.pieces.retain(|piece| is_known(piece.data));
 
+        fx.particles.gravity = vm.host.space.light_gravity();
         fx.particles.step(seconds, wind);
         self.sources(vm, &mut fx, seconds, wind);
         for blast in vm.host.blasts.recent.clone() {

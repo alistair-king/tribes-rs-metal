@@ -86,7 +86,7 @@ pub(super) struct Described {
     pub friendly: Option<u32>,
 }
 /// The bit of the render mask for that.
-const LISTED: u32 = 256;
+pub(super) const LISTED: u32 = 256;
 /// How a team's sensors treat the others. Each mask has a bit per team.
 #[derive(Clone, Default)]
 struct Group {

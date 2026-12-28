@@ -10,7 +10,6 @@ use crate::{
 };
 use std::{collections::HashMap, rc::Rc};
 
-pub(super) const GRAVITY: f32 = -9.81;
 /// A faulty script must not stop the game.
 const MOST: usize = 6000;
 /// Colours and sizes over a particle's life.
@@ -127,6 +126,7 @@ pub(super) struct Path {
 pub(super) struct Particles {
     all: Vec<Particle>,
     jets: HashMap<u32, Option<Rc<Jet>>>,
+    pub gravity: f32,
 }
 
 fn list(vm: &Vm<Sim>, id: u32, name: &str, i: usize) -> Rc<str> {
@@ -271,7 +271,7 @@ impl Particles {
             let before = self.all.len();
             self.throw(&jet, place, axis, path.velocity, d);
             if let Some(new) = self.all.get_mut(before).filter(|_| !jet.late) {
-                new.advance((time - at) / 1000., wind);
+                new.advance((time - at) / 1000., wind, self.gravity);
             }
             at += d.near(jet.period).max(1.);
         }
@@ -290,7 +290,7 @@ impl Particles {
     }
     pub fn step(&mut self, seconds: f32, wind: Vector) {
         for particle in &mut self.all {
-            particle.advance(seconds, wind);
+            particle.advance(seconds, wind, self.gravity);
         }
         self.all.retain(|p| p.age < p.life);
     }
@@ -338,12 +338,12 @@ impl Particles {
     }
 }
 impl Particle {
-    fn advance(&mut self, seconds: f32, wind: Vector) {
+    fn advance(&mut self, seconds: f32, wind: Vector, gravity: f32) {
         self.age += seconds;
         let kind = &self.kind;
         for (i, wind) in wind.into_iter().enumerate() {
             let slower = (self.velocity[i] - wind * kind.wind) * kind.drag;
-            let fall = if i == 2 { GRAVITY * kind.gravity } else { 0. };
+            let fall = if i == 2 { gravity * kind.gravity } else { 0. };
             self.velocity[i] += (self.push[i] - slower + fall) * seconds;
             self.position[i] += self.velocity[i] * seconds;
         }

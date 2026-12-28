@@ -38,6 +38,8 @@ const ACTIVE: [&str; 6] = [
     "StationFXVehicle",
 ];
 pub(super) const DEFAULT_GRAVITY: f32 = -20.;
+/// Shots, debris and particles fall more slowly than players.
+const LIGHT: f32 = 0.4905;
 
 pub(super) type Bounds = [Vector; 2];
 type Triangles = Vec<[Vector; 3]>;
@@ -92,6 +94,10 @@ impl Space {
     /// A script has listed sequences for a shape that menus may already show.
     pub(super) fn forget_shape(&mut self, file: &str) {
         self.shapes.retain(|f, _| !f.eq_ignore_ascii_case(file));
+    }
+    /// Gravity for shots, debris and particles. Servers can change it.
+    pub fn light_gravity(&self) -> f32 {
+        self.gravity * LIGHT
     }
     fn forget_terrain(&mut self) {
         (self.world, self.nodes) = (None, None);
