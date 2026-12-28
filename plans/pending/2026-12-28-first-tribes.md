@@ -1,0 +1,76 @@
+# Play the first Tribes
+
+28 December 2026
+
+Starsiege: Tribes (1998) also keeps its rules in scripts. This plan runs those original scripts in our engine, as we do for Tribes 2. The same program plays both games, depending on which game's files it finds. Work happens on the branch `tribes-1`, and Tribes 2 must stay as it is.
+
+## What is in the installer
+
+Looked at on 28 December 2026. `original/tribes_fullgame.zip` holds the game's folder with its files ready to use, so there is no installer to take apart.
+
+| Part | Found | What it means for us |
+|---|---|---|
+| Archives | 90 `.vol` and 45 `.ted` files, nothing in them compressed | New, but small. A trial script already reads them all |
+| Scripts | 80 files, 27,600 lines | An older form of the same language. Our parser takes 28 files as they are |
+| Engine functions | Scripts call 389 that are named in the original program | Most of the work |
+| Missions | 46, as scripts with `instant` objects | Come with the language |
+| Models | 209 `.dts`, versions 5 to 8 | Another format than in Tribes 2. A new reader that fills our `Model` |
+| Buildings | `.dis`, `.dig`, `.dil` | Another format. A new reader that fills our `Interior` |
+| Ground | `.ted`, with heights, materials and light | A new reader that fills our terrain |
+| Pictures | 3,425 with 8 bits and a separate palette | A new reader |
+| Screens | 76 `.gui` files, binary | A new reader, and older kinds of controls |
+| Recordings | 15 | Evidence for the network messages, later |
+
+The language differs in a few ways: `::` inside any name, blocks such as `PlayerData larmor { … };` and `instant Turret "x" { … };`, lists in braces as values, numbered texts (`IDGUI_MAIN_MENU = 00100100, "…";`), and old console lines such as `bind` and `focusClient`.
+
+## What we can reuse
+
+- **As it is:** window, Metal, WebGPU, sound output, key input, files and mods, the script machine behind the parser, the loop that runs the game, and the ways of testing.
+- **With another reader in front:** drawing and collision of models, buildings and ground.
+- **As a pattern only:** players, weapons, vehicles, turrets, bots, screens and network. Names and rules differ. The first game calls `GameBase::getPosition(%obj)`, not `%obj.getPosition()`, and has other movement values, such as `jetForce` and `groundTraction`.
+
+## Structure
+
+```
+crates/engine/src/
+  vm/              one machine, two forms of the language
+  formats/first/   volume, palette, picture, model, building, ground, screen
+  sim/first/       classes and functions that only the first game has
+```
+
+```
+game = detect(folder)            # Scripts.vol means the first game, scripts.vl2 the second
+files = Vfs::open(folder, game)  # .vol or .vl2
+vm = Vm::new(game.language)
+register(shared functions); register(game's own functions)
+vm.exec(game.first_script)       # console.cs in both
+```
+
+Readers return the types that drawing and collision already use. Code of the two games only meets in `detect`, in `register` and in the parser. If a shared part would need many questions about which game it is, the first game gets its own.
+
+## Steps
+
+- [ ] 1. **Files.** Find the game in the ZIP or in a folder; read volumes, palettes and pictures. *Check:* all 8,547 entries can be listed and read, all pictures decode, and some match what a public tool shows.
+- [ ] 2. **Language.** *Check:* all game scripts and missions parse, a list explains each exception, and the tests of Tribes 2 don't change.
+- [ ] 3. **A map to look at.** Ground, sky, buildings and models on a mission, with a free camera. *Check:* every mission loads; pictures of three maps for you to compare with your memory.
+- [ ] 4. **Walk, ski and jet.** Movement and collision from the original program and the values in `ArmorData.cs`. *Check:* speeds and heights computed by the original code, run in the emulator, match ours.
+- [ ] 5. **The game's rules.** Data blocks, items, weapons, damage, turrets, stations, vehicles, flags. *Check:* a server without a window plays Capture the Flag by the original scripts, with no unknown function.
+- [ ] 6. **Screens and sound.** Main menu, options, in-game display, inventory, commander map. *Check:* start the game, choose a map, play, and quit, only with the original screens.
+- [ ] 7. **Training missions and bots.** *Check:* all eight training missions can be finished.
+- [ ] 8. **Recordings.** *Check:* the 15 supplied recordings are read to the last bit, as for Tribes 2.
+- [ ] 9. **Playing with others.** Only after step 8, and first only between our own programs on this Mac.
+
+Each step ends with all tests, for both games, and a commit. Step 3 is the first point where there is something to see, and step 5 the first where it is a game.
+
+## Risks
+
+- **The network is the most uncertain.** It is older than that of Tribes 2 and we found no public description. Steps 1 to 7 don't need it.
+- **Movement** decides whether it feels like Tribes, and exists only in the original program. It was built with another compiler (Borland), so our notes on the Tribes 2 program don't carry over.
+- **Versions.** Players today use later community versions. We don't know yet which version is in the ZIP, or whether its messages match theirs.
+- **Rights.** The licence in the ZIP forbids copying, reverse engineering and derived works. We don't pass on any of its files, and players bring their own copy. Whether step 4 onwards is acceptable is the owner's decision.
+
+## Decisions
+
+- One program for both games. A second repository would mean fixing everything twice.
+- Later: the first game in the browser, the mission editor, IRC chat, and the intro film (`.smk`, a closed format).
+- Public [notes on the model, building and ground formats](https://gist.github.com/jamesu/9d25c16d5d11b402f9dc75d11df76177) have no licence. They serve as a hint, checked against the files, and no code or text is copied. They leave out the light of buildings (`.dil`).
