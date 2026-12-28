@@ -1,6 +1,6 @@
 # Joining servers on the Internet
 
-Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 5 done: the user has an account. Stage 4 has begun: the first joins worked, a whole match with a log is open. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
+Date: 2026-12-26. Status: stages 1 to 3 approved on 26 December 2026, stages 1 to 3 done. Stage 5 done: the user has an account. Stage 4: a match to its end and the change of map worked, step 3 is open. Follows phase 9 of [the multiplayer plan](2026-12-25-recordings-and-multiplayer.md).
 
 ## Purpose
 
@@ -57,7 +57,9 @@ on question(seed, sequence, textures):
 1. An account. **Done** on 27 December 2026 (see below).
 2. The agreement of a server's owner. **Done** on 27 December 2026: the admin of Wilderzone agreed on Discord, as the user told us, as long as we don't exploit the server or interfere with its operation. We use "Wilderzone V12 Bots", where only bots play. One join at a time, by the user, with `-log`. We study a failure here before the next attempt.
 
-**First joins on 27 December 2026.** The user joined "PyroLAN Tribes 2" twice and "Fission Core | CTF" once. The login was accepted, the mission loaded, and nothing was unreadable. Still open: a whole match with `-log`, and step 3.
+**First joins on 27 December 2026.** The user joined "PyroLAN Tribes 2" twice and "Fission Core | CTF" once. The login was accepted, the mission loaded, and nothing was unreadable.
+
+**To the end of a map on 28 December 2026.** The user played on the bots server until the map ended, and the next map loaded without a problem. That meets the check. This is the user's report: there is no log, so errors that don't show in the game would have gone unnoticed. Still open: step 3.
 
 Asking a server for its name and map worked with all 35 servers on 27 December 2026.
 
