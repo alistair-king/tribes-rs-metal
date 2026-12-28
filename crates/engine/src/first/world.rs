@@ -1,11 +1,17 @@
-//! Objects of a mission, as far as it takes to look at one. The scripts with
-//! the data blocks and the mission itself run in the script machine.
-use super::ground::{self, Ground};
+//! The objects of the first game. Each one is in a group, and scripts reach it
+//! by its number, or by its name and the names of its groups.
+use super::{
+    ground::{self, Ground},
+    inventory, server,
+};
 use crate::{
     invalid,
     matrix::{self, Transform, Vector},
     vfs::Vfs,
-    vm::{number::to_float, Creation, Level, Objects, Vm},
+    vm::{
+        number::{to_float, to_int},
+        Creation, Level, Objects, Vm,
+    },
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -14,128 +20,462 @@ use std::{
     rc::Rc,
 };
 
-/// The volumes that `console.cs` opens and a mission needs.
-const VOLUMES: [&str; 2] = ["scripts.vol", "entities.vol"];
-/// The scripts with data blocks, in the order of `server.cs`. That file does
-/// much more, which has to wait for the rules of the game.
-const SCRIPTS: [&str; 20] = [
-    "Marker",
-    "Trigger",
-    "NSound",
-    "BaseExpData",
-    "BaseDebrisData",
-    "BaseProjData",
-    "ArmorData",
-    "Mission",
-    "Item",
-    "Player",
-    "Vehicle",
-    "Turret",
-    "Beacon",
-    "StaticShape",
-    "Station",
-    "Moveable",
-    "Sensor",
-    "Mine",
-    "AI",
-    "InteriorLight",
-];
+/// The manager of all objects. Clients also know the server by this number.
+pub const MANAGER: u32 = 2048;
+/// Numbers of data blocks, far away from those that scripts write down.
+const FIRST_DATA: u32 = 1 << 24;
+const FIRST_OBJECT: u32 = 8193;
 
 /// What has a shape in its data block.
 const SHAPES: [&str; 5] = ["StaticShape", "Turret", "Sensor", "Item", "Moveable"];
+/// What has a place, a team and calls from the engine.
+const BASES: [&str; 11] = [
+    "StaticShape",
+    "Turret",
+    "Sensor",
+    "Item",
+    "Moveable",
+    "Marker",
+    "Trigger",
+    "Player",
+    "Mine",
+    "Flier",
+    "ObserverCamera",
+];
+/// Groups own what is in them. A set only refers to it.
+const GROUPS: [&str; 4] = ["SimGroup", "TeamGroup", "DropPointGroup", "SimPath"];
 
 /// Where an object keeps how much energy comes back in a second.
 pub(super) const RECHARGE: &str = "rechargerate";
 
+pub(super) type Fields = BTreeMap<String, Rc<str>>;
+
 #[derive(Default)]
 pub struct World {
     objects: BTreeMap<u32, Object>,
-    names: HashMap<String, u32>,
+    /// Objects outside of any group.
+    top: Vec<u32>,
+    /// Data blocks in the order of the scripts.
+    data: Vec<Object>,
+    data_names: HashMap<String, u32>,
     last: u32,
+    /// Where scripts put objects that have no group. None is the top.
+    pub(super) instant: Option<u32>,
+    pub(super) server: server::Server,
 }
 struct Object {
     class: Rc<str>,
+    name: Rc<str>,
     group: Option<u32>,
-    fields: BTreeMap<String, Rc<str>>,
+    members: Vec<u32>,
+    fields: Fields,
+    base: Option<Box<Base>>,
 }
+/// What the engine itself knows about an object with a place.
+#[derive(Default)]
+pub(super) struct Base {
+    pub position: Vector,
+    /// Angles around the axes.
+    pub rotation: Vector,
+    pub team: i32,
+    /// The name on the map. Scripts also use it as a namespace.
+    pub map_name: Rc<str>,
+    pub data: Option<u32>,
+    /// The clients who own and who steer it, or 0.
+    pub owner: u32,
+    pub control: u32,
+    /// Whether it makes power itself.
+    pub is_generator: bool,
+    /// How many generators it gets power from.
+    pub power: u32,
+    pub state: State,
+    pub is_active: bool,
+    pub damage: f32,
+    /// Damage that goes away in a second.
+    pub repair_rate: f32,
+    /// Damage that is still to be repaired at once.
+    pub repairs: f32,
+    pub energy: f32,
+    /// The animations by their slots.
+    pub threads: [Thread; 4],
+    pub is_target: bool,
+    /// What a player carries.
+    pub gear: inventory::Gear,
+}
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum State {
+    #[default]
+    Enabled,
+    Disabled,
+    Destroyed,
+}
+/// An animation that a script plays.
+#[derive(Default)]
+pub(super) struct Thread {
+    pub sequence: Rc<str>,
+    pub is_playing: bool,
+    pub is_backward: bool,
+}
+fn is_one_of(class: &str, all: &[&str]) -> bool {
+    all.iter().any(|known| class.eq_ignore_ascii_case(known))
+}
+
 impl World {
     /// All objects of these classes, in the order of the mission.
     pub fn all<'a>(&'a self, classes: &'a [&str]) -> impl Iterator<Item = u32> + 'a {
-        let known = |object: &Object| classes.iter().any(|c| object.class.eq_ignore_ascii_case(c));
+        let known = |object: &Object| is_one_of(&object.class, classes);
         let found = self.objects.iter().filter(move |(_, object)| known(object));
         found.map(|(id, _)| *id)
     }
+    fn get(&self, id: u32) -> Option<&Object> {
+        match id.checked_sub(FIRST_DATA) {
+            Some(i) => self.data.get(i as usize),
+            None => self.objects.get(&id),
+        }
+    }
+    fn get_mut(&mut self, id: u32) -> Option<&mut Object> {
+        match id.checked_sub(FIRST_DATA) {
+            Some(i) => self.data.get_mut(i as usize),
+            None => self.objects.get_mut(&id),
+        }
+    }
     pub fn text(&self, id: u32, field: &str) -> &str {
-        let object = self.objects.get(&id);
+        let object = self.get(id);
         object
             .and_then(|object| object.fields.get(&field.to_ascii_lowercase()))
             .map_or("", |text| text)
     }
     pub fn floats<const N: usize>(&self, id: u32, field: &str) -> [f32; N] {
-        crate::matrix::numbers(self.text(id, field))
+        matrix::numbers(self.text(id, field))
     }
     pub fn number(&self, id: u32, field: &str) -> f32 {
         self.floats::<1>(id, field)[0]
     }
     pub fn place(&self, id: u32) -> Transform {
+        let [position, rotation] = match self.base(id) {
+            Some(base) => [base.position, base.rotation],
+            None => ["position", "rotation"].map(|field| self.floats(id, field)),
+        };
         Transform {
-            position: self.floats(id, "position"),
-            rotation: matrix::from_euler(self.floats(id, "rotation")),
+            position,
+            rotation: matrix::from_euler(rotation),
         }
     }
     /// Players pick it up instead of running into it.
     pub fn is_item(&self, id: u32) -> bool {
-        self.objects[&id].class.eq_ignore_ascii_case("Item")
+        self.is_a(id, "Item")
+    }
+    pub(super) fn is_a(&self, id: u32, class: &str) -> bool {
+        let object = self.get(id);
+        object.is_some_and(|object| object.class.eq_ignore_ascii_case(class))
+    }
+    pub(super) fn class(&self, id: u32) -> Rc<str> {
+        self.objects[&id].class.clone()
+    }
+    pub(super) fn name(&self, id: u32) -> Rc<str> {
+        self.get(id).map_or("".into(), |object| object.name.clone())
+    }
+    pub(super) fn base(&self, id: u32) -> Option<&Base> {
+        self.objects.get(&id)?.base.as_deref()
+    }
+    pub(super) fn base_mut(&mut self, id: u32) -> Option<&mut Base> {
+        self.objects.get_mut(&id)?.base.as_deref_mut()
     }
     /// The data block of an object.
     pub fn data(&self, id: u32) -> Option<u32> {
-        self.find(self.text(id, "dataBlock"))
+        self.base(id)?.data
+    }
+    pub fn find_data(&self, name: &str) -> Option<u32> {
+        self.data_names.get(&name.to_ascii_lowercase()).copied()
+    }
+    /// All data blocks of a class, in the order of the scripts.
+    pub(super) fn all_data<'a>(&'a self, class: &'a str) -> impl Iterator<Item = u32> + 'a {
+        let blocks = self.data.iter().zip(FIRST_DATA..);
+        let blocks = blocks.filter(move |(block, _)| block.class.eq_ignore_ascii_case(class));
+        blocks.map(|(_, id)| id)
+    }
+    /// Keep a value of the engine itself.
+    pub(super) fn set_native(&mut self, id: u32, field: &str, value: Rc<str>) {
+        if let Some(object) = self.get_mut(id) {
+            object.fields.insert(field.into(), value);
+        }
+    }
+    /// The box around an object. Only players have a size so far.
+    pub(super) fn bounds(&self, id: u32) -> [Vector; 2] {
+        let position = self.place(id).position;
+        let data = self.data(id).filter(|_| self.is_a(id, "Player"));
+        let size = |field| data.map_or(0., |data| self.number(data, field));
+        let [x, y] = ["boxWidth", "boxDepth"].map(|field| size(field) * 0.5);
+        [
+            matrix::add(position, [-x, -y, 0.]),
+            matrix::add(position, [x, y, size("boxNormalHeight")]),
+        ]
     }
     /// A field that is true or false.
     pub fn flag(&self, id: u32, field: &str) -> bool {
-        let text = self.text(id, field);
-        text.eq_ignore_ascii_case("true") || to_float(text) != 0.
+        is_true(self.text(id, field))
+    }
+
+    /// Find an object as the original does: by its number, or by its name at
+    /// the top. More names after a slash lead into groups.
+    pub(super) fn object(&self, text: &str) -> Option<u32> {
+        let mut parts = text.trim_ascii_start().split(['/', '\\']);
+        let first = parts.next()?;
+        let mut found = if first.starts_with(|c: char| c.is_ascii_digit()) {
+            let id = to_int(first);
+            self.objects.contains_key(&id).then_some(id)?
+        } else if first.is_empty() {
+            self.member(None, parts.next()?)?
+        } else {
+            self.member(None, first)?
+        };
+        for part in parts {
+            found = self.member(Some(found), part)?;
+        }
+        Some(found)
+    }
+    /// The newest member of a group with this name.
+    fn member(&self, group: Option<u32>, name: &str) -> Option<u32> {
+        let named = |id: &&u32| self.objects[*id].name.eq_ignore_ascii_case(name);
+        let mut members = self.members(group).iter().rev();
+        members.find(named).filter(|_| !name.is_empty()).copied()
+    }
+    pub(super) fn members(&self, group: Option<u32>) -> &[u32] {
+        match group {
+            Some(id) => self.get(id).map_or(&[], |object| &object.members),
+            None => &self.top,
+        }
+    }
+    pub(super) fn is_set(&self, id: u32) -> bool {
+        self.is_group(id) || self.is_a(id, "SimSet")
+    }
+    fn is_group(&self, id: u32) -> bool {
+        self.get(id)
+            .is_some_and(|object| is_one_of(&object.class, &GROUPS))
+    }
+    pub(super) fn group(&self, id: u32) -> Option<u32> {
+        self.get(id)?.group
+    }
+    /// The groups around an object, from the inside out.
+    pub(super) fn groups(&self, id: u32) -> impl Iterator<Item = u32> + '_ {
+        std::iter::successors(self.group(id), |group| self.group(*group))
+    }
+    /// A group takes the object away from its old one.
+    pub(super) fn put(&mut self, id: u32, into: Option<u32>) {
+        if let Some(set) = into.filter(|set| !self.is_group(*set)) {
+            let members = &mut self.objects.get_mut(&set).unwrap().members;
+            if !members.contains(&id) {
+                members.push(id);
+            }
+            return;
+        }
+        // A group can't be inside of itself.
+        if into == Some(id) || into.is_some_and(|into| self.groups(into).any(|g| g == id)) {
+            return;
+        }
+        let old = self.group(id);
+        self.take(id, old);
+        self.objects.get_mut(&id).unwrap().group = into;
+        match into {
+            Some(group) => self.objects.get_mut(&group).unwrap().members.push(id),
+            None => self.top.push(id),
+        }
+    }
+    pub(super) fn take(&mut self, id: u32, from: Option<u32>) {
+        let members = match from {
+            Some(set) => self.objects.get_mut(&set).map(|set| &mut set.members),
+            None => Some(&mut self.top),
+        };
+        if let Some(members) = members {
+            members.retain(|member| *member != id);
+        }
+    }
+    /// The number of the team whose group in the mission holds an object.
+    fn team_of(&self, id: u32) -> Option<i32> {
+        for group in self.groups(id) {
+            if self.objects[&group]
+                .name
+                .eq_ignore_ascii_case("MissionGroup")
+            {
+                return Some(-1);
+            }
+            if self.is_a(group, "TeamGroup") {
+                let place = self.all(&["TeamGroup"]).position(|team| team == group);
+                return place.map(|place| place as i32);
+            }
+        }
+        None
     }
 }
+pub(super) fn is_true(text: &str) -> bool {
+    text.eq_ignore_ascii_case("true") || to_float(text) != 0.
+}
+
 impl Objects for World {
     fn find(&self, text: &str) -> Option<u32> {
-        let named = self.names.get(&text.to_ascii_lowercase()).copied();
-        let numbered = || text.parse().ok().filter(|id| self.objects.contains_key(id));
-        named.or_else(numbered)
+        let client = || self.server.client(text).map(|client| client.id);
+        self.object(text)
+            .or_else(client)
+            .or_else(|| self.find_data(text))
     }
     fn namespace(&self, id: u32) -> Rc<str> {
-        self.objects[&id].class.clone()
+        self.get(id)
+            .map_or("".into(), |object| object.class.clone())
     }
     fn field(vm: &mut Vm<Self>, id: u32, name: &str, index: &str) -> Rc<str> {
-        vm.host.text(id, &format!("{name}{index}")).into()
+        let field = format!("{name}{index}");
+        match vm.host.server.client_by_id(id) {
+            Some(client) => client.fields.get(&field).cloned().unwrap_or("".into()),
+            None => vm.host.text(id, &field).into(),
+        }
     }
     fn set_field(vm: &mut Vm<Self>, id: u32, name: &str, index: &str, value: &str) {
-        if let Some(object) = vm.host.objects.get_mut(&id) {
-            object.fields.insert(format!("{name}{index}"), value.into());
+        let world = &mut vm.host;
+        let fields = match world.server.client_mut(id) {
+            Some(client) => Some(&mut client.fields),
+            None => world.get_mut(id).map(|object| &mut object.fields),
+        };
+        if let Some(fields) = fields {
+            fields.insert(format!("{name}{index}").to_ascii_lowercase(), value.into());
         }
     }
     fn create(vm: &mut Vm<Self>, request: &Creation) -> Option<u32> {
         let world = &mut vm.host;
-        world.last += 1;
         let object = Object {
             class: request.class.into(),
+            name: request.name.into(),
             group: None,
-            fields: BTreeMap::new(),
+            members: Vec::new(),
+            fields: Fields::new(),
+            base: is_one_of(request.class, &BASES).then(|| {
+                Box::new(Base {
+                    team: -1,
+                    ..Base::default()
+                })
+            }),
         };
-        world.objects.insert(world.last, object);
-        // Only data blocks are looked up by name so far.
         if request.datablock {
+            let id = FIRST_DATA + world.data.len() as u32;
+            world.data.push(object);
             let name = request.name.to_ascii_lowercase();
-            world.names.insert(name, world.last);
+            world.data_names.insert(name, id);
+            return Some(id);
         }
+        world.last = world.last.max(FIRST_OBJECT - 1) + 1;
+        world.objects.insert(world.last, object);
         Some(world.last)
     }
     fn add(vm: &mut Vm<Self>, id: u32, group: Option<u32>) -> bool {
-        if let Some(object) = vm.host.objects.get_mut(&id) {
-            object.group = group;
+        if id >= FIRST_DATA {
+            return true;
+        }
+        if vm.host.is_a(id, "SimVolume") {
+            let file = vm.host.text(id, "fileName").to_owned();
+            if let Err(e) = vm.files.mount_volume(&file) {
+                vm.print(Level::Warning, format!("{file}: {e}"));
+            }
+        }
+        let has_base = vm.host.base(id).is_some();
+        if has_base && !read_base(vm, id) {
+            vm.host.objects.remove(&id);
+            return false;
+        }
+        if has_base {
+            callback(vm, id, "onAdd", &[]);
+        }
+        // Its script may already have deleted it.
+        if vm.host.get(id).is_none() {
+            return false;
+        }
+        let group = group.or(vm.host.instant);
+        vm.host.put(id, group);
+        if has_base {
+            super::base::join_group(vm, id);
         }
         true
     }
+}
+/// Take over what the mission says. False if the data block doesn't exist.
+fn read_base(vm: &mut Vm<World>, id: u32) -> bool {
+    let world = &mut vm.host;
+    let name = world.text(id, "dataBlock").to_owned();
+    let data = world.find_data(&name);
+    if data.is_none() && !name.is_empty() {
+        vm.print(Level::Warning, format!("Unknown data block {name}."));
+        return false;
+    }
+    let map_name = world.text(id, "name").into();
+    let [position, rotation] = ["position", "rotation"].map(|field| world.floats(id, field));
+    let base = world.base_mut(id).unwrap();
+    base.data = data;
+    base.map_name = map_name;
+    base.position = position;
+    base.rotation = rotation;
+    true
+}
+pub(super) fn team_of(vm: &Vm<World>, id: u32) -> Option<i32> {
+    vm.host.team_of(id)
+}
+/// Delete an object and everything in it.
+pub(super) fn delete(vm: &mut Vm<World>, id: u32) {
+    if vm.host.is_group(id) {
+        while let Some(member) = vm.host.members(Some(id)).last().copied() {
+            vm.host.take(member, Some(id));
+            delete(vm, member);
+        }
+    }
+    if vm.host.base(id).is_some() {
+        callback(vm, id, "onRemove", &[]);
+    }
+    let world = &mut vm.host;
+    let Some(object) = world.objects.get(&id) else {
+        return;
+    };
+    let volume = object.class.eq_ignore_ascii_case("SimVolume");
+    let volume = volume.then(|| world.text(id, "fileName").to_owned());
+    world.take(id, world.group(id));
+    for object in world.objects.values_mut() {
+        object.members.retain(|member| *member != id);
+    }
+    world.objects.remove(&id);
+    world.server.forget(id);
+    if world.instant == Some(id) {
+        world.instant = None;
+    }
+    if let Some(file) = volume {
+        vm.files.unmount_volume(&file);
+    }
+}
+
+/// Where the function for a call of this object is: with the name on the map,
+/// the data block, the class name in it, or the class of the engine. The last
+/// chance is a function without any of them.
+fn function(vm: &Vm<World>, id: u32, name: &str) -> Option<Rc<str>> {
+    let world = &vm.host;
+    let base = world.base(id)?;
+    let data = base.data.map(|data| world.name(data));
+    let class_name = base.data.map(|data| world.text(data, "className").into());
+    let places = [
+        Some(base.map_name.clone()),
+        data,
+        class_name,
+        Some(world.class(id)),
+    ];
+    let mut places = places.into_iter().flatten().filter(|name| !name.is_empty());
+    let found = places.find(|place| vm.has_in(place, name));
+    found.or_else(|| vm.has_in("", name).then(|| "".into()))
+}
+/// Run what the scripts have for an object. None if there is nothing.
+pub(super) fn callback(
+    vm: &mut Vm<World>,
+    id: u32,
+    name: &str,
+    args: &[Rc<str>],
+) -> Option<Rc<str>> {
+    let place = function(vm, id, name)?;
+    let mut all: Vec<Rc<str>> = vec![id.to_string().into()];
+    all.extend_from_slice(args);
+    Some(vm.call_in(&place, name, &all))
 }
 
 /// Buildings and everything with a shape, each with its file.
@@ -170,30 +510,4 @@ pub fn missions(game: &Path, user: &Path) -> io::Result<Vec<String>> {
         name.rsplit_once('.').map(|(stem, _)| stem.to_owned())
     };
     Ok(all.filter_map(stem).collect())
-}
-/// Run the scripts that a mission needs and then the mission.
-pub fn load(game: &Path, user: &Path, mission: &str) -> io::Result<Vm<World>> {
-    let mut vm = Vm::new(World::default(), Vfs::open(game, user)?);
-    vm.register("GameBase", "setRechargeRate", 2, 2, |vm, args| {
-        if let Some(id) = vm.host.find(&args[0]) {
-            World::set_field(vm, id, RECHARGE, "", &args[1]);
-        }
-        ().into()
-    });
-    for volume in VOLUMES {
-        vm.files.mount_volume(volume)?;
-    }
-    for script in SCRIPTS {
-        vm.exec(script, false);
-    }
-    if !vm.exec(&format!("{mission}.mis"), false) {
-        return Err(invalid(&format!("no mission {mission}")));
-    }
-    for id in vm.host.all(&["SimVolume"]).collect::<Vec<_>>() {
-        let name = vm.host.text(id, "fileName").to_owned();
-        if let Err(e) = vm.files.mount_volume(&name) {
-            vm.print(Level::Warning, format!("{name}: {e}"));
-        }
-    }
-    Ok(vm)
 }

@@ -304,7 +304,10 @@ impl Scene {
             .read(&file)
             .and_then(|bytes| Ok(materials::read(&bytes)?.0));
         let list = list.unwrap_or_else(|e| {
-            vm.print(Level::Warning, format!("Could not use {file}: {e}"));
+            // Some missions want a sky without pictures.
+            if !file.is_empty() {
+                vm.print(Level::Warning, format!("Could not use {file}: {e}"));
+            }
             Vec::new()
         });
         let chosen = |number: i32| {

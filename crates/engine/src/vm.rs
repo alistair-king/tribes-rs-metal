@@ -318,6 +318,16 @@ impl<H: Objects> Vm<H> {
                 .into_text()
         })
     }
+    pub(crate) fn has_in(&self, namespace: &str, name: &str) -> bool {
+        let namespace = parser::lower(namespace);
+        let found = self.lookup(&namespace, &name.to_ascii_lowercase(), usize::MAX);
+        found.is_some()
+    }
+    /// Call a function by its namespace.
+    pub(crate) fn call_in(&mut self, namespace: &str, name: &str, args: &[Rc<str>]) -> Rc<str> {
+        let (namespace, name) = (parser::lower(namespace), parser::lower(name));
+        self.outermost(|vm| vm.call_named(Some(&namespace), &name, args).into_text())
+    }
     /// Call a method on an object. The object is passed as the first argument.
     pub fn call_method(&mut self, id: u32, name: &str, args: &[Rc<str>]) -> Rc<str> {
         let object: Rc<str> = id.to_string().into();
@@ -432,7 +442,8 @@ impl<H: Objects> Vm<H> {
             Code::Script(function) => function,
             Code::Native { run, min, max } => {
                 if (min..=max).contains(&args.len()) {
-                    if namespace.is_empty() {
+                    // The first game has no methods, only names with colons.
+                    if namespace.is_empty() || self.language == Language::First {
                         return run(self, args);
                     }
                     // Scripts may name the object. Methods always get its ID.
@@ -503,7 +514,15 @@ impl<H: Objects> Vm<H> {
             }
         };
         self.print(Level::Info, format!("Executing {name}."));
+        // Files of the first game have local variables of their own.
+        let has_locals = self.language == Language::First;
+        if has_locals {
+            self.frames.push(Frame::default());
+        }
         self.run_top(&statements, no_calls);
+        if has_locals {
+            self.frames.pop();
+        }
         true
     }
     /// Run code given as text. It shares the caller's local variables.

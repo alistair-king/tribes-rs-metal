@@ -170,6 +170,19 @@ Players who are corpses or cloaked get no marks (`0x5042c2`, `0x5042d7`). The ot
 
 **Lightning.** A strike picks a random point in the storm's box. Among the objects within `strikeRadius` that nothing covers, the highest one may draw the bolt, with a chance of `chanceToHitTarget` (`0x628590`).
 
+## How a server of the first Tribes works
+
+Read from the program, and used in `first/`:
+
+- **Names.** A text that starts with a digit is a number. Other names are looked up outside of groups, and `/` or `\` goes into a group. Of several objects with one name, the newest counts. `newObject` always creates outside of groups.
+- **Callbacks.** The program tries the name on the map, the data block, its `className`, the class, and last a function without a class. For items it tries the item, its `className` and `Item`.
+- **Teams.** An object belongs to the nearest `TeamGroup` above it. If `MissionGroup` comes first, it has no team (−1). A new team of a client also counts for the body.
+- **Power.** A generator supplies its group and all groups below. `onPower` only runs while an object is enabled, and `setActive` only then has an effect.
+- **Damage.** An object is disabled and then destroyed at the parts of `maxDamage` that `damageLevel` names, one half and three quarters if it is missing.
+- **Clients.** They have numbers from 2049 on, bots too. The newest is the first in `Client::getFirst`. Joining runs `Server::onClientConnect`, then the player's program calls `remoteDataFinished` and, once it has all objects, `remoteCGADone`.
+- **Items.** A player has eight places where something can be mounted. An item without `imageType` can't be. Whoever has none left loses it from there as well. `useItem` and `dropItem` only run the script if there is one.
+- **Later calls.** `schedule` can name an object, and the call is dropped when that object is gone.
+
 ## How players of the first Tribes move
 
 This part is about `Tribes.exe` of the first game (1998), not about Tribes 2. Addresses are those of the program in `tribes_fullgame.zip`. Values in *italics* come from the data block in `ArmorData.cs`. Gravity is `contGravity` of the mission.

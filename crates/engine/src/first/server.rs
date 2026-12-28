@@ -1,0 +1,130 @@
+//! A server of the first game. It starts with the game's own script, so
+//! `console.cs` and `server.cs` decide what happens.
+use super::{
+    client::{self, Client, Objectives},
+    functions,
+    world::World,
+};
+use crate::{
+    invalid,
+    vfs::Vfs,
+    vm::{from_bytes, Vm},
+};
+use std::{collections::BTreeMap, io, path::Path, rc::Rc};
+
+/// One step of the game in seconds.
+const STEP: f64 = 0.032;
+const START: &str = "console.cs";
+
+#[derive(Default)]
+pub struct Server {
+    /// Seconds since the mission was loaded.
+    pub(super) time: f64,
+    calls: Vec<Call>,
+    count: u64,
+    pub(super) clients: Vec<Client>,
+    pub(super) objectives: Objectives,
+    pub(super) scores: BTreeMap<i32, (Rc<str>, i32)>,
+}
+/// Code that runs later, if its object still exists then.
+struct Call {
+    time: f64,
+    order: u64,
+    code: Rc<str>,
+    target: u32,
+}
+impl Server {
+    pub(super) fn schedule(&mut self, code: &Rc<str>, delay: f32, target: u32) -> f64 {
+        self.count += 1;
+        let time = self.time + f64::from(delay.max(0.));
+        self.calls.push(Call {
+            time,
+            order: self.count,
+            code: code.clone(),
+            target,
+        });
+        time
+    }
+    /// The next call that is due.
+    fn due(&mut self) -> Option<Call> {
+        let calls = self.calls.iter().enumerate();
+        let due = calls.filter(|(_, call)| call.time <= self.time);
+        let first =
+            due.min_by(|(_, a), (_, b)| a.time.total_cmp(&b.time).then(a.order.cmp(&b.order)));
+        let place = first?.0;
+        Some(self.calls.swap_remove(place))
+    }
+    /// An object is gone.
+    pub(super) fn forget(&mut self, object: u32) {
+        self.calls.retain(|call| call.target != object);
+        for client in &mut self.clients {
+            for held in [&mut client.owned, &mut client.control] {
+                held.take_if(|held| *held == object);
+            }
+        }
+    }
+    pub fn client_by_id(&self, id: u32) -> Option<&Client> {
+        self.clients.iter().find(|client| client.id == id)
+    }
+    pub(super) fn client(&self, text: &str) -> Option<&Client> {
+        self.client_by_id(text.trim().parse().ok()?)
+    }
+    pub(super) fn client_mut(&mut self, id: u32) -> Option<&mut Client> {
+        self.clients.iter_mut().find(|client| client.id == id)
+    }
+}
+
+/// Start a server with a mission. `user` holds what the scripts write.
+pub fn start(game: &Path, user: &Path, mission: &str) -> io::Result<Vm<World>> {
+    let mut vm = Vm::new(World::default(), Vfs::open(game, user)?);
+    functions::register(&mut vm);
+    register(&mut vm);
+    let arguments = ["Tribes", "-dedicated", mission];
+    for (i, argument) in arguments.into_iter().enumerate() {
+        vm.set_global(&format!("cargv{i}"), argument);
+    }
+    let script = from_bytes(&vm.files.read_root(START)?);
+    if !vm.exec_source(START, &script, false) {
+        return Err(invalid(&format!("{START} can't be read")));
+    }
+    let loaded = vm.global("missionName");
+    if !loaded.eq_ignore_ascii_case(mission) || vm.host.object("MissionGroup").is_none() {
+        for (_, l) in &vm.console {
+            println!("CON {l}");
+        }
+        println!("MIS {:?}", vm.missing);
+        return Err(invalid(&format!("no mission {mission}")));
+    }
+    Ok(vm)
+}
+fn register(vm: &mut Vm<World>) {
+    vm.register("", "resetSimTime", 0, 0, |vm, _| {
+        vm.host.server.time = 0.;
+        "true".into()
+    });
+    // What the original does here has no counterpart: there is one manager for
+    // all objects, and nothing to send before others can join.
+    for name in [
+        "newServer",
+        "focusServer",
+        "deleteServer",
+        "resetPlayerManager",
+        "resetGhostManagers",
+        "preloadServerDataBlocks",
+        "checkMasterTranslation",
+    ] {
+        vm.register("", name, 0, usize::MAX, |_, _| ().into());
+    }
+    // This server stays on this computer, so it needs no list of servers.
+    vm.register("DNet", "resolveMasters", 0, usize::MAX, |_, _| ().into());
+}
+/// Let time pass, one step after the other.
+pub fn advance(vm: &mut Vm<World>, seconds: f64) {
+    for _ in 0..(seconds / STEP).round() as u32 {
+        vm.host.server.time += STEP;
+        while let Some(call) = vm.host.server.due() {
+            vm.eval_text(&call.code);
+        }
+        client::show_objects(vm);
+    }
+}

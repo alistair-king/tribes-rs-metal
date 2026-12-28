@@ -1,15 +1,15 @@
 # The first Tribes
 
-Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, show its missions, and let one player move through them. It isn't a game yet. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
+Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, show its missions, let one player move through them, and run a server that players join. It isn't a game yet. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
 
 `tribes first MISSION` goes through these parts:
 
 ```text
-unpack ──> vfs ──> vm (older language) ──> world ──> scene ──> draw
-           volume                          objects   ground, palette, materials,
-                                                     model/first, interior/first
-                                             world ──> walker ──> player ──> collision
-                                                                             ground, walls, shapes
+unpack ──> vfs ──> vm (older language) ──> server ──> world ──> scene ──> draw
+           volume                                     objects   ground, palette, materials,
+                                                                model/first, interior/first
+                                                        world ──> walker ──> player ──> collision
+                                                                                        ground, walls, shapes
 ```
 
 ## From files to objects
@@ -17,7 +17,15 @@ unpack ──> vfs ──> vm (older language) ──> world ──> scene ─�
 - **`first/unpack.rs`**: `game_data(zip, cache)` takes the folder with the game out of the ZIP file, once, and returns where it is. `is_game(folder)` tells whether a folder holds the first game.
 - **`first/volume.rs`**: `directory(file)` lists what a `.vol` or `.ted` file holds. `Vfs::mount_volume(name)` adds a volume to the game's files, as the scripts of the game do.
 - **`vm`**: `Vm::language` is `First` if `Vfs::is_first()` says so. The parser then takes blocks such as `instant Turret "x" { … };`, and `exec("Item")` means `Item.cs`.
-- **`first/world.rs`**: `World` holds the objects of a mission as a class and a table of texts. `load(game, user, mission)` runs the scripts with data blocks and then the mission, and mounts the volumes that the mission names. `missions(game, user)` lists all missions.
+- **`first/world.rs`**: `World` holds the objects of a mission as a class and a table of texts. Things with a place in the world also have a `Base`: position, team, power, damage and energy. `callback` runs a function of the scripts for an object: by its name on the map, its data block, its class name or its class, whichever exists first. `missions(game, user)` lists all missions.
+
+## The server
+
+- **`first/server.rs`**: `start(game, user, mission)` runs `console.cs` as `Tribes.exe -dedicated MISSION` would, and the scripts do the rest. `advance(vm, seconds)` lets time pass in steps of 32 ms and runs what `schedule` planned. `Server` keeps the time, these calls, the clients and the scores.
+- **`first/client.rs`**: `join(vm, person)` and `leave(vm, client)` tell the scripts about a player. `remote` runs a `remote…` function as a player's program would. `Client` holds the team, the body, what the player steers, and the messages and calls that wait for the player's program. There is no network yet.
+- **`first/inventory.rs`**: `Gear` is what a player carries and holds. Items have functions by their own name, by their class name, or as `Item::…`.
+- **`first/base.rs`**: the `GameBase::` functions: place, team, power, damage and energy.
+- **`first/functions.rs`**: `register` adds all functions of the engine that the scripts of a server call. The rest is about objects, groups, texts, vectors and files. Functions that only matter for a screen do nothing.
 
 ## What is seen
 
@@ -42,7 +50,7 @@ The [notes on the original program](../original-executable.md#how-players-of-the
 
 ## Tests
 
-`first/tests.rs` needs the ZIP file. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
+`first/tests.rs` needs the ZIP file. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
 
 Two files hold numbers that the original program worked out in an emulator. `walks.txt` has 56 random walks on made-up ground and in buildings of the game, and `balls.txt` has 300 balls next to triangles. To compare with other walks, name a file in `WALKS`.
 

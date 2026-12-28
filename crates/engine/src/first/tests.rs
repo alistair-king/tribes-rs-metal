@@ -3,17 +3,33 @@ use super::*;
 use crate::{
     disk::File,
     vfs::{self, Vfs},
+    vm::Vm,
 };
 use palette::{Kind, Palettes};
 use std::{collections::BTreeMap, path::PathBuf};
 
+/// A folder without anything of a player.
+fn nobody() -> PathBuf {
+    std::env::temp_dir().join("no-such-player")
+}
+/// Start a server. What its scripts write goes away again.
+fn begin(mission: &str) -> Vm<world::World> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let number = COUNT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("tribes-first-{}-{number}", std::process::id());
+    let user = std::env::temp_dir().join(name);
+    let vm = server::start(&installed(), &user, mission).unwrap();
+    let _ = std::fs::remove_dir_all(user);
+    vm
+}
 pub(crate) fn installed() -> PathBuf {
     let root = std::path::Path::new(crate::ROOT);
     unpack::game_data(&root.join(ARCHIVE), &root.join("cache")).unwrap()
 }
 /// All volumes of the game with their files.
 pub(crate) fn volumes() -> BTreeMap<String, BTreeMap<String, Vec<u8>>> {
-    let game = Vfs::open(&installed(), &std::env::temp_dir().join("no-such-player"));
+    let game = Vfs::open(&installed(), &nobody());
     let mut game = game.unwrap();
     let mut volumes = BTreeMap::new();
     for pattern in ["*.vol", "*.ted"] {
@@ -245,19 +261,17 @@ fn shoot(viewer: &mut viewer::Viewer, name: &str) -> crate::draw::Picture {
     picture
 }
 fn view(mission: &str) -> viewer::Viewer {
-    let nobody = std::env::temp_dir().join("no-such-player");
-    viewer::Viewer::open(&installed(), &nobody, mission).unwrap()
+    viewer::Viewer::open(&installed(), &nobody(), mission).unwrap()
 }
 #[test]
 #[ignore = "requires the first game"]
 fn all_missions_can_be_seen() {
-    let nobody = std::env::temp_dir().join("no-such-player");
-    let missions = world::missions(&installed(), &nobody).unwrap();
+    let missions = world::missions(&installed(), &nobody()).unwrap();
     assert_eq!(missions.len(), 46);
     let mut warnings = BTreeMap::<String, Vec<&str>>::new();
     let mut without_ground = Vec::new();
     for mission in &missions {
-        let mut vm = world::load(&installed(), &nobody, mission).unwrap();
+        let mut vm = begin(mission);
         if vm.host.all(&["SimTerrain"]).next().is_none() {
             without_ground.push(&**mission);
             continue;
@@ -335,10 +349,9 @@ fn a_mission_can_be_seen() {
 fn the_ground_has_the_light_of_the_sun() {
     use ground::{CORNERS, EDGE};
     let game = installed();
-    let nobody = std::env::temp_dir().join("no-such-player");
     let mut totals = BTreeMap::<String, (f32, u32)>::new();
-    for mission in world::missions(&game, &nobody).unwrap() {
-        let vm = world::load(&game, &nobody, &mission).unwrap();
+    for mission in world::missions(&game, &nobody()).unwrap() {
+        let vm = begin(&mission);
         let world = &vm.host;
         let (Some(sun), Some(land)) = (
             world.all(&["Planet"]).next(),
@@ -410,11 +423,10 @@ fn stations_stand_on_floors() {
         vm::Objects,
     };
     let game = installed();
-    let nobody = std::env::temp_dir().join("no-such-player");
     let mut stands = [0u32; 2];
     let mut total = 0;
-    for mission in world::missions(&game, &nobody).unwrap() {
-        let vm = world::load(&game, &nobody, &mission).unwrap();
+    for mission in world::missions(&game, &nobody()).unwrap() {
+        let vm = begin(&mission);
         let world = &vm.host;
         let mut forms = BTreeMap::new();
         for id in world.all(&["InteriorShape"]) {
@@ -477,8 +489,7 @@ fn stations_stand_on_floors() {
 #[test]
 #[ignore = "requires the first game"]
 fn shapes_can_be_seen() {
-    let nobody = std::env::temp_dir().join("no-such-player");
-    let mut vm = world::load(&installed(), &nobody, "Raindance").unwrap();
+    let mut vm = begin("Raindance");
     let names = [
         "larmor",
         "marmor",
@@ -538,12 +549,7 @@ fn players_move_as_in_the_original() {
         Ok(file) => std::fs::read_to_string(file).unwrap(),
         Err(_) => include_str!("walks.txt").into(),
     };
-    let vm = world::load(
-        &installed(),
-        &std::env::temp_dir().join("no-such-player"),
-        "Raindance",
-    )
-    .unwrap();
+    let vm = server::start(&installed(), &nobody(), "Raindance").unwrap();
     let volumes = volumes();
     let mut results = BTreeMap::<&str, [u32; 2]>::new();
     for walk in text.split("walk ").skip(1) {
@@ -656,10 +662,9 @@ fn a_ball_touches_triangles_as_in_the_original() {
 #[test]
 #[ignore = "requires the first game"]
 fn players_land_where_they_start() {
-    let nobody = std::env::temp_dir().join("no-such-player");
-    let missions = world::missions(&installed(), &nobody).unwrap();
+    let missions = world::missions(&installed(), &nobody()).unwrap();
     let test = |mission: &String| {
-        let mut vm = world::load(&installed(), &nobody, mission).unwrap();
+        let mut vm = begin(mission);
         vm.host.all(&["SimTerrain"]).next()?;
         let markers = vm.host.all(&["Marker"]);
         let starts = markers.filter(|id| {
@@ -744,4 +749,95 @@ fn a_player_walks_and_jets_in_the_window() {
     viewer.event(event(Kind::Key, "f", 0, 1));
     let flying = viewer.position();
     assert_eq!(run(&mut viewer, 1.), flying);
+}
+
+/// Functions that later parts bring: moving things, bots, and a few more.
+const NOT_YET: [&str; 17] = [
+    "ai::callwithid",
+    "ai::directivetarget",
+    "ai::directivetargetlaser",
+    "ai::directivewaypoint",
+    "ai::getid",
+    "ai::setvar",
+    "ai::spawn",
+    "control::getvisible",
+    "control::setvisible",
+    "gamebase::playsound",
+    "gamebase::startfadeout",
+    "gamebase::throw",
+    "issuecommand",
+    "moveable::getposition",
+    "moveable::getwaypointcount",
+    "moveable::movetowaypoint",
+    "player::applyimpulse",
+];
+/// Two players join, spawn and get their things. One of them dies and comes
+/// back, the next mission starts, and one leaves. All by the game's scripts.
+fn play_a_little(mission: &str) {
+    let mut vm = begin(mission);
+    let carries = |vm: &mut Vm<world::World>, client: u32, item: &str| {
+        let args = [client.to_string().into(), item.into()];
+        vm.call_in("Player", "getItemCount", &args).to_string()
+    };
+    let body = |vm: &Vm<world::World>, client| {
+        let client = vm.host.server.client_by_id(client).unwrap();
+        client.owned.unwrap_or_else(|| panic!("{mission}: no body"))
+    };
+    let clients = ["One", "Two"].map(|name| {
+        let person = client::Person {
+            name: name.into(),
+            ..client::Person::default()
+        };
+        client::join(&mut vm, person)
+    });
+    let is_training = mission.starts_with(|c: char| c.is_ascii_digit());
+    // The countdown takes 20 seconds.
+    server::advance(&mut vm, 21.);
+    for client in clients {
+        client::watcher_fires(&mut vm, client, false);
+        // Training missions have rules of their own, and so has deathmatch.
+        if is_training {
+            body(&vm, client);
+            continue;
+        }
+        assert_eq!(carries(&mut vm, client, "Blaster"), "1", "{mission}");
+        let is_deathmatch = vm.has_in("DM", "checkMissionObjectives");
+        let more = if is_deathmatch {
+            ["0"; 3]
+        } else {
+            ["1", "100", "15"]
+        };
+        for (item, count) in ["Chaingun", "BulletAmmo", "DiscAmmo"].iter().zip(more) {
+            assert_eq!(carries(&mut vm, client, item), count, "{mission}: {item}");
+        }
+    }
+    let first = body(&vm, clients[0]);
+    client::remote(&mut vm, clients[0], "Kill", &[]);
+    server::advance(&mut vm, 5.);
+    client::watcher_fires(&mut vm, clients[0], false);
+    // A training mission can have one drop point, where the other one stands.
+    if !is_training {
+        assert_ne!(body(&vm, clients[0]), first, "{mission}");
+    }
+    vm.call_in("Server", "nextMission", &["".into()]);
+    server::advance(&mut vm, 20.);
+    assert!(vm.host.object("MissionGroup").is_some(), "{mission}");
+    client::leave(&mut vm, clients[1]);
+    let unknown: Vec<_> = vm
+        .missing
+        .keys()
+        .filter(|name| !NOT_YET.contains(&&***name))
+        .collect();
+    assert!(unknown.is_empty(), "{mission}: {unknown:?}");
+}
+#[test]
+#[ignore = "requires the first game"]
+fn players_join_every_mission() {
+    let missions = world::missions(&installed(), &nobody()).unwrap();
+    assert_eq!(missions.len(), 46);
+    std::thread::scope(|scope| {
+        for part in missions.chunks(missions.len().div_ceil(8)) {
+            scope.spawn(|| part.iter().for_each(|mission| play_a_little(mission)));
+        }
+    });
 }

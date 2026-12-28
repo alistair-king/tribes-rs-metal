@@ -1,10 +1,5 @@
 //! Walk through a mission of the first game, or fly with a free camera.
-use super::{
-    player::Move,
-    scene::Scene,
-    walker::Walker,
-    world::{self, World},
-};
+use super::{player::Move, scene::Scene, server, walker::Walker, world::World};
 use crate::{
     draw::{Event, Feed, Game, Kind},
     matrix::{self, Transform, Vector},
@@ -40,13 +35,15 @@ pub struct Viewer {
 }
 impl Viewer {
     pub fn open(game: &Path, user: &Path, mission: &str) -> io::Result<Self> {
-        Self::new(world::load(game, user, mission)?)
+        Self::new(server::start(game, user, mission)?)
     }
     pub fn new(mut vm: Vm<World>) -> io::Result<Self> {
+        // The scripts look for settings that a new player doesn't have.
+        let before = vm.console.len();
         let scene = Scene::load(&mut vm)?;
         let (start, turn) = scene.start;
         let walker = Walker::new(&mut vm, start)?;
-        let warnings = vm.console.iter();
+        let warnings = vm.console.iter().skip(before);
         let warnings = warnings.filter(|(level, _)| *level != Level::Info);
         let warnings = warnings.map(|(_, line)| line.clone()).collect();
         Ok(Self {

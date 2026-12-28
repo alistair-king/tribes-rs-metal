@@ -1,0 +1,418 @@
+//! The players that are connected to a server, and their teams.
+use super::{
+    functions::{id_text, text_of, FAILED},
+    inventory,
+    world::{self, Fields, World, MANAGER},
+};
+use crate::vm::{number::to_int, Creation, Native, Objects, Value, Vm};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+
+pub(super) const FIRST: u32 = 2049;
+
+/// What a player chooses before joining.
+#[derive(Clone, Default)]
+pub struct Person {
+    pub name: Rc<str>,
+    pub is_female: bool,
+    pub voice: Rc<str>,
+}
+#[derive(Default)]
+pub struct Client {
+    pub(super) id: u32,
+    pub(super) person: Person,
+    address: Rc<str>,
+    pub(super) team: i32,
+    skin: Rc<str>,
+    /// The body of the player.
+    pub(super) owned: Option<u32>,
+    /// What the keys of the player move.
+    pub(super) control: Option<u32>,
+    camera: Option<u32>,
+    has_data: bool,
+    screen: i32,
+    /// What a station offers, and what its list marks as affordable.
+    shopping: BTreeSet<u32>,
+    buying: BTreeSet<u32>,
+    score: (Rc<str>, i32),
+    pub(super) fields: Fields,
+    /// Calls from the server that wait for the player's program.
+    pub calls: Vec<Vec<Rc<str>>>,
+    /// Lines of text for the player, each with its kind.
+    pub messages: Vec<(i32, Rc<str>)>,
+    /// The server is ready to show its objects.
+    wants_objects: bool,
+}
+
+type Row = (&'static str, usize, usize, Native<World>);
+
+pub(super) const TABLE: &[Row] = &[
+    ("getNumClients", 0, 0, |vm, _| {
+        vm.host.server.clients.len().into()
+    }),
+    ("getClientByIndex", 1, 1, |vm, a| {
+        let place = to_int(&a[0]) as usize;
+        let client = vm.host.server.clients.get(place);
+        client.map_or("0".into(), |client| client.id.into())
+    }),
+    ("getNumTeams", 0, 0, |vm, _| {
+        vm.host.all(&["TeamGroup"]).count().into()
+    }),
+    ("getTeamName", 1, 1, |vm, a| {
+        let team = to_int(&a[0]) as i32;
+        match team {
+            -1 => "unnamed".into(),
+            _ => vm.global(&format!("Server::teamName{team}")).into(),
+        }
+    }),
+    ("getNumItems", 0, 0, |vm, _| {
+        vm.host.all_data("ItemData").count().into()
+    }),
+    ("getItemData", 1, 1, |vm, a| {
+        let place = usize::try_from(to_int(&a[0]) as i32).ok();
+        let item = place.and_then(|place| vm.host.all_data("ItemData").nth(place));
+        item.map_or("".into(), |item| vm.host.name(item)).into()
+    }),
+    ("spawnPlayer", 3, 3, |vm, a| {
+        let request = Creation {
+            class: "Player",
+            name: "",
+            parent: None,
+            args: &[],
+            datablock: false,
+        };
+        let id = World::create(vm, &request).unwrap();
+        for (field, value) in ["datablock", "position", "rotation"].iter().zip(a) {
+            World::set_field(vm, id, field, "", value);
+        }
+        let group = vm.host.object("MissionCleanup");
+        let is_there = World::add(vm, id, group);
+        if is_there {
+            id.into()
+        } else {
+            FAILED.into()
+        }
+    }),
+    ("startGhosting", 1, 1, |vm, a| {
+        with(vm, &a[0], |client| client.wants_objects = true)
+    }),
+    ("remoteEval", 2, usize::MAX, |vm, a| {
+        with(vm, &a[0], |client| client.calls.push(a[1..].to_vec()))
+    }),
+    // The player list, which a server only passes on.
+    ("setClientScoreHeading", 1, 1, |_, _| "True".into()),
+    ("setTeamScoreHeading", 1, 1, |_, _| "True".into()),
+];
+pub(super) const CLIENT: &[Row] = &[
+    ("getFirst", 0, 0, |vm, _| {
+        let first = vm.host.server.clients.first();
+        first.map_or(FAILED.into(), |client| client.id.into())
+    }),
+    ("getNext", 1, 1, |vm, a| {
+        let id = to_int(&a[0]);
+        let mut clients = vm.host.server.clients.iter();
+        clients.find(|client| client.id == id);
+        clients
+            .next()
+            .map_or(FAILED.into(), |client| client.id.into())
+    }),
+    ("getName", 1, 1, |vm, a| {
+        text(vm, &a[0], |client| client.person.name.clone())
+    }),
+    ("getGender", 1, 1, |vm, a| {
+        text(vm, &a[0], |client| {
+            if client.person.is_female {
+                "Female"
+            } else {
+                "Male"
+            }
+            .into()
+        })
+    }),
+    ("getVoiceBase", 1, 1, |vm, a| {
+        text(vm, &a[0], |client| client.person.voice.clone())
+    }),
+    ("getSkinBase", 1, 1, |vm, a| {
+        text(vm, &a[0], |client| client.skin.clone())
+    }),
+    ("setSkin", 2, 2, |vm, a| {
+        with(vm, &a[0], |client| client.skin = a[1].clone())
+    }),
+    ("getTransportAddress", 1, 1, |vm, a| {
+        text(vm, &a[0], |client| client.address.clone())
+    }),
+    ("getTeam", 1, 1, |vm, a| {
+        let client = vm.host.server.client(&a[0]);
+        client.map_or(-1, |client| client.team).into()
+    }),
+    ("getOwnedObject", 1, 1, |vm, a| {
+        object(vm, &a[0], |client| client.owned)
+    }),
+    ("getControlObject", 1, 1, |vm, a| {
+        object(vm, &a[0], |client| client.control)
+    }),
+    ("getObserverCamera", 1, 1, |vm, a| {
+        object(vm, &a[0], |client| client.camera)
+    }),
+    ("setOwnedObject", 2, 2, |vm, a| {
+        let Some(client) = vm.host.server.client(&a[0]).map(|client| client.id) else {
+            return "false".into();
+        };
+        let new = vm
+            .host
+            .object(&a[1])
+            .filter(|id| vm.host.base(*id).is_some());
+        let client = vm.host.server.client_mut(client).unwrap();
+        let (id, old) = (client.id, std::mem::replace(&mut client.owned, new));
+        if let Some(base) = old.and_then(|old| vm.host.base_mut(old)) {
+            base.owner = 0;
+        }
+        if let Some(base) = new.and_then(|new| vm.host.base_mut(new)) {
+            base.owner = id;
+        }
+        "true".into()
+    }),
+    ("setControlObject", 2, 2, |vm, a| {
+        let Some(client) = vm.host.server.client(&a[0]).map(|client| client.id) else {
+            return "false".into();
+        };
+        let new = vm
+            .host
+            .object(&a[1])
+            .filter(|id| vm.host.base(*id).is_some());
+        let client = vm.host.server.client_mut(client).unwrap();
+        let (id, old) = (client.id, std::mem::replace(&mut client.control, new));
+        if let Some(base) = old.and_then(|old| vm.host.base_mut(old)) {
+            base.control = 0;
+        }
+        // Only one player can steer something.
+        let before = new.and_then(|new| vm.host.base_mut(new));
+        let before = before.map(|base| std::mem::replace(&mut base.control, id));
+        let before = before.filter(|before| *before != id);
+        if let Some(other) = before.and_then(|before| vm.host.server.client_mut(before)) {
+            other.control = None;
+        }
+        "true".into()
+    }),
+    ("setDataFinished", 1, 1, |vm, a| {
+        with(vm, &a[0], |client| client.has_data = true)
+    }),
+    ("getGuiMode", 1, 1, |vm, a| {
+        let client = vm.host.server.client(&a[0]);
+        client.map_or(-1, |client| client.screen).into()
+    }),
+    ("setGuiMode", 2, 2, |vm, a| {
+        let has_data = vm.host.server.client(&a[0]).is_some_and(|c| c.has_data);
+        if !has_data {
+            return "False".into();
+        }
+        let screen = to_int(&a[1]) as i32;
+        with(vm, &a[0], |client| {
+            if (0..7).contains(&screen) {
+                client.screen = screen;
+            }
+        })
+    }),
+    ("setScore", 3, 3, |vm, a| {
+        let order = to_int(&a[2]) as i32;
+        with(vm, &a[0], |client| client.score = (a[1].clone(), order))
+    }),
+    ("sendMessage", 3, 4, |vm, a| {
+        let kind = to_int(&a[1]) as i32;
+        with(vm, &a[0], |client| {
+            client.messages.push((kind, a[2].clone()))
+        })
+    }),
+    // Shopping at a station. Without an item, it is about all of them.
+    ("setItemShopping", 1, usize::MAX, |vm, a| {
+        shop(vm, a, |client| &mut client.shopping, true)
+    }),
+    ("clearItemShopping", 1, usize::MAX, |vm, a| {
+        shop(vm, a, |client| &mut client.shopping, false)
+    }),
+    ("isItemShoppingOn", 2, 2, |vm, a| {
+        let item = inventory::item(vm, &a[1]);
+        let client = vm.host.server.client(&a[0]);
+        let is_on = client.zip(item);
+        text_of(is_on.is_some_and(|(client, item)| client.shopping.contains(&item)))
+    }),
+    ("setItemBuying", 1, usize::MAX, |vm, a| {
+        shop(vm, a, |client| &mut client.buying, true)
+    }),
+    ("clearItemBuying", 1, usize::MAX, |vm, a| {
+        shop(vm, a, |client| &mut client.buying, false)
+    }),
+];
+pub(super) const OBSERVER: &[Row] = &[
+    ("setFlyMode", 3, 5, |vm, a| {
+        let camera = vm
+            .host
+            .server
+            .client(&a[0])
+            .and_then(|client| client.camera);
+        let Some(base) = camera.and_then(|camera| vm.host.base_mut(camera)) else {
+            return "false".into();
+        };
+        base.position = crate::matrix::numbers(&a[1]);
+        base.rotation = crate::matrix::numbers(&a[2]);
+        "true".into()
+    }),
+    ("setOrbitObject", 5, 6, |vm, a| {
+        let client = vm.host.server.client(&a[0]);
+        let camera = client.and_then(|client| client.camera);
+        let target = vm.host.object(&a[1]);
+        let Some((camera, target)) = camera.zip(target) else {
+            return "false".into();
+        };
+        let place = vm.host.place(target).position;
+        if let Some(base) = vm.host.base_mut(camera) {
+            base.position = place;
+        }
+        "true".into()
+    }),
+];
+pub(super) const TEAM: &[Row] = &[
+    // Without a line, all of them go.
+    ("setObjective", 1, 3, |vm, a| {
+        let lines = &mut vm.host.server.objectives;
+        let team = to_int(&a[0]) as i32;
+        match &a[1..] {
+            [line, text] => {
+                let lines = lines.entry(team).or_default();
+                lines.insert(to_int(line) as i32, text.clone());
+            }
+            _ => {
+                lines.remove(&team);
+            }
+        }
+        "True".into()
+    }),
+    ("setScore", 3, 3, |vm, a| {
+        let score = (a[1].clone(), to_int(&a[2]) as i32);
+        let team = to_int(&a[0]) as i32;
+        vm.host.server.scores.insert(team, score);
+        "True".into()
+    }),
+];
+pub(super) type Objectives = BTreeMap<i32, BTreeMap<i32, Rc<str>>>;
+
+/// Something about a client, or an empty text without one.
+fn text(vm: &Vm<World>, client: &str, what: impl FnOnce(&Client) -> Rc<str>) -> Value {
+    vm.host.server.client(client).map_or("".into(), what).into()
+}
+fn object(vm: &Vm<World>, client: &str, what: impl FnOnce(&Client) -> Option<u32>) -> Value {
+    let object = vm.host.server.client(client).and_then(what);
+    object.map_or(FAILED.into(), Value::from)
+}
+fn with(vm: &mut Vm<World>, client: &str, change: impl FnOnce(&mut Client)) -> Value {
+    let client = vm.host.server.client_mut(to_int(client));
+    let is_known = client.is_some();
+    if let Some(client) = client {
+        change(client);
+    }
+    text_of(is_known)
+}
+fn shop(
+    vm: &mut Vm<World>,
+    args: &[Rc<str>],
+    list: fn(&mut Client) -> &mut BTreeSet<u32>,
+    is_on: bool,
+) -> Value {
+    let items: Vec<_> = if args.len() == 1 {
+        vm.host.all_data("ItemData").collect()
+    } else {
+        let named = args[1..].iter();
+        named.filter_map(|name| inventory::item(vm, name)).collect()
+    };
+    with(vm, &args[0], |client| {
+        let list = list(client);
+        for item in items {
+            if is_on {
+                list.insert(item);
+            } else {
+                list.remove(&item);
+            }
+        }
+    })
+}
+pub(super) fn set_team(vm: &mut Vm<World>, client: u32, team: i32) {
+    if team < -1 || team >= vm.host.all(&["TeamGroup"]).count() as i32 {
+        return;
+    }
+    let Some(client) = vm.host.server.client_mut(client) else {
+        return;
+    };
+    if std::mem::replace(&mut client.team, team) == team {
+        return;
+    }
+    if let Some(owned) = client.owned {
+        super::base::set_team(vm, owned, team);
+    }
+}
+
+/// A player joins from this computer. Returns the number of the client.
+pub fn join(vm: &mut Vm<World>, person: Person) -> u32 {
+    let is_free = |id: &u32| vm.host.server.client_by_id(*id).is_none();
+    let id = (FIRST..).find(is_free).unwrap();
+    let request = Creation {
+        class: "ObserverCamera",
+        name: "",
+        parent: None,
+        args: &[],
+        datablock: false,
+    };
+    let camera = World::create(vm, &request);
+    let camera = camera.filter(|camera| World::add(vm, *camera, None));
+    let client = Client {
+        id,
+        person,
+        address: "LOOPBACK".into(),
+        team: -1,
+        skin: "base".into(),
+        camera,
+        ..Client::default()
+    };
+    // The newest one is the first in the list.
+    vm.host.server.clients.insert(0, client);
+    vm.call_in("Server", "onClientConnect", &[id_text(id)]);
+    remote(vm, id, "DataFinished", &[]);
+    show_objects(vm);
+    id
+}
+pub fn leave(vm: &mut Vm<World>, id: u32) {
+    if vm.host.server.client_by_id(id).is_none() {
+        return;
+    }
+    vm.call_in("Server", "onClientDisconnect", &[id_text(id)]);
+    let clients = &mut vm.host.server.clients;
+    let place = clients.iter().position(|client| client.id == id);
+    let client = place.map(|place| clients.remove(place));
+    if let Some(camera) = client.and_then(|client| client.camera) {
+        world::delete(vm, camera);
+    }
+}
+/// Run a function of the server that players may call.
+pub fn remote(vm: &mut Vm<World>, client: u32, name: &str, args: &[Rc<str>]) -> Rc<str> {
+    debug_assert!(client != MANAGER);
+    let mut all = vec![id_text(client)];
+    all.extend_from_slice(args);
+    vm.call(&format!("remote{name}"), &all)
+}
+/// The fire button of someone who only watches, pressed or let go.
+pub fn watcher_fires(vm: &mut Vm<World>, client: u32, is_down: bool) {
+    let name = if is_down { "triggerDown" } else { "triggerUp" };
+    vm.call_in("Observer", name, &[id_text(client)]);
+}
+/// Programs of players on this computer see all objects at once.
+pub(super) fn show_objects(vm: &mut Vm<World>) {
+    let clients = vm.host.server.clients.iter_mut();
+    let ready = clients.filter_map(|client| {
+        let wants = std::mem::take(&mut client.wants_objects);
+        wants.then_some(client.id)
+    });
+    for client in ready.collect::<Vec<_>>() {
+        remote(vm, client, "CGADone", &[]);
+    }
+}

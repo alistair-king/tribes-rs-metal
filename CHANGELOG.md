@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 5, part 1: missions start as a server by the game's own `console.cs` and `server.cs`. In the tests, players join, get a team, spawn with what the scripts give them, die, come back and go on to the next mission, on all 46 missions. A match can't be played yet: weapons, turrets, stations, moving things and bots follow in the next parts.
+
+### Changed
+
+- `tribes first MISSION` starts the mission through that server too, so what the scripts write goes to `user/first`.
+
 ## 0.3.1 — 2026-12-28
 
 ### Added
