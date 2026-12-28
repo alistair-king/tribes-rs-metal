@@ -209,6 +209,12 @@ impl Net {
     pub fn greet(&self, to: SocketAddr, greeting: &Greeting) {
         self.send(to, &greeting.write());
     }
+    pub fn leave(&self, to: SocketAddr, numbers: Numbers, why: &str) {
+        let why = why.into();
+        let greeting = Greeting::Leave { numbers, why };
+        // This one isn't sent again, so make it likely that one arrives.
+        (0..3).for_each(|_| self.greet(to, &greeting));
+    }
     /// Send through the network that a script asked for.
     fn send_badly(&mut self, now: u32, to: SocketAddr, bytes: Vec<u8>, bad: Bad) {
         if self.chance() < bad.loss {
@@ -474,12 +480,7 @@ impl<P> Peer<P> {
         net.send_badly(now, self.address, packet, self.bad);
     }
     pub fn leave(&self, net: &Net, why: &str) {
-        let greeting = Greeting::Leave {
-            numbers: self.numbers,
-            why: why.into(),
-        };
-        // This one isn't sent again, so make it likely that one arrives.
-        (0..3).for_each(|_| net.greet(self.address, &greeting));
+        net.leave(self.address, self.numbers, why);
     }
     /// A command for the scripts on the other side. The first argument is its
     /// name. Those that are tags come with their texts.

@@ -67,6 +67,7 @@ impl Play {
         self.vm.hang_up();
         // The scripts save all settings there.
         self.vm.call("onExit", &[]);
+        self.vm.keep_last_account();
         self.vm.host.successor.take()
     }
     /// Keeps `$fps::real` up to date.

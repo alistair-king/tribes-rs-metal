@@ -9,13 +9,17 @@ use super::{
 use crate::clock::Instant;
 use crate::{
     draw::Platform,
-    vm::{from_bytes, to_bytes, Vm},
+    vm::{from_bytes, to_bytes, Level, Vm},
 };
 use num_bigint::BigUint;
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
-    sync::mpsc::{channel, Receiver, TryRecvError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{channel, Receiver, TryRecvError},
+        Arc,
+    },
     thread,
     time::Duration,
 };
@@ -104,7 +108,14 @@ pub(super) struct Made {
     pub certificate: Option<String>,
     pub key: String,
 }
-pub(super) type Making = Receiver<Result<Made, Refusal>>;
+/// An account that isn't ready yet.
+pub(super) struct Making {
+    answer: Receiver<Result<Made, Refusal>>,
+    decided: Decided,
+}
+/// Set by whoever is first: the work, when it asks for the account and there is
+/// no way back, or the player who leaves before that.
+type Decided = Arc<AtomicBool>;
 
 fn code(code: &'static str) -> Refusal {
     Refusal::Code(code)
@@ -180,7 +191,13 @@ impl Service {
             .and_then(|(address, _)| resolve(address))
             .ok_or_else(|| told("The address of the account service isn't signed by TribesNext."))
     }
-    fn make(&self, platform: &dyn Platform, name: &str, password: &str) -> Result<Made, Refusal> {
+    fn make(
+        &self,
+        platform: &dyn Platform,
+        name: &str,
+        password: &str,
+        decided: &Decided,
+    ) -> Result<Made, Refusal> {
         let address = self.find()?;
         let answer = ask(&address, &format!("NAME\t{name}\n")).map_err(timed_out)?;
         match answer.as_str() {
@@ -207,6 +224,9 @@ impl Service {
             .sign(&wish)
             .ok_or_else(|| told("This computer couldn't sign the name."))?;
         let own = format!("{name}\t{locked}");
+        if decided.swap(true, Ordering::Relaxed) {
+            return Err(told("The game was left."));
+        }
         let answer = ask(&address, &format!("SIGN\t{wish}\t{signature}\n"));
         // Whatever happened, the key could be all that is left of an account.
         let unclear = Made {
@@ -272,13 +292,18 @@ impl Vm<Sim> {
         let Some(service) = login.service.clone().filter(|_| refusal.is_none()) else {
             return;
         };
-        let (sender, making) = channel();
+        let (sender, answer) = channel();
+        let decided = Decided::default();
+        let making = Making {
+            answer,
+            decided: decided.clone(),
+        };
         (login.making, login.tried) = (Some(making), Some(Instant::now()));
         login.password = password.into();
         let (name, password) = (name.to_owned(), password.to_owned());
         let platform = self.platform;
         // Without a thread nobody answers, and that is an answer too.
-        let work = move || sender.send(service.make(platform, &name, &password));
+        let work = move || sender.send(service.make(platform, &name, &password, &decided));
         let _ = thread::Builder::new().spawn(work);
     }
     /// Whether the service is still at work. If it is done, log in.
@@ -286,7 +311,7 @@ impl Vm<Sim> {
         let Some(making) = &self.host.login.making else {
             return false;
         };
-        let made = match making.try_recv() {
+        let made = match making.answer.try_recv() {
             Ok(made) => made,
             Err(TryRecvError::Empty) => return true,
             Err(TryRecvError::Disconnected) => Err(told("Something went wrong.")),
@@ -311,6 +336,20 @@ impl Vm<Sim> {
         };
         self.host.login.refusal = Some(refusal);
         false
+    }
+    /// The game ends. An account that the service may be making is worth the
+    /// wait, because its key is nowhere else.
+    pub fn keep_last_account(&mut self) {
+        let making = self.host.login.making.take();
+        let Some(making) = making.filter(|m| m.decided.swap(true, Ordering::Relaxed)) else {
+            return;
+        };
+        self.print(Level::Info, "Waiting for the new account…".into());
+        if let Ok(Ok(made)) = making.answer.recv() {
+            if let Err(error) = self.keep_account(&made) {
+                self.print(Level::Error, format!("Couldn't save the account: {error}"));
+            }
+        }
     }
 }
 

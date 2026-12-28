@@ -90,7 +90,8 @@ impl Parcel {
         let mut mods = Vec::new();
         let [mut recordings, mut maps] = [(); 2].map(|()| Vec::new());
 
-        let homes = homes(&paths);
+        let title = stem(&self.name);
+        let homes = homes(title, &paths);
         for (i, path) in paths.iter().enumerate().filter(|(_, path)| !is_junk(path)) {
             let file = path[path.len() - 1];
             let name = clean(file);
@@ -104,7 +105,7 @@ impl Parcel {
                 continue;
             };
             let rest = &path[home.len()..];
-            if is_base(home, &paths) {
+            if is_base(title, home, &paths) {
                 if rest.len() == 1 && ends(file, "vl2") {
                     self.check(i, |file| archive::directory(file).map(drop))?;
                     places[i] = Some(names.spelled(&format!("user/base/{name}")));
@@ -112,7 +113,10 @@ impl Parcel {
                 }
                 continue;
             }
-            let name = home.last().map_or_else(|| stem(&self.name), |name| name);
+            if ends(file, "vl2") {
+                self.check(i, |file| archive::directory(file).map(drop))?;
+            }
+            let name = home.last().map_or(title, |name| name);
             let folder = names.spelled(&format!("user/{}", clean(name)));
             let place = format!("{folder}/{}", rest.join("/"));
             // The player's own settings stay.
@@ -137,7 +141,11 @@ impl Parcel {
                 *place = setting(path).map(|path| names.spelled(&path));
             }
             if places.iter().all(Option::is_none) {
-                let text = "there is no recording, map pack, mod or settings in it";
+                let text = if homes.is_empty() {
+                    "there is no recording, map pack, mod or settings in it"
+                } else {
+                    "base is the game itself, so a mod needs another name"
+                };
                 return Err(io::Error::other(format!("{}: {text}", self.name)));
             }
             summary.push("the settings".into());
@@ -160,7 +168,7 @@ impl Parcel {
 
 /// Folders that are a mod, or laid out like one: `scripts` is in them, or an
 /// archive.
-fn homes<'a>(paths: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
+fn homes<'a>(title: &str, paths: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
     let mut homes: Vec<Vec<&str>> = Vec::new();
     for path in paths.iter().filter(|path| !is_junk(path)) {
         let depth = (0..path.len()).find(|&n| match &path[n..] {
@@ -176,7 +184,7 @@ fn homes<'a>(paths: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
     for home in homes {
         // The top can hold only archives, next to folders with mods.
         let above = |other: &Vec<&str>| {
-            home.starts_with(other) && !(other.is_empty() && is_base(other, paths))
+            home.starts_with(other) && !(other.is_empty() && is_base(title, other, paths))
         };
         if !outer.contains(&home) && !outer.iter().any(above) {
             outer.push(home);
@@ -186,14 +194,12 @@ fn homes<'a>(paths: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
     outer.reverse();
     outer
 }
-/// What lies there belongs to the game itself.
-fn is_base(home: &[&str], paths: &[Vec<&str>]) -> bool {
-    match home.last() {
-        Some(name) => name.eq_ignore_ascii_case("base"),
-        None => !paths
-            .iter()
-            .any(|path| path.len() > 1 && is_inside(path[0])),
-    }
+/// What lies there belongs to the game itself. `title` is the name of what has
+/// no folder.
+fn is_base(title: &str, home: &[&str], paths: &[Vec<&str>]) -> bool {
+    let is_mod = |path: &Vec<&str>| path.len() > 1 && is_inside(path[0]);
+    let name = home.last().map_or(title, |name| name);
+    clean(name).eq_ignore_ascii_case("base") || home.is_empty() && !paths.iter().any(is_mod)
 }
 fn is_inside(folder: &str) -> bool {
     INSIDE.iter().any(|name| name.eq_ignore_ascii_case(folder))

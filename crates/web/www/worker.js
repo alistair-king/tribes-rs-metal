@@ -7,6 +7,8 @@ const next = (work, tell = "error") => {
   last = last.then(work).catch((e) => postMessage({ [tell]: `That didn't work: ${e.message ?? e}` }));
 };
 const tell = async () => {
+  // There may be more room than before.
+  await keep([]).catch((e) => console.warn(`Settings: ${e.message ?? e}`));
   const ready = await isComplete();
   if (!ready) return postMessage({ ready, dress: null, left: await playerSize() });
   await mount();
@@ -50,9 +52,9 @@ class Speed {
 }
 
 // Put away what the game wrote, if it did.
-function keepNew() {
+function keepNew(again = false) {
   const changed = changes();
-  if (changed.length) next(() => keep(changed), "unkept");
+  if (changed.length || again) next(() => keep(changed), "unkept");
 }
 
 // Pixels of the canvas.
@@ -140,7 +142,7 @@ onmessage = ({ data }) => {
   else if (data.size) size = data.size;
   else if (data.save) {
     player?.save();
-    keepNew();
+    keepNew(true);
   } else if (data.ask) postMessage({ answer: player.ask(data.ask) });
   else if (data.check)
     next(async () => {

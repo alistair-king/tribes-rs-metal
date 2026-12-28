@@ -91,6 +91,23 @@ fn archives_are_maps_unless_they_are_in_a_mod() {
     assert_eq!(found, ["user/Mod/one.vl2", "user/base/two.vl2"]);
 }
 
+/// A mod replaces its older version, and nothing may replace the player's maps.
+#[test]
+fn no_mod_is_called_base() {
+    let there = ["user/base/MyMaps.vl2"];
+    for name in ["base.zip", "Base.zip", " BASE .zip", "base..zip"] {
+        let refusal = sort(name, &["scripts/a.cs"], &there).unwrap_err();
+        assert!(refusal.to_string().contains("another name"), "{refusal}");
+        let sorted = sort(name, &["scripts/a.cs", "More.vl2"], &there).unwrap();
+        assert_eq!(sorted.places, [None, Some("user/base/More.vl2".into())]);
+        assert!(sorted.mods.is_empty());
+    }
+    for folder in ["Base", "base ", "x/BASE."] {
+        let script = format!("{folder}/scripts/a.cs");
+        assert!(sort("a.zip", &[&script], &there).is_err(), "{folder}");
+    }
+}
+
 #[test]
 fn recordings_never_replace_others() {
     let there = ["user/base/recordings/Demo000.rec"];

@@ -263,7 +263,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
 }
 @end
 
-@interface GameView : MTKView <NSWindowDelegate>
+@interface GameView : MTKView <NSWindowDelegate, NSApplicationDelegate>
 @end
 @implementation GameView {
     @public SceneRenderer *renderer;
@@ -408,6 +408,11 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     SceneEvent e = {SceneFocus, 0, 0, 0, 0, 0};
     game.event(game.context, &e);
 }
+// The Dock and a logout end programs at once, before anything is saved.
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+    [self.window performClose:nil];
+    return NSTerminateCancel;
+}
 - (void)windowWillClose:(NSNotification *)note {
     self.paused = YES;
     [self capture:NO];
@@ -465,6 +470,7 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
         window.acceptsMouseMovedEvents = YES;
         window.title = @(title);
         NSApp.mainMenu = mainMenu(window.title, view);
+        NSApp.delegate = view;
         [window center];
         [window makeKeyAndOrderFront:nil];
         [window makeFirstResponder:view];
@@ -476,6 +482,7 @@ int scene_run(const char *shader, const char *title, const SceneGame *game) {
         [hidden invalidate];
         [NSProcessInfo.processInfo endActivity:awake];
         window.delegate = nil;
+        NSApp.delegate = nil;
     }
     return 0;
 }

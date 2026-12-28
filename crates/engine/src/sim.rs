@@ -808,6 +808,7 @@ impl Vm<Sim> {
             self.stop_recording();
         }
         self.lose_guest(id);
+        self.stop_asking(id);
         if self.host.mirrored && self.host.find(connection::SERVER) == Some(id) {
             self.end_mirror();
             if self.host.get(id).is_none() {

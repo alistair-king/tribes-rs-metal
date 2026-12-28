@@ -111,8 +111,18 @@ impl Vm<Sim> {
     /// Tell the server that the player goes. Otherwise it would wait for more
     /// packets for a while, with the player still standing there.
     pub fn hang_up(&mut self) {
-        if let Some(server) = self.host.find(SERVER).filter(|_| self.host.mirrored) {
+        let is_there = self.host.mirrored || self.host.joining.is_some();
+        if let Some(server) = self.host.find(SERVER).filter(|_| is_there) {
             self.delete(server);
+        }
+    }
+    /// A connection goes before the server let us in. It may be about to.
+    pub(in crate::sim) fn stop_asking(&mut self, id: u32) {
+        if self.host.find(SERVER) != Some(id) {
+            return;
+        }
+        if let Some(joining) = self.host.joining.take().filter(|joining| joining.known) {
+            self.host.net.leave(joining.address, joining.numbers, "");
         }
     }
     /// Ask again if there was no answer.

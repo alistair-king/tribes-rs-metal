@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.74 — 2026-12-28
+
+### Changed
+
+- In a browser, no mod can take the place of `base`. An archive called `base.zip` with scripts in it was taken for one, and deleted the player's maps.
+- In a browser, a mod only replaces its older version once all of it has arrived. If the page closes in between, the next start finishes the rest. A mod with a damaged map pack is refused.
+- In a browser, settings are replaced at once or not at all. A full storage left an empty file. What couldn't be saved is tried again later.
+- Leaving the game while TribesNext makes an account waits for it and keeps it. Before the account is asked for, leaving cancels it.
+- Cancelling an attempt to join a server tells it so. It could have kept a player standing there for a minute.
+- **Quit** in the Dock and logging out save the settings too.
+
 ## 0.2.73 — 2026-12-28
 
 ### Added

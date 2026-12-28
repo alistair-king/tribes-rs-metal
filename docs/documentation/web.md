@@ -106,8 +106,9 @@ A player chooses the installer once. `store.js` keeps everything in the browser'
 1. `Import` in `worker.rs` unpacks one file at a time with `install::Unpacker`, the same code as on a Mac. The page writes each to `game/`.
 2. The file `complete` comes last. Without it the game doesn't count as there. If anything goes wrong, all of `game/` is removed.
 3. `mount` gives the engine all files of `game/` and `user/`. Reading one takes a part of it with `FileReaderSync`.
-4. `keep` writes what the game changed to `user/`.
-5. Removing the game leaves `user/`. The page then says how much that is, and can remove it too.
+4. `keep` writes what the game changed to `user/`. The browser puts a new file in place of the old one only when it is complete. What fails stays in the memory of the worker and is tried again when the page hides, the game ends or there may be more room.
+5. `add` first puts everything that the player brings into `new/`, then the list `new/ready` of what goes where. Only then `settle` removes the older version of a mod and moves the files. If the page closes in the middle, the next `mount` goes on with the list. Without a list, `new/` is removed. So a mod needs room for both versions for a moment.
+6. Removing the game leaves `user/`. The page then says how much that is, and can remove it too.
 
 The browser may delete all this if it needs room. `index.js` asks it not to, but it can refuse. Then the player has to choose the installer again, and settings are lost.
 
@@ -135,6 +136,8 @@ Solid things have to be written with full alpha. Zen showed the page through the
 `import.mjs` uses the page like a player, gives it half an installer and a whole one, starts Firefox again and compares all 134 files with those on this computer. Then it plays Katabatic on the real page: it walks, turns, jumps, listens, opens the menu with Escape, keeps a setting, leaves, and looks for the setting after a new start, once after quitting and once after closing the page. Then it brings a mod, a map pack and a recording, uses them, takes the settings out and in again, and removes everything. The recording has to be one whose map comes with the game; without one that part is left out. The mouse is only locked in pretence, and so is the full screen, because browsers refuse both to a window that nobody sees. It also checks what the page says without WebGPU. Unpacking took 4 seconds alone and 11 next to other work, with 278 MB of memory. Loading Katabatic from the storage took 0.8 seconds.
 
 Without a window, Firefox needs two settings for WebGPU, which `browser.mjs` makes in a profile of its own. A Firefox with a window has not been tested.
+
+`node crates/web/tests/storage.mjs` needs no game. It makes writing fail as in a full storage, and moving fail between two files, and looks at what is left. It passed in Firefox and in Chrome for Testing, but not yet in Safari.
 
 With `HAND=PORT` a person opens the page in any browser instead, at `http://127.0.0.1:PORT/probe.html?hand`. It goes from one job to the next by itself, also to those of the next test with the same port, and asks for a click before it plays with sound. In the end `import.mjs` removes the game from that browser. The two refusals without WebGPU are left out.
 

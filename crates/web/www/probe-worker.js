@@ -1,5 +1,5 @@
 import init, { add_file, Look, Match, Timed } from "./tribes_web.js";
-import { importGame, isComplete, keep, mount, walk } from "./store.js";
+import { add, importGame, isComplete, keep, mount, removeThing, walk } from "./store.js";
 
 // Reads a part of a file from the server and waits for it. Only a test may.
 class Remote {
@@ -128,6 +128,66 @@ const jobs = {
     const left = [];
     for await (const { path } of walk("game")) left.push(path);
     return JSON.stringify({ refusal, left, complete: await isComplete() });
+  },
+  // What a full storage and an interruption leave of the player's files. No game
+  // is needed for that.
+  async storage() {
+    const results = {};
+    const files = async () => {
+      const all = {};
+      for await (const { path, file } of walk("user")) all[path] = await file.text();
+      return all;
+    };
+    const bytes = (text) => new TextEncoder().encode(text);
+    const fails = (work) => work.then(() => "", (e) => e.message);
+    const mod = (name, texts) => ({
+      name,
+      files: Object.entries(texts).map(([path, text]) => ({ path: `${name}/${path}`, file: new Blob([text]) })),
+    });
+    // Run something while a method fails after some calls.
+    const broken = async (owner, method, calls, work) => {
+      const real = owner.prototype[method];
+      owner.prototype[method] = function (...all) {
+        if (calls-- > 0) return real.apply(this, all);
+        throw new DOMException("no room", "QuotaExceededError");
+      };
+      const said = await fails(work());
+      owner.prototype[method] = real;
+      return said;
+    };
+    const prefs = "user/base/prefs/clientPrefs.cs";
+    await keep([{ path: prefs, data: bytes("old") }, { path: "user/base/MyMaps.vl2", data: bytes("maps") }]);
+    results.first = await files();
+    results.full = [];
+    for (const method of ["write", "close"]) {
+      const said = await broken(FileSystemWritableFileStream, method, 0, () => keep([{ path: prefs, data: bytes(method) }]));
+      results.full.push([said, (await files())[prefs]]);
+    }
+    await mount();
+    await keep([]);
+    results.again = (await files())[prefs];
+
+    results.base = [];
+    for (const name of ["user/base", "user/Base", "user", "game/base"]) results.base.push(await fails(removeThing(name)));
+
+    const keeps = { "user/Fast/prefs/own.cs": "mine", "user/Fast/recordings/a.rec": "tape" };
+    await add(mod("Fast", { "scripts/a.cs": "a1", "scripts/b.cs": "b1" }), () => {});
+    await keep(Object.entries(keeps).map(([path, text]) => ({ path, data: bytes(text) })));
+    results.mod = await files();
+    const newer = mod("Fast", { "scripts/a.cs": "a2", "scripts/c.cs": "c2" });
+    const replace = () => add(newer, () => {});
+    results.half = [
+      [await broken(FileSystemSyncAccessHandle, "write", 1, replace), await files()],
+      [await broken(FileSystemWritableFileStream, "write", 0, replace), await files()],
+    ];
+    // As if the page had closed between the two files.
+    results.stopped = await broken(FileSystemFileHandle, "move", 1, replace);
+    await mount();
+    results.finished = await files();
+    const root = await navigator.storage.getDirectory();
+    results.left = [];
+    for await (const name of root.keys()) results.left.push(name);
+    return JSON.stringify(results);
   },
   // Leave nothing behind in the browser of a person.
   async clean() {

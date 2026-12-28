@@ -192,6 +192,9 @@ fn account_service(mood: &'static str) -> (Service, Arc<Mutex<Vec<String>>>) {
             let line = line.trim_end();
             kept.lock().unwrap().push(line.to_owned());
             let fields: Vec<_> = line.split('\t').collect();
+            if mood == "slow" {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
             let answer = match (fields[0], mood) {
                 ("NAME", "taken") => "TAKEN".into(),
                 ("NAME", _) => "SUCCESS".into(),
@@ -342,6 +345,33 @@ fn failed_accounts_leave_nothing_wrong() {
         assert!(answer.contains(told), "{answer}");
     }
     assert!(heard.lock().unwrap().is_empty());
+}
+/// Whoever leaves while the service makes the account still gets it.
+#[test]
+#[ignore = "requires the local installer"]
+fn leaving_keeps_an_account_in_the_making() {
+    for (mood, wait_for, kept) in [("slow", "SIGN", 3), ("slow", "GET", 2)] {
+        let (service, heard) = account_service(mood);
+        let (mut vm, user) = login_window(PUBLIC, PRIVATE);
+        vm.host.login.service = Some(service);
+        vm.eval_text("WONStartCreateAccount(\"New One\", x, geheim, 0, 0, 0);");
+        while !heard
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with(wait_for))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        crate::play::Play::new(vm).close();
+        let read = |file: &str| std::fs::read_to_string(user.0.join("user").join(file)).unwrap();
+        assert_eq!(read("public.store").lines().count(), kept, "{wait_for}");
+        assert_eq!(read("private.store").lines().count(), kept, "{wait_for}");
+        // Too early for an account, so there is none.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let asked = heard.lock().unwrap().iter().any(|l| l.starts_with("SIGN"));
+        assert_eq!(asked, kept == 3);
+    }
 }
 /// TribesNext asked us not to flood their server.
 #[test]

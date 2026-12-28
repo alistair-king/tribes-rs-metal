@@ -4,6 +4,14 @@ import { add_file, changes, clear_files, Import, Parcel } from "./tribes_web.js"
 
 // Says that the game is complete. It is written last and deleted first.
 const MARK = "complete";
+// What the player brought waits here until all of it has arrived. `ready` then
+// lists what is left to do, so that a new start can finish it.
+const NEW = "new";
+const READY = `${NEW}/ready`;
+
+// What the game wrote and the storage didn't take yet: data by path, or
+// `undefined` for a file that has to go.
+const unkept = new Map();
 
 // A file or a part of one, wherever it is.
 class Blobs {
@@ -31,11 +39,30 @@ async function place(path) {
   return { folder: await open(parts), name };
 }
 async function remove(path) {
+  // Nothing brings it back later.
+  for (const own of unkept.keys()) if (own === path || own.startsWith(`${path}/`)) unkept.delete(own);
   const { folder, name } = await place(path);
   await folder.removeEntry(name, { recursive: true }).catch((e) => {
     if (e.name !== "NotFoundError") throw e;
   });
 }
+const full = () => new Error("The storage of the browser is full.");
+const clearer = (e) => (e.name === "QuotaExceededError" ? full() : e);
+// Replace a file at once or not at all: the browser only puts the new one in its
+// place when it is closed.
+async function replace(path, data) {
+  const { folder, name } = await place(path);
+  const file = await folder.getFileHandle(name, { create: true });
+  const stream = await file.createWritable();
+  try {
+    await stream.write(data);
+    await stream.close();
+  } catch (e) {
+    await stream.abort().catch(() => {});
+    throw clearer(e);
+  }
+}
+// Write a large file piece by piece, which leaves a part of it if that fails.
 // `fill` gets an object with `write` for the file.
 async function save(path, fill) {
   const { folder, name } = await place(path);
@@ -47,11 +74,10 @@ async function save(path, fill) {
     fill({
       // Each piece comes after the one before.
       write(bytes) {
-        const full = () => new Error("The storage of the browser is full.");
         try {
           if (access.write(bytes, { at }) !== bytes.length) throw full();
         } catch (e) {
-          throw e.name === "QuotaExceededError" ? full() : e;
+          throw clearer(e);
         }
         at += bytes.length;
       },
@@ -89,7 +115,7 @@ export async function importGame(installer, tell) {
   } finally {
     unpack.free();
   }
-  await save(MARK, () => {});
+  await replace(MARK, "");
 }
 export async function forgetGame() {
   await remove(MARK);
@@ -99,36 +125,72 @@ export async function forgetGame() {
 // Take what the player brought: `files` with their paths in the folder or file
 // `name`. The result is what became of it.
 export async function add({ name, files }, tell) {
+  await settle();
   const parcel = new Parcel(name);
   try {
     for (const { path, file } of files) parcel.add(path, new Blobs(file), file.size);
     const there = [];
     for await (const { path } of walk("user")) there.push(path);
     const summary = parcel.sort(there);
-    for (const folder of parcel.mods()) await removeMod(folder, "prefs");
     const places = parcel.places();
-    for (const [i, place] of places.entries()) {
-      try {
-        if (place) await save(place, (file) => parcel.write(i, file));
-      } catch (e) {
-        await remove(place);
-        throw e;
+    const old = parcel.mods().flatMap((folder) => {
+      mustBeMod(folder);
+      const kept = ["recordings", "prefs"].map((name) => `${folder}/${name}/`.toLowerCase());
+      const own = there.filter((path) => path.startsWith(`${folder}/`));
+      return own.filter((path) => !kept.some((start) => path.toLowerCase().startsWith(start)));
+    });
+    const gone = old.filter((path) => !places.includes(path));
+    try {
+      for (const [i, place] of places.entries()) {
+        if (place) await save(`${NEW}/${i}`, (file) => parcel.write(i, file));
+        tell((i + 1) / places.length);
       }
-      tell((i + 1) / places.length);
+      await replace(READY, JSON.stringify({ gone, places }));
+    } catch (e) {
+      await remove(NEW);
+      throw e;
     }
+    await settle();
     return summary;
   } finally {
     parcel.free();
   }
 }
+// Put what has arrived in its place, also if that was interrupted before. What
+// hasn't arrived completely goes.
+async function settle() {
+  const folder = await open([NEW]);
+  const find = (name) =>
+    folder.getFileHandle(name).catch((e) => {
+      if (e.name !== "NotFoundError") throw e;
+    });
+  const ready = await find("ready");
+  if (ready) {
+    const { gone, places } = JSON.parse(await (await ready.getFile()).text());
+    for (const path of gone) await remove(path);
+    for (const [i, path] of places.entries()) {
+      const file = path && (await find(`${i}`));
+      if (!file) continue;
+      // Browsers don't agree on moving onto a file that exists.
+      await remove(path);
+      const to = await place(path);
+      await file.move(to.folder, to.name);
+    }
+  }
+  await remove(NEW);
+}
+// `base` has the player's maps, and other folders aren't mods at all.
+function mustBeMod(folder) {
+  if (!/^user\/[^/]+$/.test(folder) || /^user\/base$/i.test(folder)) throw new Error(`${folder} is not a mod.`);
+}
 // Recordings of a mod are the player's.
-async function removeMod(folder, ...kept) {
+async function removeMod(folder) {
+  mustBeMod(folder);
   const names = [];
   const inside = await open(folder.split("/"));
   for await (const name of inside.keys()) names.push(name);
-  const stays = ["recordings", ...kept];
-  const gone = names.filter((name) => !stays.includes(name.toLowerCase()));
-  for (const name of gone) await inside.removeEntry(name, { recursive: true });
+  const gone = names.filter((name) => name.toLowerCase() !== "recordings");
+  for (const name of gone) await remove(`${folder}/${name}`);
   if (gone.length === names.length) await remove(folder);
 }
 // One thing from the list, by its path.
@@ -150,16 +212,31 @@ export const forgetPlayer = () => remove("user");
 
 // Give the engine all files. It reads them when it needs them.
 export async function mount() {
+  await settle();
   clear_files();
   for (const folder of ["game", "user"]) {
-    for await (const { path, file } of walk(folder)) add_file(path, new Blobs(file), file.size, file.lastModified);
+    for await (const { path, file } of walk(folder)) {
+      if (!unkept.has(path)) add_file(path, new Blobs(file), file.size, file.lastModified);
+    }
+  }
+  for (const [path, data] of unkept) {
+    if (data) add_file(path, new Blobs(new Blob([data])), data.length, Date.now());
   }
 }
-// Keep what the game wrote. A setting written here doesn't disturb a file that
-// the engine still has open, because it has its own copy by then.
+// Keep what the game wrote, and what couldn't be kept before. A setting written
+// here doesn't disturb a file that the engine still has open, because it has its
+// own copy by then.
 export async function keep(changed = changes()) {
-  for (const { path, data } of changed) {
-    if (data) await save(path, (file) => file.write(data));
-    else await remove(path);
+  for (const { path, data } of changed) unkept.set(path, data);
+  const failed = [];
+  for (const [path, data] of [...unkept]) {
+    try {
+      if (data) await replace(path, data);
+      else await remove(path);
+      unkept.delete(path);
+    } catch (e) {
+      failed.push(e);
+    }
   }
+  if (failed.length) throw failed[0];
 }

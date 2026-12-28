@@ -957,6 +957,32 @@ fn a_failed_attempt_leaves_nothing_to_the_next() {
     assert!((1..200).contains(&(to_int(&ping) as i32)), "{ping}");
 }
 
+/// Whenever the player changes their mind, nobody stands on the server for it.
+#[test]
+#[ignore = "requires the local installer"]
+fn a_cancelled_attempt_is_over() {
+    let mut party = Party::start("cancelled", "Katabatic", &["One"]);
+    let port = party.vms[0].host.net.address().unwrap().port();
+    let user = folder("cancelled-Two");
+    party.vms.push(client(&user, "Two"));
+    party.users.push(user);
+    for ticks in 0..6 {
+        party.vms[2].eval_text(&format!("JoinGame(\"IP:127.0.0.1:{port}\");"));
+        party.wait(ticks * boot::TICK);
+        // As the window's button does, and as closing the game does.
+        if ticks % 2 == 0 {
+            party.vms[2].eval_text("Disconnect();");
+        } else {
+            party.vms[2].hang_up();
+        }
+        assert!(party.vms[2].host.joining.is_none());
+        party.wait(1000);
+        let count = party.server("return ClientGroup.getCount();");
+        assert_eq!(count, "1", "after {ticks} ticks");
+        assert!(!party.vms[2].host.mirrored);
+    }
+}
+
 /// The code of the original gave these numbers for the same files, in an
 /// emulator.
 #[test]
