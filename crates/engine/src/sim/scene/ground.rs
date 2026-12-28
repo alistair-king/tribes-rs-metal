@@ -59,19 +59,22 @@ impl Scene {
         let Some(sky) = vm.first_of("Sky") else {
             return;
         };
-        let list = format!("textures/{}", vm.host.text(sky, "materialList"));
-        let text = match vm.files.read(&list) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) => return vm.unusable(&list, e),
+        let list = vm.host.text(sky, "materialList");
+        if self.sky.as_ref().is_none_or(|(known, _)| *known != list) {
+            let path = format!("textures/{list}");
+            let text = match vm.files.read(&path) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(e) => return vm.unusable(&path, e),
+            };
+            let names = text.lines().map(str::trim).filter(|l| !l.is_empty());
+            self.sky = Some((list, names.map(String::from).collect()));
+        }
+        let Some((_, names)) = self.sky.clone() else {
+            return;
         };
-        let names: Vec<_> = text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect();
         // After the six sides comes what shiny things reflect. Some lists name
         // one that is not there.
-        let around = names.get(6).copied().unwrap_or("emap");
+        let around = names.get(6).map_or("emap", String::as_str);
         let around = self.picture(vm, around);
         let wanted = &*vm.global("pref::environmentMaps") != "0";
         self.around = Some(around).filter(|id| *id != 0 && wanted);
@@ -115,7 +118,7 @@ impl Scene {
         self.clouds(vm, sky, names.get(7..).unwrap_or(&[]), behind);
         self.horizon(behind);
     }
-    fn clouds(&mut self, vm: &mut Vm<Sim>, sky: u32, names: &[&str], behind: Draw) {
+    fn clouds(&mut self, vm: &mut Vm<Sim>, sky: u32, names: &[String], behind: Draw) {
         const STEPS: usize = 12;
         for (i, name) in names.iter().enumerate().take(3) {
             let index = i.to_string();

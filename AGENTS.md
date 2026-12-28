@@ -1,6 +1,6 @@
 # Tribes
 
-Build a native Rust implementation of Tribes 2 for Apple Silicon macOS, including the M1 MacBook Pro. Prefer Metal. Aim for the original gameplay, visuals and audio.
+Build a native Rust implementation of Tribes 2 for Apple Silicon macOS, including the M1 MacBook Pro. Prefer Metal there. The same engine also runs in browsers, with WebGPU. Aim for the original gameplay, visuals and audio.
 
 - **Top priority** is to implement gameplay by executing the supplied TorqueScript through the script engine. When a script needs unsupported functionality, extend the interpreter or add the required native engine bindings in Rust. Do not duplicate scripted gameplay rules or hardcode their values in Rust.
 - Use the supplied game assets. The goal is the full original UI from its GUI definitions, scripts and assets. Custom panels and shortcuts are temporary testing aids.

@@ -15,7 +15,8 @@ user/NAME ───────────────────────�
 | `tribes-frame` | Pictures, sounds and events, only as data, and the trait `Platform` | nothing |
 | `tribes-engine` | Everything about the game | `tribes-frame` |
 | `tribes-mac` | The window, Metal, sound and system calls | `tribes-frame` |
-| `tribes` | `src/main.rs`, which connects them | all |
+| `tribes` | `src/main.rs`, which connects them | all three |
+| `tribes-web` | The engine in a browser, see [web.md](web.md) | `tribes-engine`, `tribes-frame` |
 
 The engine compiles for other systems, but only the Mac has a window for it. This shows whether it still does:
 
@@ -35,6 +36,7 @@ Its tests draw real pictures with `tribes-mac`, so they need a Mac. File names o
 | [sim.md](sim.md) | `sim`: objects, what they do in each step, and the calls scripts can make |
 | [interface.md](interface.md) | `sim/gui`: menus and HUD |
 | [scene.md](scene.md) | `sim/scene`, `sim/sound`, `crates/frame` and `crates/mac`: what is seen and heard |
+| [web.md](web.md) | `crates/web`: the engine in a browser |
 | [network.md](network.md) | `network`: recordings and the messages of the original |
 | [shared.md](shared.md) | `collision`, `movement`, `interior`, `terrain`, `spawns`, `model`, `nav`, `matrix`, `audio` |
 

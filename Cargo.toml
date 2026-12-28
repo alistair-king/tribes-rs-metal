@@ -4,12 +4,13 @@ members = ["crates/*"]
 default-members = [".", "crates/*"]
 
 [workspace.package]
-version = "0.2.53"
+version = "0.2.70"
 edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
 tribes-engine = { path = "crates/engine" }
+tribes-gpu = { path = "crates/gpu" }
 tribes-frame = { path = "crates/frame" }
 tribes-mac = { path = "crates/mac" }
 
@@ -23,3 +24,9 @@ license.workspace = true
 [dependencies]
 tribes-engine.workspace = true
 tribes-mac.workspace = true
+
+# A browser downloads it, so it should be small. Panics have to be seen.
+[profile.web]
+inherits = "release"
+debug = false
+strip = "debuginfo"

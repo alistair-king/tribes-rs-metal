@@ -1,5 +1,138 @@
 # Changelog
 
+## 0.2.70 — 2026-12-28
+
+### Changed
+
+- The project is called `tribes2-rs` now, because it isn't only for the Mac. The README covers the browser version too.
+
+## 0.2.69 — 2026-12-28
+
+### Added
+
+- The start page in a browser has options for the full screen, for drawing every pixel and for showing the speed. The browser remembers them.
+
+## 0.2.68 — 2026-12-28
+
+### Added
+
+- The start page in a browser takes recordings, map packs and mods, dropped or chosen, and lists them. Recordings can be watched and saved from there, and one says if its map is missing.
+- A list next to **Play** chooses the mod, and the browser remembers it.
+- **Save my settings** puts all settings into a file, which the page and a Mac can take back.
+
+### Changed
+
+- When the game ends, it calls `onExit`, as the original does. The scripts save all settings there. Before, only screens that save by themselves did, also on a Mac.
+- The page in a browser saves files as soon as the game writes them, and all settings when it hides or closes.
+
+## 0.2.67 — 2026-12-28
+
+### Added
+
+- Before the game is unpacked, the start page in a browser links to TribesNext, and says that the player can remove the unpacked game again.
+
+## 0.2.66 — 2026-12-28
+
+### Changed
+
+- Once the game is unpacked, the start page in a browser shows the background with which the game is about to open, and its title in the game's own letters. Both come from the player's copy.
+
+## 0.2.65 — 2026-12-28
+
+### Changed
+
+- The start page in a browser looks like the windows of the game. While the game loads, a bar shows that something happens.
+- The licence on that page has its quotation marks. They were shown as unknown characters.
+
+## 0.2.64 — 2026-12-28
+
+### Changed
+
+- A new name for a set of equipment stays on its tab when the inventory opens again. The old name came back until the next start, on the Mac and in browsers.
+- The loading screen no longer shows the words "Map Name" and "Mission Type" before it knows them.
+
+## 0.2.63 — 2026-12-28
+
+### Changed
+
+- In a browser the graphics card needs about a quarter less time for a large picture. On large screens the game is sharper: it may have 3072×1800 pixels, up from 2560×1600.
+
+## 0.2.62 — 2026-12-28
+
+### Added
+
+- `crates/web/tests/speed.mjs` times the same recording or match in a browser and on the Mac, with Metal and with wgpu.
+
+### Changed
+
+- In a browser the game hardly stops any more when an explosion or a weapon first comes into view. Its pictures are unpacked before they are needed, as on the Mac.
+- The list of the sky's pictures is read once and not for every picture, on the Mac as well.
+
+## 0.2.61 — 2026-12-28
+
+### Added
+
+- The tests for browsers can run in any browser that a person opens, with `HAND=PORT`. Safari 26.6.2 and Chrome 159 pass them.
+
+## 0.2.60 — 2026-12-28
+
+### Changed
+
+- After a new build of the page for browsers, loading it again is enough. Browsers went on with the old engine, because its address was the same.
+
+## 0.2.59 — 2026-12-28
+
+### Changed
+
+- In a browser, parts of the ground no longer look like dark holes. They were see-through, so the page behind the game showed.
+
+## 0.2.58 — 2026-12-27
+
+### Added
+
+- The game can be played in a browser, alone or with bots: with the keyboard, the mouse, sound and music. Settings stay in the browser.
+
+### Removed
+
+- The page for browsers no longer shows a mission from a fixed place, only the tests do.
+
+## 0.2.57 — 2026-12-27
+
+### Added
+
+- The page for browsers shows how fast pictures come.
+
+### Changed
+
+- The page for browsers draws at most 2560×1600 pixels and stretches them. On a whole large screen, pictures came up to half a second late.
+
+## 0.2.56 — 2026-12-27
+
+### Added
+
+- `crates/gpu` draws with WebGPU. The tests draw all their pictures with it and with Metal, and compare them.
+- The page for browsers shows Katabatic from a fixed place once the game is unpacked.
+
+## 0.2.55 — 2026-12-27
+
+### Added
+
+- A page unpacks the installer into the storage of a browser. The game loads from there and keeps its settings there.
+
+### Changed
+
+- The installer is read in pieces, not all at once, so that a browser has room for it.
+
+## 0.2.54 — 2026-12-27
+
+### Added
+
+- `crates/web`: the engine runs in a browser, without pictures or sound. A test plays the same match there and natively, and compares every tick.
+
+### Changed
+
+- All files go through `disk.rs` and all clocks through `clock.rs`. On a Mac they use the same calls as before. In a browser, files are in memory or read in parts from what the page provides.
+
 ## 0.2.53 — 2026-12-27
 
 ### Changed

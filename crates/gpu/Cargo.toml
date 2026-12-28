@@ -1,0 +1,16 @@
+[package]
+name = "tribes-gpu"
+description = "Draws pictures with WebGPU, or with Metal through wgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tribes-frame.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "metal", "wgsl"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "webgpu", "wgsl"] }

@@ -42,6 +42,9 @@ struct Control {
     awake: bool,
     /// The text on it, or in it.
     text: Rc<str>,
+    /// The field `text` when `text` was last set. Only another one counts, or a
+    /// screen that opens again would forget what scripts put there.
+    given: Rc<str>,
     /// For buttons that stay down.
     on: bool,
     /// What `variable` held when they last agreed.
@@ -53,6 +56,7 @@ impl Default for Control {
             active: true,
             awake: false,
             text: "".into(),
+            given: "".into(),
             on: false,
             seen: "".into(),
         }

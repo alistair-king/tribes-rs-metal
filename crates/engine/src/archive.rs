@@ -1,14 +1,11 @@
 //! Compressed streams and `.vl2` archives, which are ZIP files.
-use crate::invalid;
+use crate::{disk::File, invalid};
 use crc32fast::Hasher;
 use flate2::{write::DeflateEncoder, Compression, Decompress, FlushDecompress, Status};
-use std::{
-    io::{self, Write},
-    os::unix::fs::FileExt,
-};
+use std::io::{self, Write};
 
 /// No file of the game comes near this size.
-const ENTRY_LIMIT: usize = 32 * 1024 * 1024;
+pub(crate) const ENTRY_LIMIT: usize = 32 * 1024 * 1024;
 
 /// Room for the start of what comes out of a stream.
 const FIRST_ROOM: usize = 65536;
@@ -70,12 +67,7 @@ pub fn deflate(input: &[u8]) -> io::Result<Vec<u8>> {
 const TAIL: usize = 22 + 65535;
 
 // Single-disk ZIP32, stored or deflated. All offsets are widened to usize
-// before arithmetic on the 64-bit target.
-fn read_at(file: &std::fs::File, offset: usize, len: usize) -> io::Result<Vec<u8>> {
-    let mut bytes = vec![0; len];
-    file.read_exact_at(&mut bytes, offset as u64)?;
-    Ok(bytes)
-}
+// before arithmetic.
 fn slice(b: &[u8], offset: usize, len: usize) -> io::Result<&[u8]> {
     b.get(offset..offset + len)
         .ok_or_else(|| invalid("truncated ZIP record"))
@@ -96,7 +88,7 @@ pub(crate) fn is_safe(path: &str) -> bool {
 }
 
 #[derive(Clone)]
-pub(crate) struct Entry {
+pub struct Entry {
     /// Original spelling with forward slashes.
     pub name: String,
     raw: Vec<u8>,
@@ -135,14 +127,14 @@ impl Entry {
         }
         Ok(bytes)
     }
-    /// Read one file without loading the archive.
-    pub fn read(&self, file: &std::fs::File) -> io::Result<Vec<u8>> {
-        if self.size > ENTRY_LIMIT || self.packed > ENTRY_LIMIT {
+    /// Read one file, which may have so many bytes, without loading the archive.
+    pub fn read(&self, file: &File, limit: usize) -> io::Result<Vec<u8>> {
+        if self.size > limit || self.packed > limit {
             return Err(invalid("entry exceeds size limit"));
         }
-        let header = read_at(file, self.offset, 30)?;
+        let header = file.read_at(self.offset, 30)?;
         let len = 30 + short(&header, 26)? + short(&header, 28)? + self.packed;
-        self.unpack(&read_at(file, self.offset, len)?)
+        self.unpack(&file.read_at(self.offset, len)?)
     }
 }
 
@@ -200,25 +192,26 @@ fn parse(mut dir: &[u8], count: usize) -> io::Result<Vec<Entry>> {
 }
 
 /// List an archive on disk, reading only its directory.
-pub(crate) fn directory(file: &std::fs::File) -> io::Result<Vec<Entry>> {
-    let total = file.metadata()?.len() as usize;
+pub fn directory(file: &File) -> io::Result<Vec<Entry>> {
+    let total = file.size()? as usize;
     let tail = total.min(TAIL);
-    let (start, len, count) = locate(&read_at(file, total - tail, tail)?, total)?;
-    parse(&read_at(file, start, len)?, count)
+    let (start, len, count) = locate(&file.read_at(total - tail, tail)?, total)?;
+    parse(&file.read_at(start, len)?, count)
 }
 
-/// Build an uncompressed archive for tests.
-#[cfg(test)]
-pub(crate) fn store(files: &[(&str, &[u8])]) -> Vec<u8> {
+/// Build an uncompressed archive from names and contents.
+pub fn store(files: &[(&str, &[u8])]) -> Vec<u8> {
     let (mut out, mut dir) = (Vec::new(), Vec::new());
     for (name, body) in files {
         let size = (body.len() as u32).to_le_bytes();
         let mut header = [0; 26];
         header[0] = 20;
+        // The first day that there is, 1 January 1980.
+        header[8] = 0x21;
         header[10..14].copy_from_slice(&checksum(body).to_le_bytes());
         header[14..18].copy_from_slice(&size);
         header[18..22].copy_from_slice(&size);
-        header[22] = name.len() as u8;
+        header[22..24].copy_from_slice(&(name.len() as u16).to_le_bytes());
         dir.extend(b"PK\x01\x02\0\0");
         dir.extend(header);
         dir.extend([0; 10]);
@@ -232,7 +225,8 @@ pub(crate) fn store(files: &[(&str, &[u8])]) -> Vec<u8> {
     let start = out.len() as u32;
     out.extend(&dir);
     out.extend(b"PK\x05\x06\0\0\0\0");
-    out.extend([files.len() as u8, 0, files.len() as u8, 0]);
+    let count = (files.len() as u16).to_le_bytes();
+    out.extend([count, count].concat());
     out.extend((dir.len() as u32).to_le_bytes());
     out.extend(start.to_le_bytes());
     out.extend([0; 2]);

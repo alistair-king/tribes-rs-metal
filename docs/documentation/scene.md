@@ -16,7 +16,7 @@ The order within a view: sky, terrain, objects, water, force fields, then everyt
 | `scene/pictures.rs`, `scene/windows.rs` | Finding pictures by name; smaller views inside the interface |
 | `scene/ahead.rs` | Unpacking pictures on another thread before they are needed |
 
-`Scene::read_ahead` runs for every picture, for about 0.3 ms at most unless a single file takes longer. It looks at the texts in the fields of new datablocks and objects. Any that names a shape or a picture goes to the thread `pictures`. `find_picture` takes what is ready and unpacks the rest itself, so the thread never changes what is shown.
+`Scene::read_ahead` runs for every picture, for about 0.3 ms at most unless a single file takes longer. It looks at the texts in the fields of new datablocks and objects. Any that names a shape or a picture goes to the thread `pictures`. `find_picture` takes what is ready and unpacks the rest itself, so the thread never changes what is shown. A browser has no threads, so there `Ahead::ask` unpacks the file itself, usually one for each picture of the game.
 
 Effects learn about explosions from `Sim::blasts`. They remember the last number they saw, so nothing is shown twice.
 

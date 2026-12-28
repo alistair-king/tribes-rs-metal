@@ -83,6 +83,61 @@ fn the_player_changes_equipment() {
     );
 }
 
+/// Saving with the button and with the return key. The names are still there
+/// when the screen opens again, and so is the page of the list.
+#[test]
+#[ignore = "requires the local installer"]
+fn equipment_gets_another_name() {
+    let (mut vm, _user) = join("inventory-names");
+    let open = |vm: &mut Vm<Sim>| {
+        key(vm, "numpadenter");
+        ticks(vm, 8);
+    };
+    let part = |a, b| format!("$Hud['inventoryScreen'].staticData[{a}, {b}]");
+    let tab = |vm: &mut Vm<Sim>, i| {
+        let id = number(vm, &part(0, i));
+        vm.button_text(id).to_string()
+    };
+    open(&mut vm);
+    for (i, name, saves) in [(1, "First", "button"), (3, "Third", "button")] {
+        let id = number(&mut vm, &part(0, i));
+        click(&mut vm, id, None);
+        ticks(&mut vm, 8);
+        let id = number(&mut vm, &part(1, 1));
+        click(&mut vm, id, None);
+        key(&mut vm, "end");
+        for _ in 0..16 {
+            key(&mut vm, "backspace");
+        }
+        for letter in name.chars() {
+            assert!(vm.typed(letter));
+        }
+        if saves == "button" {
+            let id = number(&mut vm, &part(1, 0));
+            click(&mut vm, id, None);
+        } else {
+            key(&mut vm, "return");
+        }
+        ticks(&mut vm, 8);
+        let saved = format!("return $pref::FavNames[{}];", i - 1);
+        check(&mut vm, &[(&*saved, name)]);
+        assert_eq!(tab(&mut vm, i), name.to_uppercase());
+    }
+    open(&mut vm);
+    assert!(!is_true(&mut vm, "InventoryScreen.isAwake()"));
+    open(&mut vm);
+    assert_eq!([tab(&mut vm, 1), tab(&mut vm, 3)], ["FIRST", "THIRD"]);
+
+    vm.eval_text(
+        "$Hud['inventoryScreen'].staticData[0, 0].onSelect(1, \"Favorites 11 - 20\", true);",
+    );
+    let second = tab(&mut vm, 1);
+    assert_ne!(second, "FIRST");
+    open(&mut vm);
+    open(&mut vm);
+    assert_eq!(tab(&mut vm, 1), second);
+}
+
 #[test]
 #[ignore = "requires the local installer"]
 fn the_player_writes_a_message() {
@@ -387,6 +442,57 @@ fn the_console_key_opens_a_console_that_shows_the_frame_rate() {
     assert_eq!(&*play.vm.global("fps::real"), "50.0");
     shoot(&mut Scene::default(), &mut play.vm, 1., "frame-rate");
 }
+/// More pictures a second must not make anyone faster.
+#[test]
+#[ignore = "requires the local installer"]
+fn movement_does_not_depend_on_the_frame_rate() {
+    // From some milliseconds on: a key (or a turn of the mouse), and how far.
+    let moves = [
+        (320, "e", 1.),
+        (960, "", 200.),
+        (1600, "space", 1.),
+        (2240, "space", 0.),
+        (3200, "", -500.),
+        (4800, "e", 0.),
+    ];
+    let walk = |rate: f64| {
+        let (vm, _folder) = super::play::join(&format!("rate-{rate}"));
+        let mut play = Play::new(vm);
+        play.ask("$from = LocalClientConnection.player.getTransform();");
+        let start = play.vm.host.time;
+        let mut left = moves.iter().peekable();
+        while play.vm.host.time - start < 6400 {
+            let now = play.vm.host.time - start;
+            while let Some((_, name, far)) = left.next_if(|m| m.0 <= now) {
+                let kind = if name.is_empty() {
+                    Kind::Motion
+                } else {
+                    Kind::Key
+                };
+                play.event(Event {
+                    kind,
+                    name,
+                    code: name.len().max(1) as u32,
+                    down: (*far > 0.).into(),
+                    modifiers: 0,
+                    x: *far,
+                    y: 0.,
+                });
+            }
+            play.frame(1. / rate, [640., 400.]);
+        }
+        let player = "LocalClientConnection.player";
+        let place = format!("return {player}.getTransform() SPC {player}.getVelocity();");
+        let far = play.ask(&format!(
+            "return vectorDist($from, {player}.getTransform());"
+        ));
+        assert!(far.parse::<f32>().unwrap() > 5., "{far}");
+        (play.vm.host.time - start, play.ask(&place))
+    };
+    let slow = walk(60.);
+    assert_eq!(slow, walk(120.));
+    assert_eq!(slow, walk(144.));
+}
 /// The menu of the Mac sends this. Nothing that scripts know may change.
 #[test]
 #[ignore = "requires the local installer"]
@@ -433,4 +539,17 @@ fn the_mac_menu_shows_the_frame_rate_and_times() {
     shoot(&mut Scene::default(), &mut play.vm, 0., "rate-game");
     play.vm.eval_text("Canvas.setContent(LaunchGui);");
     shoot(&mut Scene::default(), &mut play.vm, 0., "rate-menu");
+}
+
+/// The scripts save what the player changed when the game ends.
+#[test]
+#[ignore = "requires the local installer"]
+fn leaving_the_game_saves_the_settings() {
+    let user = folder("leave");
+    let mut vm = super::mirror::viewer(&user);
+    vm.eval_text("$pref::fromTheTest = 5;");
+    crate::play::Play::new(vm).close();
+    let file = user.0.join("user/base/prefs/clientPrefs.cs");
+    let settings = std::fs::read_to_string(file).unwrap().to_lowercase();
+    assert!(settings.contains("$pref::fromthetest = 5;"), "{settings}");
 }

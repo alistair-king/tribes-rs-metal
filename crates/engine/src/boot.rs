@@ -1,12 +1,8 @@
 //! Starts the game the way the original executable does: hand the command line
 //! to `console_start.cs` and let the scripts do the rest.
 use super::{draw::Platform, sim::Sim, vfs::Vfs, vm::from_bytes, vm::Vm};
-use std::{
-    io,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use crate::clock::Instant;
+use std::{io, path::Path, thread, time::Duration};
 
 const BOOT_SCRIPT: &str = "console_start.cs";
 /// The simulation runs in steps of 32 ms, as in the original.
@@ -40,6 +36,19 @@ const CLOSED_SERVICES: &str = include_str!("sim/closed.cs");
 /// Adds the size of the interface to the settings.
 const INTERFACE_SIZE: &str = include_str!("sim/interface.cs");
 
+/// The options that a player gave, with those that nobody wants to type.
+pub fn complete(options: &[String]) -> Vec<&str> {
+    let given = |name| options.iter().any(|option| option == name);
+    let mut args = Vec::new();
+    if !given("-online") {
+        args.push("-nologin");
+    }
+    if given("-mission") && !given("-host") {
+        args.push("-host");
+    }
+    args.extend(options.iter().map(String::as_str));
+    args
+}
 /// Run the boot script. `args` are the original's options, for example
 /// `-dedicated -mission Katabatic CTF` or `-mod Classic`. Put `-mod` last: the
 /// boot script skips the option after the mod's name.

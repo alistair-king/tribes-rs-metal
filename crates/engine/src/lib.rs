@@ -2,10 +2,12 @@
 //! (`vm`), objects and their rules (`sim`), what is seen and heard, and the
 //! network. The other modules read the game's files, move players and find
 //! collisions. Everything that only a system can do goes through `Platform`.
-mod archive;
+pub mod archive;
 mod audio;
 pub mod boot;
+mod clock;
 mod collision;
+pub mod disk;
 pub mod draw;
 mod hash;
 pub mod install;
@@ -25,6 +27,7 @@ mod terrain;
 mod times;
 pub mod vfs;
 pub mod vm;
+pub mod welcome;
 
 use std::io;
 use tribes_frame::speaker;

@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 struct Folder(PathBuf);
 impl Folder {

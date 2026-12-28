@@ -21,7 +21,7 @@ impl Vm<Sim> {
         let is = |vm: &Self, class| vm.host.is_a(id, class);
         if is(self, "GuiTextCtrl") {
             let text = self.host.text(id, "text");
-            if self.is_switch(id) || !text.is_empty() {
+            if self.host.screen.control(id).given != text {
                 self.show_text(id, &text);
             }
         }
@@ -102,6 +102,8 @@ impl Vm<Sim> {
         }
     }
     pub(super) fn show_text(&mut self, id: u32, text: &str) {
+        let given = self.host.text(id, "text");
+        self.host.screen.control(id).given = given;
         if self.host.is_a(id, "GuiMLTextCtrl") {
             return self.set_page(id, text);
         }
@@ -114,7 +116,7 @@ impl Vm<Sim> {
         }
     }
     /// Buttons without text of their own have it in a field.
-    pub(super) fn button_text(&self, id: u32) -> Rc<str> {
+    pub(in crate::sim) fn button_text(&self, id: u32) -> Rc<str> {
         let shown = self.host.screen.shown(id);
         match shown.is_empty() {
             true => self.host.text(id, "text"),

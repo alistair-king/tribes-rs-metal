@@ -5,6 +5,7 @@ use super::{
     walk::{Mode, EXPRESS, LEAST_TOLERANCE, MODES, TOLERANCE},
     Bot, Sim, Slicer, Status, Step, CLIENTS, JET, JUMP,
 };
+use crate::clock::Instant;
 use crate::{
     collision::V,
     matrix,
@@ -17,7 +18,7 @@ use crate::{
         Level, Objects, Value, Vm,
     },
 };
-use std::{rc::Rc, time::Instant};
+use std::rc::Rc;
 
 const FIELDS: &str = "ForceFieldBare";
 const GRENADE: usize = 4;

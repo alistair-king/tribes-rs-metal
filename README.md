@@ -1,8 +1,8 @@
-# Tribes 2/Next for Apple Silicon
+# Tribes 2 in Rust
 
 ![Dangerous Crossings](docs/images/dangerous-crossings.png)
 
-This project brings Tribes 2, a game from 2001 that never ran on the Mac, to Apple Silicon. It isn't a remake. The original game kept its rules in scripts written in TorqueScript, and we run those same scripts. Rust only provides the engine below them: files, the script language, objects, movement, collision, graphics and sound.
+This project brings Tribes 2, a game from 2001 for Windows and Linux, to the Mac with Apple Silicon and to the browser. It isn't a remake. The original game kept its rules in scripts written in TorqueScript, and we run those same scripts. Rust only provides the engine below them: files, the script language, objects, movement, collision, graphics and sound.
 
 This has a useful side effect. Whoever changes the scripts changes the game, so mods work here for the same reason the stock game does. See the [modding guide](docs/modding.md).
 
@@ -20,11 +20,22 @@ This repository contains no game files, only the engine. This is an unofficial f
 - Mac specific screen resolutions, etc.
 - Achieves almost solid 120fps on the M1 Pro, at native screen panel resolution.
 
+Most of this works on the Mac and in the browser. These differ:
+
+| | Mac | Browser |
+|---|---|---|
+| Alone or with bots, mods, recordings | Yes | Yes |
+| With others, local or on the Internet | Yes | Not yet |
+| New TribesNext accounts | Yes | Not yet |
+| Resolution and full screen | In the game's settings | On the start page |
+
 [PROGRESS.md](PROGRESS.md) has the full list of gaps.
 
 ## Install
 
-You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. `Cargo.toml` takes the place of a requirements file. It lists one library, `num-bigint`, which the build downloads by itself.
+This is for the Mac version. The one for the browser is [further below](#in-a-browser).
+
+You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. `Cargo.toml` takes the place of a requirements file. The build downloads the few libraries it lists by itself.
 
 1. Put the installer of the base game at `original/tribes2gsi.exe`. Only this installer has been tested. It is read, never run.
 2. Build:
@@ -129,6 +140,28 @@ target/release/tribes recording FILE.rec
 
 It prints the protocol, length and mission, and how many packets could be read.
 
+## In a browser
+
+The page runs the same engine and the same scripts. You need a browser with WebGPU. We tested Firefox, Chrome and Safari on a Mac with Apple Silicon, and nothing on other systems yet.
+
+To build it, you need Rust and two more tools once:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131 --locked --root target/tools
+```
+
+Then build the page and serve it on your own computer:
+
+```sh
+crates/web/build.sh
+python3 -m http.server 8000 --bind 127.0.0.1 -d target/web
+```
+
+Open `http://localhost:8000` and drop `tribes2gsi.exe` on the page. It unpacks the game into the storage of your browser, which takes about 610 MB, and nothing leaves your computer. After that, **Play** is enough. The page can remove everything again.
+
+The start page also takes recordings, map packs, mods and saved settings, and has options for full screen and sharpness. [web.md](docs/documentation/web.md) explains them all.
+
 ## Settings
 
 Keys, mouse, sound and graphics are set in the options of the game. The scripts save them in `user/base/prefs/`. Delete `clientPrefs.cs` there to start afresh.
@@ -155,8 +188,10 @@ If one of the last two goes above the time between two refreshes, that is what h
 |---|---|
 | `crates/engine/` | The engine: script language, files, objects and their rules, network, scene and sound. It needs no Mac |
 | `crates/mac/` | The window, graphics, sound and networks of the Mac, in Rust, Objective-C, C and Metal |
-| `crates/frame/` | What these two tell each other: pictures, sounds and keys, only as data |
-| `src/main.rs` | The program that connects them |
+| `crates/web/` | The version for browsers: the start page, and what runs the engine there. See [web.md](docs/documentation/web.md) |
+| `crates/gpu/` | Graphics for browsers, with WebGPU |
+| `crates/frame/` | What the engine and the others tell each other: pictures, sounds and keys, only as data |
+| `src/main.rs` | The program for the Mac |
 | `tests/mods/` | Small mods that define what "fully scriptable" means |
 | `docs/` | The [modding guide](docs/modding.md), a [page for each module](docs/documentation/README.md), and what we learned from the original program |
 | `plans/` | Plans, finished and unfinished |
@@ -170,6 +205,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test --release                     # without game files
 cargo test --release -- --ignored        # with the installer
 ```
+
+The tests of the browser version are in [web.md](docs/documentation/web.md#build-and-test).
 
 Tests with the installer play real matches without a window. Some save pictures in `target/pictures/`.
 

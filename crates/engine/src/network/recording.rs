@@ -6,10 +6,12 @@ use super::{
     wire::{self, Known, Record, Wheels},
     Move, MOVE_MS,
 };
-use crate::{archive, invalid, model::Model, vfs::Vfs};
+use crate::{archive, disk, invalid, model::Model, vfs::Vfs};
 use std::{io, path::Path};
 
 const SIGNATURE: &[u8] = b"\x11Tribes2 Recording";
+/// Signature, version, length and the size of what follows.
+const HEADER: usize = SIGNATURE.len() + 12;
 const VERSION: u32 = 4;
 /// What the last version of the game writes.
 pub const NEWEST: u32 = 51 << 16 | VERSION;
@@ -47,7 +49,22 @@ pub fn wheels(files: Vfs) -> Wheels {
 
 impl Recording {
     pub fn open(file: &Path) -> io::Result<Self> {
-        Self::parse(&std::fs::read(file)?)
+        Self::parse(&disk::read(file)?)
+    }
+    /// Only the picture of the start, without what happens then.
+    pub fn opening(file: &disk::File) -> io::Result<Self> {
+        let all = file.size()? as usize;
+        let (protocol, length_ms, size) = Self::header(&file.read_at(0, HEADER.min(all))?)?;
+        if size > all - HEADER {
+            return Err(invalid("the recording ends in its first picture"));
+        }
+        Ok(Self {
+            protocol,
+            length_ms,
+            cut: false,
+            start: file.read_at(HEADER, size)?,
+            stream: Vec::new(),
+        })
     }
     /// The version and the length in milliseconds, without reading further.
     pub fn head(bytes: &[u8]) -> io::Result<(u32, u32)> {
@@ -56,7 +73,8 @@ impl Recording {
         let word = |i: usize| u32::from_le_bytes(words[i..i + 4].try_into().unwrap());
         Ok((word(0), word(4)))
     }
-    pub fn parse(bytes: &[u8]) -> io::Result<Self> {
+    /// The protocol, the length and the size of the picture of the start.
+    fn header(bytes: &[u8]) -> io::Result<(u32, u32, usize)> {
         let rest = bytes.strip_prefix(SIGNATURE);
         let rest = rest.ok_or_else(|| invalid("not a Tribes 2 recording"))?;
         let word = |i: usize| {
@@ -69,7 +87,11 @@ impl Recording {
         if version & 0xffff != VERSION || !matches!(protocol, 48 | 51) {
             return Err(invalid("this version of recordings isn't supported"));
         }
-        let Some((start, packed)) = rest[12..].split_at_checked(size) else {
+        Ok((protocol, length_ms, size))
+    }
+    pub fn parse(bytes: &[u8]) -> io::Result<Self> {
+        let (protocol, length_ms, size) = Self::header(bytes)?;
+        let Some((start, packed)) = bytes[HEADER..].split_at_checked(size) else {
             return Err(invalid("the recording ends in its first picture"));
         };
         let (stream, cut) = archive::inflate_cut(packed, MOST)?;

@@ -77,16 +77,7 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
             return Err(io::Error::other(HELP));
         }
     }
-    let given = |name| options.iter().any(|option| option == name);
-    let mut args = Vec::new();
-    if !given("-online") {
-        args.push("-nologin");
-    }
-    if given("-mission") && !given("-host") {
-        args.push("-host");
-    }
-    args.extend(options.iter().map(String::as_str));
-    let mut vm = boot::boot(&Mac, &game, user, &args)?;
+    let mut vm = boot::boot(&Mac, &game, user, &boot::complete(&options))?;
     for (_, line) in &vm.console {
         eprintln!("{line}");
     }
@@ -98,7 +89,7 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
     if let Some(file) = recording {
         vm.watch(file);
     }
-    if given("-dedicated") {
+    if options.iter().any(|option| option == "-dedicated") {
         eprintln!("The server runs until you press Ctrl+C.");
         boot::run_server(&mut vm);
         return Ok(());
