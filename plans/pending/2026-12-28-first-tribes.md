@@ -55,12 +55,12 @@ Readers return the types that drawing and collision already use. Code of the two
 - [x] 2. **Language.** *Check:* all game scripts and missions parse, a list explains each exception, and the tests of Tribes 2 don't change.
 - [x] 3. **A map to look at.** Ground, sky, buildings and models on a mission, with a free camera. *Check:* every mission loads; pictures of three maps for you to compare with your memory.
 - [x] 4. **Walk, ski and jet.** Movement and collision from the original program and the values in `ArmorData.cs`. *Check:* speeds and heights computed by the original code, run in the emulator, match ours.
-- [ ] 5. **The game's rules.** Data blocks, items, weapons, damage, turrets, stations, vehicles, flags. *Check:* a server without a window plays Capture the Flag by the original scripts, with no unknown function. In five parts:
+- [x] 5. **The game's rules.** Data blocks, items, weapons, damage, turrets, stations, vehicles, flags. *Check:* a server without a window plays Capture the Flag by the original scripts, with no unknown function. In five parts:
   - [x] 1. **The server.** *Check:* every mission starts by `console.cs` and `server.cs`; players join, spawn with the gear of the scripts, die, come back, and the next mission loads.
   - [x] 2. **Things in the world.** Items, flags, power, stations and damage. *Check:* a player takes a flag home and scores, and buys at a station.
   - [x] 3. **Weapons.** Projectiles and explosions. *Check:* every weapon does the damage that its data block says.
   - [x] 4. **Turrets, sensors, vehicles and moving things.** *Check:* turrets shoot at the other team, and lifts and doors move.
-  - [ ] 5. **Bots and a whole match.** *Check:* the one of step 5.
+  - [x] 5. **Bots and a whole match.** *Check:* the one of step 5.
 - [ ] 6. **Screens and sound.** Main menu, options, in-game display, inventory, commander map. *Check:* start the game, choose a map, play, and quit, only with the original screens.
 - [ ] 7. **Training missions and bots.** *Check:* all eight training missions can be finished.
 - [ ] 8. **Recordings.** *Check:* the 15 supplied recordings are read to the last bit, as for Tribes 2.
@@ -83,7 +83,8 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 - **Movement.** The rules are in [the notes on the program](../../docs/original-executable.md#how-players-of-the-first-tribes-move). In 217 of 222 random walks, every tick is within a millimetre of what the original code computes. The other five end up to four centimetres apart. At all 2,370 places where players can start, they land on something.
 - **Missing in the movement.** Nobody can jump during the landing animation in the original. This waits for animations. So far only light armor is used.
 - **Rules in scripts.** Deathmatch missions replace the function that hands out the starting gear, so players there begin with only a blaster. This and the training missions work without any code of ours for them.
-- **Still unknown to the engine** on the way through all missions: `AI::*` and `Control::*Visible`. The test lists them, and each part of step 5 shortens the list.
+- **Unknown functions.** None is left on the way through all missions. `getObjectByTargetIndex` (map of the commander) and `BanList::add` are still missing. No test calls them.
+- **The whole match.** The test puts its player at the flags instead of walking there, as bots of the original never take flags. Six bots fight around them.
 - **`True` in conditions.** Stations only work if `"True"` counts on both sides of `&&`, as they ask `%thread == 1 && GameBase::isActive(%this)`. The program does the same: a text `True` counts as 1 wherever it needs a number.
 - **Things in the world.** The rules are in [the notes on the program](../../docs/original-executable.md#things-in-the-world-of-the-first-tribes). Players don't block each other yet.
 - **Weapons.** The rules are in [the notes on the program](../../docs/original-executable.md#weapons-of-the-first-tribes). The tests fire each weapon at another player and compare the damage, the kind of damage and who gets the credit with the data blocks. Explosions, tracers and beams aren't drawn yet.

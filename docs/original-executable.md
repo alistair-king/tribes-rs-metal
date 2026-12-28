@@ -246,6 +246,18 @@ Read from the program (0x42e308 to 0x430534 and 0x445074 to 0x446600), and used 
 
 Not compared with the original by running it: everything in the last three sections. Three things are our own choice. A vehicle is as wide as its box but doesn't turn that box. It doesn't bob on the ground. And it is deleted when it is destroyed; we didn't find the place where the program removes it.
 
+## Bots of the first Tribes
+
+Read from the program (0x43a884 to 0x440a69), and used in `first/bots.rs`. Not compared with the original by running it.
+
+- **Orders** have a number, and the bot follows them in that order. `pathType` is 0 for around, 1 for once and 2 for there and back. A place is reached within 1.2 metres across the ground.
+- **Enemies.** With `AI::setAutomaticTargets` every client of another team is one, whatever the sensors see. Every five ticks a bot looks at the next one within `spotDist`, or within 50 to 150 metres by its `iq`. It fights the nearest one it sees.
+- **Aim.** It aims ahead of its target, but beside it, in a circle. How often and how far it misses depends on `iq` and distance. Within 1.7 metres it doesn't miss.
+- **Firing.** The button is down for the first `triggerWindup` ticks, and then for `triggerPct` of the time.
+- **Walking.** With `attackMode` 1 it goes on along its way while it fights, and with 0 it goes to its target and stays 17 metres away.
+
+Two things are our own choice: orders without a number get the next hundred, and a thrown shot at a target laser takes the higher of the two ways.
+
 ## Weapons of the first Tribes
 
 Read from the program, and used in `first/weapons.rs` and `first/shots.rs`. Values in *italics* come from the data blocks in `item.cs` and `baseProjData.cs`.

@@ -82,6 +82,25 @@ enum Kind {
     },
 }
 
+/// How fast a shot starts.
+pub(super) fn speed(world: &World, data: u32) -> f32 {
+    if world.class(data).eq_ignore_ascii_case("GrenadeData") {
+        // The scripts say how far it flies at best.
+        (world.number(data, "maxLevelFlightDist").abs() * 20.).sqrt()
+    } else {
+        world.number(data, "muzzleVelocity")
+    }
+}
+/// The place that a client marks with a target laser.
+pub(super) fn painted(world: &World, client: u32) -> Option<Vector> {
+    let mut lasers = world.all(&["TargetLaser"]);
+    let laser = lasers.find(|id| world.base(*id).is_some_and(|b| b.credit == client))?;
+    let shot = world.base(laser)?.shot.as_ref()?;
+    let from = shot.at.position;
+    let to = shot.at.point([0., FAR, 0.]);
+    let hit = ray::cast(world, from, to, shot.by)?;
+    Some(along(from, minus(to, from), hit.part))
+}
 /// Fire. Returns the object, unless everything has already happened.
 pub(super) fn fire(
     vm: &mut Vm<World>,
@@ -107,7 +126,7 @@ pub(super) fn fire(
     }
     let is = |name: &str| class.eq_ignore_ascii_case(name);
     let now = vm.host.server.time;
-    let mut speed = number("muzzleVelocity");
+    let speed = speed(&vm.host, data);
     let kind = if is("Bullet") {
         Kind::Bullet
     } else if is("Rocket") {
@@ -116,8 +135,6 @@ pub(super) fn fire(
             push: [0.; 3],
         }
     } else if is("Grenade") {
-        // The scripts say how far it flies at best.
-        speed = (number("maxLevelFlightDist").abs() * 20.).sqrt();
         Kind::Grenade { has_bounced: false }
     } else if is("SeekingMissile") {
         Kind::Seeking {

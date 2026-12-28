@@ -1,7 +1,7 @@
 //! The objects of the first game. Each one is in a group, and scripts reach it
 //! by its number, or by its name and the names of its groups.
 use super::{
-    collision,
+    bots, collision,
     ground::{self, Ground},
     inventory, moving,
     player::Move,
@@ -73,6 +73,7 @@ pub struct World {
     /// Where scripts put objects that have no group. None is the top.
     pub(super) instant: Option<u32>,
     pub(super) server: server::Server,
+    pub(super) bots: Vec<bots::Bot>,
     pub(super) space: space::Space,
     /// The shapes that were needed, by their files.
     pub(super) looks: HashMap<String, Rc<space::Look>>,
@@ -531,6 +532,7 @@ pub(super) fn delete(vm: &mut Vm<World>, id: u32) {
     }
     world.objects.remove(&id);
     world.server.forget(id);
+    bots::forget(world, id);
     world.is_changed = true;
     if world.instant == Some(id) {
         world.instant = None;

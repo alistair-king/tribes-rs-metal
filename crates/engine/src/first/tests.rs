@@ -755,18 +755,6 @@ fn a_player_walks_and_jets_in_the_window() {
     assert_eq!(run(&mut viewer, 1.), flying);
 }
 
-/// Functions that later parts bring: moving things, bots, and a few more.
-const NOT_YET: [&str; 9] = [
-    "ai::callwithid",
-    "ai::directivetarget",
-    "ai::directivetargetlaser",
-    "ai::directivewaypoint",
-    "ai::getid",
-    "ai::setvar",
-    "ai::spawn",
-    "control::getvisible",
-    "control::setvisible",
-];
 /// Two players join, spawn and get their things. One of them dies and comes
 /// back, the next mission starts, and one leaves. All by the game's scripts.
 fn play_a_little(mission: &str) {
@@ -819,11 +807,7 @@ fn play_a_little(mission: &str) {
     server::advance(&mut vm, 20.);
     assert!(vm.host.object("MissionGroup").is_some(), "{mission}");
     client::leave(&mut vm, clients[1]);
-    let unknown: Vec<_> = vm
-        .missing
-        .keys()
-        .filter(|name| !NOT_YET.contains(&&***name))
-        .collect();
+    let unknown: Vec<_> = vm.missing.keys().collect();
     assert!(unknown.is_empty(), "{mission}: {unknown:?}");
 }
 #[test]

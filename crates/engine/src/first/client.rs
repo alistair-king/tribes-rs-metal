@@ -1,17 +1,23 @@
 //! The players that are connected to a server, and their teams.
 use super::{
-    functions::{id_text, text_of, FAILED},
+    bots,
+    functions::{id_text, number, text_of, FAILED},
     inventory,
     player::Move,
     world::{self, Fields, World, MANAGER},
 };
-use crate::vm::{number::to_int, Creation, Native, Objects, Value, Vm};
+use crate::{
+    matrix,
+    vm::{number::to_int, Creation, Native, Objects, Value, Vm},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
 pub(super) const FIRST: u32 = 2049;
+/// Orders from the map count the area of the mission in so many steps.
+const WAYPOINTS: f32 = 1024.;
 
 /// What a player chooses before joining.
 #[derive(Clone, Default)]
@@ -47,6 +53,8 @@ pub struct Client {
     pub orders: Vec<Vec<Rc<str>>>,
     /// The server is ready to show its objects.
     wants_objects: bool,
+    /// The computer plays, so there is no program to tell anything.
+    pub(super) is_bot: bool,
 }
 
 type Row = (&'static str, usize, usize, Native<World>);
@@ -79,33 +87,34 @@ pub(super) const TABLE: &[Row] = &[
         item.map_or("".into(), |item| vm.host.name(item)).into()
     }),
     ("spawnPlayer", 3, 3, |vm, a| {
-        let request = Creation {
-            class: "Player",
-            name: "",
-            parent: None,
-            args: &[],
-            datablock: false,
-        };
-        let id = World::create(vm, &request).unwrap();
-        for (field, value) in ["datablock", "position", "rotation"].iter().zip(a) {
-            World::set_field(vm, id, field, "", value);
-        }
-        let group = vm.host.object("MissionCleanup");
-        let is_there = World::add(vm, id, group);
-        if is_there {
-            id.into()
-        } else {
-            FAILED.into()
-        }
+        spawn(vm, a).map_or(FAILED.into(), Value::from)
+    }),
+    ("waypointToWorld", 1, 1, |vm, a| {
+        let [x, y, _]: [f32; 3] = matrix::numbers(&a[0]);
+        let [start, size] = area(&vm.host).unwrap_or_default();
+        let place = |i: usize, n: f32| start[i] + size[i] * n / WAYPOINTS;
+        format!("{} {} 0", place(0, x), place(1, y)).into()
     }),
     ("startGhosting", 1, 1, |vm, a| {
         with(vm, &a[0], |client| client.wants_objects = true)
     }),
     ("remoteEval", 2, usize::MAX, |vm, a| {
-        with(vm, &a[0], |client| client.calls.push(a[1..].to_vec()))
+        with(vm, &a[0], |client| {
+            if !client.is_bot {
+                client.calls.push(a[1..].to_vec());
+            }
+        })
     }),
-    ("issueCommand", 6, 7, |vm, a| order(vm, &a[1], a)),
-    ("issueCommandI", 6, 7, |vm, a| order(vm, &a[1], a)),
+    ("issueCommand", 6, 7, |vm, a| {
+        let [start, size] = area(&vm.host).unwrap_or_default();
+        let way = [0, 1].map(|i| (number(&a[4 + i]) - start[i]) / size[i] * WAYPOINTS);
+        command_bot(vm, a, way.map(|n| n as i32));
+        order(vm, &a[1], a)
+    }),
+    ("issueCommandI", 6, 7, |vm, a| {
+        command_bot(vm, a, [4, 5].map(|i| to_int(&a[i]) as i32));
+        order(vm, &a[1], a)
+    }),
     ("issueTargCommand", 5, 6, |vm, a| order(vm, &a[1], a)),
     ("setCommandStatus", 3, 3, |vm, a| order(vm, &a[0], a)),
     // The player list, which a server only passes on.
@@ -229,7 +238,9 @@ pub(super) const CLIENT: &[Row] = &[
     ("sendMessage", 3, 4, |vm, a| {
         let kind = to_int(&a[1]) as i32;
         with(vm, &a[0], |client| {
-            client.messages.push((kind, a[2].clone()))
+            if !client.is_bot {
+                client.messages.push((kind, a[2].clone()));
+            }
         })
     }),
     // Shopping at a station. Without an item, it is about all of them.
@@ -321,6 +332,35 @@ fn with(vm: &mut Vm<World>, client: &str, change: impl FnOnce(&mut Client)) -> V
     }
     text_of(is_known)
 }
+/// The corner and the size of the area of the mission.
+fn area(world: &World) -> Option<[[f32; 2]; 2]> {
+    let area = world.all(&["MissionCenterPos"]).next()?;
+    Some([["x", "y"], ["w", "h"]].map(|fields| fields.map(|field| world.number(area, field))))
+}
+/// Orders of players of the same team reach the scripts of a bot.
+fn command_bot(vm: &mut Vm<World>, args: &[Rc<str>], [x, y]: [i32; 2]) {
+    let [by, to] = [0, 1].map(|i| vm.host.server.client(&args[i]));
+    let (Some(by), Some(to)) = (by, to.filter(|to| to.is_bot)) else {
+        return;
+    };
+    let name = bots::name(&vm.host, to.id);
+    let is_own = if by.id == to.id { "2" } else { "1" };
+    let same_team = by.team == to.team;
+    if let Some(name) = name.filter(|_| same_team) {
+        let count = to.orders.len().to_string();
+        let args = [
+            name,
+            id_text(by.id),
+            args[2].clone(),
+            format!("{x} {y}").into(),
+            FAILED.into(),
+            args[3].clone(),
+            is_own.into(),
+            count.into(),
+        ];
+        vm.call_in("AI", "onCommand", &args);
+    }
+}
 fn order(vm: &mut Vm<World>, client: &str, args: &[Rc<str>]) -> Value {
     with(vm, client, |client| client.orders.push(args.to_vec()))
 }
@@ -362,10 +402,47 @@ pub(super) fn set_team(vm: &mut Vm<World>, client: u32, team: i32) {
     }
 }
 
+/// A body with a data block, a place and angles.
+pub(super) fn spawn(vm: &mut Vm<World>, args: &[Rc<str>]) -> Option<u32> {
+    let request = Creation {
+        class: "Player",
+        name: "",
+        parent: None,
+        args: &[],
+        datablock: false,
+    };
+    let id = World::create(vm, &request)?;
+    for (field, value) in ["datablock", "position", "rotation"].iter().zip(args) {
+        World::set_field(vm, id, field, "", value);
+    }
+    let group = vm.host.object("MissionCleanup");
+    World::add(vm, id, group).then_some(id)
+}
+fn free_id(world: &World) -> u32 {
+    let is_free = |id: &u32| world.server.client_by_id(*id).is_none();
+    (FIRST..).find(is_free).unwrap()
+}
+/// A bot is a client too, but the scripts aren't told that it joins.
+pub(super) fn add_bot(world: &mut World, person: Person, body: u32) -> u32 {
+    let id = free_id(world);
+    let client = Client {
+        id,
+        person,
+        team: -1,
+        skin: "base".into(),
+        owned: Some(body),
+        control: Some(body),
+        is_bot: true,
+        ..Client::default()
+    };
+    world.server.clients.insert(0, client);
+    let base = world.base_mut(body).unwrap();
+    (base.owner, base.control) = (id, id);
+    id
+}
 /// A player joins from this computer. Returns the number of the client.
 pub fn join(vm: &mut Vm<World>, person: Person) -> u32 {
-    let is_free = |id: &u32| vm.host.server.client_by_id(*id).is_none();
-    let id = (FIRST..).find(is_free).unwrap();
+    let id = free_id(&vm.host);
     let request = Creation {
         class: "ObserverCamera",
         name: "",

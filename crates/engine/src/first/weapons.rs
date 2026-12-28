@@ -79,6 +79,12 @@ impl Image {
     }
 }
 
+/// The data block of what the weapon in the hands fires.
+pub(super) fn shot(world: &World, id: u32) -> Option<u32> {
+    let item = world.base(id)?.gear.mounted[0].as_ref()?.item;
+    Image::of(world, item)?.shot
+}
+
 fn held(vm: &mut Vm<World>, id: u32, slot: usize) -> Option<&mut Mounted> {
     vm.host.base_mut(id)?.gear.mounted[slot].as_mut()
 }

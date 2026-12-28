@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.6 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 5, part 5: bots. They walk along their ways, look for enemies, aim as well as their `iq` says, and fight. In a test, a match of Capture the Flag with bots runs by the original scripts until a team wins and the next map starts.
+
+### Changed
+
+- Players of the first Tribes die when their damage reaches the maximum. Before, only `Player::kill` did that.
+
 ## 0.3.5 — 2026-12-28
 
 ### Added

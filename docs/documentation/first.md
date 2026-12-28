@@ -32,6 +32,7 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 - **`first/sensors.rs`**: `tick` looks for one player or vehicle after the other and writes into `Base::seen_by` which teams see it. `is_free` tells whether nothing is between two places. `angles` and `turned` change a direction into angles and back.
 - **`first/turrets.rs`**: `tick` lets each turret `guard` by itself, or lets a player `steer` it. `Barrel` is what it remembers: its angles, how far it is open and when it can fire again.
 - **`first/vehicles.rs`**: `tick` flies all vehicles and takes along who sits in them. `Flight` holds speed, lean and the next shot. `mount` puts a player into a seat or lets them out, and `fits` tells whether there is room at a place. `Base::wish` is what the keys of whoever steers it want.
+- **`first/bots.rs`**: the `AI::` functions. `tick` lets each `Bot` think: `look_around` chooses whom to fight, `goal` says where to go, and `act` does it. `Skill` holds what `AI::setVar` sets. A bot is also a `Client`, and it goes when its body does.
 - **`first/ray.rs`**: `cast(world, from, to, except)` returns the first `Hit` on a line: the ground, a building, a shape, a player or an item. `cast_to` does the same with only some of the loose things. `view` says where an object looks from and in which direction.
 - **`first/functions.rs`**: `register` adds all functions of the engine that the scripts of a server call. The rest is about objects, groups, texts, vectors and files. Functions that only matter for a screen do nothing.
 

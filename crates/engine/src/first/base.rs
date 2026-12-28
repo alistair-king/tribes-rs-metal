@@ -517,6 +517,9 @@ pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     let base = vm.host.base_mut(id).unwrap();
     base.damage = damage.max(0.).min(most);
     if !has_states {
+        if base.damage >= most && vm.host.is_a(id, "Player") {
+            super::inventory::kill(vm, id);
+        }
         return;
     }
     let state = if base.damage >= destroyed {

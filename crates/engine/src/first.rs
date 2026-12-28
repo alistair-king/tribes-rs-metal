@@ -2,6 +2,7 @@
 //! older forms. The readers here and in `model` and `interior` turn them into
 //! what drawing and collision already use.
 mod base;
+mod bots;
 pub mod client;
 pub mod collision;
 mod functions;

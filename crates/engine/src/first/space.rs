@@ -2,7 +2,7 @@
 //! move and touch others, triggers notice them, and animations end. Follows
 //! the original program, see `docs/original-executable.md`.
 use super::{
-    base,
+    base, bots,
     collision::{along, dot, Size, Solids},
     functions::id_text,
     moving,
@@ -55,13 +55,15 @@ const LANDING: i32 = 0;
 pub(super) struct Space {
     /// The ground of this mission.
     land: u32,
-    gravity: Vector,
+    pub(super) gravity: Vector,
     /// When two objects touched last.
     touched: HashMap<(u32, u32), f64>,
     /// Who is inside of each trigger.
     inside: BTreeMap<(u32, u32), Visit>,
     /// Whom the sensors looked for last.
     looked: usize,
+    /// The bot that looked for enemies last.
+    thought: usize,
 }
 /// What counts of a shape without drawing it.
 #[derive(Default)]
@@ -158,6 +160,7 @@ pub(super) fn tick(vm: &mut Vm<World>) {
         vm.print(Level::Warning, e.to_string());
     }
     moving::tick(vm);
+    bots::tick(vm, &mut space.thought);
     weapons::tick(vm);
     for (id, by) in vehicles::tick(vm) {
         space.touch(vm, id, by);

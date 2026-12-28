@@ -1,7 +1,7 @@
 //! Functions for scripts of the first game that don't belong to one kind of
 //! object: groups, texts, vectors, files and time.
 use super::{
-    base, client, inventory, moving, turrets, vehicles,
+    base, bots, client, inventory, moving, turrets, vehicles,
     world::{self, World, MANAGER},
 };
 use crate::{
@@ -27,7 +27,7 @@ const MASKS: [(&str, u32); 8] = [
     ("Flier", 1 << 29),
 ];
 /// Screens, keys and sounds of a player's program. A server has none.
-const ONLY_FOR_PLAYERS: [&str; 16] = [
+const ONLY_FOR_PLAYERS: [&str; 18] = [
     "playSound",
     "playVoice",
     "Interior::setLightTime",
@@ -41,6 +41,8 @@ const ONLY_FOR_PLAYERS: [&str; 16] = [
     "cursorOn",
     "setCursor",
     "GuiLoadContentCtrl",
+    "Control::getVisible",
+    "Control::setVisible",
     "renderCanvas",
     "purgeResources",
     "focusClient",
@@ -64,6 +66,7 @@ pub(super) fn register(vm: &mut Vm<World>) {
         ("Vehicle", vehicles::TABLE),
         ("Player", inventory::PLAYER),
         ("Item", inventory::ITEM),
+        ("AI", bots::TABLE),
         ("Moveable", moving::TABLE),
         ("Group", GROUP),
         ("String", STRING),

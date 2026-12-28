@@ -1,6 +1,7 @@
 //! What players carry and hold, and the functions of scripts for players and
 //! items.
 use super::{
+    bots,
     functions::{id_text, number, text_of, truth, FAILED},
     player::Player,
     vehicles,
@@ -149,14 +150,7 @@ pub(super) const PLAYER: &[Row] = &[
         let Some(id) = player(vm, &a[0]) else {
             return "False".into();
         };
-        let data = vm.host.data(id);
-        let most = data.map_or(0., |data| vm.host.max_damage(data));
-        let base = vm.host.base_mut(id).unwrap();
-        if !std::mem::replace(&mut base.gear.is_dead, true) {
-            base.damage = most;
-            weapons::trigger(vm, id, 0, false);
-            world::callback(vm, id, "onKilled", &[]);
-        }
+        kill(vm, id);
         "True".into()
     }),
     ("setAnimation", 2, 2, |vm, a| {
@@ -224,7 +218,10 @@ pub(super) const PLAYER: &[Row] = &[
         let next = mounted(vm, &a[0], slot).and_then(|mounted| mounted.next);
         next.map_or(FAILED.into(), |item| vm.host.name(item)).into()
     }),
-    ("isAiControlled", 1, 1, |_, _| "False".into()),
+    ("isAiControlled", 1, 1, |vm, a| {
+        let body = vm.host.object(&a[0]);
+        text_of(body.is_some_and(|body| bots::is_bot(&vm.host, body)))
+    }),
 ];
 pub(super) const ITEM: &[Row] = &[
     ("getItemData", 1, 1, |vm, a| {
@@ -270,6 +267,16 @@ fn player(vm: &Vm<World>, text: &str) -> Option<u32> {
     let own = || vm.host.server.client(text)?.owned;
     let body = vm.host.object(text).filter(is_player);
     body.or_else(|| own().filter(is_player))
+}
+pub(super) fn kill(vm: &mut Vm<World>, id: u32) {
+    let data = vm.host.data(id);
+    let most = data.map_or(0., |data| vm.host.max_damage(data));
+    let base = vm.host.base_mut(id).unwrap();
+    if !std::mem::replace(&mut base.gear.is_dead, true) {
+        base.damage = most;
+        weapons::trigger(vm, id, 0, false);
+        world::callback(vm, id, "onKilled", &[]);
+    }
 }
 /// An item by its name or its place in the list.
 pub(super) fn item(vm: &Vm<World>, text: &str) -> Option<u32> {

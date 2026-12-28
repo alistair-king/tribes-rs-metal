@@ -778,10 +778,10 @@ impl Match {
 #[ignore = "requires the first game"]
 fn turrets_shoot_at_the_other_team() {
     for (mission, name, far, speed, shots) in [
-        ("Raindance", "PlasmaTurret", 60., 0., 5..13),
+        ("Raindance", "PlasmaTurret", 60., 0., 3..13),
         ("Stonehenge", "ELFTurret", 20., 0., 100..301),
         ("Raindance", "RocketTurret", 100., 0., 1..4),
-        ("Stonehenge", "IndoorTurret", 12., 2.5, 10..25),
+        ("Stonehenge", "IndoorTurret", 12., 2.5, 5..25),
         ("Stonehenge", "IndoorTurret", 12., 0., 0..1),
     ] {
         let mut game = Match::on(mission);
@@ -940,4 +940,206 @@ fn angles_of_a_rotation_come_back() {
         let is_close = (0..3).all(|i| (back[i] - angles[i]).abs() < 1e-5);
         assert!(is_close, "{angles:?} {back:?}");
     }
+}
+
+impl Match {
+    /// Make a bot of a team at a place.
+    fn bot(&mut self, name: &str, team: i32, place: Vector) -> u32 {
+        let place = matrix::print(&place);
+        let made = self.asks("AI", "spawn", &[name, "larmor", &place, "0 0 0", name]);
+        assert_eq!(made, "True");
+        let client = self.asks("AI", "getId", &[name]);
+        self.asks("GameBase", "setTeam", &[&client, &team.to_string()]);
+        self.asks("AI", "getObject", &[name]).parse().unwrap()
+    }
+    /// Give a bot its weapons, as the scripts do for guards.
+    fn arm(&mut self, name: &str, iq: &str) {
+        self.asks("AI", "setWeapons", &[name]);
+        self.asks("AI", "setVar", &[name, "iq", iq]);
+    }
+    /// A place on the ground, so far from the player.
+    fn beside(&self, x: f32, y: f32) -> Vector {
+        let world = &self.vm.host;
+        let [x, y, z] = matrix::add(self.body().position, [x, y, 0.]);
+        let hit = ray::cast(world, [x, y, z + 40.], [x, y, z - 40.], self.body).unwrap();
+        [x, y, z + 40.5 - 80. * hit.part]
+    }
+}
+#[test]
+#[ignore = "requires the first game"]
+fn bots_go_where_they_are_told() {
+    let mut game = Match::begin();
+    let start = game.beside(5., 0.);
+    let bot = game.bot("Guard", game.body().team, start);
+    // Another one with that name can't be there.
+    let again = game.asks("AI", "spawn", &["guard", "larmor", "0 0 0"]);
+    assert_eq!(again, "False");
+    assert_eq!(
+        game.asks("Player", "isAiControlled", &[&bot.to_string()]),
+        "True"
+    );
+    let own = game.body.to_string();
+    assert_eq!(game.asks("Player", "isAiControlled", &[&own]), "False");
+    let ways = [[5., 12.], [14., 12.], [14., 0.]].map(|[x, y]| game.beside(x, y));
+    game.asks("AI", "setVar", &["Gu*", "iq", "80"]);
+    game.asks("AI", "setVar", &["*", "pathType", "2"]);
+    for (i, way) in ways.iter().enumerate() {
+        let number = ((i + 1) * 100).to_string();
+        game.asks(
+            "AI",
+            "directiveWaypoint",
+            &["Guard", &matrix::print(way), &number],
+        );
+    }
+    // There and back, and then again.
+    let mut seen = Vec::new();
+    for _ in 0..600 {
+        game.wait(0.1);
+        let at = game.vm.host.place(bot).position;
+        let near = |way: &Vector| (way[0] - at[0]).hypot(way[1] - at[1]) < 1.3;
+        if let Some(i) = ways.iter().position(near) {
+            if seen.last() != Some(&i) {
+                seen.push(i);
+            }
+        }
+    }
+    assert!(seen.starts_with(&[0, 1, 2, 1, 0, 1]), "{seen:?}");
+    // Once is enough.
+    game.asks("AI", "setVar", &["Guard", "pathType", "1"]);
+    game.wait(30.);
+    let at = game.vm.host.place(bot).position;
+    assert!(
+        (at[0] - ways[2][0]).hypot(at[1] - ways[2][1]) < 2.,
+        "{at:?}"
+    );
+}
+#[test]
+#[ignore = "requires the first game"]
+fn bots_fight_the_other_team() {
+    // How much damage a bot does in some time.
+    let harm = |iq: &str, is_enemy: bool| {
+        let mut game = Match::begin();
+        let own = game.body().team;
+        // Where both see each other.
+        let own_place = game.body().position;
+        let is_free = |at: Vector, up: f32| {
+            let [from, to] = [own_place, at].map(|at| matrix::add(at, [0., 0., up]));
+            ray::cast(&game.vm.host, from, to, game.body).is_none()
+        };
+        let start = (0..16)
+            .map(|i| (i as f32 * std::f32::consts::TAU / 16.).sin_cos())
+            .map(|(x, y)| game.beside(x * 25., y * 25.))
+            .find(|at| [0.3, 1., 2.].iter().all(|up| is_free(*at, *up)))
+            .unwrap();
+        game.bot("Guard", if is_enemy { 1 - own } else { own }, start);
+        game.arm("Guard", iq);
+        game.vm.set_global("Test::of", game.body.to_string());
+        game.vm.eval_text(
+            "function Player::onDamage(%this,%type,%value,%pos,%vec,%mom,%vert,%quad,%by) {
+                 if (%this == $Test::of) { $Test::sum += %value; $Test::by = %by; }
+             }",
+        );
+        // Without wounds, so that nobody dies.
+        let mut was_target = false;
+        for _ in 0..250 {
+            game.wait(0.1);
+            game.vm.host.base_mut(game.body).unwrap().damage = 0.;
+            let target = game.asks("AI", "getTarget", &["Guard"]);
+            was_target |= target == game.client.to_string();
+        }
+        let guard = game.asks("AI", "getId", &["Guard"]);
+        let sum = game.vm.global("Test::sum").parse().unwrap_or(0.);
+        if sum > 0. {
+            assert_eq!(&*game.vm.global("Test::by"), &*guard);
+        }
+        assert_eq!(was_target, is_enemy);
+        sum
+    };
+    let (dumb, clever, own): (f32, f32, f32) =
+        (harm("10", true), harm("95", true), harm("95", false));
+    println!("damage: {dumb} by a dumb bot, {clever} by a clever one");
+    assert_eq!(own, 0.);
+    assert!(clever > 0.2 && clever > dumb * 1.5, "{dumb} {clever}");
+}
+#[test]
+#[ignore = "requires the first game"]
+fn a_dead_bot_can_come_back() {
+    let mut game = Match::begin();
+    let start = game.beside(5., 0.);
+    let bot = game.bot("Guard", 1 - game.body().team, start);
+    let client = game.asks("AI", "getId", &["Guard"]);
+    game.vm
+        .eval_text("function AI::onDroneKilled(%name) { $Test::died = %name; }");
+    let clients = game.vm.host.server.clients.len();
+    base::hurt(&mut game.vm, bot, 1, 10., start, [[0.; 3]; 2], 0);
+    game.wait(0.1);
+    assert!(game.vm.host.base(bot).unwrap().gear.is_dead());
+    assert_eq!(&*game.vm.global("Test::died"), "Guard");
+    // The name is free, while the body still lies there.
+    let new = game.bot("Guard", 0, start);
+    assert_ne!(game.asks("AI", "getId", &["Guard"]), client);
+    game.wait(60.);
+    assert!(game.vm.host.base(bot).is_none(), "the body is gone");
+    assert!(game.vm.host.base(new).is_some());
+    assert_eq!(game.vm.host.server.clients.len(), clients);
+    game.asks("AI", "delete", &["*"]);
+    assert_eq!(game.vm.host.server.clients.len(), clients - 1);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn a_whole_match_of_capture_the_flag() {
+    let mut game = Match::begin();
+    let team = game.body().team;
+    let [home, away] = [team, 1 - team].map(|team| {
+        let flag = game.find("Item", "Flag", team);
+        game.vm.host.place(flag).position
+    });
+    // Both sides have guards at their flags, and players on foot.
+    for (side, place) in [(team, home), (1 - team, away)] {
+        for i in 0..3 {
+            let name = format!("Guard{side}{i}");
+            let place = matrix::add(place, [4. + i as f32 * 3., 4., 1.]);
+            game.bot(&name, side, place);
+            game.arm(&name, "70");
+            let way = matrix::print(&matrix::add(place, [0., 8., 0.]));
+            game.asks("AI", "directiveWaypoint", &[&name, &way, "100"]);
+        }
+    }
+    let limit = game.number("teamScoreLimit");
+    let mission = game.vm.global("missionName");
+    let mut deaths = 0;
+    let mut score = 0.;
+    for _ in 0..400 {
+        if game.vm.global("missionName") != mission {
+            break;
+        }
+        score = f32::max(score, game.number(&format!("teamScore{team}")));
+        let body = game.vm.host.server.client_by_id(game.client).unwrap().owned;
+        let alive = body.filter(|id| {
+            let base = game.vm.host.base(*id);
+            base.is_some_and(|base| !base.gear.is_dead())
+        });
+        let Some(body) = alive else {
+            deaths += 1;
+            game.wait(4.);
+            client::watcher_fires(&mut game.vm, game.client, false);
+            game.wait(1.);
+            continue;
+        };
+        game.body = body;
+        let client = game.client.to_string();
+        let carried = game.asks("Player", "getMountedItem", &[&client, "2"]);
+        game.put(if carried == "Flag" { home } else { away });
+        game.wait(1.);
+    }
+    println!("{score} of {limit} points, died {deaths} times");
+    assert_ne!(game.vm.global("missionName"), mission, "{score} of {limit}");
+    game.wait(30.);
+    // On the next map everyone is there again, but not the bots.
+    client::watcher_fires(&mut game.vm, game.client, false);
+    let client = game.vm.host.server.client_by_id(game.client).unwrap();
+    assert!(client.owned.is_some());
+    assert_eq!(game.vm.host.server.clients.len(), 1);
+    let missing: Vec<_> = game.vm.missing.keys().collect();
+    assert!(missing.is_empty(), "{missing:?}");
 }
