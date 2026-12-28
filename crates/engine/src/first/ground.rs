@@ -10,7 +10,7 @@ pub const EDGE: usize = 256;
 pub const CORNERS: usize = EDGE + 1;
 
 /// What covers one square.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Square {
     /// Number in the list of materials.
     pub material: u8,

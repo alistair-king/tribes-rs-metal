@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 4: `tribes first MISSION` starts on foot. You walk, crouch, jump, ski and jet in light armor, and the ground, buildings and shapes stop you. The rules come from the original program and the values from its scripts. `F` changes to the free camera and back.
+
 ## 0.3.0 — 2026-12-28
 
 ### Added

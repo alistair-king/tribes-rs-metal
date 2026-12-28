@@ -54,7 +54,7 @@ Readers return the types that drawing and collision already use. Code of the two
 - [x] 1. **Files.** Find the game in the ZIP or in a folder; read volumes, palettes and pictures. *Check:* all 8,547 entries can be listed and read, all pictures decode, and some match what a public tool shows.
 - [x] 2. **Language.** *Check:* all game scripts and missions parse, a list explains each exception, and the tests of Tribes 2 don't change.
 - [x] 3. **A map to look at.** Ground, sky, buildings and models on a mission, with a free camera. *Check:* every mission loads; pictures of three maps for you to compare with your memory.
-- [ ] 4. **Walk, ski and jet.** Movement and collision from the original program and the values in `ArmorData.cs`. *Check:* speeds and heights computed by the original code, run in the emulator, match ours.
+- [x] 4. **Walk, ski and jet.** Movement and collision from the original program and the values in `ArmorData.cs`. *Check:* speeds and heights computed by the original code, run in the emulator, match ours.
 - [ ] 5. **The game's rules.** Data blocks, items, weapons, damage, turrets, stations, vehicles, flags. *Check:* a server without a window plays Capture the Flag by the original scripts, with no unknown function.
 - [ ] 6. **Screens and sound.** Main menu, options, in-game display, inventory, commander map. *Check:* start the game, choose a map, play, and quit, only with the original screens.
 - [ ] 7. **Training missions and bots.** *Check:* all eight training missions can be finished.
@@ -74,7 +74,9 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 - **Missions.** All 46 load, and no picture, shape or building that they name is missing. Only the scripts of the training missions ask for functions that come with step 5.
 - **Sun and ground.** The light stored for the ground fits the sun of the mission in the 44 missions compared: 0.05 off on average, on a scale from 0 to 1, and 0.14 if the rows ran the other way. The rest should be shadows, which the comparison leaves out.
 - **Turns.** Of 296 stations, generators and panels that stand on the floor of a turned building, 293 do so with our direction, and 110 with the opposite one.
-- **Not checked yet.** Which way each square of the ground is cut into two triangles is taken from Tribes 2. Step 4 needs the answer from the program, because players would sink in or float.
+- **Triangles of the ground.** The program cuts each square as we draw it: 1,500 random places have the same height and slope.
+- **Movement.** The rules are in [the notes on the program](../../docs/original-executable.md#how-players-of-the-first-tribes-move). In 217 of 222 random walks, every tick is within a millimetre of what the original code computes. The other five end up to four centimetres apart. At all 2,370 places where players can start, they land on something.
+- **Missing in the movement.** Nobody can jump during the landing animation in the original. This waits for animations. So far only light armor is used, and damage from landing isn't counted.
 - **Left out so far.** Lamps that a mission adds (`SimLight`), snow and rain, stars, moving parts of shapes, and the lens flare.
 
 ## Risks

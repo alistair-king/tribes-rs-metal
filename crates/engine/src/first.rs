@@ -1,14 +1,18 @@
 //! The first Tribes, from 1998. It has the same kinds of files as Tribes 2, in
 //! older forms. The readers here and in `model` and `interior` turn them into
 //! what drawing and collision already use.
+pub mod collision;
 pub mod ground;
 pub(crate) mod lzh;
 pub(crate) mod materials;
 pub mod palette;
+pub mod player;
 mod scene;
 pub mod unpack;
 pub mod viewer;
 pub mod volume;
+mod walker;
+pub(crate) mod walls;
 pub mod world;
 
 use crate::invalid;

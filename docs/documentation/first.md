@@ -1,6 +1,6 @@
 # The first Tribes
 
-Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts and show its missions. It isn't a game yet. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
+Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, show its missions, and let one player move through them. It isn't a game yet. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
 
 `tribes first MISSION` goes through these parts:
 
@@ -8,6 +8,8 @@ Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms
 unpack ──> vfs ──> vm (older language) ──> world ──> scene ──> draw
            volume                          objects   ground, palette, materials,
                                                      model/first, interior/first
+                                             world ──> walker ──> player ──> collision
+                                                                             ground, walls, shapes
 ```
 
 ## From files to objects
@@ -25,13 +27,24 @@ unpack ──> vfs ──> vm (older language) ──> world ──> scene ─�
 - **`model/first.rs`**: reads shapes (`.dts`, versions 5 to 8) into the `Model` that Tribes 2 uses. `Model::read` chooses the reader by the first four bytes. Each level of detail becomes a part of its own. Sequences are not read yet.
 - **`interior/first.rs`**: `index` reads which files belong to a building (`.dis`). `looks` puts form (`.dig`), light (`.dil`) and materials together to triangles and sheets of light. A mission can replace the light of single surfaces.
 - **`first/scene.rs`**: `Scene::load` turns the objects of a mission into buffers and pictures. `Scene::draw(eye, size)` lists what a camera sees: the ring of the sky, nine copies of the ground, buildings and shapes, and last whatever is see-through, from far to near.
-- **`first/viewer.rs`**: `Viewer` is the free camera. It implements `Game`, as `Play` does for Tribes 2. `warnings` lists what a mission needs and doesn't get.
+- **`first/viewer.rs`**: `Viewer` walks or flies through a mission, and `F` changes between them. It implements `Game`, as `Play` does for Tribes 2. `warnings` lists what a mission needs and doesn't get.
+
+## How a player moves
+
+- **`first/player.rs`**: `Player::tick(wish, armor, solids, gravity)` moves a player by one tick of 32 ms. `Move` is what the player wants, and `Armor::read` takes the values from a `PlayerData` block. `damage` says what a hard landing costs. Nothing uses it before step 5.
+- **`first/collision.rs`**: `Solids::load` collects what stops a player, except items and shapes with `disableCollision`. `Solids::near` picks what is close, and `Near::touch(feet)` returns a `Contact` for each surface. Against the ground and shapes the player counts as a ball, against buildings as a box.
+- **`first/walls.rs`**: `Walls::touch` cuts the box by the tree of a building and tells which surfaces the pieces inside of walls belong to. `interior::first::walls` reads the tree.
+- **`first/walker.rs`**: `Walker` runs the ticks for the window and shows places between them. It runs `Player::onAdd` of the scripts, which sets how fast energy comes back.
+
+The [notes on the original program](../original-executable.md#how-players-of-the-first-tribes-move) describe the rules.
 
 `sight.rs` (which part of the world a camera sees) and `Mesh::triangles` serve both games.
 
 ## Tests
 
-`first/tests.rs` needs the ZIP file. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors, and saves pictures as `target/pictures/first-*.ppm`.
+`first/tests.rs` needs the ZIP file. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
+
+Two files hold numbers that the original program worked out in an emulator. `walks.txt` has 56 random walks on made-up ground and in buildings of the game, and `balls.txt` has 300 balls next to triangles. To compare with other walks, name a file in `WALKS`.
 
 ```sh
 cargo test -p tribes-engine --lib -- --include-ignored first::

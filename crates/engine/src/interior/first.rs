@@ -3,7 +3,7 @@
 use super::{Looks, Piece, Point, LIGHT_EDGE};
 use crate::{
     draw::Vertex,
-    first::{lzh, materials, stored},
+    first::{lzh, materials, stored, walls::Walls},
     invalid,
 };
 use std::{
@@ -104,6 +104,13 @@ struct Form<'a> {
     places: &'a [[u8; 8]],
     /// How often the pictures were halved.
     halved: u32,
+    /// The tree that says what is inside of walls: for each plane what is
+    /// ahead of it and what is behind.
+    nodes: &'a [[u8; 8]],
+    solid: &'a [[u8; 12]],
+    /// Which surfaces belong to what is solid, packed.
+    seen: &'a [u8],
+    planes: &'a [[u8; 16]],
 }
 impl<'a> Form<'a> {
     fn read(bytes: &'a [u8]) -> io::Result<Self> {
@@ -121,15 +128,14 @@ impl<'a> Form<'a> {
         }
         let [surfaces, nodes, solid, empty, seen, corners, points, places, planes] = counts;
         let surfaces = r.records(surfaces)?;
-        // The tree that says what is inside of walls.
-        r.records::<8>(nodes)?;
-        r.records::<12>(solid)?;
+        let nodes = r.records(nodes)?;
+        let solid = r.records(solid)?;
         r.records::<44>(empty)?;
-        r.take(seen)?;
+        let seen = r.take(seen)?;
         let corners = r.records(corners)?;
         let points = r.records(points)?;
         let places = r.records(places)?;
-        r.records::<16>(planes)?;
+        let planes = r.records(planes)?;
         let halved = r.int()?;
         if halved > 8 {
             return Err(invalid("bad pictures of a building"));
@@ -141,8 +147,65 @@ impl<'a> Form<'a> {
             points,
             places,
             halved,
+            nodes,
+            solid,
+            seen,
+            planes,
         })
     }
+}
+
+/// Where walls are.
+pub(crate) fn walls(form: &[u8]) -> io::Result<Walls> {
+    let form = Form::read(form)?;
+    let nodes = form.nodes.iter().enumerate().map(|(i, node)| {
+        let sides = [2, 4].map(|at| short(node, at) as u16 as i16);
+        // A tree that leads back to itself would never end.
+        let known = |next: &i16| {
+            let next = usize::try_from(*next);
+            next.map_or(true, |next| (i + 1..form.nodes.len()).contains(&next))
+        };
+        let plane = short(node, 0);
+        if plane >= form.planes.len() || !sides.iter().all(known) {
+            return Err(invalid("bad reference in a building"));
+        }
+        Ok((plane, sides))
+    });
+    let solid = form.solid.iter().map(|solid| {
+        let first = word(solid, 0);
+        let bytes = form.seen.get(first..first + short(solid, 8));
+        let bytes = bytes.ok_or_else(|| invalid("bad reference in a building"))?;
+        let surfaces = numbers(bytes).into_iter().map(|i| {
+            let surface: io::Result<&[u8; 20]> = at(form.surfaces, i);
+            surface.map(|surface| short(surface, 6))
+        });
+        surfaces.collect::<io::Result<_>>()
+    });
+    Ok(Walls {
+        bounds: form.bounds,
+        nodes: nodes.collect::<io::Result<_>>()?,
+        solid: solid.collect::<io::Result<_>>()?,
+        planes: (form.planes.iter())
+            .map(|plane| super::floats(plane))
+            .collect::<io::Result<_>>()?,
+    })
+}
+/// Numbers packed as one bit each. A 0 and a count stand for that many bytes
+/// without any.
+fn numbers(bytes: &[u8]) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut first = 0;
+    let mut bytes = bytes.iter();
+    while let Some(byte) = bytes.next() {
+        if *byte == 0 {
+            first += usize::from(bytes.next().copied().unwrap_or_default()) * 8;
+            continue;
+        }
+        let bits = (0..8).filter(|i| byte & 0x80 >> i != 0);
+        found.extend(bits.map(|i| first + i));
+        first += 8;
+    }
+    found
 }
 
 /// Where the light of one surface is. No two surfaces share theirs.

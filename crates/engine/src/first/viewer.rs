@@ -1,6 +1,8 @@
-//! Fly through a mission of the first game with a free camera.
+//! Walk through a mission of the first game, or fly with a free camera.
 use super::{
+    player::Move,
     scene::Scene,
+    walker::Walker,
     world::{self, World},
 };
 use crate::{
@@ -16,15 +18,22 @@ const FASTER: f32 = 5.;
 /// Radians for a pixel of the mouse.
 pub(super) const TURN: f32 = 0.0025;
 const LEFT_BUTTON: u32 = 0;
+const RIGHT_BUTTON: u32 = 1;
+/// Between walking and flying.
+const CHANGE: &str = "f";
 
 pub struct Viewer {
     scene: Scene,
+    walker: Walker,
+    flies: bool,
+    jets: bool,
     /// What the mission needs and doesn't get.
     pub warnings: Vec<String>,
     held: HashSet<&'static str>,
     fast: bool,
     /// The mouse turns the camera.
     looking: bool,
+    /// Of the camera.
     position: Vector,
     /// To the right and up, in radians.
     turned: [f32; 2],
@@ -35,26 +44,39 @@ impl Viewer {
     }
     pub fn new(mut vm: Vm<World>) -> io::Result<Self> {
         let scene = Scene::load(&mut vm)?;
+        let (start, turn) = scene.start;
+        let walker = Walker::new(&mut vm, start)?;
         let warnings = vm.console.iter();
         let warnings = warnings.filter(|(level, _)| *level != Level::Info);
         let warnings = warnings.map(|(_, line)| line.clone()).collect();
-        let (position, turn) = scene.start;
         Ok(Self {
             scene,
+            position: matrix::add(start, [0., 0., walker.eyes]),
+            walker,
+            flies: false,
+            jets: false,
             warnings,
             held: HashSet::new(),
             fast: false,
             looking: true,
-            position,
             turned: [turn, 0.],
         })
     }
-    /// Look from somewhere else.
+    /// Fly somewhere else.
     pub fn place(&mut self, position: Vector, turned: [f32; 2]) {
+        self.flies = true;
         (self.position, self.turned) = (position, turned);
     }
     pub fn position(&self) -> Vector {
         self.position
+    }
+    /// Go on walking from where the camera is, or fly from there.
+    fn change(&mut self) {
+        self.flies = !self.flies;
+        if !self.flies {
+            let down = [0., 0., -self.walker.eyes];
+            self.walker.place(matrix::add(self.position, down));
+        }
     }
     fn eye(&self) -> Transform {
         let [right, up] = self.turned;
@@ -74,12 +96,15 @@ impl Game for Viewer {
                 if event.name == "escape" && event.down != 0 {
                     self.looking = false;
                 } else if event.down != 0 {
-                    self.held.insert(event.name);
+                    if self.held.insert(event.name) && event.name == CHANGE {
+                        self.change();
+                    }
                 } else {
                     self.held.remove(event.name);
                 }
             }
             Kind::Button if event.code == LEFT_BUTTON && event.down != 0 => self.looking = true,
+            Kind::Button if event.code == RIGHT_BUTTON => self.jets = event.down != 0,
             Kind::Motion if event.code == 1 && self.looking => {
                 let [right, up] = &mut self.turned;
                 *right += event.x * TURN;
@@ -87,6 +112,7 @@ impl Game for Viewer {
             }
             Kind::Focus => {
                 self.held.clear();
+                self.jets = false;
                 self.looking = false;
             }
             _ => {}
@@ -97,15 +123,25 @@ impl Game for Viewer {
             let held = |names: &[&str]| names.iter().any(|name| self.held.contains(name));
             f32::from(u8::from(held(more))) - f32::from(u8::from(held(less)))
         };
-        let way = [
-            along(&["d", "right"], &["a", "left"]),
-            along(&["w", "up"], &["s", "down"]),
-            along(&["space", "e"], &["c", "q"]),
-        ];
-        let speed = SPEED * if self.fast { FASTER } else { 1. };
-        let far = way.map(|n| n * speed * seconds as f32);
-        let moved = matrix::apply(self.eye().rotation, far);
-        self.position = matrix::add(self.position, moved);
+        let side = along(&["d", "right"], &["a", "left"]);
+        let ahead = along(&["w", "up"], &["s", "down"]);
+        if self.flies {
+            let up = along(&["space", "e"], &["c", "q"]);
+            let speed = SPEED * if self.fast { FASTER } else { 1. };
+            let far = [side, ahead, up].map(|n| n * speed * seconds as f32);
+            let moved = matrix::apply(self.eye().rotation, far);
+            self.position = matrix::add(self.position, moved);
+        } else {
+            let wish = Move {
+                way: [side, ahead],
+                jet: self.jets,
+                jump: self.held.contains("space"),
+                crouch: self.held.contains("x"),
+                ..Move::default()
+            };
+            let [right, up] = self.turned;
+            self.position = self.walker.walk(seconds as f32, &wish, [-right, up]);
+        }
         let eye = self.eye();
         self.scene.draw(eye, size);
         self.scene.feed.capture_mouse = self.looking;

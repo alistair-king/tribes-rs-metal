@@ -26,7 +26,7 @@ Usage: tribes [game] [options]     play in a window
                                    and list the engine calls a mod still lacks
        tribes play FILE            watch a recording
        tribes recording FILE       show what a recording holds
-       tribes first [MISSION]      fly through a mission of the first Tribes,
+       tribes first [MISSION]      walk through a mission of the first Tribes,
                                    or list its missions
 
 Options of the original game, among others:
@@ -60,7 +60,7 @@ fn start() -> io::Result<()> {
         },
         Some("first") => match &args[1..] {
             [] => list_first_missions(),
-            [mission] => fly(mission),
+            [mission] => explore(mission),
             _ => Err(io::Error::other(HELP)),
         },
         Some("help" | "-h" | "--help") => {
@@ -123,14 +123,16 @@ fn list_first_missions() -> io::Result<()> {
     }
     Ok(())
 }
-/// Look at a mission of the first game with a free camera.
-fn fly(mission: &str) -> io::Result<()> {
+/// Walk through a mission of the first game, or look at it from the air.
+fn explore(mission: &str) -> io::Result<()> {
     let mut viewer = Viewer::open(&first_game()?, Path::new(FIRST_USER), mission)?;
     for line in &viewer.warnings {
         eprintln!("{line}");
     }
     println!(
-        "W A S D to fly, space and C for up and down, Shift for faster, Escape for the mouse."
+        "W A S D to walk, space to jump, the right mouse button for the jet, X to crouch.\n\
+         F to fly instead, with space and C for up and down and Shift for faster.\n\
+         Escape gives the mouse back."
     );
     tribes_mac::run("Tribes", &mut viewer)
 }

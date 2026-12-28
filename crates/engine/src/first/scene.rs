@@ -1,9 +1,9 @@
 //! A mission as a list for the renderer. Nothing in it moves yet.
 use super::{
-    ground::{self, Ground, CORNERS, EDGE},
+    ground::{Ground, CORNERS, EDGE},
     materials,
     palette::{self, Kind, Palettes},
-    world::World,
+    world::{self, World},
 };
 use crate::{
     draw::{self, mode, Blend, Draw, Feed, Picture, Vertex, View},
@@ -17,12 +17,10 @@ use std::{collections::HashMap, io, rc::Rc};
 
 /// Half of the 90 degrees that the camera shows, one metre ahead.
 const WIDE: f32 = 1.;
-/// Metres from the ground to the eyes of someone who stands there.
-const EYES: f32 = 2.;
+/// Metres above the ground to start at if the mission doesn't say where.
+const ABOVE: f32 = 20.;
 /// Squares along the pieces of the ground that are drawn or skipped together.
 const TILE: usize = 32;
-/// What has a shape in its data block.
-const SHAPES: [&str; 5] = ["StaticShape", "Turret", "Sensor", "Item", "Moveable"];
 
 #[derive(Clone, Copy)]
 struct Texture {
@@ -69,7 +67,7 @@ struct Sky {
 
 pub struct Scene {
     pub feed: Feed,
-    /// Where the camera starts, and how far it is turned to the right.
+    /// Where a player starts, and how far it is turned to the right.
     pub start: (Vector, f32),
     palettes: Palettes,
     pictures: HashMap<String, Option<Texture>>,
@@ -91,14 +89,9 @@ impl Scene {
         let palette = first("SimPalette").ok_or_else(|| missing("palette"))?;
         let palettes = vm.files.read(world.text(palette, "fileName"))?;
         let land = first("SimTerrain").ok_or_else(|| missing("ground"))?;
-        let (corner, list) = (
-            world.floats(land, "position"),
-            world.text(land, "tedFileName"),
-        );
         let far = world.number(land, "visibleDistance").max(1.);
         let haze = world.number(land, "hazeDistance").min(far);
-        let block = list.to_ascii_lowercase().replace(".dtf", "#0.dtb");
-        let ground = ground::read(&vm.files.read(list)?, &vm.files.read(&block)?)?;
+        let (corner, ground) = world::ground(vm)?;
         let palettes = Palettes::read(&palettes)?;
         let [r, g, b] = palettes.haze.map(|n| f32::from(n) / 255.);
         let mut view = View {
@@ -150,12 +143,12 @@ impl Scene {
         if let Some(id) = markers.find(begins) {
             let [x, y, z] = world.floats(id, "position");
             let [_, _, turn] = world.floats::<3>(id, "rotation");
-            return ([x, y, z + EYES], -turn);
+            return ([x, y, z], -turn);
         }
         let middle = ground.heights[CORNERS * (EDGE / 2) + EDGE / 2];
         let side = EDGE as f32 * ground.square;
         let at = |i: usize| corner[i] + side * 1.5;
-        ([at(0), at(1), corner[2] + middle + EYES * 10.], 0.)
+        ([at(0), at(1), corner[2] + middle + ABOVE], 0.)
     }
 
     fn picture(&mut self, vm: &mut Vm<World>, name: &str) -> Option<Texture> {
@@ -349,17 +342,7 @@ impl Scene {
 
     fn place(&mut self, vm: &mut Vm<World>) {
         let mut known = HashMap::<String, Option<Rc<Thing>>>::new();
-        let buildings = vm.host.all(&["InteriorShape"]);
-        let buildings = buildings.map(|id| (id, vm.host.text(id, "fileName").to_owned()));
-        let shapes = vm.host.all(&SHAPES).filter_map(|id| {
-            let data = vm.host.text(id, "dataBlock");
-            let data = crate::vm::Objects::find(&vm.host, data)?;
-            let file = vm.host.text(data, "shapeFile");
-            (!file.is_empty()).then(|| (id, format!("{file}.dts")))
-        });
-        let all: Vec<_> = buildings.chain(shapes).collect();
-        for (id, file) in all {
-            let file = file.to_ascii_lowercase();
+        for (id, file) in world::things(vm) {
             if !known.contains_key(&file) {
                 let made = if file.ends_with(".dts") {
                     self.shape(vm, &file)
@@ -372,11 +355,7 @@ impl Scene {
                 known.insert(file.clone(), made.ok());
             }
             if let Some(thing) = &known[&file] {
-                let at = Transform {
-                    position: vm.host.floats(id, "position"),
-                    rotation: matrix::from_euler(vm.host.floats(id, "rotation")),
-                };
-                self.things.push((at, thing.clone()));
+                self.things.push((vm.host.place(id), thing.clone()));
             }
         }
     }

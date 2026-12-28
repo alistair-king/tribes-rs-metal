@@ -521,3 +521,227 @@ fn shapes_can_be_seen() {
     viewer.place([0., 0., 1000.], [0.; 2]);
     shoot(&mut viewer, "shapes");
 }
+
+/// Walks that the original program made, tick by tick, in an emulator. Each
+/// starts with a line `walk PLACE BUILDING TURN ARMOR POSITION SPEED TURNED`.
+/// Every other line is a number of equal ticks with what the player wants, and
+/// where that led to. The numbers were made by the first game itself; the file
+/// holds nothing else of it.
+#[test]
+#[ignore = "requires the first game"]
+fn players_move_as_in_the_original() {
+    use crate::matrix::{self, numbers, Transform};
+    use crate::vm::Objects;
+    use collision::{Form, Solids, Thing};
+    use player::{Armor, Move, Player};
+    let text = match std::env::var("WALKS") {
+        Ok(file) => std::fs::read_to_string(file).unwrap(),
+        Err(_) => include_str!("walks.txt").into(),
+    };
+    let vm = world::load(
+        &installed(),
+        &std::env::temp_dir().join("no-such-player"),
+        "Raindance",
+    )
+    .unwrap();
+    let volumes = volumes();
+    let mut results = BTreeMap::<&str, [u32; 2]>::new();
+    for walk in text.split("walk ").skip(1) {
+        let mut lines = walk.lines();
+        let words: Vec<&str> = lines.next().unwrap().splitn(5, ' ').collect();
+        let [place, building, turned, armor, start] = words[..] else {
+            panic!("{words:?}")
+        };
+        let height = |x: usize, y: usize| match place {
+            "flat" => 10.,
+            "hills" => ((x * x + 3 * y * y + x * y) % 17) as f32 * 0.35,
+            "steep" => ((x * 7 + y * 13) % 11) as f32,
+            _ => -10_000.,
+        };
+        let corners = (0..ground::CORNERS).flat_map(|y| (0..ground::CORNERS).map(move |x| (x, y)));
+        let ground = ground::Ground {
+            materials: String::new(),
+            square: 8.,
+            heights: corners.map(|(x, y)| height(x, y)).collect(),
+            squares: vec![ground::Square::default(); ground::EDGE * ground::EDGE],
+            light: Vec::new(),
+        };
+        let form = volumes.values().find_map(|files| files.get(building));
+        let thing = form.map(|bytes| {
+            let at = Transform {
+                position: [100., 100., 50.],
+                rotation: matrix::from_euler([0., 0., turned.parse().unwrap()]),
+            };
+            let walls = crate::interior::first::walls(bytes).unwrap();
+            Thing::new(at, Form::Walls(walls).into())
+        });
+        let solids = Solids {
+            corner: [0.; 3],
+            ground,
+            things: thing.into_iter().collect(),
+        };
+        let armor = Armor::read(&vm.host, vm.host.find(armor).unwrap());
+        let [x, y, z, vx, vy, vz, left] = numbers(start);
+        let mut player = Player::new([x, y, z], &armor);
+        player.velocity = [vx, vy, vz];
+        player.turned = [left, 0.];
+        player.energy = 60.;
+        player.recharge = 8.;
+        let result = results.entry(place).or_default();
+        result[1] += 1;
+        let mut same = true;
+        for (i, line) in lines.enumerate() {
+            let (wish, expected) = line.split_once(" = ").unwrap();
+            let [count, side, ahead, left, jet, jump, crouch] = numbers(wish);
+            let wish = Move {
+                way: [side, ahead],
+                turn: [left, 0.],
+                jet: jet > 0.,
+                jump: jump > 0.,
+                crouch: crouch > 0.,
+            };
+            for _ in 0..count as u32 {
+                player.tick(&wish, &armor, &solids, [0., 0., -20.]);
+            }
+            let expected: [f32; 8] = numbers(expected);
+            let [x, y, z] = player.position;
+            let [vx, vy, vz] = player.velocity;
+            let contact = f32::from(u8::from(player.has_contact));
+            let found = [x, y, z, vx, vy, vz, player.energy, contact];
+            let off = |i: usize| (found[i] - expected[i]).abs();
+            if (0..8).any(|i| off(i) > 0.001) {
+                if std::env::var("WALKS").is_ok() {
+                    println!("{} line {i}\n  {found:?}\n  {expected:?}", words.join(" "));
+                }
+                same = false;
+                break;
+            }
+        }
+        result[0] += u32::from(same);
+    }
+    println!("same as the original: {results:?}");
+    assert!(results.values().all(|[same, all]| same == all));
+}
+
+/// Each line has a triangle in sixteenths of a metre and the middle of a ball,
+/// and what the original program says: where the triangle faces and how far it
+/// is, or nothing if they don't touch.
+#[test]
+fn a_ball_touches_triangles_as_in_the_original() {
+    use crate::matrix::numbers;
+    let mut touched = 0;
+    for line in include_str!("balls.txt").lines() {
+        let (case, expected) = line.split_once(" =").unwrap();
+        let [ax, ay, az, bx, by, bz, cx, cy, cz, x, y, z] = numbers(case);
+        let triangle = [[ax, ay, az], [bx, by, bz], [cx, cy, cz]];
+        let triangle = triangle.map(|corner| corner.map(|n: f32| n / 16.));
+        let found = collision::ball(&triangle, [x, y, z], 1.15);
+        assert_eq!(found.is_some(), !expected.trim().is_empty(), "{line}");
+        if let Some(([x, y, z], distance)) = found {
+            let expected: [f32; 4] = numbers(expected);
+            let same = |(a, b): (f32, f32)| (a - b).abs() < 1e-4;
+            let found = [x, y, z, distance];
+            assert!(
+                found.into_iter().zip(expected).all(same),
+                "{line} {found:?}"
+            );
+            touched += 1;
+        }
+    }
+    println!("{touched} touch");
+}
+
+/// Players who start at any place that the missions have for this land on
+/// something, and nobody falls through the ground.
+#[test]
+#[ignore = "requires the first game"]
+fn players_land_where_they_start() {
+    let nobody = std::env::temp_dir().join("no-such-player");
+    let missions = world::missions(&installed(), &nobody).unwrap();
+    let test = |mission: &String| {
+        let mut vm = world::load(&installed(), &nobody, mission).unwrap();
+        vm.host.all(&["SimTerrain"]).next()?;
+        let markers = vm.host.all(&["Marker"]);
+        let starts = markers.filter(|id| {
+            let data = vm.host.text(*id, "dataBlock");
+            data.eq_ignore_ascii_case("DropPointMarker")
+        });
+        let starts: Vec<[f32; 3]> = starts.map(|id| vm.host.floats(id, "position")).collect();
+        let mut walker = walker::Walker::new(&mut vm, [0.; 3]).unwrap();
+        assert_eq!(walker.player.recharge, 8., "{mission}");
+        let mut lines = Vec::new();
+        for start in &starts {
+            walker.place(*start);
+            // Some fall for a long time, and some slide down a slope then.
+            let mut stood = 0;
+            for _ in 0..400 {
+                walker.walk(player::TICK, &player::Move::default(), [0.; 2]);
+                stood += u32::from(walker.player.has_contact);
+                if stood == 20 {
+                    break;
+                }
+            }
+            // Some bases are below the ground.
+            let is_below = |[x, y, z]: [f32; 3]| {
+                let ground = walker.solids.ground([x, y]);
+                ground.is_some_and(|(height, _)| z < height - 0.5)
+            };
+            let end = walker.player.position;
+            if stood < 20 || is_below(end) && !is_below(*start) {
+                lines.push(format!("{mission} {start:?} {end:?} {stood}"));
+            }
+        }
+        Some((starts.len(), lines))
+    };
+    let results = std::thread::scope(|scope| {
+        let threads = missions.chunks(missions.len().div_ceil(8));
+        let threads = threads.map(|part| scope.spawn(|| part.iter().filter_map(test).collect()));
+        let threads: Vec<std::thread::ScopedJoinHandle<Vec<_>>> = threads.collect();
+        let results = threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap());
+        results.collect::<Vec<_>>()
+    });
+    let all: usize = results.iter().map(|(count, _)| count).sum();
+    let bad: Vec<_> = results.into_iter().flat_map(|(_, lines)| lines).collect();
+    println!("{all} starts");
+    assert!(all > 2000 && bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+#[ignore = "requires the first game"]
+fn a_player_walks_and_jets_in_the_window() {
+    use crate::draw::{Event, Game, Kind};
+    let mut viewer = view("Raindance");
+    let event = |kind, name, code, down| Event {
+        kind,
+        name,
+        code,
+        down,
+        modifiers: 0,
+        x: 0.,
+        y: 0.,
+    };
+    let run = |viewer: &mut viewer::Viewer, seconds: f64| {
+        for _ in 0..(seconds * 120.) as u32 {
+            viewer.frame(1. / 120., [960., 600.]);
+        }
+        viewer.position()
+    };
+    let start = run(&mut viewer, 6.);
+    assert_eq!(run(&mut viewer, 1.), start, "stands still");
+    viewer.event(event(Kind::Key, "w", 0, 1));
+    let walked = run(&mut viewer, 1.);
+    let far = (0..2).map(|i| (walked[i] - start[i]).powi(2)).sum::<f32>();
+    assert!((4. ..12.).contains(&far.sqrt()), "{start:?} {walked:?}");
+    // With a way to go, the jet mostly pushes there.
+    viewer.event(event(Kind::Key, "w", 0, 0));
+    viewer.event(event(Kind::Button, "", 1, 1));
+    let risen = run(&mut viewer, 1.);
+    assert!(risen[2] > walked[2] + 1.5, "{walked:?} {risen:?}");
+    // Once flying, nothing pulls down any more.
+    viewer.event(event(Kind::Focus, "", 0, 0));
+    viewer.event(event(Kind::Key, "f", 0, 1));
+    let flying = viewer.position();
+    assert_eq!(run(&mut viewer, 1.), flying);
+}

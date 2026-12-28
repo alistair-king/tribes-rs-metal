@@ -1,9 +1,11 @@
 //! Objects of a mission, as far as it takes to look at one. The scripts with
 //! the data blocks and the mission itself run in the script machine.
+use super::ground::{self, Ground};
 use crate::{
     invalid,
+    matrix::{self, Transform, Vector},
     vfs::Vfs,
-    vm::{Creation, Level, Objects, Vm},
+    vm::{number::to_float, Creation, Level, Objects, Vm},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -39,6 +41,12 @@ const SCRIPTS: [&str; 20] = [
     "InteriorLight",
 ];
 
+/// What has a shape in its data block.
+const SHAPES: [&str; 5] = ["StaticShape", "Turret", "Sensor", "Item", "Moveable"];
+
+/// Where an object keeps how much energy comes back in a second.
+pub(super) const RECHARGE: &str = "rechargerate";
+
 #[derive(Default)]
 pub struct World {
     objects: BTreeMap<u32, Object>,
@@ -68,6 +76,25 @@ impl World {
     }
     pub fn number(&self, id: u32, field: &str) -> f32 {
         self.floats::<1>(id, field)[0]
+    }
+    pub fn place(&self, id: u32) -> Transform {
+        Transform {
+            position: self.floats(id, "position"),
+            rotation: matrix::from_euler(self.floats(id, "rotation")),
+        }
+    }
+    /// Players pick it up instead of running into it.
+    pub fn is_item(&self, id: u32) -> bool {
+        self.objects[&id].class.eq_ignore_ascii_case("Item")
+    }
+    /// The data block of an object.
+    pub fn data(&self, id: u32) -> Option<u32> {
+        self.find(self.text(id, "dataBlock"))
+    }
+    /// A field that is true or false.
+    pub fn flag(&self, id: u32, field: &str) -> bool {
+        let text = self.text(id, field);
+        text.eq_ignore_ascii_case("true") || to_float(text) != 0.
     }
 }
 impl Objects for World {
@@ -111,6 +138,28 @@ impl Objects for World {
     }
 }
 
+/// Buildings and everything with a shape, each with its file.
+pub(super) fn things(vm: &Vm<World>) -> Vec<(u32, String)> {
+    let world = &vm.host;
+    let buildings = world.all(&["InteriorShape"]);
+    let buildings = buildings.map(|id| (id, world.text(id, "fileName").to_ascii_lowercase()));
+    let shapes = world.all(&SHAPES).filter_map(|id| {
+        let file = world.text(world.data(id)?, "shapeFile");
+        (!file.is_empty()).then(|| (id, format!("{}.dts", file.to_ascii_lowercase())))
+    });
+    buildings.chain(shapes).collect()
+}
+/// The ground of the mission and its south west corner.
+pub(super) fn ground(vm: &Vm<World>) -> io::Result<(Vector, Ground)> {
+    let world = &vm.host;
+    let land = world.all(&["SimTerrain"]).next();
+    let land = land.ok_or_else(|| invalid("the mission has no ground"))?;
+    let list = world.text(land, "tedFileName");
+    let block = list.to_ascii_lowercase().replace(".dtf", "#0.dtb");
+    let ground = ground::read(&vm.files.read(list)?, &vm.files.read(&block)?)?;
+    Ok((world.floats(land, "position"), ground))
+}
+
 /// The missions that are there.
 pub fn missions(game: &Path, user: &Path) -> io::Result<Vec<String>> {
     let mut files = Vfs::open(game, user)?;
@@ -125,6 +174,12 @@ pub fn missions(game: &Path, user: &Path) -> io::Result<Vec<String>> {
 /// Run the scripts that a mission needs and then the mission.
 pub fn load(game: &Path, user: &Path, mission: &str) -> io::Result<Vm<World>> {
     let mut vm = Vm::new(World::default(), Vfs::open(game, user)?);
+    vm.register("GameBase", "setRechargeRate", 2, 2, |vm, args| {
+        if let Some(id) = vm.host.find(&args[0]) {
+            World::set_field(vm, id, RECHARGE, "", &args[1]);
+        }
+        ().into()
+    });
     for volume in VOLUMES {
         vm.files.mount_volume(volume)?;
     }

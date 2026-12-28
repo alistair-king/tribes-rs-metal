@@ -169,3 +169,29 @@ Players who are corpses or cloaked get no marks (`0x5042c2`, `0x5042d7`). The ot
 **Camera shake.** Along each axis the camera moves by `camShakeAmp * sin(2π * camShakeFreq * (start + t))`. The start is 0 for x and random for y and z. The view also turns by 10 degrees per unit of that movement. The strength fades with `1 / (1 + camShakeFalloff * t / duration)²` (`0x69a760`, `0x69a8d0`). Explosions scale it by `1 / (1 + 10 * distance / camShakeRadius)²` within that radius (`0x62073e`). A hard landing scales `groundImpactShakeAmp` by `(speed - groundImpactMinSpeed) / minImpactSpeed` (`0x5d85e2`).
 
 **Lightning.** A strike picks a random point in the storm's box. Among the objects within `strikeRadius` that nothing covers, the highest one may draw the bolt, with a chance of `chanceToHitTarget` (`0x628590`).
+
+## How players of the first Tribes move
+
+This part is about `Tribes.exe` of the first game (1998), not about Tribes 2. Addresses are those of the program in `tribes_fullgame.zip`. Values in *italics* come from the data block in `ArmorData.cs`. Gravity is `contGravity` of the mission.
+
+One tick (0x415284) takes 0.032 seconds:
+
+1. **Wish.** The keys give a speed to the side and ahead, limited to the larger of *maxSideSpeed* and *maxForwardSpeed* (or *maxBackwardSpeed*). Crouching halves it.
+2. **Jump**, within 8 ticks of touching a surface that rises less steeply than *jumpSurfaceMinDot*. The speed up grows by *jumpImpulse* / *mass* times how level the surface is. Players who want to go away from a slope also get speed in that direction.
+3. **Jet.** It starts with at least 5 energy, goes on above *minJetEnergy*, and costs *jetEnergyDrain* a tick. Without a direction, or within 8 ticks of a jump or a surface to jump from, all of *jetForce* pushes up. Otherwise a part pushes in the direction: 1 − speed that way / *maxJetForwardVelocity*, at most *maxJetSideForceFactor*. The rest pushes up.
+4. **Ground.** With contact in the last tick, the speed is pulled towards the wish by at most *groundForce* / *mass* · min(grip · *groundTraction*, 1) in a second.
+5. **Way.** It ends at the place plus the average of old and new speed. The player goes there in steps of 0.3 metres and looks at what it touches after each one (0x51b758). After a hit the steps are 0.075 metres, and after three hits the player stays and loses all speed.
+
+Each touched surface (0x416d5c) takes away the speed into it, plus 0.0001. How level it is adds to the grip, which otherwise falls to 60% in each tick. That is why you ski: while you jump, there is hardly any contact and so hardly any pull. More than *minDamageSpeed* into a surface costs (speed − *minDamageSpeed*) · *damageScale*.
+
+A step (0x416974) needs a steep and a level surface at once. The player is put on top if that is at most 0.6 of half of its height, and there is room.
+
+What a player touches depends on the kind of thing:
+
+- **Ground** (0x56d954): only the triangle below the middle of the player, as a ball with half of the height as radius.
+- **Buildings** (0x557f68): a box that never turns with the player, cut by the tree of the building.
+- **Shapes** (0x5ab674): the same ball against all triangles of the detail named `collision`, or of the first one. They can't be part of a step.
+
+Two things are easy to miss. The program picks buildings and shapes near the end of the way only. And turning a number into a whole one (0x487bcc) leaves the processor cutting digits off instead of rounding, for the rest of the game. Without that, players drift apart by a millimetre within a second.
+
+**How this was checked.** We ran the original code for the tick in an emulator, with its own code for the ground and buildings, on 228 random walks of 110 ticks on average. We replaced sound, animation and memory, and wrote the choice of what is near ourselves. In 222 of these walks we compared every tick, and 217 of them stay within a millimetre and a millimetre per second. The other five end between a millimetre and four centimetres apart. We think that a difference in the last digit decides there whether a surface is touched, but didn't follow each one. The ball agrees in all 300 cases. We didn't run the program's choice of the detail and the nodes of a shape. A player also can't jump during the landing animation, which waits until we read animations.
