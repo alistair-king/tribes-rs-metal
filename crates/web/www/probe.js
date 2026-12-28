@@ -211,7 +211,16 @@ async function play() {
   await until("the game", async () => (await shown()) === "PlayGui" && !part("invitation").hidden);
   refuses = false;
   mouse("mousedown");
-  result.back = await until("both", () => Boolean(locked && whole));
+  await until("both", () => locked && whole);
+  // The same without an invitation, as after a click in the menu.
+  await wait(300);
+  lock(null);
+  fill(null);
+  await until("the menu again", async () => (await shown()) === "LobbyGui");
+  await wait(300);
+  key("keydown", "Escape", "Escape");
+  key("keyup", "Escape", "Escape");
+  result.back = await until("both again", () => Boolean(locked && whole));
   // No script saves this now. It has to survive both ways to leave.
   await ask(`$pref::fromTheTest = "${asked.get("setting")}";`);
   if (asked.get("leave") === "close") {

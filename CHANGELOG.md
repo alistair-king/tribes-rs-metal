@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.71 — 2026-12-28
+
+### Changed
+
+- In a browser, the full screen also comes back when the player leaves the game's menu with a click in it.
+
 ## 0.2.70 — 2026-12-28
 
 ### Changed

@@ -53,7 +53,7 @@ Only a page may lock the mouse and open an audio device, so the work is split:
 
 - A browser frees the mouse on Escape and keeps the key to itself. The page then tells the game about it, so that the menu opens.
 - Escape also leads out of the full screen, but the game needs it for its menu. `choices.js` asks the browser to leave the key to the page: [Firefox](https://groups.google.com/a/mozilla.org/g/dev-platform/c/UKCVUBRrWQk) and Safari have `keyboardLock` for that, [Chrome](https://developer.chrome.com/blog/better-full-screen-mode) has `navigator.keyboard.lock`. In a browser without either, the menu opens and the full screen ends. The click that leads back into the game brings it back.
-- To lock the mouse, a browser wants a click shortly before. If it refuses, the page asks for one. That click doesn't reach the game.
+- To lock the mouse, a browser wants a click shortly before. If it refuses, the page asks for one. That click doesn't reach the game. So whoever leaves the menu with Escape has to click once. With the option **Full screen**, Firefox needs no click, but it does in the full screen of the browser itself.
 - Shortcuts with Command stay with the browser. All other keys go to the game. The page asks before it closes, because Ctrl+W is one of them in some browsers.
 - While the page is hidden the game stands still, and so does the sound. It doesn't catch up later.
 - The scripts save all settings only when the game quits. The page does the same when it hides or closes, except while a recording plays. In Chrome a tenth of a second between the question whether to leave and the answer was enough. If the browser closes without asking, the last changes can be lost. A recording that is being made is lost.

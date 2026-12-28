@@ -7,8 +7,8 @@ const held = (event) => (event.shiftKey ? 2 : 0) | (event.ctrlKey ? 4 : 0) | (ev
 const BUTTONS = [0, 2, 1];
 
 export class Input {
-  // `invite` shows or hides a request to click, and `back` is for the click with
-  // which the player returns to the game.
+  // `invite` shows or hides a request to click, and `back` is for when the player
+  // returns to the game.
   constructor(canvas, tell, invite, back) {
     [this.canvas, this.tell, this.invite, this.back] = [canvas, tell, invite, back];
     this.wanted = false;
@@ -40,13 +40,15 @@ export class Input {
       if (this.isLocked()) document.exitPointerLock();
       return;
     }
-    // Without a click shortly before, a browser may refuse.
+    // Without a click shortly before, a browser may refuse. Firefox doesn't in
+    // the full screen.
     try {
       await this.canvas.requestPointerLock();
     } catch {
       // `lockChanged` doesn't come then.
     }
     this.invite(this.wanted && !this.isLocked());
+    if (this.isLocked()) this.back();
   }
   lockChanged() {
     const locked = this.isLocked();
@@ -86,7 +88,7 @@ export class Input {
     event.preventDefault();
     window.focus();
     // This click only gives the mouse back.
-    if (down && this.wanted && !this.isLocked()) return this.capture(true).then(this.back);
+    if (down && this.wanted && !this.isLocked()) return this.capture(true);
     if (!this.isLocked()) this.move(event);
     const button = BUTTONS[event.button] ?? event.button;
     this.tell("button", button, down, held(event));
