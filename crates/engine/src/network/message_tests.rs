@@ -434,6 +434,47 @@ fn real_packets_are_written_like_the_original() {
         }
     });
 }
+/// Who drives a car controls their player, who passes it on. So the wheels still
+/// come, unlike for a car that the connection controls itself. No flag says which.
+#[test]
+fn a_driver_hears_about_the_wheels() {
+    let word = |n: usize| Value::Word(n as u32);
+    for direct in [false, true] {
+        let known = || {
+            let mut data = wire::Record::default();
+            data.fields.push(("shapeFile", Value::Text("car".into())));
+            let mut known = Known {
+                protocol: 51,
+                wheels: Some(Box::new(|_| Some(6))),
+                control: Some(if direct { 5 } else { 4 }),
+                ..Known::default()
+            };
+            known.datablocks.insert(9, data);
+            let class = "WheeledVehicle";
+            let datablock = Some(9);
+            known.ghosts.insert(5, wire::Ghost { class, datablock });
+            known
+        };
+        let built = wire::build(51, "WheeledVehicle", false, &|ask| match ask.name {
+            "controlled" => Some(Value::Number(1.)),
+            "direct" => Some(Value::Number(direct.into())),
+            _ => None,
+        });
+        let mut car = built.record(|_| true);
+        if !direct {
+            car.fields.extend((0..18).map(|n| ("wheel", word(n))));
+        }
+        let sent = Change::Update(car);
+        let mut out = Writer::default();
+        sent.write(&mut out, &mut known(), 5, 10).unwrap();
+        out.int(0x2a, 6);
+        let mut bits = Reader::new(&out.bytes);
+        assert!(bits.flag().unwrap());
+        let (number, back) = Change::read(&mut bits, &mut known(), 10).unwrap();
+        assert_eq!((number, back), (5, sent));
+        assert_eq!(bits.int(6).unwrap(), 0x2a, "all of it was read");
+    }
+}
 /// What a player sends to the server.
 #[test]
 fn what_a_player_sends() {

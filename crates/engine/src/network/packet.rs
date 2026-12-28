@@ -294,6 +294,7 @@ impl Known {
     fn note(&mut self, event: &Record) {
         if event.class == "GhostingMessageEvent" && event.int("message") == Some(END_GHOSTING) {
             self.ghosts.clear();
+            self.control = None;
         }
     }
 }
@@ -327,8 +328,10 @@ impl Change {
     /// After the flag that says there is another one.
     pub fn read(bits: &mut Reader<'_>, known: &mut Known, width: usize) -> Read<(u32, Self)> {
         let index = bits.int(width)?;
+        known.direct = known.control == Some(index);
         let change = if bits.flag()? {
             known.ghosts.remove(&index);
+            known.control.take_if(|control| *control == index);
             Self::Delete
         } else if let Some(ghost) = known.ghosts.get(&index).copied() {
             known.datablock = ghost.datablock;

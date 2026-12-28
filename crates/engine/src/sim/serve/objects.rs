@@ -46,6 +46,8 @@ pub(in crate::sim) struct Teller<'a> {
     pub datablocks: &'a HashMap<u32, u32>,
     /// The player steers the object and gets its state in another way.
     pub steers: bool,
+    /// Not through the player, but by itself.
+    pub direct: bool,
     pub new: bool,
     /// How many wheels a model has.
     pub wheels: Option<&'a wire::Wheels>,
@@ -397,6 +399,7 @@ impl Teller<'_> {
             "velocity" => word(velocity[ask.nth]),
             "angularMomentum" => word(driven.spin[ask.nth]),
             "energy" => number(shape.energy / self.data_number(id, "maxEnergy")),
+            "direct" => flag(self.direct),
             "braking" => flag(driven.brakes),
             // Which way it pushes: not at all, back or ahead.
             "thrust" => number(match driven.axes[1] {

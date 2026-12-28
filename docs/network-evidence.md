@@ -28,7 +28,7 @@ We have no program that speaks protocol 48. Its differences were found by compar
 | Messages from the protocol 51 recordings, up to 1,200 of each class | 86 | 26,201 | 26,200 |
 | Random bits | 91 | 6,731 | 6,681 |
 
-The one real message without a result, a `Player`, made a stand-in fail. In the random runs, 21 failed the same way. The other 29 are `WheeledVehicle`: the original skips a vehicle's fields if the connection controls it, and we skip them if the flag in the message says so. A server sends these two in agreement, random bits don't.
+The one real message without a result, a `Player`, made a stand-in fail. In the random runs, 21 failed the same way. The other 29 are `WheeledVehicle`, and here we were wrong. The original skips the brakes and wheels only if the connection controls the vehicle itself (`0x615980`, `0x615a70`), and no flag in the message says so. A driver's connection controls the player, who passes the steering on, so the wheels still come. We took the flag `controlled` for it, which is set for a driver too. A recording whose player drives a mobile base showed this: from there on, 23,048 of its 26,260 packets couldn't be read. Now all can.
 
 `tests/traces/readers.txt` keeps some of the random runs as a test. The tools for the emulator were one-off and are not in the repository.
 

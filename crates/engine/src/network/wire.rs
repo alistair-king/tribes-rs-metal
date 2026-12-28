@@ -108,6 +108,11 @@ pub struct Known {
     pub origin: [f32; 3],
     /// The datablock of the object that is being read.
     pub datablock: Option<u32>,
+    /// The object that the connection controls. That is the player also while
+    /// they steer something else.
+    pub control: Option<u32>,
+    /// Whether it is the object that is being read.
+    pub direct: bool,
     /// How many wheels a model has.
     pub wheels: Option<Wheels>,
 }
@@ -467,8 +472,16 @@ impl Reading<'_, '_> {
                 let ghost = self.known.ghosts.get(&index);
                 let ghost = ghost.ok_or_else(|| format!("no object {index} to control"))?;
                 self.known.datablock = ghost.datablock;
+                if self.record.class == "packet" {
+                    self.known.control = Some(index);
+                }
                 let class = control_layout(ghost.class).ok_or("this class can't be controlled")?;
                 self.inner("state", class, false)
+            }
+            // Not in the bits. Both sides know it.
+            "direct" => {
+                self.push(name, Value::Number(self.known.direct.into()));
+                Ok(())
             }
             "slot" => {
                 self.push(name, Value::Number(self.slot.into()));

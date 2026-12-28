@@ -66,7 +66,7 @@ enum Source {
     Recording {
         recording: Rc<Recording>,
         place: Bookmark,
-        link: Connection,
+        link: Box<Connection>,
     },
     Online(Box<online::Online>),
 }
@@ -151,7 +151,7 @@ impl Vm<Sim> {
         let source = Source::Recording {
             recording,
             place: Bookmark::default(),
-            link,
+            link: Box::new(link),
         };
         let mut mirror = Mirror::new(source, server);
         // The server hadn't seen these yet, so corrections go on from them. The

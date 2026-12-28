@@ -430,7 +430,7 @@ MissionMarker : ShapeBase
 FlyingVehicle : Vehicle
   controlled:b controlled=0{ braking:b thrust:i3 }
 WheeledVehicle : Vehicle
-  controlled=0{ braking:b ?{ @wheels } }
+  @direct direct=0{ braking:b ?{ @wheels } }
 HoverVehicle : Vehicle
   thrust:i3
 Turret : StaticShape

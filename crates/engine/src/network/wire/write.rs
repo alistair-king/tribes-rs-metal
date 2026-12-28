@@ -310,6 +310,9 @@ impl Writing<'_> {
             "slot" => {
                 self.number(name)?;
             }
+            "direct" => {
+                self.number(name)?;
+            }
             "startcontrol" if self.last("control")? == u32::MAX => {}
             "control" | "startcontrol" => {
                 let index = self.last(match self.record.class {

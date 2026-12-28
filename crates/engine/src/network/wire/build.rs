@@ -211,6 +211,10 @@ impl Building<'_> {
                 }
                 Step::New(new, body) if *new == self.new => self.steps(body),
                 Step::Code("slot") => self.push("slot", Value::Number(self.slot as f64)),
+                Step::Code("direct") => {
+                    let direct = self.ask("direct", 'b', false);
+                    self.push("direct", direct.unwrap_or(Value::Number(0.)));
+                }
                 Step::Code("control") => {
                     if let Some(state) = self.ask("state", 'r', false) {
                         self.push("state", state);

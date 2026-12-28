@@ -36,6 +36,7 @@ impl Vm<Sim> {
             ghosts: &ghosts,
             datablocks: &numbers,
             steers: self.host.controller(id) == Some(mirror.server),
+            direct: false,
             new,
             wheels: Some(&wheels),
         };

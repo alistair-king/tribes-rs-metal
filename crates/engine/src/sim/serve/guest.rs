@@ -384,6 +384,7 @@ impl Seen {
             ghosts: &self.numbers,
             datablocks: &self.datablocks,
             steers: vm.host.controller(id) == Some(client),
+            direct: !new && vm.host.control(client) == Some(id),
             new,
             wheels: self.wheels.as_ref(),
         }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.77 — 2026-12-28
+
+### Changed
+
+- When a player drives a vehicle on wheels, such as the mobile base, everything that the server says is read. Before, the rest of a recording or match fell apart from that moment: players dropped out of vehicles, and objects were missing or in wrong places.
+
 ## 0.2.76 — 2026-12-28
 
 ### Changed

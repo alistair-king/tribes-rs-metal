@@ -121,6 +121,7 @@ fn objects_survive_a_packet() {
                 ghosts: &ghosts,
                 datablocks: &datablocks,
                 steers: false,
+                direct: false,
                 new,
                 wheels: None,
             };
