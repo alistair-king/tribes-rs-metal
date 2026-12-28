@@ -67,7 +67,7 @@ Readers return the types that drawing and collision already use. Code of the two
   - [x] 3. **The display in a match, and what weapons look like.** Health, energy, weapon, compass, chat, scores; players with their animations; explosions, tracers and beams. *Check:* each gauge shows what the server knows; pictures to compare. (There was no picture of the original program at hand, so they were only compared with what its code and files say.)
   - [x] 4. **Settings, keys and sound.** *Check:* a changed key works and is still there after a restart; every sound that scripts play is found. (The pages for filters and columns belong to the server list and stay empty. Graphics detail and gamma are saved but change nothing. The music isn't in the installer.)
   - [x] 5. **Inventory, objectives and the commander map.** *Check:* buy at a station and give an order, only with the original screens. (The map is drawn live from above, where the original makes a picture when it opens. Squads can't be folded, and the mouse pointer doesn't change over the map.)
-- [ ] 7. **Training missions and bots.** *Check:* all eight training missions can be finished.
+- [x] 7. **Training missions and bots.** *Check:* all eight training missions can be finished. Approved on 29 December 2026. (A test plays them with keys and mouse; a person hasn't yet. For missions 5 to 8 it lifts the server's time limit, because it is slow.)
 - [ ] 8. **Recordings.** *Check:* the 15 supplied recordings are read to the last bit, as for Tribes 2.
 - [ ] 9. **Playing with others.** Only after step 8, and first only between our own programs on this Mac.
 

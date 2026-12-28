@@ -36,6 +36,11 @@ pub(super) fn map_lines(world: &World) -> Vec<u32> {
     let lines = map::lines(world, map::PLAYERS).into_iter();
     lines.map(|(mark, _)| mark.id).collect()
 }
+/// Where the map shows a place.
+#[cfg(test)]
+pub(super) fn map_spot(world: &World, place: [f32; 2]) -> [f32; 2] {
+    map::plan(world).unwrap().to_window(place)
+}
 
 /// Bits of `flags`.
 const VISIBLE: u32 = 1;

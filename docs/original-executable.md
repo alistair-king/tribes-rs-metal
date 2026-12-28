@@ -179,7 +179,7 @@ Read from the program, and used in `first/`:
 - **Teams.** An object belongs to the nearest `TeamGroup` above it. If `MissionGroup` comes first, it has no team (−1). A new team of a client also counts for the body.
 - **Power.** A generator supplies its group and all groups below. `onPower` only runs while an object is enabled, and `setActive` only then has an effect.
 - **Damage.** An object is disabled and then destroyed at the parts of `maxDamage` that `damageLevel` names, one half and three quarters if it is missing.
-- **Clients.** They have numbers from 2049 on, bots too. The newest is the first in `Client::getFirst`. Joining runs `Server::onClientConnect`, then the player's program calls `remoteDataFinished` and, once it has all objects, `remoteCGADone`.
+- **Clients.** They have numbers from 2049 on, bots too. The newest is the first in `Client::getFirst`. That list, `getNumClients` and `getClientByIndex` leave bots out (0x40b7a5). Joining runs `Server::onClientConnect`, then the player's program calls `remoteDataFinished` and, once it has all objects, `remoteCGADone`.
 - **Items.** A player has eight places where something can be mounted. An item without `imageType` can't be. Whoever has none left loses it from there as well. `useItem` and `dropItem` only run the script if there is one.
 - **Later calls.** `schedule` can name an object, and the call is dropped when that object is gone.
 
@@ -250,6 +250,7 @@ Not compared with the original by running it: everything in the last three secti
 
 Read from the program (0x43a884 to 0x440a69), and used in `first/bots.rs`. Not compared with the original by running it.
 
+- **Names** may contain `*` and `?`, and upper and lower case are the same (0x58986c). `guard1` is also `Guard1`.
 - **Orders** have a number, and the bot follows them in that order. `pathType` is 0 for around, 1 for once and 2 for there and back. A place is reached within 1.2 metres across the ground.
 - **Enemies.** With `AI::setAutomaticTargets` every client of another team is one, whatever the sensors see. Every five ticks a bot looks at the next one within `spotDist`, or within 50 to 150 metres by its `iq`. It fights the nearest one it sees.
 - **Aim.** It aims ahead of its target, but beside it, in a circle. How often and how far it misses depends on `iq` and distance. Within 1.7 metres it doesn't miss.

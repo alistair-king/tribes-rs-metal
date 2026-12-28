@@ -29,7 +29,7 @@ const INVENTORY: i32 = 4;
 const OBJECTIVES: i32 = 5;
 
 /// Actions of the keys, by the numbers of the original.
-mod action {
+pub(super) mod action {
     pub const FIRE: u32 = 220_001;
     pub const PITCH: u32 = 220_003;
     pub const YAW: u32 = 220_004;

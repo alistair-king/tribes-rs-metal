@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     matrix::{self, Vector},
-    vfs::matches,
+    vfs,
     vm::{number::to_int, Level, Native, Value, Vm},
 };
 use std::{
@@ -300,7 +300,7 @@ pub(super) const TABLE: &[Row] = &[
     }),
     ("directiveRemove", 2, 2, |vm, a| {
         each(vm, &a[0], |bot| {
-            let is_meant = |order: &Order| matches(&a[1], &order.number.to_string());
+            let is_meant = |order: &Order| is_like(&a[1], &order.number.to_string());
             bot.orders.retain(|order| !is_meant(order));
         })
     }),
@@ -355,13 +355,17 @@ fn named<'a>(world: &'a World, name: &str) -> Option<&'a Bot> {
 fn bot(world: &mut World, client: u32) -> Option<&mut Bot> {
     world.bots.iter_mut().find(|bot| bot.client == client)
 }
+/// Whether a name fits a pattern with `*` and `?`, whatever the case.
+fn is_like(pattern: &str, name: &str) -> bool {
+    vfs::matches(&pattern.to_ascii_lowercase(), &name.to_ascii_lowercase())
+}
 /// The clients of all bots that a name with `*` means. What others see as the
 /// name counts too.
 fn matching(world: &World, pattern: &str) -> Vec<u32> {
     let is_meant = |bot: &&Bot| {
         let client = world.server.client_by_id(bot.client);
         let shown = client.map_or("", |client| &client.person.name);
-        matches(pattern, &bot.name) || matches(pattern, shown)
+        is_like(pattern, &bot.name) || is_like(pattern, shown)
     };
     let bots = world.bots.iter().filter(is_meant);
     bots.map(|bot| bot.client).collect()
@@ -435,7 +439,7 @@ fn set_call(vm: &mut Vm<World>, a: &[Rc<str>], which: usize) -> Value {
     let kinds = a.get(3).map_or(0xffff, |kinds| i64::from(to_int(kinds)));
     each(vm, &a[0], |bot| {
         for order in &mut bot.orders {
-            let is_meant = pattern.is_empty() || matches(pattern, &order.number.to_string());
+            let is_meant = pattern.is_empty() || is_like(pattern, &order.number.to_string());
             if is_meant && order.what.bit() & kinds != 0 {
                 order.calls[which] = name_of(&a[1]);
             }
@@ -444,7 +448,7 @@ fn set_call(vm: &mut Vm<World>, a: &[Rc<str>], which: usize) -> Value {
 }
 
 /// All bots think and move on.
-pub(super) fn tick(vm: &mut Vm<World>, turn: &mut usize) {
+pub(super) fn tick(vm: &mut Vm<World>, turn: &mut usize, gravity: f32) {
     let bots: Vec<_> = vm.host.bots.iter().map(|bot| bot.client).collect();
     if bots.is_empty() {
         return;
@@ -466,6 +470,7 @@ pub(super) fn tick(vm: &mut Vm<World>, turn: &mut usize) {
             world: &vm.host,
             at: middle(&vm.host, body),
             speed,
+            gravity,
             dice,
             wish: Move::default(),
             calls: Vec::new(),
@@ -514,6 +519,8 @@ struct Thought<'a> {
     at: Vector,
     /// How fast its shots are.
     speed: f32,
+    /// What pulls them down.
+    gravity: f32,
     dice: [f32; 5],
     wish: Move,
     calls: Vec<Call>,
@@ -947,8 +954,8 @@ impl Bot {
     fn shoot_at_paint(&mut self, now: &mut Thought, client: u32, goal: Option<Vector>) {
         let paint = shots::painted(now.world, client);
         let from = ray::view(now.world, self.body, None)[0];
-        let gravity = now.world.space.gravity[2];
-        let way = paint.and_then(|paint| throw(from, paint, now.speed, -gravity));
+
+        let way = paint.and_then(|paint| throw(from, paint, now.speed, now.gravity));
         if let Some(way) = way {
             let at = std::array::from_fn(|i| from[i] + way[i] * 50.);
             self.aim(now, at, AIMED_WELL);

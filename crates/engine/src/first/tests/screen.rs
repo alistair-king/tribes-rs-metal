@@ -44,17 +44,17 @@ fn all_screens_can_be_read() {
 }
 
 /// The menu of the original, opened by its first script.
-fn menu() -> (Program, PathBuf) {
+pub(super) fn menu() -> (Program, PathBuf) {
     let user = somebody();
     let mut program = Program::start(&installed(), &user, &[]).unwrap();
     program.advance(0.1);
     (program, user)
 }
-fn pages(program: &Program) -> Vec<String> {
+pub(super) fn pages(program: &Program) -> Vec<String> {
     let pages = program.vm.host.pages();
     pages.iter().map(|name| name.to_lowercase()).collect()
 }
-fn input(kind: Kind, name: &'static str, code: u32, down: u32) -> Event {
+pub(super) fn input(kind: Kind, name: &'static str, code: u32, down: u32) -> Event {
     Event {
         kind,
         name,
@@ -65,11 +65,11 @@ fn input(kind: Kind, name: &'static str, code: u32, down: u32) -> Event {
         y: 0.,
     }
 }
-fn send(program: &mut Program, kind: Kind, name: &'static str, code: u32, down: u32) {
+pub(super) fn send(program: &mut Program, kind: Kind, name: &'static str, code: u32, down: u32) {
     screen::event(&mut program.vm, &input(kind, name, code, down));
 }
 /// Press the left button on the middle of a control.
-fn click(program: &mut Program, id: u32) {
+pub(super) fn click(program: &mut Program, id: u32) {
     let area = program.vm.host.area(id);
     let [x, y] = [0, 1].map(|i| (area.at[i] + area.size[i] / 2) as f32);
     let event = Event {
@@ -82,7 +82,7 @@ fn click(program: &mut Program, id: u32) {
     send(program, Kind::Button, "button0", 0, 0);
 }
 /// The button with these pictures on the page or dialog in front.
-fn button(program: &Program, pictures: &str) -> u32 {
+pub(super) fn button(program: &Program, pictures: &str) -> u32 {
     let front = *program.vm.host.screens.open.last().unwrap();
     let family = program.vm.host.family(front);
     let has = |id: &u32| {
@@ -91,12 +91,12 @@ fn button(program: &Program, pictures: &str) -> u32 {
     };
     family.into_iter().find(has).expect(pictures)
 }
-fn write(program: &mut Program, text: &str) {
+pub(super) fn write(program: &mut Program, text: &str) {
     for letter in text.chars() {
         send(program, Kind::Text, "", letter.into(), 1);
     }
 }
-fn load(program: &mut Program, page: &str) {
+pub(super) fn load(program: &mut Program, page: &str) {
     let command = format!("GuiLoadContentCtrl(MainWindow, \"gui\\\\{page}.gui\");");
     program.vm.eval_text(&command);
     while program.vm.host.screens.open.len() > 1 {
@@ -227,12 +227,12 @@ fn the_menu_can_be_left() {
     let _ = std::fs::remove_dir_all(user);
 }
 /// Let time pass as a window does.
-fn wait(program: &mut Program, seconds: f64) {
+pub(super) fn wait(program: &mut Program, seconds: f64) {
     for _ in 0..(seconds * 60.).round() as u32 {
         program.frame(1. / 60., [960., 600.]);
     }
 }
-fn hold(program: &mut Program, name: &'static str, seconds: f64) {
+pub(super) fn hold(program: &mut Program, name: &'static str, seconds: f64) {
     let kind = match name {
         "button0" => Kind::Button,
         _ => Kind::Key,
@@ -243,12 +243,12 @@ fn hold(program: &mut Program, name: &'static str, seconds: f64) {
     }
 }
 /// What the keys move.
-fn steered(program: &Program) -> u32 {
+pub(super) fn steered(program: &Program) -> u32 {
     let world = &program.vm.host;
     let client = world.server.client_by_id(world.local.client().unwrap());
     client.unwrap().control.unwrap()
 }
-fn far(a: Vector, b: Vector) -> f32 {
+pub(super) fn far(a: Vector, b: Vector) -> f32 {
     let far = (0..3).map(|i| (a[i] - b[i]).powi(2));
     far.sum::<f32>().sqrt()
 }
@@ -802,7 +802,7 @@ fn settings_have_pages() {
     let _ = std::fs::remove_dir_all(user);
 }
 /// Press the mouse where it is, or drag it from one place to another.
-fn point(program: &mut Program, at: [f32; 2]) {
+pub(super) fn point(program: &mut Program, at: [f32; 2]) {
     let [x, y] = at;
     let event = Event {
         x,
@@ -811,23 +811,23 @@ fn point(program: &mut Program, at: [f32; 2]) {
     };
     screen::event(&mut program.vm, &event);
 }
-fn drag(program: &mut Program, code: u32, from: [f32; 2], to: [f32; 2]) {
+pub(super) fn drag(program: &mut Program, code: u32, from: [f32; 2], to: [f32; 2]) {
     point(program, from);
     send(program, Kind::Button, "button", code, 1);
     point(program, to);
     send(program, Kind::Button, "button", code, 0);
 }
-fn named(program: &Program, name: &str) -> u32 {
+pub(super) fn named(program: &Program, name: &str) -> u32 {
     let mut all = program.vm.host.controls().into_iter();
     let found = all.find(|(_, class, own, _)| **own == *name || *class == name);
     found.unwrap_or_else(|| panic!("no control {name}")).0
 }
-fn messages(program: &Program) -> Vec<&str> {
+pub(super) fn messages(program: &Program) -> Vec<&str> {
     let all = program.vm.host.local.chat.messages.iter();
     all.map(|(_, text)| &**text).collect()
 }
 /// What a match says that it can't do.
-fn failures(program: &Program, earlier: usize) -> Vec<&str> {
+pub(super) fn failures(program: &Program, earlier: usize) -> Vec<&str> {
     let warnings = program.warnings().into_iter().skip(earlier);
     warnings
         .filter(|line| !line.starts_with("Missing file"))

@@ -181,7 +181,7 @@ pub(super) fn tick(vm: &mut Vm<World>) {
         vm.print(Level::Warning, e.to_string());
     }
     moving::tick(vm);
-    bots::tick(vm, &mut space.thought);
+    bots::tick(vm, &mut space.thought, -space.gravity[2]);
     weapons::tick(vm);
     for (id, by) in vehicles::tick(vm) {
         space.touch(vm, id, by);

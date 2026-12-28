@@ -1,6 +1,7 @@
 //! What needs the game itself.
 mod play;
 mod screen;
+mod training;
 
 use super::*;
 use crate::{

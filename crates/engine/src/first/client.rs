@@ -61,13 +61,18 @@ pub struct Client {
 
 type Row = (&'static str, usize, usize, Native<World>);
 
+/// Those that scripts go through. The original keeps bots out of this list.
+fn people(world: &World) -> impl Iterator<Item = &Client> {
+    world.server.clients.iter().filter(|client| !client.is_bot)
+}
+
 pub(super) const TABLE: &[Row] = &[
     ("getNumClients", 0, 0, |vm, _| {
-        vm.host.server.clients.len().into()
+        people(&vm.host).count().into()
     }),
     ("getClientByIndex", 1, 1, |vm, a| {
         let place = to_int(&a[0]) as usize;
-        let client = vm.host.server.clients.get(place);
+        let client = people(&vm.host).nth(place);
         client.map_or("0".into(), |client| client.id.into())
     }),
     ("getNumTeams", 0, 0, |vm, _| {
@@ -113,12 +118,12 @@ pub(super) const CLIENT: &[Row] = &[
         with(vm, &a[0], |client| client.shows_scores = is_shown)
     }),
     ("getFirst", 0, 0, |vm, _| {
-        let first = vm.host.server.clients.first();
+        let first = people(&vm.host).next();
         first.map_or(FAILED.into(), |client| client.id.into())
     }),
     ("getNext", 1, 1, |vm, a| {
         let id = to_int(&a[0]);
-        let mut clients = vm.host.server.clients.iter();
+        let mut clients = people(&vm.host);
         clients.find(|client| client.id == id);
         clients
             .next()

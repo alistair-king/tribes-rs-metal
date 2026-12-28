@@ -36,7 +36,6 @@ struct Writer<'a> {
     /// The first piece of this line.
     line: usize,
     pieces: Vec<Piece>,
-    lowest: i32,
 }
 impl Writer<'_> {
     fn left(&self) -> i32 {
@@ -45,16 +44,19 @@ impl Writer<'_> {
             _ => self.margins[0],
         }
     }
-    fn end_line(&mut self) {
+    fn centre(&mut self) {
         if self.is_centred {
             let more = (self.margins[1] - self.at[0]).max(0) / 2;
             for piece in &mut self.pieces[self.line..] {
                 piece.at()[0] += more;
             }
         }
+        self.line = self.pieces.len();
+    }
+    fn end_line(&mut self) {
+        self.centre();
         self.at[1] += self.spacing * self.fonts[self.font].height / USUAL_SPACING;
         self.at[0] = self.left();
-        self.line = self.pieces.len();
     }
     /// Letters up to and including spaces stay together.
     fn word(&mut self, letters: &[u8]) {
@@ -65,7 +67,6 @@ impl Writer<'_> {
         }
         let font = self.fonts[self.font].clone();
         let wide = font.width_of(letters);
-        self.lowest = self.lowest.max(self.at[1] + font.height + 4);
         self.pieces.push(Piece::Text {
             font,
             at: self.at,
@@ -102,7 +103,6 @@ impl Writer<'_> {
                     at,
                 });
                 self.at[0] = at[0] + size[0] + space;
-                self.lowest = self.lowest.max(at[1] + size[1]);
                 self.beside = Some((self.at[0], at[1] + size[1]));
             }
             _ => {}
@@ -130,7 +130,6 @@ pub fn lay_out(
         is_centred: false,
         line: 0,
         pieces: Vec::new(),
-        lowest: 0,
     };
     let mut rest = text;
     while let Some(first) = rest.first() {
@@ -159,8 +158,13 @@ pub fn lay_out(
         };
         rest = rest.get(used..).unwrap_or_default();
     }
-    writer.end_line();
-    (writer.pieces, writer.lowest)
+    if writer.at[0] > writer.left() {
+        writer.end_line();
+    }
+    writer.centre();
+    // Below the last line, or below a picture that is higher than its text.
+    let picture = writer.beside.map_or(0, |(_, bottom)| bottom);
+    (writer.pieces, writer.at[1].max(picture) + 2)
 }
 /// Put the values of variables where the text names them.
 pub fn fill_in(text: &str, value: impl Fn(&str) -> Rc<str>) -> String {

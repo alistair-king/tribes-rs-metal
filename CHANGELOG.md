@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.12 — 2026-12-29
+
+### Added
+
+- The first Tribes, step 7: all eight training missions can be played to their end. A test does so for each of them, from the menu and back to it.
+
+### Fixed
+
+- Bots of the first Tribes fire mortars at a place that you paint with the targeting laser.
+- Scripts of the first Tribes no longer count bots among the players. Before, the bots of the weapons training couldn't be hurt.
+- Scripts find a bot whether its name is written with upper or lower case letters, as in the original.
+- Empty lines on the objectives page of the first Tribes leave a gap.
+
 ## 0.3.11 — 2026-12-28
 
 ### Added
