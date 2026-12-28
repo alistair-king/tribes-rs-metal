@@ -270,24 +270,24 @@ pub(super) fn pane(p: &mut Painter, vm: &mut Vm<Sim>, area: &Area) {
         }
         top += title.size[1];
     }
-    // The field: a gradient, a plain middle and the gradient upside down.
     let middle = width - 2 * end.size[0];
-    let tall = bottom - edge.size[1] - top;
-    let slope = grade.size[1].min((tall + 1) / 2);
     let row = |y, height| Rect::new(x + end.size[0], y, middle, height);
-    p.stretch(&grade, row(top, slope), WHITE);
-    p.stretch(&fill, row(top + slope, tall - 2 * slope), WHITE);
-    let rest = tall - (tall - 2 * slope).max(0) - slope;
-    p.flip(
-        &grade,
-        row(bottom - edge.size[1] - rest, rest),
-        WHITE,
-        [false, true],
-    );
+    let tall = bottom - edge.size[1] - top;
+    field_of(p, [&fill, &grade], row(top, tall));
     p.stretch(&edge, row(bottom - edge.size[1], edge.size[1]), WHITE);
     let side = height.min(end.size[1]);
     let left = Rect::new(x, bottom - side, end.size[0], side);
     p.stretch(&end, left, WHITE);
     let right = left.moved([width - end.size[0], 0]);
     p.flip(&end, right, WHITE, [true, false]);
+}
+/// A gradient, a plain middle and the gradient upside down.
+pub(super) fn field_of(p: &mut Painter, [fill, grade]: [&Image; 2], rect: Rect) {
+    let ([x, y], [width, tall]) = (rect.at, rect.size);
+    let slope = grade.size[1].min((tall + 1) / 2);
+    let row = |y, height| Rect::new(x, y, width, height);
+    p.stretch(grade, row(y, slope), WHITE);
+    p.stretch(fill, row(y + slope, tall - 2 * slope), WHITE);
+    let rest = tall - (tall - 2 * slope).max(0) - slope;
+    p.flip(grade, row(y + tall - rest, rest), WHITE, [false, true]);
 }

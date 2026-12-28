@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.73 — 2026-12-28
+
+### Added
+
+- The window with a server's info, and the one for writing mail, look like the original's and have their close button. Players can move them by the title and resize them at the right edge, the lower edge and the corner. Without the button, the server window stayed open for good, because the game remembers that it was open.
+
 ## 0.2.72 — 2026-12-28
 
 ### Changed

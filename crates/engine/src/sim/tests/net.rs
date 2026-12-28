@@ -673,7 +673,7 @@ fn a_server_in_the_local_network_is_found() {
         "{shown}"
     );
     super::scene::picture(&mut party.vms[1], "server-info");
-    ask(&mut party, "Canvas.popDialog(ServerInfoDlg);");
+    windows_move_and_close(&mut party.vms[1]);
     super::scene::picture(&mut party.vms[1], "server-list");
     // A server that is gone times out, and stays below the others.
     let gone = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1224,4 +1224,44 @@ fn far_servers_need_a_yes() {
         other.eval_text(&format!("connect(\"IP:{bad}\");"));
         assert!(!truth(&other.eval_text(asked)), "{bad}");
     }
+}
+
+/// With the mouse, as players do it. The game remembers an open window.
+fn windows_move_and_close(vm: &mut Vm<Sim>) {
+    let window = super::interface::number(vm, "SI_Window.getId()");
+    let hold = |vm: &mut Vm<Sim>, from: [i32; 2], way: [i32; 2]| {
+        let rect = vm.placed(window);
+        let at = [0, 1].map(|i| rect.at[i] + from[i]);
+        vm.point(at);
+        assert!(vm.press(0, true));
+        vm.point([at[0] + way[0], at[1] + way[1]]);
+        vm.press(0, false);
+    };
+    let before = vm.placed(window);
+    hold(vm, [60, 10], [90, 40]);
+    let moved = vm.placed(window);
+    assert_eq!(moved, before.moved([90, 40]));
+    hold(vm, moved.size.map(|n| n - 5), [50, 30]);
+    let grown = vm.placed(window);
+    assert_eq!(grown.at, moved.at);
+    assert_eq!(grown.size, [moved.size[0] + 50, moved.size[1] + 30]);
+    // Not above the edge of the screen, and not smaller than its least size.
+    hold(vm, [60, 10], [-2000, -2000]);
+    assert_eq!(vm.placed(window).at, [0, 0]);
+    hold(vm, [60, 10], [150, 110]);
+    hold(vm, grown.size.map(|n| n - 5), [-2000, -2000]);
+    assert_eq!(vm.placed(window).size, [200, 200]);
+    let close = [vm.placed(window).size[0] - 16, 14];
+    // A press that leaves the button doesn't count.
+    hold(vm, close, [-60, 0]);
+    let is_open = "return ServerInfoDlg.isAwake() SPC GMJ_Browser.infoWindowOpen;";
+    assert_eq!(&*vm.eval_text(is_open), "1 1");
+    super::scene::picture(vm, "server-info-small");
+    hold(vm, close, [0, 0]);
+    assert_eq!(&*vm.eval_text(is_open), "0 0");
+    let again = "$pref::ServerBrowser::InfoWindowOpen = true; GM_JoinPane.onDeactivate();
+        return $pref::ServerBrowser::InfoWindowOpen;";
+    assert_eq!(&*vm.eval_text(again), "0");
+    vm.eval_text("GM_JoinPane.onActivate();");
+    assert_eq!(&*vm.eval_text(is_open), "0 0");
 }

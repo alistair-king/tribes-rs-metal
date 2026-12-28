@@ -4,7 +4,7 @@ members = ["crates/*"]
 default-members = [".", "crates/*"]
 
 [workspace.package]
-version = "0.2.72"
+version = "0.2.73"
 edition = "2021"
 license = "MIT"
 

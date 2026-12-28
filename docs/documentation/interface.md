@@ -13,6 +13,7 @@
 | `controls.rs`, `edit.rs`, `lists.rs`, `scroll.rs`, `tabs.rs`, `popup.rs`, `meters.rs`, `log.rs` | Text and buttons, entry fields, lists, scrolling, tabs, menus, sliders, the console |
 | `rich.rs`, `chat.rs` | Text with tags such as `<color:ff0000>`; messages |
 | `shell.rs` | The green and blue frames of the menus |
+| `window.rs` | Windows that close, move and resize, such as the one about a server |
 | `hud.rs`, `slots.rs`, `markers.rs` | Gauges, compass and clock; weapons and items; marks over players |
 | `map.rs`, `icons.rs`, `tree.rs`, `views.rs` | The command map, and views of the world or of a model inside other controls |
 | `display.rs` | Resolution and full screen, as scripts see them. `offered` picks the sizes of `draw::screen` that have the shape of the screen. Sizes are pixels. In full screen only the width counts, and `measure` in `scene.m` finds the height. `restore` begins with the size in the settings |

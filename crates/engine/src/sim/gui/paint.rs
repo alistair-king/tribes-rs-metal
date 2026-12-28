@@ -4,7 +4,7 @@ use super::{
     art::{Font, Image},
     beacons, chat, edit, hud, lists, log,
     look::{Color, Look},
-    map, markers, meters, popup, rich, scroll, shell, slots, tabs, tree, views, Rect,
+    map, markers, meters, popup, rich, scroll, shell, slots, tabs, tree, views, window, Rect,
 };
 use crate::{
     draw::{mode, Blend, Draw, Feed, Vertex},
@@ -135,7 +135,7 @@ const PAINTERS: &[(&str, Paint)] = &[
     ("ShellFieldCtrl", shell::field),
     ("ShellTabButton", shell::tab),
     ("ShellDlgFrame", shell::pane),
-    ("ShellWindowCtrl", shell::pane),
+    ("ShellWindowCtrl", window::paint),
     ("ShellScrollCtrl", scroll::paint),
     ("GuiScrollCtrl", scroll::paint),
     ("ShellTabGroupCtrl", tabs::paint),

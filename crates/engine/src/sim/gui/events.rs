@@ -3,6 +3,7 @@ use super::{
     super::{sound::Place, Sim},
     paint::Area,
     scroll::Part,
+    window::Grip,
 };
 use crate::vm::Vm;
 
@@ -26,6 +27,10 @@ pub(super) struct Mouse {
     pressed: u32,
     last: Option<u32>,
     twice: bool,
+    /// What the button holds of a window.
+    pub grip: Option<Grip>,
+    /// The window whose close button is below the pointer.
+    pub closes: Option<u32>,
 }
 impl super::Screen {
     /// The control below the pointer, if there is a pointer.
@@ -107,19 +112,20 @@ impl Vm<Sim> {
         self.host.screen.mouse.over = self.target(at);
         let over = self.host.screen.mouse.over;
         if before != over && self.host.screen.cursor {
-            if let Some(id) = over.filter(|id| self.reacts(*id)) {
+            if let Some(id) = over.filter(|id| self.reacts(*id) && !self.is_window(*id)) {
                 self.button_sound(id, "soundButtonOver");
             }
             for (id, name) in [(before, "onMouseLeave"), (over, "onMouseEnter")] {
                 self.mouse_event(id, name);
             }
         }
+        self.point_window();
         if let Some(held) = self.host.screen.mouse.held {
             self.drag(held);
         }
     }
     /// Only the profiles of buttons have sounds.
-    fn button_sound(&mut self, id: u32, field: &str) {
+    pub(super) fn button_sound(&mut self, id: u32, field: &str) {
         if let Some(profile) = self.host.reference(id, "profile") {
             self.sound_of(profile, field, Place::Flat);
         }
@@ -147,6 +153,8 @@ impl Vm<Sim> {
             self.point_edit(id, at[0], false);
         } else if self.host.is_a(id, "GuiCommanderMap") {
             self.drag_map(id);
+        } else if self.is_window(id) {
+            self.drag_window(id);
         } else if self.is_view(id) {
             self.drag_model(id);
         } else {
@@ -193,6 +201,8 @@ impl Vm<Sim> {
                 self.hold_model(held, None);
             } else if self.host.is_a(held, "GuiSliderCtrl") {
                 self.command(held, "command");
+            } else if self.is_window(held) {
+                self.release_window(held);
             }
             if over && self.is_button(held) {
                 self.act(held);
@@ -211,7 +221,7 @@ impl Vm<Sim> {
         mouse.twice = button == 0 && soon && mouse.last == Some(id) && !mouse.twice;
         (mouse.pressed, mouse.last) = (clock, Some(id));
         if self.reacts(id) {
-            if button == 0 {
+            if button == 0 && !self.is_window(id) {
                 self.button_sound(id, "soundButtonDown");
             }
             self.take_press(id, button);
@@ -246,6 +256,8 @@ impl Vm<Sim> {
             if let Some((axis, part)) = part {
                 self.scroll_step(id, axis, part);
             }
+        } else if self.is_window(id) {
+            self.press_window(id, at);
         } else if self.is_popup(id) {
             self.host.screen.mouse.held = None;
             self.open_menu(id);

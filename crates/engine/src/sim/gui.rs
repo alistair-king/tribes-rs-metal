@@ -33,6 +33,7 @@ mod slots;
 mod tabs;
 mod tree;
 pub mod views;
+mod window;
 
 pub use layout::Rect;
 

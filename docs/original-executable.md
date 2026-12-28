@@ -152,6 +152,8 @@ A bot asks its weapon whether it is ready, which means that pulling the trigger 
 
 **Names.** `strToPlayerName` drops leading blanks, control characters and ``, . ' ` %``, keeps one of several blanks and stops after 16 letters (`0x5bada0`).
 
+**Windows.** `ShellWindowCtrl` closes when the press and the release are both on the close button, 4 pixels inside its picture (`0x4f7270`, `0x4f75f0`). The rest of the title moves the window. The picture in the lower right corner and the last 4 pixels of the right and lower edges resize it (`0x4f7490`). It stays within what holds it and above `minExtent`.
+
 **Marks in the view.** Their opacity falls with distance, `1 - distance / markerScaleDistance`, but not below `minMarkerScale`.
 
 Players who are corpses or cloaked get no marks (`0x5042c2`, `0x5042d7`). The other marks need a sensor that sees the target and a free line from the eye, no longer than the visible distance (`0x503f00`). For a player the line ends at the eye, for anything else at the middle of its box. A mark with `hudRenderAlways`, or bit 256 of the render mask, needs neither and brings the other marks of its target along.
