@@ -1,6 +1,6 @@
 # The first Tribes
 
-Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, and run a server on the same machine that you play on. The display in a match, weapons to see and sound are still missing. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
+Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, and run a server on the same machine that you play on. Sound, the settings, and the screens for the inventory and the commander are still missing. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
 
 `tribes first MISSION` goes through these parts:
 
@@ -26,6 +26,8 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 - **`first/inventory.rs`**: `Gear` is what a player carries and holds. Items have functions by their own name, by their class name, or as `Item::…`.
 - **`first/base.rs`**: the `GameBase::` functions: place, team, power, damage and energy. `hurt` tells the scripts about damage, and `explode` does so for everything around.
 - **`first/space.rs`**: `tick(vm)` is one step of 32 ms for everything that is there: players, loose items, touches, areas, the border of the mission, energy, repairs and animations. It calls the scripts, which decide what follows. `throw` lets a player lose an item.
+- **`first/posture.rs`**: `Posture` says where hand and eyes of a player are at each angle up and down, for aiming and for the view. `straighten` keeps the back upright in a pose, as the original does.
+- **`first/effects.rs`**: `Effects` remembers for a moment what only shows: explosions, smoke and laser beams. The simulation adds them, `tick` drops the old ones, and `scene/effects.rs` draws them. They have random numbers of their own, so that they change nothing in the match.
 - **`first/weapons.rs`**: what is mounted goes from one `Phase` to the next: ready, fire, reload, spin up and so on. `tick` moves all of them on, `trigger` presses or releases, and `aim` says where a shot starts and where it goes. Images without a projectile call `onFire`, `onActivate` and the like in the scripts instead.
 - **`first/shots.rs`**: `fire` makes a projectile from its data block, and `tick` moves all that are on their way. `strike` handles a hit and `explode` an explosion. Beams (ELF gun, repair gun, target laser) stay with their weapon: `point` turns them and `release` ends them. A laser hits at once and leaves no object.
 - **`first/moving.rs`**: lifts and doors. A `Route` holds the points of a path and where it is on it. `tick` moves all of them on, with what stands on them, and calls the scripts at each point. `put` moves one thing among the `Solids`.
@@ -42,9 +44,11 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 - **`first/palette.rs`**: `Palettes::read` reads a `.ppl` file, `picture(bytes, palettes)` turns a picture with one byte for each pixel into colours, and `Kind` says how it is blended. `Palettes::haze` is what things far away turn into.
 - **`first/materials.rs`**: `read` reads a list of pictures or plain colours (`.dml`). The ground, the sky, shapes and buildings all use it.
 - **`first/ground.rs`**: `read(list, block)` gives heights, one `Square` for each 8 metres and the light at each corner. `Square::uv` turns and flips the picture. `lzh.rs` unpacks the data.
-- **`model/first.rs`**: reads shapes (`.dts`, versions 5 to 8) into the `Model` that Tribes 2 uses. `Model::read` chooses the reader by the first four bytes. Each level of detail becomes a part of its own. Of the sequences it reads name, length, whether they repeat, and how they move nodes. `Model::pose` applies that. Changing pictures and hidden parts are not read yet.
+- **`model/first.rs`**: reads shapes (`.dts`, versions 5 to 8) into the `Model` that Tribes 2 uses. `Model::read` chooses the reader by the first four bytes. Each level of detail becomes a part of its own. Of the sequences it reads name, length, whether they repeat, and how they move nodes. `Model::pose` applies that. Sequences also show, hide and replace parts and materials. How far one walks over the ground is `Sequence::travel`.
 - **`interior/first.rs`**: `index` reads which files belong to a building (`.dis`). `looks` puts form (`.dig`), light (`.dil`) and materials together to triangles and sheets of light. A mission can replace the light of single surfaces.
 - **`first/scene.rs`**: `Scene::load` reads ground and sky of a mission. `follow` takes over which objects are there now, where they are and how their animations stand, and reads each new shape or building once. `unload` gives everything back. `Scene::draw(feed, eye, size)` lists what a camera sees: the ring of the sky, nine copies of the ground, buildings and shapes, and last whatever is see-through, from far to near.
+- **`first/scene/figures.rs`**: players. `Figure` keeps the animation of one player: `Doing` says what the player does, `Rows` holds the list of animations of the armor, `advance` chooses and moves on, and `pose` puts body and look together. `Held` does the same for a weapon in the hand. The names of skins replace `base.` in the names of materials.
+- **`first/scene/effects.rs`**: shots, tracers, trails, beams, lightning, smoke and explosions, with their light. What isn't a shape is a `Band` of four corners that only exists for one frame.
 - **`first/viewer.rs`**: `Viewer` walks or flies through a mission, and `F` changes between them. It implements `Game`, as `Play` does for Tribes 2. `warnings` lists what a mission needs and doesn't get.
 
 ## How a player moves
@@ -78,12 +82,15 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 - **`markup.rs`**: `lay_out(text, width, fonts, picture)` breaks texts with marks such as `<f1>` into lines.
 - **`art.rs`**: `Art` reads pictures, lists of pictures and fonts, with the colours of the page's palette.
 - **`paint.rs`**: `draw(vm, art, feed, scale)` draws the page and its dialogs.
+- **`gauges.rs`**: the display in a match. `levels` and `weapons` say what the bars and the list of weapons show. The rest draws health, energy, weapons, compass, clock, crosshair, marks over players, chat, scores and menus of keys.
+
+**`first/chat.rs`** holds the state behind the chat: lines, the line you write, the text in the middle, and the menus that keys open. `press` gives them a key first.
 
 ## Tests
 
 `first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions, areas, each weapon fired at another player, every lift and door of all missions, turrets that shoot at one team and not at the other, and vehicles that are bought, flown, crashed and left. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
 
-`first/tests/screen.rs` reads all screens, clicks every button of nine pages and compares where it leads with its script, and goes from the first start to the page where a match begins. It hosts a match by the menu, walks, fires, visits the lobby, leaves, checks that nothing of the server remains, and hosts again. It also waits for the next mission, and flies and circles with the camera.
+`first/tests/screen.rs` reads all screens, clicks every button of nine pages and compares where it leads with its script, and goes from the first start to the page where a match begins. It hosts a match by the menu, walks, fires, visits the lobby, leaves, checks that nothing of the server remains, and hosts again. It also waits for the next mission, and flies and circles with the camera. It compares the gauges with the server, fires every weapon and looks for its traces, and lets bots stand, run and die for pictures (`first-weapon-*.ppm`, `first-bots-*.ppm`).
 
 Two files hold numbers that the original program worked out in an emulator. `walks.txt` has 56 random walks on made-up ground and in buildings of the game, and `balls.txt` has 300 balls next to triangles. To compare with other walks, name a file in `WALKS`.
 

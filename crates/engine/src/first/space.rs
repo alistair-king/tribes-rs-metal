@@ -4,12 +4,12 @@
 use super::{
     base, bots,
     collision::{along, dot, Size, Solids},
+    effects,
     functions::id_text,
     moving,
     player::{Armor, Move, Player, TICK},
-    sensors, shots, turrets, vehicles,
-    walker::EYES,
-    weapons,
+    posture::Posture,
+    sensors, shots, turrets, vehicles, weapons,
     world::{self, World},
 };
 use crate::{
@@ -70,12 +70,16 @@ pub(super) struct Space {
 pub(super) struct Look {
     pub bounds: [Vector; 2],
     radius: f32,
+    /// The length of the first sequence.
+    pub first: f32,
     /// Their lengths, for those that end.
     pub sequences: HashMap<String, Option<f32>>,
     /// Where things can be mounted, by name, also without the number at its
     /// end. No animation counts here.
     pub nodes: HashMap<String, Transform>,
     pub aim: Option<Aim>,
+    /// Of players that stand and crouch.
+    pub postures: [Option<Posture>; 2],
 }
 /// How the barrel of a turret goes up and down.
 pub(super) struct Aim {
@@ -140,21 +144,29 @@ pub(super) struct Body {
     /// The data block that `armor` comes from.
     data: Option<u32>,
     is_outside: bool,
-    /// How far above the feet the eyes are.
-    pub eyes: f32,
+    look: Rc<Look>,
 }
 impl Body {
     /// Look somewhere else while sitting.
     pub fn look(&mut self, more: [f32; 2]) {
         self.player.turn(more);
     }
-    /// Where the eyes are and where they look, with the feet at a place.
-    pub fn eye(&self, feet: Transform) -> Transform {
-        let tilt = matrix::from_euler([self.pitch(), 0., 0.]);
+    /// Where the eyes are and where they look, with the feet at a place. `more`
+    /// is how much farther up.
+    pub fn eye(&self, feet: Transform, more: f32) -> Transform {
+        let pitch = self.pitch() + more;
+        let tilt = matrix::from_euler([pitch, 0., 0.]);
+        let eye = self.posture().map(|posture| posture.eye(pitch));
         Transform {
-            position: matrix::add(feet.position, [0., 0., self.eyes]),
+            position: feet.point(eye.unwrap_or_default()),
             rotation: matrix::multiply(feet.rotation, tilt),
         }
+    }
+    /// How the back, the head and the hands are held. Not everyone can crouch.
+    pub fn posture(&self) -> Option<&Posture> {
+        let [stands, crouches] = &self.look.postures;
+        let crouches = crouches.as_ref().filter(|_| self.player.is_crouching);
+        crouches.or(stands.as_ref())
     }
     /// How far up the player looks.
     pub fn pitch(&self) -> f32 {
@@ -180,6 +192,7 @@ pub(super) fn tick(vm: &mut Vm<World>) {
     sensors::tick(&mut vm.host, &mut space.looked);
     turrets::tick(vm);
     shots::tick(vm, space.gravity);
+    effects::tick(&mut vm.host);
     space.triggers(vm);
     space.pass_time(vm);
     vm.host.space = space;
@@ -247,14 +260,13 @@ impl Space {
         let position = base.position;
         let armor = Armor::read(&vm.host, data?);
         let look = look_of(vm, data?);
-        let eyes = look.nodes.get(EYES);
         let mut body = Body {
             player: Player::new(position, &armor),
             mass: armor.mass,
             armor,
             data,
             is_outside: false,
-            eyes: eyes.map_or(0., |node| node.position[2]),
+            look,
         };
         if let Some(old) = old {
             body.is_outside = old.is_outside;
@@ -533,7 +545,7 @@ pub(super) fn look_of(vm: &mut Vm<World>, data: u32) -> Rc<Look> {
     let file = vm.host.text(data, "shapeFile").to_ascii_lowercase();
     look(vm, &format!("{file}.dts"))
 }
-fn look(vm: &mut Vm<World>, file: &str) -> Rc<Look> {
+pub(super) fn look(vm: &mut Vm<World>, file: &str) -> Rc<Look> {
     if let Some(look) = vm.host.looks.get(file) {
         return look.clone();
     }
@@ -564,8 +576,10 @@ fn look(vm: &mut Vm<World>, file: &str) -> Rc<Look> {
             }
             Look {
                 aim: Aim::of(&model),
+                postures: [false, true].map(|crouches| Posture::of(&model, crouches)),
                 bounds: model.bounds,
                 radius: model.radius,
+                first: model.sequences.first().map_or(0., |s| s.duration),
                 sequences: sequences.collect(),
                 nodes,
             }

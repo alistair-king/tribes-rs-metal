@@ -3,6 +3,7 @@
 use super::{
     base,
     collision::{along, dot, minus},
+    effects::{self, UP},
     functions::id_text,
     player::TICK,
     ray,
@@ -16,7 +17,7 @@ use crate::{
 use std::{f32::consts::PI, rc::Rc};
 
 /// Classes of objects that fly. Their data blocks have `Data` at the end.
-const CLASSES: [&str; 7] = [
+pub(super) const CLASSES: [&str; 7] = [
     "Bullet",
     "Rocket",
     "Grenade",
@@ -39,21 +40,27 @@ const FAR: f32 = 4000.;
 const LOOK_AGAIN: f64 = 0.1;
 /// Seconds between two questions of a missile about its target.
 const ASK_AGAIN: f64 = 0.15;
+/// Seconds that smoke is there, and the kind of trail that is smoke.
+const ROCKET_SMOKE: f32 = 0.4;
+const GRENADE_SMOKE: f32 = 1.;
+const SMOKE_TRAIL: f32 = 2.;
 /// For data blocks without these values.
 const ELASTICITY: f32 = 0.5;
 
 pub(super) struct Shot {
-    kind: Kind,
+    pub kind: Kind,
     /// Who fired it, and which client that was.
-    by: u32,
+    pub by: u32,
     /// Where it is on its way: position, and turned so that ahead is there.
-    at: Transform,
+    pub at: Transform,
     /// When it was fired, and up to when it has flown.
-    start: f64,
+    pub start: f64,
     now: f64,
+    /// Where and when it leaves the next smoke behind.
+    smoke: (Vector, f64),
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Bullet,
     /// Up to this speed it gets faster.
     Rocket {
@@ -121,7 +128,7 @@ pub(super) fn fire(
     };
     if class.eq_ignore_ascii_case("Laser") {
         let value = energy[0] * energy[1] * number("damageConversion");
-        laser(vm, by, credit, at.position, ahead, value);
+        laser(vm, data, by, credit, at.position, ahead, value);
         return None;
     }
     let is = |name: &str| class.eq_ignore_ascii_case(name);
@@ -187,6 +194,7 @@ pub(super) fn fire(
         at,
         start: now,
         now,
+        smoke: (at.position, now),
     };
     let id = vm.host.put_shot(class, data, shot);
     let base = vm.host.base_mut(id).unwrap();
@@ -236,16 +244,28 @@ fn tell(vm: &mut Vm<World>, data: u32, name: &str, args: &[Rc<str>]) {
     }
 }
 
-fn laser(vm: &mut Vm<World>, by: u32, credit: u32, from: Vector, ahead: Vector, value: f32) {
+fn laser(
+    vm: &mut Vm<World>,
+    data: u32,
+    by: u32,
+    credit: u32,
+    from: Vector,
+    ahead: Vector,
+    value: f32,
+) {
     /// The scripts name this one, but the program always uses it.
     const LASER: i32 = 6;
     let land = vm.host.all(&["SimTerrain"]).next();
     let far = land.map_or(FAR, |land| vm.host.number(land, "visibleDistance"));
     let to = along(from, ahead, far.min(FAR));
-    let Some(hit) = ray::cast(&vm.host, from, to, by) else {
+    let hit = ray::cast(&vm.host, from, to, by);
+    let part = hit.as_ref().map_or(1., |hit| hit.part);
+    let way = minus(to, from).map(|n| n * part);
+    let ends = [from, matrix::add(from, way)];
+    effects::beam(&mut vm.host, data, by, ends, hit.is_some());
+    let Some(hit) = hit else {
         return;
     };
-    let way = minus(to, from).map(|n| n * hit.part);
     if value != 0. && is_breakable(&vm.host, hit.object) {
         let place = matrix::add(from, way);
         base::hurt(
@@ -297,17 +317,56 @@ pub(super) fn tick(vm: &mut Vm<World>, gravity: Vector) {
             }
             Kind::Repair { target, next } => repair(vm, id, data, &mut shot, target, next, time),
         };
+        if stays {
+            leave_smoke(&mut vm.host, id, data, &mut shot);
+        }
         match vm.host.base_mut(id).filter(|_| stays) {
             Some(base) => base.shot = Some(shot),
             None => vm.host.remove_shot(id),
         }
     }
 }
+/// Rockets leave smoke at even distances, and grenades less often the faster
+/// they are.
+fn leave_smoke(world: &mut World, id: u32, data: u32, shot: &mut Shot) {
+    let (place, speed) = {
+        let base = world.base(id).unwrap();
+        (base.position, dot(base.velocity, base.velocity).sqrt())
+    };
+    let is_rocket = match shot.kind {
+        Kind::Rocket { .. } => world.number(data, "trailType") == SMOKE_TRAIL,
+        Kind::Seeking { .. } => true,
+        Kind::Grenade { .. } => false,
+        _ => return,
+    };
+    let file = |field, usual| match world.text(data, field) {
+        "" => usual,
+        file => file.to_owned(),
+    };
+    if is_rocket {
+        let file = file("trailString", "rsmoke.dts".to_owned());
+        let step = world.number(data, "smokeDist");
+        let way = minus(place, shot.smoke.0);
+        let far = dot(way, way).sqrt();
+        let count = if step > 0. { (far / step) as usize } else { 0 };
+        for _ in 0..count {
+            shot.smoke.0 = along(shot.smoke.0, way, step / far);
+            effects::smoke(world, &file, shot.smoke.0, ROCKET_SMOKE);
+        }
+    } else if matches!(shot.kind, Kind::Grenade { .. }) && shot.now > shot.smoke.1 {
+        let file = file("smokeName", "smoke.dts".to_owned());
+        let usual = world.number(data, "projSpecialTime");
+        let fastest = self::speed(world, data).max(f32::MIN_POSITIVE);
+        let slow = (1. - speed / fastest).max(0.);
+        shot.smoke.1 = shot.now + f64::from(usual + 2. * usual * slow);
+        effects::smoke(world, &file, place, GRENADE_SMOKE);
+    }
+}
 /// Its time is over. Grenades explode then.
 fn is_late(vm: &mut Vm<World>, id: u32, data: u32, shot: &Shot, time: f64) -> bool {
     let is_late = time - shot.start > f64::from(vm.host.number(data, "totalTime"));
     if is_late && matches!(shot.kind, Kind::Grenade { .. } | Kind::Seeking { .. }) {
-        explode(vm, id, data);
+        explode(vm, id, data, UP);
     }
     is_late
 }
@@ -375,7 +434,7 @@ fn seek(
     let mut way = minus(to, from);
     let far = dot(way, way).sqrt();
     if far < number("proximityDist") {
-        explode(vm, id, data);
+        explode(vm, id, data, UP);
         return false;
     }
     if sensors::is_free(world, from, to, [id, object]) {
@@ -444,6 +503,7 @@ fn step(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, gravity: Vector
     let mut from = from;
     let mut left = STEP_SPEED;
     let mut has_hit = false;
+    let mut facing = UP;
     for _ in 0..BOUNCES {
         let hit = ray::cast(&vm.host, from, to, spared);
         let base = vm.host.base_mut(id).unwrap();
@@ -461,6 +521,7 @@ fn step(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, gravity: Vector
         from = place(from, to, hit.part);
         left *= 1. - hit.part;
         has_hit = true;
+        facing = hit.normal;
         to = along(from, base.velocity, left);
     }
     let base = vm.host.base_mut(id).unwrap();
@@ -470,7 +531,7 @@ fn step(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, gravity: Vector
         // Only a touch after its first moments sets it off.
         let is_armed = shot.now - shot.start > f64::from(vm.host.number(data, "liveTime"));
         if has_hit && is_armed {
-            explode(vm, id, data);
+            explode(vm, id, data, facing);
             return false;
         }
     }
@@ -483,17 +544,30 @@ fn strike(vm: &mut Vm<World>, id: u32, data: u32, hit: &ray::Hit, at: Vector) {
     base.position = at;
     let (velocity, credit) = (base.velocity, base.credit);
     if vm.host.number(data, "damageClass") == 1. {
-        explode(vm, id, data);
-    } else if is_breakable(&vm.host, hit.object) {
+        explode(vm, id, data, hit.normal);
+        return;
+    }
+    show(vm, data, at, hit.normal);
+    if is_breakable(&vm.host, hit.object) {
         let kind = vm.host.number(data, "damageType") as i32;
         let value = vm.host.number(data, "damageValue");
         let credit = known(&vm.host, credit);
         base::hurt(vm, hit.object, kind, value, at, [velocity, [0.; 3]], credit);
     }
 }
+fn show(vm: &mut Vm<World>, data: u32, at: Vector, facing: Vector) {
+    let name = match vm.host.text(data, "explosionTag") {
+        "" => vm.host.text(data, "explosionId"),
+        tag => tag,
+    };
+    let name = name.to_owned();
+    let cycle = vm.host.number_or(data, "expRandCycle", 1.) as u32;
+    effects::explosion(vm, &name, at, facing, cycle);
+}
 /// Damage everything around, as the data block says.
-pub(super) fn explode(vm: &mut Vm<World>, id: u32, data: u32) {
+pub(super) fn explode(vm: &mut Vm<World>, id: u32, data: u32, facing: Vector) {
     let middle = middle(&vm.host, id);
+    show(vm, data, middle, facing);
     let number = |field| vm.host.number(data, field);
     let numbers = ["explosionRadius", "damageValue", "kickBackStrength"].map(number);
     let kind = number("damageType") as i32;

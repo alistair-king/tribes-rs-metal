@@ -309,6 +309,33 @@ This too is about `Tribes.exe` of 1998.
 
 We read this in the program and didn't run it. How the open list of a combo box and the cursor in a text field look is partly our choice.
 
+## The display in a match of the first Tribes
+
+- **Pictures** carry the number of a palette. 0 means the main palette of the mission, and in such pictures colour 0 is a hole. From 512 × 384 on, the program takes the large pictures.
+- **Bars.** The bar of health is 85 pixels long. It is green from 57, yellow from 28 and red below. Its icon blinks every 512 ms when it is low.
+- **Zoom** (0x406c74). The view is 90 degrees wide, or 45, 22.5, 11.25 or 5.625, and changes within 0.2 seconds. The mouse gets slower with it.
+- **Chat** (0x4a5dcc, 0x4a3710). A key changes its size between 3, 5 and 20 lines. The program keeps 256 lines.
+- **Menus of keys** (0x401f34 to 0x402438) come from `newObject(…, ChatMenu, …)` and `addCMCommand` of the scripts. A letter in the text chooses the line.
+
+## How players of the first Tribes look
+
+- **Which animation** (0x41067c, every 65 ms). The list *animData* of the armor has 51 lines, and the program uses fixed numbers in it: 0 stands, 1 to 4 run, 8 to 13 crouch, 14 falls, 19 jets, 22 to 24 sit, 25 to 37 die. In this order: what a script asked for with `Player::setAnimation`, until it ends; sitting; the jet; falling at 10 metres a second or more; and otherwise the one whose feet go where the player goes, if that is faster than 0.35 metres a second.
+- **How fast** (0x41085c). The first node of a shape is its box, and in an animation it moves as far as the feet walk. The speed of the player over that is the speed of the animation, between 0.66 and 1.5. A change takes 0.12 seconds.
+- **Looking up and down** is an animation of its own, `looks`, at 0.5 − angle × 0.651. The list says for each animation whether it counts: for the player inside, for the same player from outside, and for others.
+- **The back stays upright** (0x40fce9 to 0x40fd43, 0x5bca14). While `looks` counts, the node `lowerback` ignores how the hips are turned and takes a fixed turn of 90 degrees instead. For the player inside it also stays in the middle of the body. That is why the view doesn't sway while you run.
+- **Hands** (0x419ba4). What sits at the first two places points exactly where the player looks. The arm only gives the position.
+- **Weapons** (0x41a944). `activation`, `fire`, `reload`, `noammo` and `ready` start with their state. `spin` turns while the weapon fires and gets faster and slower with SpinUp and SpinDown. `ambient` always runs.
+
+## Shots and explosions of the first Tribes
+
+- **Bullets** (0x45cf8c, 0x45d6b0). *tracerPercentage* of them only show a line: a triangle, a pixel wide at the front, *tracerLength* metres long.
+- **Discs** pull a band behind them (`trailadd2.bmp`), *trailLength* metres long and *trailWidth* wide. Rockets leave a cloud of smoke every *smokeDist* metres, grenades one every *projSpecialTime* seconds.
+- **The laser** (0x463b58) shows for *beamTime* seconds, 8 centimetres wide. It shows one column of its picture after the other.
+- **The ELF gun and the repair gun** (0x46abd4, 0x46b214) draw *numSegments* bolts. The middle of a bolt moves to the side by up to its length times *displaceBias*, then the middles of both halves, *segmentDivisions* times. After *updateTime* milliseconds it gets a new form.
+- **Explosions** (0x46dd74, 0x46e24c, 0x46e5a4) run the first animation of their shape once, in *timeScale* times its length. They face the camera with *faceCamera* and get a random turn with *randomSpin*. *radFactors* and *colors* change their light at *timeZero* and *timeOne*. *shiftPosition* moves them towards the camera, so that a wall doesn't hide them.
+
+Not drawn yet: flying debris, shadows, marks of bullets on walls, and the shield around a player that is hit.
+
 ## The camera of the first Tribes
 
 Who doesn't play steers an `ObserverCamera` (its step is at 0x435124).

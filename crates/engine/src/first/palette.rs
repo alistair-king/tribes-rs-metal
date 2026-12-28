@@ -46,6 +46,11 @@ impl Palettes {
             haze: [r, g, b],
         })
     }
+    /// A colour of one of the palettes, with how opaque it is.
+    pub fn color_in(&self, palette: i32, number: u8) -> Option<[u8; 4]> {
+        let colors = self.colors.get(&palette)?;
+        Some(colors[usize::from(number)])
+    }
     /// A colour of the main palette, as screens name them.
     pub fn color(&self, number: u8) -> [u8; 4] {
         let main = self.colors.get(&MAIN);
@@ -102,6 +107,16 @@ pub fn picture(bytes: &[u8], palettes: &Palettes) -> io::Result<(Picture, Kind)>
     };
     Ok((picture, kind))
 }
+/// A picture of the display in a match, with holes where its number is 0.
+pub fn cut_out(bytes: &[u8], palettes: &Palettes) -> io::Result<Picture> {
+    let holes = dots(bytes)?.rows;
+    let (mut picture, _) = picture(bytes, palettes)?;
+    let pixels = picture.pixels.as_chunks_mut::<4>().0;
+    for (pixel, dot) in pixels.iter_mut().zip(holes) {
+        pixel[3] = if dot == 0 { 0 } else { 255 };
+    }
+    Ok(picture)
+}
 /// A picture before it has colours.
 pub(super) struct Dots {
     pub size: [u32; 2],
@@ -142,7 +157,8 @@ pub(super) fn dots(bytes: &[u8]) -> io::Result<Dots> {
         size: [width, height],
         rows: rows.copied().collect(),
         flags,
-        palette: palette.map_or(MAIN, |n| n as i32),
+        // No file of palettes has a number 0.
+        palette: palette.map_or(MAIN, |n| if n == 0 { MAIN } else { n as i32 }),
     })
 }
 

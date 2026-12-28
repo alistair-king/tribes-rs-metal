@@ -3,8 +3,10 @@
 //! what drawing and collision already use.
 mod base;
 mod bots;
+mod chat;
 pub mod client;
 pub mod collision;
+mod effects;
 mod functions;
 pub mod ground;
 mod inventory;
@@ -16,6 +18,7 @@ mod moving;
 mod observer;
 pub mod palette;
 pub mod player;
+mod posture;
 pub mod program;
 mod ray;
 mod scene;

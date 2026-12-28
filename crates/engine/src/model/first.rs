@@ -1,5 +1,4 @@
-//! Shapes of the first game. Of their sequences, only what moves nodes is read
-//! yet.
+//! Shapes of the first game.
 use super::*;
 use crate::first::{materials, stored};
 
@@ -11,8 +10,14 @@ struct Item {
     size: [Vector; 3],
     offset: Vector,
     hidden: bool,
+    /// Its parts in sequences.
+    parts: Range<usize>,
 }
 const NAME: usize = 24;
+/// What a key says about an object, once its flags are at the lowest bits.
+const FRAME: u32 = 1;
+const VISIBILITY: u32 = 4;
+const IS_VISIBLE: u32 = 8;
 
 pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
     let bad = || invalid("bad reference in shape");
@@ -73,8 +78,14 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
     })?;
     let sequences = s.list(sequences, |s| {
         let (name, cyclic, duration) = (s.size()?, s.int()? != 0, s.float()?);
-        s.skip(5)?;
-        Ok((name, cyclic, duration))
+        s.skip(3)?; // which one counts more, and when feet touch the ground
+        let (count, first) = (s.size()?, s.int()?);
+        // Its parts for materials.
+        let parts = match count {
+            0 => 0..0,
+            count => index(first)?..index(first)? + count,
+        };
+        Ok((name, cyclic, duration, parts))
     })?;
     // The sequence, how many keys there are, and the first one.
     let parts = s.list(parts, |s| Ok([size(s)?, size(s)?, size(s)?]))?;
@@ -83,9 +94,18 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
         let at = f32::from_bits(s.int()? as u32);
         let at = if at.is_finite() { at } else { 0. };
         let place = size(s)?;
-        // The other number is for pictures.
-        s.take(if short { 2 } else { 4 })?;
-        Ok((at, place))
+        // For objects also a material, and in the upper four bits what counts.
+        let more: u32 = if short {
+            u32::from(s.short()?) << 16
+        } else {
+            s.int()? as u32
+        };
+        let material = if short {
+            more >> 16 & 0xfff
+        } else {
+            more & 0xfff_ffff
+        };
+        Ok((at, place, more >> 28, material as usize))
     })?;
     let places = s.list(places, |s| {
         let turn = if version < 7 {
@@ -120,7 +140,11 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             size = [s.floats()?, s.floats()?, s.floats()?];
         }
         let offset = s.floats()?;
-        s.skip(if short { 1 } else { 2 })?;
+        let [count, first] = [number(s)?, number(s)?];
+        let parts = match index(count)? {
+            0 => 0..0,
+            count => index(first)?..index(first)? + count,
+        };
         Ok(Item {
             name,
             mesh,
@@ -128,6 +152,7 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             size,
             offset,
             hidden: flags & 1 != 0,
+            parts,
         })
     })?;
     let details = s.list(details, |s| Ok((s.size()?, s.float()?)))?;
@@ -183,8 +208,8 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
         });
     }
     model.sequences = sequences
-        .into_iter()
-        .map(|(title, cyclic, duration)| Sequence {
+        .iter()
+        .map(|&(title, cyclic, duration, _)| Sequence {
             name: name(title),
             duration,
             cyclic,
@@ -199,22 +224,42 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             travel: [0.; 3],
             moments: Vec::new(),
             moves: Vec::new(),
+            shows: Vec::new(),
+            swaps: Vec::new(),
         })
         .collect();
     for (node, (.., own)) in nodes.iter().enumerate() {
         for part in parts.get(own.clone()).ok_or_else(bad)? {
             let [sequence, count, first] = *part;
             let keys = keys.get(first..first + count).ok_or_else(bad)?;
-            let keys = keys.iter().map(|&(at, place)| {
+            let keys = keys.iter().map(|&(at, place, ..)| {
                 let &(rotation, position) = places.get(place).ok_or_else(bad)?;
                 Ok((at, rotation, position))
             });
             let keys: Vec<_> = keys.collect::<io::Result<_>>()?;
             let sequence = model.sequences.get_mut(sequence);
             let sequence = sequence.ok_or_else(bad)?;
-            if !keys.is_empty() {
+            let (Some(start), Some(end)) = (keys.first(), keys.last()) else {
+                continue;
+            };
+            // The first node is the box around the shape. It only moves over
+            // the ground, and takes everything with it.
+            if node == 0 {
+                sequence.travel = std::array::from_fn(|i| end.2[i] - start.2[i]);
+            } else {
                 sequence.moves.push(KeyedMove { node, keys });
             }
+        }
+    }
+    for (sequence, (.., own)) in model.sequences.iter_mut().zip(&sequences) {
+        for part in parts.get(own.clone()).ok_or_else(bad)? {
+            let [_, count, first] = *part;
+            let keys = keys.get(first..first + count).ok_or_else(bad)?;
+            let Some(&(.., material)) = keys.first() else {
+                continue;
+            };
+            let keys = keys.iter().map(|&(at, new, ..)| (at, new)).collect();
+            sequence.swaps.push(Swap { material, keys });
         }
     }
     // Each level of detail is what hangs on a node of its own. Some parts are
@@ -238,6 +283,19 @@ pub(super) fn read(bytes: &[u8]) -> io::Result<Model> {
             let at = model.meshes.len();
             model.meshes.push(Some(mesh.moved(item)));
             model.marks.push(None);
+            for part in parts.get(item.parts.clone()).ok_or_else(bad)? {
+                let [sequence, count, first] = *part;
+                let keys = keys.get(first..first + count).ok_or_else(bad)?;
+                let keys = keys.iter().map(|&(at, frame, flags, _)| {
+                    let visible = (flags & VISIBILITY != 0).then_some(flags & IS_VISIBLE != 0);
+                    (at, visible, (flags & FRAME != 0).then_some(frame))
+                });
+                let sequence = model.sequences.get_mut(sequence);
+                sequence.ok_or_else(bad)?.shows.push(KeyedState {
+                    object: model.objects.len(),
+                    keys: keys.collect(),
+                });
+            }
             model.objects.push(Object {
                 name: name(item.name),
                 node: Some(item.node),

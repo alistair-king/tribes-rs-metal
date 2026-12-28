@@ -25,6 +25,8 @@ pub struct Server {
     pub(super) clients: Vec<Client>,
     pub(super) objectives: Objectives,
     pub(super) scores: BTreeMap<i32, (Rc<str>, i32)>,
+    /// Above the scores of the players and of the teams.
+    pub(super) headings: [Rc<str>; 2],
 }
 /// Code that runs later, if its object still exists then.
 struct Call {

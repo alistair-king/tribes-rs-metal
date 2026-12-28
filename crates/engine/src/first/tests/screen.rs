@@ -3,11 +3,12 @@ use super::*;
 use crate::{
     draw::{Event, Game, Kind},
     first::{
-        local,
+        chat, local,
         program::Program,
-        screen::{self, file},
+        screen::{self, file, gauges},
+        shots,
     },
-    matrix::Vector,
+    matrix::{self, Vector},
 };
 
 #[test]
@@ -287,7 +288,7 @@ fn a_match_from_the_menu_and_back() {
         let energy = |program: &Program| program.vm.host.base(body).unwrap().energy;
         let start = place(&program);
         let eye = local::eye(&program.vm.host, |_| None).unwrap();
-        assert!((1.5..2.).contains(&(eye.position[2] - start[2])));
+        assert!((1.5..2.).contains(&(eye.eye.position[2] - start[2])));
         hold(&mut program, "w", 1.);
         let walked = far(place(&program), start);
         assert!((3. ..30.).contains(&walked), "walked {walked}");
@@ -364,5 +365,232 @@ fn who_only_watches_flies_or_circles() {
     // Back, but not further than the script allows.
     hold(&mut program, "s", 2.);
     assert!((far(place(&program), middle(&program)) - 15.).abs() < 0.01);
+    let _ = std::fs::remove_dir_all(user);
+}
+/// The gauges must show what the server knows.
+#[test]
+#[ignore = "requires the first game"]
+fn gauges_show_what_the_server_knows() {
+    let (mut program, user, body) = match_begun();
+    // The menus had their own.
+    let earlier = program.warnings().len();
+    shoot(&mut program, "display");
+    let levels = |program: &Program| gauges::levels(&program.vm.host).unwrap();
+    assert_eq!(levels(&program), [1., 1.]);
+    let data = program.vm.host.data(body).unwrap();
+    let most = program.vm.host.number(data, "maxDamage");
+    program.vm.eval_text(&format!(
+        "GameBase::setDamageLevel({body}, {});",
+        most * 0.75
+    ));
+    program.vm.host.base_mut(body).unwrap().energy = 20.;
+    let [energy, health] = levels(&program);
+    assert!((health - 0.25).abs() < 0.01, "{health}");
+    let full = program.vm.host.number(data, "maxEnergy");
+    assert!(
+        (energy - 20. / full).abs() < 0.001 && energy < 1.,
+        "{energy}"
+    );
+    // Weapons and their ammunition come from the scripts.
+    let shown = gauges::weapons(&program.vm.host);
+    let carried = |program: &mut Program, item: &str| {
+        let count = program.vm.call_in(
+            "Player",
+            "getItemCount",
+            &[body.to_string().into(), item.into()],
+        );
+        count.parse::<i32>().unwrap()
+    };
+    for (icon, item, ammo) in [
+        ("blaster", "Blaster", None),
+        ("chain", "Chaingun", Some("BulletAmmo")),
+        ("disk", "DiscLauncher", Some("DiscAmmo")),
+    ] {
+        assert!(carried(&mut program, item) > 0, "{item}");
+        let row = shown.iter().find(|row| row.icon.eq_ignore_ascii_case(icon));
+        let row = row.unwrap_or_else(|| panic!("{icon} is missing in {shown:?}"));
+        assert_eq!(
+            row.ammo,
+            ammo.map(|ammo| carried(&mut program, ammo)),
+            "{item}"
+        );
+    }
+    assert_eq!(shown.iter().filter(|row| row.is_current).count(), 1);
+    // What the player says comes back as a line of the chat.
+    let press = |program: &mut Program, name| hold(program, name, 0.1);
+    press(&mut program, "t");
+    for letter in "hello <there>".chars() {
+        program.event(Event {
+            code: letter as u32,
+            ..input(Kind::Text, "", 0, 1)
+        });
+    }
+    wait(&mut program, 0.1);
+    shoot(&mut program, "display-say");
+    press(&mut program, "return");
+    let (kind, text) = program.vm.host.local.chat.messages.last().unwrap().clone();
+    assert_eq!((kind, &*text), (2, "Somebody: hello <there>"));
+    // Tab opens the scores and the menu of the server, and closes them.
+    press(&mut program, "tab");
+    assert_eq!(pages(&program).len(), 2);
+    wait(&mut program, 0.2);
+    shoot(&mut program, "display-scores");
+    let id = chat::open(&program.vm.host).unwrap();
+    let count = |program: &Program| program.vm.host.local.chat.menus[&id].entries().len();
+    assert!(count(&program) > 1);
+    press(&mut program, "tab");
+    assert_eq!(pages(&program), ["playgui"]);
+    assert!(chat::open(&program.vm.host).is_none());
+    assert!(!program.vm.host.screens.shows_cursor);
+    // The menu of things to say is the player's own.
+    press(&mut program, "v");
+    shoot(&mut program, "display-menu");
+    assert!(chat::open(&program.vm.host).is_some());
+    press(&mut program, "escape");
+    assert!(chat::open(&program.vm.host).is_none());
+    // A text in the middle goes away by itself.
+    program
+        .vm
+        .eval_text("remoteCP(2048, \"<jc><f1>Look <f2>here\", 2);");
+    hold(&mut program, "e", 0.5);
+    program.event(input(Kind::Key, "e", 0, 1));
+    press(&mut program, "z");
+    wait(&mut program, 0.3);
+    shoot(&mut program, "display-zoom");
+    let wide = local::eye(&program.vm.host, |_| None).unwrap().wide;
+    assert!((wide - 11.25f32.to_radians().tan()).abs() < 1e-4, "{wide}");
+    assert!(!program.vm.host.local.chat.center.0.is_empty());
+    program.event(input(Kind::Key, "e", 0, 0));
+    wait(&mut program, 2.);
+    assert!(program.vm.host.local.chat.center.0.is_empty());
+    assert_eq!(
+        local::eye(&program.vm.host, |_| None).unwrap().wide.round(),
+        1.
+    );
+    // Part of the user's own files, and sounds.
+    let warnings = program.warnings().into_iter().skip(earlier);
+    let is_known = |line: &&str| line.starts_with("Missing file") || line.contains("command sfx");
+    let new: Vec<_> = warnings
+        .filter(|line| !is_known(line) && !line.contains("newsfx"))
+        .collect();
+    assert!(new.is_empty(), "{new:#?}");
+    let _ = std::fs::remove_dir_all(user);
+}
+
+/// Players, their weapons and what comes out of them must show.
+#[test]
+#[ignore = "requires the first game"]
+fn weapons_look_like_something() {
+    let (mut program, user, body) = match_begun();
+    let run = |program: &mut Program, code: String| program.vm.eval_text(&code);
+    // Seen from outside, standing and on the run.
+    run(&mut program, format!("Player::unmountItem({body}, 0);"));
+    let toggle = |program: &mut Program| hold(program, "r", 0.1);
+    toggle(&mut program);
+    wait(&mut program, 1.);
+    shoot(&mut program, "body-stands");
+    program.event(input(Kind::Key, "e", 0, 0));
+    toggle(&mut program);
+    let weapons = [
+        ("blaster", "Blaster", "", 0.15),
+        ("plasma", "PlasmaGun", "PlasmaAmmo", 0.15),
+        ("chaingun", "Chaingun", "BulletAmmo", 1.2),
+        ("disc", "DiscLauncher", "DiscAmmo", 0.3),
+        ("grenade", "GrenadeLauncher", "GrenadeAmmo", 0.7),
+        ("laser", "LaserRifle", "", 0.1),
+        ("elf", "EnergyRifle", "", 0.4),
+        ("mortar", "Mortar", "MortarAmmo", 0.8),
+        ("target", "TargetingLaser", "", 0.4),
+        ("repair", "RepairGun", "", 0.4),
+    ];
+    for (name, item, ammo, seconds) in weapons {
+        let mut code = format!("Player::setItemCount({body}, {item}, 1);");
+        if !ammo.is_empty() {
+            code += &format!("Player::setItemCount({body}, {ammo}, 50);");
+        }
+        run(
+            &mut program,
+            format!("{code} Player::mountItem({body}, {item}, 0);"),
+        );
+        wait(&mut program, 1.5);
+        program.vm.host.base_mut(body).unwrap().energy = 60.;
+        program.event(input(Kind::Button, "button0", 0, 1));
+        wait(&mut program, seconds);
+        shoot(&mut program, &format!("weapon-{name}"));
+        // Something flies, or it left a mark. Repairing needs somebody hurt.
+        let world = &program.vm.host;
+        let shots = world.all(&shots::CLASSES).count();
+        assert!(
+            shots + world.effects.all.len() > 0 || name == "repair",
+            "{name}"
+        );
+        program.event(input(Kind::Button, "button0", 0, 0));
+        wait(&mut program, 1.);
+    }
+    let warnings = program.warnings().into_iter();
+    let new: Vec<_> = warnings.filter(|line| line.contains("Could not")).collect();
+    assert!(new.is_empty(), "{new:#?}");
+    let _ = std::fs::remove_dir_all(user);
+}
+
+/// Bodies must move as their players do.
+#[test]
+#[ignore = "requires the first game"]
+fn bodies_move_with_their_players() {
+    let (mut program, user, body) = match_begun();
+    let armors = ["larmor", "mfemale", "harmor", "lfemale"];
+    let run = |program: &mut Program, code: String| program.vm.eval_text(&code);
+    let start = program.vm.host.place(body);
+    let at = |x: f32, y: f32| matrix::print(&start.point([x, y, 0.5]));
+    let mut bots = Vec::new();
+    for (i, armor) in armors.iter().enumerate() {
+        let (x, name) = (i as f32 * 2. - 3., format!("Bot{i}"));
+        let place = at(x, 5.);
+        run(
+            &mut program,
+            format!("AI::spawn({name}, {armor}, \"{place}\", \"0 0 0\", {name}, male1);"),
+        );
+        run(
+            &mut program,
+            format!("AI::setWeapons({name}); $Test::bot = AI::getObject({name}); GameBase::setTeam(AI::getId({name}), GameBase::getTeam({body}));"),
+        );
+        bots.push(program.vm.global("Test::bot").to_string());
+    }
+    wait(&mut program, 1.);
+    shoot(&mut program, "bots-stand");
+    for (i, x) in [0., 8., -8., 0.].iter().enumerate() {
+        let to = at(*x, if i == 0 { 14. } else { 6. });
+        run(
+            &mut program,
+            format!("AI::directiveWaypoint(Bot{i}, \"{to}\", 1024);"),
+        );
+    }
+    wait(&mut program, 0.7);
+    shoot(&mut program, "bots-run");
+    for bot in &bots[1..3] {
+        run(
+            &mut program,
+            format!("playNextAnim({bot}); Player::kill({bot});"),
+        );
+    }
+    wait(&mut program, 0.6);
+    shoot(&mut program, "bots-die");
+    wait(&mut program, 2.);
+    shoot(&mut program, "bots-dead");
+    // The player from outside, on the ground and in the air.
+    for bot in &bots {
+        run(&mut program, format!("deleteObject({bot});"));
+    }
+    hold(&mut program, "r", 0.1);
+    program.event(input(Kind::Key, "w", 0, 1));
+    wait(&mut program, 1.);
+    shoot(&mut program, "body-runs");
+    program.event(input(Kind::Button, "button1", 1, 1));
+    wait(&mut program, 0.6);
+    shoot(&mut program, "body-jets");
+    // Marks of explosions go away.
+    program.event(input(Kind::Button, "button1", 1, 0));
+    wait(&mut program, 5.);
+    assert!(program.vm.host.effects.all.is_empty());
     let _ = std::fs::remove_dir_all(user);
 }

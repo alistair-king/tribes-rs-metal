@@ -29,12 +29,14 @@ pub(super) fn tick(world: &mut World, turn: &mut usize) {
     for _ in 0..(all.len() / PLAYERS).max(1).min(all.len()) {
         *turn = (*turn + 1) % all.len();
         let id = all[*turn];
-        let seen = seen_by(world, id);
-        world.base_mut(id).unwrap().seen_by = seen;
+        let (seen, is_jammed) = seen_by(world, id);
+        let base = world.base_mut(id).unwrap();
+        (base.seen_by, base.is_jammed) = (seen, is_jammed);
     }
 }
-/// The teams that see an object, one bit for each.
-fn seen_by(world: &World, id: u32) -> u32 {
+/// The teams that see an object, one bit for each, and whether something
+/// near it jams sensors.
+fn seen_by(world: &World, id: u32) -> (u32, bool) {
     let own = world.base(id).map_or(-1, |base| base.team);
     let sensors: Vec<_> = world
         .all(&["Sensor", "Turret"])
@@ -67,7 +69,7 @@ fn seen_by(world: &World, id: u32) -> u32 {
             seen |= bit(client.team);
         }
     }
-    seen
+    (seen, is_jammed)
 }
 /// The mark of a team. Those without one see nothing.
 pub(super) fn bit(team: i32) -> u32 {

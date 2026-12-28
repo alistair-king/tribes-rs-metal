@@ -1,6 +1,11 @@
 //! A mission as a list for the renderer.
+mod effects;
+mod figures;
+
+use self::figures::{Figure, Rows};
 use super::{
     ground::{Ground, CORNERS, EDGE},
+    local::Aim,
     materials,
     palette::{self, Kind, Palettes},
     world::{self, World},
@@ -9,14 +14,12 @@ use crate::{
     draw::{self, mode, Blend, Draw, Feed, Picture, Vertex, View},
     interior, invalid,
     matrix::{self, Transform, Vector},
-    model::{Material, Model, Piece},
+    model::{Material, Model, Piece, Pose, State},
     sight::{Sight, FAR, NEAR},
     vm::{Level, Vm},
 };
 use std::{collections::HashMap, io, rc::Rc};
 
-/// Half of the 90 degrees that the camera shows, one metre ahead.
-const WIDE: f32 = 1.;
 /// Metres above the ground to start at if the mission doesn't say where.
 const ABOVE: f32 = 20.;
 /// Squares along the pieces of the ground that are drawn or skipped together.
@@ -33,18 +36,21 @@ struct Part {
     count: u32,
     /// Texture, colour, mode, blending and light.
     look: Draw,
+    /// The number of the material that has the look instead, for shapes.
+    material: Option<usize>,
 }
-/// What hangs together and is drawn with one buffer.
+/// What hangs together on a node.
 struct Body {
-    buffer: u32,
-    parts: Vec<Part>,
+    node: usize,
+    object: usize,
+    /// A buffer and its parts for each moment of an animated one.
+    frames: Vec<(u32, Vec<Part>)>,
 }
 /// One level of detail.
 struct Detail {
     /// Smallest size on screen in pixels.
     size: f32,
-    /// The node of each body.
-    bodies: Vec<(usize, Body)>,
+    bodies: Vec<Body>,
 }
 /// What is drawn for all objects with the same file.
 struct Thing {
@@ -53,14 +59,49 @@ struct Thing {
     details: Vec<Detail>,
     /// Buildings have none.
     model: Option<Model>,
-    /// Where the nodes are without any animation.
-    still: Rc<[Transform]>,
+    /// How it looks without any animation.
+    still: Posed,
+    /// What its materials look like. Some never show.
+    looks: Vec<Option<Draw>>,
+}
+type Posed = Rc<Pose>;
+impl Thing {
+    /// A node of the best level of detail. Each level has its own, named after
+    /// its size.
+    fn node(&self, name: &str) -> Option<usize> {
+        let model = self.model.as_ref()?;
+        let nodes = model.nodes.iter().enumerate();
+        let sized = nodes.filter_map(|(i, node)| {
+            let short = node.name.trim_end_matches(|c: char| c.is_ascii_digit());
+            let is_it = short.trim_end().eq_ignore_ascii_case(name);
+            is_it.then(|| (node.name[short.len()..].parse().unwrap_or(0_u32), i))
+        });
+        sized.max_by_key(|(size, _)| *size).map(|(_, i)| i)
+    }
 }
 /// One object of the mission.
 struct Placed {
     at: Transform,
-    nodes: Rc<[Transform]>,
+    pose: Posed,
     thing: Rc<Thing>,
+    /// How much of it shows.
+    alpha: f32,
+}
+impl Placed {
+    fn new(at: Transform, thing: Rc<Thing>, pose: Posed) -> Self {
+        Self {
+            at,
+            pose,
+            thing,
+            alpha: 1.,
+        }
+    }
+}
+/// Four corners in the world that only show for one picture.
+struct Band {
+    corners: [Vector; 4],
+    uvs: [[f32; 2]; 4],
+    look: Draw,
 }
 struct Tile {
     center: Vector,
@@ -85,6 +126,17 @@ pub struct Scene {
     /// By file.
     known: HashMap<String, Option<Rc<Thing>>>,
     things: Vec<Placed>,
+    bands: Vec<Band>,
+    /// What gives light: its data block, its place and how much of its time
+    /// is over.
+    shines: Vec<(u32, Vector, f32)>,
+    /// How many of the lights of the view count.
+    lit: usize,
+    /// The animations of players, by their data block.
+    rows: HashMap<u32, Rc<Rows>>,
+    figures: HashMap<u32, Figure>,
+    /// When things were taken over last.
+    time: f64,
     buffers: Vec<u32>,
     lights: Vec<u32>,
     ground: Vec<Tile>,
@@ -135,6 +187,12 @@ impl Scene {
             pictures: HashMap::new(),
             known: HashMap::new(),
             things: Vec::new(),
+            bands: Vec::new(),
+            shines: Vec::new(),
+            lit: 0,
+            rows: HashMap::new(),
+            figures: HashMap::new(),
+            time: vm.host.server.time,
             buffers: Vec::new(),
             lights: Vec::new(),
             ground: Vec::new(),
@@ -147,7 +205,7 @@ impl Scene {
         scene.start = scene.start(vm, &ground, corner);
         scene.cover(vm, feed, &ground)?;
         scene.sky(vm, feed);
-        scene.follow(vm, feed, |_| None);
+        scene.follow(vm, feed, None, vm.host.server.time, |_| None);
         Ok(scene)
     }
     fn start(&self, vm: &Vm<World>, ground: &Ground, corner: Vector) -> (Vector, f32) {
@@ -283,6 +341,7 @@ impl Scene {
                         mode: mode::FOG | mode::WEIGHTED,
                         ..Draw::default()
                     },
+                    material: None,
                 });
                 vertices.extend(group);
             }
@@ -366,22 +425,25 @@ impl Scene {
         &mut self,
         vm: &mut Vm<World>,
         feed: &mut Feed,
+        aim: Option<&Aim>,
+        time: f64,
         place: impl Fn(u32) -> Option<Transform>,
     ) {
         self.things.clear();
+        self.bands.clear();
+        let seconds = (time - self.time).clamp(0., 1.) as f32;
+        self.time = time;
+        for id in vm.host.all(&["Player"]).collect::<Vec<_>>() {
+            let at = place(id).unwrap_or_else(|| vm.host.place(id));
+            let inside = aim.is_some_and(|aim| aim.inside == Some(id));
+            self.follow_player(vm, feed, id, at, inside, seconds);
+        }
+        self.figures.retain(|id, _| vm.host.base(*id).is_some());
+        if let Some(aim) = aim {
+            self.follow_effects(vm, feed, aim, time, &place);
+        }
         for (id, file) in world::things(vm) {
-            if !self.known.contains_key(&file) {
-                let made = if file.ends_with(".dts") {
-                    self.shape(vm, feed, &file)
-                } else {
-                    self.building(vm, feed, &file)
-                };
-                let made = made.map(Rc::new).map_err(|e| {
-                    vm.print(Level::Warning, format!("Could not use {file}: {e}"));
-                });
-                self.known.insert(file.clone(), made.ok());
-            }
-            let Some(thing) = &self.known[&file] else {
+            let Some(thing) = self.thing(vm, feed, &file) else {
                 continue;
             };
             let running = thing.model.as_ref().map(|model| {
@@ -394,16 +456,40 @@ impl Scene {
                 let running = threads.filter_map(|t| Some((known(&t.sequence)?, t.position)));
                 (model, running.collect::<Vec<_>>())
             });
-            let nodes = match running {
-                Some((model, running)) if !running.is_empty() => model.pose(&running).nodes.into(),
+            let pose = match running {
+                Some((model, running)) if !running.is_empty() => model.pose(&running).into(),
                 _ => thing.still.clone(),
             };
-            self.things.push(Placed {
-                at: place(id).unwrap_or_else(|| vm.host.place(id)),
-                nodes,
-                thing: thing.clone(),
-            });
+            let at = place(id).unwrap_or_else(|| vm.host.place(id));
+            self.things.push(Placed::new(at, thing.clone(), pose));
         }
+    }
+    /// What a file looks like, which is only read once.
+    fn thing(&mut self, vm: &mut Vm<World>, feed: &mut Feed, file: &str) -> Option<Rc<Thing>> {
+        self.dressed(vm, feed, file, "base")
+    }
+    /// The same with other pictures instead of those of the usual skin.
+    fn dressed(
+        &mut self,
+        vm: &mut Vm<World>,
+        feed: &mut Feed,
+        file: &str,
+        skin: &str,
+    ) -> Option<Rc<Thing>> {
+        let key = format!("{file} {skin}");
+        if let Some(known) = self.known.get(&key) {
+            return known.clone();
+        }
+        let made = if file.ends_with(".dts") {
+            self.shape(vm, feed, file, skin)
+        } else {
+            self.building(vm, feed, file)
+        };
+        let made = made.map(Rc::new).map_err(|e| {
+            vm.print(Level::Warning, format!("Could not use {file}: {e}"));
+        });
+        self.known.insert(key, made.ok().clone());
+        self.known[&format!("{file} {skin}")].clone()
     }
     /// The graphics card can forget all of it.
     pub fn unload(self, feed: &mut Feed) {
@@ -420,9 +506,22 @@ impl Scene {
         self.buffers.push(buffer);
         buffer
     }
-    fn shape(&mut self, vm: &mut Vm<World>, feed: &mut Feed, file: &str) -> io::Result<Thing> {
-        let model = Model::read(&vm.files.read(file)?)?;
-        let pose = model.pose(&[]);
+    fn shape(
+        &mut self,
+        vm: &mut Vm<World>,
+        feed: &mut Feed,
+        file: &str,
+        skin: &str,
+    ) -> io::Result<Thing> {
+        let mut model = Model::read(&vm.files.read(file)?)?;
+        for material in &mut model.materials {
+            let name = material.name.to_ascii_lowercase();
+            let other = name.strip_prefix("base.");
+            let other = other.map(|rest| format!("{skin}.{rest}"));
+            if let Some(other) = other.filter(|name| vm.files.read(name).is_ok()) {
+                material.name = other;
+            }
+        }
         let looks: Vec<_> = model
             .materials
             .iter()
@@ -432,25 +531,38 @@ impl Scene {
         for detail in &model.details {
             let mut bodies = Vec::new();
             let [objects, _] = &model.subshapes[detail.subshape];
-            for object in &model.objects[objects.clone()] {
+            for i in objects.clone() {
+                let object = &model.objects[i];
                 let mesh = model.meshes[object.meshes.start].as_ref();
-                let (Some(node), Some(mesh)) = (object.node, mesh.filter(|_| object.visible()))
-                else {
+                let (Some(node), Some(mesh)) = (object.node, mesh) else {
                     continue;
                 };
-                let (vertices, pieces) = mesh.triangles(0, 0);
                 let part = |piece: &Piece| {
+                    let material = piece.material?;
+                    let look = (*looks.get(material)?)?;
                     Some(Part {
                         first: piece.first,
                         count: piece.count,
-                        look: (*looks.get(piece.material?)?)?,
+                        look,
+                        material: Some(material),
                     })
                 };
-                let body = Body {
-                    buffer: self.buffer(feed, vertices),
-                    parts: pieces.iter().filter_map(part).collect(),
-                };
-                bodies.push((node, body));
+                let [count, uvs] = mesh.frames();
+                let mut frames = Vec::new();
+                for frame in 0..count.max(uvs) {
+                    let (vertices, pieces) =
+                        mesh.triangles(frame.min(count - 1), frame.min(uvs - 1));
+                    if vertices.is_empty() {
+                        break;
+                    }
+                    let parts = pieces.iter().filter_map(part).collect();
+                    frames.push((self.buffer(feed, vertices), parts));
+                }
+                bodies.push(Body {
+                    node,
+                    object: i,
+                    frames,
+                });
             }
             details.push(Detail {
                 size: detail.size,
@@ -461,7 +573,8 @@ impl Scene {
             center: model.center,
             radius: model.radius,
             details,
-            still: pose.nodes.into(),
+            still: model.pose(&[]).into(),
+            looks,
             model: Some(model),
         })
     }
@@ -507,6 +620,7 @@ impl Scene {
                 first: piece.first,
                 count: piece.count,
                 look,
+                material: None,
             });
         }
         let [low, high] = looks.bounds;
@@ -516,28 +630,42 @@ impl Scene {
             rotation: matrix::IDENTITY,
         };
         let body = Body {
-            buffer: self.buffer(feed, looks.vertices),
-            parts,
+            node: 0,
+            object: 0,
+            frames: vec![(self.buffer(feed, looks.vertices), parts)],
+        };
+        let seen = State {
+            visible: 1.,
+            frame: 0,
+            uv_frame: 0,
         };
         Ok(Thing {
             center: matrix::add(low, half),
             radius: half.iter().map(|n| n * n).sum::<f32>().sqrt(),
             details: vec![Detail {
                 size: 0.,
-                bodies: vec![(0, body)],
+                bodies: vec![body],
             }],
             model: None,
-            still: [still].into(),
+            still: Rc::new(Pose {
+                nodes: vec![still],
+                materials: Vec::new(),
+                scales: vec![[1.; 3]],
+                objects: vec![seen],
+                decals: Vec::new(),
+            }),
+            looks: Vec::new(),
         })
     }
 
     /// List everything that the camera sees, as the view of the feed.
-    pub fn draw(&self, feed: &mut Feed, eye: Transform, [width, height]: [f32; 2]) {
+    pub fn draw(&self, feed: &mut Feed, eye: Transform, wide: f32, [width, height]: [f32; 2]) {
         feed.view = View {
             area: [0., 0., width, height],
             ..self.view
         };
-        let sight = Sight::aim(&mut feed.view, eye, WIDE, NEAR, self.far);
+        let sight = Sight::aim(&mut feed.view, eye, wide, NEAR, self.far);
+        feed.view.eye[3] = self.lit as f32;
         self.draw_sky(feed, eye.position);
         let mut draws = Vec::new();
         for corner in &self.copies {
@@ -565,7 +693,13 @@ impl Scene {
             }
         }
         let mut see_through = Vec::new();
-        for Placed { at, nodes, thing } in &self.things {
+        for Placed {
+            at,
+            pose,
+            thing,
+            alpha,
+        } in &self.things
+        {
             let Some(ahead) = sight.see(at.point(thing.center), thing.radius) else {
                 continue;
             };
@@ -573,16 +707,33 @@ impl Scene {
             let Some(detail) = thing.details.iter().find(|detail| pixels >= detail.size) else {
                 continue;
             };
-            for (node, body) in &detail.bodies {
-                let place = draw::place(at.then(nodes[*node]), [1.; 3]);
-                for part in &body.parts {
-                    let draw = Draw {
-                        buffer: body.buffer,
+            for body in &detail.bodies {
+                let state = &pose.objects[body.object];
+                let frame = state.frame.min(body.frames.len().saturating_sub(1));
+                let Some((buffer, parts)) = body.frames.get(frame) else {
+                    continue;
+                };
+                if state.visible <= 0. {
+                    continue;
+                }
+                let place = draw::place(at.then(pose.nodes[body.node]), [1.; 3]);
+                for part in parts {
+                    let mut new = pose.materials.iter().rev();
+                    let new = new.find(|(old, _)| Some(*old) == part.material);
+                    let look = new.and_then(|(_, new)| *thing.looks.get(*new)?);
+                    let mut draw = Draw {
+                        buffer: *buffer,
                         first: part.first,
                         count: part.count,
                         place,
-                        ..part.look
+                        ..look.unwrap_or(part.look)
                     };
+                    if *alpha < 1. {
+                        draw.color[3] *= alpha;
+                        if draw.blend == Blend::Opaque {
+                            draw.blend = Blend::Alpha;
+                        }
+                    }
                     if draw.blend == Blend::Opaque {
                         draws.push(draw);
                     } else {
@@ -590,6 +741,26 @@ impl Scene {
                     }
                 }
             }
+        }
+        for band in &self.bands {
+            let first = feed.vertices.len() as u32;
+            let corner = |i: usize| Vertex {
+                position: band.corners[i],
+                uv: band.uvs[i],
+                color: [255; 4],
+                ..Vertex::default()
+            };
+            let corners = [0, 1, 2, 0, 2, 3].map(corner);
+            feed.vertices.extend(corners);
+            let nearest = band.corners.iter().filter_map(|p| sight.see(*p, 1.));
+            see_through.push((
+                nearest.fold(self.far, f32::min),
+                Draw {
+                    first,
+                    count: 6,
+                    ..band.look
+                },
+            ));
         }
         see_through.sort_by(|(a, _), (b, _)| b.total_cmp(a));
         draws.extend(see_through.into_iter().map(|(_, draw)| draw));

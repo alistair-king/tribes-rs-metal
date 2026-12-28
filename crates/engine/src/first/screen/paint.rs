@@ -3,12 +3,11 @@ use super::{
     art::{Art, Font, Sprite},
     input,
     lists::{self, EDGE, LINE},
-    markup::{self, Piece},
-    Rect, BUTTON,
+    markup, Rect, BUTTON,
 };
 use crate::{
     draw::{mode, Blend, Draw, Feed, Vertex},
-    first::world::World,
+    first::{local::Aim, world::World},
     vm::{to_bytes, Vm},
 };
 use std::rc::Rc;
@@ -36,7 +35,7 @@ const LIST: [&str; 3] = [
     "sf_grey100_10b.pft",
 ];
 const POPUP: [&str; 3] = ["sf_orange214_10.pft", "sf_white_10.pft", "sf_black_10.pft"];
-const FORMATTED: [&str; 3] = [
+pub(super) const FORMATTED: [&str; 3] = [
     "sf_orange214_10.pft",
     "sf_orange255_10.pft",
     "sf_white_9b.pft",
@@ -46,19 +45,21 @@ const BORDER: u32 = 170_018;
 const SLIDER: &str = "ShellSliderCtrl.pba";
 const WHITE: [u8; 4] = [255; 4];
 
-struct Painter<'a> {
-    vm: &'a mut Vm<World>,
-    art: &'a mut Art,
-    feed: &'a mut Feed,
+pub(super) struct Painter<'a> {
+    pub vm: &'a mut Vm<World>,
+    pub art: &'a mut Art,
+    pub feed: &'a mut Feed,
     /// Pixels of the window for each one of the screen.
     scale: f32,
-    clip: Rect,
+    pub clip: Rect,
     /// A dialog hides the page that is being drawn.
     is_behind: bool,
+    /// Where the player looks at the mission from.
+    pub aim: Option<Aim>,
 }
 
 /// Draw the page and its dialogs. The system draws the pointer.
-pub fn draw(vm: &mut Vm<World>, art: &mut Art, feed: &mut Feed, scale: f32) {
+pub fn draw(vm: &mut Vm<World>, art: &mut Art, feed: &mut Feed, scale: f32, aim: Option<Aim>) {
     let pages = vm.host.screens.open.clone();
     let clip = Rect {
         at: [0; 2],
@@ -68,8 +69,12 @@ pub fn draw(vm: &mut Vm<World>, art: &mut Art, feed: &mut Feed, scale: f32) {
     let mut palette = palette.map(|id| vm.host.screens.at(id).number("palette"));
     let palette = palette.find(|number| *number != 0);
     let palette = palette.and_then(|number| vm.numbered_text(number).cloned());
-    let palette = palette.unwrap_or_else(|| PALETTE.into());
-    art.set_palette(&vm.files, &palette);
+    // In a match the mission has the colours.
+    let has_world = super::shows_world(&vm.host);
+    let mission = vm.host.all(&["SimPalette"]).next().filter(|_| has_world);
+    let mission = mission.map(|id| vm.host.text(id, "fileName").into());
+    let palette = mission.or(palette).unwrap_or_else(|| PALETTE.into());
+    art.set_palette(&vm.files, feed, &palette);
     let mut painter = Painter {
         vm,
         art,
@@ -77,16 +82,18 @@ pub fn draw(vm: &mut Vm<World>, art: &mut Art, feed: &mut Feed, scale: f32) {
         scale,
         clip,
         is_behind: false,
+        aim,
     };
     for (i, page) in pages.iter().enumerate() {
-        painter.is_behind = i + 1 < pages.len();
+        // The scores are above the mission, not instead of it.
+        painter.is_behind = i + 1 < pages.len() && !(i == 0 && has_world);
         painter.control(*page);
     }
     painter.unfolded();
 }
 
 impl Painter<'_> {
-    fn quad(&mut self, rect: Rect, texture: u32, [u, v]: [[f32; 2]; 2], color: [u8; 4]) {
+    pub(super) fn quad(&mut self, rect: Rect, texture: u32, [u, v]: [[f32; 2]; 2], color: [u8; 4]) {
         let clip = self.clip;
         if rect.both(clip).size.contains(&0) {
             return;
@@ -118,16 +125,53 @@ impl Painter<'_> {
         };
         self.feed.draw_now(&[a, b, c, a, c, d], draw);
     }
-    fn fill(&mut self, rect: Rect, color: u32) {
+    /// A see-through shape without holes or corners that go inwards.
+    pub(super) fn shape(&mut self, points: &[[f32; 2]], color: [u8; 4]) {
+        let vertex = |at: [f32; 2]| Vertex {
+            position: [at[0] * self.scale, at[1] * self.scale, 0.],
+            color,
+            ..Vertex::default()
+        };
+        let sides = points.windows(2).skip(1);
+        let sides = sides.flat_map(|side| [points[0], side[0], side[1]].map(vertex));
+        let vertices: Vec<_> = sides.collect();
+        let [x, y] = self.clip.at;
+        let clip = [x, y, x + self.clip.size[0], y + self.clip.size[1]];
+        let draw = Draw {
+            mode: mode::SCREEN | mode::TWO_SIDED,
+            blend: Blend::Alpha,
+            clip: clip.map(|n| n as f32 * self.scale),
+            ..Draw::default()
+        };
+        self.feed.draw_now(&vertices, draw);
+    }
+    /// A line one pixel wide between any two places.
+    pub(super) fn stroke(&mut self, from: [f32; 2], to: [f32; 2], color: u32) {
+        let way = [to[0] - from[0], to[1] - from[1]];
+        let long = way[0].hypot(way[1]).max(f32::MIN_POSITIVE);
+        let [x, y] = way.map(|n| n / long * 0.5);
+        // Both ends count, as with pixels.
+        let from = [from[0] + 0.5 - x, from[1] + 0.5 - y];
+        let to = [to[0] + 0.5 + x, to[1] + 0.5 + y];
+        let corners = [
+            [from[0] - y, from[1] + x],
+            [to[0] - y, to[1] + x],
+            [to[0] + y, to[1] - x],
+            [from[0] + y, from[1] - x],
+        ];
+        let color = self.art.color(color);
+        self.shape(&corners, color);
+    }
+    pub(super) fn fill(&mut self, rect: Rect, color: u32) {
         let color = self.art.color(color);
         self.quad(rect, 0, [[0.; 2]; 2], color);
     }
     /// A line of pixels, with both ends.
-    fn line(&mut self, from: [i32; 2], to: [i32; 2], color: u32) {
+    pub(super) fn line(&mut self, from: [i32; 2], to: [i32; 2], color: u32) {
         let size = [0, 1].map(|i| to[i] - from[i] + 1);
         self.fill(Rect { at: from, size }, color);
     }
-    fn frame(&mut self, from: [i32; 2], to: [i32; 2], color: u32) {
+    pub(super) fn frame(&mut self, from: [i32; 2], to: [i32; 2], color: u32) {
         let ([left, top], [right, bottom]) = (from, to);
         self.line(from, [right, top], color);
         self.line([left, bottom], to, color);
@@ -137,16 +181,16 @@ impl Painter<'_> {
     fn stretch(&mut self, sprite: Sprite, rect: Rect) {
         self.quad(rect, sprite.texture, [[0., 1.]; 2], WHITE);
     }
-    fn sprite(&mut self, sprite: Sprite, at: [i32; 2]) {
+    pub(super) fn sprite(&mut self, sprite: Sprite, at: [i32; 2]) {
         let size = sprite.size;
         self.stretch(sprite, Rect { at, size });
     }
-    fn mirrored(&mut self, sprite: Sprite, at: [i32; 2]) {
+    pub(super) fn mirrored(&mut self, sprite: Sprite, at: [i32; 2]) {
         let size = sprite.size;
         let sides = [[1., 0.], [0., 1.]];
         self.quad(Rect { at, size }, sprite.texture, sides, WHITE);
     }
-    fn picture(&mut self, name: &str) -> Option<Sprite> {
+    pub(super) fn picture(&mut self, name: &str) -> Option<Sprite> {
         self.art.picture(&self.vm.files, self.feed, name)
     }
     fn list(&mut self, number: u32) -> Rc<[Sprite]> {
@@ -155,14 +199,14 @@ impl Painter<'_> {
             None => Rc::default(),
         }
     }
-    fn font(&mut self, name: &str) -> Option<Rc<Font>> {
+    pub(super) fn font(&mut self, name: &str) -> Option<Rc<Font>> {
         self.art.font(&self.vm.files, self.feed, name)
     }
     fn font_numbered(&mut self, number: u32) -> Option<Rc<Font>> {
         let name = self.vm.numbered_text(number).cloned()?;
         self.font(&name)
     }
-    fn letters(&mut self, font: &Font, [mut x, y]: [i32; 2], letters: &[u8]) {
+    pub(super) fn letters(&mut self, font: &Font, [mut x, y]: [i32; 2], letters: &[u8]) {
         for letter in letters {
             if let Some(glyph) = font.glyph(*letter) {
                 let page = font.pages[glyph.page];
@@ -180,7 +224,7 @@ impl Painter<'_> {
             x += font.step(*letter);
         }
     }
-    fn text(&mut self, font: Option<&Rc<Font>>, at: [i32; 2], text: &str) {
+    pub(super) fn text(&mut self, font: Option<&Rc<Font>>, at: [i32; 2], text: &str) {
         if let Some(font) = font {
             self.letters(font, at, &to_bytes(text));
         }
@@ -194,7 +238,9 @@ impl Painter<'_> {
         let area = self.vm.host.area(id);
         let around = self.clip;
         self.clip = around.both(area);
-        if self.clip.size.contains(&0) {
+        // Gauges find their own places.
+        let is_gauge = control.fields.contains_key("downPart") || control.class == "CenterPrint";
+        if self.clip.size.contains(&0) && !is_gauge && control.class != super::SAY {
             self.clip = around;
             return;
         }
@@ -207,7 +253,9 @@ impl Painter<'_> {
         if border != 0 {
             self.frame(area.at, end(area), color);
         }
-        self.look(id, class, area);
+        if !self.display(id, class, area) {
+            self.look(id, class, area);
+        }
         let scroll = lists::scroll(&self.vm.host, id);
         if let Some(scroll) = &scroll {
             self.scroll_bar(id, scroll);
@@ -527,17 +575,7 @@ impl Painter<'_> {
         let size = &mut self.vm.host.screens.at_mut(id).rect.size;
         let least = if is_scrolled { 0 } else { size[1] };
         size[1] = height.max(least);
-        for piece in pieces {
-            let place = |at: [i32; 2]| [0, 1].map(|i| area.at[i] + at[i]);
-            match piece {
-                Piece::Text { font, at, letters } => self.letters(&font, place(at), &letters),
-                Piece::Picture { name, at } => {
-                    if let Some(picture) = self.picture(&name) {
-                        self.sprite(picture, place(at));
-                    }
-                }
-            }
-        }
+        self.pieces(pieces, area.at);
     }
     fn text_list(&mut self, id: u32, area: Rect) {
         let usable = self.is_usable(id);
@@ -718,6 +756,6 @@ impl Painter<'_> {
     }
 }
 /// The last pixel of a box.
-fn end(rect: Rect) -> [i32; 2] {
+pub(super) fn end(rect: Rect) -> [i32; 2] {
     [0, 1].map(|i| rect.at[i] + rect.size[i] - 1)
 }

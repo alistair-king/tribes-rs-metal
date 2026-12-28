@@ -62,18 +62,35 @@ pub struct Art {
 }
 impl Art {
     /// Everything gets new colours if the palette is another one.
-    pub fn set_palette(&mut self, files: &Vfs, name: &str) {
+    pub fn set_palette(&mut self, files: &Vfs, feed: &mut Feed, name: &str) {
         let known = self.palettes.as_ref().is_some_and(|(now, _)| now == name);
         if known || name.is_empty() {
             return;
         }
         let palettes = files.read(name).and_then(|bytes| Palettes::read(&bytes));
         if let Ok(palettes) = palettes {
+            self.unload(feed);
             *self = Self {
                 palettes: Some((name.to_owned(), palettes)),
                 ..Self::default()
             };
         }
+    }
+    /// The graphics card can forget all of it.
+    fn unload(&self, feed: &mut Feed) {
+        let pictures = self.pictures.values().flatten();
+        let lists = self.lists.values().flat_map(|list| list.iter());
+        let fonts = self.fonts.values().flatten();
+        let pages = fonts.flat_map(|font| &font.pages);
+        for sprite in pictures.chain(lists).chain(pages) {
+            feed.drop_picture(sprite.texture);
+        }
+    }
+    /// A colour of another palette, which may let light through.
+    pub fn color_in(&self, palette: i32, number: u32) -> [u8; 4] {
+        let palettes = self.palettes.as_ref();
+        let color = palettes.and_then(|(_, all)| all.color_in(palette, number as u8));
+        color.unwrap_or_default()
     }
     pub fn color(&self, number: u32) -> [u8; 4] {
         let palettes = self.palettes.as_ref();
@@ -89,6 +106,19 @@ impl Art {
         let bytes = files.read(&name).ok();
         let sprite = bytes.and_then(|bytes| add(feed, &bytes, palettes).ok());
         self.pictures.insert(name, sprite);
+        sprite
+    }
+    /// The same for pictures with holes.
+    pub fn cut_out(&mut self, files: &Vfs, feed: &mut Feed, name: &str) -> Option<Sprite> {
+        let key = format!("{} with holes", name.to_ascii_lowercase());
+        if let Some(known) = self.pictures.get(&key) {
+            return *known;
+        }
+        let (_, palettes) = self.palettes.as_ref()?;
+        let bytes = files.read(name).ok();
+        let picture = bytes.and_then(|bytes| palette::cut_out(&bytes, palettes).ok());
+        let sprite = picture.map(|picture| sprite(feed, picture));
+        self.pictures.insert(key, sprite);
         sprite
     }
     /// The pictures of a `.pba` file.

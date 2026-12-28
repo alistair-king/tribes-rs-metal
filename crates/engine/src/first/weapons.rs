@@ -28,7 +28,7 @@ const SPIN: f32 = 2.;
 const ENERGY: [f32; 2] = [2., 10.];
 /// Where a shape has its places for `mountPoint`. The first two turn up and
 /// down with the eyes.
-const MOUNTS: [&str; 4] = [
+pub(super) const MOUNTS: [&str; 4] = [
     "dummy hand",
     "dummy unused",
     "dummy midback",
@@ -344,13 +344,15 @@ fn muzzle(vm: &mut Vm<World>, id: u32, image: &Image) -> Transform {
     let body = look_of(vm, data);
     let weapon = look_of(vm, image.id);
     let base = vm.host.base(id);
-    let pitch = base.and_then(|base| base.body.as_ref());
-    let pitch = pitch.map_or(0., |body| body.pitch());
+    let player = base.and_then(|base| base.body.as_ref());
+    let pitch = player.map_or(0., |body| body.pitch());
+    let held = player.and_then(|body| Some(body.posture()?.hand(pitch)));
     let point = vm.host.number(image.id, "mountPoint") as usize;
     let hand = MOUNTS.get(point).and_then(|name| body.nodes.get(*name));
     let mut hand = hand.copied().unwrap_or(Transform::parse(""));
     if point < 2 {
         hand.rotation = matrix::from_euler([pitch, 0., 0.]);
+        hand.position = held.unwrap_or(hand.position);
     }
     let own = Transform {
         position: vm.host.floats(image.id, "mountOffset"),
@@ -359,6 +361,11 @@ fn muzzle(vm: &mut Vm<World>, id: u32, image: &Image) -> Transform {
     let end = weapon.nodes.get(MUZZLE);
     let end = end.copied().unwrap_or(Transform::parse(""));
     place.then(hand).then(own).then(end)
+}
+/// Turned so that ahead is there, however close that is.
+pub(super) fn facing(way: Vector) -> matrix::Rotation {
+    let far = way.map(|n| n * 1000.);
+    towards([0.; 3], far).unwrap_or(matrix::IDENTITY)
 }
 /// Turned so that ahead is there.
 pub(super) fn towards(from: Vector, to: Vector) -> Option<matrix::Rotation> {

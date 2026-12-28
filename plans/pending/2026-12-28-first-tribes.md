@@ -64,7 +64,7 @@ Readers return the types that drawing and collision already use. Code of the two
 - [ ] 6. **Screens and sound.** Main menu, options, in-game display, inventory, commander map. *Check:* start the game, choose a map, play, and quit, only with the original screens. Approved on 28 December 2026. In five parts:
   - [x] 1. **Menus.** Read the `.gui` files, draw their controls, and pass on mouse and keys. *Check:* the files are read to the last byte; the main menu opens by `console.cs`, and every button leads where its script says. (70 of the 76 files are read. The other six are older than the program, which has no use for them. Films don't play and are skipped.)
   - [x] 2. **From the menu into a match.** The player's program and the server run together, as in the original. *Check:* "Host game" with a chosen map ends in a match with the player in it, who can walk, shoot and leave. (Keys that you change and other settings aren't saved yet; that belongs to part 4.)
-  - [ ] 3. **The display in a match, and what weapons look like.** Health, energy, weapon, compass, chat, scores; explosions, tracers and beams. *Check:* each gauge shows what the server knows; pictures to compare.
+  - [x] 3. **The display in a match, and what weapons look like.** Health, energy, weapon, compass, chat, scores; players with their animations; explosions, tracers and beams. *Check:* each gauge shows what the server knows; pictures to compare. (There was no picture of the original program at hand, so they were only compared with what its code and files say.)
   - [ ] 4. **Settings, keys and sound.** *Check:* a changed key works and is still there after a restart; every sound that scripts play is found.
   - [ ] 5. **Inventory, objectives and the commander map.** *Check:* buy at a station and give an order, only with the original screens.
 - [ ] 7. **Training missions and bots.** *Check:* all eight training missions can be finished.
@@ -75,7 +75,7 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 
 ## Findings
 
-- **Files.** All 8,547 entries are read. Of the 3,425 pictures, 146 name palette 0, which no file has. They are parts of the in-game display, so step 6 has to find out what the program does with them. All others decode. The marks between the parts of a ground block are for the editor.
+- **Files.** All 8,547 entries are read. Of the 3,425 pictures, 146 name palette 0, which no file has. They are parts of the display in a match, and use the main palette. All others decode. The marks between the parts of a ground block are for the editor.
 - **Ground.** The rule for turned and flipped pictures was found by matching the edges of neighbours. With it, 2,500 random pairs on Raindance have no visible seam.
 - **Language.** Four scripts in `scripts.vol` and most of `ted.vol` are for a console that was gone before the game came out. Nothing runs them. How it calculates and compares is now read from the program, see [the notes](../../docs/original-executable.md#how-the-first-tribes-calculates-and-compares).
 - **Light in buildings.** `.dil` files have no public description. Their layout is known now, and tested on all 1,636.
@@ -92,10 +92,10 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 - **The whole match.** The test puts its player at the flags instead of walking there, as bots of the original never take flags. Six bots fight around them.
 - **`True` in conditions.** Stations only work if `"True"` counts on both sides of `&&`, as they ask `%thread == 1 && GameBase::isActive(%this)`. The program does the same: a text `True` counts as 1 wherever it needs a number.
 - **Things in the world.** The rules are in [the notes on the program](../../docs/original-executable.md#things-in-the-world-of-the-first-tribes). Players don't block each other yet.
-- **Weapons.** The rules are in [the notes on the program](../../docs/original-executable.md#weapons-of-the-first-tribes). The tests fire each weapon at another player and compare the damage, the kind of damage and who gets the credit with the data blocks. Explosions, tracers and beams aren't drawn yet.
+- **Weapons.** The rules are in [the notes on the program](../../docs/original-executable.md#weapons-of-the-first-tribes). The tests fire each weapon at another player and compare the damage, the kind of damage and who gets the credit with the data blocks. What they look like is in [another part of the notes](../../docs/original-executable.md#shots-and-explosions-of-the-first-tribes).
 - **Turrets, sensors, lifts and vehicles.** The rules are in the notes on the program, for [lifts and doors](../../docs/original-executable.md#lifts-and-doors-of-the-first-tribes), [sensors and turrets](../../docs/original-executable.md#sensors-and-turrets-of-the-first-tribes) and [vehicles](../../docs/original-executable.md#vehicles-of-the-first-tribes). On a mission the plasma, ELF, rocket and indoor turrets hurt an enemy, and leave their own team and anyone alone while they are switched off. Vehicles are bought at a station of Raindance. The box around a vehicle doesn't turn with it yet.
 - **Not compared with the original yet.** Joining goes by our reading of the program and by its scripts. Nobody ran the original server next to ours.
-- **Left out so far.** Lamps that a mission adds (`SimLight`), snow and rain, stars, moving parts of shapes, and the lens flare.
+- **Left out so far.** Lamps that a mission adds (`SimLight`), snow and rain, stars, the lens flare, flying debris, shadows, marks of bullets, and the shield around a player that is hit.
 
 ## Risks
 

@@ -374,10 +374,11 @@ fn new_object(vm: &mut Vm<World>, name: &str, class: &str, args: &[Rc<str>]) -> 
     let is_volume = vm.host.is_a(id, "SimVolume");
     let fields: &[&str] = match () {
         _ if is_volume => &["filename"],
+        _ if vm.host.is_a(id, "ChatMenu") => &["title"],
         _ if vm.host.is_item(id) => &["datablock", "count", "rotates"],
         _ => &["datablock", "destroyable"],
     };
-    if is_volume || vm.host.base(id).is_some() {
+    if fields.len() == 1 || vm.host.base(id).is_some() {
         for (field, value) in fields.iter().zip(args) {
             World::set_field(vm, id, field, "", value);
         }

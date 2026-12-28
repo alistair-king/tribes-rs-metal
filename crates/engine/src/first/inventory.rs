@@ -34,7 +34,8 @@ pub(super) struct Gear {
     pub mount: Option<(u32, i32)>,
     /// When the jet was on last.
     pub jetted: f64,
-    animation: i32,
+    /// What a script lets the player do, and how often it did.
+    pub animation: (i32, u32),
 }
 impl Gear {
     pub fn is_dead(&self) -> bool {
@@ -154,7 +155,9 @@ pub(super) const PLAYER: &[Row] = &[
         "True".into()
     }),
     ("setAnimation", 2, 2, |vm, a| {
-        change(vm, &a[0], |gear| gear.animation = to_int(&a[1]) as i32);
+        change(vm, &a[0], |gear| {
+            gear.animation = (to_int(&a[1]) as i32, gear.animation.1 + 1)
+        });
         "True".into()
     }),
     ("getDamageFlash", 1, 1, |vm, a| {

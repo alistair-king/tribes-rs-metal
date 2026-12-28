@@ -94,7 +94,10 @@ impl Match {
     }
     fn was_told(&self, text: &str) -> bool {
         let client = self.vm.host.server.client_by_id(self.client).unwrap();
-        client.messages.iter().any(|(_, line)| line.contains(text))
+        client
+            .messages
+            .iter()
+            .any(|(_, _, line)| line.contains(text))
     }
     fn number(&self, name: &str) -> f32 {
         self.vm.global(name).parse().unwrap()

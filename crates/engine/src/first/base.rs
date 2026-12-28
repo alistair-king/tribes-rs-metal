@@ -2,6 +2,7 @@
 //! and animations. Each rule comes from the original program.
 use super::{
     collision::dot,
+    effects::{self, UP},
     functions::{id_text, number, text_of, truth, FAILED},
     moving, ray, shots, space, vehicles,
     world::{self, State, Thread, World},
@@ -539,6 +540,11 @@ pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     }
     let name = format!("on{}", state_name(state));
     world::callback(vm, id, &name, &[]);
+    if state == State::Destroyed && !vm.host.is_a(id, "Mine") {
+        let explosion = vm.host.text(data, "explosionId").to_owned();
+        let middle = super::sensors::middle(&vm.host, id);
+        effects::explosion(vm, &explosion, middle, UP, 1);
+    }
     // Nothing stays of a vehicle.
     if state == State::Destroyed && vm.host.is_a(id, "Flier") {
         world::delete(vm, id);
@@ -546,7 +552,7 @@ pub(super) fn set_damage(vm: &mut Vm<World>, id: u32, damage: f32) {
     }
     // Mines and hand grenades blow up then.
     if state == State::Destroyed && vm.host.is_a(id, "Mine") {
-        shots::explode(vm, id, data);
+        shots::explode(vm, id, data, UP);
         world::delete(vm, id);
     }
 }

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.9 — 2026-12-28
+
+### Added
+
+- The first Tribes, step 6, part 3: the display in a match. It shows health, energy, weapons with their ammunition, compass, clock, crosshair, marks over players, chat, scores and the menus that open with Tab and `V`. You can write to others and zoom.
+- Players of the first Tribes can be seen, with their skins and weapons. They run, crouch, jet, look up and down, fall and die with the original animations.
+- Weapons of the first Tribes show what they do: tracers, trails, smoke, lasers, lightning and explosions, with their light.
+
+### Changed
+
+- Players of the first Tribes see from where their head is, and shots start at the hand in the pose of aiming. Before, both came from the shape at rest.
+
+### Fixed
+
+- Shapes of the first Tribes no longer slide away when an animation moves the box around them.
+
 ## 0.3.8 — 2026-12-28
 
 ### Added

@@ -287,7 +287,7 @@ pub(super) fn view(world: &World, id: u32, turned: Option<&str>) -> [Vector; 2] 
     let mut rotation = at.rotation;
     let from = match base.and_then(|base| base.body.as_ref()) {
         Some(body) => {
-            let eye = body.eye(at);
+            let eye = body.eye(at, 0.);
             rotation = eye.rotation;
             eye.position
         }

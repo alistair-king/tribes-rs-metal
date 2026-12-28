@@ -1,15 +1,18 @@
 //! Mouse and keys for the controls, and what they set off.
 use super::{
-    call_if_known, find, functions, helpers, hide,
+    call_if_known, find, functions, gauges, helpers, hide,
     lists::{self, LINE},
     push, show, Control, BUTTON,
 };
 use crate::{
     draw::{Event, Kind, CTRL, SHIFT},
-    first::world::World,
+    first::{chat, world::World},
     vm::{from_bytes, to_bytes, Vm},
 };
+use std::rc::Rc;
 
+/// Shows the menu of the server.
+const MENU: &str = "FearGui::MenuDisplayCtrl";
 const LEFT_BUTTON: u32 = 0;
 /// What the numbers that controls send are for.
 const PAGES: std::ops::Range<u32> = 100_002..109_999;
@@ -110,7 +113,7 @@ fn control_at(world: &World, at: [i32; 2]) -> Option<u32> {
     let mut found = None;
     loop {
         let control = world.screens.at(id);
-        if control.is_active || control.is_scroll() {
+        if control.is_active || control.is_scroll() || control.is(MENU) {
             found = Some(id);
         }
         if let Some(scroll) = lists::scroll(world, id) {
@@ -191,6 +194,17 @@ fn pressed(vm: &mut Vm<World>) {
         let line = (at[1] - vm.host.area(id).at[1]) / LINE;
         if (line as usize) < control.list.lines.len() {
             choose(vm, id, line as usize);
+        }
+    } else if control.is(MENU) || control.is("FearGui::ScoreListCtrl") {
+        let line = at[1] - vm.host.area(id).at[1];
+        if !control.is(MENU) {
+            if let Some(client) = gauges::client_at(&vm.host, line) {
+                vm.host.local.chosen = Some(client);
+                let call = format!("remoteEval(2048, SelectClient, {client});");
+                vm.eval_text(&call);
+            }
+        } else if let Some(key) = gauges::entry_at(&vm.host, line) {
+            chat::press(vm, key);
         }
     } else if control.is_edit() {
         let letters = to_bytes(&control.text).len();
@@ -292,12 +306,24 @@ fn key(vm: &mut Vm<World>, name: &str, modifiers: u32) -> bool {
     let editing = editing.filter(|id| vm.host.screens.at(*id).is_edit());
     match name {
         "escape" if vm.host.screens.unfolded.take().is_some() => return true,
+        "escape" if editing.is_some_and(|id| vm.host.screens.at(id).is(super::SAY)) => {
+            said(vm, editing.unwrap());
+            return true;
+        }
         "escape" if has_dialog => return press_named(vm, "DialogEscapeButton"),
         "escape" => {
             call_if_known(vm, "Canvas", "handleEscapeKey");
             return false;
         }
         "return" | "numpadenter" | "enter" => {
+            if let Some(id) = editing.filter(|id| vm.host.screens.at(*id).is(super::SAY)) {
+                let text = said(vm, id);
+                if !text.is_empty() {
+                    let channel = vm.global("pref::msgChannel");
+                    vm.call("say", &[channel, text]);
+                }
+                return true;
+            }
             if let Some(id) = editing {
                 focus(vm, None);
                 if !vm.host.screens.controls.contains_key(&id) {
@@ -327,6 +353,15 @@ fn key(vm: &mut Vm<World>, name: &str, modifiers: u32) -> bool {
         return true;
     }
     false
+}
+
+/// Close the line for the chat and return what is in it.
+fn said(vm: &mut Vm<World>, id: u32) -> Rc<str> {
+    vm.host.screens.focus = None;
+    let control = vm.host.screens.at_mut(id);
+    control.is_visible = false;
+    control.chosen = [0; 2];
+    std::mem::take(&mut control.text)
 }
 
 /// The letters of a text that are selected, in order.

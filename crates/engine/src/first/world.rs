@@ -81,6 +81,7 @@ pub struct World {
     pub(super) space: space::Space,
     /// The shapes that were needed, by their files.
     pub(super) looks: HashMap<String, Rc<space::Look>>,
+    pub(super) effects: super::effects::Effects,
     pub(super) solids: Option<Rc<collision::Solids>>,
     /// Something that players can run into is new, gone or somewhere else.
     pub(super) is_changed: bool,
@@ -136,6 +137,8 @@ pub(super) struct Base {
     pub wish: Move,
     /// The teams that see it, one bit for each.
     pub seen_by: u32,
+    /// Something near it jams sensors.
+    pub is_jammed: bool,
     pub barrel: Option<turrets::Barrel>,
     pub flight: Option<Box<vehicles::Flight>>,
     /// The way of a lift or a door.
@@ -250,6 +253,12 @@ impl World {
     }
     pub(super) fn base_mut(&mut self, id: u32) -> Option<&mut Base> {
         self.objects.get_mut(&id)?.base.as_deref_mut()
+    }
+    /// Everything that has a place, a team and damage.
+    pub(super) fn objects_with_base(&self) -> impl Iterator<Item = u32> + '_ {
+        let all = self.objects.iter();
+        all.filter(|(_, object)| object.base.is_some())
+            .map(|(id, _)| *id)
     }
     /// The data block of an object.
     pub fn data(&self, id: u32) -> Option<u32> {

@@ -4,6 +4,7 @@
 mod art;
 pub mod file;
 mod functions;
+pub(super) mod gauges;
 mod helpers;
 mod input;
 mod lists;
@@ -21,7 +22,7 @@ use std::{
 pub use art::Art;
 pub(super) use functions::register;
 pub use input::event;
-pub use paint::draw;
+pub(super) use paint::draw;
 
 /// Bits of `flags`.
 const VISIBLE: u32 = 1;
@@ -252,6 +253,32 @@ impl World {
 pub(super) fn shows_world(world: &World) -> bool {
     let page = world.screens.open.first();
     page.is_some_and(|page| world.screens.at(*page).class == "SimGui::TSControl")
+}
+/// The first control of a class on the page.
+fn of_class(world: &World, class: &str) -> Option<u32> {
+    let family = world.family(*world.screens.open.first()?);
+    let mut family = family.into_iter();
+    family.find(|id| world.screens.get(*id).is_some_and(|it| it.is(class)))
+}
+const SAY: &str = "FearGui::FearGuiChat";
+/// Let the player type something for the others.
+pub(super) fn say(vm: &mut Vm<World>) {
+    if let Some(id) = of_class(&vm.host, SAY) {
+        let screens = &mut vm.host.screens;
+        screens.at_mut(id).is_visible = true;
+        screens.focus = Some(id);
+    }
+}
+/// How many lines the display of the chat has.
+pub(super) fn chat_lines(world: &World) -> u32 {
+    let display = of_class(world, "FearGui::FearGuiChatDisplay");
+    let lines = display.map_or(0, |id| world.screens.at(id).number("lines"));
+    world.local.chat.lines.unwrap_or(lines)
+}
+/// A text on the page gets the keys.
+pub(super) fn is_typing(world: &World) -> bool {
+    let focus = world.screens.focus;
+    focus.is_some_and(|id| world.screens.at(id).is_edit())
 }
 /// The control that scripts mean: by its number, by the name of that number or
 /// by its own name.

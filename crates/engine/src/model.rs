@@ -119,6 +119,20 @@ pub struct Sequence {
     pub moments: Vec<(f32, u32)>,
     /// In the first game, each node has keys of its own.
     moves: Vec<KeyedMove>,
+    /// So does each object.
+    shows: Vec<KeyedState>,
+    /// Materials that others take the place of.
+    swaps: Vec<Swap>,
+}
+/// When an object is visible, and which of its frames counts.
+struct KeyedState {
+    object: usize,
+    keys: Vec<(f32, Option<bool>, Option<usize>)>,
+}
+/// From when on which material is there instead of another.
+struct Swap {
+    material: usize,
+    keys: Vec<(f32, usize)>,
 }
 /// How a node moves: parts of the length, each with what it is there.
 struct KeyedMove {
@@ -138,6 +152,7 @@ impl KeyedMove {
         }
     }
 }
+#[derive(Default)]
 pub struct Model {
     /// Lowest and highest corner.
     pub bounds: [Vector; 2],
@@ -158,6 +173,8 @@ pub struct Model {
 /// What a set of running sequences makes of a model.
 pub struct Pose {
     pub nodes: Vec<Transform>,
+    /// Materials, and what takes their place.
+    pub materials: Vec<(usize, usize)>,
     /// Size along each axis of a node, before its transform.
     pub scales: Vec<Vector>,
     pub objects: Vec<State>,
@@ -421,6 +438,8 @@ impl Record {
             },
             travel: travel.unwrap_or_default(),
             moves: Vec::new(),
+            shows: Vec::new(),
+            swaps: Vec::new(),
             moments: {
                 let triggers = all.triggers.get(self.triggers).unwrap_or_default();
                 let on = triggers.iter().filter(|(bits, _)| bits & TRIGGER_ON != 0);
@@ -481,6 +500,14 @@ fn sorted(clusters: &[[usize; 3]], all: Vec<Vec<Face>>) -> Vec<Vec<Face>> {
     kept.map(|(faces, _)| faces).collect()
 }
 impl Mesh {
+    /// How many frames of positions and of places in pictures there are.
+    pub fn frames(&self) -> [usize; 2] {
+        [
+            (self.positions.len(), self.frame),
+            (self.uvs.len(), self.uv_frame),
+        ]
+        .map(|(all, one)| (all / one.max(1)).max(1))
+    }
     /// What to draw of one frame, sorted by material.
     pub fn triangles(&self, frame: usize, uv_frame: usize) -> (Vec<Vertex>, Vec<Piece>) {
         let point = |corner: u16| {
@@ -1162,13 +1189,28 @@ impl Model {
             rotation: matrix::from_quaternion(node.rotation),
         };
         let mut local: Vec<_> = self.nodes.iter().map(rest).collect();
-        for (sequence, at) in moving {
+        let mut materials = Vec::new();
+        for (sequence, at) in moving.clone() {
             for moved in &sequence.moves {
                 local[moved.node] = moved.at(at);
+            }
+            for swap in &sequence.swaps {
+                let key = swap.keys.iter().rfind(|(from, _)| *from <= at);
+                materials.extend(key.map(|(_, new)| (swap.material, *new)));
             }
         }
         let mut scales = vec![[1.; 3]; local.len()];
         let mut objects: Vec<_> = self.objects.iter().map(|o| o.state).collect();
+        for (sequence, at) in moving {
+            for shown in &sequence.shows {
+                let state = &mut objects[shown.object];
+                for (_, visible, frame) in shown.keys.iter().filter(|key| key.0 <= at) {
+                    state.visible = visible.map_or(state.visible, |is| f32::from(u8::from(is)));
+                    state.frame = frame.unwrap_or(state.frame);
+                    state.uv_frame = state.frame;
+                }
+            }
+        }
         let mut decals: Vec<_> = self.decals.iter().map(|d| d.frame).collect();
         for (sequence, at) in &running {
             let turns = sequence.rotations.iter().map(|t| {
@@ -1229,6 +1271,7 @@ impl Model {
         }
         Pose {
             nodes,
+            materials,
             scales,
             objects,
             decals,

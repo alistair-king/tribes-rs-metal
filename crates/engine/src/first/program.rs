@@ -1,7 +1,7 @@
 //! The program of a player: it starts with the original script, which opens
 //! the menu, and it shows the screens in a window.
 use super::{
-    local,
+    local::{self, Aim},
     player::TICK,
     scene::Scene,
     screen::{self, Art, USUAL},
@@ -119,11 +119,9 @@ impl Program {
             Err(e) => self.vm.print(Level::Error, e.to_string()),
         }
     }
-    /// The mission through the eyes of the player.
-    fn draw_world(&mut self, size: [f32; 2]) {
-        let Some((_, scene)) = &mut self.scene else {
-            return;
-        };
+    /// The mission through the eyes of the player, whose place it returns.
+    fn draw_world(&mut self, size: [f32; 2]) -> Option<Aim> {
+        let (_, scene) = self.scene.as_mut()?;
         let part = (self.rest / f64::from(TICK)) as f32;
         let before = &self.before;
         let world = &self.vm.host;
@@ -131,11 +129,12 @@ impl Program {
             .iter()
             .map(|(id, old)| (*id, matrix::blend(*old, world.place(*id), part)))
             .collect();
-        let Some(eye) = local::eye(world, |id| places.get(&id).copied()) else {
-            return;
-        };
-        scene.follow(&mut self.vm, &mut self.feed, |id| places.get(&id).copied());
-        scene.draw(&mut self.feed, eye, size);
+        let aim = local::eye(world, |id| places.get(&id).copied())?;
+        let time = self.vm.host.server.time + self.rest;
+        let place = |id| places.get(&id).copied();
+        scene.follow(&mut self.vm, &mut self.feed, Some(&aim), time, place);
+        scene.draw(&mut self.feed, aim.eye, aim.wide, size);
+        Some(aim)
     }
 }
 impl Game for Program {
@@ -165,10 +164,12 @@ impl Game for Program {
             area: [0., 0., size[0], size[1]],
             ..View::default()
         };
-        if screen::shows_world(&self.vm.host) {
-            self.draw_world(size);
-        }
-        screen::draw(&mut self.vm, &mut self.art, &mut self.feed, self.scale);
+        let aim = match screen::shows_world(&self.vm.host) {
+            true => self.draw_world(size),
+            false => None,
+        };
+        let (vm, art, feed) = (&mut self.vm, &mut self.art, &mut self.feed);
+        screen::draw(vm, art, feed, self.scale, aim);
         self.feed.close_view(0);
         self.feed.capture_mouse = !self.vm.host.screens.shows_cursor;
         self.feed.quit = self.vm.host.screens.wants_to_quit;

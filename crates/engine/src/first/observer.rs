@@ -144,7 +144,7 @@ fn around(world: &World, target: u32, at: Transform, far: f32) -> Transform {
     }
     let place = world.place(target);
     let body = world.base(target).and_then(|base| base.body.as_deref());
-    let mut eye = body.map_or(place, |body| Body::eye(body, place));
+    let mut eye = body.map_or(place, |body| Body::eye(body, place, 0.));
     eye.position = eye.point([0., far, 0.]);
     eye
 }

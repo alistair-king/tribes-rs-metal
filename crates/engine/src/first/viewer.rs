@@ -144,7 +144,7 @@ impl Game for Viewer {
         }
         let eye = self.eye();
         self.feed.clear();
-        self.scene.draw(&mut self.feed, eye, size);
+        self.scene.draw(&mut self.feed, eye, 1., size);
         self.feed.close_view(0);
         self.feed.capture_mouse = self.looking;
         &mut self.feed

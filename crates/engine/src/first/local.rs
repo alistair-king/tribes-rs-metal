@@ -2,15 +2,16 @@
 //! it talks to the server over the network, even on the same computer. Here
 //! both share the world, and their calls wait for the next step.
 use super::{
+    chat::{self, Chat},
     client::{self, Person},
-    functions::{id_text, truth},
+    functions::id_text,
     keys::{self, Keys},
-    player::Move,
-    ray,
+    player::{Move, TICK},
+    ray, screen,
     world::{self, World, MANAGER},
 };
 use crate::{
-    draw::Event,
+    draw::{Event, Kind, SHIFT},
     matrix::{self, Transform},
     vm::{number::to_int, Native, Vm},
 };
@@ -49,6 +50,12 @@ mod action {
     pub const LOOK_DOWN: u32 = 220_222;
     pub const TURN_LEFT: u32 = 220_223;
     pub const TURN_RIGHT: u32 = 220_224;
+    pub const ZOOM: u32 = 220_113;
+    pub const NEXT_ZOOM: u32 = 220_114;
+    pub const SAY: u32 = 220_200;
+    pub const CHAT_SIZE: u32 = 220_201;
+    pub const CHAT_PAGE: u32 = 220_202;
+    pub const MENU_PAGE: u32 = 220_203;
 }
 
 #[derive(Default)]
@@ -70,6 +77,66 @@ pub(super) struct Local {
     pub is_outside: bool,
     /// All objects have arrived since the last look.
     pub has_objects: bool,
+    /// Seconds since the program connected.
+    pub time: f64,
+    /// Seconds on the clock, less than none until something is over.
+    pub timer: f64,
+    pub zoom: Zoom,
+    pub chat: Chat,
+    /// The page of the scores is open.
+    shows_scores: bool,
+    /// Whose line of the scores was clicked.
+    pub chosen: Option<u32>,
+}
+/// How the camera shows what is far away larger.
+#[derive(Default)]
+pub(super) struct Zoom {
+    /// The step in `ZOOMS`.
+    step: usize,
+    is_on: bool,
+    /// The angle and the time when it last changed.
+    from: Option<(f32, f64)>,
+    /// When the step last changed.
+    chosen: Option<f64>,
+}
+/// Degrees from side to side.
+const USUAL_VIEW: f32 = 90.;
+const ZOOMS: [f32; 4] = [45., 22.5, 11.25, 5.625];
+impl Zoom {
+    fn angle(&self, time: f64) -> f32 {
+        /// Seconds from one angle to the next.
+        const SPEED: f64 = 0.2;
+        let goal = if self.is_on {
+            ZOOMS[self.step]
+        } else {
+            USUAL_VIEW
+        };
+        let Some((from, start)) = self.from.filter(|_| self.is_on) else {
+            return goal;
+        };
+        from + (goal - from) * ((time - start) / SPEED).clamp(0., 1.) as f32
+    }
+    /// The number to show for a while after it changed.
+    pub fn shown(&self, time: f64) -> Option<u32> {
+        const SHOWN: f64 = 2.;
+        let is_new = self.chosen.is_some_and(|start| time - start < SHOWN);
+        is_new.then_some((USUAL_VIEW / ZOOMS[self.step]) as u32)
+    }
+    fn next(&mut self, back: bool, time: f64) {
+        self.from = Some((self.angle(time), time));
+        self.chosen = Some(time);
+        let count = ZOOMS.len();
+        self.step = (self.step + if back { count - 1 } else { 1 }) % count;
+    }
+}
+/// Where the player looks from, and half of what it shows from side to side,
+/// one metre ahead.
+#[derive(Clone, Copy)]
+pub(super) struct Aim {
+    pub eye: Transform,
+    pub wide: f32,
+    /// The player whose eyes these are.
+    pub inside: Option<u32>,
 }
 /// What the keys want at the moment.
 #[derive(Default)]
@@ -90,6 +157,22 @@ struct Held {
 impl Local {
     pub fn client(&self) -> Option<u32> {
         self.client
+    }
+    /// What the keys move.
+    pub fn steered(&self, world: &World) -> Option<u32> {
+        world.server.client_by_id(self.client?)?.control
+    }
+    /// How far the mouse turned since the last tick: left and up.
+    pub fn turned(&self) -> [f32; 2] {
+        self.held.turn
+    }
+    /// The living body of the player, if the keys move it or what it sits in.
+    pub fn body(&self, world: &World) -> Option<u32> {
+        let client = world.server.client_by_id(self.client?)?;
+        let id = client.owned?;
+        let is_alive = world.base(id).is_some_and(|base| !base.gear.is_dead());
+        let steered = client.control?;
+        (is_alive && !world.is_a(steered, "ObserverCamera")).then_some(id)
     }
     pub fn is_playing(&self) -> bool {
         self.client.is_some() && self.page == Some(PLAY) && !self.is_away
@@ -150,12 +233,16 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
     }),
 ];
 pub(super) fn register(vm: &mut Vm<World>) {
-    for &(name, min, max, run) in TABLE.iter().chain(keys::TABLE) {
+    for &(name, min, max, run) in TABLE.iter().chain(keys::TABLE).chain(chat::TABLE) {
         vm.register("", name, min, max, run);
     }
     vm.register("Client", "exitLobbyMode", 0, 0, |vm, _| {
         let local = &mut vm.host.local;
         (local.is_away, local.page) = (false, None);
+        "True".into()
+    });
+    vm.register("Client", "centerPrint", 2, 2, |vm, a| {
+        chat::center(vm, a);
         "True".into()
     });
 }
@@ -164,6 +251,12 @@ pub(super) fn register(vm: &mut Vm<World>) {
 pub(super) fn act(vm: &mut Vm<World>, number: u32, value: f32) {
     let local = &mut vm.host.local;
     let is_playing = local.is_playing();
+    let time = local.time;
+    // The same way of the mouse turns less if everything looks larger.
+    let value = match number {
+        action::YAW | action::PITCH => value * local.zoom.angle(time) / USUAL_VIEW,
+        _ => value,
+    };
     let held = &mut local.held;
     match number {
         action::ESCAPE => {
@@ -171,10 +264,35 @@ pub(super) fn act(vm: &mut Vm<World>, number: u32, value: f32) {
             vm.host.local.is_away = true;
             vm.call("EnterLobbyMode", &[]);
         }
+        action::SAY => {
+            vm.set_global("pref::msgChannel", format!("{value}"));
+            screen::say(vm);
+        }
+        action::CHAT_SIZE => {
+            let now = screen::chat_lines(&vm.host);
+            vm.host.local.chat.resize(now, value as i32);
+        }
+        action::CHAT_PAGE => {
+            let lines = screen::chat_lines(&vm.host) as usize;
+            vm.host.local.chat.turn_page(value < 0., lines);
+        }
+        action::MENU_PAGE if value == 1. => {
+            let name = ["scoresOn", "scoresOff"][usize::from(local.shows_scores)];
+            local.asked.push((name.into(), Vec::new()));
+        }
         _ if !is_playing => {}
         action::YAW => held.turn[0] += value,
         action::PITCH => held.turn[1] += value,
-        action::VIEW => local.is_outside = !local.is_outside,
+        action::VIEW => {
+            local.is_outside = !local.is_outside;
+            local.zoom.is_on = false;
+        }
+        action::ZOOM => {
+            let zoom = &mut local.zoom;
+            zoom.is_on = value != 0. && !local.is_outside;
+            zoom.from = None;
+        }
+        action::NEXT_ZOOM => local.zoom.next(value <= 0., time),
         action::FIRE | action::HOLD_FIRE => {
             held.fire = number == action::FIRE;
             let is_down = held.fire;
@@ -215,10 +333,45 @@ pub(super) fn let_go(vm: &mut Vm<World>) {
 pub(super) fn event(vm: &mut Vm<World>, event: &Event) -> bool {
     let local = &vm.host.local;
     let is_there = local.client.is_some() && local.page.is_some() && !local.is_away;
-    if is_there {
+    if !is_there {
+        return false;
+    }
+    let shows_cursor = vm.host.screens.shows_cursor;
+    let is_for_page = match event.kind {
+        Kind::Motion => shows_cursor && event.code == 0,
+        Kind::Button | Kind::Wheel => shows_cursor,
+        Kind::Text => true,
+        Kind::Key => event.down != 0 && screen::is_typing(&vm.host),
+        _ => false,
+    };
+    if is_for_page {
+        screen::event(vm, event);
+    } else if !takes_key(vm, event) {
         keys::event(vm, event);
     }
-    is_there
+    true
+}
+/// Give a key to an open menu.
+fn takes_key(vm: &mut Vm<World>, event: &Event) -> bool {
+    if event.kind != Kind::Key || event.down == 0 {
+        return false;
+    }
+    let mut letters = event.name.chars();
+    match (letters.next(), letters.next()) {
+        _ if event.name == "escape" => chat::escape(vm),
+        (Some(letter), None) => {
+            let is_large = event.modifiers & SHIFT != 0;
+            chat::press(
+                vm,
+                if is_large {
+                    letter.to_ascii_uppercase()
+                } else {
+                    letter
+                },
+            )
+        }
+        _ => false,
+    }
 }
 
 /// Tell the server what the keys want in the next tick.
@@ -239,9 +392,12 @@ pub(super) fn steer(vm: &mut Vm<World>) {
     };
     client::steer(vm, client, wish);
 }
-/// Where the player looks from. `place` knows better where things are between
+/// What the player sees. `place` knows better where things are between
 /// two ticks.
-pub(super) fn eye(world: &World, place: impl Fn(u32) -> Option<Transform>) -> Option<Transform> {
+pub(super) fn eye(world: &World, place: impl Fn(u32) -> Option<Transform>) -> Option<Aim> {
+    let wide = (world.local.zoom.angle(world.local.time) * 0.5)
+        .to_radians()
+        .tan();
     let client = world.server.client_by_id(world.local.client?)?;
     let id = client.control?;
     let base = world.base(id)?;
@@ -255,15 +411,19 @@ pub(super) fn eye(world: &World, place: impl Fn(u32) -> Option<Transform>) -> Op
     let Some(body) = &base.body else {
         let turned = matrix::from_euler([base.rotation[0] + up, 0., base.rotation[2] + left]);
         feet.rotation = turned;
-        return Some(feet);
+        return Some(Aim {
+            eye: feet,
+            wide,
+            inside: None,
+        });
     };
     feet.rotation = matrix::multiply(matrix::from_euler([0., 0., left]), feet.rotation);
-    let mut eye = body.eye(feet);
-    eye.rotation = matrix::multiply(eye.rotation, matrix::from_euler([up, 0., 0.]));
+    let mut eye = body.eye(feet, up);
     if world.local.is_outside {
         eye = ray::behind(world, eye, BEHIND, id);
     }
-    Some(eye)
+    let inside = (!world.local.is_outside).then_some(id);
+    Some(Aim { eye, wide, inside })
 }
 /// Pass on what the player and the server have for each other.
 pub(super) fn step(vm: &mut Vm<World>) {
@@ -273,6 +433,8 @@ pub(super) fn step(vm: &mut Vm<World>) {
     let Some(id) = vm.host.local.client else {
         return;
     };
+    vm.host.local.time += f64::from(TICK);
+    vm.host.local.timer += f64::from(TICK);
     for (name, args) in std::mem::take(&mut vm.host.local.asked) {
         client::remote(vm, id, &name, &args);
     }
@@ -289,10 +451,8 @@ pub(super) fn step(vm: &mut Vm<World>) {
         args.extend_from_slice(&call[1..]);
         vm.call(&format!("remote{}", call[0]), &args);
     }
-    for (_, text) in messages {
-        let shown = vm.call("onClientMessage", &["0".into(), text]);
-        // The display of the match will show them.
-        let _ = truth(&shown);
+    for (kind, sender, text) in messages {
+        chat::receive(vm, sender, kind, text);
     }
     show_page(vm, id);
 }
@@ -317,14 +477,30 @@ pub(super) fn got_objects(vm: &mut Vm<World>) {
     vm.host.local.has_objects = true;
     vm.call("onClientGhostAlwaysDone", &[]);
 }
+/// The scores are a dialog over the page.
+const SCORES: &str = r#"GuiPushDialog(MainWindow, "gui\\score.gui");"#;
 /// Open the page that the server wants.
 fn show_page(vm: &mut Vm<World>, id: u32) {
     let client = vm.host.server.client_by_id(id);
-    let Some(wanted) = client.map(|client| client.screen) else {
+    let wanted = client.map(|client| (client.screen, client.shows_scores));
+    let Some((wanted, shows_scores)) = wanted else {
         return;
     };
     let local = &mut vm.host.local;
-    if local.is_away || local.page == Some(wanted) {
+    if local.is_away {
+        return;
+    }
+    if local.page == Some(wanted) {
+        if local.shows_scores != shows_scores {
+            local.shows_scores = shows_scores;
+            let is_page = shows_scores || wanted != PLAY;
+            vm.eval_text(if shows_scores {
+                SCORES
+            } else {
+                "GuiPopDialog(MainWindow);"
+            });
+            vm.host.screens.shows_cursor = is_page;
+        }
         return;
     }
     let script = match wanted {
@@ -339,6 +515,8 @@ fn show_page(vm: &mut Vm<World>, id: u32) {
         _ => return,
     };
     local.page = Some(wanted);
+    // The page takes all dialogs away.
+    local.shows_scores = false;
     let_go(vm);
     vm.eval_text(script);
 }

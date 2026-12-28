@@ -1,7 +1,7 @@
 //! The players that are connected to a server, and their teams.
 use super::{
     bots,
-    functions::{id_text, number, text_of, FAILED},
+    functions::{id_text, number, text_of, truth, FAILED},
     inventory, local, observer,
     player::Move,
     world::{self, Fields, World, MANAGER},
@@ -45,12 +45,14 @@ pub struct Client {
     /// What a station offers, and what its list marks as affordable.
     shopping: BTreeSet<u32>,
     buying: BTreeSet<u32>,
-    score: (Rc<str>, i32),
+    pub(super) score: (Rc<str>, i32),
+    /// The player sees the scores.
+    pub(super) shows_scores: bool,
     pub(super) fields: Fields,
     /// Calls from the server that wait for the player's program.
     pub calls: Vec<Vec<Rc<str>>>,
-    /// Lines of text for the player, each with its kind.
-    pub messages: Vec<(i32, Rc<str>)>,
+    /// Lines of text for the player, each with its kind and its sender.
+    pub messages: Vec<(i32, u32, Rc<str>)>,
     /// Orders from the map of the commander, and what became of them.
     pub orders: Vec<Vec<Rc<str>>>,
     /// The server is ready to show its objects.
@@ -74,11 +76,7 @@ pub(super) const TABLE: &[Row] = &[
         vm.host.all(&["TeamGroup"]).count().into()
     }),
     ("getTeamName", 1, 1, |vm, a| {
-        let team = to_int(&a[0]) as i32;
-        match team {
-            -1 => "unnamed".into(),
-            _ => vm.global(&format!("Server::teamName{team}")).into(),
-        }
+        team_name(vm, to_int(&a[0]) as i32).into()
     }),
     ("getNumItems", 0, 0, |vm, _| {
         vm.host.all_data("ItemData").count().into()
@@ -120,10 +118,20 @@ pub(super) const TABLE: &[Row] = &[
     ("issueTargCommand", 5, 6, |vm, a| order(vm, &a[1], a)),
     ("setCommandStatus", 3, 3, |vm, a| order(vm, &a[0], a)),
     // The player list, which a server only passes on.
-    ("setClientScoreHeading", 1, 1, |_, _| "True".into()),
-    ("setTeamScoreHeading", 1, 1, |_, _| "True".into()),
+    ("setClientScoreHeading", 1, 1, |vm, a| {
+        vm.host.server.headings[0] = a[0].clone();
+        "True".into()
+    }),
+    ("setTeamScoreHeading", 1, 1, |vm, a| {
+        vm.host.server.headings[1] = a[0].clone();
+        "True".into()
+    }),
 ];
 pub(super) const CLIENT: &[Row] = &[
+    ("setMenuScoreVis", 2, 2, |vm, a| {
+        let is_shown = truth(&a[1]);
+        with(vm, &a[0], |client| client.shows_scores = is_shown)
+    }),
     ("getFirst", 0, 0, |vm, _| {
         let first = vm.host.server.clients.first();
         first.map_or(FAILED.into(), |client| client.id.into())
@@ -239,9 +247,10 @@ pub(super) const CLIENT: &[Row] = &[
     }),
     ("sendMessage", 3, 4, |vm, a| {
         let kind = to_int(&a[1]) as i32;
+        let sender = a.get(3).map_or(0, |sender| to_int(sender));
         with(vm, &a[0], |client| {
             if !client.is_bot {
-                client.messages.push((kind, a[2].clone()));
+                client.messages.push((kind, sender, a[2].clone()));
             }
         })
     }),
@@ -288,6 +297,17 @@ pub(super) const TEAM: &[Row] = &[
         "True".into()
     }),
 ];
+/// How a player is painted.
+pub(super) fn skin(world: &World, client: u32) -> Rc<str> {
+    let client = world.server.client_by_id(client);
+    client.map_or("base".into(), |client| client.skin.clone())
+}
+pub(super) fn team_name(vm: &Vm<World>, team: i32) -> Rc<str> {
+    match team {
+        -1 => "unnamed".into(),
+        _ => vm.global(&format!("Server::teamName{team}")),
+    }
+}
 pub(super) type Objectives = BTreeMap<i32, BTreeMap<i32, Rc<str>>>;
 
 /// Something about a client, or an empty text without one.
