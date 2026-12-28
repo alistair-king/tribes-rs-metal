@@ -144,7 +144,7 @@ No independent person has reviewed this.
 
 ## What we don't know
 
-- How well a long match goes. On 27 December 2026 the user joined two servers, "PyroLAN Tribes 2" twice and "Fission Core | CTF" once, and reported that everything worked. The terminal showed the whole way into the game each time, and no packet that we couldn't read. There is no log of the packets, and we don't know how long each visit was.
+- Whether a long match has errors that don't show in the game. On 27 December 2026 the user joined two servers, "PyroLAN Tribes 2" twice and "Fission Core | CTF" once, and reported that everything worked. The terminal showed the whole way into the game each time, and no packet that we couldn't read. There is no log of the packets, and we don't know how long each visit was. On 28 December 2026 the user played on the bots server until the map ended, and the next map loaded without a problem. There is no log of that either.
 - How many servers and players there are today, and what they run. The [handbook](https://modding.tribes2wiki.com/07-community-patches/tribesnext-qol) names Classic with later changes, and we only have the version from the installer.
 - Whether servers have checks of their own in their scripts.
 - The bits of protocol 52.
