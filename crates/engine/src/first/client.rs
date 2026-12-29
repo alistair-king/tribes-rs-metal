@@ -27,7 +27,7 @@ pub struct Client {
     pub(super) person: Person,
     address: Rc<str>,
     pub(super) team: i32,
-    skin: Rc<str>,
+    pub(super) skin: Rc<str>,
     /// The body of the player.
     pub(super) owned: Option<u32>,
     /// What the keys of the player move.
@@ -38,7 +38,7 @@ pub struct Client {
     has_data: bool,
     pub(super) screen: i32,
     /// What a station offers, and what its list marks as affordable.
-    shopping: BTreeSet<u32>,
+    pub(super) shopping: BTreeSet<u32>,
     pub(super) buying: BTreeSet<u32>,
     pub(super) score: (Rc<str>, i32),
     /// The player sees the scores.
@@ -366,6 +366,22 @@ pub(super) fn spawn(vm: &mut Vm<World>, args: &[Rc<str>]) -> Option<u32> {
     }
     let group = vm.host.object("MissionCleanup");
     World::add(vm, id, group).then_some(id)
+}
+/// Someone on another server.
+pub(super) fn known(world: &mut World, id: u32) -> &mut Client {
+    let clients = &mut world.server.clients;
+    let place = clients.iter().position(|client| client.id == id);
+    let place = place.unwrap_or_else(|| {
+        let client = Client {
+            id,
+            team: -1,
+            skin: "base".into(),
+            ..Client::default()
+        };
+        clients.push(client);
+        clients.len() - 1
+    });
+    &mut clients[place]
 }
 fn free_id(world: &World) -> u32 {
     let is_free = |id: &u32| world.server.client_by_id(*id).is_none();

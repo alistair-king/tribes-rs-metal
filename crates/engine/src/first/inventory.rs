@@ -20,14 +20,16 @@ pub(super) const SLOTS: usize = 8;
 #[derive(Default)]
 pub(super) struct Gear {
     /// How many of each item, by its data block.
-    counts: BTreeMap<u32, i32>,
+    pub counts: BTreeMap<u32, i32>,
     pub mounted: [Option<Mounted>; SLOTS],
     /// The button for the weapon was down in the last tick.
     pub fires: bool,
     /// The mass of everything that is mounted.
     pub load: f32,
-    is_dead: bool,
-    flash: f32,
+    pub is_dead: bool,
+    /// Nothing of the body is left.
+    pub is_gone: bool,
+    pub flash: f32,
     /// How well sensors can see the player, from the jammers around.
     pub suppression: i32,
     /// The vehicle and the seat in it.
@@ -59,6 +61,8 @@ pub(super) struct Mounted {
     pub fired: u32,
     /// What comes next, once this has fired.
     pub next: Option<u32>,
+    /// Another server says that there is ammunition for it.
+    pub is_loaded: bool,
     /// The object of a weapon that keeps on firing.
     pub beam: Option<u32>,
 }
@@ -371,6 +375,9 @@ fn run_if_there(vm: &mut Vm<World>, args: &[Rc<str>], name: &str) -> Value {
 }
 /// Items have functions by their own name, by their class name, or for all.
 fn callback(vm: &mut Vm<World>, player: u32, item: u32, name: &str, args: &[Rc<str>]) {
+    if vm.host.is_mirror {
+        return;
+    }
     let own = vm.host.name(item);
     let places = [
         own.clone(),
@@ -427,7 +434,7 @@ fn unmount(vm: &mut Vm<World>, id: u32, slot: usize) -> bool {
     }
     old.is_some()
 }
-fn weigh(world: &mut World, id: u32) {
+pub(super) fn weigh(world: &mut World, id: u32) {
     let mounted = world
         .base(id)
         .into_iter()

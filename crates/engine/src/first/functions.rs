@@ -228,6 +228,8 @@ const TABLE: &[Row] = &[
         }
         ().into()
     }),
+    // The lines of the console stay.
+    ("cls", 0, 0, |_, _| ().into()),
     ("version", 0, 0, |_, _| "1.11".into()),
     // Time.
     ("getSimTime", 0, 0, |vm, _| {

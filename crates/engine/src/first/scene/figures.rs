@@ -378,6 +378,9 @@ impl Scene {
             return;
         };
         // What the mouse did since the last tick shows at once.
+        if base.gear.is_gone {
+            return;
+        }
         let is_own = world.local.steered(world) == Some(id);
         let [left, up] = if is_own {
             world.local.turned()

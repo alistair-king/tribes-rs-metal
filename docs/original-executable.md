@@ -391,6 +391,17 @@ Eyes and hands of a player are nodes such as `dummy eye36`. Each level of detail
 
 If ground or a building is behind the object, the camera comes closer, so that 2.5 centimetres are left to the wall (0x4493d8). The view from behind a player works the same way.
 
+## Recordings of the first Tribes
+
+- The program starts from the state in the last message and repeats all moves that the server didn't know yet, as Tribes 2 does.
+- A message about another player is taken one tick further with their last move (`0x6a7050` would add more), and they glide to that place within 64 ms (`0x6a7054`, both used in `0x414077`).
+- Each packet says which page is open and whether the list of scores lies over it (`0x406000`, `0x4dc22c`).
+- The bits for whom the own team sees come as changes: a set bit turns the old one around.
+- A sound with a place comes as a direction and a part of its greatest distance, seen from the listener.
+- At the end the program calls `onPlaybackFinished`. The scripts then open the page with the recordings, or play another one.
+
+[network-evidence.md](network-evidence.md#recordings-of-the-first-tribes) describes the files and how well the result fits.
+
 ## How players of the first Tribes move
 
 This part is about `Tribes.exe` of the first game (1998), not about Tribes 2. Addresses are those of the program in `tribes_fullgame.zip`. Values in *italics* come from the data block in `ArmorData.cs`. Gravity is `contGravity` of the mission.

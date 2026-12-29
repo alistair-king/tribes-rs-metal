@@ -15,6 +15,7 @@ mod keys;
 mod local;
 pub(crate) mod lzh;
 pub(crate) mod materials;
+mod mirror;
 mod moving;
 mod observer;
 pub mod palette;

@@ -1,6 +1,6 @@
 # The first Tribes
 
-Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, and run a server on the same machine that you play on. The screens for the inventory and the commander are still missing. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
+Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, and run a server on the same machine that you play on. It also plays recordings. Playing with others is still missing. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
 
 `tribes first MISSION` goes through these parts:
 
@@ -99,6 +99,17 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 
 - **`first/recording.rs`**: `Recording::open(file)` reads a `.rec` file of the first game. `blocks()` goes through packets, moves and changes of the view, each with its time. `Link::receive(bytes)` turns a packet into a `Packet`: the events in their order, what the server says to this player (`view`), and the objects that came, changed or went.
 - **`first/wire.txt`** has the layout of every message. `network/wire.rs` reads it like the table of Tribes 2, and `network/wire/first.rs` has what is special. `Known::protocol` is `wire::FIRST` for these messages.
+
+**`first/mirror.rs`** plays them. `playDemo` starts a `Mirror`: a match whose rules run on another server, so nothing is decided here (`World::is_mirror`). `advance` takes all blocks up to the present time and then lets everything go on for one tick, as it probably will.
+
+- **`mirror/data.rs`** turns the datablocks of the server back into fields as scripts write them. Nobody sends their names, so they are called by class and number, such as `ItemData 21`.
+- **`mirror/objects.rs`** makes, changes and removes the objects of the world. `Told` in `moving.rs`, `turrets.rs` and `vehicles.rs` is what a message says about a lift, a turret or a vehicle.
+- **`mirror/events.rs`** handles what is said once: names, teams, scores, chat, orders, sounds, and calls of the scripts.
+- **`mirror/own.rs`** is about the player who recorded. The server says where they were some moves ago. `view` starts from there and repeats the moves since then with `space::guess` or `vehicles::guess`.
+
+Other players go on with their last move until the next message. If they are elsewhere then, they glide there in two ticks.
+
+What is missing: the page of the commander doesn't show enemies that only the server's sensors see and that are too far away to be sent as objects. You can't pause or jump.
 
 ## Tests
 

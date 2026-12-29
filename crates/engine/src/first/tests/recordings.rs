@@ -1,7 +1,13 @@
 //! The recordings that come with the first game.
+use super::screen::{click, failures, hold, load, menu, named, pages, wait};
 use super::*;
 use crate::first::recording::{Block, Link, Recording};
 use crate::network::wire::Value;
+use crate::{
+    draw::Game,
+    first::{collision::minus, program::Program},
+    matrix,
+};
 
 fn recordings() -> Vec<(usize, Recording)> {
     let folder = installed().join("Recordings");
@@ -120,4 +126,113 @@ fn datablocks_hold_the_values_of_the_scripts() {
     differ.retain(|differs| !OTHERS.iter().any(|other| differs.starts_with(other)));
     assert_eq!(differ, [""; 0]);
     assert!(same > 2600, "only {same} values agree");
+}
+
+/// Play one from the page of the original. `look` sees every tick.
+fn play(program: &mut Program, number: usize, mut look: impl FnMut(&mut Program)) {
+    let (_, recording) = recordings().swap_remove(number);
+    load(program, "Recordings");
+    let choose = format!(
+        "Control::setValue(RecordingsTextList, $Recording[{number}]); RecordingsGui::verify();"
+    );
+    program.vm.eval_text(&choose);
+    let earlier = program.warnings().len();
+    wait(program, 0.1);
+    let button = named(program, "RecordingsPlayDemo");
+    click(program, button);
+    assert_eq!(pages(program), ["loadinggui"]);
+
+    let length = recording.length_ms as usize;
+    let mut ticks = 0;
+    while pages(program) != ["recordingsgui"] {
+        program.advance(0.032);
+        ticks += 1;
+        // The display belongs to it.
+        if ticks % 60 == 0 {
+            program.frame(0., [960., 600.]);
+        }
+        look(program);
+        assert!(ticks * 32 < length + 200);
+    }
+    assert!(ticks * 32 + 200 > length);
+    // Nothing of the match is left.
+    let world = &program.vm.host;
+    assert!(world.all(&["Player", "SimTerrain"]).next().is_none());
+    assert!(!world.is_mirror && world.local.client().is_none());
+    let mut failures = failures(program, earlier);
+    // The scripts ask for a control and a voice that the game doesn't have.
+    let known = ["invalid control EnergyDisplayText.", "play acknow:"];
+    failures.retain(|line| !known.iter().any(|known| line.contains(known)));
+    assert_eq!(failures, [""; 0]);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn all_recordings_play_to_their_end() {
+    std::thread::scope(|scope| {
+        for first in 0..5 {
+            scope.spawn(move || {
+                let (mut program, user) = menu();
+                for number in (first..15).step_by(5) {
+                    play(&mut program, number, |_| ());
+                }
+                let _ = std::fs::remove_dir_all(user);
+            });
+        }
+    });
+}
+/// What the player did gives the same places as on the server. Otherwise its
+/// messages would move the player elsewhere all the time.
+#[test]
+#[ignore = "requires the first game"]
+fn the_player_of_a_recording_goes_smoothly() {
+    let (mut program, user) = menu();
+    let mut last = None;
+    let [mut ticks, mut jumps, mut armed] = [0; 3];
+    play(&mut program, 12, |program| {
+        let world = &program.vm.host;
+        let client = world.local.client();
+        let client = client.and_then(|id| world.server.client_by_id(id));
+        let body = client
+            .filter(|c| c.control == c.owned)
+            .and_then(|c| c.owned);
+        let base = body.and_then(|id| world.base(id));
+        let Some(base) = base.filter(|base| !base.gear.is_dead()) else {
+            last = None;
+            return;
+        };
+        if let Some((position, velocity)) = last {
+            let way = matrix::add(base.velocity, velocity).map(|n: f32| n * 0.016);
+            let off = minus(minus(base.position, position), way);
+            ticks += 1;
+            jumps += i32::from(off.iter().any(|n| n.abs() > 0.1));
+        }
+        last = Some((base.position, base.velocity));
+        let held = base.gear.mounted[0].as_ref().map(|held| held.item);
+        let image = held.and_then(|item| world.find_data(world.text(item, "imageType")));
+        armed += i32::from(image.is_some_and(|id| world.flag(id, "firstPerson")));
+    });
+    println!("{jumps} jumps and {armed} times armed in {ticks} ticks");
+    assert!(ticks > 3500);
+    assert!(jumps * 100 < ticks, "{jumps} jumps in {ticks} ticks");
+    assert!(armed * 10 > ticks * 8);
+    let _ = std::fs::remove_dir_all(user);
+}
+/// Escape ends it like a match, and the next one can begin.
+#[test]
+#[ignore = "requires the first game"]
+fn escape_ends_a_recording() {
+    let (mut program, user) = menu();
+    load(&mut program, "Recordings");
+    program.vm.eval_text(
+        r#"Control::setValue(RecordingsTextList, $Recording[2]); RecordingsGui::PlayDemo();"#,
+    );
+    wait(&mut program, 20.);
+    assert_eq!(pages(&program), ["playgui"]);
+    let earlier = program.warnings().len();
+    hold(&mut program, "escape", 0.1);
+    wait(&mut program, 1.);
+    assert_eq!(pages(&program), ["recordingsgui"]);
+    assert_eq!(failures(&program, earlier), [""; 0]);
+    play(&mut program, 2, |_| ());
+    let _ = std::fs::remove_dir_all(user);
 }

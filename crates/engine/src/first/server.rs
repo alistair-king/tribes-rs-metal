@@ -129,13 +129,17 @@ pub(super) fn register(vm: &mut Vm<World>) {
     // This server stays on this computer, so it needs no list of servers.
     vm.register("DNet", "resolveMasters", 0, usize::MAX, |_, _| ().into());
 }
+/// Time goes on, and scripts do what they planned for now.
+pub(super) fn pass_time(vm: &mut Vm<World>) {
+    vm.host.server.time += f64::from(TICK);
+    while let Some(call) = vm.host.server.due() {
+        vm.eval_text(&call.code);
+    }
+}
 /// Let time pass, one step after the other.
 pub fn advance(vm: &mut Vm<World>, seconds: f64) {
     for _ in 0..(seconds / f64::from(TICK)).round() as u32 {
-        vm.host.server.time += f64::from(TICK);
-        while let Some(call) = vm.host.server.due() {
-            vm.eval_text(&call.code);
-        }
+        pass_time(vm);
         client::show_objects(vm);
         space::tick(vm);
         observer::tick(vm);

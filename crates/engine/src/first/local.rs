@@ -6,6 +6,7 @@ use super::{
     client::{self, Person},
     functions::id_text,
     keys::{self, Keys},
+    mirror,
     player::{Move, TICK},
     ray, screen,
     world::{self, World, MANAGER},
@@ -106,6 +107,7 @@ impl Zoom {
     fn angle(&self, time: f64) -> f32 {
         /// Seconds from one angle to the next.
         const SPEED: f64 = 0.2;
+
         let goal = if self.is_on {
             ZOOMS[self.step]
         } else {
@@ -192,13 +194,7 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
         "True".into()
     }),
     ("disconnect", 0, 0, |vm, _| {
-        if let Some(id) = vm.host.local.client {
-            client::leave(vm, id);
-        }
-        vm.host.local = Local {
-            keys: std::mem::take(&mut vm.host.local.keys),
-            ..Local::default()
-        };
+        disconnect(vm);
         "True".into()
     }),
     ("getManagerId", 0, 0, |vm, _| {
@@ -232,8 +228,35 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
         "True".into()
     }),
 ];
+pub(super) fn disconnect(vm: &mut Vm<World>) {
+    if vm.host.is_mirror {
+        world::end_server(vm);
+    } else if let Some(id) = vm.host.local.client {
+        client::leave(vm, id);
+    }
+    vm.host.local = Local {
+        keys: std::mem::take(&mut vm.host.local.keys),
+        ..Local::default()
+    };
+}
+/// See what another server shows to a client.
+pub(super) fn watch(vm: &mut Vm<World>, client: u32) {
+    client::known(&mut vm.host, client);
+    begin(vm, client);
+}
+fn begin(vm: &mut Vm<World>, client: u32) {
+    vm.host.local.client = Some(client);
+    vm.host.local.arrives = true;
+    vm.call("onConnection", &["Accepted".into()]);
+    vm.host.local.arrives = false;
+}
 pub(super) fn register(vm: &mut Vm<World>) {
-    for &(name, min, max, run) in TABLE.iter().chain(keys::TABLE).chain(chat::TABLE) {
+    for &(name, min, max, run) in TABLE
+        .iter()
+        .chain(keys::TABLE)
+        .chain(chat::TABLE)
+        .chain(mirror::TABLE)
+    {
         vm.register("", name, min, max, run);
     }
     vm.register("Client", "exitLobbyMode", 0, 0, |vm, _| {
@@ -249,8 +272,12 @@ pub(super) fn register(vm: &mut Vm<World>) {
 
 /// An action of a key or of the mouse.
 pub(super) fn act(vm: &mut Vm<World>, number: u32, value: f32) {
+    // Someone else plays in a recording.
+    let is_playing = vm.host.local.is_playing() && !vm.host.is_mirror;
+    perform(vm, number, value, is_playing);
+}
+pub(super) fn perform(vm: &mut Vm<World>, number: u32, value: f32, is_playing: bool) {
     let local = &mut vm.host.local;
-    let is_playing = local.is_playing();
     let time = local.time;
     // The same way of the mouse turns less if everything looks larger.
     let value = match number {
@@ -436,7 +463,10 @@ pub(super) fn step(vm: &mut Vm<World>) {
     vm.host.local.time += f64::from(TICK);
     vm.host.local.timer += f64::from(TICK);
     for (name, args) in std::mem::take(&mut vm.host.local.asked) {
-        client::remote(vm, id, &name, &args);
+        // A recording doesn't answer.
+        if !vm.host.is_mirror {
+            client::remote(vm, id, &name, &args);
+        }
     }
     let Some(client) = vm.host.server.client_mut(id) else {
         // The server doesn't want this player any more.
@@ -464,10 +494,7 @@ fn arrive(vm: &mut Vm<World>) {
         voice: text("Voice"),
     };
     let id = client::arrive(vm, person);
-    vm.host.local.client = Some(id);
-    vm.host.local.arrives = true;
-    vm.call("onConnection", &["Accepted".into()]);
-    vm.host.local.arrives = false;
+    begin(vm, id);
     // The data blocks are here already.
     vm.call("dataGotBlock", &["".into(), "1".into()]);
     vm.call("dataFinished", &[]);

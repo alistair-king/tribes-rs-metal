@@ -71,6 +71,31 @@ pub(super) struct Flight {
     pub shots: usize,
     passengers: i32,
 }
+/// What another server says about a vehicle.
+pub(super) struct Told {
+    /// Of the way from the slowest to the fastest, as it is and as wanted.
+    pub speed: Option<f32>,
+    pub wanted: Option<f32>,
+    pub side: Option<f32>,
+    pub up: Option<f32>,
+    pub rests: Option<bool>,
+    pub shots: Option<u32>,
+}
+pub(super) fn tell(vm: &mut Vm<World>, id: u32, told: &Told) {
+    let Some(data) = vm.host.data(id) else { return };
+    let [least, most] = ["minSpeed", "maxSpeed"].map(|field| vm.host.number(data, field));
+    let Some(base) = vm.host.base_mut(id) else {
+        return;
+    };
+    let flight = base.flight.get_or_insert_default();
+    let speed = |part: f32| least + (most - least) * part;
+    flight.speed = told.speed.map_or(flight.speed, speed);
+    flight.wanted = told.wanted.map_or(flight.wanted, speed);
+    flight.side = told.side.unwrap_or(flight.side);
+    flight.up = told.up.unwrap_or(flight.up);
+    flight.rests = told.rests.unwrap_or(flight.rests);
+    flight.shots = told.shots.map_or(flight.shots, |shots| shots as usize);
+}
 impl Flight {
     pub fn pushes(&self) -> bool {
         self.wanted != 0.
@@ -210,28 +235,12 @@ pub(super) fn tick(vm: &mut Vm<World>) -> Vec<(u32, u32)> {
         let Some(data) = vm.host.data(id) else {
             continue;
         };
-        let base = vm.host.base_mut(id).unwrap();
-        let mut flight = base.flight.take().unwrap_or_default();
-        let is_steered = base.control != 0;
-        if !is_steered {
-            base.wish = Move::default();
+        if is_guessed(&vm.host, id) {
+            continue;
         }
-        let (wish, passengers) = (base.wish, flight.passengers);
-        let pilot = Pilot {
-            id,
-            data,
-            wish,
-            is_steered,
-        };
-        pilot.fly(vm, &mut flight, &mut touched);
-        if let Some(base) = vm.host.base_mut(id) {
-            // A script can only have changed this number.
-            if let Some(changed) = base.flight.take() {
-                flight.passengers = changed.passengers + passengers;
-            }
-            base.flight = Some(flight);
-        }
+        fly(vm, id, data, &mut touched);
     }
+    let is_mirror = vm.host.is_mirror;
     for id in vm.host.all(&["Player"]).collect::<Vec<_>>() {
         let Some(base) = vm.host.base_mut(id) else {
             continue;
@@ -241,7 +250,7 @@ pub(super) fn tick(vm: &mut Vm<World>) -> Vec<(u32, u32)> {
         };
         let wish = base.wish;
         let is_awake = base.control != 0 && !base.gear.is_dead();
-        if let Some(body) = base.body.as_mut().filter(|_| is_awake) {
+        if let Some(body) = base.body.as_mut().filter(|_| is_awake && !is_mirror) {
             body.look(wish.turn);
         }
         carry(vm, id);
@@ -254,6 +263,41 @@ pub(super) fn tick(vm: &mut Vm<World>) -> Vec<(u32, u32)> {
     touched
 }
 
+/// In a recording, the moves of the player already moved it.
+fn is_guessed(world: &World, id: u32) -> bool {
+    let control = world.base(id).map_or(0, |base| base.control);
+    world.is_mirror && world.local.client() == Some(control)
+}
+/// One tick of a vehicle.
+fn fly(vm: &mut Vm<World>, id: u32, data: u32, touched: &mut Vec<(u32, u32)>) {
+    let base = vm.host.base_mut(id).unwrap();
+    let mut flight = base.flight.take().unwrap_or_default();
+    let is_steered = base.control != 0;
+    if !is_steered {
+        base.wish = Move::default();
+    }
+    let (wish, passengers) = (base.wish, flight.passengers);
+    let pilot = Pilot {
+        id,
+        data,
+        wish,
+        is_steered,
+    };
+    pilot.fly(vm, &mut flight, touched);
+    if let Some(base) = vm.host.base_mut(id) {
+        // A script can only have changed this number.
+        if let Some(changed) = base.flight.take() {
+            flight.passengers = changed.passengers + passengers;
+        }
+        base.flight = Some(flight);
+    }
+}
+/// Guess what a vehicle does in a tick, until the server says it.
+pub(super) fn guess(vm: &mut Vm<World>, id: u32) {
+    if let Some(data) = vm.host.data(id) {
+        fly(vm, id, data, &mut Vec::new());
+    }
+}
 /// What stays the same for a vehicle during a tick.
 struct Pilot {
     id: u32,
@@ -563,6 +607,9 @@ impl Pilot {
     }
 
     fn fire(&self, vm: &mut Vm<World>, flight: &mut Flight) {
+        if vm.host.is_mirror {
+            return;
+        }
         let shot = vm.host.find_data(vm.host.text(self.data, "projectileType"));
         let Some(shot) = shot else {
             world::callback(vm, self.id, "onFire", &[]);

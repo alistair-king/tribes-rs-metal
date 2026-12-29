@@ -22,9 +22,10 @@ const MOST_UP: f32 = 1.396_2;
 pub(super) enum View {
     /// By itself.
     Free { moves: bool, turns: bool },
-    /// Around the middle of an object.
+    /// Around the middle of an object, or around a place.
     Orbit {
-        target: u32,
+        target: Option<u32>,
+        middle: Vector,
         /// Metres. Less than nothing looks where the target looks, from
         /// behind, and nothing looks through its eyes.
         far: f32,
@@ -55,7 +56,8 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
         };
         let place = [vm.host.place(target).position, [0.; 3]];
         let view = View::Orbit {
-            target,
+            target: Some(target),
+            middle: place[0],
             far: number(&a[2]),
             limits: [number(&a[3]), number(&a[4])],
         };
@@ -114,14 +116,22 @@ pub(super) fn tick(vm: &mut Vm<World>) {
             View::Free { .. } => {}
             View::Orbit {
                 target,
+                middle,
                 far,
                 limits,
             } => {
                 if *far > 0. {
                     *far = (*far - wish.way[1] * speed).max(limits[0]).min(limits[1]);
                 }
-                if vm.host.base(*target).is_some() {
-                    at = around(&vm.host, *target, at, *far);
+                match *target {
+                    Some(target) if vm.host.base(target).is_some() => {
+                        at = around(&vm.host, target, at, *far);
+                    }
+                    Some(_) => {}
+                    None => {
+                        at.position = *middle;
+                        at = ray::behind(&vm.host, at, *far, camera);
+                    }
                 }
             }
         }

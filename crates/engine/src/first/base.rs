@@ -370,6 +370,9 @@ pub(super) fn hurt(
     ways: [Vector; 2],
     by: u32,
 ) {
+    if vm.host.is_mirror {
+        return;
+    }
     let mut args: Vec<Rc<str>> = vec![kind.to_string().into(), value.to_string().into()];
     args.extend(
         [place, ways[0], ways[1]]

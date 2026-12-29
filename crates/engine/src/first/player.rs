@@ -159,6 +159,11 @@ impl Player {
             air_ticks: 0,
         }
     }
+    /// Whether it stands on something, or for how many ticks it hasn't.
+    pub fn set_contact(&mut self, has_contact: bool, air_ticks: u32) {
+        self.has_contact = has_contact;
+        (self.air_ticks, self.jump_ticks) = (air_ticks, air_ticks);
+    }
     /// Look further to the left and up.
     pub fn turn(&mut self, [left, up]: [f32; 2]) {
         self.turned[0] = (self.turned[0] + left).rem_euclid(std::f32::consts::TAU);

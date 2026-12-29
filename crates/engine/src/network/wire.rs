@@ -6,6 +6,7 @@ mod first;
 mod write;
 
 pub use build::{build, Ask, Built, Unit};
+pub use first::data_class;
 #[cfg(test)]
 pub use write::lies;
 pub use write::{class_number, known_class, write};
@@ -55,6 +56,10 @@ impl Record {
             Value::Word(n) | Value::Tag(n) => Some((*n).into()),
             _ => None,
         }
+    }
+    /// Whether this part came at all, also without a value.
+    pub fn has(&self, name: &str) -> bool {
+        self.fields.iter().any(|field| field.0 == name)
     }
     pub fn flag(&self, name: &str) -> bool {
         self.int(name).is_some_and(|n| n != 0)

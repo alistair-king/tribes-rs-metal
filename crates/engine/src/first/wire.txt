@@ -116,26 +116,27 @@ DebrisData : GameBaseData
 # ---- Objects ----
 
 SimVolume
-  file:S
+  fileName:S
 SimPalette
-  file:S
+  fileName:S
 SimTerrain
-  file?:S ?{ scale[4]:w } ?{ context[2]:w } ?{ visible[6]:w } ?{ haze[5]:w } perspective:b
-  detail?:w
+  tedFileName?:S ?{ visibleDistance:w hazeDistance:w hazeVerticalMin:w hazeVerticalMax:w }
+  ?{ perspectiveDistance:w screenSize:w } ?{ position[3]:w rotation[3]:w }
+  ?{ contGravity[3]:w contDrag:w contHeight:w } perspective:b detail?:w
 SimLight
   on?:b type?:i3 range?:w ?{ color[3]:w } ?{ position[3]:w } ?{ attenuation[3]:w }
   ?{ direction[3]:w }
 Sky
-  file:S color[3]:w hazeColor[3]:w size:w textures:w *16{ texture:i4 }
+  dmlName:S skyColor[3]:w hazeColor[3]:w featurePosition:w size:w *16{ textures:i4 }
 StarField
-  inFrontOfSky:b colored:b color[9]:w rotate:b
+  inFrontOfSky:b colored:b colors[9]:w rotate:b
 Planet
-  file:S azimuth:w incidence:w castShadows:y lensFlare:y intensity[3]:w ambient[3]:w
-  distance:w size:w
+  fileName:S azimuth:w incidence:w castShadows:y useLensFlare:y intensity[3]:w ambient[3]:w
+  size:w distance:w
 Snowfall
   intensity?:w ?{ wind[3]:w } rain:b on:b
 MissionCenterPos
-  x:w y:w width:w height:w
+  x:w y:w w:w h:w
 GameBase
   ?{ team:i4 owner?:i7 control?:i7 }
 ObserverCamera : GameBase
@@ -144,7 +145,7 @@ Trigger
 Marker : GameBase
   ?{ @datablock } ?{ position[3]:w rotation[3]:w }
 InteriorShape : GameBase
-  ?{ file:S skin:s2 position[3]:w rotation[3]:w shapes:w *shapes{ material:w } lights:w
+  ?{ fileName:S skin:s2 position[3]:w rotation[3]:w shapes:w *shapes{ material:w } lights:w
      *lights{ light[4]:w } linked:b
    | ?{ position[3]:w rotation[3]:w } ?{ @lights } ?{ hidden:b } }
 Explosion : GameBase
@@ -155,10 +156,10 @@ DebrisCloud
   a:y b:w position[3]:w c:y d:r e:y angle:y angle!=255{ way:v } f:r g:y mask?:i20
 ShapeBase : GameBase
   ?{ shieldDirection:x7 shieldHeight:f8 }
-  ?{ *3{ ?{ @slot sequence:i4 state:i2 forward:b playing:b } } } ?{ fadeOut:b }
+  ?{ *3{ ?{ @slot sequence:i4 state:i2 isForward:b atEnd:b } } } ?{ fadeOut:b }
 StaticBase : ShapeBase
   ?{ position[3]:w rotation[3]:w }
-  ?{ destroyed:b destroyed=0{ disabled:b } damage:f6 } active?:b
+  ?{ works:b works=0{ disabled:b } damage:f6 } active?:b
 StaticShape : StaticBase
   ?{ @datablock mapName?:i7 }
 Sensor : StaticBase
@@ -168,8 +169,8 @@ Turret
 turret : Sensor
   yaw?:f8 pitch?:f8 shot?:i2 state?:i4 firing:b
 Moveable : StaticBase
-  @initial{ @datablock } waypoint?:i8 ?{ status:i4 place:w }
-  ?{ forward:b direction:i4 blocked:i2 }
+  @initial{ @datablock } path?:i8 ?{ last:i4 time:w }
+  ?{ blocked:b target:i4 going:i2 }
 Item : StaticBase
   ?{ @datablock mapName?:i7 thrownBy?:i10 rotates:b collides:b }
   turn?:f8 ?{ itemPosition[3]:w } rests:b rests=0{ ?{ velocity[3]:w } }
@@ -178,21 +179,21 @@ Vehicle
   gone:b gone=0{ @vehicle }
 vehicle : StaticBase
   @initial{ @datablock }
-  ?{ vehiclePosition[3]:w vehicleRotation[3]:w
+  ?{ vehicleRotation[3]:w vehiclePosition[3]:w
      ?{ @move speed:f10 turn:w ticks:i4 } }
   ?{ thrust:f10 wantedSpeed:f10 } shot?:i2 vehicleDamage?:f6 state?:i2
 Flier : Vehicle
 Player : ShapeBase
   ?{ @datablock crouched:b }
-  ?{ ?{ mount:i10 mountPoint:i5 } }
+  ?{ mounts?{ mount:i10 mountPoint:i5 } }
   ?{ dead?{ blown:b blown=0{ deathAnimation:i6 } } dead=0{ damage:f6 } }
   ?{ pitch:g5 position[3]:w ?{ speed:i17 direction:x10 } contact:b yaw:i9
      @update{ @move energy:f7 ticks:i4 jumped:b } }
-  animation?:i6 rechargeRate?:w visibleToTeam:b firingPose:b
-  ?{ *8{ ?{ @slot image:i8+-1 imageTeam?:i3 trigger:b ammo:b fireCount:i3
+  animation?:i6 rechargeRate?:w usesMap:b crouching:b
+  ?{ *8{ ?{ @slot item:i8+-1 itemTeam?:i3 trigger:b ammo:b fireCount:i3
      @initial{ firing:b } } } }
 Projectile : GameBase
-  gone:b gone=0{ ?{ @explode } }
+  fresh:b fresh=0{ explodes?{ @explode } }
 projectile
   @datablock shooter?:i10
 Bullet : Projectile
@@ -230,8 +231,8 @@ control.Flier : control.Vehicle
 control.Turret
   yaw:w pitch:w shot:i2 firing:b state:i4 energy:w
 control.ObserverCamera
-  position[3]:w mode:i3 mode=0,1,2{ rotation[3]:w }
-  mode=3{ target:i10 orbit[3]:w } mode=4{ rotation[3]:w orbit[3]:w }
+  rotation[3]:w mode:i3 mode=0,1,2{ position[3]:w }
+  mode=3{ target:i10 orbit[3]:w } mode=4{ position[3]:w orbit[3]:w }
 
 # ---- Events ----
 
@@ -246,7 +247,7 @@ SoundFileEvent : target
 SoundSequenceEvent : target
   sound:w part:i6 ?{ matrix[13]:w }
 PathEvent : target
-  path:w ?{ loops:b points:w *points{ position[3]:w rotation[3]:w more[6]:w } }
+  path:w ?{ loops:b points:w *points{ turn[3]:w way[3]:w rotation[3]:w position[3]:w } }
 PlayerAddEvent
   client:w own:b name:S skin:S voice:S gender:i1 team:w info?:i3
 PlayerRemoveEvent
@@ -254,7 +255,7 @@ PlayerRemoveEvent
 DeltaScoreEvent
   isTeam:b isTeam=1{ team:i4+-1 } isTeam=0{ client:i7 } score:w text:S
 TeamAddEvent
-  team:w score:w name:S skin:S
+  score:w team:w name:S skin:S
 MissionResetEvent
 PlayerTeamChangeEvent
   client:i7 team:i4+-1
@@ -288,9 +289,9 @@ PlayerSkinEvent
 move
   forward:f4 back:f4 left:f4 right:f4 jet:b jump:b crouch:b
 packet
-  mode:i3 firstPerson:b acknowledged:w
+  mode:i3 showsScores:b acknowledged:w
   ?{ damageFlash:f8 control:i10 control!=1023{ @control }
-     mode=4{ ~{ team:i4 seen?:w shown?:w } }
+     mode=4{ ~{ items:i4 shopping?:w buying?:w } }
      clearItems:b ~{ item:i8 change:s10 }
      mode=2{ from:i8 ~{ @targets } }
-     mode=1{ ?{ mapX:i10 mapY:i10 } ~{ flags:i3 changed:w } } }
+     mode=1{ ?{ mapX:i10 mapY:i10 } ~{ part:i3 changed:w } } }

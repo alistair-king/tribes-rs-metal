@@ -18,6 +18,8 @@ const END: u32 = u32::MAX;
 
 pub struct Recording {
     bytes: Vec<u8>,
+    /// The number of the player on the server.
+    pub client: u32,
     pub length_ms: u32,
     /// The file ends too early, as when the game crashed.
     pub cut: bool,
@@ -28,9 +30,9 @@ pub enum Block<'a> {
     Packet(&'a [u8]),
     /// What the player did for 32 ms, and the kind of item they used.
     Move(Move, Option<u8>),
-    /// The player looks through a glass: how wide the view gets, in radians,
-    /// and in how many seconds.
-    Zoom(f32, f32),
+    /// The player changed only the own view: the number of the action, and its
+    /// value.
+    Action(u32, f32),
 }
 
 impl Recording {
@@ -43,8 +45,10 @@ impl Recording {
         if !known {
             return Err(invalid("not a recording of the first Tribes"));
         }
+        let client = u32::from_le_bytes(bytes[..4].try_into().unwrap());
         let mut recording = Self {
             bytes,
+            client,
             length_ms: 0,
             cut: false,
         };
@@ -93,8 +97,8 @@ impl<'a> Blocks<'a> {
                 self.take(size.into()).map(Block::Packet)
             }
             PLAYER if self.take(1)?[0] == 0 => {
-                let [wide, seconds] = [self.word()?, self.word()?].map(f32::from_bits);
-                Some(Block::Zoom(wide, seconds))
+                let value = f32::from_bits(self.word()?);
+                Some(Block::Action(self.word()?, value))
             }
             PLAYER => {
                 let (steps, item) = steps(self.take(32)?);

@@ -2,6 +2,7 @@
 //! the menu, and it shows the screens in a window.
 use super::{
     local::{self, Aim},
+    mirror,
     player::TICK,
     scene::Scene,
     screen::{self, Art, USUAL},
@@ -153,8 +154,12 @@ impl Program {
     pub fn advance(&mut self, seconds: f64) {
         for _ in 0..(seconds / f64::from(TICK)).round() as u32 {
             let places = self.vm.host.moving_places();
-            local::steer(&mut self.vm);
-            server::advance(&mut self.vm, f64::from(TICK));
+            if self.vm.host.is_mirror {
+                mirror::advance(&mut self.vm);
+            } else {
+                local::steer(&mut self.vm);
+                server::advance(&mut self.vm, f64::from(TICK));
+            }
             local::step(&mut self.vm);
             screen::advance(&mut self.vm, f64::from(TICK));
             sounds::tick(&mut self.vm);

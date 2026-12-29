@@ -142,7 +142,7 @@ It prints the protocol, length and mission, and how many packets could be read.
 
 ### The first Tribes
 
-Support for Starsiege: Tribes from 1998 has just begun. Its original menu opens, and "Host game" takes you into a match on your own Mac by the original scripts. You can walk, ski, jet and shoot there, and the next mission follows. You see the display, other players, shots and explosions, and you hear them. `I` opens the inventory, `C` the commander's map and `O` the objectives. Keys and settings that you change under OPTIONS are saved in `user/first/`. All eight training missions can be played to their end. Recordings and playing with others are still missing. Put `tribes_fullgame.zip` into `original/`, then:
+Support for Starsiege: Tribes from 1998 has just begun. Its original menu opens, and "Host game" takes you into a match on your own Mac by the original scripts. You can walk, ski, jet and shoot there, and the next mission follows. You see the display, other players, shots and explosions, and you hear them. `I` opens the inventory, `C` the commander's map and `O` the objectives. Keys and settings that you change under OPTIONS are saved in `user/first/`. All eight training missions can be played to their end. RECORDINGS in the menu plays the 15 recordings that come with the game, and Escape ends one. Playing with others is still missing. Put `tribes_fullgame.zip` into `original/`, then:
 
 ```sh
 target/release/tribes first              # open the original menu

@@ -43,7 +43,38 @@ enum Going {
     Backward,
     Stop,
 }
+/// What another server says about a lift or a door.
+pub(super) struct Told {
+    pub last: Option<usize>,
+    pub time: f32,
+    /// Whether it is blocked, the target, and 1 for forward or 2 for backward.
+    pub going: Option<(bool, usize, u32)>,
+}
 impl Route {
+    pub(super) fn new(points: Vec<[Vector; 2]>, speed: f32) -> Self {
+        Self {
+            points,
+            speed,
+            going: Going::Stop,
+            last: 0,
+            time: 0.,
+            target: NONE,
+            is_blocked: false,
+        }
+    }
+    pub(super) fn tell(&mut self, told: &Told) {
+        if let Some(last) = told.last {
+            (self.last, self.time) = (last.min(self.end()), told.time);
+        }
+        if let Some((is_blocked, target, going)) = told.going {
+            (self.is_blocked, self.target) = (is_blocked, target);
+            self.going = match going {
+                1 => Going::Forward,
+                2 => Going::Backward,
+                _ => Going::Stop,
+            };
+        }
+    }
     pub(super) fn motion(&self) -> Motion {
         match self.going {
             Going::Stop => Motion::Rests,
@@ -177,15 +208,7 @@ pub(super) fn tick(vm: &mut Vm<World>) {
             };
             let data = vm.host.data(id);
             let speed = data.map_or(1., |data| vm.host.number_or(data, "speed", 1.));
-            vm.host.base_mut(id).unwrap().route = Some(Box::new(Route {
-                points,
-                speed,
-                going: Going::Stop,
-                last: 0,
-                time: 0.,
-                target: NONE,
-                is_blocked: false,
-            }));
+            vm.host.base_mut(id).unwrap().route = Some(Route::new(points, speed).into());
             world::callback(vm, id, "onNewPath", &[]);
             // The scripts may have chosen another waypoint.
             settle(vm, id, true);

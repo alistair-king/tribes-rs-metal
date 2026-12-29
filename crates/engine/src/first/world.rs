@@ -3,7 +3,7 @@
 use super::{
     bots, collision,
     ground::{self, Ground},
-    inventory, local, moving,
+    inventory, local, mirror, moving,
     player::Move,
     screen, server, shots, space, turrets, vehicles,
 };
@@ -86,6 +86,10 @@ pub struct World {
     pub(super) solids: Option<Rc<collision::Solids>>,
     /// Something that players can run into is new, gone or somewhere else.
     pub(super) is_changed: bool,
+    /// Another server decides what happens here, so its scripts don't run.
+    pub(super) is_mirror: bool,
+    /// What it says. It isn't here while it is at work.
+    pub(super) mirror: Option<Box<mirror::Mirror>>,
 }
 struct Object {
     class: Rc<str>,
@@ -94,6 +98,18 @@ struct Object {
     members: Vec<u32>,
     fields: Fields,
     base: Option<Box<Base>>,
+}
+impl Object {
+    fn new(class: &str, name: &str, base: Option<Base>) -> Self {
+        Self {
+            class: class.into(),
+            name: name.into(),
+            group: None,
+            members: Vec::new(),
+            fields: Fields::new(),
+            base: base.map(Box::new),
+        }
+    }
 }
 /// What the engine itself knows about an object with a place.
 #[derive(Default)]
@@ -517,39 +533,46 @@ pub(super) fn team_of(vm: &Vm<World>, id: u32) -> Option<i32> {
 impl World {
     /// Something that comes out of a weapon. No script sees it begin or end.
     pub(super) fn put_shot(&mut self, class: &str, data: u32, shot: shots::Shot) -> u32 {
-        self.last = self.last.max(FIRST_OBJECT - 1) + 1;
         let base = Base {
             team: -1,
             data: Some(data),
             shot: Some(shot.into()),
             ..Base::default()
         };
-        let object = Object {
-            class: class.into(),
-            name: "".into(),
-            group: None,
-            members: Vec::new(),
-            fields: Fields::new(),
-            base: Some(base.into()),
-        };
-        self.objects.insert(self.last, object);
-        self.put(self.last, self.object("MissionCleanup"));
-        self.last
+        let group = self.object("MissionCleanup");
+        self.put_object(class, "", Some(base), group)
     }
     /// A control of a screen, last in the one around it.
     pub(super) fn put_control(&mut self, class: &str, name: &str, group: Option<u32>) -> u32 {
-        let object = Object {
-            class: class.into(),
-            name: name.into(),
-            group: None,
-            members: Vec::new(),
-            fields: Fields::new(),
-            base: None,
-        };
+        self.put_object(class, name, None, group)
+    }
+    /// An object that no script sees begin.
+    pub(super) fn put_object(
+        &mut self,
+        class: &str,
+        name: &str,
+        base: Option<Base>,
+        group: Option<u32>,
+    ) -> u32 {
         self.last = self.last.max(FIRST_OBJECT - 1) + 1;
-        self.objects.insert(self.last, object);
+        self.objects
+            .insert(self.last, Object::new(class, name, base));
         self.put(self.last, group);
         self.last
+    }
+    /// A data block from another server, new or in place of the old one.
+    pub(super) fn put_data(&mut self, class: &str, name: &str, fields: Fields) {
+        let object = Object {
+            fields,
+            ..Object::new(class, name, None)
+        };
+        if let Some(id) = self.find_data(name) {
+            self.data[(id - FIRST_DATA) as usize] = object;
+            return;
+        }
+        let id = FIRST_DATA + self.data.len() as u32;
+        self.data.push(object);
+        self.data_names.insert(name.to_ascii_lowercase(), id);
     }
     pub(super) fn remove_shot(&mut self, id: u32) {
         if self.objects.contains_key(&id) {
@@ -586,6 +609,9 @@ pub(super) fn end_server(vm: &mut Vm<World>) {
     world.server = server::Server::default();
     world.bots.clear();
     world.space = space::Space::default();
+    world.effects = Default::default();
+    (world.is_mirror, world.mirror) = (false, None);
+
     world.screens.map = Default::default();
     world.sounds.end_match();
     world.solids = None;
@@ -652,6 +678,9 @@ pub(super) fn callback(
     name: &str,
     args: &[Rc<str>],
 ) -> Option<Rc<str>> {
+    if vm.host.is_mirror {
+        return None;
+    }
     let place = function(vm, id, name)?;
     let mut all: Vec<Rc<str>> = vec![id.to_string().into()];
     all.extend_from_slice(args);

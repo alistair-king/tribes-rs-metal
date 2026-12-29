@@ -32,7 +32,7 @@ const SIDE: f32 = 10.;
 /// More voices than these at once are not told apart.
 const MOST: usize = 48;
 /// The kind of sound that voices are, for how far they can be heard.
-const VOICE: &str = "Profile3dVoice";
+pub(super) const VOICE: &str = "Profile3dVoice";
 /// So many letters of a voice line reach the others.
 const LINE: usize = 7;
 
@@ -248,7 +248,7 @@ pub(super) fn flat(vm: &mut Vm<World>, file: &str) {
     add(vm, file, manner, Place::Flat);
 }
 /// Start the sound of a part of an object, instead of what it plays now.
-fn start(vm: &mut Vm<World>, id: u32, part: Part, data: Option<u32>) {
+pub(super) fn start(vm: &mut Vm<World>, id: u32, part: Part, data: Option<u32>) {
     stop(&mut vm.host, id, part);
     if let Some(voice) = play(vm, data, Place::With(id)) {
         vm.host.sounds.parts.insert((id, part), voice);
@@ -273,7 +273,7 @@ fn has_voices(vm: &Vm<World>) -> bool {
     wanted.is_empty() || super::functions::truth(&wanted)
 }
 /// A line in the voice of a client, who says one at a time.
-fn speak(vm: &mut Vm<World>, client: u32, line: &str, place: Place) {
+pub(super) fn speak(vm: &mut Vm<World>, client: u32, line: &str, place: Place) {
     let person = vm.host.server.client_by_id(client);
     let Some(voice) = person.map(|client| client.person.voice.clone()) else {
         return;

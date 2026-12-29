@@ -100,7 +100,8 @@ pub(super) fn tick(vm: &mut Vm<World>) {
         };
         let is_steered = base.control != 0 && !base.gear.is_dead();
         let fires = is_steered && base.wish.fire;
-        if std::mem::replace(&mut base.gear.fires, fires) != fires {
+        let changes = std::mem::replace(&mut base.gear.fires, fires) != fires;
+        if changes && !vm.host.is_mirror {
             trigger(vm, id, 0, fires);
         }
         for slot in 0..inventory::SLOTS {
@@ -130,12 +131,37 @@ pub(super) fn end(vm: &mut Vm<World>, id: u32, slot: usize) {
     }
 }
 
+/// What another server says about a weapon. `fired` counts the shots, but only
+/// up to 7.
+pub(super) fn tell_state(
+    vm: &mut Vm<World>,
+    id: u32,
+    slot: usize,
+    [on, loaded]: [bool; 2],
+    fired: u32,
+) {
+    let Some(held) = held(vm, id, slot) else {
+        return;
+    };
+    held.is_loaded = loaded;
+    let is_new = held.fired % 8 != fired;
+    trigger(vm, id, slot, on);
+    let is_single = image(vm, id, slot).is_some_and(|i| i.kind == 0 || i.kind == DISC);
+    if is_new && !on && is_single {
+        // The button was down and up again.
+        enter(vm, id, slot, Phase::Fire);
+    }
+    if let Some(held) = self::held(vm, id, slot) {
+        held.fired = held.fired / 8 * 8 + fired;
+    }
+}
+
 fn update(vm: &mut Vm<World>, id: u32, slot: usize, seconds: f32) {
     use Phase::*;
     let Some(image) = image(vm, id, slot) else {
         return;
     };
-    let has_ammo = has_ammo(&vm.host, id, &image);
+    let has_ammo = has_ammo(&vm.host, id, slot, &image);
     let time = vm.host.number_or(image.id, "fireTime", FIRE);
     let Some(held) = held(vm, id, slot) else {
         return;
@@ -188,7 +214,7 @@ fn enter(vm: &mut Vm<World>, id: u32, slot: usize, phase: Phase) {
     let Some(image) = image(vm, id, slot) else {
         return;
     };
-    let has_ammo = has_ammo(&vm.host, id, &image);
+    let has_ammo = has_ammo(&vm.host, id, slot, &image);
     let Some(held) = held(vm, id, slot) else {
         return;
     };
@@ -236,10 +262,14 @@ fn enter(vm: &mut Vm<World>, id: u32, slot: usize, phase: Phase) {
         _ => (),
     }
 }
-fn has_ammo(world: &World, id: u32, image: &Image) -> bool {
+fn has_ammo(world: &World, id: u32, slot: usize, image: &Image) -> bool {
     let Some(base) = world.base(id) else {
         return false;
     };
+    if world.is_mirror {
+        let held = base.gear.mounted[slot].as_ref();
+        return held.is_some_and(|held| held.is_loaded);
+    }
     match image.ammo {
         Some(ammo) => base.gear.count(ammo) > 0,
         None => base.energy > image.energy[0],
@@ -247,6 +277,9 @@ fn has_ammo(world: &World, id: u32, image: &Image) -> bool {
 }
 
 fn shoot(vm: &mut Vm<World>, id: u32, slot: usize, image: &Image) {
+    if vm.host.is_mirror {
+        return;
+    }
     let Some(shot) = image.shot else {
         return tell(vm, id, slot, image, "onFire");
     };
@@ -264,6 +297,9 @@ fn shoot(vm: &mut Vm<World>, id: u32, slot: usize, image: &Image) {
     shots::fire(vm, shot, id, from, energy);
 }
 fn start(vm: &mut Vm<World>, id: u32, slot: usize, image: &Image) {
+    if vm.host.is_mirror {
+        return;
+    }
     let Some(shot) = image.shot else {
         return tell(vm, id, slot, image, "onActivate");
     };
@@ -274,6 +310,9 @@ fn start(vm: &mut Vm<World>, id: u32, slot: usize, image: &Image) {
     }
 }
 fn go_on(vm: &mut Vm<World>, id: u32, slot: usize, image: &Image, seconds: f32) {
+    if vm.host.is_mirror {
+        return;
+    }
     let beam = held(vm, id, slot).and_then(|held| held.beam);
     match (image.shot, beam) {
         (None, _) => tell(vm, id, slot, image, "onUpdateFire"),
@@ -304,7 +343,8 @@ fn stop(vm: &mut Vm<World>, id: u32, slot: usize) {
 }
 /// Images without a projectile have functions instead.
 fn tell(vm: &mut Vm<World>, id: u32, slot: usize, image: &Image, name: &str) {
-    let Some(held) = held(vm, id, slot) else {
+    let is_mirror = vm.host.is_mirror;
+    let Some(held) = held(vm, id, slot).filter(|_| !is_mirror) else {
         return;
     };
     let item = held.item;
@@ -318,6 +358,11 @@ fn tell(vm: &mut Vm<World>, id: u32, slot: usize, image: &Image, name: &str) {
     }
 }
 
+/// Where the shots of a player come out now.
+pub(super) fn end_of(vm: &mut Vm<World>, id: u32) -> Option<Transform> {
+    let image = image(vm, id, 0)?;
+    Some(aim(vm, id, &image))
+}
 /// The end of the barrel, and where it points to. Most weapons aim at what the
 /// eyes see.
 fn aim(vm: &mut Vm<World>, id: u32, image: &Image) -> Transform {

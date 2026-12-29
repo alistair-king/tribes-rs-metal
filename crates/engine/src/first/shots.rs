@@ -8,7 +8,7 @@ use super::{
     player::TICK,
     ray,
     sensors::{self, middle},
-    sounds,
+    sounds, weapons,
     world::World,
 };
 use crate::{
@@ -135,11 +135,11 @@ pub(super) fn fire(
     let is = |name: &str| class.eq_ignore_ascii_case(name);
     let now = vm.host.server.time;
     let speed = speed(&vm.host, data);
-    let kind = if is("Bullet") {
+    let mut kind = if is("Bullet") {
         Kind::Bullet
     } else if is("Rocket") {
         Kind::Rocket {
-            limit: ahead.map(|n| n * number("terminalVelocity")),
+            limit: [0.; 3],
             push: [0.; 3],
         }
     } else if is("Grenade") {
@@ -177,18 +177,13 @@ pub(super) fn fire(
         let turn = matrix::from_euler(std::array::from_fn(|_| random()));
         velocity = matrix::apply(turn, velocity);
     }
-    let kind = match kind {
-        Kind::Rocket { limit, .. } => {
-            let mass = vm.host.number_or(data, "mass", 1.).max(f32::MIN_POSITIVE);
-            let size = dot(velocity, velocity).sqrt().max(f32::MIN_POSITIVE);
-            let faster = vm.host.number(data, "acceleration") / mass / size;
-            Kind::Rocket {
-                limit,
-                push: velocity.map(|n| n * faster),
-            }
+    if let Kind::Rocket { limit, push } = &mut kind {
+        let own = rocket(&vm.host, data, velocity);
+        if let Kind::Rocket { push: faster, .. } = own {
+            *push = faster;
         }
-        kind => kind,
-    };
+        *limit = ahead.map(|n| n * vm.host.number(data, "terminalVelocity"));
+    }
     let shot = Shot {
         kind,
         by,
@@ -203,6 +198,73 @@ pub(super) fn fire(
     base.velocity = velocity;
     base.credit = credit;
     Some(id)
+}
+/// A shot that another server tells of.
+pub(super) fn put(
+    vm: &mut Vm<World>,
+    data: u32,
+    by: u32,
+    at: Vector,
+    velocity: Vector,
+) -> Option<u32> {
+    let class = vm.host.class(data);
+    let class = class.strip_suffix("Data")?;
+    let class = CLASSES
+        .into_iter()
+        .find(|name| class.eq_ignore_ascii_case(name))?;
+    let now = vm.host.server.time;
+    let next = now;
+    let kind = match class {
+        "Bullet" => Kind::Bullet,
+        "Rocket" => rocket(&vm.host, data, velocity),
+        "Grenade" => Kind::Grenade { has_bounced: false },
+        "SeekingMissile" => Kind::Seeking {
+            target: None,
+            part: 1.,
+            next,
+        },
+        "TargetLaser" => Kind::Pointer,
+        "Lightning" => Kind::Lightning { target: None, next },
+        _ => Kind::Repair {
+            target: Some(None),
+            next,
+        },
+    };
+    let at = Transform {
+        position: at,
+        rotation: weapons::facing(velocity),
+    };
+    let shot = Shot {
+        kind,
+        by,
+        at,
+        start: now,
+        now,
+        smoke: (at.position, now),
+    };
+    let id = vm.host.put_shot(class, data, shot);
+    let base = vm.host.base_mut(id).unwrap();
+    (base.position, base.velocity) = (at.position, velocity);
+    Some(id)
+}
+/// What a beam reaches, as another server says it.
+pub(super) fn reach(world: &mut World, id: u32, goal: Option<(u32, Vector)>) {
+    let shot = world.base_mut(id).and_then(|base| base.shot.as_mut());
+    match shot.map(|shot| &mut shot.kind) {
+        Some(Kind::Lightning { target, .. }) => *target = goal,
+        Some(Kind::Repair { target, .. }) => *target = Some(goal.map(|(id, _)| id)),
+        _ => (),
+    }
+}
+fn rocket(world: &World, data: u32, velocity: Vector) -> Kind {
+    let mass = world.number_or(data, "mass", 1.).max(f32::MIN_POSITIVE);
+    let size = dot(velocity, velocity).sqrt().max(f32::MIN_POSITIVE);
+    let faster = world.number(data, "acceleration") / mass / size;
+    let fastest = world.number(data, "terminalVelocity") / size;
+    Kind::Rocket {
+        limit: velocity.map(|n| n * fastest),
+        push: velocity.map(|n| n * faster),
+    }
 }
 /// Tell a missile what to follow.
 pub(super) fn aim_at(world: &mut World, id: u32, object: u32) {
@@ -313,6 +375,10 @@ pub(super) fn tick(vm: &mut Vm<World>, gravity: Vector) {
                 let stays = seek(vm, id, data, &mut shot, target, part, next);
                 stays && fly(vm, id, data, &mut shot, time)
             }
+            _ if vm.host.is_mirror => {
+                hold(vm, id, &mut shot);
+                true
+            }
             Kind::Pointer => vm.host.base(shot.by).is_some(),
             Kind::Lightning { target, next } => {
                 lightning(vm, id, data, &mut shot, target, next, time)
@@ -326,6 +392,17 @@ pub(super) fn tick(vm: &mut Vm<World>, gravity: Vector) {
             Some(base) => base.shot = Some(shot),
             None => vm.host.remove_shot(id),
         }
+    }
+}
+/// A beam stays with the weapon that it comes from.
+fn hold(vm: &mut Vm<World>, id: u32, shot: &mut Shot) {
+    let from = match vm.host.is_a(shot.by, "Turret") {
+        true => super::turrets::end_of(vm, shot.by),
+        false => weapons::end_of(vm, shot.by),
+    };
+    if let (Some(from), Some(base)) = (from, vm.host.base_mut(id)) {
+        shot.at = from;
+        base.position = from.position;
     }
 }
 /// Rockets leave smoke at even distances, and grenades less often the faster
@@ -367,6 +444,9 @@ fn leave_smoke(world: &mut World, id: u32, data: u32, shot: &mut Shot) {
 /// Its time is over. Grenades explode then.
 fn is_late(vm: &mut Vm<World>, id: u32, data: u32, shot: &Shot, time: f64) -> bool {
     let is_late = time - shot.start > f64::from(vm.host.number(data, "totalTime"));
+    if vm.host.is_mirror {
+        return false;
+    }
     if is_late && matches!(shot.kind, Kind::Grenade { .. } | Kind::Seeking { .. }) {
         explode(vm, id, data, UP);
     }
@@ -382,6 +462,13 @@ fn spared(world: &World, data: u32, shot: &Shot) -> u32 {
         shot.by
     }
 }
+/// What is in the way. Other servers decide that themselves.
+fn meet(world: &World, from: Vector, to: Vector, spared: u32) -> Option<ray::Hit> {
+    if world.is_mirror {
+        return None;
+    }
+    ray::cast(world, from, to, spared)
+}
 /// A bullet, straight ahead.
 fn fly(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, time: f64) -> bool {
     if is_late(vm, id, data, shot, time) {
@@ -390,7 +477,7 @@ fn fly(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, time: f64) -> bo
     let base = vm.host.base(id).unwrap();
     let from = base.position;
     let to = along(from, base.velocity, (time - shot.now) as f32);
-    let hit = ray::cast(&vm.host, from, to, spared(&vm.host, data, shot));
+    let hit = meet(&vm.host, from, to, spared(&vm.host, data, shot));
     shot.now = time;
     if let Some(hit) = hit {
         strike(vm, id, data, &hit, place(from, to, hit.part));
@@ -493,7 +580,7 @@ fn step(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, gravity: Vector
     let spared = spared(&vm.host, data, shot);
     shot.now += STEP;
     if !is_grenade {
-        let hit = ray::cast(&vm.host, from, to, spared);
+        let hit = meet(&vm.host, from, to, spared);
         if let Some(hit) = hit {
             strike(vm, id, data, &hit, place(from, to, hit.part));
             return false;
@@ -507,7 +594,7 @@ fn step(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, gravity: Vector
     let mut has_hit = false;
     let mut facing = UP;
     for _ in 0..BOUNCES {
-        let hit = ray::cast(&vm.host, from, to, spared);
+        let hit = meet(&vm.host, from, to, spared);
         let base = vm.host.base_mut(id).unwrap();
         let Some(hit) = hit else {
             from = to;
@@ -557,7 +644,7 @@ fn strike(vm: &mut Vm<World>, id: u32, data: u32, hit: &ray::Hit, at: Vector) {
         base::hurt(vm, hit.object, kind, value, at, [velocity, [0.; 3]], credit);
     }
 }
-fn show(vm: &mut Vm<World>, data: u32, at: Vector, facing: Vector) {
+pub(super) fn show(vm: &mut Vm<World>, data: u32, at: Vector, facing: Vector) {
     let name = match vm.host.text(data, "explosionTag") {
         "" => vm.host.text(data, "explosionId"),
         tag => tag,

@@ -54,7 +54,33 @@ pub(super) struct Barrel {
     /// What still comes out of it, and until when.
     beam: Option<(u32, f64)>,
 }
+/// What another server says about a turret. Nothing stays as it is.
+#[derive(Default)]
+pub(super) struct Told {
+    pub turned: [Option<f32>; 2],
+    pub fired: Option<u32>,
+    pub phase: Option<u32>,
+    pub beams: bool,
+}
 impl Barrel {
+    pub fn tell(&mut self, told: &Told, [low, high]: [f32; 2]) {
+        if let Some(left) = told.turned[0] {
+            self.turned[0] = left * TAU;
+        }
+        if let Some(up) = told.turned[1] {
+            self.turned[1] = low + (high - low) * up;
+        }
+        self.fired = told.fired.unwrap_or(self.fired);
+        if let Some(phase) = told.phase {
+            self.phase = match phase {
+                1 => Phase::Opening,
+                2 => Phase::Closing,
+                3 => Phase::Open,
+                _ => Phase::Closed,
+            };
+        }
+        self.beam = told.beams.then_some((0, 0.));
+    }
     /// Whether it unfolds or folds up, if it does either.
     pub fn opens(&self) -> Option<bool> {
         match self.phase {
@@ -108,6 +134,19 @@ pub(super) const TABLE: &[Row] = &[("setTarget", 2, 2, |vm, a| {
     })
 })];
 
+/// How far down and up the barrel goes.
+pub(super) fn limits(vm: &mut Vm<World>, id: u32) -> [f32; 2] {
+    let data = vm.host.data(id);
+    let limits = data.and_then(|data| Turret::of(vm, id, data).limits());
+    limits.unwrap_or([-PI / 2., PI / 2.])
+}
+/// Where the shots of a turret come out now.
+pub(super) fn end_of(vm: &mut Vm<World>, id: u32) -> Option<Transform> {
+    let data = vm.host.data(id)?;
+    let turret = Turret::of(vm, id, data);
+    let barrel = vm.host.base(id)?.barrel.as_ref()?;
+    Some(turret.muzzle(&vm.host, barrel))
+}
 pub(super) fn tick(vm: &mut Vm<World>) {
     for id in vm.host.all(&["Turret"]).collect::<Vec<_>>() {
         // The scripts can delete it at any time.

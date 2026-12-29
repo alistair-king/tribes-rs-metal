@@ -136,10 +136,24 @@ The time without an answer after which a player is dropped, and how urgent an ob
 
 The layouts are in [`src/first/wire.txt`](../crates/engine/src/first/wire.txt). We read them in the disassembly of the reader of every class, in the program from the installer.
 
-**The file.** Two 32-bit numbers for the server and the player, then blocks until the time `0xffffffff`. A block is the time in milliseconds and a kind. Kind 255 is a packet with a 16-bit size. Kind 1 is what the player did: either a move of 32 bytes, each 32 ms, or a change of the view's width.
+**The file.** Two 32-bit numbers, of which the first is the player's own number, then blocks until the time `0xffffffff`. A block is the time in milliseconds and a kind. Kind 255 is a packet with a 16-bit size. Kind 1 is what the player did: either a move of 32 bytes, each 32 ms, or an action that only changes the own view, as a number and a value: 220017 looks from behind or through the eyes, 220113 zooms, and 220114 changes how far (`IDACTION_…` in `fear.strings.cs`).
 
 **A packet.** It has no header of its own and no numbers for what arrived. After up to two pairs of rates come three parts, each with a flag in front: events, what the server says to this player, and objects. Text is packed as in Tribes 2, with the same table of letters. How many bits the number of a datablock has depends on how many of its kind the server has announced.
 
 **Checks.** The 15 recordings that come with the game have 39,065 packets. All end where they should, with fewer than 8 bits left. The last byte isn't filled up with zeros, so what is left there says nothing. In one recording, 2,631 values of datablocks agree with the scripts of the installer, and 46 don't. Of those, some come from another version of the scripts, such as a price of 500 instead of 125. The others hold something else than the script's value: projectiles are sent as their kind and number, and the range of a grenade as a speed.
+
+**What the numbers mean.** We played all recordings and compared, at each message, where we had something with where the server has it.
+
+| What | Messages | Half are closer than | 90% are closer than |
+| --- | --- | --- | --- |
+| The player who recorded, on foot | 11,585 | 0.4 mm | 9 mm |
+| The vehicle that they fly | 432 | 4 cm | 57 cm |
+| Other players | 337,207 | 4 cm | 77 cm |
+
+- Other players are only known until the last message, and how long messages travel varies. They are as often ahead as behind.
+- The rest for vehicles isn't explained yet. There are few of them, all in the recordings where someone flies.
+- The speed of bullets comes in steps of 1/16 metre per second. Those of turrets, which stand still, have 49.875 and 79.875 where the scripts say 50 and 80.
+- What a player holds is the number of an `ItemData`, not of its image.
+- An `ObserverCamera` has five modes: 0 stands still, 1 turns, 2 also moves, 3 circles an object and 4 a place (`0x435124`).
 
 **Not confirmed.** Of the 33 classes of objects and 23 of events that we know, 27 and 17 appear in the recordings. The others are only read from the program. Where scripts have no name for a field, ours is a guess.

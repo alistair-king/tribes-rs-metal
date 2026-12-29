@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.14 — 2026-12-29
+
+### Added
+
+- The first Tribes, step 8, part 2: RECORDINGS in its menu plays the 15 recordings that come with the game, with everything that the player saw and heard: the display, zooming, the view from behind, the commander's map and the pages. Escape ends one. A test plays all 15 to their end.
+
 ## 0.3.13 — 2026-12-29
 
 ### Added

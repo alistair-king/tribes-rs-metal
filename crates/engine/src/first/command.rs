@@ -23,16 +23,16 @@ const MOST: usize = 128;
 const CLASSES: [&str; 4] = ["StaticShape", "Sensor", "Turret", "Flier"];
 /// Kinds of messages.
 const TEAM: i32 = 3;
-const COMMAND: i32 = 4;
+pub(super) const COMMAND: i32 = 4;
 
 pub(super) struct Order {
     /// The number of its picture.
     pub icon: i32,
-    by: u32,
+    pub by: u32,
     /// Where to go, in steps.
     pub point: [i32; 2],
     /// The object that the point follows while the team sees it.
-    target: Option<u32>,
+    pub target: Option<u32>,
     /// The player has said yes to it.
     pub is_accepted: bool,
 }

@@ -199,6 +199,71 @@ pub(super) fn tick(vm: &mut Vm<World>) {
     vm.host.space = space;
 }
 
+/// What another server says about a player who moves by themselves.
+pub(super) struct Stance {
+    pub position: Vector,
+    pub velocity: Vector,
+    /// Radians to the left and up.
+    pub turned: [f32; 2],
+    pub has_contact: bool,
+    /// Ticks since the last contact.
+    pub air_ticks: u32,
+    pub energy: f32,
+}
+pub(super) fn stand(vm: &mut Vm<World>, id: u32, stance: &Stance) {
+    let mut space = std::mem::take(&mut vm.host.space);
+    if let Some(mut body) = space.body(vm, id) {
+        body.player.turned = stance.turned;
+        body.player
+            .set_contact(stance.has_contact, stance.air_ticks);
+        let base = vm.host.base_mut(id).unwrap();
+        base.position = stance.position;
+        base.velocity = stance.velocity;
+        base.rotation = [0., 0., stance.turned[0]];
+        base.energy = stance.energy;
+        base.body = Some(body);
+    }
+    vm.host.space = space;
+}
+/// Guess what a player does in a tick, until the server says it.
+pub(super) fn guess(vm: &mut Vm<World>, id: u32, wish: &Move) {
+    let mut space = std::mem::take(&mut vm.host.space);
+    let solids = vm.host.solids.clone();
+    let body = solids.and_then(|solids| Some((space.body(vm, id)?, solids)));
+    if let Some((mut body, solids)) = body {
+        space.step(&mut vm.host, id, &mut body, wish, &solids);
+        vm.host.base_mut(id).unwrap().body = Some(body);
+    }
+    vm.host.space = space;
+}
+/// One tick of what another server decides, without the players.
+pub(super) fn mirror(vm: &mut Vm<World>) {
+    let mut space = std::mem::take(&mut vm.host.space);
+    if let Err(e) = space.refresh(vm) {
+        vm.print(Level::Warning, e.to_string());
+    }
+    moving::tick(vm);
+    weapons::tick(vm);
+    vehicles::tick(vm);
+    for id in vm.host.all(&["Item", "Mine"]).collect::<Vec<_>>() {
+        let turns = vm.host.flag(id, "rotates");
+        let base = vm.host.base_mut(id).unwrap();
+        if turns {
+            base.rotation[2] = (base.rotation[2] + TURNING * TICK).rem_euclid(TAU);
+        } else if !base.is_resting {
+            space.fall(vm, id);
+        }
+    }
+    shots::tick(vm, space.gravity);
+    effects::tick(&mut vm.host);
+    for id in vm.host.objects_with_base().collect::<Vec<_>>() {
+        if let Some(data) = vm.host.data(id) {
+            space.animate(vm, id, data);
+        }
+    }
+    vm.host.space = space;
+}
+
 impl Space {
     fn refresh(&mut self, vm: &mut Vm<World>) -> std::io::Result<()> {
         let Some(land) = vm.host.all(&["SimTerrain"]).next() else {
@@ -276,11 +341,31 @@ impl Space {
         Some(Box::new(body))
     }
 
+    /// Let a player move for one tick.
+    fn step(&self, world: &mut World, id: u32, body: &mut Body, wish: &Move, solids: &Solids) {
+        let recharge = world.number(id, world::RECHARGE);
+        let time = world.server.time;
+        let base = world.base_mut(id).unwrap();
+        body.armor.mass = body.mass + base.gear.load;
+        let player = &mut body.player;
+        player.position = base.position;
+        player.velocity = base.velocity;
+        player.turned[0] = base.rotation[2];
+        player.energy = base.energy;
+        player.recharge = recharge;
+        player.tick(wish, &body.armor, solids, self.gravity);
+        base.position = player.position;
+        base.velocity = player.velocity;
+        base.rotation = [0., 0., player.turned[0]];
+        base.energy = player.energy;
+        if player.is_jetting {
+            base.gear.jetted = time;
+        }
+    }
     fn move_players(&mut self, vm: &mut Vm<World>) {
         let Some(solids) = vm.host.solids.clone() else {
             return;
         };
-        let time = vm.host.server.time;
         let mut touched = Vec::new();
         let mut hurt = Vec::new();
         let players: Vec<_> = vm.host.all(&["Player"]).collect();
@@ -288,33 +373,19 @@ impl Space {
             let Some(mut body) = self.body(vm, *id) else {
                 continue;
             };
-            let recharge = vm.host.number(*id, world::RECHARGE);
-            let base = vm.host.base_mut(*id).unwrap();
+            let base = vm.host.base(*id).unwrap();
             let wish = if base.control == 0 || base.gear.is_dead() {
                 Move::default()
             } else {
                 base.wish
             };
-            body.armor.mass = body.mass + base.gear.load;
-            let player = &mut body.player;
-            player.position = base.position;
-            player.velocity = base.velocity;
-            player.turned[0] = base.rotation[2];
-            player.energy = base.energy;
-            player.recharge = recharge;
-            player.tick(&wish, &body.armor, &solids, self.gravity);
-            base.position = player.position;
-            base.velocity = player.velocity;
-            base.rotation = [0., 0., player.turned[0]];
-            base.energy = player.energy;
-            if player.is_jetting {
-                base.gear.jetted = time;
-            }
+            self.step(&mut vm.host, *id, &mut body, &wish, &solids);
+            let player = &body.player;
             if player.damage > 0. {
                 hurt.push((*id, player.damage));
             }
             touched.extend(player.touched.iter().map(|thing| (*thing, *id)));
-            base.body = Some(body);
+            vm.host.base_mut(*id).unwrap().body = Some(body);
         }
         for (id, damage) in hurt {
             let Some(base) = vm.host.base(id) else {
