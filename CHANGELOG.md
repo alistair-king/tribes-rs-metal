@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.26 — 2026-12-29
+
+### Changed
+
+- The first Tribes: every server in the "Join game" list can be joined, not only "x64 Base". The server sees the address of your connection, and your player's name.
+
 ## 0.3.25 — 2026-12-29
 
 ### Added

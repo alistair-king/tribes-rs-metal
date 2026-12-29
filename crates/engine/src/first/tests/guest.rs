@@ -12,8 +12,7 @@ use crate::{
     first::{
         client,
         collision::{dot, minus},
-        local::may_join,
-        net::{log_packets, parse, port::loss, search::State},
+        net::{log_packets, port::loss, search::State},
         program::Program,
         screen,
         world::World,
@@ -720,25 +719,13 @@ fn nobody_else_is_asked() {
     assert!(!player.vm.host.net.search.masters.is_busy());
 }
 
-/// On the internet, only a server whose owner agreed. The log has both sides.
+/// The log has both sides, and an old one is never overwritten.
 #[test]
 #[ignore = "requires the first game"]
-fn only_agreed_servers_are_joined() {
-    for (address, is_fine) in [
-        ("IP:16.58.93.213:28001", true),
-        ("IP:16.58.93.213:28002", false),
-        ("IP:192.0.2.1:28001", false),
-        ("IP:127.0.0.1:28001", true),
-    ] {
-        assert_eq!(may_join(&parse(address).unwrap()), is_fine, "{address}");
-    }
+fn the_packets_of_a_joined_server_are_logged() {
     let mut pair = Pair::new("Raindance");
     let log = std::env::temp_dir().join(format!("tribes-log-{}", std::process::id()));
     log_packets(&mut pair.player.vm, &log).unwrap();
-    pair.player.vm.eval_text("connect(\"IP:192.0.2.1:28001\");");
-    assert!(pair.player.vm.host.net.call.is_none());
-    assert_eq!(std::fs::read(&log).unwrap(), b"");
-
     let address = pair.address();
     let script = format!("connect(\"IP:{address}\");");
     pair.player.vm.eval_text(&script);
