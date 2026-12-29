@@ -107,6 +107,8 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 - **`mirror/events.rs`** handles what is said once: names, teams, scores, chat, orders, sounds, and calls of the scripts.
 - **`mirror/own.rs`** is about the player who recorded. The server says where they were some moves ago. `view` starts from there and repeats the moves since then with `space::guess` or `vehicles::guess`.
 
+`local::turn_smoothly` lets the view turn between two ticks. In a match of your own, the mouse shows at once, so it isn't needed there.
+
 Other players go on with their last move until the next message. If they are elsewhere then, they glide there in two ticks.
 
 What is missing: the page of the commander doesn't show enemies that only the server's sensors see and that are too far away to be sent as objects. You can't pause or jump.

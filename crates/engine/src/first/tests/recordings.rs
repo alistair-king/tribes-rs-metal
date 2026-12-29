@@ -5,9 +5,10 @@ use crate::first::recording::{Block, Link, Recording};
 use crate::network::wire::Value;
 use crate::{
     draw::Game,
-    first::{collision::minus, program::Program},
+    first::{collision::minus, local, program::Program},
     matrix,
 };
+use std::f32::consts::{PI, TAU};
 
 fn recordings() -> Vec<(usize, Recording)> {
     let folder = installed().join("Recordings");
@@ -234,5 +235,32 @@ fn escape_ends_a_recording() {
     assert_eq!(pages(&program), ["recordingsgui"]);
     assert_eq!(failures(&program, earlier), [""; 0]);
     play(&mut program, 2, |_| ());
+    let _ = std::fs::remove_dir_all(user);
+}
+/// The view turns in every frame, not only in every step of 32 ms.
+#[test]
+#[ignore = "requires the first game"]
+fn the_view_of_a_recording_turns_smoothly() {
+    let (mut program, user) = menu();
+    load(&mut program, "Recordings");
+    program.vm.eval_text(
+        r#"Control::setValue(RecordingsTextList, $Recording[12]); RecordingsGui::PlayDemo();"#,
+    );
+    let mut shown = Vec::new();
+    for _ in 0..120 * 60 {
+        program.frame(1. / 120., [960., 600.]);
+        let world = &program.vm.host;
+        if let Some((_, [left, _])) = local::direction(world) {
+            shown.push(left + world.local.turned()[0]);
+        }
+    }
+    let turn = |a: f32, b: f32| (b - a + PI).rem_euclid(TAU) - PI;
+    let turns: Vec<_> = shown.windows(2).map(|two| turn(two[0], two[1])).collect();
+    let jerks = turns.windows(2).map(|two| (two[1] - two[0]).abs());
+    let mut jerks: Vec<_> = jerks.map(f32::to_degrees).collect();
+    jerks.sort_by(f32::total_cmp);
+    let most = jerks[jerks.len() * 95 / 100];
+    assert!(turns.iter().any(|turn| turn.abs() > 0.01));
+    assert!(most < 1., "{most} degrees from frame to frame");
     let _ = std::fs::remove_dir_all(user);
 }

@@ -93,6 +93,8 @@ pub struct Program {
     scene: Option<(u32, Scene)>,
     /// Where things were one tick ago that are now somewhere else.
     before: HashMap<u32, Transform>,
+    /// What the player steered one tick ago, and how far it was turned.
+    turned: Option<(u32, [f32; 2])>,
     /// The size of the window, for when it no longer has the whole screen.
     window: [i32; 2],
 }
@@ -123,6 +125,7 @@ impl Program {
             rest: 0.,
             scene: None,
             before: HashMap::new(),
+            turned: None,
             window: USUAL,
         })
     }
@@ -154,6 +157,7 @@ impl Program {
     pub fn advance(&mut self, seconds: f64) {
         for _ in 0..(seconds / f64::from(TICK)).round() as u32 {
             let places = self.vm.host.moving_places();
+            let turned = local::direction(&self.vm.host);
             if self.vm.host.is_mirror {
                 mirror::advance(&mut self.vm);
             } else {
@@ -163,7 +167,7 @@ impl Program {
             local::step(&mut self.vm);
             screen::advance(&mut self.vm, f64::from(TICK));
             sounds::tick(&mut self.vm);
-            self.before = places;
+            (self.before, self.turned) = (places, turned);
         }
     }
     /// Get the pictures and shapes of a new mission.
@@ -187,6 +191,9 @@ impl Program {
     fn look(&mut self) -> Option<Aim> {
         let (_, scene) = self.scene.as_mut()?;
         let part = (self.rest / f64::from(TICK)) as f32;
+        if self.vm.host.is_mirror {
+            local::turn_smoothly(&mut self.vm.host, self.turned, part);
+        }
         let before = &self.before;
         let world = &self.vm.host;
         let places: HashMap<_, _> = before

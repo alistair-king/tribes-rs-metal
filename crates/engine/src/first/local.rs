@@ -16,7 +16,10 @@ use crate::{
     matrix::{self, Transform},
     vm::{number::to_int, Native, Vm},
 };
-use std::rc::Rc;
+use std::{
+    f32::consts::{PI, TAU},
+    rc::Rc,
+};
 
 /// The start of the address of a server in the same program.
 const HERE: &str = "LOOPBACK";
@@ -418,6 +421,25 @@ pub(super) fn steer(vm: &mut Vm<World>) {
         fire: held.fire,
     };
     client::steer(vm, client, wish);
+}
+/// What the player steers, and how far it is turned to the left and up.
+pub(super) fn direction(world: &World) -> Option<(u32, [f32; 2])> {
+    let id = world.local.steered(world)?;
+    let base = world.base(id)?;
+    let up = base.body.as_ref().map(|body| body.pitch());
+    Some((id, [base.rotation[2], up.unwrap_or(base.rotation[0])]))
+}
+/// In a recording no mouse shows what comes before the next tick. So the view
+/// goes from the last direction to the present one.
+pub(super) fn turn_smoothly(world: &mut World, before: Option<(u32, [f32; 2])>, part: f32) {
+    let turn = match (before, direction(world)) {
+        (Some((old, from)), Some((id, to))) if old == id => std::array::from_fn(|i| {
+            let way = (from[i] - to[i] + PI).rem_euclid(TAU) - PI;
+            way * (1. - part)
+        }),
+        _ => [0.; 2],
+    };
+    world.local.held.turn = turn;
 }
 /// What the player sees. `place` knows better where things are between
 /// two ticks.

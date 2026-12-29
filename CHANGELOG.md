@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.15 — 2026-12-29
+
+### Fixed
+
+- Recordings of the first Tribes no longer jerk when the player turns. The view only turned in the steps of the game, 31 times a second, while everything else moved in every frame.
+
 ## 0.3.14 — 2026-12-29
 
 ### Added
