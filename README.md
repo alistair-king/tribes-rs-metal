@@ -1,35 +1,14 @@
-# Tribes 2 in Rust
+# Starsiege: Tribes and Tribes 2 for the Macintosh
 
-![Dangerous Crossings](docs/images/dangerous-crossings.png)
+![Stonehenge in Starsiege: Tribes](docs/images/stonehenge.png)
+![Dangerous Crossings in Tribes 2](docs/images/dangerous-crossings.png)
 
-This project brings Tribes 2, a game from 2001 for Windows and Linux, to the Mac with Apple Silicon and to the browser. It isn't a remake. The original game kept its rules in scripts written in TorqueScript, and we run those same scripts. Rust only provides the engine below them: files, the script language, objects, movement, collision, graphics and sound.
+This project brings Starsiege: Tribes and Tribes 2 to the Mac with Apple Silicon, and Tribes 2 to the browser, too. They aren't remakes. The original games kept their rules in scripts written in TorqueScript, and we run those same scripts. We only provide the engine below them: files, the script language, objects, movement, collision, graphics and sound.
 
 This has a useful side effect. Whoever changes the scripts changes the game, so mods work here for the same reason the stock game does. See the [modding guide](docs/modding.md).
 
-This repository contains no game files, only the engine. This is an unofficial fan project. It isn't connected to the makers or owners of Tribes 2, and you need your own copy of the game.
+This repository contains no game files, only the engine. This is an unofficial fan project. It isn't connected to the makers or owners of Starsiege: Tribes or Tribes 2, and you need your own copy of the game.
  [TribesNext](https://www.tribesnext.com) is the community project that keeps the original game playable online. We aren't part of it.
-
-## What works
-
-- The menus, the HUD, the inventory and score screens, the command map and the chat
-- Every weapon, pack, vehicle, turret and station of the stock scripts
-- All stock game modes and missions, alone or with bots
-- Playback of `.rec` recordings of the original game, with its own Recordings screen, and making new ones
-- Tribes Next account registration.
-- Net play.
-- Mac specific screen resolutions, etc.
-- Achieves almost solid 120fps on the M1 Pro, at native screen panel resolution.
-
-Most of this works on the Mac and in the browser. These differ:
-
-| | Mac | Browser |
-|---|---|---|
-| Alone or with bots, mods, recordings | Yes | Yes |
-| With others, local or on the Internet | Yes | Not yet |
-| New TribesNext accounts | Yes | Not yet |
-| Resolution and full screen | In the game's settings | On the start page |
-
-[PROGRESS.md](PROGRESS.md) has the full list of gaps.
 
 ## Install
 
@@ -37,7 +16,7 @@ This is for the Mac version. The one for the browser is [further below](#in-a-br
 
 ### Download the app
 
-You need a Mac with Apple Silicon and macOS 14 or later. We only tested macOS 26. You also need your own copy of a game: `tribes2gsi.exe`, the installer of Tribes 2, or `tribes_fullgame.zip` for the first Tribes.
+You need a Mac with Apple Silicon and macOS 14 or later. We only tested macOS 26. You also need your own copy of a game: `tribes2gsi.exe`, the installer of Tribes 2, or `tribes_fullgame.zip` for Starsiege: Tribes.
 
 1. Download the ZIP file from the [latest release](https://github.com/alistair-king/tribes2-rs/releases/latest), open it, and move **Tribes** to your Applications folder.
 2. Open it. macOS refuses the first time, because we have no paid account at Apple that vouches for the app. Click **Done**.
@@ -73,7 +52,7 @@ If you built the program, start it from the root of the repository, because it l
 
 ```sh
 target/release/tribes       # Tribes 2, the same as with -2
-target/release/tribes -1    # the first Tribes, see below
+target/release/tribes -1    # Starsiege: Tribes, see below
 target/release/tribes help  # all commands
 ```
 
@@ -163,9 +142,9 @@ target/release/tribes recording FILE.rec
 
 It prints the protocol, length and mission, and how many packets could be read.
 
-### The first Tribes
+### Starsiege: Tribes
 
-Support for Starsiege: Tribes from 1998 has just begun. Its original menu opens, and "Host game" takes you into a match on your own Mac by the original scripts. You can walk, ski, jet and shoot there, and the next mission follows. You see the display, other players, shots and explosions, and you hear them. `I` opens the inventory, `C` the commander's map and `O` the objectives. Keys and settings that you change under OPTIONS are saved in `user/first/`. All eight training missions can be played to their end. RECORDINGS in the menu plays the 15 recordings that come with the game, and Escape ends one. You can also play with others in your local network, see below. Put `tribes_fullgame.zip` into `original/`, then:
+Support for this game from 1998 has just begun. Its original menu opens, and "Host game" takes you into a match on your own Mac by the original scripts. You can walk, ski, jet and shoot there, and the next mission follows. You see the display, other players, shots and explosions, and you hear them. `I` opens the inventory, `C` the commander's map and `O` the objectives. Keys and settings that you change under OPTIONS are saved in `user/first/`. All eight training missions can be played to their end. RECORDINGS in the menu plays the 15 recordings that come with the game, and Escape ends one. You can also play with others in your local network, see below. Put `tribes_fullgame.zip` into `original/`, then:
 
 ```sh
 target/release/tribes -1              # open the original menu
@@ -245,7 +224,7 @@ Choose **Diagnostics > Show FPS** in the menu bar, or press ⌘F. The key also w
 
 If one of the last two goes above the time between two refreshes, that is what held a frame up.
 
-In the first Tribes, the sizes are under **OPTIONS > Video**, and **APPLY** sets them. The menus of the Mac work there, too, with the number above the table. **HUD Size** in the menu bar (⌘1 to ⌘5) says for how many pixels the display of a match is laid out: 640 x 480 is the largest, and 1600 x 1200 leaves the most room to see. Menus keep their size.
+In Starsiege: Tribes, the sizes are under **OPTIONS > Video**, and **APPLY** sets them. The menus of the Mac work there, too, with the number above the table. **HUD Size** in the menu bar (⌘1 to ⌘5) says for how many pixels the display of a match is laid out: 640 x 480 is the largest, and 1600 x 1200 leaves the most room to see. Menus keep their size.
 
 ## How the project is laid out
 
